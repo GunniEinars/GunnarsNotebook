@@ -10,6 +10,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Package, CheckCircle2, Clock, AlertCircle, Loader2 } from 'lucide-react';
 import type { DeliverableSummary, Project } from '@/shared/types';
 import { tauriAdapter } from '../../lib/tauriAdapter';
+import { visibleProjects } from '../../lib/projectVisibility';
+import { useProjectVisibilityStore } from '../../store/useProjectVisibilityStore';
 
 interface DeliverablesOverviewWidgetProps {
     projectId?: string;
@@ -17,6 +19,7 @@ interface DeliverablesOverviewWidgetProps {
 
 export function DeliverablesOverviewWidget({ projectId }: DeliverablesOverviewWidgetProps) {
     const { t } = useTranslation(['dashboard', 'project']);
+    const showParked = useProjectVisibilityStore((s) => s.showParked);
     const [loading, setLoading] = useState(true);
     const [summary, setSummary] = useState<DeliverableSummary | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -31,20 +34,19 @@ export function DeliverablesOverviewWidget({ projectId }: DeliverablesOverviewWi
             if (projectId) {
                 summaryData = await tauriAdapter.invoke<any>('deliverable_get_summary', { projectId }) || null;
             } else {
-                // Get all projects and aggregate deliverables data
-                const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined) || [];
-
+                // Every VISIBLE project (frozen/closed are set aside with the
+                // app-wide switch), read in parallel — one sequential IPC round
+                // trip per project was N waits for no reason.
+                const allProjects = await tauriAdapter.invoke<Project[]>('project:list', undefined) || [];
+                const projects = visibleProjects(allProjects, { showParked }).visible;
+                const settled = await Promise.allSettled(
+                    projects.map((project) => tauriAdapter.invoke<any>('deliverable_get_summary', { projectId: project.id })),
+                );
                 const allSummaries: DeliverableSummary[] = [];
-                for (const project of projects) {
-                    try {
-                        const projSummary = await tauriAdapter.invoke<any>('deliverable_get_summary', { projectId: project.id });
-                        if (projSummary) {
-                            allSummaries.push(projSummary);
-                        }
-                    } catch (e) {
-                        console.warn(`Failed to load deliverables for project ${project.id}:`, e);
-                    }
-                }
+                settled.forEach((r, i) => {
+                    if (r.status === 'fulfilled' && r.value) allSummaries.push(r.value);
+                    else if (r.status === 'rejected') console.warn(`Failed to load deliverables for project ${projects[i].id}:`, r.reason);
+                });
 
                 // Aggregate
                 if (allSummaries.length > 0) {
@@ -72,7 +74,7 @@ export function DeliverablesOverviewWidget({ projectId }: DeliverablesOverviewWi
         } finally {
             setLoading(false);
         }
-    }, [projectId, t]);
+    }, [projectId, t, showParked]);
 
     useEffect(() => {
         loadSummary();

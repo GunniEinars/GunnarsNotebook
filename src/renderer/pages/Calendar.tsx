@@ -1,3 +1,6 @@
+import { useProjectVisibility } from '../store/useProjectVisibilityStore';
+import { partitionByProjectVisibility } from '../lib/projectVisibility';
+import { ParkedProjectsNotice, useProjectOptionLabel } from '../components/project/ParkedProjectsNotice';
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Calendar as CalendarComponent } from '../components/ui/calendar';
@@ -89,13 +92,31 @@ export function Calendar() {
     return expandRecurringEvents(allEvents, viewStart, viewEnd);
   }, [allEvents]);
 
+  // Frozen/closed projects leave the calendar — their events, the task due
+  // dates plotted beside them and their meeting-minute markers — unless the
+  // user asks (the app-wide switch, or picking the project in the filter).
+  const { parked, showParked } = useProjectVisibility(projects);
+  const projectOptionLabel = useProjectOptionLabel();
+  const eventVisibility = useMemo(
+    () => partitionByProjectVisibility(expandedEvents, (e) => e.projectId, parked, { showParked, explicitProjectId: projectFilter }),
+    [expandedEvents, parked, showParked, projectFilter],
+  );
+  const tasksInView = useMemo(
+    () => partitionByProjectVisibility(allTasks, (task) => task.projectId, parked, { showParked, explicitProjectId: projectFilter }).visible,
+    [allTasks, parked, showParked, projectFilter],
+  );
+  const minutesInView = useMemo(
+    () => partitionByProjectVisibility(meetingMinutes, (m) => m.projectId, parked, { showParked, explicitProjectId: projectFilter }).visible,
+    [meetingMinutes, parked, showParked, projectFilter],
+  );
+
   const filteredEvents = useMemo(() => {
-    return expandedEvents.filter((event) => {
+    return eventVisibility.visible.filter((event) => {
       if (projectFilter !== 'all' && event.projectId !== projectFilter) return false;
       if (eventTypeFilter !== 'all' && event.type !== eventTypeFilter) return false;
       return true;
     });
-  }, [expandedEvents, projectFilter, eventTypeFilter]);
+  }, [eventVisibility, projectFilter, eventTypeFilter]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.hash.split('?')[1] || '');
@@ -152,7 +173,7 @@ export function Calendar() {
   // Calendar modifiers
   const isDarkMode = useIsDarkMode();
   const eventDates = filteredEvents.map(e => new Date(e.startDate));
-  const minutesDates = useMemo(() => getMeetingMinutesDates(meetingMinutes), [meetingMinutes]);
+  const minutesDates = useMemo(() => getMeetingMinutesDates(minutesInView), [minutesInView]);
 
   const modifiers = {
     hasEvent: eventDates,
@@ -196,7 +217,7 @@ export function Calendar() {
             </div>
             <TodayStrip
               events={filteredEvents}
-              allTasks={allTasks}
+              allTasks={tasksInView}
               projects={projects}
               selectedEventId={selectedEvent?.id ?? null}
               onEventSelect={(e) => {
@@ -219,7 +240,7 @@ export function Calendar() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{t('calendar:allProjectsFilter')}</SelectItem>
-              {projects.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+              {projects.map(p => <SelectItem key={p.id} value={p.id}>{projectOptionLabel(p)}</SelectItem>)}
             </SelectContent>
           </Select>
           <Select value={eventTypeFilter} onValueChange={setEventTypeFilter}>
@@ -241,9 +262,11 @@ export function Calendar() {
             </Button>
           )}
           <span className="text-sm text-muted-foreground ml-auto">
-            {t('calendar:eventsOfTotalLabel', { n: filteredEvents.length, total: expandedEvents.length })}
+            {t('calendar:eventsOfTotalLabel', { n: filteredEvents.length, total: eventVisibility.visible.length })}
           </span>
         </div>
+
+        <ParkedProjectsNotice hiddenCount={eventVisibility.hiddenCount} hasParked={parked.size > 0} className="mb-4" />
 
         {hasActiveFilters && filteredEvents.length === 0 && expandedEvents.length > 0 && (
           <div className="text-center py-12 rounded-lg border border-dashed border-muted-foreground/25">
@@ -314,7 +337,7 @@ export function Calendar() {
         <CalendarIntelPanel
           selectedEvent={selectedEvent}
           events={filteredEvents}
-          allTasks={allTasks}
+          allTasks={tasksInView}
           projects={projects}
           onEventSelect={(e) => {
             setSelectedEvent(prev => prev?.id === e.id ? null : e);

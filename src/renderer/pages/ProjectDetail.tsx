@@ -86,7 +86,12 @@ import {
   Snowflake,
   AlertTriangle,
 } from 'lucide-react';
-import { ProjectLifecycleBadge, ProjectLifecycleMenuItems } from '../components/project/ProjectLifecycleActions';
+import {
+  ProjectLifecycleBadge,
+  ProjectLifecycleDialog,
+  ProjectLifecycleMenuItems,
+} from '../components/project/ProjectLifecycleActions';
+import type { ProjectLifecycleAction } from '../lib/projectLifecycle';
 import { lifecycleOf } from '../lib/projectLifecycle';
 import { ScaffoldReviewModal } from '../components/project/ScaffoldReviewModal';
 import { createAndExtractSession, listSessions, type ScaffoldSession } from '../lib/scaffoldSessionService';
@@ -150,6 +155,7 @@ export function ProjectDetail() {
   const [ganttEditOpen, setGanttEditOpen] = useState(false);
   const [statusReportOpen, setStatusReportOpen] = useState(false);
   const [handoverOpen, setHandoverOpen] = useState(false);
+  const [lifecycleAction, setLifecycleAction] = useState<ProjectLifecycleAction | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [scaffoldOpen, setScaffoldOpen] = useState(false);
   const [scaffoldSession, setScaffoldSession] = useState<ScaffoldSession | null>(null);
@@ -157,8 +163,19 @@ export function ProjectDetail() {
   const [scaffoldProgress, setScaffoldProgress] = useState<string>('');
   const [resumableSession, setResumableSession] = useState<ScaffoldSession | null>(null);
 
+  /**
+   * The id the page is showing NOW. A reply for any other id is discarded:
+   * navigating A → B while A's load is still in flight otherwise let A's
+   * slower reply land after B's and show project A's name, tasks and
+   * lifecycle under B's URL — the project-switch leakage the release review
+   * was asked to look for.
+   */
+  const currentIdRef = useRef<string | undefined>(id);
+  currentIdRef.current = id;
+
   const loadProjectData = useCallback(async () => {
     if (!id) return;
+    const stale = () => currentIdRef.current !== id;
 
     try {
       setLoading(true);
@@ -168,6 +185,7 @@ export function ProjectDetail() {
         tauriAdapter.invoke<Note[]>('note:list', { projectId: id }),
         tauriAdapter.invoke<CalendarEvent[]>('event:list', { projectId: id }),
       ]);
+      if (stale()) return;
       setProject(projectData || null);
       setTasks(taskList || []);
       setNotes(noteList || []);
@@ -179,6 +197,7 @@ export function ProjectDetail() {
           'project:getLinkedKnowledgeBases',
           id
         );
+        if (stale()) return;
         setLinkedKnowledgeBases(linked || []);
       } catch (e) {
         // Handler might not exist yet
@@ -187,12 +206,14 @@ export function ProjectDetail() {
 
       // Load all knowledge bases for linking
       const allKb = await tauriAdapter.invoke<KnowledgeBase[]>('knowledgebase:list', undefined);
+      if (stale()) return;
       setAllKnowledgeBases(allKb || []);
 
       // Check for any unfinished scaffold sessions (user navigated away mid-run)
       if (id) {
         try {
           const sessions = await listSessions(id);
+          if (stale()) return;
           const pending = sessions.find((s) => s.status === 'reviewing' || s.status === 'extracting');
           if (pending) {
             // Reconstruct synthesisResult from extractionJson so the modal can render it
@@ -215,8 +236,11 @@ export function ProjectDetail() {
     } catch (error) {
       console.error('Failed to load project data:', error);
     } finally {
-      loadedIdRef.current = id ?? null;
-      setLoading(false);
+      // A stale reply must not mark the NEW project's first paint as done.
+      if (!stale()) {
+        loadedIdRef.current = id ?? null;
+        setLoading(false);
+      }
     }
   }, [id]);
 
@@ -489,15 +513,26 @@ export function ProjectDetail() {
                 spells out the Atlas consequence before it happens. */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm">
+                <Button variant="outline" size="sm" data-testid="project-lifecycle-menu">
                   <MoreHorizontal className="mr-2 h-4 w-4" />
                   {t('project:pdLifecycleButton')}
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <ProjectLifecycleMenuItems project={project} onChanged={loadProjectData} />
+                <ProjectLifecycleMenuItems project={project} onSelect={setLifecycleAction} />
               </DropdownMenuContent>
             </DropdownMenu>
+            {/* A sibling of the menu, never inside it: a closed menu unmounts
+                its content, which is how the confirmation used to vanish. */}
+            <ProjectLifecycleDialog
+              project={project}
+              action={lifecycleAction}
+              onOpenChange={(open) => !open && setLifecycleAction(null)}
+              onChanged={(updated) => {
+                setProject(updated);
+                void loadProjectData();
+              }}
+            />
             <Button
               variant="outline"
               size="sm"
@@ -557,13 +592,25 @@ export function ProjectDetail() {
               ) : (
                 <Archive className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" aria-hidden="true" />
               )}
-              <span>
+              <span className="flex-1">
                 {lifecycleOf(project) === 'frozen'
                   ? t('project:lifecycleFrozenBanner')
                   : lifecycleOf(project) === 'unknown'
                     ? t('project:lifecycleUnknownBanner')
                     : t('project:lifecycleClosedBanner')}
               </span>
+              {/* The way back, where the state is stated — not only in the
+                  Lifecycle menu. Opens the SAME confirmation (and audit note)
+                  as the menu; a closed project can always be reopened. */}
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 shrink-0 text-xs"
+                data-testid="project-lifecycle-banner-action"
+                onClick={() => setLifecycleAction(lifecycleOf(project) === 'frozen' ? 'reactivate' : 'reopen')}
+              >
+                {lifecycleOf(project) === 'frozen' ? t('project:reactivateProject') : t('project:reopenProject')}
+              </Button>
             </div>
           )}
 

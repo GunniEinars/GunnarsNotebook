@@ -290,6 +290,41 @@ describe.skipIf(!isWindows)('scripts/outlook_inbox.ps1 paging', () => {
     },
     120_000,
   );
+
+  it(
+    'free-text values bind verbatim in the `-Param:value` form Rust emits — never as another parameter',
+    () => {
+      // The search text is chosen by the model, which reads email. Passed as
+      // `-SearchText` `<value>`, a value starting with `-` was parsed as a
+      // parameter NAME and failed the whole read. `outlook_fetch_inbox` now
+      // emits ONE argv element, `-SearchText:<value>`; this runs the real script
+      // with exactly that shape against values built to bind something else.
+      const rows: MailRow[] = [
+        { entryId: 'E-DASH', receivedAt: BASE, subject: 'Um -IncludeArchive rofann', body: 'texti', unread: true },
+        { entryId: 'E-OTHER', receivedAt: BASE + MINUTE, subject: 'Annað', body: 'texti', unread: true },
+      ];
+      const fixture = writeMailFixture(dir, 'mail-hostile.json', rows);
+      const window = ['-SinceMs', String(BASE - MINUTE), '-UntilMs', String(BASE + 10 * MINUTE)];
+
+      // A value that IS a switch name is searched for, not switched on.
+      const dashed = runReader(INBOX, fixture, [...window, '-SubjectText:-IncludeArchive']);
+      expect(dashed.count).toBe(1);
+      expect(String((dashed.messages ?? [])[0].entryId)).toBe('E-DASH');
+
+      // A value naming the fixture seam does not redirect the read: it is text
+      // that matches nothing, and the real fixture is still the one read.
+      for (const hostile of ['-FixturePath:C:\\nowhere.json', 'x" -FixturePath "C:\\nowhere.json', '$env:USERNAME', 'a; Remove-Item x']) {
+        const res = runReader(INBOX, fixture, [...window, `-SearchText:${hostile}`]);
+        expect(res.count, hostile).toBe(0);
+        expect(res.windowCount, hostile).toBe(2);
+        expect(res.complete, hostile).toBe(true);
+      }
+
+      // Icelandic survives the colon form exactly as it does the two-arg form.
+      expect(runReader(INBOX, fixture, [...window, '-SubjectText:annað']).count).toBe(1);
+    },
+    120_000,
+  );
 });
 
 describe.skipIf(!isWindows)('scripts/outlook_calendar.ps1 paging', () => {

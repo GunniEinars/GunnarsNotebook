@@ -14,6 +14,9 @@
  * board, so the drop handlers only need `item.id`.
  */
 
+import { useProjectVisibility } from '../store/useProjectVisibilityStore';
+import { partitionByProjectVisibility } from '../lib/projectVisibility';
+import { ParkedProjectsNotice } from '../components/project/ParkedProjectsNotice';
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { UsersRound, RefreshCw, Inbox } from 'lucide-react';
@@ -94,7 +97,12 @@ export function Team() {
     load(true);
   };
 
-  const unmatched = unmatchedTasks(tasks, contacts.map((c) => c.name)).filter(isOpenTask);
+  // Who is working on what — on live projects. A frozen/closed project's tasks
+  // do not load a person up while the job is set aside.
+  const { parked, showParked } = useProjectVisibility(projects);
+  const taskVisibility = partitionByProjectVisibility(tasks, (task) => task.projectId, parked, { showParked });
+  const tasksInView = taskVisibility.visible;
+  const unmatched = unmatchedTasks(tasksInView, contacts.map((c) => c.name)).filter(isOpenTask);
 
   return (
     <div className="flex flex-col h-full">
@@ -118,6 +126,7 @@ export function Team() {
       </div>
 
       <div className="flex-1 overflow-y-auto px-6 py-4 space-y-5">
+        <ParkedProjectsNotice hiddenCount={taskVisibility.hiddenCount} hasParked={parked.size > 0} />
         {loading ? (
           <p className="text-sm text-muted-foreground">{t('common:loading')}</p>
         ) : contacts.length === 0 ? (
@@ -158,7 +167,7 @@ export function Team() {
                 <TeamMemberCard
                   key={contact.id}
                   contact={contact}
-                  tasks={tasks}
+                  tasks={tasksInView}
                   projectNameById={projectNameById}
                   onDropTask={handleDropTask}
                   onTaskClick={setEditingTask}

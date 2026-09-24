@@ -14,8 +14,38 @@
  * (`turnPolicy.isProjectScopedTool` combines the two) — `list_tasks` groups
  * with the task register, but reading a register is not writing to it.
  */
+/**
+ * Writes whose NAME carries no write prefix. Named, because each one was found
+ * reading as a read to every gate — sandbox, turn policy, lifecycle and the
+ * fabricated-claim check — while it changed data:
+ *
+ *   • `analyze_and_create_tasks` creates up to N task rows (via `task:create`);
+ *   • `watch_for_event` persists an event-triggered commitment;
+ *   • `undo_last` / `undo_operation` revert a previous write — itself a write;
+ *   • `autonomous_add_goal` / `autonomous_complete_goal` / `autonomous_enable`
+ *     change what the autonomous loop does;
+ *   • `scaffold_project_comprehensive` / `refine_scaffold` create project rows
+ *     from documents.
+ *
+ * `sandboxEnforcement.test.ts` enumerates EVERY implemented tool and fails on
+ * one that is neither a write here nor a known read there, so the next
+ * prefixless mutator has to be classified the day it is added.
+ */
+const PREFIXLESS_WRITES: ReadonlySet<string> = new Set([
+  'analyze_and_create_tasks',
+  'watch_for_event',
+  'undo_last',
+  'undo_operation',
+  'autonomous_add_goal',
+  'autonomous_complete_goal',
+  'autonomous_enable',
+  'scaffold_project_comprehensive',
+  'refine_scaffold',
+]);
+
 export function isWriteOperationName(name: string): boolean {
   const n = String(name ?? '').toLowerCase();
+  if (PREFIXLESS_WRITES.has(n)) return true;
   return (
     n.startsWith('create_') ||
     n.startsWith('update_') ||
@@ -39,6 +69,11 @@ export function isWriteOperationName(name: string): boolean {
     // exactly the shape this predicate exists to catch: sandbox mode must
     // block it like any other write.
     n.startsWith('resolve_') ||
+    // `schedule_reminder` persists a reminder or a recurring Routine. The
+    // claim-check's own copy of this predicate listed `schedule_` and this one
+    // did not — two predicates for one question, drifted (found in the 3.67.1
+    // review). There is now one: `claimCheck.isWriteTool` delegates here.
+    n.startsWith('schedule_') ||
     // `sync_calendar` creates Dagatal events from Outlook — a write like any
     // other, and one sandbox mode must block with the rest.
     n.startsWith('sync_') ||

@@ -10,6 +10,9 @@
  * `fixedProjectId` embeds the register scoped to one project (ProjectDetail "Samræming" tab).
  */
 
+import { useProjectVisibility } from '../store/useProjectVisibilityStore';
+import { partitionByProjectVisibility } from '../lib/projectVisibility';
+import { ParkedProjectsNotice, useProjectOptionLabel } from '../components/project/ParkedProjectsNotice';
 import { useState, useEffect, useCallback, Fragment } from 'react';
 import {
   Plus, Edit2, Trash2, Download, Printer, GitMerge, Flag, Sparkles, CheckCircle2, ArrowRight, Link2, X,
@@ -334,7 +337,16 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
     ...interfaces.flatMap(i => [i.providerLabel, i.consumerLabel]).filter(Boolean),
   ]));
 
-  const filteredInterfaces = interfaces.filter(i => {
+  const { parked, showParked } = useProjectVisibility(projects);
+  const projectOptionLabel = useProjectOptionLabel();
+  const visibility = partitionByProjectVisibility(interfaces, (row) => row.projectId, parked, { showParked, explicitProjectId: fixedProjectId || projectFilter });
+  const inView = visibility.visible;
+
+  // Gates follow the same rule, so the all-projects gate row does not list a
+  // closed job's milestones either.
+  const gatesInView = partitionByProjectVisibility(milestones, (g) => g.projectId, parked, { showParked, explicitProjectId: fixedProjectId || projectFilter }).visible;
+
+  const filteredInterfaces = inView.filter(i => {
     if (projectFilter !== 'all' && i.projectId !== projectFilter) return false;
     if (statusFilter !== 'all' && i.status !== statusFilter) return false;
     if (search) {
@@ -354,7 +366,7 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
   const yellowCount = filteredInterfaces.filter(i => ragFor(i).status === 'yellow').length;
   const visibleGates = (projectFilter !== 'all' || fixedProjectId)
     ? gatesFor(activeProjectId)
-    : [...milestones].sort((a, b) => a.sequence - b.sequence);
+    : [...gatesInView].sort((a, b) => a.sequence - b.sequence);
   const nextGate = visibleGates
     .filter(g => g.status !== 'passed' && g.status !== 'closed' && g.targetDate)
     .sort((a, b) => (a.targetDate! - b.targetDate!))[0];
@@ -629,7 +641,7 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
             <SelectTrigger className="w-56"><SelectValue placeholder="Öll verkefni" /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">Öll verkefni</SelectItem>
-              {projects.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+              {projects.map(p => <SelectItem key={p.id} value={p.id}>{projectOptionLabel(p)}</SelectItem>)}
             </SelectContent>
           </Select>
         )}
@@ -642,6 +654,8 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
         </Select>
         <Input placeholder="Leita…" value={search} onChange={e => setSearch(e.target.value)} className="w-56" />
       </div>
+
+      <ParkedProjectsNotice hiddenCount={visibility.hiddenCount} hasParked={parked.size > 0} />
 
       {/* Readiness heatmap (single project only — disciplines & gates are project-scoped) */}
       {activeProjectId && (

@@ -35,12 +35,13 @@
  *
  * FAIL-SAFE DIRECTION, DELIBERATELY CHOSEN
  *
- * An UNKNOWN lifecycle value reads as **Active**, and an unknown status reads as
- * **open** (the same asymmetry as `taskStatus.ts` / `riskStatus.ts`: losing a
- * project off Atlas's board is worse than managing one extra). The opposite
- * default would mean a typo written straight into the column, or a future
- * vocabulary this build does not know, silently switches Atlas off for a live
- * project and says nothing.
+ * An absent/empty lifecycle reads as **Active** (the column's NOT NULL default
+ * and the v38 migration's own contract). An UNRECOGNISED value reads as
+ * **unknown** and FAILS CLOSED — readable, badged, never managed — because this
+ * is an authority boundary, not a display predicate (see `parseProjectLifecycle`
+ * for why 3.66.1 reversed the original "unknown is Active" rule). An unknown
+ * STATUS still reads as open, the `taskStatus.ts` asymmetry, because status is
+ * descriptive and grants nothing on its own.
  *
  * READING IS NEVER GATED. A frozen or closed project stays fully readable — its
  * registers, its correspondence, its history — because "Atlas must not manage
@@ -336,6 +337,28 @@ export function blockProjectMutation(
     content: lifecycleRefusal(authority.reason, projectName),
     metadata: { notApplied: true },
   };
+}
+
+/**
+ * Why a proposal raised while the project was manageable may no longer apply.
+ *
+ * Written into the proposal's history when it expires, so it must be TRUE: an
+ * unrecognised lifecycle used to be reported as "archived, completed or
+ * cancelled", a state the user never set.
+ */
+export function lifecycleExpiryReason(reason: string): string {
+  switch (reason) {
+    case 'frozen':
+      return 'the project was frozen after this was proposed';
+    case 'closed':
+      return 'the project was closed after this was proposed';
+    case 'unknown':
+      return "the project's lifecycle state is unrecognised, so Atlas may not change it";
+    case 'finished':
+      return 'the project was archived, completed or cancelled after this was proposed';
+    default:
+      return 'the project is not open for Atlas management';
+  }
 }
 
 // ── Presentation ─────────────────────────────────────────────────────────────

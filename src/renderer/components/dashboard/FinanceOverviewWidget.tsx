@@ -10,6 +10,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { DollarSign, TrendingUp, TrendingDown, AlertTriangle, Loader2 } from 'lucide-react';
 import type { FinanceRowSummary, Project } from '@/shared/types';
 import { tauriAdapter } from '../../lib/tauriAdapter';
+import { visibleProjects } from '../../lib/projectVisibility';
+import { useProjectVisibilityStore } from '../../store/useProjectVisibilityStore';
 
 // Safe division helper
 function safeDivide(a: number, b: number): number {
@@ -34,6 +36,7 @@ interface FinanceOverviewWidgetProps {
 
 export function FinanceOverviewWidget({ projectId }: FinanceOverviewWidgetProps) {
     const { t } = useTranslation(['dashboard']);
+    const showParked = useProjectVisibilityStore((s) => s.showParked);
     const [loading, setLoading] = useState(true);
     const [summary, setSummary] = useState<FinanceRowSummary | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -48,22 +51,19 @@ export function FinanceOverviewWidget({ projectId }: FinanceOverviewWidgetProps)
             if (projectId) {
                 summaryData = await tauriAdapter.invoke<any>('discipline:get_summary', { projectId }) || null;
             } else {
-                // Get all projects and aggregate finance data
-                const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined) || [];
-
-                // Load finance for each project and aggregate
+                // Every VISIBLE project (frozen/closed are set aside with the
+                // app-wide switch), read in parallel rather than one sequential
+                // IPC round trip per project. A project that fails is skipped.
+                const allProjects = await tauriAdapter.invoke<Project[]>('project:list', undefined) || [];
+                const projects = visibleProjects(allProjects, { showParked }).visible;
+                const settled = await Promise.allSettled(
+                    projects.map((project) => tauriAdapter.invoke<any>('discipline:get_summary', { projectId: project.id })),
+                );
                 const allSummaries: FinanceRowSummary[] = [];
-                for (const project of projects) {
-                    try {
-                        const projSummary = await tauriAdapter.invoke<any>('discipline:get_summary', { projectId: project.id });
-                        if (projSummary) {
-                            allSummaries.push(projSummary);
-                        }
-                    } catch (e) {
-                        // Skip projects that fail
-                        console.warn(`Failed to load finance for project ${project.id}:`, e);
-                    }
-                }
+                settled.forEach((r, i) => {
+                    if (r.status === 'fulfilled' && r.value) allSummaries.push(r.value);
+                    else if (r.status === 'rejected') console.warn(`Failed to load finance for project ${projects[i].id}:`, r.reason);
+                });
 
                 // Aggregate
                 if (allSummaries.length > 0) {
@@ -100,7 +100,7 @@ export function FinanceOverviewWidget({ projectId }: FinanceOverviewWidgetProps)
         } finally {
             setLoading(false);
         }
-    }, [projectId, t]);
+    }, [projectId, t, showParked]);
 
     useEffect(() => {
         loadSummary();

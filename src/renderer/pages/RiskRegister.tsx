@@ -3,6 +3,9 @@
  * Risks are persisted to SQLite via risk:create/list/update/delete IPC.
  */
 
+import { useProjectVisibility } from '../store/useProjectVisibilityStore';
+import { partitionByProjectVisibility } from '../lib/projectVisibility';
+import { ParkedProjectsNotice, useProjectOptionLabel } from '../components/project/ParkedProjectsNotice';
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { printHtmlReport, downloadCSV } from '../lib/exportUtils';
@@ -416,7 +419,12 @@ export function RiskRegister({ projectId }: Props) {
     toastSuccess(t('registers:riskRemoved'));
   };
 
-  const filtered = risks.filter((r) =>
+  const { parked, showParked } = useProjectVisibility(projects);
+  const projectOptionLabel = useProjectOptionLabel();
+  const visibility = partitionByProjectVisibility(risks, (row) => row.projectId, parked, { showParked, explicitProjectId: projectId || selectedProject });
+  const inView = visibility.visible;
+
+  const filtered = inView.filter((r) =>
     filterStatus === 'all' ? true : r.status === filterStatus
   );
 
@@ -495,10 +503,10 @@ export function RiskRegister({ projectId }: Props) {
   };
 
   const summary = {
-    critical: risks.filter(isCriticalOpenRisk).length,
-    high:     risks.filter(isHighOpenRisk).length,
-    open:     risks.filter(isOpenRisk).length,
-    total:    risks.length,
+    critical: inView.filter(isCriticalOpenRisk).length,
+    high:     inView.filter(isHighOpenRisk).length,
+    open:     inView.filter(isOpenRisk).length,
+    total:    inView.length,
   };
 
   return (
@@ -518,7 +526,7 @@ export function RiskRegister({ projectId }: Props) {
               <SelectTrigger className="h-8 w-44 text-sm"><SelectValue placeholder={t('registers:allProjectsLower')} /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">{t('registers:allProjectsLower')}</SelectItem>
-                {projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+                {projects.map((p) => <SelectItem key={p.id} value={p.id}>{projectOptionLabel(p)}</SelectItem>)}
               </SelectContent>
             </Select>
           )}
@@ -529,15 +537,15 @@ export function RiskRegister({ projectId }: Props) {
               {STATUSES.map((s) => <SelectItem key={s} value={s}>{t(RISK_STATUS_LABEL_KEY[s])}</SelectItem>)}
             </SelectContent>
           </Select>
-          {risks.length > 0 && (<>
+          {inView.length > 0 && (<>
             <Button size="sm" variant="outline" onClick={() => {
-              const ok = exportRisksToCSV(risks, projects.find((p) => p.id === selectedProject)?.name || t('registers:allProjectsLower'), t);
-              if (ok) toastSuccess(risks.length === 1 ? t('registers:exportedRiskCountOne', { n: risks.length }) : t('registers:exportedRiskCountOther', { n: risks.length })); else toastError(t('registers:csvExportFailed'));
+              const ok = exportRisksToCSV(inView, projects.find((p) => p.id === selectedProject)?.name || t('registers:allProjectsLower'), t);
+              if (ok) toastSuccess(inView.length === 1 ? t('registers:exportedRiskCountOne', { n: inView.length }) : t('registers:exportedRiskCountOther', { n: inView.length })); else toastError(t('registers:csvExportFailed'));
             }}>
               <Download className="h-3.5 w-3.5 mr-1" /> CSV
             </Button>
             <Button size="sm" variant="outline" onClick={() => {
-              const ok = printRiskRegister(risks, projects.find((p) => p.id === selectedProject)?.name || t('registers:allProjectsLower'), t);
+              const ok = printRiskRegister(inView, projects.find((p) => p.id === selectedProject)?.name || t('registers:allProjectsLower'), t);
               if (ok) toastSuccess(t('registers:reportSentToPrinter')); else toastError(t('registers:printDialogFailed'));
             }}>
               <Printer className="h-3.5 w-3.5 mr-1" /> {t('registers:printButton')}
@@ -549,8 +557,10 @@ export function RiskRegister({ projectId }: Props) {
         </div>
       </div>
 
+      <ParkedProjectsNotice hiddenCount={visibility.hiddenCount} hasParked={parked.size > 0} />
+
       {/* Summary strip */}
-      {risks.length > 0 && (
+      {inView.length > 0 && (
         <div className="grid grid-cols-4 gap-2 text-center">
           {[
             { label: t('common:total'), value: summary.total, color: 'text-foreground' },

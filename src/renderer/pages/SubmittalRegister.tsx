@@ -3,6 +3,9 @@
  * Submittals are persisted to SQLite project_submittals via submittal:create/list/update/delete IPC.
  */
 
+import { useProjectVisibility } from '../store/useProjectVisibilityStore';
+import { partitionByProjectVisibility } from '../lib/projectVisibility';
+import { ParkedProjectsNotice, useProjectOptionLabel } from '../components/project/ParkedProjectsNotice';
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { downloadCSV, printHtmlReport } from '../lib/exportUtils';
@@ -211,7 +214,12 @@ export function SubmittalRegister({ projectId: fixedProjectId }: Props = {}) {
     return () => window.removeEventListener(DATA_CHANGED_EVENT, handler);
   }, [loadData]);
 
-  const filtered = submittals.filter(s => {
+  const { parked, showParked } = useProjectVisibility(projects);
+  const projectOptionLabel = useProjectOptionLabel();
+  const visibility = partitionByProjectVisibility(submittals, (row) => row.projectId, parked, { showParked, explicitProjectId: fixedProjectId || projectFilter });
+  const inView = visibility.visible;
+
+  const filtered = inView.filter(s => {
     if (projectFilter !== 'all' && s.projectId !== projectFilter) return false;
     if (statusFilter !== 'all' && s.status !== statusFilter) return false;
     if (search) {
@@ -224,7 +232,7 @@ export function SubmittalRegister({ projectId: fixedProjectId }: Props = {}) {
     return true;
   });
 
-  const overdueCount = submittals.filter(isOverdue).length;
+  const overdueCount = inView.filter(isOverdue).length;
 
   const handleCreate = async (data: Partial<Submittal>) => {
     try {
@@ -329,9 +337,9 @@ ${filtered.map(s => `<tr>
       {/* Stats */}
       <div className="grid grid-cols-4 gap-3">
         {[
-          { label: t('common:total'), value: submittals.length, cls: '' },
-          { label: t('registers:pendingReviewLabel'), value: submittals.filter(s => ['submitted','under_review'].includes(s.status)).length, cls: 'border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30' },
-          { label: t('registers:submittalStatusApproved'), value: submittals.filter(s => s.status.startsWith('approved')).length, cls: 'border-green-300 bg-green-50 dark:border-green-800 dark:bg-green-950/30' },
+          { label: t('common:total'), value: inView.length, cls: '' },
+          { label: t('registers:pendingReviewLabel'), value: inView.filter(s => ['submitted','under_review'].includes(s.status)).length, cls: 'border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30' },
+          { label: t('registers:submittalStatusApproved'), value: inView.filter(s => s.status.startsWith('approved')).length, cls: 'border-green-300 bg-green-50 dark:border-green-800 dark:bg-green-950/30' },
           { label: t('registers:overdue'), value: overdueCount, cls: overdueCount > 0 ? 'border-red-300 bg-red-50 dark:border-red-800 dark:bg-red-950/30' : '' },
         ].map(stat => (
           <div key={stat.label} className={`rounded-lg border p-3 text-center ${stat.cls}`}>
@@ -349,7 +357,7 @@ ${filtered.map(s => `<tr>
             <SelectTrigger className="h-9 w-44"><SelectValue placeholder={t('registers:allProjects')} /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{t('registers:allProjects')}</SelectItem>
-              {projects.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+              {projects.map(p => <SelectItem key={p.id} value={p.id}>{projectOptionLabel(p)}</SelectItem>)}
             </SelectContent>
           </Select>
         )}
@@ -366,12 +374,14 @@ ${filtered.map(s => `<tr>
           </Button>
         )}
         <div className="ml-auto flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">{t('registers:filteredOfTotal', { filtered: filtered.length, total: submittals.length })}</span>
+          <span className="text-xs text-muted-foreground">{t('registers:filteredOfTotal', { filtered: filtered.length, total: inView.length })}</span>
           <Button variant="outline" size="sm" onClick={handleExportCSV} className="gap-1.5"><Download className="h-4 w-4" />CSV</Button>
           <Button variant="outline" size="sm" onClick={handlePrint} className="gap-1.5"><Printer className="h-4 w-4" />{t('registers:printButton')}</Button>
           {fixedProjectId && <Button size="sm" onClick={() => setFormOpen(true)} className="gap-1.5"><Plus className="h-4 w-4" />{t('common:newButton')}</Button>}
         </div>
       </div>
+
+      <ParkedProjectsNotice hiddenCount={visibility.hiddenCount} hasParked={parked.size > 0} />
 
       {/* Table */}
       {loading ? (

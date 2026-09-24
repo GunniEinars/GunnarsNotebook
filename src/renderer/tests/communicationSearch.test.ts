@@ -6,7 +6,7 @@
  *   1. CLUES STAY SEPARATE. A PM's request carries a person, a project
  *      shorthand, a topic and sometimes a date. They reach the query as
  *      SEPARATE criteria — the flattened single string is what missed the real
- *      Harpa email ("the mail says M-hús, the user says m-húsið").
+ *      Hekla email ("the mail says M-hús, the user says m-húsið").
  *   2. DATES. A range becomes epoch bounds that INCLUDE the whole day; an
  *      unusable date is REFUSED rather than silently dropped.
  *   3. THE RECORD FIRST, THE MAILBOX WHEN IT IS NOT ENOUGH — and the result
@@ -58,7 +58,7 @@ const findingRow = () => ({
   kind: 'email',
   timestamp: new Date(2026, 8, 14, 9, 14).getTime(),
   senderName: 'Arkís ehf.',
-  senderEmail: 'birgir@arkis.is',
+  senderEmail: 'jon@example.is',
   subject: 'RE: M-hús, loftræsing í varðveisluhúsi',
   bodyText:
     'We checked the lift pit detail with the structural engineer. Use the arrangement shown on drawing A-402; no additional bars are required.',
@@ -260,5 +260,41 @@ describe('the working focus survives the search', () => {
     // No sessionId in the execution context means no focus write — which is
     // correct: focus is SCOPED to a conversation and must never be global.
     expect(searchCalls.length).toBeGreaterThan(0);
+  });
+
+  it("a search for a DIFFERENT person that finds nothing does not keep the previous person's message", async () => {
+    const appState = new Map<string, string>();
+    const previous = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, args: any) => {
+      if (command === 'appState:get') return appState.get(args.key) ?? null;
+      if (command === 'appState:set') {
+        appState.set(args.key, args.value);
+        return null;
+      }
+      return previous ? previous(command, args) : null;
+    });
+    try {
+      const { toolExecutor } = await import('../lib/toolExecutor');
+      const { loadFocus } = await import('../lib/assistant/workingMemory');
+      const ctx = { sessionId: 'conv-focus' } as any;
+
+      // Turn 1 finds Arkís's message — it becomes the source under discussion.
+      await toolExecutor.execute({ name: 'search_communications', args: { person: 'Arkís', topic: 'lift pit', projectId: PROJECT } } as any, ctx);
+      const first = await loadFocus('conv-focus');
+      expect(first?.communicationId).toBe('comm-1');
+
+      // Turn 2 asks about someone else, and nothing matches.
+      rows = [];
+      await toolExecutor.execute({ name: 'search_communications', args: { person: 'Sólveig', projectId: PROJECT } } as any, ctx);
+      const second = await loadFocus('conv-focus');
+      expect(second?.personName).toBe('Sólveig');
+      // The old pointer must NOT survive under the new person's name.
+      expect(second?.communicationId).toBeUndefined();
+      expect(second?.topic).toBeUndefined();
+      // The project the conversation established is kept.
+      expect(second?.projectId).toBe(PROJECT);
+    } finally {
+      if (previous) invoke.mockImplementation(previous);
+    }
   });
 });

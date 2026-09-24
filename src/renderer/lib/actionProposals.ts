@@ -26,7 +26,7 @@ import { missionEntry, isTerminalMissionStatus, missionTargetLabel } from './aut
 import { recordAtlasActivity } from './atlasActivity';
 import { revalidateCommunicationProposal } from './communications/proposals';
 import { COMMUNICATION_ACTION_LABELS } from './communications/capabilities';
-import { projectAuthority } from './projectLifecycle';
+import { lifecycleExpiryReason, projectAuthority } from './projectLifecycle';
 import type { AtlasActionProposal, ScheduledIntent } from './bindings';
 import type { TaskPriority } from '@/shared/types';
 
@@ -207,15 +207,7 @@ export async function revalidateProposal(
   // rather than a vague "no longer applies".
   const authority = projectAuthority(project);
   if (!authority.canApplyMutation) {
-    return {
-      ok: false,
-      reason:
-        authority.reason === 'frozen'
-          ? 'the project was frozen after this was proposed'
-          : authority.reason === 'closed'
-            ? 'the project was closed after this was proposed'
-            : 'the project was archived, completed or cancelled after this was proposed',
-    };
+    return { ok: false, reason: lifecycleExpiryReason(authority.reason) };
   }
 
   if (proposal.sourceKind === 'communication') {

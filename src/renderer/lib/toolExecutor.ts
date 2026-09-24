@@ -25,6 +25,7 @@ import {
 } from './atlasRuntime/turnPolicy';
 import { isWriteOperationName } from './writePredicate';
 import { blockMutationForProjectId, blockMutationForRow, reportLifecycleDiagnostics } from './projectAuthority';
+import { rowsOnLiveProjects } from './projectVisibility';
 import { manageableProjects, lifecycleOf, isManageableProject, isTerminalProjectStatus } from './projectLifecycle';
 import { validateRecurrenceArgs, nextOccurrence, describeRecurrence } from './autonomousAgent/routineRecurrence';
 import { recordAiCreation } from '../store/useAiAuditStore';
@@ -4182,6 +4183,12 @@ Generate the intelligence report.`;
 
         case 'analyze_and_create_tasks': {
           const { projectId, criteria, maxTasks = 5 } = toolCall.args;
+          // Creates task rows straight through `task:create`, so the central
+          // lifecycle gate (register-named tools only) never saw it: on a Frozen
+          // or Closed project this generated and wrote tasks (found in the
+          // 3.67.1 review). Refused here, before a model call is spent.
+          const actLifecycle = await blockMutationForProjectId(projectId);
+          if (actLifecycle) return { content: actLifecycle.content, metadata: actLifecycle.metadata };
 
           // 1. Fetch Project Context
           const context = await tauriAdapter.invoke<any>('ai:getProjectContext', projectId);
@@ -5713,7 +5720,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // The read-only mailbox sense, made GOAL-DIRECTED (v3.67.0).
           //
           // The old handler ran ONE criteria set over ONE window and reported
-          // "nothing matched" when it missed — which is how the real Harpa email
+          // "nothing matched" when it missed — which is how the real Hekla email
           // was never found. `progressiveCommunicationSearch` resolves the
           // person, the project (definite-article fold included), searches the
           // ledger with each clue as its own criterion, then walks the provider
@@ -5852,16 +5859,25 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             const resolvedProjectId =
               scProjectId ?? (scOutcome.resolvedProjects.length === 1 ? scOutcome.resolvedProjects[0].id : undefined);
             const resolvedProjectName = scOutcome.resolvedProjects.find((p) => p.id === resolvedProjectId)?.name;
+            // The project MERGES (undefined keeps it): a person search must not
+            // erase the project the conversation established. But the PERSON,
+            // the TOPIC and the MESSAGE POINTER are this search's own answer and
+            // REPLACE ('' clears). Merging them let a search for a different
+            // person that found nothing keep the previous person's message as
+            // "the source under discussion" — so "Þarf ég að svara henni?" was
+            // answered from someone else's email (found in the 3.67.1 review).
+            const scNewPerson = scClues.person ? String(scClues.person) : undefined;
+            const scPersonName = scOutcome.resolvedPerson?.name ?? scNewPerson;
             await rememberFocus(scConversationId, {
               projectId: resolvedProjectId,
               projectName: resolvedProjectName,
-              personName: scOutcome.resolvedPerson?.name ?? (scClues.person ? String(scClues.person) : undefined),
-              personContactId: scOutcome.resolvedPerson?.contactId,
-              personEmail: scOutcome.resolvedPerson?.email,
-              topic: scClues.topic ?? scClues.subject,
-              communicationId: topIsCanonical ? String(topCandidate.id) : undefined,
-              communicationSubject: topIsCanonical ? String(topCandidate.subject ?? '') : undefined,
-              communicationThreadId: topIsCanonical ? String(topCandidate.threadId ?? '') : undefined,
+              personName: scPersonName,
+              personContactId: scPersonName ? (scOutcome.resolvedPerson?.contactId ?? '') : undefined,
+              personEmail: scPersonName ? (scOutcome.resolvedPerson?.email ?? '') : undefined,
+              topic: scClues.topic ?? scClues.subject ?? (scPersonName ? '' : undefined),
+              communicationId: topIsCanonical ? String(topCandidate.id) : '',
+              communicationSubject: topIsCanonical ? String(topCandidate.subject ?? '') : '',
+              communicationThreadId: topIsCanonical ? String(topCandidate.threadId ?? '') : '',
               source: 'search',
             });
           }
@@ -6304,6 +6320,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
 
           const mProjRes = await resolveTargetProject(mArgs, context);
           if (mProjRes.kind !== 'resolved') return projectResolutionError(mProjRes);
+          // A Mission IS project management. Arming one on a Frozen/Closed
+          // project would start what the lifecycle says to leave alone (it would
+          // then sit deferred, looking like live responsibility). Checked on the
+          // RESOLVED id — the central gate only sees register-named tools.
+          const mLifecycle = await blockMutationForProjectId(mProjRes.id);
+          if (mLifecycle) return { content: mLifecycle.content, metadata: mLifecycle.metadata };
 
           const missionTarget = await resolveWatchedEntity(
             missionDef.targetType,
@@ -6381,6 +6403,9 @@ Analyze the current project state and suggest concrete, actionable tasks to move
 
           const wProjRes = await resolveTargetProject(wArgs, context);
           if (wProjRes.kind !== 'resolved') return projectResolutionError(wProjRes);
+          // Same rule as `create_mission`: a standing watch is management.
+          const wLifecycle = await blockMutationForProjectId(wProjRes.id);
+          if (wLifecycle) return { content: wLifecycle.content, metadata: wLifecycle.metadata };
 
           const watched = await resolveWatchedEntity(entry.entityType, String(wArgs.entityName ?? ''), wProjRes.id);
           if (!watched.ok) return { content: watched.message, metadata: { notApplied: true } };
@@ -6866,12 +6891,16 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // project must never be chosen — `status === 'active'` alone would
           // have selected one.
           const activeProjects = manageableProjects(allProjects);
-          const allTasks = (await tauriAdapter.invoke<any>('task:list', {})) || [];
-          const todayEvents =
+          // A plan is PROACTIVE: a frozen or closed project's work is not on it.
+          const allTasks = rowsOnLiveProjects((await tauriAdapter.invoke<any>('task:list', {})) || [], (t: any) => t.projectId, allProjects);
+          const todayEvents = rowsOnLiveProjects(
             (await tauriAdapter.invoke<any>('event:list', {
               startDate: today.setHours(0, 0, 0, 0),
               endDate: weekEnd.getTime(),
-            })) || [];
+            })) || [],
+            (e: any) => e.projectId,
+            allProjects,
+          );
 
           const now = Date.now();
           const overdueTasks = allTasks.filter(

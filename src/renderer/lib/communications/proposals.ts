@@ -29,7 +29,7 @@ import { tauriAdapter } from '../tauriAdapter';
 import { recordAtlasActivity } from '../atlasActivity';
 import { isAwaitingResponse } from '../rfiStatus';
 import { isTerminalStatus } from '../taskStatus';
-import { projectAuthority } from '../projectLifecycle';
+import { lifecycleExpiryReason, projectAuthority } from '../projectLifecycle';
 import type { AtlasActionProposal } from '../bindings';
 import type { CommunicationActionType } from './capabilities';
 import type { EntityType } from './types';
@@ -264,15 +264,7 @@ export async function revalidateCommunicationProposal(
   // whole reason `projectAuthority` is a module rather than a line of code.
   const authority = projectAuthority(project);
   if (!authority.canApplyMutation) {
-    return {
-      ok: false,
-      reason:
-        authority.reason === 'frozen'
-          ? 'the project was frozen after this was proposed'
-          : authority.reason === 'closed'
-            ? 'the project was closed after this was proposed'
-            : 'the project was archived, completed or cancelled after this was proposed',
-    };
+    return { ok: false, reason: lifecycleExpiryReason(authority.reason) };
   }
 
   let args: Record<string, any> = {};

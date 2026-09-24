@@ -177,7 +177,7 @@ Two tables, and they are the only new persistence of the 3.67.0 assistant-memory
 duplicates the canonical world:
 
 - **`assistant_open_loops`** — an unresolved obligation no register already represents ("waiting
-  for Harpa to confirm", "Gunnar must answer by Friday"). `dedupe_key` is UNIQUE and occurrence
+  for Hekla to confirm", "Gunnar must answer by Friday"). `dedupe_key` is UNIQUE and occurrence
   scoped (`project|kind|communication`), so re-analysing the same message re-asserts ONE row; a
   terminal row is never reopened by an evidence refresh. `kind` and `state` are validated against
   the const vocabularies in the module — an unknown value is REFUSED, the `resolveStatus` rule.

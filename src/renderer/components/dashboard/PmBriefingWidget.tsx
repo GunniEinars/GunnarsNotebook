@@ -16,6 +16,8 @@
  */
 
 import { useEffect, useState, useCallback } from 'react';
+import { useProjectVisibilityStore } from '../../store/useProjectVisibilityStore';
+import { parkedProjectIds, partitionByProjectVisibility } from '../../lib/projectVisibility';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Clock, Ban, CalendarDays, CheckCircle2, HelpCircle, Send, Layers, Sparkles, ShieldAlert, FileWarning } from 'lucide-react';
@@ -45,7 +47,7 @@ interface BriefingData {
   extractedDeadlines: Array<{ title: string; date: string; daysAway: number }>;
 }
 
-async function fetchBriefingData(): Promise<BriefingData> {
+async function fetchBriefingData(showParked: boolean): Promise<BriefingData> {
   const todayMidnight = new Date();
   todayMidnight.setHours(0, 0, 0, 0);
   const todayEnd = new Date();
@@ -66,7 +68,21 @@ async function fetchBriefingData(): Promise<BriefingData> {
     tauriAdapter.invoke<any[]>('transmittal:list', {}).catch(() => [] as any[]),
   ]);
 
-  const openTasks = (tasks || []).filter((t) => isOpenTask(t));
+  // A frozen or closed project's overdue work must not keep this briefing
+  // lit — the same rule the registers apply, and the same app-wide switch.
+  const parked = parkedProjectIds(projects || []);
+  const inView = <T,>(rows: T[] | null | undefined, projectIdOf: (row: T) => string | null | undefined): T[] =>
+    partitionByProjectVisibility(rows ?? [], projectIdOf, parked, { showParked }).visible;
+  const tasksInView = inView(tasks, (t) => t.projectId);
+  const eventsInView = inView(events, (e: any) => e.projectId);
+  const rfisInView = inView(rfis, (r: any) => r.projectId ?? r.project_id);
+  const risksInView = inView(allRisks, (r: any) => r.projectId ?? r.project_id);
+  const submittalsInView = inView(allSubmittals, (s: any) => s.projectId ?? s.project_id);
+  const transmittalsInView = inView(allTransmittals, (t: any) => t.projectId ?? t.project_id);
+  const sessionsInView = inView(scaffoldSessions, (s: any) => s.project_id ?? s.projectId);
+  const projectsInView = inView(projects, (p: any) => p.id);
+
+  const openTasks = tasksInView.filter((t) => isOpenTask(t));
   const now = new Date();
   now.setHours(0, 0, 0, 0);
 
@@ -83,25 +99,25 @@ async function fetchBriefingData(): Promise<BriefingData> {
   const blocked = openTasks.filter((t) => t.status === 'blocked');
 
   // Was a hand-rolled copy of the open set; now shared so it cannot drift.
-  const overdueRfis = (rfis || []).filter((r: any) =>
+  const overdueRfis = rfisInView.filter((r: any) =>
     isOverdueRfi(r)
   ).length;
 
-  const criticalRisks = (allRisks || []).filter(isCriticalOpenRisk).length;
+  const criticalRisks = risksInView.filter(isCriticalOpenRisk).length;
 
-  const overdueSubmittals = (allSubmittals || []).filter((s: any) => {
+  const overdueSubmittals = submittalsInView.filter((s: any) => {
     const due = s.due_date ?? s.dueDate;
     return isOverdueSubmittal({ ...s, dueDate: due });
   }).length;
 
-  const staleTransmittals = (allTransmittals || []).filter((t: any) =>
+  const staleTransmittals = transmittalsInView.filter((t: any) =>
     t.status === 'sent' && t.sentDate && t.sentDate < staleThreshold
   ).length;
 
   // ── Scaffold sessions awaiting review ────────────────────────────────
   const pendingScaffolds: BriefingData['pendingScaffolds'] = [];
   const projectMap = new Map((projects || []).map((p: any) => [p.id, p.name]));
-  for (const session of (scaffoldSessions || [])) {
+  for (const session of sessionsInView) {
     if (session.status === 'reviewing') {
       const itemCount = session.pending_items
         ? (typeof session.pending_items === 'string' ? JSON.parse(session.pending_items) : session.pending_items).length
@@ -117,7 +133,7 @@ async function fetchBriefingData(): Promise<BriefingData> {
 
   // ── Phase progress from Living Brief ──────────────────────────────────
   const phaseAlerts: BriefingData['phaseAlerts'] = [];
-  for (const project of (projects || [])) {
+  for (const project of projectsInView) {
     try {
       const brief = getProjectBrief(project.id);
       if (brief) {
@@ -160,7 +176,7 @@ async function fetchBriefingData(): Promise<BriefingData> {
     overdue,
     dueToday,
     blocked,
-    todayEvents: (events || []).slice(0, 5).map((e: any) => ({
+    todayEvents: eventsInView.slice(0, 5).map((e: any) => ({
       id: e.id,
       title: e.title,
       startTime: e.startTime,
@@ -193,11 +209,12 @@ export function PmBriefingWidget() {
   });
   const [loaded, setLoaded] = useState(false);
 
+  const showParked = useProjectVisibilityStore((s) => s.showParked);
   const refresh = useCallback(async () => {
-    const result = await fetchBriefingData();
+    const result = await fetchBriefingData(showParked);
     setData(result);
     setLoaded(true);
-  }, []);
+  }, [showParked]);
 
   useEffect(() => {
     refresh();

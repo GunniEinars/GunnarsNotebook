@@ -46,6 +46,9 @@ import { useToast } from '../components/ui/toast';
 import { HandoverDialog } from '../components/project/HandoverDialog';
 import { MorningBriefBanner } from '../components/ai/MorningBriefBanner';
 import { MorningBriefingCard } from '../components/dashboard/MorningBriefingCard';
+import { ParkedProjectsNotice } from '../components/project/ParkedProjectsNotice';
+import { useProjectVisibilityStore } from '../store/useProjectVisibilityStore';
+import { parkedProjectIds, partitionByProjectVisibility, visibleProjects } from '../lib/projectVisibility';
 import { ProjectIntelligencePanel } from '../components/communications/ProjectIntelligencePanel';
 import { useProjectHealthStore } from '../store/useProjectHealthStore';
 import { cn } from '@/shared/utils/cn';
@@ -92,6 +95,10 @@ export function Dashboard() {
   const [allProjects, setAllProjects] = useState<Project[]>([]);
   const [upcomingTasks, setUpcomingTasks] = useState<Task[]>([]);
   const [allTasks, setAllTasks] = useState<Task[]>([]);
+  // Frozen/closed projects are set aside from every dashboard number and list,
+  // exactly as on the pages those numbers link to.
+  const showParked = useProjectVisibilityStore((s) => s.showParked);
+  const [parkedHidden, setParkedHidden] = useState({ count: 0, hasParked: false });
     const [loading, setLoading] = useState(true);
     /**
      * First-paint gate only — see ProjectDetail's equivalent comment.
@@ -112,11 +119,21 @@ export function Dashboard() {
   const loadDashboardData = async () => {
     try {
       setLoading(true);
-      const [projects, tasksList, rfis] = await Promise.all([
+      const [allProjectRows, allTaskRows, allRfiRows] = await Promise.all([
         tauriAdapter.invoke<Project[]>('project:list', undefined),
         tauriAdapter.invoke<Task[]>('task:list', {}),
         tauriAdapter.invoke<any[]>('rfi:list', {}).catch(() => [] as any[]),
       ]);
+      // Read at load time (this loader is a plain closure); flipping the switch
+      // re-runs it through the effect below.
+      const visibilityOptions = { showParked: useProjectVisibilityStore.getState().showParked };
+      const parked = parkedProjectIds(allProjectRows || []);
+      const projects = visibleProjects(allProjectRows || [], visibilityOptions).visible;
+      const taskVisibility = partitionByProjectVisibility(allTaskRows || [], (task) => task.projectId, parked, visibilityOptions);
+      const rfiVisibility = partitionByProjectVisibility(allRfiRows || [], (r: any) => r.projectId, parked, visibilityOptions);
+      const tasksList = taskVisibility.visible;
+      const rfis = rfiVisibility.visible;
+      setParkedHidden({ count: taskVisibility.hiddenCount + rfiVisibility.hiddenCount, hasParked: parked.size > 0 });
 
       setAllProjects(projects || []);
       setAllTasks(tasksList || []);
@@ -173,6 +190,16 @@ export function Dashboard() {
     return () => window.removeEventListener(DATA_CHANGED_EVENT, handleDataChange as EventListener);
   }, [handleDataChange]);
 
+  // The app-wide "show frozen and closed projects" switch changes every number.
+  const firstVisibilityRun = useRef(true);
+  useEffect(() => {
+    if (firstVisibilityRun.current) {
+      firstVisibilityRun.current = false;
+      return;
+    }
+    loadDashboardData();
+  }, [showParked]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (loading && !hasLoadedRef.current) {
     return (
       <div role="status" aria-live="polite" className="flex items-center justify-center p-12">
@@ -208,6 +235,8 @@ export function Dashboard() {
           changed, and what Atlas has already proposed. Counted from real rows —
           no score, no synthesised judgement. */}
       <MorningBriefingCard />
+
+      <ParkedProjectsNotice hiddenCount={parkedHidden.count} hasParked={parkedHidden.hasParked} />
 
       {/* ── Header ── */}
       <div className="flex justify-between items-start">

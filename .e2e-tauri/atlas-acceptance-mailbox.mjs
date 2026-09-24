@@ -1,5 +1,5 @@
 /**
- * ATLAS 3.67.0 — the REAL Harpa acceptance (release Part X / AV).
+ * ATLAS — the REAL mailbox acceptance (3.67.0 release Part X / AV).
  *
  * Drives the FINAL BUILT application, on this machine's REAL Outlook mailbox
  * (through the app's own read-only COM reader) and the REAL configured cloud
@@ -7,18 +7,26 @@
  * lives in %APPDATA%, so a DB COPY decrypts it — the same machine, the same
  * configuration, and the live database is never touched).
  *
- * The exact request, with NO date given:
+ * The request is a REAL one about a REAL message in this mailbox, so it is NOT
+ * committed: it names a colleague and a live correspondence subject. Supply it
+ * through the environment (3.67.1 privacy sweep — the first version hardcoded it):
  *
- *   "Harpa Steinunn sendi mér email varðandi m-húsið og brunahólfun í kjallara.
- *    Hvað þarf ég að vita?"
+ *   GNN_ACCEPT_REQUEST   the first turn, exactly as a PM would type it, with NO
+ *                        date (e.g. "<name> sendi mér email varðandi m-húsið og
+ *                        <efni>. Hvað þarf ég að vita?")
+ *   GNN_ACCEPT_PERSON    a token of the sender's name the reply and the ingested
+ *                        row must carry (lower-case)
+ *   GNN_ACCEPT_TOPIC     comma-separated tokens, any one of which shows the reply
+ *                        found the SUBJECT MATTER (lower-case)
+ *   GNN_ACCEPT_PROJECT   the canonical project's name (default: Menningarhús)
  *
  * …then the follow-ups the release asks for, in order.
  *
  * WHAT IS ASSERTED, AND WHY IT IS THE RIGHT ASSERTION
  *
- *   • The reply NAMES Harpa and the topic/project (loose on wording, strict on
- *     substance — a model may phrase "brunahólfun í kjallara" as it likes, but
- *     it must have found HER and the SUBJECT MATTER).
+ *   • The reply NAMES the person and the topic/project (loose on wording, strict
+ *     on substance — a model may phrase the topic as it likes, but it must have
+ *     found the PERSON and the SUBJECT MATTER).
  *   • The message is INGESTED, exactly once, with the provider identity of the
  *     real mail (asserted by count plus a stable externalId).
  *   • The follow-ups re-USE the communication: no second row, no duplicate.
@@ -29,8 +37,8 @@
  * counts, booleans and ids. Full reply texts are written to a TEMP report file
  * for local inspection only and are never committed.
  *
- * Run:  node .e2e-tauri/atlas-acceptance-harpa.mjs
- *       node .e2e-tauri/atlas-acceptance-harpa.mjs --db <copied.db>   (skip the copy)
+ * Run:  node .e2e-tauri/atlas-acceptance-mailbox.mjs
+ *       node .e2e-tauri/atlas-acceptance-mailbox.mjs --db <copied.db>   (skip the copy)
  */
 
 import { spawn, execSync } from 'node:child_process';
@@ -51,20 +59,22 @@ const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH || join(os.homedir(), '.cargo
 
 const REAL_DB = join(os.homedir(), 'AppData', 'Roaming', 'com.gunnar.notebook', 'database', 'gunnars.db');
 const argDb = process.argv.indexOf('--db');
-const WORK_DB = argDb > -1 ? process.argv[argDb + 1] : join(os.tmpdir(), `gn_acceptance_harpa_${process.pid}.db`);
-const REPORT_PATH = join(os.tmpdir(), `gn_acceptance_harpa_report_${process.pid}.json`);
+const WORK_DB = argDb > -1 ? process.argv[argDb + 1] : join(os.tmpdir(), `gn_acceptance_mailbox_${process.pid}.db`);
+const REPORT_PATH = join(os.tmpdir(), `gn_acceptance_mailbox_report_${process.pid}.json`);
+
+const REQUEST = (process.env.GNN_ACCEPT_REQUEST ?? '').trim();
+const PERSON = (process.env.GNN_ACCEPT_PERSON ?? '').trim().toLowerCase();
+const TOPIC = (process.env.GNN_ACCEPT_TOPIC ?? '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+const PROJECT_NAME = (process.env.GNN_ACCEPT_PROJECT ?? 'Menningarhús').trim();
 
 const TD_PORT = 4444;
 const NATIVE_PORT = 4445;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// The real request, exactly as the release specifies it.
+// The real request comes from the environment (see the header).
 const TURNS = [
-  {
-    id: 'harpa',
-    text: 'Harpa Steinunn sendi mér email varðandi m-húsið og brunahólfun í kjallara. Hvað þarf ég að vita?',
-  },
+  { id: 'request', text: REQUEST },
   { id: 'answer-her', text: 'Þarf ég að svara henni?' },
   { id: 'deadline', text: 'Var einhver deadline?' },
   { id: 'open-matter', text: 'Tengist þetta einhverju opnu máli hjá okkur?' },
@@ -77,6 +87,7 @@ function preflight() {
   if (!existsSync(APP_EXE)) missing.push(`app exe: ${APP_EXE} (run build.ps1 first)`);
   if (!existsSync(TAURI_DRIVER)) missing.push(`tauri-driver: ${TAURI_DRIVER}`);
   if (!existsSync(REAL_DB) && argDb === -1) missing.push(`real database: ${REAL_DB}`);
+  if (!REQUEST || !PERSON || TOPIC.length === 0) missing.push('GNN_ACCEPT_REQUEST, GNN_ACCEPT_PERSON and GNN_ACCEPT_TOPIC (the real request is never committed)');
   if (missing.length) {
     console.error('[acceptance] Missing prerequisites:\n  - ' + missing.join('\n  - '));
     process.exit(2);
@@ -236,6 +247,10 @@ async function main() {
     await sleep(2500);
     const caps = new Capabilities();
     caps.set('tauri:options', { application: APP_EXE });
+    // The search logs privacy-safe timings (ms and counts only) to the console;
+    // capturing the browser log is how this run reports WHERE the time went.
+    caps.set('ms:loggingPrefs', { browser: 'ALL' });
+    caps.set('goog:loggingPrefs', { browser: 'ALL' });
     caps.setBrowserName('wry');
     driver = await new Builder()
       .withCapabilities(caps)
@@ -252,7 +267,7 @@ async function main() {
     await sleep(4000);
 
     const projects = await invoke(driver, 'project_list', {});
-    const menningarhus = (projects ?? []).find((p) => String(p.name ?? '').includes('Menningarhús'));
+    const menningarhus = (projects ?? []).find((p) => String(p.name ?? '').includes(PROJECT_NAME));
     assert('the canonical project exists in the copied database', !!menningarhus,
       menningarhus ? String(menningarhus.projectNr) : 'not found');
 
@@ -272,12 +287,12 @@ async function main() {
       report.replyTexts.push({ id: turn.id, reply });
 
       const lower = reply.toLowerCase();
-      if (turn.id === 'harpa') {
-        assert('turn 1 names Harpa', lower.includes('harpa'));
+      if (turn.id === 'request') {
+        assert('turn 1 names the person', lower.includes(PERSON));
         assert(
           'turn 1 identifies the subject matter or the project',
-          lower.includes('brunahólf') || lower.includes('kjallara') || lower.includes('m-hús') ||
-            lower.includes('m hús') || lower.includes('menningarhús'),
+          TOPIC.some((token) => lower.includes(token)) || lower.includes('m-hús') ||
+            lower.includes('m hús') || lower.includes(PROJECT_NAME.toLowerCase()),
         );
         assert('turn 1 is not an empty answer', reply.trim().length > 40, `${reply.length} chars`);
       } else {
@@ -289,18 +304,18 @@ async function main() {
       report.turns[report.turns.length - 1].newCommunications = newRows.length;
       report.turns[report.turns.length - 1].loopsLive = after.loops.length;
 
-      if (turn.id === 'harpa') {
+      if (turn.id === 'request') {
         assert('turn 1 ingested the message into the ledger', newRows.length >= 1, `${newRows.length} new row(s)`);
         // The found row must be from the real person the request named.
-        const harpaRow = newRows.find((r) => String(r.senderName ?? '').toLowerCase().includes('harpa'));
-        assert('the ingested message is from Harpa', !!harpaRow);
-        if (harpaRow) {
-          report.foundExternalIdPrefix = String(harpaRow.externalId ?? '').slice(0, 12);
+        const personRow = newRows.find((r) => String(r.senderName ?? '').toLowerCase().includes(PERSON));
+        assert('the ingested message is from the named person', !!personRow);
+        if (personRow) {
+          report.foundExternalIdPrefix = String(personRow.externalId ?? '').slice(0, 12);
         }
         // Working memory: the turn's focus names her and points at the message,
         // which is what makes the follow-ups answerable without re-searching.
         assert('the conversation focus was written', !!after.focus && !!after.focus.updatedAt);
-        assert('the focus names the person', String(after.focus?.personName ?? '').toLowerCase().includes('harpa'));
+        assert('the focus names the person', String(after.focus?.personName ?? '').toLowerCase().includes(PERSON));
         assert('the focus points at the message under discussion', !!after.focus?.communicationId);
       } else if (turn.id === 'answer-her' || turn.id === 'deadline') {
         // DUPLICATION is the failure — the same provider identity stored twice.
@@ -319,20 +334,30 @@ async function main() {
       `rfis ${regsBefore.rfis}→${regsAfter.rfis}, tasks ${regsBefore.tasks}→${regsAfter.tasks}, risks ${regsBefore.risks}→${regsAfter.risks}`);
 
     const final = await ledgerState(driver);
-    const harpaRows = final.communications.filter((c) => String(c.senderName ?? '').toLowerCase().includes('harpa'));
-    assert('each Harpa message exists EXACTLY ONCE after the whole sequence', (() => {
+    const personRows = final.communications.filter((c) => String(c.senderName ?? '').toLowerCase().includes(PERSON));
+    assert("each of the person's messages exists EXACTLY ONCE after the whole sequence", (() => {
       const seen = new Set();
-      for (const row of harpaRows) {
+      for (const row of personRows) {
         const key = String(row.externalId ?? row.id);
         if (seen.has(key)) return false;
         seen.add(key);
       }
       return true;
-    })(), `${harpaRows.length} row(s)`);
-    report.finalHarpaRows = harpaRows.length;
+    })(), `${personRows.length} row(s)`);
+    report.finalPersonRows = personRows.length;
     report.finalCommunications = final.communications.length;
     report.finalLoops = final.loops.length;
 
+    try {
+      const entries = await driver.manage().logs().get('browser');
+      report.searchTimings = entries
+        .map((e) => String(e.message ?? ''))
+        .filter((m) => /Mailbox searched \(progressive\)|answered from the ledger/.test(m))
+        .slice(-6);
+    } catch (e) {
+      report.searchTimings = `unavailable: ${e?.message ?? e}`;
+    }
+    console.log(`[acceptance] search timings: ${JSON.stringify(report.searchTimings)}`);
     report.finishedAt = new Date().toISOString();
     writeFileSync(REPORT_PATH, JSON.stringify(report, null, 2), 'utf8');
     console.log(`[acceptance] report written: ${REPORT_PATH}`);

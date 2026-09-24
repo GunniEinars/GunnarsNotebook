@@ -1,4 +1,4 @@
-﻿import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Archive, PlayCircle, Snowflake, AlertTriangle, Unlock } from 'lucide-react';
 
@@ -56,32 +56,59 @@ export function ProjectLifecycleBadge({ project }: { project: Project }) {
   );
 }
 
+/** The outcome toast, in the past tense — the menu label is an instruction, not a result. */
+const CHANGED_KEY = {
+  freeze: 'project:lifecycleChangedFrozen',
+  close: 'project:lifecycleChangedClosed',
+  reactivate: 'project:lifecycleChangedActive',
+  reopen: 'project:lifecycleChangedActive',
+} as const;
+
 /**
  * The state-change confirmation, with the note the audit trail wants.
  *
+ * ── IT MUST NOT BE RENDERED INSIDE THE MENU ─────────────────────────────────
+ *
+ * This dialog used to be a child of `ProjectLifecycleMenuItems`, i.e. of
+ * `DropdownMenuContent`. Selecting a Radix menu item closes the menu, and a
+ * closed menu UNMOUNTS its content — so the dialog, and the state that opened
+ * it, were torn down with it. Measured in the built app: mounted at +60 ms,
+ * gone at +235 ms (the menu's exit animation), `project_lifecycle_set` never
+ * called. That is the "Frysta verkefni appears and then disappears" report.
+ * Every gate stayed green because the native harness drove the transition
+ * through `invoke()` and never clicked the menu.
+ *
+ * The owner of the menu therefore owns the dialog and renders it as a SIBLING of
+ * the `DropdownMenu` — the pattern the card's Edit and Delete dialogs already
+ * used, which is why those worked. (Inside a `ProjectCard` it must also sit
+ * outside the `<Card>`: React events bubble through the component tree, not the
+ * DOM, so a click in a portalled dialog would otherwise reach the card's own
+ * `onClick` and navigate away mid-confirmation.)
+ *
  * Uses the app's AlertDialog primitive rather than `ConfirmDialog`, because this
- * dialog needs a text field and `window.prompt` returns null in WebView2 — the
- * rule the codebase already learned the hard way. Confirm copy explains the
- * Atlas consequence in plain terms, because "Frozen" alone does not tell a PM
- * what stops happening.
+ * dialog needs a text field and `window.prompt` returns null in WebView2.
  */
-function LifecycleConfirmDialog({
+export function ProjectLifecycleDialog({
   project,
   action,
-  open,
   onOpenChange,
   onChanged,
 }: {
   project: Project;
   action: ProjectLifecycleAction | null;
-  open: boolean;
   onOpenChange: (open: boolean) => void;
-  onChanged?: () => void;
+  /** Receives the CANONICAL row the command returned — never the request. */
+  onChanged?: (updated: Project) => void;
 }) {
   const { t } = useTranslation(['project', 'common']);
   const toast = useToast();
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // A cancelled Freeze must not leave its reason pre-filled in a later Close.
+  useEffect(() => {
+    setNote('');
+  }, [action, project.id]);
 
   if (!action) return null;
 
@@ -114,12 +141,20 @@ function LifecycleConfirmDialog({
   const Icon = meta.icon;
 
   const apply = async () => {
+    const target = lifecycleActionTarget(action);
     setSaving(true);
     try {
-      await ipc.project.setLifecycle(project.id, lifecycleActionTarget(action), {
+      const updated = await ipc.project.setLifecycle(project.id, target, {
         changedBy: 'ui',
         note: note.trim(),
       });
+      // Read-back, not assumption: the command returns the row it wrote, and a
+      // success toast is only earned by a row that actually holds the target.
+      if (!updated || lifecycleOf(updated) !== target) {
+        throw new Error(
+          t('project:lifecycleChangeNotApplied', { state: String(updated?.lifecycle ?? '') }),
+        );
+      }
       // Every list, badge, filter and Atlas surface reads project state through
       // DATA_CHANGED_EVENT; without this the loop would keep running on a
       // project the user just froze until the next manual refresh. Imported
@@ -128,13 +163,21 @@ function LifecycleConfirmDialog({
       void import('../../lib/toolExecutor').then(({ emitDataChanged }) =>
         emitDataChanged({ type: 'project', action: 'update', id: project.id }),
       );
-      toast.success(meta.confirm);
+      toast.success(t(CHANGED_KEY[action]), project.name);
       onOpenChange(false);
-      setNote('');
-      onChanged?.();
+      // The wire row's authority fields, onto the domain row the caller holds.
+      onChanged?.({
+        ...project,
+        lifecycle: updated.lifecycle,
+        lifecycleChangedAt: updated.lifecycleChangedAt,
+        lifecycleChangedBy: updated.lifecycleChangedBy,
+        lifecycleNote: updated.lifecycleNote,
+        updatedAt: updated.updatedAt,
+      });
     } catch (e) {
       // A refused or failed state change must say so — a toast, not a console
       // line, because the user pressed a button and is waiting for an answer.
+      // The dialog stays open so the user can retry or cancel.
       toast.error(t('project:lifecycleChangeFailed'), e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
@@ -142,8 +185,8 @@ function LifecycleConfirmDialog({
   };
 
   return (
-    <AlertDialog open={open} onOpenChange={saving ? undefined : onOpenChange}>
-      <AlertDialogContent>
+    <AlertDialog open onOpenChange={saving ? undefined : onOpenChange}>
+      <AlertDialogContent data-testid="project-lifecycle-dialog">
         <AlertDialogHeader>
           <AlertDialogTitle className="flex items-center gap-2">
             <Icon className="h-4 w-4" aria-hidden="true" />
@@ -180,28 +223,28 @@ function LifecycleConfirmDialog({
 }
 
 /**
- * The four lifecycle transitions as dropdown items, plus the dialog they open.
+ * The lifecycle transitions as dropdown items. Selecting one REQUESTS the
+ * transition; it does not own the confirmation (see `ProjectLifecycleDialog`
+ * for why it cannot).
  *
  * Rendered from ONE place so the card's overflow menu and the project header
- * cannot offer different actions, and so the next surface that needs them
- * imports rather than retypes. Only the transitions that make sense for the
+ * cannot offer different actions. Only the transitions that make sense for the
  * project's CURRENT state are offered: you cannot "reactivate" an Active project
  * and you cannot "reopen" a Frozen one, and showing both would be a menu that
  * lies about what it does.
  */
 export function ProjectLifecycleMenuItems({
   project,
-  onChanged,
+  onSelect,
   stopPropagation = false,
 }: {
   project: Project;
-  onChanged?: () => void;
+  onSelect: (action: ProjectLifecycleAction) => void;
   /** True when rendered inside a clickable card, so the card does not navigate. */
   stopPropagation?: boolean;
 }) {
   const { t } = useTranslation(['project']);
   const state = lifecycleOf(project);
-  const [dialogAction, setDialogAction] = useState<ProjectLifecycleAction | null>(null);
 
   const items: Array<{ action: ProjectLifecycleAction; label: string; icon: typeof Snowflake }> =
     state === 'active'
@@ -221,22 +264,16 @@ export function ProjectLifecycleMenuItems({
       {items.map(({ action, label, icon: Icon }) => (
         <DropdownMenuItem
           key={action}
+          data-testid={`project-lifecycle-${action}`}
           onClick={(e) => {
             if (stopPropagation) e.stopPropagation();
-            setDialogAction(action);
+            onSelect(action);
           }}
         >
           <Icon className="h-4 w-4 mr-2" aria-hidden="true" />
           {label}
         </DropdownMenuItem>
       ))}
-      <LifecycleConfirmDialog
-        project={project}
-        action={dialogAction}
-        open={dialogAction !== null}
-        onOpenChange={(open) => !open && setDialogAction(null)}
-        onChanged={onChanged}
-      />
     </>
   );
 }

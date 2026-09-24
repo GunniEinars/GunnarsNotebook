@@ -280,3 +280,47 @@ describe('list_projects honours its advertised filters', () => {
     expect(archived.content).toContain('No projects match');
   });
 });
+
+describe('a project that cannot be READ does not authorise an Atlas write (3.67.1)', () => {
+  it('refuses, says why, and never reaches the register command', async () => {
+    const previous = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, args: any) => {
+      if (command === 'project:get') throw new Error('database is locked');
+      return previous ? previous(command, args) : null;
+    });
+    try {
+      const res = await run('update_rfi', { id: uuid(1), projectId: PROJECT, status: 'answered' });
+      expect(res.content).toContain('could not read the project');
+      expect(res.content).toContain('Nothing was changed.');
+      expect(res.metadata).toEqual({ notApplied: true });
+      expect(invoke.mock.calls.some(([c]) => c === 'rfi:update')).toBe(false);
+    } finally {
+      if (previous) invoke.mockImplementation(previous);
+    }
+  });
+});
+
+describe('prefixless project writes are refused on a Frozen project too (3.67.1)', () => {
+  it('analyze_and_create_tasks never generates or writes tasks', async () => {
+    projectRow.lifecycle = 'frozen';
+    const res = await run('analyze_and_create_tasks', { projectId: PROJECT });
+    expect(res.content).toContain('frozen');
+    expect(res.metadata).toEqual({ notApplied: true });
+    expect(invoke.mock.calls.some(([c]) => c === 'task:create')).toBe(false);
+    // Refused BEFORE any model call is spent: no project context was even read.
+    expect(invoke.mock.calls.some(([c]) => c === 'ai:getProjectContext')).toBe(false);
+  });
+
+  it('create_mission and watch_for_event arm nothing', async () => {
+    projectRow.lifecycle = 'closed';
+    for (const [name, args] of [
+      ['create_mission', { missionType: 'rfi_resolution', entityName: 'RFI-004', objective: 'Get it answered', projectId: PROJECT }],
+      ['watch_for_event', { eventType: 'rfi.status_changed', entityName: 'RFI-004', title: 'Watch it', projectId: PROJECT }],
+    ] as const) {
+      const res = await run(name, args as any);
+      expect(res.content, name).toContain('closed');
+      expect(res.metadata, name).toEqual({ notApplied: true });
+    }
+    expect(invoke.mock.calls.some(([c]) => c === 'scheduled_intent_create' || c === 'scheduledIntent:create')).toBe(false);
+  });
+});

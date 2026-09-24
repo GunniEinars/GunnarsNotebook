@@ -58,8 +58,8 @@ export const ENTITY_CANDIDATES: Record<string, EntityCandidate[]> = {
   'p-menning': [
     { id: 'rfi-031-menning', entityType: 'rfi', label: 'RFI-031 — Loftræsing í varðveisluhúsi', status: 'under_review', detail: 'sent 04.09.2026, answer due 18.09.2026' },
     { id: 'rfi-004-menning', entityType: 'rfi', label: 'RFI-004 — Grunnefni og steypukröfur', status: 'answered', detail: 'answered 12.08.2026' },
-    { id: 'task-102-menning', entityType: 'task', label: 'Steypuvinna kjallara', status: 'in-progress', date: Date.UTC(2026, 8, 25), detail: 'assignee: Örn Jóhannesson' },
-    { id: 'task-118-menning', entityType: 'task', label: 'Uppsetning loftræsikerfis', status: 'todo', date: Date.UTC(2026, 9, 2), detail: 'assignee: Heimir Hauksson' },
+    { id: 'task-102-menning', entityType: 'task', label: 'Steypuvinna kjallara', status: 'in-progress', date: Date.UTC(2026, 8, 25), detail: 'assignee: Kjartan Dæmason' },
+    { id: 'task-118-menning', entityType: 'task', label: 'Uppsetning loftræsikerfis', status: 'todo', date: Date.UTC(2026, 9, 2), detail: 'assignee: Ari Dagsson' },
     { id: 'del-102-menning', entityType: 'deliverable', label: 'AF-102 — Burðarþolsútreikningur', status: 'in_progress', date: Date.UTC(2026, 8, 30), detail: 'Áfangaskil 2' },
     { id: 'risk-07-menning', entityType: 'risk', label: 'Vextir vegna frammáttu á samningi', status: 'mitigating', detail: 'score 25' },
   ],

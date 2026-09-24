@@ -20,12 +20,7 @@
 import { tauriAdapter } from './tauriAdapter';
 import { appWarn } from '../store/useLogStore';
 import type { Project } from './bindings';
-import {
-  blockProjectMutation,
-  lifecycleDiagnostic,
-  projectAuthority,
-  type ProjectAuthority,
-} from './projectLifecycle';
+import { blockProjectMutation, lifecycleDiagnostic } from './projectLifecycle';
 
 /** The refusal shape every tool handler already returns. */
 export interface AuthorityRefusal {
@@ -73,31 +68,6 @@ export function reportLifecycleDiagnostics(rows: Array<Project | null | undefine
   for (const row of rows ?? []) reportUnknownLifecycle((row as Project) ?? null);
 }
 
-/** Read one project row. Returns null when it does not exist. */
-export async function loadProject(projectId: string | null | undefined): Promise<Project | null> {
-  const id = String(projectId ?? '').trim();
-  if (!id) return null;
-  try {
-    const project = await tauriAdapter.invoke<Project | null>('project:get', id);
-    reportUnknownLifecycle(project ?? null);
-    return project ?? null;
-  } catch {
-    // A read failure is NOT "the project is fine" and NOT "the lifecycle is
-    // unknown" — it is a missing answer, and it cannot be acted on. A failed
-    // read therefore proceeds (a database hiccup must not lock a user out of
-    // their own project); a READ value that is unrecognised does not.
-    return null;
-  }
-}
-
-/** The authority for a project id, plus the row it came from when available. */
-export async function authorityForProjectId(
-  projectId: string | null | undefined,
-): Promise<{ authority: ProjectAuthority; project: Project | null }> {
-  const project = await loadProject(projectId);
-  return { authority: projectAuthority(project), project };
-}
-
 /**
  * Should this write proceed? `null` means yes.
  *
@@ -108,7 +78,33 @@ export async function authorityForProjectId(
 export async function blockMutationForProjectId(
   projectId: string | null | undefined,
 ): Promise<AuthorityRefusal | null> {
-  const project = await loadProject(projectId);
+  const id = String(projectId ?? '').trim();
+  if (!id) return null;
+  let project: Project | null;
+  try {
+    project = (await tauriAdapter.invoke<Project | null>('project:get', id)) ?? null;
+  } catch (e) {
+    // FAIL CLOSED on a failed read (changed in 3.67.1). This gate stands in
+    // front of ATLAS's writes, not the user's own edits, and "I could not read
+    // the project" does not show that the user authorised Atlas to change it —
+    // the reasoning 3.66.1 applied to an unrecognised lifecycle value applies
+    // equally to no answer at all. The refusal says why and is retryable; a
+    // project that genuinely does not exist (`Ok(None)`) still falls through to
+    // the handler's own not-found refusal.
+    appWarn('[ProjectLifecycle]', 'Could not read the project to authorise an Atlas write — refused', {
+      projectId: id,
+      error: String(e),
+    });
+    return {
+      refused: true,
+      reason: 'unverified',
+      content:
+        `Atlas could not read the project's state to confirm it may be changed (${String(e)}). ` +
+        `Try again in a moment. Nothing was changed.`,
+      metadata: { notApplied: true },
+    };
+  }
+  reportUnknownLifecycle(project);
   if (!project) return null;
   return blockProjectMutation(project, project.name);
 }

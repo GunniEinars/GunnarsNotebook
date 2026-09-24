@@ -11,6 +11,7 @@
  */
 
 import { eventBus } from '../eventBus';
+import { rowsOnLiveProjects } from '../projectVisibility';
 import { tauriAdapter } from '../tauriAdapter';
 import type { AgentPlan, AgentActionLogEntry, StepResultData } from './types';
 import { STORAGE_KEYS } from './types';
@@ -431,7 +432,13 @@ export async function generateAgentDailyDigest(
 
   // ── 1. Today's schedule ───────────────────────────────────────────────────
   try {
-    const allEvents: any[] = await tauriAdapter.invoke<any[]>('event:list', {}).catch(() => []) || [];
+    // A frozen or closed project's meetings are not part of the brief.
+    const digestProjects: any[] = (await tauriAdapter.invoke<any[]>('project:list', undefined).catch(() => [])) || [];
+    const allEvents: any[] = rowsOnLiveProjects(
+      (await tauriAdapter.invoke<any[]>('event:list', {}).catch(() => [])) || [],
+      (e: any) => e.projectId ?? e.project_id,
+      digestProjects,
+    );
     const todayEvents = allEvents
       .filter((e) => {
         const start = e.startDate ?? e.start_date ?? 0;

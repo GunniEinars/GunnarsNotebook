@@ -1,7 +1,8 @@
 # Agent Instructions — Gunnars Notebook
 
 > Loaded by Claude Code, Cursor, Gemini and any AI agent in this repo. Single source of truth.
-> `AGENTS.md` / `GEMINI.md` are exact copies. Original 3-layer framework: [AGENTS_OLD.md](AGENTS_OLD.md).
+> `AGENTS.md` / `GEMINI.md` mirror this file (their §0 is a shorter summary that defers to
+> CLAUDE.md §0); release notes are kept identical in all three. Original 3-layer framework: [AGENTS_OLD.md](AGENTS_OLD.md).
 > Backend detail (schema migrations, Rust patterns) lives in [src-tauri/CLAUDE.md](src-tauri/CLAUDE.md) — it loads automatically when you work there.
 
 ---
@@ -1099,7 +1100,7 @@ empty one, so it *looked* complete. **When a register is added to the app, it is
   and `??` passes an empty string through, so those rows printed a blank reference cell.
   `rowRef()` takes the first non-blank candidate.
 - **Recipient fields hold either a name or a JSON array** — two live transmittals store
-  `["Arkís ehf.-Birgir Teitsson", …]`. `peopleList()` renders names, never raw brackets.
+  `["Teiknistofan ehf.-Jón Jónsson", …]`. `peopleList()` renders names, never raw brackets.
 - Use `isOpenTask` / `isOpenRisk`, never a string compare: the old `status !== 'done'` listed
   shelved work to the incoming owner, and `archived` is excluded from the completion denominator.
 - Everything is HTML-escaped (`esc`). An unescaped `&` in a project name silently truncated the
@@ -3221,6 +3222,19 @@ The benchmark could not start on untrustworthy identity/pricing, so this landed 
 13. **New AI prompt?** It must come from `buildAtlasAgentPrompt` / `buildAtlasChatPrompt` /
    `buildAtlasLoopPrompt` — never a fresh `You are a …` string. New tool? Add it to
    `toolSchemas.ts` only; the directive's tool list is generated.
+14. **A native test drives the CONTROL, not the command.** A harness that calls `invoke()` proves
+   the Rust write and nothing about the button: the lifecycle menu was broken for a whole release while
+   `smoke.mjs` "tested lifecycle" through IPC (3.68.0). Seed and read back through IPC; perform the
+   user action through the UI. And never render a dialog INSIDE `DropdownMenuContent`/`PopoverContent`
+   — a closed menu unmounts it (`projectLifecycleControls.test.tsx` fails on the shape).
+15. **A new mutating tool is classified the day it exists.** `writePredicate.ts` is the ONE answer to
+   "does this change anything?" (sandbox, turn policy, lifecycle gate and the claim check all ask it);
+   `sandboxEnforcement.test.ts` fails on any gated tool that is neither a write nor a named read. A
+   project-bound write whose name is not a register verb checks `blockMutationForProjectId` on the
+   RESOLVED project in its own handler.
+16. **A cross-project view sets frozen/closed projects aside** through `lib/projectVisibility.ts`
+   (`partitionByProjectVisibility` for rows, `rowsOnLiveProjects` for alerts and briefs) and says so
+   with `ParkedProjectsNotice`. Add the file to the SHAPE list in `projectVisibility.test.tsx`.
 
 ---
 
@@ -3228,6 +3242,14 @@ The benchmark could not start on untrustworthy identity/pricing, so this landed 
 
 | File | Purpose |
 |---|---|
+| `src/renderer/lib/projectVisibility.ts` | **What the everyday views show.** Frozen/Closed are set aside (never Unknown), counted, and one switch away; proactive surfaces never count them (`rowsOnLiveProjects`) |
+| `src/renderer/store/useProjectVisibilityStore.ts` | The app-wide "show frozen and closed projects" preference + `useProjectVisibility()` (shared parked-project index for views that do not load projects) |
+| `src/renderer/components/project/ParkedProjectsNotice.tsx` | The one line that says rows were set aside and offers "Sýna þær"; `useProjectOptionLabel` marks parked projects in dropdowns |
+| `src/renderer/components/project/ProjectLifecycleActions.tsx` | Lifecycle badge, menu items (REQUEST only) and `ProjectLifecycleDialog` — rendered by the owner as a SIBLING of the menu, never inside it |
+| `src/renderer/lib/atlasRuntime/actionFence.ts` | Withholds a partial ```action fence wherever a chunk boundary falls, so the chat never shows a fragment of the hidden block |
+| `scripts/deepsweep-scan.mjs` | Reproducible DeepSweep rescan: the extension's own rules read as data, applied to every candidate file, each finding classified |
+| `.e2e-tauri/lifecycle-ui.mjs` | Native lifecycle + visibility acceptance through the REAL controls, across a process restart |
+| `.e2e-tauri/atlas-acceptance-mailbox.mjs` | Real-mailbox acceptance; the real request comes from `GNN_ACCEPT_*` env vars and is never committed |
 | `src/renderer/lib/ipc.ts` | **Typed IPC facade — prefer for all new IPC.** Encodes correct arg shapes |
 | `src/renderer/lib/bindings/` | ts-rs-generated types from Rust (source of truth). `npm run gen:bindings`. Never hand-edit |
 | `src/renderer/lib/tauriAdapter.ts` | Low-level IPC transport + channel map |
@@ -3458,25 +3480,21 @@ index and no second representation.
 - An unusable date is REFUSED rather than dropped — a search that quietly widens to all time answers a
   different question. A provider failure is reported as a failure, never as "nothing matched".
 
-### Freshness is a decision, not a judgement (3.66.0)
+### Freshness is stated as recorded fact (3.66.0; corrected 3.67.1)
 
 "Check my email now" must always read; "what's new?" may answer from the record; "did anything arrive
-since 11:00?" needs coverage that actually REACHES 11:00. Written out by hand in five places, with
-`reviewNow` having none at all, so a model asked to be honest about staleness had nothing to be honest
-with — and "I checked and there is nothing new" is the sentence a PM acts on.
+since 11:00?" needs coverage that actually REACHES 11:00. The model can only be honest about
+staleness if it is TOLD the facts, and "I checked and there is nothing new" is the sentence a PM acts on.
 
-- [`freshness.ts`](src/renderer/lib/communications/freshness.ts) decides from recorded facts: when the
-  provider was last ASKED, whether it ANSWERED, how far COVERAGE reaches, and how long ago. The cursor
-  is deliberately NOT the clock — while a backlog is paged it stays still for hours, so a mailbox being
-  actively read would look stale.
-- Three intents, three rules: `explicit` always reads; `whats-new` uses the record inside
-  `INTERACTIVE_FRESHNESS_TTL_MS` (5 minutes, ONE constant, because a second copy is how two surfaces
-  start disagreeing); `since` additionally requires the coverage boundary to reach the point asked
-  about.
-- **A failed read never licenses "nothing new."** `covered: false` plus the reason, so the caller
-  states the truth — "I could not read Outlook (last successful read 40 min ago)".
-  `classifyFreshnessIntent` needs BOTH a reading verb and a mail/calendar noun, because "hvað sagði
-  tölvupósturinn?" names the mailbox and asks about a message.
+- **What actually runs:** the situation block (`assistantSituation.freshnessLine`) states, per sense,
+  "never read yet", "last read N min ago", or "the last read attempt failed N min ago (reason)", plus
+  any incomplete catch-up. **A failed read is therefore never presented as "nothing new"** — the model
+  is told the read failed, and `review_communications` / `fetch_inbox` remain the explicit way to read.
+- **3.67.1 correction:** 3.66.0 also shipped `communications/freshness.ts` (`decideFreshness`,
+  `classifyFreshnessIntent`, `INTERACTIVE_FRESHNESS_TTL_MS`) and documented it here as the mechanism.
+  **Nothing in the app ever imported it** — only its own test. It was deleted rather than wired:
+  wiring it would have added automatic mailbox reads to chat turns, which is new behaviour, not
+  hardening. If automatic refresh is wanted, it is a feature with its own design review.
 
 ### "Since we last spoke" is durable state (3.66.0)
 
@@ -3486,6 +3504,10 @@ model the authority on what the user has seen.
 `(at, id)` mark per scope — global and per project — in `app_state`, so it is in the database, in the
 backup, and survives a reinstall.
 
+- **3.67.1: until this release nothing called `commitBriefing()`**, so the boundary never moved and
+  every briefing measured from "never briefed". It is now committed by the chat turn — only when the
+  message asked for the news (`isBriefingRequest`) and the answer reached the user — with the mark of
+  exactly what that turn's block SHOWED (`commitDeliveredBriefing`). Guard: `briefingDelivery.test.ts`.
 - **It advances on DELIVERY, never on analysis.** `commitBriefing()` is a separate call the caller
   makes only after the text reached the user; a watermark moved by background work would silently
   swallow items the user never saw, which is the worst failure this feature could have.
@@ -3764,7 +3786,7 @@ canonical evidence attached. **Memory sits ABOVE the canonical world, never besi
 
 The live request was, verbatim:
 
-> "Harpa Steinunn sendi mér email varðandi m-húsið og brunahólfun í kjallara. Hvað þarf ég að vita?"
+> "Hekla Birna sendi mér email varðandi m-húsið og brunahólfun í kjallara. Hvað þarf ég að vita?"
 
 The message existed, was in the Inbox, and was never found. Reproduced against the real mailbox
 (read-only) before anything was written; **four independent causes**, each verified live:
@@ -3775,7 +3797,7 @@ The message existed, was in the Inbox, and was never found. Reproduced against t
 2. **Flattened clues.** Person + project + topic arrived as one string, and the reader requires
    every word (AND semantics). The mail's subject says **"RE: M-hús, brunahólfun í kjallara"** —
    "m-húsið" (what Gunnar types) is not in it, so one absent word emptied the search. Measured:
-   `-SearchText "m-húsið brunahólfun í kjallara"` → 0; `-FromText "Harpa Steinunn" -SearchText
+   `-SearchText "m-húsið brunahólfun í kjallara"` → 0; `-FromText "Hekla Birna" -SearchText
    "brunahólfun"` → the mail.
 3. **A 90-day default window.** The mail was **126 days old**; nothing looked back far enough and
    the empty result was reported as complete. Measured: the same sender search over the default
@@ -3908,7 +3930,7 @@ safety, duplication, dead code) found seventeen issues; all were fixed in the sa
 
 ### The acceptance, against the built application
 
-[`.e2e-tauri/atlas-acceptance-harpa.mjs`](.e2e-tauri/atlas-acceptance-harpa.mjs) drives the
+[`.e2e-tauri/atlas-acceptance-mailbox.mjs`](.e2e-tauri/atlas-acceptance-mailbox.mjs) drives the
 release binary against a COPY of the real database (real configuration, real encrypted provider
 key; the copy's conversation history is **cleared** so the run is a true cold start) and the real
 mailbox, read-only. The exact request, **no date given**: found on the **365-day tier** (9 pages /
@@ -3921,7 +3943,7 @@ and **no register was mutated by the whole sequence**. Measured: turn 1 53 s, th
 ### Guards added
 
 `assistantIdentity` / `assistantProjectAliases` / `assistantOpenLoops` / `assistantWorkingMemory`
-/ `assistantProgressiveSearch` (the Harpa request replayed end-to-end through the real strategy
+/ `assistantProgressiveSearch` (the Hekla request replayed end-to-end through the real strategy
 with a provider mock that mirrors the reader's AND semantics) / `assistantContextEngine` /
 `assistantTools` (tool wiring + lifecycle gate) / `communicationSearch` (the tool contract:
 separate clues, whole-day date bounds, coverage honesty, citation), plus Rust
@@ -3943,3 +3965,169 @@ is manageable, whether a proposal is required, and whether an id is real. **Do n
 "memory" table that flattens truth, evidence and decay into one rules set — that is how a memory
 becomes a second source of truth.**
 
+---
+
+## 3.68.0 — the independent hardening pass: lifecycle that works, parked projects set aside, and Atlas made honest where it was not
+
+An independent review of the whole application after the 3.65–3.67 Atlas work. Every defect below
+was **reproduced first** (in the built app where it was user-facing) and every fix has a guard that
+was proved to FAIL against the old code. The lesson that runs through all of it: **a function that
+exists is not a feature that works — check that something reaches it, in the built app.**
+
+### "Frysta verkefni" appeared and vanished — the lifecycle controls never worked
+
+Reported live: choosing Frysta verkefni / Loka verkefni showed the change for a moment and then it
+was gone. Reproduced in the release binary with a DOM MutationObserver: the confirmation dialog
+**mounted at +60 ms and unmounted at +235 ms**, and `project_lifecycle_set` was never called.
+
+- **Root cause:** `LifecycleConfirmDialog` was rendered INSIDE `ProjectLifecycleMenuItems`, i.e.
+  inside `DropdownMenuContent`. Selecting a Radix menu item closes the menu; a closed menu UNMOUNTS
+  its content (after the ~150 ms exit animation) — taking the dialog and the state that opened it
+  with it. Nothing was written, so nothing "reverted": the write never happened. Inside a
+  `ProjectCard` there was a second defect: React events bubble through the component tree, so a
+  click inside the portalled dialog would also have reached the card's own `onClick` and navigated.
+- **Why every gate was green:** `smoke.mjs` drove lifecycle through `invoke('project_lifecycle_set')`
+  and never clicked the menu. It proved the Rust write and nothing about the control.
+- **Fix:** the menu only REQUESTS (`ProjectLifecycleMenuItems({ onSelect })`); the owner renders
+  `ProjectLifecycleDialog` as a SIBLING of the `DropdownMenu` (and outside the `<Card>`), the pattern
+  the card's Edit/Delete dialogs already used. The dialog reads back the canonical row the command
+  returns and only toasts success when it holds the target; a refused or failed change stays open
+  with the reason.
+- **Two more ways a dialog could vanish, fixed with it:** `Projects.tsx` set `loading = true` on
+  every `DATA_CHANGED` refresh (which the autonomous loop emits on its own), replacing the list with
+  a spinner and unmounting every card and its open dialog — now a first-paint gate, like
+  `ProjectDetail`. And `ProjectDetail.loadProjectData` had no stale-response guard, so a slow reply
+  for project A could overwrite project B after a quick switch.
+- **Guards:** `projectLifecycleControls.test.tsx` drives the real `ProjectCard` menu by keyboard and
+  asserts the dialog outlives its menu, the one writer is called once with the right state, the card
+  does not navigate, and a non-matching read-back is a failure (4 of 4 fail against 3.67.0); plus a
+  SHAPE guard that no component rendered inside menu/popover content mounts a dialog, resolved
+  through each file's own imports. **Native:** `.e2e-tauri/lifecycle-ui.mjs` — every transition
+  through the real controls, persistence across navigation, project switch, reload and a process
+  restart, Atlas refused on Frozen and Closed (reads still work), and exactly one write after reopen.
+
+### Frozen and Closed projects are set aside from the everyday views (requested)
+
+"When a project is frozen or closed the user isn't looking at those projects and data." Freezing
+used to change only what ATLAS did — a closed job's overdue tasks kept lighting the dashboard and
+every register.
+
+- **One rule, [`lib/projectVisibility.ts`](src/renderer/lib/projectVisibility.ts)**, deliberately a
+  DISPLAY rule separate from the authority rule: only `frozen` and `closed` are parked. An UNKNOWN
+  lifecycle is **not** hidden (authority fails closed on it, but a typo must not make a project's
+  work vanish), and a finished STATUS keeps its own existing filters.
+- **Nothing is removed, only set aside:** one app-wide switch shows them again
+  (`useProjectVisibilityStore.showParked`, a view preference persisted in the browser); picking a
+  parked project explicitly in a page's filter shows its rows; a project's own page always shows
+  everything (embeds pass their project); rows with no project stay visible. Parked projects stay in
+  every project dropdown, labelled "· Fryst" / "· Lokað" (`useProjectOptionLabel`).
+- **Never silent:** `ParkedProjectsNotice` says how many rows were set aside and offers "Sýna þær".
+- **Applied to:** Tasks (including the right-hand Atlas panel, which the native harness caught still
+  receiving the unfiltered list), all eight registers (rows AND every count/KPI/badge on the page,
+  and CSV/print on Risks), Calendar (events, plotted tasks, meeting markers), Notes, Team, Capacity,
+  the Dashboard and its PM briefing, register summary, finance, deliverables and health cards.
+- **Proactive surfaces never count parked work, whatever the switch says** (`rowsOnLiveProjects`) —
+  showing a project is a way to look at it, not permission to nag: the Morning Brief (`aiMonitor`,
+  found by the native harness), its overdue/deadline alerts, `autopilotService` (whose stalled-
+  project check flagged a FROZEN project as stalled — being quiet is the point of freezing), the
+  startup RFI notification, `whats_next` (Today's Plan), the Atlas daily digest, and Atlas's own chat
+  snapshot (parked projects stay LISTED with their state, their tasks leave the ambient summary
+  unless it is the project on screen).
+- **Reopen is where the state is shown:** the lifecycle banner carries "Virkja aftur" / "Opna
+  aftur", opening the same confirmation as the menu. The Projects list follows a transitioned card
+  into the view that now holds it instead of letting it vanish from "Active".
+- Guard: `projectVisibility.test.tsx` (the rule, the notice, and a SHAPE guard naming every
+  cross-project view and proactive surface); native 4b in `lifecycle-ui.mjs`.
+
+### One write predicate, and seven mutators every gate read as reads
+
+`claimCheck.isWriteTool` and `writePredicate.isWriteOperationName` had drifted in both directions
+(the claim check knew `schedule_`, the sandbox did not; the sandbox knew `resolve_`/`send_`/
+`rename_`/`unlink_`/folder writes, the claim check did not). There is now ONE predicate
+(`claimCheck` delegates). Enumerating every gated tool found **seven** state-changing tools every
+gate treated as reads: `analyze_and_create_tasks` (it writes task rows straight through
+`task:create` — sandbox mode, the review-turn veto AND the Frozen/Closed gate all let it through),
+`watch_for_event`, `schedule_reminder`, `undo_last`, `undo_operation`, and the `autonomous_*` goal
+tools. They are named in `PREFIXLESS_WRITES`; `analyze_and_create_tasks`, `create_mission` and
+`watch_for_event` also check lifecycle on the RESOLVED project in their own handlers (the central
+gate covers register-named tools only). Guard: `sandboxEnforcement.test.ts` fails on any gated tool
+that is neither a write nor a named read.
+
+**The authority read fails closed.** `blockMutationForProjectId` treated a FAILED project read as
+"no block". It now refuses with a retryable reason — "I could not read the project" does not show
+the user authorised the write (the 3.66.1 reasoning, applied to no answer at all). A proposal that
+expires on an unrecognised lifecycle now says so, instead of "archived, completed or cancelled"
+(`lifecycleExpiryReason`). The dead `authorityForProjectId`/`loadProject` exports were removed.
+
+### Privacy: a colleague's name, a real request and a real contact were in the shipped prompt
+
+`atlas_behaviour.md` (sent to the cloud provider on EVERY chat turn) quoted the real request
+"<colleague> sendi mér email varðandi m-húsið og brunahólfun í kjallara" and a real Arkís contact's
+name; `toolSchemas.ts` sent the colleague's name and a `@verkis.is` address as a tool example. Both
+now use synthetic examples. 32 tracked files were de-identified (fixtures, a real captured Autodesk
+Forma digest with three real names — replaced SAME-LENGTH so its offset-sensitive assertions still
+hold — docs and benchmark data). The real-mailbox harness is now `atlas-acceptance-mailbox.mjs` and
+takes its request from `GNN_ACCEPT_REQUEST` / `GNN_ACCEPT_PERSON` / `GNN_ACCEPT_TOPIC`: the real
+request is never committed. **The names remain in git history** (587020a, fe2f618, 30d88d5), already
+pushed to the private remote; history was deliberately not rewritten. No key-shaped secret exists in
+the tree or in any commit.
+
+### Atlas memory and retrieval: six places the evidence could be wrong
+
+- **Contacts → project membership was cached 30 minutes and never invalidated** (the invalidator
+  had no production caller), so a person removed from a project kept "belonging" to it. The cache
+  now drops on any contact/project/email-intel change, and the Contacts page — which emitted no
+  change events at all — announces its writes. Guard: E2E-22b.
+- **Working memory kept the previous person's message.** A search for a different person that found
+  nothing MERGED over the old focus, so "Þarf ég að svara henni?" was answered from someone else's
+  email. The person, topic and message pointer are now REPLACED by each search; the project still
+  merges. Guard in `communicationSearch.test.ts`.
+- **Aliases matched across word boundaries.** "fram húsinu" squashed to `framhus` and "mentioned"
+  `m-húsið`, both for project resolution and as evidence for LEARNING an alias.
+  `textMentionsAliasKey` requires a run of whole words. Guard in `assistantProjectAliases.test.ts`.
+- **"Since we last spoke" never moved.** `commitBriefing()` had no production caller. The chat turn
+  now commits it on delivery (see the 3.66.0 section's correction). Guard: `briefingDelivery.test.ts`.
+- **An unknown RFI status resolved open loops** (the fail-open direction): reconciliation now
+  resolves on answered/closed/rejected/cancelled only.
+- **Mailbox search reported a partial walk as complete.** At the 12-pass cap a person+topic search
+  stopped before the 730-day tier and the archive scope with no stop reason, so "nothing matched"
+  read as "not in the mailbox" — and an existing test asserted that. The cap is 24 (a normal plan
+  runs in full; the 150 s budget still bounds it), any cap reached is an incomplete search, and a
+  search is complete only if the WIDEST window's passes read their scope to the end.
+- `communications/freshness.ts` was dead (see the 3.66.0 correction) and was deleted.
+
+### The chat showed fragments of the hidden action block
+
+"Marking that done.\n```actio" — the stream withheld a partial fence only at the START of a reply,
+so prose followed by an action block leaked the marker whenever a chunk boundary fell inside it.
+`atlasRuntime/actionFence.ts` withholds a trailing partial fence wherever it falls and the stream
+flushes it at the end. Guard: `actionFence.test.ts` — every split point of a real reply.
+
+### Security
+
+- **PowerShell argument binding.** Free-text search values (chosen by the model, which reads email)
+  were passed as `-SearchText` `<value>`; with `-File`, a value starting with `-` is parsed as a
+  parameter name, failing the read. They are now one argv element, `-SearchText:<value>`, which binds
+  every value verbatim and can never bind another parameter — measured against 9 hostile values.
+  Icelandic arrives intact either way. Guard in `outlookReader.test.ts`.
+- **DeepSweep, rescanned reproducibly.** `scripts/deepsweep-scan.mjs` parses the installed
+  extension's rules as DATA (acorn, never executed) and applies them to the union of candidate files:
+  77 rules, **178 canonical findings, 0 requiring review** (80 scanner false positives, 77
+  intentional, 10 test-only, 7 documentation, 4 dev tooling) plus 178 byte-identical duplicates from
+  the agent worktree `.kilo/worktrees/perfect-mambo`. Eight are new since the 3.64.2 ledger; all eight
+  were traced to source. Ledger: `docs/deepsweep-ledger-2026-09-24.csv`.
+
+### Also fixed
+
+Capacity used a hand-rolled terminal-status pair that missed `cancelled`; the register summary
+hand-rolled RFI-open and submittal-overdue sets (legacy `open`/`pending` RFIs miscounted); the
+finance and deliverables widgets read every project sequentially (now in parallel); the Projects page
+counted archived tasks as overdue; two `#[allow(dead_code)]` Rust delete helpers kept "until a
+caller exists" were removed.
+
+### Found and NOT fixed (recorded)
+
+- `aiMonitor` and `autopilotService` both raise overdue/deadline alerts — two proactive monitors
+  doing one job. Both now follow the lifecycle rule; consolidating them is a design change.
+- The Rust tree is not rustfmt-clean (754 hunks, all pre-existing); `cargo fmt` is not a gate.
+- AGENTS.md / GEMINI.md were never "exact copies" of this file (their §0 differs); the header now says so.

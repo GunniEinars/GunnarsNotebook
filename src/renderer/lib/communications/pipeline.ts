@@ -25,6 +25,7 @@
 import { appLog, appWarn } from '../../store/useLogStore';
 import { ipc } from '../ipc';
 import { tauriAdapter } from '../tauriAdapter';
+import { DATA_CHANGED_EVENT } from '../constants';
 import { recordAtlasActivity, resolveActivityForSource } from '../atlasActivity';
 import { associateCommunication, serializeCandidates } from './association';
 import { collectEntityCandidates, resolveReferencesToProjects } from './entityCandidates';
@@ -319,6 +320,20 @@ let knownContactsCache: { at: number; map: Map<string, string[]> } | null = null
 
 export function clearKnownContactCache(): void {
   knownContactsCache = null;
+}
+
+// CANONICAL TRUTH OUTRANKS THE CACHE. Membership comes from the contact rows
+// and the correspondence register, so a change to either must be seen at once —
+// a person removed from a project kept counting as a member for up to thirty
+// minutes, because nothing but the tests ever called the invalidator above
+// (found in the 3.67.1 review).
+if (typeof window !== 'undefined') {
+  window.addEventListener(DATA_CHANGED_EVENT, (event: Event) => {
+    const type = (event as CustomEvent<{ type?: string }>).detail?.type;
+    if (type === 'contact' || type === 'project' || type === 'email_intel' || type === 'all') {
+      clearKnownContactCache();
+    }
+  });
 }
 
 async function loadKnownContacts(projects: ProjectRef[]): Promise<Map<string, string[]>> {
@@ -883,8 +898,8 @@ function describeValue(actionType: string, args: Record<string, unknown>): strin
 /**
  * End the waits this communication answers.
  *
- * "Waiting for Harpa" is resolved by a LATER message in the same thread from
- * Harpa — a fact, not an opinion. The loop's source message is loaded so the
+ * "Waiting for Hekla" is resolved by a LATER message in the same thread from
+ * Hekla — a fact, not an opinion. The loop's source message is loaded so the
  * thread identity can be compared, which is what keeps an unrelated message
  * from closing an obligation it never touched.
  *

@@ -1,3 +1,6 @@
+import { useProjectVisibility } from '../store/useProjectVisibilityStore';
+import { partitionByProjectVisibility } from '../lib/projectVisibility';
+import { ParkedProjectsNotice, useProjectOptionLabel } from '../components/project/ParkedProjectsNotice';
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isOverdueRfi, isAwaitingResponse, RFI_STATUSES } from '../lib/rfiStatus';
@@ -871,15 +874,20 @@ export function RfiLog() {
     }
   };
 
-  const filtered = rfis.filter((r) => {
+  // Frozen/closed projects are set aside — from the rows AND from every count
+  // on this page, or a closed job's RFIs would keep the red "overdue" badge lit.
+  const { parked, showParked } = useProjectVisibility(projects);
+  const projectOptionLabel = useProjectOptionLabel();
+  const visibility = partitionByProjectVisibility(rfis, (r) => r.projectId, parked, { showParked, explicitProjectId: projectFilter });
+  const inView = visibility.visible;
+
+  const filtered = inView.filter((r) => {
     if (projectFilter !== 'all' && r.projectId !== projectFilter) return false;
     if (statusFilter !== 'all' && r.status !== statusFilter) return false;
     if (priorityFilter !== 'all' && r.priority !== priorityFilter) return false;
-    if (overdueOnly) {
-      const openStatuses = ['draft', 'submitted', 'under_review'];
-      if (!openStatuses.includes(r.status)) return false;
-      if (!r.responseDue || r.responseDue >= Date.now()) return false;
-    }
+    // The shared predicate — the hand-rolled open set here omitted the legacy
+    // `open`/`pending` rows `rfiStatus.ts` counts as awaiting a response.
+    if (overdueOnly && !isOverdueRfi(r)) return false;
     if (search && !r.subject.toLowerCase().includes(search.toLowerCase()) &&
         !r.rfiNo.toLowerCase().includes(search.toLowerCase()) &&
         !r.sentTo.toLowerCase().includes(search.toLowerCase())) return false;
@@ -967,10 +975,10 @@ export function RfiLog() {
   const hasFilters = projectFilter !== 'all' || statusFilter !== 'all' || priorityFilter !== 'all' || overdueOnly || !!search;
 
   const counts = Object.fromEntries(
-    (['draft','submitted','under_review','answered','closed'] as RfiStatus[]).map((s) => [s, rfis.filter((r) => r.status === s).length])
+    (['draft','submitted','under_review','answered','closed'] as RfiStatus[]).map((s) => [s, inView.filter((r) => r.status === s).length])
   ) as Record<RfiStatus, number>;
 
-  const overdue = rfis.filter((r) => isOverdueRfi(r)).length;
+  const overdue = inView.filter((r) => isOverdueRfi(r)).length;
 
   const defaultProjectId = projects.find((p) => p.status === 'active')?.id;
 
@@ -1050,7 +1058,7 @@ export function RfiLog() {
             </button>
           );
         })}
-        <span className="ml-auto text-xs text-muted-foreground self-center">{t('registers:totalCount', { n: rfis.length })}</span>
+        <span className="ml-auto text-xs text-muted-foreground self-center">{t('registers:totalCount', { n: inView.length })}</span>
       </div>
 
       {/* Filter bar */}
@@ -1061,7 +1069,7 @@ export function RfiLog() {
           <SelectTrigger className="h-7 w-40 text-xs"><SelectValue placeholder={t('registers:allProjects')} /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">{t('registers:allProjects')}</SelectItem>
-            {projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+            {projects.map((p) => <SelectItem key={p.id} value={p.id}>{projectOptionLabel(p)}</SelectItem>)}
           </SelectContent>
         </Select>
         <Select value={priorityFilter} onValueChange={setPriorityFilter}>
@@ -1087,8 +1095,9 @@ export function RfiLog() {
             <X className="h-3 w-3" />{t('common:clear')}
           </Button>
         )}
-        <span className="ml-auto text-xs text-muted-foreground">{t('registers:filteredOfTotal', { filtered: filtered.length, total: rfis.length })}</span>
+        <span className="ml-auto text-xs text-muted-foreground">{t('registers:filteredOfTotal', { filtered: filtered.length, total: inView.length })}</span>
       </div>
+      <ParkedProjectsNotice hiddenCount={visibility.hiddenCount} hasParked={parked.size > 0} className="mx-6 my-2" />
 
       {/* Table */}
       <div className="flex-1 overflow-y-auto">
@@ -1109,8 +1118,9 @@ export function RfiLog() {
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-60 gap-3 text-muted-foreground">
             <HelpCircle className="h-10 w-10 opacity-30" />
-            <p className="text-sm">{hasFilters ? t('registers:noRfisMatchFilters') : t('registers:noRfisYet')}</p>
-            {!hasFilters && <Button size="sm" onClick={() => { setEditing(null); setFormOpen(true); }}>{t('registers:newRfi')}</Button>}
+            {/* "No RFIs yet" would be false when rows are only set aside. */}
+            <p className="text-sm">{hasFilters || visibility.hiddenCount > 0 ? t('registers:noRfisMatchFilters') : t('registers:noRfisYet')}</p>
+            {!hasFilters && visibility.hiddenCount === 0 && <Button size="sm" onClick={() => { setEditing(null); setFormOpen(true); }}>{t('registers:newRfi')}</Button>}
           </div>
         ) : (
           <>

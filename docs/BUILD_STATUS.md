@@ -3,7 +3,7 @@
 **Build Date:** 2026-09-24
 **Version:** 3.67.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **2,710/2,710 across 154 files** (5 skipped) · Rust **163/163** (`cargo test --skip export_bindings --test-threads=1`, 6 ignored drills) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,298 standing `no-explicit-any` warnings) · **schema v39** · **migration + restore drills against a COPY of the live database** (v38 → v39 in place with every canonical count unchanged; backup round-trip 4/4, 0 rejected rows) · release build via `build.ps1` → `gunnars-notebook.exe` (24.8 MB) + NSIS installer `Gunnars Notebook_3.67.0_x64-setup.exe` · **native harness ✅, 24-scenario Atlas suite ✅, model-picker ✅, and the real Harpa acceptance ✅ against the built 3.67.0 binary and the live mailbox (read-only, cold start, no date given)**
+**Status:** ✅ TypeScript 0 errors · unit suite **2,710/2,710 across 154 files** (5 skipped) · Rust **163/163** (`cargo test --skip export_bindings --test-threads=1`, 6 ignored drills) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,298 standing `no-explicit-any` warnings) · **schema v39** · **migration + restore drills against a COPY of the live database** (v38 → v39 in place with every canonical count unchanged; backup round-trip 4/4, 0 rejected rows) · release build via `build.ps1` → `gunnars-notebook.exe` (24.8 MB) + NSIS installer `Gunnars Notebook_3.67.0_x64-setup.exe` · **native harness ✅, 24-scenario Atlas suite ✅, model-picker ✅, and the real Hekla acceptance ✅ against the built 3.67.0 binary and the live mailbox (read-only, cold start, no date given)**
 
 ---
 
@@ -14,14 +14,14 @@
 **Build Date:** 2026-09-24
 **Version:** 3.67.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · 2,703 unit tests passing (5 skipped, 154 files) · 162 Rust tests passing (6 ignored drills) · ESLint 0 errors · `lint:ps1` 17 scripts clean · native smoke ✅ · 24-scenario Atlas suite ✅ · model-picker acceptance ✅ · **real Harpa acceptance passed against the built application and the live mailbox (read-only, cold start, no date given)**
+**Status:** ✅ TypeScript 0 errors · 2,703 unit tests passing (5 skipped, 154 files) · 162 Rust tests passing (6 ignored drills) · ESLint 0 errors · `lint:ps1` 17 scripts clean · native smoke ✅ · 24-scenario Atlas suite ✅ · model-picker acceptance ✅ · **real Hekla acceptance passed against the built application and the live mailbox (read-only, cold start, no date given)**
 
 This release began with a real failure, reproduced against the real mailbox before a line of code
 was written, and ends with the built application answering the exact question that failed.
 
 ### The request that failed
 
-> "Harpa Steinunn sendi mér email varðandi m-húsið og brunahólfun í kjallara. Hvað þarf ég að vita?"
+> "Hekla Birna sendi mér email varðandi m-húsið og brunahólfun í kjallara. Hvað þarf ég að vita?"
 
 The message existed, was in the Inbox, and was never found. Four independent causes, each measured
 against the live mailbox:
@@ -29,7 +29,7 @@ against the live mailbox:
 | # | Cause | Evidence |
 |---|---|---|
 | 1 | **One shot** — one criteria set, one window, and `search_communications` never entered the chat's follow-up loop (its trigger was a `list_*` name prefix) | The live transcript: three attempts, no second search, then "the mailbox was not read" |
-| 2 | **Flattened clues** — person + project + topic as ONE string, and the reader ANDs every word; the mail says **"M-hús"**, the user says **"m-húsið"** | `-SearchText "m-húsið brunahólfun í kjallara"` → 0; `-FromText "Harpa Steinunn" -SearchText "brunahólfun"` → the mail |
+| 2 | **Flattened clues** — person + project + topic as ONE string, and the reader ANDs every word; the mail says **"M-hús"**, the user says **"m-húsið"** | `-SearchText "m-húsið brunahólfun í kjallara"` → 0; `-FromText "Hekla Birna" -SearchText "brunahólfun"` → the mail |
 | 3 | **A 90-day default window** — the mail was **126 days old** | The same sender search over the default window → 0, reported as complete |
 | 4 | **A coverage gate that suppressed the provider read** (`lastInboxSyncAt > sinceDate`), then described a LATER date as "earlier" | With "Það var sent 20.5.2026" supplied, the mailbox was not read — and Atlas said so |
 
@@ -101,25 +101,25 @@ release, with the gates re-run and the acceptance re-executed against the rebuil
 
 ### Acceptance against the built app
 
-`node .e2e-tauri/atlas-acceptance-harpa.mjs` drives the release binary against a COPY of the real
+`node .e2e-tauri/atlas-acceptance-mailbox.mjs` drives the release binary against a COPY of the real
 database (real configuration, real encrypted provider key; conversation history cleared so the run
 is a TRUE cold start) and the real mailbox, read-only:
 
 - Turn 1 (53.1 s) found the message **without a date** — **9 pages / ~3 754 items scanned over the
-  last 365 days** — named Harpa and the topic, stored it exactly once, wrote the conversation
+  last 365 days** — named Hekla and the topic, stored it exactly once, wrote the conversation
   focus, and closed with the "Það sem þú þarft að vita" synthesis: the decision, that nothing was
   required, what remains uncertain, and the risk of treating the answer as formal approval.
 - "Þarf ég að svara henni?" → no reply needed, with the excerpt and its id.
 - "Var einhver deadline?" → none in that message, plus the related mail that does mention timing.
 - "Tengist þetta einhverju opnu máli hjá okkur?" → nothing recorded; honest about what is not known.
 - "Hvað hefur breyst síðan við töluðum síðast?" → a grounded list of what actually changed.
-- No register (RFI/task/risk) was mutated by the whole sequence; every Harpa message exists exactly
+- No register (RFI/task/risk) was mutated by the whole sequence; every Hekla message exists exactly
   once.
 
 ### Guards
 
 `assistantIdentity` / `assistantProjectAliases` / `assistantOpenLoops` / `assistantWorkingMemory` /
-`assistantProgressiveSearch` (the Harpa request replayed through the real strategy against a
+`assistantProgressiveSearch` (the Hekla request replayed through the real strategy against a
 provider mock with the reader's AND semantics) / `assistantContextEngine` / `assistantTools` /
 `communicationSearch` (the tool contract: separate clues, whole-day date bounds, coverage honesty,
 citation), Rust `commands::assistant_memory::tests`, the ignored `migration_drill_real_database`

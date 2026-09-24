@@ -29,7 +29,14 @@ import { tauriAdapter } from './tauriAdapter';
 import { ipc } from './ipc';
 import { formatTime } from './dateFormat';
 import { loadSyncState, type CommunicationSyncState } from './communications/sync';
-import { briefingMarkFor, isAfterMark, unseenItems } from './communications/briefingWatermark';
+import {
+  briefingMarkFor,
+  commitBriefing,
+  computeMark,
+  isAfterMark,
+  unseenItems,
+  type BriefingMark,
+} from './communications/briefingWatermark';
 import { loadAtlasActivity } from './atlasActivity';
 
 export const SITUATION_BUDGET_CLOUD = 1400;
@@ -333,6 +340,49 @@ async function defaultLoadInputs(projectId: string | undefined, now: number): Pr
  * prompt budget, and every failure degrades to "no briefing boundary" rather
  * than to a claim about what is new.
  */
+/**
+ * What the most recent briefing block SHOWED, and for which scope — the exact
+ * position a delivered answer may commit. Recorded at assembly (not re-read at
+ * delivery), so an item that arrives while the model is answering is still new
+ * next time: it was never in front of the user.
+ */
+let lastShownBriefing: { projectId: string | null; mark: BriefingMark } | null = null;
+
+/**
+ * Does this message ask what has happened / changed since last time?
+ *
+ * Deterministic, both languages, Icelandic boundaries written with `\p{L}`
+ * (`\b` never fires after á/ð/ö). Deliberately NARROW: only a turn that asked
+ * for the news may mark the news as delivered — any other turn merely had the
+ * counts in its context, which is not the same as telling the user.
+ */
+export function isBriefingRequest(message: string): boolean {
+  const text = String(message ?? '').toLowerCase();
+  return (
+    /(?<!\p{L})síðan\s+(við\s+(töluðum|ræddum|spjölluðum)|síðast)(?!\p{L})/u.test(text) ||
+    /(?<!\p{L})hvað\s+(er\s+(nýtt|að\s+frétta)|hefur\s+(breyst|gerst))(?!\p{L})/u.test(text) ||
+    /(?<!\p{L})eitthvað\s+nýtt(?!\p{L})/u.test(text) ||
+    /\bwhat'?s\s+new\b|\bwhat\s+(has\s+)?(changed|happened)\b|\bsince\s+(we\s+)?last\s+(spoke|talked)\b|\bsince\s+last\s+time\b|\bcatch\s+me\s+up\b|\banything\s+new\b/.test(text)
+  );
+}
+
+/**
+ * Commit the briefing the last block showed — the ONE production caller of
+ * `commitBriefing`. Call only after an answer to a briefing request has
+ * reached the user; a commit with nothing shown is a no-op.
+ *
+ * Until 3.67.1 nothing called `commitBriefing` at all, so "since we last
+ * spoke" never moved: every answer measured from "never briefed".
+ */
+export async function commitDeliveredBriefing(): Promise<boolean> {
+  const shown = lastShownBriefing;
+  if (!shown) return false;
+  await commitBriefing({ projectId: shown.projectId }, shown.mark);
+  // Invalidate the cached block, so the next turn states the new boundary.
+  cache = null;
+  return true;
+}
+
 async function loadBriefingInputs(projectId: string | undefined): Promise<SituationBriefing> {
   try {
     const mark = await briefingMarkFor(projectId ?? null);
@@ -344,9 +394,12 @@ async function loadBriefingInputs(projectId: string | undefined): Promise<Situat
     );
     const proposals =
       (await ipc.atlasProposal.list(projectId, undefined, 50, 'communication')) ?? [];
-    const unseenProposals = proposals.filter((p) =>
-      isAfterMark({ at: Number((p as any).createdAt) || 0, id: String(p.id) }, mark),
-    ).length;
+    const unseenProposalItems = proposals
+      .map((p) => ({ at: Number((p as any).createdAt) || 0, id: String(p.id) }))
+      .filter((item) => isAfterMark(item, mark));
+    const unseenProposals = unseenProposalItems.length;
+    const shownMark = computeMark([...unseen, ...unseenProposalItems]);
+    lastShownBriefing = shownMark ? { projectId: projectId ?? null, mark: shownMark } : null;
     return {
       markAt: mark ? mark.at : null,
       unseenMessages: unseen

@@ -20,8 +20,8 @@ import type { AssistantOpenLoop } from '../lib/bindings';
 
 const contact = (over: Record<string, unknown>) => ({
   id: 'c-1',
-  name: 'Harpa Steinunn Jónsdóttir',
-  email: 'harpa@verkis.is',
+  name: 'Hekla Birna Jónsdóttir',
+  email: 'hekla@example.is',
   company: 'Verkís',
   isInternal: true,
   projects: JSON.stringify(['p-mhus']),
@@ -32,10 +32,10 @@ describe('people on a project', () => {
   it('takes canonical contacts linked to the project, then observed senders', () => {
     const people = mergeProjectPeople(
       [contact({})],
-      [{ name: 'Heimir Freyr Hauksson', email: 'heimir@arkis.is', count: 4 }],
+      [{ name: 'Ari Freyr Dagsson', email: 'ari@example.is', count: 4 }],
       'p-mhus',
     );
-    expect(people.map((p) => p.name)).toEqual(['Harpa Steinunn Jónsdóttir', 'Heimir Freyr Hauksson']);
+    expect(people.map((p) => p.name)).toEqual(['Hekla Birna Jónsdóttir', 'Ari Freyr Dagsson']);
     expect(people[0].source).toBe('contact');
     expect(people[1].source).toBe('observed');
     expect(people[1].count).toBe(4);
@@ -47,13 +47,13 @@ describe('people on a project', () => {
       [{ name: 'Ólafur', email: 'olafur@olgerdin.is', count: 9, projectIds: ['p-other'] }],
       'p-mhus',
     );
-    expect(people.map((p) => p.name)).toEqual(['Harpa Steinunn Jónsdóttir']);
+    expect(people.map((p) => p.name)).toEqual(['Hekla Birna Jónsdóttir']);
   });
 
   it('deduplicates by address — the canonical contact wins', () => {
     const people = mergeProjectPeople(
       [contact({})],
-      [{ name: 'Harpa S.', email: 'harpa@verkis.is', count: 7 }],
+      [{ name: 'Hekla S.', email: 'hekla@example.is', count: 7 }],
       'p-mhus',
     );
     expect(people).toHaveLength(1);
@@ -84,7 +84,7 @@ describe('the assembled block', () => {
       focus: {
         conversationId: 'conv-1',
         updatedAt: Date.now(),
-        personName: 'Harpa Steinunn Jónsdóttir',
+        personName: 'Hekla Birna Jónsdóttir',
         communicationId: 'comm-1',
         entities: [],
         source: 'search',
@@ -99,16 +99,16 @@ describe('the assembled block', () => {
       aliases: [
         { id: 'a-1', projectId: 'p-mhus', alias: 'm-húsið', aliasKey: 'mhús', source: 'user', evidence: '', sourceCommunicationId: null, createdAt: 1, updatedAt: 1 },
       ] as any,
-      people: [{ name: 'Harpa Steinunn Jónsdóttir', email: 'harpa@verkis.is', source: 'contact', isInternal: true }],
+      people: [{ name: 'Hekla Birna Jónsdóttir', email: 'hekla@example.is', source: 'contact', isInternal: true }],
       loops: [loop],
-      episodes: [{ id: 'comm-1', timestamp: MAY_REF, sender: 'Harpa Steinunn Jónsdóttir', subject: 'RE: M-hús, brunahólfun í kjallara' }],
+      episodes: [{ id: 'comm-1', timestamp: MAY_REF, sender: 'Hekla Birna Jónsdóttir', subject: 'RE: M-hús, brunahólfun í kjallara' }],
       manageable: true,
     });
     expect(text).toContain('## Assistant context');
     expect(text).toContain('Menningarhús í Skagafirði');
     expect(text).toContain('25150001');
     expect(text).toContain('m-húsið');
-    expect(text).toContain('Harpa Steinunn Jónsdóttir');
+    expect(text).toContain('Hekla Birna Jónsdóttir');
     expect(text).toContain('[decision_needed]');
     expect(text).toContain('[id:comm-1]');
     expect(text).toContain('please confirm before Friday');

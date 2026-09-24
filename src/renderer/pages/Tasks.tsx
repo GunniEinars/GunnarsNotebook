@@ -1,4 +1,7 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { useProjectVisibility } from '../store/useProjectVisibilityStore';
+import { partitionByProjectVisibility } from '../lib/projectVisibility';
+import { ParkedProjectsNotice, useProjectOptionLabel } from '../components/project/ParkedProjectsNotice';
 import { useTranslation } from 'react-i18next';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { KanbanBoard } from '../components/kanban/KanbanBoard';
@@ -223,6 +226,15 @@ export function Tasks() {
     }
   }, []);
 
+  // Frozen/closed projects are set aside unless the user asks for them — by
+  // the app-wide switch, or by picking the project in the filter.
+  const { parked, showParked } = useProjectVisibility(projects);
+  const projectOptionLabel = useProjectOptionLabel();
+  const visibility = useMemo(
+    () => partitionByProjectVisibility(allTasks, (task) => task.projectId, parked, { showParked, explicitProjectId: projectFilter }),
+    [allTasks, parked, showParked, projectFilter],
+  );
+
   // Apply filters to tasks
   const filteredTasks = useMemo(() => {
     const today = new Date();
@@ -230,7 +242,7 @@ export function Tasks() {
     const tomorrow = new Date(today);
     tomorrow.setDate(tomorrow.getDate() + 1);
 
-    return allTasks.filter((task) => {
+    return visibility.visible.filter((task) => {
       // Apply project filter
       if (projectFilter !== 'all' && task.projectId !== projectFilter) {
         return false;
@@ -276,7 +288,7 @@ export function Tasks() {
       }
       return true;
     });
-  }, [allTasks, projectFilter, priorityFilter, dateFilter, statusFilter, tagFilter]);
+  }, [visibility, projectFilter, priorityFilter, dateFilter, statusFilter, tagFilter]);
 
   // Initialize filters from URL query params
   useEffect(() => {
@@ -604,7 +616,7 @@ export function Tasks() {
               <SelectItem value="all">{t('tasks:allProjectsOption')}</SelectItem>
               {projects.map((project) => (
                 <SelectItem key={project.id} value={project.id}>
-                  {project.name}
+                  {projectOptionLabel(project)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -692,6 +704,8 @@ export function Tasks() {
           </span>
         </div>
       </fieldset>
+
+      <ParkedProjectsNotice hiddenCount={visibility.hiddenCount} hasParked={parked.size > 0} className="mb-4" />
 
       {/* Filtered Empty State - show when filters are active but no results */}
       {hasActiveFilters && filteredTasks.length === 0 && allTasks.length > 0 && (
@@ -930,7 +944,7 @@ export function Tasks() {
     <div className="hidden lg:block w-[340px] xl:w-[360px] shrink-0 sticky top-4 self-start max-h-[calc(100vh-6rem)] overflow-hidden rounded-xl border bg-card p-4 shadow-sm">
       <TaskIntelPanel
         selectedTask={selectedTask}
-        allTasks={allTasks}
+        allTasks={visibility.visible}
         projects={projects}
         onEdit={handleTaskEdit}
         onDelete={handleTaskDeleteFromPanel}

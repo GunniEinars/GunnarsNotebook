@@ -48,8 +48,8 @@ describe('the focus merges rather than replaces', () => {
       source: 'project',
     });
     await rememberFocus('conv-1', {
-      personName: 'Harpa Steinunn Jónsdóttir',
-      personEmail: 'harpa@verkis.is',
+      personName: 'Hekla Birna Jónsdóttir',
+      personEmail: 'hekla@example.is',
       topic: 'brunahólfun í kjallara',
       communicationId: 'comm-1',
       communicationSubject: 'RE: M-hús, brunahólfun í kjallara',
@@ -58,17 +58,17 @@ describe('the focus merges rather than replaces', () => {
 
     const focus = await loadFocus('conv-1');
     expect(focus?.projectId).toBe('p-mhus');
-    expect(focus?.personName).toContain('Harpa');
+    expect(focus?.personName).toContain('Hekla');
     expect(focus?.communicationId).toBe('comm-1');
     expect(focus?.topic).toBe('brunahólfun í kjallara');
   });
 
   it('an explicit empty string CLEARS a field; undefined leaves it alone', async () => {
-    await rememberFocus('conv-1', { personName: 'Harpa', topic: 'x' });
+    await rememberFocus('conv-1', { personName: 'Hekla', topic: 'x' });
     await rememberFocus('conv-1', { topic: '' });
     const focus = await loadFocus('conv-1');
     expect(focus?.topic).toBeUndefined();
-    expect(focus?.personName).toBe('Harpa');
+    expect(focus?.personName).toBe('Hekla');
   });
 
   it('keeps at most eight entity pointers, most recent last', async () => {
@@ -83,19 +83,19 @@ describe('the focus merges rather than replaces', () => {
 
 describe('scope is enforced by the conversation id', () => {
   it('a focus stored for one conversation is unreadable in another', async () => {
-    await rememberFocus('conv-1', { projectId: 'p-mhus', personName: 'Harpa' });
+    await rememberFocus('conv-1', { projectId: 'p-mhus', personName: 'Hekla' });
     // Even with the OTHER key pointed straight at the stored value.
     store.set(`${FOCUS_KEY_PREFIX}conv-2`, store.get(`${FOCUS_KEY_PREFIX}conv-1`)!);
     expect(await loadFocus('conv-2')).toBeNull();
   });
 
   it('an absent conversation id writes nothing — focus is never global', async () => {
-    await rememberFocus('', { personName: 'Harpa' });
+    await rememberFocus('', { personName: 'Hekla' });
     expect(store.size).toBe(0);
   });
 
   it('a stale focus expires rather than outliving its working day', async () => {
-    await rememberFocus('conv-1', { personName: 'Harpa' });
+    await rememberFocus('conv-1', { personName: 'Hekla' });
     const stored = JSON.parse(store.get(`${FOCUS_KEY_PREFIX}conv-1`)!);
     stored.updatedAt = Date.now() - FOCUS_TTL_MS - 1;
     store.set(`${FOCUS_KEY_PREFIX}conv-1`, JSON.stringify(stored));
@@ -116,15 +116,15 @@ describe('the prompt block', () => {
   it('renders pointers and ids — never a paraphrase of the message', async () => {
     await rememberFocus('conv-1', {
       projectName: 'Menningarhús í Skagafirði',
-      personName: 'Harpa Steinunn Jónsdóttir',
-      personEmail: 'harpa@verkis.is',
+      personName: 'Hekla Birna Jónsdóttir',
+      personEmail: 'hekla@example.is',
       topic: 'brunahólfun í kjallara',
       communicationId: 'comm-1',
       entities: [{ type: 'rfi', id: 'rfi-31', label: 'RFI-031' }],
     });
     const text = renderFocusForContext(await loadFocus('conv-1'));
     expect(text).toContain('Menningarhús');
-    expect(text).toContain('Harpa Steinunn Jónsdóttir');
+    expect(text).toContain('Hekla Birna Jónsdóttir');
     expect(text).toContain('[id:comm-1]');
     expect(text).toContain('brunahólfun');
     expect(text).toContain('rfi:rfi-31');

@@ -51,7 +51,7 @@ export function normalizeText(s: string): string {
  * "Menningarhús í Skagafirði" while Gunnar says "m-húsið" and mail says "M-hús".
  * Without the fold the abbreviation rule reads "húsið" against the project
  * token "menningarhús", fails, and the very shorthand this release exists for
- * silently matches nothing (verified live: the Harpa mail's subject is
+ * silently matches nothing (verified live: the Hekla mail's subject is
  * "RE: M-hús, brunahólfun í kjallara" and the user's phrase is "m-húsið").
  *
  * Accents are NEVER stripped — "M-hus" is not "M-hús" until proven otherwise,

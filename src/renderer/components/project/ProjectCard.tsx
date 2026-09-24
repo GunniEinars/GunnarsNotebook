@@ -13,7 +13,12 @@ import {
 } from '../ui/dropdown-menu';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { EditProjectDialog } from './EditProjectDialog';
-import { ProjectLifecycleBadge, ProjectLifecycleMenuItems } from './ProjectLifecycleActions';
+import {
+  ProjectLifecycleBadge,
+  ProjectLifecycleDialog,
+  ProjectLifecycleMenuItems,
+} from './ProjectLifecycleActions';
+import type { ProjectLifecycleAction } from '../../lib/projectLifecycle';
 import { useToast } from '../ui/toast';
 import type { Project } from '@/shared/types';
 import { Calendar, Coins, MoreVertical, Pencil, Trash2, CheckSquare, AlertTriangle } from 'lucide-react';
@@ -34,6 +39,13 @@ interface ProjectCardProps {
   taskStats?: ProjectTaskStats;
   onClick?: () => void;
   onProjectUpdated?: () => void;
+  /**
+   * A lifecycle transition landed; receives the canonical row. The list uses it
+   * to follow the project into the view that now holds it — otherwise a card
+   * frozen from the default Active view simply vanishes, which reads exactly
+   * like the change being undone.
+   */
+  onLifecycleChanged?: (updated: Project) => void;
   onProjectDeleted?: () => void;
 }
 
@@ -75,6 +87,7 @@ export function ProjectCard({
   taskStats,
   onClick,
   onProjectUpdated,
+  onLifecycleChanged,
   onProjectDeleted,
 }: ProjectCardProps) {
   const toast = useToast();
@@ -82,6 +95,7 @@ export function ProjectCard({
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [lifecycleAction, setLifecycleAction] = useState<ProjectLifecycleAction | null>(null);
 
   const healthEntry = useProjectHealthStore((s) => s.scores[project.id]);
 
@@ -187,7 +201,7 @@ export function ProjectCard({
                   <DropdownMenuSeparator />
                   <ProjectLifecycleMenuItems
                     project={project}
-                    onChanged={onProjectUpdated}
+                    onSelect={setLifecycleAction}
                     stopPropagation
                   />
                   <DropdownMenuSeparator />
@@ -257,6 +271,19 @@ export function ProjectCard({
         open={editOpen}
         onOpenChange={setEditOpen}
         onProjectUpdated={onProjectUpdated}
+      />
+
+      {/* Outside the <Card> AND outside the menu: a closed menu unmounts its
+          content, and a click inside a portalled dialog still bubbles through
+          the React tree to the card's onClick. */}
+      <ProjectLifecycleDialog
+        project={project}
+        action={lifecycleAction}
+        onOpenChange={(open) => !open && setLifecycleAction(null)}
+        onChanged={(updated) => {
+          if (onLifecycleChanged) onLifecycleChanged(updated);
+          else onProjectUpdated?.();
+        }}
       />
 
       <ConfirmDialog

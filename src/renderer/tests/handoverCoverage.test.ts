@@ -289,11 +289,11 @@ describe('real row shapes', () => {
   it('renders a JSON-array recipient as names, not raw brackets', async () => {
     rows['transmittal:list'] = [{
       id: 'tx1', refNo: 'TR-001', title: 'Burðarþolsteikningar', status: 'approved',
-      sentTo: JSON.stringify(['Arkís ehf.-Birgir Teitsson', 'Arkís ehf.-Sara Axelsdóttir']),
+      sentTo: JSON.stringify(['Teiknistofan ehf.-Jón Jónsson', 'Teiknistofan ehf.-Anna Jónsdóttir']),
       sentDate: Date.UTC(2026, 5, 1),
     }];
     const html = await generate();
-    expect(html).toContain('Arkís ehf.-Birgir Teitsson, Arkís ehf.-Sara Axelsdóttir');
+    expect(html).toContain('Teiknistofan ehf.-Jón Jónsson, Teiknistofan ehf.-Anna Jónsdóttir');
     expect(html).not.toContain('[&quot;');
     expect(html).not.toContain('&quot;]');
   });

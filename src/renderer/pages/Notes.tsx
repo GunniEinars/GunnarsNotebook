@@ -1,3 +1,6 @@
+import { useProjectVisibility } from '../store/useProjectVisibilityStore';
+import { partitionByProjectVisibility } from '../lib/projectVisibility';
+import { ParkedProjectsNotice, useProjectOptionLabel } from '../components/project/ParkedProjectsNotice';
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../components/ui/button';
@@ -337,7 +340,16 @@ export function Notes() {
 
   // ── Filtering ─────────────────────────────────────────────────────────────────
 
-  const filteredNotes = notes.filter((note) => {
+  // A note filed to a frozen/closed project is set aside with it. Standalone
+  // notes (no project) are never hidden; picking the project shows its notes.
+  const { parked, showParked } = useProjectVisibility(projects);
+  const projectOptionLabel = useProjectOptionLabel();
+  const noteVisibility = partitionByProjectVisibility(notes, (n) => n.projectId, parked, {
+    showParked,
+    explicitProjectId: filterProject !== 'standalone' ? filterProject : null,
+  });
+
+  const filteredNotes = noteVisibility.visible.filter((note) => {
     // Dismissed filter — hide dismissed unless user toggled "show dismissed"
     if (!showDismissed && isDismissed(note)) return false;
     if (showDismissed && !isDismissed(note)) return false;
@@ -482,7 +494,7 @@ export function Notes() {
                     <SelectItem key={p.id} value={p.id}>
                       <div className="flex items-center gap-1.5">
                         <div className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: p.color || '#6366f1' }} />
-                        <span className="text-xs">{p.name}</span>
+                        <span className="text-xs">{projectOptionLabel(p)}</span>
                       </div>
                     </SelectItem>
                   ))}
@@ -509,6 +521,7 @@ export function Notes() {
                 <DismissedToggle />
               </div>
             </div>
+            <ParkedProjectsNotice hiddenCount={noteVisibility.hiddenCount} hasParked={parked.size > 0} className="mt-2" />
           </div>
           <NotesBoardView
             notes={filteredNotes}

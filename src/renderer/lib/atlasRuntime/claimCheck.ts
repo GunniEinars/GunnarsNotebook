@@ -69,12 +69,19 @@
  */
 
 import type { TurnIntent } from './intent';
+import { isWriteOperationName } from '../writePredicate';
 
-/** Verb prefixes that change something the user owns. */
-const WRITE_TOOL = /^(create|update|add|log|link|delete|reschedule|schedule|save|set|sync)_/;
-
+/**
+ * Does this tool change something the user owns?
+ *
+ * Delegates to the ONE write predicate. This module used to carry its own regex,
+ * and the two had drifted in both directions: this copy knew `schedule_` and the
+ * sandbox's did not, while the sandbox's knew `resolve_`, `send_`, `rename_`,
+ * `unlink_` and the folder writes and this one did not — so an applied
+ * `resolve_open_loop` could not clear a completion claim it had made true.
+ */
 export function isWriteTool(name: string): boolean {
-  return WRITE_TOOL.test(name);
+  return isWriteOperationName(name);
 }
 
 /**

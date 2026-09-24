@@ -29,6 +29,8 @@ import { appError } from '../store/useLogStore';
 import { renderWorkingSet, clearWorkingSet, WORKING_SET_CAP } from './workingSet';
 import {
   buildAtlasSituation,
+  commitDeliveredBriefing,
+  isBriefingRequest,
   SITUATION_BUDGET_CLOUD,
   SITUATION_BUDGET_LOCAL,
 } from './assistantSituation';
@@ -61,6 +63,9 @@ import {
   initCloudServicesFromDB,
 } from './cloudProviderFactory';
 import { toolExecutor, isWriteOperationName } from './toolExecutor';
+import { ACTION_FENCE, splitAtActionFence } from './atlasRuntime/actionFence';
+import { isParkedProject, parkedProjectIds, partitionByProjectVisibility } from './projectVisibility';
+import { lifecycleOf } from './projectLifecycle';
 import { MODELS, calcTtfFromPolicy, getModePolicy, type ModePolicy } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -1529,6 +1534,10 @@ export class AgentController {
     // and the fabrication guard below needs the difference.
     const appliedTools: string[] = [];
     let streamingToolBlock = false; // local flag — safe for concurrent calls
+    // Text received but not yet shown because it might be the START of an
+    // ```action fence. Cleared wherever `fullContent` is replaced; flushed once
+    // the stream ends (see `flushHeldTail`).
+    let heldTail = '';
     const _reqStartMs = Date.now();
     let _ttfMs: number | null = null;
     let _usedFallback = false;
@@ -1617,20 +1626,33 @@ export class AgentController {
       }
       fullContent += chunk;
       if (streamingToolBlock) return null;
-      if (fullContent.includes('```action')) {
+      // Everything not yet shown: the withheld tail plus this chunk. A trailing
+      // PARTIAL fence is withheld wherever it falls — see `splitAtActionFence`.
+      const split = splitAtActionFence(heldTail + chunk);
+      heldTail = split.held;
+      if (split.fenced || fullContent.includes(ACTION_FENCE)) {
         streamingToolBlock = true;
-        return null;
+        heldTail = '';
+        // The prose BEFORE the fence is the answer — show it; the block is not.
+        return split.fenced && split.show ? split.show : null;
       }
       // Also suppress raw JSON tool calls: model output {"tool":...} without action wrapper
       if (fullContent.trimStart().startsWith('{')) {
         streamingToolBlock = true;
+        heldTail = '';
         return null;
       }
-      // Buffer leading backticks: don't yield "```ac" before "```action" is fully detected.
-      // If fullContent so far is a prefix of "```action", wait for more tokens.
-      const soFar = fullContent.trimStart();
-      if (soFar.length <= 9 && '```action'.startsWith(soFar)) return null;
-      return chunk;
+      return split.show || null;
+    };
+    /** A withheld tail that never became a fence (e.g. a closing `) is still answer. */
+    const flushHeldTail = (): string | null => {
+      if (streamingToolBlock || !heldTail) {
+        heldTail = '';
+        return null;
+      }
+      const tail = heldTail;
+      heldTail = '';
+      return tail;
     };
 
     // For cloud model + heavy doc analysis: use XML tag delimiters instead of JSON show_result.
@@ -1727,11 +1749,13 @@ export class AgentController {
           ) {
             const errMsg = _cloudErrorMsg(new Error('the model returned an empty response'));
             fullContent = errMsg; // Store in fullContent so downstream code sees it
+            heldTail = '';
             yield errMsg;
           }
         } catch (cloudErr) {
           const errMsg = _cloudErrorMsg(cloudErr);
           fullContent = errMsg; // Store in fullContent so downstream code sees it
+          heldTail = '';
           yield errMsg;
         }
       };
@@ -1825,6 +1849,7 @@ export class AgentController {
             'large or the model failed to generate. Try a shorter message, or check that ' +
             'llama-server is running.';
           fullContent = emptyMsg;
+          heldTail = '';
           yield emptyMsg;
         }
 
@@ -1834,6 +1859,7 @@ export class AgentController {
             `[AgentController] TTF timeout: ${elapsed}ms > ${TTF_MS}ms deadline — aiProvider=${aiProvider} heavy=${isHeavyTier} mode=${policy.mode} tokens=${estimatedTokens} — model failed to produce first token`
           );
           fullContent = '';
+          heldTail = '';
           streamingToolBlock = false;
           _usedFallback = true;
 
@@ -1977,6 +2003,7 @@ export class AgentController {
         '[AgentController] Ollama returned error message — checking aiProvider for fallback behavior'
       );
       fullContent = '';
+      heldTail = '';
       streamingToolBlock = false;
       _usedFallback = true;
 
@@ -2024,6 +2051,10 @@ export class AgentController {
         .replace(/\s{2,}/g, ' ')
         .trim();
     }
+
+    // The stream is over: a withheld tail that never became a fence is answer.
+    const lastTail = flushHeldTail();
+    if (lastTail) yield lastTail;
 
     // Tool call resolution — native tool calls take priority over action block parsing.
     // Native calls are reliable (structured JSON from the model's function calling API).
@@ -2738,6 +2769,16 @@ User's original request: "${message}"`;
       metadata: { model: chatModel, tier: isHeavyTier ? 'heavy' : 'foreground' },
     };
     await this.updateContext(context, message, response);
+
+    // "Since we last spoke" advances on DELIVERY: this answer to a briefing
+    // question has reached the user, so the items its situation block showed are
+    // now told. Never on an aborted or empty turn — an unseen item must not be
+    // swallowed by an answer nobody read.
+    if (!signal?.aborted && fullContent.trim() && isBriefingRequest(message)) {
+      void commitDeliveredBriefing().catch((e) =>
+        appWarn('[Atlas]', 'Could not record the delivered briefing', { error: String(e) }),
+      );
+    }
     return response;
   }
 
@@ -4146,8 +4187,21 @@ User's original request: "${message}"`;
           .catch(() => []),
       ]);
       const projectList = Array.isArray(projects) ? projects : [];
-      const taskList = Array.isArray(tasks) ? tasks : [];
-      const eventList = Array.isArray(events) ? events : [];
+      // A frozen or closed project's open tasks and events do not belong in
+      // the AMBIENT summary Atlas reasons from — otherwise "OVERDUE (3)" keeps
+      // naming work the PM set aside, and Atlas keeps raising it unprompted.
+      // Unless it is the project being looked at: then it is read on purpose.
+      // The project stays LISTED (with its state), so a question about it can
+      // still be answered, and the read tools remain available.
+      const snapshotParked = parkedProjectIds(projectList);
+      const taskList = partitionByProjectVisibility(Array.isArray(tasks) ? tasks : [], (t: any) => t.projectId, snapshotParked, {
+        showParked: false,
+        explicitProjectId: activeProjectId,
+      }).visible;
+      const eventList = partitionByProjectVisibility(Array.isArray(events) ? events : [], (e: any) => e.projectId, snapshotParked, {
+        showParked: false,
+        explicitProjectId: activeProjectId,
+      }).visible;
 
       const todayMidnight = new Date();
       todayMidnight.setHours(0, 0, 0, 0);
@@ -4165,6 +4219,7 @@ User's original request: "${message}"`;
           .slice(0, 8)
           .map((p: any) => {
             let entry = `"${p.name}" (id:${p.id}) [${p.status}]`;
+            if (isParkedProject(p)) entry += ` [${lifecycleOf(p).toUpperCase()} — not managed; its tasks are not listed below]`;
             if (p.id === activeProjectId) entry += ' [ACTIVE]';
             // Include attached folder path if present
             const attachedFolder = p.metadata?.attachedFolder;
@@ -4279,8 +4334,16 @@ User's original request: "${message}"`;
       ]);
 
       const projectList = Array.isArray(projects) ? projects : [];
-      const taskList = Array.isArray(tasks) ? tasks : [];
-      const eventList = Array.isArray(events) ? events : [];
+      // Same rule as the cloud snapshot: parked projects' work is not ambient.
+      const snapshotParked = parkedProjectIds(projectList);
+      const taskList = partitionByProjectVisibility(Array.isArray(tasks) ? tasks : [], (t: any) => t.projectId, snapshotParked, {
+        showParked: false,
+        explicitProjectId: projectId,
+      }).visible;
+      const eventList = partitionByProjectVisibility(Array.isArray(events) ? events : [], (e: any) => e.projectId, snapshotParked, {
+        showParked: false,
+        explicitProjectId: projectId,
+      }).visible;
 
       let snapshot = '';
 
@@ -4296,6 +4359,7 @@ User's original request: "${message}"`;
           .slice(0, 5)
           .map((p: any) => {
             let entry = `"${p.name}"(id:${p.id})`;
+            if (isParkedProject(p)) entry += `[${lifecycleOf(p).toUpperCase()}]`;
             if (p.id === projectId) entry += '[ACTIVE]';
             const af = p.metadata?.attachedFolder;
             if (af) entry += `📁${af}`;

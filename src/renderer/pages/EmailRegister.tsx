@@ -1,3 +1,6 @@
+import { useProjectVisibility } from '../store/useProjectVisibilityStore';
+import { partitionByProjectVisibility } from '../lib/projectVisibility';
+import { ParkedProjectsNotice, useProjectOptionLabel } from '../components/project/ParkedProjectsNotice';
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../components/ui/button';
@@ -184,8 +187,13 @@ export function EmailRegister({ lockedProjectId }: EmailRegisterProps) {
     setSelectedIds(new Set());
   }, [searchQuery, filterProject, filterUrgency, filterStatus]);
 
+  const { parked, showParked } = useProjectVisibility(projects);
+  const projectOptionLabel = useProjectOptionLabel();
+  const visibility = partitionByProjectVisibility(emails, (row) => row.projectId, parked, { showParked, explicitProjectId: lockedProjectId || filterProject });
+  const inView = visibility.visible;
+
   // Filtered list
-  const filtered = emails.filter((e) => {
+  const filtered = inView.filter((e) => {
     if (filterProject !== 'all' && e.projectId !== filterProject) return false;
     if (filterUrgency !== 'all' && displayEmailUrgency(e.urgency) !== filterUrgency) return false;
     if (filterStatus !== 'all' && displayEmailStatus(e.status) !== filterStatus) return false;
@@ -231,10 +239,10 @@ export function EmailRegister({ lockedProjectId }: EmailRegisterProps) {
 
   // Stats
   const stats = {
-    total: emails.length,
-    urgent: emails.filter((e) => isUrgentEmail(e.urgency)).length,
-    actionRequired: emails.filter((e) => displayEmailUrgency(e.urgency) === 'action_required').length,
-    pending: emails.filter((e) => isPendingEmail(e.status)).length,
+    total: inView.length,
+    urgent: inView.filter((e) => isUrgentEmail(e.urgency)).length,
+    actionRequired: inView.filter((e) => displayEmailUrgency(e.urgency) === 'action_required').length,
+    pending: inView.filter((e) => isPendingEmail(e.status)).length,
   };
 
   const allProjects = projects;
@@ -351,7 +359,7 @@ export function EmailRegister({ lockedProjectId }: EmailRegisterProps) {
               <SelectItem value="all">{t('registers:allProjects')}</SelectItem>
               {allProjects.map((p) => (
                 <SelectItem key={p.id} value={p.id}>
-                  {p.name}
+                  {projectOptionLabel(p)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -427,6 +435,8 @@ export function EmailRegister({ lockedProjectId }: EmailRegisterProps) {
         </div>
       )}
 
+      <ParkedProjectsNotice hiddenCount={visibility.hiddenCount} hasParked={parked.size > 0} />
+
       {/* Email list */}
       {loading ? (
         <div className="flex items-center justify-center py-16 text-muted-foreground text-sm">
@@ -474,7 +484,7 @@ export function EmailRegister({ lockedProjectId }: EmailRegisterProps) {
               {filtered.length === 1
                 ? t('registers:emailCountLabelOne', { n: filtered.length })
                 : t('registers:emailCountLabelOther', { n: filtered.length })}
-              {filtered.length !== emails.length && ` (${t('registers:totalCount', { n: emails.length })})`}
+              {filtered.length !== inView.length && ` (${t('registers:totalCount', { n: inView.length })})`}
             </p>
             {selectedIds.size > 0 && (
               <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-primary/5 border border-primary/20">

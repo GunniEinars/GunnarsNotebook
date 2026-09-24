@@ -24,7 +24,7 @@
       "state": "unresolved",
       "projectId": null,
       "source": "contact",
-      "evidence": "Weak signal only: Menningarhús í Skagafirði (Örn Jóhannesson already corresponds on this project)",
+      "evidence": "Weak signal only: Menningarhús í Skagafirði (Kjartan Dæmason already corresponds on this project)",
       "entityProjects": [],
       "canonical": false,
       "verdict": "miss"
@@ -144,7 +144,7 @@
       "state": "unresolved",
       "projectId": null,
       "source": "contact",
-      "evidence": "Weak signal only: Menningarhús í Skagafirði (Örn Jóhannesson already corresponds on this project)",
+      "evidence": "Weak signal only: Menningarhús í Skagafirði (Kjartan Dæmason already corresponds on this project)",
       "entityProjects": [],
       "canonical": false,
       "verdict": "miss"
@@ -837,7 +837,7 @@
         "costUsd": 0.000038682,
         "attempts": 1
       },
-      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Loftræsingin í varðveisluhúsinu\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: no confirmed thread link\n\nBODY:\nHæ Gunnar,\n\nVið erum að fara yfir loftræsinguna í varðveisluhúsinu. Ráðgjafinn okkar bendir á að rásin þurfi að stækka um 50 mm. Geturðu staðfest að það rúmist í súlnagáttinni?\n\nKveðja, Örn"
+      "state": "FROM: Kjartan Dæmason <orn@burdarþol.is>\nSUBJECT: Loftræsingin í varðveisluhúsinu\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: no confirmed thread link\n\nBODY:\nHæ Gunnar,\n\nVið erum að fara yfir loftræsinguna í varðveisluhúsinu. Ráðgjafinn okkar bendir á að rásin þurfi að stækka um 50 mm. Geturðu staðfest að það rúmist í súlnagáttinni?\n\nKveðja, Örn"
     },
     {
       "caseId": "resc-03",
@@ -1413,7 +1413,7 @@
         "costUsd": 0.000037128,
         "attempts": 1
       },
-      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Vextirnir\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: no confirmed thread link\n\nBODY:\nHæ Gunnar,\n\nEf við frestum steypunni um eina viku þá erum við komin inn í sektirnar sem við vorum að tala um. Er ekki rétt að setja þetta sem áhættu?\n\nkv. Örn"
+      "state": "FROM: Kjartan Dæmason <orn@burdarþol.is>\nSUBJECT: Vextirnir\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: no confirmed thread link\n\nBODY:\nHæ Gunnar,\n\nEf við frestum steypunni um eina viku þá erum við komin inn í sektirnar sem við vorum að tala um. Er ekki rétt að setja þetta sem áhættu?\n\nkv. Örn"
     },
     {
       "caseId": "resc-14",
@@ -2093,7 +2093,7 @@
         "costUsd": 0.00002457,
         "attempts": 1
       },
-      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Steypan — ný dagsetning\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæll, verkkaupi hefur samþykkt að steypa kjallarans fari fram 25. september í stað 18. september. Þetta þýðir að járnbendingin verður að vera komin í hús fyrir 22.\n\nkv. Örn"
+      "state": "FROM: Kjartan Dæmason <orn@burdarþol.is>\nSUBJECT: Steypan — ný dagsetning\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæll, verkkaupi hefur samþykkt að steypa kjallarans fari fram 25. september í stað 18. september. Þetta þýðir að járnbendingin verður að vera komin í hús fyrir 22.\n\nkv. Örn"
     },
     {
       "caseId": "gate-05",
@@ -2131,7 +2131,7 @@
         "costUsd": 0.000023898,
         "attempts": 1
       },
-      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Áhætta vegna frammáttu\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nHæ, ef við missum þennan þrýsting þá erum við komin inn í sektir gagnvart verkkaupa. Ég myndi setja þetta á áhættuskrána.\n\nkv. Örn"
+      "state": "FROM: Kjartan Dæmason <orn@burdarþol.is>\nSUBJECT: Áhætta vegna frammáttu\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nHæ, ef við missum þennan þrýsting þá erum við komin inn í sektir gagnvart verkkaupa. Ég myndi setja þetta á áhættuskrána.\n\nkv. Örn"
     },
     {
       "caseId": "gate-06",
@@ -2283,7 +2283,7 @@
         "costUsd": 0.000024234,
         "attempts": 1
       },
-      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Framvinda í síðustu viku\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, staðan: steypan kláruð, loftræsingin í vinnslu, járnbending móttekin. Allt samkvæmt áætlun. Ekkert sem þarf athygli.\n\nkv. Örn"
+      "state": "FROM: Kjartan Dæmason <orn@burdarþol.is>\nSUBJECT: Framvinda í síðustu viku\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, staðan: steypan kláruð, loftræsingin í vinnslu, járnbending móttekin. Allt samkvæmt áætlun. Ekkert sem þarf athygli.\n\nkv. Örn"
     },
     {
       "caseId": "gate-10",
@@ -2440,7 +2440,7 @@
         "costUsd": 0.000036204,
         "attempts": 1
       },
-      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Loftræsingin\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\nPROJECT UNDER CONSIDERATION: Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, við þurfum að stækka rásina í loftræsingunni í varðveisluhúsinu. Getið þið staðfest að það rúmist?"
+      "state": "FROM: Kjartan Dæmason <orn@burdarþol.is>\nSUBJECT: Loftræsingin\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\nPROJECT UNDER CONSIDERATION: Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, við þurfum að stækka rásina í loftræsingunni í varðveisluhúsinu. Getið þið staðfest að það rúmist?"
     },
     {
       "caseId": "ent-02",
@@ -2526,7 +2526,7 @@
         "costUsd": 0.000035867999999999996,
         "attempts": 1
       },
-      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Steypan í kjallaranum\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\nPROJECT UNDER CONSIDERATION: Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, við getum ekki steypt kjallarann fyrr en járnbendingin er komin. Er hún á leiðinni?"
+      "state": "FROM: Kjartan Dæmason <orn@burdarþol.is>\nSUBJECT: Steypan í kjallaranum\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\nPROJECT UNDER CONSIDERATION: Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, við getum ekki steypt kjallarann fyrr en járnbendingin er komin. Er hún á leiðinni?"
     },
     {
       "caseId": "ent-04",
@@ -2569,7 +2569,7 @@
         "costUsd": 0.000035657999999999996,
         "attempts": 1
       },
-      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Sektirnar\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\nPROJECT UNDER CONSIDERATION: Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, ef þetta dregst þá erum við komin inn í sektir. Er þetta á áhættuskránni?"
+      "state": "FROM: Kjartan Dæmason <orn@burdarþol.is>\nSUBJECT: Sektirnar\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\nPROJECT UNDER CONSIDERATION: Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, ef þetta dregst þá erum við komin inn í sektir. Er þetta á áhættuskránni?"
     },
     {
       "caseId": "ent-05",
@@ -2895,7 +2895,7 @@
         "costUsd": 0.000025577999999999998,
         "attempts": 1
       },
-      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Svar við fyrirspurninni\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, hér er svarið við fyrirspurninni um loftræsinguna: rásin verður 250 mm og við setjum hljóðdeyfi á milli hæða. Þetta er í samræmi við kröfurnar.\n\nkv. Örn"
+      "state": "FROM: Kjartan Dæmason <orn@burdarþol.is>\nSUBJECT: Svar við fyrirspurninni\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, hér er svarið við fyrirspurninni um loftræsinguna: rásin verður 250 mm og við setjum hljóðdeyfi á milli hæða. Þetta er í samræmi við kröfurnar.\n\nkv. Örn"
     },
     {
       "caseId": "rfi-02",
@@ -2936,7 +2936,7 @@
         "costUsd": 0.000025115999999999998,
         "attempts": 1
       },
-      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Fyrirspurnin — hálft svar\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, við getum staðfest þykktina á rásinni, en brunakröfurnar eru enn óstaðfestar. Við látum vita um þær fyrir mánaðamót.\n\nkv. Örn"
+      "state": "FROM: Kjartan Dæmason <orn@burdarþol.is>\nSUBJECT: Fyrirspurnin — hálft svar\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, við getum staðfest þykktina á rásinni, en brunakröfurnar eru enn óstaðfestar. Við látum vita um þær fyrir mánaðamót.\n\nkv. Örn"
     },
     {
       "caseId": "rfi-03",
@@ -2977,7 +2977,7 @@
         "costUsd": 0.000023562,
         "attempts": 1
       },
-      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: RE: fyrirspurnin\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nTakk, við skoðum þetta og látum vita.\n\nkv. Örn"
+      "state": "FROM: Kjartan Dæmason <orn@burdarþol.is>\nSUBJECT: RE: fyrirspurnin\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nTakk, við skoðum þetta og látum vita.\n\nkv. Örn"
     },
     {
       "caseId": "rfi-04",
@@ -3059,7 +3059,7 @@
         "costUsd": 0.000024486,
         "attempts": 1
       },
-      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Við héldum að þetta gengi\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, ég held að þetta ætti að ganga. Við erum að reikna það nánar og látum vita ef eitthvað kemur upp."
+      "state": "FROM: Kjartan Dæmason <orn@burdarþol.is>\nSUBJECT: Við héldum að þetta gengi\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nSæl, ég held að þetta ætti að ganga. Við erum að reikna það nánar og látum vita ef eitthvað kemur upp."
     },
     {
       "caseId": "rfi-06",
@@ -3220,7 +3220,7 @@
         "costUsd": 0.000021167999999999998,
         "attempts": 1
       },
-      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Steypan\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nVið steypum á fimmtudag. Búið að staðfesta við alla aðila."
+      "state": "FROM: Kjartan Dæmason <orn@burdarþol.is>\nSUBJECT: Steypan\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nVið steypum á fimmtudag. Búið að staðfesta við alla aðila."
     },
     {
       "caseId": "date-02",
@@ -3258,7 +3258,7 @@
         "costUsd": 0.000020957999999999998,
         "attempts": 1
       },
-      "state": "FROM: Örn Jóhannesson <orn@burdarþol.is>\nSUBJECT: Steypan\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nVið stefnum á að steypa á fimmtudag ef veður leyfir."
+      "state": "FROM: Kjartan Dæmason <orn@burdarþol.is>\nSUBJECT: Steypan\nSENDER ALREADY CORRESPONDS ON: Menningarhús í Skagafirði (p-menning)\nTHREAD: already linked to Menningarhús í Skagafirði (p-menning)\n\nBODY:\nVið stefnum á að steypa á fimmtudag ef veður leyfir."
     },
     {
       "caseId": "date-03",

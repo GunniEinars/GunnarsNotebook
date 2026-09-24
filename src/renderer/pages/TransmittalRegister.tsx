@@ -1,3 +1,6 @@
+import { useProjectVisibility } from '../store/useProjectVisibilityStore';
+import { partitionByProjectVisibility } from '../lib/projectVisibility';
+import { ParkedProjectsNotice, useProjectOptionLabel } from '../components/project/ParkedProjectsNotice';
 import { useState, useEffect, useCallback, Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
 import { printHtmlReport, downloadCSV } from '../lib/exportUtils';
@@ -819,7 +822,12 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
 
   const STALE_MS = 14 * 24 * 60 * 60 * 1000;
 
-  const filtered = transmittals.filter((t) => {
+  const { parked, showParked } = useProjectVisibility(projects);
+  const projectOptionLabel = useProjectOptionLabel();
+  const visibility = partitionByProjectVisibility(transmittals, (row) => row.projectId, parked, { showParked, explicitProjectId: projectFilter });
+  const inView = visibility.visible;
+
+  const filtered = inView.filter((t) => {
     if (projectFilter !== 'all' && t.projectId !== projectFilter) return false;
     if (statusFilter !== 'all' && t.status !== statusFilter) return false;
     if (typeFilter !== 'all' && t.type !== typeFilter) return false;
@@ -902,7 +910,7 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
 
   // Status summary counts
   const counts = Object.fromEntries(
-    (['draft','sent','under_review','approved','rejected','superseded'] as TransmittalStatus[]).map((s) => [s, transmittals.filter((t) => t.status === s).length])
+    (['draft','sent','under_review','approved','rejected','superseded'] as TransmittalStatus[]).map((s) => [s, inView.filter((t) => t.status === s).length])
   ) as Record<TransmittalStatus, number>;
 
   const defaultProjectId = lockedProjectId ?? projects.find((p) => p.status === 'active')?.id;
@@ -988,7 +996,7 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
             </button>
           );
         })}
-        <span className="ml-auto text-xs text-muted-foreground self-center">{t('registers:totalCount', { n: transmittals.length })}</span>
+        <span className="ml-auto text-xs text-muted-foreground self-center">{t('registers:totalCount', { n: inView.length })}</span>
       </div>
 
       {/* Filter bar */}
@@ -1005,7 +1013,7 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
             <SelectTrigger className="h-7 w-40 text-xs"><SelectValue placeholder={t('registers:allProjects')} /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{t('registers:allProjects')}</SelectItem>
-              {projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+              {projects.map((p) => <SelectItem key={p.id} value={p.id}>{projectOptionLabel(p)}</SelectItem>)}
             </SelectContent>
           </Select>
         )}
@@ -1029,8 +1037,9 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
             <X className="h-3 w-3" />{t('common:clear')}
           </Button>
         )}
-        <span className="ml-auto text-xs text-muted-foreground">{t('registers:filteredOfTotal', { filtered: filtered.length, total: transmittals.length })}</span>
+        <span className="ml-auto text-xs text-muted-foreground">{t('registers:filteredOfTotal', { filtered: filtered.length, total: inView.length })}</span>
       </div>
+      <ParkedProjectsNotice hiddenCount={visibility.hiddenCount} hasParked={parked.size > 0} className="mx-6 my-2" />
 
       {/* Table */}
       <div className="flex-1 overflow-y-auto">
@@ -1039,8 +1048,8 @@ export function TransmittalRegister({ projectId: lockedProjectId }: { projectId?
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-60 gap-3 text-muted-foreground">
             <Package className="h-10 w-10 opacity-30" />
-            <p className="text-sm">{hasFilters ? t('registers:noTransmittalsMatchFilters') : t('registers:noTransmittalsYet')}</p>
-            {!hasFilters && <Button size="sm" onClick={() => { setEditing(null); setFormOpen(true); }}>{t('registers:newTransmittalButton')}</Button>}
+            <p className="text-sm">{hasFilters || visibility.hiddenCount > 0 ? t('registers:noTransmittalsMatchFilters') : t('registers:noTransmittalsYet')}</p>
+            {!hasFilters && visibility.hiddenCount === 0 && <Button size="sm" onClick={() => { setEditing(null); setFormOpen(true); }}>{t('registers:newTransmittalButton')}</Button>}
           </div>
         ) : (
           <>

@@ -54,7 +54,7 @@ describe('one key for one shorthand', () => {
 describe('finding an alias in a sentence', () => {
   it('finds a long key inside the user\'s phrasing', () => {
     const rows = [alias({})];
-    expect(aliasesMentionedIn('Harpa sendi mér email varðandi m-húsið og brunahólfun', rows)).toHaveLength(1);
+    expect(aliasesMentionedIn('Hekla sendi mér email varðandi m-húsið og brunahólfun', rows)).toHaveLength(1);
     expect(aliasesMentionedIn('Lokaðu RFI á M-Hús', rows)).toHaveLength(1);
   });
 
@@ -122,5 +122,27 @@ describe('learning an OBSERVED alias requires association-grade evidence', () =>
         ],
       }),
     ).toBeNull();
+  });
+});
+
+describe('an alias is mentioned only as WHOLE WORDS (3.67.1)', () => {
+  it('every way a PM writes the shorthand still counts', async () => {
+    const { textMentionsAliasKey, aliasKeyFor } = await import('../lib/assistant/projectAliases');
+    const key = aliasKeyFor('m-húsið');
+    for (const text of ['RE: M-hús, loftræsing', 'um m hús í gær', 'Mhús fundur', 'varðandi m-húsið og lagnir']) {
+      expect(textMentionsAliasKey(text, key), text).toBe(true);
+    }
+  });
+
+  it('words that merely RUN TOGETHER are not a mention', async () => {
+    const { textMentionsAliasKey, aliasKeyFor, aliasesMentionedIn } = await import('../lib/assistant/projectAliases');
+    const key = aliasKeyFor('m-húsið');
+    // "fram húsinu" squashed to "framhus", which CONTAINS "mhus" — the old rule
+    // counted it as naming the project.
+    expect(textMentionsAliasKey('Við fluttum búnaðinn fram húsinu í gær', key)).toBe(false);
+    expect(textMentionsAliasKey('grunnskólinn', aliasKeyFor('skóli'))).toBe(false);
+    const row = { id: 'a1', projectId: 'p1', alias: 'm-húsið', aliasKey: key, source: 'observed' } as any;
+    expect(aliasesMentionedIn('Við fluttum búnaðinn fram húsinu í gær', [row])).toEqual([]);
+    expect(aliasesMentionedIn('RE: M-hús, loftræsing', [row])).toHaveLength(1);
   });
 });

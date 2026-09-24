@@ -198,13 +198,13 @@ Issues (2)
 
 Issue #134 - LAG/ARK þurf samræma hér og lagnir inn í vegg Coordination of 22 PREMIUM [5093392]
 Overdue Aug 20, 2026
-6:49 AM Örn Jóhannesson added a comment: @Heimir F Hauksson varmatapið í herberginu er að m...
-PENDING | Assigned to Adam Úlfur Arciszewski
+6:49 AM Kjartan Dæmason added a comment: @Ragnar B Dæmisson varmatapið í herberginu er að m...
+PENDING | Assigned to Anna Björk Dæmisdóttir
 
 Issue #163 - LAG/ARK, hitalagnir 75 clashes across 2 Clash Groups
 Overdue Aug 20, 2026
-6:58 AM Örn Jóhannesson added a comment: @Heimir F Hauksson hún er farin út núna
-PENDING | Assigned to Adam Úlfur Arciszewski`;
+6:58 AM Kjartan Dæmason added a comment: @Ragnar B Dæmisson skoða þetta á morgun
+PENDING | Assigned to Anna Björk Dæmisdóttir`;
 
 describe('the Forma digest, verbatim', () => {
   const projects: ProjectRef[] = [{ id: 'p-menning', name: 'Menningarhús í Skagafirði', projectNr: '25150001' }];

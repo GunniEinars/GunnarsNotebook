@@ -6,7 +6,7 @@
 //! remains truth, and nothing here duplicates it. Two concepts had no home:
 //!
 //!   • an OPEN LOOP — an unresolved obligation or attention item that no
-//!     canonical register already represents ("waiting for Harpa to confirm",
+//!     canonical register already represents ("waiting for Hekla to confirm",
 //!     "Gunnar needs to answer X by Friday"). A task that IS the obligation
 //!     stays a task; a loop that merely relates to one carries its id.
 //!
@@ -430,19 +430,10 @@ pub fn assistant_open_loop_update(id: String, data: serde_json::Value) -> Result
     Ok(next)
 }
 
-/// Remove a loop. Only used for invalidation (evidence retracted, project
-/// deleted); resolution is a STATE, not a delete, so the history stays.
-///
-/// Deliberately NOT a Tauri command: nothing reaches it (resolution is the
-/// model-facing operation, and a delete path no UI can reach is dead surface).
-/// Kept as an internal helper because deletion semantics belong beside the
-/// table they describe until a caller exists.
-#[allow(dead_code)]
-fn assistant_open_loop_delete_internal(id: String) -> Result<bool, String> {
-    database::execute("DELETE FROM assistant_open_loops WHERE id = ?1", &[&id])
-        .map_err(|e| e.to_string())?;
-    Ok(true)
-}
+// Resolution is a STATE, never a delete, so history stays. There is
+// deliberately no delete path for a loop or an alias: a project deletion
+// removes both through the schema's foreign keys, and nothing else needs one.
+// (3.67.1 removed two #[allow(dead_code)] helpers kept "until a caller exists".)
 
 // ── Project aliases ──────────────────────────────────────────────────────────
 
@@ -624,13 +615,6 @@ pub fn assistant_alias_list(project_id: Option<String>, limit: Option<i64>) -> R
         .query_map(refs.as_slice(), map_alias)
         .map_err(|e| e.to_string())?;
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
-}
-
-/// Same reasoning as the loop delete above: no caller, so not a command.
-#[allow(dead_code)]
-fn assistant_alias_delete_internal(id: String) -> Result<bool, String> {
-    database::execute("DELETE FROM assistant_alias WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
-    Ok(true)
 }
 
 fn uuid_simple() -> String {

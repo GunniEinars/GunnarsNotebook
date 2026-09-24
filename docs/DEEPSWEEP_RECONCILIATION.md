@@ -399,3 +399,39 @@ production code has carried zero DOM string sinks since 3.64.2.
 Every file added in 3.64.3 (`scripts/models.manifest.json`,
 `scripts/verify-model.mjs`, `src/renderer/tests/modelIntegrity.test.ts`,
 `MODELS_README.md`) scans at zero findings, as does this document.
+
+---
+
+## Addendum — 3.68.0 rescan (2026-09-24)
+
+The reconstruction above was done by hand; it is now a script, so the next reconciliation is a
+command rather than an investigation:
+
+```bash
+node scripts/deepsweep-scan.mjs --csv docs/deepsweep-ledger-2026-09-24.csv
+```
+
+It parses the installed extension (`deepsweep-ai.deepsweep-2.0.2-universal/out/extension.js`) with
+acorn and reads the rule arrays, globs, exclusions and file policy **as data — the bundle is never
+executed** — then applies every rule to the union of candidate files and classifies each finding
+(`DUPLICATE`, `DOCUMENTATION-ONLY`, `TEST-ONLY`, `DEV-TOOLING`, `SCANNER-FALSE-POSITIVE`,
+`INTENTIONAL`, or `REVIEW-REQUIRED` for production code under a rule with no established class).
+
+| | 3.64.2 | 3.68.0 |
+|---|---|---|
+| rules | 77 | 77 (37 agent + 40 code) |
+| canonical findings | 206 | **178** |
+| worktree duplicates | 274 (`.kilo/worktrees/dear-mango`) | 178 (`.kilo/worktrees/perfect-mambo`) |
+| requiring review | — | **0** |
+
+Canonical by class: 80 scanner false positives, 77 intentional, 10 test-only, 7 documentation,
+4 dev tooling. **Eight findings were not in the 3.64.2 ledger**, and each was traced to source:
+three parameterised `UPDATE … = x + 1` statements in `knowledge.rs` (column arithmetic, values
+bound), a recursive `this.execute({…})` method call in `LocalCatchUpHandler.ts`, two UI strings
+(`GanttChart.tsx`, `calendarSense.ts`), `needle.extract(` in a dev-only benchmark script, and the
+Android namespace URI in an icon XML. None is reachable, none needs a code change.
+
+**What the pattern scan could not see, found by review in the same pass:** model-chosen search text
+passed to PowerShell as `-SearchText` `<value>` (a leading `-` was parsed as a parameter name — now
+`-SearchText:<value>`), and a colleague's name plus a real email request embedded in the Atlas
+system prompt that every cloud turn sends to the provider (removed). See CLAUDE.md, 3.68.0.

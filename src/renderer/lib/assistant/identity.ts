@@ -4,7 +4,7 @@
  *
  * WHY IT EXISTS
  *
- * "Harpa Steinunn sendi mér email …" names a person, and the assistant must
+ * "Hekla Birna sendi mér email …" names a person, and the assistant must
  * answer which real person that is before it can search anything intelligently:
  * a contact that already corresponds on one project is a strong project signal,
  * and an exact email address is the strongest one. The live failure that
@@ -19,7 +19,7 @@
  * It never INVENTS an email address. Every email it returns comes from a
  * contact record or from a message the app has already read. A name match that
  * is ambiguous stays ambiguous and is surfaced with the distinguishing detail a
- * PM needs ("two people called Harpa — which one?"), because guessing an
+ * PM needs ("two people called Hekla — which one?"), because guessing an
  * identity is how a search silently returns another person's correspondence.
  *
  * MATCHING RULES, IN ORDER (each one is the conservative one):
@@ -27,7 +27,7 @@
  *   1. An email in the query must match a contact email or an observed sender
  *      email EXACTLY (case-insensitive) — the canonical identity.
  *   2. The full name, compared with the Icelandic definite-article fold so
- *      "Harpa Steinunn" finds "Harpa Steinunn Jónsdóttir" without
+ *      "Hekla Birna" finds "Hekla Birna Jónsdóttir" without
  *      accent-stripping, and every query token must match a name token.
  *   3. Falls back to observed senders when no contact matches.
  *
@@ -142,8 +142,8 @@ function tokensContained(queryTokens: string[], name: string): boolean {
 /**
  * Do two written names plausibly denote the SAME person?
  *
- * Token equality (with the article folded), in EITHER direction — "Harpa"
- * against "Harpa Steinunn Jónsdóttir" holds; "Anna" against "Jóhanna"
+ * Token equality (with the article folded), in EITHER direction — "Hekla"
+ * against "Hekla Birna Jónsdóttir" holds; "Anna" against "Jóhanna"
  * does not. This is the rule the waiting-loop resolution uses, because the
  * substring version it replaced (`"jóhanna".includes("anna")`) closes a live
  * obligation when a stranger with a longer name replies.

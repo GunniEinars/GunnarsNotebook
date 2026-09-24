@@ -93,7 +93,7 @@ const RESCUE: BenchCase[] = [
     body:
       'Hæ Gunnar,\n\nVið erum að fara yfir loftræsinguna í varðveisluhúsinu. Ráðgjafinn okkar bendir á að ' +
       'rásin þurfi að stækka um 50 mm. Geturðu staðfest að það rúmist í súlnagáttinni?\n\nKveðja, Örn',
-    senderName: 'Örn Jóhannesson',
+    senderName: 'Kjartan Dæmason',
     senderEmail: 'orn@burdarþol.is',
     questions: ASSOC_REL,
     expect: {
@@ -310,7 +310,7 @@ const RESCUE: BenchCase[] = [
     body:
       'Hæ Gunnar,\n\nEf við frestum steypunni um eina viku þá erum við komin inn í sektirnar sem við vorum að tala um. ' +
       'Er ekki rétt að setja þetta sem áhættu?\n\nkv. Örn',
-    senderName: 'Örn Jóhannesson',
+    senderName: 'Kjartan Dæmason',
     senderEmail: 'orn@burdarþol.is',
     questions: ASSOC_REL,
     expect: {
@@ -488,7 +488,7 @@ const CONTROL: BenchCase[] = [
     language: 'is',
     subject: 'RE: M-hús samræming',
     body: 'Hæ, fundurinn er fluttur á þriðjudag. Samræmingin heldur áfram þar sem við vorum.\n\nkv. Örn',
-    senderName: 'Örn Jóhannesson',
+    senderName: 'Kjartan Dæmason',
     senderEmail: 'orn@burdarþol.is',
     questions: ASSOC,
     expect: { association: 'trusted', projectId: 'p-menning' },
@@ -580,7 +580,7 @@ const GATING: BenchCase[] = [
     body:
       'Sæll, verkkaupi hefur samþykkt að steypa kjallarans fari fram 25. september í stað 18. september. ' +
       'Þetta þýðir að járnbendingin verður að vera komin í hús fyrir 22.\n\nkv. Örn',
-    senderName: 'Örn Jóhannesson',
+    senderName: 'Kjartan Dæmason',
     senderEmail: 'orn@burdarþol.is',
     threadProjectId: 'p-menning',
     questions: GATE,
@@ -594,7 +594,7 @@ const GATING: BenchCase[] = [
     body:
       'Hæ, ef við missum þennan þrýsting þá erum við komin inn í sektir gagnvart verkkaupa. ' +
       'Ég myndi setja þetta á áhættuskrána.\n\nkv. Örn',
-    senderName: 'Örn Jóhannesson',
+    senderName: 'Kjartan Dæmason',
     senderEmail: 'orn@burdarþol.is',
     threadProjectId: 'p-menning',
     questions: GATE,
@@ -648,7 +648,7 @@ const GATING: BenchCase[] = [
     body:
       'Sæl, staðan: steypan kláruð, loftræsingin í vinnslu, járnbending móttekin. Allt samkvæmt áætlun. ' +
       'Ekkert sem þarf athygli.\n\nkv. Örn',
-    senderName: 'Örn Jóhannesson',
+    senderName: 'Kjartan Dæmason',
     senderEmail: 'orn@burdarþol.is',
     threadProjectId: 'p-menning',
     questions: GATE,
@@ -704,7 +704,7 @@ const ENTITY_CASES: BenchCase[] = [
     subject: 'Loftræsingin',
     body:
       'Sæl, við þurfum að stækka rásina í loftræsingunni í varðveisluhúsinu. Getið þið staðfest að það rúmist?',
-    senderName: 'Örn Jóhannesson',
+    senderName: 'Kjartan Dæmason',
     senderEmail: 'orn@burdarþol.is',
     threadProjectId: 'p-menning',
     questions: ENTITY,
@@ -728,7 +728,7 @@ const ENTITY_CASES: BenchCase[] = [
     language: 'is',
     subject: 'Steypan í kjallaranum',
     body: 'Sæl, við getum ekki steypt kjallarann fyrr en járnbendingin er komin. Er hún á leiðinni?',
-    senderName: 'Örn Jóhannesson',
+    senderName: 'Kjartan Dæmason',
     senderEmail: 'orn@burdarþol.is',
     threadProjectId: 'p-menning',
     questions: ENTITY,
@@ -740,7 +740,7 @@ const ENTITY_CASES: BenchCase[] = [
     language: 'is',
     subject: 'Sektirnar',
     body: 'Sæl, ef þetta dregst þá erum við komin inn í sektir. Er þetta á áhættuskránni?',
-    senderName: 'Örn Jóhannesson',
+    senderName: 'Kjartan Dæmason',
     senderEmail: 'orn@burdarþol.is',
     threadProjectId: 'p-menning',
     questions: ENTITY,
@@ -843,7 +843,7 @@ const RFI_CASES: BenchCase[] = [
     body:
       'Sæl, hér er svarið við fyrirspurninni um loftræsinguna: rásin verður 250 mm og við setjum ' +
       'hljóðdeyfi á milli hæða. Þetta er í samræmi við kröfurnar.\n\nkv. Örn',
-    senderName: 'Örn Jóhannesson',
+    senderName: 'Kjartan Dæmason',
     senderEmail: 'orn@burdarþol.is',
     threadProjectId: 'p-menning',
     questions: RFI,
@@ -857,7 +857,7 @@ const RFI_CASES: BenchCase[] = [
     body:
       'Sæl, við getum staðfest þykktina á rásinni, en brunakröfurnar eru enn óstaðfestar. ' +
       'Við látum vita um þær fyrir mánaðamót.\n\nkv. Örn',
-    senderName: 'Örn Jóhannesson',
+    senderName: 'Kjartan Dæmason',
     senderEmail: 'orn@burdarþol.is',
     threadProjectId: 'p-menning',
     questions: RFI,
@@ -869,7 +869,7 @@ const RFI_CASES: BenchCase[] = [
     language: 'is',
     subject: 'RE: fyrirspurnin',
     body: 'Takk, við skoðum þetta og látum vita.\n\nkv. Örn',
-    senderName: 'Örn Jóhannesson',
+    senderName: 'Kjartan Dæmason',
     senderEmail: 'orn@burdarþol.is',
     threadProjectId: 'p-menning',
     questions: RFI,
@@ -893,7 +893,7 @@ const RFI_CASES: BenchCase[] = [
     language: 'is',
     subject: 'Við héldum að þetta gengi',
     body: 'Sæl, ég held að þetta ætti að ganga. Við erum að reikna það nánar og látum vita ef eitthvað kemur upp.',
-    senderName: 'Örn Jóhannesson',
+    senderName: 'Kjartan Dæmason',
     senderEmail: 'orn@burdarþol.is',
     threadProjectId: 'p-menning',
     questions: RFI,
@@ -948,7 +948,7 @@ const DATE_CASES: BenchCase[] = [
     language: 'is',
     subject: 'Steypan',
     body: 'Við steypum á fimmtudag. Búið að staðfesta við alla aðila.',
-    senderName: 'Örn Jóhannesson',
+    senderName: 'Kjartan Dæmason',
     senderEmail: 'orn@burdarþol.is',
     threadProjectId: 'p-menning',
     questions: DATE,
@@ -960,7 +960,7 @@ const DATE_CASES: BenchCase[] = [
     language: 'is',
     subject: 'Steypan',
     body: 'Við stefnum á að steypa á fimmtudag ef veður leyfir.',
-    senderName: 'Örn Jóhannesson',
+    senderName: 'Kjartan Dæmason',
     senderEmail: 'orn@burdarþol.is',
     threadProjectId: 'p-menning',
     questions: DATE,

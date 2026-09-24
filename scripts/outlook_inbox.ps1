@@ -64,7 +64,7 @@
 #   powershell -ExecutionPolicy Bypass -File outlook_inbox.ps1 [-HoursBack 24] [-MaxItems 25] [-UnreadOnly]
 #   powershell -ExecutionPolicy Bypass -File outlook_inbox.ps1 -SinceMs <ms> -UntilMs <ms> -CursorTimeMs <ms> -CursorEntryId <id>
 #   powershell -ExecutionPolicy Bypass -File outlook_inbox.ps1 -HoursBack 2160 -SearchText "drainage" -FromText "arkis"
-#   powershell -ExecutionPolicy Bypass -File outlook_inbox.ps1 -HoursBack 2160 -FromText "harpa" -IncludeSubfolders -IncludeArchive
+#   powershell -ExecutionPolicy Bypass -File outlook_inbox.ps1 -HoursBack 2160 -FromText "hekla" -IncludeSubfolders -IncludeArchive
 #
 # The last two forms are PROVIDER-SIDE SEARCH: the same window walk, filtered to
 # items whose subject/sender/body contain every word of the given phrases. It

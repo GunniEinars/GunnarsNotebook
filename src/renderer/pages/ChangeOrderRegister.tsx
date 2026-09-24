@@ -1,3 +1,6 @@
+import { useProjectVisibility } from '../store/useProjectVisibilityStore';
+import { partitionByProjectVisibility } from '../lib/projectVisibility';
+import { ParkedProjectsNotice, useProjectOptionLabel } from '../components/project/ParkedProjectsNotice';
 import { CHANGE_ORDER_STATUSES, type ChangeOrderStatus } from '../lib/registerStatus';
 import { BulkActionBar } from '../components/registers/BulkActionBar';
 import { applyToSelection, describePartialFailure } from '../lib/bulkRegisterUpdate';
@@ -652,7 +655,12 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
     } catch { toast.error(t('common:deleteFailed')); }
   };
 
-  const filtered = cos.filter(c => {
+  const { parked, showParked } = useProjectVisibility(projects);
+  const projectOptionLabel = useProjectOptionLabel();
+  const visibility = partitionByProjectVisibility(cos, (row) => row.projectId, parked, { showParked, explicitProjectId: projectFilter });
+  const inView = visibility.visible;
+
+  const filtered = inView.filter(c => {
     if (projectFilter !== 'all' && c.projectId !== projectFilter) return false;
     if (statusFilter !== 'all' && c.status !== statusFilter) return false;
     if (typeFilter !== 'all' && c.coType !== typeFilter) return false;
@@ -750,11 +758,11 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
   const hasFilters = projectFilter !== 'all' || statusFilter !== 'all' || typeFilter !== 'all' || subtypeFilter !== 'all' || !!search;
 
   const counts = Object.fromEntries(
-    (['draft','submitted','under_review','approved','rejected'] as CoStatus[]).map(s => [s, cos.filter(c => c.status === s).length])
+    (['draft','submitted','under_review','approved','rejected'] as CoStatus[]).map(s => [s, inView.filter(c => c.status === s).length])
   ) as Record<CoStatus, number>;
 
-  const totalCostApproved = cos.filter(c => c.status === 'approved').reduce((sum, c) => sum + c.costImpact, 0);
-  const totalCostPending = cos.filter(c => ['submitted','under_review'].includes(c.status)).reduce((sum, c) => sum + c.costImpact, 0);
+  const totalCostApproved = inView.filter(c => c.status === 'approved').reduce((sum, c) => sum + c.costImpact, 0);
+  const totalCostPending = inView.filter(c => ['submitted','under_review'].includes(c.status)).reduce((sum, c) => sum + c.costImpact, 0);
   const defaultProjectId = fixedProjectId || projects.find(p => p.status === 'active')?.id;
 
   return (
@@ -816,7 +824,7 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
           {totalCostPending !== 0 && (
             <span className="text-yellow-600 dark:text-yellow-400 font-medium">{t('registers:pendingColonValue', { amount: formatCost(totalCostPending) })}</span>
           )}
-          <span>{t('registers:totalCount', { n: cos.length })}</span>
+          <span>{t('registers:totalCount', { n: inView.length })}</span>
         </div>
       </div>
 
@@ -829,7 +837,7 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
             <SelectTrigger className="h-7 w-40 text-xs"><SelectValue placeholder={t('registers:allProjects')} /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{t('registers:allProjects')}</SelectItem>
-              {projects.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+              {projects.map(p => <SelectItem key={p.id} value={p.id}>{projectOptionLabel(p)}</SelectItem>)}
             </SelectContent>
           </Select>
         )}
@@ -853,8 +861,9 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
             <X className="h-3 w-3" />{t('common:clear')}
           </Button>
         )}
-        <span className="ml-auto text-xs text-muted-foreground">{t('registers:filteredOfTotal', { filtered: filtered.length, total: cos.length })}</span>
+        <span className="ml-auto text-xs text-muted-foreground">{t('registers:filteredOfTotal', { filtered: filtered.length, total: inView.length })}</span>
       </div>
+      <ParkedProjectsNotice hiddenCount={visibility.hiddenCount} hasParked={parked.size > 0} className="mx-6 my-2" />
 
       {/* Table */}
       <div className="flex-1 overflow-y-auto">
@@ -863,8 +872,8 @@ export function ChangeOrderRegister({ projectId: fixedProjectId }: { projectId?:
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-60 gap-3 text-muted-foreground">
             <DollarSign className="h-10 w-10 opacity-30" />
-            <p className="text-sm">{hasFilters ? t('registers:noCosMatchFilters') : t('registers:noCosYet')}</p>
-            {!hasFilters && <Button size="sm" onClick={() => { setEditing(null); setFormOpen(true); }}>{t('registers:newChangeOrder')}</Button>}
+            <p className="text-sm">{hasFilters || visibility.hiddenCount > 0 ? t('registers:noCosMatchFilters') : t('registers:noCosYet')}</p>
+            {!hasFilters && visibility.hiddenCount === 0 && <Button size="sm" onClick={() => { setEditing(null); setFormOpen(true); }}>{t('registers:newChangeOrder')}</Button>}
           </div>
         ) : (
           <>

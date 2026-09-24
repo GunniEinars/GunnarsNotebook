@@ -211,7 +211,7 @@ async function seed(driver) {
         externalId: `perf-entry-${i}`,
         subject: `RE: RFI-${String((i % 100) + 1).padStart(3, '0')} — svar frá Burði`,
         bodyText: `Hér er svar við fyrirspurn ${i + 1}.`,
-        senderName: 'Birgir Teitsson',
+        senderName: 'Jón Jónsson',
         senderEmail: 'birgir@burdur.is',
         timestamp: now - (i % 30) * day,
       },

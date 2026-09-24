@@ -253,7 +253,7 @@ async function main() {
         provider: 'outlook', externalId: 'day-entry-1',
         subject: 'RE: RFI-031 — svar frá burðarverkfræðingi',
         bodyText: 'Hér er svarið við RFI-031: samningurinn er endurskoðaður.',
-        senderName: 'Birgir Teitsson', senderEmail: 'birgir@burdur.is', timestamp: now,
+        senderName: 'Jón Jónsson', senderEmail: 'birgir@burdur.is', timestamp: now,
       },
     });
     check(upsert?.created === true, 'the message was ingested (created exactly once)');
@@ -262,7 +262,7 @@ async function main() {
         provider: 'outlook', externalId: 'day-entry-1',
         subject: 'RE: RFI-031 — svar frá burðarverkfræðingi',
         bodyText: 'Hér er svarið við RFI-031: samningurinn er endurskoðaður.',
-        senderName: 'Birgir Teitsson', senderEmail: 'birgir@burdur.is', timestamp: now,
+        senderName: 'Jón Jónsson', senderEmail: 'birgir@burdur.is', timestamp: now,
       },
     });
     check(again?.created === false, 'a second read of the SAME message creates nothing (exactly-once)');

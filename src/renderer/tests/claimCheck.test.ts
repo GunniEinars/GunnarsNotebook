@@ -301,7 +301,7 @@ describe('the follow-up loop can actually act', () => {
   it('continues when a retrieval tool reports INSUFFICIENT evidence (3.67.0)', () => {
     // The whole point of the bounded loop: a failed first search is not the end
     // of the turn. `search_communications` never starts with `list_`, so before
-    // this the live Harpa turn never even entered the follow-up loop.
+    // this the live Hekla turn never even entered the follow-up loop.
     expect(loop).toContain('insufficientEvidence');
     expect(loop).toContain('resultMetadata');
     // And the follow-up is TOLD what to do about it rather than left to guess.

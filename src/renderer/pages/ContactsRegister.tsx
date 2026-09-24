@@ -15,6 +15,7 @@ import { Badge } from '../components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { useToast } from '../components/ui/toast';
 import { tauriAdapter } from '../lib/tauriAdapter';
+import { emitDataChanged } from '../lib/toolExecutor';
 import { downloadCSV } from '../lib/exportUtils';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import type { ProjectContact } from '../lib/bindings';
@@ -129,11 +130,17 @@ export function ContactsRegister({ projectId }: Props = {}) {
       // array — so every project link made through this form was silently
       // discarded the moment isArray() was checked on read.
       const payload = { ...form, projects: linkedProjectIds };
+      // Announce the write: the Team page and the communications pipeline's
+      // project-membership signal both read contacts, and neither heard a
+      // change made HERE (only Atlas's tool path emitted one) — so removing a
+      // person from a project was not seen until a manual refresh.
       if (editingContact) {
         await tauriAdapter.invoke('contact:update', { id: editingContact.id, data: payload });
+        emitDataChanged({ type: 'contact', action: 'update', id: editingContact.id });
         toast.success(t('contacts:contactUpdated'));
       } else {
-        await tauriAdapter.invoke('contact:create', { data: payload });
+        const created = await tauriAdapter.invoke<{ id?: string }>('contact:create', { data: payload });
+        emitDataChanged({ type: 'contact', action: 'create', id: created?.id ?? '' });
         toast.success(t('contacts:contactCreated'));
       }
       setDialogOpen(false);
@@ -149,6 +156,7 @@ export function ContactsRegister({ projectId }: Props = {}) {
     if (!deletingId) return;
     try {
       await tauriAdapter.invoke('contact:delete', deletingId);
+      emitDataChanged({ type: 'contact', action: 'delete', id: deletingId });
       toast.success(t('contacts:contactDeleted'));
       setDeletingId(null);
       load();
@@ -161,6 +169,7 @@ export function ContactsRegister({ projectId }: Props = {}) {
     setExtracting(true);
     try {
       const count = await tauriAdapter.invoke<number>('contact:extractFromRegisters', {});
+      if (count > 0) emitDataChanged({ type: 'contact', action: 'create', id: '' });
       toast.success(
         count > 0 ? t('contacts:extractedCount', { n: count }) : t('contacts:noNewContacts'),
         count > 0 ? t('contacts:extractedDetail') : t('contacts:allExtracted')

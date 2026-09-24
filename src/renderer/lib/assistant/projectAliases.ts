@@ -92,11 +92,44 @@ export function aliasesMentionedIn(text: string, aliases: AssistantAlias[]): Ass
   for (const row of aliases) {
     const key = String(row.aliasKey ?? '');
     if (!key) continue;
-    if (key.length >= 4 ? squashed.includes(key) : squashed === key) {
+    if (key.length >= 4 ? textMentionsAliasKey(text, key) : squashed === key) {
       out.push(row);
     }
   }
   return out;
+}
+
+/**
+ * Does `text` contain the alias as WHOLE WORDS?
+ *
+ * True when some run of consecutive words — normalised exactly as
+ * `aliasKeyFor` normalises (case, separators, the definite article) and joined —
+ * equals the key. So "M-hús", "m hús", "mhús" and "M-húsið" all mention
+ * `m-húsið`.
+ *
+ * It replaced a containment test on the whole text with every separator
+ * removed, which ran words together: "fram húsinu" squashed to `framhus` and so
+ * "mentioned" the alias `mhus` (the 3.67.1 review). A false mention is not
+ * harmless here — it is evidence for which project a message belongs to, and
+ * the input to LEARNING an alias.
+ */
+export function textMentionsAliasKey(text: string, key: string): boolean {
+  if (!key) return false;
+  const words = String(text ?? '')
+    .toLowerCase()
+    .replace(/[\s\-_.,;:!?()[\]{}/\\"'|]+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean)
+    .map(foldDefinite);
+  for (let i = 0; i < words.length; i++) {
+    let run = '';
+    for (let j = i; j < words.length && run.length < key.length; j++) {
+      run += words[j];
+      if (run === key) return true;
+    }
+  }
+  return false;
 }
 
 export async function loadProjectAliases(projectId?: string): Promise<AssistantAlias[]> {

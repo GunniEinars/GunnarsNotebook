@@ -1713,6 +1713,27 @@ describe('Live Communications Intelligence — end to end', () => {
     expect(named!.projectId).toBe(PROJECT_A.id);
   });
 
+  it('E2E-22b — a person REMOVED from a project stops counting as a member at once (no stale memory)', async () => {
+    // The membership signal is cached (it walks every project's correspondence),
+    // and the cache outlived the truth: nothing but the tests invalidated it, so
+    // a person taken off a project kept "belonging" to it for thirty minutes.
+    backend.state.contacts = [
+      { id: 'contact-9', name: 'Jón Jónsson', email: 'jon@verkis.is', company: 'Arkís', isInternal: false, projects: JSON.stringify([PROJECT_A.id]) },
+    ];
+    cloud.replies.push(findingJson([{ kind: 'information_only', evidence: 'Skýrslan er komin.' }]));
+    await ingest({ entryId: 'ENTRY-MEMBER-1', conversationId: 'THREAD-M1', subject: 'Skýrslan', body: 'Hér er skýrslan.' });
+    expect(backend.state.communications.find((c) => c.externalId === 'ENTRY-MEMBER-1')!.associationEvidence).toContain('Jón Jónsson');
+
+    // The canonical change, and the event the Contacts page now emits for it.
+    backend.state.contacts = [{ ...backend.state.contacts[0], projects: JSON.stringify([]) }];
+    window.dispatchEvent(new CustomEvent('gunnars:data-changed', { detail: { type: 'contact', action: 'update', id: 'contact-9' } }));
+
+    cloud.replies.push(findingJson([{ kind: 'information_only', evidence: 'Önnur skýrsla.' }]));
+    await ingest({ entryId: 'ENTRY-MEMBER-2', conversationId: 'THREAD-M2', subject: 'Önnur skýrsla', body: 'Hér er önnur.' });
+    const after = backend.state.communications.find((c) => c.externalId === 'ENTRY-MEMBER-2');
+    expect(after!.associationEvidence ?? '').not.toContain('Jón Jónsson');
+  });
+
   it('E2E-17 — thread memory carries the grounded entity into a follow-up that never names it', async () => {
     cloud.replies.push(
       findingJson([

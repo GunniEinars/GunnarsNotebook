@@ -15,6 +15,8 @@ import { tauriAdapter } from './tauriAdapter';
 import { eventBus } from './eventBus';
 import { appLog, appWarn } from '../store/useLogStore';
 import { isOpenTask } from './taskStatus';
+import { isManageableProject } from './projectLifecycle';
+import { parkedProjectIds, partitionByProjectVisibility } from './projectVisibility';
 
 export interface AutopilotAlert {
   id: string;
@@ -127,11 +129,29 @@ class AutopilotService {
   }
 
   /**
+   * Open work on projects that are not set aside.
+   *
+   * A proactive alert never counts a frozen or closed project's tasks — not
+   * even when the user has chosen to SEE them (that switch is a viewing
+   * preference, not permission to nag). The alert also links to the Tasks page,
+   * which sets them aside, so counting them made the alert and the page
+   * disagree about the same work.
+   */
+  private async tasksOnLiveProjects(): Promise<any[]> {
+    const [tasks, projects] = await Promise.all([
+      tauriAdapter.invoke<any[]>('task:list', {}).then((r) => r || []),
+      tauriAdapter.invoke<any[]>('project:list', undefined).then((r) => r || []),
+    ]);
+    const parked = parkedProjectIds(projects);
+    return partitionByProjectVisibility(tasks, (t: any) => t.projectId, parked, { showParked: false }).visible;
+  }
+
+  /**
    * Check for overdue tasks.
    */
   private async checkOverdueTasks(): Promise<void> {
     try {
-      const tasks = (await tauriAdapter.invoke<any[]>('task:list', {})) || [];
+      const tasks = await this.tasksOnLiveProjects();
       const now = Date.now();
       const overdue = tasks.filter(
         (t: any) =>
@@ -182,6 +202,9 @@ class AutopilotService {
 
       for (const project of projects) {
         if (project.status !== 'active') continue;
+        // A FROZEN project keeps status `active` — and being quiet is the
+        // whole point of freezing it. Only a project Atlas manages can stall.
+        if (!isManageableProject(project)) continue;
 
         const updatedAt = project.updated_at || project.updatedAt || project.created_at || project.createdAt;
         if (!updatedAt) continue;
@@ -214,7 +237,7 @@ class AutopilotService {
    */
   private async checkDeadlinesThisWeek(): Promise<void> {
     try {
-      const tasks = (await tauriAdapter.invoke<any[]>('task:list', {})) || [];
+      const tasks = await this.tasksOnLiveProjects();
       const now = new Date();
       const weekEnd = new Date(now.getTime() + 7 * 86_400_000);
       const nowMs = now.getTime();

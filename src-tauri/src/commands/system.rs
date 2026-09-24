@@ -1801,16 +1801,22 @@ pub fn outlook_fetch_inbox(
         cmd.arg("-IncludeArchive");
     }
 
-    // Provider-side search filters. Passed as separate arguments (never
-    // concatenated into a command line) so a phrase containing spaces or quotes
-    // reaches the script verbatim.
+    // Provider-side search filters — free text the MODEL chose, and the model
+    // reads email, so these values are not trusted. Each is passed as ONE argv
+    // element in PowerShell's `-Param:value` form, never as `-Param` `value`:
+    // with `-File`, a separate argument that starts with `-` is parsed as a
+    // parameter NAME, so a phrase such as "-IncludeArchive" or
+    // "-FixturePath:C:\x.json" failed the whole read (measured). The colon form
+    // binds the value verbatim whatever it contains — dashes, quotes, `$`, `;`,
+    // Icelandic — and can never bind a different parameter.
+    // Guard: `outlookReader.test.ts` → "free-text values bind verbatim".
     for (flag, value) in [
         ("-SearchText", search_text.as_deref()),
         ("-FromText", from_text.as_deref()),
         ("-SubjectText", subject_text.as_deref()),
     ] {
         if let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) {
-            cmd.arg(flag).arg(v);
+            cmd.arg(format!("{}:{}", flag, v));
         }
     }
 

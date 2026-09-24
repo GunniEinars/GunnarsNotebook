@@ -9,6 +9,8 @@ import { useTranslation } from 'react-i18next';
 import { Activity, AlertTriangle, CheckCircle2, Clock } from 'lucide-react';
 import { Card, CardContent } from '../ui/card';
 import { useProjectHealthStore } from '../../store/useProjectHealthStore';
+import { useProjectVisibility } from '../../store/useProjectVisibilityStore';
+import { partitionByProjectVisibility } from '../../lib/projectVisibility';
 import { cn } from '@/shared/utils/cn';
 import { HealthTrendSparkline } from '../project/HealthTrendSparkline';
 import { formatTime } from '../../lib/dateFormat';
@@ -48,7 +50,12 @@ export function ProjectHealthCard() {
   const { t } = useTranslation(['dashboard']);
   const navigate = useNavigate();
   const { scores } = useProjectHealthStore();
-  const entries = Object.values(scores).sort((a, b) => a.healthScore - b.healthScore);
+  // A frozen/closed project keeps its LAST score in the store (Atlas stops
+  // observing it), so without this its "critical" dot would sit on the
+  // dashboard for ever. Set aside with the app-wide switch like every view.
+  const { parked, showParked } = useProjectVisibility();
+  const entries = partitionByProjectVisibility(Object.values(scores), (e) => e.projectId, parked, { showParked })
+    .visible.sort((a, b) => a.healthScore - b.healthScore);
 
   if (entries.length === 0) {
     return (

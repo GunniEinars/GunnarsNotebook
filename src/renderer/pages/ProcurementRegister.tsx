@@ -8,6 +8,9 @@
  * procurementPackage:* / procurementBidder:* IPC. Atlas observes the same risk signals.
  */
 
+import { useProjectVisibility } from '../store/useProjectVisibilityStore';
+import { partitionByProjectVisibility } from '../lib/projectVisibility';
+import { ParkedProjectsNotice, useProjectOptionLabel } from '../components/project/ParkedProjectsNotice';
 import { useState, useEffect, useCallback, Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
 import { downloadCSV, printHtmlReport } from '../lib/exportUtils';
@@ -393,7 +396,12 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
 
   const biddersFor = useCallback((pkgId: string) => bidders.filter(b => b.packageId === pkgId), [bidders]);
 
-  const filtered = packages.filter(p => {
+  const { parked, showParked } = useProjectVisibility(projects);
+  const projectOptionLabel = useProjectOptionLabel();
+  const visibility = partitionByProjectVisibility(packages, (row) => row.projectId, parked, { showParked, explicitProjectId: fixedProjectId || projectFilter });
+  const inView = visibility.visible;
+
+  const filtered = inView.filter(p => {
     if (projectFilter !== 'all' && p.projectId !== projectFilter) return false;
     if (statusFilter !== 'all' && p.status !== statusFilter) return false;
     if (search) {
@@ -406,7 +414,10 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
     return true;
   });
 
-  const kpis = calculateProcurementKPIs(packages, bidders);
+  // KPIs over what the page shows — a closed job's bid validities must not
+  // keep the "expiring" tile lit.
+  const inViewIds = new Set(inView.map((p) => p.id));
+  const kpis = calculateProcurementKPIs(inView, bidders.filter((b) => inViewIds.has(b.packageId)));
 
   const toggleExpand = (id: string) =>
     setExpanded(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
@@ -587,7 +598,7 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
             <SelectTrigger className="h-9 w-44"><SelectValue placeholder={t('registers:allProjects')} /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{t('registers:allProjects')}</SelectItem>
-              {projects.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+              {projects.map(p => <SelectItem key={p.id} value={p.id}>{projectOptionLabel(p)}</SelectItem>)}
             </SelectContent>
           </Select>
         )}
@@ -604,12 +615,14 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
           </Button>
         )}
         <div className="ml-auto flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">{t('registers:filteredOfTotal', { filtered: filtered.length, total: packages.length })}</span>
+          <span className="text-xs text-muted-foreground">{t('registers:filteredOfTotal', { filtered: filtered.length, total: inView.length })}</span>
           <Button variant="outline" size="sm" onClick={exportCSV} className="gap-1.5"><Download className="h-4 w-4" />CSV</Button>
           <Button variant="outline" size="sm" onClick={handlePrint} className="gap-1.5"><Printer className="h-4 w-4" />{t('registers:printButton')}</Button>
           {fixedProjectId && <Button size="sm" onClick={() => setPkgFormOpen(true)} className="gap-1.5"><Plus className="h-4 w-4" />{t('common:newButton')}</Button>}
         </div>
       </div>
+
+      <ParkedProjectsNotice hiddenCount={visibility.hiddenCount} hasParked={parked.size > 0} />
 
       {/* Table */}
       {loading ? (

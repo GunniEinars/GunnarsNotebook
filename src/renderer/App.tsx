@@ -55,6 +55,7 @@ import { ollamaService } from './lib/ollamaService';
 import { aiMonitor } from './lib/aiMonitor';
 import { tauriAdapter } from './lib/tauriAdapter';
 import { isAwaitingResponse } from './lib/rfiStatus';
+import { parkedProjectIds, partitionByProjectVisibility } from './lib/projectVisibility';
 
 /**
  * Listens for navigate custom events and calls navigate().
@@ -143,7 +144,13 @@ function App() {
         if (permission !== 'granted') return;
         const now = Date.now();
         const h48 = now + 48 * 60 * 60 * 1000;
-        const rfis: any[] = (await tauriAdapter.invoke<any[]>('rfi:list', {})) || [];
+        // A desktop notification about a frozen or closed project's RFIs is
+        // exactly the nagging freezing exists to stop — set aside always.
+        const [allRfis, projects] = await Promise.all([
+          tauriAdapter.invoke<any[]>('rfi:list', {}).then((r) => r || []),
+          tauriAdapter.invoke<any[]>('project:list', undefined).then((r) => r || []),
+        ]);
+        const rfis = partitionByProjectVisibility(allRfis, (r: any) => r.projectId, parkedProjectIds(projects), { showParked: false }).visible;
         const overdue = rfis.filter((r) => r.responseDue && r.responseDue < now && isAwaitingResponse(r));
         const dueSoon = rfis.filter(
           (r) => r.responseDue && r.responseDue >= now && r.responseDue <= h48 && isAwaitingResponse(r)

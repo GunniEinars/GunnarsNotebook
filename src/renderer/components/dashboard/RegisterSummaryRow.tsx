@@ -25,6 +25,10 @@ import { DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
 import { toProcPackage, toProcBidder, calculateProcurementKPIs } from '../../lib/procurement';
 import { toCoordInterface, toCoordMilestone, calculateInterfaceTrafficLight } from '../../lib/coordination';
 import { isOpenRisk, isCriticalOpenRisk } from '../../lib/riskStatus';
+import { isAwaitingResponse, isOverdueRfi } from '../../lib/rfiStatus';
+import { isOverdueSubmittal } from '../../lib/registerStatus';
+import { parkedProjectIds, partitionByProjectVisibility } from '../../lib/projectVisibility';
+import { useProjectVisibilityStore } from '../../store/useProjectVisibilityStore';
 
 interface RegisterCounts {
   rfisOpen: number;
@@ -42,16 +46,15 @@ interface RegisterCounts {
   coordAtRisk: number; // interfaces computing to RED (blocked or overdue)
 }
 
-const OPEN_RFI_STATUSES = new Set(['draft', 'submitted', 'under_review']);
 const STALE_MS = 14 * 24 * 60 * 60 * 1000;
 const OPEN_CO_STATUSES = new Set(['draft', 'submitted', 'under_review', 'pending_approval']);
 const PENDING_SUBMITTAL_STATUSES = new Set(['submitted', 'under_review', 'revise_resubmit']);
 
-async function fetchCounts(): Promise<RegisterCounts> {
+async function fetchCounts(showParked: boolean): Promise<RegisterCounts> {
   const now = Date.now();
   const staleThreshold = now - STALE_MS;
 
-  const [rfis, cos, risks, submittals, transmittals, procPkgs, procBids, coordIfs, coordMs] = await Promise.all([
+  const [rfisAll, cosAll, risksAll, submittalsAll, transmittalsAll, procPkgsAll, procBids, coordIfsAll, coordMs, projects] = await Promise.all([
     tauriAdapter.invoke<any[]>('rfi:list', {}).catch(() => []),
     tauriAdapter.invoke<any[]>('co:list', {}).catch(() => []),
     tauriAdapter.invoke<any[]>('risk:list', {}).catch(() => []),
@@ -61,12 +64,28 @@ async function fetchCounts(): Promise<RegisterCounts> {
     tauriAdapter.invoke<any[]>('procurementBidder:list', {}).catch(() => []),
     tauriAdapter.invoke<any[]>('coordinationInterface:list', {}).catch(() => []),
     tauriAdapter.invoke<any[]>('coordinationMilestone:list', {}).catch(() => []),
+    tauriAdapter.invoke<any[]>('project:list', undefined).catch(() => []),
   ]);
 
-  const rfisOpen    = (rfis || []).filter((r: any) => OPEN_RFI_STATUSES.has(r.status)).length;
-  const rfisOverdue = (rfis || []).filter((r: any) =>
-    OPEN_RFI_STATUSES.has(r.status) && r.responseDue && r.responseDue < now
-  ).length;
+  // Frozen/closed projects are set aside here exactly as on the registers the
+  // pills link to — a pill counting rows the register then hides would be two
+  // screens disagreeing about the same data.
+  const parked = parkedProjectIds(projects || []);
+  const inView = (rows: any[] | null | undefined): any[] =>
+    partitionByProjectVisibility(rows ?? [], (r: any) => r.projectId ?? r.project_id, parked, { showParked }).visible;
+  const rfis = inView(rfisAll);
+  const cos = inView(cosAll);
+  const risks = inView(risksAll);
+  const submittals = inView(submittalsAll);
+  const transmittals = inView(transmittalsAll);
+  const procPkgs = inView(procPkgsAll);
+  const coordIfs = inView(coordIfsAll);
+  const procPkgIds = new Set(procPkgs.map((p: any) => p.id));
+
+  // The shared predicates: the hand-rolled open set here missed the legacy
+  // `open`/`pending` rows `rfiStatus.ts` still counts as awaiting an answer.
+  const rfisOpen    = rfis.filter((r: any) => isAwaitingResponse(r)).length;
+  const rfisOverdue = rfis.filter((r: any) => isOverdueRfi(r, now)).length;
 
   const cosOpen = (cos || []).filter((c: any) => OPEN_CO_STATUSES.has(c.status)).length;
 
@@ -76,17 +95,19 @@ async function fetchCounts(): Promise<RegisterCounts> {
   const submittalsPending = (submittals || []).filter((s: any) =>
     PENDING_SUBMITTAL_STATUSES.has(s.status)
   ).length;
-  const submittalsOverdue = (submittals || []).filter((s: any) => {
-    const due = s.due_date ?? s.dueDate;
-    return due && due < now && PENDING_SUBMITTAL_STATUSES.has(s.status);
-  }).length;
+  const submittalsOverdue = submittals.filter((s: any) =>
+    isOverdueSubmittal({ ...s, dueDate: s.due_date ?? s.dueDate }, now)
+  ).length;
 
   const transmittalsStale = (transmittals || []).filter((t: any) =>
     t.status === 'sent' && t.sentDate && t.sentDate < staleThreshold
   ).length;
 
   const procPackagesList = (procPkgs || []).map((p) => toProcPackage(p));
-  const procKpis = calculateProcurementKPIs(procPackagesList, (procBids || []).map(toProcBidder));
+  const procKpis = calculateProcurementKPIs(
+    procPackagesList,
+    (procBids || []).filter((b: any) => procPkgIds.has(b.packageId ?? b.package_id)).map(toProcBidder),
+  );
 
   const coordGateById = new Map((coordMs || []).map(toCoordMilestone).map((g: any) => [g.id, g]));
   const coordIfaces = (coordIfs || []).map((i: any) => toCoordInterface(i));
@@ -113,10 +134,11 @@ export function RegisterSummaryRow() {
   const navigate = useNavigate();
   const [counts, setCounts] = useState<RegisterCounts | null>(null);
 
+  const showParked = useProjectVisibilityStore((s) => s.showParked);
   const refresh = useCallback(async () => {
-    const result = await fetchCounts();
+    const result = await fetchCounts(showParked);
     setCounts(result);
-  }, []);
+  }, [showParked]);
 
   useEffect(() => {
     refresh();

@@ -13,6 +13,10 @@
  * Projects with status "completed" or "archived" are excluded.
  */
 
+import { useProjectVisibility } from '../store/useProjectVisibilityStore';
+import { partitionByProjectVisibility } from '../lib/projectVisibility';
+import { isTerminalProjectStatus } from '../lib/projectLifecycle';
+import { ParkedProjectsNotice } from '../components/project/ParkedProjectsNotice';
 import { useEffect, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -84,7 +88,8 @@ export function CapacityView() {
   const navigate   = useNavigate();
   const toast      = useToast();
   const [loading, setLoading]   = useState(true);
-  const [tasks, setTasks]       = useState<Task[]>([]);
+  const [loadedTasks, setTasks] = useState<Task[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
   const [projectMap, setProjectMap] = useState<Map<string, string>>(new Map());
   const [weekOffset, setWeekOffset] = useState(0);
   const [popover, setPopover]   = useState<PopoverState | null>(null);
@@ -98,9 +103,11 @@ export function CapacityView() {
         tauriAdapter.invoke<Task[]>('task:list', {}).catch(() => []),
       ]);
 
-      const activeProjects = (projects || []).filter(
-        (p) => p.status !== 'completed' && p.status !== 'archived'
-      );
+      // The shared status predicate (the hand-rolled pair here missed
+      // `cancelled`); the lifecycle half is applied at render, below, so the
+      // app-wide "show frozen/closed" switch works without a reload.
+      const activeProjects = (projects || []).filter((p) => !isTerminalProjectStatus(p.status));
+      setProjects(activeProjects);
       const activeIds = new Set(activeProjects.map((p) => p.id));
       const pMap = new Map(activeProjects.map((p) => [p.id, p.name]));
       setProjectMap(pMap);
@@ -122,6 +129,10 @@ export function CapacityView() {
   const baseWeek = weekStart(Date.now() + weekOffset * MS_PER_WEEK);
 
   const weeks: number[] = Array.from({ length: NUM_WEEKS }, (_, i) => addWeeks(baseWeek, i));
+
+  const { parked, showParked } = useProjectVisibility(projects);
+  const taskVisibility = partitionByProjectVisibility(loadedTasks, (task) => task.projectId, parked, { showParked });
+  const tasks = taskVisibility.visible;
 
   // Collect all assignees
   const allPeople = Array.from(
@@ -189,6 +200,8 @@ export function CapacityView() {
           </Button>
         </div>
       </div>
+
+      <ParkedProjectsNotice hiddenCount={taskVisibility.hiddenCount} hasParked={parked.size > 0} />
 
       {/* Legend */}
       <div className="flex items-center gap-4 text-xs text-muted-foreground">

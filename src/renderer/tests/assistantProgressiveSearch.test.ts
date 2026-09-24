@@ -4,7 +4,7 @@
  * THE LIVE FAILURE, REPLAYED (2026-09, reproduced against the real mailbox
  * before this module was written):
  *
- *   "Harpa Steinunn sendi mér email varðandi m-húsið og brunahólfun í kjallara.
+ *   "Hekla Birna sendi mér email varðandi m-húsið og brunahólfun í kjallara.
  *    Hvað þarf ég að vita?"
  *
  *   The mail existed, was in the Inbox, and was 126 days old. The old search
@@ -54,9 +54,9 @@ const INBOX = [
     entryId: 'E-1',
     conversationId: 'THREAD-BRUNI',
     receivedAt: MAY_20,
-    senderName: 'Harpa Steinunn Jónsdóttir',
-    senderEmail: 'harpa@verkis.is',
-    toRecipients: '[{"name":"Heimir Freyr Hauksson"}]',
+    senderName: 'Hekla Birna Jónsdóttir',
+    senderEmail: 'hekla@example.is',
+    toRecipients: '[{"name":"Ari Freyr Dagsson"}]',
     subject: 'RE: M-hús, brunahólfun í kjallara',
     body: 'Já, það ætti að vera í lagi. Við skoðuðum brunahólfun í kjallara og hún stenst kröfur.',
     unread: false,
@@ -67,9 +67,9 @@ const INBOX = [
     entryId: 'E-2',
     conversationId: 'THREAD-SKYRSLA',
     receivedAt: MAY_21A,
-    senderName: 'Harpa Steinunn Jónsdóttir',
-    senderEmail: 'harpa@verkis.is',
-    toRecipients: '[{"name":"Birgir Teitsson"}]',
+    senderName: 'Hekla Birna Jónsdóttir',
+    senderEmail: 'hekla@example.is',
+    toRecipients: '[{"name":"Jón Jónsson"}]',
     subject: 'M-hús - Brunaskýrsla - brunavarnartexti og brunavarnaruppdrættir',
     body: 'Hér eru innsiglaðir uppdrættir.',
     unread: false,
@@ -80,9 +80,9 @@ const INBOX = [
     entryId: 'E-3',
     conversationId: 'THREAD-BRUNI',
     receivedAt: MAY_21B,
-    senderName: 'Harpa Steinunn Jónsdóttir',
-    senderEmail: 'harpa@verkis.is',
-    toRecipients: '[{"name":"Birgir Teitsson"}]',
+    senderName: 'Hekla Birna Jónsdóttir',
+    senderEmail: 'hekla@example.is',
+    toRecipients: '[{"name":"Jón Jónsson"}]',
     subject: 'RE: M-hús - Brunaskýrsla - brunavarnartexti og brunavarnaruppdrættir',
     body: 'Viðbót: uppfærð skýrsla fylgir.',
     unread: false,
@@ -107,6 +107,8 @@ const INBOX = [
 // ── The fake ledger + the provider mock ─────────────────────────────────────
 let ledger: Communication[] = [];
 let providerFail = false;
+/** Simulate a reader whose walk hits its enumeration bound for windows reaching back before this. */
+let providerIncompleteBefore = 0;
 const providerCalls: any[] = [];
 
 const tokenMatch = (haystack: string, query: unknown): boolean => {
@@ -122,6 +124,9 @@ const invoke = vi.fn(async (command: string, args: any) => {
       providerCalls.push(args);
       if (providerFail) return { ok: false, reason: 'Outlook is not running', messages: [], complete: false };
       const since = Number(args?.sinceMs) || 0;
+      if (providerIncompleteBefore && since < providerIncompleteBefore) {
+        return { ok: true, messages: [], scanned: 12000, truncated: false, incomplete: true, complete: false, cursorTimeMs: 0, cursorEntryId: '', foldersWalked: ['Inbox'] };
+      }
       const until = Number(args?.untilMs) || Number.MAX_SAFE_INTEGER;
       const filtered = INBOX.filter((m) => {
         if (!tokenMatch(`${m.subject} ${m.senderName} ${m.senderEmail} ${m.body}`, args?.searchText)) return false;
@@ -179,7 +184,7 @@ const invoke = vi.fn(async (command: string, args: any) => {
         { id: OTHER_ID, name: 'Ólgerðin', projectNr: '98007013', status: 'planning', lifecycle: 'active' },
       ];
     case 'contact:list':
-      // The LIVE case: Harpa had NO contact row at all.
+      // The LIVE case: Hekla had NO contact row at all.
       return [];
     case 'emailIntel:list':
       return [];
@@ -242,8 +247,8 @@ const world: AssistantWorld = {
   contacts: [],
   observed: [
     {
-      name: 'Harpa Steinunn Jónsdóttir',
-      email: 'harpa@verkis.is',
+      name: 'Hekla Birna Jónsdóttir',
+      email: 'hekla@example.is',
       projectIds: [],
       count: 3,
     },
@@ -260,24 +265,25 @@ const search = (clues: Partial<CommunicationSearchClues>) =>
 beforeEach(() => {
   ledger = [];
   providerFail = false;
+  providerIncompleteBefore = 0;
   providerCalls.length = 0;
   invoke.mockClear();
 });
 
 // ── The acceptance shape ────────────────────────────────────────────────────
 
-describe('the Harpa request, exactly as it was asked', () => {
+describe('the Hekla request, exactly as it was asked', () => {
   it('finds the right message WITHOUT a date, and does not stop at 90 days', async () => {
     const outcome = await search({
-      person: 'Harpa Steinunn',
+      person: 'Hekla Birna',
       projectAlias: 'm-húsið',
       topic: 'brunahólfun í kjallara',
     });
 
     // 1. The person was resolved from the OBSERVED mailbox identity (no contact
     //    row exists — the live case).
-    expect(outcome.resolvedPerson?.email).toBe('harpa@verkis.is');
-    expect(outcome.resolvedPerson?.name).toContain('Harpa Steinunn');
+    expect(outcome.resolvedPerson?.email).toBe('hekla@example.is');
+    expect(outcome.resolvedPerson?.name).toContain('Hekla Birna');
 
     // 2. "m-húsið" was understood as Menningarhús through the definite-article
     //    fold + the project's own abbreviation — no alias row needed.
@@ -287,7 +293,7 @@ describe('the Harpa request, exactly as it was asked', () => {
     expect(outcome.candidates.length).toBeGreaterThan(0);
     const top = outcome.candidates[0].communication;
     expect(top.subject).toContain('brunahólfun');
-    expect(top.senderEmail).toBe('harpa@verkis.is');
+    expect(top.senderEmail).toBe('hekla@example.is');
 
     // 4. It was stored exactly once, and read back canonically. The search is
     //    BOUNDED: it stops widening as soon as the shortlist is strong, so only
@@ -308,19 +314,20 @@ describe('the Harpa request, exactly as it was asked', () => {
     // what found the mail was the SENDER pass in a widened window. The
     // strategies list is the search's own audit trail for that claim.
     const outcome = await search({
-      person: 'Harpa Steinunn',
+      person: 'Hekla Birna',
       projectAlias: 'm-húsið',
       topic: 'brunahólfun í kjallara',
     });
     // The person resolved to an exact mailbox address, and that is what the
     // sender pass used — not a name the mail might spell differently.
-    expect(outcome.strategies.some((s) => s.startsWith('mailbox: from "harpa@verkis.is"'))).toBe(true);
+    expect(outcome.strategies.some((s) => s.startsWith('mailbox: from "hekla@example.is"'))).toBe(true);
     // And the alias, which the mail does not contain ("M-hús", not "m-húsið"),
     // found nothing on its own — exactly the live defect, visible in the trail.
-    expect(outcome.strategies.some((s) => s.includes('alias "m-húsið"') && s.endsWith('→ 0'))).toBe(true);
+    // (each mailbox line now ends with the pass's own duration, "[1.2 s]")
+    expect(outcome.strategies.some((s) => s.includes('alias "m-húsið"') && /→ 0 \[[\d.]+ s\]$/.test(s))).toBe(true);
   });
 
-  it('ranks the topic mail above the other Harpa mail', async () => {
+  it('ranks the topic mail above the other Hekla mail', async () => {
     // Directly, on the fixture's three messages — the search itself stops at the
     // first strong pass, and this is the ranking rule it relies on.
     const rows = INBOX.slice(0, 3).map(provisionalRow);
@@ -328,15 +335,15 @@ describe('the Harpa request, exactly as it was asked', () => {
       identity: {
         state: 'resolved',
         person: {
-          name: 'Harpa Steinunn Jónsdóttir',
-          email: 'harpa@verkis.is',
+          name: 'Hekla Birna Jónsdóttir',
+          email: 'hekla@example.is',
           projectIds: [],
           evidence: '',
           source: 'observed',
         },
         alternates: [],
       },
-      personQuery: 'Harpa Steinunn',
+      personQuery: 'Hekla Birna',
       projectId: PROJECT_ID,
       projectName: 'Menningarhús í Skagafirði',
       aliasKeys: [],
@@ -349,7 +356,7 @@ describe('the Harpa request, exactly as it was asked', () => {
 
   it('is EXACTLY ONCE: repeating the search stores nothing twice and keeps one id', async () => {
     const first = await search({
-      person: 'Harpa Steinunn',
+      person: 'Hekla Birna',
       topic: 'brunahólfun í kjallara',
     });
     const storedId = first.candidates[0].communication.id;
@@ -358,7 +365,7 @@ describe('the Harpa request, exactly as it was asked', () => {
     // The second search answers FROM THE RECORD — the row's evidence is now
     // strong (exact sender + topic), so the mailbox is not walked again at all.
     const second = await search({
-      person: 'Harpa Steinunn',
+      person: 'Hekla Birna',
       topic: 'brunahólfun í kjallara',
     });
     expect(ledger).toHaveLength(1);
@@ -370,7 +377,7 @@ describe('the Harpa request, exactly as it was asked', () => {
 
   it('the date hint narrows FIRST, and lands on the right day', async () => {
     const outcome = await search({
-      person: 'Harpa Steinunn',
+      person: 'Hekla Birna',
       projectAlias: 'm-húsið',
       topic: 'brunahólfun í kjallara',
       dateHintMs: new Date(2026, 4, 20, 12, 0).getTime(),
@@ -380,7 +387,7 @@ describe('the Harpa request, exactly as it was asked', () => {
     const firstMailbox = outcome.strategies.find((s) => s.startsWith('mailbox:'));
     expect(firstMailbox).toContain('around the date you gave');
     // By her resolved ADDRESS, not her name — the identity resolver's whole point.
-    expect(firstMailbox).toContain('harpa@verkis.is');
+    expect(firstMailbox).toContain('hekla@example.is');
     // The message the user meant is the oldest of the three, and the hint is
     // what pinned the window that reaches it.
     expect(outcome.candidates[0].communication.timestamp).toBe(MAY_20);
@@ -393,11 +400,11 @@ describe('the Harpa request, exactly as it was asked', () => {
 describe('coverage is reported, never inferred', () => {
   it('a failed read is a failed read — never an empty result', async () => {
     providerFail = true;
-    const outcome = await search({ person: 'Harpa', topic: 'brunahólfun' });
+    const outcome = await search({ person: 'Hekla', topic: 'brunahólfun' });
     expect(outcome.coverage.providerRead).toBe(false);
     expect(outcome.coverage.incompleteReason).toContain('Outlook is not running');
     expect(outcome.sufficientEvidence).toBe(false);
-    const text = renderSearchOutcome(outcome, { person: 'Harpa', topic: 'brunahólfun' });
+    const text = renderSearchOutcome(outcome, { person: 'Hekla', topic: 'brunahólfun' });
     expect(text).toContain('could NOT be searched');
     expect(text).not.toContain('complete result');
     expect(text).toContain('Nothing was changed.');
@@ -425,8 +432,8 @@ describe('coverage is reported, never inferred', () => {
         bodyText: 'Brunahólfun í kjallara er í lagi.',
         timestamp: MAY_20,
         endTimestamp: null,
-        senderName: 'Harpa Steinunn Jónsdóttir',
-        senderEmail: 'harpa@verkis.is',
+        senderName: 'Hekla Birna Jónsdóttir',
+        senderEmail: 'hekla@example.is',
         participants: '[]',
         projectId: PROJECT_ID,
         associationState: 'trusted',
@@ -446,7 +453,7 @@ describe('coverage is reported, never inferred', () => {
       } as unknown as Communication,
     ];
     const outcome = await search({
-      person: 'Harpa Steinunn',
+      person: 'Hekla Birna',
       topic: 'brunahólfun í kjallara',
       projectId: PROJECT_ID,
     });
@@ -454,6 +461,35 @@ describe('coverage is reported, never inferred', () => {
     expect(outcome.coverage.providerRead).toBe(false);
     expect(outcome.candidates[0].communication.id).toBe('comm-x');
     expect(outcome.sufficientEvidence).toBe(true);
+  });
+
+  it('a plan LARGER than the pass cap is an incomplete search, and says so (3.67.1)', async () => {
+    // Every clue plus a date hint: five windows × nine passes. The walk stops at
+    // its cap before the widest scope — which used to be reported COMPLETE, so
+    // "nothing matched" read as "it is not in the mailbox".
+    const clues = {
+      person: 'Guðrún Óþekkt',
+      topic: 'eitthvað-ólíkt',
+      projectAlias: 'm-húsið',
+      entityRef: 'RFI-999',
+      dateHintMs: new Date(2026, 4, 20, 12, 0).getTime(),
+    };
+    const outcome = await search(clues);
+    expect(outcome.coverage.providerRead).toBe(true);
+    expect(outcome.coverage.complete).toBe(false);
+    expect(outcome.coverage.incompleteReason).toMatch(/limit of \d+ passes/);
+    const text = renderSearchOutcome(outcome, clues);
+    expect(text).not.toContain('complete result');
+  });
+
+  it('a widest window whose walk hit its bound is NOT complete, even when narrower ones were (3.67.1)', async () => {
+    // Narrow windows finish; the 730-day walk stops at the reader's scan bound.
+    providerIncompleteBefore = NOW - 400 * 86_400_000;
+    const outcome = await search({ person: 'Guðrún Óþekkt', topic: 'eitthvað-ólíkt' });
+    expect(outcome.coverage.providerRead).toBe(true);
+    expect(outcome.coverage.complete).toBe(false);
+    expect(outcome.coverage.incompleteReason).toContain('could not enumerate');
+    expect(renderSearchOutcome(outcome, { person: 'Guðrún Óþekkt', topic: 'eitthvað-ólíkt' })).not.toContain('complete result');
   });
 
   it('does not sweep the mailbox when no criterion could narrow it', async () => {
@@ -499,12 +535,12 @@ describe('the window tiers', () => {
 describe('the provider passes', () => {
   it('most specific first, broadened scope last', () => {
     const passes = buildProviderPasses(
-      { person: 'Harpa Steinunn', topic: 'brunahólfun' },
-      { personKeys: ['harpa@verkis.is', 'Harpa Steinunn Jónsdóttir'] },
+      { person: 'Hekla Birna', topic: 'brunahólfun' },
+      { personKeys: ['hekla@example.is', 'Hekla Birna Jónsdóttir'] },
     );
-    expect(passes[0].fromText).toBe('harpa@verkis.is');
+    expect(passes[0].fromText).toBe('hekla@example.is');
     expect(passes[0].searchText).toBe('brunahólfun');
-    expect(passes[1].fromText).toBe('harpa@verkis.is');
+    expect(passes[1].fromText).toBe('hekla@example.is');
     expect(passes[1].searchText).toBeUndefined();
     const widened = passes.filter((p) => p.includeArchive);
     expect(widened.length).toBeGreaterThan(0);
@@ -517,8 +553,8 @@ describe('the provider passes', () => {
 
   it('the ledger passes never flatten person + topic into one string', () => {
     const passes = buildLedgerPasses(
-      { person: 'Harpa Steinunn', topic: 'brunahólfun' },
-      { personKeys: ['Harpa Steinunn'], projectId: PROJECT_ID },
+      { person: 'Hekla Birna', topic: 'brunahólfun' },
+      { personKeys: ['Hekla Birna'], projectId: PROJECT_ID },
     );
     const senderPass = passes.find((p) => p.criteria.sender);
     const textPass = passes.find((p) => p.criteria.text);
@@ -565,8 +601,8 @@ describe('ranking, as arithmetic with named reasons', () => {
   const identity = {
     state: 'resolved',
     person: {
-      name: 'Harpa Steinunn Jónsdóttir',
-      email: 'harpa@verkis.is',
+      name: 'Hekla Birna Jónsdóttir',
+      email: 'hekla@example.is',
       projectIds: [],
       evidence: '',
       source: 'observed',
@@ -577,10 +613,10 @@ describe('ranking, as arithmetic with named reasons', () => {
   it('an exact address outranks a name-token match', () => {
     const ranked = rankCommunications(
       [
-        row({ id: 'by-name', senderName: 'Harpa Steinunn' }),
-        row({ id: 'by-email', senderName: 'H. S.', senderEmail: 'harpa@verkis.is' }),
+        row({ id: 'by-name', senderName: 'Hekla Birna' }),
+        row({ id: 'by-email', senderName: 'H. S.', senderEmail: 'hekla@example.is' }),
       ],
-      { identity: identity as any, personQuery: 'Harpa Steinunn' },
+      { identity: identity as any, personQuery: 'Hekla Birna' },
     );
     expect(ranked[0].communication.id).toBe('by-email');
   });
@@ -588,17 +624,17 @@ describe('ranking, as arithmetic with named reasons', () => {
   it('a named project outranks an abbreviation, which outranks a stray token', () => {
     const context = {
       identity: identity as any,
-      personQuery: 'Harpa Steinunn',
+      personQuery: 'Hekla Birna',
       projectId: PROJECT_ID,
       projectName: 'Menningarhús í Skagafirði',
       aliasKeys: [],
     };
     const named = rankCommunications(
-      [row({ id: 'named', senderName: 'Harpa Steinunn', subject: 'Menningarhús í Skagafirði — fundur' })],
+      [row({ id: 'named', senderName: 'Hekla Birna', subject: 'Menningarhús í Skagafirði — fundur' })],
       context,
     );
     const abbrev = rankCommunications(
-      [row({ id: 'abbrev', senderName: 'Harpa Steinunn', subject: 'M-hús — fundur' })],
+      [row({ id: 'abbrev', senderName: 'Hekla Birna', subject: 'M-hús — fundur' })],
       context,
     );
     expect(named[0].score).toBeGreaterThan(abbrev[0].score);
@@ -618,10 +654,10 @@ describe('ranking, as arithmetic with named reasons', () => {
     // (Guarding the boundary: search never upgrades meaning; certainty is the
     // analysis layer's job and is validated there.)
     const ranked = rankCommunications(
-      [row({ id: 'x', senderName: 'Harpa Steinunn Jónsdóttir', senderEmail: 'harpa@verkis.is', subject: 'M-hús' })],
+      [row({ id: 'x', senderName: 'Hekla Birna Jónsdóttir', senderEmail: 'hekla@example.is', subject: 'M-hús' })],
       {
         identity: identity as any,
-        personQuery: 'Harpa Steinunn',
+        personQuery: 'Hekla Birna',
         projectId: PROJECT_ID,
         projectName: 'Menningarhús í Skagafirði',
         aliasKeys: [],
@@ -646,7 +682,7 @@ describe('the review fixes hold', () => {
     // placements from every returned message, so a wrong mapping could be
     // learned permanently (only a user confirmation may move one).
     const outcome = await search({
-      person: 'Harpa Steinunn',
+      person: 'Hekla Birna',
       topic: 'brunahólfun',
       projectAlias: 'GXR', // never appears in any fixture message
     });
@@ -656,7 +692,7 @@ describe('the review fixes hold', () => {
   });
 
   it('the read-back asks for the EXACT identities it found', async () => {
-    await search({ person: 'Harpa Steinunn', topic: 'brunahólfun' });
+    await search({ person: 'Hekla Birna', topic: 'brunahólfun' });
     const readBack = invoke.mock.calls.filter(
       (c) => c[0] === 'communication_search' && Array.isArray(c[1]?.externalIds) && c[1].externalIds.length > 0,
     );

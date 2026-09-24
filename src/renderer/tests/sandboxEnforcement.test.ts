@@ -139,5 +139,82 @@ describe('isWriteOperationName — the shared predicate both callers now use', (
       expect(isWriteOperationName(name), name).toBe(false);
     }
   });
+
+  /**
+   * EVERY reachable tool is classified — write, or a read named here.
+   *
+   * The prefix rule caught the register verbs and nothing else. The 3.67.1
+   * review enumerated every gated tool and found SEVEN mutators every gate read
+   * as a read: `analyze_and_create_tasks` (writes task rows straight through
+   * `task:create`, so sandbox mode, the review-turn veto AND the lifecycle gate
+   * all let it through), `watch_for_event`, `schedule_reminder` (the claim
+   * check's private copy knew `schedule_`, the sandbox's did not), both undo
+   * tools and the autonomous-goal tools. A prefix-only test cannot see that
+   * class, so this one refuses to let a tool stay unclassified.
+   */
+  it('every gated tool is either a write or a named read — nothing unclassified', async () => {
+    const { isWriteOperationName } = await import('../lib/toolExecutor');
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const src = readFileSync(join(__dirname, '..', 'lib', 'agentController.ts'), 'utf8');
+    const start = src.indexOf('private isValidToolName');
+    const end = src.indexOf('return validTools', start);
+    const gated = [...new Set([...src.slice(start, end).matchAll(/'([a-z][a-z0-9_]*)'/g)].map((m) => m[1]))];
+    expect(gated.length).toBeGreaterThan(100);
+
+    // Reads, each for a reason. Evidence ingestion (`fetch_inbox`,
+    // `search_communications`) and analysis (`review_communications`) record
+    // into the ledger and may raise APPROVAL-GATED proposals, but never change a
+    // project register; `generate_*` renders content, and a file export goes
+    // through a save dialog the user confirms; `run_skill`'s Skills are read-only.
+    const KNOWN_READS = new Set([
+      'analyze_file', 'autonomous_list_goals', 'check_calendar', 'check_schedule', 'compare_cost_estimates',
+      'export_project_document', 'fetch_inbox', 'folder_file_exists', 'folder_list', 'folder_read_file',
+      'generate_data_chart', 'generate_data_table', 'generate_document', 'generate_executive_summary',
+      'generate_infographic', 'generate_mind_map', 'generate_research_report', 'generate_slide_deck',
+      'generate_stakeholder_report', 'generate_template', 'get_dashboard_insights', 'get_knowledge_base',
+      'get_project_context', 'global_search', 'list_atlas_activity', 'list_change_orders', 'list_communications',
+      'list_contacts', 'list_coordination', 'list_cost_estimates', 'list_deliverables', 'list_emails',
+      'list_events', 'list_finance_rows', 'list_knowledge_bases', 'list_links', 'list_meeting_minutes',
+      'list_notes', 'list_open_loops', 'list_photos', 'list_procurement', 'list_projects', 'list_reminders',
+      'list_rfis', 'list_risks', 'list_submittals', 'list_tasks', 'list_transmittals', 'reconcile_estimate',
+      'review_communications', 'run_skill', 'search_communications', 'search_knowledge_base', 'search_notes',
+      'show_result', 'summarize_cost_estimate', 'summarize_project', 'web_search', 'whats_next',
+    ]);
+
+    const unclassified = gated.filter((n) => !isWriteOperationName(n) && !KNOWN_READS.has(n));
+    expect(unclassified, 'classify each: a write (writePredicate.ts) or a read (KNOWN_READS, with a reason)').toEqual([]);
+    const readsThatWrite = [...KNOWN_READS].filter((n) => isWriteOperationName(n));
+    expect(readsThatWrite, 'a tool cannot be both').toEqual([]);
+
+    for (const name of [
+      'analyze_and_create_tasks', 'watch_for_event', 'schedule_reminder', 'undo_last', 'undo_operation',
+      'autonomous_add_goal', 'autonomous_complete_goal', 'autonomous_enable',
+    ]) {
+      expect(isWriteOperationName(name), name).toBe(true);
+    }
+  });
+
+  it('the claim check asks the SAME predicate — no second copy to drift', async () => {
+    const { isWriteOperationName } = await import('../lib/toolExecutor');
+    const { isWriteTool } = await import('../lib/atlasRuntime/claimCheck');
+    for (const name of ['resolve_open_loop', 'schedule_reminder', 'send_telegram_message', 'folder_delete', 'list_rfis', 'watch_for_event']) {
+      expect(isWriteTool(name), name).toBe(isWriteOperationName(name));
+    }
+  });
+
+  it('prefixless project writes check the lifecycle on the RESOLVED project themselves', async () => {
+    // The central gate covers register-named tools only. These three create
+    // project-bound state under other names, so each handler must ask.
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const src = readFileSync(join(__dirname, '..', 'lib', 'toolExecutor.ts'), 'utf8');
+    for (const name of ['analyze_and_create_tasks', 'create_mission', 'watch_for_event']) {
+      const at = src.indexOf(`case '${name}':`);
+      expect(at, name).toBeGreaterThan(-1);
+      const next = src.indexOf("\n        case '", at + 10);
+      expect(src.slice(at, next), name).toContain('blockMutationForProjectId(');
+    }
+  });
 });
 

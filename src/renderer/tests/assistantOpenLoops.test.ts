@@ -43,7 +43,7 @@ beforeEach(() => {
   invoke.mockClear();
 });
 
-const REFERENCE = new Date(2026, 4, 20, 15, 35).getTime(); // the real Harpa mail
+const REFERENCE = new Date(2026, 4, 20, 15, 35).getTime(); // the real Hekla mail
 
 describe('reading the loop off a finding', () => {
   it('accepts a bounded kind, owner and copied due phrase', () => {
@@ -98,8 +98,8 @@ describe('creating loops from validated findings', () => {
     id: 'comm-1',
     projectId: 'p-mhus',
     timestamp: REFERENCE,
-    senderName: 'Heimir Freyr Hauksson',
-    senderEmail: 'heimir@arkis.is',
+    senderName: 'Ari Freyr Dagsson',
+    senderEmail: 'ari@example.is',
     threadId: 'THREAD-1',
   };
 
@@ -207,7 +207,7 @@ describe('resolution', () => {
       ownerContactId: null,
       ownerName: '',
       waitingOnContactId: null,
-      waitingOnName: 'Heimir Freyr Hauksson',
+      waitingOnName: 'Ari Freyr Dagsson',
       dueAt: null,
       canonicalEntityType: '',
       canonicalEntityId: '',
@@ -230,8 +230,8 @@ describe('resolution', () => {
       [{ ...loop({}), sourceThreadId: 'THREAD-1' }],
       {
         threadId: 'THREAD-1',
-        senderName: 'Heimir Freyr Hauksson',
-        senderEmail: 'heimir@arkis.is',
+        senderName: 'Ari Freyr Dagsson',
+        senderEmail: 'ari@example.is',
         timestamp: REFERENCE + 86_400_000,
         communicationId: 'comm-2',
       },
@@ -246,8 +246,8 @@ describe('resolution', () => {
         [{ ...loop({}), sourceThreadId: 'THREAD-1' }],
         {
           threadId: 'THREAD-9',
-          senderName: 'Heimir Freyr Hauksson',
-          senderEmail: 'heimir@arkis.is',
+          senderName: 'Ari Freyr Dagsson',
+          senderEmail: 'ari@example.is',
           timestamp: REFERENCE + 86_400_000,
           communicationId: 'comm-3',
         },
@@ -261,8 +261,8 @@ describe('resolution', () => {
         [{ ...loop({}), sourceThreadId: 'THREAD-1' }],
         {
           threadId: 'THREAD-1',
-          senderName: 'Birgir Teitsson',
-          senderEmail: 'birgir@arkis.is',
+          senderName: 'Jón Jónsson',
+          senderEmail: 'jon@example.is',
           timestamp: REFERENCE + 86_400_000,
           communicationId: 'comm-4',
         },
@@ -276,8 +276,8 @@ describe('resolution', () => {
         [{ ...loop({}), sourceThreadId: 'THREAD-1' }],
         {
           threadId: 'THREAD-1',
-          senderName: 'Heimir Freyr Hauksson',
-          senderEmail: 'heimir@arkis.is',
+          senderName: 'Ari Freyr Dagsson',
+          senderEmail: 'ari@example.is',
           timestamp: REFERENCE - 60_000,
           communicationId: 'comm-5',
         },
@@ -288,11 +288,11 @@ describe('resolution', () => {
   it('only waiting_on loops resolve this way — a decision does not close itself', () => {
     expect(
       waitingLoopsResolvedBy(
-        [{ ...loop({ kind: 'decision_needed', waitingOnName: 'Heimir Freyr Hauksson' }), sourceThreadId: 'THREAD-1' }],
+        [{ ...loop({ kind: 'decision_needed', waitingOnName: 'Ari Freyr Dagsson' }), sourceThreadId: 'THREAD-1' }],
         {
           threadId: 'THREAD-1',
-          senderName: 'Heimir Freyr Hauksson',
-          senderEmail: 'heimir@arkis.is',
+          senderName: 'Ari Freyr Dagsson',
+          senderEmail: 'ari@example.is',
           timestamp: REFERENCE + 86_400_000,
           communicationId: 'comm-6',
         },
@@ -413,16 +413,50 @@ describe('resolution never closes on a DIFFERENT person', () => {
 
   it('a shortened display name still satisfies the wait', () => {
     const hits = waitingLoopsResolvedBy(
-      [{ ...loop2({ waitingOnName: 'Harpa Steinunn' }), sourceThreadId: 'T1' }],
+      [{ ...loop2({ waitingOnName: 'Hekla Birna' }), sourceThreadId: 'T1' }],
       {
         threadId: 'T1',
-        senderName: 'Harpa Steinunn Jónsdóttir',
-        senderEmail: 'harpa@verkis.is',
+        senderName: 'Hekla Birna Jónsdóttir',
+        senderEmail: 'hekla@example.is',
         timestamp: REFERENCE + 1000,
         communicationId: 'comm-3',
       },
     );
     expect(hits).toHaveLength(1);
+  });
+});
+
+describe('a canonical RFI closes its loop only when it is actually finished', () => {
+  it('draft and an UNRECOGNISED status keep the loop open; answered and closed resolve it', async () => {
+    const { reconcileLoopsWithCanonicalState } = await import('../lib/assistant/openLoops');
+    const rows: any[] = [
+      { id: 'loop-r1', projectId: 'p', kind: 'waiting_on', state: 'waiting', summary: 'Waiting for the fire answer', canonicalEntityType: 'rfi', canonicalEntityId: 'rfi-1' },
+    ];
+    let rfi: any = { id: 'rfi-1', rfiNo: 'RFI-031', status: 'draft', answeredAt: null };
+    let reads = 0;
+    const previous = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command: string, args: any) => {
+      if (command === 'assistant_open_loop_list') return rows;
+      // `ipc.rfi.get` invokes the CHANNEL, not the Rust name.
+      if (command === 'rfi:get' || command === 'rfi_get') {
+        reads += 1;
+        return rfi;
+      }
+      if (command === 'assistant_open_loop_update') return { ...rows[0], state: args.data.state };
+      return previous ? previous(command, args) : null;
+    });
+    try {
+      expect(await reconcileLoopsWithCanonicalState('p')).toBe(0); // draft: still owed
+      expect(reads, 'the RFI row must actually be read — otherwise the 0 is vacuous').toBe(1);
+      rfi = { ...rfi, status: 'awaiting_consultant' }; // a value this build does not know
+      expect(await reconcileLoopsWithCanonicalState('p')).toBe(0); // unknown is NOT finished
+      rfi = { ...rfi, status: 'answered', answeredAt: 1 };
+      expect(await reconcileLoopsWithCanonicalState('p')).toBe(1);
+      rfi = { ...rfi, status: 'closed' };
+      expect(await reconcileLoopsWithCanonicalState('p')).toBe(1);
+    } finally {
+      if (previous) invoke.mockImplementation(previous);
+    }
   });
 });
 

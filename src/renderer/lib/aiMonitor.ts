@@ -29,6 +29,7 @@ import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { formatDate } from './dateFormat';
 import { isOpenTask } from './taskStatus';
 import { isManageableProject, manageableProjects } from './projectLifecycle';
+import { rowsOnLiveProjects } from './projectVisibility';
 
 export interface MonitorAlert {
   type: 'overdue' | 'upcoming_deadline' | 'stale_project' | 'morning_brief';
@@ -141,7 +142,10 @@ class AiMonitor {
   async generateMorningBrief(): Promise<string | null> {
     try {
       const projects = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
-      const allTasks = (await tauriAdapter.invoke<any[]>('task:list', {})) || [];
+      // The brief already filtered PROJECTS by the lifecycle rule; its tasks and
+      // events came from every project, so a frozen job's overdue tasks were
+      // listed under a heading that named only the live ones (3.67.1 review).
+      const allTasks = rowsOnLiveProjects((await tauriAdapter.invoke<any[]>('task:list', {})) || [], (t: any) => t.projectId, projects);
       const now = Date.now();
 
       const overdueTasks = allTasks.filter(
@@ -165,11 +169,14 @@ class AiMonitor {
       const start = new Date();
       const end = new Date();
       end.setDate(end.getDate() + 1); // Today's events
-      const events =
+      const events = rowsOnLiveProjects(
         (await tauriAdapter.invoke<any[]>('event:list', {
           startDate: start.getTime(),
           endDate: end.getTime(),
-        })) || [];
+        })) || [],
+        (e: any) => e.projectId,
+        projects,
+      );
 
       if (events.length > 0) {
         lines.push(
@@ -249,12 +256,21 @@ Be brief, actionable, and specific. No generic advice. No markdown formatting.`;
     return this.state.alerts;
   }
 
+  /** Open work on projects that are not frozen or closed — proactive alerts never nag about set-aside work. */
+  private async tasksOnLiveProjects(): Promise<any[]> {
+    const [tasks, projects] = await Promise.all([
+      tauriAdapter.invoke<any[]>('task:list', {}).then((r) => r || []),
+      tauriAdapter.invoke<any[]>('project:list', undefined).then((r) => r || []),
+    ]);
+    return rowsOnLiveProjects(tasks, (t: any) => t.projectId, projects);
+  }
+
   /**
    * Check for overdue tasks
    */
   private async checkOverdueTasks(): Promise<MonitorAlert | null> {
     try {
-      const allTasks = (await tauriAdapter.invoke<any[]>('task:list', {})) || [];
+      const allTasks = await this.tasksOnLiveProjects();
       const now = Date.now();
       const overdue = allTasks.filter((t) => isOpenTask(t) && t.dueDate && t.dueDate < now);
 
@@ -282,7 +298,7 @@ Be brief, actionable, and specific. No generic advice. No markdown formatting.`;
    */
   private async checkUpcomingDeadlines(): Promise<MonitorAlert | null> {
     try {
-      const allTasks = (await tauriAdapter.invoke<any[]>('task:list', {})) || [];
+      const allTasks = await this.tasksOnLiveProjects();
       const now = Date.now();
       const deadline = now + UPCOMING_DEADLINE_HOURS * 60 * 60 * 1000;
 

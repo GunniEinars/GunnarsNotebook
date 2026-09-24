@@ -54,7 +54,7 @@ import { resolveCommunicationDate } from '../communications/dates';
 // The terminal-state predicates stay the register modules' — a hand-rolled
 // comparison here is exactly the drift `taskStatus.ts` / `riskStatus.ts` exist
 // to prevent.
-import { isAwaitingResponse } from '../rfiStatus';
+import { isAnsweredRfi, isTerminalRfiStatus } from '../rfiStatus';
 import { isTerminalStatus } from '../taskStatus';
 import { isClosedRisk } from '../riskStatus';
 import { isOpenDeliverable } from '../registerStatus';
@@ -385,8 +385,13 @@ export async function reconcileLoopsWithCanonicalState(projectId?: string): Prom
     try {
       if (type === 'rfi') {
         const row = await ipc.rfi.get(id);
-        terminal = !!row && !isAwaitingResponse(row as unknown as { status: string });
-        label = `RFI ${(row as any)?.rfiNo ?? id} is no longer awaiting a response`;
+        // Answered or terminal — named POSITIVELY. `!isAwaitingResponse` also
+        // read an UNRECOGNISED status as finished, the fail-open direction
+        // `rfiStatus.ts` forbids ("an unknown status lands here rather than
+        // being dropped"); an unknown one now keeps the loop open.
+        const rfi = row as unknown as { status: string; answeredAt?: number | null };
+        terminal = !!row && (isTerminalRfiStatus(rfi.status) || isAnsweredRfi(rfi));
+        label = `RFI ${(row as any)?.rfiNo ?? id} is ${(row as any)?.status}`;
       } else if (type === 'task') {
         const row = await ipc.task.get(id);
         terminal = !!row && isTerminalStatus(String((row as any).status ?? ''));

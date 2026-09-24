@@ -200,7 +200,7 @@ const rowRef = (...candidates: Array<string | null | undefined>): string => {
  * Render a recipient field that may hold either a plain name or a JSON array.
  *
  * Live transmittal rows carry both shapes — two of the four on Menningarhúsið
- * store `["Arkís ehf.-Birgir Teitsson","Arkís ehf.-Sara Axelsdóttir"]` — and the
+ * store `["Teiknistofan ehf.-Jón Jónsson","Teiknistofan ehf.-Anna Jónsdóttir"]` — and the
  * raw bracket-and-quote string was being printed into the document verbatim.
  */
 const peopleList = (v: unknown): string => {

@@ -1992,17 +1992,17 @@ const CHAT_TOOLS: ToolSchema[] = [
       function: {
         name: 'search_communications',
         description:
-          'Find correspondence: search the record AND, when that is not enough, the Outlook mailbox itself — automatically widening (sender → topic → subfolders/archive, 90 days → 2 years) until it finds something or can honestly say it did not. Separate the clues: put the PERSON in `person`, the PROJECT shorthand in `projectAlias`, the SUBJECT MATTER in `topic`. NEVER pack them into one string — "Harpa Steinunn m-húsið brunahólfun" fails because the mail says "M-hús", not "m-húsið", while the separate clues find it. A date the user gives ("sent 20.5.2026") goes in `dateHint` as YYYY-MM-DD and is used approximately, never as an exact filter. Read-only: it never sends, replies or alters the mailbox; messages it finds are stored once as evidence with their [id:…] and NOT interpreted.',
+          'Find correspondence: search the record AND, when that is not enough, the Outlook mailbox itself — automatically widening (sender → topic → subfolders/archive, 90 days → 2 years) until it finds something or can honestly say it did not. Separate the clues: put the PERSON in `person`, the PROJECT shorthand in `projectAlias`, the SUBJECT MATTER in `topic`. NEVER pack them into one string — "Hekla Birna m-húsið loftræsing" fails because the mail says "M-hús", not "m-húsið", while the separate clues find it. A date the user gives ("sent 20.5.2026") goes in `dateHint` as YYYY-MM-DD and is used approximately, never as an exact filter. Read-only: it never sends, replies or alters the mailbox; messages it finds are stored once as evidence with their [id:…] and NOT interpreted.',
         parameters: {
           type: 'object',
           properties: {
             person: {
               type: 'string',
-              description: 'WHO — a name or address exactly as the user said it ("Harpa Steinunn", "harpa@verkis.is")',
+              description: 'WHO — a name or address exactly as the user said it ("Hekla Birna", "hekla@example.is")',
             },
             topic: {
               type: 'string',
-              description: 'WHAT ABOUT — the subject matter in the user\'s own words ("brunahólfun í kjallara")',
+              description: 'WHAT ABOUT — the subject matter in the user\'s own words ("loftræsing í tæknirými")',
             },
             projectAlias: {
               type: 'string',

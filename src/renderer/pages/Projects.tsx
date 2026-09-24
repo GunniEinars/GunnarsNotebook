@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { CreateProjectDialog } from '../components/project/CreateProjectDialog';
@@ -11,7 +11,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { FolderOpen, Plus, Search, Sparkles } from 'lucide-react';
 import { NewProjectWithAI } from '../components/project/NewProjectWithAI';
-import { isCompletedTask } from '../lib/taskStatus';
+import { isCompletedTask, isOverdueTask } from '../lib/taskStatus';
 import { isManageableProject, lifecycleOf } from '../lib/projectLifecycle';
 export interface ProjectTaskStats {
   total: number;
@@ -67,6 +67,17 @@ function matchesLifecycleFilter(project: Project, filter: LifecycleFilter): bool
   }
 }
 
+/**
+ * The view that shows a project after a lifecycle change: the current one when
+ * it still matches, else the first specific view that does. Freezing a card
+ * from the default Active view used to make it disappear, which is
+ * indistinguishable from the change being undone.
+ */
+function filterHolding(project: Project, current: LifecycleFilter): LifecycleFilter {
+  if (matchesLifecycleFilter(project, current)) return current;
+  return LIFECYCLE_FILTERS.find((f) => f !== 'all' && matchesLifecycleFilter(project, f)) ?? 'all';
+}
+
 export function Projects() {
   const { t } = useTranslation(['project', 'common']);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -95,14 +106,23 @@ export function Projects() {
     });
   })();
 
+  /**
+   * `loading` is a FIRST-PAINT gate, not a refresh gate — the rule ProjectDetail
+   * already learned. This page reloads on every project/task DATA_CHANGED event,
+   * which the autonomous loop emits on its own schedule; showing the spinner
+   * each time unmounted every card, and with it any Edit, Delete or lifecycle
+   * confirmation the user had open.
+   */
+  const loadedOnceRef = useRef(false);
   const loadProjects = useCallback(async () => {
     try {
-      setLoading(true);
+      if (!loadedOnceRef.current) setLoading(true);
       const [projectList, taskList] = await Promise.all([
         tauriAdapter.invoke<any>('project:list', undefined),
         tauriAdapter.invoke<any[]>('task:list', {}).catch(() => []),
       ]);
       setProjects(projectList || []);
+      loadedOnceRef.current = true;
 
       // Build per-project task stats (total / done / overdue)
       const now = Date.now();
@@ -113,7 +133,9 @@ export function Projects() {
         if (!stats[pid]) stats[pid] = { total: 0, done: 0, overdue: 0 };
         stats[pid].total++;
         if (isCompletedTask(t)) stats[pid].done++;
-        else if (t.dueDate && new Date(t.dueDate).getTime() < now) stats[pid].overdue++;
+        // The shared predicate: an ARCHIVED task is neither done nor owed, and
+        // the hand-rolled date test counted it as overdue on every card.
+        else if (isOverdueTask(t, now)) stats[pid].overdue++;
       }
       setTaskStats(stats);
       console.log('[Projects] Loaded', projectList?.length || 0, 'projects');
@@ -263,6 +285,10 @@ export function Projects() {
                     taskStats={taskStats[project.id]}
                     onClick={() => handleProjectClick(project.id)}
                     onProjectUpdated={loadProjects}
+                    onLifecycleChanged={(updated) => {
+                      setLifecycleFilter((current) => filterHolding(updated, current));
+                      void loadProjects();
+                    }}
                     onProjectDeleted={loadProjects}
                   />
                 </li>

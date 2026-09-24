@@ -3,7 +3,7 @@
  *
  * THE FAILURE THIS EXISTS TO FIX (live, 2026-09)
  *
- * Gunnar asked: "Harpa Steinunn sendi mér email varðandi m-húsið og brunahólfun
+ * Gunnar asked: "Hekla Birna sendi mér email varðandi m-húsið og brunahólfun
  * í kjallara. Hvað þarf ég að vita?" The email existed, was in the Inbox, and
  * was never found. Three independent defects, all reproduced against the real
  * mailbox before this module was written:
@@ -66,6 +66,7 @@ import {
   loadProjectAliases,
   rememberAlias,
   shouldLearnObservedAlias,
+  textMentionsAliasKey,
 } from './projectAliases';
 import { blockMutationForProjectId } from '../projectAuthority';
 
@@ -82,12 +83,18 @@ export const MAX_PAGES_PER_PASS = 3;
 export const SEARCH_MAX_SCAN = 12000;
 /** Ceiling on messages a single progressive search will ingest. */
 export const MAX_PROVIDER_MESSAGES = 80;
-/** Ceiling on provider passes (each pass is a COM walk). */
-export const MAX_PROVIDER_PASSES = 12;
+/**
+ * Ceiling on provider passes (each pass is a COM walk). Sized so a normal
+ * three-window plan (up to 8 passes per window) runs IN FULL: at 12, a
+ * person+topic search stopped before the 730-day tier and the archive scope and
+ * still reported itself complete. The wall-clock budget below is the real bound;
+ * reaching either is reported as an incomplete search, never as an absence.
+ */
+export const MAX_PROVIDER_PASSES = 24;
 /**
  * A total wall-clock budget for provider walking. Each pass is a COM
  * enumeration and the widest tiers read the whole mailbox; without a ceiling,
- * twelve passes could hold a chat turn for many minutes. Reaching it is
+ * a full pass plan could hold a chat turn for many minutes. Reaching it is
  * REPORTED, never silent — the coverage note says the search stopped early.
  */
 export const SEARCH_TIME_BUDGET_MS = 150_000;
@@ -258,7 +265,7 @@ export function contactProjectIds(raw: string): string[] {
  *
  * Observed identities come from the communications ledger and the Email
  * Register — both are canonical rows the app already keeps, so no new store is
- * introduced to remember that `harpa@verkis.is` is Harpa.
+ * introduced to remember that `hekla@example.is` is Hekla.
  */
 export async function loadAssistantWorld(): Promise<AssistantWorld> {
   let projects: ProjectRef[] = [];
@@ -950,7 +957,11 @@ export async function progressiveCommunicationSearch(
   const now = clues.now ?? Date.now();
   const limit = Math.max(1, Math.min(clues.limit ?? 20, 50));
   const strategies: string[] = [];
+  // Privacy-safe timings (milliseconds and counts only): where a slow search
+  // spends its time, so a performance claim is measured rather than guessed.
+  const tStart = Date.now();
   const w = await (world ? Promise.resolve(world) : loadAssistantWorld());
+  const worldMs = Date.now() - tStart;
   const resolved = resolveClues(clues, w);
 
   const resolvedProjects = resolveClueProject(clues, w);
@@ -993,6 +1004,8 @@ export async function progressiveCommunicationSearch(
   const ledgerRanked = rankCommunications([...ledgerById.values()], rankingContext, limit);
   if (!clues.forceProvider && isSufficient(ledgerRanked)) {
     appLog('[Assistant]', 'Communication search answered from the ledger', {
+      worldMs,
+      ledgerMs: Date.now() - tStart - worldMs,
       candidates: ledgerRanked.length,
       strategies: strategies.length,
     });
@@ -1033,27 +1046,47 @@ export async function progressiveCommunicationSearch(
   let stopReason = '';
   let passCount = 0;
   let strongFound = false;
+  // The WIDEST window subsumes the narrower ones, so a "not found" is only as
+  // complete as its passes: one that stopped at its page or scan bound there
+  // means the widest scope was not fully read.
+  const widest = windows[windows.length - 1];
+  let widestIncomplete = '';
   const startedAt = Date.now();
   const deadlineMs = startedAt + SEARCH_TIME_BUDGET_MS;
 
   outer: for (const window of windows) {
     for (const pass of passes) {
-      if (passCount >= MAX_PROVIDER_PASSES) break outer;
-      if (providerMessages.length >= MAX_PROVIDER_MESSAGES) break outer;
+      // A cap reached with work still planned is an INCOMPLETE search, and must
+      // say so. These two breaks used to leave `stopReason` empty, so a walk
+      // that stopped after 12 of 24 planned passes — before the wider windows
+      // and the subfolder/archive scope were tried — was reported `complete`,
+      // and "nothing matched" read as "it is not in the mailbox" (3.67.1 review).
+      if (passCount >= MAX_PROVIDER_PASSES) {
+        stopReason = `the search reached its limit of ${MAX_PROVIDER_PASSES} passes before every scope was tried`;
+        break outer;
+      }
+      if (providerMessages.length >= MAX_PROVIDER_MESSAGES) {
+        stopReason = 'the search reached its own message ceiling with more to read';
+        break outer;
+      }
       if (Date.now() > deadlineMs) {
         stopReason = 'the search reached its own time budget';
         break outer;
       }
       passCount += 1;
       const before = state.messages.length;
+      const passStarted = Date.now();
       const run = await runProviderPass(pass, window, clues, state, deadlineMs);
+      const passMs = Date.now() - passStarted;
       const added = state.messages.length - before;
       strategies.push(
-        `mailbox: ${pass.label} in ${window.label} → ${added}${run.ok ? '' : ` (failed: ${run.reason})`}`,
+        `mailbox: ${pass.label} in ${window.label} → ${added}${run.ok ? '' : ` (failed: ${run.reason})`} [${(passMs / 1000).toFixed(1)} s]`,
       );
       if (added > 0) providerMessages.push(...state.messages.slice(before));
       if (!run.ok) {
         stopReason = run.reason;
+      } else if (window === widest && !run.complete && !widestIncomplete) {
+        widestIncomplete = run.reason || 'the widest scope was not read to its end';
       }
 
       // Should we keep widening? Only when nothing strong has been seen yet.
@@ -1067,7 +1100,10 @@ export async function progressiveCommunicationSearch(
       }
       // A complete, empty first pass window is information too: with no strong
       // hit anywhere, one full tier is enough before the next (wider) one.
-      if (state.messages.length >= MAX_PROVIDER_MESSAGES) break outer;
+      if (state.messages.length >= MAX_PROVIDER_MESSAGES) {
+        stopReason = 'the search reached its own message ceiling with more to read';
+        break outer;
+      }
     }
   }
   if (!stopReason && !strongFound) {
@@ -1078,6 +1114,8 @@ export async function progressiveCommunicationSearch(
     //   • the walk started and ran out → say why, so "more may exist" is true
     if (passCount > 0 && !state.anyComplete) {
       stopReason = state.incompleteReason || 'the search did not finish';
+    } else if (widestIncomplete) {
+      stopReason = widestIncomplete;
     }
   }
 
@@ -1095,6 +1133,8 @@ export async function progressiveCommunicationSearch(
     }
   }
 
+  const providerMs = Date.now() - startedAt;
+  const readBackStarted = Date.now();
   const providerRows = await readBackByExternalIds(
     state.messages.map((m) => m.entryId),
     {
@@ -1125,6 +1165,12 @@ export async function progressiveCommunicationSearch(
     appLog('[Assistant]', 'Mailbox searched (progressive)', {
       passes: passCount,
       providerMessages: state.messages.length,
+      worldMs,
+      providerMs,
+      readBackMs: Date.now() - readBackStarted,
+      totalMs: Date.now() - tStart,
+      pages: state.pages,
+      scanned: state.scanned,
       candidates: ranked.length,
       created,
       alreadyKnown,
@@ -1230,9 +1276,9 @@ async function learnAliasFromEvidence(
 
   const tokenKey = aliasKeyFor(token);
   if (!tokenKey) return;
-  const mentioning = messages.filter(
-    (m) => aliasKeyFor(`${m.subject ?? ''} ${m.body ?? ''}`).includes(tokenKey),
-  );
+  // WHOLE-WORD evidence: containment on squashed text learned aliases from
+  // words that merely ran together ("fram húsinu" ⊃ "mhus").
+  const mentioning = messages.filter((m) => textMentionsAliasKey(`${m.subject ?? ''} ${m.body ?? ''}`, tokenKey));
   if (mentioning.length < 2) return;
 
   const placements = mentioning.map((m) => {
