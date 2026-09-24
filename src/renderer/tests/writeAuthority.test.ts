@@ -199,6 +199,19 @@ describe('what the envelope refuses, in the executor', () => {
     expect(check.allowed).toBe(false);
   });
 
+  it('an artifact edit is exempt from the create/update KIND rule, and only from it', () => {
+    // "Bættu atriði við gátlistann" classifies as a CREATE, and the document
+    // edit is expressed through the one `edit_artifact` tool (kind "update").
+    // Refusing that pairing would starve the feature; the REGISTER rule must
+    // still hold, so an artifact tool on an RFI-only request stays refused.
+    const env = envelopeFor('Bættu öryggisatriði við gátlistann í skjalinu');
+    expect(checkWriteAuthority('edit_artifact', env).allowed).toBe(true);
+
+    const rfiOnly = envelopeFor('Lokaðu RFI-004');
+    expect(checkWriteAuthority('edit_artifact', rfiOnly).allowed).toBe(false);
+    expect(checkWriteAuthority('create_artifact', rfiOnly).allowed).toBe(false);
+  });
+
   it('no envelope means unchanged — the autonomous loop has its own authority', async () => {
     const res = await run('create_risk', { title: 'Sjálfvirk áhætta', projectId: PROJECT }, undefined);
     expect(res.content).not.toMatch(/did not run/);

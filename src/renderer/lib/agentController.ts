@@ -1100,7 +1100,20 @@ export class AgentController {
     // 1b. Direct CRUD — regex-matched create commands with explicit names.
     // Handles "create [type] project called X", "add task called X", etc.
     // No LLM involved — saves 15-25 s of CPU classification per request.
-    const directCRUD = checkDirectCRUD(message);
+    //
+    // …unless the request is about a durable WORK PRODUCT. The regex cannot see
+    // the difference between "add a task called X" and "add an item to the
+    // checklist in the document", and a fast path that fired on the second would
+    // create a task for a document edit — found by the native Part 28, where
+    // "Bættu öryggisatriði við gátlistann í skjalinu" was answered instantly by
+    // the CRUD path and the chat never reached the model.
+    const earlyIntent = classifyTurn(this.extractCleanMessage(message));
+    const earlyCapability = routeCapability(this.extractCleanMessage(message), earlyIntent, {});
+    const capabilityNeedsModel =
+      earlyCapability.target === 'create_artifact' ||
+      earlyCapability.target === 'edit_artifact' ||
+      earlyCapability.target === 'publish_artifact';
+    const directCRUD = capabilityNeedsModel ? null : checkDirectCRUD(message);
     if (directCRUD) {
       console.log(`[AgentController] Direct CRUD: ${directCRUD.action}`, directCRUD.parameters);
       const crudContext = await this.getContext(conversationId, projectId);

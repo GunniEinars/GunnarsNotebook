@@ -186,8 +186,13 @@ const CREATE_WORK_PRODUCT_PATTERNS: RegExp[] = [
 
 /** Editing an existing durable product. */
 const EDIT_WORK_PRODUCT_PATTERNS: RegExp[] = [
-  /(?<!\p{L})(?:bættu\s+(?:við|inn)|breyttu|færðu|uppfærðu|endurskrifaðu|fjarlægðu|eyddu|felldu\s+inn)(?!\p{L})/iu,
-  /\b(?:add|change|move|rewrite|update|remove|delete|insert|reorder|edit)\b/i,
+  // Icelandic separable verbs: the object sits BETWEEN the verb and its
+  // particle ("bættu ÖRYGGISATRIÐI við gátlistann"), so a fixed `bættu við`
+  // pattern missed exactly the phrasing a person uses. Found by the native
+  // Part 28: "Bættu öryggisatriði við gátlistann í skjalinu" was read as a
+  // CREATE and the deterministic CRUD path answered it with a task.
+  /(?<!\p{L})(?:bættu(?:\s+\p{L}+){0,4}\s+við|breyttu|færðu|uppfærðu|endurskrifaðu|fjarlægðu|eyddu|felldu\s+inn|merktu(?:\s+\p{L}+){0,4}\s+sem|skráðu(?:\s+\p{L}+){0,4}\s+sem|setj\p{L}*\s+inn)(?!\p{L})/iu,
+  /\b(?:add|change|move|rewrite|update|remove|delete|insert|reorder|edit|mark|check\s+off)\b/i,
 ];
 
 /** Editing language in a way that needs a SPOKEN destination or an open artifact. */

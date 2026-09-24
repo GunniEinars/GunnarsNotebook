@@ -175,6 +175,26 @@ function normaliseForName(value: string): string {
 }
 
 /**
+ * The artifact capability's group keys.
+ *
+ * Exempt from the create/update KIND rule, and only from that rule: a document
+ * edit is expressed through ONE tool (`edit_artifact` covers insert, replace,
+ * move and delete), so "bættu atriði við gátlistann" — which the language
+ * classifier reads as a CREATE — must not have its edit refused as "the request
+ * asked to create, and this call would update". The REGISTER rule still applies
+ * (an artifact tool on an RFI-only request is refused), and the edit engine
+ * itself refuses a malformed patch.
+ */
+const ARTIFACT_GROUP_KEYS: ReadonlySet<string> = new Set([
+  'artifact',
+  'edit_artifact',
+  'publish_artifact',
+  'read_artifact',
+  'extract_artifact_action',
+  'artifact_task',
+]);
+
+/**
  * Is this write inside the request's authority?
  *
  * Reads are never judged here. A write is refused only when the request ITSELF
@@ -211,7 +231,13 @@ export function checkWriteAuthority(
     };
   }
 
-  if (isRegisterTool && kind && envelope.kinds.size === 1 && !envelope.kinds.has(kind)) {
+  if (
+    isRegisterTool &&
+    kind &&
+    envelope.kinds.size === 1 &&
+    !envelope.kinds.has(kind) &&
+    !ARTIFACT_GROUP_KEYS.has(groupKey)
+  ) {
     const asked = [...envelope.kinds][0];
     return {
       allowed: false,

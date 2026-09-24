@@ -13,6 +13,8 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { classifyTurn } from '../lib/atlasRuntime';
 import { routeCapability, renderCapabilityForPrompt, sectionRefIn } from '../lib/atlasRuntime/capability';
 
@@ -149,5 +151,33 @@ describe('section references', () => {
     expect(sectionRefIn('Move section 4 above section 3.')).toBe('4');
     expect(sectionRefIn('Færðu kafla 3 fram fyrir kafla 2.')).toBe('3');
     expect(sectionRefIn('no structure named here')).toBeUndefined();
+  });
+});
+
+describe('the deterministic fast path cannot hijack a work product', () => {
+  // Found by the native Part 28: "Bættu öryggisatriði við gátlistann í
+  // skjalinu" was answered by the regex CRUD path with a CREATED TASK, without
+  // the chat ever reaching the model — the fast path cannot tell "add a task"
+  // from "add an item to the checklist". `agentController` now skips the CRUD
+  // path whenever the capability needs the model, and these are the phrasings
+  // that must set that flag.
+  it.each([
+    'Bættu öryggisatriði við gátlistann í skjalinu',
+    'Merktu fyrsta atriðið í gátlistanum sem búið',
+    'Færðu kafla 3 fram fyrir kafla 2 í skjalinu',
+    'Add a responsibility column',
+    'Setjið inn nýjan kafla í skýrsluna',
+  ])('"%s" needs the model (edit/create artifact)', (message) => {
+    const r = route(message, { artifactId: 'a1', artifactType: 'execution_plan' });
+    expect(['edit_artifact', 'create_artifact', 'publish_artifact']).toContain(r.target);
+  });
+
+  it('the controller gates the CRUD path on the capability', () => {
+    const src = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'agentController.ts'), 'utf8');
+    expect(src).toContain('const capabilityNeedsModel');
+    expect(src).toContain('const directCRUD = capabilityNeedsModel ? null : checkDirectCRUD(message);');
+    // And the router must be consulted with the surface, so an OPEN artifact is
+    // what makes "add a column" an edit rather than a create.
+    expect(src).toContain('surfaceArtifactId');
   });
 });

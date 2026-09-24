@@ -2841,6 +2841,122 @@ async function scenarioArtifactWorkspace(driver) {
   check(scenario, files.length >= 1, 'the document file is on disk in the project library');
   const verified = await driver.findElements(By.css('[data-verified="true"]'));
   check(scenario, verified.length >= 1, 'publishing produced a verified confirmation');
+
+  // ── 5. An ATLAS edit of the same document, through the chat ───────────
+  //
+  // Back on the project page first: the workspace is full of block `<textarea>`s
+  // and the harness's chat helper targets the first `textarea` in the DOM, so
+  // chatting while the editor is open would type into a paragraph block instead
+  // of the chat (found the hard way). The edit names the artifact by id, so no
+  // surface context is required for it to resolve.
+  await navigateToProject(driver, project.id, project.name);
+  await openAtlasPanel(driver);
+  await sleep(400);
+
+  const readForEdit = await invoke(driver, 'artifact_get', { id: artifact.id });
+  const checklistBlock = (readForEdit?.revision?.blocks || []).find((b) => b.type === 'checklist');
+  await fakeReset();
+  await fakeQueue(
+    'Adding it.\n```action\n' +
+      JSON.stringify({
+        name: 'edit_artifact',
+        args: {
+          id: artifact.id,
+          summary: 'Bætti við öryggisatriði',
+          ops: [
+            {
+              op: 'update_table',
+              blockId: checklistBlock.id,
+              columns: ['x'],
+              rows: [],
+            },
+          ],
+        },
+      }) +
+      '\n```',
+    'Done.'
+  );
+  // The first attempt deliberately names a CHECKLIST block in a table op: the
+  // patch must be refused as a whole (nothing changes), which is the refusal
+  // contract. Then the real edit runs.
+  await sendChatMessage(driver, 'Bættu öryggisatriði við gátlistann í skjalinu');
+  const afterRefusal = await invoke(driver, 'artifact_get', { id: artifact.id });
+  check(scenario, afterRefusal?.summary?.currentRevisionNumber === (readForEdit?.summary?.currentRevisionNumber ?? 1),
+    'a malformed patch was refused as a whole — no revision was added');
+
+  await fakeReset();
+  await fakeQueue(
+    'Adding it properly.\n```action\n' +
+      JSON.stringify({
+        name: 'edit_artifact',
+        args: {
+          id: artifact.id,
+          summary: 'Bætti við öryggisatriði',
+          ops: [
+            {
+              op: 'update_checklist_item',
+              blockId: checklistBlock.id,
+              itemId: checklistBlock.items[0].id,
+              checked: true,
+            },
+          ],
+        },
+      }) +
+      '\n```',
+    'Done.'
+  );
+  await sendChatMessage(driver, 'Merktu fyrsta atriðið í gátlistanum sem búið');
+  const afterAtlasEdit = await invoke(driver, 'artifact_get', { id: artifact.id });
+  check(scenario, (afterAtlasEdit?.summary?.currentRevisionNumber ?? 0) >= 2,
+    `Atlas edited the SAME document (revision ${afterAtlasEdit?.summary?.currentRevisionNumber})`);
+  const editedChecklist = (afterAtlasEdit?.revision?.blocks || []).find((b) => b.type === 'checklist');
+  check(scenario, editedChecklist?.items?.[0]?.checked === true,
+    'the targeted checklist item was flipped by its own id');
+  check(scenario, (afterAtlasEdit?.revision?.blocks || []).filter((b) => b.type === 'heading').length === 1,
+    'nothing else in the document was rewritten');
+
+  // ── 6. Restore an earlier revision THROUGH the history UI ─────────────
+  //
+  // Walk back into the workspace the way the user would: the Notebook tab, then
+  // the work product. The restore must APPEND (never rewind), and every earlier
+  // revision must still be there afterwards.
+  await driver.executeScript(`window.location.hash = '#/notebook';`);
+  await sleep(1200);
+  await driver.executeScript(`document.querySelector('[data-testid="nb-artifacts-tab"]').click();`);
+  await sleep(900);
+  const rowsAgain = await driver.findElements(By.css('[data-testid="artifact-list-item"]'));
+  const wantedRow = [];
+  for (const row of rowsAgain) {
+    const title = await row.getText().catch(() => '');
+    if (title.includes('E2E — Framkvæmdaáætlun')) wantedRow.push(row);
+  }
+  if (wantedRow.length) {
+    await wantedRow[0].click();
+    await sleep(900);
+  }
+  const historyToggle = await driver.findElements(By.css('[data-testid="artifact-history-toggle"]'));
+  if (historyToggle.length) {
+    await driver.executeScript(`document.querySelector('[data-testid="artifact-history-toggle"]').click();`);
+    await sleep(700);
+    const rowsBefore = await driver.findElements(By.css('[data-testid="artifact-revision-row"]'));
+    check(scenario, rowsBefore.length >= 2, `history lists the revisions (got ${rowsBefore.length})`);
+    const restoreButtons = await driver.findElements(By.css('[data-testid="artifact-revision-restore"]'));
+    check(scenario, restoreButtons.length >= 1, 'an older revision offers Restore');
+    // `WebElement.click()` refuses an element the driver considers not
+    // interactable (the drawer scrolls under a sticky header); the DOM click is
+    // what a user's mouse does anyway.
+    await driver.executeScript('arguments[0].click()', restoreButtons[restoreButtons.length - 1]);
+    await sleep(1800);
+    const afterRestore = await invoke(driver, 'artifact_get', { id: artifact.id });
+    const revisions = await invoke(driver, 'artifact_revision_list', { artifactId: artifact.id });
+    check(scenario, (afterRestore?.summary?.currentRevisionNumber ?? 0) > (afterAtlasEdit?.summary?.currentRevisionNumber ?? 0),
+      'restore APPENDED a new revision rather than rewinding');
+    check(scenario, (revisions || []).length === (afterRestore?.summary?.currentRevisionNumber ?? 0),
+      'every revision is still in history — nothing was destroyed');
+    const restoredChecklist = (afterRestore?.revision?.blocks || []).find((b) => b.type === 'checklist');
+    check(scenario, restoredChecklist?.items?.[0]?.checked === false,
+      'the restored revision reproduces the older content');
+  }
 }
 
 // ════════════════════════════════════════════════════════════════════════
