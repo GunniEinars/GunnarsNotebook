@@ -27,6 +27,8 @@ export interface StoredMessage {
   toolCalls?: any[];
   status?: 'executing' | 'success' | 'error';
   metadata?: Record<string, any>;
+  /** Typed history semantics (3.69.0) — see `historySemantics.ts`. */
+  kind?: string;
 }
 
 interface NotebookChatStore {

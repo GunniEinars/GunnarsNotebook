@@ -61,6 +61,35 @@ export {
   unfulfilledIntentNotice,
   unattemptedWriteNotice,
   isWriteTool,
+  writeFamilyOf,
 } from './claimCheck';
-export type { ClaimVerdict, ClaimCheckInput } from './claimCheck';
+export type { ClaimVerdict, ClaimCheckInput, AppliedWriteRecord } from './claimCheck';
 export type { ResolvedEntity, ResolvedProject, ProjectScopeState } from './entityPreflight';
+
+// 3.69.0 — the universal claim taxonomy (dialect: answer-centred, not turn-centred).
+export { detectChangeClaims, detectImminentIntent, splitSentences } from './claims';
+export type { ClaimAction, ClaimFamily, DetectedClaim } from './claims';
+
+// 3.69.0 — typed conversation history. A `claim_correction` is user-visible and
+// persisted but is never replayed as the model's own prose.
+export {
+  historyForModel,
+  isReplayedInModelHistory,
+  kindOf,
+  hasClaimCorrection,
+  claimCorrections,
+} from './historySemantics';
+
+// 3.69.0 — the write authority envelope. One named target may not fan out.
+export {
+  deriveWriteEnvelope,
+  checkWriteAuthority,
+  writeAuthorityRefusal,
+  envelopeKindOf,
+} from './writeEnvelope';
+export type { WriteAuthorityEnvelope, WriteAuthorityCheck } from './writeEnvelope';
+
+// 3.69.0 — app-generated verified confirmations ("✓ Task created — X"), which
+// exist only on the response metadata channel a model cannot write to.
+export { buildVerifiedConfirmation } from './verifiedConfirmation';
+export type { VerifiedConfirmation } from './verifiedConfirmation';

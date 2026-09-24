@@ -39,6 +39,23 @@ export interface AgentResponse {
   metadata?: Record<string, any>;
 }
 
+/**
+ * Typed message semantics (3.69.0).
+ *
+ * A correction shown to the user must not become the model's own prose on the
+ * next turn — see `lib/atlasRuntime/historySemantics.ts`, which owns the replay
+ * policy. Entries persisted before this field existed carry no `kind` and are
+ * mapped by role.
+ */
+export type MessageKind =
+  | 'user'
+  | 'assistant'
+  | 'verified_confirmation'
+  | 'claim_correction'
+  | 'warning'
+  | 'refusal'
+  | 'system_event';
+
 export interface AgentContext {
   conversationId: string;
   projectId?: string;
@@ -46,6 +63,12 @@ export interface AgentContext {
   history: Array<{
     role: 'user' | 'assistant' | 'system';
     content: string;
+    /**
+     * What this entry IS. Absent on pre-3.69 history, where the role decides.
+     * `claim_correction` is user-visible and persisted but never replayed to a
+     * later model turn.
+     */
+    kind?: MessageKind;
     agentName?: string;
     sources?: string[];
     metadata?: Record<string, any>;

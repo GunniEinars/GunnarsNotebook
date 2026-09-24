@@ -36,6 +36,7 @@ import { useAiConversationStore } from '../../store/useAiConversationStore';
 import { useAtlasProactiveStore } from '../../store/useAtlasProactiveStore';
 import { ApprovalCard } from './ApprovalCard';
 import { AtlasSourceLinks } from './AtlasSourceLinks';
+import { VerifiedConfirmations, ClaimCorrection } from './VerifiedConfirmations';
 import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { MODELS } from '../../lib/models';
 import { formatTime } from '../../lib/dateFormat';
@@ -51,6 +52,12 @@ interface Message {
   sources?: string[];
   status?: 'executing' | 'success' | 'error';
   metadata?: Record<string, any>;
+  /**
+   * Typed history semantics (3.69.0). A `claim_correction` renders as its own
+   * warning card and is never replayed to the model — see
+   * `lib/atlasRuntime/historySemantics.ts`.
+   */
+  kind?: string;
 }
 
 const modelLabels: Record<string, string> = {
@@ -284,6 +291,7 @@ export function ChatInterface() {
             .filter((m) => !m.content?.includes('__CLOUD_CONSENT_REQUIRED__'))
             .map((m) => ({
               role: m.role as 'user' | 'assistant' | 'system',
+              kind: (m as any).kind,
               content: m.content,
               timestamp: new Date(),
               agentName: m.agentName,
@@ -781,7 +789,11 @@ export function ChatInterface() {
                 }`}
               >
                 <CardContent className="p-3">
-                  <p className="text-sm whitespace-pre-wrap">{message.content}</p>
+                  {message.kind === 'claim_correction' ? (
+                    <ClaimCorrection content={message.content} />
+                  ) : (
+                    <p className="text-sm whitespace-pre-wrap">{message.content}</p>
+                  )}
 
                   {/* The provenance half of an answer: an id the answer cites
                       that resolves to a recorded communication gets a click
@@ -789,6 +801,13 @@ export function ChatInterface() {
                       and the communications panel use. Renders nothing when
                       there is no source to show. */}
                   {message.role === 'assistant' && <AtlasSourceLinks content={message.content} />}
+
+                  {/* App-generated verified confirmations. `data-verified`
+                      exists ONLY here, and only from response metadata — model
+                      prose that says "✓ Task created" gets no styling. */}
+                  {message.role === 'assistant' && (
+                    <VerifiedConfirmations confirmations={message.metadata?.verifiedConfirmations} />
+                  )}
 
                   {/* Atlas asked for a decision while the user was at their desk */}
                   {typeof message.metadata?.approvalId === 'string' && (

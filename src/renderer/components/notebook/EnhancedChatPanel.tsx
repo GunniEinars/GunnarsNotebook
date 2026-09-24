@@ -43,6 +43,7 @@ import { useDebugStore, RequestRoute, RequestMode } from '../../store/useDebugSt
 import { KnowledgeBaseDocument } from '@/shared/types';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { AtlasSourceLinks } from '../ai/AtlasSourceLinks';
+import { VerifiedConfirmations, ClaimCorrection } from '../ai/VerifiedConfirmations';
 
 import { useAiConversationStore } from '../../store/useAiConversationStore';
 
@@ -334,6 +335,7 @@ export function EnhancedChatPanel({
             .filter((m) => !m.content?.includes('__CLOUD_CONSENT_REQUIRED__'))
             .map((m) => ({
               role: m.role as 'user' | 'assistant' | 'system',
+              kind: (m as any).kind,
               content: m.content,
               timestamp: new Date(),
               agentName: m.agentName,
@@ -1650,18 +1652,29 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                   }`}
                 >
                   <CardContent className="p-3">
-                    <div className="whitespace-pre-wrap text-sm leading-relaxed break-words">
-                      {message.role === 'assistant' &&
-                      message.documentReferences &&
-                      message.documentReferences.length > 0
-                        ? formatMessageWithCitations(message.content, message.documentReferences)
-                        : message.content}
-                    </div>
+                    {message.kind === 'claim_correction' ? (
+                      <ClaimCorrection content={message.content} />
+                    ) : (
+                      <div className="whitespace-pre-wrap text-sm leading-relaxed break-words">
+                        {message.role === 'assistant' &&
+                        message.documentReferences &&
+                        message.documentReferences.length > 0
+                          ? formatMessageWithCitations(message.content, message.documentReferences)
+                          : message.content}
+                      </div>
+                    )}
 
                     {/* An answer that cites a recorded communication gets the
                         same click as the global chat: straight into the one
                         evidence dialog. Renders nothing without a source. */}
                     {message.role === 'assistant' && <AtlasSourceLinks content={message.content} />}
+
+                    {/* App-generated verified confirmations — the ONLY element
+                        carrying `data-verified`, and it renders only from
+                        response metadata a model cannot write to. */}
+                    {message.role === 'assistant' && (
+                      <VerifiedConfirmations confirmations={message.metadata?.verifiedConfirmations} />
+                    )}
 
                     {/* Display generated image if present */}
                     {message.metadata?.imagePath && (

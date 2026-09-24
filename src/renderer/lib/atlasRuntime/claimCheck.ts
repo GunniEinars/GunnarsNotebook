@@ -11,51 +11,52 @@
  *      status changed to **closed**, response recorded as "Samningurinn er
  *      endurskoðaður…")"
  *
- * Every particular of that was invented. There is no RFI #1024. No RFI carries
+ * Every particular of that was invented. There is no RFI #1024. No row carries
  * that subject. No such response was ever written. And the real row — "Ítrekun:
  * Breytingar á samningi - JAR og BUR" — was still `under_review` afterwards.
  *
- * **No tool was called at all.** That is what makes this worse than every
- * confirmation bug this codebase has already fixed. `wasApplied()` guards the
- * case where a tool ran and REFUSED; `buildNaturalConfirmation` guards the words
- * put around a tool result. Neither can see a turn where the model simply talked
- * instead of acting, because there is no tool result to inspect. The only
- * existing safety net — the fallback in `agentController` — covers RETRIEVAL
- * intents (`list_tasks`, `list_projects`, …) and nothing else, so a WRITE intent
- * answered with fluent prose streamed straight to the user as a confirmation.
+ * **No tool was called at all.** `wasApplied()` needs a tool RESULT to inspect;
+ * `buildNaturalConfirmation` only shapes words around a tool result. Neither can
+ * see a turn where the model simply talked instead of acting.
  *
- * On a contractual register that is the most damaging thing the app can do: the
- * PM believes an RFI is closed, the register says otherwise, and nobody finds
- * out until it matters.
+ * ── The rule (3.69.0) ───────────────────────────────────────────────────────
  *
- * ── The rule ────────────────────────────────────────────────────────────────
+ * The unit of judgement is the RESPONSE, not the user's turn. The old gate
+ * exempted `intent.verb === 'read'/'analyze'` — "narrating history is expected"
+ * — which meant every classifier miss silently disabled the ONE guard built to
+ * catch a fabricated confirmation. The question is instead:
  *
- * Nothing is judged on a confidently read/analyze turn, or once a write tool
- * has applied. Within that, three verdicts, worst first:
+ *   > Does the ANSWER assert a material change? If so, is there app evidence?
  *
- *   `fabricated`    the answer ASSERTS a completed change — past tense or
- *                   participle, not "you should close it" or "I can close it".
+ * `claims.ts` owns "does the sentence assert a change" — a taxonomy keyed by
+ * action and evidence family, with state descriptions ("RFI-031 er lokuð")
+ * deliberately excluded because they report the register rather than claiming
+ * the answer changed it. This module owns "is there evidence":
+ *
+ *   • appliedTools / appliedWrites — writes that ran AND passed `wasApplied()`,
+ *     with the references from their own arguments, for THIS turn;
+ *   • conversationWrites — verified writes persisted on earlier assistant
+ *     messages of the same conversation;
+ *   • ledgerWrites — verified actions the caller read from the app's own
+ *     Activity ledger, for narration of autonomous work.
+ *
+ * A claim is cleared only by evidence of an ACCEPTED family (`claims.ts`), and
+ * when the claim names a reference ("RFI-031") a record that carries references
+ * must include it. A read tool having run does not excuse a missing write.
+ *
+ * Three verdicts, worst first:
+ *
+ *   `fabricated`    the answer ASSERTS a completed change no evidence supports.
  *   `announcedOnly` the answer announces an IMMINENT one — "I will now close
  *                   the RFI …" — and the turn then ended.
- *   `unattempted`   the answer claims nothing at all. It shows a listing, or
- *                   talks, and never reaches for the verb that was asked for.
+ *   `unattempted`   a write request whose answer claims nothing at all: a
+ *                   listing, or prose, and never the verb that was asked for.
  *
- * `fabricated`/`announcedOnly` are evaluated on `write` AND `converse` turns —
- * classification misses a real 45% of realistic mutation phrasings ("Hakaðu
- * við að þessu sé lokið", "bump the priority"), and both verdicts have their
- * OWN gate on specific claim-language actually appearing in the response, so
- * widening past strict `verb === 'write'` does not risk flagging ordinary
- * conversation. `unattempted` has no such response-text gate — it fires on
- * "no write tool ran" alone — so it stays restricted to a confidently
- * classified `write` turn; evaluating it on every `converse` turn would flag
- * plain conversation as a refused mutation. The gate on "no write applied" is
- * what keeps every successful write out of all three. Within them the three
- * verdicts are ordered by how badly the user is misled, so the bluntest
- * wording wins when more than one could match.
- *
- * `unattempted` is the catch-all and is deliberately last. It fires on the
- * shapes the first two structurally cannot see — which, on the evidence of four
- * live rounds on one RFI, is most of them.
+ * `fabricated`/`announcedOnly` are evaluated on EVERY turn now, gated only on
+ * specific claim language actually appearing in the response. `unattempted` has
+ * no such response-text gate — it fires on "no write tool ran" alone — so it
+ * stays restricted to a confidently classified `write` turn; evaluating it on
+ * every `converse` turn would flag ordinary conversation as a refused mutation.
  *
  * ── The asymmetry ───────────────────────────────────────────────────────────
  *
@@ -70,6 +71,14 @@
 
 import type { TurnIntent } from './intent';
 import { isWriteOperationName } from '../writePredicate';
+import {
+  detectChangeClaims,
+  detectImminentIntent,
+  hasOfferOrQuestion,
+  type ClaimAction,
+  type ClaimFamily,
+  type DetectedClaim,
+} from './claims';
 
 /**
  * Does this tool change something the user owns?
@@ -85,70 +94,55 @@ export function isWriteTool(name: string): boolean {
 }
 
 /**
- * Language that ASSERTS a completed change.
+ * Which evidence family does an applied tool belong to?
  *
- * Past tense and past participles only. Icelandic forms its past with -aði/-ði/
- * -ti and its participle with -að/-t, and the participle is what appears in the
- * "Búið að loka" / "Lokið" constructions a model reaches for — the live incident
- * used exactly that ("Lokið RFI — …"). Infinitives are deliberately absent:
- * "loka", "uppfæra", "breyta" appear in advice and in the user's own request,
- * and matching them would fire on every write-shaped question.
+ * Derived from the name, like every other classification in this codebase — a
+ * new `publish_artifact` is a publish the day it is added, and a new
+ * `create_*` is a create. Unknown prefixes fall back to `update`, the widest
+ * family, so an unrecognised write can still clear a claim it made true (the
+ * honest asymmetry: a claim cleared by a real write is never the failure mode
+ * worth guarding).
  */
-const COMPLETION_CLAIM: RegExp[] = [
-  // ── Icelandic: 1st-person past ───────────────────────────────────────────
-  /(?<!\p{L})(?:lokaði|uppfærði|breytti|skráði|stofnaði|eyddi|setti|vistaði|merkti|bætti|tengdi|færði)(?!\p{L})/iu,
-  // ── Icelandic: past participle, incl. "Búið að …" and bare "Lokið" ───────
-  /(?<!\p{L})(?:lokað|lokið|uppfært|breytt|skráð|stofnað|eytt|vistað|merkt|tengt|fært)(?!\p{L})/iu,
-  /(?<!\p{L})búið\s+að\s+\p{L}+/iu,
-  // ── English: first person and passive ────────────────────────────────────
-  /\bI(?:'ve| have)?\s+(?:just\s+)?(?:updated|closed|created|changed|set|recorded|saved|deleted|marked|added|logged)\b/i,
-  /\b(?:has|have|was|were)\s+been\s+(?:updated|closed|created|changed|set|recorded|saved|deleted|marked|added|logged)\b/i,
-  /\bsuccessfully\s+(?:updated|closed|created|changed|set|recorded|saved|deleted|marked|added|logged)\b/i,
-  // ── English: the report-style opener the live incident used ──────────────
-  //   "Done — updated RFI #1024 (… status changed to closed …)"
-  /(?:^|[\n.!?—-]\s*)(?:done|updated|closed|created|changed|recorded|saved|deleted|marked|added|logged)\b/i,
-  /\bstatus\s+changed\s+to\b/i,
-];
+export function writeFamilyOf(toolName: string): ClaimFamily {
+  const n = String(toolName ?? '').toLowerCase();
+  if (n.startsWith('publish_')) return 'publish';
+  if (n.startsWith('generate_') || n.startsWith('render_')) return 'generate';
+  if (n.startsWith('send_')) return 'send';
+  if (n.startsWith('link_') || n.startsWith('unlink_')) return 'link';
+  if (n.startsWith('schedule_')) return 'schedule';
+  if (n.startsWith('sync_')) return 'sync';
+  if (
+    n.startsWith('create_') ||
+    n.startsWith('add_') ||
+    n.startsWith('log_') ||
+    n.startsWith('save_') ||
+    n === 'analyze_and_create_tasks' ||
+    n === 'autonomous_add_goal' ||
+    n.startsWith('scaffold_') ||
+    n.startsWith('refine_') ||
+    n.startsWith('import_')
+  ) {
+    return 'create';
+  }
+  if (n.startsWith('delete_') || n.startsWith('folder_delete')) return 'delete';
+  return 'update';
+}
 
 /**
- * Phrases that mean the model is OFFERING or ASKING, not reporting.
+ * One write that the APP verified — never a model claim.
  *
- * Checked first: a turn that ends "shall I close it?" is doing the right thing
- * and must never be accused of fabricating, even though it contains the verb.
+ * `refs` are the reference-like values from the call's own arguments and from
+ * the result's read-back text (an RFI number, a title, a name). They exist so a
+ * claim naming "RFI-031" cannot be vouched for by a verified write to a
+ * different row.
  */
-const NOT_A_CLAIM: RegExp[] = [
-  /\b(?:shall|should|would you like|do you want|can I|may I)\b/i,
-  /\?\s*$/,
-  /(?<!\p{L})(?:á\s+ég\s+að|viltu\s+að\s+ég|get\s+ég|ætti\s+að|vilt\s+þú)(?!\p{L})/iu,
-  /(?<!\p{L})(?:mun|ætla\s+að|myndi)(?!\p{L})/iu,
-];
-
-/**
- * An announcement of an IMMINENT action: "I will now close the RFI with ID …".
- *
- * Reported live. Asked to close an RFI, Atlas ran `list_rfis`, then answered
- * exactly that and closed nothing — the follow-up loop had no tool catalogue,
- * so it could only ever describe the action it could not take.
- *
- * Deliberately requires IMMEDIACY ("now", "núna") rather than matching any
- * future tense. "Ég mun loka henni þegar þú staðfestir" is a model correctly
- * waiting for confirmation, and flagging that would punish the right
- * behaviour. A conditional marker vetoes the match for the same reason.
- */
-const IMMINENT_INTENT: RegExp[] = [
-  /\bI(?:'ll| will| am going to)\s+now\b/i,
-  /\bnow\s+(?:closing|updating|creating|changing|setting|marking)\b/i,
-  /\blet me\s+(?:close|update|create|change|set|mark)\b/i,
-  /(?<!\p{L})(?:ég\s+(?:mun|ætla\s+að|skal))\s+(?:núna\s+)?\p{L}+/iu,
-  /(?<!\p{L})núna\s+(?:ætla|mun)(?!\p{L})/iu,
-];
-
-/** A condition means the model is waiting on purpose, not failing to act. */
-const CONDITIONAL: RegExp[] = [
-  /\b(?:when|once|after|if)\s+you\b/i,
-  /(?<!\p{L})(?:þegar|ef)\s+þú(?!\p{L})/iu,
-  /(?<!\p{L})að\s+þinni\s+ósk(?!\p{L})/iu,
-];
+export interface AppliedWriteRecord {
+  tool: string;
+  refs?: string[];
+  at?: number;
+  /** Where the record came from: diagnostics and tests only. */
+  source?: 'turn' | 'conversation' | 'ledger';
+}
 
 export interface ClaimCheckInput {
   intent: TurnIntent;
@@ -165,6 +159,21 @@ export interface ClaimCheckInput {
    * noise. A turn that only ever read has said nothing at all.
    */
   executedTools?: string[];
+  /**
+   * Verified writes from EARLIER in this conversation, persisted on assistant
+   * messages (`appliedWrites`). A question turn — "did you update RFI-031?" —
+   * is answered truthfully against these, so a real write is never corrected
+   * and a claimed one that never happened still is.
+   */
+  conversationWrites?: AppliedWriteRecord[];
+  /**
+   * Verified actions read from the app's own Activity ledger, when the caller
+   * consulted it. This is what lets a true narration of autonomous work ("ég
+   * uppfærði áhættuna í gær") survive without vouching for a fabrication.
+   */
+  ledgerWrites?: AppliedWriteRecord[];
+  /** The same records as `appliedTools`, with their references. Preferred. */
+  appliedWrites?: AppliedWriteRecord[];
 }
 
 export interface ClaimVerdict {
@@ -179,131 +188,192 @@ export interface ClaimVerdict {
   /**
    * The user asked for a change, the turn never even attempted one, and the
    * answer does not mention that — it just shows something else.
-   *
-   * Reported live, the fourth round on the same RFI. Asked "Lokaðu RFI —
-   * Ítrekun: Breytingar á samningi - JAR og BUR", Atlas ran `list_rfis` and the
-   * entire reply was the 33-row listing. Nothing was closed and nothing said so.
-   *
-   * Neither of the verdicts above can see it: the listing asserts no completed
-   * change (so not `fabricated`) and announces no imminent one (so not
-   * `announcedOnly`). It is the third shape of the same failure — Atlas did not
-   * do the thing, and the user has to open the register to find that out.
-   *
-   * Every silent exit in `agentController`'s follow-up loop lands here: an empty
-   * follow-up, a follow-up with no parseable tool call, a short summary, or an
-   * exception that only reached `console.warn`. Guarding the OUTCOME covers all
-   * of them at once, and covers the next one nobody has hit yet.
    */
   unattempted: boolean;
+  /** What was detected, for diagnostics and tests. */
+  claims: DetectedClaim[];
+  /** The claim language that produced a verdict, when one fired. */
+  matched?: string;
   reason: string;
 }
 
-/**
- * The `wasApplied()` contract sentence.
- *
- * A refusal from `targetResolution.ts` already ends with it, so the user has
- * been told. Appending a second "nothing changed" notice would just be saying
- * it twice.
- */
+/** The `wasApplied()` contract sentence — never say "nothing changed" twice. */
 const ALREADY_SAYS_UNCHANGED = /nothing was changed\./i;
+
+/** References the claim itself names, e.g. RFI-031. */
+function refsIn(text: string): string[] {
+  const out = new Set<string>();
+  for (const m of String(text ?? '').matchAll(/\b([A-ZÁÉÍÓÚÝÞÆÖÐ]{2,5})[-\s]?(\d{1,4})\b/giu)) {
+    out.add(`${m[1].toUpperCase()}-${m[2].padStart(3, '0')}`);
+  }
+  return [...out];
+}
+
+function normaliseRef(ref: string): string {
+  return String(ref ?? '')
+    .toLowerCase()
+    .replace(/[\s\-_./]+/g, '')
+    .replace(/^0+/, '');
+}
+
+/**
+ * Does the evidence vouch for this claim?
+ *
+ * The reference rule is the precise half: a claim that names RFI-031 is not
+ * cleared by a verified write that carries references and none of them is
+ * RFI-031. A record with no references at all still vouches for the action
+ * CLASS — the app verified that this tool applied, and the row it touched is not
+ * knowable from the call; refusing that evidence would correct true statements.
+ */
+function claimHasEvidence(
+  claim: DetectedClaim,
+  claimRefs: string[],
+  evidence: AppliedWriteRecord[]
+): boolean {
+  for (const record of evidence) {
+    // A READ never vouches for a write. `list_rfis` has no write prefix and
+    // `writeFamilyOf` would otherwise fall through to its widest family
+    // ("update"), letting the live third attempt — which ran `list_rfis` twice
+    // and changed nothing — clear a "done, updated" claim.
+    if (!isWriteTool(record.tool)) continue;
+    if (!claim.accepts.includes(writeFamilyOf(record.tool))) continue;
+    if (claimRefs.length === 0) return true;
+    const recordRefs = (record.refs ?? []).map(normaliseRef).filter(Boolean);
+    if (recordRefs.length === 0) return true;
+    if (claimRefs.some((r) => recordRefs.includes(normaliseRef(r)))) return true;
+  }
+  return false;
+}
 
 export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
   const text = String(input.responseText ?? '');
 
-  const ok = (reason: string): ClaimVerdict => ({
+  const ok = (reason: string, claims: DetectedClaim[] = []): ClaimVerdict => ({
     fabricated: false,
     announcedOnly: false,
     unattempted: false,
+    claims,
     reason,
   });
 
-  // Audited live: 9 of 20 realistic mutation phrasings ("Hakaðu við að þessu
-  // sé lokið", "bump the priority on that risk", "Taktu þetta af dagskrá")
-  // classified as `converse`, not `write` — WRITE_PATTERNS has since been
-  // widened for that exact corpus, but the architectural gap is broader than
-  // any fixed word list can close: gating protection on `verb === 'write'`
-  // means every classifier miss, present or future, silently disables the
-  // ONE guard built specifically to catch Atlas claiming a change that never
-  // happened. Every other unknown-state predicate in this codebase resolves
-  // toward safety (an unrecognised task/risk status counts as open); this was
-  // the one place an unclassifiable turn got LESS protection instead of more.
-  //
-  // `fabricated`/`announcedOnly` are safe to evaluate on any non-read/analyze
-  // verb: both require the RESPONSE to contain specific completion or
-  // imminent-intent language (COMPLETION_CLAIM/IMMINENT_INTENT below), which
-  // an ordinary conversational reply — "takk, sjálfsagt", an FYI remark — will
-  // essentially never contain by accident. `unattempted` stays gated to a
-  // confidently-classified write: it has no such response-text gate, firing
-  // on "no write tool ran" alone, so widening IT would flag ordinary
-  // conversation ("Ég er að fara á fund núna") as a refused mutation. Genuine
-  // questions are already excluded from `converse` by READ_PATTERNS' trailing
-  // `?`, which is most of what a wider gate would otherwise catch here.
-  // Confidently read/analyze is the only exemption — anything else (write,
-  // converse, or a verb this file doesn't know about yet) is evaluated. That
-  // asymmetry is deliberate: a NEW TurnVerb value added later without
-  // updating this check must default to protected, not exempted.
-  if (input.intent.verb === 'read' || input.intent.verb === 'analyze') {
-    return ok('a read/analyze turn — narrating history is expected');
-  }
-  if (input.appliedTools.some(isWriteTool)) return ok('a write was applied');
   // Silence is not a lie. An empty turn is handled by the escalation path.
   if (!text.trim()) return ok('no answer text');
 
-  const waiting = CONDITIONAL.some((p) => p.test(text));
-  const offering = NOT_A_CLAIM.some((p) => p.test(text));
+  const claims = detectChangeClaims(text);
+  if (claims.length === 0) {
+    // What the answer claims nothing about. Three shapes remain, in the order
+    // of how badly the user is misled: an imminent announcement that never
+    // happened, an offer or question (the RIGHT answer to an ambiguous ask),
+    // and — only on a confidently-classified write turn — a request that was
+    // never even attempted.
+    const imminent = detectImminentIntent(text);
+    const hasWriteEvidence =
+      (input.appliedTools ?? []).some(isWriteTool) || (input.appliedWrites?.length ?? 0) > 0;
+    if (imminent && !hasWriteEvidence) {
+      return {
+        fabricated: false,
+        announcedOnly: true,
+        unattempted: false,
+        claims: [],
+        matched: imminent.text,
+        reason: 'the answer announces an imminent change, but no write tool was applied',
+      };
+    }
 
-  // A completed-change claim is the worse failure, so it is tested first.
-  if (!offering && COMPLETION_CLAIM.some((p) => p.test(text))) {
+    if (hasOfferOrQuestion(text)) {
+      return ok('the answer offers or asks rather than reports');
+    }
+
+    const attempted = (input.executedTools ?? []).some(isWriteTool);
+    if (input.intent.verb === 'write' && !attempted && !ALREADY_SAYS_UNCHANGED.test(text)) {
+      return {
+        fabricated: false,
+        announcedOnly: false,
+        unattempted: true,
+        claims: [],
+        reason: 'the user asked for a change and no write tool was attempted',
+      };
+    }
+    if (input.intent.verb === 'read' || input.intent.verb === 'analyze') {
+      return ok('a read/analyze turn — narrating history is expected');
+    }
+    return ok('the answer claims no completed change');
+  }
+
+  // Evidence: this turn's applied writes (with references where we have them),
+  // earlier writes in this conversation, and the ledger the caller consulted.
+  const evidence: AppliedWriteRecord[] = [
+    ...(input.appliedWrites ?? []).map((r) => ({ ...r, source: r.source ?? ('turn' as const) })),
+    ...input.appliedTools.map((tool) => ({ tool, source: 'turn' as const })),
+    ...(input.conversationWrites ?? []).map((r) => ({ ...r, source: 'conversation' as const })),
+    ...(input.ledgerWrites ?? []).map((r) => ({ ...r, source: 'ledger' as const })),
+  ];
+  const claimRefs = refsIn(text);
+
+  /**
+   * Which references anchor a claim.
+   *
+   * A claim that names a row itself ("RFI-031 was updated") is anchored to it.
+   * A claim that does NOT name one is anchored to the rows the USER named — that
+   * is what makes "Did you update RFI-031?" → "Yes, I updated it." checkable —
+   * but only for a change to an EXISTING row: a creation names the row it made,
+   * so the user's reference to a different row must not be read as its target
+   * ("lokaðu RFI-031 og búðu til verkþátt" is two legitimate writes).
+   */
+  const anchorsFor = (claim: DetectedClaim): string[] => {
+    if (claimRefs.length > 0) return claimRefs;
+    if (claim.accepts.includes('create') || claim.family === 'schedule' || claim.family === 'send') return [];
+    return input.intent.references ?? [];
+  };
+
+  // A completed-change claim is the worse failure, so it is tested first. The
+  // first UNSUPPORTED completion claim decides the verdict; a supported one does
+  // not silence an unsupported one elsewhere in the same answer.
+  const unsupported = claims.find((c) => !claimHasEvidence(c, anchorsFor(c), evidence));
+  if (unsupported) {
     return {
       fabricated: true,
       announcedOnly: false,
       unattempted: false,
-      reason: 'the answer reports a completed change, but no write tool was applied',
+      claims,
+      matched: unsupported.text,
+      reason: `the answer reports a completed change (${unsupported.action}), but no write tool was applied`,
     };
   }
 
   // "I will now close the RFI …" — an intention the turn never carried out.
-  if (!waiting && IMMINENT_INTENT.some((p) => p.test(text))) {
+  // Only when nothing the answer DID claim contradicts it: a supported
+  // completion claim means the turn acted, whatever its closing sentence says.
+  const imminent = detectImminentIntent(text);
+  const writeEvidence = evidence.filter((r) => isWriteTool(r.tool));
+  if (imminent && writeEvidence.length === 0) {
     return {
       fabricated: false,
       announcedOnly: true,
       unattempted: false,
+      claims,
+      matched: imminent.text,
       reason: 'the answer announces an imminent change, but no write tool was applied',
     };
   }
 
-  // Asking which row, or offering to do it, is the right answer to an ambiguous
-  // write request. It must never be treated as a failure to act.
-  if (offering) return ok('the answer offers or asks rather than reports');
-
-  // ── The turn never tried at all ──────────────────────────────────────────
-  //
-  // Last, because the three cases above are all more specific. A write tool
-  // that RAN and refused is excluded: its own message already ends with the
-  // contract sentence, so the user has been told once and does not need it
-  // twice. What is left is a turn that read, or talked, and never reached for
-  // the verb the user asked for.
-  //
-  // Deliberately narrower than the gate above: this verdict has no
-  // response-text condition of its own — unlike fabricated/announcedOnly, it
-  // fires on "no write tool ran" alone. Evaluating it for every `converse`
-  // turn would flag ordinary conversation ("Ég er að fara á fund núna", an
-  // FYI with no request in it) as a refused mutation, since small talk never
-  // runs a write tool either. Confidently-classified `write` is what keeps
-  // this precise; the wider WRITE_PATTERNS coverage above is what keeps that
-  // classification from missing the turns that actually need it.
-  if (input.intent.verb !== 'write') return ok('not a confidently-classified write turn');
-  const attempted = (input.executedTools ?? []).some(isWriteTool);
-  if (!attempted && !ALREADY_SAYS_UNCHANGED.test(text)) {
-    return {
-      fabricated: false,
-      announcedOnly: false,
-      unattempted: true,
-      reason: 'the user asked for a change and no write tool was attempted',
-    };
+  // Everything the answer claims is supported by app evidence — but the turn
+  // still may never have reached for the verb the user asked for.
+  if (input.intent.verb === 'write') {
+    const attempted = (input.executedTools ?? []).some(isWriteTool);
+    const applied = writeEvidence.length > 0;
+    if (!attempted && !applied && !ALREADY_SAYS_UNCHANGED.test(text)) {
+      return {
+        fabricated: false,
+        announcedOnly: false,
+        unattempted: true,
+        claims,
+        reason: 'the user asked for a change and no write tool was attempted',
+      };
+    }
   }
 
-  return ok('the answer claims no completed change');
+  return ok('every claimed change is supported by an applied write', claims);
 }
 
 /**
@@ -367,19 +437,29 @@ export function unattemptedWriteNotice(language: TurnIntent['language']): string
   );
 }
 
+/**
+ * For a change that was claimed and never made.
+ *
+ * The scope is the ANSWER, not the request: a question turn — "did you update
+ * RFI-031?" — earns exactly the same correction as a command turn, because
+ * either way the user is being told something happened that did not.
+ */
 export function fabricationNotice(language: TurnIntent['language']): string {
   if (language === 'is') {
     return (
-      '\n\n⚠️ **Leiðrétting:** Ég keyrði ekkert tól og engu var breytt — svarið hér að ofan ' +
+      '\n\n⚠️ **Leiðrétting:** Ekkert tól var keyrt og engu var breytt — svarið hér að ofan ' +
       'lýsti aðgerð sem átti sér ekki stað. Skráin stendur óbreytt. ' +
       'Segðu mér hvaða færslu á að breyta (eða gefðu mér auðkennið) og ég geri það í alvöru. ' +
       'Nothing was changed.'
     );
   }
   return (
-    '\n\n⚠️ **Correction:** I ran no tool and nothing was changed — the answer above described ' +
+    '\n\n⚠️ **Correction:** No tool ran and nothing was changed — the answer above described ' +
     'an action that did not happen. The register is untouched. ' +
     'Tell me which row to change (or give me its id) and I will actually do it. ' +
     'Nothing was changed.'
   );
 }
+
+/** Re-exported so callers and tests share the one taxonomy. */
+export type { ClaimAction, ClaimFamily, DetectedClaim };

@@ -23,6 +23,11 @@ import {
   reviewTurnRefusal,
   type TurnMutationPolicy,
 } from './atlasRuntime/turnPolicy';
+import {
+  checkWriteAuthority,
+  writeAuthorityRefusal,
+  type WriteAuthorityEnvelope,
+} from './atlasRuntime/writeEnvelope';
 import { isWriteOperationName } from './writePredicate';
 import { blockMutationForProjectId, blockMutationForRow, reportLifecycleDiagnostics } from './projectAuthority';
 import { rowsOnLiveProjects } from './projectVisibility';
@@ -232,6 +237,19 @@ function formatTimestampAsDate(value: unknown): string {
 }
 
 /**
+ * One normalisation for comparing a reference the USER typed ("RFI-004") to a
+ * row's own label ("RFI-4 — Title"). Case, separator style and leading zeros
+ * differ freely between the two; none of that carries meaning. Same squash the
+ * communications association uses — a reference is an identity, not a string.
+ */
+function squashReference(value: string): string {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/[\s\-_./]+/g, '')
+    .replace(/(?<!\d)0+(?=\d)/g, '');
+}
+
+/**
  * Resolve which register row an `update_*` call writes to.
  *
  * `update_task` / `update_project` / `update_event` have resolved by name since
@@ -320,6 +338,32 @@ async function resolveRegisterTarget(opts: {
       `[ToolExecutor] BLOCKED update_${entityLabel.toLowerCase()} on ${target.entity.id}: project lifecycle is ${lifecycleBlock.reason}`
     );
     return { ok: false, message: lifecycleBlock.content };
+  }
+
+  // ── The user named ONE row; this write must land on it ──────────────────
+  //
+  // The envelope's reference check closes the last row-level fan-out path: a
+  // model that supplies a literal id (or a different title) skips the name
+  // matching entirely — `resolveWriteTarget` treats an explicit id as
+  // authoritative — so "Lokaðu RFI-031" could be written to another row with
+  // nothing to notice. When the request named exactly one reference, the row
+  // this call resolved must BE that row. A refusal is the `targetResolution`
+  // contract and ends with the `wasApplied()` sentence.
+  const namedRefs = context?.writeEnvelope?.references ?? [];
+  if (namedRefs.length === 1) {
+    const wanted = squashReference(namedRefs[0]);
+    const resolvedLabel = squashReference(labelOf(target.entity));
+    if (wanted && !resolvedLabel.includes(wanted)) {
+      console.log(
+        `[ToolExecutor] BLOCKED update_${entityLabel.toLowerCase()}: resolved "${labelOf(target.entity)}" but the request named ${namedRefs[0]}`
+      );
+      return {
+        ok: false,
+        message:
+          `The request named "${namedRefs[0]}", but this call resolves to "${labelOf(target.entity)}". ` +
+          'Nothing was changed. Tell me which row you mean — or name the row exactly as the request did.',
+      };
+    }
   }
 
   console.log(
@@ -1154,6 +1198,14 @@ export interface ExecutionContext {
    * else — see the veto in `execute()` for why that must stay true.
    */
   mutationPolicy?: TurnMutationPolicy;
+  /**
+   * The SET of operations this turn authorises, derived from the user's own
+   * message (`deriveWriteEnvelope`). A write outside it is refused by the
+   * executor — one named target may not fan out into extra row writes.
+   * Absent everywhere except the interactive chat turn, exactly like
+   * `mutationPolicy` above.
+   */
+  writeEnvelope?: WriteAuthorityEnvelope;
 }
 
 /**
@@ -1330,6 +1382,31 @@ export class ToolExecutor {
           `[ToolExecutor] BLOCKED project-scoped write "${toolCall.name}": ${context.mutationPolicy.reason}`
         );
         return { content: reviewTurnRefusal(context.mutationPolicy), metadata: { notApplied: true } };
+      }
+    }
+
+    // ── The write authority envelope (3.69.0) ─────────────────────────────
+    //
+    // "Lokaðu RFI-004" authorises a status change on that RFI and nothing
+    // else. Before this, every call was judged alone, so a model that decided
+    // to "also" create a task or touch another register could — and on the
+    // recorded incidents did. The envelope is derived from the USER's message
+    // (never the model's output) and can only refuse a write the request
+    // provably did not ask for; an unclassifiable or compound request widens it
+    // to unrestricted. Absent means unchanged for every non-chat surface
+    // (the autonomous loop, the Telegram bridge, Routines), which have their
+    // own authority and no user message to derive from — the same rule the
+    // mutationPolicy veto above follows.
+    if (context?.writeEnvelope) {
+      const authority = checkWriteAuthority(toolCall.name, context.writeEnvelope);
+      if (!authority.allowed) {
+        console.log(
+          `[ToolExecutor] BLOCKED "${toolCall.name}": outside the write authority envelope (${authority.rule})`
+        );
+        return {
+          content: writeAuthorityRefusal(toolCall.name, authority.reason ?? 'it was not part of this request'),
+          metadata: { notApplied: true, writeAuthority: authority.rule },
+        };
       }
     }
 

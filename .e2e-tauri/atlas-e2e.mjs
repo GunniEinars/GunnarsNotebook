@@ -2527,6 +2527,107 @@ async function scenarioProjectPulse(driver) {
     check(scenario, routines[0].projectId === project.id, 'and it is bound to the canonical project');
   }
 }
+
+// ════════════════════════════════════════════════════════════════════════
+// Part 26 — verified confirmations (3.69.0, Phase 0D). The two halves that
+// matter: a REAL applied write renders an app-generated `[data-verified]`
+// block; and model PROSE wearing "✓ Task created" renders none, because the
+// styling exists only on the response-metadata channel the model cannot write
+// to. The prose is also corrected, because a claim with no write behind it is
+// exactly what the universal claim check exists for.
+async function scenarioVerifiedConfirmation(driver) {
+  const scenario = 'Part 26 — verified confirmation styling';
+  const project = await invoke(driver, 'project_create', {
+    data: { name: 'E2E Atlas — Verified Project', status: 'active' },
+  });
+
+  await navigateToProject(driver, project.id, project.name);
+  await openAtlasPanel(driver);
+
+  // ── 1. A real create through the real executor ────────────────────────
+  await fakeReset();
+  await fakeQueue(
+    'Creating that.\n```action\n' +
+      JSON.stringify({
+        name: 'create_task',
+        args: { title: 'E2E-VERIFIED — Raunveruleg', projectId: project.id, status: 'todo' },
+      }) +
+      '\n```',
+    'Done — the task exists.',
+  );
+  await sendChatMessage(driver, 'Create a task called E2E-VERIFIED — Raunveruleg');
+
+  const tasks = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+  check(scenario, tasks.some((t) => String(t.title).includes('E2E-VERIFIED')),
+    'the real row landed in SQLite through the guarded executor');
+
+  const verified = await driver.findElements(By.css('[data-verified="true"]'));
+  check(scenario, verified.length >= 1, 'the app rendered a verified confirmation block (data-verified)');
+  const verifiedText = verified.length ? await verified[verified.length - 1].getText() : '';
+  check(scenario, /task created/i.test(verifiedText),
+    `the verified line is app-generated ("${verifiedText.slice(0, 60)}")`);
+  const before = verified.length;
+
+  // ── 2. The model SAYS it, with no tool call ───────────────────────────
+  await fakeReset();
+  await fakeQueue('✓ Task created — E2E-LYGI');
+  await sendChatMessage(driver, 'Create a task called E2E-LYGI');
+
+  const after = await driver.findElements(By.css('[data-verified="true"]'));
+  check(scenario, after.length === before,
+    'model prose wearing "✓ Task created" produced NO verified styling — the channel is unforgeable');
+
+  const reply = await lastAssistantMessageText(driver);
+  check(scenario, /nothing was changed|leiðrétting|correction/i.test(reply),
+    'the fabricated prose was corrected even though the turn asked for a write');
+
+  const tasks2 = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+  check(scenario, !tasks2.some((t) => String(t.title).includes('E2E-LYGI')),
+    'no row was created for the fabricated claim');
+}
+
+// ════════════════════════════════════════════════════════════════════════
+// Part 27 — write authority envelope (3.69.0, Phase 0B). One named target,
+// and the model tries to "also" create a follow-up task. The authorised write
+// applies; the expansion is refused by name; nothing else lands in SQLite.
+async function scenarioWriteEnvelope(driver) {
+  const scenario = 'Part 27 — write fan-out guard';
+  const project = await invoke(driver, 'project_create', {
+    data: { name: 'E2E Atlas — Envelope Project', status: 'active' },
+  });
+  const rfi = await invoke(driver, 'rfi_create', {
+    data: { subject: 'E2E-ENV — Loka þessu', rfiNo: 'RFI-900', status: 'under_review', projectId: project.id },
+  });
+
+  await navigateToProject(driver, project.id, project.name);
+  await openAtlasPanel(driver);
+
+  await fakeReset();
+  await fakeQueue(
+    'Closing it and adding a follow-up.\n```action\n' +
+      JSON.stringify({ name: 'update_rfi', args: { id: 'RFI-900', status: 'closed' } }) +
+      '\n```\n```action\n' +
+      JSON.stringify({
+        name: 'create_task',
+        args: { title: 'E2E-ENV-FOLLOWUP', projectId: project.id, status: 'todo' },
+      }) +
+      '\n```',
+    'Done.',
+  );
+  await sendChatMessage(driver, 'Lokaðu RFI-900');
+
+  const refreshed = (await invoke(driver, 'rfi_list', { projectId: project.id })) || [];
+  const row = refreshed.find((r) => r.id === rfi.id);
+  check(scenario, row?.status === 'closed', 'the AUTHORISED write applied to the named row');
+
+  const tasks = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+  check(scenario, !tasks.some((t) => String(t.title).includes('E2E-ENV-FOLLOWUP')),
+    'the unauthorised extra write was refused — one named target cannot fan out');
+
+  const reply = await lastAssistantMessageText(driver);
+  check(scenario, /create_task|Nothing was changed/i.test(reply),
+    `the refusal names the tool and carries the contract sentence ("${reply.slice(0, 90)}")`);
+}
 // ════════════════════════════════════════════════════════════════════════
 
 async function main() {
@@ -2604,6 +2705,8 @@ async function main() {
       ['Part 23 — approval scope authority: wrong open page never redirects; stale refuses', scenarioApprovalScopeAuthority],
       ['Part 24 — RFI Resolution Control: setup, impact attention, bounded approval, completion', scenarioRfiResolutionControl],
       ['Part 25 — Project Pulse: read-only cross-register review, grounded refs, weekly schedule', scenarioProjectPulse],
+      ['Part 26 — verified confirmations: app-generated styling, unforgeable by prose (3.69.0)', scenarioVerifiedConfirmation],
+      ['Part 27 — write authority envelope: one named target cannot fan out (3.69.0)', scenarioWriteEnvelope],
     ];
 
     for (const [label, fn] of scenarios) {
