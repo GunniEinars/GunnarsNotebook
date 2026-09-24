@@ -435,3 +435,26 @@ Android namespace URI in an icon XML. None is reachable, none needs a code chang
 passed to PowerShell as `-SearchText` `<value>` (a leading `-` was parsed as a parameter name — now
 `-SearchText:<value>`), and a colleague's name plus a real email request embedded in the Atlas
 system prompt that every cloud turn sends to the provider (removed). See CLAUDE.md, 3.68.0.
+
+## Addendum — 3.68.1: the files the editor shows
+
+The 3.68.0 figure (178) reproduced the extension's WORKSPACE sweep, which skips files over 200 KiB.
+The editor still flags a file when it is opened — which is how `agentController.ts:1979`
+("create 5 tasks + 2 events +", `sql-injection-raw`) showed up in the IDE while being absent from
+the ledger: the canonical file is 221 KB, and only its 199 KB worktree copy was under the gate.
+The scan now covers over-gate files as scope `editor-only`:
+
+| | 3.68.0 | 3.68.1 |
+|---|---|---|
+| canonical findings, workspace scope | 178 | 178 |
+| canonical findings, editor-only scope | not scanned | **26** |
+| canonical total | 178 | **204** |
+| requiring review | 0 | **0** |
+
+The 26 editor-only findings: `agentController.ts` 16 (10 `sql-injection-raw` on log lines and
+user-facing confirmations such as `create task "${title}"`, 6 `Math.random` turn/tool ids),
+`toolExecutor.ts` 6 (5 error/undo messages such as `Failed to create directory "${path}"`, 1 retry
+jitter), the two generated Tauri capability schemas (spec `http` `$schema` URIs) and two large
+Markdown documents. Each was read at source; none builds SQL, none needs cryptographic randomness.
+The downloaded msedgedriver licence notices (`.e2e-tauri/driver/Driver_Notes/credits.html`,
+git-ignored, 1,323 `http` URLs) are counted as `THIRD-PARTY-DOWNLOAD` and not listed in the CSV.

@@ -3235,6 +3235,9 @@ The benchmark could not start on untrustworthy identity/pricing, so this landed 
 16. **A cross-project view sets frozen/closed projects aside** through `lib/projectVisibility.ts`
    (`partitionByProjectVisibility` for rows, `rowsOnLiveProjects` for alerts and briefs) and says so
    with `ParkedProjectsNotice`. Add the file to the SHAPE list in `projectVisibility.test.tsx`.
+17. **A harness that boots a copy of the real database calls `neutraliseOutbound` first**
+   (`.e2e-tauri/neutralise-outbound.mjs`). The copy carries live Telegram credentials; a test must
+   never reach a real person.
 
 ---
 
@@ -3250,6 +3253,8 @@ The benchmark could not start on untrustworthy identity/pricing, so this landed 
 | `scripts/deepsweep-scan.mjs` | Reproducible DeepSweep rescan: the extension's own rules read as data, applied to every candidate file, each finding classified |
 | `.e2e-tauri/lifecycle-ui.mjs` | Native lifecycle + visibility acceptance through the REAL controls, across a process restart |
 | `.e2e-tauri/atlas-acceptance-mailbox.mjs` | Real-mailbox acceptance; the real request comes from `GNN_ACCEPT_*` env vars and is never committed |
+| `.e2e-tauri/neutralise-outbound.mjs` | Strips live outbound credentials (Telegram) from a COPY of the real database before a harness boots it; refuses the live path |
+| `ATLAS_CLOUD_BAKEOFF_2026-09-24.md` | Small Atlas-shaped bake-off of cheap cloud models with the 3.68.1 reasoning bound — evidence for choosing, not a certification |
 | `src/renderer/lib/ipc.ts` | **Typed IPC facade — prefer for all new IPC.** Encodes correct arg shapes |
 | `src/renderer/lib/bindings/` | ts-rs-generated types from Rust (source of truth). `npm run gen:bindings`. Never hand-edit |
 | `src/renderer/lib/tauriAdapter.ts` | Low-level IPC transport + channel map |
@@ -4131,3 +4136,75 @@ caller exists" were removed.
   doing one job. Both now follow the lifecycle rule; consolidating them is a design change.
 - The Rust tree is not rustfmt-clean (754 hunks, all pre-existing); `cargo fmt` is not a gate.
 - AGENTS.md / GEMINI.md were never "exact copies" of this file (their §0 differs); the header now says so.
+
+### 3.68.1 — a reasoning model must be bounded, and a failure must name its cause
+
+Found by the real-mailbox acceptance of the 3.68.0 build — once the harness recorded where each
+turn's time went. (It used to scrape the WebView2 driver log, which flattens every logged object to
+the word `Object`; it now wraps `console.log` in the page and keeps numeric fields only, plus every
+model call from the AI-requests ledger.)
+
+- **The configured model reasoned at MAXIMUM effort on every request.** `z-ai/glm-5.3-flash`
+  publishes `reasoning: {mandatory: true, default_effort: "max"}` in OpenRouter's live catalogue, and
+  nothing in the app said anything about reasoning. Measured: a trivial synthetic email spent 749 of
+  792 completion tokens thinking (8.6 s); 5 of 10 real messages failed mail analysis at **exactly**
+  the 900-token cap — twice each, because the retry was the identical request; chat streams spent
+  the whole 4,096-token budget thinking, returned "no content" after 45–115 s and only then fell back
+  to Gemini (which itself answered 503 at times). The same request at `effort: "low"`: 0.85 s,
+  0 reasoning tokens. The documented default, Gemini 3.1 Flash-Lite, publishes
+  `default_effort: "minimal"` — which is why no test and no earlier acceptance ever saw it.
+- **`boundedReasoningEffort`** (`cloudModelCatalog.ts`) reads the LIVE per-model profile and asks a
+  model that reasons by default for its **lowest published effort** — the cloud twin of the local
+  `--reasoning-budget` rule ("a think block must be capped"). Two cases are deliberately untouched:
+  a model that does **not** reason unless asked (sending any effort switches reasoning ON — on
+  Anthropic it also collides with a small `max_tokens`), and a model already at its floor
+  (Flash-Lite's requests stay byte-identical; asking it for `low` measured 114 reasoning tokens where
+  its default spends none). OpenRouter maps an unlisted effort to the nearest one (measured).
+  `enabled: false` is NOT an option on a mandatory model — it is a 400.
+- **The request path never fetches.** `prewarmReasoningProfile` learns the configured model's
+  profile where cloud services initialise; `reasoningEffortForRequest` only READS the cache (and
+  waits ≤ 2.5 s for a prewarm already in flight). A request that reaches for the network implicitly
+  is how an offline session — or a unit test — waits on a catalogue it never asked for. Every miss
+  degrades to "send nothing", i.e. the old behaviour.
+- **An omitted `tools` now means no tools.** `openRouterService.chat()` and both Gemini paths
+  injected a hand-written 6-tool legacy list (`create_task`/`create_note`/`create_event`/
+  `update_task`/`delete_task`/`show_result`) whenever a caller passed none — so mail analysis,
+  the planner and both bounded Skills were offered write tools they must never call. The
+  follow-up loop had already been fixed for exactly this (its comment said so) and the other ~20
+  callers never were. Fixed at the default, and the two lists are deleted — they were the second,
+  hand-written tool catalogue Invariant 1 forbids.
+- **Mail analysis names its cause** — `cut off at the 900-token output limit` / `held no JSON
+  object` / `not the expected JSON shape (<schema path>: <message>)`, counts and paths only — and a
+  reply cut off at the limit is **not** retried with the identical request.
+- **The real-data harnesses booted with the user's live Telegram credentials.** A copy of the real
+  database carries the bot token, chat id and allowlist, and three harnesses booted it unchanged, so
+  a test instance polled the REAL bot and could push to the user's phone whenever it resolved the
+  user as away. No delivery was recorded in any run's Activity, but the exposure was real.
+  `.e2e-tauri/neutralise-outbound.mjs` strips them from the COPY before boot, is shared by every
+  real-copy harness, and refuses the live database path outright.
+- **DeepSweep, the part the editor shows.** The extension's workspace sweep skips files over
+  200 KiB, but the editor flags a file when it is opened — `agentController.ts` (221 KB) and
+  `toolExecutor.ts` carried 22 findings the 3.68.0 ledger never listed (only a smaller worktree copy
+  was under the gate). `scripts/deepsweep-scan.mjs` now scans them too as scope `editor-only`:
+  **204 canonical findings (178 workspace + 26 editor-only), 0 requiring review.** The downloaded
+  msedgedriver licence notices (1,323 matches, git-ignored) are counted as `THIRD-PARTY-DOWNLOAD`
+  and not listed.
+- **A harness race, not a product bug.** Part 24's "Commitments shows the response date" read the
+  row during the panel's expand animation, when WebDriver's `getText()` omits the still-clipped
+  second line. The row always rendered `Due 26.09.2026`; the assertion now waits for the settled
+  row (and `smoke.mjs`'s Mission row got the same fix before it could go red).
+
+Cheap-model evidence for Atlas, measured with this bound in place:
+[ATLAS_CLOUD_BAKEOFF_2026-09-24.md](ATLAS_CLOUD_BAKEOFF_2026-09-24.md). It is NOT the 161-turn
+benchmark, and Invariant 11's documented primary is unchanged by it.
+
+**Measured after the fix** (built 3.68.1, the same real-mailbox sequence, read-only, cold start):
+the five-turn sequence went from 303–328 s to **141 s** (turn 1 68 s, of which 33 s is the Outlook
+walk; follow-ups 7.7–33.9 s, previously 27–131 s); mail analysis from 5 of 10 failed to **0 of 10**
+(output 99–469 tokens where every failure had stopped at exactly 900); no stream returned empty and
+none fell back to Gemini. The slowest calls left are the provider's generation speed (18–30 s for
+385–559 output tokens), not reasoning.
+
+**Gates (3.68.1):** tsc 0 · 2,790 unit tests passed (5 skipped, 158 files) · Rust 163/163 (6 ignored)
+· eslint 0 errors · `lint:ps1` 17 clean · native on the built binary: lifecycle 39/0, smoke 54/0,
+Atlas 24 scenarios 213/0, model picker 35/0, working day 36/0, real mailbox 17/17.

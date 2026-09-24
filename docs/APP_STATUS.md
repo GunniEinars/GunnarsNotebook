@@ -1,9 +1,18 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.67.0
+**Version:** 3.68.1
 **Last Updated:** 2026-09-24
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · unit suite 2,710/2,710 across 154 files (5 skipped) · Rust 163/163 · `lint:ps1` 17 scripts clean · eslint 0 errors · schema v39 · release build 3.67.0 with the native smoke, the 24-scenario Atlas suite, the model-picker acceptance and the real Hekla acceptance all passing against the built binary
+**Build Readiness:** ✅ TypeScript 0 errors · unit suite **2,790 passed across 158 files** (5 skipped) · Rust **163/163** (`cargo test --skip export_bindings --test-threads=1`, 6 ignored drills) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,348 standing `no-explicit-any` warnings) · schema v39 · release build via `build.ps1` from commit `1f6b724` → `gunnars-notebook.exe` (24.8 MB) + NSIS installer `Gunnars Notebook_3.68.1_x64-setup.exe` · **native on the built 3.68.1 binary: lifecycle acceptance 39/0, smoke 54/0, 24-scenario Atlas suite 213/0, model picker 35/0, working day 36/0, real-mailbox acceptance 17/17 (read-only, cold start, no date given)** · DeepSweep 204 canonical findings, 0 requiring review
+
+> **v3.68.1 (2026-09-24) — lifecycle controls that work, parked projects set aside, reasoning models bounded.**
+> 3.68.0: the Freeze/Close dialogs no longer vanish (they were rendered inside a menu that unmounts);
+> Frozen/Closed projects are set aside in every everyday view with a notice and one switch, never
+> counted by proactive surfaces, and reopen from their banner; one write predicate, fail-closed
+> lifecycle, privacy sweep. 3.68.1: the configured OpenRouter model reasoned at MAXIMUM effort on
+> every request — Atlas now asks a reasoning model for its lowest published effort. The real-mailbox
+> sequence went from 303–328 s to 141 s, mail-analysis failures from 5 of 10 to 0, and no stream came
+> back empty. Details: `docs/BUILD_STATUS.md` and `CLAUDE.md` → 3.68.0 / 3.68.1.
 
 > **v3.67.0 (2026-09-24) — assistant memory, relationship intelligence, and real Outlook retrieval.**
 > The release that makes Atlas behave like a person who works on Gunnar's projects. It began with a

@@ -1,9 +1,60 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-24
-**Version:** 3.67.0
+**Version:** 3.68.1
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **2,710/2,710 across 154 files** (5 skipped) · Rust **163/163** (`cargo test --skip export_bindings --test-threads=1`, 6 ignored drills) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,298 standing `no-explicit-any` warnings) · **schema v39** · **migration + restore drills against a COPY of the live database** (v38 → v39 in place with every canonical count unchanged; backup round-trip 4/4, 0 rejected rows) · release build via `build.ps1` → `gunnars-notebook.exe` (24.8 MB) + NSIS installer `Gunnars Notebook_3.67.0_x64-setup.exe` · **native harness ✅, 24-scenario Atlas suite ✅, model-picker ✅, and the real Hekla acceptance ✅ against the built 3.67.0 binary and the live mailbox (read-only, cold start, no date given)**
+**Status:** ✅ TypeScript 0 errors · unit suite **2,790 passed across 158 files** (5 skipped) · Rust **163/163** (`cargo test --skip export_bindings --test-threads=1`, 6 ignored drills) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,348 standing `no-explicit-any` warnings) · schema v39 · release build via `build.ps1` from commit `1f6b724` → `gunnars-notebook.exe` (24.8 MB) + NSIS installer `Gunnars Notebook_3.68.1_x64-setup.exe` · **native on the built 3.68.1 binary: lifecycle acceptance 39/0, smoke 54/0, 24-scenario Atlas suite 213/0, model picker 35/0, working day 36/0, real-mailbox acceptance 17/17 (read-only, cold start, no date given)** · DeepSweep 204 canonical findings, 0 requiring review
+
+---
+
+## v3.68.1 (2026-09-24) — includes 3.68.0
+
+# Lifecycle controls that work, frozen/closed projects set aside, and reasoning models bounded
+
+**Build Date:** 2026-09-24
+**Version:** 3.68.1 (3.68.0 was committed as `eefd710`; 3.68.1 is `1f6b724`)
+**Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
+**Status:** ✅ TypeScript 0 errors · unit suite **2,790 passed across 158 files** (5 skipped) · Rust **163/163** (`cargo test --skip export_bindings --test-threads=1`, 6 ignored drills) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,348 standing `no-explicit-any` warnings) · schema v39 · release build via `build.ps1` from commit `1f6b724` → `gunnars-notebook.exe` (24.8 MB) + NSIS installer `Gunnars Notebook_3.68.1_x64-setup.exe` · **native on the built 3.68.1 binary: lifecycle acceptance 39/0, smoke 54/0, 24-scenario Atlas suite 213/0, model picker 35/0, working day 36/0, real-mailbox acceptance 17/17 (read-only, cold start, no date given)** · DeepSweep 204 canonical findings, 0 requiring review
+
+### 3.68.0 — the independent hardening pass
+
+- **"Frysta verkefni" / "Loka verkefni" opened and vanished.** The confirmation dialog was rendered
+  inside `DropdownMenuContent`, which unmounts when the menu closes (measured: the dialog lived
+  +60 ms and was gone by +235 ms). Dialogs now render as siblings of the menu; the write is read back
+  and a mismatch is a failure. Native acceptance drives the REAL controls across a restart.
+- **Frozen and Closed projects are set aside** in Tasks, every register, Calendar, Notes, Team,
+  Capacity and the Dashboard, counted in a notice with one switch to show them; proactive surfaces
+  (morning brief, autopilot, digest, Atlas snapshot) never count them. Unknown lifecycle is NOT
+  hidden. A closed project reopens from its banner.
+- One write predicate (seven mutators every gate had read as reads), lifecycle fail-closed on an
+  unreadable project, contact-cache invalidation, focus replace-not-merge, whole-word aliases, the
+  briefing watermark committed on delivery, a streamed ```action fence never shown, privacy sweep
+  (real names out of fixtures and harnesses), DeepSweep reconciled reproducibly.
+
+### 3.68.1 — found by the real-mailbox acceptance of the 3.68.0 build
+
+- **The configured model reasoned at maximum effort on every request.** `z-ai/glm-5.3-flash`
+  publishes `reasoning: {mandatory, default_effort: "max"}`. Half the analysed mail failed at exactly
+  the 900-token cap (retried identically), and chat streams returned "no content" after 45–115 s.
+  `boundedReasoningEffort` now asks a model that reasons by default for its lowest published effort;
+  Gemini 3.1 Flash-Lite's requests are unchanged.
+
+  | Real-mailbox sequence (5 turns) | 3.68.0 | 3.68.1 |
+  |---|---|---|
+  | Turn 1 (mailbox search + answer) | 71–106 s | 68 s (33 s is the Outlook walk) |
+  | Follow-ups | 27–131 s each | 7.7–33.9 s |
+  | Whole sequence | 303–328 s | **141 s** |
+  | Mail analyses failed | 5 of 10 (at the 900 cap) | **0 of 10** |
+  | Streams returning "no content" | 2–3 per run | **0** |
+
+- An omitted `tools` no longer injects the hand-written legacy 6-tool list (JSON-only extraction,
+  the planner and both Skills were being offered write tools).
+- Mail analysis names its cause and does not retry a truncated request.
+- Real-data harnesses strip live Telegram credentials from their COPY before boot.
+- DeepSweep also covers the files over the 200 KiB gate that the editor flags.
+- Cheap-model bake-off with the bound in place: `ATLAS_CLOUD_BAKEOFF_2026-09-24.md`.
+
+Details: `CLAUDE.md` → 3.68.0 and 3.68.1.
 
 ---
 

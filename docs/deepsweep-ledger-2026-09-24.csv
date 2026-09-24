@@ -189,7 +189,7 @@ sql-injection-raw,high,injection,".kilo/worktrees/perfect-mambo/src-tauri/src/te
 sql-injection-raw,high,injection,".kilo/worktrees/perfect-mambo/src-tauri/src/telegram_bot.rs",748,5,"Create a note from a photo: embeds the resized image as base",no,yes,DUPLICATE,"Byte-identical copy in an agent worktree (a second checkout); same root cause as the canonical file.",workspace
 DS-PI-007,high,prompt-injection,"ATLAS_EVOLUTION_PLAN.md",2269,1,"<!-- superseded by the fix above; kept so the sequence of ev",yes,no,DOCUMENTATION-ONLY,"Prose in a Markdown document; not executable, not loaded at runtime.",workspace
 eval-usage,critical,code-execution,"docs/archive/PRODUCTION_READINESS_REPORT.md",87,31,"eval(",yes,no,DOCUMENTATION-ONLY,"Prose in a Markdown document; not executable, not loaded at runtime.",workspace
-http-to-https,low,transport,"docs/BUILD_STATUS.md",2174,508,"http://",yes,no,DOCUMENTATION-ONLY,"Prose in a Markdown document; not executable, not loaded at runtime.",editor-only
+http-to-https,low,transport,"docs/BUILD_STATUS.md",2225,508,"http://",yes,no,DOCUMENTATION-ONLY,"Prose in a Markdown document; not executable, not loaded at runtime.",editor-only
 zip-slip,high,path-traversal,"scripts/archive/test-executive-pattern.ts",76,62,"Extract(tc.input, routingContext)",yes,no,DEV-TOOLING,"Developer/benchmark script; not part of the shipped application.",workspace
 sql-injection-raw,high,injection,"scripts/benchmark-models.ts",206,31,"create project +",yes,no,DEV-TOOLING,"Developer/benchmark script; not part of the shipped application.",workspace
 zip-slip,high,path-traversal,"scripts/needle/extract_run.py",43,7,"extract()",yes,no,DEV-TOOLING,"Developer/benchmark script; not part of the shipped application.",workspace
