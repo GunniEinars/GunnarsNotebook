@@ -2627,6 +2627,149 @@ const CHAT_TOOLS: ToolSchema[] = [
       },
     },
   },
+  // ── Project artifacts (3.69.0) ─────────────────────────────────────────
+  //
+  // Durable, STRUCTURED work products: an execution plan, a risk review,
+  // meeting minutes, a checklist. These are deliberately five capabilities
+  // rather than a block-level API: the model says WHAT the work product is and
+  // what should change; the application computes the structured patch
+  // (`lib/artifacts/editOps.ts`), validates it, applies it and reads the
+  // revision back. Low-level block mutation stays app-owned for the same
+  // reason the schedule arithmetic does — a model rewriting a table by
+  // regenerating the document is exactly the failure this shape prevents.
+  {
+    type: 'function',
+    function: {
+      name: 'list_artifacts',
+      description:
+        'List the durable documents (artifacts) recorded for a project — execution plans, meeting minutes, risk reviews, checklists — with id, type, status and current revision. Call this before editing or publishing when the user named a document but no id is known.',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Project ID or name. Omit to list every project.' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'read_artifact',
+      description:
+        "Read one artifact's current content as structured text: headings, paragraphs, tables, checklists and entity links, with each block's id. Use it before editing so a patch can name the block it changes.",
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Artifact ID from list_artifacts.' },
+          targetName: { type: 'string', description: 'Artifact title, when the user named it rather than giving an id.' },
+          projectId: { type: 'string', description: 'Project ID or name, to disambiguate.' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_artifact',
+      description:
+        'Create a durable project document from structured blocks: an execution plan (framkvæmdaáætlun), meeting agenda, meeting minutes (fundargerð), project brief, risk review, decision summary, checklist, weekly report, RFI review, or a freeform professional document. Use this whenever the user asks for a work product — a plan, a report, minutes, a checklist — rather than an answer. Do NOT ask which page it belongs on and do NOT write a note instead. Ground it in the project: pull real rows via list_tasks / list_rfis / list_risks and LINK them with entity_reference blocks (entityType + the id you read) rather than restating their status, so the document never becomes a stale copy.',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Project ID or name.' },
+          title: { type: 'string', description: 'The document title, as the user would name it.' },
+          artifactType: {
+            type: 'string',
+            enum: ['execution_plan', 'meeting_agenda', 'meeting_minutes', 'project_brief', 'risk_review', 'decision_summary', 'checklist', 'weekly_report', 'rfi_review', 'freeform_professional'],
+            description: 'Which kind of work product this is. Use freeform_professional when none of the others fit.',
+          },
+          blocks: {
+            type: 'array',
+            description:
+              'The content, in order. Every block needs a unique id (any short string). Types: heading {id,type:"heading",level:1|2|3,text}; paragraph {id,type:"paragraph",text}; bullet_list/numbered_list {id,type,items:[{id,text}]}; checklist {id,type:"checklist",items:[{id,text,checked:false,owner?,dueDate?}]}; table {id,type:"table",columns:[],rows:[{id,cells:[]}]} — every row must have exactly as many cells as there are columns; callout {id,type:"callout",tone:"info"|"warning"|"attention",text}; divider {id,type:"divider"}; entity_reference {id,type:"entity_reference",entityType:"task"|"rfi"|"risk"|"deliverable"|"meeting"|"event"|"communication"|"note"|"change_order"|"submittal"|"transmittal"|"procurement_package"|"coordination_milestone"|"interface"|"contact"|"cost_estimate"|"source",entityId,note?}; source_reference {id,type:"source_reference",sourceType:"source"|"communication"|"note",sourceId,note?}.',
+            items: { type: 'object' },
+          },
+        },
+        required: ['title', 'blocks'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'edit_artifact',
+      description:
+        "Change ONE existing artifact with a targeted structured patch — never by regenerating the whole document. Read it first (read_artifact) so every operation names real block ids. Operations: set_title; insert_blocks (afterId or sectionHeadingId); replace_block (same id); replace_section (headingId — replaces that heading's section); move_block (blockId + beforeId/afterId/sectionHeadingId; a heading moves with its section); delete_block; update_table (blockId, columns and/or rows); append_table_rows (blockId + rows whose cells match the column count); update_checklist_item (blockId + itemId); link_entity (entityType + entityId, optional afterId/sectionHeadingId). A patch that names a missing block is refused as a whole.",
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Artifact ID from list_artifacts.' },
+          targetName: { type: 'string', description: 'Artifact title, when the user named it rather than giving an id.' },
+          projectId: { type: 'string', description: 'Project ID or name, to disambiguate.' },
+          summary: { type: 'string', description: 'One short sentence describing the edit, stored as the revision summary.' },
+          ops: {
+            type: 'array',
+            description: 'The operations, in order.',
+            items: { type: 'object' },
+          },
+        },
+        required: ['ops'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'publish_artifact',
+      description:
+        "Produce the formal VERKÍS document for an artifact and file it in the project's document library: a branded DOCX with the Verkís logo, headers, footers, page numbers and the revision metadata, recorded against the exact artifact revision it renders. Publishing is a write and cannot be undone by republishing — call it when the user says the document is ready ('this is ready', 'make the formal version', 'publish it'). Identify the artifact by id or title.",
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Artifact ID from list_artifacts.' },
+          targetName: { type: 'string', description: 'Artifact title, when the user named it rather than giving an id.' },
+          projectId: { type: 'string', description: 'Project ID or name, to disambiguate.' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'extract_artifact_actions',
+      description:
+        "Read an artifact and report the action items it contains, split into those NOT yet represented by real project rows and those that already are. Deterministic and read-only: it creates nothing. Use it when the user asks what actions a document contains, or before creating tasks FROM a document. The matching is done by the application (title/reference overlap), never by you.",
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Artifact ID from list_artifacts.' },
+          targetName: { type: 'string', description: 'Artifact title, when the user named it.' },
+          projectId: { type: 'string', description: 'Project ID or name.' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_artifact_tasks',
+      description:
+        'Create the task rows for the action items in an artifact that are NOT already represented — the write half of extract_artifact_actions. Refuses to duplicate: a second run creates zero because the first run\'s tasks match. Use it only when the user asks to create tasks from the document, and report the count that was actually created.',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Artifact ID from list_artifacts.' },
+          targetName: { type: 'string', description: 'Artifact title, when the user named it.' },
+          projectId: { type: 'string', description: 'Project ID or name.' },
+          priority: {
+            type: 'string',
+            enum: [...TASK_PRIORITIES],
+            description: 'Priority for the created tasks. Defaults to medium.',
+          },
+        },
+      },
+    },
+  },
 ];
 
 /**
@@ -2719,6 +2862,19 @@ const LOCAL_TOOL_NAMES = new Set([
   'show_result',
   'create_document',
   'generate_document',
+  // Work products. The 4B cannot invent an eight-page plan — but it CAN carry
+  // "búðu til fundargerð úr þessu" and "bættu við dálki", which are the common
+  // asks, and what it emits is checked and applied by the app either way. The
+  // alternative was classifying the request correctly and having no tool at all.
+  // `publish_artifact` stays CLOUD-ONLY: rendering and filing a formal document
+  // is a long, multi-step write, and a failed publish is worse than "ask me on
+  // the cloud model".
+  'list_artifacts',
+  'read_artifact',
+  'create_artifact',
+  'edit_artifact',
+  'extract_artifact_actions',
+  'create_artifact_tasks',
   'folder_list',
   'folder_read_file',
   'whats_next',

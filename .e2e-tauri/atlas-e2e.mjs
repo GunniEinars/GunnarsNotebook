@@ -2544,6 +2544,11 @@ async function scenarioVerifiedConfirmation(driver) {
   await navigateToProject(driver, project.id, project.name);
   await openAtlasPanel(driver);
 
+  // The conversation is shared across scenarios (the panel is mounted once), so
+  // only elements ADDED by this scenario count — an old confirmation from an
+  // earlier scenario is not evidence about this turn.
+  const beforeCount = (await driver.findElements(By.css('[data-verified="true"]'))).length;
+
   // ── 1. A real create through the real executor ────────────────────────
   await fakeReset();
   await fakeQueue(
@@ -2561,29 +2566,32 @@ async function scenarioVerifiedConfirmation(driver) {
   check(scenario, tasks.some((t) => String(t.title).includes('E2E-VERIFIED')),
     'the real row landed in SQLite through the guarded executor');
 
-  const verified = await driver.findElements(By.css('[data-verified="true"]'));
-  check(scenario, verified.length >= 1, 'the app rendered a verified confirmation block (data-verified)');
-  const verifiedText = verified.length ? await verified[verified.length - 1].getText() : '';
-  check(scenario, /task created/i.test(verifiedText),
-    `the verified line is app-generated ("${verifiedText.slice(0, 60)}")`);
-  const before = verified.length;
+  const afterWrite = await driver.findElements(By.css('[data-verified="true"]'));
+  check(scenario, afterWrite.length > beforeCount, 'the app rendered a NEW verified confirmation block (data-verified)');
+  const newTexts = [];
+  for (let i = beforeCount; i < afterWrite.length; i++) {
+    newTexts.push(await afterWrite[i].getText());
+  }
+  check(scenario, newTexts.some((t) => /task created/i.test(t)),
+    `the verified line is app-generated ("${newTexts.join(' | ').slice(0, 80)}")`);
 
-  // ── 2. The model SAYS it, with no tool call ───────────────────────────
+  // ── 2. The model CLAIMS a publication, with no tool call ──────────────
+  //
+  // A question turn, deliberately: the claim must be caught regardless of how
+  // the user's message was classified, which is the whole point of the
+  // answer-centred check (3.69.0, Phase 0A). And it cannot be fast-pathed,
+  // because answering "did you publish" is not a CRUD command.
   await fakeReset();
-  await fakeQueue('✓ Task created — E2E-LYGI');
-  await sendChatMessage(driver, 'Create a task called E2E-LYGI');
+  await fakeQueue('✓ Document published — Revision 01');
+  await sendChatMessage(driver, 'Did you publish the report?');
 
-  const after = await driver.findElements(By.css('[data-verified="true"]'));
-  check(scenario, after.length === before,
-    'model prose wearing "✓ Task created" produced NO verified styling — the channel is unforgeable');
+  const afterProse = await driver.findElements(By.css('[data-verified="true"]'));
+  check(scenario, afterProse.length === afterWrite.length,
+    'model prose wearing "✓ Document published" produced NO verified styling — the channel is unforgeable');
 
   const reply = await lastAssistantMessageText(driver);
   check(scenario, /nothing was changed|leiðrétting|correction/i.test(reply),
-    'the fabricated prose was corrected even though the turn asked for a write');
-
-  const tasks2 = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
-  check(scenario, !tasks2.some((t) => String(t.title).includes('E2E-LYGI')),
-    'no row was created for the fabricated claim');
+    `the fabricated claim was corrected on a QUESTION turn ("${reply.trim().slice(0, 90)}")`);
 }
 
 // ════════════════════════════════════════════════════════════════════════

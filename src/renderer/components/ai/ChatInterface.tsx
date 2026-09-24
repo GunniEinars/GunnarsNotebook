@@ -37,6 +37,7 @@ import { useAtlasProactiveStore } from '../../store/useAtlasProactiveStore';
 import { ApprovalCard } from './ApprovalCard';
 import { AtlasSourceLinks } from './AtlasSourceLinks';
 import { VerifiedConfirmations, ClaimCorrection } from './VerifiedConfirmations';
+import { ArtifactEditPreview } from '../artifacts/ArtifactEditPreview';
 import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { MODELS } from '../../lib/models';
 import { formatTime } from '../../lib/dateFormat';
@@ -812,6 +813,13 @@ export function ChatInterface() {
                   {/* Atlas asked for a decision while the user was at their desk */}
                   {typeof message.metadata?.approvalId === 'string' && (
                     <InlineApproval approvalId={message.metadata.approvalId} />
+                  )}
+
+                  {/* A LARGE artifact edit, proposed by Atlas and NOT applied:
+                      the proposal is app-computed, and the user is the one who
+                      applies it (ArtifactEditPreview). */}
+                  {message.metadata?.artifactEditPreview && (
+                    <ArtifactEditPreview preview={message.metadata.artifactEditPreview} />
                   )}
 
                   {/* Display generated image if present */}

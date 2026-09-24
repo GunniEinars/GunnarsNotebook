@@ -180,6 +180,10 @@ describe('isWriteOperationName — the shared predicate both callers now use', (
       'list_rfis', 'list_risks', 'list_submittals', 'list_tasks', 'list_transmittals', 'reconcile_estimate',
       'review_communications', 'run_skill', 'search_communications', 'search_knowledge_base', 'search_notes',
       'show_result', 'summarize_cost_estimate', 'summarize_project', 'web_search', 'whats_next',
+      // Artifacts (3.69.0): reading a work product changes nothing. The write
+      // half — create_artifact / edit_artifact / publish_artifact /
+      // create_artifact_tasks — is classified by prefix like every other write.
+      'list_artifacts', 'read_artifact', 'extract_artifact_actions',
     ]);
 
     const unclassified = gated.filter((n) => !isWriteOperationName(n) && !KNOWN_READS.has(n));

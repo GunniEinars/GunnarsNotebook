@@ -111,6 +111,18 @@ import {
 } from './costEstimate';
 import type { PriceIndexStamp } from '@/shared/types/estimate';
 import { diffUpdate } from './updateDiff';
+import { wasApplied } from './toolOutcome';
+// ── Project artifacts (3.69.0) ─────────────────────────────────────────────
+import { artifactService, resolveArtifactTarget, type ArtifactSummary } from './artifacts/service';
+import {
+  type ArtifactBlock,
+  outlineOf,
+  validateBlocks,
+} from './artifacts/blocks';
+import { applyArtifactPatch, assessEditSize, type ArtifactEditOp } from './artifacts/editOps';
+import { buildArtifactContext } from './artifacts/contextBuilder';
+import { extractActionCandidates, renderExtractionPreview, type ExistingRowRef } from './artifacts/actionExtraction';
+import { publishArtifact } from './artifacts/publish';
 
 // Re-export for backward compatibility with existing imports
 export { DATA_CHANGED_EVENT };
@@ -247,6 +259,264 @@ function squashReference(value: string): string {
     .toLowerCase()
     .replace(/[\s\-_./]+/g, '')
     .replace(/(?<!\d)0+(?=\d)/g, '');
+}
+
+// ── Artifact tool helpers (3.69.0) ─────────────────────────────────────────
+
+/**
+ * Read model-produced blocks into the app's block shape.
+ *
+ * Tolerant on purpose where tolerance is safe: local models JSON-stringify a
+ * nested array, omit an item id, or wrap the array in `{ blocks: [...] }`. An
+ * id the app invents is fine ON CREATE (nothing references it yet); what is not
+ * tolerant is structure — a ragged table, an unknown type or an empty heading
+ * is refused by `validateBlocks`, with the reason.
+ */
+function normalizeModelBlocks(
+  raw: unknown
+): { ok: true; blocks: ArtifactBlock[] } | { ok: false; message: string } {
+  let value = raw as any;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return { ok: false, message: 'the blocks were a string that is not JSON.' };
+    }
+  }
+  if (value && !Array.isArray(value) && Array.isArray(value.blocks)) value = value.blocks;
+  if (!Array.isArray(value)) return { ok: false, message: 'no blocks array was provided.' };
+
+  let counter = 0;
+  const nextId = (prefix: string) => `${prefix}_${Date.now().toString(36)}_${(counter++).toString(36)}`;
+  const coerce = (input: any): any => {
+    if (!input || typeof input !== 'object') return input;
+    const block = { ...input };
+    if (!block.id) block.id = nextId('blk');
+    if (block.type === 'bullet_list' || block.type === 'numbered_list' || block.type === 'checklist') {
+      if (Array.isArray(block.items)) {
+        block.items = block.items.map((item: any) =>
+          typeof item === 'string'
+            ? { id: nextId('itm'), text: item, checked: false }
+            : { ...item, id: item?.id || nextId('itm'), ...(block.type === 'checklist' ? { checked: item?.checked === true } : {}) }
+        );
+      }
+    }
+    if (block.type === 'table' && Array.isArray(block.rows)) {
+      block.rows = block.rows.map((row: any) =>
+        Array.isArray(row) ? { id: nextId('row'), cells: row.map((c: any) => String(c ?? '')) } : { ...row, id: row?.id || nextId('row') }
+      );
+    }
+    return block;
+  };
+
+  const blocks = value.map(coerce) as ArtifactBlock[];
+  const issues = validateBlocks(blocks);
+  if (issues.length > 0) {
+    return { ok: false, message: `${issues[0].message}${issues.length > 1 ? ` (and ${issues.length - 1} more)` : ''}.` };
+  }
+  return { ok: true, blocks };
+}
+
+/** Read model-produced patch operations, filling only what is unambiguous. */
+function normalizeModelOps(
+  raw: unknown
+): { ok: true; ops: ArtifactEditOp[] } | { ok: false; message: string } {
+  let value = raw as any;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return { ok: false, message: 'The edit operations were a string that is not JSON. Nothing was changed.' };
+    }
+  }
+  if (value && !Array.isArray(value) && Array.isArray(value.ops)) value = value.ops;
+  if (!Array.isArray(value) || value.length === 0) {
+    return { ok: false, message: 'The edit carried no operations. Nothing was changed.' };
+  }
+  const ops: ArtifactEditOp[] = [];
+  for (const op of value) {
+    if (!op || typeof op !== 'object' || typeof op.op !== 'string') {
+      return { ok: false, message: 'An edit operation was malformed. Nothing was changed.' };
+    }
+    const normalized: any = { ...op };
+    if (Array.isArray(op.blocks)) {
+      const coerced = normalizeModelBlocks(op.blocks);
+      if (!coerced.ok) return { ok: false, message: coerced.message + ' Nothing was changed.' };
+      normalized.blocks = coerced.blocks;
+    }
+    if (op.op === 'replace_block' && op.block && typeof op.block === 'object' && !op.block.id && op.blockId) {
+      normalized.block = { ...op.block, id: op.blockId };
+    }
+    ops.push(normalized);
+  }
+  return { ok: true, ops };
+}
+
+/** The document as the model reads it — every block preceded by its id. */
+function renderBlocksForModel(blocks: ArtifactBlock[]): string {
+  const lines: string[] = [];
+  for (const block of blocks) {
+    switch (block.type) {
+      case 'heading':
+        lines.push(`[${block.id}] ${'#'.repeat(block.level)} ${block.text}`);
+        break;
+      case 'paragraph':
+        lines.push(`[${block.id}] ${block.text}`);
+        break;
+      case 'bullet_list':
+        lines.push(`[${block.id}] bullets: ${block.items.map((i) => `(item ${i.id}) ${i.text}`).join(' | ')}`);
+        break;
+      case 'numbered_list':
+        lines.push(`[${block.id}] numbered: ${block.items.map((i) => `(item ${i.id}) ${i.text}`).join(' | ')}`);
+        break;
+      case 'checklist':
+        lines.push(
+          `[${block.id}] checklist: ${block.items
+            .map((i) => `(item ${i.id}) [${i.checked ? 'x' : ' '}] ${i.text}${i.owner ? ` — ${i.owner}` : ''}`)
+            .join(' | ')}`
+        );
+        break;
+      case 'table':
+        lines.push(
+          `[${block.id}] table columns: ${block.columns.join(' | ')}; rows: ${block.rows
+            .map((r) => `(row ${r.id}) ${r.cells.join(' | ')}`)
+            .join(' ;; ')}`
+        );
+        break;
+      case 'callout':
+        lines.push(`[${block.id}] callout(${block.tone}): ${block.text}`);
+        break;
+      case 'divider':
+        lines.push(`[${block.id}] divider`);
+        break;
+      case 'entity_reference':
+        lines.push(`[${block.id}] link ${block.entityType}:${block.entityId}${block.note ? ` — ${block.note}` : ''}`);
+        break;
+      case 'source_reference':
+        lines.push(`[${block.id}] source ${block.sourceType}:${block.sourceId}${block.note ? ` — ${block.note}` : ''}`);
+        break;
+    }
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Resolve WHICH artifact a call means — id, the title the user named, the
+ * artifact open on screen, or a sole existing artifact.
+ *
+ * The surface hint is used ONLY when the call named nothing, and it must belong
+ * to the resolved project when there is one: an open artifact is context, not
+ * authority, and editing a different project's document because it happens to
+ * be on screen is precisely the borrowed-id failure this codebase closed for
+ * projects.
+ */
+async function resolveArtifactForTool(
+  args: Record<string, any>,
+  projectId: string | undefined,
+  surfaceArtifactId?: string
+): Promise<{ ok: true; artifactId: string; title: string } | { ok: false; message: string }> {
+  const artifacts = await artifactService.list(projectId).catch(() => []);
+  const reference = String(args?.id ?? args?.targetName ?? args?.artifactName ?? '').trim();
+
+  if (reference) {
+    const resolved = await resolveArtifactAgainst(reference, artifacts, projectId);
+    if (!resolved.ok) return resolved;
+    if (surfaceArtifactId && resolved.artifactId === surfaceArtifactId) {
+      return resolved;
+    }
+    return resolved;
+  }
+
+  if (surfaceArtifactId) {
+    const match = artifacts.find((a) => a.id === surfaceArtifactId);
+    if (match) return { ok: true, artifactId: match.id, title: match.title };
+    // The open artifact belongs to another project (or was deleted): fall
+    // through to the project's own artifacts rather than writing across scope.
+  }
+
+  if (artifacts.length === 1) {
+    return { ok: true, artifactId: artifacts[0].id, title: artifacts[0].title };
+  }
+  if (artifacts.length === 0) {
+    return {
+      ok: false,
+      message:
+        'No artifact exists in this project yet. Ask me for one ("build me an execution plan") and I will create it. ' +
+        'Nothing was changed.',
+    };
+  }
+  return {
+    ok: false,
+    message:
+      `Which artifact do you mean? This project has ${artifacts.length}: ` +
+      artifacts
+        .slice(0, 25)
+        .map((a) => `"${a.title}" (id: ${a.id})`)
+        .join('; ') +
+      '. Nothing was changed.',
+  };
+}
+
+async function resolveArtifactAgainst(
+  reference: string,
+  artifacts: ArtifactSummary[],
+  projectId: string | undefined
+): Promise<{ ok: true; artifactId: string; title: string } | { ok: false; message: string }> {
+  // Try the project's own artifacts first; if the reference is an id, fetch it
+  // directly so a cross-project id is still RESOLVED and then scope-checked
+  // rather than silently "not found".
+  let pool = artifacts;
+  if (!pool.some((a) => a.id === reference) && /^[0-9a-f-]{20,}$/i.test(reference)) {
+    const direct = await artifactService.get(reference).catch(() => null);
+    if (direct) pool = [...pool, direct.summary];
+  }
+  const resolution = resolveArtifactTarget(pool, reference);
+  if (resolution.kind !== 'resolved' || !resolution.artifact) {
+    return { ok: false, message: resolution.message };
+  }
+  if (projectId && resolution.artifact.projectId !== projectId) {
+    return {
+      ok: false,
+      message:
+        `Artifact "${resolution.artifact.title}" belongs to a different project — I did not touch it. ` +
+        'Nothing was changed.',
+    };
+  }
+  return { ok: true, artifactId: resolution.artifact.id, title: resolution.artifact.title };
+}
+
+/** Read an artifact and derive its action candidates against the real registers. */
+async function extractArtifactActions(
+  artifactId: string
+): Promise<
+  | { ok: true; result: ReturnType<typeof extractActionCandidates>; title: string }
+  | { ok: false; message: string }
+> {
+  const doc = await artifactService.getDocument(artifactId);
+  if (!doc) return { ok: false, message: 'That artifact could not be read. Nothing was changed.' };
+  const projectId = doc.detail.summary.projectId;
+
+  const [tasks, risks, rfis] = await Promise.all([
+    tauriAdapter.invoke<any[]>('task_list', { projectId }).catch(() => []),
+    tauriAdapter.invoke<any[]>('risk_list', { projectId }).catch(() => []),
+    tauriAdapter.invoke<any[]>('rfi_list', { projectId }).catch(() => []),
+  ]);
+  const existing: ExistingRowRef[] = [
+    ...(tasks ?? []).map((t: any) => ({ type: 'task' as const, id: t.id, label: String(t.title ?? '') })),
+    ...(risks ?? []).map((r: any) => ({ type: 'risk' as const, id: r.id, label: String(r.title ?? '') })),
+    ...(rfis ?? []).map((r: any) => ({
+      type: 'rfi' as const,
+      id: r.id,
+      label: String(r.subject ?? r.title ?? ''),
+      reference: r.rfiNo ? String(r.rfiNo) : undefined,
+    })),
+  ];
+  const result = extractActionCandidates({
+    blocks: doc.document.blocks,
+    existing,
+    ourNames: ['Verkís', 'verkis'],
+  });
+  return { ok: true, result, title: doc.detail.summary.title };
 }
 
 /**
@@ -1206,6 +1476,14 @@ export interface ExecutionContext {
    * `mutationPolicy` above.
    */
   writeEnvelope?: WriteAuthorityEnvelope;
+  /**
+   * The artifact workspace the user is standing in, when there is one
+   * (3.69.0). CONTEXT, never authority: it resolves "edit this" when the call
+   * names nothing, and it is ignored when the call names something else or
+   * belongs to another project. Writes still resolve through
+   * `resolveArtifactForTool` and are still gated by lifecycle + envelope.
+   */
+  surfaceArtifactId?: string;
 }
 
 /**
@@ -1398,7 +1676,12 @@ export class ToolExecutor {
     // own authority and no user message to derive from — the same rule the
     // mutationPolicy veto above follows.
     if (context?.writeEnvelope) {
-      const authority = checkWriteAuthority(toolCall.name, context.writeEnvelope);
+      const authority = checkWriteAuthority(
+        toolCall.name,
+        context.writeEnvelope,
+        toolCall.args,
+        context.rawUserMessage
+      );
       if (!authority.allowed) {
         console.log(
           `[ToolExecutor] BLOCKED "${toolCall.name}": outside the write authority envelope (${authority.rule})`
@@ -3145,6 +3428,341 @@ export class ToolExecutor {
           emitDataChanged({ type: 'all', action: 'create', id: result.id });
           return {
             content: `Saved cost estimate "${result.title}" (${formatCurrency(result.grandTotal, 'ISK')})`,
+          };
+        }
+
+        case 'list_artifacts': {
+          // The `list_tasks` grounding rule, on the work-product library: an id
+          // the caller can act on, a type, a status and the revision — never a
+          // title alone.
+          const laProjectRes = await resolveProjectRef(
+            toolCall.args.projectId,
+            (toolCall.args as any)._projectName
+          );
+          if (!laProjectRes.ok) return { content: laProjectRes.message, metadata: { notApplied: true } };
+          const laProject = laProjectRes.id;
+          const artifacts = await artifactService.list(laProject ?? undefined).catch(() => []);
+          if (artifacts.length === 0) {
+            return {
+              content: laProject
+                ? 'No artifacts are recorded for that project yet. Ask me for one — "build me an execution plan" — and I will create it.'
+                : 'No artifacts found.',
+            };
+          }
+          recordListing(
+            'artifact',
+            artifacts.map((a: any) => ({ id: a.id, label: `${a.title} (${a.artifactTypeLabel ?? a.artifactType})` }))
+          );
+          const laLines = artifacts
+            .map(
+              (a: any) =>
+                `- ${a.title} — ${a.artifactType} [${a.status}] rev ${a.currentRevisionNumber}` +
+                `${a.lastPublicationLabel ? ` · published ${a.lastPublicationLabel}` : ''} (ID: ${a.id})`
+            )
+            .join('\n');
+          return { content: `Found ${artifacts.length} artifact(s):\n${laLines}` };
+        }
+
+        case 'read_artifact': {
+          const raProjectRes = await resolveProjectRef(
+            toolCall.args.projectId,
+            (toolCall.args as any)._projectName
+          );
+          if (!raProjectRes.ok) return { content: raProjectRes.message, metadata: { notApplied: true } };
+          const raResolution = await resolveArtifactForTool(
+            toolCall.args,
+            raProjectRes.id ?? context?.projectId,
+            context?.surfaceArtifactId
+          );
+          if (!raResolution.ok) return { content: raResolution.message, metadata: { notApplied: true } };
+          const raDoc = await artifactService.getDocument(raResolution.artifactId);
+          if (!raDoc) {
+            return {
+              content: `Artifact "${raResolution.artifactId}" could not be read. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          const outline = outlineOf(raDoc.document.blocks)
+            .map((s: any) => `- ${s.title || '(front matter)'} (heading id: ${s.headingId ?? 'none'}, ${s.blockIds.length} blocks)`)
+            .join('\n');
+          return {
+            content:
+              `# ${raDoc.detail.summary.title} (${raDoc.detail.summary.artifactType}, ${raDoc.detail.summary.status}, ` +
+              `revision ${raDoc.detail.summary.currentRevisionNumber}, ID: ${raDoc.detail.summary.id})\n\n` +
+              `## Outline\n${outline || '(no headings)'}\n\n` +
+              `## Content (block ids in [brackets] — use them in edit_artifact)\n` +
+              renderBlocksForModel(raDoc.document.blocks),
+            metadata: { artifactId: raDoc.detail.summary.id, revisionId: raDoc.detail.revision.id },
+          };
+        }
+
+        case 'create_artifact': {
+          // An artifact belongs to a project, always. A trusted project is
+          // required — the same rule every project-scoped write follows.
+          const caProjectRes = await resolveProjectRef(
+            toolCall.args.projectId,
+            (toolCall.args as any)._projectName
+          );
+          if (!caProjectRes.ok) return { content: caProjectRes.message, metadata: { notApplied: true } };
+          const caProject = caProjectRes.id ?? context?.projectId;
+          if (!caProject) {
+            return {
+              content:
+                'An artifact must belong to a project and none could be resolved. Tell me which project (or open one) ' +
+                'and I will create it. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          const caTitle = String(toolCall.args.title ?? '').trim();
+          if (!caTitle) {
+            return { content: 'The artifact needs a title. Nothing was changed.', metadata: { notApplied: true } };
+          }
+          const caType = String(toolCall.args.artifactType ?? 'freeform_professional');
+          const caBlocks = normalizeModelBlocks(toolCall.args.blocks);
+          if (!caBlocks.ok) {
+            return {
+              content: `The document content was not usable: ${caBlocks.message} Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          const caContext = await buildArtifactContext({
+            projectId: caProject,
+            artifactType: caType,
+          }).catch(() => null);
+          try {
+            const created = await artifactService.create({
+              projectId: caProject,
+              title: caTitle,
+              artifactType: caType,
+              blocks: caBlocks.blocks,
+              sourceManifest: caContext?.manifest ?? [],
+              createdBy: 'atlas',
+            });
+            // READ BACK — the create is only real if the row reads back with
+            // the same block count and the revision it claims.
+            const readBack = await artifactService.getDocument(created.summary.id);
+            const verified =
+              readBack &&
+              readBack.document.blocks.length === caBlocks.blocks.length &&
+              readBack.detail.revision.id === created.revision.id;
+            if (!verified) {
+              return {
+                content: 'The artifact was created but could not be read back as written. Nothing was changed.',
+                metadata: { notApplied: true },
+              };
+            }
+            return {
+              content:
+                `Created "${created.summary.title}" (${created.summary.artifactType}) as a draft, revision ` +
+                `${created.summary.currentRevisionNumber}, with ${readBack.document.blocks.length} block(s). ` +
+                `Artifact ID: ${created.summary.id}`,
+              metadata: { artifactId: created.summary.id, revisionId: created.revision.id },
+            };
+          } catch (error) {
+            return {
+              content: `The artifact could not be created (${error instanceof Error ? error.message : String(error)}).`,
+              metadata: { notApplied: true },
+            };
+          }
+        }
+
+        case 'edit_artifact': {
+          const eaProjectRes = await resolveProjectRef(
+            toolCall.args.projectId,
+            (toolCall.args as any)._projectName
+          );
+          if (!eaProjectRes.ok) return { content: eaProjectRes.message, metadata: { notApplied: true } };
+          const eaResolution = await resolveArtifactForTool(
+            toolCall.args,
+            eaProjectRes.id ?? context?.projectId,
+            context?.surfaceArtifactId
+          );
+          if (!eaResolution.ok) return { content: eaResolution.message, metadata: { notApplied: true } };
+          const eaDoc = await artifactService.getDocument(eaResolution.artifactId);
+          if (!eaDoc) {
+            return { content: 'That artifact could not be read. Nothing was changed.', metadata: { notApplied: true } };
+          }
+          const eaOps = normalizeModelOps(toolCall.args.ops);
+          if (!eaOps.ok) return { content: eaOps.message, metadata: { notApplied: true } };
+          const patch = { ops: eaOps.ops, summary: String(toolCall.args.summary ?? '') };
+          const applied = applyArtifactPatch(eaDoc.document, patch);
+          if (!applied.ok) {
+            return {
+              content: `The edit was refused: ${applied.error}`,
+              metadata: { notApplied: true },
+            };
+          }
+          const size = assessEditSize(eaDoc.document.blocks, patch, applied);
+
+          // Large edits PREVIEW. The model never decides this — the app does,
+          // from the patch and the document it lands on. No write happens here;
+          // the UI shows the proposal and the user applies it.
+          if (size.large) {
+            return {
+              content:
+                `This is a large change (${size.reason}) — ${applied.changeSummary}. ` +
+                'I have not changed the document yet: review the proposal and confirm it.',
+              metadata: {
+                notApplied: true,
+                artifactEditPreview: {
+                  artifactId: eaDoc.detail.summary.id,
+                  artifactTitle: eaDoc.detail.summary.title,
+                  baseRevisionId: eaDoc.detail.revision.id,
+                  summary: applied.changeSummary,
+                  counts: size.counts,
+                  reason: size.reason,
+                  ops: eaOps.ops,
+                },
+              },
+            };
+          }
+
+          try {
+            const revised = await artifactService.revise({
+              id: eaDoc.detail.summary.id,
+              blocks: applied.blocks,
+              title: applied.title,
+              changeSummary: patch.summary || applied.changeSummary,
+              createdBy: 'atlas',
+            });
+            // READ BACK the revision number and that the content matches.
+            const readBack = await artifactService.getDocument(revised.summary.id);
+            const verified =
+              readBack &&
+              readBack.detail.revision.revisionNumber === revised.summary.currentRevisionNumber &&
+              readBack.document.blocks.length === applied.blocks.length;
+            if (!verified) {
+              return {
+                content: 'The edit was applied but could not be read back. Nothing was changed.',
+                metadata: { notApplied: true },
+              };
+            }
+            return {
+              content:
+                `${applied.changeSummary}. Revision ${revised.summary.currentRevisionNumber} saved ` +
+                `(${readBack.document.blocks.length} blocks). Artifact ID: ${revised.summary.id}`,
+              metadata: { artifactId: revised.summary.id, revisionId: revised.revision.id },
+            };
+          } catch (error) {
+            return {
+              content: `The edit could not be saved (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+        }
+
+        case 'publish_artifact': {
+          const paProjectRes = await resolveProjectRef(
+            toolCall.args.projectId,
+            (toolCall.args as any)._projectName
+          );
+          if (!paProjectRes.ok) return { content: paProjectRes.message, metadata: { notApplied: true } };
+          const paResolution = await resolveArtifactForTool(
+            toolCall.args,
+            paProjectRes.id ?? context?.projectId,
+            context?.surfaceArtifactId
+          );
+          if (!paResolution.ok) return { content: paResolution.message, metadata: { notApplied: true } };
+          const outcome = await publishArtifact({
+            artifactId: paResolution.artifactId,
+            format: 'docx',
+            language: 'is',
+            createdBy: 'atlas',
+          });
+          if (!outcome.ok) {
+            return { content: outcome.message, metadata: { notApplied: true } };
+          }
+          return {
+            content:
+              `${outcome.message} File: ${outcome.publication?.fileName ?? ''} ` +
+              `(filed in the project document library). Artifact ID: ${paResolution.artifactId}`,
+            metadata: {
+              artifactId: paResolution.artifactId,
+              revisionId: outcome.publication?.id,
+              publication: outcome.publication,
+            },
+          };
+        }
+
+        case 'extract_artifact_actions': {
+          const exProjectRes = await resolveProjectRef(
+            toolCall.args.projectId,
+            (toolCall.args as any)._projectName
+          );
+          if (!exProjectRes.ok) return { content: exProjectRes.message, metadata: { notApplied: true } };
+          const exResolution = await resolveArtifactForTool(
+            toolCall.args,
+            exProjectRes.id ?? context?.projectId,
+            context?.surfaceArtifactId
+          );
+          if (!exResolution.ok) return { content: exResolution.message, metadata: { notApplied: true } };
+          const exExtraction = await extractArtifactActions(exResolution.artifactId);
+          if (!exExtraction.ok) return { content: exExtraction.message, metadata: { notApplied: true } };
+          return {
+            content: renderExtractionPreview(exExtraction.result, 'task'),
+            metadata: { artifactId: exResolution.artifactId, candidates: exExtraction.result.missing.length },
+          };
+        }
+
+        case 'create_artifact_tasks': {
+          const ctProjectRes = await resolveProjectRef(
+            toolCall.args.projectId,
+            (toolCall.args as any)._projectName
+          );
+          if (!ctProjectRes.ok) return { content: ctProjectRes.message, metadata: { notApplied: true } };
+          const ctProject = ctProjectRes.id ?? context?.projectId;
+          const ctResolution = await resolveArtifactForTool(
+            toolCall.args,
+            ctProject,
+            context?.surfaceArtifactId
+          );
+          if (!ctResolution.ok) return { content: ctResolution.message, metadata: { notApplied: true } };
+          const ctExtraction = await extractArtifactActions(ctResolution.artifactId);
+          if (!ctExtraction.ok) return { content: ctExtraction.message, metadata: { notApplied: true } };
+          const ctMissing = ctExtraction.result.missing.filter((c: any) => c.suggestion === 'task').slice(0, 25);
+          if (ctMissing.length === 0) {
+            return {
+              content:
+                `Every action in the document is already represented by a project task — 0 to create. ` +
+                `(${ctExtraction.result.represented.length} matched an existing row.)`,
+              metadata: { notApplied: true },
+            };
+          }
+          const ctPriority = ['low', 'medium', 'high', 'urgent'].includes(String(toolCall.args.priority))
+            ? String(toolCall.args.priority)
+            : 'medium';
+          const created: string[] = [];
+          const failed: string[] = [];
+          for (const candidate of ctMissing) {
+            // Each creation goes through the ONE executor, so lifecycle
+            // authority, the write envelope and the audit trail all apply
+            // exactly as they do to a model-issued create_task.
+            const result = await this.execute(
+              {
+                id: `artifact-task-${Date.now()}-${created.length}`,
+                name: 'create_task',
+                args: {
+                  title: candidate.text.slice(0, 180),
+                  projectId: ctProject,
+                  status: 'todo',
+                  priority: ctPriority,
+                  ...(candidate.sourceBlockId ? { description: `Búið til úr skjali ${ctResolution.title} (blokk ${candidate.sourceBlockId}).` } : {}),
+                },
+              } as any,
+              { ...(context || {}), rawUserMessage: context?.rawUserMessage } as any
+            );
+            if (wasApplied(result.content || '', (result as any).metadata)) created.push(candidate.text);
+            else failed.push(candidate.text);
+          }
+          const summary =
+            `${created.length} task(s) created from "${ctResolution.title}" (of ${ctMissing.length} candidates).` +
+            (failed.length ? ` ${failed.length} could not be created.` : '');
+          if (created.length === 0) {
+            return { content: `${summary} Nothing was changed.`, metadata: { notApplied: true } };
+          }
+          return {
+            content: summary,
+            metadata: { artifactId: ctResolution.artifactId, createdCount: created.length },
           };
         }
 

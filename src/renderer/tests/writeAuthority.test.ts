@@ -156,6 +156,49 @@ describe('what the envelope refuses, in the executor', () => {
     expect(check.allowed).toBe(true);
   });
 
+  it('a row the user QUOTED is within authority even when its title classifies elsewhere', async () => {
+    // The live regression this rule exists for: a task called
+    // "E2E-UPDATE — Yfirfara teikningar" contains "teikningar", which the
+    // notebook register claims — so the message's registers are {notebook} and
+    // the register rule alone would refuse a task update the user plainly asked
+    // for. Naming the row is the authority.
+    const message = 'Mark "E2E-UPDATE — Yfirfara teikningar" as done.';
+    const env = envelopeFor(message);
+    expect([...env.registers]).toContain('notebook'); // the pollution is real
+    const allowed = checkWriteAuthority(
+      'update_task',
+      env,
+      { targetName: 'E2E-UPDATE — Yfirfara teikningar', status: 'done' },
+      message
+    );
+    expect(allowed.allowed).toBe(true);
+    expect(allowed.admittedByName).toBe(true);
+  });
+
+  it('the name allowance never authorises a CREATE — the 3.50.0 shape stays refused', async () => {
+    const message = 'Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR';
+    const env = envelopeFor(message);
+    const check = checkWriteAuthority(
+      'create_rfi',
+      env,
+      { subject: 'Ítrekun: Breytingar á samningi - JAR og BUR', projectId: PROJECT },
+      message
+    );
+    expect(check.allowed).toBe(false);
+  });
+
+  it('an unrelated row name does not smuggle a write into another register', () => {
+    const message = 'Mark "E2E-UPDATE — Yfirfara teikningar" as done.';
+    const env = envelopeFor(message);
+    const check = checkWriteAuthority(
+      'update_risk',
+      env,
+      { targetName: 'Steypuvinna gæti tafist' },
+      message
+    );
+    expect(check.allowed).toBe(false);
+  });
+
   it('no envelope means unchanged — the autonomous loop has its own authority', async () => {
     const res = await run('create_risk', { title: 'Sjálfvirk áhætta', projectId: PROJECT }, undefined);
     expect(res.content).not.toMatch(/did not run/);

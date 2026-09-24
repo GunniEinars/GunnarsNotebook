@@ -51,6 +51,14 @@ export function isWriteOperationName(name: string): boolean {
     n.startsWith('update_') ||
     n.startsWith('delete_') ||
     n.startsWith('rename_') ||
+    // `edit_artifact` (3.69.0) appends an artifact revision. `edit_` is a write
+    // prefix for the same reason every other one is: the artifact is a durable
+    // row and its revision history is the record.
+    n.startsWith('edit_') ||
+    // `publish_artifact` renders a formal document and files it. Two writes in
+    // one call, and neither may be missed by the sandbox, the review-turn veto
+    // or the lifecycle gate.
+    n.startsWith('publish_') ||
     n.startsWith('link_') ||
     n.startsWith('unlink_') ||
     n.startsWith('send_') || // e.g. send_telegram_message

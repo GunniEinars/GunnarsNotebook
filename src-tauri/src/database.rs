@@ -2516,6 +2516,99 @@ CREATE INDEX IF NOT EXISTS idx_communications_analysis ON communications(analysi
         println!("[Database] Schema v39 migration complete (assistant memory: open loops, project aliases)");
     }
 
+    // Schema v40 (project artifacts): durable, structured, AUTHORED work
+    // products — an execution plan, a risk review, meeting minutes, a checklist.
+    //
+    // Until now the app had two homes for content and neither fit: a Notebook
+    // source is something the app READS, and `notes` is a flat text blob whose
+    // whole body is replaced on every save. An artifact is a document with
+    // STRUCTURE (blocks with stable ids, tables, checklists, entity links) and
+    // HISTORY (revisions that can be compared and restored).
+    //
+    // Three tables, and the split is deliberate:
+    //   • `artifacts` — identity and lifecycle of the work product.
+    //   • `artifact_revisions` — one row per coherent edit. The CURRENT document
+    //     is a row here, not a column on `artifacts`, so "compare with an older
+    //     version" and "restore" are reads of the same shape as the current read
+    //     and cannot drift apart. A restore APPENDS; nothing is ever rewritten.
+    //   • `artifact_publications` — the formal documents rendered FROM a
+    //     revision, with the derived label ("01", "02") and the library path.
+    //     Keeping this separate is what makes "Revision 7 → Document Revision
+    //     01" traceable in both directions without overloading either table.
+    //
+    // `blocks_json` is validated by `commands::artifacts::validate_blocks` on
+    // every write: unique block ids, known block types, rectangular tables,
+    // links that name a known entity type. The database stores the app's shape;
+    // it does not grow its own opinion about what a plan is.
+    //
+    // NOT here: any copy of a task, RFI or risk. An entity link stores
+    // `(type, id)` only, and display values resolve from the live register — the
+    // rule that stops an artifact becoming a stale shadow register.
+    //
+    // Both new record tables are dumped by the backup automatically (coverage is
+    // derived from `sqlite_master`) and restored additively like every other row.
+    if schema_version < 40 {
+        let sql = "CREATE TABLE IF NOT EXISTS artifacts (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            artifact_type TEXT NOT NULL DEFAULT 'freeform_professional',
+            status TEXT NOT NULL DEFAULT 'draft',
+            template_key TEXT NOT NULL DEFAULT '',
+            current_revision_id TEXT NOT NULL DEFAULT '',
+            current_revision_number INTEGER NOT NULL DEFAULT 1,
+            published_document_id TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_artifacts_project ON artifacts(project_id, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS artifact_revisions (
+            id TEXT PRIMARY KEY,
+            artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+            revision_number INTEGER NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            blocks_json TEXT NOT NULL DEFAULT '[]',
+            change_summary TEXT NOT NULL DEFAULT '',
+            source_manifest TEXT NOT NULL DEFAULT '[]',
+            created_by TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL,
+            UNIQUE(artifact_id, revision_number)
+        );
+        CREATE INDEX IF NOT EXISTS idx_artifact_revisions_artifact
+            ON artifact_revisions(artifact_id, revision_number DESC);
+
+        CREATE TABLE IF NOT EXISTS artifact_publications (
+            id TEXT PRIMARY KEY,
+            artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+            revision_id TEXT NOT NULL,
+            revision_number INTEGER NOT NULL,
+            document_revision TEXT NOT NULL,
+            document_id TEXT NOT NULL DEFAULT '',
+            knowledge_base_id TEXT NOT NULL DEFAULT '',
+            format TEXT NOT NULL,
+            file_name TEXT NOT NULL DEFAULT '',
+            library_path TEXT NOT NULL DEFAULT '',
+            content_sha256 TEXT NOT NULL DEFAULT '',
+            bytes INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_artifact_publications_artifact
+            ON artifact_publications(artifact_id, created_at DESC);
+
+        PRAGMA user_version = 40;";
+        match conn.execute_batch(sql) {
+            Ok(_) => println!("[Database] Schema v40 migration complete (artifacts, artifact_revisions, artifact_publications)"),
+            Err(e) => {
+                let s = e.to_string();
+                if !advance_or_retry(conn, 40, &s) {
+                    return Ok(());
+                }
+            }
+        }
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).

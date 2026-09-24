@@ -551,6 +551,20 @@ fn main() {
             commands::assistant_alias_list,
             commands::outlook_fetch_inbox,
             commands::outlook_fetch_calendar,
+            // Project artifacts (schema v40) — durable authored work products
+            // with structured blocks and recoverable revisions.
+            commands::artifact_list,
+            commands::artifact_get,
+            commands::artifact_create,
+            commands::artifact_update,
+            commands::artifact_autosave,
+            commands::artifact_revision_list,
+            commands::artifact_revision_get,
+            commands::artifact_revision_restore,
+            commands::artifact_publication_record,
+            commands::artifact_publication_list,
+            commands::artifact_set_status,
+            commands::artifact_delete,
             // Contact Registry commands (schema v17)
             commands::contact_create,
             commands::contact_list,

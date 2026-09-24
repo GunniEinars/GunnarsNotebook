@@ -101,5 +101,21 @@
   "weekday3": "Miðvikudagur",
   "weekday4": "Fimmtudagur",
   "weekday5": "Föstudagur",
-  "weekday6": "Laugardagur"
+  "weekday6": "Laugardagur",
+
+  "artifactPreviewTitle": "Atlas leggur til umfangsmikla breytingu",
+  "artifactPreviewAdded": "blokkum bætt við",
+  "artifactPreviewReplaced": "blokkum skipt út",
+  "artifactPreviewDeleted": "blokkum eytt",
+  "artifactPreviewMoved": "blokkum fært",
+  "artifactPreviewLinked": "tengjum bætt við",
+  "artifactPreviewWhy": "Af hverju er þetta sýnt",
+  "artifactPreviewApply": "Samþykkja",
+  "artifactPreviewDismiss": "Henda",
+  "artifactPreviewApplied": "Breyting framkvæmd",
+  "artifactPreviewFailed": "Ekki tókst að framkvæma breytinguna",
+  "artifactPreviewStale": "Skjalið breyttist eftir að þetta var lagt til",
+  "artifactPreviewStaleHint": "Engu var breytt — biddu aftur og Atlas leggur til miðað við núverandi útgáfu.",
+  "artifactPreviewGone": "Vinnslan er ekki lengur til.",
+  "artifactUpdated": "Vinnsla uppfærð"
 }

@@ -408,6 +408,7 @@ pub struct PerformanceMetric {
 // ── Domain command modules (split from the former 13.5k-line commands.rs) ──
 mod activity;
 mod ai;
+mod artifacts;
 mod assistant_memory;
 mod communications;
 mod entities;
@@ -422,6 +423,7 @@ mod telegram;
 
 pub use activity::*;
 pub use ai::*;
+pub use artifacts::*;
 pub use assistant_memory::*;
 pub use communications::*;
 pub use entities::*;

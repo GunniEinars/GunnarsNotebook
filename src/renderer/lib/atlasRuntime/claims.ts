@@ -192,8 +192,7 @@ const EN_NOUN_PARTICIPLE =
 
 const IS_NOUN_PARTICIPLE_ACTION = /\b(?:created|updated|changed|published|generated|saved|deleted|removed|moved|added|closed|completed|approved|sent|linked|scheduled|synced|restored)\b/gi;
 
-/** Concept → action, for the patterns above. First match wins per sentence. */
-interface ConceptRule {
+/** Concept → action, for the patterns above. First match wins per sentence. */interface ConceptRule {
   pattern: RegExp;
   action: ClaimAction;
 }

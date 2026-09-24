@@ -1,0 +1,295 @@
+/**
+ * The artifact service — the ONE module that talks to the artifact commands.
+ *
+ * Everything above it (Atlas tools, the workspace UI, publishing) goes through
+ * here, so the argument shapes, the read-back and the data-changed event live in
+ * one audited place. The pattern is `ipc.ts`'s, applied to the one domain that
+ * has a structured document inside it.
+ *
+ * Three rules this module owns:
+ *
+ *   • **Validate before writing.** `validateBlocks` runs in the renderer as well
+ *     as in Rust: the renderer can refuse with the exact block and the reason in
+ *     the same turn, and Rust remains the last gate rather than the only one.
+ *   • **Read back after writing.** Every mutation returns the canonical detail
+ *     the server replied with, never a locally patched guess. `wasApplied()`'s
+ *     rule, one layer up.
+ *   • **Announce the change.** A create/edit/publish emits `DATA_CHANGED_EVENT`
+ *     so an open workspace, the project page and anything else refreshing on
+ *     that event see it.
+ */
+
+import { tauriAdapter } from '../tauriAdapter';
+import { DATA_CHANGED_EVENT } from '../constants';
+import type { ArtifactDetail, ArtifactPublication, ArtifactRevision, ArtifactSummary } from '../bindings';
+import { type ArtifactBlock, type ArtifactDocument, validateBlocks } from './blocks';
+
+export type { ArtifactDetail, ArtifactPublication, ArtifactRevision, ArtifactSummary };
+
+/**
+ * Tell every open view that the artifact library changed.
+ *
+ * Emitted directly rather than through `toolExecutor.emitDataChanged` — that
+ * import would be a cycle (`toolExecutor` imports this module), and the event
+ * is the app-wide contract, not the executor's.
+ */
+function emitArtifactChanged(action: 'create' | 'update' | 'delete', id?: string): void {
+  window.dispatchEvent(
+    new CustomEvent(DATA_CHANGED_EVENT, { detail: { type: 'artifact', action, id } })
+  );
+}
+
+export interface SourceManifestEntry {
+  sourceType: string;
+  sourceId: string;
+  /** Optional human label; display may prefer the live row's own label. */
+  label?: string;
+  /** Epoch ms of the evidence as it was when the revision was made. */
+  at?: number;
+  note?: string;
+}
+
+export interface CreateArtifactInput {
+  projectId: string;
+  title: string;
+  artifactType: string;
+  blocks: ArtifactBlock[];
+  sourceManifest?: SourceManifestEntry[];
+  templateKey?: string;
+  createdBy?: string;
+}
+
+export interface UpdateArtifactInput {
+  id: string;
+  blocks?: ArtifactBlock[];
+  title?: string;
+  changeSummary?: string;
+  sourceManifest?: SourceManifestEntry[];
+  createdBy?: string;
+}
+
+export interface PublishRecordInput {
+  artifactId: string;
+  revisionId: string;
+  format: 'pdf' | 'docx' | 'md' | 'xlsx';
+  fileName: string;
+  libraryPath: string;
+  documentId?: string;
+  knowledgeBaseId?: string;
+  bytes: number;
+  contentSha256?: string;
+}
+
+class ArtifactServiceError extends Error {}
+
+function assertValid(blocks: ArtifactBlock[]): void {
+  const issues = validateBlocks(blocks);
+  if (issues.length > 0) {
+    const first = issues[0];
+    throw new ArtifactServiceError(
+      `The document would be invalid (${first.message}). Nothing was changed.`
+    );
+  }
+}
+
+export const artifactService = {
+  async list(projectId?: string): Promise<ArtifactSummary[]> {
+    return (await tauriAdapter.invoke<ArtifactSummary[]>('artifact_list', {
+      projectId: projectId ?? null,
+    })) ?? [];
+  },
+
+  async get(id: string): Promise<ArtifactDetail | null> {
+    return tauriAdapter.invoke<ArtifactDetail | null>('artifact_get', { id });
+  },
+
+  /**
+   * The document as the block model — the one place the wire JSON is parsed, so
+   * a hand-edited or older row cannot crash a caller with a half-shaped object.
+   */
+  async getDocument(id: string): Promise<{ detail: ArtifactDetail; document: ArtifactDocument } | null> {
+    const detail = await this.get(id);
+    if (!detail) return null;
+    const blocks = Array.isArray(detail.revision.blocks)
+      ? (detail.revision.blocks as unknown as ArtifactBlock[])
+      : [];
+    return {
+      detail,
+      document: { title: detail.summary.title, artifactType: detail.summary.artifactType, blocks },
+    };
+  },
+
+  async create(input: CreateArtifactInput): Promise<ArtifactDetail> {
+    assertValid(input.blocks);
+    const detail = await tauriAdapter.invoke<ArtifactDetail>('artifact_create', {
+      data: {
+        projectId: input.projectId,
+        title: input.title,
+        artifactType: input.artifactType,
+        templateKey: input.templateKey ?? '',
+        blocks: input.blocks,
+        sourceManifest: input.sourceManifest ?? [],
+        createdBy: input.createdBy ?? 'atlas',
+      },
+    });
+    emitArtifactChanged('create', detail?.summary?.id);
+    return detail;
+  },
+
+  /** Append a revision — the edit that is meant to be recoverable. */
+  async revise(input: UpdateArtifactInput): Promise<ArtifactDetail> {
+    if (input.blocks) assertValid(input.blocks);
+    const detail = await tauriAdapter.invoke<ArtifactDetail>('artifact_update', {
+      data: {
+        id: input.id,
+        ...(input.blocks ? { blocks: input.blocks } : {}),
+        ...(input.title ? { title: input.title } : {}),
+        ...(input.changeSummary ? { changeSummary: input.changeSummary } : {}),
+        ...(input.sourceManifest ? { sourceManifest: input.sourceManifest } : {}),
+        createdBy: input.createdBy ?? 'atlas',
+      },
+    });
+    emitArtifactChanged('update', input.id);
+    return detail;
+  },
+
+  /** Update the CURRENT revision in place — the editor's autosave. */
+  async autosave(input: { id: string; blocks: ArtifactBlock[]; title?: string }): Promise<ArtifactDetail> {
+    assertValid(input.blocks);
+    const detail = await tauriAdapter.invoke<ArtifactDetail>('artifact_autosave', {
+      data: {
+        id: input.id,
+        blocks: input.blocks,
+        ...(input.title ? { title: input.title } : {}),
+      },
+    });
+    emitArtifactChanged('update', input.id);
+    return detail;
+  },
+
+  async listRevisions(artifactId: string): Promise<ArtifactRevision[]> {
+    return (
+      (await tauriAdapter.invoke<ArtifactRevision[]>('artifact_revision_list', { artifactId })) ?? []
+    );
+  },
+
+  async getRevision(id: string): Promise<ArtifactRevision | null> {
+    return tauriAdapter.invoke<ArtifactRevision | null>('artifact_revision_get', { id });
+  },
+
+  async restoreRevision(artifactId: string, revisionId: string, createdBy = 'user'): Promise<ArtifactDetail> {
+    const detail = await tauriAdapter.invoke<ArtifactDetail>('artifact_revision_restore', {
+      data: { artifactId, revisionId, createdBy },
+    });
+    emitArtifactChanged('update', artifactId);
+    return detail;
+  },
+
+  async recordPublication(input: PublishRecordInput): Promise<ArtifactPublication> {
+    const publication = await tauriAdapter.invoke<ArtifactPublication>('artifact_publication_record', {
+      data: input,
+    });
+    emitArtifactChanged('update', input.artifactId);
+    return publication;
+  },
+
+  async listPublications(artifactId: string): Promise<ArtifactPublication[]> {
+    return (
+      (await tauriAdapter.invoke<ArtifactPublication[]>('artifact_publication_list', { artifactId })) ?? []
+    );
+  },
+
+  async setStatus(id: string, status: 'draft' | 'published' | 'archived'): Promise<ArtifactDetail> {
+    const detail = await tauriAdapter.invoke<ArtifactDetail>('artifact_set_status', {
+      data: { id, status },
+    });
+    emitArtifactChanged('update', id);
+    return detail;
+  },
+
+  async remove(id: string): Promise<boolean> {
+    const ok = await tauriAdapter.invoke<boolean>('artifact_delete', { id });
+    emitArtifactChanged('delete', id);
+    return ok;
+  },
+};
+
+/**
+ * Resolve an artifact by a human reference — a title or its id — the same
+ * resolve-or-refuse rule every register write follows.
+ *
+ * Deliberately NOT a substring search with a fallback: two artifacts in one
+ * project may legitimately share a title prefix ("Execution Plan — Prework" /
+ * "Execution Plan — Construction"), and choosing between them is exactly the
+ * guess `targetResolution.ts` exists to end. An exact match (case-insensitive,
+ * trimmed) wins outright; a unique substring match is accepted; anything else
+ * refuses with the candidates.
+ */
+export interface ArtifactResolution {
+  kind: 'resolved' | 'ambiguous' | 'not-found';
+  artifact?: ArtifactSummary;
+  candidates: ArtifactSummary[];
+  message: string;
+}
+
+export function resolveArtifactTarget(
+  artifacts: ArtifactSummary[],
+  reference: string | undefined
+): ArtifactResolution {
+  const ref = String(reference ?? '').trim();
+  if (!ref) {
+    return {
+      kind: 'not-found',
+      candidates: artifacts.slice(0, 25),
+      message: 'No artifact was named and none is open. Tell me which artifact to use.',
+    };
+  }
+
+  const byId = artifacts.find((a) => a.id === ref);
+  if (byId) return { kind: 'resolved', artifact: byId, candidates: [], message: `Matched artifact id ${ref}.` };
+
+  const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+  const exact = artifacts.find((a) => norm(a.title) === norm(ref));
+  if (exact) {
+    return { kind: 'resolved', artifact: exact, candidates: [], message: `Matched artifact "${exact.title}".` };
+  }
+
+  const partial = artifacts.filter((a) => norm(a.title).includes(norm(ref)));
+  if (partial.length === 1) {
+    return {
+      kind: 'resolved',
+      artifact: partial[0],
+      candidates: [],
+      message: `Matched artifact "${partial[0].title}".`,
+    };
+  }
+  if (partial.length > 1) {
+    return {
+      kind: 'ambiguous',
+      candidates: partial.slice(0, 25),
+      message:
+        `"${ref}" matches ${partial.length} artifacts: ` +
+        partial
+          .slice(0, 25)
+          .map((a) => `"${a.title}" (id: ${a.id})`)
+          .join('; ') +
+        '. Nothing was changed. Tell me which one you mean.',
+    };
+  }
+
+  return {
+    kind: 'not-found',
+    candidates: artifacts.slice(0, 25),
+    message:
+      `No artifact matches "${ref}". ` +
+      (artifacts.length
+        ? `Existing artifacts: ${artifacts
+            .slice(0, 25)
+            .map((a) => `"${a.title}" (id: ${a.id})`)
+            .join('; ')}. Do NOT guess an id.`
+        : 'This project has no artifacts yet.') +
+      ' Nothing was changed.',
+  };
+}
+
+export type { ArtifactDocument };

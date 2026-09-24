@@ -101,5 +101,21 @@
   "weekday3": "Wednesday",
   "weekday4": "Thursday",
   "weekday5": "Friday",
-  "weekday6": "Saturday"
+  "weekday6": "Saturday",
+
+  "artifactPreviewTitle": "Atlas proposes a large change",
+  "artifactPreviewAdded": "blocks added",
+  "artifactPreviewReplaced": "blocks replaced",
+  "artifactPreviewDeleted": "blocks removed",
+  "artifactPreviewMoved": "blocks moved",
+  "artifactPreviewLinked": "project links added",
+  "artifactPreviewWhy": "Why this previewed",
+  "artifactPreviewApply": "Apply",
+  "artifactPreviewDismiss": "Discard",
+  "artifactPreviewApplied": "Change applied",
+  "artifactPreviewFailed": "Could not apply the change",
+  "artifactPreviewStale": "The document changed since this was proposed",
+  "artifactPreviewStaleHint": "Nothing was changed — ask again and Atlas will re-propose against the current revision.",
+  "artifactPreviewGone": "The work product no longer exists.",
+  "artifactUpdated": "Work product updated"
 }

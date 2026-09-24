@@ -59,6 +59,8 @@ import {
   deriveWriteEnvelope,
   buildVerifiedConfirmation,
   historyForModel,
+  routeCapability,
+  renderCapabilityForPrompt,
   routeTurn,
   selectTools,
   preflightEntities,
@@ -1025,6 +1027,14 @@ export class AgentController {
       signal,
       forceForeground: _forceForeground,
       forceCloud,
+      // Surface context (3.69.0): where the user is standing. CONTEXT, never
+      // authority — an open artifact makes "move section 4" resolvable without
+      // naming it; it never authorises writing to a different one.
+      surfaceArtifactId,
+      surfaceArtifactTitle,
+      surfaceArtifactType,
+      sourceMaterialPresent,
+      documentsSelected,
     } = options;
 
     // Stage 2G — a per-turn correlation id. `conversationId`/`sessionId` is a
@@ -1244,6 +1254,32 @@ export class AgentController {
     // request provably did not ask for.
     const writeEnvelope = deriveWriteEnvelope(cleanMessage, turnIntent);
 
+    // ?? What does the user want ACCOMPLISHED? (3.69.0) ??????????????????????
+    //
+    // The router decides which product capability the request needs — a chat
+    // answer, an Artifact to create or edit, a publication, a register write, a
+    // retrieval, or an intake review — so the user never has to know the
+    // application's internal destinations. It executes NOTHING: the decision
+    // becomes a live-context instruction, a tool-subset signal and (later) an
+    // artifact resolution hint. Authority stays in `targetResolution`, the
+    // envelope and the executor.
+    const capability = routeCapability(cleanMessage, turnIntent, {
+      projectId,
+      artifactId: surfaceArtifactId,
+      artifactTitle: surfaceArtifactTitle,
+      artifactType: surfaceArtifactType,
+      sourceMaterialPresent: sourceMaterialPresent === true || hasInlineDocContext,
+      documentsSelected: documentsSelected === true,
+    });
+    if (capability.target !== 'answer_in_chat') {
+      appLog('[Atlas]', `Capability: ${capability.target} — ${capability.reason}`, {
+        confidence: capability.confidence,
+        artifact: capability.artifact?.operation,
+        artifactType: capability.artifact?.type,
+        needsResolution: capability.needsArtifactResolution,
+      });
+    }
+
     const routing = routeTurn({
       aiProvider,
       cloudConfigured: getCloudServiceWithFallback().isConfigured(),
@@ -1293,6 +1329,7 @@ export class AgentController {
       userMessage: cleanMessage,
       intent: turnIntent,
       mutationPolicy: turnMutationPolicy,
+      capability: renderCapabilityForPrompt(capability) || undefined,
       // The conversation's own id: working memory is SCOPED to it, so one
       // project's transient context can never leak into another conversation.
       conversationId: convId,
@@ -2366,6 +2403,7 @@ export class AgentController {
             projectScope: namedProject,
             mutationPolicy: turnMutationPolicy,
             writeEnvelope,
+            surfaceArtifactId,
           });
           executedToolCalls.push({
             name: toolCall.name,
@@ -2615,6 +2653,7 @@ User's original request: "${message}"`;
                 projectScope: namedProject,
                 mutationPolicy: turnMutationPolicy,
                 writeEnvelope,
+                surfaceArtifactId,
               });
               executedToolCalls.push({
                 name: toolCall.name,
@@ -3173,11 +3212,26 @@ User's original request: "${message}"`;
       // Build a natural confirmation message from the tool result
       const resultText = toolResult.content || '';
       const content = this.buildNaturalConfirmation(action, parameters, resultText, toolResult.metadata);
+      // A deterministic write is still an app-verified change, so it earns the
+      // same typed confirmation as a model-issued one — otherwise "Streamlined
+      // creation" would be the only path whose writes the UI cannot mark as
+      // verified, and the user could not tell them apart from prose.
+      const sink = {
+        appliedTools: [] as string[],
+        appliedWrites: [] as AppliedWriteRecord[],
+        verifiedConfirmations: [] as VerifiedConfirmation[],
+      };
+      this.recordAppliedOutcome(toolCall.name, parameters || {}, resultText, toolResult.metadata, sink);
       const response: AgentResponse = {
         content,
         agentName: 'Atlas',
         toolCalls: [toolCall],
-        metadata: { unifiedClassification: true, toolExecuted: true },
+        metadata: {
+          unifiedClassification: true,
+          toolExecuted: true,
+          ...(sink.verifiedConfirmations.length ? { verifiedConfirmations: sink.verifiedConfirmations } : {}),
+          ...(sink.appliedWrites.length ? { appliedWrites: sink.appliedWrites } : {}),
+        },
       };
       await this.updateContext(context, userInput, response);
       return response;
@@ -3405,10 +3459,20 @@ User's original request: "${message}"`;
           toolResult.content,
           toolResult.previousState
         );
+        const sink = {
+          appliedTools: [] as string[],
+          appliedWrites: [] as AppliedWriteRecord[],
+          verifiedConfirmations: [] as VerifiedConfirmation[],
+        };
+        this.recordAppliedOutcome(toolCall.name, toolCall.args, toolResult.content || '', toolResult.metadata, sink);
         const response: AgentResponse = {
           content: `${proactiveMatch.response}\n\n**Result:**\n${toolResult.content}`,
           agentName: 'Assistant',
-          metadata: { proactive: true },
+          metadata: {
+            proactive: true,
+            ...(sink.verifiedConfirmations.length ? { verifiedConfirmations: sink.verifiedConfirmations } : {}),
+            ...(sink.appliedWrites.length ? { appliedWrites: sink.appliedWrites } : {}),
+          },
         };
         await this.updateContext(context, userInput, response);
         return response;
@@ -3455,11 +3519,22 @@ User's original request: "${message}"`;
           toolResult.content,
           toolResult.previousState
         );
+        const sink = {
+          appliedTools: [] as string[],
+          appliedWrites: [] as AppliedWriteRecord[],
+          verifiedConfirmations: [] as VerifiedConfirmation[],
+        };
+        this.recordAppliedOutcome(toolCall.name, toolCall.args, toolResult.content || '', toolResult.metadata, sink);
         const response: AgentResponse = {
           content: `${directToolMatch.response}\n\n**Result:**\n${toolResult.content}`,
           agentName: 'System',
           toolCalls: [toolCall],
-          metadata: { directMatch: true, toolExecuted: true },
+          metadata: {
+            directMatch: true,
+            toolExecuted: true,
+            ...(sink.verifiedConfirmations.length ? { verifiedConfirmations: sink.verifiedConfirmations } : {}),
+            ...(sink.appliedWrites.length ? { appliedWrites: sink.appliedWrites } : {}),
+          },
         };
         await this.updateContext(context, userInput, response);
         return response;
@@ -4854,6 +4929,14 @@ User's original request: "${message}"`;
       'generate_document',
       'export_project_document',
       'generate_stakeholder_report',
+      // Project artifacts (3.69.0) — durable authored work products.
+      'list_artifacts',
+      'read_artifact',
+      'create_artifact',
+      'edit_artifact',
+      'publish_artifact',
+      'extract_artifact_actions',
+      'create_artifact_tasks',
       // Scaffold tools
       'scaffold_project_comprehensive',
       'refine_scaffold',
@@ -5020,6 +5103,13 @@ DO NOT respond in English or any other language under any circumstances.`;
       intent?: TurnIntent;
       /** What this turn may change — see `atlasRuntime/turnPolicy.ts`. */
       mutationPolicy?: TurnMutationPolicy;
+      /**
+       * The capability-routing decision for this turn, already rendered
+       * (`atlasRuntime/capability.ts`). It tells the model WHAT the request is
+       * for — a durable work product, an edit, a publication — so it does not
+       * ask the user which internal page to use.
+       */
+      capability?: string;
       /** The conversation id — the scope of the assistant's working memory. */
       conversationId?: string;
     }
@@ -5151,6 +5241,7 @@ DO NOT respond in English or any other language under any circumstances.`;
         time,
         nextDays,
         currentPage: routingContext.currentPage || undefined,
+        capability: opts?.capability,
         liveData,
         situation: situation || undefined,
         assistantContext: assistantContext || undefined,

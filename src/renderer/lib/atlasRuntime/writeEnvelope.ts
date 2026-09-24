@@ -132,6 +132,46 @@ export interface WriteAuthorityCheck {
   rule?: 'register' | 'write-kind';
   /** One honest sentence naming what WAS authorised. */
   reason?: string;
+  /** True when the name-allowance admitted a write the register rule would refuse. */
+  admittedByName?: boolean;
+}
+
+/**
+ * Does the call's own target appear in the user's message?
+ *
+ * This is the half a message-derived envelope cannot know: `update_task` on a
+ * row the user QUOTED ("Mark \"E2E-UPDATE — Yfirfara teikningar\" as done") is
+ * authorised by the naming itself, even when the title contains a word that
+ * classifies as another register — "teikningar" pulls in the notebook register,
+ * and refusing a task update on that basis would be the envelope inventing a
+ * constraint the user did not state. A row the user named cannot be an
+ * expansion.
+ *
+ * Applies ONLY to writes on EXISTING rows. A CREATE is never "the row the user
+ * named": naming a row that exists implies a change to it, and the live
+ * incident this guard exists for is a close-shaped request reaching for
+ * `create_rfi` with the very title the user recited.
+ */
+function targetNamedByUser(args: Record<string, any> | undefined, rawUserMessage: string | undefined): boolean {
+  if (!rawUserMessage) return false;
+  const haystack = normaliseForName(rawUserMessage);
+  for (const key of ['targetName', 'title', 'name', 'subject', 'rfiNo', 'coNumber', 'refNo', 'packageNo']) {
+    const raw = (args ?? {})[key];
+    if (typeof raw !== 'string') continue;
+    const needle = normaliseForName(raw);
+    // Short strings ("X", "3") match half the language; require something that
+    // can only be a name.
+    if (needle.length >= 8 && haystack.includes(needle)) return true;
+  }
+  return false;
+}
+
+function normaliseForName(value: string): string {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/[\s\u00a0]+/g, ' ')
+    .replace(/[\u2010-\u2015-]/g, '-')
+    .trim();
 }
 
 /**
@@ -143,12 +183,15 @@ export interface WriteAuthorityCheck {
  */
 export function checkWriteAuthority(
   tool: string,
-  envelope: WriteAuthorityEnvelope | undefined
+  envelope: WriteAuthorityEnvelope | undefined,
+  args?: Record<string, any>,
+  rawUserMessage?: string
 ): WriteAuthorityCheck {
   if (!envelope || envelope.unrestricted) return { allowed: true };
   if (!tool || !isWriteOperationName(tool)) return { allowed: true };
 
   const groupKey = toolGroupKey(tool);
+  const kind = envelopeKindOf(tool);
 
   // A group key no register claims (alerts, output, the daily plan) is not a
   // register row, and refusing it would block capability the envelope never
@@ -156,6 +199,11 @@ export function checkWriteAuthority(
   // claimed set complete.
   const isRegisterTool = CLAIMED_GROUP_KEYS.has(groupKey);
   if (isRegisterTool && !envelope.groupKeys.has(groupKey)) {
+    if (kind !== 'create' && targetNamedByUser(args, rawUserMessage)) {
+      // The user named this row; its register is therefore within the request's
+      // authority whatever other words in the message classified as.
+      return { allowed: true, admittedByName: true };
+    }
     return {
       allowed: false,
       rule: 'register',
@@ -163,7 +211,6 @@ export function checkWriteAuthority(
     };
   }
 
-  const kind = envelopeKindOf(tool);
   if (isRegisterTool && kind && envelope.kinds.size === 1 && !envelope.kinds.has(kind)) {
     const asked = [...envelope.kinds][0];
     return {

@@ -44,6 +44,7 @@ import { KnowledgeBaseDocument } from '@/shared/types';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { AtlasSourceLinks } from '../ai/AtlasSourceLinks';
 import { VerifiedConfirmations, ClaimCorrection } from '../ai/VerifiedConfirmations';
+import { ArtifactEditPreview } from '../artifacts/ArtifactEditPreview';
 
 import { useAiConversationStore } from '../../store/useAiConversationStore';
 
@@ -68,6 +69,13 @@ interface EnhancedChatPanelProps {
   onScaffoldSessionCreated?: (sessionId: string, projectId: string) => void;
   /** Project ID for scaffold context */
   projectId?: string;
+  /**
+   * The work product open in the workspace, when one is (3.69.0). CONTEXT, not
+   * authority: it lets "move section 4 above section 3" edit what is on screen
+   * without naming it; it never authorises writing to a different document.
+   */
+  surfaceArtifactId?: string;
+  surfaceArtifactTitle?: string;
 }
 
 export function EnhancedChatPanel({
@@ -80,6 +88,8 @@ export function EnhancedChatPanel({
   onDocumentsChange,
   onScaffoldSessionCreated,
   projectId,
+  surfaceArtifactId,
+  surfaceArtifactTitle,
 }: EnhancedChatPanelProps) {
   const { t } = useTranslation(['notebook']);
   const conversationId = `nb_${knowledgeBaseId || 'default'}`;
@@ -1379,6 +1389,9 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
         conversationId: agentConversationId,
         projectId,
         knowledgeBaseId,
+        // Surface context: the work product open in the workspace, if any.
+        surfaceArtifactId,
+        surfaceArtifactTitle,
         signal: abortControllerRef.current.signal,
         // Single-brain: forceForeground is a no-op (one model handles everything).
         // Kept here for call-site compatibility; ignored in agentController.
@@ -1674,6 +1687,11 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                         response metadata a model cannot write to. */}
                     {message.role === 'assistant' && (
                       <VerifiedConfirmations confirmations={message.metadata?.verifiedConfirmations} />
+                    )}
+
+                    {/* A large artifact edit that was PROPOSED, not applied. */}
+                    {message.metadata?.artifactEditPreview && (
+                      <ArtifactEditPreview preview={message.metadata.artifactEditPreview} />
                     )}
 
                     {/* Display generated image if present */}

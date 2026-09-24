@@ -1,6 +1,10 @@
 // Auto-generated barrel for ts-rs bindings. Do not edit.
 export type { AIModelPerformance } from './AIModelPerformance';
 export type { AppSettings } from './AppSettings';
+export type { ArtifactDetail } from './ArtifactDetail';
+export type { ArtifactPublication } from './ArtifactPublication';
+export type { ArtifactRevision } from './ArtifactRevision';
+export type { ArtifactSummary } from './ArtifactSummary';
 export type { Asset } from './Asset';
 export type { AssistantAlias } from './AssistantAlias';
 export type { AssistantOpenLoop } from './AssistantOpenLoop';

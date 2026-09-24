@@ -15,6 +15,7 @@ import {
   INGEST_JOBS_CHANGED_EVENT,
 } from '../components/notebook/JobProgressPanel';
 import { EnhancedChatPanel } from '../components/notebook/EnhancedChatPanel';
+import { ArtifactWorkspace } from '../components/artifacts/ArtifactWorkspace';
 import { KBLoadIndicator } from '../components/notebook/KBLoadIndicator';
 import { DigestModal } from '../components/notebook/DigestModal';
 import { digestService } from '../lib/digestService';
@@ -91,7 +92,10 @@ export function Notebook() {
   const [templateQuery, setTemplateQuery] = useState<string>('');
   const [autoSendQuery, setAutoSendQuery] = useState<string>('');
   const [autoSendNonce, setAutoSendNonce] = useState<number>(0);
-  const [activeTab, setActiveTab] = useState<'guide' | 'studio' | 'results'>('guide');
+  const [activeTab, setActiveTab] = useState<'guide' | 'studio' | 'artifacts' | 'results'>('guide');
+  // The open work product, so the notebook chat knows WHICH document the user is in.
+  const [openArtifactId, setOpenArtifactId] = useState<string | undefined>(undefined);
+  const [openArtifactTitle, setOpenArtifactTitle] = useState<string | undefined>(undefined);
   const [showChat, setShowChat] = useState(true);
   const notebookResult = useNotebookResultStore((s) => s.result);
   const [ollamaHealthy, setOllamaHealthy] = useState<boolean | null>(null);
@@ -966,6 +970,19 @@ export function Notebook() {
             >
               {t('notebook:nbCreateTab')}
             </Button>
+            {/* Work products (3.69.0): durable, structured documents the user
+                and Atlas edit together. Project-scoped, so the tab renders the
+                linked project's library. */}
+            <Button
+              variant={activeTab === 'artifacts' ? 'secondary' : 'ghost'}
+              size="sm"
+              onClick={() => setActiveTab('artifacts')}
+              className="h-7 text-[10px] px-3 rounded-full font-medium gap-1"
+              data-testid="nb-artifacts-tab"
+            >
+              <FileText className="h-3 w-3" />
+              {t('notebook:artifactWorkspace')}
+            </Button>
             <Button
               variant={activeTab === 'results' ? 'secondary' : 'ghost'}
               size="sm"
@@ -1303,8 +1320,18 @@ export function Notebook() {
         <main className="flex-1 flex flex-col min-w-0 bg-background overflow-hidden relative border-r">
           {selectedKb ? (
             <div className="flex-1 flex flex-col min-h-0">
-              {/* Results tab: full-height panel with own scroll — breaks out of padded flow */}
-              {activeTab === 'results' ? (
+              {/* Work products: the artifact workspace. Project-scoped — a
+                  notebook linked to a project shows that project's documents. */}
+              {activeTab === 'artifacts' ? (
+                <ArtifactWorkspace
+                  projectId={linkedProjectIds[0]}
+                  knowledgeBaseId={selectedKb.id}
+                  onOpenArtifact={(detail) => {
+                    setOpenArtifactId(detail?.summary.id);
+                    setOpenArtifactTitle(detail?.summary.title);
+                  }}
+                />
+              ) : activeTab === 'results' ? (
                 <div className="flex-1 flex flex-col min-h-0 animate-in fade-in slide-in-from-bottom-4 duration-300">
                   {/* Compact title bar */}
                   <div className="px-6 pt-4 pb-3 border-b bg-muted/20 shrink-0">
@@ -1543,6 +1570,8 @@ export function Notebook() {
                   autoSendQuery={autoSendQuery}
                   autoSendNonce={autoSendNonce}
                   projectId={linkedProjectIds[0]}
+                  surfaceArtifactId={openArtifactId}
+                  surfaceArtifactTitle={openArtifactTitle}
                   onScaffoldSessionCreated={(sessionId, _projId) => {
                     // Open scaffold review when AI creates a scaffold session from chat
                     import('../lib/scaffoldSessionService').then(({ getSession }) => {
