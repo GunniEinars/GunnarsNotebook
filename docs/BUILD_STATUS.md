@@ -3,7 +3,7 @@
 **Build Date:** 2026-09-24
 **Version:** 3.67.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **2,703/2,703 across 154 files** (5 skipped) · Rust **162/162** (`cargo test --skip export_bindings --test-threads=1`, 6 ignored drills) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,293 standing `no-explicit-any` warnings) · **schema v39** · **migration + restore drills against a COPY of the live database** (v38 → v39 in place with every canonical count unchanged; backup round-trip 4/4, 0 rejected rows) · release build via `build.ps1` → `gunnars-notebook.exe` (24.8 MB) + NSIS installer `Gunnars Notebook_3.67.0_x64-setup.exe` · **native harness ✅, 24-scenario Atlas suite ✅, model-picker ✅, and the real Harpa acceptance ✅ against the built 3.67.0 binary and the live mailbox (read-only, cold start, no date given)**
+**Status:** ✅ TypeScript 0 errors · unit suite **2,710/2,710 across 154 files** (5 skipped) · Rust **163/163** (`cargo test --skip export_bindings --test-threads=1`, 6 ignored drills) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,298 standing `no-explicit-any` warnings) · **schema v39** · **migration + restore drills against a COPY of the live database** (v38 → v39 in place with every canonical count unchanged; backup round-trip 4/4, 0 rejected rows) · release build via `build.ps1` → `gunnars-notebook.exe` (24.8 MB) + NSIS installer `Gunnars Notebook_3.67.0_x64-setup.exe` · **native harness ✅, 24-scenario Atlas suite ✅, model-picker ✅, and the real Harpa acceptance ✅ against the built 3.67.0 binary and the live mailbox (read-only, cold start, no date given)**
 
 ---
 
@@ -65,6 +65,39 @@ Plus `GetDefaultFolder(6)`: Inbox only, no subfolders, no Archive.
 - **Outlook folder scope** — `-IncludeSubfolders` / `-IncludeArchive`, merged into ONE
   `(ms desc, entryId desc)` total order with the boundary tie group buffered whole. Verified live
   against the machine's Online Archive.
+
+### The review pass that landed with it
+
+A six-track review of the release's own diff found seventeen issues; all were fixed in the same
+release, with the gates re-run and the acceptance re-executed against the rebuilt binary:
+
+- **Privacy.** Test fixtures carried the live mailbox's real address (and the real patronymic in
+  three files). Fixtures are synthetic now; the live identity exists only in the local acceptance
+  harness's temp report.
+- **`resolve_open_loop` was invisible to `writePredicate`** — sandbox mode did not block it;
+  `resolve_` is a recognised write now, with the sandbox test extended.
+- **Follow-up writes were not recorded in `appliedTools`**, so a write that really applied while
+  composing an answer could be reported as fabricated.
+- **Read-back by identity, not by window.** `communication_search` gained an `externalIds` filter,
+  so a message found in a 730-day window can never render as "not yet on the record".
+- **Observed aliases require the token** (≥2 messages that NAME it), and the observed write passes
+  lifecycle authority.
+- **A person's `deferred`/`blocked` loop state survives re-analysis** (the `lci-2` re-arm used to
+  undo a deliberate hold).
+- **The reference clue works**: `entityRef` resolves to a matching label and gets a ledger pass.
+- **Waiting-loop names match by token** — "Jóhanna" no longer closes a wait on "Anna".
+- **Deliverable-linked loops reconcile** on `delivered`/`approved`/`cancelled`.
+- **One search policy**: `communications/providerSearch.ts` deleted (zero importers; it encoded
+  the 90-day one-shot policy the live failure disproved).
+- **One strict ISO-day parser**: `2026-02-31` is refused instead of silently searching from
+  3 March.
+- **The time budget is enforced inside a pass**; the focus is written only for a UNIQUE project;
+  waiting-loop resolution is cached per batch and reconciliation is scoped to projects whose
+  correspondence was analysed; two same-kind loops in one message stay two rows (the dedupe key
+  gained an excerpt discriminator).
+- **Aliases obey lifecycle authority**; dead surface removed (`forgetAlias`, `resolveAliases`,
+  `clearFocus`, `loadActiveLoops`, `__resetAssistantContextCache`, `OPEN_LOOP_STATES`, the barrel,
+  both unreachable delete commands).
 
 ### Acceptance against the built app
 

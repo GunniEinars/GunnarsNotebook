@@ -3,7 +3,7 @@
 **Version:** 3.67.0
 **Last Updated:** 2026-09-24
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · unit suite 2,703/2,703 across 154 files (5 skipped) · Rust 162/162 · `lint:ps1` 17 scripts clean · eslint 0 errors · schema v39 · release build 3.67.0 with the native smoke, the 24-scenario Atlas suite, the model-picker acceptance and the real Harpa acceptance all passing against the built binary
+**Build Readiness:** ✅ TypeScript 0 errors · unit suite 2,710/2,710 across 154 files (5 skipped) · Rust 163/163 · `lint:ps1` 17 scripts clean · eslint 0 errors · schema v39 · release build 3.67.0 with the native smoke, the 24-scenario Atlas suite, the model-picker acceptance and the real Harpa acceptance all passing against the built binary
 
 > **v3.67.0 (2026-09-24) — assistant memory, relationship intelligence, and real Outlook retrieval.**
 > The release that makes Atlas behave like a person who works on Gunnar's projects. It began with a
