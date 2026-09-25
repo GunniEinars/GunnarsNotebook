@@ -4561,3 +4561,105 @@ Flash and GPT-5.6-luna did not reliably author documents here. Details:
 30. The professional document format is app-owned (Verkís livery, pagination, escaping, `Óstaðfest`).
 31. One Atlas identity and one executor cover artifacts too — no second assistant, agent or memory.
 32. Frozen / Closed / unreadable policy applies to artifact writes exactly as to `create_rfi`.
+
+---
+
+## 3.70.0 — artifact structure normalization: every model's shape, one canonical document
+
+The release the independent review asked for. 3.69.1's limitation 11 was exact:
+*"Each model writes structure its own way, and new ways keep appearing. Every
+unread shape is REFUSED whole with its reason — nothing corrupts — but it costs
+the user a turn."* This release makes the app read what the models actually
+write, and spend at most ONE bounded model call on a shape no rule knows — with
+the application, never the model, deciding whether the result may be stored.
+
+**THE PIPELINE.** `lib/artifacts/modelInput.ts` (readers — the 3.69.1 rules,
+moved verbatim from `toolExecutor.ts` where the review said they belong, plus one
+live-derived rule) → `lib/artifacts/normalize.ts` (pure, deterministic,
+IDEMPOTENT entry points and a content fingerprint) → the strict `validateBlocks`
+(final authority, unchanged) → `lib/artifacts/repair.ts` (ONE optional repair
+when the failure is structural) → apply. Normalization may reorganise
+STRUCTURE; it may not change MEANING. Repair may fix representation; it may not
+invent content.
+
+- **Normalization is pure, deterministic and idempotent** — proved for seven
+  live variant shapes and for alias patches: feeding a successful output back in
+  yields identical blocks and classifies as `canonical_success`. It costs
+  0.178 ms on a 40-block live-variant document; the common path adds no model
+  call and no IPC.
+- **One path-addressed rule, derived from a live capture**: Gemini answered the
+  site-notes request with `{"op":"replace","path":"/blocks/3/text","value":"…"}`.
+  A path addresses by INDEX, which the app can resolve because it holds the
+  document — the resolved block keeps its own id, so the edit is targeted by
+  construction. Out-of-range or non-index paths stay unread.
+- **Repair is bounded and verified.** It runs only on a structural failure, once
+  (a failing call is never retried), with the model's structure fenced as DATA
+  — and the result is re-read by the same readers, re-validated by the same
+  validator, and rejected unless the CONTENT FINGERPRINT is unchanged (a
+  multiset of canonicalised leaf content: dropped or added words, substituted
+  words, changed numbers and flipped checkboxes are all caught; mere
+  re-wrapping and id assignment are not). Explicit Local never makes the call.
+- **Failure is classified, never silent**: `parse_error`,
+  `known_variant_normalized`, `canonical_success`, `schema_validation_error`,
+  `repair_attempted`, `repair_content_changed`, `repair_validation_failed`,
+  `repair_unavailable` — recorded in a bounded, CONTENT-FREE ring
+  (`window.__gnArtifactCompat`, plus `[ArtifactStructure]` log lines) carrying
+  counts, codes, provider identity and the model's key NAMES. Compatibility can
+  be learned without copying a single character of a document into a log.
+
+**LIVE EVIDENCE (release binary, database copy, the configured providers).**
+`.e2e-tauri/atlas-acceptance-artifacts.mjs --compat` ran the operation matrix —
+create (is/en), paragraph edit, section move, checklist, table column, existing-
+row link, action extraction, source-material update, publish — on three models:
+
+| arm | ops | normalization | repair | refuses | register writes | checks |
+|---|---|---|---|---|---|---|
+| Gemini 3.1 Flash-Lite (primary) | 10 | 7 | 0 | 2 | **0** | 20/20 |
+| Gemini 3.5 Flash (secondary) | 10 | 6 | 2 | 3 | **0** | 20/20 |
+| DeepSeek Direct (adversarial) | 10 | 3 | 1 | 3 | **0** | 20/20 |
+
+The repair path ran four times for real: one success, one refusal for content
+(the fingerprint's first live catch), one for a still-invalid result, two for an
+unparseable reply. **Nothing corrupt was ever stored.**
+
+**ONE REAL DEFECT FOUND BY THE LIVE RUN AND FIXED.** With a plan open, *"Bættu
+við opnu RFI sem tengist burðarveggi"* — attach the EXISTING RFI — routed to
+canonical records: the envelope authorised an RFI CREATE and refused the
+artifact edit, so an RFI titled "Staðfesting á burðarvegg" was invented and the
+requested link was refused. The create/update classifier cannot see that the
+object already exists ("bættu við" reads as CREATE either way). The router now
+recognises an EXISTING row named as such (`opnu`, `núverandi`, `þetta`, `sem
+tengist`, `existing`, `the open`) on an edit verb with a document open and routes
+it to `edit_artifact`, which turns the envelope to document scope and refuses the
+register write. The capability line also states it outright: link the EXISTING
+row by id — never create a register row to have something to link.
+
+**THE COMPATIBILITY HARNESS IS PERMANENT.** `--compat` scores structure, not
+prose, and treats three outcomes as honest: applied, refused with the contract
+sentence, or a clarifying question that changed nothing (DeepSeek asked *which*
+table, and on the checklist noticed the item would show work completed ahead of
+the demolition that precedes it — and asked instead of ticking it).
+
+**NATIVE, ON THE BUILT BINARY.** `artifact-journey.mjs` gained its Phase 1
+section and passes 66/66 across a restart: a known variant costs NO repair call;
+an unreadable-but-JSON structure is converted by EXACTLY one repair request
+(identified by its prompt across the whole turn) whose result is content-equal;
+a content-changing conversion creates nothing and says so; the telemetry ring
+carries the codes and no content. The 3.69.1 invariants re-proved on the same
+run: publish immutability (Document 01 byte-identical after later edits, a
+second publication and a restart), CAS, frozen refusals, live DOCX labels.
+
+**BACKUP/RESTORE now proves the artifact CHAIN, not counts.** The restore drill
+asserts each artifact's pointer, every revision's blocks/manifest/summary and
+every publication's label, revision, format, hash and path — identical across a
+round trip on a copy holding a real 2-artifact / 7-revision / 1-publication
+database produced by the live run (74 tables, 6,396 rows, 0 REJECTED).
+
+**Gates (3.70.0):** tsc 0 · unit **3,193 passed** (5 skipped, 184 files) · Rust
+**179 passed** (7 ignored drills, re-run against the copy) · eslint 0 errors ·
+`lint:ps1` clean · native: artifact journey 66/66, Atlas suite 28 scenarios /
+254 assertions, smoke passed · live: 60/60 across three providers · no repair
+ever changed content and no document operation ever wrote a register row.
+
+Report: `docs/ATLAS_3_70_BUILDER_REPORT.md` · contract:
+`docs/ATLAS_PHASE_1_ARTIFACT_NORMALIZATION_ACCEPTANCE.md`.

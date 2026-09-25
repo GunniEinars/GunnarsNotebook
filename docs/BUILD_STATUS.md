@@ -1,9 +1,49 @@
 # Build Status — Gunnars Notebook
 
 **Build Date:** 2026-09-25
-**Version:** 3.69.1
+**Version:** 3.70.0
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **3,145 passed across 182 files** (5 skipped) · Rust **179/179** (`cargo test --skip export_bindings --test-threads=1`, 7 ignored drills) · backup drill 4/4 on a copy holding a real artifact (6,373 rows, 0 rejected) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,576 standing `no-explicit-any` warnings) · schema **v40** · release build via `build.ps1` → `gunnars-notebook.exe` + NSIS installer `Gunnars Notebook_3.69.1_x64-setup.exe` · **native on the built 3.69.1 binary: artifact-journey 50/50 across a real restart, smoke, lifecycle-ui, Atlas suite 28 scenarios / 254 assertions, day-in-the-life — all passed** · **live journey (35 checks) with Gemini 3.1 Flash-Lite via OpenRouter 35/35 twice, Gemini 3.5 Flash 35/35** · DeepSweep 210 canonical findings, 0 requiring review (`docs/deepsweep-ledger-2026-09-25.csv`)
+**Status:** ✅ TypeScript 0 errors · unit suite **3,193 passed across 184 files** (5 skipped) · Rust **179/179** (`cargo test --skip export_bindings --test-threads=1`, 7 ignored drills) · backup/restore drill **4/4 + the artifact chain** on a copy holding a real 2-artifact / 7-revision / 1-publication database produced by the LIVE run (74 tables, 6,396 rows, 0 rejected) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,536 standing `no-explicit-any` warnings) · schema **v40** · release build via `build.ps1` → `gunnars-notebook.exe` + NSIS installer `Gunnars Notebook_3.70.0_x64-setup.exe` · **native on the built 3.70.0 binary: artifact-journey 66/66 across a real restart, Atlas suite 28 scenarios / 254 assertions, smoke — all passed** · **live structural-compatibility matrix across THREE providers, 20/20 checks each: Gemini 3.1 Flash-Lite (7 normalization / 0 repair), Gemini 3.5 Flash (6 / 2), DeepSeek Direct (3 / 1) — zero register writes, zero corrupt writes, one content-changing repair refused by the fingerprint** · DeepSweep unchanged from 3.69.1 (no new surface class)
+
+---
+
+## v3.70.0 (2026-09-25)
+
+# Artifact structure normalization: every model's shape, one canonical document
+
+The release the 3.69.1 review asked for (limitation 11: each model writes structure its own way, and every
+unread shape cost a turn). The pipeline is now: **readers** (`lib/artifacts/modelInput.ts` — the 3.69.1 rules
+moved verbatim out of `toolExecutor.ts`, plus one live-derived path-addressing rule) → **pure normalization**
+(`lib/artifacts/normalize.ts`, idempotent, with a content fingerprint) → the **strict validator** (unchanged,
+final authority) → **ONE bounded repair** (`lib/artifacts/repair.ts`) when the failure is structural → apply.
+
+- **Normalization is structure-only and idempotent** (seven live variant shapes + alias patches proved);
+  0.178 ms on a 40-block live-variant document; no model call on the common path.
+- **The repair model is verified, never trusted**: its output is re-read by the same readers, re-validated by
+  the same validator, and rejected unless the content fingerprint is unchanged (dropped/added/substituted
+  words, changed numbers and flipped checkboxes are refused; re-wrapping and re-segmentation are allowed).
+  One attempt, no retry, explicit Local never calls out, input capped at 24 kB.
+- **Classification and content-free telemetry**: `parse_error` / `canonical_success` /
+  `known_variant_normalized` / `schema_validation_error` / `repair_attempted` / `repair_content_changed` /
+  `repair_validation_failed` / `repair_unavailable`, recorded in a bounded ring (`window.__gnArtifactCompat`)
+  with counts, codes, provider identity and the model's key NAMES — never document content.
+- **A live-found defect fixed**: a document turn asking to attach an EXISTING RFI ("Bættu við opnu RFI sem
+  tengist burðarveggnum") created one instead — the classifier reads "bættu við" as CREATE either way. The
+  router now recognises an existing row named as such and routes to `edit_artifact`, which turns the envelope
+  to document scope and refuses the register write.
+- **Live matrix (built binary, database copy, real credentials)**: three providers, 10 operations each —
+  Gemini 3.1 Flash-Lite 20/20 (normalization 7, repair 0), Gemini 3.5 Flash 20/20 (6 / 2), DeepSeek Direct
+  20/20 (3 / 1). Zero register rows changed in 30 document operations; the repair path ran four times for
+  real, one success and three refusals, and **no repair ever changed content**.
+- **Backup/restore proves the chain**: the drill now asserts each artifact's current pointer, every revision's
+  blocks/manifest/summary and every publication's label, format, hash, bytes and path across a round trip.
+- **Native**: `artifact-journey.mjs` gained its Phase 1 section (known variant = no repair call; one repair
+  request exactly; content-changing conversion refused whole; telemetry readable and content-free) and passes
+  66/66 across a process restart.
+
+Contract: `docs/ATLAS_PHASE_1_ARTIFACT_NORMALIZATION_ACCEPTANCE.md` (written before implementation).
+Builder report: `docs/ATLAS_3_70_BUILDER_REPORT.md`. Verdict: implementation gates passed, handed to
+independent review.
 
 ---
 

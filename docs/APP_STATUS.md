@@ -1,9 +1,26 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.69.1
+**Version:** 3.70.0
 **Last Updated:** 2026-09-25
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · unit suite **3,145 passed across 182 files** (5 skipped) · Rust **179/179** (`cargo test --skip export_bindings --test-threads=1`, 7 ignored drills) · backup drill 4/4 on a copy holding a real artifact (6,373 rows, 0 rejected) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,576 standing `no-explicit-any` warnings) · schema **v40** · release build via `build.ps1` → `gunnars-notebook.exe` + NSIS installer `Gunnars Notebook_3.69.1_x64-setup.exe` · **native on the built 3.69.1 binary: artifact-journey 50/50 across a real restart, smoke, lifecycle-ui, Atlas suite 28 scenarios / 254 assertions, day-in-the-life — all passed** · **live journey (35 checks) with Gemini 3.1 Flash-Lite via OpenRouter 35/35 twice, Gemini 3.5 Flash 35/35** · DeepSweep 210 canonical findings, 0 requiring review (`docs/deepsweep-ledger-2026-09-25.csv`)
+**Build Readiness:** ✅ TypeScript 0 errors · unit suite **3,193 passed across 184 files** (5 skipped) · Rust **179/179** (`cargo test --skip export_bindings --test-threads=1`, 7 ignored drills) · backup/restore drill **4/4 + the artifact chain** on a copy holding a real 2-artifact / 7-revision / 1-publication database from the LIVE run (74 tables, 6,396 rows, 0 rejected) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,536 standing `no-explicit-any` warnings) · schema **v40** · release build via `build.ps1` → `gunnars-notebook.exe` + NSIS installer `Gunnars Notebook_3.70.0_x64-setup.exe` · **native on the built 3.70.0 binary: artifact-journey 66/66 across a real restart, Atlas suite 28 scenarios / 254 assertions, smoke — all passed** · **live structural-compatibility matrix across THREE providers, 20/20 checks each: Gemini 3.1 Flash-Lite (7 normalization / 0 repair), Gemini 3.5 Flash (6 / 2), DeepSeek Direct (3 / 1) — zero register writes, zero corrupt writes**
+
+> **v3.70.0 (2026-09-25) — artifact structure normalization: every model's shape, one canonical document.**
+> 3.69.1's remaining limitation was that each model writes document structure its own way, and an
+> unread shape was refused whole — nothing corrupted, but it cost a turn. The app now reads what
+> the models actually write through a pure, idempotent normalization layer (the 3.69.1 readers
+> moved beside the block model, plus a live-captured path-addressing rule), and spends at most ONE
+> bounded model call on a shape no rule knows — with the result re-read by the same readers,
+> re-validated by the same strict validator, and rejected unless a content fingerprint proves the
+> text is unchanged. Every outcome is classified (with counts, codes and provider identity in a
+> bounded, content-free ring) so compatibility can be learned without logging documents. Live
+> evidence on the built binary across three providers: 30 document operations, 16 used
+> deterministic normalization, 4 needed the one repair (1 applied, 3 refused), **zero register
+> rows changed, zero corrupt writes**. One real defect was found by the live run and fixed: a
+> document turn asking to attach an EXISTING RFI created one instead. Backup/restore now verifies
+> the artifact chain (pointer, every revision's content and manifest, every publication's label,
+> revision, hash and path). Details: `docs/ATLAS_3_70_BUILDER_REPORT.md`,
+> `docs/ATLAS_PHASE_1_ARTIFACT_NORMALIZATION_ACCEPTANCE.md`, `CLAUDE.md` → 3.70.0.
 
 > **v3.69.1 (2026-09-25) — the independent review of the project workspace.** 37 defects
 > found by reproducing 3.69.0's claims in the built app, with a live provider and a real-data

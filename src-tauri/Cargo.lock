@@ -1648,7 +1648,7 @@ dependencies = [
 
 [[package]]
 name = "gunnars-notebook"
-version = "3.69.1"
+version = "3.70.0"
 dependencies = [
  "aes-gcm",
  "async-trait",
