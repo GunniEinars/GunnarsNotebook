@@ -14,6 +14,8 @@
  *     authorised only a PROJECT create; "Publish this and update the task
  *     deadlines" refused the publish.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { classifyTurn } from '../lib/atlasRuntime';
 import { routeCapability, envelopeHintFor } from '../lib/atlasRuntime/capability';
@@ -316,7 +318,7 @@ describe('a bare confirmation carries the scope of the request it confirms (foun
   });
 
   it('is wired into the chat turn: only a RESTRICTED previous envelope is inherited, within a window', () => {
-    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../lib/agentController.ts'), 'utf8');
+    const src = readFileSync(join(__dirname, '../lib/agentController.ts'), 'utf8');
     const at = src.indexOf('let writeEnvelope = deriveWriteEnvelope(');
     expect(at).toBeGreaterThan(0);
     const block = src.slice(at, at + 1200);
