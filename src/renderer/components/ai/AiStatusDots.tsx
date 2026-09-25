@@ -9,8 +9,9 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { getCloudServiceSync, getCachedCloudTestResult, runCloudModelTest } from '../../lib/cloudProviderFactory';
+import { cloudEnabled } from '../../lib/aiRouting';
 
-type DotState = 'ok' | 'error' | 'checking';
+type DotState = 'ok' | 'error' | 'checking' | 'off';
 
 interface AiStatus {
   local: DotState;
@@ -24,6 +25,7 @@ const DOT_STYLES: Record<DotState, string> = {
   ok: 'bg-emerald-500',
   error: 'bg-red-500',
   checking: 'bg-amber-400 animate-pulse',
+  off: 'bg-muted-foreground/40',
 };
 
 const POLL_INTERVAL_MS = 60_000;
@@ -41,8 +43,12 @@ export function AiStatusDots() {
   const check = useCallback(async () => {
     setStatus((s) => ({ ...s, local: 'checking', cloud: 'checking', embeddings: 'checking' }));
 
+    // Explicit Local means the cloud is not used — not even for this health
+    // check. It used to send a real generation to the cloud provider every five
+    // minutes whenever a key was stored, whatever provider the user had chosen.
+    const cloudInUse = cloudEnabled();
     const svc = getCloudServiceSync();
-    const cloudConfigured = svc?.isConfigured() ?? false;
+    const cloudConfigured = cloudInUse && (svc?.isConfigured() ?? false);
     const cloudProvider = cloudConfigured ? svc.getProviderName() : undefined;
 
     const [localResult, ollamaResult] = await Promise.allSettled([
@@ -67,7 +73,7 @@ export function AiStatusDots() {
 
     setStatus({
       local: localOk ? 'ok' : 'error',
-      cloud: cloudOk ? 'ok' : 'error',
+      cloud: !cloudInUse ? 'off' : cloudOk ? 'ok' : 'error',
       embeddings: embeddingsOk ? 'ok' : 'error',
       localModel,
       cloudProvider,
@@ -80,7 +86,7 @@ export function AiStatusDots() {
     return () => clearInterval(id);
   }, [check]);
 
-  const allOk = status.local === 'ok' && status.cloud === 'ok' && status.embeddings === 'ok';
+  const allOk = status.local === 'ok' && (status.cloud === 'ok' || status.cloud === 'off') && status.embeddings === 'ok';
   const anyChecking =
     status.local === 'checking' || status.cloud === 'checking' || status.embeddings === 'checking';
 
@@ -90,6 +96,8 @@ export function AiStatusDots() {
       status:
         status.cloud === 'checking'
           ? t('ai:statusChecking')
+          : status.cloud === 'off'
+            ? t('ai:statusCloudOffLocal')
           : status.cloudProvider
             ? `${status.cloud === 'ok' ? t('ai:statusResponding') : t('ai:statusNotResponding')} (${status.cloudProvider})`
             : t('ai:statusNotConfigured'),

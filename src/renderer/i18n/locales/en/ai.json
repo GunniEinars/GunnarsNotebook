@@ -31,6 +31,7 @@
   "statusResponding": "Responding",
   "statusNotResponding": "Not responding — check model/key",
   "statusNotConfigured": "Not configured",
+  "statusCloudOffLocal": "Not used — Local mode is selected",
   "clickToOpenSettings": "Click to open Settings",
   "ariaAllSystemsOnline": "all systems online",
   "ariaChecking": "checking",

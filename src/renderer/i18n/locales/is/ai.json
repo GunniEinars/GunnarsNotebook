@@ -31,6 +31,7 @@
   "statusResponding": "Svarar",
   "statusNotResponding": "Svarar ekki — athugaðu líkan/lykil",
   "statusNotConfigured": "Ekki uppsett",
+  "statusCloudOffLocal": "Ekki notað — staðbundin stilling valin",
   "clickToOpenSettings": "Smelltu til að opna Stillingar",
   "ariaAllSystemsOnline": "öll kerfi tengd",
   "ariaChecking": "athuga",
