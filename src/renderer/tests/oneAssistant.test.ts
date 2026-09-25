@@ -234,6 +234,38 @@ describe('the Rust side does not keep a second executor', () => {
     expect(apiServer).toContain('notApplied');
   });
 
+  it('no Rust source defines or calls execute_crud_action any more', () => {
+    // The guard above looked at api_server.rs only, so the second executor
+    // survived for a whole release on the OTHER Catch-Up path: Yfirferð input
+    // over 50 KB goes to a background job in commands/settings.rs, which ran
+    // every action block through execute_crud_action — args.id on faith, no
+    // Frozen/Closed gate, no wasApplied. Scan the whole crate, not one file.
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of fs.readdirSync(dir)) {
+        const full = path.join(dir, name);
+        if (fs.statSync(full).isDirectory()) walk(full);
+        else if (name.endsWith('.rs')) {
+          const live = fs
+            .readFileSync(full, 'utf8')
+            .split('\n')
+            .filter((l) => /execute_crud_action\s*\(/.test(l) && !/^\s*\/\//.test(l));
+          if (live.length > 0) offenders.push(path.relative(RUST, full));
+        }
+      }
+    };
+    walk(RUST);
+    expect(offenders).toEqual([]);
+  });
+
+  it('the large Catch-Up background job routes its actions through the bridge', () => {
+    const settings = fs.readFileSync(path.join(RUST, 'commands', 'settings.rs'), 'utf8');
+    const job = settings.slice(settings.indexOf('async fn process_job_background'));
+    expect(job).toContain('renderer_bridge::execute_via_renderer');
+    expect(job).toContain('notApplied');
+    expect(job).toContain('entity_type_for_tool(tool_name)');
+  });
+
   it('Catch-Up still counts what it created', () => {
     // The old Rust executor returned a payload carrying its own "type"; the
     // renderer returns a ToolResult, which does not. Pushing that raw made

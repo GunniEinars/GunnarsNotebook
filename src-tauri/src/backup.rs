@@ -485,9 +485,8 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
     // their artifact had landed. Retry until a pass makes no progress — each
     // pass inserts at least one row or ends, so this terminates.
     if !deferred.is_empty() {
-        let mut still_failing: Vec<(String, String)> = Vec::new();
         let mut pending = deferred;
-        loop {
+        let still_failing: Vec<(String, String)> = loop {
             let before = pending.len();
             let mut next: Vec<(String, &Map<String, Value>)> = Vec::new();
             let mut errors: Vec<(String, String)> = Vec::new();
@@ -519,11 +518,10 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
                         entry.3 += 1;
                     }
                 }
-                still_failing = errors;
-                break;
+                break errors;
             }
             pending = next;
-        }
+        };
         // One example per table, so the log names the cause without repeating
         // the same message a thousand times.
         let mut seen: Vec<String> = Vec::new();

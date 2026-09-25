@@ -1001,7 +1001,7 @@ async fn handle_notebook_chat_completions(
 /// renderer returns a ToolResult, which does not — so the count has to come
 /// from the tool name. Anything unrecognised counts as "other" rather than
 /// silently landing in one of the three named buckets.
-fn entity_type_for_tool(tool: &str) -> &str {
+pub(crate) fn entity_type_for_tool(tool: &str) -> &str {
     match tool {
         t if t.ends_with("_task") || t == "create_tasks" || t == "update_tasks" => "task",
         t if t.ends_with("_event") => "event",
@@ -1568,7 +1568,7 @@ fn status_for_create_error(message: &str) -> StatusCode {
 /// `resolveTargetProject` (the renderer's resolver) checks a present
 /// `projectId` before it ever looks at `_projectName` — an injected id would
 /// silently win over a correct name.
-fn args_reference_a_project(args: &serde_json::Value) -> bool {
+pub(crate) fn args_reference_a_project(args: &serde_json::Value) -> bool {
     let non_empty = |key: &str| {
         args.get(key)
             .and_then(|v| v.as_str())

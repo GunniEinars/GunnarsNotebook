@@ -144,8 +144,7 @@ pub fn project_list() -> Result<Vec<Project>, String> {
 /// resolve to ANY project whose name merely contained that text, with no
 /// signal that a different project than the one named was the one written
 /// to. This function has no caller that wants a search/suggest behaviour —
-/// every call site (`api_server.rs`'s four direct routes,
-/// `settings.rs::execute_crud_action`'s three) wants "resolve this exact
+/// every call site (`api_server.rs`'s four direct routes) wants "resolve this exact
 /// reference, or fail," the same resolve-exactly-or-refuse contract
 /// `targetResolution.ts` established for every other write-target lookup in
 /// this codebase. Not registered as a Tauri command — nothing depends on
