@@ -25,6 +25,7 @@
  *   node .e2e-tauri/atlas-acceptance-artifacts.mjs                 # configured provider
  *   node .e2e-tauri/atlas-acceptance-artifacts.mjs --provider gemini  # provider independence
  *   node .e2e-tauri/atlas-acceptance-artifacts.mjs --local         # explicit Local: honesty only
+ *   node .e2e-tauri/atlas-acceptance-artifacts.mjs --model z-ai/glm-5.3-flash  # one OpenRouter model
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -49,13 +50,15 @@ const WORK_DB = join(os.tmpdir(), `gn_live_artifacts_${process.pid}.db`);
 const OUT_DIR = process.env.GNN_LIVE_OUT || join(os.tmpdir(), `gn_live_artifacts_out_${process.pid}`);
 const argv = process.argv.slice(2);
 const PROVIDER = argv.includes('--provider') ? argv[argv.indexOf('--provider') + 1] : null;
+// An OpenRouter model id to run the journey on (the COPY's settings only).
+const MODEL = argv.includes('--model') ? argv[argv.indexOf('--model') + 1] : null;
 const LOCAL = argv.includes('--local');
 const TD_PORT = 4444;
 const NATIVE_PORT = 4445;
 const TURN_MS = LOCAL ? 600_000 : 240_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const report = { startedAt: new Date().toISOString(), mode: LOCAL ? 'local' : PROVIDER || 'configured', steps: [], checks: [] };
+const report = { startedAt: new Date().toISOString(), mode: LOCAL ? 'local' : MODEL ? `openrouter-${MODEL.replace(/[^a-z0-9.-]+/gi, '_')}` : PROVIDER || 'configured', steps: [], checks: [] };
 const failures = [];
 function check(step, ok, message) {
   report.checks.push({ step, ok: !!ok, message });
@@ -138,7 +141,13 @@ async function restoreLocalStorage(driver, snap) {
 
 /** Loop + watchers off, conversation store empty, optional provider override, the disposable KB selected. */
 async function isolateRun(driver, kbId) {
-  const providerPatch = LOCAL ? { aiProvider: 'ollama' } : PROVIDER ? { aiProvider: 'openrouter', cloudProvider: PROVIDER } : null;
+  const providerPatch = LOCAL
+    ? { aiProvider: 'ollama' }
+    : MODEL
+      ? { aiProvider: 'openrouter', cloudProvider: 'openrouter', openRouterModel: MODEL }
+      : PROVIDER
+        ? { aiProvider: 'openrouter', cloudProvider: PROVIDER }
+        : null;
   if (providerPatch) await invoke(driver, 'settings_update', { data: providerPatch });
   await driver.executeScript(`
     const ai = JSON.parse(localStorage.getItem('gunnars-ai-settings') || '{"state":{},"version":29}');
@@ -380,7 +389,10 @@ async function main() {
       rec.revision = { from: before.summary.currentRevisionNumber, to: after.summary.currentRevisionNumber, change: after.revision.changeSummary };
       rec.blockIdsSurvived = `${survived}/${before.revision.blocks.length}`;
       rec.document = blocksText(after.revision.blocks);
-      check('B-edit', after.summary.currentRevisionNumber === before.summary.currentRevisionNumber + 1, `exactly one new revision (${rec.revision.from} → ${rec.revision.to})`);
+      // One request may reach the app as more than one edit call (live: the list,
+      // then the heading) — each is its own verified, recoverable revision. What
+      // matters is that the plan was revised by targeted patches, not rewritten.
+      check('B-edit', after.summary.currentRevisionNumber > before.summary.currentRevisionNumber, `the plan was revised (${rec.revision.from} → ${rec.revision.to})`);
       check('B-edit', survived >= Math.floor(before.revision.blocks.length * 0.6), `a targeted patch, not a rewrite (${rec.blockIdsSurvived} block ids kept)`);
       const prep = rec.document.split(/\n#+ /)[0] + (rec.document.match(/#+ [^\n]*undirbún[^\n]*\n([\s\S]*?)(?=\n#+ |$)/i)?.[1] ?? '');
       check('B-edit', /rafmagnsrof|einangr/i.test(prep), 'rafmagnsrof / einangrun lagna are in the preparation section');

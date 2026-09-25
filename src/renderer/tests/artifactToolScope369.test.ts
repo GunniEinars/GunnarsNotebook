@@ -303,6 +303,29 @@ describe('create_artifact reads the shape Gemini 3.1 Flash-Lite actually writes'
     expect(blocks[at - 1].text).toBe('Lykilatriði er að fá staðfestingu á burðarþoli gólfs vegna nýrrar línu.');
   });
 
+  it('an id in ROUND brackets never reaches the document (live, Gemini 3.5 Flash printed the project id in the DOCX)', async () => {
+    const res = await run(
+      'create_artifact',
+      {
+        title: 'Framkvæmdaáætlun',
+        artifactType: 'execution_plan',
+        blocks: [
+          { heading: 'Inngangur' },
+          { text: 'Áætlun fyrir verkefnið Framleiðslugólf (id: 64a26add-b577-4c27-a201-3548b0395045). Sjá RFI-031.' },
+          { text: 'Frágangur (sjá kafla 3) og úttekt (ID: óstaðfest).' },
+        ],
+      },
+      grounded
+    );
+    expect(res.metadata?.notApplied, res.content).toBeUndefined();
+    const blocks = revisions[revisions.length - 1].blocks as any[];
+    const prose = blocks.filter((b) => b.type === 'paragraph').map((b) => b.text);
+    expect(prose[0]).toBe('Áætlun fyrir verkefnið Framleiðslugólf. Sjá RFI-031.');
+    // Real bracketed text is content, not a marker.
+    expect(prose[1]).toBe('Frágangur (sjá kafla 3) og úttekt (ID: óstaðfest).');
+    expect(JSON.stringify(blocks)).not.toContain('64a26add');
+  });
+
   it('a LINK written without a type (live, build l) is a link to the row the model was shown', async () => {
     const res = await run(
       'create_artifact',
@@ -538,6 +561,43 @@ describe('"add a section at the end" as the model writes it (found live)', () =>
     expect(blocks.slice(0, 4).map((b) => b.id)).toEqual(['h1', 'p1', 'h2', 'p2']);
     expect(blocks[4]).toMatchObject({ type: 'heading', text: 'Frágangur og afhending' });
     expect(blocks.slice(5).map((b) => b.type)).toEqual(['paragraph', 'bullet_list']);
+  });
+
+  it('a move written as insert + delete re-uses the id; the insert gets a fresh one and the move lands (live, 3.5 Flash)', async () => {
+    const id = seedPlan();
+    const res = await run(
+      'edit_artifact',
+      {
+        id,
+        ops: [
+          { op: 'insert_blocks', afterId: 'h1', blocks: [{ id: 'p2', type: 'paragraph', text: 'Niðurrif hefst.' }] },
+          { op: 'delete_block', blockId: 'p2' },
+        ],
+      },
+      { projectId: ACTIVE }
+    );
+    expect(res.metadata?.notApplied, res.content).toBeUndefined();
+    const blocks = revisions[revisions.length - 1].blocks as any[];
+    expect(blocks.map((b) => b.text)).toEqual(['1. Undirbúningur', 'Niðurrif hefst.', 'Forvinna.', '2. Niðurrif']);
+  });
+
+  it('"insert_after" / "insert_before" with the anchor as blockId are insert_blocks (live, 3.5 Flash)', async () => {
+    const id = seedPlan();
+    const res = await run(
+      'edit_artifact',
+      {
+        id,
+        ops: [
+          { op: 'insert_after', blockId: 'p2', block: { type: 'paragraph', text: 'Aftast.' } },
+          { op: 'insert_before', blockId: 'h2', block: { type: 'paragraph', text: 'Á undan niðurrifi.' } },
+          { op: 'insert_before', blockId: 'h1', block: { type: 'paragraph', text: 'Fremst.' } },
+        ],
+      },
+      { projectId: ACTIVE }
+    );
+    expect(res.metadata?.notApplied, res.content).toBeUndefined();
+    const texts = (revisions[revisions.length - 1].blocks as any[]).map((b) => b.text);
+    expect(texts).toEqual(['Fremst.', '1. Undirbúningur', 'Forvinna.', 'Á undan niðurrifi.', '2. Niðurrif', 'Niðurrif hefst.', 'Aftast.']);
   });
 
   it('"add_block" is insert_blocks too; an explicit afterId: null still means the start', async () => {

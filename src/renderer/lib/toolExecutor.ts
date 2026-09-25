@@ -126,6 +126,7 @@ import {
   type ArtifactBlock,
   ARTIFACT_TYPES,
   isEntityType,
+  newBlockId,
   outlineOf,
   validateBlocks,
 } from './artifacts/blocks';
@@ -606,8 +607,10 @@ function canonicalBlocks(input: unknown): unknown[] {
  */
 // "[id:…]" (the bundle's own marker), or a typed marker a model writes from it
 // ("[task:uuid]", "[rfi:rfi_abc123]") — typed only when the value is id-shaped,
-// so "[note: TBD]" in real text is never touched.
-const INLINE_ID_MARKER = /\s*\[(?:id:\s*([^\]\s]+)|[a-z_]{2,24}:\s*([0-9a-f]{8}-[0-9a-f-]{4,}|[a-z]{2,6}_[0-9a-z-]{6,}))\s*\]/g;
+// so "[note: TBD]" in real text is never touched. Round brackets too, with an
+// id-shaped value only — live (Gemini 3.5 Flash): "…Framleiðslugólf (id: 64a2…)"
+// printed the project's id in the formal DOCX; "(sjá kafla 3)" is never touched.
+const INLINE_ID_MARKER = /\s*(?:\[(?:id:\s*([^\]\s]+)|[a-z_]{2,24}:\s*([0-9a-f]{8}-[0-9a-f-]{4,}|[a-z]{2,6}_[0-9a-z-]{6,}))\s*\]|\((?:id|ID|Id|[a-z_]{2,24}):\s*([0-9a-f]{8}-[0-9a-f-]{4,}|[a-z]{2,6}_[0-9a-z-]{6,})\s*\))/g;
 
 function liftInlineIdMarkers(blocks: ArtifactBlock[], knownRows: Map<string, string>): ArtifactBlock[] {
   const out: ArtifactBlock[] = [];
@@ -617,8 +620,8 @@ function liftInlineIdMarkers(blocks: ArtifactBlock[], knownRows: Map<string, str
   let counter = 0;
   const strip = (value: unknown, ids: string[]): string =>
     String(value ?? '')
-      .replace(INLINE_ID_MARKER, (_match, marked: string | undefined, typed: string | undefined) => {
-        const id = marked ?? typed;
+      .replace(INLINE_ID_MARKER, (_match, marked: string | undefined, typed: string | undefined, rounded: string | undefined) => {
+        const id = marked ?? typed ?? rounded;
         if (id) ids.push(id);
         return '';
       })
@@ -846,6 +849,17 @@ function canonicalOpShape(raw: unknown): any {
     // real ops that share a prefix (update_table, update_checklist_item) are
     // excluded above, so their own contracts still apply.
     canonical = 'replace_block';
+  } else if (/^(?:insert|add|append)_(?:after|below)$/.test(canonical)) {
+    // "insert_after" (live, Gemini 3.5 Flash) — the anchor arrives as blockId.
+    op.afterId = op.afterId ?? op.blockId ?? op.targetId;
+    delete op.blockId;
+    canonical = 'insert_blocks';
+  } else if (/^(?:insert|add)_(?:before|above)$/.test(canonical)) {
+    // Placed after the block BEFORE the anchor; resolved against the document
+    // in normalizeModelOps, which knows the order.
+    op.insertBefore = op.beforeId ?? op.blockId ?? op.targetId;
+    delete op.blockId;
+    canonical = 'insert_blocks';
   } else if (OP_ALIASES[canonical]) {
     canonical = OP_ALIASES[canonical];
   }
@@ -874,6 +888,16 @@ function normalizeModelOps(
     return { ok: false, message: 'The edit carried no operations. Nothing was changed.' };
   }
   const ops: ArtifactEditOp[] = [];
+  // Every id already in use across the WHOLE patch: the document's, and each one
+  // assigned to a block inserted by an earlier op. Generated ids restart their
+  // counter per call, so two inserts in one patch could collide with each other.
+  const taken = new Set(existing.map((b) => b.id));
+  const fresh = (blocks: ArtifactBlock[]): ArtifactBlock[] =>
+    blocks.map((b) => {
+      const out = taken.has(b.id) ? ({ ...b, id: newBlockId() } as ArtifactBlock) : b;
+      taken.add(out.id);
+      return out;
+    });
   for (const rawOp of value) {
     const op = canonicalOpShape(rawOp);
     if (!op || typeof op !== 'object' || typeof op.op !== 'string') {
@@ -903,6 +927,13 @@ function normalizeModelOps(
         op.blocks = canonicalBlocks(contentText);
       }
     }
+    if (op.op === 'insert_blocks' && typeof op.insertBefore === 'string') {
+      const at = existing.findIndex((b) => b.id === op.insertBefore);
+      if (at === -1) return { ok: false, message: `No block with id "${op.insertBefore}" exists. Nothing was changed.` };
+      op.afterId = at === 0 ? null : existing[at - 1].id;
+      normalized.afterId = op.afterId;
+    }
+    delete normalized.insertBefore;
     if (
       op.op === 'insert_blocks' &&
       op.afterId === undefined &&
@@ -921,6 +952,13 @@ function normalizeModelOps(
       const coerced = normalizeModelBlocks(op.blocks, knownRows);
       if (!coerced.ok) return { ok: false, message: coerced.message + ' Nothing was changed.' };
       normalized.blocks = coerced.blocks;
+      if (op.op === 'insert_blocks') {
+        // An INSERTED block is new; an id it carries that is already in use is
+        // the model's guess (live, Gemini 3.5 Flash: a move written as insert +
+        // delete re-used the moved block's id and the whole patch was refused).
+        // It gets a fresh id; the patch's own delete still removes the original.
+        normalized.blocks = fresh(normalized.blocks as ArtifactBlock[]);
+      }
     }
     if (op.op === 'replace_block' && op.block && typeof op.block === 'object') {
       // The replacement keeps the id it replaces; its shape is read like any
@@ -934,7 +972,7 @@ function normalizeModelOps(
       normalized.block = expanded.blocks[0];
       ops.push(normalized);
       if (expanded.blocks.length > 1) {
-        ops.push({ op: 'insert_blocks', afterId: op.blockId, blocks: expanded.blocks.slice(1) } as any);
+        ops.push({ op: 'insert_blocks', afterId: op.blockId, blocks: fresh(expanded.blocks.slice(1)) } as any);
       }
       continue;
     }
