@@ -346,6 +346,54 @@ describe('create_artifact reads the shape Gemini 3.1 Flash-Lite actually writes'
     expect(all).not.toContain('ed87aec0');
   });
 
+  it('several display-format blocks packed on ONE line are split, and their markers never stored (live, Flash-Lite)', async () => {
+    const id = seedArtifact(ACTIVE, 'Áætlun', [
+      { id: 'h1', type: 'heading', level: 1, text: '2. Niðurrif' },
+      { id: 'p1', type: 'paragraph', text: 'Niðurrif.' },
+    ]);
+    const res = await run(
+      'edit_artifact',
+      {
+        id,
+        ops: [
+          {
+            op: 'insert_blocks',
+            afterId: 'p1',
+            content:
+              '[blk_new_001] ## 2.1 Aðgerðir fyrir niðurrif [blk_new_002] Stefnt er að niðurrifi á föstudag. [blk_new_003] bullets: (item i1) Færa AC lagnir | (item i2) Skoðun á burðarvegg',
+          },
+        ],
+      },
+      { projectId: ACTIVE }
+    );
+    expect(res.metadata?.notApplied, res.content).toBeUndefined();
+    const blocks = revisions[revisions.length - 1].blocks as any[];
+    expect(blocks.slice(2).map((b) => b.type)).toEqual(['heading', 'paragraph', 'bullet_list']);
+    expect(blocks[2]).toMatchObject({ level: 2, text: '2.1 Aðgerðir fyrir niðurrif' });
+    expect(blocks[4].items.map((i: any) => i.text)).toEqual(['Færa AC lagnir', 'Skoðun á burðarvegg']);
+    expect(JSON.stringify(blocks)).not.toContain('blk_new_');
+  });
+
+  it('a heading whose text is under "value" is not empty (live, 3.5 Flash); the same row linked twice in a run is one link', async () => {
+    const res = await run(
+      'create_artifact',
+      {
+        title: 'Framkvæmdaáætlun',
+        artifactType: 'execution_plan',
+        blocks: [
+          { type: 'heading', level: 1, value: 'Undirbúningur' },
+          { text: 'Staðfesta burðarþol [id:rfi-active].' },
+          { type: 'entity_reference', entityType: 'rfi', entityId: 'rfi-active' },
+        ],
+      },
+      grounded
+    );
+    expect(res.metadata?.notApplied, res.content).toBeUndefined();
+    const blocks = revisions[revisions.length - 1].blocks as any[];
+    expect(blocks[0]).toMatchObject({ type: 'heading', text: 'Undirbúningur' });
+    expect(blocks.filter((b) => b.type === 'entity_reference')).toHaveLength(1);
+  });
+
   it('an id in ROUND brackets never reaches the document (live, Gemini 3.5 Flash printed the project id in the DOCX)', async () => {
     const res = await run(
       'create_artifact',

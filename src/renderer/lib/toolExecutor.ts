@@ -348,7 +348,21 @@ function plainText(value: string): string {
     .replace(/(^|[\s(—–-])\*(?!\s)([^*\n]+?)\*(?=[\s).,;:!?—–-]|$)/g, '$1$2');
 }
 
+/**
+ * The display format (renderBlocksForModel) is one block per line, each
+ * prefixed "[blk_…]". A model mirroring it sometimes packs several on ONE line
+ * (live, Flash-Lite: "[blk_new_001] # 2.1 … [blk_new_002] Nauðsynlegar …"), and
+ * the markers were stored as text. A block marker is a line break; the id it
+ * carried is the model's (a new block gets its own).
+ */
+function unmarkViewBlocks(text: string): string {
+  return String(text ?? '')
+    .replace(/\s*\[(?:blk|lnk)_[^\]\s]*\]\s*/g, '\n')
+    .replace(/^\n+/, '');
+}
+
 function blocksFromText(text: string): Record<string, any>[] {
+  text = unmarkViewBlocks(text);
   const out: Record<string, any>[] = [];
   let paragraph: string[] = [];
   let list: { type: string; items: string[] } | null = null;
@@ -375,6 +389,16 @@ function blocksFromText(text: string): Record<string, any>[] {
       flushList();
       out.push({ type: 'heading', level: Math.min(heading[1].length, 3), text: plainText(heading[2].trim()) });
       continue;
+    }
+    // A line in the display format is that block, not prose.
+    if (/^(?:bullets|numbered|checklist|table columns|callout\((?:info|warning|attention)\)):/i.test(line)) {
+      const view = parseModelView(line);
+      if (view) {
+        flushParagraph();
+        flushList();
+        out.push(view);
+        continue;
+      }
     }
     // A markdown rule is a divider, not a paragraph reading "---".
     if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(line)) {
@@ -498,8 +522,9 @@ const LIST_KEYS: Array<[string, string]> = [
 function canonicalBlocks(input: unknown): unknown[] {
   if (typeof input === 'string') {
     if (!input.trim()) return [];
-    const view = parseModelView(input);
-    return view ? [view] : blocksFromText(input);
+    const unmarked = unmarkViewBlocks(input);
+    const view = parseModelView(unmarked);
+    return view ? [view] : blocksFromText(unmarked);
   }
   if (!input || typeof input !== 'object' || Array.isArray(input)) return [input];
   const block: Record<string, any> = { ...(input as Record<string, unknown>) };
@@ -533,7 +558,7 @@ function canonicalBlocks(input: unknown): unknown[] {
   if (type === 'heading' || (!type && shorthandHeadingKey)) {
     const titleKey =
       type === 'heading'
-        ? ['text', 'heading', 'title', 'content'].find((key) => typeof block[key] === 'string' && block[key].trim())
+        ? ['text', 'heading', 'title', 'content', 'value'].find((key) => typeof block[key] === 'string' && block[key].trim())
         : shorthandHeadingKey;
     const title = titleKey ? String(block[titleKey]) : '';
     if (!type && shorthandHeadingKey === 'subheading') impliedLevel = 2;
@@ -598,8 +623,9 @@ function canonicalBlocks(input: unknown): unknown[] {
       type = 'entity_reference';
     } else {
       // Untyped text: read it as what it is — prose, a list, or both.
-      const text = textOf(block, ['text', 'content', 'body']);
-      if (text !== undefined) {
+      const raw = textOf(block, ['text', 'content', 'body', 'value']);
+      if (raw !== undefined) {
+        const text = unmarkViewBlocks(raw);
         const view = parseModelView(text);
         const read = view ? [view] : blocksFromText(text);
         // The block's own id stays on the first block read from it — a
@@ -789,10 +815,23 @@ function normalizeModelBlocks(
     return { type: 'entity_reference', id: nextId('blk'), entityType, entityId, ...(label ? { label } : {}) };
   };
 
-  const blocks = liftInlineIdMarkers(
+  const lifted = liftInlineIdMarkers(
     value.flatMap(canonicalBlocks).map(untypedLink).map(coerce) as ArtifactBlock[],
     knownRows
   );
+  // The same row linked twice in one run of links (a marker lifted from the
+  // prose AND the model's own link — live, "→ RFI-012" printed twice) is one link.
+  const runKeys = new Set<string>();
+  const blocks = lifted.filter((b) => {
+    if (b.type !== 'entity_reference') {
+      runKeys.clear();
+      return true;
+    }
+    const key = `${b.entityType}:${b.entityId}`;
+    if (runKeys.has(key)) return false;
+    runKeys.add(key);
+    return true;
+  });
   const issues = validateBlocks(blocks);
   if (issues.length > 0) {
     return { ok: false, message: `${issues[0].message}${issues.length > 1 ? ` (and ${issues.length - 1} more)` : ''}.` };
@@ -991,10 +1030,11 @@ function normalizeModelOps(
     const normalized: any = { ...op };
     // Content given as TEXT rather than as a block: a replacement keeps the
     // replaced block's own type; an insertion is read like any body.
-    const contentText = [op.content, op.text, op.new_content, op.value].find((v) => typeof v === 'string' && v.trim());
+    const rawContent = [op.content, op.text, op.new_content, op.value].find((v) => typeof v === 'string' && v.trim());
+    const contentText = typeof rawContent === 'string' ? unmarkViewBlocks(rawContent) : rawContent;
     if (op.op === 'replace_block' && (!op.block || typeof op.block === 'string')) {
       const current = existing.find((b) => b.id === op.blockId);
-      const source = typeof op.block === 'string' ? op.block : contentText;
+      const source = typeof op.block === 'string' ? unmarkViewBlocks(op.block) : contentText;
       const read = typeof source === 'string' ? parseModelView(source, current) : null;
       if (read) op.block = { ...read, id: op.blockId };
       else if (typeof source === 'string' && source.trim().includes('\n')) {
