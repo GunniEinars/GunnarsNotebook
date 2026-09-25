@@ -646,6 +646,25 @@ describe('edit operations as a real model names them (found live)', () => {
     expect((revisions[revisions.length - 1].blocks as any[]).map((b) => b.id).indexOf('p1')).toBeGreaterThan(2);
   });
 
+  it('"replace" whose target is the replacement block\'s own id is replace_block; an insert never anchors on its own block', async () => {
+    const seed = () =>
+      seedArtifact(ACTIVE, 'Áætlun', [
+        { id: 'h1', type: 'heading', level: 1, text: 'Undirbúningur' },
+        { id: 'p1', type: 'paragraph', text: 'Gamalt.' },
+        ...Array.from({ length: 8 }, (_, i) => ({ id: 'q' + i, type: 'paragraph', text: 'Málsgrein ' + i + '.' })),
+      ]);
+    let id = seed();
+    const res = await run('edit_artifact', { id, ops: [{ op: 'replace', block: { id: 'p1', type: 'paragraph', text: 'Nýtt.' } }] }, { projectId: ACTIVE });
+    expect(res.metadata?.notApplied, res.content).toBeUndefined();
+    expect((revisions[revisions.length - 1].blocks as any[]).find((b) => b.id === 'p1')?.text).toBe('Nýtt.');
+    // insert_after with no anchor: the new block's own id is not an anchor — it appends.
+    id = seed();
+    const ins = await run('edit_artifact', { id, ops: [{ op: 'insert_after', block: { id: 'brand_new', type: 'paragraph', text: 'Aftast.' } }] }, { projectId: ACTIVE });
+    expect(ins.metadata?.notApplied, ins.content).toBeUndefined();
+    const texts = (revisions[revisions.length - 1].blocks as any[]).map((b) => b.text);
+    expect(texts[texts.length - 1]).toBe('Aftast.');
+  });
+
   it('"edit_block" is replace_block (live, Flash-Lite: "Unknown operation edit_block")', async () => {
     const id = seedArtifact(ACTIVE, 'Áætlun', [
       { id: 'h1', type: 'heading', level: 1, text: 'Undirbúningur' },

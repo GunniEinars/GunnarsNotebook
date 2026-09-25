@@ -883,7 +883,12 @@ function canonicalOpShape(raw: unknown): any {
   const pick = (...values: unknown[]): string | undefined =>
     values.find((v): v is string => typeof v === 'string' && v.trim().length > 0);
   const ownBlock = pick(op.blockId, op.block_id, op.id);
-  const editTarget = pick(op.blockId, op.block_id, op.targetId, op.target_id, op.target, op.id);
+  // For a replace or delete, the replacement block's OWN id names the target
+  // when nothing else does (Gemini writes {"block": {"id": …}} for adds too).
+  const nestedId = op.block && typeof op.block === 'object' && !Array.isArray(op.block) ? op.block.id : undefined;
+  const editTarget = pick(op.blockId, op.block_id, op.targetId, op.target_id, op.target, op.id, nestedId);
+  // An insert's anchor never comes from its own block — that id is the NEW block.
+  const anchorTarget = pick(op.blockId, op.block_id, op.targetId, op.target_id, op.target, op.id);
   const sectionRef = pick(op.sectionHeadingId, op.headingId, op.sectionId, op.section_id, op.heading_id, op.section);
   const afterRef = pick(op.afterId, op.after, op.after_id, op.afterBlockId);
   const beforeRef = pick(op.beforeId, op.before, op.before_id, op.beforeBlockId);
@@ -902,12 +907,12 @@ function canonicalOpShape(raw: unknown): any {
     canonical = 'replace_block';
   } else if (/^(?:insert|add|append)_(?:after|below)$/.test(canonical)) {
     // "insert_after" (live, Gemini 3.5 Flash) — the anchor arrives as the block.
-    op.afterId = afterRef ?? editTarget;
+    op.afterId = afterRef ?? anchorTarget;
     canonical = 'insert_blocks';
   } else if (/^(?:insert|add)_(?:before|above)$/.test(canonical)) {
     // After the block BEFORE the anchor; resolved in normalizeModelOps, which
     // knows the order.
-    op.insertBefore = beforeRef ?? editTarget;
+    op.insertBefore = beforeRef ?? anchorTarget;
     canonical = 'insert_blocks';
   } else if (OP_ALIASES[canonical]) {
     canonical = OP_ALIASES[canonical];
