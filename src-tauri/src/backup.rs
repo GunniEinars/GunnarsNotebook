@@ -477,31 +477,52 @@ pub fn restore(conn: &Connection, data: &Value) -> Result<RestoreSummary, String
     // obligation that gets forgotten by the next caller, so `restore` fixes it
     // itself: retry the deferred rows once, by which time every parent has been
     // inserted. Anything that still fails is a genuine problem and is reported.
+    //
+    // ONE retry is not enough for a chain deeper than two. 3.69.1's drill, on a
+    // copy holding a real artifact, rejected every revision and publication:
+    // `artifact_publications` < `artifact_revisions` < `artifacts` < `projects`
+    // alphabetically, so on the single retry the revisions were tried before
+    // their artifact had landed. Retry until a pass makes no progress — each
+    // pass inserts at least one row or ends, so this terminates.
     if !deferred.is_empty() {
         let mut still_failing: Vec<(String, String)> = Vec::new();
-        for (table, obj) in deferred {
-            let columns = columns_of.get(&table).cloned().unwrap_or_default();
-            match insert_row(conn, &table, &columns, obj, &mut sum.ignored_columns) {
-                Ok(true) => {
-                    sum.inserted += 1;
-                    if let Some(e) = sum.tables.iter_mut().find(|(t, _, _, _)| *t == table) {
-                        e.1 += 1;
+        let mut pending = deferred;
+        loop {
+            let before = pending.len();
+            let mut next: Vec<(String, &Map<String, Value>)> = Vec::new();
+            let mut errors: Vec<(String, String)> = Vec::new();
+            for (table, obj) in pending {
+                let columns = columns_of.get(&table).cloned().unwrap_or_default();
+                match insert_row(conn, &table, &columns, obj, &mut sum.ignored_columns) {
+                    Ok(true) => {
+                        sum.inserted += 1;
+                        if let Some(e) = sum.tables.iter_mut().find(|(t, _, _, _)| *t == table) {
+                            e.1 += 1;
+                        }
                     }
-                }
-                Ok(false) => {
-                    sum.skipped += 1;
-                    if let Some(e) = sum.tables.iter_mut().find(|(t, _, _, _)| *t == table) {
-                        e.2 += 1;
+                    Ok(false) => {
+                        sum.skipped += 1;
+                        if let Some(e) = sum.tables.iter_mut().find(|(t, _, _, _)| *t == table) {
+                            e.2 += 1;
+                        }
                     }
-                }
-                Err(e) => {
-                    sum.failed += 1;
-                    if let Some(entry) = sum.tables.iter_mut().find(|(t, _, _, _)| *t == table) {
-                        entry.3 += 1;
+                    Err(e) => {
+                        errors.push((table.clone(), e));
+                        next.push((table, obj));
                     }
-                    still_failing.push((table.clone(), e));
                 }
             }
+            if next.is_empty() || next.len() == before {
+                for (table, _) in &next {
+                    sum.failed += 1;
+                    if let Some(entry) = sum.tables.iter_mut().find(|(t, _, _, _)| t == table) {
+                        entry.3 += 1;
+                    }
+                }
+                still_failing = errors;
+                break;
+            }
+            pending = next;
         }
         // One example per table, so the log names the cause without repeating
         // the same message a thousand times.
@@ -905,6 +926,43 @@ mod tests {
     /// there. `restore` must not depend on the caller remembering that, so it
     /// retries deferred rows itself. This asserts the retry works with foreign
     /// keys fully ON — a stronger condition than the real path.
+    /// Found by the 3.69.1 drill on a copy holding a real artifact: a chain
+    /// three deep, every child sorting BEFORE its parent, lost every revision
+    /// and publication on a single retry.
+    #[test]
+    fn a_three_level_chain_restores_whole() {
+        let src = migrated_db();
+        src.execute_batch(
+            "INSERT INTO projects (id,name,type,status,created_at,updated_at)
+               VALUES ('p1','Framleiðslugólf','general','active',1,1);
+             INSERT INTO artifacts (id,project_id,title,current_revision_id,created_at,updated_at)
+               VALUES ('a1','p1','Framkvæmdaáætlun','r2',1,1);
+             INSERT INTO artifact_revisions (id,artifact_id,revision_number,blocks_json,created_at)
+               VALUES ('r1','a1',1,'[]',1), ('r2','a1',2,'[]',2);
+             INSERT INTO artifact_publications (id,artifact_id,revision_id,revision_number,document_revision,format,created_at)
+               VALUES ('pub1','a1','r1',1,'01','docx',1);",
+        )
+        .unwrap();
+        let envelope = collect(&src).unwrap();
+        let keys: Vec<&String> = envelope["tables"].as_object().unwrap().keys().collect();
+        let pos = |name: &str| keys.iter().position(|k| *k == name).unwrap();
+        assert!(
+            pos("artifact_publications") < pos("artifact_revisions")
+                && pos("artifact_revisions") < pos("artifacts")
+                && pos("artifacts") < pos("projects"),
+            "fixture is pointless unless every child comes before its parent"
+        );
+
+        let dst = migrated_db();
+        dst.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let sum = restore(&dst, &envelope).unwrap();
+        assert_eq!(sum.failed, 0, "rejected rows: {:?}", sum.failures);
+        let count = |sql: &str| dst.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("SELECT COUNT(*) FROM artifact_revisions"), 2);
+        assert_eq!(count("SELECT COUNT(*) FROM artifact_publications"), 1);
+        assert_eq!(count("SELECT COUNT(*) FROM artifacts"), 1);
+    }
+
     #[test]
     fn a_child_row_restored_before_its_parent_still_lands() {
         let src = migrated_db();
