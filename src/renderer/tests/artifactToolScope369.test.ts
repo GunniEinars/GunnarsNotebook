@@ -403,6 +403,22 @@ describe('create_artifact reads the shape Gemini 3.1 Flash-Lite actually writes'
     expect(links.map((l) => [l.entityType, l.entityId])).toEqual([['rfi', 'rfi-active']]);
   });
 
+  it('an entity_reference with the row in `id` and no entityId is a link to that row (live, DeepSeek Direct)', async () => {
+    const res = await run(
+      'create_artifact',
+      {
+        title: 'Framkvæmdaáætlun',
+        artifactType: 'execution_plan',
+        blocks: [{ heading: 'Undirbúningur' }, { id: 'rfi-active', type: 'entity_reference', entityType: 'rfi' }],
+      },
+      grounded
+    );
+    expect(res.metadata?.notApplied, res.content).toBeUndefined();
+    const links = (revisions[revisions.length - 1].blocks as any[]).filter((b) => b.type === 'entity_reference');
+    expect(links.map((l) => [l.entityType, l.entityId])).toEqual([['rfi', 'rfi-active']]);
+    expect(links[0].id).not.toBe('rfi-active');
+  });
+
   it('an untyped block pointing at a row the model was NOT shown stays refused', async () => {
     for (const block of [{ id: 'rfi-other' }, { id: 'no-such-row' }]) {
       const before = revisions.length;

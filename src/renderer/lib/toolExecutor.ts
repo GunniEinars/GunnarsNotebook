@@ -769,10 +769,13 @@ function normalizeModelBlocks(
   // refused with its reason.
   // A link sent back under another type name ("link", "reference" — live,
   // Gemini 3.5 Flash) is read by the same rule as an untyped one.
-  const LINK_TYPE_NAMES = new Set(['link', 'entity_link', 'entity', 'reference', 'ref', 'row']);
+  // So is an entity_reference with no entityId whose `id` names the row (live,
+  // DeepSeek Direct: "links no entity id"); a well-formed link passes untouched.
+  const LINK_TYPE_NAMES = new Set(['link', 'entity_link', 'entity', 'reference', 'ref', 'row', 'entity_reference']);
   const untypedLink = (input: any): any => {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
     if (typeof input.type === 'string' && !LINK_TYPE_NAMES.has(input.type.trim().toLowerCase())) return input;
+    if (input.type === 'entity_reference' && typeof input.entityId === 'string' && input.entityId.trim()) return input;
     const candidates = [input.entityId, input.entity_id, input.ref, input.rowId, input.id].filter(
       (v): v is string => typeof v === 'string' && v.trim().length > 0
     );
