@@ -88,6 +88,33 @@ eslint 0 errors · `lint:ps1` 17 clean · v40 migration drill on a COPY of the r
 native Atlas suite 28 scenarios / 254 assertions / 0 failures on the built binary · DeepSweep 1,530 findings, 0
 requiring review.
 
+### 3.69.0 hardening after release (2026-09-24 → 2026-09-25)
+
+Found by the native artifact journey and the live-provider acceptance (Gemini 3.1 Flash-Lite, then
+`google/gemini-3.5-flash`) on successive builds, each fixed at the boundary it crossed:
+
+- **Publications are immutable** — a published revision cannot be rewritten, revision writes are
+  compare-and-swap, and a publication is one transaction.
+- **The model path delivers its response** — `processMessageStream` only RETURNED it while both chat
+  surfaces read yields, so the verified confirmation, the large-edit preview and the sources never
+  reached the live chat. The tools now read what a real model writes (natural block shapes, a
+  replacement taking the id of the block it replaces, a typeless link to a row the turn showed,
+  ids in round brackets, `insert_after`/`insert_before`, colliding inserted ids in one patch).
+- **Claims, the write envelope and routing** are scoped to what they are about.
+- **Restore retries deferred rows until a pass inserts nothing.** The artifact chain is three deep
+  with every child sorting before its parent, so the single retry rejected every revision and
+  publication; drill on a copy: 6,372 rows, 0 rejected. Guard: `a_three_level_chain_restores_whole`.
+- **Explicit Local no longer calls the cloud** for the header status dot.
+- **Two Windows-1252 writes recovered** — `agentController.ts`, and §6 of
+  `docs/ATLAS_ARTIFACT_ARCHITECTURE.md` (em-dashes stored as `0x97`, `→` lost as `?`), caught by
+  `sourceEncoding.test.ts`.
+- New native harnesses: `.e2e-tauri/artifact-journey.mjs` (fake model, isolated DB, real restart) and
+  `.e2e-tauri/atlas-acceptance-artifacts.mjs` (live provider on a neutralised COPY, `--model <id>`).
+
+Gates re-run at `331d44a` + the encoding fix (Linux, no native harness): tsc 0 · unit suite
+**3,122 passed across 181 files** (15 skipped) · eslint 0 errors. The native suites and the release
+build were not re-run in that pass.
+
 Details: `CLAUDE.md` → 3.69.0 · architecture: `docs/ATLAS_ARTIFACT_ARCHITECTURE.md`.
 
 ---
