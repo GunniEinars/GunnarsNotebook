@@ -1,9 +1,37 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-09-24
-**Version:** 3.69.0
+**Build Date:** 2026-09-25
+**Version:** 3.69.1
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **2,941 passed across 171 files** (5 skipped) · Rust **171/171** (`cargo test --skip export_bindings --test-threads=1`, 7 ignored drills including the v40 real-database migration drill, run separately against a COPY) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,376 standing `no-explicit-any` warnings) · schema **v40** · release build via `build.ps1` → `gunnars-notebook.exe` + NSIS installer `Gunnars Notebook_3.69.0_x64-setup.exe` · **native on the built 3.69.0 binary: Atlas suite 28 scenarios / 254 assertions, 0 failures — including Parts 26-29, the verified-confirmation styling, the write-authority fan-out guard, the artifact workspace with a real branded DOCX publish, and create-the-missing-tasks convergence** · DeepSweep 1,530 canonical findings, 0 requiring review (`docs/deepsweep-ledger-2026-09-24-atlas-workspace.csv`)
+**Status:** ✅ TypeScript 0 errors · unit suite **3,145 passed across 182 files** (5 skipped) · Rust **179/179** (`cargo test --skip export_bindings --test-threads=1`, 7 ignored drills) · backup drill 4/4 on a copy holding a real artifact (6,373 rows, 0 rejected) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,576 standing `no-explicit-any` warnings) · schema **v40** · release build via `build.ps1` → `gunnars-notebook.exe` + NSIS installer `Gunnars Notebook_3.69.1_x64-setup.exe` · **native on the built 3.69.1 binary: artifact-journey 50/50 across a real restart, smoke, lifecycle-ui, Atlas suite 28 scenarios / 254 assertions, day-in-the-life — all passed** · **live journey (35 checks) with Gemini 3.1 Flash-Lite via OpenRouter 35/35 twice, Gemini 3.5 Flash 35/35** · DeepSweep 210 canonical findings, 0 requiring review (`docs/deepsweep-ledger-2026-09-25.csv`)
+
+---
+
+## v3.69.1 (2026-09-25)
+
+# The independent review of the project workspace — reproduce in the built app, then fix
+
+3.69.0 treated its own report as proven. An independent review (Claude Opus 5.5) reproduced
+each claim — in unit harnesses against the real modules, in the BUILT binary through WebDriver,
+with a LIVE provider writing the content, and in a restore drill against real data — and found
+**37 defects**, every one fixed with a regression test that fails against the old code. Full
+record: `docs/ATLAS_PROJECT_WORKSPACE_OPUS_REVIEW.md`. Verdict: **CERTIFIED WITH LIMITATIONS**.
+
+- **Critical:** a published revision was rewritten by the next keystroke; the editor overwrote
+  Atlas's newer revision (no compare-and-swap); on every document turn the write envelope was
+  unrestricted (site notes + "update the plan" changed task rows live); a backup restore lost
+  every artifact revision and publication (found only by the real-data drill).
+- **The model path never delivered its response** to the live chat (verified lines, the
+  large-edit preview, sources); publication was four calls, not a transaction; grounding was
+  built after the model wrote; `agentController.ts` shipped in Windows-1252.
+- **Found only by a live model:** a bare "yes" created an RFI alongside tasks; an internal id
+  printed in the DOCX; a plan's descriptive sentences offered as tasks; a small edit deleting a
+  whole chapter; and ~20 ways real models write structure (all read now, or refused whole).
+- **Model evidence:** Gemini 3.1 Flash-Lite via OpenRouter is the tested primary; Gemini 3.5
+  Flash passes too at ~6× cost; DeepSeek Direct, GLM 5.3 Flash and GPT-5.6-luna did not
+  reliably author documents here.
+
+Details: `CLAUDE.md` → 3.69.1 · the review document above.
 
 ---
 

@@ -4719,3 +4719,192 @@ unreadable project policy applies to artifact writes.
 **Gates (3.69.0):** tsc 0 · unit suite green (see BUILD_STATUS for the count) ·
 Rust artifacts tests + the real-database v40 migration drill · native Atlas
 suite with Parts 26-29 · `lint:ps1` clean · release build on the built binary.
+
+---
+
+## 3.69.1 — the independent review of the project workspace: what 3.69.0 claimed, and what the built app did
+
+3.69.0 shipped with green gates and a report that treated its own claims as proven. An independent
+review (inspect the diff, reproduce each claim, try to falsify each guarantee, drive the BUILT
+binary) found the architecture sound and the invariants 16–32 correct in intent — and a set of
+defects each of which had passed every gate. Full record: [docs/ATLAS_PROJECT_WORKSPACE_OPUS_REVIEW.md](docs/ATLAS_PROJECT_WORKSPACE_OPUS_REVIEW.md).
+The lessons that generalise are below; the rest is in the review.
+
+### The model path never delivered its response to the chat
+
+`processMessageStream` is read by both chat surfaces with `for await`, which sees YIELDED values
+only — never a generator's `return`. Every fast path yielded its final `AgentResponse`; the model
+path (every turn that reaches a model) only returned it. So the app-verified confirmation of a
+model-driven write (invariant 23), the large-edit preview card, the Notebook's scaffold hand-off
+and the answer's `sources` never reached the live chat — only the history that a later remount
+reads. Native Part 26 passed because "Create a task called …" takes the CRUD fast path, which
+yields. **A test must reach the path it certifies**: `artifact-journey.mjs` now asserts the
+`[data-verified]` line of a MODEL-driven create renders live, and `artifactPreviewDelivery369`
+fails on any response-returning exit of `processMessageStream` that does not yield it first.
+
+### The large-edit preview was unreachable, and its own text was a false claim
+
+`edit_artifact` put the proposal on `metadata.artifactEditPreview`; nothing copied it from the
+tool result onto the response (`latestArtifactEditPreview` now does), so no card ever rendered —
+while the answer told the user to "review the proposal and confirm it". The result text printed
+the patch's past-tense `changeSummary` ("Removed paragraph; …") for a change that had not
+happened, so the claim check correctly corrected it with "no tool ran". A proposal now says what
+it WOULD do from the app's counts (`describeProposedEdit`) and ends with the `wasApplied()`
+contract sentence. **App-generated text in a not-applied result must never contain a
+completed-change sentence.**
+
+### A quoted title is a name, not a claim
+
+A document titled "Langt skjal (breytt)" — or „Breytt framkvæmdaáætlun“ — put "breytt" (changed)
+into every message that quoted it, and the claim check corrected a proposal that changed nothing.
+`detectChangeClaims` matches on the sentence with short single-line quoted spans neutralised
+(`neutraliseQuotedNames`) and records the ORIGINAL sentence, so a reference inside a quoted title
+still anchors the claim. A verb outside the quotes is still caught.
+
+### Source encoding
+
+3.69.0's `agentController.ts` was written through an ANSI encoder (CP1252): every Icelandic
+character in a string or regex became one stray byte, esbuild turned each into U+FFFD, and the
+built app shipped `(Reyni aftur � sk�jam�delinu.)`, a broken Icelandic error regex and a prompt
+telling the model the user writes "(�slenska)". `tsc` and every test passed, because Node read the
+same bytes the same wrong way in the code and in the assertion. Recovered from 3.68.1 byte-exact;
+`sourceEncoding.test.ts` now fails on any non-UTF-8 source, directive, locale, Rust or harness file
+— the `lint:ps1` rule, applied to the code. **Never write a source file through `Set-Content` or
+`Out-File` without `-Encoding utf8`.**
+
+### Claim evidence, write authority and history — scoped to what they are about
+
+- Every applied write was added to the evidence twice, once without references — and a
+  reference-less record clears any claim of its family, so a write to RFI-030 vouched for "I
+  updated RFI-031". Evidence is recorded once, with references; `create_artifact` no longer clears
+  "Task created"; the reference parser no longer reads "útgáfa 01" as `TGÁFA-001` (ASCII `\b`
+  again); "Yes. Revision 01 is ready." answering "was it published?" is now an affirmation claim.
+- The envelope matched references by substring ("RFI-031" authorised RFI-310…319), refused the risk
+  half of a compound request, wrote an explicit id pointing at ANOTHER project's RFI-031, and
+  WIDENED on "…but don't change any tasks". Row identity is a whole-reference match; a reference
+  held by two projects is refused; a prohibition narrows.
+- The rolling history SUMMARY was built from every entry, so a `claim_correction` came back to the
+  model inside `[Earlier conversation summary: …]`. Compression summarises `historyForModel` only.
+
+### The artifact domain
+
+- **A published revision was rewritten by the next keystroke** (autosave updated the current
+  revision in place, and the current revision WAS the published one). Autosave on a published
+  revision now appends a working revision; the published one is immutable.
+- **No compare-and-swap**: an editor holding revision 1 autosaved over Atlas's revision 2 — Atlas's
+  edit gone, and history claiming it happened. Every write carries `baseRevisionId`; Rust refuses a
+  stale base; the workspace shows a conflict with "load latest" / "keep mine", and a clean editor
+  adopts the new revision.
+- **Publishing was not a transaction**: the file, the document row, the publication record and the
+  status were four calls — a failure part-way left an orphan file or a publication pointing at
+  nothing, and a same-titled artifact overwrote another's formal document. `artifact_publish_commit`
+  does all four as one unit with file compensation; failure injection at every stage leaves nothing.
+- `artifact_set_status('published')` let a status claim a publication that never happened.
+- The grounding the report called "project knowledge" was built AFTER the model had written, and
+  the manifest listed rows the model never saw. The bundle is now built before inference, shown to
+  the model, and the manifest records exactly what was shown.
+- An unresolved link printed its raw id in the formal document; it prints a label or a marker.
+- DOCX (rendered in Word): a chapter whose content lived in its subsections printed "Ekkert skráð í
+  þennan kafla." — a false "nothing recorded" on a contract document — and table text sat flush on
+  the rules. `RenderSection.empty` is hierarchical; tables have cell margins.
+- `create_artifact` / `edit_artifact` are no longer advertised to the local 4B: authoring a
+  professional document is a long structured write it cannot do reliably. On hybrid an authoring
+  turn routes to cloud; an explicit Local choice stays local and is told the limitation honestly.
+
+### What only the live provider found
+
+Everything above passed the fake-model suite, and so did everything below — because a scripted
+model writes exactly the shapes the app expects. These appeared only when Gemini 3.1 Flash-Lite
+(invariant 11's model) wrote the content, and each was captured byte-for-byte from the provider
+exchange before it was fixed. **Run a live turn before certifying anything a model writes.**
+
+- **Every document turn's write envelope was UNRESTRICTED.** Registers were read from the words
+  of the whole message, and on a document turn those words are CONTENT — "a plan for changes",
+  "use what we know from the project", pasted site notes — so every artifact request read as a
+  compound request, and compound widens. Live, unconfirmed site notes + "update the plan" ran
+  `update_task` (a status and two owners); "add a section" published the formal document; a
+  publish turn created a second artifact. The router now hands the envelope a document turn's
+  `documentOps` (only the create / edit / publish the request asked for) and `canonicalAsks`
+  (registers an INSTRUCTION clause explicitly asks to change — its own write verb, not about the
+  document, not a pasted list line). A document turn is never unrestricted, and pasted material is
+  not the user naming a row. "…and update the task deadlines" still authorises tasks.
+  **Compare register rows by content, not by count** — an in-place status/owner change does not
+  move a row count, which is how the first version of the live harness missed this.
+- **The documented model's natural block shapes were refused whole.** `{"heading":…}`,
+  `{"list":[…]}`, a heading carrying its section body as `"content":"- a\n- b"`, `level:"7"`,
+  `[id:…]` copied into prose. `canonicalBlocks` reads them (a section is heading + body, dash
+  lines a list), clamps levels, and turns a marker for a row the model was SHOWN into an entity
+  link — any other id is dropped, never printed. My own first reader kept a section's heading and
+  dropped its body: a plan created "successfully" as three empty headings. **A normaliser must
+  never drop content; test that every body word arrives.**
+- **An edit turn could not name the blocks it edits.** It was shown no block id, and a model that
+  called `read_artifact` stopped there. The open document (its own project only) is now shown
+  with its ids, `read_artifact` continues the turn, and the DISPLAY format a model mirrors back
+  (`{"type":"update_block","content":"bullets: (item itm_1) … | …"}`) is read, keeping item and
+  row ids. The patch is still validated whole against real ids.
+- **The model's own edit vocabulary, and its brackets.** `replace_list`/`update_paragraph`,
+  `add_block`, a single `block`, an insert with no anchor (placed at the very TOP when the user
+  said "aftast"), a replacement carrying its own id, a link written as `{id: <row uuid>}` —
+  all read now; the real ops sharing a prefix (`update_table`) keep their contracts, and an
+  untyped link is read only for a row the model was shown. Generated block ids restarted
+  their counter per call, so two inserts in one patch collided with EACH OTHER and the app
+  refused its own ids — one set of taken ids now spans the whole patch. An id in ROUND
+  brackets ("(id: 64a2…)") was printed in a formal DOCX; it is read like the square form.
+  A model mirroring the display format packed several "[blk_…]" blocks onto one line and the
+  markers were stored in the plan — a block marker is a line break now. Op field names are read
+  PER operation: a move's "target" is its destination, so it is never read as the block to move.
+  The tasks preview offered descriptive sentences as actions — an Icelandic verb stem matched its
+  own past participle ("skráðum verkþáttum" = recorded tasks); only the imperative "-ðu" counts
+  after a stem now. A reply whose action JSON had one stray `]` lost the whole turn; `balanceJsonBrackets`
+  repairs STRUCTURE only (never string content, never invents), and only when parsing failed.
+  The display reader's heading pattern ran across lines and swallowed a section body into its
+  title — the view format is one line per block.
+- **A three-block edit deleted a whole chapter silently.** An emptied section was removed with
+  its description; `assessEditSize` now previews any edit that removes a heading, naming it.
+- **The same version could be published as 01 and again as 02.** `publish_commit_in` refuses a
+  revision that already has a publication.
+- **A bare "yes" was unrestricted.** "Já, búðu þau til." after a tasks request names no register,
+  so it widened — and the model created an RFI alongside the tasks. A confirmation now inherits
+  the previous turn's RESTRICTED envelope (`isBareConfirmation` / `inheritEnvelope`, same
+  conversation, 30 min); "yes" after a question is unchanged, and a "yes" that adds its own ask
+  is judged on its own words. A tasks-from-document turn is now told the open document's id,
+  and with a document open "búðu til verkefnin" is the document's tasks, not projects.
+- **A backup restore lost every artifact revision.** Found only by the drill on a copy holding
+  a real artifact: `restore` retried foreign-key rows ONCE, and the artifact chain is three deep
+  with every child sorting before its parent, so every revision and publication was rejected — a
+  recovery would have restored each document as an empty shell. The retry now repeats until a
+  pass inserts nothing (`a_three_level_chain_restores_whole`). **Run the drill against real data
+  after adding any table with a foreign key.**
+- **Honest refusals were corrected as fabrications** — "ekkert skjal hefur verið stofnað".
+  Negation is clause-scoped now; "…fann ekki RFI-031 svo ég stofnaði nýja" is still caught.
+- **Explicit Local still called the cloud**: the header status dots ran a real cloud generation
+  every five minutes whenever a key was stored. Skipped in Local mode; the dot says why.
+- **With the Atlas panel open the document editor had 0 px of width** (native Part 28). Below
+  640 px the outline hides and the drawer overlays.
+- **`openai/gpt-5.6-luna` (OpenRouter) writes no action blocks at all** — the app answers
+  honestly that nothing was created, but that model cannot author a document here. A model
+  limitation, recorded, not worked around.
+
+### Harnesses
+
+`artifact-journey.mjs` (fake model, isolated DB, a real process restart) covers grounding and
+provenance, project isolation, frozen-project refusal, the stale-editor conflict, the large-edit
+preview (render / dismiss / apply / stale / frozen-after-proposal), publication immutability, 01
+and 02 coexisting, tasks exactly-once, and the reopen after restart. `atlas-acceptance-artifacts.mjs`
+runs the brief's live journey against a COPY of the real database with the user's configured
+provider (credentials never leave the webview; outbound neutralised; the profile's localStorage
+snapshotted and restored). Both restore the WebView2 profile they borrow — `atlas-e2e.mjs` still
+does not (recorded).
+
+**Gates (3.69.1):** tsc 0 · 3,145 unit tests (5 skipped) · Rust 179/179 (7 ignored
+drills) · backup drill 4/4 on a copy holding a real artifact (6,373 rows, 0 rejected) · eslint
+0 errors · `lint:ps1` 17 clean · DeepSweep 210 canonical, 0 requiring review · native on the
+built 3.69.1 binary: artifact-journey 50/50 across a restart, smoke, lifecycle-ui, atlas-e2e
+28 scenarios / 254 assertions, day-in-the-life — all passed · live journey (35 checks) with
+Gemini 3.1 Flash-Lite via OpenRouter 35/35 twice and Gemini 3.5 Flash 35/35 · explicit Local
+created nothing and made no cloud call · live database byte-identical before and after.
+
+**Model evidence (this workload, not a benchmark):** Flash-Lite via OpenRouter on paid credit
+is the tested primary; Gemini 3.5 Flash passes too at ~6× the cost; DeepSeek Direct, GLM 5.3
+Flash and GPT-5.6-luna did not reliably author documents here. Details:
+`docs/ATLAS_PROJECT_WORKSPACE_OPUS_REVIEW.md` → *Cloud model guidance*.

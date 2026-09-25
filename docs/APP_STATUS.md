@@ -1,9 +1,16 @@
 # App Status — Gunnars Notebook
 
-**Version:** 3.69.0
-**Last Updated:** 2026-09-24
+**Version:** 3.69.1
+**Last Updated:** 2026-09-25
 **Build Target:** x86_64-pc-windows-gnu (MSYS2 MinGW64)
-**Build Readiness:** ✅ TypeScript 0 errors · unit suite **2,941 passed across 171 files** (5 skipped) · Rust **171/171** (`cargo test --skip export_bindings --test-threads=1`, 7 ignored drills incl. the v40 real-database migration drill run against a COPY) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,376 standing `no-explicit-any` warnings) · schema **v40** · release build via `build.ps1` → `gunnars-notebook.exe` + NSIS installer `Gunnars Notebook_3.69.0_x64-setup.exe` · **native on the built 3.69.0 binary: Atlas suite 28 scenarios / 254 assertions / 0 failures (Parts 26-29 new: verified-confirmation styling, write-authority fan-out guard, artifact workspace with a real branded DOCX publish, task-extraction convergence)** · DeepSweep 1,530 canonical findings, 0 requiring review
+**Build Readiness:** ✅ TypeScript 0 errors · unit suite **3,145 passed across 182 files** (5 skipped) · Rust **179/179** (`cargo test --skip export_bindings --test-threads=1`, 7 ignored drills) · backup drill 4/4 on a copy holding a real artifact (6,373 rows, 0 rejected) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,576 standing `no-explicit-any` warnings) · schema **v40** · release build via `build.ps1` → `gunnars-notebook.exe` + NSIS installer `Gunnars Notebook_3.69.1_x64-setup.exe` · **native on the built 3.69.1 binary: artifact-journey 50/50 across a real restart, smoke, lifecycle-ui, Atlas suite 28 scenarios / 254 assertions, day-in-the-life — all passed** · **live journey (35 checks) with Gemini 3.1 Flash-Lite via OpenRouter 35/35 twice, Gemini 3.5 Flash 35/35** · DeepSweep 210 canonical findings, 0 requiring review (`docs/deepsweep-ledger-2026-09-25.csv`)
+
+> **v3.69.1 (2026-09-25) — the independent review of the project workspace.** 37 defects
+> found by reproducing 3.69.0's claims in the built app, with a live provider and a real-data
+> restore drill — among them a published revision rewritten by autosave, an unrestricted
+> write envelope on document turns, a backup that lost artifact revisions, and an internal id
+> in the formal DOCX — all fixed with regression tests. CERTIFIED WITH LIMITATIONS. Details:
+> `docs/ATLAS_PROJECT_WORKSPACE_OPUS_REVIEW.md`, `docs/BUILD_STATUS.md`, `CLAUDE.md` → 3.69.1.
 
 > **v3.69.0 (2026-09-24) — the Atlas project workspace: the user describes the outcome; Atlas routes the capability.**
 > New in this release: durable STRUCTURED work products (execution plans, meeting minutes, risk
