@@ -1,0 +1,635 @@
+/**
+ * Native artifact journey (3.69.1) — the gaps the 3.69.0 report admitted, and
+ * the defects the independent review found, exercised against the BUILT app.
+ *
+ * Same chain as atlas-e2e.mjs (tauri-driver → msedgedriver → the release exe)
+ * with only the MODEL replaced by the deterministic fake server. One isolated
+ * database, TWO application sessions: session 2 is a genuine process restart on
+ * the same file, not a page reload.
+ *
+ *   Session 1
+ *     1  global chat: "Búðu til framkvæmdaáætlun fyrir <project>" lands in the
+ *        NAMED project; the model was shown the project's records before it
+ *        wrote; the stored sources are exactly what it was shown
+ *     2  an unresolvable project name creates nothing anywhere
+ *     3  a FROZEN project: create refused; its document can be READ; editing /
+ *        publishing it by title from global chat (no project in scope) refused
+ *     4  the workspace never overwrites an edit it did not show: typing on top
+ *        of a document that moved (CAS refusal) → conflict banner, revision 2
+ *        intact; "load latest" shows it; a clean editor adopts a new revision
+ *     5  large-edit preview through the real chat card: renders, changes nothing;
+ *        dismiss changes nothing; apply appends exactly one revision; a stale
+ *        preview and a preview on a project frozen after it was proposed are
+ *        both refused at apply time
+ *     6  publication: 01 through the real button; typing afterwards APPENDS a
+ *        working revision and never rewrites the published one (file bytes,
+ *        hash and revision all unchanged); 02 coexists with 01
+ *     7  tasks from the document: exactly-once, in the artifact's project
+ *   Session 2 (restart, same database)
+ *     8  the artifact reopens from the Notebook with its content, history,
+ *        publications and labelled sources; links render labels, never ids
+ *     9  the frozen project is still refused
+ *
+ * Run: node .e2e-tauri/artifact-journey.mjs   (needs a fresh release build)
+ */
+import { spawn, execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, rmSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import os from 'node:os';
+import seleniumPkg from 'selenium-webdriver';
+import JSZip from 'jszip';
+
+const { Builder, Capabilities, By, until, Key } = seleniumPkg;
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = join(HERE, '..');
+const TAG = '[artifact-journey]';
+const MSEDGEDRIVER = join(HERE, 'driver', 'msedgedriver.exe');
+const APP_EXE = join(REPO, 'src-tauri', 'target', 'x86_64-pc-windows-gnu', 'release', 'gunnars-notebook.exe');
+const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH || join(os.homedir(), '.cargo', 'bin', 'tauri-driver.exe');
+const TEMP_DB = join(os.tmpdir(), `gn_e2e_artifact_journey_${process.pid}.db`);
+const TD_PORT = 4444;
+const NATIVE_PORT = 4445;
+const FAKE_MODEL_PORT = 18080;
+const FAKE_MODEL_BASE = `http://127.0.0.1:${FAKE_MODEL_PORT}`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const failures = [];
+let assertions = 0;
+const timings = {};
+function check(step, condition, message) {
+  assertions += 1;
+  if (condition) console.log(`${TAG}   ✓ ${step}: ${message}`);
+  else {
+    failures.push(`[${step}] ${message}`);
+    console.error(`${TAG}   ❌ ${step}: ${message}`);
+  }
+  return !!condition;
+}
+
+function preflight() {
+  const missing = [];
+  if (!existsSync(MSEDGEDRIVER)) missing.push(`msedgedriver: ${MSEDGEDRIVER}`);
+  if (!existsSync(APP_EXE)) missing.push(`app exe: ${APP_EXE} (run build.ps1 first)`);
+  if (!existsSync(TAURI_DRIVER)) missing.push(`tauri-driver: ${TAURI_DRIVER}`);
+  if (missing.length) {
+    console.error(`${TAG} Missing prerequisites:\n  - ${missing.join('\n  - ')}`);
+    process.exit(2);
+  }
+  try {
+    const driverVer = execSync(`"${MSEDGEDRIVER}" --version`, { encoding: 'utf8' }).match(/(\d+)\.\d+\.\d+\.\d+/)?.[1];
+    const wv2Dir = 'C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application';
+    const runtimeVer = existsSync(wv2Dir)
+      ? readdirSync(wv2Dir).map((d) => d.match(/^(\d+)\.\d+\.\d+\.\d+$/)?.[1]).filter(Boolean).sort((a, b) => Number(b) - Number(a))[0]
+      : null;
+    if (driverVer && runtimeVer && driverVer !== runtimeVer) {
+      console.error(`${TAG} msedgedriver ${driverVer} vs WebView2 runtime ${runtimeVer} — major mismatch.`);
+      process.exit(2);
+    }
+  } catch (err) {
+    console.warn(`${TAG} could not verify driver/runtime versions: ${err.message}`);
+  }
+}
+
+async function invoke(driver, cmd, args) {
+  const res = await driver.executeAsyncScript(
+    `const cb = arguments[arguments.length - 1];
+     const t = window.__TAURI__;
+     const inv = (t && t.core && t.core.invoke) || (t && t.invoke) ||
+                 (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke);
+     if (!inv) { cb({ __e2e_error: 'no Tauri invoke bridge on window' }); return; }
+     Promise.resolve(inv(arguments[0], arguments[1]))
+       .then((r) => cb({ ok: r }))
+       .catch((e) => cb({ __e2e_error: String(e) }));`,
+    cmd, args,
+  );
+  if (res && res.__e2e_error) throw new Error(`invoke(${cmd}) failed: ${res.__e2e_error}`);
+  return res.ok;
+}
+
+async function fakeQueue(...responses) {
+  await fetch(`${FAKE_MODEL_BASE}/__test__/queue`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ responses }),
+  });
+}
+async function fakeReset() { await fetch(`${FAKE_MODEL_BASE}/__test__/reset`, { method: 'POST' }); }
+async function fakeRequests() { return (await (await fetch(`${FAKE_MODEL_BASE}/__test__/requests`)).json()).requests; }
+const action = (name, args) => '```action\n' + JSON.stringify({ name, args }) + '\n```';
+
+async function startSession() {
+  const td = spawn(TAURI_DRIVER, ['--port', String(TD_PORT), '--native-port', String(NATIVE_PORT), '--native-driver', MSEDGEDRIVER], {
+    env: { ...process.env, GUNNARS_DB_PATH: TEMP_DB, GNN_LLAMA_BASE_URL: FAKE_MODEL_BASE },
+    stdio: ['ignore', 'inherit', 'inherit'],
+  });
+  await sleep(2500);
+  const caps = new Capabilities();
+  caps.set('tauri:options', { application: APP_EXE });
+  caps.setBrowserName('wry');
+  const t0 = Date.now();
+  const driver = await new Builder().withCapabilities(caps).usingServer(`http://127.0.0.1:${TD_PORT}`).build();
+  await driver.wait(async () => {
+    try { return await driver.executeScript("const r=document.getElementById('root');return !!r && r.innerText.trim().length>0;"); }
+    catch { return false; }
+  }, 60000, 'app UI did not mount within 60s');
+  timings.bootMs = Date.now() - t0;
+  return { driver, td };
+}
+async function endSession(session) {
+  try { if (session?.driver) await session.driver.quit(); } catch {}
+  try { session?.td?.kill(); } catch {}
+  await sleep(3000);
+}
+
+async function setLifecycle(driver, id, lifecycle) {
+  const row = await invoke(driver, 'project_lifecycle_set', { id, lifecycle, changedBy: 'e2e', note: 'e2e' });
+  if (row?.lifecycle !== lifecycle) throw new Error(`lifecycle ${lifecycle} did not take on ${id}`);
+}
+
+/**
+ * The release exe runs on the app's REAL WebView2 profile, so its localStorage
+ * is the user's. Snapshot every key before the first write and put them back
+ * before the last session quits — a harness must leave no trace there.
+ */
+async function snapshotLocalStorage(driver) {
+  return driver.executeScript('const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); o[k] = localStorage.getItem(k); } return o;');
+}
+async function restoreLocalStorage(driver, snap) {
+  await driver.executeScript('localStorage.clear(); for (const [k, v] of Object.entries(arguments[0])) localStorage.setItem(k, v);', snap);
+}
+
+/**
+ * The Settings UI's two owners, written to agree, and PROVEN to have taken.
+ * The autonomous loop and both Outlook watchers are switched OFF for the run: a
+ * background cycle would consume the fake model's queued replies out of order,
+ * and the inbox watcher would read the real mailbox into the disposable DB.
+ */
+async function useCloudFake(driver) {
+  const provider = { aiProvider: 'openrouter', cloudProvider: 'openai-compatible' };
+  await invoke(driver, 'settings_update', { data: provider });
+  await driver.executeScript(`
+    const raw = localStorage.getItem('gunnars-ai-settings');
+    const parsed = raw ? JSON.parse(raw) : { state: {}, version: 29 };
+    Object.assign(parsed.state, ${JSON.stringify(provider)});
+    parsed.state.customEndpointUrl = ${JSON.stringify(FAKE_MODEL_BASE + '/v1')};
+    parsed.state.customEndpointApiKey = 'e2e-fake-key';
+    parsed.state.customEndpointModel = 'fake-deterministic-model';
+    parsed.state.autonomousAgentEnabled = false;
+    parsed.state.inboxWatchEnabled = false;
+    parsed.state.calendarWatchEnabled = false;
+    localStorage.setItem('gunnars-ai-settings', JSON.stringify(parsed));
+    localStorage.removeItem('kb-selection');`);
+  await driver.navigate().refresh();
+  await driver.wait(async () => {
+    try { return await driver.executeScript("const r=document.getElementById('root');return !!r && r.innerText.trim().length>0;"); }
+    catch { return false; }
+  }, 60000, 'app did not remount after switching to cloud');
+  const s = await driver.executeScript("return (JSON.parse(localStorage.getItem('gunnars-ai-settings')||'{}').state)||{};");
+  if (s.aiProvider !== 'openrouter' || !s.customEndpointUrl) throw new Error(`cloud switch did not take: ${JSON.stringify(s)}`);
+}
+
+async function go(driver, hash, readyXpath) {
+  await driver.executeScript(`window.location.hash = ${JSON.stringify(hash)};`);
+  if (readyXpath) await driver.wait(until.elementLocated(By.xpath(readyXpath)), 20000, `${hash} did not render`);
+  else await sleep(1200);
+}
+const projectReady = (name) => `//h1[contains(text(), ${JSON.stringify(name)})]`;
+
+async function openAtlas(driver) {
+  const btn = await driver.wait(until.elementLocated(By.xpath("//button[contains(., 'Atlas')]")), 15000, 'Atlas toggle not found');
+  if ((await btn.getAttribute('aria-expanded')) !== 'true') await btn.click();
+  const ta = await driver.wait(until.elementLocated(By.css('textarea')), 10000);
+  await driver.wait(until.elementIsVisible(ta), 10000);
+}
+
+/** The global chat's textarea — the first one outside the artifact editor (atlas-e2e's rule). */
+async function chatTextarea(driver) {
+  const areas = await driver.findElements(By.css('textarea'));
+  for (const a of areas) {
+    const inEditor = await driver.executeScript("return !!arguments[0].closest('[data-testid=\"artifact-workspace\"]');", a);
+    if (!inEditor) return a;
+  }
+  throw new Error('no chat textarea');
+}
+
+async function chat(driver, text, timeoutMs = 45000) {
+  const ta = await chatTextarea(driver);
+  await driver.executeScript('arguments[0].scrollIntoView({block:"center"}); arguments[0].focus();', ta);
+  await ta.sendKeys(Key.chord(Key.CONTROL, 'a'));
+  await ta.sendKeys(Key.DELETE);
+  await ta.sendKeys(text);
+  const t0 = Date.now();
+  await ta.sendKeys(Key.ENTER);
+  await driver.wait(async () => (await ta.getAttribute('disabled')) !== null, 5000, 'chat did not start');
+  await driver.wait(async () => (await ta.getAttribute('disabled')) === null, timeoutMs, 'chat turn did not finish');
+  return Date.now() - t0;
+}
+
+/** The newest assistant bubble in the global chat — what the user actually read. */
+async function lastAnswer(driver) {
+  return driver.executeScript(`
+    const nodes = [...document.querySelectorAll('div.justify-start')];
+    return nodes.length ? nodes[nodes.length - 1].innerText : '';`);
+}
+
+async function openWorkspaceArtifact(driver, artifactId) {
+  await go(driver, '#/notebook');
+  await driver.wait(until.elementLocated(By.css('[data-testid="nb-artifacts-tab"]')), 15000, 'no Notebook artifacts tab');
+  await driver.executeScript(`document.querySelector('[data-testid="nb-artifacts-tab"]').click();`);
+  const row = await driver.wait(until.elementLocated(By.css(`[data-testid="artifact-list-item"][data-artifact-id="${artifactId}"]`)), 15000,
+    `artifact ${artifactId} not listed in the workspace`);
+  await driver.executeScript('arguments[0].click()', row);
+  await driver.wait(until.elementLocated(By.css('[data-testid="artifact-back"]')), 10000, 'the artifact did not open');
+  await sleep(600);
+}
+
+async function typeIntoFirstParagraph(driver, text) {
+  await driver.executeScript(
+    `const t = document.querySelector('[data-testid="artifact-block"][data-block-type="paragraph"] textarea');
+     const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+     setter.call(t, arguments[0]);
+     t.dispatchEvent(new Event('input', { bubbles: true }));`, text);
+}
+
+const sha = (buf) => createHash('sha256').update(buf).digest('hex');
+
+/**
+ * GUNNARS_DB_PATH isolates the DATABASE only: a publication's file is written to
+ * the app-data library folder, which is the user's real one. Remove the folders
+ * of the notebooks THIS run created — by id, never anything else — so a test
+ * leaves no document behind in the user's library.
+ */
+function removeLibraryFolders(kbIds, tag) {
+  const root = join(process.env.APPDATA || '', 'com.gunnar.notebook', 'library');
+  for (const id of kbIds) {
+    if (!/^[0-9a-f-]{36}$/i.test(String(id))) continue;
+    const dir = join(root, id);
+    if (existsSync(dir)) { rmSync(dir, { recursive: true, force: true }); console.log(`${tag} removed test library folder ${id}`); }
+  }
+}
+
+
+// ════════════════════════════════════════════════════════════════════════════
+async function main() {
+  preflight();
+  for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) { try { rmSync(f); } catch {} }
+  const fake = spawn(process.execPath, [join(HERE, 'fake-model-server.mjs'), String(FAKE_MODEL_PORT)], { stdio: ['ignore', 'inherit', 'inherit'] });
+  await sleep(500);
+
+  let session = null;
+  let profileSnapshot = null;
+  const ids = {};
+  try {
+    // ═══════════════════════════ SESSION 1 ═══════════════════════════════════
+    session = await startSession();
+    let driver = session.driver;
+    profileSnapshot = await snapshotLocalStorage(driver);
+    await useCloudFake(driver);
+
+    const P = await invoke(driver, 'project_create', { data: { name: 'E2E Journey — Framleiðslugólf', status: 'active' } });
+    const P2 = await invoke(driver, 'project_create', { data: { name: 'E2E Journey — Annað verkefni', status: 'active' } });
+    const PF = await invoke(driver, 'project_create', { data: { name: 'E2E Journey — Frosið', status: 'active' } });
+    await setLifecycle(driver, PF.id, 'frozen');
+    const kb = await invoke(driver, 'knowledgebase_create', { data: { name: 'E2E Journey KB', description: 'e2e' } });
+    ids.kbs = [kb.id];
+    await invoke(driver, 'project_link_knowledge_base', { projectId: P.id, knowledgeBaseId: kb.id });
+    const rfi = await invoke(driver, 'rfi_create', {
+      data: { projectId: P.id, rfiNo: 'RFI-031', subject: 'Undirstöður við lyftugryfju', question: 'Staðfestið járnbendingu við lyftugryfju', status: 'under_review' },
+    });
+    const decoy = await invoke(driver, 'rfi_create', {
+      data: { projectId: P2.id, rfiNo: 'RFI-031', subject: 'DECOY brúarstöpull', question: 'Annað verkefni', status: 'under_review' },
+    });
+    await invoke(driver, 'task_create', { data: { projectId: P.id, title: 'Rafmagnsrof í sal 2', status: 'todo' } });
+    const frozenDoc = await invoke(driver, 'artifact_create', {
+      data: { projectId: PF.id, title: 'Frosin áætlun', artifactType: 'execution_plan',
+        blocks: [{ id: 'h', type: 'heading', level: 1, text: 'Frosin áætlun' }, { id: 'p', type: 'paragraph', text: 'Óbreytt.' }] },
+    });
+    const lifecycleRow = await invoke(driver, 'project_get', { id: PF.id });
+    check('0-setup', lifecycleRow?.lifecycle === 'frozen', `the frozen fixture is frozen (${lifecycleRow?.lifecycle})`);
+
+    // ── 1. Global chat, named project ────────────────────────────────────────
+    await go(driver, '#/');
+    await openAtlas(driver);
+    await fakeReset();
+    await fakeQueue(
+      'Bý til áætlunina.\n' + action('create_artifact', {
+        title: 'Framkvæmdaáætlun — framleiðslugólf',
+        artifactType: 'execution_plan',
+        blocks: [
+          { id: 'h1', type: 'heading', level: 1, text: 'Undirbúningur' },
+          { id: 'p1', type: 'paragraph', text: 'Einangrun lagna og rafmagnsrof.' },
+          { id: 'e1', type: 'entity_reference', entityType: 'rfi', entityId: rfi.id },
+          { id: 'h2', type: 'heading', level: 1, text: 'Niðurrif' },
+          { id: 'n1', type: 'numbered_list', items: [{ id: 'a', text: 'Rífa vegg' }, { id: 'b', text: 'Fjarlægja lagnir' }] },
+          { id: 'h3', type: 'heading', level: 1, text: 'Framkvæmdir' },
+          { id: 't1', type: 'table', columns: ['Aðgerð', 'Ábyrgð'], rows: [{ id: 'r1', cells: ['Panta krana', 'Jón'] }, { id: 'r2', cells: ['Rafmagnsrof', ''] }] },
+        ],
+      }),
+      'Áætlunin er tilbúin sem drög.',
+    );
+    timings.globalCreateTurnMs = await chat(driver, `Búðu til framkvæmdaáætlun fyrir ${P.name}`);
+    const inP = (await invoke(driver, 'artifact_list', { projectId: P.id })) || [];
+    const inP2 = (await invoke(driver, 'artifact_list', { projectId: P2.id })) || [];
+    const plan = inP.find((a) => a.title.includes('framleiðslugólf'));
+    check('1-global', !!plan, 'the plan landed in the NAMED project from global chat');
+    check('1-global', inP2.length === 0, 'nothing landed in the other project');
+    // The confirmation must reach the LIVE chat, not only the stored history: a
+    // model-driven write's response metadata is what carries the app-verified
+    // line (and the preview card), and it must render without a remount.
+    const liveVerified = await driver.executeScript("const n=[...document.querySelectorAll('div.justify-start')].pop(); return !!(n && n.querySelector('[data-verified]'));");
+    check('1-verified', liveVerified, 'the app-verified confirmation rendered live in the chat');
+    ids.plan = plan?.id;
+    const req = (await fakeRequests()).find((r) => JSON.stringify(r).includes('Project knowledge for this document'));
+    const reqText = JSON.stringify(req ?? {});
+    check('1-grounding', !!req, 'the model was shown the project knowledge BEFORE it wrote');
+    check('1-grounding', reqText.includes(rfi.id) && reqText.includes('lyftugryfju'), 'the RFI (with its question) was in front of the model');
+    check('1-grounding', !reqText.includes('DECOY'), "the other project's same-numbered RFI was not");
+    const planDetail = plan ? await invoke(driver, 'artifact_get', { id: plan.id }) : null;
+    const manifest = planDetail?.revision?.sourceManifest || [];
+    check('1-provenance', manifest.length > 0 && manifest.every((m) => reqText.includes(m.sourceId)),
+      `every recorded source (${manifest.length}) was actually in front of the model`);
+    check('1-provenance', manifest.every((m) => typeof m.label === 'string' && m.label.length > 0), 'every source carries a label');
+
+    // ── 2. Unresolvable project name creates nothing ───────────────────────
+    await fakeReset();
+    await fakeQueue(action('create_artifact', { title: 'Ætti ekki að verða til', artifactType: 'checklist', blocks: [{ id: 'h', type: 'heading', level: 1, text: 'X' }] }), 'Búið.');
+    await chat(driver, 'Búðu til gátlista fyrir verkefnið Zzyzx Qwerty Ekkitil');
+    const all = (await invoke(driver, 'artifact_list', { projectId: null })) || [];
+    check('2-unresolved', !all.some((a) => a.title.includes('Ætti ekki')), 'an unresolvable project name created nothing anywhere');
+
+    // ── 3. Frozen project ─────────────────────────────────────────────────
+    await fakeReset();
+    await fakeQueue(action('read_artifact', { targetName: 'Frosin áætlun' }), 'Hér er efnið.');
+    await chat(driver, 'Hvað stendur í Frosin áætlun?');
+    const readReq = (await fakeRequests()).map((r) => JSON.stringify(r)).join(' ');
+    const readAnswer = await lastAnswer(driver);
+    check('3-frozen', readReq.includes('Óbreytt') || readAnswer.includes('Óbreytt'),
+      `a frozen project's document can still be READ (answer: ${JSON.stringify(readAnswer.slice(0, 300))})`);
+    await fakeReset();
+    await fakeQueue(action('publish_artifact', { targetName: 'Frosin áætlun' }), 'Gefið út.');
+    await chat(driver, 'Gefðu út Frosin áætlun sem formlegt skjal');
+    await fakeReset();
+    await fakeQueue(action('edit_artifact', { targetName: 'Frosin áætlun', ops: [{ op: 'set_title', title: 'Breytt' }] }), 'Breytt.');
+    await chat(driver, 'Breyttu titlinum á Frosin áætlun');
+    const frozenAfter = await invoke(driver, 'artifact_get', { id: frozenDoc.summary.id });
+    check('3-frozen', frozenAfter.summary.currentRevisionNumber === 1 && frozenAfter.summary.title === 'Frosin áætlun',
+      'editing a frozen project\'s document by title from global chat was refused');
+    check('3-frozen', (frozenAfter.publications || []).length === 0, 'publishing it was refused');
+    await go(driver, `#/projects/${PF.id}`, projectReady(PF.name));
+    await openAtlas(driver);
+    await fakeReset();
+    await fakeQueue(action('create_artifact', { title: 'Ný í frosnu', artifactType: 'checklist', blocks: [{ id: 'h', type: 'heading', level: 1, text: 'X' }] }), 'Búið.');
+    await chat(driver, 'Búðu til gátlista');
+    check('3-frozen', ((await invoke(driver, 'artifact_list', { projectId: PF.id })) || []).length === 1, 'creating in a frozen project was refused');
+
+    // ── 4. The workspace never overwrites what it did not show ────────────
+    if (ids.plan) {
+      await openWorkspaceArtifact(driver, ids.plan);
+      const base = await invoke(driver, 'artifact_get', { id: ids.plan });
+      await typeIntoFirstParagraph(driver, 'Mín innsláttur sem má ekki skrifa yfir Atlas.');
+      // Atlas changes the document through another path while the typing is
+      // still in the 1.5 s autosave window (no renderer event reaches the editor).
+      const paraId = base.revision.blocks.find((b) => b.type === 'paragraph')?.id;
+      const withPara = (blocks, text) => blocks.map((b) => (b.id === paraId ? { ...b, text } : b));
+      await invoke(driver, 'artifact_update', {
+        data: { id: ids.plan, blocks: withPara(base.revision.blocks, 'Atlas: rafmagnsrof FYRST.'), changeSummary: 'Atlas edit', createdBy: 'atlas' },
+      });
+      await sleep(3000);
+      const afterRace = await invoke(driver, 'artifact_get', { id: ids.plan });
+      check('4-cas', afterRace.revision.blocks.find((b) => b.id === paraId)?.text === 'Atlas: rafmagnsrof FYRST.',
+        "the editor's stale autosave did NOT overwrite Atlas's revision");
+      check('4-cas', (await driver.findElements(By.css('[data-testid="artifact-conflict"]'))).length === 1, 'the conflict is shown to the user');
+      await driver.executeScript(`document.querySelector('[data-testid="artifact-conflict-reload"]').click();`);
+      await sleep(900);
+      const shown = await driver.executeScript(`return document.querySelector('[data-testid="artifact-block"][data-block-type="paragraph"] textarea').value;`);
+      check('4-cas', shown === 'Atlas: rafmagnsrof FYRST.', '"load latest" shows the stored revision');
+      // A clean editor adopts an external revision on its own.
+      const again = await invoke(driver, 'artifact_get', { id: ids.plan });
+      await invoke(driver, 'artifact_update', {
+        data: { id: ids.plan, blocks: withPara(again.revision.blocks, 'Atlas önnur útgáfa.'), createdBy: 'atlas' },
+      });
+      await driver.executeScript(`window.dispatchEvent(new CustomEvent('gunnars:data-changed', { detail: { type: 'artifact', action: 'update', id: arguments[0], origin: 'atlas' } }));`, ids.plan);
+      await sleep(1500);
+      const adopted = await driver.executeScript(`return document.querySelector('[data-testid="artifact-block"][data-block-type="paragraph"] textarea').value;`);
+      check('4-adopt', adopted === 'Atlas önnur útgáfa.', `a clean editor adopted the new revision ("${adopted}")`);
+      // The editor shows labels, never ids.
+      const linkText = await driver.executeScript(`return [...document.querySelectorAll('[data-testid="artifact-link-label"]')].map(e => e.textContent).join('|');`);
+      check('4-labels', linkText.includes('RFI-031') && !linkText.includes(rfi.id), `links render labels ("${linkText}")`);
+
+      // An edit asked in the Notebook chat with the document OPEN: the model must
+      // be shown that document's block ids — a structured patch cannot name a
+      // block it has never seen (found live: every edit guessed ids or stalled).
+      const nbInput = await driver.wait(
+        until.elementLocated(By.css('textarea[aria-label="Innsláttarreitur spjallskilaboða"], textarea[aria-label="Chat message input"]')),
+        15000, 'no Notebook chat input');
+      await fakeReset();
+      await fakeQueue('Í lagi.');
+      await driver.executeScript(`
+        const t = arguments[0]; const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+        setter.call(t, arguments[1]); t.dispatchEvent(new Event('input', { bubbles: true }));`,
+        nbInput, 'Færðu rafmagnsrof fremst í undirbúninginn.');
+      await nbInput.sendKeys(Key.ENTER);
+      await driver.wait(async () => (await nbInput.getAttribute('disabled')) !== null, 5000).catch(() => undefined);
+      await driver.wait(async () => (await nbInput.getAttribute('disabled')) === null, 45000);
+      const editReq = (await fakeRequests()).map((r) => JSON.stringify(r)).join(' ');
+      const openDoc = await invoke(driver, 'artifact_get', { id: ids.plan });
+      const aBlockId = openDoc.revision.blocks.find((b) => b.type === 'paragraph')?.id;
+      check('4-open-doc', editReq.includes('The document open on screen') && editReq.includes(`[${aBlockId}]`),
+        `an edit turn is shown the open document with its block ids ([${aBlockId}])`);
+      await driver.executeScript(`document.querySelector('[data-testid="artifact-back"]').click();`);
+      await sleep(800);
+    }
+
+    // ── 5. Large-edit preview through the real chat card ──────────────────
+    const bigBlocks = [{ id: 'h', type: 'heading', level: 1, text: 'Langt skjal' }];
+    for (let i = 1; i <= 12; i++) bigBlocks.push({ id: `p${i}`, type: 'paragraph', text: `Málsgrein ${i}.` });
+    const big = await invoke(driver, 'artifact_create', { data: { projectId: P.id, title: 'Langt skjal', artifactType: 'freeform_professional', blocks: bigBlocks } });
+    ids.big = big.summary.id;
+    // Four deletions is "large" (assessEditSize). Each later proposal names
+    // blocks that still exist, so it is refused for the reason under test and
+    // not because its patch no longer applies.
+    const deleting = (blockIds) => blockIds.map((blockId) => ({ op: 'delete_block', blockId }));
+    await go(driver, `#/projects/${P.id}`, projectReady(P.name));
+    await openAtlas(driver);
+    const previewTurn = async (blockIds = ['p1', 'p2', 'p3', 'p4', 'p5']) => {
+      await fakeReset();
+      await fakeQueue(action('edit_artifact', { id: ids.big, summary: 'Stytti skjalið', ops: deleting(blockIds) }), 'Tillaga er tilbúin.');
+      await chat(driver, 'Styttu Langt skjal: fjarlægðu fyrstu fimm málsgreinarnar');
+      const cards = await driver.findElements(By.css(`[data-testid="artifact-edit-preview"][data-artifact-id="${ids.big}"]`));
+      if (cards.length === 0) console.error(`${TAG}   (no card — answer: ${JSON.stringify((await lastAnswer(driver)).slice(0, 500))})`);
+      return cards[cards.length - 1];
+    };
+    const revOf = async () => (await invoke(driver, 'artifact_get', { id: ids.big })).summary.currentRevisionNumber;
+
+    let card = await previewTurn();
+    check('5-preview', !!card, 'a large edit renders the preview card');
+    check('5-preview', (await revOf()) === 1, 'the preview changed NOTHING');
+    if (card) await driver.executeScript('arguments[0].querySelector(\'[data-testid="artifact-preview-dismiss"]\').click()', card);
+    await sleep(600);
+    check('5-preview', (await revOf()) === 1, 'dismissing changed nothing');
+
+    card = await previewTurn();
+    if (card) await driver.executeScript('arguments[0].querySelector(\'[data-testid="artifact-preview-apply"]\').click()', card);
+    await sleep(1500);
+    const applied = await invoke(driver, 'artifact_get', { id: ids.big });
+    check('5-apply', applied.summary.currentRevisionNumber === 2, 'apply appended exactly ONE revision');
+    check('5-apply', applied.revision.blocks.length === 8 && !applied.revision.blocks.some((b) => b.id === 'p1'), 'the previewed deletions are what was applied');
+
+    const later = ['p6', 'p7', 'p8', 'p9'];
+    card = await previewTurn(later);
+    check('5-stale', !!card, 'a second large proposal renders its card');
+    await invoke(driver, 'artifact_update', { data: { id: ids.big, title: 'Langt skjal (breytt)', changeSummary: 'moved on', createdBy: 'user' } });
+    if (card) await driver.executeScript('arguments[0].querySelector(\'[data-testid="artifact-preview-apply"]\').click()', card);
+    await sleep(1500);
+    const afterStale = await invoke(driver, 'artifact_get', { id: ids.big });
+    check('5-stale', afterStale.summary.currentRevisionNumber === 3 && afterStale.revision.blocks.some((b) => b.id === 'p6'),
+      'a preview against a revision that has moved on is REFUSED at apply');
+
+    card = await previewTurn(later);
+    check('5-lifecycle', !!card, 'a third large proposal renders its card');
+    await setLifecycle(driver, P.id, 'frozen');
+    if (card) await driver.executeScript('arguments[0].querySelector(\'[data-testid="artifact-preview-apply"]\').click()', card);
+    await sleep(1500);
+    check('5-lifecycle', (await revOf()) === 3, 'a preview applied AFTER the project was frozen is refused — authority revalidated at write time');
+    await setLifecycle(driver, P.id, 'active');
+
+    // ── 6. Publication: 01, typing never rewrites it, then 02 ─────────────
+    if (ids.plan) {
+      await openWorkspaceArtifact(driver, ids.plan);
+      const tPub = Date.now();
+      await driver.executeScript(`document.querySelector('[data-testid="artifact-publish"]').click();`);
+      let pubs = [];
+      for (let i = 0; i < 60 && pubs.length < 1; i++) { await sleep(250); pubs = (await invoke(driver, 'artifact_publication_list', { artifactId: ids.plan })) || []; }
+      timings.publishMs = Date.now() - tPub;
+      const p01 = pubs.find((p) => p.documentRevision === '01');
+      check('6-publish', !!p01, 'Document Revision 01 was recorded');
+      const file01 = p01 ? readFileSync(p01.libraryPath) : Buffer.alloc(0);
+      check('6-publish', file01.length > 5000 && sha(file01) === p01?.contentSha256, 'the file on disk IS the recorded hash');
+      const rev01Before = p01 ? await invoke(driver, 'artifact_revision_get', { id: p01.revisionId }) : null;
+
+      await typeIntoFirstParagraph(driver, 'Breytt eftir útgáfu 01.');
+      await sleep(2800);
+      const afterType = await invoke(driver, 'artifact_get', { id: ids.plan });
+      check('6-immutable', afterType.summary.currentRevisionNumber === (p01?.revisionNumber ?? 0) + 1,
+        'typing after publication APPENDED a working revision');
+      check('6-immutable', afterType.summary.status === 'draft', 'the artifact is a draft again — its current revision is not the published one');
+      const rev01After = p01 ? await invoke(driver, 'artifact_revision_get', { id: p01.revisionId }) : null;
+      check('6-immutable', JSON.stringify(rev01After?.blocks) === JSON.stringify(rev01Before?.blocks), 'the published revision was NOT rewritten');
+      check('6-immutable', p01 && sha(readFileSync(p01.libraryPath)) === p01.contentSha256, 'Document 01 bytes are unchanged');
+
+      await driver.executeScript(`document.querySelector('[data-testid="artifact-publish"]').click();`);
+      for (let i = 0; i < 60 && pubs.length < 2; i++) { await sleep(250); pubs = (await invoke(driver, 'artifact_publication_list', { artifactId: ids.plan })) || []; }
+      const p02 = pubs.find((p) => p.documentRevision === '02');
+      check('6-02', !!p02 && p02.revisionNumber === afterType.summary.currentRevisionNumber, 'Document 02 renders the NEW revision');
+      check('6-02', !!p02 && p01 && p02.libraryPath !== p01.libraryPath && existsSync(p01.libraryPath) && existsSync(p02.libraryPath),
+        '01 and 02 coexist as separate files');
+      ids.p01 = p01; ids.p02 = p02;
+      // The formal document never prints an internal id.
+      if (p02) {
+        const docXml = await (await JSZip.loadAsync(readFileSync(p02.libraryPath))).file('word/document.xml').async('string');
+        check('6-docx', docXml.includes('RFI-031') && !docXml.includes(rfi.id), 'the DOCX prints the live RFI label, never its id');
+        check('6-docx', docXml.includes('Óstaðfest'), 'an empty cell prints Óstaðfest, not a blank');
+        check('6-docx', /<w:numPr>/.test(docXml), 'the numbered list is numbered');
+      }
+      await driver.executeScript(`document.querySelector('[data-testid="artifact-back"]').click();`);
+      await sleep(800);
+    }
+
+    // ── 7. Tasks from the document, exactly once, in its project ──────────
+    await go(driver, `#/projects/${P.id}`, projectReady(P.name));
+    await openAtlas(driver);
+    const tasksBefore = ((await invoke(driver, 'task_list', { projectId: P.id })) || []).length;
+    await fakeReset();
+    await fakeQueue(action('create_artifact_tasks', { id: ids.plan }), 'Búið.');
+    await chat(driver, 'Búðu til verkefni fyrir þau atriði sem við þurfum að fylgja eftir í Framkvæmdaáætlun — framleiðslugólf');
+    const tasksMid = (await invoke(driver, 'task_list', { projectId: P.id })) || [];
+    check('7-tasks', tasksMid.length > tasksBefore, `tasks were created from the document (${tasksBefore} → ${tasksMid.length})`);
+    check('7-tasks', ((await invoke(driver, 'project_list', {})) || []).length === 3, 'no PROJECT was created for "verkefni"');
+    await fakeReset();
+    await fakeQueue(action('create_artifact_tasks', { id: ids.plan }), 'Búið.');
+    await chat(driver, 'Búðu til verkefni fyrir þau atriði sem við þurfum að fylgja eftir í Framkvæmdaáætlun — framleiðslugólf');
+    const tasksAfter = (await invoke(driver, 'task_list', { projectId: P.id })) || [];
+    check('7-tasks', tasksAfter.length === tasksMid.length, 'a repeat run creates ZERO more');
+
+    // ── Performance: a large document through the real commands and the editor ─
+    {
+      const blocks = [];
+      for (let s = 1; s <= 40; s++) {
+        blocks.push({ id: `ph${s}`, type: 'heading', level: 1, text: `Kafli ${s}` });
+        for (let p = 1; p <= 8; p++) blocks.push({ id: `pp${s}-${p}`, type: 'paragraph', text: `Málsgrein ${s}.${p} — framkvæmd, eftirlit og úttekt á framleiðslugólfi.`.repeat(3) });
+        blocks.push({ id: `pt${s}`, type: 'table', columns: ['Liður', 'Ábyrgð'], rows: [{ id: `pr${s}`, cells: [`Liður ${s}`, 'Verkstjóri'] }] });
+      }
+      let t = Date.now();
+      const bigDoc = await invoke(driver, 'artifact_create', { data: { projectId: P.id, title: 'Afkastaprófun', artifactType: 'freeform_professional', blocks } });
+      timings.create400BlocksMs = Date.now() - t;
+      t = Date.now();
+      await invoke(driver, 'artifact_get', { id: bigDoc.summary.id });
+      timings.get400BlocksMs = Date.now() - t;
+      t = Date.now();
+      await invoke(driver, 'artifact_autosave', { data: { id: bigDoc.summary.id, blocks, baseRevisionId: bigDoc.revision.id } });
+      timings.autosave400BlocksMs = Date.now() - t;
+      t = Date.now();
+      await openWorkspaceArtifact(driver, bigDoc.summary.id);
+      await driver.wait(async () => (await driver.findElements(By.css('[data-testid="artifact-block"]'))).length >= blocks.length, 20000);
+      timings.openEditor400BlocksMs = Date.now() - t;
+      check('perf', timings.openEditor400BlocksMs < 10000, `a ${blocks.length}-block document opens in the editor (${timings.openEditor400BlocksMs} ms)`);
+      await driver.executeScript(`document.querySelector('[data-testid="artifact-back"]').click();`);
+      await sleep(800);
+    }
+
+    // ═══════════════════════════ SESSION 2 — RESTART ══════════════════════════
+    console.log(`${TAG} restarting the application (same database) …`);
+    await endSession(session);
+    session = await startSession();
+    driver = session.driver;
+    timings.restartBootMs = timings.bootMs;
+
+    if (ids.plan) {
+      const tReopen = Date.now();
+      await openWorkspaceArtifact(driver, ids.plan);
+      timings.reopenAfterRestartMs = Date.now() - tReopen;
+      const para = await driver.executeScript(`return document.querySelector('[data-testid="artifact-block"][data-block-type="paragraph"] textarea').value;`);
+      check('8-restart', para === 'Breytt eftir útgáfu 01.', `the latest content reopened after a restart ("${para}")`);
+      await driver.executeScript(`document.querySelector('[data-testid="artifact-history-toggle"]').click();`);
+      await sleep(900);
+      const detail = await invoke(driver, 'artifact_get', { id: ids.plan });
+      const rows = await driver.findElements(By.css('[data-testid="artifact-revision-row"]'));
+      check('8-restart', rows.length === detail.summary.currentRevisionNumber, `the whole history is listed (${rows.length})`);
+      check('8-restart', (detail.publications || []).length === 2, 'both publications survived');
+      check('8-restart', ids.p01 && sha(readFileSync(ids.p01.libraryPath)) === ids.p01.contentSha256, 'Document 01 is still byte-identical');
+      await driver.executeScript(`document.querySelector('[data-testid="artifact-sources-toggle"]').click();`);
+      await sleep(600);
+      const sourcesText = await driver.executeScript(`const e=document.querySelector('[data-testid="artifact-sources"]'); return e ? e.textContent : '';`);
+      check('8-restart', sourcesText.length > 0 && !/[0-9a-f]{8}-[0-9a-f]{4}-/.test(sourcesText), `the sources drawer shows labels, never raw ids (${JSON.stringify(sourcesText.slice(0, 400))})`);
+    }
+    // 9. Frozen survives the restart (settings persist in SQLite + the profile).
+    await go(driver, `#/projects/${PF.id}`, projectReady(PF.name));
+    await openAtlas(driver);
+    await fakeReset();
+    await fakeQueue(action('edit_artifact', { id: frozenDoc.summary.id, ops: [{ op: 'set_title', title: 'Eftir endurræsingu' }] }), 'Búið.');
+    await chat(driver, 'Breyttu titlinum á Frosin áætlun');
+    const frozenFinal = await invoke(driver, 'artifact_get', { id: frozenDoc.summary.id });
+    check('9-restart', frozenFinal.summary.currentRevisionNumber === 1, 'the frozen project is still refused after a restart');
+  } catch (err) {
+    failures.push(`hard failure: ${err?.stack || err}`);
+    console.error(`${TAG} hard failure`, err);
+  } finally {
+    if (session?.driver && profileSnapshot) {
+      try { await restoreLocalStorage(session.driver, profileSnapshot); console.log(`${TAG} WebView2 profile localStorage restored`); }
+      catch (e) { failures.push(`could not restore the profile's localStorage: ${e?.message || e}`); }
+    }
+    await endSession(session);
+    removeLibraryFolders(ids.kbs || [], TAG);
+    try { fake.kill(); } catch {}
+    for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) { try { rmSync(f); } catch {} }
+  }
+
+  console.log(`${TAG} timings: ${JSON.stringify(timings)}`);
+  if (failures.length) {
+    console.error(`\n${TAG} ❌ ${failures.length} failure(s) of ${assertions} assertions:\n  - ${failures.join('\n  - ')}`);
+    process.exit(1);
+  }
+  console.log(`\n${TAG} ✅ ARTIFACT JOURNEY PASSED — ${assertions} assertions across a real process restart.`);
+}
+
+main();

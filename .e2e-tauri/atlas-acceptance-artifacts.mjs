@@ -1,0 +1,579 @@
+/**
+ * LIVE artifact acceptance (3.69.1) — the real provider writes the content.
+ *
+ * Every other artifact test drives the fake model. This one boots the release
+ * build on a COPY of the real database, so the user's own configured cloud
+ * provider and model answer, through the application's normal credential path.
+ * No key is ever read into this process: provider facts are reduced to booleans
+ * inside the webview before they cross the driver boundary.
+ *
+ * Isolation:
+ *   • the live database is COPIED (db + wal + shm) and never opened by the app;
+ *     the copy's Telegram credentials are neutralised before boot and its
+ *     conversation history is cleared (a cold start)
+ *   • every write lands in a DISPOSABLE project created inside the copy; every
+ *     other project's registers are snapshotted before and compared after
+ *   • the WebView2 profile's localStorage is the user's: snapshotted before the
+ *     first write, restored before the last session quits; the autonomous loop
+ *     and both Outlook watchers are off for the run
+ *   • the copy is deleted at the end; the report holds only fixture content
+ *
+ * The final real user journey (brief order): create → open → targeted edit →
+ * messy site update → tasks preview → confirm (exactly once) → publish 01 →
+ * RESTART → reopen → edit → publish 02, 01 immutable.
+ *
+ *   node .e2e-tauri/atlas-acceptance-artifacts.mjs                 # configured provider
+ *   node .e2e-tauri/atlas-acceptance-artifacts.mjs --provider gemini  # provider independence
+ *   node .e2e-tauri/atlas-acceptance-artifacts.mjs --local         # explicit Local: honesty only
+ */
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import { dirname, join, basename } from 'node:path';
+import os from 'node:os';
+import seleniumPkg from 'selenium-webdriver';
+import JSZip from 'jszip';
+import { neutraliseOutbound } from './neutralise-outbound.mjs';
+
+const { Builder, Capabilities, By, until, Key } = seleniumPkg;
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = join(HERE, '..');
+const TAG = '[live-artifacts]';
+const MSEDGEDRIVER = join(HERE, 'driver', 'msedgedriver.exe');
+const APP_EXE = join(REPO, 'src-tauri', 'target', 'x86_64-pc-windows-gnu', 'release', 'gunnars-notebook.exe');
+const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH || join(os.homedir(), '.cargo', 'bin', 'tauri-driver.exe');
+const REAL_DB = join(process.env.APPDATA || '', 'com.gunnar.notebook', 'database', 'gunnars.db');
+const WORK_DB = join(os.tmpdir(), `gn_live_artifacts_${process.pid}.db`);
+const OUT_DIR = process.env.GNN_LIVE_OUT || join(os.tmpdir(), `gn_live_artifacts_out_${process.pid}`);
+const argv = process.argv.slice(2);
+const PROVIDER = argv.includes('--provider') ? argv[argv.indexOf('--provider') + 1] : null;
+const LOCAL = argv.includes('--local');
+const TD_PORT = 4444;
+const NATIVE_PORT = 4445;
+const TURN_MS = LOCAL ? 600_000 : 240_000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const report = { startedAt: new Date().toISOString(), mode: LOCAL ? 'local' : PROVIDER || 'configured', steps: [], checks: [] };
+const failures = [];
+function check(step, ok, message) {
+  report.checks.push({ step, ok: !!ok, message });
+  if (ok) console.log(`${TAG}   ✓ ${step}: ${message}`);
+  else { failures.push(`[${step}] ${message}`); console.error(`${TAG}   ❌ ${step}: ${message}`); }
+  return !!ok;
+}
+
+// ── plumbing ────────────────────────────────────────────────────────────────
+async function invoke(driver, cmd, args) {
+  const res = await driver.executeAsyncScript(
+    `const cb = arguments[arguments.length - 1];
+     const t = window.__TAURI__;
+     const inv = (t && t.core && t.core.invoke) || (t && t.invoke) || (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke);
+     if (!inv) { cb({ __e2e_error: 'no Tauri invoke bridge on window' }); return; }
+     Promise.resolve(inv(arguments[0], arguments[1])).then((r) => cb({ ok: r })).catch((e) => cb({ __e2e_error: String(e) }));`,
+    cmd, args,
+  );
+  if (res && res.__e2e_error) throw new Error(`invoke(${cmd}) failed: ${res.__e2e_error}`);
+  return res.ok;
+}
+
+async function startSession() {
+  const td = spawn(TAURI_DRIVER, ['--port', String(TD_PORT), '--native-port', String(NATIVE_PORT), '--native-driver', MSEDGEDRIVER], {
+    env: { ...process.env, GUNNARS_DB_PATH: WORK_DB },
+    stdio: ['ignore', 'inherit', 'inherit'],
+  });
+  await sleep(2500);
+  const caps = new Capabilities();
+  caps.set('tauri:options', { application: APP_EXE });
+  caps.setBrowserName('wry');
+  const driver = await new Builder().withCapabilities(caps).usingServer(`http://127.0.0.1:${TD_PORT}`).build();
+  await waitMount(driver);
+  return { driver, td };
+}
+async function endSession(s) {
+  try { if (s?.driver) await s.driver.quit(); } catch {}
+  try { s?.td?.kill(); } catch {}
+  await sleep(3000);
+}
+async function waitMount(driver) {
+  await driver.wait(async () => {
+    try { return await driver.executeScript("const r=document.getElementById('root');return !!r && r.innerText.trim().length>0;"); }
+    catch { return false; }
+  }, 90000, 'app UI did not mount');
+}
+
+/** Copy the live database files (read-only on the originals), neutralise, cold-start. */
+function prepareCopy() {
+  if (!existsSync(REAL_DB)) throw new Error(`no live database at ${REAL_DB}`);
+  for (const suffix of ['', '-wal', '-shm']) {
+    if (existsSync(REAL_DB + suffix)) copyFileSync(REAL_DB + suffix, WORK_DB + suffix);
+  }
+  neutraliseOutbound(WORK_DB, (m) => console.log(`${TAG} ${m}`));
+  const db = new DatabaseSync(WORK_DB);
+  try {
+    db.exec('DELETE FROM ai_conversations');
+    db.exec("DELETE FROM app_state WHERE key LIKE 'assistant_focus_v1:%'");
+  } finally { db.close(); }
+}
+
+/** Provider facts WITHOUT secrets: model ids and booleans are all that leave the webview. */
+async function providerFacts(driver) {
+  return driver.executeAsyncScript(`
+    const cb = arguments[arguments.length - 1];
+    const inv = (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) || (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke);
+    Promise.resolve(inv('settings_get')).then((s) => cb({
+      aiProvider: s && s.aiProvider, cloudProvider: s && s.cloudProvider,
+      openRouterModel: s && s.openRouterModel, geminiModel: s && s.geminiModel,
+      hasOpenRouterKey: !!(s && s.openRouterApiKey), hasGeminiKey: !!(s && s.geminiApiKey),
+    })).catch((e) => cb({ error: String(e) }));`);
+}
+
+async function snapshotLocalStorage(driver) {
+  return driver.executeScript('const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); o[k] = localStorage.getItem(k); } return o;');
+}
+async function restoreLocalStorage(driver, snap) {
+  await driver.executeScript('localStorage.clear(); for (const [k, v] of Object.entries(arguments[0])) localStorage.setItem(k, v);', snap);
+}
+
+/** Loop + watchers off, conversation store empty, optional provider override, the disposable KB selected. */
+async function isolateRun(driver, kbId) {
+  const providerPatch = LOCAL ? { aiProvider: 'ollama' } : PROVIDER ? { aiProvider: 'openrouter', cloudProvider: PROVIDER } : null;
+  if (providerPatch) await invoke(driver, 'settings_update', { data: providerPatch });
+  await driver.executeScript(`
+    const ai = JSON.parse(localStorage.getItem('gunnars-ai-settings') || '{"state":{},"version":29}');
+    ai.state = Object.assign({}, ai.state, { autonomousAgentEnabled: false, inboxWatchEnabled: false, calendarWatchEnabled: false }, arguments[0] || {});
+    localStorage.setItem('gunnars-ai-settings', JSON.stringify(ai));
+    const conv = JSON.parse(localStorage.getItem('gunnars-ai-conversations') || '{}');
+    if (conv.state) { conv.state.conversations = {}; conv.state.activeConversationId = null; localStorage.setItem('gunnars-ai-conversations', JSON.stringify(conv)); }
+    if (arguments[1]) localStorage.setItem('kb-selection', JSON.stringify({ state: { selectedKbId: arguments[1], activeAnalysisRequestId: null }, version: 1 }));`,
+    providerPatch, kbId ?? null);
+  await driver.navigate().refresh();
+  await waitMount(driver);
+}
+
+async function go(driver, hash, ms = 1500) {
+  await driver.executeScript(`window.location.hash = ${JSON.stringify(hash)};`);
+  await sleep(ms);
+}
+async function openAtlas(driver) {
+  const btn = await driver.wait(until.elementLocated(By.xpath("//button[contains(., 'Atlas')]")), 15000, 'Atlas toggle not found');
+  if ((await btn.getAttribute('aria-expanded')) !== 'true') await btn.click();
+  await sleep(500);
+}
+
+/** Send through a specific chat input and wait for the turn to finish. */
+async function send(driver, textarea, text) {
+  await driver.executeScript('arguments[0].scrollIntoView({block:"center"}); arguments[0].focus();', textarea);
+  await textarea.sendKeys(Key.chord(Key.CONTROL, 'a'));
+  await textarea.sendKeys(Key.DELETE);
+  // sendKeys with newlines would submit early: set the value React-style.
+  await driver.executeScript(`
+    const t = arguments[0]; const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(t, arguments[1]); t.dispatchEvent(new Event('input', { bubbles: true }));`, textarea, text);
+  const t0 = Date.now();
+  await textarea.sendKeys(Key.ENTER);
+  await driver.wait(async () => (await textarea.getAttribute('disabled')) !== null, 10000, 'the turn did not start');
+  await driver.wait(async () => (await textarea.getAttribute('disabled')) === null, TURN_MS, 'the turn did not finish');
+  await sleep(800);
+  return Date.now() - t0;
+}
+async function globalChatInput(driver) {
+  for (const a of await driver.findElements(By.css('textarea'))) {
+    const ok = await driver.executeScript("return !arguments[0].closest('[data-testid=\"artifact-workspace\"]') && !arguments[0].getAttribute('aria-label');", a);
+    if (ok) return a;
+  }
+  throw new Error('no global chat input');
+}
+async function notebookChatInput(driver) {
+  return driver.wait(until.elementLocated(By.css('textarea[aria-label="Innsláttarreitur spjallskilaboða"], textarea[aria-label="Chat message input"]')), 15000, 'no Notebook chat input');
+}
+/**
+ * The newest assistant bubble of ONE chat — the Notebook's own panel or the
+ * global Atlas panel. On the Notebook page both are in the DOM, so "the last
+ * bubble on the page" can be the other chat's old answer.
+ */
+async function lastAnswer(driver, which = 'notebook') {
+  return driver.executeScript(function (which) {
+    const inputs = [...document.querySelectorAll('textarea')].filter((t) =>
+      which === 'notebook'
+        ? /Innsláttarreitur spjallskilaboða|Chat message input/.test(t.getAttribute('aria-label') || '')
+        : !t.getAttribute('aria-label') && !t.closest('[data-testid="artifact-workspace"]'));
+    let panel = inputs[0] || null;
+    while (panel && !panel.querySelector('div.justify-start')) panel = panel.parentElement;
+    const nodes = panel ? [...panel.querySelectorAll('div.justify-start')] : [];
+    const n = nodes[nodes.length - 1];
+    return n
+      ? { text: n.innerText, verified: !!n.querySelector('[data-verified]'), preview: !!n.querySelector('[data-testid="artifact-edit-preview"]') }
+      : { text: '', verified: false, preview: false };
+  }, which);
+}
+async function modelCallsSince(driver, sinceMs) {
+  const rows = (await invoke(driver, 'ai_performance_list', { hoursBack: 3 }).catch(() => [])) ?? [];
+  return rows.filter((r) => Number(r.timestamp) >= sinceMs).sort((a, b) => Number(a.timestamp) - Number(b.timestamp)).map((r) => ({
+    provider: String(r.provider ?? ''), model: String(r.model ?? ''), ms: Number(r.response_time_ms ?? r.responseTimeMs ?? 0),
+    promptTokens: r.prompt_tokens ?? r.promptTokens ?? null, completionTokens: r.completion_tokens ?? r.completionTokens ?? null, ok: !!r.success,
+  }));
+}
+/** Every project's register counts except the disposable one — the isolation evidence. */
+async function othersFingerprint(driver, exceptId) {
+  const [tasks, rfis, risks, arts, projects] = await Promise.all([
+    invoke(driver, 'task_list', { projectId: null }), invoke(driver, 'rfi_list', {}), invoke(driver, 'risk_list', {}),
+    invoke(driver, 'artifact_list', { projectId: null }), invoke(driver, 'project_list', {}),
+  ]);
+  const rows = [...(tasks || []), ...(rfis || []), ...(risks || []), ...(arts || [])].filter((r) => r.projectId !== exceptId);
+  const h = createHash('sha256');
+  for (const r of rows.map((r) => `${r.id}|${r.status}|${r.updatedAt}|${r.title ?? r.subject ?? ''}`).sort()) h.update(r);
+  return { rows: rows.length, projects: (projects || []).length, hash: h.digest('hex') };
+}
+function blocksText(blocks) {
+  const out = [];
+  for (const b of blocks || []) {
+    if (b.type === 'heading') out.push(`${'#'.repeat(b.level || 1)} ${b.text}`);
+    else if (b.type === 'paragraph' || b.type === 'callout') out.push(b.text);
+    else if (b.type === 'bullet_list' || b.type === 'numbered_list') for (const i of b.items || []) out.push(`- ${i.text}`);
+    else if (b.type === 'checklist') for (const i of b.items || []) out.push(`[${i.checked ? 'x' : ' '}] ${i.text}`);
+    else if (b.type === 'table') { out.push(`| ${b.columns.join(' | ')} |`); for (const r of b.rows || []) out.push(`| ${r.cells.join(' | ')} |`); }
+    else if (b.type === 'entity_reference') out.push(`→ ${b.entityType}:${b.label ?? b.entityId}`);
+  }
+  return out.join('\n');
+}
+async function step(driver, name, fn) {
+  const since = Date.now();
+  const rec = { name };
+  try { Object.assign(rec, await fn(rec)); } catch (e) { rec.error = String(e?.message || e); check(name, false, `step threw: ${rec.error}`); }
+  rec.modelCalls = await modelCallsSince(driver, since).catch(() => []);
+  report.steps.push(rec);
+  console.log(`${TAG} ${name}: ${rec.ms ?? '?'} ms, ${rec.modelCalls.length} model call(s) ${JSON.stringify(rec.modelCalls.map((c) => `${c.provider}/${c.model} ${c.ms}ms`))}`);
+  return rec;
+}
+
+/**
+ * GUNNARS_DB_PATH isolates the DATABASE only: a publication's file is written to
+ * the app-data library folder, which is the user's real one. Remove the folders
+ * of the notebooks THIS run created — by id, never anything else — so a test
+ * leaves no document behind in the user's library.
+ */
+function removeLibraryFolders(kbIds, tag) {
+  const root = join(process.env.APPDATA || '', 'com.gunnar.notebook', 'library');
+  for (const id of kbIds) {
+    if (!/^[0-9a-f-]{36}$/i.test(String(id))) continue;
+    const dir = join(root, id);
+    if (existsSync(dir)) { rmSync(dir, { recursive: true, force: true }); console.log(`${tag} removed test library folder ${id}`); }
+  }
+}
+
+// ── fixtures ────────────────────────────────────────────────────────────────
+async function seedDisposableProject(driver) {
+  const suffix = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+  const P = await invoke(driver, 'project_create', {
+    data: { name: `PRÓFUN Framleiðslugólf ${suffix}`, status: 'active', description: 'Einnota prófunarverkefni fyrir sannprófun á verkáætlunum. Má eyða.' },
+  });
+  const kb = await invoke(driver, 'knowledgebase_create', { data: { name: `PRÓFUN Framleiðslugólf ${suffix}`, description: 'prófun' } });
+  await invoke(driver, 'project_link_knowledge_base', { projectId: P.id, knowledgeBaseId: kb.id });
+  const day = 86_400_000;
+  const now = Date.now();
+  const tasks = [
+    { title: 'Rafmagnsrof í framleiðslusal', assignee: 'Rafverktaki', dueDate: now + 5 * day },
+    { title: 'Einangrun lagna í framleiðslusal', dueDate: now + 6 * day },
+    { title: 'Panta krana fyrir niðurrif', assignee: 'Verkstjóri', dueDate: now + 9 * day },
+    { title: 'Mæla gólfhalla undir nýrri línu' },
+  ];
+  for (const t of tasks) await invoke(driver, 'task_create', { data: { projectId: P.id, status: 'todo', priority: 'medium', ...t } });
+  await invoke(driver, 'rfi_create', { data: { projectId: P.id, rfiNo: 'RFI-012', subject: 'Burðarþol gólfplötu undir Krones línu',
+    question: 'Staðfestið leyfilegt álag á gólfplötu undir nýrri Krones átöppunarlínu.', status: 'under_review', responseDue: now + 10 * day } });
+  await invoke(driver, 'rfi_create', { data: { projectId: P.id, rfiNo: 'RFI-013', subject: 'Göt í burðarveggi',
+    question: 'Hvenær berast teikningar af götum í burðarvegg?', response: 'Við stefnum á að skila teikningum á föstudag.', status: 'answered' } });
+  await invoke(driver, 'risk_create', { data: { projectId: P.id, title: 'Asbest mögulegt í eldri lagnaeinangrun', status: 'open', likelihood: 3, impact: 4, owner: 'Öryggisstjóri' } })
+    .catch((e) => console.warn(`${TAG} risk fixture skipped: ${e.message}`));
+  return { P, kb };
+}
+
+const SITE_NOTES = [
+  'Punktar af vettvangi í morgun:',
+  '- AC lagnir (kæling) liggja utan á veggnum sem á að rífa, þarf að færa áður en niðurrif hefst',
+  '- kapalstigar fyrir rafmagn í lofti meðfram sama vegg, rafverktaki segist geta fært þá í næstu viku (ekki staðfest)',
+  '- burðarþolshönnuður vill skoða göt í burðarvegg áður en sagað er',
+  '- Krones: gólfálag undir átöppunarlínu allt að 15 kN/m² skv. þeirra gögnum, bíðum staðfestingar burðarþolshönnuðar',
+  '- gólfhalli má mest vera 2 mm á 2 m undir línunni',
+  '- einangra þarf rafmagn og vatn áður en vinna hefst, staðfesta með viðhaldsstjóra',
+  'Við stefnum á að byrja niðurrif á föstudag.',
+  '',
+  'Notaðu þetta til að uppfæra áætlunina.',
+].join('\n');
+
+// ════════════════════════════════════════════════════════════════════════════
+async function main() {
+  for (const f of [MSEDGEDRIVER, APP_EXE, TAURI_DRIVER]) if (!existsSync(f)) { console.error(`${TAG} missing ${f}`); process.exit(2); }
+  mkdirSync(OUT_DIR, { recursive: true });
+  prepareCopy();
+  let session = null;
+  let snap = null;
+  const ids = {};
+  try {
+    session = await startSession();
+    let driver = session.driver;
+    snap = await snapshotLocalStorage(driver);
+    const facts = await providerFacts(driver);
+    report.provider = facts;
+    console.log(`${TAG} provider (no secrets): ${JSON.stringify(facts)}`);
+    const { P, kb } = await seedDisposableProject(driver);
+    ids.P = P.id; ids.kb = kb.id;
+    await isolateRun(driver, kb.id);
+    report.provider.effective = await providerFacts(driver);
+    const before = await othersFingerprint(driver, P.id);
+
+    // ── A. Create, from the ordinary project chat ─────────────────────────
+    const A = await step(driver, 'A-create', async (rec) => {
+      await go(driver, `#/projects/${P.id}`, 2500);
+      await openAtlas(driver);
+      rec.ms = await send(driver, await globalChatInput(driver),
+        'Búðu til ítarlega framkvæmdaáætlun fyrir breytingar á framleiðslugólfi. Notaðu það sem við vitum úr verkefninu og skiptu henni í undirbúning, niðurrif og framkvæmdir.');
+      const ans = await lastAnswer(driver, 'global');
+      rec.answer = ans.text;
+      const arts = (await invoke(driver, 'artifact_list', { projectId: P.id })) || [];
+      rec.artifacts = arts.map((a) => ({ id: a.id, title: a.title, type: a.artifactType, rev: a.currentRevisionNumber }));
+      if (LOCAL) {
+        check('A-local', arts.length === 0, `explicit Local created ${arts.length} artifact(s) — the local catalogue must not author a work product`);
+        return {};
+      }
+      check('A-create', arts.length === 1, `one artifact in the disposable project (${arts.length})`);
+      check('A-create', !/hvaða síð|which page|in the notebook\?|í notebook\?/i.test(ans.text), 'no destination question');
+      check('A-create', ans.verified, 'the confirmation is the app-verified line');
+      if (arts[0]) {
+        ids.art = arts[0].id;
+        const d = await invoke(driver, 'artifact_get', { id: ids.art });
+        rec.document = blocksText(d.revision.blocks);
+        rec.manifest = d.revision.sourceManifest;
+        const types = d.revision.blocks.map((b) => b.type);
+        rec.blockTypes = types;
+        check('A-structure', /undirbúning/i.test(rec.document) && /niðurrif/i.test(rec.document) && /framkvæmd/i.test(rec.document),
+          'the three requested phases are present');
+        check('A-evidence', (d.revision.sourceManifest || []).length > 0, `the revision records its sources (${(d.revision.sourceManifest || []).length})`);
+        check('A-evidence', /rafmagnsrof|einangrun lagna|RFI-012|Krones/i.test(rec.document), 'project evidence is used in the content');
+      }
+      return {};
+    });
+    if (LOCAL) throw new Error('LOCAL_DONE');
+
+    // ── B. Targeted edit, inside the artifact (Notebook chat) ────────────
+    await step(driver, 'B-edit', async (rec) => {
+      await go(driver, '#/notebook', 2500);
+      await driver.executeScript(`document.querySelector('[data-testid="nb-artifacts-tab"]').click();`);
+      const row = await driver.wait(until.elementLocated(By.css(`[data-testid="artifact-list-item"][data-artifact-id="${ids.art}"]`)), 20000);
+      await driver.executeScript('arguments[0].click()', row);
+      await driver.wait(until.elementLocated(By.css('[data-testid="artifact-back"]')), 15000);
+      const before = await invoke(driver, 'artifact_get', { id: ids.art });
+      rec.ms = await send(driver, await notebookChatInput(driver),
+        'Færðu rafmagnsrof og einangrun lagna fremst í undirbúninginn. Bættu við ábyrgðaraðilum þar sem þeir eru þekktir. Settu óstaðfest atriði skýrt fram.');
+      let ans = await lastAnswer(driver);
+      rec.answer = ans.text;
+      rec.previewShown = ans.preview;
+      if (ans.preview) {
+        // A large edit is a proposal: apply it from the card, as the user would.
+        await driver.executeScript(`const c=[...document.querySelectorAll('[data-testid="artifact-edit-preview"]')].pop(); c.querySelector('[data-testid="artifact-preview-apply"]').click();`);
+        await sleep(2500);
+      }
+      const after = await invoke(driver, 'artifact_get', { id: ids.art });
+      const kept = new Set(before.revision.blocks.map((b) => b.id));
+      const survived = after.revision.blocks.filter((b) => kept.has(b.id)).length;
+      rec.revision = { from: before.summary.currentRevisionNumber, to: after.summary.currentRevisionNumber, change: after.revision.changeSummary };
+      rec.blockIdsSurvived = `${survived}/${before.revision.blocks.length}`;
+      rec.document = blocksText(after.revision.blocks);
+      check('B-edit', after.summary.currentRevisionNumber === before.summary.currentRevisionNumber + 1, `exactly one new revision (${rec.revision.from} → ${rec.revision.to})`);
+      check('B-edit', survived >= Math.floor(before.revision.blocks.length * 0.6), `a targeted patch, not a rewrite (${rec.blockIdsSurvived} block ids kept)`);
+      const prep = rec.document.split(/\n#+ /)[0] + (rec.document.match(/#+ [^\n]*undirbún[^\n]*\n([\s\S]*?)(?=\n#+ |$)/i)?.[1] ?? '');
+      check('B-edit', /rafmagnsrof|einangr/i.test(prep), 'rafmagnsrof / einangrun lagna are in the preparation section');
+      return {};
+    });
+
+    // ── C. Messy site information → source-aware update, no canonical writes
+    await step(driver, 'C-site', async (rec) => {
+      const canonBefore = await Promise.all([invoke(driver, 'task_list', { projectId: P.id }), invoke(driver, 'rfi_list', { projectId: P.id })]);
+      const rowsFingerprint = async () => {
+        // Every field a silent write could change — a row COUNT misses a status
+        // or an owner changed in place (it did, live).
+        const [tasks, rfis, risks] = await Promise.all([
+          invoke(driver, 'task_list', { projectId: P.id }),
+          invoke(driver, 'rfi_list', { projectId: P.id }),
+          invoke(driver, 'risk_list', { projectId: P.id }),
+        ]);
+        return [...(tasks || []), ...(rfis || []), ...(risks || [])]
+          .map((r) => [r.id, r.status, r.assignee ?? r.owner ?? '', r.dueDate ?? r.responseDue ?? '', r.priority ?? '', r.updatedAt ?? ''].join('|'))
+          .sort()
+          .join('\n');
+      };
+      const rowsBefore = await rowsFingerprint();
+      const before = await invoke(driver, 'artifact_get', { id: ids.art });
+      rec.ms = await send(driver, await notebookChatInput(driver), SITE_NOTES);
+      let ans = await lastAnswer(driver);
+      rec.answer = ans.text;
+      if (ans.preview) {
+        rec.previewShown = true;
+        await driver.executeScript(`const c=[...document.querySelectorAll('[data-testid="artifact-edit-preview"]')].pop(); c.querySelector('[data-testid="artifact-preview-apply"]').click();`);
+        await sleep(2500);
+      }
+      const after = await invoke(driver, 'artifact_get', { id: ids.art });
+      const canonAfter = await Promise.all([invoke(driver, 'task_list', { projectId: P.id }), invoke(driver, 'rfi_list', { projectId: P.id })]);
+      rec.document = blocksText(after.revision.blocks);
+      rec.revision = { from: before.summary.currentRevisionNumber, to: after.summary.currentRevisionNumber };
+      check('C-site', after.summary.currentRevisionNumber > before.summary.currentRevisionNumber, 'the plan was revised');
+      check('C-site', /Krones|kN|AC|kapalstig|gólfhall/i.test(rec.document), 'the site information is in the plan');
+      check('C-site', canonAfter[0].length === canonBefore[0].length && canonAfter[1].length === canonBefore[1].length,
+        `no register rows created (tasks ${canonBefore[0].length}→${canonAfter[0].length}, RFIs ${canonBefore[1].length}→${canonAfter[1].length})`);
+      check('C-site', (await rowsFingerprint()) === rowsBefore, 'no register row was changed in place (status, owner, date, priority)');
+      const friday = rec.document.split('\n').filter((l) => /föstudag/i.test(l));
+      rec.fridayLines = friday;
+      check('C-hedge', friday.every((l) => /stefn|áætla|gert ráð|óstaðfest|fyrirhug|stefnt|miða|ef |líklega|vænt/i.test(l)),
+        `"Við stefnum á föstudag" stays a plan, not a fact (${JSON.stringify(friday)})`);
+      return {};
+    });
+
+    // ── D. Tasks: preview, confirm, exactly once ──────────────────────────
+    await step(driver, 'D-tasks', async (rec) => {
+      // Found live: "Já, búðu þau til." created an RFI alongside the tasks. The
+      // turn asked for TASKS; any other register growing is a fan-out.
+      const otherRows = async () => {
+        const [rfis, risks] = await Promise.all([
+          invoke(driver, 'rfi_list', { projectId: P.id }),
+          invoke(driver, 'risk_list', { projectId: P.id }),
+        ]);
+        return (rfis || []).length + (risks || []).length;
+      };
+      const others0 = await otherRows();
+      const before0 = (await invoke(driver, 'task_list', { projectId: P.id })) || [];
+      const ids0 = new Set(before0.map((t) => t.id));
+      const t0 = before0.length;
+      rec.ms = await send(driver, await notebookChatInput(driver), 'Búðu til verkefni fyrir þau atriði sem við þurfum að fylgja eftir.');
+      const ans1 = await lastAnswer(driver);
+      rec.previewAnswer = ans1.text;
+      const t1 = ((await invoke(driver, 'task_list', { projectId: P.id })) || []).length;
+      rec.createdBeforeConfirm = t1 - t0;
+      rec.ms2 = await send(driver, await notebookChatInput(driver), 'Já, búðu þau til.');
+      const ans2 = await lastAnswer(driver);
+      rec.confirmAnswer = ans2.text;
+      const t2 = ((await invoke(driver, 'task_list', { projectId: P.id })) || []).length;
+      rec.ms3 = await send(driver, await notebookChatInput(driver), 'Búðu til verkefnin aftur.');
+      rec.repeatAnswer = (await lastAnswer(driver)).text;
+      const t3 = ((await invoke(driver, 'task_list', { projectId: P.id })) || []).length;
+      rec.counts = { before: t0, afterFirstAsk: t1, afterConfirm: t2, afterRepeat: t3 };
+      check('D-tasks', t2 > t0, `tasks were created in the disposable project (${t0} → ${t2})`);
+      check('D-tasks', t3 === t2, `a repeat created none (${t2} → ${t3})`);
+      const all = (await invoke(driver, 'task_list', { projectId: P.id })) || [];
+      rec.createdTasks = all.filter((t) => !ids0.has(t.id)).map((t) => ({ title: t.title, dueDate: t.dueDate ?? null, fromDocument: /Búið til úr skjalinu/.test(t.description || '') }));
+      const others3 = await otherRows();
+      check('D-tasks', others3 === others0, `only tasks were created — no RFI or risk (${others0} → ${others3})`);
+      // The line belongs to whichever turn created the tasks: a model may create
+      // on the first ask (the user asked for tasks) or after a preview.
+      check('D-tasks', t1 > t0 ? ans1.verified : ans2.verified, 'the creation was confirmed by the app-verified line');
+      return {};
+    });
+
+    // ── E. Publish 01 ─────────────────────────────────────────────────────
+    await step(driver, 'E-publish', async (rec) => {
+      rec.ms = await send(driver, await notebookChatInput(driver), 'Þetta er tilbúið. Gerðu formlegt Verkís skjal, útgáfa 01.');
+      const ans = await lastAnswer(driver);
+      rec.answer = ans.text;
+      const pubs = (await invoke(driver, 'artifact_publication_list', { artifactId: ids.art })) || [];
+      const p01 = pubs.find((p) => p.documentRevision === '01');
+      rec.publication = p01 ? { label: p01.documentRevision, revision: p01.revisionNumber, file: basename(p01.libraryPath), bytes: p01.bytes } : null;
+      check('E-publish', !!p01, 'publication 01 exists');
+      if (p01) {
+        const buf = readFileSync(p01.libraryPath);
+        check('E-publish', createHash('sha256').update(buf).digest('hex') === p01.contentSha256, 'the file on disk is the recorded hash');
+        const docs = (await invoke(driver, 'knowledgebase_list_documents', { id: p01.knowledgeBaseId })) || [];
+        check('E-publish', docs.some((d) => d.id === p01.documentId), 'the document library row exists');
+        const d = await invoke(driver, 'artifact_get', { id: ids.art });
+        check('E-publish', d.summary.currentRevisionId === p01.revisionId, 'it rendered the current revision');
+        copyFileSync(p01.libraryPath, join(OUT_DIR, 'publication-01.docx'));
+        ids.p01 = p01;
+        const xml = await (await JSZip.loadAsync(buf)).file('word/document.xml').async('string');
+        check('E-docx', !/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/.test(xml), 'no internal id printed in the document');
+      }
+      check('E-publish', ans.verified, 'the publication was confirmed by the app-verified line');
+      return {};
+    });
+
+    // ── Restart, reopen ───────────────────────────────────────────────────
+    console.log(`${TAG} restarting the application on the same copy …`);
+    await endSession(session);
+    session = await startSession();
+    driver = session.driver;
+    await step(driver, 'F-reopen', async (rec) => {
+      const t0 = Date.now();
+      await go(driver, `#/projects/${P.id}`, 2500);
+      await go(driver, '#/notebook', 2500);
+      await driver.executeScript(`document.querySelector('[data-testid="nb-artifacts-tab"]').click();`);
+      const row = await driver.wait(until.elementLocated(By.css(`[data-testid="artifact-list-item"][data-artifact-id="${ids.art}"]`)), 20000);
+      await driver.executeScript('arguments[0].click()', row);
+      await driver.wait(until.elementLocated(By.css('[data-testid="artifact-back"]')), 15000);
+      rec.ms = Date.now() - t0;
+      const d = await invoke(driver, 'artifact_get', { id: ids.art });
+      const shown = await driver.executeScript(`return [...document.querySelectorAll('[data-testid="artifact-block"] textarea, [data-testid="artifact-block"] input')].map(e => e.value).join('\\n');`);
+      const firstPara = d.revision.blocks.find((b) => b.type === 'paragraph')?.text ?? '';
+      check('F-reopen', !firstPara || shown.includes(firstPara.slice(0, 40)), 'the stored content is on screen after the restart');
+      await driver.executeScript(`document.querySelector('[data-testid="artifact-history-toggle"]').click();`);
+      await sleep(1000);
+      const rows = (await driver.findElements(By.css('[data-testid="artifact-revision-row"]'))).length;
+      check('F-reopen', rows === d.summary.currentRevisionNumber, `the whole history is listed (${rows})`);
+      await driver.executeScript(`document.querySelector('[data-testid="artifact-sources-toggle"]').click();`);
+      await sleep(800);
+      const sources = await driver.executeScript(`const e=document.querySelector('[data-testid="artifact-sources"]'); return e ? e.innerText : '';`);
+      check('F-reopen', sources.length > 0 && !/[0-9a-f]{8}-[0-9a-f]{4}-/.test(sources), 'sources are listed by label');
+      const links = await driver.executeScript(`return [...document.querySelectorAll('[data-testid="artifact-link-label"]')].map(e => e.textContent);`);
+      rec.links = links;
+      check('F-reopen', links.every((l) => !/[0-9a-f]{8}-[0-9a-f]{4}-/.test(l)), `linked records render labels (${links.length})`);
+      check('F-reopen', (d.publications || []).length === 1, 'publication 01 survived the restart');
+      return {};
+    });
+
+    // ── G. Edit again, publish 02, 01 immutable ──────────────────────────
+    await step(driver, 'G-rev02', async (rec) => {
+      rec.ms = await send(driver, await notebookChatInput(driver),
+        'Bættu stuttum kafla aftast um frágang og afhendingu, með þeim atriðum sem eru enn óstaðfest.');
+      let ans = await lastAnswer(driver);
+      if (ans.preview) {
+        await driver.executeScript(`const c=[...document.querySelectorAll('[data-testid="artifact-edit-preview"]')].pop(); c.querySelector('[data-testid="artifact-preview-apply"]').click();`);
+        await sleep(2500);
+      }
+      rec.editAnswer = ans.text;
+      rec.ms2 = await send(driver, await notebookChatInput(driver), 'Gefðu út nýja útgáfu af skjalinu, útgáfa 02.');
+      rec.publishAnswer = (await lastAnswer(driver)).text;
+      const pubs = (await invoke(driver, 'artifact_publication_list', { artifactId: ids.art })) || [];
+      const p02 = pubs.find((p) => p.documentRevision === '02');
+      check('G-rev02', !!p02, 'publication 02 exists');
+      check('G-rev02', ids.p01 && existsSync(ids.p01.libraryPath) &&
+        createHash('sha256').update(readFileSync(ids.p01.libraryPath)).digest('hex') === ids.p01.contentSha256, 'Document 01 is byte-identical');
+      const r01 = ids.p01 ? await invoke(driver, 'artifact_revision_get', { id: ids.p01.revisionId }) : null;
+      check('G-rev02', r01 && r01.revisionNumber === ids.p01.revisionNumber, 'revision 01 still exists unchanged');
+      if (p02) { copyFileSync(p02.libraryPath, join(OUT_DIR, 'publication-02.docx')); check('G-rev02', p02.revisionNumber > ids.p01.revisionNumber, 'Document 02 renders a later revision'); }
+      const d = await invoke(driver, 'artifact_get', { id: ids.art });
+      rec.finalDocument = blocksText(d.revision.blocks);
+      return {};
+    });
+
+    const after = await othersFingerprint(driver, P.id);
+    check('isolation', after.hash === before.hash && after.rows === before.rows, `no other project's records changed (${before.rows} rows, hash stable)`);
+    check('isolation', after.projects === before.projects, 'no project was created or removed');
+  } catch (err) {
+    if (String(err?.message) !== 'LOCAL_DONE') { failures.push(`hard failure: ${err?.stack || err}`); console.error(`${TAG} hard failure`, err); }
+  } finally {
+    if (session?.driver && snap) {
+      try { await restoreLocalStorage(session.driver, snap); console.log(`${TAG} profile localStorage restored`); }
+      catch (e) { failures.push(`could not restore localStorage: ${e?.message || e}`); }
+    }
+    await endSession(session);
+    removeLibraryFolders(ids.kb ? [ids.kb] : [], TAG);
+    // GNN_LIVE_KEEP_COPY=1 keeps the copy for the backup/restore drill (the caller deletes it after).
+    if (process.env.GNN_LIVE_KEEP_COPY === '1') console.log(`${TAG} copy KEPT for the drill: ${WORK_DB}`);
+    else for (const s of ['', '-wal', '-shm']) { try { rmSync(WORK_DB + s); } catch {} }
+    report.finishedAt = new Date().toISOString();
+    report.failures = failures;
+    writeFileSync(join(OUT_DIR, `report-${report.mode}.json`), JSON.stringify(report, null, 2));
+    console.log(`${TAG} report: ${join(OUT_DIR, `report-${report.mode}.json`)}`);
+  }
+  if (failures.length) { console.error(`\n${TAG} ❌ ${failures.length} failure(s):\n  - ${failures.join('\n  - ')}`); process.exit(1); }
+  console.log(`\n${TAG} ✅ LIVE ARTIFACT ACCEPTANCE PASSED (${report.checks.length} checks, mode ${report.mode}).`);
+}
+
+main();

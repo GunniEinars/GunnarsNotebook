@@ -1506,20 +1506,21 @@ async function main() {
       // must do so without silently repairing the row (a user has to be able to
       // SEE what went wrong).
       {
-        const { execFileSync } = await import('node:child_process');
-        const dbPath = TEMP_DB;
-        // The app holds its own connection; PySQLite can still write the file.
+        // node:sqlite, not a Python one-liner: Python is not guaranteed on the
+        // machine that runs the gate (it was absent on the 3.69.1 review box),
+        // and a gate that cannot run proves nothing. The app holds its own
+        // connection; a second connection can still write the WAL database.
+        const { DatabaseSync } = await import('node:sqlite');
         try {
-          execFileSync('python', [
-            '-c',
-            `import sqlite3,sys
-con = sqlite3.connect(r"${dbPath}")
-con.execute("UPDATE projects SET lifecycle='froze' WHERE id=?", ("${lifecycleProject.id}",))
-con.commit()
-row = con.execute("SELECT lifecycle FROM projects WHERE id=?", ("${lifecycleProject.id}",)).fetchone()
-con.close()
-sys.exit(0 if row and row[0]=='froze' else 3)`,
-          ]);
+          const con = new DatabaseSync(TEMP_DB);
+          try {
+            con.exec('PRAGMA busy_timeout = 5000');
+            con.prepare("UPDATE projects SET lifecycle='froze' WHERE id=?").run(lifecycleProject.id);
+            const row = con.prepare('SELECT lifecycle FROM projects WHERE id=?').get(lifecycleProject.id);
+            if (!row || row.lifecycle !== 'froze') throw new Error(`read back ${JSON.stringify(row)}`);
+          } finally {
+            con.close();
+          }
         } catch (e) {
           throw new Error(`could not inject an unrecognised lifecycle at the persistence layer: ${e?.message ?? e}`);
         }
