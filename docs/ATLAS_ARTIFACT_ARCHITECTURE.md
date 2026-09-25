@@ -168,11 +168,11 @@ Publishing must therefore never use that pattern — it writes through
 
 ## 6. AS BUILT (3.69.0)
 
-### 6.1 Schema v40 � three tables
+### 6.1 Schema v40 — three tables
 
 | Table | Columns | Notes |
 |---|---|---|
-| `artifacts` | id, project_id (FK ? projects, CASCADE), title, artifact_type, status, template_key, current_revision_id, current_revision_number, published_document_id, created_by, created_at, updated_at | lifecycle + identity; index `(project_id, updated_at DESC)` |
+| `artifacts` | id, project_id (FK → projects, CASCADE), title, artifact_type, status, template_key, current_revision_id, current_revision_number, published_document_id, created_by, created_at, updated_at | lifecycle + identity; index `(project_id, updated_at DESC)` |
 | `artifact_revisions` | id, artifact_id (FK, CASCADE), revision_number, title, blocks_json, change_summary, source_manifest, created_by, created_at, UNIQUE(artifact_id, revision_number) | the CURRENT document is a row here |
 | `artifact_publications` | id, artifact_id (FK, CASCADE), revision_id, revision_number, document_revision, document_id, knowledge_base_id, format, file_name, library_path, content_sha256, bytes, created_at | the DERIVED label ('01', '02') |
 
@@ -180,7 +180,7 @@ All three are dumped by the backup automatically (coverage is derived from `sqli
 
 ### 6.2 Block model (as built)
 
-`src/renderer/lib/artifacts/blocks.ts` � ten block types, every one with a stable
+`src/renderer/lib/artifacts/blocks.ts` — ten block types, every one with a stable
 `id`: `heading` (level 1-3), `paragraph`, `bullet_list`, `numbered_list`,
 `checklist` (items addressable, optional owner/dueDate), `table` (columns +
 rows of cells), `callout` (info|warning|attention), `divider`,
@@ -194,7 +194,7 @@ sections from heading levels; `blocksToPlainText` is the model's read view.
 - `artifact_create` writes revision 1.
 - `artifact_update` APPENDS a revision (the recoverable edit).
 - `artifact_autosave` updates the CURRENT revision in place (typing is not a
-  revision) � the editor uses it.
+  revision) — the editor uses it.
 - `artifact_revision_restore` APPENDS a revision reproducing the older one and
   records `Restored revision N` as its summary; history is never destroyed.
 - `artifact_revision_list` returns summaries; `artifact_revision_get` reads one.
@@ -210,7 +210,7 @@ the workspace Sources drawer and the published document's source note read.
 
 ### 6.5 Status (as built)
 
-`draft` | `published` | `archived` � deliberately independent of the project
+`draft` | `published` | `archived` — deliberately independent of the project
 lifecycle. `artifact_publication_record` moves an artifact to `published`;
 `artifact_set_status` changes it; an unknown value is REFUSED, never coerced.
 
@@ -219,9 +219,9 @@ lifecycle. `artifact_publication_record` moves an artifact to `published`;
 Advertised on cloud AND local: `list_artifacts`, `read_artifact`,
 `create_artifact`, `edit_artifact`, `extract_artifact_actions`,
 `create_artifact_tasks`. Cloud-only: `publish_artifact`. None is in
-`AUTONOMOUS_TOOL_WHITELIST` � the unattended loop may read a work product but
+`AUTONOMOUS_TOOL_WHITELIST` — the unattended loop may read a work product but
 never authors one, and never publishes. Low-level block mutation stays
-app-owned: the model speaks the bounded patch vocabulary of �6.7.
+app-owned: the model speaks the bounded patch vocabulary of §6.7.
 
 ### 6.7 Edit engine (as built)
 
@@ -229,19 +229,19 @@ app-owned: the model speaks the bounded patch vocabulary of �6.7.
 `delete_block`, `update_table`, `append_table_rows`, `update_checklist_item`,
 `link_entity`, `set_title`. Any invalid operation refuses the WHOLE patch. A
 heading moved alone takes its section. `assessEditSize` marks a patch large when
-it replaces =6 blocks, deletes =4, inserts =12, moves =3, links =6, or touches
-more than half the document � a large patch returns `notApplied` with
+it replaces ≥6 blocks, deletes ≥4, inserts ≥12, moves ≥3, links ≥6, or touches
+more than half the document — a large patch returns `notApplied` with
 `metadata.artifactEditPreview`, and `ArtifactEditPreview` applies it only when
 the base revision is unchanged.
 
 ### 6.8 Publishing (as built)
 
-`publishArtifact` ? `buildRenderModel` (live entity labels, `�sta�fest` markers)
-? branded DOCX (`docx` library: Verk�s logo in the header, navy headings,
-page-numbered footer, meta table with project/type/revision/date) ? project
-document library (`writeLibraryFile`) ? `knowledge_base_documents` row
-(`metadata.artifact*`) ? `artifact_publications` row with the derived label ?
-READ BACK the artifact and verify the link ? only then a verified confirmation.
+`publishArtifact` → `buildRenderModel` (live entity labels, `Óstaðfest` markers)
+→ branded DOCX (`docx` library: Verkís logo in the header, navy headings,
+page-numbered footer, meta table with project/type/revision/date) → project
+document library (`writeLibraryFile`) → `knowledge_base_documents` row
+(`metadata.artifact*`) → `artifact_publications` row with the derived label →
+READ BACK the artifact and verify the link → only then a verified confirmation.
 HTML for the print path is `renderVerkisHtml`; Markdown for the byte renderers is
 `renderVerkisMarkdown`. Formats actually produced and stored: **DOCX**. The
 change-order style hand-built OOXML path was studied and deliberately not copied;
@@ -263,7 +263,7 @@ the studio, the results panel and the chat are untouched.
 - No artifact tool in the autonomous whitelist (read-only there).
 - No local `publish_artifact` (cloud-only; local stays honest and says so).
 - No collaborative merge, no revision-per-keystroke, no comments/threads.
-- No second document renderer: the Verk�s livery and print conventions are the
+- No second document renderer: the Verkís livery and print conventions are the
   existing ones, and the DOCX builder is the only new rendering code.
 - The Rust `jobs`/`execute_crud_action` path (>50 KB CatchUp) is untouched and
   still exists; artifact tools are not reachable from it.
