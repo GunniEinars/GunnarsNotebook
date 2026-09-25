@@ -4330,10 +4330,12 @@ is on screen.
 
 **NOT DONE, AND DELIBERATELY:** no artifact tool is in
 `AUTONOMOUS_TOOL_WHITELIST` — the unattended loop may read a work product but
-never authors one; `publish_artifact` is cloud-only on local (rendering and
-filing a formal document is a long multi-step write, and a failed publish is
-worse than "ask me on the cloud model"); there is no revision-per-keystroke and
-no collaborative merge.
+never authors one; `create_artifact`, `edit_artifact` and `publish_artifact`
+are cloud-only (3.69.1 — on local no native schemas are sent, so the 4B sees
+`blocks*`/`ops*` with no idea what a block or an operation is, and a failed
+publish is worse than "ask me on the cloud model"); local keeps `list_artifacts`,
+`read_artifact`, `extract_artifact_actions` and `create_artifact_tasks`; there is
+no revision-per-keystroke and no collaborative merge.
 
 **Invariants added (see the numbered list above):** 1 user describes outcomes /
 Atlas routes; 2 no destination question when the intent is clear; 3 the current
