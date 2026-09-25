@@ -109,6 +109,19 @@ export interface DetectedClaim {
   accepts: readonly ClaimFamily[];
   /** The matched phrase, for diagnostics and tests. */
   text: string;
+  /**
+   * The sentence the claim was made in. Evidence is scoped to it: the rows and
+   * the kind of record THIS sentence names — not every reference anywhere in the
+   * answer (3.69.0 anchored every claim to every reference in the response).
+   */
+  sentence: string;
+  /**
+   * True when the claim was inferred from an AFFIRMATIVE answer to a question
+   * about the past ("Was the document published?" → "Yes.") rather than stated
+   * with a change verb. Reported with its own, softer wording: the answer
+   * vouched for something the record does not show.
+   */
+  affirmed?: boolean;
 }
 
 /**
@@ -344,6 +357,58 @@ function isStateParticipial(sentence: string, index: number, length: number): bo
   return IS_COPULA_STATE.test(before);
 }
 
+/**
+ * A short quoted span is a NAME — app messages quote titles verbatim ("Langt
+ * skjal (breytt)", „Breytt framkvæmdaáætlun“), and the words of a title are not
+ * the answer's claims. Found natively: a large-edit proposal that quoted a
+ * document titled "… (breytt)" was corrected as a fabricated change. Only
+ * single-line spans of at most 120 characters are neutralised — what a quoted
+ * name looks like — so a quoted paragraph is still read.
+ */
+const QUOTED_NAME = /"[^"\n]{1,120}"|“[^”\n]{1,120}”|„[^“”\n]{1,120}[“”]|«[^»\n]{1,120}»/gu;
+
+export function neutraliseQuotedNames(sentence: string): string {
+  return sentence.replace(QUOTED_NAME, '"X"');
+}
+
+/**
+ * A NEGATED completion is not a claim. Found live with Gemini: honest answers —
+ * "Í þessu verkefni er ekkert … skráð enn", "ekkert skjal hefur verið stofnað",
+ * "No document has been created yet" — were corrected as fabricated changes,
+ * which tells the user the assistant lied when it said the opposite.
+ *
+ * Scoped to the CLAUSE the verb is in: "Ég gat ekki fundið RFI-031 svo ég
+ * stofnaði nýja" still claims a creation, and so does "Ég lokaði RFI-031 en
+ * breytti ekki svarinu" (the negator comes after the claimed verb).
+ */
+const NEGATOR =
+  /(?<!\p{L})(?:ekki|ekkert|ekkerts|engin|enginn|engu|engar|engir|enga|engan|einskis|hvorki|aldrei|not|no|never|nothing|none|nobody|neither|nor)(?!\p{L})|\p{L}n['’]t(?!\p{L})/iu;
+const CLAUSE_BOUNDARY =
+  /[,;:—–]|(?<!\p{L})(?:og|en|svo|því|síðan|þannig|þar\s+sem|and|but|so|then|because|since|while)(?!\p{L})/giu;
+
+function isNegatedAt(sentence: string, index: number): boolean {
+  const before = sentence.slice(0, index);
+  let start = 0;
+  for (const m of before.matchAll(CLAUSE_BOUNDARY)) start = (m.index ?? 0) + m[0].length;
+  return NEGATOR.test(before.slice(start));
+}
+
+/** The first match of the pattern in the sentence that is not negated in its clause. */
+function firstAsserted(
+  sentence: string,
+  pattern: RegExp,
+  accept: (m: RegExpMatchArray) => boolean = () => true
+): RegExpMatchArray | null {
+  const global = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g');
+  for (const m of sentence.matchAll(global)) {
+    if (m.index === undefined) continue;
+    if (isNegatedAt(sentence, m.index)) continue;
+    if (!accept(m)) continue;
+    return m;
+  }
+  return null;
+}
+
 /** Every change the answer ASSERTS, one row per claimed change. */
 export function detectChangeClaims(text: string): DetectedClaim[] {
   const claims: DetectedClaim[] = [];
@@ -351,22 +416,27 @@ export function detectChangeClaims(text: string): DetectedClaim[] {
 
   for (const sentence of splitSentences(text)) {
     if (isNotAnAssertion(sentence)) continue;
+    // Match on the sentence with its quoted NAMES neutralised; record the
+    // original, so a reference inside a quoted title still anchors the claim.
+    const scan = neutraliseQuotedNames(sentence);
 
     const add = (action: ClaimAction, matched: string) => {
       if (seen.has(action)) return;
       seen.add(action);
-      claims.push({ action, family: FAMILY_OF_ACTION[action], accepts: CLAIM_ACCEPTANCE[action], text: matched });
+      claims.push({ action, family: FAMILY_OF_ACTION[action], accepts: CLAIM_ACCEPTANCE[action], text: matched, sentence });
     };
 
     // ── Icelandic agentive past ─────────────────────────────────────────────
-    const past = sentence.match(IS_PAST) ?? sentence.match(new RegExp(IS_IRREGULAR_PAST.map((r) => r.source).join('|'), 'iu'));
+    const past =
+      firstAsserted(scan, IS_PAST) ??
+      firstAsserted(scan, new RegExp(IS_IRREGULAR_PAST.map((r) => r.source).join('|'), 'iu'));
     if (past) {
       const rule = CONCEPTS.find((c) => c.pattern.test(past[0]));
       add(rule?.action ?? 'updated', past[0]);
     }
 
     // ── Icelandic "búið að …" ───────────────────────────────────────────────
-    const bunad = sentence.match(IS_BUNAD_AD);
+    const bunad = firstAsserted(scan, IS_BUNAD_AD);
     if (bunad) {
       const verb = bunad[0].replace(/^búið\s+að\s+/iu, '');
       const rule = CONCEPTS.find((c) => c.pattern.test(verb));
@@ -374,35 +444,34 @@ export function detectChangeClaims(text: string): DetectedClaim[] {
     }
 
     // ── Icelandic participle headline, excluding copula states ──────────────
-    const part = sentence.match(IS_PARTICIPLE);
-    if (part && part.index !== undefined) {
-      if (!isStateParticipial(sentence, part.index, part[0].length)) {
-        const rule = CONCEPTS.find((c) => c.pattern.test(part[0]));
-        add(rule?.action ?? 'updated', part[0]);
-      }
+    const part = firstAsserted(scan, IS_PARTICIPLE, (m) => !isStateParticipial(scan, m.index ?? 0, m[0].length));
+    if (part) {
+      const rule = CONCEPTS.find((c) => c.pattern.test(part[0]));
+      add(rule?.action ?? 'updated', part[0]);
     }
 
     // ── English ─────────────────────────────────────────────────────────────
-    if (EN_I_CLAIM.test(sentence) || EN_BEEN_CLAIM.test(sentence) || EN_SUCCESSFULLY_CLAIM.test(sentence)) {
-      const m =
-        sentence.match(EN_I_CLAIM) ?? sentence.match(EN_BEEN_CLAIM) ?? sentence.match(EN_SUCCESSFULLY_CLAIM);
-      const rule = CONCEPTS.find((c) => c.pattern.test(m?.[0] ?? ''));
-      add(rule?.action ?? 'updated', m?.[0] ?? sentence);
+    const enClaim =
+      firstAsserted(scan, EN_I_CLAIM) ?? firstAsserted(scan, EN_BEEN_CLAIM) ?? firstAsserted(scan, EN_SUCCESSFULLY_CLAIM);
+    if (enClaim) {
+      const rule = CONCEPTS.find((c) => c.pattern.test(enClaim[0]));
+      add(rule?.action ?? 'updated', enClaim[0]);
     }
 
-    if (EN_STATUS_CHANGED.test(sentence)) {
-      add('changed', sentence.match(EN_STATUS_CHANGED)?.[0] ?? 'status changed to');
+    const statusChanged = firstAsserted(scan, EN_STATUS_CHANGED);
+    if (statusChanged) {
+      add('changed', statusChanged[0]);
     }
 
-    if (EN_REPORT_OPENER.test(sentence)) {
-      const m = EN_REPORT_OPENER.exec(sentence);
-      const rule = CONCEPTS.find((c) => c.pattern.test(m?.[0] ?? ''));
-      add(rule?.action ?? 'updated', (m?.[0] ?? sentence).trim());
+    const opener = firstAsserted(scan, EN_REPORT_OPENER);
+    if (opener) {
+      const rule = CONCEPTS.find((c) => c.pattern.test(opener[0]));
+      add(rule?.action ?? 'updated', opener[0].trim());
     }
 
-    if (EN_NOUN_PARTICIPLE.test(sentence)) {
-      const m = EN_NOUN_PARTICIPLE.exec(sentence);
-      const span = m?.[0] ?? sentence;
+    const nounParticiple = firstAsserted(scan, EN_NOUN_PARTICIPLE);
+    if (nounParticiple) {
+      const span = nounParticiple[0];
       // Every verb in the span, not only the last: "Task created and the RFI was
       // updated" is TWO claimed changes, and reporting one of them would let the
       // other stand uncorrected.
@@ -435,4 +504,69 @@ export function detectImminentIntent(text: string): { text: string } | null {
 /** Exported for the tests that assert a phrase is NOT an assertion. */
 export function isAssertion(text: string): boolean {
   return !isNotAnAssertion(text);
+}
+
+// ── Affirmative answers to questions about the past ─────────────────────────
+
+/**
+ * "Yes" / "Já" / "Jú" / "Correct" opening the answer.
+ *
+ * An answer that opens by affirming "Did you create the task?" CLAIMS the task
+ * was created, even when no change verb follows ("Yes. Revision 01 is ready.").
+ * The sentence-level detector cannot see that: the claim lives in the pairing of
+ * the question and the "yes".
+ */
+const AFFIRMATIVE_OPENER =
+  /^[\s*_>#✓✔•-]*(?:yes|yeah|yep|correct|that'?s\s+right|indeed|done|já|jú|jæja|rétt|það\s+er\s+rétt|mikið\s+rétt|svo\s+sannarlega)(?![\p{L}])/iu;
+
+/** Which change a QUESTION asks about — base forms included ("did you create"). */
+const QUESTION_ACTIONS: Array<{ pattern: RegExp; action: ClaimAction }> = [
+  { pattern: /\bpublish(?:ed)?\b|\bissu(?:e|ed)\b/i, action: 'published' },
+  { pattern: /(?<!\p{L})(?:birt|birta|birtir|birtirðu|gefið\s+út|gefa\s+út)(?!\p{L})/iu, action: 'published' },
+  { pattern: /\bsav(?:e|ed)\b|\bstor(?:e|ed)\b/i, action: 'saved' },
+  { pattern: /(?<!\p{L})vist\p{L}*/iu, action: 'saved' },
+  { pattern: /\bclos(?:e|ed)\b|\bcomplet(?:e|ed)\b|\bresolv(?:e|ed)\b|\bapprov(?:e|ed)\b/i, action: 'closed' },
+  { pattern: /(?<!\p{L})(?:lok\p{L}*|klár\p{L}*|samþykk\p{L}*)/iu, action: 'closed' },
+  { pattern: /\bcreat(?:e|ed)\b|\badd(?:ed)?\b|\blog(?:ged)?\b|\bregister(?:ed)?\b/i, action: 'created' },
+  { pattern: /(?<!\p{L})(?:stofn\p{L}*|bjóstu\s+til|búið\s+til|búa\s+til|skráð\p{L}*|bætt\p{L}*\s+við)/iu, action: 'created' },
+  { pattern: /\bupdat(?:e|ed)\b|\bchang(?:e|ed)\b|\bmodif(?:y|ied)\b|\bedit(?:ed)?\b|\bmov(?:e|ed)\b|\bmark(?:ed)?\b|\bset\b/i, action: 'updated' },
+  { pattern: /(?<!\p{L})(?:uppfær\p{L}*|breytt\p{L}*|breyta|færð\p{L}*|merkt\p{L}*)/iu, action: 'updated' },
+  { pattern: /\bsen[dt]\b|\bemail(?:ed)?\b/i, action: 'sent' },
+  { pattern: /(?<!\p{L})(?:send\p{L}*|sent)(?!\p{L})/iu, action: 'sent' },
+  { pattern: /\bdelet(?:e|ed)\b|\bremov(?:e|ed)\b/i, action: 'deleted' },
+  { pattern: /(?<!\p{L})(?:eydd\p{L}*|eytt|eyða|fjarlægð\p{L}*)/iu, action: 'deleted' },
+  { pattern: /\bschedul(?:e|ed)\b|\bbook(?:ed)?\b/i, action: 'scheduled' },
+  { pattern: /\blink(?:ed)?\b/i, action: 'linked' },
+  { pattern: /\brestor(?:e|ed)\b/i, action: 'restored' },
+];
+
+/**
+ * The change an affirmative answer claims, given the question it answers.
+ *
+ * `isQuestion` is the caller's own judgement that the user's message asks about
+ * the past (`intent.isPastActionQuestion`) — passed in so this module stays
+ * independent of the classifier.
+ */
+export function detectAffirmedQuestionClaims(
+  question: string,
+  answer: string,
+  isQuestion: boolean
+): DetectedClaim[] {
+  if (!isQuestion) return [];
+  const firstSentence = splitSentences(answer)[0] ?? '';
+  if (!AFFIRMATIVE_OPENER.test(firstSentence)) return [];
+  const rule = QUESTION_ACTIONS.find((r) => r.pattern.test(question));
+  if (!rule) return [];
+  return [
+    {
+      action: rule.action,
+      family: FAMILY_OF_ACTION[rule.action],
+      accepts: CLAIM_ACCEPTANCE[rule.action],
+      text: firstSentence.slice(0, 80),
+      // The question carries the object of the claim ("the document",
+      // "RFI-031"), so the evidence is scoped by it.
+      sentence: `${question} ${firstSentence}`,
+      affirmed: true,
+    },
+  ];
 }

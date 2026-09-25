@@ -277,19 +277,34 @@ export const REGISTERS: RegisterSpec[] = [
       'artifact_task',
     ],
     [
-      /(?<!\p{L})(?:framkvæmda|verklýsing|vinnu)áætlun(?!\p{L})/iu,
-      /(?<!\p{L})vinnuskjal(?!\p{L})/iu,
+      // Icelandic declines and compounds, so every stem carries `\p{L}*`. The
+      // 3.69.0 patterns ended in `(?!\p{L})` — `skýrsl(?!\p{L})` can match no
+      // word of the language ("skýrsla", "skýrsluna"), nor could `gátlist`,
+      // `minnisblað` or "framkvæmdaáætlunina" — so in Icelandic the artifact
+      // register was almost never claimed: local subsetting dropped the artifact
+      // tools and the write envelope could not see an artifact request.
+      /(?<!\p{L})(?:framkvæmda|verklýsing|vinnu)\s*á?ætlun\p{L}*/iu,
+      // A bare "áætlunin/áætlunina" is the plan being talked about. Compounds
+      // (`kostnaðaráætlun`, `tímaáætlun`) are NOT matched: the lookbehind stops a
+      // match starting mid-word, and those belong to their own registers.
+      /(?<!\p{L})áætlun\p{L}*/iu,
+      /(?<!\p{L})vinnuskjal\p{L}*/iu,
       /\bartifact\b/i,
       /\bexecution\s+plans?\b/i,
       /\bproject\s+briefs?\b/i,
       /\brisk\s+reviews?\b/i,
       /\bweekly\s+reports?\b/i,
-      /(?<!\p{L})minnisblað(?!\p{L})/iu,
-      /(?<!\p{L})greinargerð(?!\p{L})/iu,
-      /(?<!\p{L})skýrsl(?!\p{L})/iu,
+      /(?<!\p{L})minnisblað\p{L}*/iu,
+      /(?<!\p{L})minnisblöð\p{L}*/iu,
+      /(?<!\p{L})greinargerð\p{L}*/iu,
+      /(?<!\p{L})(?:stöðu|viku)?skýrsl\p{L}*/iu,
       /\breports?\b/i,
       /\bcheck\s?lists?\b/i,
-      /(?<!\p{L})gátlist(?!\p{L})/iu,
+      /(?<!\p{L})gátlist\p{L}*/iu,
+      // Agendas: "fundardagskrá", "dagskrá fundarins", "fundarboð", "agenda".
+      /(?<!\p{L})(?:fundar)?dagskr\p{L}*/iu,
+      /(?<!\p{L})fundarboð\p{L}*/iu,
+      /\bagendas?\b/i,
       // Structural editing language: the same register, because "add a
       // responsibility column" is only actionable against an authored document.
       /\b(?:section|paragraph|outline|heading)\b/i,
@@ -429,13 +444,66 @@ function anyMatch(patterns: RegExp[], text: string): boolean {
   return patterns.some((p) => p.test(text));
 }
 
-/** Row references a user actually types: RFI-004, CO-7, TR-012, ÚB-01. */
+/**
+ * Row references a user actually types: RFI-004, CO-7, TR-012, ÚB-01, "RFI 31".
+ *
+ * Two rules the 3.69.0 pattern lacked, each of which made it invent references:
+ *
+ *   • Unicode word boundaries. `\b` is ASCII-only, so in "útgáfa 01" the `ú`
+ *     is not a word character and `\b` fired between it and `t` — yielding the
+ *     reference "TGÁFA-001". That junk reference then made the write envelope
+ *     demand that every row the turn updated carry "TGÁFA-001".
+ *   • A SPACE between letters and digits counts only for an UPPER-case prefix
+ *     or a prefix the registers actually use ("rfi 4"). "kl 14", "og 2", "um 3"
+ *     are ordinary words next to a number; a joined or hyphenated form
+ *     ("rfi-031", "af102") counts in any case.
+ */
+const REFERENCE_PATTERN = /(?<![\p{L}\p{N}])([A-Za-zÁÉÍÓÚÝÞÆÖÐáéíóúýþæöð]{2,5})(-?|\s)(\d{1,4})(?![\p{L}\p{N}])/gu;
+
+/** Register reference prefixes a user types in lower case with a space ("rfi 4"). */
+const KNOWN_REFERENCE_PREFIXES = new Set(['RFI', 'CO', 'BR', 'AF', 'TR', 'ÚB', 'UB', 'FB', 'EF', 'SUB']);
+
 export function extractReferences(text: string): string[] {
   const out = new Set<string>();
-  for (const m of text.matchAll(/\b([A-ZÁÉÍÓÚÝÞÆÖÐ]{2,5})[-\s]?(\d{1,4})\b/giu)) {
-    out.add(`${m[1].toUpperCase()}-${m[2].padStart(3, '0')}`);
+  for (const m of String(text ?? '').matchAll(REFERENCE_PATTERN)) {
+    const [, prefix, separator, digits] = m;
+    const upper = prefix.toUpperCase();
+    if (/\s/.test(separator) && prefix !== upper && !KNOWN_REFERENCE_PREFIXES.has(upper)) continue;
+    out.add(`${upper}-${digits.padStart(3, '0')}`);
   }
   return [...out];
+}
+
+/**
+ * Is this message a QUESTION about whether something already happened?
+ *
+ * "Did you create the task?", "Hefur þú lokað RFI-031?", "Var þetta vistað?",
+ * "Er búið að birta skjalið?" — a user asking what happened is not asking for a
+ * change. Classified as a write (they carry the verb), such a question
+ * authorised a create through the envelope, and the claim check then appended
+ * "you asked for a change and I did not make it" to a truthful "no".
+ *
+ * Requests phrased as questions stay requests: "Can you / could you / will you
+ * close RFI-031?", "Geturðu / viltu / gætirðu lokað …?" — only the auxiliaries
+ * that ask about the PAST or about a state are matched, and the whole message
+ * must be the question (a trailing instruction keeps the write).
+ */
+export function isPastActionQuestion(message: string): boolean {
+  const text = String(message ?? '').trim();
+  if (!/\?\s*$/.test(text)) return false;
+  // One question, not a question followed by an instruction.
+  const sentences = text.split(/(?<=[.!?])\s+/).filter(Boolean);
+  const last = sentences[sentences.length - 1] ?? text;
+  const lead = last.replace(/^(?:og|en|svo|and|but|so|ok|okay|já|nei|jæja)[,\s]+/iu, '');
+  // A polite request in question form stays a request.
+  if (/^(?:is|are)\s+(?:it|there)\s+(?:possible|any\s+way|a\s+way|any\s+chance)\b/i.test(lead)) return false;
+  if (/^er\s+(?:hægt|möguleiki|mögulegt)(?!\p{L})/iu.test(lead)) return false;
+  return (
+    /^(?:did|have|has|had|was|were|is|are)(?!\p{L})/iu.test(lead)
+  ) ||
+    /^(?:hefur(?:ðu)?|hafðir(?:ðu)?|hafið|varstu|var|voru|er|eru|gerðir(?:ðu)?|lokaðir(?:ðu)?|vistaðir(?:ðu)?|stofnaðir(?:ðu)?|bjóstu|skráðir(?:ðu)?|uppfærðir(?:ðu)?|birtir(?:ðu)?|breyttir(?:ðu)?|sendir(?:ðu)?)(?!\p{L})/iu.test(
+      lead
+    );
 }
 
 export function detectLanguage(text: string): 'is' | 'en' | 'unknown' {
@@ -475,6 +543,8 @@ const COMPOUND_WRITE_PATTERNS: RegExp[] = [
  */
 export function hasExplicitWriteRequest(message: string): boolean {
   const text = String(message ?? '');
+  // "Did you close RFI-031?" carries the verb and asks for nothing.
+  if (isPastActionQuestion(text)) return false;
   return anyMatch(WRITE_PATTERNS, text) || anyMatch(COMPOUND_WRITE_PATTERNS, text);
 }
 
@@ -498,6 +568,8 @@ const ANALYSIS_REQUEST_PATTERNS: RegExp[] = [
 ];
 
 export function isReviewOnlyTurn(message: string): boolean {
+  // A question about what already happened asks for an answer, never a write.
+  if (isPastActionQuestion(message)) return true;
   if (hasExplicitWriteRequest(message)) return false;
   const text = String(message ?? '');
   return ANALYSIS_REQUEST_PATTERNS.some((p) => p.test(text));
@@ -525,7 +597,9 @@ export function classifyTurn(message: string): TurnIntent {
   const newnessQuestion = /(?<!\p{L})(?:hvað\s+(?:er|var)|what(?:'s|\s+is))\s+(?:\p{L}+\s+){0,3}?(?:nýtt?|new)(?!\p{L})/iu.test(text);
   const writeText = newnessQuestion ? text.replace(/(?<!\p{L})(?:nýtt?|new)(?!\p{L})/giu, ' ') : text;
 
-  const isWrite = anyMatch(WRITE_PATTERNS, writeText);
+  // A question about the past ("Did you create the task?") is a read, whatever
+  // verb it quotes.
+  const isWrite = !isPastActionQuestion(text) && anyMatch(WRITE_PATTERNS, writeText);
   const isAnalyze = anyMatch(ANALYZE_PATTERNS, text);
   const isRead = anyMatch(READ_PATTERNS, text);
 

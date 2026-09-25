@@ -69,9 +69,11 @@
  * Pure: no IPC, no store, no model.
  */
 
-import type { TurnIntent } from './intent';
+import { classifyTurn, extractReferences, isPastActionQuestion, REGISTERS, type TurnIntent } from './intent';
 import { isWriteOperationName } from '../writePredicate';
+import { toolGroupKey } from '../toolCatalog';
 import {
+  detectAffirmedQuestionClaims,
   detectChangeClaims,
   detectImminentIntent,
   hasOfferOrQuestion,
@@ -174,6 +176,11 @@ export interface ClaimCheckInput {
   ledgerWrites?: AppliedWriteRecord[];
   /** The same records as `appliedTools`, with their references. Preferred. */
   appliedWrites?: AppliedWriteRecord[];
+  /**
+   * The user's own message. An affirmative answer to a question about the past
+   * ("Did you create the task?" → "Yes.") claims the change the QUESTION names.
+   */
+  userMessage?: string;
 }
 
 export interface ClaimVerdict {
@@ -190,6 +197,14 @@ export interface ClaimVerdict {
    * answer does not mention that — it just shows something else.
    */
   unattempted: boolean;
+  /**
+   * The unsupported claim was an AFFIRMATIVE answer ("Yes.") to a question about
+   * the past, not a sentence stating the change — reported with
+   * `unsupportedAffirmationNotice`, which says what is actually known: nothing
+   * in the record supports it (the user may have done it themselves outside
+   * this conversation; Atlas cannot vouch for it).
+   */
+  affirmedOnly?: boolean;
   /** What was detected, for diagnostics and tests. */
   claims: DetectedClaim[];
   /** The claim language that produced a verdict, when one fired. */
@@ -200,101 +215,124 @@ export interface ClaimVerdict {
 /** The `wasApplied()` contract sentence — never say "nothing changed" twice. */
 const ALREADY_SAYS_UNCHANGED = /nothing was changed\./i;
 
-/** References the claim itself names, e.g. RFI-031. */
-function refsIn(text: string): string[] {
+/**
+ * The KIND of record a text is about — register classes, with the two document
+ * registers (Notebook sources and authored artifacts) folded into one class,
+ * because "the document" names either.
+ */
+function objectClassesOfText(text: string): Set<string> {
   const out = new Set<string>();
-  for (const m of String(text ?? '').matchAll(/\b([A-ZÁÉÍÓÚÝÞÆÖÐ]{2,5})[-\s]?(\d{1,4})\b/giu)) {
-    out.add(`${m[1].toUpperCase()}-${m[2].padStart(3, '0')}`);
+  for (const register of classifyTurn(String(text ?? '')).registers) {
+    out.add(register === 'notebook' || register === 'artifact' ? 'document' : register);
   }
-  return [...out];
+  return out;
+}
+
+/** The kind of record a write tool changes — derived from its name. */
+function objectClassesOfTool(tool: string): Set<string> {
+  const key = toolGroupKey(String(tool ?? '').toLowerCase());
+  const out = new Set<string>();
+  for (const spec of REGISTERS) {
+    if (spec.groupKeys.includes(key)) {
+      out.add(spec.id === 'notebook' || spec.id === 'artifact' ? 'document' : spec.id);
+    }
+  }
+  return out;
+}
+
+function intersects(a: Set<string>, b: Set<string>): boolean {
+  for (const value of a) if (b.has(value)) return true;
+  return false;
 }
 
 function normaliseRef(ref: string): string {
   return String(ref ?? '')
     .toLowerCase()
     .replace(/[\s\-_./]+/g, '')
-    .replace(/^0+/, '');
+    .replace(/(\D)0+(?=\d)/g, '$1');
+}
+
+interface EvidenceRecord extends AppliedWriteRecord {
+  classes: Set<string>;
 }
 
 /**
  * Does the evidence vouch for this claim?
  *
- * The reference rule is the precise half: a claim that names RFI-031 is not
- * cleared by a verified write that carries references and none of them is
- * RFI-031. A record with no references at all still vouches for the action
- * CLASS — the app verified that this tool applied, and the row it touched is not
- * knowable from the call; refusing that evidence would correct true statements.
- */
-/**
- * Does the evidence vouch for this claim?
+ * Three scopes, each one closing a hole the 3.69.0 version left open:
+ *
+ *   • **Family** (`claims.ts`): a "published" claim needs a publish, a "closed"
+ *     claim an update.
+ *   • **Object**: when the claim's sentence names a kind of record ("Task
+ *     created", "the document"), only a write to that kind vouches for it. A
+ *     `create_artifact` used to clear "✓ Task created — Fake" because both are
+ *     creates.
+ *   • **Row**: a reference the sentence names (RFI-031) must be among the
+ *     written row's references — applied only when the reference is of the
+ *     record's own kind, so "I updated the plan to reflect RFI-031" is still
+ *     proven by the plan edit.
  *
  * Two standards, because the two kinds of evidence answer different questions.
- *
- * **This turn's applied writes** vouch for the ACTION: the app verified that
- * this tool applied during this very turn, so a claim of that family is true
- * unless it names a row the write demonstrably did not touch (the reference
- * rule below).
- *
- * **Earlier writes in the conversation** vouch for the ROW, and are held to a
- * stricter standard. The first version let any applied write of the family clear
- * a reference-less claim, and the native suite caught what that meant in a long
- * conversation: a task update from ten turns ago silently vouched for "Done — I
- * have closed RFI …" on a fresh fabricated claim. So a conversation record
- * clears only when the claim's own text — or the user's turn that the claim
- * answers — names the same reference, or shares a subject word with what was
- * written, or when the conversation contains exactly ONE distinct write tool
- * (an unambiguous antecedent: "did you update it?" after one update).
+ * **This turn's applied writes** vouch for the ACTION (a record with no
+ * references at all still vouches for its class — the app verified this tool
+ * applied). **Earlier writes in the conversation** vouch for the ROW, and must
+ * agree on a reference or a subject word — or be the only write in the
+ * conversation (an unambiguous antecedent).
  */
 function claimHasEvidence(
   claim: DetectedClaim,
-  claimRefs: string[],
-  evidence: AppliedWriteRecord[],
-  responseWords: Set<string>
+  anchorRefs: string[],
+  evidence: EvidenceRecord[],
+  subject: Set<string>
 ): boolean {
-  const turnRecords = evidence.filter((r) => (r.source ?? 'turn') === 'turn');
-  const earlierRecords = evidence.filter((r) => (r.source ?? 'turn') !== 'turn');
+  const claimClasses = objectClassesOfText(claim.sentence);
+  const sameObject = (record: EvidenceRecord) =>
+    claimClasses.size === 0 || record.classes.size === 0 || intersects(claimClasses, record.classes);
+  // Only the references that are OF this record's kind constrain it.
+  const refsFor = (record: EvidenceRecord) =>
+    anchorRefs.filter((ref) => {
+      const refClasses = objectClassesOfText(ref);
+      return refClasses.size === 0 || record.classes.size === 0 || intersects(refClasses, record.classes);
+    });
+  const refsAgree = (record: EvidenceRecord, refs: string[]) => {
+    const recordRefs = (record.refs ?? []).map(normaliseRef).filter(Boolean);
+    return refs.some((r) => recordRefs.includes(normaliseRef(r)));
+  };
 
-  // 1. This turn's writes, by family.
+  const candidates = evidence.filter(
+    (r) => isWriteTool(r.tool) && claim.accepts.includes(writeFamilyOf(r.tool)) && sameObject(r)
+  );
+  const turnRecords = candidates.filter((r) => (r.source ?? 'turn') === 'turn');
+  const earlierRecords = candidates.filter((r) => (r.source ?? 'turn') !== 'turn');
+
+  // 1. This turn's writes.
   for (const record of turnRecords) {
-    if (!isWriteTool(record.tool)) continue;
-    if (!claim.accepts.includes(writeFamilyOf(record.tool))) continue;
-    if (claimRefs.length === 0) return true;
-    const recordRefs = (record.refs ?? []).map(normaliseRef).filter(Boolean);
-    if (recordRefs.length === 0) return true;
-    if (claimRefs.some((r) => recordRefs.includes(normaliseRef(r)))) return true;
+    const refs = refsFor(record);
+    if (refs.length === 0) return true;
+    if ((record.refs ?? []).length === 0) return true;
+    if (refsAgree(record, refs)) return true;
   }
 
-  // 2. Earlier writes: the reference must agree.
+  // 2. Earlier writes: a reference of the record's kind must agree.
   for (const record of earlierRecords) {
-    if (!isWriteTool(record.tool)) continue;
-    if (!claim.accepts.includes(writeFamilyOf(record.tool))) continue;
-    if (claimRefs.length === 0) continue;
-    const recordRefs = (record.refs ?? []).map(normaliseRef).filter(Boolean);
-    if (recordRefs.length === 0) continue;
-    if (claimRefs.some((r) => recordRefs.includes(normaliseRef(r)))) return true;
+    const refs = refsFor(record);
+    if (refs.length > 0 && refsAgree(record, refs)) return true;
   }
 
-  // 3. Earlier writes: a shared subject word is evidence of the same row.
-  // The WHOLE answer is compared, not the matched phrase: "I closed the
-  // steypumót item." carries its subject in the sentence, and the claim phrase
-  // is only "I closed".
-  if (claimRefs.length === 0) {
-    const claimWords = responseWords;
+  // 3–4. No reference to go on.
+  const anyApplicableRef = earlierRecords.some((r) => refsFor(r).length > 0);
+  if (!anyApplicableRef) {
+    // 3. A shared subject word is evidence of the same row.
     for (const record of earlierRecords) {
-      if (!isWriteTool(record.tool)) continue;
-      if (!claim.accepts.includes(writeFamilyOf(record.tool))) continue;
       for (const ref of record.refs ?? []) {
-        if (subjectWords(ref).some((w) => claimWords.has(w))) return true;
+        if (subjectWords(ref).some((w) => subject.has(w))) return true;
       }
     }
-
     // 4. Exactly one distinct write tool in the conversation: the antecedent is
     // unambiguous, so "yes, I updated it" is cleared by it.
-    const distinctWriteTools = new Set(earlierRecords.filter((r) => isWriteTool(r.tool)).map((r) => r.tool));
-    if (distinctWriteTools.size === 1) {
-      const [onlyTool] = [...distinctWriteTools];
-      if (claim.accepts.includes(writeFamilyOf(onlyTool))) return true;
-    }
+    const allEarlierWrites = evidence.filter((r) => (r.source ?? 'turn') !== 'turn' && isWriteTool(r.tool));
+    const distinct = new Set(allEarlierWrites.map((r) => r.tool));
+    if (distinct.size === 1 && earlierRecords.length > 0) return true;
   }
 
   return false;
@@ -324,7 +362,32 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
   // Silence is not a lie. An empty turn is handled by the escalation path.
   if (!text.trim()) return ok('no answer text');
 
-  const claims = detectChangeClaims(text);
+  const question = String(input.userMessage ?? '');
+  const pastQuestion = !!question && isPastActionQuestion(question);
+  const stated = detectChangeClaims(text);
+  // "Did you create the task?" → "Yes." claims the task was created, with no
+  // change verb anywhere in the answer. Added only for actions the answer did
+  // not already state (a stated claim is the stronger form).
+  const affirmed = detectAffirmedQuestionClaims(question, text, pastQuestion).filter(
+    (c) => !stated.some((s) => s.action === c.action)
+  );
+  const claims = [...stated, ...affirmed];
+
+  // This turn's evidence, ONCE. 3.69.0 added every applied tool twice — once
+  // from `appliedWrites` (with its references) and once from `appliedTools`
+  // (with none) — and a reference-less turn record clears any claim of its
+  // family, so a write to RFI-030 vouched for "I updated RFI-031".
+  const turnEvidence: AppliedWriteRecord[] =
+    input.appliedWrites && input.appliedWrites.length > 0
+      ? input.appliedWrites.map((r) => ({ ...r, source: r.source ?? ('turn' as const) }))
+      : (input.appliedTools ?? []).map((tool) => ({ tool, source: 'turn' as const }));
+  const evidence: EvidenceRecord[] = [
+    ...turnEvidence,
+    ...(input.conversationWrites ?? []).map((r) => ({ ...r, source: 'conversation' as const })),
+    ...(input.ledgerWrites ?? []).map((r) => ({ ...r, source: 'ledger' as const })),
+  ].map((r) => ({ ...r, classes: objectClassesOfTool(r.tool) }));
+  const hasWriteEvidence = turnEvidence.some((r) => isWriteTool(r.tool));
+
   if (claims.length === 0) {
     // What the answer claims nothing about. Three shapes remain, in the order
     // of how badly the user is misled: an imminent announcement that never
@@ -332,8 +395,6 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
     // and — only on a confidently-classified write turn — a request that was
     // never even attempted.
     const imminent = detectImminentIntent(text);
-    const hasWriteEvidence =
-      (input.appliedTools ?? []).some(isWriteTool) || (input.appliedWrites?.length ?? 0) > 0;
     if (imminent && !hasWriteEvidence) {
       return {
         fabricated: false,
@@ -365,28 +426,19 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
     return ok('the answer claims no completed change');
   }
 
-  // Evidence: this turn's applied writes (with references where we have them),
-  // earlier writes in this conversation, and the ledger the caller consulted.
-  const evidence: AppliedWriteRecord[] = [
-    ...(input.appliedWrites ?? []).map((r) => ({ ...r, source: r.source ?? ('turn' as const) })),
-    ...input.appliedTools.map((tool) => ({ tool, source: 'turn' as const })),
-    ...(input.conversationWrites ?? []).map((r) => ({ ...r, source: 'conversation' as const })),
-    ...(input.ledgerWrites ?? []).map((r) => ({ ...r, source: 'ledger' as const })),
-  ];
-  const claimRefs = refsIn(text);
-
   /**
    * Which references anchor a claim.
    *
-   * A claim that names a row itself ("RFI-031 was updated") is anchored to it.
-   * A claim that does NOT name one is anchored to the rows the USER named — that
-   * is what makes "Did you update RFI-031?" → "Yes, I updated it." checkable —
-   * but only for a change to an EXISTING row: a creation names the row it made,
-   * so the user's reference to a different row must not be read as its target
-   * ("lokaðu RFI-031 og búðu til verkþátt" is two legitimate writes).
+   * The ones its OWN sentence names ("RFI-031 was updated"). A claim that names
+   * none is anchored to the rows the USER named — which is what makes "Did you
+   * update RFI-031?" → "Yes, I updated it." checkable — but only for a change to
+   * an EXISTING row: a creation names the row it made, so the user's reference to
+   * a different row must not be read as its target ("lokaðu RFI-031 og búðu til
+   * verkþátt" is two legitimate writes).
    */
   const anchorsFor = (claim: DetectedClaim): string[] => {
-    if (claimRefs.length > 0) return claimRefs;
+    const own = extractReferences(claim.sentence);
+    if (own.length > 0) return own;
     if (claim.accepts.includes('create') || claim.family === 'schedule' || claim.family === 'send') return [];
     return input.intent.references ?? [];
   };
@@ -394,16 +446,26 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
   // A completed-change claim is the worse failure, so it is tested first. The
   // first UNSUPPORTED completion claim decides the verdict; a supported one does
   // not silence an unsupported one elsewhere in the same answer.
-  const responseWords = new Set(subjectWords(text));
-  const unsupported = claims.find((c) => !claimHasEvidence(c, anchorsFor(c), evidence, responseWords));
+  const unsupported = claims.find(
+    (c) =>
+      !claimHasEvidence(
+        c,
+        anchorsFor(c),
+        evidence,
+        new Set([...subjectWords(c.sentence), ...(c.affirmed ? subjectWords(question) : [])])
+      )
+  );
   if (unsupported) {
     return {
       fabricated: true,
       announcedOnly: false,
       unattempted: false,
+      affirmedOnly: unsupported.affirmed === true,
       claims,
       matched: unsupported.text,
-      reason: `the answer reports a completed change (${unsupported.action}), but no write tool was applied`,
+      reason: unsupported.affirmed
+        ? `the answer affirmed a change (${unsupported.action}) that nothing in the record supports`
+        : `the answer reports a completed change (${unsupported.action}), but no write tool was applied`,
     };
   }
 
@@ -524,6 +586,30 @@ export function fabricationNotice(language: TurnIntent['language']): string {
     'an action that did not happen. The register is untouched. ' +
     'Tell me which row to change (or give me its id) and I will actually do it. ' +
     'Nothing was changed.'
+  );
+}
+
+/**
+ * For a "yes" to "did it happen?" that nothing in the record supports.
+ *
+ * Deliberately not the fabrication wording: when the user asks "Was the
+ * document published?" the thing may have happened OUTSIDE this conversation
+ * (published from the workspace by hand). What is certain is only that Atlas has
+ * no record of it, so that is what the notice says — and it still leaves the
+ * user unable to rely on the "yes".
+ */
+export function unsupportedAffirmationNotice(language: TurnIntent['language']): string {
+  if (language === 'is') {
+    return (
+      '\n\n⚠️ **Leiðrétting:** Svarið hér að ofan staðfesti aðgerð sem ekkert í skránni styður — engin slík ' +
+      'breyting var gerð í þessu samtali. Treystu ekki þessu „já“; athugaðu skrána eða skjalið sjálft. ' +
+      'Nothing was changed.'
+    );
+  }
+  return (
+    '\n\n⚠️ **Correction:** The answer above confirmed an action that nothing in the record supports — no ' +
+    'such change was made in this conversation. Do not rely on that "yes"; check the register or document ' +
+    'itself. Nothing was changed.'
   );
 }
 

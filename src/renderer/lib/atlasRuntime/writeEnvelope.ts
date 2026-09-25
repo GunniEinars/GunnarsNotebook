@@ -35,7 +35,14 @@
 
 import { toolGroupKey } from '../toolCatalog';
 import { isWriteOperationName } from '../writePredicate';
-import { CLAIMED_GROUP_KEYS, groupKeysFor, type RegisterId, type TurnIntent } from './intent';
+import {
+  CLAIMED_GROUP_KEYS,
+  classifyTurn,
+  extractReferences,
+  groupKeysFor,
+  type RegisterId,
+  type TurnIntent,
+} from './intent';
 
 export type EnvelopeWriteKind = 'create' | 'update' | 'delete';
 
@@ -55,6 +62,43 @@ export interface WriteAuthorityEnvelope {
    * explicit multi-operation ask. Callers MUST allow everything in this case.
    */
   unrestricted: boolean;
+  /**
+   * Registers the user explicitly put off-limits ("…but don't change any
+   * tasks"). Enforced even when `unrestricted` — a prohibition is the one
+   * authority signal that must never be widened away.
+   */
+  forbidden?: Set<RegisterId>;
+  forbiddenGroupKeys?: Set<string>;
+  /**
+   * A DOCUMENT turn (3.69.1): the document operations the request asked for.
+   * Present only then; an artifact write outside it is refused, and the
+   * name-allowance does not apply (material pasted into the turn is not the
+   * user naming a row to change).
+   */
+  documentOps?: Set<'create' | 'edit' | 'publish'>;
+}
+
+/**
+ * What the capability router settled, handed to the envelope so ONE
+ * classification governs the turn (3.69.1). Without it, "Publish this and update
+ * the task deadlines" named only the task register and the envelope refused the
+ * publish half; and "Búðu til verkefni fyrir þau atriði" (verkefni = tasks, the
+ * document open) authorised only PROJECT creation.
+ */
+export interface EnvelopeCapabilityHint {
+  /** The request is an operation on an authored document. */
+  artifact?: boolean;
+  /** "Create tasks for the items in the document" — tasks, sourced from the artifact. */
+  tasksFromDocument?: boolean;
+  /**
+   * The router settled a DOCUMENT turn: the envelope authorises the document
+   * operations it asked for plus the canonical registers its own instruction
+   * explicitly asks to change — and nothing that register words in the content
+   * or in pasted material would otherwise have widened to.
+   */
+  documentScope?: boolean;
+  documentOps?: Array<'create' | 'edit' | 'publish'>;
+  canonicalAsks?: RegisterId[];
 }
 
 const BULK_PATTERNS: RegExp[] = [
@@ -68,9 +112,45 @@ function isBulkMessage(message: string): boolean {
 }
 
 /** Review-shaped phrasing already implies no writes at all — handled elsewhere. */
-export function deriveWriteEnvelope(message: string, intent: TurnIntent): WriteAuthorityEnvelope {
+export function deriveWriteEnvelope(
+  message: string,
+  intent: TurnIntent,
+  hint: EnvelopeCapabilityHint = {}
+): WriteAuthorityEnvelope {
   const text = String(message ?? '');
+  if (hint.documentScope) {
+    // Found live: on EVERY document turn the envelope was unrestricted — the
+    // content named registers (a plan "for changes", a section "about handover",
+    // pasted site notes), which read as a compound request. The document turn
+    // authorises its document operations and the registers its instruction
+    // explicitly asks for, and nothing else.
+    const forbiddenHere = prohibitedRegisters(text);
+    const scoped = new Set<RegisterId>(['artifact', ...(hint.canonicalAsks ?? [])]);
+    for (const register of forbiddenHere) scoped.delete(register);
+    const refs = intent.references ?? [];
+    return {
+      registers: scoped,
+      groupKeys: groupKeysFor(scoped),
+      kinds: new Set(),
+      references: refs,
+      plurality: isBulkMessage(text) || refs.length >= 2 ? 'bulk' : refs.length === 1 ? 'single' : 'unknown',
+      unrestricted: false,
+      forbidden: forbiddenHere,
+      forbiddenGroupKeys: groupKeysFor(forbiddenHere),
+      documentOps: new Set(hint.documentOps ?? []),
+    };
+  }
   const registers = new Set(intent.registers);
+  if (hint.artifact) registers.add('artifact');
+  if (hint.tasksFromDocument) {
+    registers.add('task');
+    registers.add('artifact');
+    // "verkefni" is both "project" and "tasks"; the router decided it meant
+    // tasks drawn from the document, so it must not authorise a PROJECT create.
+    registers.delete('project');
+  }
+  const forbidden = prohibitedRegisters(text);
+  for (const register of forbidden) registers.delete(register);
   const groupKeys = groupKeysFor(registers);
 
   const kinds = new Set<EnvelopeWriteKind>();
@@ -92,10 +172,62 @@ export function deriveWriteEnvelope(message: string, intent: TurnIntent): WriteA
   // per-call guards still apply. Nor may a request that names no register narrow
   // by register, nor a compound request narrow by kind.
   const hasWriteSignal = intent.verb === 'write' || hasWriteVerbLanguage(text);
-  const compound = registers.size >= 2 || (intent.verb === 'write' && intent.writeKind === 'unknown');
+  // "Tasks from the document" is ONE operation that happens to touch two group
+  // keys (the tasks, and the document they come from). Counted as two
+  // registers it read as a compound request and widened to unrestricted — which
+  // let `create_project` through on exactly the "verkefni" turn it exists for.
+  const distinctAsks = new Set(registers);
+  if (hint.tasksFromDocument) distinctAsks.delete('artifact');
+  const compound = distinctAsks.size >= 2 || (intent.verb === 'write' && intent.writeKind === 'unknown');
   const unrestricted = !hasWriteSignal || registers.size === 0 || compound;
 
-  return { registers, groupKeys, kinds, references, plurality, unrestricted };
+  return {
+    registers,
+    groupKeys,
+    kinds,
+    references,
+    plurality,
+    unrestricted,
+    forbidden,
+    forbiddenGroupKeys: groupKeysFor(forbidden),
+  };
+}
+
+/**
+ * A reply that only CONFIRMS what the previous turn proposed — "Já, búðu þau
+ * til.", "yes, go ahead". It names no register and no row of its own, so on its
+ * own it is unclassifiable and would widen to unrestricted. Found live: after
+ * "Búðu til verkefni fyrir þau atriði …" (tasks), "Já, búðu þau til." let the
+ * model create an RFI nobody asked for. A confirmation carries the scope of what
+ * it confirms (`inheritEnvelope`), never more.
+ */
+const CONFIRMATION_OPENER =
+  /^\s*(?:já|jú|yes|yep|yeah|ok(?:ay)?|sure|endilega|gjörðu svo vel|gerðu það|go ahead|do it|please do|staðfest|samþykkt|confirm(?:ed)?)(?!\p{L})/iu;
+
+export function isBareConfirmation(message: string, intent: TurnIntent): boolean {
+  const text = String(message ?? '').trim();
+  if (!text || text.length > 80) return false;
+  if (!CONFIRMATION_OPENER.test(text)) return false;
+  return intent.registers.size === 0 && (intent.references ?? []).length === 0;
+}
+
+/**
+ * The previous turn's scope, for a bare confirmation of it. Only a RESTRICTED
+ * envelope is inherited: a "yes" after a question (unrestricted — no write was
+ * asked for) behaves exactly as before.
+ */
+export function inheritEnvelope(previous: WriteAuthorityEnvelope): WriteAuthorityEnvelope {
+  return {
+    registers: new Set(previous.registers),
+    groupKeys: new Set(previous.groupKeys),
+    kinds: new Set(previous.kinds),
+    references: [...previous.references],
+    plurality: previous.plurality,
+    unrestricted: previous.unrestricted,
+    forbidden: previous.forbidden ? new Set(previous.forbidden) : undefined,
+    forbiddenGroupKeys: previous.forbiddenGroupKeys ? new Set(previous.forbiddenGroupKeys) : undefined,
+    documentOps: previous.documentOps ? new Set(previous.documentOps) : undefined,
+  };
 }
 
 /**
@@ -129,7 +261,7 @@ export function envelopeKindOf(tool: string): EnvelopeWriteKind | null {
 export interface WriteAuthorityCheck {
   allowed: boolean;
   /** Which half of the envelope refused it. */
-  rule?: 'register' | 'write-kind';
+  rule?: 'register' | 'write-kind' | 'prohibited' | 'document-op';
   /** One honest sentence naming what WAS authorised. */
   reason?: string;
   /** True when the name-allowance admitted a write the register rule would refuse. */
@@ -207,11 +339,39 @@ export function checkWriteAuthority(
   args?: Record<string, any>,
   rawUserMessage?: string
 ): WriteAuthorityCheck {
-  if (!envelope || envelope.unrestricted) return { allowed: true };
+  if (!envelope) return { allowed: true };
   if (!tool || !isWriteOperationName(tool)) return { allowed: true };
 
   const groupKey = toolGroupKey(tool);
   const kind = envelopeKindOf(tool);
+
+  // An explicit prohibition holds even when the rest of the request widened.
+  if (envelope.forbiddenGroupKeys?.has(groupKey)) {
+    return {
+      allowed: false,
+      rule: 'prohibited',
+      reason: `the request said not to change ${[...(envelope.forbidden ?? [])].join('/')}`,
+    };
+  }
+  if (envelope.unrestricted) return { allowed: true };
+
+  // A document turn: the document operations it asked for, and only those.
+  if (envelope.documentOps) {
+    const op =
+      tool === 'create_artifact' ? 'create' : tool === 'edit_artifact' ? 'edit' : tool === 'publish_artifact' ? 'publish' : null;
+    if (op && !envelope.documentOps.has(op)) {
+      const asked = [...envelope.documentOps];
+      return {
+        allowed: false,
+        rule: 'document-op',
+        reason: `the request asked to ${asked.length ? asked.join(' and ') : 'work on'} the document, not to ${op} one`,
+      };
+    }
+    // Tasks drawn from a document are TASK writes: they need the task register.
+    if (tool === 'create_artifact_tasks' && !envelope.registers.has('task')) {
+      return { allowed: false, rule: 'register', reason: 'the request did not ask to create tasks' };
+    }
+  }
 
   // A group key no register claims (alerts, output, the daily plan) is not a
   // register row, and refusing it would block capability the envelope never
@@ -219,7 +379,7 @@ export function checkWriteAuthority(
   // claimed set complete.
   const isRegisterTool = CLAIMED_GROUP_KEYS.has(groupKey);
   if (isRegisterTool && !envelope.groupKeys.has(groupKey)) {
-    if (kind !== 'create' && targetNamedByUser(args, rawUserMessage)) {
+    if (kind !== 'create' && !envelope.documentOps && targetNamedByUser(args, rawUserMessage)) {
       // The user named this row; its register is therefore within the request's
       // authority whatever other words in the message classified as.
       return { allowed: true, admittedByName: true };
@@ -252,6 +412,94 @@ export function checkWriteAuthority(
 function describeRegisters(envelope: WriteAuthorityEnvelope): string {
   const names = [...envelope.registers];
   return names.length ? names.join('/') : 'no particular register';
+}
+
+function splitReference(ref: string): { prefix: string; number: number } | null {
+  const m = /^(.+)-(\d+)$/u.exec(String(ref ?? '').trim());
+  return m ? { prefix: m[1].toUpperCase(), number: Number(m[2]) } : null;
+}
+
+/** Does this row label carry exactly the named reference (RFI-031 ≠ RFI-310)? */
+export function labelCarriesReference(named: string, label: string): boolean {
+  const wanted = splitReference(named);
+  if (!wanted) return false;
+  return extractReferences(label).some((r) => {
+    const got = splitReference(r);
+    return !!got && got.prefix === wanted.prefix && got.number === wanted.number;
+  });
+}
+
+/**
+ * Is the row a write resolved to the row the user NAMED?
+ *
+ *   `match`             — the row carries exactly that reference;
+ *   `mismatch`          — the register uses that reference scheme and this row
+ *                         carries a different reference (or none);
+ *   `not-this-register` — no row of this register uses the named reference's
+ *                         prefix at all, so the reference is about something
+ *                         else ("Lokaðu RFI-031 og uppfærðu áhættuna X" updating
+ *                         the risk, or "samkvæmt ISO 9001").
+ *
+ * 3.69.0 compared with `squash(label).includes(squash(named))`, so "RFI-031"
+ * accepted RFI-310 … RFI-319, and it applied the check to EVERY register's
+ * update — refusing the risk half of a compound request because a risk title
+ * does not contain "RFI-031".
+ */
+export function namedReferenceVerdict(
+  named: string,
+  resolvedLabel: string,
+  registerLabels: string[]
+): 'match' | 'mismatch' | 'not-this-register' {
+  const wanted = splitReference(named);
+  if (!wanted) return 'not-this-register';
+  const schemes = new Set(
+    registerLabels.flatMap((label) => extractReferences(label).map((r) => splitReference(r)?.prefix ?? ''))
+  );
+  if (!schemes.has(wanted.prefix)) return 'not-this-register';
+  return labelCarriesReference(named, resolvedLabel) ? 'match' : 'mismatch';
+}
+
+// ── Explicit prohibitions ────────────────────────────────────────────────────
+
+/**
+ * Registers the user EXPLICITLY put off-limits in this request.
+ *
+ * "Update the execution plan, but don't change any project tasks." names the
+ * task register — which, before this, WIDENED the envelope (two registers =
+ * compound = unrestricted) and so authorised exactly the writes the user had
+ * just forbidden. A prohibition is the strongest authority signal a message can
+ * carry; it is enforced below the model even when the rest of the envelope is
+ * unrestricted.
+ *
+ * Deliberately narrow: an explicit negation + a change verb (or "any/no") + the
+ * register noun, in the same clause. "Ekki gleyma að loka RFI-031" (don't forget
+ * to close it) is not a prohibition — `gleyma` is not a change verb.
+ */
+const PROHIBITION_PATTERNS: RegExp[] = [
+  // "don't change any project tasks", "without creating risks". NOT "don't
+  // forget to update the tasks" — that is a request.
+  /\b(?:do\s*n[o']t|don't|never|without)\s+(?!forget|fail|neglect|hesitate|miss)(?:(?:also|even|yet|now|ever|actually|please)\s+)?(?:change|touch|create|add|update|modify|edit|delete|remove|make|write|log)\w*\s+(?:any\s+|the\s+|new\s+|more\s+)*(?:project\s+)?(?<noun>[\p{L}-]+(?:\s+[\p{L}-]+)?)/iu,
+  /\bno\s+(?:new\s+)?(?<noun>tasks?|risks?|rfis?|deliverables?|events?|notes?)\b/iu,
+  // "ekki breyta neinum verkþáttum", "án þess að stofna áhættur". NOT "ekki
+  // gleyma að uppfæra verkþættina" — that is a request.
+  /(?<!\p{L})(?:ekki|án\s+þess\s+að)\s+(?!gleym)(?:(?:heldur|samt|núna|neitt)\s+)?(?:breyta|breytið|breyttu|búa\s+til|stofna|skrá|bæta\s+við|uppfæra|snerta|eyða|fikta\s+í)\s+(?:neinu?m?\s+|nein\p{L}*\s+|í\s+|nýj\p{L}*\s+)*(?<noun>\p{L}+)/iu,
+  // "búðu ekki til nýjar áhættur"
+  /(?<!\p{L})(?:búðu|stofnaðu|skráðu|breyttu|uppfærðu)\s+ekki\s+(?:til\s+)?(?:nein\p{L}*\s+|nýj\p{L}*\s+)*(?<noun>\p{L}+)/iu,
+  /(?<!\p{L})(?:engar?|engin|engum|enga)\s+(?:nýj\p{L}*\s+)?(?<noun>verkþ\p{L}+|áhætt\p{L}+|fyrirspurn\p{L}*|verkefn\p{L}*)/iu,
+];
+
+export function prohibitedRegisters(message: string): Set<RegisterId> {
+  const out = new Set<RegisterId>();
+  const text = String(message ?? '');
+  for (const pattern of PROHIBITION_PATTERNS) {
+    const re = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`);
+    for (const m of text.matchAll(re)) {
+      const noun = m.groups?.noun ?? '';
+      if (!noun) continue;
+      for (const register of classifyTurn(noun).registers) out.add(register);
+    }
+  }
+  return out;
 }
 
 /**

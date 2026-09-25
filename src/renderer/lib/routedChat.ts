@@ -22,6 +22,7 @@ import {
   checkTurnClaim,
   classifyTurn,
   fabricationNotice,
+  unsupportedAffirmationNotice,
   unfulfilledIntentNotice,
   unattemptedWriteNotice,
 } from './atlasRuntime';
@@ -124,13 +125,14 @@ export async function routedChat(
       responseText: trimmed,
       appliedTools: [],
       executedTools: [],
+      userMessage: prompt,
     });
     if (claim.fabricated) {
       appError('[RoutedChat]', 'Reply claimed a change with no action block — correcting', {
         source,
         reason: claim.reason,
       });
-      return trimmed + fabricationNotice(intent.language);
+      return trimmed + (claim.affirmedOnly ? unsupportedAffirmationNotice(intent.language) : fabricationNotice(intent.language));
     }
     // The other two shapes of the same failure were never handled here, on the
     // surface a PM uses from site — which is where this codebase has repeatedly

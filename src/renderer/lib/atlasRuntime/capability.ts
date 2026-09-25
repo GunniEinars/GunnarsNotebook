@@ -30,7 +30,9 @@
  * Pure: no IPC, no store, no model.
  */
 
-import type { TurnIntent } from './intent';
+import { classifyTurn, isPastActionQuestion, type RegisterId, type TurnIntent } from './intent';
+import type { ArtifactTypeId } from '../artifacts/blocks';
+import type { EnvelopeCapabilityHint } from './writeEnvelope';
 
 /**
  * The bounded capability targets. One of these is what a request IS.
@@ -49,17 +51,8 @@ export type CapabilityTarget =
   | 'search_project_knowledge'
   | 'ask_clarification';
 
-export type ArtifactType =
-  | 'execution_plan'
-  | 'meeting_agenda'
-  | 'meeting_minutes'
-  | 'project_brief'
-  | 'risk_review'
-  | 'decision_summary'
-  | 'checklist'
-  | 'weekly_report'
-  | 'rfi_review'
-  | 'freeform_professional';
+/** The artifact types — the ONE vocabulary in `artifacts/blocks.ts`. */
+export type ArtifactType = ArtifactTypeId;
 
 /**
  * Where the user is standing. CONTEXT, never authority.
@@ -110,12 +103,33 @@ export interface CapabilityDecision {
    * and none is available from context — the preflight must look it up.
    */
   needsArtifactResolution: boolean;
+  /**
+   * "Create tasks for the items in the document" — canonical task creation
+   * SOURCED from an artifact (`create_artifact_tasks`). The write envelope
+   * reads it: "verkefni" here means tasks, never a new project.
+   */
+  tasksFromDocument?: boolean;
+  /**
+   * On a DOCUMENT turn (create / edit / publish / review): the operations on the
+   * document the request asked for, and the canonical registers its own
+   * instruction explicitly asks to change. The write envelope authorises exactly
+   * these — see `envelopeHintFor`.
+   */
+  documentOps?: DocumentOp[];
+  canonicalAsks?: RegisterId[];
 }
+
+/** An operation on an authored document. */
+export type DocumentOp = 'create' | 'edit' | 'publish';
 
 // ── Vocabularies ─────────────────────────────────────────────────────────────
 //
 // Icelandic first, `\p{L}` boundaries everywhere (`\b` is ASCII-only and never
 // fires after ð/á/ö — the trap this codebase documents in three other modules).
+
+// The "framkvæmdaáætlun" stem, tolerant of the commonest typos: a dropped
+// accent or a dropped "á" ("framkvæmdaætlun", "framkvaemdaaetlun").
+const PLAN_STEM = String.raw`(?:framkv(?:æ|ae)mda|verkl(?:ý|y)sing(?:ar)?|vinnu)\s*(?:á|a)?(?:æ|ae)tlun\p{L}*`;
 
 const DURABLE_NOUN_PATTERNS: RegExp[] = [
   // The explicit artifact types, in both languages. These are the strongest
@@ -123,20 +137,25 @@ const DURABLE_NOUN_PATTERNS: RegExp[] = [
   // Stems carry a loose suffix because Icelandic declines and compounds freely
   // (áætlun/áætlunina, skýrsla/skýrslu/skýrslur) — an exact-form pattern misses
   // precisely the forms a user types.
-  /(?<!\p{L})(?:framkvæmda|verklýsing|vinnu)áætlun\p{L}*/iu,
+  new RegExp(`(?<!\\p{L})${PLAN_STEM}`, 'iu'),
+  // A bare "áætlunin/áætlunina" is the plan under discussion. The lookbehind
+  // keeps compounds out: `kostnaðaráætlun` and `tímaáætlun` are registers.
+  /(?<!\p{L})áætlun\p{L}*/iu,
   /\bexecution\s+plans?\b/i,
   /\bconstruction\s+plans?\b/i,
   /\bwork\s*plans?\b/i,
   /(?<!\p{L})fundargerð\p{L}*/iu,
   /\bmeeting\s+minutes?\b/i,
   /(?<!\p{L})fundarboð\p{L}*/iu,
-  /\bmeeting\s+agenda\b/i,
+  /(?<!\p{L})(?:fundar)?dagskr\p{L}*/iu,
+  /\b(?:meeting\s+)?agendas?\b/i,
   /(?<!\p{L})gátlist\p{L}*/iu,
   /\bcheck\s?lists?\b/i,
   /(?<!\p{L})áhættugreining\p{L}*/iu,
   /\brisk\s+reviews?\b/i,
   /(?<!\p{L})(?:vikuskýrsl|stöðuskýrsl)\p{L}*/iu,
   /\bweekly\s+reports?\b/i,
+  /\bstatus\s+reports?\b/i,
   /(?<!\p{L})minnisblað\p{L}*/iu,
   /(?<!\p{L})greinargerð\p{L}*/iu,
   /\bproject\s+briefs?\b/i,
@@ -155,9 +174,9 @@ const TYPE_PATTERNS: Array<{ type: ArtifactType; pattern: RegExp }> = [
   { type: 'meeting_minutes', pattern: /\bmeeting\s+minutes?\b/i },
   { type: 'meeting_minutes', pattern: /\bminutes\s+of\s+the\s+meeting\b/i },
   { type: 'meeting_agenda', pattern: /(?<!\p{L})fundarboð\p{L}*/iu },
-  { type: 'meeting_agenda', pattern: /\bmeeting\s+agenda\b/i },
-  { type: 'meeting_agenda', pattern: /(?<!\p{L})dagskrá\s+fundar\p{L}*/iu },
-  { type: 'execution_plan', pattern: /(?<!\p{L})(?:framkvæmda|verklýsing|vinnu)áætlun\p{L}*/iu },
+  { type: 'meeting_agenda', pattern: /(?<!\p{L})(?:fundar)?dagskr\p{L}*/iu },
+  { type: 'meeting_agenda', pattern: /\b(?:meeting\s+)?agendas?\b/i },
+  { type: 'execution_plan', pattern: new RegExp(`(?<!\\p{L})${PLAN_STEM}`, 'iu') },
   { type: 'execution_plan', pattern: /\bexecution\s+plans?\b/i },
   { type: 'execution_plan', pattern: /\bconstruction\s+plans?\b/i },
   { type: 'execution_plan', pattern: /\bwork\s*plans?\b/i },
@@ -169,7 +188,9 @@ const TYPE_PATTERNS: Array<{ type: ArtifactType; pattern: RegExp }> = [
   { type: 'checklist', pattern: /(?<!\p{L})gátlist\p{L}*/iu },
   { type: 'checklist', pattern: /\bcheck\s?lists?\b/i },
   { type: 'weekly_report', pattern: /(?<!\p{L})(?:vikuskýrsl|stöðuskýrsl)\p{L}*/iu },
-  { type: 'weekly_report', pattern: /\bweekly\s+reports?\b/i },
+  // "skýrslu um stöðu verkefnisins" — a status report, said the long way.
+  { type: 'weekly_report', pattern: /(?<!\p{L})skýrsl\p{L}*\s+(?:\p{L}+\s+){0,2}?stöð\p{L}*/iu },
+  { type: 'weekly_report', pattern: /\b(?:weekly|status)\s+reports?\b/i },
   { type: 'rfi_review', pattern: /(?<!\p{L})yfirferð\s+fyrirspurna\p{L}*/iu },
   { type: 'rfi_review', pattern: /\brfi\s+reviews?\b/i },
   { type: 'project_brief', pattern: /\bproject\s+briefs?\b/i },
@@ -178,41 +199,88 @@ const TYPE_PATTERNS: Array<{ type: ArtifactType; pattern: RegExp }> = [
   { type: 'freeform_professional', pattern: /(?<!\p{L})greinargerð\p{L}*/iu },
 ];
 
-/** Building/updating a durable product. */
+/** Building a durable product. "Gerðu" is Icelandic's everyday "make". */
 const CREATE_WORK_PRODUCT_PATTERNS: RegExp[] = [
-  /(?<!\p{L})(?:búðu\s+til|búa\s+til|byggðu|settu\s+saman|semdu|útbúðu)(?!\p{L})/iu,
+  /(?<!\p{L})(?:b[uú]ðu\s+til|b[uú]a\s+til|byggðu|settu\s+saman|semdu|útbúðu|útbúa|gerðu|gera|skrifaðu|taktu\s+saman)(?!\p{L})/iu,
   /\b(?:build|create|make|prepare|draft|write|compose|put\s+together)\b/i,
 ];
 
-/** Editing an existing durable product. */
+/** Editing an existing durable product — imperatives AND the infinitive after "að". */
 const EDIT_WORK_PRODUCT_PATTERNS: RegExp[] = [
   // Icelandic separable verbs: the object sits BETWEEN the verb and its
   // particle ("bættu ÖRYGGISATRIÐI við gátlistann"), so a fixed `bættu við`
-  // pattern missed exactly the phrasing a person uses. Found by the native
-  // Part 28: "Bættu öryggisatriði við gátlistann í skjalinu" was read as a
-  // CREATE and the deterministic CRUD path answered it with a task.
-  /(?<!\p{L})(?:bættu(?:\s+\p{L}+){0,4}\s+við|breyttu|færðu|uppfærðu|endurskrifaðu|fjarlægðu|eyddu|felldu\s+inn|merktu(?:\s+\p{L}+){0,4}\s+sem|skráðu(?:\s+\p{L}+){0,4}\s+sem|setj\p{L}*\s+inn)(?!\p{L})/iu,
-  /\b(?:add|change|move|rewrite|update|remove|delete|insert|reorder|edit|mark|check\s+off)\b/i,
+  // pattern missed exactly the phrasing a person uses.
+  /(?<!\p{L})(?:bættu(?:\s+\p{L}+){0,4}\s+við|breyttu|færðu|uppfærðu|endurskrifaðu|fjarlægðu|eyddu|felldu\s+inn|lagaðu|leiðréttu|endurraðaðu|merktu(?:\s+\p{L}+){0,4}\s+sem|skráðu(?:\s+\p{L}+){0,4}\s+sem|setj\p{L}*\s+inn)(?!\p{L})/iu,
+  // "Notaðu þetta til að uppfæra áætlunina" — the instruction arrives as an
+  // infinitive after "til að" / "að".
+  /(?<!\p{L})(?:til\s+)?að\s+(?:uppfæra|breyta|bæta|færa|endurskrifa|laga|leiðrétta|endurraða|fylla\s+inn)(?!\p{L})/iu,
+  // "Bættu stuttum kafla aftast" — "add" with a document-structure object and no
+  // "við" particle; without this it routed to a canonical create (live).
+  /(?<!\p{L})bættu\s+(?:\p{L}+\s+){0,3}?(?:kafl|undirkafl|málsgrein|töflu|tafl|dálk|fyrirsögn|lið|atriði)\p{L}*/iu,
+  /\b(?:add|change|move|rewrite|update|remove|delete|insert|reorder|edit|mark|check\s+off|fix|revise|amend)\b/i,
 ];
 
-/** Editing language in a way that needs a SPOKEN destination or an open artifact. */
+/** Editing language that names STRUCTURE — declined forms included ("töfluna", "kaflann"). */
 const EDIT_STRUCTURE_PATTERNS: RegExp[] = [
-  /(?<!\p{L})(?:hluta|kafla|málsgrein|töflu|atriði|lið|dálk|efnisyfirlit)(?!\p{L})/iu,
-  /\b(?:section|chapter|paragraph|table|column|item|row|heading|outline|checklist\s+item)\b/i,
+  /(?<!\p{L})(?:hlut[ia]\p{L}*|kafl\p{L}*|málsgrein\p{L}*|töflu\p{L}*|tafl\p{L}*|atriði\p{L}*|lið(?:ur|inn|num|ar|ir|um)?|dálk\p{L}*|efnisyfirlit\p{L}*|fyrirsögn\p{L}*|undirkafl\p{L}*)(?!\p{L})/iu,
+  /\b(?:section|chapter|paragraph|table|column|item|row|heading|outline|checklist\s+item)s?\b/i,
 ];
 
-const PUBLISH_PATTERNS: RegExp[] = [
-  /(?<!\p{L})(?:birtu|gefðu\s+út|útbúðu\s+(?:endanlegt|formlegt)|gerðu\s+(?:þetta\s+)?(?:að\s+)?formleg\p{L}*|formleg\s+útgáfa)(?!\p{L})/iu,
-  /\b(?:publish|release|issue|export)\b/i,
-  /\bformal\s+(?:verk[ií]s\s+)?documents?\b/i,
-  /(?<!\p{L})verk[ií]s\s+skjal\p{L}*/iu,
+/**
+ * Publishing: the most consequential route, so it must be earned.
+ *
+ * STRONG phrasings name a formal document and stand alone. WEAK verbs —
+ * "birtu", "publish", "issue", "release" — count only next to a document noun
+ * or with a document open. 3.69.0 let every one stand alone, so "What is the
+ * issue with RFI-031?", "Birtu mér lista yfir opnar áhættur" (show me…) and
+ * "Export the RFI list to CSV" all routed to publish_artifact. "export" is not
+ * publication at all (CSV, print) and is gone.
+ */
+const PUBLISH_STRONG: RegExp[] = [
+  /(?<!\p{L})formleg\p{L}*\s+(?:\p{L}+\s+){0,2}?skjal\p{L}*/iu,
+  /(?<!\p{L})verk[ií]s[\s-]+skjal\p{L}*/iu,
+  /(?<!\p{L})gerðu\s+(?:\p{L}+\s+){0,3}?(?:að\s+)?formleg\p{L}*/iu,
+  /(?<!\p{L})gefðu\s+(?:\p{L}+\s+){0,2}?út(?!\p{L})/iu,
+  /(?<!\p{L})útbúðu\s+(?:endanlegt|formlegt)(?!\p{L})/iu,
+  /(?<!\p{L})formleg\p{L}*\s+útgáf\p{L}*/iu,
+  /\bformal\s+(?:verk[ií]s\s+)?(?:documents?|version|release)\b/i,
   /\bfinal\s+(?:version|document)\b/i,
+];
+const PUBLISH_WEAK: RegExp[] = [
+  /(?<!\p{L})birt(?:u|a|ið)(?!\s+mér)(?!\p{L})/iu,
+  /\b(?:publish|issue|release)\b/i,
+];
+const DOCUMENT_OBJECT: RegExp[] = [
+  /(?<!\p{L})(?:skjal\p{L}*|þetta|það|hana|hann)(?!\p{L})/iu,
+  /\b(?:document|doc|it|this|that)\b/i,
 ];
 
 /** Review/intake language: messy material that must be understood first. */
 const REVIEW_PATTERNS: RegExp[] = [
   /(?<!\p{L})(?:farðu\s+yfir|yfirferð|greindu|taktu\s+saman\s+úr|hvað\s+skiptir\s+máli)(?!\p{L})/iu,
   /\b(?:go\s+through|review|analy[sz]e|sort\s+(?:out|through)|what\s+matters|extract\s+(?:the\s+)?(?:decisions|actions))\b/i,
+];
+
+/**
+ * "Create tasks for the items in the document" / "Búðu til verkefni fyrir þau
+ * atriði…" — a create whose OBJECT is tasks and whose SOURCE is a document.
+ * Not an artifact create (3.69.0 routed "Review this plan and create tasks for
+ * anything missing" to create_artifact) and not a project create ("verkefni").
+ */
+const TASKS_FROM_DOCUMENT: RegExp[] = [
+  /(?<!\p{L})(?:b[uú]ðu\s+til|b[uú]a\s+til|stofnaðu|skráðu|gerðu)\s+(?:\p{L}+\s+){0,2}?(?:verkefni|verkþ\p{L}+|aðgerð\p{L}*)\s+(?:fyrir|úr|út\s+frá|vegna)\s+(?:\p{L}+\s+){0,3}?(?:atriði\p{L}*|lið\p{L}*|skjal\p{L}*|áætlun\p{L}*|gátlist\p{L}*|þessu|því|aðgerð\p{L}*)/iu,
+  /\b(?:create|add|make|generate)\s+(?:the\s+)?(?:missing\s+)?(?:follow[- ]?up\s+)?tasks?\s+(?:for|from|out\s+of|based\s+on)\s+(?:all\s+|the\s+|each\s+|every\s+|any\s+)*(?:anything|missing|items?|actions?|action\s+items?|this|it|document|plan|checklist|minutes|what)/i,
+];
+
+/**
+ * "Búðu til verkefnin aftur" / "create the tasks" — the DEFINITE plural refers
+ * back to tasks already under discussion. With a document open those are the
+ * document's tasks (found live: the repeat read "verkefnin" as PROJECTS and was
+ * refused for the wrong reason). Applied only when a document is open.
+ */
+const DEFINITE_TASKS_WITH_OPEN_DOCUMENT: RegExp[] = [
+  /(?<!\p{L})(?:b[uú]ðu\s+til|b[uú]a\s+til|stofnaðu|skráðu)\s+(?:\p{L}+\s+)?verkefnin(?!\p{L})/iu,
+  /\b(?:create|add|make)\s+(?:the|those|these)\s+(?:\w+\s+)?tasks\b/i,
 ];
 
 /** Explicit artifact reference: "the Ítrekun plan", "in the execution plan". */
@@ -239,7 +307,89 @@ function detectedType(text: string): ArtifactType | undefined {
  * `intent` is the caller's already-computed classification — reused, never
  * recomputed, because two classifications of one message is how they drift.
  */
+/** "Create" language that is not the publish phrase itself ("gerðu formlegt skjal"). */
+const CREATE_STRICT_PATTERNS: RegExp[] = [
+  /(?<!\p{L})(?:b[uú]ðu\s+til|b[uú]a\s+til|útbúðu|skrifaðu|semdu|settu\s+saman|taktu\s+saman)(?!\p{L})/iu,
+  /\b(?:build|create|prepare|draft|write|compose)\b/i,
+];
+
+const DOCUMENT_TARGETS: ReadonlySet<CapabilityTarget> = new Set([
+  'create_artifact',
+  'edit_artifact',
+  'publish_artifact',
+  'review_source_material',
+]);
+
+/** A pasted list line ("- AC lagnir …", "1. Panta krana") is material, not an instruction. */
+const LIST_LINE = /^\s*(?:[-*•–]|\d+[.)])\s+/;
+const CLAUSE_BOUNDARY = /[.;!?]+|,|(?<!\p{L})(?:og|en|síðan|svo|and|but|then)(?!\p{L})/giu;
+
+/**
+ * The canonical registers a document turn's own INSTRUCTION asks to change —
+ * "…and update the task deadlines", "…og bættu áhættunum í skrána".
+ *
+ * Found live: site notes pasted with "update the plan", a section "about
+ * handover" and "use what we know from the project" named tasks, deliveries and
+ * the project, and those words — CONTENT, not requests — made the turn read as
+ * a compound request that widened to every register. So an ask counts only in a
+ * clause that carries its own write verb, that is not about the document itself
+ * (no work-product or structure noun), and that is not a pasted list line.
+ */
+export function explicitCanonicalAsks(message: string): RegisterId[] {
+  const asks = new Set<RegisterId>();
+  for (const line of String(message ?? '').split(/\r?\n/)) {
+    if (!line.trim() || LIST_LINE.test(line)) continue;
+    for (const clause of line.split(CLAUSE_BOUNDARY)) {
+      if (!clause || !clause.trim()) continue;
+      if (any(DURABLE_NOUN_PATTERNS, clause) || any(EDIT_STRUCTURE_PATTERNS, clause) || detectedType(clause)) continue;
+      const clauseIntent = classifyTurn(clause);
+      if (clauseIntent.verb !== 'write') continue;
+      for (const register of clauseIntent.registers) {
+        if (register !== 'artifact' && register !== 'notebook') asks.add(register);
+      }
+    }
+  }
+  return [...asks];
+}
+
+/** The document operations a document turn asked for. */
+function documentOpsFor(target: CapabilityTarget, text: string, surface: SurfaceContext): DocumentOp[] {
+  const ops = new Set<DocumentOp>();
+  if (target === 'create_artifact') ops.add('create');
+  if (target === 'edit_artifact') ops.add('edit');
+  if (target === 'publish_artifact') ops.add('publish');
+  if (target === 'review_source_material') {
+    ops.add('create');
+    ops.add('edit');
+  }
+  const hasOpenArtifact = typeof surface.artifactId === 'string' && surface.artifactId.length > 0;
+  const durableNoun = detectedType(text) !== undefined || any(DURABLE_NOUN_PATTERNS, text);
+  if (any(PUBLISH_STRONG, text) || (any(PUBLISH_WEAK, text) && (durableNoun || (hasOpenArtifact && any(DOCUMENT_OBJECT, text))))) {
+    ops.add('publish');
+  }
+  if (any(EDIT_WORK_PRODUCT_PATTERNS, text) && (any(EDIT_STRUCTURE_PATTERNS, text) || hasOpenArtifact || durableNoun)) {
+    ops.add('edit');
+  }
+  if (any(CREATE_STRICT_PATTERNS, text) && durableNoun) ops.add('create');
+  return [...ops];
+}
+
 export function routeCapability(
+  message: string,
+  intent: TurnIntent,
+  surface: SurfaceContext = {}
+): CapabilityDecision {
+  const decided = routeCapabilityCore(message, intent, surface);
+  if (!DOCUMENT_TARGETS.has(decided.target) || decided.tasksFromDocument) return decided;
+  const text = String(message ?? '');
+  return {
+    ...decided,
+    documentOps: documentOpsFor(decided.target, text, surface),
+    canonicalAsks: explicitCanonicalAsks(text),
+  };
+}
+
+function routeCapabilityCore(
   message: string,
   intent: TurnIntent,
   surface: SurfaceContext = {}
@@ -247,13 +397,15 @@ export function routeCapability(
   const text = String(message ?? '');
   const artifactType = detectedType(text);
   const durableNoun = artifactType !== undefined || any(DURABLE_NOUN_PATTERNS, text);
-  const publish = any(PUBLISH_PATTERNS, text);
+  const hasOpenArtifact = typeof surface.artifactId === 'string' && surface.artifactId.length > 0;
+  const publish =
+    any(PUBLISH_STRONG, text) ||
+    (any(PUBLISH_WEAK, text) && (durableNoun || (hasOpenArtifact && any(DOCUMENT_OBJECT, text))));
   const createVerb = any(CREATE_WORK_PRODUCT_PATTERNS, text);
   const editVerb = any(EDIT_WORK_PRODUCT_PATTERNS, text);
   const structure = any(EDIT_STRUCTURE_PATTERNS, text);
   const review = any(REVIEW_PATTERNS, text);
   const namedArtifact = any(NAMED_ARTIFACT_PATTERNS, text) ? text : undefined;
-  const hasOpenArtifact = typeof surface.artifactId === 'string' && surface.artifactId.length > 0;
 
   const decision = (
     target: CapabilityTarget,
@@ -269,11 +421,34 @@ export function routeCapability(
     ...extra,
   });
 
-  // ── Publish: the strongest, most consequential signal ───────────────────
+  // ── A question about what already happened is answered, never acted on ──
   //
-  // Checked FIRST because "make this into a formal Verkís document" contains
-  // nothing that looks like an artifact noun, and every later rule would read
-  // it as a plain instruction.
+  // "Er búið að birta skjalið?" carries a publish verb and a document noun and
+  // asks for neither. Routing it to publish_artifact put a publication
+  // instruction in front of the model for a yes/no question.
+  if (isPastActionQuestion(text)) {
+    return decision('answer_in_chat', 'high', 'the user asked whether something already happened');
+  }
+
+  // ── Tasks FROM a document ───────────────────────────────────────────────
+  //
+  // Checked before the durable-noun rules: "Review this execution plan and
+  // create tasks for anything missing" names a plan, but what it CREATES is
+  // tasks — the plan is the source.
+  if (
+    (any(TASKS_FROM_DOCUMENT, text) &&
+      (durableNoun || hasOpenArtifact || /(?<!\p{L})(?:atriði|aðgerð)|\b(?:items?|actions?|document)\b/iu.test(text))) ||
+    (hasOpenArtifact && any(DEFINITE_TASKS_WITH_OPEN_DOCUMENT, text))
+  ) {
+    return decision('create_canonical_records', 'high', 'the request creates project tasks from the items in a document', {
+      tasksFromDocument: true,
+      artifact: { operation: 'read', type: artifactType, refersToCurrent: hasOpenArtifact },
+      namedArtifact,
+      needsArtifactResolution: !hasOpenArtifact,
+    });
+  }
+
+  // ── Publish: the most consequential route, so it must be earned ─────────
   if (publish) {
     return decision('publish_artifact', 'high', 'the user asked for a published, formal document', {
       durableWorkProduct: true,
@@ -323,21 +498,17 @@ export function routeCapability(
     }
   }
 
-  // ── Edit a document by its STRUCTURE ────────────────────────────────────
+  // ── Edit a document ─────────────────────────────────────────────────────
   //
-  // Structural language ("add a responsibility column", "move section 4") with
-  // no artifact noun at all. An open artifact makes the destination certain; a
-  // named one resolves before inference; otherwise the app must look it up and
-  // ask when several match.
+  // An edit verb with a document OPEN is an edit of that document unless the
+  // message names a canonical register without any structural language ("add a
+  // task", "update RFI-004"). 3.69.0 required structural words even with the
+  // document open, so "Færðu rafmagnsrof … fremst í undirbúninginn" and
+  // "Bættu ábyrgðaraðila við töfluna" (a declined form the pattern missed) fell
+  // through to a chat answer.
   if (editVerb) {
-    // "add a task", "update RFI-004" — canonical writes are not artifact edits,
-    // and the registers were matched by the classifier.
-    const looksCanonical =
-      intent.verb === 'write' &&
-      !hasOpenArtifact &&
-      !structure &&
-      intent.registers.size > 0 &&
-      !intent.registers.has('notebook');
+    const namesCanonicalRegister = [...intent.registers].some((r) => r !== 'notebook' && r !== 'artifact');
+    const looksCanonical = intent.verb === 'write' && !structure && namesCanonicalRegister;
     if (looksCanonical) {
       return decision(
         intent.writeKind === 'create' ? 'create_canonical_records' : 'update_canonical_records',
@@ -345,18 +516,10 @@ export function routeCapability(
         'the request changes canonical project records, not an authored document'
       );
     }
-    if (hasOpenArtifact && structure) {
+    if (hasOpenArtifact) {
       return decision('edit_artifact', 'high', 'the destination is the artifact on screen', {
         durableWorkProduct: true,
         artifact: { operation: 'edit', type: surface.artifactType, sectionRef: sectionRefIn(text), refersToCurrent: true },
-      });
-    }
-    if (structure && (namedArtifact || surface.artifactType)) {
-      return decision('edit_artifact', 'medium', 'the request edits a named durable document', {
-        durableWorkProduct: true,
-        artifact: { operation: 'edit', type: artifactType, sectionRef: sectionRefIn(text) },
-        namedArtifact,
-        needsArtifactResolution: !hasOpenArtifact,
       });
     }
     if (structure) {
@@ -434,9 +597,34 @@ function reviewTurnWithMaterial(text: string): boolean {
  * prevents is the model answering "would you like me to save this in the
  * Notebook?" when Notebook is obviously the destination.
  */
-export function renderCapabilityForPrompt(decision: CapabilityDecision): string {
+export function renderCapabilityForPrompt(
+  decision: CapabilityDecision,
+  runtime: 'cloud' | 'local' = 'cloud'
+): string {
   if (decision.target === 'answer_in_chat') return '';
   const lines: string[] = [`CAPABILITY: ${decision.target.replace(/_/g, ' ')} — ${decision.reason}.`];
+  // Authoring, editing and publishing a structured document are not offered on
+  // the local model (its catalogue carries no block or operation schema). Say
+  // so plainly instead of instructing a tool that is not there — and never
+  // switch to cloud behind an explicit local choice.
+  if (
+    runtime === 'local' &&
+    (decision.target === 'create_artifact' || decision.target === 'edit_artifact' || decision.target === 'publish_artifact')
+  ) {
+    lines.push(
+      'This needs a structured project document, which the LOCAL model cannot author, edit or publish. Tell the user',
+      'plainly that creating or changing the document needs the cloud model (Settings → AI), and offer to draft the',
+      'content here as an answer instead. Do NOT create a note or task as a substitute, and do NOT claim a document exists.'
+    );
+    return lines.join(' ');
+  }
+  if (decision.tasksFromDocument) {
+    lines.push(
+      'The tasks come from the action items of the document in scope: use `create_artifact_tasks` (pass `items` when',
+      'the user named only some of them), never `create_project`. Report the count the tool actually created.'
+    );
+    return lines.join(' ');
+  }
   switch (decision.target) {
     case 'create_artifact':
       lines.push(
@@ -469,4 +657,23 @@ export function renderCapabilityForPrompt(decision: CapabilityDecision): string 
       break;
   }
   return lines.join(' ');
+}
+
+/**
+ * What the write envelope needs to know about this turn's capability — so ONE
+ * classification governs both what the model is told and what it may write.
+ */
+export function envelopeHintFor(decision: CapabilityDecision): EnvelopeCapabilityHint {
+  return {
+    ...(decision.documentOps
+      ? { documentScope: true, documentOps: decision.documentOps, canonicalAsks: decision.canonicalAsks ?? [] }
+      : {}),
+    artifact:
+      decision.durableWorkProduct ||
+      decision.target === 'create_artifact' ||
+      decision.target === 'edit_artifact' ||
+      decision.target === 'publish_artifact' ||
+      decision.tasksFromDocument === true,
+    tasksFromDocument: decision.tasksFromDocument === true,
+  };
 }

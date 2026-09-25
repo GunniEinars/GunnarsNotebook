@@ -27,6 +27,7 @@ export {
   groupKeysFor,
   hasExplicitWriteRequest,
   isReviewOnlyTurn,
+  isPastActionQuestion,
   REGISTERS,
   CLAIMED_GROUP_KEYS,
 } from './intent';
@@ -60,6 +61,7 @@ export {
   fabricationNotice,
   unfulfilledIntentNotice,
   unattemptedWriteNotice,
+  unsupportedAffirmationNotice,
   isWriteTool,
   writeFamilyOf,
 } from './claimCheck';
@@ -67,7 +69,7 @@ export type { ClaimVerdict, ClaimCheckInput, AppliedWriteRecord } from './claimC
 export type { ResolvedEntity, ResolvedProject, ProjectScopeState } from './entityPreflight';
 
 // 3.69.0 — the universal claim taxonomy (dialect: answer-centred, not turn-centred).
-export { detectChangeClaims, detectImminentIntent, splitSentences } from './claims';
+export { detectChangeClaims, detectImminentIntent, detectAffirmedQuestionClaims, splitSentences } from './claims';
 export type { ClaimAction, ClaimFamily, DetectedClaim } from './claims';
 
 // 3.69.0 — typed conversation history. A `claim_correction` is user-visible and
@@ -83,6 +85,8 @@ export {
 // 3.69.0 — the write authority envelope. One named target may not fan out.
 export {
   deriveWriteEnvelope,
+  isBareConfirmation,
+  inheritEnvelope,
   checkWriteAuthority,
   writeAuthorityRefusal,
   envelopeKindOf,
@@ -97,5 +101,5 @@ export type { VerifiedConfirmation } from './verifiedConfirmation';
 // 3.69.0 — which product capability does this request need? The user describes
 // the outcome; the router decides chat answer / artifact / publication /
 // register write / retrieval / intake, so they never choose a destination.
-export { routeCapability, renderCapabilityForPrompt, sectionRefIn } from './capability';
+export { routeCapability, renderCapabilityForPrompt, sectionRefIn, envelopeHintFor } from './capability';
 export type { CapabilityTarget, CapabilityDecision, SurfaceContext, ArtifactDirective } from './capability';
