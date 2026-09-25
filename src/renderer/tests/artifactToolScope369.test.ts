@@ -620,6 +620,43 @@ describe('edit operations as a real model names them (found live)', () => {
     expect(refused.metadata?.notApplied).toBe(true);
   });
 
+  it('names are assigned PER operation: a move\'s "target" is never the block that moves', async () => {
+    const seed = () =>
+      seedArtifact(ACTIVE, 'Áætlun', [
+        { id: 'h1', type: 'heading', level: 1, text: 'Undirbúningur' },
+        { id: 'p1', type: 'paragraph', text: 'Forvinna.' },
+        { id: 'h2', type: 'heading', level: 1, text: 'Niðurrif' },
+        { id: 'p2', type: 'paragraph', text: 'Rafmagnsrof.' },
+        ...Array.from({ length: 8 }, (_, i) => ({ id: 'q' + i, type: 'paragraph', text: 'Málsgrein ' + i + '.' })),
+      ]);
+    // A move with an ambiguous destination is refused, never guessed — and
+    // above all the "target" is not mistaken for the block to move.
+    let id = seed();
+    const ambiguous = await run('edit_artifact', { id, ops: [{ op: 'move_block', id: 'p2', target: 'h1' }] }, { projectId: ACTIVE });
+    expect(ambiguous.metadata?.notApplied).toBe(true);
+    expect(ambiguous.content).toMatch(/destination/);
+    // "after" and "sectionId" are unambiguous destinations.
+    id = seed();
+    const after = await run('edit_artifact', { id, ops: [{ op: 'move_block', id: 'p2', after: 'h1' }] }, { projectId: ACTIVE });
+    expect(after.metadata?.notApplied, after.content).toBeUndefined();
+    expect((revisions[revisions.length - 1].blocks as any[]).slice(0, 3).map((b) => b.id)).toEqual(['h1', 'p2', 'p1']);
+    id = seed();
+    const section = await run('edit_artifact', { id, ops: [{ op: 'move_block', blockId: 'p1', sectionId: 'h2' }] }, { projectId: ACTIVE });
+    expect(section.metadata?.notApplied, section.content).toBeUndefined();
+    expect((revisions[revisions.length - 1].blocks as any[]).map((b) => b.id).indexOf('p1')).toBeGreaterThan(2);
+  });
+
+  it('"edit_block" is replace_block (live, Flash-Lite: "Unknown operation edit_block")', async () => {
+    const id = seedArtifact(ACTIVE, 'Áætlun', [
+      { id: 'h1', type: 'heading', level: 1, text: 'Undirbúningur' },
+      { id: 'p1', type: 'paragraph', text: 'Gamalt.' },
+      ...Array.from({ length: 8 }, (_, i) => ({ id: 'q' + i, type: 'paragraph', text: 'Málsgrein ' + i + '.' })),
+    ]);
+    const res = await run('edit_artifact', { id, ops: [{ op: 'edit_block', blockId: 'p1', content: 'Nýtt.' }] }, { projectId: ACTIVE });
+    expect(res.metadata?.notApplied, res.content).toBeUndefined();
+    expect((revisions[revisions.length - 1].blocks as any[]).find((b) => b.id === 'p1')?.text).toBe('Nýtt.');
+  });
+
   it('a REAL op sharing the prefix keeps its own contract (update_table is not a whole-block replace)', async () => {
     const id = seedArtifact(ACTIVE, 'Áætlun', [
       { id: 'h1', type: 'heading', level: 1, text: 'Tafla' },

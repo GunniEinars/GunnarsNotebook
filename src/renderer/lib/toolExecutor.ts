@@ -864,7 +864,7 @@ const REAL_OPS: ReadonlySet<string> = new Set([
 
 /** A replace verb + a block-type noun: "replace_list", "update_paragraph", "edit_heading". */
 const TYPED_REPLACE =
-  /^(?:replace|update|edit|rewrite|change)_(?:list|bullets?|bullet_list|numbered_list|ordered_list|paragraph|text|heading|title_block|callout|note|checklist|table|content|item|items)$/;
+  /^(?:replace|update|edit|rewrite|change)_(?:block|list|bullets?|bullet_list|numbered_list|ordered_list|paragraph|text|heading|title_block|callout|note|checklist|table|content|item|items)$/;
 
 function canonicalOpShape(raw: unknown): any {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
@@ -873,43 +873,75 @@ function canonicalOpShape(raw: unknown): any {
   const name = [op.op, op.operation, op.action, typeAsName].find((v) => typeof v === 'string' && v.trim());
   if (typeAsName && name === typeAsName) delete op.type;
   if (typeof name !== 'string') return op;
-  // The block an op targets, under the other names a model gives it (live,
-  // Gemini 3.5 Flash: "replace" whose target was not under blockId was an
-  // unknown operation). Only the NAME is read; the patch is still validated
-  // whole against the document's real ids.
-  if (typeof op.blockId !== 'string') {
-    const target = [op.block_id, op.targetId, op.target_id, op.target, op.id].find(
-      (v) => typeof v === 'string' && v.trim()
-    );
-    if (target) op.blockId = target;
-  }
-  if (typeof op.headingId !== 'string') {
-    const heading = [op.sectionId, op.section_id, op.heading_id].find((v) => typeof v === 'string' && v.trim());
-    if (heading) op.headingId = heading;
-  }
+
+  // The fields an op names, under the other names a model gives them — read as
+  // NAMES only (the patch is still validated whole against real ids), and
+  // assigned PER OPERATION: "target" is the block a replace edits but the
+  // DESTINATION of a move, so one global mapping would move the wrong block.
+  // An ambiguous name ("to", "destination", a move's "target") is not read, and
+  // the op is refused with its reason.
+  const pick = (...values: unknown[]): string | undefined =>
+    values.find((v): v is string => typeof v === 'string' && v.trim().length > 0);
+  const ownBlock = pick(op.blockId, op.block_id, op.id);
+  const editTarget = pick(op.blockId, op.block_id, op.targetId, op.target_id, op.target, op.id);
+  const sectionRef = pick(op.sectionHeadingId, op.headingId, op.sectionId, op.section_id, op.heading_id, op.section);
+  const afterRef = pick(op.afterId, op.after, op.after_id, op.afterBlockId);
+  const beforeRef = pick(op.beforeId, op.before, op.before_id, op.beforeBlockId);
+
   let canonical = name.trim().toLowerCase();
   if (canonical === 'replace' || canonical === 'update' || canonical === 'update_block' || canonical === 'edit') {
-    if (op.headingId && !op.blockId) canonical = 'replace_section';
-    else if (op.blockId) canonical = 'replace_block';
-  } else if (!REAL_OPS.has(canonical) && op.blockId && TYPED_REPLACE.test(canonical)) {
-    // "replace_list", "update_paragraph" (live, Gemini): the verb says replace,
-    // the suffix names the block's type, and blockId says which block. The
-    // real ops that share a prefix (update_table, update_checklist_item) are
-    // excluded above, so their own contracts still apply.
+    if (!pick(op.blockId, op.block_id, op.targetId, op.target_id, op.target, op.id) && sectionRef) {
+      canonical = 'replace_section';
+    } else if (editTarget) {
+      canonical = 'replace_block';
+    }
+  } else if (!REAL_OPS.has(canonical) && editTarget && TYPED_REPLACE.test(canonical)) {
+    // "replace_list", "update_paragraph", "edit_block" (live, Gemini): the verb
+    // says replace and the target says which block. The real ops that share a
+    // prefix (update_table, update_checklist_item) keep their own contracts.
     canonical = 'replace_block';
   } else if (/^(?:insert|add|append)_(?:after|below)$/.test(canonical)) {
-    // "insert_after" (live, Gemini 3.5 Flash) — the anchor arrives as blockId.
-    op.afterId = op.afterId ?? op.blockId ?? op.targetId;
-    delete op.blockId;
+    // "insert_after" (live, Gemini 3.5 Flash) — the anchor arrives as the block.
+    op.afterId = afterRef ?? editTarget;
     canonical = 'insert_blocks';
   } else if (/^(?:insert|add)_(?:before|above)$/.test(canonical)) {
-    // Placed after the block BEFORE the anchor; resolved against the document
-    // in normalizeModelOps, which knows the order.
-    op.insertBefore = op.beforeId ?? op.blockId ?? op.targetId;
-    delete op.blockId;
+    // After the block BEFORE the anchor; resolved in normalizeModelOps, which
+    // knows the order.
+    op.insertBefore = beforeRef ?? editTarget;
     canonical = 'insert_blocks';
   } else if (OP_ALIASES[canonical]) {
     canonical = OP_ALIASES[canonical];
+  }
+
+  switch (canonical) {
+    case 'replace_block':
+    case 'delete_block':
+      if (editTarget) op.blockId = editTarget;
+      break;
+    case 'replace_section':
+      if (sectionRef ?? ownBlock) op.headingId = sectionRef ?? ownBlock;
+      break;
+    case 'move_block':
+      if (ownBlock) op.blockId = ownBlock;
+      if (sectionRef) op.sectionHeadingId = sectionRef;
+      if (afterRef) op.afterId = afterRef;
+      if (beforeRef) op.beforeId = beforeRef;
+      break;
+    case 'insert_blocks':
+    case 'link_entity':
+      if (sectionRef && !op.sectionHeadingId) op.sectionHeadingId = sectionRef;
+      if (afterRef && op.afterId === undefined) op.afterId = afterRef;
+      if (canonical === 'insert_blocks' && beforeRef && op.afterId === undefined && !op.insertBefore) op.insertBefore = beforeRef;
+      delete op.blockId;
+      break;
+    case 'update_table':
+    case 'append_table_rows':
+    case 'update_checklist_item':
+      if (!op.blockId) {
+        const table = pick(op.block_id, op.targetId, op.target_id, op.target);
+        if (table) op.blockId = table;
+      }
+      break;
   }
   delete op.operation;
   delete op.action;
