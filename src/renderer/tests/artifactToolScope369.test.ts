@@ -303,6 +303,49 @@ describe('create_artifact reads the shape Gemini 3.1 Flash-Lite actually writes'
     expect(blocks[at - 1].text).toBe('Lykilatriði er að fá staðfestingu á burðarþoli gólfs vegna nýrrar línu.');
   });
 
+  it('a whole document as ONE markdown block is read as its sections (live, Gemini 3.5 Flash)', async () => {
+    const markdown = [
+      '# Framkvæmdaáætlun — Breytingar á framleiðslugólfi',
+      '',
+      'Þessi áætlun nær yfir verkefnið **PRÓFUN Framleiðslugólf** (id: bc9790b5-b2d9-4087-8560-04997aeeccf7).',
+      '',
+      '---',
+      '',
+      '## 1. Undirbúningsfasi',
+      '',
+      '### Helstu verkþættir og staða:',
+      '* **Mæling á gólfhalla:** Nauðsynlegt er að mæla gólfhalla.',
+      '  * **Verkefni:** [id:ed87aec0-9d47-4b63-a2f3-efab524fa8b2] — *Mæla gólfhalla* (Staða: todo)',
+      '',
+      '## 2. Niðurrifsfasi',
+      '',
+      'Niðurrif og hreinsun eldri búnaðar.',
+    ].join('\n');
+    const res = await run(
+      'create_artifact',
+      { title: 'Framkvæmdaáætlun', artifactType: 'execution_plan', blocks: [{ type: 'markdown', value: markdown }] },
+      grounded
+    );
+    expect(res.metadata?.notApplied, res.content).toBeUndefined();
+    const blocks = revisions[revisions.length - 1].blocks as any[];
+    expect(blocks.filter((b) => b.type === 'heading').map((b) => [b.level, b.text])).toEqual([
+      [1, 'Framkvæmdaáætlun — Breytingar á framleiðslugólfi'],
+      [2, '1. Undirbúningsfasi'],
+      [3, 'Helstu verkþættir og staða:'],
+      [2, '2. Niðurrifsfasi'],
+    ]);
+    expect(blocks.some((b) => b.type === 'divider')).toBe(true);
+    const list = blocks.find((b) => b.type === 'bullet_list');
+    expect(list.items.map((i: any) => i.text)).toEqual([
+      'Mæling á gólfhalla: Nauðsynlegt er að mæla gólfhalla.',
+      'Verkefni: — Mæla gólfhalla (Staða: todo)',
+    ]);
+    const all = JSON.stringify(blocks);
+    expect(all).not.toContain('**');
+    expect(all).not.toContain('bc9790b5');
+    expect(all).not.toContain('ed87aec0');
+  });
+
   it('an id in ROUND brackets never reaches the document (live, Gemini 3.5 Flash printed the project id in the DOCX)', async () => {
     const res = await run(
       'create_artifact',

@@ -337,12 +337,23 @@ const NUMBERED_LINE = /^\s*\d+[.)]\s+(.*)$/;
  * consecutive numbered lines one numbered list, other lines paragraphs (a blank
  * line ends a paragraph). Nothing in the string is dropped.
  */
+/**
+ * Markdown emphasis is formatting, not content: "**Mæling:**" prints its
+ * asterisks in a formal document otherwise. Bold and single-star italics only —
+ * underscores are left alone, because ids carry them.
+ */
+function plainText(value: string): string {
+  return value
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/(^|[\s(—–-])\*(?!\s)([^*\n]+?)\*(?=[\s).,;:!?—–-]|$)/g, '$1$2');
+}
+
 function blocksFromText(text: string): Record<string, any>[] {
   const out: Record<string, any>[] = [];
   let paragraph: string[] = [];
   let list: { type: string; items: string[] } | null = null;
   const flushParagraph = () => {
-    if (paragraph.length) out.push({ type: 'paragraph', text: paragraph.join(' ') });
+    if (paragraph.length) out.push({ type: 'paragraph', text: plainText(paragraph.join(' ')) });
     paragraph = [];
   };
   const flushList = () => {
@@ -358,11 +369,18 @@ function blocksFromText(text: string): Record<string, any>[] {
     }
     // A markdown heading line opens a section: models write "# Frágangur" in a
     // body as readily as a list — it is never prose.
-    const heading = line.match(/^(#{1,3})\s+(.+)$/);
+    const heading = line.match(/^(#{1,6})\s+(.+)$/);
     if (heading) {
       flushParagraph();
       flushList();
-      out.push({ type: 'heading', level: heading[1].length, text: heading[2].trim() });
+      out.push({ type: 'heading', level: Math.min(heading[1].length, 3), text: plainText(heading[2].trim()) });
+      continue;
+    }
+    // A markdown rule is a divider, not a paragraph reading "---".
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(line)) {
+      flushParagraph();
+      flushList();
+      out.push({ type: 'divider' });
       continue;
     }
     const bullet = line.match(BULLET_LINE);
@@ -374,7 +392,7 @@ function blocksFromText(text: string): Record<string, any>[] {
         flushList();
         list = { type: kind, items: [] };
       }
-      list.items.push(((bullet ?? numbered) as RegExpMatchArray)[1].trim());
+      list.items.push(plainText(((bullet ?? numbered) as RegExpMatchArray)[1].trim()));
     } else {
       flushList();
       paragraph.push(line);
@@ -497,6 +515,15 @@ function canonicalBlocks(input: unknown): unknown[] {
     if (type === 'warning' && !block.tone) block.tone = 'warning';
     if (type === 'subheading') impliedLevel = 2;
     type = BLOCK_TYPE_ALIASES[type];
+  }
+
+  // ── A whole document as one markdown body ──────────────────────────────
+  // Live (google/gemini-3.5-flash): the entire plan arrived as ONE block,
+  // {"type":"markdown","value":"# …\n## 1. …\n* **…**"}. It is a body like any
+  // other: headings, lists and paragraphs, read by the same reader.
+  if (type === 'markdown' || type === 'md') {
+    const text = textOf(block, ['value', 'content', 'text', 'markdown', 'body']);
+    return text ? blocksFromText(text) : [];
   }
 
   // ── A heading, possibly carrying its section body ──────────────────────

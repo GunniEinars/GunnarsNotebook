@@ -129,6 +129,7 @@ async function providerFacts(driver) {
       aiProvider: s && s.aiProvider, cloudProvider: s && s.cloudProvider,
       openRouterModel: s && s.openRouterModel, geminiModel: s && s.geminiModel,
       hasOpenRouterKey: !!(s && s.openRouterApiKey), hasGeminiKey: !!(s && s.geminiApiKey),
+      hasDeepSeekKey: !!(s && s.deepseekApiKey), deepseekModel: s && s.deepseekModel,
     })).catch((e) => cb({ error: String(e) }));`);
 }
 
