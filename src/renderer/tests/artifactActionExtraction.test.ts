@@ -39,6 +39,22 @@ const blocks: ArtifactBlock[] = [
   },
 ];
 
+describe('a past participle is a description, not an action (live, DeepSeek Direct)', () => {
+  it('"skráðum verkþáttum" / "er skráð" are not candidates; "Skráðu …" and "Panta …" are', () => {
+    const para = (id: string, text: string): ArtifactBlock => ({ id, type: 'paragraph', text });
+    const result = extractActionCandidates({
+      blocks: [
+        para('p1', 'Hún byggir á skráðum verkþáttum, áhættu, fyrirspurn og afurðum verkefnisins.'),
+        para('p2', 'Allt sem ekki er skráð í verkefninu er merkt Óstaðfest.'),
+        para('p3', 'Skráðu RFI um burðarþol gólfplötu.'),
+        para('p4', 'Panta krana fyrir niðurrif.'),
+      ],
+      existing: [],
+    });
+    expect(result.candidates.map((c) => c.sourceBlockId)).toEqual(['p3', 'p4']);
+  });
+});
+
 describe('what becomes a candidate', () => {
   it('checklist items always count — that is what a checklist IS', () => {
     const result = extractActionCandidates({ blocks, existing: [] });

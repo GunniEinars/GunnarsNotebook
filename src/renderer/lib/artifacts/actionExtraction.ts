@@ -63,7 +63,11 @@ export interface ExtractionResult {
  * paragraph or list item joins them only when it carries an action verb.
  */
 const ACTION_VERBS: RegExp[] = [
-  /(?<!\p{L})(?:tryggja|sannreyna|kaupa|panta|senda|svara|skila|leysa|fylgja|athuga|staðfesta|samþykkja|ljúka|hefja|loka|uppfæra|skrá|kalla|boða|fundarboða|meta|útbúa|setja|ákveða|biðja|láta|athug)\p{L}*/iu,
+  // A stem followed by "ð" is a past participle or an adjective ("skráðum
+  // verkþáttum", "er skráð") — a DESCRIPTION, not an action; live, a plan's
+  // intro sentence became a task that way. Only the imperative "-ðu"
+  // ("skráðu", "pantaðu", "lokaðu") is accepted after the stem.
+  /(?<!\p{L})(?:tryggja|sannreyna|kaupa|panta|senda|svara|skila|leysa|fylgja|athuga|staðfesta|samþykkja|ljúka|hefja|loka|uppfæra|skrá|kalla|boða|fundarboða|meta|útbúa|setja|ákveða|biðja|láta|athug)(?!ð(?!u(?!\p{L})))\p{L}*/iu,
   /\b(?:confirm|verify|ensure|order|send|answer|reply|submit|resolve|check|approve|complete|start|begin|close|update|log|schedule|book|review|prepare|decide|request|follow\s+up|coordinate|procure|install|inspect|test)\b/i,
 ];
 

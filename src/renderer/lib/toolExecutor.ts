@@ -288,6 +288,10 @@ function formatTimestampAsDate(value: unknown): string {
  * refused by validateBlocks, with the reason.
  */
 const BLOCK_TYPE_ALIASES: Record<string, string> = {
+  // A list of tasks is what a checklist is (live, Flash-Lite: "task_list").
+  task_list: 'checklist',
+  todo_list: 'checklist',
+  action_list: 'checklist',
   title: 'heading',
   header: 'heading',
   section: 'heading',
@@ -801,7 +805,14 @@ function normalizeModelBlocks(
   const untypedLink = (input: any): any => {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
     if (typeof input.type === 'string' && !LINK_TYPE_NAMES.has(input.type.trim().toLowerCase())) return input;
-    if (input.type === 'entity_reference' && typeof input.entityId === 'string' && input.entityId.trim()) return input;
+    if (input.type === 'entity_reference' && typeof input.entityId === 'string' && input.entityId.trim()) {
+      // A row the model was SHOWN decides its own type when the model misnamed
+      // it (live, 3.5 Flash: "links an unknown entity type"); anything else is
+      // left for the validator to refuse.
+      if (isEntityType(input.entityType)) return input;
+      const known = knownRows.get(input.entityId);
+      return known && isEntityType(known) ? { ...input, entityType: known } : input;
+    }
     const candidates = [input.entityId, input.entity_id, input.ref, input.rowId, input.id].filter(
       (v): v is string => typeof v === 'string' && v.trim().length > 0
     );
@@ -4767,7 +4778,18 @@ export class ToolExecutor {
           // The model may only pick among the document's own candidates — an
           // item that is not one of them is refused, never invented as a task.
           const requested = Array.isArray(toolCall.args.items)
-            ? (toolCall.args.items as unknown[]).map((v) => String(v ?? '').trim()).filter(Boolean)
+            ? (toolCall.args.items as unknown[])
+                // An item given as an object is read by its text — live (DeepSeek
+                // Direct) the answer printed "[object Object]" six times.
+                .map((v) =>
+                  typeof v === 'string'
+                    ? v
+                    : v && typeof v === 'object'
+                      ? (textOf(v as Record<string, unknown>, ['text', 'title', 'name', 'label', 'content', 'item']) ?? '')
+                      : String(v ?? '')
+                )
+                .map((v) => v.trim())
+                .filter(Boolean)
             : [];
           if (requested.length > 0) {
             const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();

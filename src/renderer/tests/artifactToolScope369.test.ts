@@ -250,6 +250,42 @@ describe('create_artifact_tasks', () => {
     expect(some.metadata?.notApplied).toBeUndefined();
     expect(tasks.map((t) => t.title)).toEqual(['Rafmagnsrof']);
   });
+
+  it('`items` given as objects are read by their text, never "[object Object]" (live, DeepSeek Direct)', async () => {
+    const id = seedArtifact(ACTIVE, 'Áætlun', actionBlocks);
+    const res = await run('create_artifact_tasks', { id, items: [{ text: 'Rafmagnsrof' }] }, { projectId: ACTIVE });
+    expect(res.content).not.toContain('[object Object]');
+    expect(res.metadata?.notApplied, res.content).toBeUndefined();
+    expect(tasks.map((t) => t.title)).toEqual(['Rafmagnsrof']);
+    const unknown = await run('create_artifact_tasks', { id, items: [{ title: 'Hanna nýja brú' }] }, { projectId: ACTIVE });
+    expect(unknown.content).toContain('"Hanna nýja brú"');
+    expect(unknown.content).not.toContain('[object Object]');
+  });
+});
+
+describe('two more block shapes (live, build t)', () => {
+  it('"task_list" is a checklist; a link with a misnamed type takes the type of the row it was shown', async () => {
+    const res = await run(
+      'create_artifact',
+      {
+        title: 'Framkvæmdaáætlun',
+        artifactType: 'execution_plan',
+        blocks: [
+          { heading: 'Undirbúningur' },
+          { type: 'task_list', items: ['Staðfesta burðarþol', 'Panta krana'] },
+          { type: 'entity_reference', entityType: 'RFIs', entityId: 'rfi-active' },
+        ],
+      },
+      {
+        projectId: ACTIVE,
+        artifactContext: { projectId: ACTIVE, manifest: [{ sourceType: 'rfi', sourceId: 'rfi-active', label: 'RFI-031' }] },
+      }
+    );
+    expect(res.metadata?.notApplied, res.content).toBeUndefined();
+    const blocks = revisions[revisions.length - 1].blocks as any[];
+    expect(blocks[1].type).toBe('checklist');
+    expect(blocks[2]).toMatchObject({ type: 'entity_reference', entityType: 'rfi', entityId: 'rfi-active' });
+  });
 });
 
 // ── The block SHAPES a real model writes (found live with Gemini, 3.69.1) ────
