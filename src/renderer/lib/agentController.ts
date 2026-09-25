@@ -40,6 +40,9 @@ import {
   CONTEXT_BUDGET_LOCAL as ASSISTANT_CONTEXT_BUDGET_LOCAL,
 } from './assistant/contextEngine';
 import { appLog, appWarn } from '../store/useLogStore';
+import { buildArtifactContext, CLOUD_CONTEXT_CHARS, LOCAL_CONTEXT_CHARS } from './artifacts/contextBuilder';
+import { artifactService, type SourceManifestEntry } from './artifacts/service';
+import type { ArtifactBlock } from './artifacts/blocks';
 import type {
   TurnIntent,
   ProjectScopeState,
@@ -51,15 +54,20 @@ import type {
 import {
   checkTurnClaim,
   fabricationNotice,
+  unsupportedAffirmationNotice,
   unfulfilledIntentNotice,
   unattemptedWriteNotice,
   shouldEscalateAfterLocal,
   classifyTurn,
   deriveTurnMutationPolicy,
   deriveWriteEnvelope,
+  isBareConfirmation,
+  inheritEnvelope,
   buildVerifiedConfirmation,
   historyForModel,
+  isReplayedInModelHistory,
   routeCapability,
+  envelopeHintFor,
   renderCapabilityForPrompt,
   routeTurn,
   selectTools,
@@ -74,8 +82,8 @@ import {
   setCachedCloudProvider,
   initCloudServicesFromDB,
 } from './cloudProviderFactory';
-import { toolExecutor, isWriteOperationName } from './toolExecutor';
-import { ACTION_FENCE, splitAtActionFence } from './atlasRuntime/actionFence';
+import { toolExecutor, isWriteOperationName, renderBlocksForModel } from './toolExecutor';
+import { ACTION_FENCE, balanceJsonBrackets, splitAtActionFence } from './atlasRuntime/actionFence';
 import { isParkedProject, parkedProjectIds, partitionByProjectVisibility } from './projectVisibility';
 import { lifecycleOf } from './projectLifecycle';
 import { MODELS, calcTtfFromPolicy, getModePolicy, type ModePolicy } from './models';
@@ -369,6 +377,8 @@ IMPORTANT: Only extract up to 3 items. Skip events, notes, and summaries. Be bri
 // ============================================================================
 
 const OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
+/** How much of an open document an edit turn is shown (cloud; the rest via read_artifact). */
+const OPEN_DOCUMENT_CHARS = 16_000;
 
 // ============================================================================
 // ROUTE REGISTRY — Single source of truth for all AI-routable actions.
@@ -585,6 +595,16 @@ function getCurrentDateTime(): {
 
 /** The one Atlas main-chat conversation — the header panel's `ChatInterface` reads this same id. */
 export const MAIN_CHAT_CONVERSATION_ID = 'default-main-chat';
+
+/**
+ * Each conversation's previous write envelope, so a bare confirmation ("Já,
+ * búðu þau til.") carries the scope of the request it confirms rather than
+ * widening to unrestricted. In memory: a confirmation belongs to the exchange
+ * that is on screen, and after a restart there is nothing to confirm.
+ */
+const lastTurnEnvelopes = new Map<string, { envelope: WriteAuthorityEnvelope; at: number }>();
+/** How long a proposal stays confirmable by a bare "yes". */
+const CONFIRMATION_SCOPE_MS = 30 * 60 * 1000;
 
 /**
  * One unambiguous line naming the project the user currently has open.
@@ -1117,11 +1137,31 @@ export class AgentController {
     // would create a task for a document edit — found by the native Part 28,
     // where "Bættu öryggisatriði við gátlistann í skjalinu" was answered
     // instantly by the CRUD path and the chat never reached the model.
-    const earlyCapability = routeCapability(cleanMessage, turnIntent, {});
+    //
+    // ONE capability decision per turn (3.69.1). 3.69.0 routed twice — here
+    // WITHOUT the surface, and again below with it — so the gate that decides
+    // whether the regex path may answer could disagree with the decision the
+    // turn then acted on: "Bættu línu við töfluna" with a document open gated as
+    // "not a document edit" here and routed as one below.
+    const hasInlineDocContext =
+      message.includes('--- DOCUMENT:') || // legacy format
+      message.includes('[DOCUMENT:') || // refTree compact view format
+      message.includes('[CATCH-UP CONTENT]') || // CatchUp page
+      message.includes('[DOCUMENT ANALYSIS MODE]') || // Notebook document analysis
+      message.includes('[ATTACHED FILE:'); // CatchUp file attachments
+    const capability = routeCapability(cleanMessage, turnIntent, {
+      projectId,
+      artifactId: surfaceArtifactId,
+      artifactTitle: surfaceArtifactTitle,
+      artifactType: surfaceArtifactType,
+      sourceMaterialPresent: sourceMaterialPresent === true || hasInlineDocContext,
+      documentsSelected: documentsSelected === true,
+    });
     const capabilityNeedsModel =
-      earlyCapability.target === 'create_artifact' ||
-      earlyCapability.target === 'edit_artifact' ||
-      earlyCapability.target === 'publish_artifact';
+      capability.target === 'create_artifact' ||
+      capability.target === 'edit_artifact' ||
+      capability.target === 'publish_artifact' ||
+      capability.tasksFromDocument === true;
     const directCRUD = capabilityNeedsModel ? null : checkDirectCRUD(message);
     if (directCRUD) {
       console.log(`[AgentController] Direct CRUD: ${directCRUD.action}`, directCRUD.parameters);
@@ -1196,12 +1236,7 @@ export class AgentController {
     //    DirectCRUD (above) handles all unambiguous create/task/note commands via regex.
     //    Everything else goes directly to CHAT where the model reads the message,
     //    responds naturally, and outputs action blocks for any tools it wants to call.
-    const hasInlineDocContext =
-      message.includes('--- DOCUMENT:') || // legacy format
-      message.includes('[DOCUMENT:') || // refTree compact view format
-      message.includes('[CATCH-UP CONTENT]') || // CatchUp page
-      message.includes('[DOCUMENT ANALYSIS MODE]') || // Notebook document analysis
-      message.includes('[ATTACHED FILE:'); // CatchUp file attachments
+    //    (`hasInlineDocContext` is computed once, above, with the capability.)
 
     // SINGLE-BRAIN ROUTING — one model handles all non-vision, non-embedding work.
     // forceForeground is now a no-op (kept in signature for call-site compatibility).
@@ -1276,25 +1311,38 @@ export class AgentController {
     // executor refuses any write outside it. It widens by construction for an
     // unclassifiable or compound request, so it can only ever refuse a write the
     // request provably did not ask for.
-    const writeEnvelope = deriveWriteEnvelope(cleanMessage, turnIntent);
+    //
+    // The capability decided above informs it: an artifact operation is inside
+    // the request's authority, and "tasks from the document" means TASKS (never
+    // a project, whatever "verkefni" reads as on its own).
+    let writeEnvelope = deriveWriteEnvelope(cleanMessage, turnIntent, envelopeHintFor(capability));
+    // A bare "yes" confirms the previous request and carries ITS scope — found
+    // live: "Já, búðu þau til." after a tasks request created an RFI too.
+    const envelopeKey = String(conversationId ?? MAIN_CHAT_CONVERSATION_ID);
+    const previousEnvelope = lastTurnEnvelopes.get(envelopeKey);
+    if (
+      writeEnvelope.unrestricted &&
+      isBareConfirmation(cleanMessage, turnIntent) &&
+      previousEnvelope &&
+      !previousEnvelope.envelope.unrestricted &&
+      Date.now() - previousEnvelope.at < CONFIRMATION_SCOPE_MS
+    ) {
+      writeEnvelope = inheritEnvelope(previousEnvelope.envelope);
+      appLog('[Atlas]', 'A bare confirmation carries the previous request’s write scope', {
+        registers: [...writeEnvelope.registers],
+      });
+    }
+    lastTurnEnvelopes.set(envelopeKey, { envelope: writeEnvelope, at: Date.now() });
 
     // ── What does the user want ACCOMPLISHED? (3.69.0) ──────────────────────
     //
-    // The router decides which product capability the request needs — a chat
-    // answer, an Artifact to create or edit, a publication, a register write, a
-    // retrieval, or an intake review — so the user never has to know the
-    // application's internal destinations. It executes NOTHING: the decision
-    // becomes a live-context instruction, a tool-subset signal and (later) an
-    // artifact resolution hint. Authority stays in `targetResolution`, the
-    // envelope and the executor.
-    const capability = routeCapability(cleanMessage, turnIntent, {
-      projectId,
-      artifactId: surfaceArtifactId,
-      artifactTitle: surfaceArtifactTitle,
-      artifactType: surfaceArtifactType,
-      sourceMaterialPresent: sourceMaterialPresent === true || hasInlineDocContext,
-      documentsSelected: documentsSelected === true,
-    });
+    // The router (computed ONCE, above) decides which product capability the
+    // request needs — a chat answer, an Artifact to create or edit, a
+    // publication, a register write, a retrieval, or an intake review — so the
+    // user never has to know the application's internal destinations. It
+    // executes NOTHING: the decision becomes a live-context instruction, a
+    // tool-subset signal and an artifact grounding bundle. Authority stays in
+    // `targetResolution`, the envelope and the executor.
     if (capability.target !== 'answer_in_chat') {
       appLog('[Atlas]', `Capability: ${capability.target} — ${capability.reason}`, {
         confidence: capability.confidence,
@@ -1309,6 +1357,14 @@ export class AgentController {
       cloudConfigured: getCloudServiceWithFallback().isConfigured(),
       intent: turnIntent,
       hasInlineDocContext,
+      // Authoring, editing or publishing a structured document is cloud work
+      // (the local catalogue carries no block schema). On HYBRID the turn goes
+      // to cloud; an explicit local-only choice is never overridden — that turn
+      // says plainly that it cannot author the document.
+      forceCloud:
+        capability.target === 'create_artifact' ||
+        capability.target === 'edit_artifact' ||
+        capability.target === 'publish_artifact',
       // Real first-token times from THIS machine. Null until enough samples
       // exist, in which case routing falls back to shape-only scoring.
       localTtf: getTtfEmaStats(),
@@ -1353,7 +1409,7 @@ export class AgentController {
       userMessage: cleanMessage,
       intent: turnIntent,
       mutationPolicy: turnMutationPolicy,
-      capability: renderCapabilityForPrompt(capability) || undefined,
+      capability: renderCapabilityForPrompt(capability, useCloud ? 'cloud' : 'local') || undefined,
       // The conversation's own id: working memory is SCOPED to it, so one
       // project's transient context can never leak into another conversation.
       conversationId: convId,
@@ -1449,6 +1505,116 @@ export class AgentController {
       }
     } catch (err) {
       console.warn('[AgentController] Project preflight failed (non-fatal):', err);
+    }
+
+    // ── Project knowledge for a work product — BEFORE the model writes ──────
+    //
+    // 3.69.0 built this bundle inside `create_artifact`, after the document was
+    // already written, and stored its row ids as the revision's sources: the
+    // model never saw it, and the published "Built from N project records" note
+    // counted rows nobody had read. Built here, it is what the document is
+    // grounded IN, and `artifactGrounding.manifest` is exactly what was shown.
+    let artifactGrounding: { projectId: string; manifest: SourceManifestEntry[] } | undefined;
+    // Only where a document can actually be authored: the local model is not
+    // offered the authoring tools, and the bundle would spend its budget on
+    // records it cannot use.
+    const wantsGrounding =
+      useCloud &&
+      (capability.target === 'create_artifact' ||
+        capability.target === 'edit_artifact' ||
+        (capability.target === 'review_source_material' && !!surfaceArtifactId));
+    const groundingProjectId =
+      namedProject.kind === 'trusted' ? namedProject.projectId : namedProject.kind === 'none' ? projectId : undefined;
+    if (wantsGrounding && groundingProjectId) {
+      try {
+        const grounding = await buildArtifactContext({
+          projectId: groundingProjectId,
+          artifactType: capability.artifact?.type ?? surfaceArtifactType ?? 'freeform_professional',
+          userRequest: cleanMessage,
+          maxChars: useCloud ? CLOUD_CONTEXT_CHARS : LOCAL_CONTEXT_CHARS,
+        });
+        if (grounding.text.trim()) {
+          preflightAppend +=
+            '\n\n# Project knowledge for this document\n' +
+            'The application read these records of the project for this request. Build the document from them: link a ' +
+            'record with an entity_reference block carrying its [id:…] rather than restating it, and quote dates and owners ' +
+            'only as they appear here. Anything not here is NOT known — write "Óstaðfest" for it; never invent a date, an ' +
+            'owner, a quantity or a decision. Tentative wording in the sources ("stefnum á", "ætti að", "expected") stays ' +
+            'tentative in the document.\n\n' +
+            grounding.text;
+          artifactGrounding = { projectId: groundingProjectId, manifest: grounding.manifest };
+          appLog('[Atlas]', `Artifact grounding: ${grounding.manifest.length} record(s) supplied before inference`, {
+            projectId: groundingProjectId,
+            chars: grounding.text.length,
+            unavailable: grounding.unavailable,
+          });
+        }
+      } catch (err) {
+        // Grounding is an input, never a gate: the turn proceeds and the
+        // document's provenance then lists only what it links itself.
+        appWarn('[Atlas]', 'Artifact grounding could not be built', { error: String(err) });
+      }
+    }
+
+    // The document OPEN on screen, with its block ids, for a turn that edits it.
+    // A structured patch must name real block ids, and a model that is only told
+    // "edit the artifact in scope" cannot name any — found live: every edit turn
+    // either guessed ids or read the document and stopped. The application knows
+    // which document is open, so it hands the model the ids and the edit is ONE
+    // step. Context, never authority: only a document of the turn's own project
+    // is shown, and the write still resolves and gates in toolExecutor.
+    const editsOpenDocument =
+      useCloud &&
+      !!surfaceArtifactId &&
+      (capability.target === 'edit_artifact' ||
+        (capability.target === 'review_source_material' && !!surfaceArtifactId));
+    // A publish turn names the document by identity only — found live: told to
+    // publish "the artifact in scope" with no id, the model created a second
+    // document and tried to publish that.
+    const publishesOpenDocument = useCloud && !!surfaceArtifactId && capability.target === 'publish_artifact';
+    // Tasks from the open document, the same way — found live: told to take the
+    // tasks from "the document in scope" with no id, the model answered that the
+    // action items were "not available", then created tasks one by one with
+    // create_task and invented due dates.
+    const tasksFromOpenDocument = useCloud && !!surfaceArtifactId && capability.tasksFromDocument === true;
+    if ((publishesOpenDocument || tasksFromOpenDocument) && surfaceArtifactId) {
+      try {
+        const open = await artifactService.get(surfaceArtifactId);
+        const turnProject =
+          namedProject.kind === 'trusted' ? namedProject.projectId : namedProject.kind === 'none' ? projectId : undefined;
+        if (open && turnProject && open.summary.projectId === turnProject) {
+          preflightAppend +=
+            '\n\n# The document open on screen\n' +
+            `"${open.summary.title}" (id: ${open.summary.id}, revision ${open.summary.currentRevisionNumber}). ` +
+            (publishesOpenDocument
+              ? 'This is the document to publish: call publish_artifact with this id. Do not create a new document.'
+              : 'The tasks come from THIS document: call create_artifact_tasks with this id (pass `items` when the user ' +
+                'named only some). Do not create tasks one by one with create_task.');
+        }
+      } catch (err) {
+        appWarn('[Atlas]', 'The open document could not be read for the publish', { error: String(err) });
+      }
+    }
+    if (editsOpenDocument && surfaceArtifactId) {
+      try {
+        const open = await artifactService.getDocument(surfaceArtifactId);
+        const turnProject =
+          namedProject.kind === 'trusted' ? namedProject.projectId : namedProject.kind === 'none' ? projectId : undefined;
+        if (open && turnProject && open.detail.summary.projectId === turnProject) {
+          const rendered = renderBlocksForModel(open.document.blocks as ArtifactBlock[]);
+          const cap = OPEN_DOCUMENT_CHARS;
+          preflightAppend +=
+            '\n\n# The document open on screen\n' +
+            `"${open.detail.summary.title}" (id: ${open.detail.summary.id}, revision ${open.detail.summary.currentRevisionNumber}). ` +
+            'Edit it with edit_artifact (id above). Every block below is preceded by its [block id]: name those ids in the ' +
+            'operations, change only what the request asks, and keep every other block as it is.\n\n' +
+            (rendered.length > cap
+              ? rendered.slice(0, cap) + '\n… (the document continues — read_artifact returns the rest)'
+              : rendered);
+        }
+      } catch (err) {
+        appWarn('[Atlas]', 'The open document could not be read for the edit', { error: String(err) });
+      }
     }
 
     let ragAppend = '';
@@ -2428,6 +2594,9 @@ export class AgentController {
             mutationPolicy: turnMutationPolicy,
             writeEnvelope,
             surfaceArtifactId,
+            // What this turn SHOWED the model before it wrote — the only rows an
+            // artifact revision may claim as its sources besides its own links.
+            artifactContext: artifactGrounding,
           });
           executedToolCalls.push({
             name: toolCall.name,
@@ -2508,6 +2677,9 @@ export class AgentController {
           'check_calendar',
           'review_communications',
           'list_communications',
+          // Reading a document is how a model finds the block ids an edit needs;
+          // without a follow-up step the turn ended on the read.
+          'read_artifact',
         ]);
         const hasEvidenceRead = executedToolCalls.some((tc) => EVIDENCE_READS.has(tc.name));
         const hasCreateResult = executedToolCalls.some(
@@ -2678,6 +2850,9 @@ User's original request: "${message}"`;
                 mutationPolicy: turnMutationPolicy,
                 writeEnvelope,
                 surfaceArtifactId,
+                // What this turn SHOWED the model before it wrote — the only rows an
+                // artifact revision may claim as its sources besides its own links.
+                artifactContext: artifactGrounding,
               });
               executedToolCalls.push({
                 name: toolCall.name,
@@ -2802,6 +2977,8 @@ User's original request: "${message}"`;
       executedTools: executedToolCalls.map((t) => t.name),
       appliedWrites,
       conversationWrites,
+      // "Did you create the task?" → "Yes." — the question names the claim.
+      userMessage: cleanMessage,
     });
     const answerWithoutCorrection = fullContent;
     const correctionNotes: string[] = [];
@@ -2862,7 +3039,9 @@ User's original request: "${message}"`;
         alreadyEscalated: useCloud,
       });
 
-      const notice = fabricationNotice(turnIntent.language);
+      const notice = claim.affirmedOnly
+        ? unsupportedAffirmationNotice(turnIntent.language)
+        : fabricationNotice(turnIntent.language);
       if (escalation.escalate) {
         const retry =
           turnIntent.language === 'is'
@@ -2895,6 +3074,13 @@ User's original request: "${message}"`;
         // — a model cannot write to response metadata — which is what makes the
         // styled "✓ Task created — X" line unforgeable.
         ...(verifiedConfirmations.length ? { verifiedConfirmations } : {}),
+        // A large artifact edit is a PROPOSAL the user applies from a card
+        // (ArtifactEditPreview). The tool result carries it; without this line
+        // no chat surface ever rendered the card, and the answer told the user
+        // to "review the proposal" with nothing on screen to review.
+        ...(latestArtifactEditPreview(executedToolCalls)
+          ? { artifactEditPreview: latestArtifactEditPreview(executedToolCalls) }
+          : {}),
         // What the app verified, so a later turn can check a claim against it.
         ...(appliedWrites.length ? { appliedWrites } : {}),
         // The correction is stored as its own typed history entry:
@@ -2918,6 +3104,13 @@ User's original request: "${message}"`;
         appWarn('[Atlas]', 'Could not record the delivered briefing', { error: String(e) }),
       );
     }
+    // Both chat surfaces read the finished response from the STREAM (`for await`
+    // sees yielded values only, never a generator's return value). Every fast
+    // path yielded its response; this, the model path, only returned it — so a
+    // model-driven write's app-verified confirmation, a large-edit preview card,
+    // the Notebook's scaffold hand-off and the answer's sources never reached the
+    // live chat, only the history a later remount reads.
+    yield response;
     return response;
   }
 
@@ -2953,7 +3146,8 @@ User's original request: "${message}"`;
     return {
       projectScope,
       mutationPolicy: deriveTurnMutationPolicy(userInput, intent),
-      writeEnvelope: deriveWriteEnvelope(userInput, intent),
+      // The same envelope rule the model path uses, capability included.
+      writeEnvelope: deriveWriteEnvelope(userInput, intent, envelopeHintFor(routeCapability(userInput, intent, {}))),
       namedProjectId: projectScope.kind === 'trusted' ? projectScope.projectId : undefined,
       namedProjectName: projectScope.kind === 'trusted' ? projectScope.projectName : undefined,
     };
@@ -4080,7 +4274,21 @@ User's original request: "${message}"`;
 
   private async _doCompressOldHistory(context: AgentContext, keepRecent = 4): Promise<void> {
     const KEEP_RECENT = Math.max(2, keepRecent);
-    const toSummarize = context.history.slice(0, -KEEP_RECENT);
+    // The window is measured in entries a model may SEE. A claim correction is a
+    // stored, user-visible entry that occupies a history slot; counting it here
+    // pushed a real user turn out of the verbatim window for every correction.
+    let visible = 0;
+    let cut = context.history.length;
+    for (let i = context.history.length - 1; i >= 0; i--) {
+      if (isReplayedInModelHistory(context.history[i])) visible++;
+      cut = i;
+      if (visible >= KEEP_RECENT) break;
+    }
+    // The summary is MODEL input on every later turn. 3.69.0 built it from ALL
+    // entries, so a correction excluded from the replayed history came back as
+    // "Assistant: ⚠️ Correction: No tool ran…" inside the rolling summary — the
+    // exact pressure `historySemantics` exists to keep away from the model.
+    const toSummarize = historyForModel(context.history.slice(0, cut));
     if (toSummarize.length < 2) return; // Nothing worth summarizing
 
     // Check policy - local mode uses sliding window only, no generative summary
@@ -4097,7 +4305,7 @@ User's original request: "${message}"`;
       console.log(
         `[AgentController] LOCAL MODE: Using sliding window (${KEEP_RECENT} msgs), no generative summary`
       );
-      context.history = context.history.slice(-KEEP_RECENT);
+      context.history = context.history.slice(cut);
       context.historySummary = undefined; // Clear any existing summary
       return;
     }
@@ -4147,7 +4355,7 @@ User's original request: "${message}"`;
             ? summary.substring(0, comprPolicy.summaryBudgetChars) + '...'
             : summary;
         context.historySummary = truncatedSummary;
-        context.history = context.history.slice(-KEEP_RECENT);
+        context.history = context.history.slice(cut);
         console.log(
           `[AgentController] History compressed (7b): ${toSummarize.length} msgs → ${truncatedSummary.length} chars`
         );
@@ -4155,7 +4363,7 @@ User's original request: "${message}"`;
     } catch (err) {
       // Summarization failed — fall back to hard truncation rather than losing all context
       console.warn('[AgentController] History summarization failed, truncating:', err);
-      context.history = context.history.slice(-KEEP_RECENT);
+      context.history = context.history.slice(cut);
     }
   }
 
@@ -4812,7 +5020,18 @@ User's original request: "${message}"`;
       // Try direct JSON.parse first — avoids regex truncating nested objects like {"args":{"key":"val"}}
       let parsedDirectly = false;
       try {
-        const parsed = JSON.parse(blockContent);
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(blockContent);
+        } catch (parseError) {
+          // A model that miscounts its closing brackets is the common failure
+          // (live: `…"ops":[{…}]}]}}`). Repair the STRUCTURE only; a block
+          // that still does not parse falls through to the regex strategies.
+          const repaired = balanceJsonBrackets(blockContent);
+          if (repaired === null) throw parseError;
+          parsed = JSON.parse(repaired);
+          appWarn('[Atlas]', 'An action block had unbalanced brackets; the structure was repaired before dispatch.');
+        }
         if (Array.isArray(parsed)) {
           for (const item of parsed) {
             const toolName = item.name || item.tool;
@@ -5416,6 +5635,28 @@ DO NOT respond in English or any other language under any circumstances.`;
 }
 
 export const agentController = new AgentController();
+
+/**
+ * The newest large-edit proposal this turn produced, for the chat card.
+ *
+ * Only a preview no later call in the same turn superseded: once an
+ * `edit_artifact` APPLIED, the older proposal may target a revision that has
+ * already moved on. Conservatively that holds whichever document the applied
+ * edit touched — a missing card costs a re-ask; a stale one is refused anyway.
+ */
+export function latestArtifactEditPreview(
+  calls: Array<{ name: string; args?: any; resultMetadata?: any }>
+): Record<string, any> | undefined {
+  for (let i = calls.length - 1; i >= 0; i--) {
+    const call = calls[i];
+    if (call.name !== 'edit_artifact') continue;
+    const preview = call.resultMetadata?.artifactEditPreview;
+    if (preview && typeof preview === 'object') return preview;
+    // An applied edit of the same turn supersedes any earlier proposal.
+    if (!call.resultMetadata?.notApplied) return undefined;
+  }
+  return undefined;
+}
 
 /**
  * Reference-like values from a write's own arguments and its read-back result.

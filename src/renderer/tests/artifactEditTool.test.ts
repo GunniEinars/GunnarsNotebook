@@ -171,7 +171,40 @@ describe('edit_artifact through the real executor', () => {
     expect(preview?.counts.replaced + preview?.counts.deleted).toBe(5);
     expect(preview?.reason).toMatch(/half the document|replaces|removes/);
     expect(state.revisionNumber).toBe(1); // nothing written
-    expect(res.content).toMatch(/review the proposal/i);
+    expect(res.content).toMatch(/preview card/i);
+    // 3.69.1: a proposal says what it WOULD do and ends with the wasApplied()
+    // contract sentence. 3.69.0 printed the patch's past-tense summary
+    // ("Removed paragraph; …") into a result that changed nothing, and the claim
+    // check — correctly — appended a correction saying no tool had run.
+    expect(res.content).toContain('would remove 1 block, would rewrite 4 blocks');
+    expect(res.content).not.toMatch(/\b(Removed|Replaced|Inserted|Moved)\b/);
+    expect(res.content.trim().endsWith('Nothing was changed.')).toBe(true);
+    const { checkTurnClaim, classifyTurn } = await import('../lib/atlasRuntime');
+    const message = 'Endurskrifaðu allt skjalið';
+    const verdict = checkTurnClaim({
+      intent: classifyTurn(message),
+      userMessage: message,
+      responseText: res.content,
+      appliedTools: [],
+      executedTools: ['edit_artifact'],
+    });
+    expect(verdict.fabricated || verdict.announcedOnly || verdict.unattempted).toBe(false);
+  });
+
+  it('the 3.69.0 preview wording WAS corrected as a fabrication (the test above is not vacuous)', async () => {
+    const { checkTurnClaim, classifyTurn } = await import('../lib/atlasRuntime');
+    const message = 'Styttu skjalið: fjarlægðu fyrstu fimm málsgreinarnar';
+    const old =
+      'This is a large change (removes 5 blocks) — Removed paragraph; Removed paragraph; Removed paragraph; ' +
+      'Removed paragraph; Removed paragraph. I have not changed the document yet: review the proposal and confirm it.';
+    const verdict = checkTurnClaim({
+      intent: classifyTurn(message),
+      userMessage: message,
+      responseText: old,
+      appliedTools: [],
+      executedTools: ['edit_artifact'],
+    });
+    expect(verdict.fabricated).toBe(true);
   });
 
   it('a preview applied against an unchanged revision becomes a new revision', async () => {

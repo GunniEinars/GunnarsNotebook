@@ -39,3 +39,55 @@ export function splitAtActionFence(pending: string, fence: string = ACTION_FENCE
   }
   return { show: pending, held: '', fenced: false };
 }
+
+/**
+ * Repair ONLY the bracket structure of an action block that failed to parse.
+ *
+ * Live (Gemini 3.1 Flash-Lite), an edit arrived as
+ * `{"tool":…,"args":{…,"ops":[{…}]}]}}` — one stray `]` and one extra `}` —
+ * and the whole turn ended with "Action could not be completed". A closer that
+ * closes nothing open is dropped; closers still owed at the end are appended.
+ * String contents are never touched and nothing is invented: the repaired call
+ * still goes through every validation a well-formed one does.
+ *
+ * Returns the repaired text, or null when there was nothing to repair or the
+ * problem is not structural (an unterminated string).
+ */
+export function balanceJsonBrackets(text: string): string | null {
+  const out: string[] = [];
+  const owed: string[] = [];
+  let inString = false;
+  let escaped = false;
+  let changed = false;
+  for (const ch of text) {
+    if (inString) {
+      out.push(ch);
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out.push(ch);
+    } else if (ch === '{' || ch === '[') {
+      owed.push(ch === '{' ? '}' : ']');
+      out.push(ch);
+    } else if (ch === '}' || ch === ']') {
+      if (owed.length > 0 && owed[owed.length - 1] === ch) {
+        owed.pop();
+        out.push(ch);
+      } else {
+        changed = true;
+      }
+    } else {
+      out.push(ch);
+    }
+  }
+  if (inString) return null;
+  if (owed.length > 0) {
+    changed = true;
+    while (owed.length > 0) out.push(owed.pop() as string);
+  }
+  return changed ? out.join('') : null;
+}

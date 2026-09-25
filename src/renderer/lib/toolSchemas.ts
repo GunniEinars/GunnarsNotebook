@@ -40,6 +40,7 @@ import { EMAIL_STATUSES, EMAIL_URGENCIES } from './emailStatus';
 import { INTERFACE_STATUSES, MILESTONE_STATUSES } from './coordination/types';
 import { PACKAGE_STATUSES, BIDDER_STATUSES } from './procurement/types';
 import { listSkills } from './skills';
+import { ARTIFACT_TYPES } from './artifacts/blocks';
 import { DOMAIN_EVENT_TYPES } from './autonomousAgent/domainEvents';
 import { MISSION_KINDS } from './autonomousAgent/missions';
 import { PROJECT_LIFECYCLE_STATES } from './projectLifecycle';
@@ -2680,7 +2681,7 @@ const CHAT_TOOLS: ToolSchema[] = [
           title: { type: 'string', description: 'The document title, as the user would name it.' },
           artifactType: {
             type: 'string',
-            enum: ['execution_plan', 'meeting_agenda', 'meeting_minutes', 'project_brief', 'risk_review', 'decision_summary', 'checklist', 'weekly_report', 'rfi_review', 'freeform_professional'],
+            enum: [...ARTIFACT_TYPES],
             description: 'Which kind of work product this is. Use freeform_professional when none of the others fit.',
           },
           blocks: {
@@ -2765,6 +2766,12 @@ const CHAT_TOOLS: ToolSchema[] = [
             type: 'string',
             enum: [...TASK_PRIORITIES],
             description: 'Priority for the created tasks. Defaults to medium.',
+          },
+          items: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Optional: only these action items, copied exactly from the extract_artifact_actions preview (e.g. the ones the user said are ours to follow up). Omit to create every missing item.',
           },
         },
       },
@@ -2862,17 +2869,18 @@ const LOCAL_TOOL_NAMES = new Set([
   'show_result',
   'create_document',
   'generate_document',
-  // Work products. The 4B cannot invent an eight-page plan — but it CAN carry
-  // "búðu til fundargerð úr þessu" and "bættu við dálki", which are the common
-  // asks, and what it emits is checked and applied by the app either way. The
-  // alternative was classifying the request correctly and having no tool at all.
-  // `publish_artifact` stays CLOUD-ONLY: rendering and filing a formal document
-  // is a long, multi-step write, and a failed publish is worse than "ask me on
-  // the cloud model".
+  // Work products — the LOCAL-SAFE half only (3.69.1). On local no native tool
+  // schemas are sent: the 4B sees `create_artifact(projectId, title*,
+  // artifactType, blocks*)` and `edit_artifact(…, ops*)` and nothing about what
+  // a block or an operation IS, so it can only produce a valid document by
+  // accident, after a 100–300 s turn that then refuses. Advertising that as a
+  // capability is pretending. Reading a document, listing the action items and
+  // creating tasks from them take simple arguments and stay; authoring,
+  // editing and publishing are cloud work, and the local turn says so plainly
+  // (`renderCapabilityForPrompt(…, 'local')`) — it never reaches for cloud on
+  // an explicit local choice.
   'list_artifacts',
   'read_artifact',
-  'create_artifact',
-  'edit_artifact',
   'extract_artifact_actions',
   'create_artifact_tasks',
   'folder_list',

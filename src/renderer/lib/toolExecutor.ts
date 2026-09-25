@@ -25,6 +25,8 @@ import {
 } from './atlasRuntime/turnPolicy';
 import {
   checkWriteAuthority,
+  labelCarriesReference,
+  namedReferenceVerdict,
   writeAuthorityRefusal,
   type WriteAuthorityEnvelope,
 } from './atlasRuntime/writeEnvelope';
@@ -62,6 +64,7 @@ import {
   normalizeChangeOrderStatus,
   isPendingChangeOrder,
   RFI_PRIORITIES,
+  TASK_PRIORITIES,
 } from './registerStatus';
 import {
   EMAIL_STATUSES,
@@ -113,16 +116,29 @@ import type { PriceIndexStamp } from '@/shared/types/estimate';
 import { diffUpdate } from './updateDiff';
 import { wasApplied } from './toolOutcome';
 // ── Project artifacts (3.69.0) ─────────────────────────────────────────────
-import { artifactService, resolveArtifactTarget, type ArtifactSummary } from './artifacts/service';
+import {
+  artifactService,
+  resolveArtifactTarget,
+  type ArtifactSummary,
+  type SourceManifestEntry,
+} from './artifacts/service';
 import {
   type ArtifactBlock,
+  ARTIFACT_TYPES,
+  isEntityType,
   outlineOf,
   validateBlocks,
 } from './artifacts/blocks';
 import { applyArtifactPatch, assessEditSize, type ArtifactEditOp } from './artifacts/editOps';
-import { buildArtifactContext } from './artifacts/contextBuilder';
-import { extractActionCandidates, renderExtractionPreview, type ExistingRowRef } from './artifacts/actionExtraction';
+import {
+  actionCandidateKey,
+  extractActionCandidates,
+  renderExtractionPreview,
+  type ExistingRowRef,
+} from './artifacts/actionExtraction';
 import { publishArtifact } from './artifacts/publish';
+import { validateModelReferences } from './artifacts/renderModel';
+import { appWarn } from '../store/useLogStore';
 
 // Re-export for backward compatibility with existing imports
 export { DATA_CHANGED_EVENT };
@@ -248,19 +264,6 @@ function formatTimestampAsDate(value: unknown): string {
   return Number.isNaN(d.getTime()) ? 'not set' : d.toISOString().split('T')[0];
 }
 
-/**
- * One normalisation for comparing a reference the USER typed ("RFI-004") to a
- * row's own label ("RFI-4 — Title"). Case, separator style and leading zeros
- * differ freely between the two; none of that carries meaning. Same squash the
- * communications association uses — a reference is an identity, not a string.
- */
-function squashReference(value: string): string {
-  return String(value ?? '')
-    .toLowerCase()
-    .replace(/[\s\-_./]+/g, '')
-    .replace(/(?<!\d)0+(?=\d)/g, '');
-}
-
 // ── Artifact tool helpers (3.69.0) ─────────────────────────────────────────
 
 /**
@@ -272,8 +275,421 @@ function squashReference(value: string): string {
  * tolerant is structure — a ragged table, an unknown type or an empty heading
  * is refused by `validateBlocks`, with the reason.
  */
+/**
+ * The SHAPE a model writes a block in, read into the app's block model.
+ *
+ * Found live (3.69.1): Gemini 3.1 Flash-Lite — the documented model — writes a
+ * plan as {"heading":"1. Undirbúningur"}, {"text":"…"}: no type, no level. Every
+ * such document was refused whole ("unknown type", "empty heading", "invalid
+ * heading level"), so live artifact creation never worked. The KEY names the
+ * type; an h1/h2 type, a string level, text under content/title are all the same
+ * block. Only the shape is read generously: a block this cannot name is still
+ * refused by validateBlocks, with the reason.
+ */
+const BLOCK_TYPE_ALIASES: Record<string, string> = {
+  title: 'heading',
+  header: 'heading',
+  section: 'heading',
+  subheading: 'heading',
+  text: 'paragraph',
+  para: 'paragraph',
+  p: 'paragraph',
+  note: 'callout',
+  warning: 'callout',
+  bullets: 'bullet_list',
+  bullet: 'bullet_list',
+  list: 'bullet_list',
+  ul: 'bullet_list',
+  unordered_list: 'bullet_list',
+  numbered: 'numbered_list',
+  ordered_list: 'numbered_list',
+  ol: 'numbered_list',
+  steps: 'numbered_list',
+  todo: 'checklist',
+  check_list: 'checklist',
+  hr: 'divider',
+  separator: 'divider',
+};
+
+function textOf(block: Record<string, unknown>, keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = block[key];
+    if (typeof value === 'string' && value.trim()) return value;
+  }
+  return undefined;
+}
+
+/** "1.2 Rafmagnsrof" is a second-level heading; an unnumbered one is first-level. */
+function headingLevelFromNumbering(text: unknown): number {
+  const t = String(text ?? '');
+  if (/^\s*\d+\.\d+\.\d+/.test(t)) return 3;
+  if (/^\s*\d+\.\d+/.test(t)) return 2;
+  return 1;
+}
+
+/** Lines of a body string: "- a" bullets, "1. a" numbered items, anything else prose. */
+const BULLET_LINE = /^\s*[-*•–]\s+(.*)$/;
+const NUMBERED_LINE = /^\s*\d+[.)]\s+(.*)$/;
+
+/**
+ * A body string read into blocks — consecutive bullet lines are one bullet list,
+ * consecutive numbered lines one numbered list, other lines paragraphs (a blank
+ * line ends a paragraph). Nothing in the string is dropped.
+ */
+function blocksFromText(text: string): Record<string, any>[] {
+  const out: Record<string, any>[] = [];
+  let paragraph: string[] = [];
+  let list: { type: string; items: string[] } | null = null;
+  const flushParagraph = () => {
+    if (paragraph.length) out.push({ type: 'paragraph', text: paragraph.join(' ') });
+    paragraph = [];
+  };
+  const flushList = () => {
+    if (list && list.items.length) out.push({ type: list.type, items: list.items });
+    list = null;
+  };
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) {
+      flushParagraph();
+      flushList();
+      continue;
+    }
+    // A markdown heading line opens a section: models write "# Frágangur" in a
+    // body as readily as a list — it is never prose.
+    const heading = line.match(/^(#{1,3})\s+(.+)$/);
+    if (heading) {
+      flushParagraph();
+      flushList();
+      out.push({ type: 'heading', level: heading[1].length, text: heading[2].trim() });
+      continue;
+    }
+    const bullet = line.match(BULLET_LINE);
+    const numbered = bullet ? null : line.match(NUMBERED_LINE);
+    const kind = bullet ? 'bullet_list' : numbered ? 'numbered_list' : null;
+    if (kind) {
+      flushParagraph();
+      if (!list || list.type !== kind) {
+        flushList();
+        list = { type: kind, items: [] };
+      }
+      list.items.push(((bullet ?? numbered) as RegExpMatchArray)[1].trim());
+    } else {
+      flushList();
+      paragraph.push(line);
+    }
+  }
+  flushParagraph();
+  flushList();
+  return out;
+}
+
+/** List items given as one string ("- a\n- b") — one item per line, markers dropped. */
+function listItemsFromText(text: string): string[] {
+  return String(text)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => (line.match(BULLET_LINE) ?? line.match(NUMBERED_LINE))?.[1]?.trim() ?? line);
+}
+
+/**
+ * The document as the app SHOWS it to the model (renderBlocksForModel), read
+ * back. A model mirrors the format it is shown: live, Gemini wrote every edit as
+ * {"blockId":…, "content":"bullets: (item itm_1) … | (item itm_2) …"}. Item and
+ * row ids are kept, so an edit to one item leaves the others' identity intact.
+ * Returns null when the text is not in the view format.
+ */
+function parseModelView(text: string, existing?: ArtifactBlock): Record<string, any> | null {
+  const t = String(text ?? '')
+    .trim()
+    .replace(/^\[[^\]\s]+\]\s*/, '');
+  // The view format is ONE line per block. Several lines are a section or a
+  // body ("# Frágangur\nbody\n- item"), which the section reader handles — a
+  // heading pattern run across lines swallowed the whole body into the title.
+  if (t.includes('\n')) return null;
+  const itemsOf = (body: string, withCheck = false) =>
+    body
+      .split(/\s+\|\s+/)
+      .map((part) => {
+        const m = part.match(/^\(item\s+([^)\s]+)\)\s*([\s\S]*)$/);
+        let rest = (m ? m[2] : part).trim();
+        let checked = false;
+        if (withCheck) {
+          const c = rest.match(/^\[( |x|X)\]\s*([\s\S]*)$/);
+          if (c) {
+            checked = c[1].toLowerCase() === 'x';
+            rest = c[2].trim();
+          }
+        }
+        return { ...(m ? { id: m[1] } : {}), text: rest, ...(withCheck ? { checked } : {}) };
+      })
+      .filter((item) => item.text);
+  let m: RegExpMatchArray | null;
+  if ((m = t.match(/^bullets:\s*([\s\S]*)$/i))) return { type: 'bullet_list', items: itemsOf(m[1]) };
+  if ((m = t.match(/^numbered:\s*([\s\S]*)$/i))) return { type: 'numbered_list', items: itemsOf(m[1]) };
+  if ((m = t.match(/^checklist:\s*([\s\S]*)$/i))) return { type: 'checklist', items: itemsOf(m[1], true) };
+  if ((m = t.match(/^callout\((info|warning|attention)\):\s*([\s\S]*)$/i))) {
+    return { type: 'callout', tone: m[1].toLowerCase(), text: m[2].trim() };
+  }
+  if ((m = t.match(/^table columns:\s*([\s\S]*?);\s*rows:\s*([\s\S]*)$/i))) {
+    const columns = m[1].split(/\s*\|\s*/).map((c) => c.trim());
+    const rows = m[2]
+      .split(/\s*;;\s*/)
+      .filter((r) => r.trim())
+      .map((r) => {
+        const rm = r.match(/^\(row\s+([^)\s]+)\)\s*([\s\S]*)$/);
+        return { ...(rm ? { id: rm[1] } : {}), cells: (rm ? rm[2] : r).split(/\s*\|\s*/).map((c) => c.trim()) };
+      });
+    return { type: 'table', columns, rows };
+  }
+  if ((m = t.match(/^(#{1,3})\s+([\s\S]+)$/))) return { type: 'heading', level: m[1].length, text: m[2].trim() };
+  if (existing) {
+    if (existing.type === 'heading') return { type: 'heading', level: existing.level, text: t };
+    if (existing.type === 'paragraph') return { type: 'paragraph', text: t };
+    if (existing.type === 'callout') return { type: 'callout', tone: (existing as any).tone, text: t };
+    if (existing.type === 'bullet_list' || existing.type === 'numbered_list' || existing.type === 'checklist') {
+      return { type: existing.type, items: t.includes(' | ') ? itemsOf(t, existing.type === 'checklist') : listItemsFromText(t) };
+    }
+  }
+  return null;
+}
+
+const LIST_KEYS: Array<[string, string]> = [
+  ['items', 'bullet_list'],
+  ['bullets', 'bullet_list'],
+  ['bullet_list', 'bullet_list'],
+  // {"list": [...]} — the third shape Gemini wrote a plan in (live).
+  ['list', 'bullet_list'],
+  ['numbered_list', 'numbered_list'],
+  ['ordered_list', 'numbered_list'],
+  ['numbered', 'numbered_list'],
+  ['steps', 'numbered_list'],
+  ['checklist', 'checklist'],
+  ['todo', 'checklist'],
+];
+
+/**
+ * One model-written block read as the app's block(s). A SECTION — a heading that
+ * carries its own body ({"heading":"1. Undirbúningur","content":"- …\n- …"}, the
+ * shape Gemini writes a plan in) — becomes the heading AND its body. Found live:
+ * the first version of this reader kept the heading and dropped "content", so a
+ * plan was created as three empty headings with every item silently gone.
+ */
+function canonicalBlocks(input: unknown): unknown[] {
+  if (typeof input === 'string') {
+    if (!input.trim()) return [];
+    const view = parseModelView(input);
+    return view ? [view] : blocksFromText(input);
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return [input];
+  const block: Record<string, any> = { ...(input as Record<string, unknown>) };
+  let type = typeof block.type === 'string' ? block.type.trim().toLowerCase() : '';
+  let impliedLevel: number | undefined;
+  const numbered = type.match(/^(?:h|heading[_ -]?)([1-6])$/);
+  if (numbered) {
+    type = 'heading';
+    impliedLevel = Number(numbered[1]);
+  } else if (type === 'list' && block.ordered === true) {
+    type = 'numbered_list';
+  } else if (BLOCK_TYPE_ALIASES[type]) {
+    if (type === 'warning' && !block.tone) block.tone = 'warning';
+    if (type === 'subheading') impliedLevel = 2;
+    type = BLOCK_TYPE_ALIASES[type];
+  }
+
+  // ── A heading, possibly carrying its section body ──────────────────────
+  const shorthandHeadingKey = ['heading', 'subheading', 'section', 'title'].find(
+    (key) => typeof block[key] === 'string' && block[key].trim()
+  );
+  if (type === 'heading' || (!type && shorthandHeadingKey)) {
+    const titleKey =
+      type === 'heading'
+        ? ['text', 'heading', 'title', 'content'].find((key) => typeof block[key] === 'string' && block[key].trim())
+        : shorthandHeadingKey;
+    const title = titleKey ? String(block[titleKey]) : '';
+    if (!type && shorthandHeadingKey === 'subheading') impliedLevel = 2;
+    const body: unknown[] = [];
+    for (const key of ['content', 'body', 'text', 'paragraph', 'description']) {
+      if (key === titleKey) continue;
+      const value = block[key];
+      if (typeof value === 'string' && value.trim()) body.push(...blocksFromText(value));
+    }
+    for (const [key, listType] of LIST_KEYS) {
+      const value = block[key];
+      if (Array.isArray(value) && value.length > 0) body.push({ type: listType, items: value });
+    }
+    for (const key of ['blocks', 'children', 'sections']) {
+      const value = block[key];
+      if (Array.isArray(value)) body.push(...value.flatMap(canonicalBlocks));
+    }
+    // A titled table or link is a heading over it, never a heading instead of it.
+    if (Array.isArray(block.columns) && Array.isArray(block.rows)) {
+      body.push({ type: 'table', columns: block.columns, rows: block.rows });
+    }
+    if (typeof block.entityType === 'string' && typeof block.entityId === 'string') {
+      body.push({ type: 'entity_reference', entityType: block.entityType, entityId: block.entityId, ...(block.note ? { note: block.note } : {}) });
+    }
+    const level = parseInt(String(block.level ?? ''), 10);
+    const heading: Record<string, any> = {
+      ...(block.id ? { id: block.id } : {}),
+      type: 'heading',
+      text: title,
+      level: Number.isFinite(level) ? Math.min(3, Math.max(1, level)) : impliedLevel ?? headingLevelFromNumbering(title),
+    };
+    return [heading, ...body];
+  }
+
+  // ── Lists whose items arrive as a string, or under another key ─────────
+  const isList = (t: string) => t === 'bullet_list' || t === 'numbered_list' || t === 'checklist';
+  if (!type) {
+    const listKey = LIST_KEYS.find(([key]) => Array.isArray(block[key]));
+    if (typeof block.paragraph === 'string') {
+      type = 'paragraph';
+      block.text = block.paragraph;
+      delete block.paragraph;
+    } else if (listKey) {
+      type = listKey[1];
+      block.items = block[listKey[0]];
+      if (listKey[0] !== 'items') delete block[listKey[0]];
+    } else if (Array.isArray(block.columns) && Array.isArray(block.rows)) {
+      type = 'table';
+    } else if (block.table && typeof block.table === 'object' && Array.isArray(block.table.columns)) {
+      // {"table": {"columns": [...], "rows": [...]}}
+      type = 'table';
+      block.columns = block.table.columns;
+      block.rows = Array.isArray(block.table.rows) ? block.table.rows : [];
+      delete block.table;
+    } else if (['callout', 'note', 'warning'].some((key) => typeof block[key] === 'string' && block[key].trim())) {
+      const key = ['callout', 'warning', 'note'].find((k) => typeof block[k] === 'string' && block[k].trim()) as string;
+      type = 'callout';
+      block.text = block[key];
+      if (key === 'warning' && !block.tone) block.tone = 'warning';
+      delete block[key];
+    } else if (typeof block.entityType === 'string' && typeof block.entityId === 'string') {
+      type = 'entity_reference';
+    } else {
+      // Untyped text: read it as what it is — prose, a list, or both.
+      const text = textOf(block, ['text', 'content', 'body']);
+      if (text !== undefined) {
+        const view = parseModelView(text);
+        const read = view ? [view] : blocksFromText(text);
+        // The block's own id stays on the first block read from it — a
+        // replacement must keep the id it replaces.
+        if (block.id && read[0]) read[0].id = block.id;
+        return read;
+      }
+    }
+  }
+  if (type) block.type = type;
+  if (isList(block.type) && !Array.isArray(block.items)) {
+    const source = [block.items, block.content, block.text, block.body].find((v) => typeof v === 'string' || Array.isArray(v));
+    if (typeof source === 'string') block.items = listItemsFromText(source);
+    else if (Array.isArray(source)) block.items = source;
+  }
+  if (block.type === 'paragraph' || block.type === 'callout') {
+    if (typeof block.text !== 'string' || !block.text.trim()) {
+      const text = textOf(block, ['content', 'body', 'value']);
+      if (text !== undefined) block.text = text;
+    }
+  }
+  if (block.type === 'callout' && !['info', 'warning', 'attention'].includes(block.tone)) block.tone = 'info';
+  return [block];
+}
+
+/**
+ * The grounding bundle marks every row "[id:…]" so the model can LINK it. Models
+ * copy the marker into prose, and a formal document must never print an id.
+ * Each marker is lifted out of the text; a row the model was actually shown
+ * (the turn's grounding manifest, for this project) becomes an entity_reference
+ * after the block — rendered as its live label — and any other id is dropped.
+ */
+// "[id:…]" (the bundle's own marker), or a typed marker a model writes from it
+// ("[task:uuid]", "[rfi:rfi_abc123]") — typed only when the value is id-shaped,
+// so "[note: TBD]" in real text is never touched.
+const INLINE_ID_MARKER = /\s*\[(?:id:\s*([^\]\s]+)|[a-z_]{2,24}:\s*([0-9a-f]{8}-[0-9a-f-]{4,}|[a-z]{2,6}_[0-9a-z-]{6,}))\s*\]/g;
+
+function liftInlineIdMarkers(blocks: ArtifactBlock[], knownRows: Map<string, string>): ArtifactBlock[] {
+  const out: ArtifactBlock[] = [];
+  const linked = new Set(
+    blocks.filter((b) => b.type === 'entity_reference').map((b: any) => `${b.entityType}:${b.entityId}`)
+  );
+  let counter = 0;
+  const strip = (value: unknown, ids: string[]): string =>
+    String(value ?? '')
+      .replace(INLINE_ID_MARKER, (_match, marked: string | undefined, typed: string | undefined) => {
+        const id = marked ?? typed;
+        if (id) ids.push(id);
+        return '';
+      })
+      // "(Verkefni: [task:…], Ábyrgð: X)" leaves "Verkefni: ," — a label whose
+      // value was the marker goes with it.
+      .replace(/(?<!\p{L})\p{L}+:\s*(?=[,;)])/gu, '')
+      .replace(/\(\s*[,;]\s*/g, '(')
+      .replace(/\s*[,;]\s*\)/g, ')')
+      .replace(/\(\s*\)/g, '')
+      .replace(/\s+([.,;:!?)])/g, '$1')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  for (const block of blocks) {
+    const ids: string[] = [];
+    let next: any = block;
+    if (typeof (block as any).text === 'string') next = { ...next, text: strip((block as any).text, ids) };
+    if (Array.isArray((block as any).items)) {
+      next = { ...next, items: (block as any).items.map((item: any) => ({ ...item, text: strip(item?.text, ids) })) };
+    }
+    if (block.type === 'table' && Array.isArray((block as any).rows)) {
+      next = {
+        ...next,
+        rows: (block as any).rows.map((row: any) => ({
+          ...row,
+          cells: Array.isArray(row?.cells) ? row.cells.map((cell: unknown) => strip(cell, ids)) : row?.cells,
+        })),
+      };
+    }
+    out.push(next as ArtifactBlock);
+    for (const id of ids) {
+      const entityType = knownRows.get(id);
+      if (!entityType) continue;
+      const key = `${entityType}:${id}`;
+      if (linked.has(key)) continue;
+      linked.add(key);
+      out.push({
+        id: `lnk_${Date.now().toString(36)}_${(counter++).toString(36)}`,
+        type: 'entity_reference',
+        entityType,
+        entityId: id,
+      } as ArtifactBlock);
+    }
+  }
+  return out;
+}
+
+/**
+ * The rows of THIS project the turn showed the model (and, for an edit, the rows
+ * the document already cites), keyed by id — what an inline "[id:…]" may become.
+ */
+function knownRowsFor(
+  context: ExecutionContext | undefined,
+  projectId: string,
+  existing: SourceManifestEntry[] = []
+): Map<string, string> {
+  const rows = new Map<string, string>();
+  const add = (entry: SourceManifestEntry) => {
+    if (entry?.sourceId && entry.sourceType !== 'project' && isEntityType(entry.sourceType)) {
+      rows.set(entry.sourceId, entry.sourceType);
+    }
+  };
+  for (const entry of existing) add(entry);
+  if (context?.artifactContext && context.artifactContext.projectId === projectId) {
+    for (const entry of context.artifactContext.manifest) add(entry);
+  }
+  return rows;
+}
+
 function normalizeModelBlocks(
-  raw: unknown
+  raw: unknown,
+  knownRows: Map<string, string> = new Map()
 ): { ok: true; blocks: ArtifactBlock[] } | { ok: false; message: string } {
   let value = raw as any;
   if (typeof value === 'string') {
@@ -289,15 +705,21 @@ function normalizeModelBlocks(
   let counter = 0;
   const nextId = (prefix: string) => `${prefix}_${Date.now().toString(36)}_${(counter++).toString(36)}`;
   const coerce = (input: any): any => {
-    if (!input || typeof input !== 'object') return input;
-    const block = { ...input };
+    const shaped = input as any;
+    if (!shaped || typeof shaped !== 'object') return shaped;
+    const block = { ...shaped };
     if (!block.id) block.id = nextId('blk');
     if (block.type === 'bullet_list' || block.type === 'numbered_list' || block.type === 'checklist') {
       if (Array.isArray(block.items)) {
         block.items = block.items.map((item: any) =>
           typeof item === 'string'
             ? { id: nextId('itm'), text: item, checked: false }
-            : { ...item, id: item?.id || nextId('itm'), ...(block.type === 'checklist' ? { checked: item?.checked === true } : {}) }
+            : {
+                ...item,
+                id: item?.id || nextId('itm'),
+                ...(typeof item?.text !== 'string' && typeof item?.content === 'string' ? { text: item.content } : {}),
+                ...(block.type === 'checklist' ? { checked: item?.checked === true } : {}),
+              }
         );
       }
     }
@@ -309,7 +731,7 @@ function normalizeModelBlocks(
     return block;
   };
 
-  const blocks = value.map(coerce) as ArtifactBlock[];
+  const blocks = liftInlineIdMarkers(value.flatMap(canonicalBlocks).map(coerce) as ArtifactBlock[], knownRows);
   const issues = validateBlocks(blocks);
   if (issues.length > 0) {
     return { ok: false, message: `${issues[0].message}${issues.length > 1 ? ` (and ${issues.length - 1} more)` : ''}.` };
@@ -317,9 +739,103 @@ function normalizeModelBlocks(
   return { ok: true, blocks };
 }
 
+/**
+ * An edit operation as a model writes it, read into the patch vocabulary.
+ *
+ * Found live (Gemini 3.1 Flash-Lite): "Unknown operation \"replace\"", and an
+ * operation named under "operation"/"action" rejected as malformed. Only an
+ * UNAMBIGUOUS alias is mapped — "replace" with a blockId is replace_block, with a
+ * headingId replace_section — and the patch is still validated whole against the
+ * real block ids, so a mapped name can never reach a block that does not exist.
+ */
+const BLOCK_TYPE_NAMES: ReadonlySet<string> = new Set([
+  'heading',
+  'paragraph',
+  'bullet_list',
+  'numbered_list',
+  'checklist',
+  'table',
+  'callout',
+  'divider',
+  'entity_reference',
+  'source_reference',
+]);
+
+const OP_ALIASES: Record<string, string> = {
+  insert: 'insert_blocks',
+  add: 'insert_blocks',
+  add_blocks: 'insert_blocks',
+  add_block: 'insert_blocks',
+  add_section: 'insert_blocks',
+  append: 'insert_blocks',
+  append_block: 'insert_blocks',
+  append_blocks: 'insert_blocks',
+  append_section: 'insert_blocks',
+  insert_block: 'insert_blocks',
+  insert_section: 'insert_blocks',
+  move: 'move_block',
+  delete: 'delete_block',
+  remove: 'delete_block',
+  remove_block: 'delete_block',
+  rename: 'set_title',
+  title: 'set_title',
+  update_title: 'set_title',
+  link: 'link_entity',
+  add_link: 'link_entity',
+  check: 'update_checklist_item',
+  update_checklist: 'update_checklist_item',
+  add_rows: 'append_table_rows',
+  append_rows: 'append_table_rows',
+};
+
+const REAL_OPS: ReadonlySet<string> = new Set([
+  'insert_blocks',
+  'replace_block',
+  'replace_section',
+  'move_block',
+  'delete_block',
+  'update_table',
+  'append_table_rows',
+  'update_checklist_item',
+  'link_entity',
+  'set_title',
+]);
+
+/** A replace verb + a block-type noun: "replace_list", "update_paragraph", "edit_heading". */
+const TYPED_REPLACE =
+  /^(?:replace|update|edit|rewrite|change)_(?:list|bullets?|bullet_list|numbered_list|ordered_list|paragraph|text|heading|title_block|callout|note|checklist|table|content|item|items)$/;
+
+function canonicalOpShape(raw: unknown): any {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const op: Record<string, any> = { ...(raw as Record<string, unknown>) };
+  const typeAsName = typeof op.type === 'string' && !BLOCK_TYPE_NAMES.has(op.type.trim().toLowerCase()) ? op.type : undefined;
+  const name = [op.op, op.operation, op.action, typeAsName].find((v) => typeof v === 'string' && v.trim());
+  if (typeAsName && name === typeAsName) delete op.type;
+  if (typeof name !== 'string') return op;
+  let canonical = name.trim().toLowerCase();
+  if (canonical === 'replace' || canonical === 'update' || canonical === 'update_block' || canonical === 'edit') {
+    if (op.headingId && !op.blockId) canonical = 'replace_section';
+    else if (op.blockId) canonical = 'replace_block';
+  } else if (!REAL_OPS.has(canonical) && op.blockId && TYPED_REPLACE.test(canonical)) {
+    // "replace_list", "update_paragraph" (live, Gemini): the verb says replace,
+    // the suffix names the block's type, and blockId says which block. The
+    // real ops that share a prefix (update_table, update_checklist_item) are
+    // excluded above, so their own contracts still apply.
+    canonical = 'replace_block';
+  } else if (OP_ALIASES[canonical]) {
+    canonical = OP_ALIASES[canonical];
+  }
+  delete op.operation;
+  delete op.action;
+  op.op = canonical;
+  return op;
+}
+
 /** Read model-produced patch operations, filling only what is unambiguous. */
 function normalizeModelOps(
-  raw: unknown
+  raw: unknown,
+  knownRows: Map<string, string> = new Map(),
+  existing: ArtifactBlock[] = []
 ): { ok: true; ops: ArtifactEditOp[] } | { ok: false; message: string } {
   let value = raw as any;
   if (typeof value === 'string') {
@@ -334,18 +850,66 @@ function normalizeModelOps(
     return { ok: false, message: 'The edit carried no operations. Nothing was changed.' };
   }
   const ops: ArtifactEditOp[] = [];
-  for (const op of value) {
+  for (const rawOp of value) {
+    const op = canonicalOpShape(rawOp);
     if (!op || typeof op !== 'object' || typeof op.op !== 'string') {
       return { ok: false, message: 'An edit operation was malformed. Nothing was changed.' };
     }
     const normalized: any = { ...op };
+    // Content given as TEXT rather than as a block: a replacement keeps the
+    // replaced block's own type; an insertion is read like any body.
+    const contentText = [op.content, op.text, op.new_content, op.value].find((v) => typeof v === 'string' && v.trim());
+    if (op.op === 'replace_block' && (!op.block || typeof op.block === 'string')) {
+      const current = existing.find((b) => b.id === op.blockId);
+      const source = typeof op.block === 'string' ? op.block : contentText;
+      const read = typeof source === 'string' ? parseModelView(source, current) : null;
+      if (read) op.block = { ...read, id: op.blockId };
+      else if (typeof source === 'string' && source.trim().includes('\n')) {
+        // Several lines: read as a body. The first block keeps the replaced id;
+        // the rest are inserted after it (the expansion below).
+        op.block = { id: op.blockId, content: source };
+      } else if (typeof source === 'string') op.block = { type: current?.type ?? 'paragraph', text: source, id: op.blockId };
+    }
+    if ((op.op === 'insert_blocks' || op.op === 'replace_section') && !Array.isArray(op.blocks)) {
+      if (op.block && typeof op.block === 'object' && !Array.isArray(op.block)) {
+        // One block under "block" (live: {"op":"add","block":{…}}).
+        op.blocks = [op.block];
+        delete normalized.block;
+      } else if (typeof contentText === 'string') {
+        op.blocks = canonicalBlocks(contentText);
+      }
+    }
+    if (
+      op.op === 'insert_blocks' &&
+      op.afterId === undefined &&
+      !op.sectionHeadingId &&
+      existing.length > 0
+    ) {
+      // No anchor at all: "add a section" means at the END of the document —
+      // the model left the position out (live: "Bættu stuttum kafla aftast …"
+      // arrived with no afterId), and the start, above the first chapter, is
+      // the one place it almost never means. An explicit `afterId: null` still
+      // inserts at the start.
+      normalized.afterId = existing[existing.length - 1].id;
+    }
+    for (const key of ['content', 'text', 'new_content', 'value']) delete normalized[key];
     if (Array.isArray(op.blocks)) {
-      const coerced = normalizeModelBlocks(op.blocks);
+      const coerced = normalizeModelBlocks(op.blocks, knownRows);
       if (!coerced.ok) return { ok: false, message: coerced.message + ' Nothing was changed.' };
       normalized.blocks = coerced.blocks;
     }
-    if (op.op === 'replace_block' && op.block && typeof op.block === 'object' && !op.block.id && op.blockId) {
-      normalized.block = { ...op.block, id: op.blockId };
+    if (op.op === 'replace_block' && op.block && typeof op.block === 'object') {
+      // The replacement keeps the id it replaces; its shape is read like any
+      // block. A section (a heading with its body) replaces the block with the
+      // heading and inserts the body after it — nothing the model wrote is lost.
+      const expanded = normalizeModelBlocks([{ ...op.block, id: op.block.id || op.blockId }], knownRows);
+      if (!expanded.ok) return { ok: false, message: expanded.message + ' Nothing was changed.' };
+      normalized.block = expanded.blocks[0];
+      ops.push(normalized);
+      if (expanded.blocks.length > 1) {
+        ops.push({ op: 'insert_blocks', afterId: op.blockId, blocks: expanded.blocks.slice(1) } as any);
+      }
+      continue;
     }
     ops.push(normalized);
   }
@@ -353,7 +917,7 @@ function normalizeModelOps(
 }
 
 /** The document as the model reads it — every block preceded by its id. */
-function renderBlocksForModel(blocks: ArtifactBlock[]): string {
+export function renderBlocksForModel(blocks: ArtifactBlock[]): string {
   const lines: string[] = [];
   for (const block of blocks) {
     switch (block.type) {
@@ -410,33 +974,56 @@ function renderBlocksForModel(blocks: ArtifactBlock[]): string {
  * be on screen is precisely the borrowed-id failure this codebase closed for
  * projects.
  */
+type ArtifactResolved = { ok: true; artifactId: string; title: string; projectId: string };
+type ArtifactRefused = { ok: false; message: string };
+
 async function resolveArtifactForTool(
   args: Record<string, any>,
   projectId: string | undefined,
   surfaceArtifactId?: string
-): Promise<{ ok: true; artifactId: string; title: string } | { ok: false; message: string }> {
-  const artifacts = await artifactService.list(projectId).catch(() => []);
+): Promise<ArtifactResolved | ArtifactRefused> {
+  // A failed read is a failure, never "this project has no artifacts".
+  let artifacts: ArtifactSummary[];
+  try {
+    artifacts = await artifactService.list(projectId);
+  } catch (error) {
+    return {
+      ok: false,
+      message: `The project's documents could not be read (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+    };
+  }
   const reference = String(args?.id ?? args?.targetName ?? args?.artifactName ?? '').trim();
+  const pick = (a: ArtifactSummary): ArtifactResolved => ({
+    ok: true,
+    artifactId: a.id,
+    title: a.title,
+    projectId: a.projectId,
+  });
 
   if (reference) {
-    const resolved = await resolveArtifactAgainst(reference, artifacts, projectId);
-    if (!resolved.ok) return resolved;
-    if (surfaceArtifactId && resolved.artifactId === surfaceArtifactId) {
-      return resolved;
-    }
-    return resolved;
+    return resolveArtifactAgainst(reference, artifacts, projectId);
   }
 
   if (surfaceArtifactId) {
     const match = artifacts.find((a) => a.id === surfaceArtifactId);
-    if (match) return { ok: true, artifactId: match.id, title: match.title };
-    // The open artifact belongs to another project (or was deleted): fall
-    // through to the project's own artifacts rather than writing across scope.
+    if (match) return pick(match);
+    // Not in this scope's pool: either it was deleted, or it belongs to a
+    // DIFFERENT project than the one this request is scoped to. 3.69.0 fell
+    // through to "the project's only artifact" here — so "edit this" could land
+    // on a document the user was not looking at. The open document is context,
+    // never authority: when it is outside the scope, say so and change nothing.
+    const direct = await artifactService.get(surfaceArtifactId).catch(() => null);
+    if (direct) {
+      return {
+        ok: false,
+        message:
+          `The document open on screen ("${direct.summary.title}") belongs to a different project than this request. ` +
+          'Nothing was changed. Name the document you mean, or open it first.',
+      };
+    }
   }
 
-  if (artifacts.length === 1) {
-    return { ok: true, artifactId: artifacts[0].id, title: artifacts[0].title };
-  }
+  if (artifacts.length === 1) return pick(artifacts[0]);
   if (artifacts.length === 0) {
     return {
       ok: false,
@@ -461,12 +1048,13 @@ async function resolveArtifactAgainst(
   reference: string,
   artifacts: ArtifactSummary[],
   projectId: string | undefined
-): Promise<{ ok: true; artifactId: string; title: string } | { ok: false; message: string }> {
-  // Try the project's own artifacts first; if the reference is an id, fetch it
-  // directly so a cross-project id is still RESOLVED and then scope-checked
-  // rather than silently "not found".
+): Promise<ArtifactResolved | ArtifactRefused> {
+  // Try the scope's own artifacts first; if the reference is an artifact id,
+  // fetch it directly so a cross-project id is still RESOLVED and then
+  // scope-checked rather than silently "not found". (3.69.0 tested for a bare
+  // hex id, but artifact ids are `art_<uuid>` — the direct read never ran.)
   let pool = artifacts;
-  if (!pool.some((a) => a.id === reference) && /^[0-9a-f-]{20,}$/i.test(reference)) {
+  if (!pool.some((a) => a.id === reference) && /^art_[0-9a-f-]{20,}$/i.test(reference)) {
     const direct = await artifactService.get(reference).catch(() => null);
     if (direct) pool = [...pool, direct.summary];
   }
@@ -482,7 +1070,161 @@ async function resolveArtifactAgainst(
         'Nothing was changed.',
     };
   }
-  return { ok: true, artifactId: resolution.artifact.id, title: resolution.artifact.title };
+  return {
+    ok: true,
+    artifactId: resolution.artifact.id,
+    title: resolution.artifact.title,
+    projectId: resolution.artifact.projectId,
+  };
+}
+
+/**
+ * Which project an artifact tool is scoped to (3.69.1).
+ *
+ * 3.69.0 used `resolveProjectRef` — the READ resolver, which degrades a name
+ * that does not resolve to "no project" — and then `?? context.projectId`. So a
+ * `_projectName` the model got slightly wrong silently became the page on
+ * screen, and a project the user's MESSAGE named lost to the active route: the
+ * `run_skill` F-1 shape, on the tools that author durable documents. Now:
+ *
+ *   • `read`   — a named project that does not resolve degrades to every
+ *                project, exactly the read contract `resolveProjectRef` keeps;
+ *   • `write`  — a named project must resolve EXACTLY or the tool refuses; a
+ *                call that names none takes the turn's trusted scope (the
+ *                project the message named, then one created this turn, then
+ *                the active route) and otherwise stays unscoped, because the
+ *                artifact itself will carry the project;
+ *   • `create` — as `write`, plus the only-project tier, and a project is
+ *                required.
+ */
+async function artifactProjectScope(
+  args: Record<string, any>,
+  context: ExecutionContext | undefined,
+  mode: 'read' | 'write' | 'create'
+): Promise<{ ok: true; projectId?: string } | { ok: false; result: ToolResult }> {
+  const rawId = typeof args?.projectId === 'string' ? args.projectId.trim() : '';
+  const rawName =
+    (typeof args?._projectName === 'string' && args._projectName.trim()) ||
+    (typeof args?.projectName === 'string' && args.projectName.trim()) ||
+    '';
+  const callNamedProject = !!(rawId || rawName);
+
+  if (mode === 'read') {
+    const res = await resolveProjectRef(rawId || undefined, rawName || undefined);
+    if (!res.ok) return { ok: false, result: { content: res.message, metadata: { notApplied: true } } };
+    if (res.id) return { ok: true, projectId: res.id };
+    if (callNamedProject) return { ok: true, projectId: undefined };
+    return { ok: true, projectId: trustedProjectScope(context)?.id };
+  }
+
+  if (!callNamedProject && mode === 'write') {
+    return { ok: true, projectId: trustedProjectScope(context)?.id };
+  }
+
+  const res = await resolveTargetProject(args, context);
+  if (res.kind === 'resolved') {
+    if (callNamedProject && res.source !== 'explicit') {
+      // The call named a project and resolution fell back to the page on
+      // screen — the named reference did not resolve. Never redirect a write.
+      return {
+        ok: false,
+        result: {
+          content: `Error: the project this call named ("${rawName || rawId}") could not be identified. Nothing was changed.`,
+          metadata: { notApplied: true },
+        },
+      };
+    }
+    return { ok: true, projectId: res.id };
+  }
+  if (res.kind === 'unresolved') {
+    return {
+      ok: false,
+      result: {
+        content:
+          'An artifact must belong to a project and none could be resolved. Tell me which project (or open one) ' +
+          'and I will do it. Nothing was changed.',
+        metadata: { notApplied: true },
+      },
+    };
+  }
+  return { ok: false, result: projectResolutionError(res) };
+}
+
+/** The lifecycle gate, on the project the ARTIFACT belongs to. */
+async function artifactLifecycleRefusal(projectId: string): Promise<ToolResult | null> {
+  const block = await blockMutationForProjectId(projectId);
+  return block ? { content: block.content, metadata: block.metadata } : null;
+}
+
+/**
+ * The provenance an artifact revision may claim: exactly what this turn put in
+ * front of the model (the pre-inference project-knowledge bundle), plus every
+ * record the document itself links. Nothing else — a manifest that lists rows
+ * the model never saw is a false source note in a formal document.
+ */
+function manifestFor(
+  blocks: ArtifactBlock[],
+  projectId: string,
+  context: ExecutionContext | undefined,
+  existing: SourceManifestEntry[] = []
+): SourceManifestEntry[] {
+  const out: SourceManifestEntry[] = [];
+  const seen = new Set<string>();
+  const add = (entry: SourceManifestEntry) => {
+    const key = `${entry.sourceType}:${entry.sourceId}`;
+    if (!entry.sourceId || seen.has(key)) return;
+    seen.add(key);
+    out.push(entry);
+  };
+  for (const entry of existing) add(entry);
+  if (context?.artifactContext && context.artifactContext.projectId === projectId) {
+    for (const entry of context.artifactContext.manifest) add(entry);
+  }
+  const now = Date.now();
+  for (const block of blocks) {
+    if (block.type === 'entity_reference') {
+      add({ sourceType: block.entityType, sourceId: block.entityId, at: now, note: 'linked in the document' });
+    } else if (block.type === 'source_reference') {
+      add({ sourceType: block.sourceType, sourceId: block.sourceId, at: now, note: 'cited in the document' });
+    }
+  }
+  return out;
+}
+
+/** Links that appear in `after` but not in `before` — what a patch introduces. */
+function newReferenceBlocks(before: ArtifactBlock[], after: ArtifactBlock[]): ArtifactBlock[] {
+  const keyOf = (b: ArtifactBlock) =>
+    b.type === 'entity_reference'
+      ? `e:${b.entityType}:${b.entityId}`
+      : b.type === 'source_reference'
+        ? `s:${b.sourceType}:${b.sourceId}`
+        : '';
+  const had = new Set(before.map(keyOf).filter(Boolean));
+  return after.filter((b) => {
+    const key = keyOf(b);
+    return key && !had.has(key);
+  });
+}
+
+/**
+ * What a previewed edit WOULD do, from the app's own counts — conditional
+ * wording, never a completed-change sentence, because nothing has happened yet.
+ */
+export function describeProposedEdit(counts: {
+  inserted: number;
+  replaced: number;
+  deleted: number;
+  moved: number;
+  linked: number;
+}): string {
+  const parts: string[] = [];
+  const blocks = (n: number) => `${n} block${n === 1 ? '' : 's'}`;
+  if (counts.deleted) parts.push(`would remove ${blocks(counts.deleted)}`);
+  if (counts.replaced) parts.push(`would rewrite ${blocks(counts.replaced)}`);
+  if (counts.inserted) parts.push(`would add ${blocks(counts.inserted)}`);
+  if (counts.moved) parts.push(`would move ${blocks(counts.moved)}`);
+  if (counts.linked) parts.push(`would add ${counts.linked} link${counts.linked === 1 ? '' : 's'}`);
+  return parts.length > 0 ? parts.join(', ') : 'would change the document';
 }
 
 /** Read an artifact and derive its action candidates against the real registers. */
@@ -496,11 +1238,32 @@ async function extractArtifactActions(
   if (!doc) return { ok: false, message: 'That artifact could not be read. Nothing was changed.' };
   const projectId = doc.detail.summary.projectId;
 
-  const [tasks, risks, rfis] = await Promise.all([
-    tauriAdapter.invoke<any[]>('task_list', { projectId }).catch(() => []),
-    tauriAdapter.invoke<any[]>('risk_list', { projectId }).catch(() => []),
-    tauriAdapter.invoke<any[]>('rfi_list', { projectId }).catch(() => []),
-  ]);
+  // A failed register read must not look like "nothing exists yet" — that is
+  // exactly how every action would be offered as missing and created twice.
+  let tasks: any[];
+  let risks: any[];
+  let rfis: any[];
+  let links: any[];
+  try {
+    [tasks, risks, rfis, links] = await Promise.all([
+      tauriAdapter.invoke<any[]>('task_list', { projectId }),
+      tauriAdapter.invoke<any[]>('risk_list', { projectId }),
+      tauriAdapter.invoke<any[]>('rfi_list', { projectId }),
+      tauriAdapter.invoke<any[]>('entity_link_list', { entityType: 'artifact', entityId: artifactId }),
+    ]);
+  } catch (error) {
+    return {
+      ok: false,
+      message: `The project's registers could not be read to compare against (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+    };
+  }
+  // Tasks previously created FROM this document, by item key.
+  const linked = new Map<string, string>();
+  for (const link of links ?? []) {
+    if (link?.fromType === 'artifact' && link?.fromId === artifactId && link?.toType === 'task' && link?.relation === 'action_item' && link?.note) {
+      linked.set(String(link.note), String(link.toId));
+    }
+  }
   const existing: ExistingRowRef[] = [
     ...(tasks ?? []).map((t: any) => ({ type: 'task' as const, id: t.id, label: String(t.title ?? '') })),
     ...(risks ?? []).map((r: any) => ({ type: 'risk' as const, id: r.id, label: String(r.title ?? '') })),
@@ -515,6 +1278,7 @@ async function extractArtifactActions(
     blocks: doc.document.blocks,
     existing,
     ourNames: ['Verkís', 'verkis'],
+    linked,
   });
   return { ok: true, result, title: doc.detail.summary.title };
 }
@@ -621,18 +1385,43 @@ async function resolveRegisterTarget(opts: {
   // contract and ends with the `wasApplied()` sentence.
   const namedRefs = context?.writeEnvelope?.references ?? [];
   if (namedRefs.length === 1) {
-    const wanted = squashReference(namedRefs[0]);
-    const resolvedLabel = squashReference(labelOf(target.entity));
-    if (wanted && !resolvedLabel.includes(wanted)) {
+    const named = namedRefs[0];
+    const verdict = namedReferenceVerdict(named, labelOf(target.entity), rows.map(labelOf));
+    if (verdict === 'mismatch') {
       console.log(
-        `[ToolExecutor] BLOCKED update_${entityLabel.toLowerCase()}: resolved "${labelOf(target.entity)}" but the request named ${namedRefs[0]}`
+        `[ToolExecutor] BLOCKED update_${entityLabel.toLowerCase()}: resolved "${labelOf(target.entity)}" but the request named ${named}`
       );
       return {
         ok: false,
         message:
-          `The request named "${namedRefs[0]}", but this call resolves to "${labelOf(target.entity)}". ` +
+          `The request named "${named}", but this call resolves to "${labelOf(target.entity)}". ` +
           'Nothing was changed. Tell me which row you mean — or name the row exactly as the request did.',
       };
+    }
+
+    // The same reference exists in more than one project — the ordinary case,
+    // since every project numbers its RFIs from 001. A NAME lookup of "RFI-031"
+    // is ambiguous and narrows to the project in scope; an explicit id skips
+    // that narrowing entirely. So an id pointing at ANOTHER project's RFI-031
+    // wrote to a register the user was not talking about (the 3.69.0 test for
+    // this asserted only the envelope's derivation and never ran the write).
+    if (verdict === 'match' && !projectRef) {
+      const sameReference = rows.filter((row: any) => labelCarriesReference(named, labelOf(row)));
+      if (sameReference.length > 1) {
+        const scopeProjectId = trustedProjectScope(context)?.id;
+        const inScope = scopeProjectId ? sameReference.filter((row: any) => row.projectId === scopeProjectId) : [];
+        const wrongProject =
+          (inScope.length === 1 && inScope[0].id !== target.entity.id) ||
+          (inScope.length === 0 && target.matchedOn === 'id');
+        if (wrongProject) {
+          return {
+            ok: false,
+            message:
+              `"${named}" exists in ${sameReference.length} projects, and this call pointed at one the request did not name. ` +
+              'Nothing was changed. Name the project, or open it first.',
+          };
+        }
+      }
     }
   }
 
@@ -1484,6 +2273,13 @@ export interface ExecutionContext {
    * `resolveArtifactForTool` and are still gated by lifecycle + envelope.
    */
   surfaceArtifactId?: string;
+  /**
+   * The project knowledge this turn put in front of the model BEFORE it wrote
+   * (3.69.1 — `artifacts/contextBuilder.ts`, injected by `agentController` for
+   * a create/edit capability). The only rows an artifact revision may claim as
+   * its sources besides the ones it links itself.
+   */
+  artifactContext?: { projectId: string; manifest: SourceManifestEntry[] };
 }
 
 /**
@@ -2024,6 +2820,9 @@ export class ToolExecutor {
             : '';
           return {
             content: `Task "${result.title}" created${dueDateStr}${taskData.priority && taskData.priority !== 'medium' ? ` [${taskData.priority}]` : ''}.`,
+            // The row it made — so a composite caller (create_artifact_tasks) can
+            // record provenance by identity rather than by title.
+            metadata: { createdId: result.id },
           };
         }
 
@@ -3435,13 +4234,19 @@ export class ToolExecutor {
           // The `list_tasks` grounding rule, on the work-product library: an id
           // the caller can act on, a type, a status and the revision — never a
           // title alone.
-          const laProjectRes = await resolveProjectRef(
-            toolCall.args.projectId,
-            (toolCall.args as any)._projectName
-          );
-          if (!laProjectRes.ok) return { content: laProjectRes.message, metadata: { notApplied: true } };
-          const laProject = laProjectRes.id;
-          const artifacts = await artifactService.list(laProject ?? undefined).catch(() => []);
+          const laScope = await artifactProjectScope(toolCall.args, context, 'read');
+          if (!laScope.ok) return laScope.result;
+          const laProject = laScope.projectId;
+          let artifacts: ArtifactSummary[];
+          try {
+            artifacts = await artifactService.list(laProject);
+          } catch (error) {
+            // A failed read is a failure, never "no artifacts".
+            return {
+              content: `The project's documents could not be read (${error instanceof Error ? error.message : String(error)}).`,
+              metadata: { notApplied: true },
+            };
+          }
           if (artifacts.length === 0) {
             return {
               content: laProject
@@ -3451,11 +4256,11 @@ export class ToolExecutor {
           }
           recordListing(
             'artifact',
-            artifacts.map((a: any) => ({ id: a.id, label: `${a.title} (${a.artifactTypeLabel ?? a.artifactType})` }))
+            artifacts.map((a) => ({ id: a.id, label: `${a.title} (${a.artifactType})` }))
           );
           const laLines = artifacts
             .map(
-              (a: any) =>
+              (a) =>
                 `- ${a.title} — ${a.artifactType} [${a.status}] rev ${a.currentRevisionNumber}` +
                 `${a.lastPublicationLabel ? ` · published ${a.lastPublicationLabel}` : ''} (ID: ${a.id})`
             )
@@ -3464,14 +4269,11 @@ export class ToolExecutor {
         }
 
         case 'read_artifact': {
-          const raProjectRes = await resolveProjectRef(
-            toolCall.args.projectId,
-            (toolCall.args as any)._projectName
-          );
-          if (!raProjectRes.ok) return { content: raProjectRes.message, metadata: { notApplied: true } };
+          const raScope = await artifactProjectScope(toolCall.args, context, 'read');
+          if (!raScope.ok) return raScope.result;
           const raResolution = await resolveArtifactForTool(
             toolCall.args,
-            raProjectRes.id ?? context?.projectId,
+            raScope.projectId,
             context?.surfaceArtifactId
           );
           if (!raResolution.ok) return { content: raResolution.message, metadata: { notApplied: true } };
@@ -3483,7 +4285,7 @@ export class ToolExecutor {
             };
           }
           const outline = outlineOf(raDoc.document.blocks)
-            .map((s: any) => `- ${s.title || '(front matter)'} (heading id: ${s.headingId ?? 'none'}, ${s.blockIds.length} blocks)`)
+            .map((s) => `- ${s.title || '(front matter)'} (heading id: ${s.headingId ?? 'none'}, level ${s.level || '-'}, ${s.blockIds.length} blocks)`)
             .join('\n');
           return {
             content:
@@ -3497,45 +4299,52 @@ export class ToolExecutor {
         }
 
         case 'create_artifact': {
-          // An artifact belongs to a project, always. A trusted project is
-          // required — the same rule every project-scoped write follows.
-          const caProjectRes = await resolveProjectRef(
-            toolCall.args.projectId,
-            (toolCall.args as any)._projectName
-          );
-          if (!caProjectRes.ok) return { content: caProjectRes.message, metadata: { notApplied: true } };
-          const caProject = caProjectRes.id ?? context?.projectId;
-          if (!caProject) {
-            return {
-              content:
-                'An artifact must belong to a project and none could be resolved. Tell me which project (or open one) ' +
-                'and I will create it. Nothing was changed.',
-              metadata: { notApplied: true },
-            };
-          }
+          // An artifact belongs to a project, always, and the project is
+          // resolved the way every project-scoped write resolves it: a project
+          // the call names must resolve exactly; otherwise the turn's trusted
+          // scope (the project the MESSAGE named, then the active route).
+          const caScope = await artifactProjectScope(toolCall.args, context, 'create');
+          if (!caScope.ok) return caScope.result;
+          const caProject = caScope.projectId as string;
+          // The pre-dispatch gate checked `args.projectId || context.projectId`;
+          // the project that matters is the one resolved here.
+          const caLifecycle = await artifactLifecycleRefusal(caProject);
+          if (caLifecycle) return caLifecycle;
+
           const caTitle = String(toolCall.args.title ?? '').trim();
           if (!caTitle) {
             return { content: 'The artifact needs a title. Nothing was changed.', metadata: { notApplied: true } };
           }
           const caType = String(toolCall.args.artifactType ?? 'freeform_professional');
-          const caBlocks = normalizeModelBlocks(toolCall.args.blocks);
+          if (!(ARTIFACT_TYPES as readonly string[]).includes(caType)) {
+            return {
+              content: `"${caType}" is not an artifact type. Valid values: ${ARTIFACT_TYPES.join(', ')}. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          const caBlocks = normalizeModelBlocks(toolCall.args.blocks, knownRowsFor(context, caProject));
           if (!caBlocks.ok) {
             return {
               content: `The document content was not usable: ${caBlocks.message} Nothing was changed.`,
               metadata: { notApplied: true },
             };
           }
-          const caContext = await buildArtifactContext({
-            projectId: caProject,
-            artifactType: caType,
-          }).catch(() => null);
+          if (caBlocks.blocks.length === 0) {
+            return { content: 'The document had no content. Nothing was changed.', metadata: { notApplied: true } };
+          }
+          // The application resolves identity: every link must name a real row
+          // of THIS project, or nothing is stored.
+          const caRefIssue = await validateModelReferences(caBlocks.blocks, caProject);
+          if (caRefIssue) return { content: caRefIssue, metadata: { notApplied: true } };
           try {
             const created = await artifactService.create({
               projectId: caProject,
               title: caTitle,
               artifactType: caType,
               blocks: caBlocks.blocks,
-              sourceManifest: caContext?.manifest ?? [],
+              // Provenance is what this turn actually SHOWED the model, plus what
+              // the document links — never rows gathered after it had written.
+              sourceManifest: manifestFor(caBlocks.blocks, caProject, context),
               createdBy: 'atlas',
             });
             // READ BACK — the create is only real if the row reads back with
@@ -3547,8 +4356,8 @@ export class ToolExecutor {
               readBack.detail.revision.id === created.revision.id;
             if (!verified) {
               return {
-                content: 'The artifact was created but could not be read back as written. Nothing was changed.',
-                metadata: { notApplied: true },
+                content: `The artifact "${created.summary.title}" was stored but did not read back as written — open it in the workspace to check it (ID: ${created.summary.id}).`,
+                metadata: { notApplied: true, artifactId: created.summary.id },
               };
             }
             return {
@@ -3556,33 +4365,48 @@ export class ToolExecutor {
                 `Created "${created.summary.title}" (${created.summary.artifactType}) as a draft, revision ` +
                 `${created.summary.currentRevisionNumber}, with ${readBack.document.blocks.length} block(s). ` +
                 `Artifact ID: ${created.summary.id}`,
-              metadata: { artifactId: created.summary.id, revisionId: created.revision.id },
+              metadata: {
+                artifactId: created.summary.id,
+                revisionId: created.revision.id,
+                projectId: caProject,
+              },
             };
           } catch (error) {
             return {
-              content: `The artifact could not be created (${error instanceof Error ? error.message : String(error)}).`,
+              content: `The artifact could not be created (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
               metadata: { notApplied: true },
             };
           }
         }
 
         case 'edit_artifact': {
-          const eaProjectRes = await resolveProjectRef(
-            toolCall.args.projectId,
-            (toolCall.args as any)._projectName
-          );
-          if (!eaProjectRes.ok) return { content: eaProjectRes.message, metadata: { notApplied: true } };
+          const eaScope = await artifactProjectScope(toolCall.args, context, 'write');
+          if (!eaScope.ok) return eaScope.result;
           const eaResolution = await resolveArtifactForTool(
             toolCall.args,
-            eaProjectRes.id ?? context?.projectId,
+            eaScope.projectId,
             context?.surfaceArtifactId
           );
           if (!eaResolution.ok) return { content: eaResolution.message, metadata: { notApplied: true } };
+          // Lifecycle on the ARTIFACT's project — the call may have named the
+          // document only, from a surface with no project at all.
+          const eaLifecycle = await artifactLifecycleRefusal(eaResolution.projectId);
+          if (eaLifecycle) return eaLifecycle;
           const eaDoc = await artifactService.getDocument(eaResolution.artifactId);
           if (!eaDoc) {
             return { content: 'That artifact could not be read. Nothing was changed.', metadata: { notApplied: true } };
           }
-          const eaOps = normalizeModelOps(toolCall.args.ops);
+          const eaOps = normalizeModelOps(
+            toolCall.args.ops,
+            knownRowsFor(
+              context,
+              eaResolution.projectId,
+              Array.isArray(eaDoc.detail.revision.sourceManifest)
+                ? (eaDoc.detail.revision.sourceManifest as unknown as SourceManifestEntry[])
+                : []
+            ),
+            eaDoc.document.blocks
+          );
           if (!eaOps.ok) return { content: eaOps.message, metadata: { notApplied: true } };
           const patch = { ops: eaOps.ops, summary: String(toolCall.args.summary ?? '') };
           const applied = applyArtifactPatch(eaDoc.document, patch);
@@ -3592,21 +4416,39 @@ export class ToolExecutor {
               metadata: { notApplied: true },
             };
           }
+          // Links the patch INTRODUCES must name real rows of this project.
+          const eaRefIssue = await validateModelReferences(
+            newReferenceBlocks(eaDoc.document.blocks, applied.blocks),
+            eaResolution.projectId
+          );
+          if (eaRefIssue) return { content: eaRefIssue, metadata: { notApplied: true } };
           const size = assessEditSize(eaDoc.document.blocks, patch, applied);
 
           // Large edits PREVIEW. The model never decides this — the app does,
           // from the patch and the document it lands on. No write happens here;
           // the UI shows the proposal and the user applies it.
+          // The text is a PROPOSAL, so it says what the change WOULD do, from the
+          // app's own counts. `applied.changeSummary` is written for a revision
+          // that exists ("Removed paragraph") — in a result that changed nothing
+          // that is a false completed-change sentence, and the claim check
+          // rightly corrected it as one. It ends with the `wasApplied()`
+          // contract sentence like every other not-applied outcome.
           if (size.large) {
             return {
               content:
-                `This is a large change (${size.reason}) — ${applied.changeSummary}. ` +
-                'I have not changed the document yet: review the proposal and confirm it.',
+                `Proposed, not applied: a large change to "${eaDoc.detail.summary.title}" ` +
+                `(${describeProposedEdit(size.counts)}` +
+                (size.removedSections.length > 0
+                  ? `; it would remove the section${size.removedSections.length === 1 ? '' : 's'} ${size.removedSections.map((x) => `"${x}"`).join(', ')}`
+                  : '') +
+                '). It needs your approval — review it in the ' +
+                'preview card and apply it there. Nothing was changed.',
               metadata: {
                 notApplied: true,
                 artifactEditPreview: {
                   artifactId: eaDoc.detail.summary.id,
                   artifactTitle: eaDoc.detail.summary.title,
+                  projectId: eaResolution.projectId,
                   baseRevisionId: eaDoc.detail.revision.id,
                   summary: applied.changeSummary,
                   counts: size.counts,
@@ -3618,29 +4460,37 @@ export class ToolExecutor {
           }
 
           try {
+            const existingManifest = Array.isArray(eaDoc.detail.revision.sourceManifest)
+              ? (eaDoc.detail.revision.sourceManifest as unknown as SourceManifestEntry[])
+              : [];
             const revised = await artifactService.revise({
               id: eaDoc.detail.summary.id,
               blocks: applied.blocks,
               title: applied.title,
               changeSummary: patch.summary || applied.changeSummary,
+              sourceManifest: manifestFor(applied.blocks, eaResolution.projectId, context, existingManifest),
               createdBy: 'atlas',
+              // The patch was applied to THIS revision; if anything landed since
+              // (the editor's autosave, another edit), Rust refuses rather than
+              // replacing it.
+              baseRevisionId: eaDoc.detail.revision.id,
             });
             // READ BACK the revision number and that the content matches.
             const readBack = await artifactService.getDocument(revised.summary.id);
             const verified =
               readBack &&
-              readBack.detail.revision.revisionNumber === revised.summary.currentRevisionNumber &&
+              readBack.detail.revision.id === revised.revision.id &&
               readBack.document.blocks.length === applied.blocks.length;
             if (!verified) {
               return {
-                content: 'The edit was applied but could not be read back. Nothing was changed.',
-                metadata: { notApplied: true },
+                content: `The edit was stored as revision ${revised.summary.currentRevisionNumber} but did not read back as written — open the document to check it.`,
+                metadata: { notApplied: true, artifactId: revised.summary.id },
               };
             }
             return {
               content:
                 `${applied.changeSummary}. Revision ${revised.summary.currentRevisionNumber} saved ` +
-                `(${readBack.document.blocks.length} blocks). Artifact ID: ${revised.summary.id}`,
+                `(${readBack.document.blocks.length} blocks) in "${revised.summary.title}". Artifact ID: ${revised.summary.id}`,
               metadata: { artifactId: revised.summary.id, revisionId: revised.revision.id },
             };
           } catch (error) {
@@ -3652,17 +4502,16 @@ export class ToolExecutor {
         }
 
         case 'publish_artifact': {
-          const paProjectRes = await resolveProjectRef(
-            toolCall.args.projectId,
-            (toolCall.args as any)._projectName
-          );
-          if (!paProjectRes.ok) return { content: paProjectRes.message, metadata: { notApplied: true } };
+          const paScope = await artifactProjectScope(toolCall.args, context, 'write');
+          if (!paScope.ok) return paScope.result;
           const paResolution = await resolveArtifactForTool(
             toolCall.args,
-            paProjectRes.id ?? context?.projectId,
+            paScope.projectId,
             context?.surfaceArtifactId
           );
           if (!paResolution.ok) return { content: paResolution.message, metadata: { notApplied: true } };
+          const paLifecycle = await artifactLifecycleRefusal(paResolution.projectId);
+          if (paLifecycle) return paLifecycle;
           const outcome = await publishArtifact({
             artifactId: paResolution.artifactId,
             format: 'docx',
@@ -3670,29 +4519,31 @@ export class ToolExecutor {
             createdBy: 'atlas',
           });
           if (!outcome.ok) {
-            return { content: outcome.message, metadata: { notApplied: true } };
+            // A failure AFTER the commit is reported as what it is (the document
+            // is filed) — never with the "nothing was changed" sentence.
+            return {
+              content: outcome.message,
+              metadata: { notApplied: true, ...(outcome.committed ? { committed: true } : {}) },
+            };
           }
           return {
             content:
-              `${outcome.message} File: ${outcome.publication?.fileName ?? ''} ` +
+              `${outcome.message} File: "${outcome.publication?.fileName ?? ''}" ` +
               `(filed in the project document library). Artifact ID: ${paResolution.artifactId}`,
             metadata: {
               artifactId: paResolution.artifactId,
-              revisionId: outcome.publication?.id,
+              publicationId: outcome.publication?.id,
               publication: outcome.publication,
             },
           };
         }
 
         case 'extract_artifact_actions': {
-          const exProjectRes = await resolveProjectRef(
-            toolCall.args.projectId,
-            (toolCall.args as any)._projectName
-          );
-          if (!exProjectRes.ok) return { content: exProjectRes.message, metadata: { notApplied: true } };
+          const exScope = await artifactProjectScope(toolCall.args, context, 'read');
+          if (!exScope.ok) return exScope.result;
           const exResolution = await resolveArtifactForTool(
             toolCall.args,
-            exProjectRes.id ?? context?.projectId,
+            exScope.projectId,
             context?.surfaceArtifactId
           );
           if (!exResolution.ok) return { content: exResolution.message, metadata: { notApplied: true } };
@@ -3705,34 +4556,59 @@ export class ToolExecutor {
         }
 
         case 'create_artifact_tasks': {
-          const ctProjectRes = await resolveProjectRef(
-            toolCall.args.projectId,
-            (toolCall.args as any)._projectName
-          );
-          if (!ctProjectRes.ok) return { content: ctProjectRes.message, metadata: { notApplied: true } };
-          const ctProject = ctProjectRes.id ?? context?.projectId;
+          const ctScope = await artifactProjectScope(toolCall.args, context, 'write');
+          if (!ctScope.ok) return ctScope.result;
           const ctResolution = await resolveArtifactForTool(
             toolCall.args,
-            ctProject,
+            ctScope.projectId,
             context?.surfaceArtifactId
           );
           if (!ctResolution.ok) return { content: ctResolution.message, metadata: { notApplied: true } };
+          // The tasks belong to the ARTIFACT's project — not to whatever the
+          // call or the page happened to name.
+          const ctProject = ctResolution.projectId;
+          const ctLifecycle = await artifactLifecycleRefusal(ctProject);
+          if (ctLifecycle) return ctLifecycle;
           const ctExtraction = await extractArtifactActions(ctResolution.artifactId);
           if (!ctExtraction.ok) return { content: ctExtraction.message, metadata: { notApplied: true } };
-          const ctMissing = ctExtraction.result.missing.filter((c: any) => c.suggestion === 'task').slice(0, 25);
+          let ctMissing = ctExtraction.result.missing.filter((c) => c.suggestion === 'task');
+
+          // An optional subset the user chose ("the ones WE need to follow up").
+          // The model may only pick among the document's own candidates — an
+          // item that is not one of them is refused, never invented as a task.
+          const requested = Array.isArray(toolCall.args.items)
+            ? (toolCall.args.items as unknown[]).map((v) => String(v ?? '').trim()).filter(Boolean)
+            : [];
+          if (requested.length > 0) {
+            const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+            const unknown = requested.filter((item) => !ctMissing.some((c) => norm(c.text) === norm(item)));
+            if (unknown.length > 0) {
+              return {
+                content:
+                  `These are not missing action items in "${ctResolution.title}": ${unknown.map((u) => `"${u}"`).join(', ')}. ` +
+                  `The missing items are: ${ctMissing.map((c) => `"${c.text}"`).join(', ') || '(none)'}. Nothing was changed.`,
+                metadata: { notApplied: true },
+              };
+            }
+            ctMissing = ctMissing.filter((c) => requested.some((item) => norm(c.text) === norm(item)));
+          }
+          ctMissing = ctMissing.slice(0, 25);
           if (ctMissing.length === 0) {
             return {
               content:
                 `Every action in the document is already represented by a project task — 0 to create. ` +
-                `(${ctExtraction.result.represented.length} matched an existing row.)`,
+                `(${ctExtraction.result.represented.length} matched an existing row.) Nothing was changed.`,
               metadata: { notApplied: true },
             };
           }
-          const ctPriority = ['low', 'medium', 'high', 'urgent'].includes(String(toolCall.args.priority))
+          // The advertised vocabulary — the schema offers `critical`, and a hand-typed
+          // list here silently turned it into `medium`.
+          const ctPriority = (TASK_PRIORITIES as readonly string[]).includes(String(toolCall.args.priority))
             ? String(toolCall.args.priority)
             : 'medium';
           const created: string[] = [];
-          const failed: string[] = [];
+          const alreadyExisted: string[] = [];
+          const failed: Array<{ text: string; reason: string }> = [];
           for (const candidate of ctMissing) {
             // Each creation goes through the ONE executor, so lifecycle
             // authority, the write envelope and the audit trail all apply
@@ -3746,22 +4622,53 @@ export class ToolExecutor {
                   projectId: ctProject,
                   status: 'todo',
                   priority: ctPriority,
-                  ...(candidate.sourceBlockId ? { description: `Búið til úr skjali ${ctResolution.title} (blokk ${candidate.sourceBlockId}).` } : {}),
+                  description: `Búið til úr skjalinu „${ctResolution.title}“.`,
                 },
               } as any,
               { ...(context || {}), rawUserMessage: context?.rawUserMessage } as any
             );
-            if (wasApplied(result.content || '', (result as any).metadata)) created.push(candidate.text);
-            else failed.push(candidate.text);
+            const meta = (result as any).metadata as Record<string, any> | undefined;
+            const taskId = meta?.createdId ?? (meta?.skipped ? meta?.existingId : undefined);
+            if (wasApplied(result.content || '', meta)) created.push(candidate.text);
+            else if (meta?.skipped && meta?.existingId) alreadyExisted.push(candidate.text);
+            else failed.push({ text: candidate.text, reason: String(result.content ?? '').slice(0, 160) });
+            // Provenance edge: THIS document item is represented by THAT task.
+            // It is what makes a re-run converge to zero by identity, whatever
+            // the task is later renamed to.
+            if (taskId) {
+              await tauriAdapter
+                .invoke('entity_link_create', {
+                  data: {
+                    projectId: ctProject,
+                    fromType: 'artifact',
+                    fromId: ctResolution.artifactId,
+                    toType: 'task',
+                    toId: taskId,
+                    relation: 'action_item',
+                    note: actionCandidateKey(candidate.sourceBlockId, candidate.text),
+                  },
+                })
+                .catch((error) =>
+                  appWarn('[Artifact]', 'Could not record the action-item link', { error: String(error) })
+                );
+            }
           }
-          const summary =
-            `${created.length} task(s) created from "${ctResolution.title}" (of ${ctMissing.length} candidates).` +
-            (failed.length ? ` ${failed.length} could not be created.` : '');
+          const parts = [
+            `${created.length} task(s) created from "${ctResolution.title}" (of ${ctMissing.length} candidates).`,
+          ];
+          if (alreadyExisted.length) {
+            parts.push(`${alreadyExisted.length} already existed as open tasks: ${alreadyExisted.map((t) => `"${t}"`).join(', ')}.`);
+          }
+          if (failed.length) {
+            parts.push(
+              `${failed.length} could not be created: ${failed.map((f) => `"${f.text}" (${f.reason})`).join('; ')}.`
+            );
+          }
           if (created.length === 0) {
-            return { content: `${summary} Nothing was changed.`, metadata: { notApplied: true } };
+            return { content: `${parts.join(' ')} Nothing was changed.`, metadata: { notApplied: true } };
           }
           return {
-            content: summary,
+            content: parts.join(' '),
             metadata: { artifactId: ctResolution.artifactId, createdCount: created.length },
           };
         }
