@@ -384,6 +384,25 @@ describe('create_artifact reads the shape Gemini 3.1 Flash-Lite actually writes'
     expect(links.map((l) => [l.entityType, l.entityId])).toEqual([['rfi', 'rfi-active']]);
   });
 
+  it('a link sent back as type "link" is a link (live, 3.5 Flash) — same rule as an untyped one', async () => {
+    const res = await run(
+      'create_artifact',
+      {
+        title: 'Framkvæmdaáætlun',
+        artifactType: 'execution_plan',
+        blocks: [
+          { heading: 'Undirbúningur' },
+          { text: 'Staðfesta burðarþol.' },
+          { id: 'lnk_x_0', type: 'link', entityType: 'rfi', entityId: 'rfi-active', label: 'RFI-031' },
+        ],
+      },
+      grounded
+    );
+    expect(res.metadata?.notApplied, res.content).toBeUndefined();
+    const links = (revisions[revisions.length - 1].blocks as any[]).filter((b) => b.type === 'entity_reference');
+    expect(links.map((l) => [l.entityType, l.entityId])).toEqual([['rfi', 'rfi-active']]);
+  });
+
   it('an untyped block pointing at a row the model was NOT shown stays refused', async () => {
     for (const block of [{ id: 'rfi-other' }, { id: 'no-such-row' }]) {
       const before = revisions.length;
@@ -555,6 +574,34 @@ describe('edit operations as a real model names them (found live)', () => {
     const blocks = revisions[revisions.length - 1].blocks as any[];
     expect(blocks.find((b) => b.id === 'p1')?.text).toBe('Niðurrif hefst að því gefnu að lagnir séu færðar.');
     expect(blocks.some((b) => b.id === 'blk_new_1')).toBe(false);
+  });
+
+  it('the target under another name ("id", "targetId", "sectionId") is read (live, 3.5 Flash: "Unknown operation replace")', async () => {
+    const id = seedArtifact(ACTIVE, 'Áætlun', [
+      { id: 'h1', type: 'heading', level: 1, text: 'Undirbúningur' },
+      { id: 'p1', type: 'paragraph', text: 'Gamalt.' },
+      { id: 'h2', type: 'heading', level: 1, text: 'Niðurrif' },
+      { id: 'p2', type: 'paragraph', text: 'Gamalt niðurrif.' },
+      ...Array.from({ length: 8 }, (_, i) => ({ id: 'q' + i, type: 'paragraph', text: 'Málsgrein ' + i + '.' })),
+    ]);
+    const res = await run(
+      'edit_artifact',
+      {
+        id,
+        ops: [
+          { op: 'replace', id: 'p1', block: { type: 'paragraph', text: 'Nýtt.' } },
+          { op: 'replace', targetId: 'p2', content: 'Niðurrif hefst á föstudag, ef lagnir hafa verið færðar.' },
+        ],
+      },
+      { projectId: ACTIVE }
+    );
+    expect(res.metadata?.notApplied, res.content).toBeUndefined();
+    const blocks = revisions[revisions.length - 1].blocks as any[];
+    expect(blocks.find((b) => b.id === 'p1')?.text).toBe('Nýtt.');
+    expect(blocks.find((b) => b.id === 'p2')?.text).toBe('Niðurrif hefst á föstudag, ef lagnir hafa verið færðar.');
+    // A name that is not a real block is still refused whole.
+    const refused = await run('edit_artifact', { id, ops: [{ op: 'replace', target: 'no-such', content: 'x' }] }, { projectId: ACTIVE });
+    expect(refused.metadata?.notApplied).toBe(true);
   });
 
   it('a REAL op sharing the prefix keeps its own contract (update_table is not a whole-block replace)', async () => {

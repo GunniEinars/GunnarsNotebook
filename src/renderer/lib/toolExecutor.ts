@@ -767,8 +767,12 @@ function normalizeModelBlocks(
   // the model, or names an explicit entityType + entityId; the link validation
   // below still refuses a row of another project, and anything else stays
   // refused with its reason.
+  // A link sent back under another type name ("link", "reference" — live,
+  // Gemini 3.5 Flash) is read by the same rule as an untyped one.
+  const LINK_TYPE_NAMES = new Set(['link', 'entity_link', 'entity', 'reference', 'ref', 'row']);
   const untypedLink = (input: any): any => {
-    if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.type === 'string') return input;
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
+    if (typeof input.type === 'string' && !LINK_TYPE_NAMES.has(input.type.trim().toLowerCase())) return input;
     const candidates = [input.entityId, input.entity_id, input.ref, input.rowId, input.id].filter(
       (v): v is string => typeof v === 'string' && v.trim().length > 0
     );
@@ -866,6 +870,20 @@ function canonicalOpShape(raw: unknown): any {
   const name = [op.op, op.operation, op.action, typeAsName].find((v) => typeof v === 'string' && v.trim());
   if (typeAsName && name === typeAsName) delete op.type;
   if (typeof name !== 'string') return op;
+  // The block an op targets, under the other names a model gives it (live,
+  // Gemini 3.5 Flash: "replace" whose target was not under blockId was an
+  // unknown operation). Only the NAME is read; the patch is still validated
+  // whole against the document's real ids.
+  if (typeof op.blockId !== 'string') {
+    const target = [op.block_id, op.targetId, op.target_id, op.target, op.id].find(
+      (v) => typeof v === 'string' && v.trim()
+    );
+    if (target) op.blockId = target;
+  }
+  if (typeof op.headingId !== 'string') {
+    const heading = [op.sectionId, op.section_id, op.heading_id].find((v) => typeof v === 'string' && v.trim());
+    if (heading) op.headingId = heading;
+  }
   let canonical = name.trim().toLowerCase();
   if (canonical === 'replace' || canonical === 'update' || canonical === 'update_block' || canonical === 'edit') {
     if (op.headingId && !op.blockId) canonical = 'replace_section';
