@@ -1,19 +1,19 @@
-/**
- * Agent Controller � Single-Brain AI Architecture
+﻿/**
+ * Agent Controller — Single-Brain AI Architecture
  *
  * MODEL ROLES:
- *   main   qwen3.5:4b                     � one always-live brain: chat, tools, doc analysis, synthesis
- *   cloud  google/gemini-2.5-flash-lite   � TTF fallback / hybrid doc analysis
+ *   main   qwen3.5:4b                     — one always-live brain: chat, tools, doc analysis, synthesis
+ *   cloud  google/gemini-2.5-flash-lite   — TTF fallback / hybrid doc analysis
  *
  * ROUTING:
- *   FastPath   ? greetings, identity patterns (instant, zero LLM)
- *   DirectCRUD ? regex-matched create commands (instant, zero LLM)
- *   CHAT       ? main model handles everything else (tools, reasoning, doc Q&A, synthesis)
- *   TTF race   ? if main model stalls, consent dialog or auto-fallback to OpenRouter
+ *   FastPath   → greetings, identity patterns (instant, zero LLM)
+ *   DirectCRUD → regex-matched create commands (instant, zero LLM)
+ *   CHAT       → main model handles everything else (tools, reasoning, doc Q&A, synthesis)
+ *   TTF race   → if main model stalls, consent dialog or auto-fallback to OpenRouter
  *
  * OUTPUT ROUTING (isHeavyTier):
- *   hasInlineDocContext = true  ? result accumulates silently in ResultPanel (<RESULT> tags)
- *   hasInlineDocContext = false ? streams directly to chat
+ *   hasInlineDocContext = true  → result accumulates silently in ResultPanel (<RESULT> tags)
+ *   hasInlineDocContext = false → streams directly to chat
  *
  * KEEP_ALIVE:
  *   main: -1 (always resident, never evicted)
@@ -123,7 +123,7 @@ interface ToolCall {
 }
 
 // ============================================================================
-// RETRIEVAL INTENT CLASSIFICATION � For local/hybrid mode fallback
+// RETRIEVAL INTENT CLASSIFICATION — For local/hybrid mode fallback
 // ============================================================================
 
 export type RetrievalIntent =
@@ -218,7 +218,7 @@ export function classifyRetrievalIntent(message: string): RetrievalIntent {
 }
 
 // ============================================================================
-// TASK TYPE DETECTION � Enables task-specific context shaping
+// TASK TYPE DETECTION — Enables task-specific context shaping
 // ============================================================================
 
 export type TaskType = 'fact_qa' | 'catchup' | 'synthesis' | 'action' | 'general';
@@ -371,26 +371,26 @@ IMPORTANT: Only extract up to 3 items. Skip events, notes, and summaries. Be bri
 const OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
 
 // ============================================================================
-// ROUTE REGISTRY � Single source of truth for all AI-routable actions.
+// ROUTE REGISTRY — Single source of truth for all AI-routable actions.
 //
 // To add a new action:
 //   1. Add one entry here (tool name + isWrite flag)
 //   2. Implement the tool handler in toolExecutor.ts
-//   3. Add its schema to toolSchemas.ts � the tool catalogue in the Atlas
+//   3. Add its schema to toolSchemas.ts — the tool catalogue in the Atlas
 //      directive is generated from there (toolCatalog.ts), so no prose to update
 //
-// ROUTE_REGISTRY is the single source of truth � no more 4-file synchronization.
+// ROUTE_REGISTRY is the single source of truth — no more 4-file synchronization.
 // ============================================================================
 
 interface RouteConfig {
   /** toolExecutor tool name. Empty string = handled inline (CHAT/streaming). */
   tool: string;
-  /** True = action modifies state ? requires confirmation or high confidence. */
+  /** True = action modifies state → requires confirmation or high confidence. */
   isWrite?: boolean;
 }
 
 const ROUTE_REGISTRY: Record<string, RouteConfig> = {
-  // -- CRUD: Write operations ------------------------------------------------
+  // ── CRUD: Write operations ────────────────────────────────────────────────
   CREATE_PROJECT: { tool: 'create_project', isWrite: true },
   CREATE_TASK: { tool: 'create_task', isWrite: true },
   CREATE_EVENT: { tool: 'create_event', isWrite: true },
@@ -412,21 +412,21 @@ const ROUTE_REGISTRY: Record<string, RouteConfig> = {
   DELETE_NOTE: { tool: 'delete_note', isWrite: true },
   ANALYZE_AND_CREATE_TASKS: { tool: 'analyze_and_create_tasks', isWrite: true },
 
-  // -- Lists: Read operations ------------------------------------------------
+  // ── Lists: Read operations ────────────────────────────────────────────────
   LIST_PROJECTS: { tool: 'list_projects' },
   LIST_TASKS: { tool: 'list_tasks' },
   LIST_EVENTS: { tool: 'list_events' },
   LIST_NOTES: { tool: 'list_notes' },
   LIST_KNOWLEDGE_BASES: { tool: 'list_knowledge_bases' },
 
-  // -- Knowledge / Search ---------------------------------------------------
+  // ── Knowledge / Search ───────────────────────────────────────────────────
   SEARCH_KNOWLEDGE: { tool: 'search_knowledge' },
   SEARCH_KNOWLEDGE_BASE: { tool: 'search_knowledge_base' },
   SEARCH_NOTES: { tool: 'search_notes' },
   GET_KNOWLEDGE_BASE: { tool: 'get_knowledge_base' },
   GENERATE_DOCUMENT: { tool: 'generate_document' },
 
-  // -- Project Intelligence --------------------------------------------------
+  // ── Project Intelligence ──────────────────────────────────────────────────
   SUMMARIZE_PROJECT: { tool: 'summarize_project' },
   EXPORT_PROJECT_DOCUMENT: { tool: 'export_project_document' },
   GET_PROJECT_CONTEXT: { tool: 'get_project_context' },
@@ -434,78 +434,78 @@ const ROUTE_REGISTRY: Record<string, RouteConfig> = {
   LINK_KNOWLEDGE_BASE_TO_PROJECT: { tool: 'link_knowledge_base_to_project', isWrite: true },
   UNLINK_KNOWLEDGE_BASE_FROM_PROJECT: { tool: 'unlink_knowledge_base_from_project', isWrite: true },
 
-  // -- Cost Estimates ------------------------------------------------------
+  // ── Cost Estimates ──────────────────────────────────────────────────────
   SAVE_COST_ESTIMATE: { tool: 'save_cost_estimate', isWrite: true },
   LIST_COST_ESTIMATES: { tool: 'list_cost_estimates' },
   DELETE_COST_ESTIMATE: { tool: 'delete_cost_estimate', isWrite: true },
   SUMMARIZE_COST_ESTIMATE: { tool: 'summarize_cost_estimate' },
   SAVE_COST_ESTIMATE_TO_NOTEBOOK: { tool: 'save_cost_estimate_to_notebook', isWrite: true },
 
-  // -- Search ----------------------------------------------------------------
+  // ── Search ────────────────────────────────────────────────────────────────
   GLOBAL_SEARCH: { tool: 'global_search' },
   WEB_SEARCH: { tool: 'web_search' },
 
-  // -- Dashboard ------------------------------------------------------------
+  // ── Dashboard ────────────────────────────────────────────────────────────
   GET_DASHBOARD_INSIGHTS: { tool: 'get_dashboard_insights' },
 
-  // -- Daily Planner ---------------------------------------------------------
+  // ── Daily Planner ─────────────────────────────────────────────────────────
   WHATS_NEXT: { tool: 'whats_next' },
 
-  // -- Construction: Transmittal Register ------------------------------------
+  // ── Construction: Transmittal Register ────────────────────────────────────
   CREATE_TRANSMITTAL: { tool: 'create_transmittal', isWrite: true },
   UPDATE_TRANSMITTAL: { tool: 'update_transmittal', isWrite: true },
 
-  // -- Construction: RFI Log -------------------------------------------------
+  // ── Construction: RFI Log ─────────────────────────────────────────────────
   CREATE_RFI: { tool: 'create_rfi', isWrite: true },
   UPDATE_RFI: { tool: 'update_rfi', isWrite: true },
   LIST_RFIS: { tool: 'list_rfis' },
 
-  // -- Construction: Risk Register --------------------------------------------
+  // ── Construction: Risk Register ────────────────────────────────────────────
   CREATE_RISK: { tool: 'create_risk', isWrite: true },
   UPDATE_RISK: { tool: 'update_risk', isWrite: true },
   LIST_RISKS: { tool: 'list_risks' },
 
-  // -- Construction: Change Orders --------------------------------------------
+  // ── Construction: Change Orders ────────────────────────────────────────────
   CREATE_CHANGE_ORDER: { tool: 'create_change_order', isWrite: true },
   UPDATE_CHANGE_ORDER: { tool: 'update_change_order', isWrite: true },
   LIST_CHANGE_ORDERS: { tool: 'list_change_orders' },
 
-  // -- Construction: Submittals -----------------------------------------------
+  // ── Construction: Submittals ───────────────────────────────────────────────
   CREATE_SUBMITTAL: { tool: 'create_submittal', isWrite: true },
   UPDATE_SUBMITTAL: { tool: 'update_submittal', isWrite: true },
   LIST_SUBMITTALS: { tool: 'list_submittals' },
 
-  // -- Construction: Procurement (tendering) ----------------------------------
+  // ── Construction: Procurement (tendering) ──────────────────────────────────
   CREATE_PROCUREMENT_PACKAGE: { tool: 'create_procurement_package', isWrite: true },
   ADD_BIDDER: { tool: 'add_bidder', isWrite: true },
   UPDATE_BIDDER: { tool: 'update_bidder', isWrite: true },
   LIST_PROCUREMENT: { tool: 'list_procurement' },
 
-  // -- Construction: Design coordination (Samr�ming) --------------------------
+  // ── Construction: Design coordination (Samræming) ──────────────────────────
   CREATE_COORDINATION_MILESTONE: { tool: 'create_coordination_milestone', isWrite: true },
   CREATE_INTERFACE: { tool: 'create_interface', isWrite: true },
   UPDATE_INTERFACE: { tool: 'update_interface', isWrite: true },
   LIST_COORDINATION: { tool: 'list_coordination' },
 
-  // -- Construction: Transmittals ---------------------------------------------
+  // ── Construction: Transmittals ─────────────────────────────────────────────
   LIST_TRANSMITTALS: { tool: 'list_transmittals' },
 
-  // -- Construction: Delete operations --------------------------------------
+  // ── Construction: Delete operations ──────────────────────────────────────
   DELETE_RFI: { tool: 'delete_rfi', isWrite: true },
   DELETE_RISK: { tool: 'delete_risk', isWrite: true },
   DELETE_SUBMITTAL: { tool: 'delete_submittal', isWrite: true },
   DELETE_CHANGE_ORDER: { tool: 'delete_change_order', isWrite: true },
 
-  // -- Contacts --------------------------------------------------------------
+  // ── Contacts ──────────────────────────────────────────────────────────────
   LIST_CONTACTS: { tool: 'list_contacts' },
 
-  // -- Telegram --------------------------------------------------------------
+  // ── Telegram ──────────────────────────────────────────────────────────────
   SEND_TELEGRAM_MESSAGE: { tool: 'send_telegram_message', isWrite: true },
 
-  // -- File Analysis ---------------------------------------------------------
+  // ── File Analysis ─────────────────────────────────────────────────────────
   ANALYZE_FILE: { tool: 'analyze_file' },
 
-  // -- Project Folder / System File Operations ------------------------------
+  // ── Project Folder / System File Operations ──────────────────────────────
   FOLDER_LIST: { tool: 'folder_list' },
   FOLDER_READ_FILE: { tool: 'folder_read_file' },
   FOLDER_WRITE_FILE: { tool: 'folder_write_file', isWrite: true },
@@ -513,7 +513,7 @@ const ROUTE_REGISTRY: Record<string, RouteConfig> = {
   FOLDER_DELETE: { tool: 'folder_delete', isWrite: true },
   FOLDER_FILE_EXISTS: { tool: 'folder_file_exists' },
 
-  // -- Chat: handled inline (streaming), no toolExecutor call ---------------
+  // ── Chat: handled inline (streaming), no toolExecutor call ───────────────
   CHAT: { tool: '' },
 };
 
@@ -555,7 +555,7 @@ function getCurrentDateTime(): {
 
   const time = now.toTimeString().split(' ')[0]; // HH:mm:ss
 
-  // Build "next 7 days" mapping for day-name ? ISO date so the router can
+  // Build "next 7 days" mapping for day-name → ISO date so the router can
   // resolve "Friday at 10am" to the correct date without guessing.
   const nextDayLines: string[] = [];
   for (let i = 0; i < 7; i++) {
@@ -583,7 +583,7 @@ function getCurrentDateTime(): {
 // AGENT CONTROLLER CLASS
 // ============================================================================
 
-/** The one Atlas main-chat conversation � the header panel's `ChatInterface` reads this same id. */
+/** The one Atlas main-chat conversation — the header panel's `ChatInterface` reads this same id. */
 export const MAIN_CHAT_CONVERSATION_ID = 'default-main-chat';
 
 /**
@@ -593,7 +593,7 @@ export const MAIN_CHAT_CONVERSATION_ID = 'default-main-chat';
  * for which one was active, so a question about "the project I am looking at"
  * had no referent in the prompt. Atlas answered it by picking a sibling name
  * out of the snapshot. Deterministic write-time scope protection stopped the
- * suggested mutation being misdirected � it did not stop the answer being
+ * suggested mutation being misdirected — it did not stop the answer being
  * wrong, and a PM told the wrong project name cannot trust the rest of the
  * turn. Stating the ACTIVE project explicitly, first, is the grounding half;
  * it weakens no scope check, which still resolves independently.
@@ -603,13 +603,13 @@ export function activeProjectLine(
   activeProjectId?: string
 ): string {
   if (!activeProjectId) {
-    return 'ACTIVE PROJECT: none � no project is open, so do not assume one; ask if the request needs a project.\n';
+    return 'ACTIVE PROJECT: none — no project is open, so do not assume one; ask if the request needs a project.\n';
   }
   const match = projects.find((p) => p.id === activeProjectId);
   if (!match) {
     return `ACTIVE PROJECT: id ${activeProjectId} (not present in the list below).\n`;
   }
-  return `ACTIVE PROJECT � "this project", "here", "the project I am looking at" means THIS one: "${match.name}" (id:${match.id}).\n`;
+  return `ACTIVE PROJECT — "this project", "here", "the project I am looking at" means THIS one: "${match.name}" (id:${match.id}).\n`;
 }
 
 export class AgentController {
@@ -625,7 +625,7 @@ export class AgentController {
   // Guards against concurrent history compression on the same conversation
   private readonly _compressionInProgress = new Set<string>();
 
-  // Pending proposal state � stores last proposed action per conversation for confirmation
+  // Pending proposal state — stores last proposed action per conversation for confirmation
   private pendingProposal: Map<
     string,
     {
@@ -646,7 +646,7 @@ export class AgentController {
 
   /**
    * Log a tool operation to the AI operations log for undo tracking.
-   * Fire-and-forget � never blocks the response flow.
+   * Fire-and-forget — never blocks the response flow.
    */
   private logToolOperation(
     sessionId: string,
@@ -694,7 +694,7 @@ export class AgentController {
     const idMatch = resultContent?.match(/ID:\s*([a-zA-Z0-9-]+)/);
     const entityId = args.id || args.projectId || idMatch?.[1] || undefined;
 
-    // Build undo data � includes previousState for updates and deletes
+    // Build undo data — includes previousState for updates and deletes
     let undoData: Record<string, any> | undefined;
     if (mapping.action === 'create') {
       undoData = { undoAction: 'delete', entityType: mapping.entityType };
@@ -738,7 +738,7 @@ export class AgentController {
         action: mapping.action,
       });
     } catch {
-      // Non-critical � shared store is optional
+      // Non-critical — shared store is optional
     }
   }
 
@@ -799,7 +799,7 @@ export class AgentController {
       console.log('[AgentController] Cloud provider set to:', cloudProvider);
 
       // Load API keys + models for ALL cloud providers from the Rust DB.
-      // This is the authoritative init path � it runs regardless of which page is open
+      // This is the authoritative init path — it runs regardless of which page is open
       // so Gemini/OpenRouter work in Notebook even if ChatInterface was never mounted.
       await initCloudServicesFromDB();
 
@@ -815,8 +815,8 @@ export class AgentController {
           console.warn('[AgentController] Missing models:', health.missingModels);
         }
 
-        // Warmup foreground model (the local main model) on startup � resident indefinitely (keep_alive=-1).
-        // Single main model � warm on startup, always resident.
+        // Warmup foreground model (the local main model) on startup — resident indefinitely (keep_alive=-1).
+        // Single main model — warm on startup, always resident.
         ollamaService
           .warmupEssentialModel()
           .then(() => {
@@ -824,7 +824,7 @@ export class AgentController {
           })
           .catch((e) => {
             console.error(
-              '[AgentController] ?? CRITICAL: Foreground model warmup FAILED. AI features will NOT work. Error:',
+              '[AgentController] ⚠️ CRITICAL: Foreground model warmup FAILED. AI features will NOT work. Error:',
               e
             );
           });
@@ -1028,7 +1028,7 @@ export class AgentController {
       forceForeground: _forceForeground,
       forceCloud,
       // Surface context (3.69.0): where the user is standing. CONTEXT, never
-      // authority � an open artifact makes "move section 4" resolvable without
+      // authority — an open artifact makes "move section 4" resolvable without
       // naming it; it never authorises writing to a different one.
       surfaceArtifactId,
       surfaceArtifactTitle,
@@ -1037,14 +1037,14 @@ export class AgentController {
       documentsSelected,
     } = options;
 
-    // Stage 2G � a per-turn correlation id. `conversationId`/`sessionId` is a
+    // Stage 2G — a per-turn correlation id. `conversationId`/`sessionId` is a
     // constant for the whole main chat panel (MAIN_CHAT_CONVERSATION_ID), so
-    // it cannot tell two different turns apart � there was previously no way
+    // it cannot tell two different turns apart — there was previously no way
     // to answer "which tool execution belonged to THIS chat message?" other
     // than timestamp proximity. Generated once per turn, threaded into every
     // ExecutionContext this turn builds and into the claim-check log lines,
     // so every [ToolExecutor]/[Atlas] log line for one logical turn shares
-    // one id. Not a tracing framework � one short id, logged, nothing more.
+    // one id. Not a tracing framework — one short id, logged, nothing more.
     const turnId = `turn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
     // 0. Check for autopilot commands first
@@ -1103,19 +1103,19 @@ export class AgentController {
     // two consumers disagreeing about the same turn (`atlasRuntime.test.ts`
     // pins the call count, and the deterministic paths classify separately
     // because they run before this variable exists and return before it is
-    // used � two consumers over an identical pure input).
+    // used — two consumers over an identical pure input).
     const cleanMessage = this.extractCleanMessage(message);
     const turnIntent = classifyTurn(cleanMessage);
 
-    // 1b. Direct CRUD � regex-matched create commands with explicit names.
+    // 1b. Direct CRUD — regex-matched create commands with explicit names.
     // Handles "create [type] project called X", "add task called X", etc.
-    // No LLM involved � saves 15-25 s of CPU classification per request.
+    // No LLM involved — saves 15-25 s of CPU classification per request.
     //
-    // �unless the request is about a durable WORK PRODUCT. The regex cannot see
+    // …unless the request is about a durable WORK PRODUCT. The regex cannot see
     // the difference between "add a task called X" and "add an item to the
     // checklist in the document", and a fast path that fired on the second
-    // would create a task for a document edit � found by the native Part 28,
-    // where "B�ttu �ryggisatri�i vi� g�tlistann � skjalinu" was answered
+    // would create a task for a document edit — found by the native Part 28,
+    // where "Bættu öryggisatriði við gátlistann í skjalinu" was answered
     // instantly by the CRUD path and the chat never reached the model.
     const earlyCapability = routeCapability(cleanMessage, turnIntent, {});
     const capabilityNeedsModel =
@@ -1185,14 +1185,14 @@ export class AgentController {
     // 3. Get Context
     const context = await this.getContext(conversationId, projectId);
 
-    // 4. Push current user message to history (clean � strips doc context preambles)
+    // 4. Push current user message to history (clean — strips doc context preambles)
     //    (`cleanMessage` was computed once at the top of this path.)
     context.history.push({ role: 'user' as const, kind: 'user', content: cleanMessage });
     await this.saveContext(context);
 
     const routingContext = await this.getRoutingContext(projectId);
 
-    // 5. Determine model tier from context signals � no LLM classification needed.
+    // 5. Determine model tier from context signals — no LLM classification needed.
     //    DirectCRUD (above) handles all unambiguous create/task/note commands via regex.
     //    Everything else goes directly to CHAT where the model reads the message,
     //    responds naturally, and outputs action blocks for any tools it wants to call.
@@ -1203,7 +1203,7 @@ export class AgentController {
       message.includes('[DOCUMENT ANALYSIS MODE]') || // Notebook document analysis
       message.includes('[ATTACHED FILE:'); // CatchUp file attachments
 
-    // SINGLE-BRAIN ROUTING � one model handles all non-vision, non-embedding work.
+    // SINGLE-BRAIN ROUTING — one model handles all non-vision, non-embedding work.
     // forceForeground is now a no-op (kept in signature for call-site compatibility).
     const { aiProvider, foregroundModel: _fm } = useAiSettingsStore.getState();
     const chatModel = _fm || MODELS.foreground;
@@ -1211,7 +1211,7 @@ export class AgentController {
       `[AgentController] CHAT path: model=${chatModel} provider=${aiProvider} (docCtx=${hasInlineDocContext})`
     );
 
-    // -- Early policy resolution for RAG budgeting -----------------------------------
+    // ── Early policy resolution for RAG budgeting ───────────────────────────────────
     // Determine execution target early so RAG can use policy-driven budget
     // CRITICAL: Check if RAG will be triggered - local 4B q4 model cannot handle RAG context
     const willUseRAG = !hasInlineDocContext && ragService.detectRAGQuery(cleanMessage);
@@ -1236,40 +1236,40 @@ export class AgentController {
       willUseRAG
     );
 
-    // -- Which model runs THIS turn -------------------------------------------
+    // ── Which model runs THIS turn ───────────────────────────────────────────
     //
     // Atlas is one identity and three runtimes. Hybrid is not a third
-    // personality � there is deliberately no surface_hybrid.md � it is a ROUTER,
+    // personality — there is deliberately no surface_hybrid.md — it is a ROUTER,
     // and it is exactly as good as the function that decides.
     //
     // It used to decide from `catchupRouting`, whose hybrid rule is essentially
     // "is a document attached". So a three-word question with a PDF went to
-    // cloud while a twelve-row re-baseline � resolution plus a batch write, the
-    // shape a 4B provably cannot finish � went to the local model, where it
+    // cloud while a twelve-row re-baseline — resolution plus a batch write, the
+    // shape a 4B provably cannot finish — went to the local model, where it
     // failed safely and uselessly. `routeTurn` scores the SHAPE of the work
     // instead: multi-step, documents, analysis, length, cross-register.
     //
     // `turnIntent` was computed once at the top of this path (it gates the
     // deterministic fast path), so the classification cost is paid a single
-    // time and every consumer � routing, tool selection, entity preflight, the
-    // mutation policy, the write envelope and the claim check � reads the SAME
+    // time and every consumer — routing, tool selection, entity preflight, the
+    // mutation policy, the write envelope and the claim check — reads the SAME
     // answer. Two calls over one message is how two consumers drift.
 
-    // What this turn may change, derived from the user's own message � never
+    // What this turn may change, derived from the user's own message — never
     // from the model. Threaded into every tool call the turn makes so a
     // review/analysis request cannot silently mutate the project.
     const turnMutationPolicy = deriveTurnMutationPolicy(cleanMessage, turnIntent);
     if (!turnMutationPolicy.projectWritesAllowed) {
       appLog(
         '[Atlas]',
-        'Turn is read/review only � project-scoped writes are blocked for this turn'
+        'Turn is read/review only — project-scoped writes are blocked for this turn'
       );
     }
 
     // -- The write authority envelope (3.69.0) -------------------------------
     //
-    // "Loka�u RFI-004" authorises a status change on that RFI. It does not
-    // authorise a follow-up task, a risk, or a second RFI � and before this,
+    // "Lokaðu RFI-004" authorises a status change on that RFI. It does not
+    // authorise a follow-up task, a risk, or a second RFI — and before this,
     // nothing in the app knew the difference: each call was judged alone, so a
     // model that decided to "also" create something could. The envelope is
     // derived from the USER'S message and threaded into every tool call; the
@@ -1278,11 +1278,11 @@ export class AgentController {
     // request provably did not ask for.
     const writeEnvelope = deriveWriteEnvelope(cleanMessage, turnIntent);
 
-    // ?? What does the user want ACCOMPLISHED? (3.69.0) ??????????????????????
+    // ── What does the user want ACCOMPLISHED? (3.69.0) ──────────────────────
     //
-    // The router decides which product capability the request needs � a chat
+    // The router decides which product capability the request needs — a chat
     // answer, an Artifact to create or edit, a publication, a register write, a
-    // retrieval, or an intake review � so the user never has to know the
+    // retrieval, or an intake review — so the user never has to know the
     // application's internal destinations. It executes NOTHING: the decision
     // becomes a live-context instruction, a tool-subset signal and (later) an
     // artifact resolution hint. Authority stays in `targetResolution`, the
@@ -1296,7 +1296,7 @@ export class AgentController {
       documentsSelected: documentsSelected === true,
     });
     if (capability.target !== 'answer_in_chat') {
-      appLog('[Atlas]', `Capability: ${capability.target} � ${capability.reason}`, {
+      appLog('[Atlas]', `Capability: ${capability.target} — ${capability.reason}`, {
         confidence: capability.confidence,
         artifact: capability.artifact?.operation,
         artifactType: capability.artifact?.type,
@@ -1318,7 +1318,7 @@ export class AgentController {
 
     appLog(
       '[Atlas]',
-      `Turn routed to ${routing.target.toUpperCase()} � ${routing.reason}`,
+      `Turn routed to ${routing.target.toUpperCase()} — ${routing.reason}`,
       {
         provider: aiProvider,
         score: routing.score,
@@ -1360,12 +1360,12 @@ export class AgentController {
     });
 
     // Optionally add RAG context for document queries
-    // -- Resolve what the user already named, before the model runs -----------
+    // ── Resolve what the user already named, before the model runs ───────────
     //
-    // "loka�u RFI-004" would otherwise cost the 4B a four-step chain:
-    // list_rfis ? read 30 rows ? pick the id ? update_rfi. The middle two steps
-    // are exactly what it is worst at, and guessing an id there is the �lger�in
-    // incident. But "RFI-004" is not ambiguous to the APP � a regex and an exact
+    // "lokaðu RFI-004" would otherwise cost the 4B a four-step chain:
+    // list_rfis → read 30 rows → pick the id → update_rfi. The middle two steps
+    // are exactly what it is worst at, and guessing an id there is the Ölgerðin
+    // incident. But "RFI-004" is not ambiguous to the APP — a regex and an exact
     // comparison find the row in milliseconds with no possibility of invention.
     //
     // So the app does that work and hands the model the answer, collapsing the
@@ -1373,9 +1373,9 @@ export class AgentController {
     // targetResolution, so a stale hint degrades to "look it up yourself",
     // never to the wrong row being written.
     let preflightAppend = '';
-    // A reference number, OR a write turn that names a register � because the
-    // user who types the subject out in full ("Loka�u RFI � �trekun: Breytingar
-    // � samningi - JAR og BUR") has named the row exactly as certainly as one
+    // A reference number, OR a write turn that names a register — because the
+    // user who types the subject out in full ("Lokaðu RFI — Ítrekun: Breytingar
+    // á samningi - JAR og BUR") has named the row exactly as certainly as one
     // who types "RFI-004", and gating on `references` alone is what sent that
     // turn down the four-step chain instead.
     if (
@@ -1402,11 +1402,11 @@ export class AgentController {
       }
     }
 
-    // -- FINAL_READINESS_AUDIT.md F-1c / F-30: resolve a NAMED project too ----
+    // ── FINAL_READINESS_AUDIT.md F-1c / F-30: resolve a NAMED project too ────
     //
     // The local live-context snapshot lists ids for only the 5 (local) / 8
     // (cloud) most-recently-updated projects. A user naming a project outside
-    // that window hands the model a name with no id anywhere in context � and
+    // that window hands the model a name with no id anywhere in context — and
     // the production model's answer, often enough to matter, is to borrow
     // another visible project's real id rather than admit it has none. That
     // pairing (the RIGHT name next to the WRONG id) is exactly what F-1c's
@@ -1416,18 +1416,18 @@ export class AgentController {
     //
     // F-30: this used to gate on `turnIntent.verb === 'write'`, on the theory
     // that only a write needs the hint. But the live incident's own wording
-    // ("Endurskipulegg�u�") classifies `read`/`needsMultiStep`, never
+    // ("Endurskipuleggðu…") classifies `read`/`needsMultiStep`, never
     // `write`, and the model can and does emit a project-scoped WRITE call
     // on such a turn regardless. Project-scope safety must not depend on the
     // intent classifier's label, so this now runs on EVERY turn and its
-    // result is stored in `namedProject` � threaded into every
+    // result is stored in `namedProject` — threaded into every
     // `toolExecutor.execute()` call this turn makes as
     // `ExecutionContext.namedProjectId`, which `matchProjectIdentity` treats
     // as TRUSTED, cross-checking a lone model-supplied id against it. The
-    // prompt hint below stays exactly what it always was � a HINT, changing
-    // nothing about safety on its own � but `namedProject` itself is now
+    // prompt hint below stays exactly what it always was — a HINT, changing
+    // nothing about safety on its own — but `namedProject` itself is now
     // load-bearing for the executor, not merely cosmetic for the model.
-    // POST_READY_BACKLOG.md R-1: never collapsed to a bare id/null � see
+    // POST_READY_BACKLOG.md R-1: never collapsed to a bare id/null — see
     // `ProjectScopeState`'s own doc comment. `namedProject` is threaded into
     // every `toolExecutor.execute()` call this turn makes as
     // `ExecutionContext.projectScope`, which `matchProjectIdentity` enforces
@@ -1507,22 +1507,22 @@ export class AgentController {
             let headerSection = '';
             switch (taskType) {
               case 'catchup':
-                headerSection = `## ?? PROJECT CONTEXT\n[Focus: Status, recent changes, key items]`;
+                headerSection = `## 🎯 PROJECT CONTEXT\n[Focus: Status, recent changes, key items]`;
                 break;
               case 'synthesis':
-                headerSection = `## ?? DOCUMENT ANALYSIS\n[Focus: Patterns, insights, comparisons]`;
+                headerSection = `## 📊 DOCUMENT ANALYSIS\n[Focus: Patterns, insights, comparisons]`;
                 break;
               case 'action':
-                headerSection = `## ? ACTION ITEMS\n[Focus: Risks, deadlines, decisions]`;
+                headerSection = `## ⚡ ACTION ITEMS\n[Focus: Risks, deadlines, decisions]`;
                 break;
               case 'fact_qa':
               default:
-                headerSection = `## ?? RELEVANT DOCUMENTS\n[Focus: Specific answers from sources]`;
+                headerSection = `## 📑 RELEVANT DOCUMENTS\n[Focus: Specific answers from sources]`;
                 break;
             }
 
             // Layer 2: Source evidence with clear provenance
-            const evidenceSection = `## ?? SOURCE EVIDENCE\n${evidence}`;
+            const evidenceSection = `## 📄 SOURCE EVIDENCE\n${evidence}`;
 
             // Build final context with clear layer separation
             ragAppend = '\n\n' + headerSection + '\n\n' + evidenceSection;
@@ -1541,7 +1541,7 @@ export class AgentController {
       .filter((part) => part && part.trim())
       .join('\n');
 
-    // openRouterToolInstructions: legacy action block fallback � no longer used since native
+    // openRouterToolInstructions: legacy action block fallback — no longer used since native
     // tool calling handles all function dispatch. Kept as comment for reference only.
 
     // Inject rolling summary into the system prompt (not as a separate system message).
@@ -1554,12 +1554,12 @@ export class AgentController {
       { role: 'system', content: systemContent },
     ];
 
-    // -- Stream source selection (must come before context assembly) -----------------
+    // ── Stream source selection (must come before context assembly) ─────────────────
     // NOTE: Policy and useCloud are now resolved early (before RAG query) for budget calculations
     // Reusing: forceOpenRouter, hybridHeavyToCloud, useCloud, policy
     console.log(`[AgentController] Using policy: ${policy.mode} (useCloud=${useCloud})`);
 
-    // History limits � use policy-based maxHistoryTurns.
+    // History limits — use policy-based maxHistoryTurns.
     //
     // `historyForModel` decides which typed entries a later model may see; a
     // `claim_correction` is user-visible and persisted but is deliberately NOT
@@ -1577,13 +1577,13 @@ export class AgentController {
     // Use processedMessage (simplified for local CatchUp) instead of original message
     chatMessages.push({ role: 'user', content: message });
 
-    // -- Context Truncation for Local CPU Model -------------------------------------
+    // ── Context Truncation for Local CPU Model ─────────────────────────────────────
     // Local Ollama on CPU cannot handle 18K+ char contexts efficiently.
-    // Truncate to ~6000 chars (�1500 tokens) for local, keep full for cloud.
+    // Truncate to ~6000 chars (≈1500 tokens) for local, keep full for cloud.
     // EXCEPTION: hasInlineDocContext (doc analysis / CatchUp) is NEVER truncated here.
     // buildRefTreeContext already applies per-doc char budgets (MODELS.NOTEBOOK.perDocChars).
     // Truncating the enhancedPrompt strips the trailing show_result instruction and PDF2+,
-    // causing the model to generate raw text with no action block ? result panel stays empty.
+    // causing the model to generate raw text with no action block → result panel stays empty.
     const maxContextChars = policy.maxContextChars;
     const preTruncationChars = chatMessages.reduce((s: number, m: any) => s + m.content.length, 0);
     console.log(
@@ -1595,13 +1595,13 @@ export class AgentController {
 
       // A system prompt that alone blows the budget is a directive-size defect,
       // not a runtime condition. It used to drive `remaining` negative and reduce
-      // the user's question to "..." � now the question always survives and the
+      // the user's question to "..." — now the question always survives and the
       // real cause is logged.
       if (fitted.systemOverflowChars > 0) {
         console.error(
           `[AgentController] DIRECTIVE TOO LARGE: system prompt is ${chatMessages[0].content.length} chars ` +
             `against a ${maxContextChars}-char ${policy.mode} budget (over by ${fitted.systemOverflowChars}). ` +
-            `User message preserved anyway � shrink the directive or raise localContextChars.`
+            `User message preserved anyway — shrink the directive or raise localContextChars.`
         );
       }
 
@@ -1610,7 +1610,7 @@ export class AgentController {
       chatMessages.push(...fitted.messages);
       const newLength = chatMessages.reduce((s, m) => s + m.content.length, 0);
       console.log(
-        `[AgentController] Fitted context: ${originalLength} ? ${newLength} chars ` +
+        `[AgentController] Fitted context: ${originalLength} → ${newLength} chars ` +
           `(dropped ${fitted.droppedHistory} history turns, userTruncated=${fitted.userTruncated}) for ${policy.mode} model`
       );
     }
@@ -1618,18 +1618,18 @@ export class AgentController {
     let fullContent = '';
     this.contentWarningLogged = false;
     const executedToolCalls: Array<{ name: string; args: any; resultMetadata?: any }> = [];
-    // Tools whose result passed `wasApplied()` � i.e. something really changed.
+    // Tools whose result passed `wasApplied()` — i.e. something really changed.
     // `executedToolCalls` includes refusals, so it cannot answer that question,
     // and the fabrication guard below needs the difference.
     const appliedTools: string[] = [];
     // Applied writes with their references, and the app-generated verified
-    // confirmations built from them. These travel on the response metadata �
-    // the ONE channel a model cannot write to � so the UI can render
-    // "? Task created � X" as verified rather than as prose, and so a LATER
+    // confirmations built from them. These travel on the response metadata —
+    // the ONE channel a model cannot write to — so the UI can render
+    // "✓ Task created — X" as verified rather than as prose, and so a LATER
     // turn can tell a truthful "yes, I updated it" from a fabricated one.
     const appliedWrites: AppliedWriteRecord[] = [];
     const verifiedConfirmations: VerifiedConfirmation[] = [];
-    let streamingToolBlock = false; // local flag � safe for concurrent calls
+    let streamingToolBlock = false; // local flag — safe for concurrent calls
     // Text received but not yet shown because it might be the START of an
     // ```action fence. Cleared wherever `fullContent` is replaced; flushed once
     // the stream ends (see `flushHeldTail`).
@@ -1639,37 +1639,37 @@ export class AgentController {
     let _usedFallback = false;
     // Native tool calling: sentinel token captured from any provider stream.
     // Kept generic on the RECEIVE side (harmless if nothing ever sends native
-    // schemas) even though nothing currently does � see below.
+    // schemas) even though nothing currently does — see below.
     let nativeToolCallsFromStream: string | null = null;
     const isHeavyTier = hasInlineDocContext && useCloud;
     // Native function-calling schemas are deliberately NEVER sent, on either
-    // runtime � both `surface_local.md` and `surface_cloud.md` instruct the
+    // runtime — both `surface_local.md` and `surface_cloud.md` instruct the
     // model to dispatch every create/update/delete as a text ```action block
     // instead, and every `cloudService.streamChat(...)` call below hardcodes
     // `tools: []` for exactly that reason (native calling is unreliable on
     // Gemini/OpenRouter with a large schema count).
     //
     // A `chatTools` variable used to live here, computed from
-    // `selectTools({target:'cloud',...})` � but it had NO live effect in
+    // `selectTools({target:'cloud',...})` — but it had NO live effect in
     // either branch: the cloud streams below never read it (hardcoded
     // `tools: []`), and its own ternary made it structurally `[]` whenever
     // `useCloud` was false, so the local Ollama call never received a
-    // populated list either. Its comment claimed "Cloud: full native set" �
-    // which was never true � while the REAL cloud/local tool-exposure
+    // populated list either. Its comment claimed "Cloud: full native set" —
+    // which was never true — while the REAL cloud/local tool-exposure
     // constraint lives in the rendered system-prompt catalogue
     // (`buildAssistantPrompt`'s `toolSubset`, now applied to both modes).
     // Removed rather than left as a second, contradictory channel.
 
-    // -- First-Token Timeout (TTF) ---------------------------------------------
+    // ── First-Token Timeout (TTF) ─────────────────────────────────────────────
     // chatMessages[0] is the system message, so systemContent is already included in
-    // totalContextChars. Apply 1.25� safety factor for CPU prefill variance.
+    // totalContextChars. Apply 1.25× safety factor for CPU prefill variance.
     const totalContextChars = chatMessages.reduce((s, m) => s + m.content.length, 0);
     const estimatedTokens = Math.ceil((totalContextChars / 4) * 1.25);
 
     // Use policy from earlier (set during context assembly)
     const rawTTF_MS = calcTtfFromPolicy(policy, estimatedTokens);
     // Doc analysis (isHeavyTier) needs a longer floor: larger context + rich Markdown output.
-    // 16384 num_ctx with 2-PDF analysis can be ~3000 tokens ? ~100s prefill on CPU.
+    // 16384 num_ctx with 2-PDF analysis can be ~3000 tokens → ~100s prefill on CPU.
     // Apply the NOTEBOOK ttfFloorMs (180s) so we never hit cloud-consent on legitimate analysis.
     const TTF_MS =
       isHeavyTier && policy.mode === 'local'
@@ -1682,7 +1682,7 @@ export class AgentController {
     const canFallback = !useCloud && useCloudConfigured;
 
     const streamChunk = (chunk: string) => {
-      // Native tool calls sentinel � capture and suppress from UI output.
+      // Native tool calls sentinel — capture and suppress from UI output.
       // Yielded by all providers (Ollama/OpenRouter/Gemini) at end of stream when
       // the model used function calling instead of text action blocks.
       if (isNativeToolCallsSentinel(chunk)) {
@@ -1723,13 +1723,13 @@ export class AgentController {
       fullContent += chunk;
       if (streamingToolBlock) return null;
       // Everything not yet shown: the withheld tail plus this chunk. A trailing
-      // PARTIAL fence is withheld wherever it falls � see `splitAtActionFence`.
+      // PARTIAL fence is withheld wherever it falls — see `splitAtActionFence`.
       const split = splitAtActionFence(heldTail + chunk);
       heldTail = split.held;
       if (split.fenced || fullContent.includes(ACTION_FENCE)) {
         streamingToolBlock = true;
         heldTail = '';
-        // The prose BEFORE the fence is the answer � show it; the block is not.
+        // The prose BEFORE the fence is the answer — show it; the block is not.
         return split.fenced && split.show ? split.show : null;
       }
       // Also suppress raw JSON tool calls: model output {"tool":...} without action wrapper
@@ -1753,8 +1753,8 @@ export class AgentController {
 
     // For cloud model + heavy doc analysis: use XML tag delimiters instead of JSON show_result.
     // Icelandic (and other non-Latin) chars in JSON become \uXXXX (6 chars each), causing
-    // 4-6� token bloat that exceeds maxTokens and produces truncated/invalid JSON.
-    // XML tags avoid encoding entirely � model outputs native UTF-8 markdown.
+    // 4-6× token bloat that exceeds maxTokens and produces truncated/invalid JSON.
+    // XML tags avoid encoding entirely — model outputs native UTF-8 markdown.
     const buildCloudMessages = (
       messages: Array<{ role: string; content: string }>,
       heavy: boolean
@@ -1763,7 +1763,7 @@ export class AgentController {
         const heavySystem = `\n\n## LANGUAGE (CRITICAL)\nYou MUST respond in the SAME language as the document content. If the documents are in Icelandic, your ENTIRE response must be in Icelandic. Match the language of the source documents, NOT the language of the user's query.\n\n## STRUCTURE (CRITICAL)\nFollow the user's requested format EXACTLY. If the user specifies sections, headings, tables, or bullet points, reproduce that exact structure. Do NOT ignore any requested section. If a section cannot be filled from the documents, include it anyway and note "Not found in documents."\n\n## OUTPUT FORMAT (CRITICAL)\nYou MUST wrap your ENTIRE analysis in exactly these XML tags:\n<RESULT>\n[your full markdown analysis here]\n</RESULT>\nDo NOT use show_result or action blocks. Use ONLY the <RESULT> XML tags above.`;
         return messages.map((m) => {
           if (m.role === 'user') {
-            // Remove ANY show_result / action block references from user prompt � replace with <RESULT> tag instruction
+            // Remove ANY show_result / action block references from user prompt — replace with <RESULT> tag instruction
             return {
               ...m,
               content: m.content
@@ -1781,7 +1781,7 @@ export class AgentController {
           return m;
         });
       }
-      // Non-heavy: native tools handle function calling � no action block instructions needed.
+      // Non-heavy: native tools handle function calling — no action block instructions needed.
       // Return messages unchanged; tools are passed separately in ChatOptions.
       return messages;
     };
@@ -1812,7 +1812,7 @@ export class AgentController {
             // Heavy (doc analysis): large budget for full markdown output.
             // Non-heavy: 4096 tokens to allow multiple tool calls (e.g., task extraction).
             maxTokens: isHeavyTier ? _deepNumPredict1 * 2 : 4096,
-            // Explicitly disable native tool calling � cloud streaming uses action-block
+            // Explicitly disable native tool calling — cloud streaming uses action-block
             // fallback from the system prompt. Passing tools[] auto-injects 50+ schemas
             // which causes finish_reason=error on Gemini/Lite and is unreliable on OpenRouter.
             tools: [],
@@ -1825,15 +1825,15 @@ export class AgentController {
               if (out !== null) yield out;
             }
           }
-          // An empty answer must SAY it is empty � on every tier.
+          // An empty answer must SAY it is empty — on every tier.
           //
-          // This read `isHeavyTier && �`, so only document analysis ever
+          // This read `isHeavyTier && …`, so only document analysis ever
           // reported an empty cloud response. An ordinary chat turn that came
           // back with nothing yielded nothing and said nothing: the user saw
-          // an empty bubble, the AI requests panel said `T�kst`, and there was
+          // an empty bubble, the AI requests panel said `Tókst`, and there was
           // no way to tell a silent failure from a model that had chosen not
           // to speak. Asked four times to close an RFI, that is exactly what
-          // happened � four empty bubbles and four success rows.
+          // happened — four empty bubbles and four success rows.
           //
           // `nativeToolCallsFromStream` is the legitimate empty case: a turn
           // that answered purely with a function call puts nothing in
@@ -1859,7 +1859,7 @@ export class AgentController {
       if (forceCloud && useCloudConfigured) {
         yield* _runCloudStream(`forceCloud (user-approved) [${providerName}]`);
       } else if (!forceCloud && useCloud) {
-        const routeLabel = hybridHeavyToCloud ? 'hybrid-heavy?cloud' : providerName;
+        const routeLabel = hybridHeavyToCloud ? 'hybrid-heavy→cloud' : providerName;
         yield* _runCloudStream(
           `${providerName.toUpperCase()} [${routeLabel}] model=${cloudService.getModel()}`
         );
@@ -1870,18 +1870,18 @@ export class AgentController {
             '[AgentController] forceCloud requested but cloud not configured, falling back to Ollama'
           );
         }
-        // -- Ollama path with TTF timeout + OpenRouter auto-fallback ---------
-        // No pre-flight ping here � the local main model on CPU can take tens of seconds cold,
+        // ── Ollama path with TTF timeout + OpenRouter auto-fallback ─────────
+        // No pre-flight ping here — the local main model on CPU can take tens of seconds cold,
         // far longer than any reasonable ping timeout. The TTF mechanism inside
         // streamChatResponse already handles model unavailability: effectiveLoadTimeout
         // equals ttfDeadlineMs, so a cold model load is tolerated for the full TTF window.
 
         // Heavy analysis: larger output budget for full synthesis response (user-configurable).
-        // Foreground: use settings default (chatNumPredict � 2000).
+        // Foreground: use settings default (chatNumPredict ≈ 2000).
         const streamNumPredict = isHeavyTier
           ? (useAiSettingsStore.getState().deepNumPredict ?? 4000)
           : undefined;
-        // Pass TTF deadline INTO streamChatResponse � checked every 100ms inside the polling loop.
+        // Pass TTF deadline INTO streamChatResponse — checked every 100ms inside the polling loop.
         // This avoids the unreliable Promise.race(nextPromise, setTimeout) pattern that suffers
         // from setTimeout callback delays of 100s+ in WebView2/Tauri (non-deterministic).
         const ttfMs = canFallback || aiProvider === 'ollama' ? TTF_MS : undefined;
@@ -1894,13 +1894,13 @@ export class AgentController {
           signal,
           streamNumPredict,
           ttfMs,
-          undefined, // no native tool schemas � local dispatches via text ```action blocks (surface_local.md)
-          undefined, // loadTimeoutOverrideMs � default is correct for the local path
+          undefined, // no native tool schemas — local dispatches via text ```action blocks (surface_local.md)
+          undefined, // loadTimeoutOverrideMs — default is correct for the local path
           true // interactive chat: honour the localThinking setting
         )) {
           if (signal?.aborted) break;
           if (token === '__TTF_EXCEEDED__') {
-            // TTF deadline fired inside the generator's 100ms polling loop � reliable unlike Promise.race.
+            // TTF deadline fired inside the generator's 100ms polling loop — reliable unlike Promise.race.
             ttfTimedOut = true;
             break;
           }
@@ -1910,7 +1910,7 @@ export class AgentController {
           if (isHeavyTier) {
             if (!firstTokenReceived) {
               // Yield a one-time progress indicator for the silent accumulation
-              yield '?? Analyzing documents...\n\n';
+              yield '🔄 Analyzing documents...\n\n';
             }
             fullContent += token;
           } else {
@@ -1952,7 +1952,7 @@ export class AgentController {
         if (ttfTimedOut) {
           const elapsed = Date.now() - _reqStartMs;
           console.error(
-            `[AgentController] TTF timeout: ${elapsed}ms > ${TTF_MS}ms deadline � aiProvider=${aiProvider} heavy=${isHeavyTier} mode=${policy.mode} tokens=${estimatedTokens} � model failed to produce first token`
+            `[AgentController] TTF timeout: ${elapsed}ms > ${TTF_MS}ms deadline — aiProvider=${aiProvider} heavy=${isHeavyTier} mode=${policy.mode} tokens=${estimatedTokens} — model failed to produce first token`
           );
           fullContent = '';
           heldTail = '';
@@ -1962,18 +1962,18 @@ export class AgentController {
           if (aiProvider === 'ollama') {
             // Ollama-only mode: check if cloud is even configured before asking
             if (!useCloudConfigured) {
-              // No cloud configured � give actionable error instead of showing
+              // No cloud configured — give actionable error instead of showing
               // a consent dialog that can never be fulfilled
               console.warn(
-                '[AgentController] TTF timeout but no cloud configured � giving actionable error'
+                '[AgentController] TTF timeout but no cloud configured — giving actionable error'
               );
-              yield '\n\n?? *The local AI model did not respond in time.* This usually means:\n\n' +
-                '1. **The model is still loading** � wait 10-15 seconds and try again\n' +
-                '2. **Ollama/llama-server is stuck** � restart it from the terminal\n' +
-                '3. **The request is too large** � try a shorter message\n\n' +
-                '*To enable cloud fallback, add an OpenRouter API key in Settings ? AI.*\n';
+              yield '\n\n⚠️ *The local AI model did not respond in time.* This usually means:\n\n' +
+                '1. **The model is still loading** — wait 10-15 seconds and try again\n' +
+                '2. **Ollama/llama-server is stuck** — restart it from the terminal\n' +
+                '3. **The request is too large** — try a shorter message\n\n' +
+                '*To enable cloud fallback, add an OpenRouter API key in Settings → AI.*\n';
             } else {
-              // Cloud is configured � ask for consent
+              // Cloud is configured — ask for consent
               eventBus.emit('ai:cloud_consent_required', {
                 message: 'Local AI model is unresponsive. Would you like to use cloud AI instead?',
                 estimatedTime: '~5 seconds',
@@ -1983,13 +1983,13 @@ export class AgentController {
             }
           } else {
             // Hybrid / OpenRouter mode: auto-fallback seamlessly
-            yield '\n\n*(Local model stalled � switching to cloud...)*\n\n';
+            yield '\n\n*(Local model stalled — switching to cloud...)*\n\n';
             try {
               const orMessages = buildCloudMessages(chatMessages, isHeavyTier);
               const _deepNumPredict2 = useAiSettingsStore.getState().deepNumPredict ?? 4000;
               for await (const chunk of cloudService.streamChat(orMessages, {
                 maxTokens: isHeavyTier ? _deepNumPredict2 * 2 : 4096,
-                tools: [], // explicitly disable � cloud streaming uses action-block fallback
+                tools: [], // explicitly disable — cloud streaming uses action-block fallback
               })) {
                 if (signal?.aborted) break;
                 if (isHeavyTier) {
@@ -2039,7 +2039,7 @@ export class AgentController {
                 fallbackErr
               );
               const msg = fallbackErr?.message ?? String(fallbackErr);
-              yield `\n\n*Cloud fallback failed: ${msg}. Check your ${providerName === 'gemini' ? 'Google Gemini' : 'OpenRouter'} API key and model in Settings ? AI.*`;
+              yield `\n\n*Cloud fallback failed: ${msg}. Check your ${providerName === 'gemini' ? 'Google Gemini' : 'OpenRouter'} API key and model in Settings → AI.*`;
             }
           }
         }
@@ -2089,14 +2089,14 @@ export class AgentController {
       /response timed out|model may be overloaded|error processing|timeout|connection refused|model is busy|failed to generate/i.test(
         fullContent.toLowerCase()
       ) ||
-      /svari� t�mam�rk|l�kan kann a� vera yfirh�la�|villa vi� vinnslu/i.test(
+      /svarið tímamörk|líkan kann að vera yfirhálað|villa við vinnslu/i.test(
         fullContent.toLowerCase()
       ); // Icelandic patterns
     const shouldRetryWithCloud = isOllamaError && canFallback && !_usedFallback;
 
     if (shouldRetryWithCloud) {
       console.log(
-        '[AgentController] Ollama returned error message � checking aiProvider for fallback behavior'
+        '[AgentController] Ollama returned error message — checking aiProvider for fallback behavior'
       );
       fullContent = '';
       heldTail = '';
@@ -2106,22 +2106,22 @@ export class AgentController {
       if (aiProvider === 'ollama') {
         // Strictly local mode: check if cloud is configured before asking consent
         if (!useCloudConfigured) {
-          yield '\n\n?? *The local AI model returned an error.* Try:\n\n' +
+          yield '\n\n⚠️ *The local AI model returned an error.* Try:\n\n' +
             '1. Restart Ollama/llama-server from the terminal\n' +
             '2. Use a shorter message\n' +
-            '3. Add an OpenRouter API key in Settings ? AI for cloud fallback\n';
+            '3. Add an OpenRouter API key in Settings → AI for cloud fallback\n';
         } else {
           yield '\n\n__CLOUD_CONSENT_REQUIRED__';
         }
       } else {
         // Hybrid / OpenRouter mode: auto-fallback seamlessly
-        yield '\n\n*(Local model timed out � switching to cloud...)*\n\n';
+        yield '\n\n*(Local model timed out — switching to cloud...)*\n\n';
         try {
           const orMessages = buildCloudMessages(chatMessages, isHeavyTier);
           const _deepNumPredict3 = useAiSettingsStore.getState().deepNumPredict ?? 4000;
           for await (const chunk of cloudService.streamChat(orMessages, {
             maxTokens: isHeavyTier ? _deepNumPredict3 * 2 : 4096,
-            tools: [], // explicitly disable � cloud streaming uses action-block fallback
+            tools: [], // explicitly disable — cloud streaming uses action-block fallback
           })) {
             if (signal?.aborted) break;
             if (isHeavyTier) {
@@ -2137,7 +2137,7 @@ export class AgentController {
             fallbackErr
           );
           const msg = fallbackErr?.message ?? String(fallbackErr);
-          yield `\n\n*Cloud fallback failed: ${msg}. Check your ${providerName === 'gemini' ? 'Google Gemini' : 'OpenRouter'} API key and model in Settings ? AI.*`;
+          yield `\n\n*Cloud fallback failed: ${msg}. Check your ${providerName === 'gemini' ? 'Google Gemini' : 'OpenRouter'} API key and model in Settings → AI.*`;
         }
       }
 
@@ -2152,7 +2152,7 @@ export class AgentController {
     const lastTail = flushHeldTail();
     if (lastTail) yield lastTail;
 
-    // Tool call resolution � native tool calls take priority over action block parsing.
+    // Tool call resolution — native tool calls take priority over action block parsing.
     // Native calls are reliable (structured JSON from the model's function calling API).
     // Action block parsing is the fallback for cases where native calling wasn't used
     // (e.g., model fell back to text, cloud model doesn't support tools, etc.).
@@ -2300,39 +2300,39 @@ export class AgentController {
           fullContent.indexOf('```action') + 200
         )
       );
-      // Surface the failure � user sees "Done!" but nothing was actually created.
+      // Surface the failure — user sees "Done!" but nothing was actually created.
       // A visible nudge prevents silent confusion and gives them a chance to retry.
       const parseFailNotice =
-        '\n\n_(Action could not be completed � please try again or rephrase your request.)_';
+        '\n\n_(Action could not be completed — please try again or rephrase your request.)_';
       yield parseFailNotice;
       fullContent += parseFailNotice;
     }
 
     // FINAL_READINESS_AUDIT.md F-28 (P1, deleted): this used to be a
     // "hallucination recovery" block that scraped the model's OWN PROSE
-    // ("Done � created task �") for a title and a project, then manufactured
-    // and force-executed a create_* tool call from that guess � no valid
+    // ("Done — created task …") for a title and a project, then manufactured
+    // and force-executed a create_* tool call from that guess — no valid
     // tool call from the model was required at all. On the real Qwen3.5-4B,
     // 20 of 30 realistic cross-project create requests produced exactly this
     // shape, and replaying them created 13 tasks in whichever project the
-    // chat happened to have open � not the project the user named � while
+    // chat happened to have open — not the project the user named — while
     // Atlas reported success for the NAMED project. The project came from
     // `context.projectId` (the open page) or a regex match on the word after
     // "for"/"in" in the user's message: both are a guess dressed as a
     // default, the exact pattern this codebase has removed everywhere else
     // (`resolveWriteTarget`'s doc comment, `resolveTargetProject`'s doc
     // comment). And because the manufactured call was never a real parsed
-    // tool call, it was invisible to `appliedTools`/`executedTools` � so
+    // tool call, it was invisible to `appliedTools`/`executedTools` — so
     // `checkTurnClaim` below could not see it either, and no correction ever
     // followed the false "created" confirmation this block yielded itself.
     //
     // The fix is deletion, not a smarter regex or a project check bolted onto
     // the guess: a write must never be synthesised from what the model SAID
-    // it did. "No valid structured tool call ? no mutation." With this block
+    // it did. "No valid structured tool call → no mutation." With this block
     // gone, `limitedToolCalls.length === 0` now falls straight to the
     // no-tool-call branch below, `fullContent` stays the model's own
-    // (unexecuted) prose, and `checkTurnClaim` � which DOES inspect
-    // `appliedTools`/`executedTools` � correctly reports `fabricated` for a
+    // (unexecuted) prose, and `checkTurnClaim` — which DOES inspect
+    // `appliedTools`/`executedTools` — correctly reports `fabricated` for a
     // completed-change claim, `announcedOnly` for an imminent one, or
     // `unattempted` for a listing/non-answer, in every case telling the user
     // "Nothing was changed." Repository-searched for any equivalent path
@@ -2347,14 +2347,14 @@ export class AgentController {
     // Stage 2G: once the user has cancelled this turn, a tool call parsed from
     // whatever text DID arrive before the stream loop broke must not execute.
     // The streaming loops above already check `signal?.aborted` per chunk, but
-    // that only stops MORE content accumulating � it does nothing once a
+    // that only stops MORE content accumulating — it does nothing once a
     // complete, valid action block already landed in `fullContent` and the
     // user clicks Stop while trailing prose is still streaming. Nothing
     // between there and here re-checked abort, so the write proceeded anyway.
     // Checked once, here, rather than per-call: the user cancelled the WHOLE
     // turn, not individual actions within it.
     if (signal?.aborted && limitedToolCalls.length > 0) {
-      console.log('[AgentController] Turn aborted before tool execution � skipping all tool calls');
+      console.log('[AgentController] Turn aborted before tool execution — skipping all tool calls');
     }
 
     if (limitedToolCalls.length > 0 && !signal?.aborted) {
@@ -2382,17 +2382,17 @@ export class AgentController {
             description,
           });
           confirmParts.push(
-            `Just to confirm � should I ${description.toLowerCase()}? Say yes to proceed.`
+            `Just to confirm — should I ${description.toLowerCase()}? Say yes to proceed.`
           );
           console.log(
-            `[AgentController] DELETE action "${actionKey}" intercepted � proposing instead of executing.`
+            `[AgentController] DELETE action "${actionKey}" intercepted — proposing instead of executing.`
           );
           continue;
         }
 
         // SANDBOX mode: block ALL write operations (create/update/delete/send).
-        // toolExecutor.execute() now enforces this centrally too � every path
-        // reaches it, not just this one � but checking here first skips the
+        // toolExecutor.execute() now enforces this centrally too — every path
+        // reaches it, not just this one — but checking here first skips the
         // call entirely and keeps the nicer per-tool chat message. Shared
         // predicate (isWriteOperationName) so the two can no longer drift the
         // way this list and executionLayer.ts's had: that copy covered only
@@ -2400,7 +2400,7 @@ export class AgentController {
         // loop was never actually blocked by sandbox mode.
         if (aiTrustLevel === 'sandbox' && isWriteOperationName(toolCall.name)) {
           confirmParts.push(
-            `?? Sandbox mode: "${toolCall.name}" is a write operation and is blocked. Switch to Supervised or Autonomous mode in Settings to allow AI modifications.`
+            `🔒 Sandbox mode: "${toolCall.name}" is a write operation and is blocked. Switch to Supervised or Autonomous mode in Settings to allow AI modifications.`
           );
           console.log(`[AgentController] SANDBOX: Blocked write operation "${toolCall.name}"`);
           continue;
@@ -2415,7 +2415,7 @@ export class AgentController {
           // This was the one call site of five that omitted projectId. Proven
           // live: with two projects open, a create with no projectId in the
           // model's own args landed in whichever project was touched last,
-          // not the one the user had open � because THIS is the path a normal
+          // not the one the user had open — because THIS is the path a normal
           // "create a task" chat turn actually runs through.
           const toolResult = await toolExecutor.execute(toolCallObj, {
             rawUserMessage: message,
@@ -2458,7 +2458,7 @@ export class AgentController {
         } catch (toolError) {
           console.error(`[AgentController] Tool ${toolCall.name} failed:`, toolError);
           confirmParts.push(
-            `(Couldn't complete ${toolCall.name} � ${toolError instanceof Error ? toolError.message : String(toolError)})`
+            `(Couldn't complete ${toolCall.name} — ${toolError instanceof Error ? toolError.message : String(toolError)})`
           );
         }
       }
@@ -2466,17 +2466,17 @@ export class AgentController {
       const confirmText =
         limitedToolCalls.length === 1 ? `\n\n${confirmParts[0]}` : `\n\n${confirmParts.join('\n')}`;
       yield confirmText;
-      // Never show preamble text before tool results � the confirmation is the complete response
+      // Never show preamble text before tool results — the confirmation is the complete response
       fullContent = confirmText.trim();
 
-      // -- PHASE 3: ITERATIVE TOOL LOOP ------------------------------
+      // ── PHASE 3: ITERATIVE TOOL LOOP ──────────────────────────────
       // If the model called tools that return IDs or lists, give it a chance
-      // to follow up (e.g., "list tasks ? update one of them").
+      // to follow up (e.g., "list tasks → update one of them").
       //
       // v3.67.0: the loop is also the "a failed first search is NOT the end of
       // the turn" half of the assistant loop. A tool that reports STRUCTURED
       // insufficiency (`metadata.insufficientEvidence`) gets one bounded chance
-      // to broaden or to say honestly what was covered � the model never has to
+      // to broaden or to say honestly what was covered — the model never has to
       // infer whether its own search was complete from prose.
       const MAX_TOOL_ITERATIONS = 3;
       const LOOP_TIME_BUDGET_MS = 90_000;
@@ -2497,7 +2497,7 @@ export class AgentController {
           (tc) => tc.name.startsWith('list_') || tc.name.startsWith('get_project')
         );
         // v3.67.0: the EVIDENCE-RETURNING reads join the trigger set. A search
-        // that FOUND the message has not answered anything yet � the turn still
+        // that FOUND the message has not answered anything yet — the turn still
         // owes the user a synthesis, and without this the reply was the raw
         // tool block (measured in the live acceptance). The loop is bounded
         // (3 iterations, 90 s) and its prompt now says to answer in prose.
@@ -2516,13 +2516,13 @@ export class AgentController {
         // The STRUCTURED sufficiency signal from a retrieval tool. Prose is not
         // evidence, and a tool name prefix is not a search: `search_communications`
         // never starts with `list_`, so before this a search that found nothing
-        // never even entered the loop � which is exactly the live failure.
+        // never even entered the loop — which is exactly the live failure.
         const insufficientEvidence = executedToolCalls.some(
           (tc) => (tc.resultMetadata as Record<string, unknown> | undefined)?.insufficientEvidence === true
         );
 
         // Iterate after a read (the user might act on the results, or the
-        // results need composing into an answer). Never after a create/update �
+        // results need composing into an answer). Never after a create/update —
         // those are terminal actions.
         const retrievalNeedsFollowUp = hasListResult || hasEvidenceRead || insufficientEvidence;
         if (!retrievalNeedsFollowUp || hasCreateResult) break;
@@ -2532,7 +2532,7 @@ export class AgentController {
 
         // Build a follow-up prompt asking the model what to do with the results
         const followUpPrompt = `Based on the results above, answer the user's question in your own words. If a further action is genuinely needed, use the appropriate tool; otherwise reply with a brief summary.
-Do NOT paste or repeat the tool result blocks � quote at most the one excerpt you rely on, then say what it means.
+Do NOT paste or repeat the tool result blocks — quote at most the one excerpt you rely on, then say what it means.
 ${
   insufficientEvidence
     ? `
@@ -2548,7 +2548,7 @@ ${toolResultsForLoop.join('\n')}
 User's original request: "${message}"`;
 
         try {
-          // -- The follow-up must know which tools exist ------------------
+          // ── The follow-up must know which tools exist ──────────────────
           //
           // This used `buildAtlasAgentPrompt`, which is ATLAS_IDENTITY plus a
           // one-line role and carries NO tool catalogue and no schemas. So the
@@ -2557,15 +2557,15 @@ User's original request: "${message}"`;
           // in prose, `parseToolCalls` would find nothing, and the prose became
           // the final answer.
           //
-          // Reported live: asked "Loka�u RFI � �trekun: Breytingar � samningi -
+          // Reported live: asked "Lokaðu RFI — Ítrekun: Breytingar á samningi -
           // JAR og BUR", Atlas ran `list_rfis`, then replied "I will now close
-          // the RFI with ID 5304ff6a-� titled �" � and closed nothing. The
+          // the RFI with ID 5304ff6a-… titled …" — and closed nothing. The
           // sentence was not a lie (it is future tense, so the claim guard
           // correctly let it pass); it was an intention the turn had no means
           // of carrying out.
           //
-          // Reusing the TURN's own system prompt costs nothing to build � it
-          // already exists � and carries the catalogue exactly as narrowed for
+          // Reusing the TURN's own system prompt costs nothing to build — it
+          // already exists — and carries the catalogue exactly as narrowed for
           // this turn, including the write-kind constraint. So the follow-up
           // sees `update_rfi` and cannot see `create_rfi`, which is the whole
           // point of narrowing it in the first place.
@@ -2573,20 +2573,20 @@ User's original request: "${message}"`;
 
           // ...and it runs on the SAME model the turn was routed to. This was
           // hardcoded to `ollamaService`, so a cloud turn silently handed its
-          // follow-up to the 4B � the slowest, weakest model in the system, for
+          // follow-up to the 4B — the slowest, weakest model in the system, for
           // the step that actually performs the write.
           let followUpRaw: string;
           if (useCloud) {
-            // tools: [] � every other cloud call in this file passes this
+            // tools: [] — every other cloud call in this file passes this
             // explicitly, and this one was the exception. (Since 3.68.0 an
             // omitted `tools` means none; before that, openRouterService.chat()
             // defaulted it to a stale, hand-written 6-tool legacy list (createOpenRouterTools:
             // create_task/create_note/create_event/update_task/delete_task/
-            // show_result � predating toolSchemas.ts, carrying no write-kind
+            // show_result — predating toolSchemas.ts, carrying no write-kind
             // constraint and no relation to what THIS follow-up needs). This
             // caller never reads `.toolCalls` either, so a model that picked
-            // a native call instead of text � e.g. offered delete_task while
-            // trying to close an RFI � produced an EMPTY response and the
+            // a native call instead of text — e.g. offered delete_task while
+            // trying to close an RFI — produced an EMPTY response and the
             // follow-up silently gave up, exactly the `unattempted` shape
             // claimCheck exists to catch downstream. Forcing text keeps it on
             // the ONE dispatch channel this loop actually understands: the
@@ -2630,7 +2630,7 @@ User's original request: "${message}"`;
           }>;
 
           if (followUpToolCalls.length === 0) {
-            // No more tools � the model summarized the results
+            // No more tools — the model summarized the results
             const summary = this.extractPrefixBeforeFirstAction(followUpContent);
             if (summary && summary.length > 5) {
               yield `\n\n${summary}`;
@@ -2656,7 +2656,7 @@ User's original request: "${message}"`;
                 description,
               });
               followUpConfirmParts.push(
-                `Just to confirm � should I ${description.toLowerCase()}? Say yes to proceed.`
+                `Just to confirm — should I ${description.toLowerCase()}? Say yes to proceed.`
               );
               continue;
             }
@@ -2686,7 +2686,7 @@ User's original request: "${message}"`;
               });
               // The main path records `appliedTools` from `wasApplied()`; this
               // loop did not, so a write that genuinely applied while answering
-              // a follow-up was invisible to `checkTurnClaim` � which could then
+              // a follow-up was invisible to `checkTurnClaim` — which could then
               // report a REAL change as fabricated/unapplied. The loop runs after
               // every evidence read now, so that path is common, not exotic.
               this.recordAppliedOutcome(toolCall.name, toolCall.args, toolResult.content || '', toolResult.metadata, {
@@ -2712,7 +2712,7 @@ User's original request: "${message}"`;
             } catch (toolError) {
               console.error(`[AgentController] Follow-up tool ${toolCall.name} failed:`, toolError);
               followUpConfirmParts.push(
-                `(Couldn't complete ${toolCall.name} � ${toolError instanceof Error ? toolError.message : String(toolError)})`
+                `(Couldn't complete ${toolCall.name} — ${toolError instanceof Error ? toolError.message : String(toolError)})`
               );
             }
           }
@@ -2724,7 +2724,7 @@ User's original request: "${message}"`;
             toolResultsForLoop.push(...followUpConfirmParts);
           }
         } catch (loopError) {
-          // `console.warn` alone is a silent outcome � the user never opens it.
+          // `console.warn` alone is a silent outcome — the user never opens it.
           // This is the step that performs the write, so a failure here is the
           // difference between "done" and "nothing happened".
           appWarn('[Atlas]', 'Tool follow-up failed', {
@@ -2735,9 +2735,9 @@ User's original request: "${message}"`;
           break; // Don't block on loop errors
         }
       }
-      // -- END TOOL LOOP -----------------------------------------------
+      // ── END TOOL LOOP ───────────────────────────────────────────────
     } else {
-      // No tool call � extract prefix before any action block (should be none)
+      // No tool call — extract prefix before any action block (should be none)
       strippedContent = this.extractPrefixBeforeFirstAction(fullContent);
       fullContent = strippedContent;
     }
@@ -2770,15 +2770,15 @@ User's original request: "${message}"`;
           undefined,
           useCloud ? 'cloud' : 'local'
         );
-        yield '\n? Analysis complete � results shown in results panel.';
-        fullContent = '? Analysis complete � results shown in results panel.';
+        yield '\n✓ Analysis complete — results shown in results panel.';
+        fullContent = '✓ Analysis complete — results shown in results panel.';
       }
     }
 
-    // -- Did Atlas CLAIM a change it never made? ------------------------------
+    // ── Did Atlas CLAIM a change it never made? ──────────────────────────────
     //
-    // Reported live: asked to close a real RFI, Atlas answered "Done � updated
-    // RFI #1024 (subject: �, status changed to closed, response recorded as �)".
+    // Reported live: asked to close a real RFI, Atlas answered "Done — updated
+    // RFI #1024 (subject: …, status changed to closed, response recorded as …)".
     // No RFI #1024 exists, no row carries that subject, no response was written,
     // and the real row stayed `under_review`. **No tool was called at all.**
     //
@@ -2789,8 +2789,8 @@ User's original request: "${message}"`;
     //
     // 3.69.0: the check is ANSWER-centred, not turn-centred. It inspects every
     // answer for material change claims (`atlasRuntime/claims.ts`) regardless of
-    // how the user's turn was classified � "Hva� ger�ist me� RFI-031?" is a read
-    // turn, and a model answering "�g loka�i henni" is still claiming a change
+    // how the user's turn was classified — "Hvað gerðist með RFI-031?" is a read
+    // turn, and a model answering "Ég lokaði henni" is still claiming a change
     // that never happened. Evidence is what settles it: this turn's applied
     // writes, the writes earlier in THIS conversation (persisted on assistant
     // messages as `appliedWrites`), and the Activity ledger the turn consulted.
@@ -2806,7 +2806,7 @@ User's original request: "${message}"`;
     const answerWithoutCorrection = fullContent;
     const correctionNotes: string[] = [];
 
-    // "I will now close the RFI with ID �" � an intention the turn never carried
+    // "I will now close the RFI with ID …" — an intention the turn never carried
     // out. Not a lie, so it is not treated as one, but the user must not be left
     // believing something is still in progress after the turn has ended.
     if (claim.announcedOnly) {
@@ -2823,9 +2823,9 @@ User's original request: "${message}"`;
     }
 
     // The turn was asked to change something, showed a listing instead, and
-    // never said so. Reported live: "Loka�u RFI � �trekun: �" answered with 33
+    // never said so. Reported live: "Lokaðu RFI — Ítrekun: …" answered with 33
     // rows and nothing else, because every exit from the follow-up loop above
-    // is silent � an empty follow-up, an unparseable one, a short summary, or
+    // is silent — an empty follow-up, an unparseable one, a short summary, or
     // an exception that only reached `console.warn`. Guarding the OUTCOME here
     // catches all of them, and the next one nobody has hit yet.
     if (claim.unattempted) {
@@ -2852,7 +2852,7 @@ User's original request: "${message}"`;
         applied: appliedTools,
       });
 
-      // On hybrid, the right response is not just to apologise � it is to give
+      // On hybrid, the right response is not just to apologise — it is to give
       // the work to a model that can finish it. This is the escalation
       // `shouldEscalateAfterLocal` was written for and, until now, never wired to.
       const escalation = shouldEscalateAfterLocal({
@@ -2866,12 +2866,12 @@ User's original request: "${message}"`;
       if (escalation.escalate) {
         const retry =
           turnIntent.language === 'is'
-            ? '\n\n(Reyni aftur � sk�jam�delinu.)'
+            ? '\n\n(Reyni aftur á skýjamódelinu.)'
             : '\n\n(Retrying on the cloud model.)';
         yield notice + retry;
         fullContent += notice + retry;
         correctionNotes.push(notice + retry);
-        appLog('[Atlas]', `Escalating after fabricated claim � ${escalation.reason}`);
+        appLog('[Atlas]', `Escalating after fabricated claim — ${escalation.reason}`);
       } else {
         yield notice;
         fullContent += notice;
@@ -2892,8 +2892,8 @@ User's original request: "${message}"`;
         model: chatModel,
         tier: isHeavyTier ? 'heavy' : 'foreground',
         // App-generated verified confirmations. These exist ONLY on this channel
-        // � a model cannot write to response metadata � which is what makes the
-        // styled "? Task created � X" line unforgeable.
+        // — a model cannot write to response metadata — which is what makes the
+        // styled "✓ Task created — X" line unforgeable.
         ...(verifiedConfirmations.length ? { verifiedConfirmations } : {}),
         // What the app verified, so a later turn can check a claim against it.
         ...(appliedWrites.length ? { appliedWrites } : {}),
@@ -2911,7 +2911,7 @@ User's original request: "${message}"`;
 
     // "Since we last spoke" advances on DELIVERY: this answer to a briefing
     // question has reached the user, so the items its situation block showed are
-    // now told. Never on an aborted or empty turn � an unseen item must not be
+    // now told. Never on an aborted or empty turn — an unseen item must not be
     // swallowed by an answer nobody read.
     if (!signal?.aborted && fullContent.trim() && isBriefingRequest(message)) {
       void commitDeliveredBriefing().catch((e) =>
@@ -2960,14 +2960,14 @@ User's original request: "${message}"`;
   }
 
   /**
-   * Record what the app just VERIFIED � never what the model said.
+   * Record what the app just VERIFIED — never what the model said.
    *
    * Called at every tool-execution site in the turn, after `wasApplied()`:
-   *   � `appliedTools` � the name, for the claim check's existing evidence path;
-   *   � `appliedWrites` � the name plus the call's own references, persisted on
+   *   • `appliedTools` — the name, for the claim check's existing evidence path;
+   *   • `appliedWrites` — the name plus the call's own references, persisted on
    *     the assistant message so a LATER turn's "yes, I updated RFI-031" can be
    *     checked against what actually happened;
-   *   � `verifiedConfirmations` � the app-generated "? Task created � X" line,
+   *   • `verifiedConfirmations` — the app-generated "✓ Task created — X" line,
    *     which travels on the response metadata channel a model cannot write to.
    *
    * A refusal produces none of the three: its own message already ends with the
@@ -3002,7 +3002,7 @@ User's original request: "${message}"`;
    *
    * Persisted on the assistant messages that performed them (`appliedWrites` in
    * the response metadata), so the answer to "did you update RFI-031?" is
-   * checked against what the app recorded � including across a restart, because
+   * checked against what the app recorded — including across a restart, because
    * the whole entry survives in `ai_conversations.messages`.
    */
   private conversationAppliedWrites(history: AgentContext['history']): AppliedWriteRecord[] {
@@ -3030,7 +3030,7 @@ User's original request: "${message}"`;
   ): Promise<AgentResponse> {
     // Stage 2G: this is the write path for BOTH the "Direct CRUD" no-LLM fast
     // path and a confirmed pending-delete proposal (processMessageStream's two
-    // real callers, both mutations) � same abort invariant as the main
+    // real callers, both mutations) — same abort invariant as the main
     // streaming tool loop: a cancelled turn must not still execute a write.
     if (signal?.aborted) {
       return {
@@ -3083,7 +3083,7 @@ User's original request: "${message}"`;
       }
     }
 
-    // Resolve tool name from ROUTE_REGISTRY � single source of truth.
+    // Resolve tool name from ROUTE_REGISTRY — single source of truth.
     // Use a shallow copy so corrections never mutate the singleton.
     let routeConfig = ROUTE_REGISTRY[action] ? { ...ROUTE_REGISTRY[action] } : undefined;
     const toolName = routeConfig?.tool;
@@ -3109,7 +3109,7 @@ User's original request: "${message}"`;
     }
 
     if (!routeConfig?.tool) {
-      // Unknown action � fall back to intelligent chat using the rich assistant prompt
+      // Unknown action — fall back to intelligent chat using the rich assistant prompt
       const routingCtx = await this.getRoutingContext(context.projectId);
       const { aiProvider } = useAiSettingsStore.getState();
       const policy = getModePolicy(aiProvider, false);
@@ -3205,7 +3205,7 @@ User's original request: "${message}"`;
     };
 
     // A deterministic write obeys the same turn authority as a model-issued one.
-    // Reads skip the extra `project:list` � nothing about them can be mis-scoped.
+    // Reads skip the extra `project:list` — nothing about them can be mis-scoped.
     const authority = isWriteOperationName(toolCall.name)
       ? await this.deriveTurnWriteAuthority(userInput)
       : null;
@@ -3237,7 +3237,7 @@ User's original request: "${message}"`;
       const resultText = toolResult.content || '';
       const content = this.buildNaturalConfirmation(action, parameters, resultText, toolResult.metadata);
       // A deterministic write is still an app-verified change, so it earns the
-      // same typed confirmation as a model-issued one � otherwise "Streamlined
+      // same typed confirmation as a model-issued one — otherwise "Streamlined
       // creation" would be the only path whose writes the UI cannot mark as
       // verified, and the user could not tell them apart from prose.
       const sink = {
@@ -3263,7 +3263,7 @@ User's original request: "${message}"`;
       console.error('[AgentController] Tool execution failed:', toolError);
       const errDetail = toolError instanceof Error ? toolError.message : String(toolError);
       const response: AgentResponse = {
-        content: `I couldn't complete that � ${errDetail}. Let me know if you'd like to try again.`,
+        content: `I couldn't complete that — ${errDetail}. Let me know if you'd like to try again.`,
         agentName: 'Atlas',
         toolCalls: [toolCall],
         metadata: { unifiedClassification: true, toolExecuted: false, error: true },
@@ -3283,10 +3283,10 @@ User's original request: "${message}"`;
     toolResultText: string,
     metadata?: Record<string, any>
   ): string {
-    // A confirmation is composed from the REQUEST � "due ? 2026-09-10" is the
+    // A confirmation is composed from the REQUEST — "due → 2026-09-10" is the
     // date that was asked for, not one that was written. When the tool refused,
     // prepending that sentence reports work that never happened: a re-baseline of
-    // twelve tasks rendered twelve lines of `"task" updated (due ? �)` directly
+    // twelve tasks rendered twelve lines of `"task" updated (due → …)` directly
     // in front of twelve `Nothing was changed.` refusals. The refusal text is
     // already complete and tells the model how to recover, so return it alone.
     if (!wasApplied(toolResultText, metadata)) return toolResultText;
@@ -3295,14 +3295,14 @@ User's original request: "${message}"`;
     switch (action) {
       case 'CREATE_PROJECT': {
         const withNotebook = parameters?.createNotebook ? ' with linked notebook' : '';
-        return `Done � "${name || 'project'}" is live${withNotebook}. ${toolResultText}`.trim();
+        return `Done — "${name || 'project'}" is live${withNotebook}. ${toolResultText}`.trim();
       }
       case 'CREATE_TASK': {
         const details: string[] = [];
         if (parameters?.priority) details.push(`${parameters.priority} priority`);
         if (parameters?.dueDate) details.push(`due ${parameters.dueDate}`);
         if (parameters?.tags?.length) details.push(parameters.tags.join(', '));
-        const detailStr = details.length ? ` (${details.join(' � ')})` : '';
+        const detailStr = details.length ? ` (${details.join(' · ')})` : '';
         return `Task "${name || 'task'}" created${detailStr}. ${toolResultText}`.trim();
       }
       case 'CREATE_EVENT': {
@@ -3328,8 +3328,8 @@ User's original request: "${message}"`;
       case 'AUTONOMOUS_ENABLE':
         return `Autonomous agent enabled. The agent will observe your projects and take proactive actions. ${toolResultText}`.trim();
       // Updates say nothing here on purpose. These handlers already read the
-      // WRITTEN row back � `Updated "St�lvirki og �tveggir" � status todo, due
-      // 30.11.2026` � so composing a second sentence from the request only
+      // WRITTEN row back — `Updated "Stálvirki og útveggir" — status todo, due
+      // 30.11.2026` — so composing a second sentence from the request only
       // repeated it less accurately: the dates were the ones asked for, and with
       // only an id in the call `name` was empty, so every line opened `"task"
       // updated`. Two sentences, one of them a placeholder, for one edit.
@@ -3389,7 +3389,7 @@ User's original request: "${message}"`;
       }
 
       default:
-        // For LIST, UPDATE, etc. � just return the tool result directly (it IS the content)
+        // For LIST, UPDATE, etc. — just return the tool result directly (it IS the content)
         return toolResultText || `Done.`;
     }
   }
@@ -3430,7 +3430,7 @@ User's original request: "${message}"`;
     const navigationIntent = checkNavigationIntent(cleanInput);
     if (navigationIntent) {
       console.log('[AgentController] Navigation intent:', navigationIntent.path);
-      // Dispatch a navigation event � App.tsx listens for this
+      // Dispatch a navigation event — App.tsx listens for this
       window.dispatchEvent(
         new CustomEvent(NAVIGATE_EVENT, { detail: { path: navigationIntent.path } })
       );
@@ -3661,7 +3661,7 @@ User's original request: "${message}"`;
         }
 
         const historyLimit = hasInlineDocCtxCheck ? 2 : 4;
-        // Merge summary into system prompt � multiple system messages cause errors on Gemini/OpenRouter
+        // Merge summary into system prompt — multiple system messages cause errors on Gemini/OpenRouter
         const systemContentCloud = context.historySummary
           ? `${chatSystemPrompt}\n\n[Earlier conversation summary: ${context.historySummary}]`
           : chatSystemPrompt;
@@ -3743,7 +3743,7 @@ User's original request: "${message}"`;
         }
 
         // Build full messages array with conversation history so the model
-        // can reference prior turns � executeChatRequest() loses this.
+        // can reference prior turns — executeChatRequest() loses this.
         const historyLimit = hasInlineDocCtxCheck ? 2 : 4;
         // Merge summary into system prompt (single system message required by Gemini/OpenRouter)
         const systemContentOllama = context.historySummary
@@ -3801,9 +3801,9 @@ User's original request: "${message}"`;
    * which carries the full directive.
    *
    * This used to also hold a 'tool' branch (router.md) and a chat branch that
-   * loaded the pre-Atlas persona from assistant.md. Both were unreachable �
+   * loaded the pre-Atlas persona from assistant.md. Both were unreachable —
    * checkSpecializedTask() only ever returns 'ocr' or 'vision', and it is the
-   * sole caller � so they were dead code advertising a second identity.
+   * sole caller — so they were dead code advertising a second identity.
    */
   private async executeVisionTask(
     input: string,
@@ -3821,7 +3821,7 @@ User's original request: "${message}"`;
 
     const visionSystemPrompt =
       'You are the vision and OCR stage of Atlas, a construction project management assistant. ' +
-      'Extract and describe what you see accurately and completely � drawings, site conditions, ' +
+      'Extract and describe what you see accurately and completely — drawings, site conditions, ' +
       'documents, receipts, signage. Report only what is visible; never infer. Preserve Icelandic ' +
       'text exactly as written.';
     console.log(`[AgentController] Executing ${decision.tier} request via ${decision.model}`);
@@ -3853,9 +3853,9 @@ User's original request: "${message}"`;
     // (ChatInterface) uses a single constant conversationId
     // (MAIN_CHAT_CONVERSATION_ID) for every project page, so this branch
     // never fired on navigation. workingSet's ids carry no project of their
-    // own (`renderWorkingSet` offers them as "already looked up � use this
+    // own (`renderWorkingSet` offers them as "already looked up — use this
     // id directly, do NOT call list_* again"), and an explicit id is
-    // targetResolution's HIGHEST-priority signal � it skips ambiguity
+    // targetResolution's HIGHEST-priority signal — it skips ambiguity
     // checking entirely. So: list Project A's tasks, navigate to Project B,
     // ask to update a same-named task there, and a stale Project-A id
     // offered as "already looked up" could be written to directly, in the
@@ -3890,7 +3890,7 @@ User's original request: "${message}"`;
         context.historySummary = saved.historySummary;
       }
     } catch (e) {
-      // No saved context, start fresh � try localStorage fallback
+      // No saved context, start fresh — try localStorage fallback
       const saved = localStorage.getItem(`conversation_${conversationId}`);
       if (saved) {
         try {
@@ -3945,8 +3945,8 @@ User's original request: "${message}"`;
     // Think blocks inflate context on every subsequent turn and degrade model quality.
     let historyContent = this.stripThinkBlocks(response.content);
     historyContent = this.stripToolCallBlock(historyContent);
-    // Trim very long responses � the model doesn't need its own verbatim output.
-    // IMPORTANT: Never trim tool confirmations ("Done �", "created", "logged") � these
+    // Trim very long responses — the model doesn't need its own verbatim output.
+    // IMPORTANT: Never trim tool confirmations ("Done —", "created", "logged") — these
     // prevent hallucination on the next turn by showing the model what was already done.
     const { aiProvider: _trimProvider } = useAiSettingsStore.getState();
     const trimCloudSvc = getCloudServiceWithFallback();
@@ -3955,22 +3955,22 @@ User's original request: "${message}"`;
     const trimPolicy = getModePolicy(_trimProvider, trimUseCloud);
     const MAX_RESPONSE_CHARS = trimPolicy.mode === 'local' ? 1200 : 2000;
     const isToolConfirmation =
-      /done\s*[��-]/i.test(historyContent) ||
+      /done\s*[—–-]/i.test(historyContent) ||
       /(?:created|logged|updated|saved|added)\s+(?:transmittal|task|event|note|rfi|risk|submittal|change\s+order)/i.test(historyContent);
     if (!isToolConfirmation && historyContent.length > MAX_RESPONSE_CHARS) {
-      historyContent = historyContent.slice(0, MAX_RESPONSE_CHARS) + '�';
+      historyContent = historyContent.slice(0, MAX_RESPONSE_CHARS) + '…';
     } else if (isToolConfirmation && historyContent.length > MAX_RESPONSE_CHARS * 2) {
-      // Allow up to 2� limit for confirmations, but still cap extreme cases
-      historyContent = historyContent.slice(0, MAX_RESPONSE_CHARS * 2) + '�';
+      // Allow up to 2× limit for confirmations, but still cap extreme cases
+      historyContent = historyContent.slice(0, MAX_RESPONSE_CHARS * 2) + '…';
     }
 
-    // An empty assistant turn is not a turn � do not record one.
+    // An empty assistant turn is not a turn — do not record one.
     //
     // `getContext` already drops empty messages when it reloads a conversation,
     // so this was never a correctness bug: an empty answer could not be replayed
     // to the provider on the next turn. What it was is SILENT. A turn that
     // produced nothing was persisted as `content: ''`, filtered back out on the
-    // next read, and left no trace anywhere that it had happened � while it also
+    // next read, and left no trace anywhere that it had happened — while it also
     // consumed one of `maxHistoryTurns`' slots on the way through.
     //
     // The `appWarn` is the point. Four empty answers in a row (the RFI-close
@@ -3983,7 +3983,7 @@ User's original request: "${message}"`;
     // -- Typed history (3.69.0) ---------------------------------------------
     //
     // A claim correction must NOT become the model's own prose next turn: a
-    // model reading its own "?? Correction: nothing was changed" treats it as an
+    // model reading its own "⚠️ Correction: nothing was changed" treats it as an
     // outstanding task and re-runs work on a turn about something else. So the
     // assistant entry keeps the answer WITHOUT the correction
     // (`answerWithoutCorrection`), the correction is stored as its own entry
@@ -4033,7 +4033,7 @@ User's original request: "${message}"`;
       });
     }
 
-    // Conversation length management � use policy-driven maxHistoryTurns.
+    // Conversation length management — use policy-driven maxHistoryTurns.
     // Each turn = 1 user message + 1 assistant message = 2 history entries.
     const { aiProvider, compressionThreshold, keepRecentMessages } = useAiSettingsStore.getState();
     const histCloudSvc = getCloudServiceWithFallback();
@@ -4042,7 +4042,7 @@ User's original request: "${message}"`;
     const histPolicy = getModePolicy(aiProvider, histUseCloud);
     // maxHistoryTurns drives everything: local=6 turns, hybrid=6, cloud=10
     const maxTurns = histPolicy.maxHistoryTurns; // from models.ts
-    const MAX_HISTORY_MESSAGES = compressionThreshold ?? maxTurns * 2; // turns � 2 entries each
+    const MAX_HISTORY_MESSAGES = compressionThreshold ?? maxTurns * 2; // turns × 2 entries each
     // Keep recent: for local use sliding window of all turns; cloud compresses to last 8 entries
     const KEEP_RECENT_MESSAGES = keepRecentMessages ?? (histPolicy.mode === 'local' ? maxTurns * 2 : 8);
     if (context.history.length > MAX_HISTORY_MESSAGES) {
@@ -4057,7 +4057,7 @@ User's original request: "${message}"`;
    * Keeps the last N messages intact so recent context is verbatim.
    * The summary is prepended as a system note in subsequent message builds.
    *
-   * Uses the FOREGROUND model (the local main model) � it runs post-response while the user reads
+   * Uses the FOREGROUND model (the local main model) — it runs post-response while the user reads
    * the reply, so speed matters. 4b produces adequate fact-dense summaries for this use.
    * The heavy model is reserved for synthesis tasks that the user explicitly initiates.
    *
@@ -4110,7 +4110,7 @@ User's original request: "${message}"`;
       ? `Previous summary: ${context.historySummary}\n\n`
       : '';
 
-    // Use foreground model (the local main model) for history compression � it runs post-response
+    // Use foreground model (the local main model) for history compression — it runs post-response
     // while the user reads the reply. Foreground is fast enough for summaries and is
     // always resident. Using heavy model here would evict it unnecessarily.
     const { foregroundModel: _comprFm } = useAiSettingsStore.getState();
@@ -4125,14 +4125,14 @@ User's original request: "${message}"`;
       // Use cloud service if configured for cloud mode, otherwise use Ollama
       if (comprUseCloud && comprCloudSvc.isConfigured()) {
         const prompt = `${existingSummary}Conversation to summarize:\n${historyText}`;
-        const systemPrompt = `Write a structured memory summary of this conversation in under ${summaryWordLimit} words. Format:\n- Working on: [project/task context]\n- Key facts: [names, IDs, dates mentioned]\n- Decisions made: [what was created, updated, or decided]\n- Open items: [anything unresolved or pending]\nBe factual and dense � omit filler words. This will be injected as context for the next request.`;
+        const systemPrompt = `Write a structured memory summary of this conversation in under ${summaryWordLimit} words. Format:\n- Working on: [project/task context]\n- Key facts: [names, IDs, dates mentioned]\n- Decisions made: [what was created, updated, or decided]\n- Open items: [anything unresolved or pending]\nBe factual and dense — omit filler words. This will be injected as context for the next request.`;
         const cloudResult = await comprCloudSvc.chat(prompt, systemPrompt);
         summaryText = cloudResult.response.trim();
       } else {
         // Fall back to Ollama for local/hybrid when cloud unavailable
         const result = await ollamaService.executeChatRequest(
           `${existingSummary}Conversation to summarize:\n${historyText}`,
-          `Write a structured memory summary of this conversation in under ${summaryWordLimit} words. Format:\n- Working on: [project/task context]\n- Key facts: [names, IDs, dates mentioned]\n- Decisions made: [what was created, updated, or decided]\n- Open items: [anything unresolved or pending]\nBe factual and dense � omit filler words. This will be injected as context for the next request.`,
+          `Write a structured memory summary of this conversation in under ${summaryWordLimit} words. Format:\n- Working on: [project/task context]\n- Key facts: [names, IDs, dates mentioned]\n- Decisions made: [what was created, updated, or decided]\n- Open items: [anything unresolved or pending]\nBe factual and dense — omit filler words. This will be injected as context for the next request.`,
           undefined,
           compressionModel
         );
@@ -4149,11 +4149,11 @@ User's original request: "${message}"`;
         context.historySummary = truncatedSummary;
         context.history = context.history.slice(-KEEP_RECENT);
         console.log(
-          `[AgentController] History compressed (7b): ${toSummarize.length} msgs ? ${truncatedSummary.length} chars`
+          `[AgentController] History compressed (7b): ${toSummarize.length} msgs → ${truncatedSummary.length} chars`
         );
       }
     } catch (err) {
-      // Summarization failed � fall back to hard truncation rather than losing all context
+      // Summarization failed — fall back to hard truncation rather than losing all context
       console.warn('[AgentController] History summarization failed, truncating:', err);
       context.history = context.history.slice(-KEEP_RECENT);
     }
@@ -4189,7 +4189,7 @@ User's original request: "${message}"`;
   }
 
   /**
-   * Append an assistant message Atlas is sending UNPROMPTED � a proactive
+   * Append an assistant message Atlas is sending UNPROMPTED — a proactive
    * chat-delivered finding or routine narration, not a reply to a request.
    * Everything else that touches `context.history` goes through
    * `processMessageStream`'s request/response cycle; this is the one
@@ -4265,7 +4265,7 @@ User's original request: "${message}"`;
     if (questionMatch) {
       return questionMatch[1].trim();
     }
-    // Check for document context blocks � extract just the user question
+    // Check for document context blocks — extract just the user question
     if (message.includes('--- DOCUMENT:') || message.includes('--- SOURCE:')) {
       // Look for the user question after the last END DOCUMENT block
       const afterDocs = message.split('--- END DOCUMENT ---').pop() || '';
@@ -4429,7 +4429,7 @@ User's original request: "${message}"`;
    */
   // Keyed by the active project, because the snapshot now NAMES it. A 30 s
   // cache that ignored the project would keep serving the previous project's
-  // name after the user navigates � the exact sibling-project grounding bug
+  // name after the user navigates — the exact sibling-project grounding bug
   // this line exists to stop, reintroduced by caching.
   private _contextSnapshotCache: { text: string; ts: number; projectId?: string } | null = null;
 
@@ -4457,7 +4457,7 @@ User's original request: "${message}"`;
       today.setHours(0, 0, 0, 0);
       const todayStart = today.getTime();
       const todayEnd = today.getTime() + 86400000 - 1; // end of day
-      // Use tauriAdapter � window.electron does not exist in Tauri
+      // Use tauriAdapter — window.electron does not exist in Tauri
       const { tauriAdapter } = await import('./tauriAdapter');
       const [projects, tasks, events] = await Promise.all([
         tauriAdapter.invoke<any[]>('project:list', undefined).catch(() => []),
@@ -4474,7 +4474,7 @@ User's original request: "${message}"`;
       ]);
       const projectList = Array.isArray(projects) ? projects : [];
       // A frozen or closed project's open tasks and events do not belong in
-      // the AMBIENT summary Atlas reasons from � otherwise "OVERDUE (3)" keeps
+      // the AMBIENT summary Atlas reasons from — otherwise "OVERDUE (3)" keeps
       // naming work the PM set aside, and Atlas keeps raising it unprompted.
       // Unless it is the project being looked at: then it is read on purpose.
       // The project stays LISTED (with its state), so a question about it can
@@ -4495,22 +4495,22 @@ User's original request: "${message}"`;
       let snapshot = '';
 
       // The active project goes FIRST and by name. Without it the cloud path
-      // had no way to answer "which project am I looking at" � see
+      // had no way to answer "which project am I looking at" — see
       // `activeProjectLine`.
       snapshot += activeProjectLine(projectList, activeProjectId);
 
-      // Projects � show name + ID + status for up to 8 (ID required for create_task/create_event)
+      // Projects — show name + ID + status for up to 8 (ID required for create_task/create_event)
       if (projectList.length > 0) {
         const shown = projectList
           .slice(0, 8)
           .map((p: any) => {
             let entry = `"${p.name}" (id:${p.id}) [${p.status}]`;
-            if (isParkedProject(p)) entry += ` [${lifecycleOf(p).toUpperCase()} � not managed; its tasks are not listed below]`;
+            if (isParkedProject(p)) entry += ` [${lifecycleOf(p).toUpperCase()} — not managed; its tasks are not listed below]`;
             if (p.id === activeProjectId) entry += ' [ACTIVE]';
             // Include attached folder path if present
             const attachedFolder = p.metadata?.attachedFolder;
             if (attachedFolder) {
-              entry += ` ??${attachedFolder}`;
+              entry += ` 📁${attachedFolder}`;
             }
             return entry;
           })
@@ -4520,7 +4520,7 @@ User's original request: "${message}"`;
         snapshot += 'No projects yet.\n';
       }
 
-      // Tasks � open only, with ALL titles so the AI can avoid creating duplicates
+      // Tasks — open only, with ALL titles so the AI can avoid creating duplicates
       const openTasks = taskList.filter((t: any) => isOpenTask(t));
       if (openTasks.length > 0) {
         const overdue = openTasks.filter(
@@ -4557,9 +4557,9 @@ User's original request: "${message}"`;
               // The id belongs here. This snapshot carries every open task's
               // title, status, priority and due date, which is enough for Atlas
               // to ANALYSE and answer "why are these dates outdated" without
-              // calling list_tasks � and then it has no id to act with. Asked to
+              // calling list_tasks — and then it has no id to act with. Asked to
               // re-baseline, it derived one from the only id in sight, the
-              // project's: "64517cf7-�-1", "-2", "-3". Every write refused.
+              // project's: "64517cf7-…-1", "-2", "-3". Every write refused.
               // Data that supports reasoning but not action is a trap.
               let entry = `"${t.title}"(id:${t.id})[${t.status}]`;
               if (t.priority === 'urgent' || t.priority === 'high') entry += `(${t.priority})`;
@@ -4606,7 +4606,7 @@ User's original request: "${message}"`;
       const todayStart = todayMidnight.getTime();
       const todayEnd = todayStart + 86_400_000 - 1;
 
-      // Use tauriAdapter � window.electron does not exist in Tauri
+      // Use tauriAdapter — window.electron does not exist in Tauri
       const { tauriAdapter } = await import('./tauriAdapter');
       const [projects, tasks, events] = await Promise.all([
         tauriAdapter.invoke<any[]>('project:list', undefined).catch(() => []),
@@ -4635,11 +4635,11 @@ User's original request: "${message}"`;
 
       // The active project, stated explicitly and FIRST. The list below names
       // every project, and a bare list is what let Atlas answer "the project I
-      // am looking at" with a sibling project's name � a grounding failure that
+      // am looking at" with a sibling project's name — a grounding failure that
       // is safe (scope protection refuses the write) but wrong in conversation.
       snapshot += activeProjectLine(projectList, projectId);
 
-      // Projects � IDs are required for create_task/create_event linking
+      // Projects — IDs are required for create_task/create_event linking
       if (projectList.length > 0) {
         snapshot += `Projects(${projectList.length}): ${projectList
           .slice(0, 5)
@@ -4648,7 +4648,7 @@ User's original request: "${message}"`;
             if (isParkedProject(p)) entry += `[${lifecycleOf(p).toUpperCase()}]`;
             if (p.id === projectId) entry += '[ACTIVE]';
             const af = p.metadata?.attachedFolder;
-            if (af) entry += `??${af}`;
+            if (af) entry += `📁${af}`;
             return entry;
           })
           .join(', ')}.\n`;
@@ -4662,14 +4662,14 @@ User's original request: "${message}"`;
       );
       const blockedTasks = openTasks.filter((t: any) => t.status === 'blocked');
 
-      // OVERDUE � highest priority signal for PM awareness
+      // OVERDUE — highest priority signal for PM awareness
       if (overdueTasks.length > 0) {
         snapshot += `OVERDUE(${overdueTasks.length}): ${overdueTasks
           .slice(0, 3)
           .map((t: any) => `"${t.title}"`)
           .join(', ')}.\n`;
       }
-      // Blocked tasks � second most urgent PM signal
+      // Blocked tasks — second most urgent PM signal
       if (blockedTasks.length > 0) {
         snapshot += `Blocked(${blockedTasks.length}): ${blockedTasks
           .slice(0, 2)
@@ -4677,7 +4677,7 @@ User's original request: "${message}"`;
           .join(', ')}.\n`;
       }
 
-      // All open task titles for dedup � show grouped by project (current project first)
+      // All open task titles for dedup — show grouped by project (current project first)
       if (openTasks.length > 0) {
         snapshot += `Existing tasks (DO NOT recreate): `;
         const tasksByProject = new Map<string, any[]>();
@@ -4698,8 +4698,8 @@ User's original request: "${message}"`;
           const proj = projectList.find((p: any) => p.id === projId);
           const label = proj ? proj.name : 'No project';
           // Ids only for the project in focus. Elsewhere the list exists for
-          // dedup awareness, and 36 chars � every task would eat the local
-          // budget � but without an id for the CURRENT project Atlas can
+          // dedup awareness, and 36 chars × every task would eat the local
+          // budget — but without an id for the CURRENT project Atlas can
           // describe its tasks and not touch them, which is how it ended up
           // inventing "<projectId>-1".
           const isFocus = projId === projectId;
@@ -4809,7 +4809,7 @@ User's original request: "${message}"`;
     for (const blockMatch of blockMatches) {
       const blockContent = blockMatch[0].replace(/```(?:json|tool|action)?/g, '').trim();
 
-      // Try direct JSON.parse first � avoids regex truncating nested objects like {"args":{"key":"val"}}
+      // Try direct JSON.parse first — avoids regex truncating nested objects like {"args":{"key":"val"}}
       let parsedDirectly = false;
       try {
         const parsed = JSON.parse(blockContent);
@@ -4827,7 +4827,7 @@ User's original request: "${message}"`;
           parsedDirectly = true;
         } else if (parsed && typeof parsed === 'object') {
           const toolName = (parsed as any).name || (parsed as any).tool;
-          // Mark as parsed regardless of whether tool name is valid � avoids
+          // Mark as parsed regardless of whether tool name is valid — avoids
           // redundant regex fallback on well-formed JSON with unknown tool names.
           parsedDirectly = true;
           if (toolName && this.isValidToolName(toolName)) {
@@ -4932,7 +4932,7 @@ User's original request: "${message}"`;
       'summarize_project',
       'get_project_context',
       'analyze_and_create_tasks',
-      // Knowledge base (no create_knowledgebase/link_knowledgebase agent tool �
+      // Knowledge base (no create_knowledgebase/link_knowledgebase agent tool —
       // KB/notebook creation is UI-driven; the agent only links/queries existing ones)
       'link_knowledge_base_to_project',
       'unlink_knowledge_base_from_project',
@@ -4953,7 +4953,7 @@ User's original request: "${message}"`;
       'generate_document',
       'export_project_document',
       'generate_stakeholder_report',
-      // Project artifacts (3.69.0) � durable authored work products.
+      // Project artifacts (3.69.0) — durable authored work products.
       'list_artifacts',
       'read_artifact',
       'create_artifact',
@@ -4989,7 +4989,7 @@ User's original request: "${message}"`;
       'add_bidder',
       'update_bidder',
       'list_procurement',
-      // Design coordination (Samr�ming) register
+      // Design coordination (Samræming) register
       'create_coordination_milestone',
       'create_interface',
       'update_interface',
@@ -4997,8 +4997,8 @@ User's original request: "${message}"`;
       'list_contacts',
       'list_photos',
       'list_finance_rows',
-      // Kostna�ar��tlun. `save_cost_estimate` and `delete_cost_estimate` are
-      // deliberately absent from BOTH this gate and the advertised catalogue �
+      // Kostnaðaráætlun. `save_cost_estimate` and `delete_cost_estimate` are
+      // deliberately absent from BOTH this gate and the advertised catalogue —
       // see the note in toolSchemas.ts. A tool missing from this gate is dropped
       // silently at dispatch, which is the right outcome for those two.
       'list_cost_estimates',
@@ -5025,7 +5025,7 @@ User's original request: "${message}"`;
       'fetch_inbox',
       'log_email',
       // The chat-facing assistant senses: Outlook calendar read, the
-      // deterministic Outlook ? Dagatal sync, the user-invoked communications
+      // deterministic Outlook → Dagatal sync, the user-invoked communications
       // review, and the Activity read.
       'check_calendar',
       'sync_calendar',
@@ -5099,9 +5099,9 @@ User's original request: "${message}"`;
     if (!language || language === 'auto') return '';
     if (language === 'is') {
       return `LANGUAGE RULE (ABSOLUTE PRIORITY):
-The user communicates in Icelandic (�slenska).
+The user communicates in Icelandic (Íslenska).
 You MUST respond entirely in Icelandic.
-Every word of your response � titles, content, explanations � must be in Icelandic.
+Every word of your response — titles, content, explanations — must be in Icelandic.
 DO NOT respond in English or any other language under any circumstances.`;
     }
     if (language === 'en') {
@@ -5113,7 +5113,7 @@ DO NOT respond in English or any other language under any circumstances.`;
   /**
    * Build Atlas's system prompt for a chat turn.
    *
-   * All layering lives in atlasPrompt.ts � this method's only job is to gather
+   * All layering lives in atlasPrompt.ts — this method's only job is to gather
    * the volatile inputs (live workspace snapshot, memories, cross-context) and
    * hand them over. It no longer does string templating, so a renamed token
    * cannot survive as literal `{{...}}` text in the prompt.
@@ -5125,16 +5125,16 @@ DO NOT respond in English or any other language under any circumstances.`;
       documentMode?: boolean;
       userMessage?: string;
       intent?: TurnIntent;
-      /** What this turn may change � see `atlasRuntime/turnPolicy.ts`. */
+      /** What this turn may change — see `atlasRuntime/turnPolicy.ts`. */
       mutationPolicy?: TurnMutationPolicy;
       /**
        * The capability-routing decision for this turn, already rendered
        * (`atlasRuntime/capability.ts`). It tells the model WHAT the request is
-       * for � a durable work product, an edit, a publication � so it does not
+       * for — a durable work product, an edit, a publication — so it does not
        * ask the user which internal page to use.
        */
       capability?: string;
-      /** The conversation id � the scope of the assistant's working memory. */
+      /** The conversation id — the scope of the assistant's working memory. */
       conversationId?: string;
     }
   ): Promise<string> {
@@ -5173,10 +5173,10 @@ DO NOT respond in English or any other language under any circumstances.`;
         crossContext = parts.join('\n');
       }
     } catch {
-      // Shared store is optional � don't block prompt building
+      // Shared store is optional — don't block prompt building
     }
 
-    // Load Atlas memories (top 5 relevant) � silent fail, never blocks prompt building
+    // Load Atlas memories (top 5 relevant) — silent fail, never blocks prompt building
     let memory = '';
     try {
       const memories = await loadRelevantMemories(activeProjectId ?? null, isLocalMode ? 3 : 5);
@@ -5185,10 +5185,10 @@ DO NOT respond in English or any other language under any circumstances.`;
         console.log(`[AgentController] Injecting ${memories.length} atlas memories into prompt`);
       }
     } catch {
-      // Non-fatal � never block the prompt
+      // Non-fatal — never block the prompt
     }
 
-    // The app guide is 2.2 KB � free on cloud, real prefill time on CPU. Local
+    // The app guide is 2.2 KB — free on cloud, real prefill time on CPU. Local
     // only pays for it when the question is actually about using the app.
     const includeAppGuide = isLocalMode
       ? !!(opts?.userMessage && getHelpByKeyword(opts.userMessage))
@@ -5197,8 +5197,8 @@ DO NOT respond in English or any other language under any circumstances.`;
     // Narrow the catalogue to the turn.
     //
     // On local this markdown is the model's entire tool knowledge AND a fixed
-    // ~6,478-char prefill on every message, whether the user said "b��u til
-    // verk��tt" or "hva� segir �tbo�sskjali�". Describing sixty tools to answer
+    // ~6,478-char prefill on every message, whether the user said "búðu til
+    // verkþátt" or "hvað segir útboðsskjalið". Describing sixty tools to answer
     // a question about one is the single largest avoidable cost the 4B pays.
     //
     // `selectTools` is deliberately asymmetric: an unclassifiable turn, a subset
@@ -5206,11 +5206,11 @@ DO NOT respond in English or any other language under any circumstances.`;
     // full catalogue. Starving the model of the one tool it needed is a silent,
     // total failure; a few extra signatures is only slow.
     //
-    // CLOUD must run through this too � not for the budget (schemas are free
+    // CLOUD must run through this too — not for the budget (schemas are free
     // there, so `selectTools` returns the full, register-unnarrowed set unless
     // the write-kind constraint below actually removed something), but because
     // `applyWriteKindConstraint` inside `selectTools` is a SAFETY rule, not a
-    // budget optimisation: it is what stops an update turn ("Loka�u RFI � �")
+    // budget optimisation: it is what stops an update turn ("Lokaðu RFI — …")
     // from being offered `create_rfi`. Gating the whole call to `mode ===
     // 'local'` silently dropped that constraint for cloud, which is the
     // runtime the app actually defaults to.
@@ -5242,8 +5242,8 @@ DO NOT respond in English or any other language under any circumstances.`;
 
     // The assistant MEMORY bundle (v3.67.0): the conversation's working focus,
     // the project's people and aliases, its open loops and pointers to recent
-    // correspondence � assembled deterministically from canonical rows, never
-    // dumped. This is what makes a follow-up ("�arf �g a� svara henni?") work
+    // correspondence — assembled deterministically from canonical rows, never
+    // dumped. This is what makes a follow-up ("Þarf ég að svara henni?") work
     // without re-running the search, and what tells the model what is still
     // UNRESOLVED before it decides anything.
     const assistantContext = await buildAssistantContext({
@@ -5348,7 +5348,7 @@ DO NOT respond in English or any other language under any circumstances.`;
       }
       this.autopilotEnabled.set(projectId, true);
       return {
-        content: `?? **Autopilot Enabled** for "${projectContext.project.name}". I'll proactively monitor and provide insights.`,
+        content: `🤖 **Autopilot Enabled** for "${projectContext.project.name}". I'll proactively monitor and provide insights.`,
         agentName: 'Autopilot',
         toolCalls: [],
         metadata: { autopilotEnabled: true, projectId },
@@ -5361,7 +5361,7 @@ DO NOT respond in English or any other language under any circumstances.`;
   /** Disable autopilot for a project */
   async disableAutopilot(projectId: string): Promise<AgentResponse> {
     this.autopilotEnabled.delete(projectId);
-    return { content: '?? **Autopilot Disabled**', agentName: 'Autopilot', toolCalls: [] };
+    return { content: '🤖 **Autopilot Disabled**', agentName: 'Autopilot', toolCalls: [] };
   }
 
   /** Check if autopilot is enabled */
@@ -5388,7 +5388,7 @@ DO NOT respond in English or any other language under any circumstances.`;
     if (lower.includes('status') || lower.includes('update')) {
       const summary = await tauriAdapter.invoke<string>('project:summarize', projectId);
       return {
-        content: `?? **Status**: ${summary || 'Loading...'}`,
+        content: `📊 **Status**: ${summary || 'Loading...'}`,
         agentName: 'Autopilot',
         toolCalls: [],
       };
@@ -5406,7 +5406,7 @@ DO NOT respond in English or any other language under any circumstances.`;
       if (overdue > 0) insights.push(`${overdue} overdue task${overdue > 1 ? 's' : ''}`);
       if (blocked > 0) insights.push(`${blocked} blocked task${blocked > 1 ? 's' : ''}`);
       return {
-        content: `?? **Insights**:\n${insights.join('\n')}`,
+        content: `💡 **Insights**:\n${insights.join('\n')}`,
         agentName: 'Autopilot',
         toolCalls: [],
       };
@@ -5448,7 +5448,7 @@ export function appliedRefsFor(
   }
   for (const m of String(resultText ?? '')
     .slice(0, 400)
-    .matchAll(/\b([A-Z����������]{2,5})[-\s]?(\d{1,4})\b/giu)) {
+    .matchAll(/\b([A-ZÁÉÍÓÚÝÞÆÖÐ]{2,5})[-\s]?(\d{1,4})\b/giu)) {
     refs.add(`${m[1].toUpperCase()}-${m[2].padStart(3, '0')}`);
   }
   // Tool name is carried by the record itself; a subtle rule: create_task's args
