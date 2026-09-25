@@ -731,7 +731,31 @@ function normalizeModelBlocks(
     return block;
   };
 
-  const blocks = liftInlineIdMarkers(value.flatMap(canonicalBlocks).map(coerce) as ArtifactBlock[], knownRows);
+  // A LINK written without a type — live (Gemini, build l): six blocks shaped
+  // {id: <a row's uuid>, …} and nothing else, refused as 'unknown type
+  // "undefined"'. Read as a link only when it points at a row the turn SHOWED
+  // the model, or names an explicit entityType + entityId; the link validation
+  // below still refuses a row of another project, and anything else stays
+  // refused with its reason.
+  const untypedLink = (input: any): any => {
+    if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.type === 'string') return input;
+    const candidates = [input.entityId, input.entity_id, input.ref, input.rowId, input.id].filter(
+      (v): v is string => typeof v === 'string' && v.trim().length > 0
+    );
+    const known = candidates.find((v) => knownRows.has(v));
+    const explicitType = typeof input.entityType === 'string' && isEntityType(input.entityType) ? input.entityType : undefined;
+    const entityId = known ?? (explicitType ? candidates[0] : undefined);
+    if (!entityId) return input;
+    const entityType = explicitType ?? knownRows.get(entityId);
+    if (!entityType || !isEntityType(entityType)) return input;
+    const label = textOf(input, ['label', 'title', 'name', 'text', 'content']);
+    return { type: 'entity_reference', id: nextId('blk'), entityType, entityId, ...(label ? { label } : {}) };
+  };
+
+  const blocks = liftInlineIdMarkers(
+    value.flatMap(canonicalBlocks).map(untypedLink).map(coerce) as ArtifactBlock[],
+    knownRows
+  );
   const issues = validateBlocks(blocks);
   if (issues.length > 0) {
     return { ok: false, message: `${issues[0].message}${issues.length > 1 ? ` (and ${issues.length - 1} more)` : ''}.` };

@@ -303,6 +303,34 @@ describe('create_artifact reads the shape Gemini 3.1 Flash-Lite actually writes'
     expect(blocks[at - 1].text).toBe('Lykilatriði er að fá staðfestingu á burðarþoli gólfs vegna nýrrar línu.');
   });
 
+  it('a LINK written without a type (live, build l) is a link to the row the model was shown', async () => {
+    const res = await run(
+      'create_artifact',
+      {
+        title: 'Framkvæmdaáætlun',
+        artifactType: 'execution_plan',
+        blocks: [{ heading: 'Undirbúningur' }, { text: 'Staðfesta burðarþol.' }, { id: 'rfi-active' }],
+      },
+      grounded
+    );
+    expect(res.metadata?.notApplied, res.content).toBeUndefined();
+    const links = (revisions[revisions.length - 1].blocks as any[]).filter((b) => b.type === 'entity_reference');
+    expect(links.map((l) => [l.entityType, l.entityId])).toEqual([['rfi', 'rfi-active']]);
+  });
+
+  it('an untyped block pointing at a row the model was NOT shown stays refused', async () => {
+    for (const block of [{ id: 'rfi-other' }, { id: 'no-such-row' }]) {
+      const before = revisions.length;
+      const res = await run(
+        'create_artifact',
+        { title: 'Framkvæmdaáætlun', artifactType: 'execution_plan', blocks: [{ heading: 'Undirbúningur' }, block] },
+        grounded
+      );
+      expect(res.metadata?.notApplied, JSON.stringify(block)).toBe(true);
+      expect(revisions.length).toBe(before);
+    }
+  });
+
   it('a row of ANOTHER project in the prose is dropped, not linked (the manifest is this project’s)', async () => {
     const foreign = [{ heading: 'Undirbúningur' }, { text: 'Sjá brúarstöpul [id:rfi-other].' }];
     const res = await run('create_artifact', { title: 'Áætlun', artifactType: 'execution_plan', blocks: foreign }, grounded);
