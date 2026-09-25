@@ -446,6 +446,23 @@ describe('edit operations as a real model names them (found live)', () => {
     expect(list.items[1].text).toBe('Krones-lína: 12 kN/m²');
   });
 
+  it('a replacement carrying its OWN id takes the id of the block it replaces (live: the site-notes edit was refused)', async () => {
+    const id = seedArtifact(ACTIVE, 'Áætlun', [
+      { id: 'h1', type: 'heading', level: 1, text: 'Niðurrif' },
+      { id: 'p1', type: 'paragraph', text: 'Gamalt.' },
+      ...Array.from({ length: 8 }, (_, i) => ({ id: 'q' + i, type: 'paragraph', text: 'Málsgrein ' + i + '.' })),
+    ]);
+    const res = await run(
+      'edit_artifact',
+      { id, ops: [{ op: 'replace_block', blockId: 'p1', block: { id: 'blk_new_1', type: 'paragraph', text: 'Niðurrif hefst að því gefnu að lagnir séu færðar.' } }] },
+      { projectId: ACTIVE }
+    );
+    expect(res.metadata?.notApplied, res.content).toBeUndefined();
+    const blocks = revisions[revisions.length - 1].blocks as any[];
+    expect(blocks.find((b) => b.id === 'p1')?.text).toBe('Niðurrif hefst að því gefnu að lagnir séu færðar.');
+    expect(blocks.some((b) => b.id === 'blk_new_1')).toBe(false);
+  });
+
   it('a REAL op sharing the prefix keeps its own contract (update_table is not a whole-block replace)', async () => {
     const id = seedArtifact(ACTIVE, 'Áætlun', [
       { id: 'h1', type: 'heading', level: 1, text: 'Tafla' },

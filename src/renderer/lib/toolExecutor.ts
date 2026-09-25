@@ -902,7 +902,10 @@ function normalizeModelOps(
       // The replacement keeps the id it replaces; its shape is read like any
       // block. A section (a heading with its body) replaces the block with the
       // heading and inserts the body after it — nothing the model wrote is lost.
-      const expanded = normalizeModelBlocks([{ ...op.block, id: op.block.id || op.blockId }], knownRows);
+      // `blockId` names the block being replaced; an id the model put on the
+      // replacement itself is its guess (live: a fresh id there refused the
+      // whole site-notes edit). The replacement always takes the target's id.
+      const expanded = normalizeModelBlocks([{ ...op.block, id: op.blockId || op.block.id }], knownRows);
       if (!expanded.ok) return { ok: false, message: expanded.message + ' Nothing was changed.' };
       normalized.block = expanded.blocks[0];
       ops.push(normalized);
