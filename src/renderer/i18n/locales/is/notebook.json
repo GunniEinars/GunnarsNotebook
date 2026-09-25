@@ -521,5 +521,12 @@
   "artifactRestoreFailed": "Ekki tókst að endurheimta útgáfu",
   "artifactRestoreHint": "Endurheimt býr til NÝJA útgáfu sem endurgerir þá eldri — sagan er alltaf varðveitt.",
   "artifactCurrent": "núverandi",
-  "artifactBack": "Til baka"
+  "artifactBack": "Til baka",
+  "artifactChangedElsewhere": "Skjalinu var breytt annars staðar (af Atlas) á meðan þú varst með óvistaðar breytingar. Óvistuðu breytingarnar þínar hafa ekki verið vistaðar.",
+  "artifactReloadLatest": "Sækja nýjustu útgáfu",
+  "artifactKeepMine": "Vista mína útgáfu sem nýja útgáfu",
+  "artifactUpdatedElsewhere": "Skjalið var uppfært",
+  "artifactHistoryLoadFailed": "Ekki tókst að sækja útgáfusöguna",
+  "artifactLinkUnresolved": "færsla fannst ekki",
+  "artifactLinkOtherProject": "utan verkefnisins"
 }

@@ -3890,11 +3890,16 @@ pub fn project_health_history_get(data: serde_json::Value) -> Result<serde_json:
 /// The name reaches this command from a model-generated tool argument, so it is
 /// untrusted: strip directory separators, traversal, and anything that is not a
 /// plain filename character.
-fn sanitize_library_file_name(raw: &str) -> String {
+pub(crate) fn sanitize_library_file_name(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
         .map(|c| match c {
             'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '-' | '_' | ' ' => c,
+            // Punctuation a professional document title carries ("Áætlun —
+            // undirbúningur, niðurrif (drög)"). Every one is a valid Windows
+            // file-name character and none can form a path: separators, `:`,
+            // `*`, `?`, quotes, `<`, `>` and `|` still map to `_`.
+            ',' | '(' | ')' | '–' | '—' => c,
             // Keep Icelandic letters — project and document names rely on them.
             'á' | 'é' | 'í' | 'ó' | 'ú' | 'ý' | 'þ' | 'æ' | 'ö' | 'ð' => c,
             'Á' | 'É' | 'Í' | 'Ó' | 'Ú' | 'Ý' | 'Þ' | 'Æ' | 'Ö' | 'Ð' => c,

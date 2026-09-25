@@ -27,11 +27,19 @@ import type { ArtifactPublication, ArtifactRevision, ArtifactSummary } from '../
 import { type ArtifactBlock, blocksToPlainText } from './blocks';
 import type { SourceManifestEntry } from './service';
 import { tauriAdapter } from '../tauriAdapter';
+import { formatDate } from '../dateFormat';
 
 export interface RenderSection {
   heading: string;
   level: number;
   blocks: ArtifactBlock[];
+  /**
+   * True only when the heading holds NOTHING — no content of its own and no
+   * deeper subsection before the next heading at its level or above. A chapter
+   * whose content lives in its subsections is not empty, and a formal document
+   * must not print "nothing recorded" over it.
+   */
+  empty?: boolean;
 }
 
 export interface RenderEntityLabel {
@@ -57,6 +65,8 @@ export interface ArtifactRenderModel {
   sections: RenderSection[];
   /** Entity labels resolved from the live registers, keyed by `${type}:${id}`. */
   entityLabels: Map<string, string>;
+  /** Every link's resolution — including `missing` / `other-project`. */
+  references?: Map<string, ReferenceResolution>;
   sourceManifest: SourceManifestEntry[];
   /** Metadata the document would normally carry but the project lacks. */
   missing: string[];
@@ -106,76 +116,184 @@ export function sectionsOf(blocks: ArtifactBlock[]): RenderSection[] {
     }
   }
   if (current.blocks.length > 0 || current.heading) sections.push(current);
+  sections.forEach((section, i) => {
+    const next = sections[i + 1];
+    section.empty = !!section.heading && section.blocks.length === 0 && !(next && next.heading && next.level > section.level);
+  });
   return sections;
 }
 
 /**
- * Resolve the labels of every entity an artifact links to.
+ * What a link resolves to in the LIVE registers.
  *
- * Bounded (one read per distinct link, hard-capped) and failure-tolerant: an
- * unresolvable row renders as `entityType id` rather than pretending the link
- * is not there — a missing label is information (the row may have been
- * deleted), and silently dropping the reference would be the artifact hiding
- * its own provenance.
+ *   `ok`            — the row exists and belongs to the artifact's project;
+ *   `missing`       — no such row (never existed, or deleted since);
+ *   `other-project` — the row exists but belongs to ANOTHER project. Its label
+ *                     is deliberately NOT returned: a formal document for one
+ *                     client must never print another project's record, and a
+ *                     model that supplies a foreign id is exactly the
+ *                     borrowed-id failure `targetResolution` exists to stop.
  */
-export async function resolveEntityLabels(
-  blocks: ArtifactBlock[],
-  cap = 60
-): Promise<Map<string, string>> {
-  const wanted = new Map<string, string>();
-  for (const block of blocks) {
-    if (block.type === 'entity_reference') {
-      const key = `${block.entityType}:${block.entityId}`;
-      if (!wanted.has(key) && wanted.size < cap) wanted.set(key, block.entityType);
-    }
-  }
-
-  const out = new Map<string, string>();
-  for (const [key, entityType] of wanted) {
-    const id = key.slice(entityType.length + 1);
-    const label = await labelForEntity(entityType, id);
-    if (label) out.set(key, label);
-  }
-  return out;
+export interface ReferenceResolution {
+  status: 'ok' | 'missing' | 'other-project';
+  label: string;
 }
 
-const GETTERS: Record<string, string> = {
-  task: 'task_get',
-  rfi: 'rfi_get',
-  risk: 'risk_get',
-  change_order: 'co_get',
-  submittal: 'submittal_get',
-  transmittal: 'transmittal_get',
-  procurement_package: 'procurement_package_get',
-  coordination_milestone: 'coordination_milestone_get',
-  deliverable: 'deliverable_get',
-  event: 'event_get',
-  note: 'note_get',
-  contact: 'contact_get',
-  communication: 'communication_get',
-  cost_estimate: 'cost_estimate_get',
-  meeting: 'meeting_minutes_get',
-  source: 'knowledgebase_get_document_content',
+/** The key a link is resolved under — one namespace for entities and sources. */
+export function referenceKey(kind: 'entity' | 'source', type: string, id: string): string {
+  return kind === 'entity' ? `${type}:${id}` : `source-ref:${type}:${id}`;
+}
+
+/**
+ * How each entity type is read by id. `get` commands take `{ id }` and return
+ * the row (or null / an error for a missing one). Registers with no single-row
+ * command (`risk`, `submittal`) are read through their project list — the
+ * 3.69.0 table named `risk_get` and `submittal_get`, which do not exist, so
+ * every risk link in a risk review printed its raw UUID.
+ */
+type RowReader = (id: string, projectId: string) => Promise<any | null>;
+
+const byGet =
+  (command: string, argName = 'id'): RowReader =>
+  async (id) =>
+    (await tauriAdapter.invoke<any>(command, { [argName]: id })) ?? null;
+
+const byList =
+  (command: string): RowReader =>
+  async (id, projectId) => {
+    const rows = (await tauriAdapter.invoke<any[]>(command, { projectId })) ?? [];
+    return rows.find((r: any) => r?.id === id) ?? null;
+  };
+
+const ENTITY_READERS: Record<string, RowReader> = {
+  task: byGet('task_get'),
+  rfi: byGet('rfi_get'),
+  risk: byList('risk_list'),
+  change_order: byGet('co_get'),
+  submittal: byList('submittal_list'),
+  transmittal: byGet('transmittal_get'),
+  procurement_package: byGet('procurement_package_get'),
+  coordination_milestone: byGet('coordination_milestone_get'),
+  interface: byGet('coordination_interface_get'),
+  deliverable: byGet('deliverable_get'),
+  event: byGet('event_get'),
+  note: byGet('note_get'),
+  contact: byGet('contact_get'),
+  communication: byGet('communication_get'),
+  cost_estimate: byGet('cost_estimate_get'),
+  meeting: byGet('meeting_minutes_get'),
+  // `knowledgebase_get_document_content(doc_id)` — the parameter is `docId`.
+  source: byGet('knowledgebase_get_document_content', 'docId'),
+  project: byGet('project_get'),
 };
 
 function clientLabel(row: any): string {
   if (!row) return '';
-  const ref = row.rfiNo ?? row.coNumber ?? row.refNo ?? row.packageNo ?? row.meetingNo ?? row.projectNr ?? '';
+  const ref = row.rfiNo ?? row.coNumber ?? row.refNo ?? row.packageNo ?? row.meetingNo ?? row.code ?? '';
   const title = row.subject ?? row.title ?? row.name ?? row.summary ?? row.meetingTitle ?? '';
   if (ref && title) return `${ref} — ${title}`;
   return String(ref || title || '').trim();
 }
 
-async function labelForEntity(entityType: string, id: string): Promise<string> {
-  const getter = GETTERS[entityType];
-  if (!getter) return '';
-  try {
-    const row = await tauriAdapter.invoke<any>(getter, { id });
-    if (entityType === 'source' && row) return String(row.name ?? '').trim();
-    return clientLabel(row);
-  } catch {
-    return '';
+/** Does this row belong to the artifact's project? Unknown ownership is accepted. */
+function belongsTo(entityType: string, row: any, projectId: string): boolean {
+  if (!projectId || !row) return true;
+  if (entityType === 'project') return row.id === projectId;
+  if (entityType === 'contact') {
+    const projects = Array.isArray(row.projects) ? row.projects : [];
+    return projects.length === 0 || projects.includes(projectId);
   }
+  if (entityType === 'source') return true; // documents belong to notebooks, not projects
+  const owner = row.projectId ?? row.project_id;
+  return !owner || owner === projectId;
+}
+
+async function resolveOne(entityType: string, id: string, projectId: string): Promise<ReferenceResolution> {
+  const reader = ENTITY_READERS[entityType];
+  if (!reader) return { status: 'missing', label: '' };
+  let row: any = null;
+  try {
+    row = await reader(id, projectId);
+  } catch {
+    row = null;
+  }
+  if (!row) return { status: 'missing', label: '' };
+  if (!belongsTo(entityType, row, projectId)) return { status: 'other-project', label: '' };
+  const label = entityType === 'project' ? String(row.name ?? '').trim() : clientLabel(row);
+  return { status: 'ok', label };
+}
+
+/**
+ * Resolve every link an artifact carries — entity references AND source
+ * references — against the live registers of the artifact's own project.
+ *
+ * Bounded (one read per distinct link, hard-capped) and failure-tolerant: a
+ * link that cannot be resolved stays in the result as `missing` so the renderer
+ * can say so, rather than printing a UUID or dropping the reference.
+ */
+export async function resolveReferences(
+  blocks: ArtifactBlock[],
+  projectId: string,
+  cap = 60
+): Promise<Map<string, ReferenceResolution>> {
+  const wanted = new Map<string, { type: string; id: string }>();
+  for (const block of blocks) {
+    if (block.type === 'entity_reference') {
+      const key = referenceKey('entity', block.entityType, block.entityId);
+      if (!wanted.has(key) && wanted.size < cap) wanted.set(key, { type: block.entityType, id: block.entityId });
+    } else if (block.type === 'source_reference') {
+      const key = referenceKey('source', block.sourceType, block.sourceId);
+      if (!wanted.has(key) && wanted.size < cap) wanted.set(key, { type: block.sourceType, id: block.sourceId });
+    }
+  }
+  const out = new Map<string, ReferenceResolution>();
+  for (const [key, { type, id }] of wanted) {
+    out.set(key, await resolveOne(type, id, projectId));
+  }
+  return out;
+}
+
+/**
+ * The labels the renderer prints — only for links that resolved inside the
+ * project. Kept for callers that only need the display text.
+ */
+export async function resolveEntityLabels(
+  blocks: ArtifactBlock[],
+  projectId = '',
+  cap = 60
+): Promise<Map<string, string>> {
+  const resolved = await resolveReferences(blocks, projectId, cap);
+  const out = new Map<string, string>();
+  for (const [key, value] of resolved) if (value.status === 'ok' && value.label) out.set(key, value.label);
+  return out;
+}
+
+/**
+ * Validate the links a MODEL put into a document before it is stored.
+ *
+ * The application resolves identity; the model never supplies the authoritative
+ * id. A link naming a row that does not exist, or a row of another project, is
+ * refused with the offending links named — the same resolve-or-refuse contract
+ * as every register write. Returns the refusal sentence, or null when every
+ * link is sound.
+ */
+export async function validateModelReferences(
+  blocks: ArtifactBlock[],
+  projectId: string
+): Promise<string | null> {
+  const resolved = await resolveReferences(blocks, projectId, 200);
+  const bad: string[] = [];
+  for (const [key, value] of resolved) {
+    if (value.status === 'ok') continue;
+    const shown = key.startsWith('source-ref:') ? key.slice('source-ref:'.length) : key;
+    bad.push(`${shown} (${value.status === 'missing' ? 'no such record' : 'belongs to another project'})`);
+  }
+  if (bad.length === 0) return null;
+  return (
+    `${bad.length} link(s) name a record that is not in this project: ${bad.slice(0, 10).join('; ')}. ` +
+    'Link only ids you read from this project (list_tasks, list_rfis, list_risks …) or leave the link out. ' +
+    'Nothing was changed.'
+  );
 }
 
 export interface RenderInput {
@@ -190,7 +308,9 @@ export interface RenderInput {
 
 export async function buildRenderModel(input: RenderInput): Promise<ArtifactRenderModel> {
   const language = input.language ?? 'is';
-  const entityLabels = await resolveEntityLabels(input.blocks);
+  const references = await resolveReferences(input.blocks, input.summary.projectId);
+  const entityLabels = new Map<string, string>();
+  for (const [key, value] of references) if (value.status === 'ok' && value.label) entityLabels.set(key, value.label);
   const missing: string[] = [];
   if (!input.project?.name) missing.push('project name');
   const sourceManifest = Array.isArray(input.revision.sourceManifest)
@@ -206,10 +326,13 @@ export async function buildRenderModel(input: RenderInput): Promise<ArtifactRend
     projectNr: String(input.project?.projectNr ?? ''),
     revisionNumber: input.revision.revisionNumber,
     documentRevision: input.documentRevision ?? '',
-    date: new Date().toISOString().slice(0, 10),
+    // Contractual documents carry the app's date format (15.10.2026), never an
+    // ISO string and never the machine locale — the `dateFormat.ts` rule.
+    date: formatDate(Date.now()),
     language,
     sections: sectionsOf(input.blocks),
     entityLabels,
+    references,
     sourceManifest,
     missing,
   };
@@ -236,20 +359,59 @@ function escLines(text: string): string {
 const UNKNOWN_MARKER_IS = 'Óstaðfest';
 const DECISION_MARKER_IS = 'Vantar ákvörðun';
 
-/** The label a link renders as. `label` stored on the block wins only as a
- * last resort — the LIVE row's label is preferred, which is what keeps an
- * artifact from carrying a stale shadow register. */
-function linkLabel(
+const ENTITY_WORD_IS: Record<string, string> = {
+  task: 'Verkþáttur',
+  rfi: 'Fyrirspurn',
+  risk: 'Áhætta',
+  change_order: 'Breyting',
+  submittal: 'Efnissamþykkt',
+  transmittal: 'Fylgibréf',
+  procurement_package: 'Útboðspakki',
+  coordination_milestone: 'Áfangi',
+  interface: 'Snertiflötur',
+  deliverable: 'Afurð',
+  meeting: 'Fundargerð',
+  event: 'Viðburður',
+  communication: 'Samskipti',
+  note: 'Minnispunktur',
+  contact: 'Tengiliður',
+  cost_estimate: 'Kostnaðaráætlun',
+  source: 'Heimild',
+  project: 'Verkefni',
+};
+
+/**
+ * The label a link renders as. The LIVE row's label wins — which is what keeps
+ * an artifact from carrying a stale shadow register. A link that does not
+ * resolve inside the project renders a professional marker, never the raw id:
+ * a UUID in a formal document is noise to the reader and, for a foreign row, a
+ * leak. A label stored on the block is a model-supplied string, so it is only
+ * ever shown WITH the unresolved marker, never as though it were a real record.
+ */
+export function linkLabel(
   block: Extract<ArtifactBlock, { type: 'entity_reference' | 'source_reference' }>,
   model: ArtifactRenderModel
 ): string {
   const isEntity = block.type === 'entity_reference';
-  const key = isEntity ? `${block.entityType}:${block.entityId}` : '';
-  const live = isEntity ? model.entityLabels.get(key) : '';
-  const fallback = block.label ?? '';
+  const type = isEntity ? block.entityType : block.sourceType;
+  const key = isEntity
+    ? referenceKey('entity', block.entityType, block.entityId)
+    : referenceKey('source', block.sourceType, block.sourceId);
+  const live = model.entityLabels.get(key);
   if (live) return live;
-  if (fallback) return fallback;
-  return isEntity ? `${block.entityType} ${block.entityId}` : block.sourceId;
+  const is = model.language === 'is';
+  const word = is ? (ENTITY_WORD_IS[type] ?? 'Færsla') : type.replace(/_/g, ' ');
+  const resolution = model.references?.get(key);
+  const marker =
+    resolution?.status === 'other-project'
+      ? is
+        ? 'tilvísun utan verkefnisins'
+        : 'reference outside this project'
+      : is
+        ? 'færsla fannst ekki'
+        : 'record not found';
+  const stored = String(block.label ?? '').trim();
+  return stored ? `${stored} (${marker})` : `${word} (${marker})`;
 }
 
 function renderBlockHtml(block: ArtifactBlock, model: ArtifactRenderModel): string {
@@ -314,7 +476,12 @@ export function renderVerkisHtml(model: ArtifactRenderModel, logoDataUrl?: strin
     .map(
       (section) =>
         `<section class="section">` +
-        (section.heading ? `<h2>${esc(section.heading)}</h2>` : '') +
+        (section.heading
+          ? `<h${Math.min(4, Math.max(2, (section.level || 1) + 1))}>${esc(section.heading)}</h${Math.min(
+              4,
+              Math.max(2, (section.level || 1) + 1)
+            )}>`
+          : '') +
         section.blocks.map((b) => renderBlockHtml(b, model)).join('') +
         `</section>`
     )

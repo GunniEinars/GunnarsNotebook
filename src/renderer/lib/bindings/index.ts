@@ -3,6 +3,7 @@ export type { AIModelPerformance } from './AIModelPerformance';
 export type { AppSettings } from './AppSettings';
 export type { ArtifactDetail } from './ArtifactDetail';
 export type { ArtifactPublication } from './ArtifactPublication';
+export type { ArtifactPublishCommit } from './ArtifactPublishCommit';
 export type { ArtifactRevision } from './ArtifactRevision';
 export type { ArtifactSummary } from './ArtifactSummary';
 export type { Asset } from './Asset';

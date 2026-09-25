@@ -60,6 +60,31 @@ export type EntityType =
 
 export type SourceType = 'source' | 'communication' | 'note';
 
+/**
+ * The artifact types — ONE vocabulary. Kept in step with `ARTIFACT_TYPES` in
+ * `src-tauri/src/commands/artifacts.rs` (the last gate). The tool schema's enum,
+ * the capability router and the workspace's type picker all spread this list
+ * rather than retyping it — "never retype an enum" (`registerStatusParity`).
+ */
+export const ARTIFACT_TYPES = [
+  'execution_plan',
+  'meeting_agenda',
+  'meeting_minutes',
+  'project_brief',
+  'risk_review',
+  'decision_summary',
+  'checklist',
+  'weekly_report',
+  'rfi_review',
+  'freeform_professional',
+] as const;
+
+export type ArtifactTypeId = (typeof ARTIFACT_TYPES)[number];
+
+export function isArtifactType(value: unknown): value is ArtifactTypeId {
+  return typeof value === 'string' && (ARTIFACT_TYPES as readonly string[]).includes(value);
+}
+
 export interface HeadingBlock {
   id: string;
   type: 'heading';
@@ -389,12 +414,37 @@ export function outlineOf(blocks: ArtifactBlock[]): ArtifactSection[] {
   return sections;
 }
 
-/** The blocks of one section, inclusive of its heading. */
+/**
+ * The FULL extent of a heading's section, sub-sections included: from the
+ * heading to (not including) the next heading at the same level or shallower.
+ *
+ * `outlineOf` is deliberately flat — one entry per heading, for the outline UI
+ * and "which section is this block in". But "move section 3 above section 2",
+ * "replace the Demolition section" and "add this at the end of Prework" mean
+ * the section AS THE READER SEES IT: a level-1 heading owns its level-2
+ * subsections. Using the flat span there moved a chapter's heading and intro
+ * and left its subsections behind under the previous chapter.
+ *
+ * Returns `[start, endExclusive]` indices, or null when the id is not a heading.
+ */
+export function sectionSpan(blocks: ArtifactBlock[], headingId: string): [number, number] | null {
+  const start = blocks.findIndex((b) => b.id === headingId);
+  if (start === -1) return null;
+  const head = blocks[start];
+  if (head.type !== 'heading') return null;
+  let end = start + 1;
+  while (end < blocks.length) {
+    const b = blocks[end];
+    if (b.type === 'heading' && b.level <= head.level) break;
+    end++;
+  }
+  return [start, end];
+}
+
+/** The blocks of one section, inclusive of its heading and its subsections. */
 export function sectionBlocks(blocks: ArtifactBlock[], headingId: string): ArtifactBlock[] {
-  const section = outlineOf(blocks).find((s) => s.headingId === headingId);
-  if (!section) return [];
-  const ids = new Set(section.blockIds);
-  return blocks.filter((b) => ids.has(b.id));
+  const span = sectionSpan(blocks, headingId);
+  return span ? blocks.slice(span[0], span[1]) : [];
 }
 
 /**

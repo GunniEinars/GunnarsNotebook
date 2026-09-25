@@ -33,9 +33,17 @@ import {
   type TableBlock,
   isEntityType,
   newBlockId,
-  outlineOf,
+  sectionSpan,
   validateBlocks,
 } from './blocks';
+
+/** A model-supplied row as cells, or null when it is not a row at all. */
+function rowCells(row: unknown): string[] | null {
+  if (Array.isArray(row)) return row.map((c) => String(c ?? ''));
+  const cells = (row as any)?.cells;
+  if (!Array.isArray(cells)) return null;
+  return cells.map((c: unknown) => String(c ?? ''));
+}
 
 export type ArtifactEditOp =
   | { op: 'set_title'; title: string }
@@ -96,6 +104,16 @@ export function applyArtifactPatch(
   document: ArtifactDocument,
   patch: ArtifactPatch
 ): ApplyResult {
+  // Model output is data of unknown shape. Whatever it does, the result is a
+  // whole-patch refusal — never an exception escaping half-way through.
+  try {
+    return applyArtifactPatchUnchecked(document, patch);
+  } catch (error) {
+    return refuse(0, `The edit could not be applied (${error instanceof Error ? error.message : String(error)}).`);
+  }
+}
+
+function applyArtifactPatchUnchecked(document: ArtifactDocument, patch: ArtifactPatch): ApplyResult {
   if (!patch || !Array.isArray(patch.ops) || patch.ops.length === 0) {
     return refuse(0, 'The edit contained no operations.');
   }
@@ -148,9 +166,11 @@ export function applyArtifactPatch(
 
         let at: number;
         if (op.sectionHeadingId) {
-          const section = outlineOf(blocks).find((s) => s.headingId === op.sectionHeadingId);
-          if (!section) return refuse(opIndex, `No section with heading id "${op.sectionHeadingId}" exists.`);
-          at = indexOf(section.blockIds[section.blockIds.length - 1]) + 1;
+          // The END of the section as the reader sees it — after its
+          // subsections, not before the first one.
+          const span = sectionSpan(blocks, op.sectionHeadingId);
+          if (!span) return refuse(opIndex, `No section with heading id "${op.sectionHeadingId}" exists.`);
+          at = span[1];
         } else if (op.afterId) {
           const after = indexOf(op.afterId);
           if (after === -1) return refuse(opIndex, `No block with id "${op.afterId}" exists.`);
@@ -181,8 +201,8 @@ export function applyArtifactPatch(
       }
 
       case 'replace_section': {
-        const section = outlineOf(blocks).find((s) => s.headingId === op.headingId);
-        if (!section) return refuse(opIndex, `No section with heading id "${op.headingId}" exists.`);
+        const span = sectionSpan(blocks, op.headingId);
+        if (!span) return refuse(opIndex, `No section with heading id "${op.headingId}" exists.`);
         if (!Array.isArray(op.blocks) || op.blocks.length === 0) {
           return refuse(opIndex, 'replace_section carried no blocks.');
         }
@@ -190,18 +210,17 @@ export function applyArtifactPatch(
         if (issues.length > 0) {
           return refuse(opIndex, `The replacement section is invalid: ${issues[0].message}.`);
         }
-        if (!op.blocks.some((b) => b.id === op.headingId)) {
-          // The replacement must keep the section's own heading identity, or a
-          // later targeted edit against it can no longer find the section.
-          const original = blocks[indexOf(op.headingId)] as HeadingBlock;
-          op.blocks = [{ ...original }, ...op.blocks];
-        }
-        const start = indexOf(section.blockIds[0]);
-        const ids = new Set(section.blockIds);
-        const end = blocks.reduce((last, b, idx) => (ids.has(b.id) ? idx : last), start);
-        blocks.splice(start, end - start + 1, ...op.blocks.map(cloneBlock));
-        op.blocks.forEach((b) => changed.add(b.id));
-        summaryParts.push(`Replaced section "${section.title}" (${op.blocks.length} blocks)`);
+        const original = blocks[span[0]] as HeadingBlock;
+        // The replacement must keep the section's own heading identity, or a
+        // later targeted edit against it can no longer find the section. Built
+        // as a NEW list — the caller's patch is data, and mutating it changed
+        // what a stored preview would re-apply.
+        const replacement = op.blocks.some((b) => b.id === op.headingId)
+          ? op.blocks
+          : [{ ...original }, ...op.blocks];
+        blocks.splice(span[0], span[1] - span[0], ...replacement.map(cloneBlock));
+        replacement.forEach((b) => changed.add(b.id));
+        summaryParts.push(`Replaced section "${original.text}" (${replacement.length} blocks)`);
         break;
       }
 
@@ -209,34 +228,24 @@ export function applyArtifactPatch(
         const at = indexOf(op.blockId);
         if (at === -1) return refuse(opIndex, `No block with id "${op.blockId}" exists.`);
 
-        // A heading carries its section: moving the heading alone would leave
-        // its content orphaned under whatever precedes it. The app moves both,
-        // and the section is computed BEFORE the splice — after removing the
-        // heading there is no section to find.
-        const headingSection =
-          blocks[at].type === 'heading'
-            ? outlineOf(blocks).find((s) => s.headingId === op.blockId)
-            : undefined;
-        const [moving] = blocks.splice(at, 1);
-
-        let movingGroup: ArtifactBlock[] = [moving];
-        if (headingSection && headingSection.blockIds.length > 1) {
-          const rest = headingSection.blockIds
-            .slice(1)
-            .map((id) => blocks.find((b) => b.id === id))
-            .filter((b): b is ArtifactBlock => !!b);
-          for (const b of rest) {
-            const idx = blocks.indexOf(b);
-            if (idx !== -1) blocks.splice(idx, 1);
-          }
-          movingGroup = [moving, ...rest];
+        // A heading carries its WHOLE section — subsections included. Moving
+        // the heading alone (or only its flat span) left content orphaned under
+        // whatever preceded it. The span is computed BEFORE the splice.
+        const span: [number, number] =
+          blocks[at].type === 'heading' ? (sectionSpan(blocks, op.blockId) ?? [at, at + 1]) : [at, at + 1];
+        const movingGroup = blocks.slice(span[0], span[1]);
+        const movingIds = new Set(movingGroup.map((b) => b.id));
+        const destinationId = op.sectionHeadingId ?? op.beforeId ?? op.afterId ?? null;
+        if (destinationId && movingIds.has(destinationId)) {
+          return refuse(opIndex, 'A section cannot be moved inside itself.');
         }
+        blocks.splice(span[0], span[1] - span[0]);
 
         let insertAt: number;
         if (op.sectionHeadingId) {
-          const section = outlineOf(blocks).find((s) => s.headingId === op.sectionHeadingId);
-          if (!section) return refuse(opIndex, `No section with heading id "${op.sectionHeadingId}" exists.`);
-          insertAt = indexOf(section.blockIds[section.blockIds.length - 1]) + 1;
+          const target = sectionSpan(blocks, op.sectionHeadingId);
+          if (!target) return refuse(opIndex, `No section with heading id "${op.sectionHeadingId}" exists.`);
+          insertAt = target[1];
         } else if (op.beforeId) {
           const before = indexOf(op.beforeId);
           if (before === -1) return refuse(opIndex, `No block with id "${op.beforeId}" exists.`);
@@ -244,12 +253,15 @@ export function applyArtifactPatch(
         } else if (op.afterId) {
           const after = indexOf(op.afterId);
           if (after === -1) return refuse(opIndex, `No block with id "${op.afterId}" exists.`);
+          // Immediately after that block: `afterId: <heading>` is how "first in
+          // that section" is said. The end of a section is `sectionHeadingId`.
           insertAt = after + 1;
         } else {
           return refuse(opIndex, 'move_block needs a destination (beforeId, afterId or sectionHeadingId).');
         }
         blocks.splice(insertAt, 0, ...movingGroup);
         movingGroup.forEach((b) => changed.add(b.id));
+        const moving = movingGroup[0];
         summaryParts.push(
           moving.type === 'heading'
             ? `Moved section "${moving.text}" (${movingGroup.length} blocks)`
@@ -272,10 +284,22 @@ export function applyArtifactPatch(
         if (at === -1) return refuse(opIndex, `No table with id "${op.blockId}" exists.`);
         const existing = blocks[at];
         if (existing.type !== 'table') return refuse(opIndex, `Block "${op.blockId}" is not a table.`);
+        if (op.columns !== undefined && !Array.isArray(op.columns)) {
+          return refuse(opIndex, 'update_table columns must be a list of column names.');
+        }
+        let nextRows = existing.rows;
+        if (op.rows !== undefined) {
+          if (!Array.isArray(op.rows)) return refuse(opIndex, 'update_table rows must be a list of rows.');
+          const parsed = op.rows.map((r: any) => ({ id: typeof r?.id === 'string' && r.id ? r.id : newBlockId('row'), cells: rowCells(r) }));
+          if (parsed.some((r) => r.cells === null)) {
+            return refuse(opIndex, 'Every row in update_table must be a list of cells or {cells: [...]}.');
+          }
+          nextRows = parsed.map((r) => ({ id: r.id, cells: r.cells as string[] }));
+        }
         const next: TableBlock = {
           ...existing,
-          columns: op.columns ? [...op.columns] : existing.columns,
-          rows: op.rows ? op.rows.map((r) => ({ id: r.id ?? newBlockId('row'), cells: [...r.cells] })) : existing.rows,
+          columns: op.columns ? op.columns.map((c) => String(c ?? '')) : existing.columns,
+          rows: nextRows,
         };
         const issues = validateBlocks([next]);
         if (issues.length > 0) return refuse(opIndex, `The updated table is invalid: ${issues[0].message}.`);
@@ -290,8 +314,16 @@ export function applyArtifactPatch(
         if (at === -1) return refuse(opIndex, `No table with id "${op.blockId}" exists.`);
         const existing = blocks[at];
         if (existing.type !== 'table') return refuse(opIndex, `Block "${op.blockId}" is not a table.`);
-        const rows = (op.rows ?? []).map((r) => ({ id: newBlockId('row'), cells: [...r.cells] }));
-        if (rows.length === 0) return refuse(opIndex, 'append_table_rows carried no rows.');
+        if (!Array.isArray(op.rows) || op.rows.length === 0) {
+          return refuse(opIndex, 'append_table_rows carried no rows.');
+        }
+        const parsedRows = op.rows.map((r: unknown) => rowCells(r));
+        if (parsedRows.some((cells) => cells === null)) {
+          // 3.69.0 spread `r.cells` unguarded, so a row sent as a bare array (the
+          // commonest model shape) threw a TypeError out of the whole edit.
+          return refuse(opIndex, 'Every appended row must be a list of cells or {cells: [...]}.');
+        }
+        const rows = parsedRows.map((cells) => ({ id: newBlockId('row'), cells: cells as string[] }));
         const widened = rows.some((r) => r.cells.length !== existing.columns.length);
         if (widened) {
           return refuse(
@@ -347,9 +379,9 @@ export function applyArtifactPatch(
         };
         let at: number;
         if (op.sectionHeadingId) {
-          const section = outlineOf(blocks).find((s) => s.headingId === op.sectionHeadingId);
-          if (!section) return refuse(opIndex, `No section with heading id "${op.sectionHeadingId}" exists.`);
-          at = indexOf(section.blockIds[section.blockIds.length - 1]) + 1;
+          const span = sectionSpan(blocks, op.sectionHeadingId);
+          if (!span) return refuse(opIndex, `No section with heading id "${op.sectionHeadingId}" exists.`);
+          at = span[1];
         } else if (op.afterId) {
           const after = indexOf(op.afterId);
           if (after === -1) return refuse(opIndex, `No block with id "${op.afterId}" exists.`);
@@ -401,6 +433,8 @@ function cloneBlock(block: ArtifactBlock): ArtifactBlock {
 export interface EditSizeDecision {
   large: boolean;
   reason: string;
+  /** Titles of sections (headings) the edit would remove entirely. */
+  removedSections: string[];
   /** Deterministic numbers the preview shows. */
   counts: {
     inserted: number;
@@ -450,10 +484,23 @@ export function assessEditSize(
     reasons.push('touches more than half the document');
   }
   if (counts.linked >= 6) reasons.push(`adds ${counts.linked} entity links`);
+  // A chapter that disappears is a structural decision, however few blocks it
+  // took. Live, "move these two items into preparation" emptied chapter 3 and
+  // the model deleted the whole chapter — a phase the user had asked for — in
+  // an edit small enough to apply silently. Moving or retitling a heading keeps
+  // its id and is not counted.
+  const remaining = new Set(result.blocks.map((b) => b.id));
+  const removedHeadings = before.filter((b) => b.type === 'heading' && !remaining.has(b.id));
+  const removedSections = removedHeadings.map((h) => (h as { text?: string }).text ?? '');
+  if (removedHeadings.length > 0) {
+    const names = removedSections.map((t) => `"${t}"`).join(', ');
+    reasons.push(removedHeadings.length === 1 ? `removes the section ${names}` : `removes the sections ${names}`);
+  }
 
   return {
     large: reasons.length > 0,
     reason: reasons.length > 0 ? reasons.join(', ') : 'a targeted edit',
+    removedSections,
     counts,
   };
 }

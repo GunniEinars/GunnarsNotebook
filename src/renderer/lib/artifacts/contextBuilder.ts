@@ -1,37 +1,53 @@
 /**
- * The project knowledge an artifact is built FROM — retrieved per PURPOSE.
+ * The project knowledge an artifact is built FROM — retrieved per PURPOSE and
+ * put in front of the model BEFORE it writes.
  *
  * "Build me an execution plan" must reach the model with the project's real
- * scope, risks, open RFIs, deliverables and decisions in front of it, and
- * nothing else. What that means differs by artifact type: a risk review needs
- * the register and the schedule, a meeting agenda needs the last minutes and
- * who owes what, a weekly report needs what changed in the last seven days.
+ * scope, risks, open RFIs, deliverables and decisions in front of it. What that
+ * means differs by artifact type: a risk review needs the register and the
+ * schedule, a meeting agenda needs the last minutes and who owes what, a weekly
+ * report needs what changed in the last seven days.
  *
- * Three rules, each one learned elsewhere in this codebase:
+ * 3.69.0 built this bundle only inside `create_artifact` — AFTER the model had
+ * already written the document — and stored the bundle's row ids as the
+ * revision's source manifest. The model never saw the bundle, and the published
+ * document's "Built from N project records" note counted rows nobody had read.
+ * Now `agentController` builds it before inference, injects `text` into the
+ * prompt, and hands exactly `manifest` to the executor.
  *
- *   • **Bounded, always.** Every section has a row cap and every bundle a
- *     character cap; a project with 500 tasks must not spend its whole context
- *     on a task list. `liveLimit` reports what was cut, so the model can say so
- *     rather than implying it saw everything.
- *   • **Actionable rows carry their id** (`[id:…]`), the `planningPromptIds`
- *     rule: data that supports reasoning but not action is a trap, and an
- *     artifact that links an entity needs the canonical id to link to.
- *   • **The manifest is evidence, not decoration.** Every section records the
- *     canonical rows it drew from, and that list becomes the revision's source
- *     manifest — which is what makes "why is this here?" answerable later.
+ * Rules, each one learned elsewhere in this codebase:
  *
- * Every read tolerates failure: a register that cannot be read is a section
- * that says so, never a thrown error that loses the whole artifact.
+ *   • **Bounded, always.** Every section has a row cap and the bundle a
+ *     character budget the caller sets (cloud affords far more than local).
+ *   • **Relevant first.** Rows are ordered by how much of the request they
+ *     share (subject AND the row's own text — an RFI's question is where "lift
+ *     pit" lives), so the rows the user is talking about survive the cap even
+ *     when the message never quotes their reference number.
+ *   • **Actionable rows carry their id** (`[id:…]`): an artifact that links an
+ *     entity needs the canonical id to link to.
+ *   • **The manifest is evidence, not decoration.** Only rows in sections that
+ *     were actually INCLUDED are listed — a section cut for budget is not a
+ *     source.
+ *   • **Status comes from the shared predicates**, never a hand-rolled terminal
+ *     set (`taskStatus`, `riskStatus`, `rfiStatus`, `registerStatus`).
+ *
+ * Every read tolerates failure: a register that cannot be read is named in the
+ * bundle as unavailable, never a thrown error that loses the whole artifact.
  */
 
 import { tauriAdapter } from '../tauriAdapter';
 import type { SourceManifestEntry } from './service';
+import { isOpenTask, isCompletedTask } from '../taskStatus';
+import { isOpenRisk } from '../riskStatus';
+import { isAwaitingResponse } from '../rfiStatus';
+import { isOpenDeliverable } from '../registerStatus';
+import { contentTokens, stemToken } from '../communications/candidateRanking';
 
 export interface ArtifactContextSection {
   title: string;
   lines: string[];
-  /** Canonical rows this section drew from. */
-  sourceIds: string[];
+  /** Canonical rows this section drew from, with their register and label. */
+  sources: Array<{ sourceType: string; sourceId: string; label?: string }>;
   /** True when the section was capped. */
   truncated?: boolean;
 }
@@ -39,7 +55,7 @@ export interface ArtifactContextSection {
 export interface ArtifactContextBundle {
   /** The text handed to the model. */
   text: string;
-  /** What to store on the revision. */
+  /** What to store on the revision — only rows the text actually contains. */
   manifest: SourceManifestEntry[];
   sections: ArtifactContextSection[];
   /** Whole sections that could not be read, named honestly. */
@@ -54,20 +70,28 @@ export interface ArtifactContextInput {
   existingBlocks?: Array<{ id: string; type: string }>;
   /** What a caller explicitly pointed at (e.g. open RFIs the user named). */
   referencedEntities?: Array<{ entityType: string; entityId: string }>;
+  /** Character budget for `text`. Defaults to the cloud budget. */
+  maxChars?: number;
 }
 
-/** Hard caps. Cloud may afford more; local must stay inside the prompt budget. */
+/** Hard caps. */
 const SECTION_ROW_CAP = 40;
-const MAX_TOTAL_CHARS = 9000;
+export const CLOUD_CONTEXT_CHARS = 9000;
+export const LOCAL_CONTEXT_CHARS = 1500;
 
 function label(value: unknown, fallback = ''): string {
   const text = String(value ?? '').trim();
   return text || fallback;
 }
 
+function clip(value: unknown, max: number): string {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
 function dateOf(value: unknown): string {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    // ISO day only — a document quotes dates, not locale strings.
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    // ISO day for the MODEL — a machine-readable date it can quote and compare.
     const d = new Date(value);
     if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
     return '';
@@ -84,28 +108,50 @@ async function safeInvoke<T>(command: string, args: Record<string, unknown>): Pr
   }
 }
 
+/**
+ * How much of the request a row shares — stems, so "seinkað" meets "Seinkun".
+ * Deterministic; ties keep the register's own order.
+ */
+function relevanceScorer(request: string): (rowText: string) => number {
+  const wanted = new Set(contentTokens(request).map(stemToken));
+  if (wanted.size === 0) return () => 0;
+  return (rowText: string) => {
+    let score = 0;
+    for (const token of new Set(contentTokens(rowText).map(stemToken))) if (wanted.has(token)) score++;
+    return score;
+  };
+}
+
+function byRelevance<T>(rows: T[], textOf: (row: T) => string, score: (text: string) => number): T[] {
+  return rows
+    .map((row, index) => ({ row, index, s: score(textOf(row)) }))
+    .sort((a, b) => b.s - a.s || a.index - b.index)
+    .map((x) => x.row);
+}
+
 export async function buildArtifactContext(input: ArtifactContextInput): Promise<ArtifactContextBundle> {
   const sections: ArtifactContextSection[] = [];
   const unavailable: string[] = [];
+  const budget = Math.max(600, input.maxChars ?? CLOUD_CONTEXT_CHARS);
+  const score = relevanceScorer(input.userRequest ?? '');
 
-  const wants = (names: string[]) => names.includes(input.artifactType);
-  const wantsAny = (names: string[]) => names.length === 0 || names.includes(input.artifactType);
+  const wantsAny = (names: string[]) => names.includes(input.artifactType);
 
   // ── Project basics + profile: always ────────────────────────────────────
   const project = await safeInvoke<any>('project_get', { id: input.projectId });
   if (project) {
     const profile = project?.metadata?.profile ?? {};
     const lines = [
-      `Project: ${label(project.name)} (status ${label(project.status, 'unknown')}${project.projectNr ? `, nr ${project.projectNr}` : ''})`,
+      `Project: ${label(project.name)} (status ${label(project.status, 'unknown')}${project.projectNr ? `, nr ${project.projectNr}` : ''}) [id:${project.id}]`,
     ];
-    if (project.description) lines.push(`Description: ${String(project.description).slice(0, 600)}`);
+    if (project.description) lines.push(`Description: ${clip(project.description, 600)}`);
     for (const [key, value] of Object.entries(profile)) {
-      if (value && typeof value === 'string') lines.push(`${key}: ${value}`);
+      if (value && typeof value === 'string') lines.push(`${key}: ${clip(value, 300)}`);
     }
     sections.push({
       title: 'Project',
       lines,
-      sourceIds: [project.id],
+      sources: [{ sourceType: 'project', sourceId: project.id, label: label(project.name) }],
     });
   } else {
     unavailable.push('project');
@@ -113,43 +159,30 @@ export async function buildArtifactContext(input: ArtifactContextInput): Promise
 
   // ── Registers: chosen by PURPOSE ────────────────────────────────────────
   const wantTasks = wantsAny([
-    'execution_plan',
-    'weekly_report',
-    'checklist',
-    'meeting_agenda',
-    'meeting_minutes',
-    'risk_review',
-    'project_brief',
-    'freeform_professional',
+    'execution_plan', 'weekly_report', 'checklist', 'meeting_agenda', 'meeting_minutes',
+    'risk_review', 'project_brief', 'freeform_professional',
   ]);
   const wantRisks = wantsAny([
-    'execution_plan',
-    'risk_review',
-    'weekly_report',
-    'project_brief',
-    'meeting_agenda',
-    'freeform_professional',
+    'execution_plan', 'risk_review', 'weekly_report', 'project_brief', 'meeting_agenda', 'freeform_professional',
   ]);
   const wantRfis = wantsAny([
-    'execution_plan',
-    'rfi_review',
-    'weekly_report',
-    'meeting_agenda',
-    'risk_review',
-    'freeform_professional',
+    'execution_plan', 'rfi_review', 'weekly_report', 'meeting_agenda', 'risk_review', 'freeform_professional',
   ]);
   const wantDeliverables = wantsAny([
-    'execution_plan',
-    'weekly_report',
-    'project_brief',
-    'meeting_agenda',
-    'freeform_professional',
+    'execution_plan', 'weekly_report', 'project_brief', 'meeting_agenda', 'freeform_professional',
   ]);
 
+  const tasks = wantTasks || wantsAny(['weekly_report', 'project_brief', 'decision_summary'])
+    ? await safeInvoke<any[]>('task_list', { projectId: input.projectId })
+    : null;
+
   if (wantTasks) {
-    const tasks = await safeInvoke<any[]>('task_list', { projectId: input.projectId });
     if (Array.isArray(tasks)) {
-      const open = tasks.filter((t) => !['done', 'archived', 'cancelled'].includes(String(t.status)));
+      const open = byRelevance(
+        tasks.filter((t) => isOpenTask(t)),
+        (t) => `${t.title ?? ''} ${t.description ?? ''}`,
+        score
+      );
       const rows = open.slice(0, SECTION_ROW_CAP);
       sections.push({
         title: 'Open tasks',
@@ -157,7 +190,7 @@ export async function buildArtifactContext(input: ArtifactContextInput): Promise
           (t) =>
             `- ${label(t.title, '(untitled)')} [${label(t.status, 'todo')}]${t.dueDate ? ` due ${dateOf(t.dueDate)}` : ''}${t.assignee ? ` — ${label(t.assignee)}` : ''} [id:${t.id}]`
         ),
-        sourceIds: rows.map((t) => t.id),
+        sources: rows.map((t) => ({ sourceType: 'task', sourceId: t.id, label: label(t.title) })),
         truncated: open.length > rows.length,
       });
     } else {
@@ -168,18 +201,21 @@ export async function buildArtifactContext(input: ArtifactContextInput): Promise
   if (wantRisks) {
     const risks = await safeInvoke<any[]>('risk_list', { projectId: input.projectId });
     if (Array.isArray(risks)) {
-      const open = risks.filter((r) => !['mitigated', 'accepted', 'closed'].includes(String(r.status)));
-      const rows = open
+      const open = risks
+        .filter((r) => isOpenRisk(r))
         .slice()
-        .sort((a, b) => Number(b.riskScore ?? b.risk_score ?? 0) - Number(a.riskScore ?? a.risk_score ?? 0))
-        .slice(0, Math.min(SECTION_ROW_CAP, 20));
+        .sort((a, b) => Number(b.riskScore ?? b.risk_score ?? 0) - Number(a.riskScore ?? a.risk_score ?? 0));
+      const ranked = byRelevance(open, (r) => `${r.title ?? ''} ${r.description ?? ''} ${r.mitigation ?? ''}`, score);
+      const rows = ranked.slice(0, Math.min(SECTION_ROW_CAP, 20));
       sections.push({
         title: 'Open risks',
         lines: rows.map(
           (r) =>
-            `- [score ${Number(r.riskScore ?? r.risk_score ?? 0)}] ${label(r.title, '(untitled)')} [${label(r.status)}]${r.dueDate ? ` review ${dateOf(r.dueDate)}` : ''} [id:${r.id}]`
+            `- [score ${Number(r.riskScore ?? r.risk_score ?? 0)}] ${label(r.title, '(untitled)')} [${label(r.status)}]` +
+            `${r.owner ? ` — owner ${label(r.owner)}` : ''}${r.dueDate ? ` review ${dateOf(r.dueDate)}` : ''}` +
+            `${r.mitigation ? ` — mitigation: ${clip(r.mitigation, 120)}` : ''} [id:${r.id}]`
         ),
-        sourceIds: rows.map((r) => r.id),
+        sources: rows.map((r) => ({ sourceType: 'risk', sourceId: r.id, label: label(r.title) })),
         truncated: open.length > rows.length,
       });
     } else {
@@ -190,17 +226,27 @@ export async function buildArtifactContext(input: ArtifactContextInput): Promise
   if (wantRfis) {
     const rfis = await safeInvoke<any[]>('rfi_list', { projectId: input.projectId });
     if (Array.isArray(rfis)) {
-      const awaiting = rfis.filter(
-        (r) => !['answered', 'closed', 'rejected', 'cancelled'].includes(String(r.status))
+      const awaiting = byRelevance(
+        rfis.filter((r) => isAwaitingResponse(r)),
+        (r) => `${r.rfiNo ?? ''} ${r.subject ?? ''} ${r.question ?? ''}`,
+        score
       );
       const rows = awaiting.slice(0, Math.min(SECTION_ROW_CAP, 25));
       sections.push({
         title: 'RFIs awaiting a response',
         lines: rows.map(
           (r) =>
-            `- ${label(r.rfiNo, 'RFI')} — ${label(r.subject ?? r.title, '(no subject)')} [${label(r.status)}]${r.responseDue ? ` response due ${dateOf(r.responseDue)}` : ''} [id:${r.id}]`
+            `- ${label(r.rfiNo, 'RFI')} — ${label(r.subject, '(no subject)')} [${label(r.status)}]` +
+            `${r.responseDue ? ` response due ${dateOf(r.responseDue)}` : ''}` +
+            // The question is what connects an email that never says "RFI-031"
+            // to the RFI it answers — the semantic half of grounding.
+            `${r.question ? ` — asks: ${clip(r.question, 160)}` : ''} [id:${r.id}]`
         ),
-        sourceIds: rows.map((r) => r.id),
+        sources: rows.map((r) => ({
+          sourceType: 'rfi',
+          sourceId: r.id,
+          label: [label(r.rfiNo), label(r.subject)].filter(Boolean).join(' — '),
+        })),
         truncated: awaiting.length > rows.length,
       });
     } else {
@@ -211,17 +257,25 @@ export async function buildArtifactContext(input: ArtifactContextInput): Promise
   if (wantDeliverables) {
     const deliverables = await safeInvoke<any[]>('deliverable_list', { projectId: input.projectId });
     if (Array.isArray(deliverables)) {
-      const open = deliverables.filter(
-        (d) => !['delivered', 'approved', 'cancelled', 'archived'].includes(String(d.status))
+      const open = byRelevance(
+        deliverables.filter((d) => isOpenDeliverable(d)),
+        (d) => `${d.code ?? ''} ${d.title ?? ''} ${d.description ?? ''}`,
+        score
       );
       const rows = open.slice(0, Math.min(SECTION_ROW_CAP, 15));
       sections.push({
         title: 'Deliverables not yet issued',
         lines: rows.map(
           (d) =>
-            `- ${label(d.refNo ?? d.code, 'AF')} — ${label(d.title ?? d.name, '(untitled)')} [${label(d.status)}]${d.dueDate ? ` due ${dateOf(d.dueDate)}` : ''} [id:${d.id}]`
+            // A deliverable's deadline is `plannedDue` — 3.69.0 read `dueDate`,
+            // which the row does not have, so no deliverable ever showed one.
+            `- ${label(d.code, 'AF')} — ${label(d.title, '(untitled)')} [${label(d.status)}]${d.plannedDue ? ` due ${dateOf(d.plannedDue)}` : ''} [id:${d.id}]`
         ),
-        sourceIds: rows.map((d) => d.id),
+        sources: rows.map((d) => ({
+          sourceType: 'deliverable',
+          sourceId: d.id,
+          label: [label(d.code), label(d.title)].filter(Boolean).join(' — '),
+        })),
         truncated: open.length > rows.length,
       });
     } else {
@@ -236,18 +290,18 @@ export async function buildArtifactContext(input: ArtifactContextInput): Promise
       const now = Date.now();
       const upcoming = events
         .filter((e) => {
-          const start = typeof e.startTime === 'number' ? e.startTime : typeof e.date === 'number' ? e.date : 0;
+          const start = typeof e.startTime === 'number' ? e.startTime : typeof e.startDate === 'number' ? e.startDate : 0;
           return start >= now - 86_400_000;
         })
-        .sort((a, b) => Number(a.startTime ?? a.date ?? 0) - Number(b.startTime ?? b.date ?? 0))
+        .sort((a, b) => Number(a.startTime ?? a.startDate ?? 0) - Number(b.startTime ?? b.startDate ?? 0))
         .slice(0, 10);
       if (upcoming.length) {
         sections.push({
           title: 'Upcoming calendar items',
           lines: upcoming.map(
-            (e) => `- ${dateOf(e.startTime ?? e.date)} ${label(e.title ?? e.name, '(untitled)')} [id:${e.id}]`
+            (e) => `- ${dateOf(e.startTime ?? e.startDate)} ${label(e.title, '(untitled)')} [id:${e.id}]`
           ),
-          sourceIds: upcoming.map((e) => e.id),
+          sources: upcoming.map((e) => ({ sourceType: 'event', sourceId: e.id, label: label(e.title) })),
         });
       }
     }
@@ -266,31 +320,29 @@ export async function buildArtifactContext(input: ArtifactContextInput): Promise
           const actions = Array.isArray(data.actions) ? data.actions.slice(0, 5) : [];
           return (
             `- ${label(m.meetingDate || dateOf(m.createdAt), '')} ${label(m.title ?? m.meetingTitle, 'Fundargerð')}` +
-            (decisions.length ? ` — decisions: ${decisions.map((d: any) => label(d.text ?? d)).join('; ')}` : '') +
-            (actions.length ? ` — actions: ${actions.map((a: any) => label(a.text ?? a)).join('; ')}` : '') +
+            (decisions.length ? ` — decisions: ${decisions.map((d: any) => clip(d?.text ?? d, 140)).join('; ')}` : '') +
+            (actions.length ? ` — actions: ${actions.map((a: any) => clip(a?.text ?? a, 140)).join('; ')}` : '') +
             ` [id:${m.id}]`
           );
         }),
-        sourceIds: rows.map((m) => m.id),
+        sources: rows.map((m) => ({ sourceType: 'meeting', sourceId: m.id, label: label(m.title ?? m.meetingTitle) })),
       });
     }
   }
 
   // ── What changed recently — the weekly-report half ──────────────────────
-  if (wantsAny(['weekly_report', 'project_brief', 'decision_summary'])) {
+  if (wantsAny(['weekly_report', 'project_brief', 'decision_summary']) && Array.isArray(tasks)) {
     const since = Date.now() - 7 * 86_400_000;
-    const tasks = await safeInvoke<any[]>('task_list', { projectId: input.projectId });
-    if (Array.isArray(tasks)) {
-      const done = tasks.filter(
-        (t) => String(t.status) === 'done' && Number(t.completedAt ?? t.updatedAt ?? 0) >= since
-      );
-      if (done.length) {
-        sections.push({
-          title: 'Completed in the last 7 days',
-          lines: done.slice(0, 20).map((t) => `- ${label(t.title)} [id:${t.id}]`),
-          sourceIds: done.slice(0, 20).map((t) => t.id),
-        });
-      }
+    const done = tasks.filter(
+      (t) => isCompletedTask(t) && Number(t.completedAt ?? t.updatedAt ?? 0) >= since
+    );
+    if (done.length) {
+      const rows = done.slice(0, 20);
+      sections.push({
+        title: 'Completed in the last 7 days',
+        lines: rows.map((t) => `- ${label(t.title)} [id:${t.id}]`),
+        sources: rows.map((t) => ({ sourceType: 'task', sourceId: t.id, label: label(t.title) })),
+      });
     }
   }
 
@@ -305,17 +357,18 @@ export async function buildArtifactContext(input: ArtifactContextInput): Promise
       sections.push({
         title: 'Unresolved items (open loops)',
         lines: rows.map(
-          (l) => `- ${label(l.summary)}${l.ownerName ? ` — ${label(l.ownerName)}` : ''} [id:${l.id}]`
+          (l) => `- ${clip(l.summary, 200)}${l.ownerName ? ` — ${label(l.ownerName)}` : ''}`
         ),
-        sourceIds: rows.map((l) => l.id),
+        // An open loop is assistant memory, not a register row an artifact can
+        // link; it is context, and it is not claimed as a document source.
+        sources: [],
       });
     }
   }
 
   // ── Documents in the linked notebook: what the project knows ────────────
-  if (wants(['execution_plan', 'rfi_review', 'project_brief', 'freeform_professional', 'risk_review'])) {
-    // `id` is the PROJECT id here — the command's own parameter name. (Passing
-    // `projectId` silently returns nothing.)
+  if (wantsAny(['execution_plan', 'rfi_review', 'project_brief', 'freeform_professional', 'risk_review'])) {
+    // `id` is the PROJECT id here — the command's own parameter name.
     const linked = await safeInvoke<any[]>('project_get_linked_knowledge_bases', { id: input.projectId });
     const kbId =
       Array.isArray(linked) && linked.length
@@ -323,12 +376,13 @@ export async function buildArtifactContext(input: ArtifactContextInput): Promise
         : null;
     if (kbId) {
       const docs = await safeInvoke<any[]>('knowledgebase_list_documents', { id: kbId });
-      if (Array.isArray(docs)) {
-        const rows = docs.slice(0, 15);
+      if (Array.isArray(docs) && docs.length) {
+        const rows = byRelevance(docs, (d) => String(d.name ?? ''), score).slice(0, 15);
         sections.push({
-          title: 'Project documents available',
-          lines: rows.map((d) => `- ${label(d.name, '(unnamed)')} (${label(d.type, 'file')}) [id:${d.id}]`),
-          sourceIds: rows.map((d) => d.id),
+          title: 'Project documents available (names only — search_knowledge_base reads them)',
+          lines: rows.map((d) => `- ${label(d.name, '(unnamed)')} [id:${d.id}]`),
+          // Listing a document's NAME is not reading it; it is not a source.
+          sources: [],
         });
       }
     }
@@ -338,46 +392,51 @@ export async function buildArtifactContext(input: ArtifactContextInput): Promise
   if (input.referencedEntities?.length) {
     sections.unshift({
       title: 'Referenced in the request',
-      lines: input.referencedEntities.map((r) => `- ${r.entityType}: ${r.entityId}`),
-      sourceIds: input.referencedEntities.map((r) => r.entityId),
+      lines: input.referencedEntities.map((r) => `- ${r.entityType} [id:${r.entityId}]`),
+      sources: input.referencedEntities.map((r) => ({ sourceType: r.entityType, sourceId: r.entityId })),
     });
   }
 
-  // ── Render, bounded ─────────────────────────────────────────────────────
+  // ── Render, bounded — and the manifest lists ONLY what was rendered ─────
   const lines: string[] = [];
+  const manifest: SourceManifestEntry[] = [];
+  const seen = new Set<string>();
+  const at = Date.now();
   let used = 0;
   for (const section of sections) {
     const header = `## ${section.title}${section.truncated ? ' (more exist — this list is capped)' : ''}`;
-    const block = [header, ...section.lines].join('\n');
-    if (used + block.length > MAX_TOTAL_CHARS) {
-      lines.push(`## ${section.title}\n(omitted — the context budget was reached)`);
+    // Rows are added until the budget is reached — a section can be partial,
+    // and then only the rows that made it into the text are sources.
+    const included: string[] = [];
+    let blockLength = header.length + 1;
+    for (const line of section.lines) {
+      if (used + blockLength + line.length + 1 > budget) break;
+      included.push(line);
+      blockLength += line.length + 1;
+    }
+    if (included.length === 0) {
+      if (used + header.length + 40 <= budget) {
+        lines.push(`${header}\n(omitted — the context budget was reached)`);
+        used += header.length + 40;
+      }
       continue;
     }
-    lines.push(block);
-    used += block.length;
+    lines.push([header, ...included].join('\n'));
+    used += blockLength;
+    const includedIds = new Set(
+      included.map((line) => /\[id:([^\]]+)\]/.exec(line)?.[1]).filter((id): id is string => !!id)
+    );
+    for (const source of section.sources) {
+      if (!includedIds.has(source.sourceId)) continue;
+      const key = `${source.sourceType}:${source.sourceId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      manifest.push({ sourceType: source.sourceType, sourceId: source.sourceId, label: source.label, at });
+    }
   }
   if (unavailable.length) {
     lines.push(`## Could not be read\n- ${unavailable.join(', ')}`);
   }
 
-  const manifest: SourceManifestEntry[] = sections.flatMap((s) =>
-    s.sourceIds.map((id) => ({ sourceType: guessSourceType(s.title), sourceId: id, at: Date.now() }))
-  );
-
   return { text: lines.join('\n\n'), manifest, sections, unavailable };
-}
-
-/** Map a section back to the manifest's source vocabulary. */
-function guessSourceType(sectionTitle: string): string {
-  const t = sectionTitle.toLowerCase();
-  if (t.includes('task')) return 'task';
-  if (t.includes('rfis') || t.includes('rfi')) return 'rfi';
-  if (t.includes('risk')) return 'risk';
-  if (t.includes('deliverable')) return 'deliverable';
-  if (t.includes('minutes') || t.includes('meeting')) return 'meeting';
-  if (t.includes('calendar')) return 'event';
-  if (t.includes('loop')) return 'note';
-  if (t.includes('document')) return 'source';
-  if (t.includes('project')) return 'project';
-  return 'source';
 }

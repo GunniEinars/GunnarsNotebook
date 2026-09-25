@@ -21,7 +21,13 @@
 
 import { tauriAdapter } from '../tauriAdapter';
 import { DATA_CHANGED_EVENT } from '../constants';
-import type { ArtifactDetail, ArtifactPublication, ArtifactRevision, ArtifactSummary } from '../bindings';
+import type {
+  ArtifactDetail,
+  ArtifactPublication,
+  ArtifactPublishCommit,
+  ArtifactRevision,
+  ArtifactSummary,
+} from '../bindings';
 import { type ArtifactBlock, type ArtifactDocument, validateBlocks } from './blocks';
 
 export type { ArtifactDetail, ArtifactPublication, ArtifactRevision, ArtifactSummary };
@@ -33,9 +39,9 @@ export type { ArtifactDetail, ArtifactPublication, ArtifactRevision, ArtifactSum
  * import would be a cycle (`toolExecutor` imports this module), and the event
  * is the app-wide contract, not the executor's.
  */
-function emitArtifactChanged(action: 'create' | 'update' | 'delete', id?: string): void {
+function emitArtifactChanged(action: 'create' | 'update' | 'delete', id?: string, origin?: string): void {
   window.dispatchEvent(
-    new CustomEvent(DATA_CHANGED_EVENT, { detail: { type: 'artifact', action, id } })
+    new CustomEvent(DATA_CHANGED_EVENT, { detail: { type: 'artifact', action, id, origin } })
   );
 }
 
@@ -66,19 +72,32 @@ export interface UpdateArtifactInput {
   changeSummary?: string;
   sourceManifest?: SourceManifestEntry[];
   createdBy?: string;
+  /**
+   * The revision this edit was computed against. When given, Rust refuses the
+   * write if the document has moved on — an edit computed against revision N
+   * must never silently replace revision N+1.
+   */
+  baseRevisionId?: string;
 }
 
-export interface PublishRecordInput {
+/** One transactional publication: bytes, document row, record and status. */
+export interface PublishCommitInput {
   artifactId: string;
   revisionId: string;
-  format: 'pdf' | 'docx' | 'md' | 'xlsx';
-  fileName: string;
-  libraryPath: string;
-  documentId?: string;
-  knowledgeBaseId?: string;
-  bytes: number;
-  contentSha256?: string;
+  knowledgeBaseId: string;
+  /** The label the caller rendered into the document; Rust must agree. */
+  expectedDocumentRevision: string;
+  /** File name WITHOUT the label and extension — Rust appends both. */
+  fileStem: string;
+  format: 'docx';
+  base64Content: string;
+  /** Plain text of the document, so the filed row is searchable. */
+  documentContent?: string;
+  metadata?: Record<string, unknown>;
 }
+
+/** What `artifact_publish_commit` stored — generated from the Rust struct. */
+export type PublishCommitResult = ArtifactPublishCommit;
 
 class ArtifactServiceError extends Error {}
 
@@ -146,24 +165,36 @@ export const artifactService = {
         ...(input.title ? { title: input.title } : {}),
         ...(input.changeSummary ? { changeSummary: input.changeSummary } : {}),
         ...(input.sourceManifest ? { sourceManifest: input.sourceManifest } : {}),
+        ...(input.baseRevisionId ? { baseRevisionId: input.baseRevisionId } : {}),
         createdBy: input.createdBy ?? 'atlas',
       },
     });
-    emitArtifactChanged('update', input.id);
+    emitArtifactChanged('update', input.id, input.createdBy ?? 'atlas');
     return detail;
   },
 
-  /** Update the CURRENT revision in place — the editor's autosave. */
-  async autosave(input: { id: string; blocks: ArtifactBlock[]; title?: string }): Promise<ArtifactDetail> {
+  /**
+   * The editor's autosave. Updates the current DRAFT revision in place; a
+   * published revision is never rewritten (Rust appends a new working revision
+   * instead), and with `baseRevisionId` a save computed against a document that
+   * has since moved on is refused rather than erasing the newer revision.
+   */
+  async autosave(input: {
+    id: string;
+    blocks: ArtifactBlock[];
+    title?: string;
+    baseRevisionId?: string;
+  }): Promise<ArtifactDetail> {
     assertValid(input.blocks);
     const detail = await tauriAdapter.invoke<ArtifactDetail>('artifact_autosave', {
       data: {
         id: input.id,
         blocks: input.blocks,
         ...(input.title ? { title: input.title } : {}),
+        ...(input.baseRevisionId ? { baseRevisionId: input.baseRevisionId } : {}),
       },
     });
-    emitArtifactChanged('update', input.id);
+    emitArtifactChanged('update', input.id, 'autosave');
     return detail;
   },
 
@@ -185,12 +216,16 @@ export const artifactService = {
     return detail;
   },
 
-  async recordPublication(input: PublishRecordInput): Promise<ArtifactPublication> {
-    const publication = await tauriAdapter.invoke<ArtifactPublication>('artifact_publication_record', {
+  /**
+   * Publish: file, document row, publication record and status as ONE unit
+   * (`artifact_publish_commit`). A failure at any stage leaves nothing behind.
+   */
+  async publishCommit(input: PublishCommitInput): Promise<PublishCommitResult> {
+    const result = await tauriAdapter.invoke<PublishCommitResult>('artifact_publish_commit', {
       data: input,
     });
-    emitArtifactChanged('update', input.artifactId);
-    return publication;
+    emitArtifactChanged('update', input.artifactId, 'publish');
+    return result;
   },
 
   async listPublications(artifactId: string): Promise<ArtifactPublication[]> {

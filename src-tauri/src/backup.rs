@@ -1744,6 +1744,49 @@ mod restore_drill {
             println!("[drill]   {:<30} {} rows", table, n);
         }
 
+        // Artifacts (schema v40): a work product is only recoverable if its
+        // revision pointer, its revisions' content and its publications all
+        // survive — a restored `artifacts` row whose current revision did not
+        // come back opens as an empty document.
+        if carried.iter().any(|t| t == "artifacts") {
+            for table in ["artifacts", "artifact_revisions", "artifact_publications"] {
+                let n = count(&src, table);
+                assert_eq!(count(&dst, table), n, "{} lost rows in the round trip", table);
+                println!("[drill]   {:<30} {} rows", table, n);
+            }
+            let dangling: i64 = dst
+                .query_row(
+                    "SELECT COUNT(*) FROM artifacts a WHERE NOT EXISTS \
+                     (SELECT 1 FROM artifact_revisions r WHERE r.id = a.current_revision_id AND r.artifact_id = a.id)",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(dangling, 0, "{} restored artifact(s) point at a revision that did not come back", dangling);
+            let orphan_pubs: i64 = dst
+                .query_row(
+                    "SELECT COUNT(*) FROM artifact_publications p WHERE NOT EXISTS \
+                     (SELECT 1 FROM artifact_revisions r WHERE r.id = p.revision_id)",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(orphan_pubs, 0, "{} restored publication(s) lost the revision they rendered", orphan_pubs);
+            let content = |c: &Connection| -> Vec<(String, String, String)> {
+                let mut stmt = c
+                    .prepare("SELECT id, blocks_json, source_manifest FROM artifact_revisions ORDER BY id")
+                    .unwrap();
+                let rows = stmt
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .unwrap()
+                    .map(|r| r.unwrap())
+                    .collect();
+                rows
+            };
+            assert!(content(&src) == content(&dst), "artifact revision content or manifests changed in the round trip");
+            println!("[drill] artifact revisions, pointers and publications preserved byte-for-byte");
+        }
+
         // ── Restoring again changes nothing (except config singletons) ────────
         let again = super::restore(&dst, &on_disk).expect("second restore");
         let replaced: u64 = again

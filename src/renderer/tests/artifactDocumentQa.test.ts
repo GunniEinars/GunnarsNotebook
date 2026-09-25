@@ -226,9 +226,7 @@ describe('generated documents — structural inspection of the real files', () =
       expect(footerXml, name).toContain('NUMPAGES');
 
       // ── Icelandic survives as UTF-8 (never mojibake) ──────────────────
-      if (name !== '06-mixed' || true) {
-        expect(documentXml, name).toContain('Menningarhús');
-      }
+      expect(documentXml, name).toContain('Menningarhús');
       expect(documentXml, name).not.toContain('Ã');
       expect(documentXml, name).not.toContain('â€');
 

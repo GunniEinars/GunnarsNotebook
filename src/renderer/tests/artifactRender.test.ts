@@ -65,9 +65,13 @@ describe('structure survives to the page', () => {
     expect(html).not.toContain('rfi-1');
   });
 
-  it('an unresolvable link still renders — a missing row is information', () => {
+  it('an unresolvable link still renders — as a marker, never as its raw id', () => {
+    // 3.69.0 asserted the raw id appeared here, i.e. it certified the defect: a
+    // formal Verkís document printing an internal identifier. The link must stay
+    // visible (a missing row is information) and say what it is.
     const html = renderVerkisHtml(model({ entityLabels: new Map() }));
-    expect(html).toContain('rfi-1');
+    expect(html).toContain('færsla fannst ekki');
+    expect(html).not.toContain('rfi-1');
   });
 
   it('the document revision and the draft revision it came from are both stated', () => {
@@ -139,5 +143,32 @@ describe('type labels', () => {
     expect(artifactTypeLabel('execution_plan')).toBe('Framkvæmdaáætlun');
     expect(artifactTypeLabel('execution_plan', 'en')).toBe('Execution plan');
     expect(artifactTypeLabel('unknown_type')).not.toContain('_');
+  });
+});
+
+describe('a chapter whose content is in its subsections is not "empty" (3.69.1, found in Word)', () => {
+  it('marks only headings that hold nothing at all', async () => {
+    const { sectionsOf } = await import('../lib/artifacts/renderModel');
+    const sections = sectionsOf([
+      { id: 'a', type: 'heading', level: 1, text: 'Undirbúningur' },
+      { id: 'b', type: 'heading', level: 2, text: 'Rafmagnsrof' },
+      { id: 'c', type: 'paragraph', text: 'Rofið fyrir niðurrif.' },
+      { id: 'd', type: 'heading', level: 1, text: 'Niðurrif' },
+      { id: 'e', type: 'heading', level: 1, text: 'Framkvæmdir' },
+      { id: 'f', type: 'paragraph', text: 'Ný lína.' },
+      { id: 'g', type: 'heading', level: 2, text: 'Frágangur' },
+      { id: 'h', type: 'heading', level: 1, text: 'Viðauki' },
+    ] as any);
+    const empty = Object.fromEntries(sections.map((s) => [s.heading, !!s.empty]));
+    // Rendered in Word before the fix: "Undirbúningur" printed "Ekkert skráð í
+    // þennan kafla." directly above its own subsection.
+    expect(empty).toEqual({
+      Undirbúningur: false,
+      Rafmagnsrof: false,
+      Niðurrif: true,
+      Framkvæmdir: false,
+      Frágangur: true,
+      Viðauki: true,
+    });
   });
 });

@@ -25,6 +25,7 @@
  */
 
 import { type ArtifactBlock, type ChecklistBlock } from './blocks';
+import { extractReferences } from '../atlasRuntime/intent';
 
 /** A canonical row that may already represent an action. */
 export interface ExistingRowRef {
@@ -148,9 +149,9 @@ function sharesSubject(a: string, b: string): boolean {
   return false;
 }
 
+/** The first row reference in the text — the ONE reference parser, shared. */
 function referenceIn(text: string): string | undefined {
-  const m = String(text ?? '').match(/\b([A-ZÁÉÍÓÚÝÞÆÖÐ]{2,5})[-\s]?(\d{1,4})\b/u);
-  return m ? `${m[1].toUpperCase()}-${String(m[2]).padStart(3, '0')}` : undefined;
+  return extractReferences(text)[0];
 }
 
 function normaliseRef(value: string | undefined): string {
@@ -162,14 +163,52 @@ function normaliseRef(value: string | undefined): string {
     .replace(/(\D)0+(?=\d)/g, '$1');
 }
 
+/**
+ * The action's own words, comparable: case, whitespace and punctuation folded,
+ * and a trailing "(owner)" dropped — a table row becomes the candidate
+ * "Rafmagnsrof (Jón)" while a task may be titled "Rafmagnsrof".
+ */
+function comparableText(text: string): string {
+  return String(text ?? '')
+    .replace(/\s*\([^()]{1,60}\)\s*$/u, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+/**
+ * The stable identity of one action item in one document: which block it came
+ * from and what it says. A task created from the item is linked to the artifact
+ * under this key (`entity_links`, relation `action_item`), so a re-run
+ * recognises it by IDENTITY — not by the lexical heuristic below, which could
+ * never match a one-word action ("Rafmagnsrof") or a title the create path
+ * truncated, and so created the same task again on every run.
+ */
+export function actionCandidateKey(sourceBlockId: string, text: string): string {
+  return `${sourceBlockId}|${comparableText(text)}`.slice(0, 240);
+}
+
 /** Does an existing row already represent this action? */
 export function findRepresentation(
   text: string,
   existing: ExistingRowRef[]
 ): ExistingRowRef | undefined {
   const ref = referenceIn(text);
+  const mine = comparableText(text);
   for (const row of existing) {
     if (ref && row.reference && normaliseRef(row.reference) === normaliseRef(ref)) return row;
+    const theirs = comparableText(row.label);
+    // The same words, or one row's words wholly contained in the other's when
+    // the smaller side has at least two ("Einangra lagnir" / "Einangra lagnir í
+    // kjallara"). Whole WORDS, never substrings: "Rafmagnsrof" is not
+    // "Rafmagnsrofar pantaðir", and a false match drops real work.
+    if (mine && theirs) {
+      if (mine === theirs) return row;
+      const a = mine.split(' ');
+      const b = theirs.split(' ');
+      const [small, large] = a.length <= b.length ? [a, b] : [b, a];
+      if (small.length >= 2 && small.every((w) => large.includes(w))) return row;
+    }
     if (sharesSubject(text, row.label)) return row;
   }
   return undefined;
@@ -197,6 +236,11 @@ export interface ExtractionInput {
   existing: ExistingRowRef[];
   /** Names that mean "us" (e.g. the company in the project profile). */
   ourNames?: string[];
+  /**
+   * Tasks already created FROM this document: candidate key → task id
+   * (`actionCandidateKey`). Identity beats wording — see that function.
+   */
+  linked?: Map<string, string>;
 }
 
 /**
@@ -207,8 +251,9 @@ export interface ExtractionInput {
  * entire narrative document does not become a task list.
  */
 export function extractActionCandidates(input: ExtractionInput): ExtractionResult {
-  const { blocks, existing, ourNames = [] } = input;
+  const { blocks, existing, ourNames = [], linked } = input;
   const candidates: ActionCandidate[] = [];
+  const byId = new Map(existing.map((row) => [row.id, row] as const));
 
   const add = (text: string, blockId: string) => {
     const clean = String(text ?? '').trim();
@@ -216,11 +261,15 @@ export function extractActionCandidates(input: ExtractionInput): ExtractionResul
     if (NOT_ACTION.some((p) => p.test(clean))) return;
     if (candidates.some((c) => c.sourceBlockId === blockId && c.text === clean)) return;
     const ownedByUs = isOurs(clean, ourNames);
+    // A task created from THIS item earlier, and still present, is the
+    // representation — whatever its title says now.
+    const linkedTaskId = linked?.get(actionCandidateKey(blockId, clean));
+    const linkedRow = linkedTaskId ? byId.get(linkedTaskId) : undefined;
     candidates.push({
       text: clean,
       sourceBlockId: blockId,
       suggestion: suggestionFor(clean, ownedByUs),
-      representedBy: findRepresentation(clean, existing),
+      representedBy: linkedRow ?? findRepresentation(clean, existing),
       ownedByUs,
     });
   };

@@ -630,9 +630,141 @@ pub fn artifact_create(data: serde_json::Value) -> Result<ArtifactDetail, String
     load_detail(&artifact_id)
 }
 
+/// The artifact's pointer and state, read INSIDE a transaction.
+///
+/// Every mutation below reads through this rather than `load_summary`, because
+/// `load_summary` takes the connection lock, releases it, and the transaction
+/// then takes it again: another write can land in between, and a decision made
+/// on the stale read ("the current revision is 4, append 5") is exactly the
+/// race a compare-and-swap exists to close. Under `with_transaction` the global
+/// connection mutex is held for the whole read → decide → write.
+struct CurrentState {
+    title: String,
+    status: String,
+    revision_id: String,
+    revision_number: i64,
+}
+
+fn current_state(conn: &rusqlite::Connection, id: &str) -> Result<CurrentState, String> {
+    let (title, status, revision_id, revision_number): (String, String, String, i64) = conn
+        .query_row(
+            "SELECT title, status, current_revision_id, current_revision_number FROM artifacts WHERE id = ?1",
+            rusqlite::params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?.unwrap_or_default(), r.get(3)?)),
+        )
+        .map_err(|_| format!("No artifact with id \"{}\" exists.", id))?;
+    Ok(CurrentState { title, status, revision_id, revision_number })
+}
+
+/// The one refusal for a write computed against a document that has moved on.
+///
+/// A caller that read revision N and saves after an edit made N+1 would, without
+/// this, silently overwrite the newer content — the editor's autosave erasing an
+/// Atlas edit it never displayed, or an Atlas patch reverting typing it never
+/// read. `baseRevisionId` is optional so a caller that genuinely does not care
+/// (the timing probe in the native suite) is unaffected; every UI and tool path
+/// passes it.
+fn refuse_if_stale(data: &serde_json::Value, state: &CurrentState) -> Result<(), String> {
+    if let Some(base) = opt_str(data, "baseRevisionId") {
+        if base != state.revision_id {
+            return Err(format!(
+                "The document changed since it was read (it is now revision {}). Nothing was changed.",
+                state.revision_number
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Is this revision the source of a formal document?
+///
+/// A published revision is a RECORD: the publication's content hash and file
+/// were produced from exactly these blocks, and the revision must keep saying
+/// what was published for as long as the publication exists.
+fn revision_is_published(conn: &rusqlite::Connection, revision_id: &str) -> Result<Option<String>, String> {
+    let label: Option<String> = conn
+        .query_row(
+            "SELECT document_revision FROM artifact_publications WHERE revision_id = ?1 \
+             ORDER BY created_at DESC LIMIT 1",
+            rusqlite::params![revision_id],
+            |r| r.get(0),
+        )
+        .map(Some)
+        .or_else(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            other => Err(other.to_string()),
+        })?;
+    Ok(label)
+}
+
+/// `published` means "a formal document exists for the CURRENT revision". The
+/// moment a new revision is appended that stops being true, so the status goes
+/// back to `draft`; `archived` is a user decision and is kept.
+fn status_after_new_revision(status: &str) -> &str {
+    if status == "published" {
+        "draft"
+    } else {
+        status
+    }
+}
+
+/// Append one revision and move the pointer, inside the caller's transaction.
+#[allow(clippy::too_many_arguments)]
+fn append_revision(
+    conn: &rusqlite::Connection,
+    id: &str,
+    state: &CurrentState,
+    title: &str,
+    blocks_json: &str,
+    change_summary: &str,
+    manifest_json: &str,
+    created_by: &str,
+) -> Result<String, String> {
+    let revision_id = new_id("rev");
+    let revision_number = state.revision_number + 1;
+    let now = now_ms();
+    conn.execute(
+        "INSERT INTO artifact_revisions (id, artifact_id, revision_number, title, blocks_json, \
+         change_summary, source_manifest, created_by, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        rusqlite::params![
+            revision_id,
+            id,
+            revision_number,
+            title,
+            blocks_json,
+            change_summary,
+            manifest_json,
+            created_by,
+            now
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    // The pointer only moves if it still points where this transaction read it.
+    let moved = conn
+        .execute(
+            "UPDATE artifacts SET title = ?2, current_revision_id = ?3, current_revision_number = ?4, \
+             status = ?5, updated_at = ?6 WHERE id = ?1 AND current_revision_id = ?7",
+            rusqlite::params![
+                id,
+                title,
+                revision_id,
+                revision_number,
+                status_after_new_revision(&state.status),
+                now,
+                state.revision_id
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    if moved != 1 {
+        return Err("The document changed while it was being saved. Nothing was changed.".to_string());
+    }
+    Ok(revision_id)
+}
+
 /// Append a revision — the edit that is meant to be recoverable.
 ///
-/// `data`: `{ id, blocks?, title?, changeSummary?, sourceManifest?, createdBy? }`
+/// `data`: `{ id, blocks?, title?, changeSummary?, sourceManifest?, createdBy?, baseRevisionId? }`
 /// The current title is the fallback, never the model's memory of it.
 #[command]
 pub fn artifact_update(data: serde_json::Value) -> Result<ArtifactDetail, String> {
@@ -640,54 +772,36 @@ pub fn artifact_update(data: serde_json::Value) -> Result<ArtifactDetail, String
     if id.is_empty() {
         return Err("artifact_update needs the artifact id (or resolve it by name first).".to_string());
     }
-    let summary = load_summary(&id)?;
-    let current = if summary.current_revision_id.is_empty() {
-        load_latest_revision(&id)?.ok_or_else(|| format!("Artifact \"{}\" has no revision.", id))?
-    } else {
-        load_revision_row(&summary.current_revision_id)?
-    };
-
-    let title = opt_str(&data, "title").unwrap_or(summary.title.clone());
-    let blocks = data.get("blocks").cloned().unwrap_or(current.blocks.clone());
-    validate_blocks(&blocks)?;
-    let manifest = data
-        .get("sourceManifest")
-        .cloned()
-        .unwrap_or(current.source_manifest.clone());
-    validate_source_manifest(&manifest)?;
+    // Validate what the caller supplied before taking the lock.
+    if let Some(blocks) = data.get("blocks") {
+        validate_blocks(blocks)?;
+    }
+    if let Some(manifest) = data.get("sourceManifest") {
+        validate_source_manifest(manifest)?;
+    }
     let change_summary = str_field(&data, "changeSummary", "Edited");
     let created_by = str_field(&data, "createdBy", "user");
 
-    let revision_id = new_id("rev");
-    let revision_number = summary.current_revision_number + 1;
-    let now = now_ms();
-    let blocks_json = serde_json::to_string(&blocks).map_err(|e| e.to_string())?;
-    let manifest_json = serde_json::to_string(&manifest).map_err(|e| e.to_string())?;
-
     database::with_transaction(|conn| {
-        conn.execute(
-            "INSERT INTO artifact_revisions (id, artifact_id, revision_number, title, blocks_json, \
-             change_summary, source_manifest, created_by, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            rusqlite::params![
-                revision_id,
-                id,
-                revision_number,
-                title,
-                blocks_json,
-                change_summary,
-                manifest_json,
-                created_by,
-                now
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-        conn.execute(
-            "UPDATE artifacts SET title = ?2, current_revision_id = ?3, \
-             current_revision_number = ?4, updated_at = ?5 WHERE id = ?1",
-            rusqlite::params![id, title, revision_id, revision_number, now],
-        )
-        .map_err(|e| e.to_string())?;
+        let state = current_state(conn, &id)?;
+        refuse_if_stale(&data, &state)?;
+        let (current_blocks, current_manifest): (String, String) = conn
+            .query_row(
+                "SELECT blocks_json, source_manifest FROM artifact_revisions WHERE id = ?1",
+                rusqlite::params![state.revision_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|_| format!("Artifact \"{}\" has no current revision.", id))?;
+        let title = opt_str(&data, "title").unwrap_or_else(|| state.title.clone());
+        let blocks_json = match data.get("blocks") {
+            Some(b) => serde_json::to_string(b).map_err(|e| e.to_string())?,
+            None => current_blocks,
+        };
+        let manifest_json = match data.get("sourceManifest") {
+            Some(m) => serde_json::to_string(m).map_err(|e| e.to_string())?,
+            None => current_manifest,
+        };
+        append_revision(conn, &id, &state, &title, &blocks_json, &change_summary, &manifest_json, &created_by)?;
         Ok(())
     })?;
 
@@ -697,34 +811,66 @@ pub fn artifact_update(data: serde_json::Value) -> Result<ArtifactDetail, String
 /// Update the CURRENT revision in place — the editor's autosave.
 ///
 /// Typing is not a revision: a revision per keystroke-batch would make the
-/// history unreadable and the "compare" feature useless. The in-place update
-/// keeps `current_revision_number` and stamps the revision's own `created_at`
-/// nowhere — the revision's identity and number are unchanged; only its content
+/// history unreadable and the "compare" feature useless. So a draft revision is
+/// updated in place — its identity and number are unchanged; only its content
 /// and title move, which is exactly what "the draft I am still writing" means.
+///
+/// Two exceptions, both about a revision that is no longer a private draft:
+///
+///   • **A published revision is never rewritten.** The publication's file and
+///     content hash were produced from exactly these blocks. Typing after a
+///     publication APPENDS a new working revision ("Edited after publication
+///     01") and later autosaves update that one — so Document Revision 01 keeps
+///     pointing at what was actually issued.
+///   • **A moved document is never overwritten.** With `baseRevisionId`, a save
+///     computed against revision N while the document is at N+1 (an Atlas edit
+///     the editor had not loaded) is refused instead of erasing N+1.
 #[command]
 pub fn artifact_autosave(data: serde_json::Value) -> Result<ArtifactDetail, String> {
     let id = str_field(&data, "id", "");
     if id.is_empty() {
         return Err("artifact_autosave needs the artifact id.".to_string());
     }
-    let summary = load_summary(&id)?;
-    if summary.current_revision_id.is_empty() {
-        return Err(format!("Artifact \"{}\" has no current revision to autosave.", id));
-    }
-
     let blocks = data
         .get("blocks")
         .cloned()
         .ok_or_else(|| "autosave needs the document blocks.".to_string())?;
     validate_blocks(&blocks)?;
-    let title = opt_str(&data, "title").unwrap_or(summary.title.clone());
     let blocks_json = serde_json::to_string(&blocks).map_err(|e| e.to_string())?;
-    let now = now_ms();
 
     database::with_transaction(|conn| {
+        let state = current_state(conn, &id)?;
+        if state.revision_id.is_empty() {
+            return Err(format!("Artifact \"{}\" has no current revision to autosave.", id));
+        }
+        refuse_if_stale(&data, &state)?;
+        let title = opt_str(&data, "title").unwrap_or_else(|| state.title.clone());
+
+        if let Some(label) = revision_is_published(conn, &state.revision_id)? {
+            let manifest_json: String = conn
+                .query_row(
+                    "SELECT source_manifest FROM artifact_revisions WHERE id = ?1",
+                    rusqlite::params![state.revision_id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            append_revision(
+                conn,
+                &id,
+                &state,
+                &title,
+                &blocks_json,
+                &format!("Edited after publication {}", label),
+                &manifest_json,
+                "user",
+            )?;
+            return Ok(());
+        }
+
+        let now = now_ms();
         conn.execute(
             "UPDATE artifact_revisions SET blocks_json = ?2, title = ?3 WHERE id = ?1",
-            rusqlite::params![summary.current_revision_id, blocks_json, title],
+            rusqlite::params![state.revision_id, blocks_json, title],
         )
         .map_err(|e| e.to_string())?;
         conn.execute(
@@ -750,7 +896,6 @@ pub fn artifact_revision_restore(data: serde_json::Value) -> Result<ArtifactDeta
     if artifact_id.is_empty() || revision_id.is_empty() {
         return Err("Restoring needs the artifact id and the revision id.".to_string());
     }
-    let summary = load_summary(&artifact_id)?;
     let source = load_revision_row(&revision_id)?;
     if source.artifact_id != artifact_id {
         return Err(format!(
@@ -760,135 +905,327 @@ pub fn artifact_revision_restore(data: serde_json::Value) -> Result<ArtifactDeta
     }
 
     let created_by = str_field(&data, "createdBy", "user");
-    let new_revision_id = new_id("rev");
-    let revision_number = summary.current_revision_number + 1;
-    let now = now_ms();
     let blocks_json = serde_json::to_string(&source.blocks).map_err(|e| e.to_string())?;
     let manifest_json = serde_json::to_string(&source.source_manifest).map_err(|e| e.to_string())?;
     let change_summary = format!("Restored revision {}", source.revision_number);
 
     database::with_transaction(|conn| {
-        conn.execute(
-            "INSERT INTO artifact_revisions (id, artifact_id, revision_number, title, blocks_json, \
-             change_summary, source_manifest, created_by, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            rusqlite::params![
-                new_revision_id,
-                artifact_id,
-                revision_number,
-                source.title,
-                blocks_json,
-                change_summary,
-                manifest_json,
-                created_by,
-                now
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-        conn.execute(
-            "UPDATE artifacts SET title = ?2, current_revision_id = ?3, \
-             current_revision_number = ?4, updated_at = ?5 WHERE id = ?1",
-            rusqlite::params![artifact_id, source.title, new_revision_id, revision_number, now],
-        )
-        .map_err(|e| e.to_string())?;
+        let state = current_state(conn, &artifact_id)?;
+        append_revision(
+            conn,
+            &artifact_id,
+            &state,
+            &source.title,
+            &blocks_json,
+            &change_summary,
+            &manifest_json,
+            &created_by,
+        )?;
         Ok(())
     })?;
 
     load_detail(&artifact_id)
 }
 
-/// Record that a formal document was produced for a revision.
+// ── Publication ──────────────────────────────────────────────────────────────
+
+/// What one publication stored — the file, the searchable document row and the
+/// publication record, all three or none.
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactPublishCommit {
+    pub publication: ArtifactPublication,
+    pub document_id: String,
+    pub file_name: String,
+    pub library_path: String,
+}
+
+/// The file name a publication is stored under: `<stem> <label>.<ext>`.
 ///
-/// Called AFTER the bytes are on disk and the document row exists, so the record
-/// is evidence of a completed publication rather than an intention. The document
-/// revision label is derived here (count of prior publications + 1, zero-padded)
-/// so two callers cannot produce "01" twice for one artifact.
+/// The stem is truncated on its own, BEFORE the label and extension are
+/// appended. The previous shape sanitised the whole string to 120 characters,
+/// so a long Icelandic title ("Framkvæmdaáætlun fyrir breytingar á
+/// framleiðslugólfi — undirbúningur, niðurrif og framkvæmdir") lost the
+/// revision label and the `.docx` extension, and two revisions of one document
+/// collapsed onto the same file name.
+pub fn publication_file_name(stem: &str, label: &str, ext: &str) -> String {
+    let safe_stem = super::knowledge::sanitize_library_file_name(stem);
+    let short: String = safe_stem.chars().take(100).collect::<String>().trim_end().to_string();
+    let base = if short.is_empty() { "Skjal".to_string() } else { short };
+    format!("{} {}.{}", base, label, ext)
+}
+
+/// Commit a publication: the bytes on disk, the `knowledge_base_documents` row,
+/// the `artifact_publications` row and the artifact's status — as ONE unit.
 ///
-/// `data`: `{ artifactId, revisionId, format, fileName, libraryPath, documentId?, knowledgeBaseId?, bytes, contentSha256 }`
-#[command]
-pub fn artifact_publication_record(data: serde_json::Value) -> Result<ArtifactPublication, String> {
-    let artifact_id = str_field(&data, "artifactId", "");
-    let revision_id = str_field(&data, "revisionId", "");
-    if artifact_id.is_empty() || revision_id.is_empty() {
-        return Err("A publication must name the artifact and the revision it renders.".to_string());
+/// Before this the renderer ran four separate IPC calls and reported "Nothing
+/// was changed." when a later one failed, although the file (and sometimes the
+/// document row) already existed; and a failed read-back after the record was
+/// committed said the same about an artifact already marked published. Here:
+///
+///   • everything the database stores is written inside one `BEGIN IMMEDIATE`
+///     transaction, so a failure leaves no document row, no publication and no
+///     status change;
+///   • the file is written INSIDE that transaction with `create_new` — a
+///     formal document is never overwritten, even by a same-titled artifact in
+///     the same library — and removed again if the transaction does not commit;
+///   • the revision must still be the artifact's CURRENT revision, so an edit
+///     that lands while the document is rendered is never silently published
+///     under a label that describes different content;
+///   • the label ("01", "02") is derived inside the transaction and must equal
+///     the one the caller rendered into the document's own header and footer.
+///
+/// The content hash is computed HERE, from the bytes actually stored.
+pub fn publish_commit_in(
+    library_root: &std::path::Path,
+    data: &serde_json::Value,
+) -> Result<ArtifactPublishCommit, String> {
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+
+    let artifact_id = str_field(data, "artifactId", "");
+    let revision_id = str_field(data, "revisionId", "");
+    let kb_id = str_field(data, "knowledgeBaseId", "");
+    if artifact_id.is_empty() || revision_id.is_empty() || kb_id.is_empty() {
+        return Err(
+            "A publication must name the artifact, the revision it renders and the document library. Nothing was published."
+                .to_string(),
+        );
     }
-    let format = str_field(&data, "format", "");
+    let format = str_field(data, "format", "docx");
     if !ARTIFACT_PUBLICATION_FORMATS.contains(&format.as_str()) {
         return Err(format!(
-            "\"{}\" is not a supported document format. Valid values: {}.",
+            "\"{}\" is not a supported document format. Valid values: {}. Nothing was published.",
             format,
             ARTIFACT_PUBLICATION_FORMATS.join(", ")
         ));
     }
-    let summary = load_summary(&artifact_id)?;
-    let revision = load_revision_row(&revision_id)?;
-    if revision.artifact_id != artifact_id {
-        return Err(format!(
-            "Revision \"{}\" belongs to a different artifact — nothing was recorded.",
-            revision_id
-        ));
+    let expected_label = str_field(data, "expectedDocumentRevision", "");
+    let stem = str_field(data, "fileStem", "Skjal");
+    let b64 = data.get("base64Content").and_then(|v| v.as_str()).unwrap_or("");
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .map_err(|e| format!("The document bytes were not valid base64 ({}). Nothing was published.", e))?;
+    if bytes.is_empty() {
+        return Err("The rendered document was empty. Nothing was published.".to_string());
     }
+    let sha = format!("{:x}", Sha256::digest(&bytes));
+    let search_text = crate::text::truncate_chars(
+        data.get("documentContent").and_then(|v| v.as_str()).unwrap_or(""),
+        200_000,
+    );
+    let mime = str_field(
+        data,
+        "documentType",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
+    let extra_metadata = data
+        .get("metadata")
+        .cloned()
+        .filter(|m| m.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
 
-    let id = new_id("pub");
-    let now = now_ms();
-    let file_name = str_field(&data, "fileName", "");
-    let library_path = str_field(&data, "libraryPath", "");
-    let document_id = str_field(&data, "documentId", "");
-    let knowledge_base_id = str_field(&data, "knowledgeBaseId", "");
-    let content_sha256 = str_field(&data, "contentSha256", "");
-    let bytes = data.get("bytes").and_then(|v| v.as_i64()).unwrap_or(0);
+    let written: std::cell::RefCell<Option<std::path::PathBuf>> = std::cell::RefCell::new(None);
 
-    // The label is derived, never supplied: "the Nth formal document for this
-    // artifact" is a fact this table owns.
-    let prior: i64 = {
-        let sql = "SELECT COUNT(*) FROM artifact_publications WHERE artifact_id = ?1";
-        database::query(sql, &[&artifact_id], |row| row.get(0))
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .next()
-            .unwrap_or(0)
-    };
-    let document_revision = format!("{:02}", prior + 1);
+    let result = database::with_transaction(|conn| {
+        let state = current_state(conn, &artifact_id)?;
+        if state.revision_id != revision_id {
+            return Err(format!(
+                "The document changed while it was being published (it is now revision {}). Nothing was published — publish again.",
+                state.revision_number
+            ));
+        }
+        let revision_number: i64 = conn
+            .query_row(
+                "SELECT revision_number FROM artifact_revisions WHERE id = ?1 AND artifact_id = ?2",
+                rusqlite::params![revision_id, artifact_id],
+                |r| r.get(0),
+            )
+            .map_err(|_| format!("Revision \"{}\" does not belong to this artifact. Nothing was published.", revision_id))?;
+        let kb_exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM knowledge_bases WHERE id = ?1",
+                rusqlite::params![kb_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if kb_exists == 0 {
+            return Err("The project document library does not exist. Nothing was published.".to_string());
+        }
+        // A new document revision with no change is a misleading formal
+        // document: a reader of "02" expects something to have changed since
+        // "01". Live, a failed edit followed by "publish 02" issued the same
+        // revision twice under two labels.
+        let already: Option<String> = conn
+            .query_row(
+                "SELECT document_revision FROM artifact_publications WHERE revision_id = ?1 ORDER BY created_at LIMIT 1",
+                rusqlite::params![revision_id],
+                |r| r.get(0),
+            )
+            .ok();
+        if let Some(label) = already {
+            return Err(format!(
+                "This version of the document is already published as Document Revision {} — nothing has changed since. Edit the document first; a new document revision must render a new version. Nothing was published.",
+                label
+            ));
+        }
 
-    database::with_transaction(|conn| {
+        // The label is derived here, under the lock — never supplied.
+        let prior: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM artifact_publications WHERE artifact_id = ?1",
+                rusqlite::params![artifact_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let label = format!("{:02}", prior + 1);
+        if !expected_label.is_empty() && expected_label != label {
+            return Err(format!(
+                "Another publication of this document landed at the same time (the next one is {}). Nothing was published — publish again.",
+                label
+            ));
+        }
+
+        // The file: never over an existing one.
+        let dir = library_root.join(super::knowledge::sanitize_library_file_name(&kb_id));
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("The document library folder could not be created ({}). Nothing was published.", e))?;
+        let primary = publication_file_name(&stem, &label, &format);
+        let short_id: String = artifact_id.chars().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect();
+        let mut candidates = vec![primary.clone()];
+        let stem_only = primary.trim_end_matches(&format!(" {}.{}", label, format)).to_string();
+        candidates.push(format!("{} ({}) {}.{}", stem_only, short_id, label, format));
+        for n in 2..10 {
+            candidates.push(format!("{} ({}-{}) {}.{}", stem_only, short_id, n, label, format));
+        }
+        let mut chosen: Option<(String, std::path::PathBuf)> = None;
+        for name in candidates {
+            let path = dir.join(&name);
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut file) => {
+                    *written.borrow_mut() = Some(path.clone());
+                    file.write_all(&bytes)
+                        .and_then(|_| file.sync_all())
+                        .map_err(|e| format!("The document file could not be written ({}). Nothing was published.", e))?;
+                    chosen = Some((name, path));
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    return Err(format!("The document file could not be written ({}). Nothing was published.", e))
+                }
+            }
+        }
+        let (file_name, path) = chosen.ok_or_else(|| {
+            "Every candidate file name for this document is already taken. Nothing was published.".to_string()
+        })?;
+        let library_path = path.to_string_lossy().to_string();
+
+        // The searchable document row.
+        let document_id = uuid::Uuid::new_v4().to_string();
+        let now = now_ms();
+        let mut metadata = extra_metadata.clone();
+        if let Some(obj) = metadata.as_object_mut() {
+            obj.insert("generated".into(), serde_json::json!(true));
+            obj.insert("artifactId".into(), serde_json::json!(artifact_id));
+            obj.insert("artifactRevisionId".into(), serde_json::json!(revision_id));
+            obj.insert("artifactRevisionNumber".into(), serde_json::json!(revision_number));
+            obj.insert("documentRevision".into(), serde_json::json!(label));
+            obj.insert("format".into(), serde_json::json!(format));
+            obj.insert("fileName".into(), serde_json::json!(file_name));
+            obj.insert("libraryPath".into(), serde_json::json!(library_path));
+            obj.insert("bytes".into(), serde_json::json!(bytes.len()));
+            obj.insert("contentSha256".into(), serde_json::json!(sha));
+        }
+        conn.execute(
+            "INSERT INTO knowledge_base_documents (id, knowledge_base_id, name, content, type, metadata, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+            rusqlite::params![
+                document_id,
+                kb_id,
+                file_name,
+                search_text,
+                mime,
+                serde_json::to_string(&metadata).map_err(|e| e.to_string())?,
+                now
+            ],
+        )
+        .map_err(|e| format!("The document could not be filed ({}). Nothing was published.", e))?;
+
+        // The publication record.
+        let publication_id = new_id("pub");
         conn.execute(
             "INSERT INTO artifact_publications (id, artifact_id, revision_id, revision_number, \
              document_revision, document_id, knowledge_base_id, format, file_name, library_path, \
              content_sha256, bytes, created_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             rusqlite::params![
-                id,
+                publication_id,
                 artifact_id,
                 revision_id,
-                revision.revision_number,
-                document_revision,
+                revision_number,
+                label,
                 document_id,
-                knowledge_base_id,
+                kb_id,
                 format,
                 file_name,
                 library_path,
-                content_sha256,
-                bytes,
+                sha,
+                bytes.len() as i64,
                 now
             ],
         )
-        .map_err(|e| e.to_string())?;
-        conn.execute(
-            "UPDATE artifacts SET status = 'published', published_document_id = ?2, updated_at = ?3 \
-             WHERE id = ?1",
-            rusqlite::params![artifact_id, document_id, now],
-        )
-        .map_err(|e| e.to_string())?;
-        let _ = summary;
-        Ok(())
-    })?;
+        .map_err(|e| format!("The publication could not be recorded ({}). Nothing was published.", e))?;
 
-    let sql = format!("SELECT {} FROM artifact_publications WHERE id = ?1", PUBLICATION_COLUMNS);
-    database::query(&sql, &[&id], row_to_publication)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .next()
-        .ok_or_else(|| "The publication record could not be read back.".to_string())
+        let moved = conn
+            .execute(
+                "UPDATE artifacts SET status = 'published', published_document_id = ?2, updated_at = ?3 \
+                 WHERE id = ?1 AND current_revision_id = ?4",
+                rusqlite::params![artifact_id, document_id, now, revision_id],
+            )
+            .map_err(|e| format!("The artifact could not be marked published ({}). Nothing was published.", e))?;
+        if moved != 1 {
+            return Err("The document changed while it was being published. Nothing was published — publish again.".to_string());
+        }
+
+        let publication = conn
+            .query_row(
+                &format!("SELECT {} FROM artifact_publications WHERE id = ?1", PUBLICATION_COLUMNS),
+                rusqlite::params![publication_id],
+                row_to_publication,
+            )
+            .map_err(|e| format!("The publication could not be read back ({}). Nothing was published.", e))?;
+
+        Ok(ArtifactPublishCommit { publication, document_id, file_name, library_path })
+    });
+
+    if result.is_err() {
+        // The transaction rolled back; the file it wrote must not outlive it.
+        if let Some(path) = written.borrow().as_ref() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    result
+}
+
+/// The command half of `publish_commit_in`: resolves the app's library root.
+///
+/// `data`: `{ artifactId, revisionId, knowledgeBaseId, expectedDocumentRevision,
+///            fileStem, format, base64Content, documentContent?, documentType?, metadata? }`
+#[command]
+pub fn artifact_publish_commit(
+    app: tauri::AppHandle,
+    data: serde_json::Value,
+) -> Result<ArtifactPublishCommit, String> {
+    use tauri::Manager;
+    let root = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data dir: {}. Nothing was published.", e))?
+        .join("library");
+    publish_commit_in(&root, &data)
 }
 
 #[command]
@@ -910,6 +1247,15 @@ pub fn artifact_set_status(data: serde_json::Value) -> Result<ArtifactDetail, St
             status,
             ARTIFACT_STATUSES.join(", ")
         ));
+    }
+    // `published` is a FACT — "a formal document exists for the current
+    // revision" — and only `artifact_publish_commit` may assert it. Setting it by
+    // hand would show a published badge with no document behind it.
+    if status == "published" {
+        return Err(
+            "An artifact becomes published only by publishing it; the status cannot be set directly. Nothing was changed."
+                .to_string(),
+        );
     }
     load_summary(&id)?;
     let now = now_ms();
@@ -1098,29 +1444,80 @@ mod tests {
         });
     }
 
+    // ── Publication (3.69.1: one transactional commit) ──────────────────────
+
+    fn seed_kb(id: &str) {
+        database::execute(
+            "INSERT OR IGNORE INTO knowledge_bases (id, name, description, created_at, updated_at) \
+             VALUES (?1, 'Skjöl', '', 1, 1)",
+            &[&id],
+        )
+        .unwrap();
+    }
+
+    fn library_root(name: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("gn_artifact_lib_{}_{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        root
+    }
+
+    fn b64(bytes: &[u8]) -> String {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    fn commit(root: &std::path::Path, artifact: &ArtifactDetail, label: &str, stem: &str, body: &[u8]) -> Result<ArtifactPublishCommit, String> {
+        publish_commit_in(
+            root,
+            &serde_json::json!({
+                "artifactId": artifact.summary.id,
+                "revisionId": artifact.revision.id,
+                "knowledgeBaseId": "kb1",
+                "expectedDocumentRevision": label,
+                "fileStem": stem,
+                "format": "docx",
+                "base64Content": b64(body),
+                "documentContent": "Framkvæmdaáætlun — undirbúningur",
+            }),
+        )
+    }
+
+    fn count(sql: &str) -> i64 {
+        database::query(sql, &[], |r| r.get(0)).unwrap().into_iter().next().unwrap_or(0)
+    }
+
+    fn files_in(root: &std::path::Path) -> Vec<String> {
+        let dir = root.join("kb1");
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect())
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
     #[test]
-    fn publication_labels_are_derived_and_rerecorded() {
+    fn publication_labels_are_derived_and_every_document_is_kept() {
         with_db("publish", || {
             seed_project("p1");
+            seed_kb("kb1");
+            let root = library_root("labels");
             let created = artifact_create(serde_json::json!({
                 "projectId": "p1", "title": "Plan", "blocks": blocks_fixture()
             }))
             .unwrap();
-            let p1 = artifact_publication_record(serde_json::json!({
-                "artifactId": created.summary.id,
-                "revisionId": created.revision.id,
-                "format": "pdf",
-                "fileName": "Plan.pdf",
-                "libraryPath": "library/kb1/Plan.pdf",
-                "bytes": 1234
-            }))
-            .unwrap();
-            assert_eq!(p1.document_revision, "01");
-            assert_eq!(p1.revision_number, 1);
 
+            let p1 = commit(&root, &created, "01", "Plan — Framkvæmdaáætlun", b"rev-1 bytes").unwrap();
+            assert_eq!(p1.publication.document_revision, "01");
+            assert_eq!(p1.publication.revision_number, 1);
+            assert_eq!(p1.file_name, "Plan — Framkvæmdaáætlun 01.docx");
             let after = artifact_get(created.summary.id.clone()).unwrap().unwrap();
             assert_eq!(after.summary.status, "published");
             assert_eq!(after.summary.last_publication_label, "01");
+            assert_eq!(after.summary.published_document_id, p1.document_id);
+            // The hash is computed from the stored bytes, not supplied.
+            use sha2::{Digest, Sha256};
+            assert_eq!(p1.publication.content_sha256, format!("{:x}", Sha256::digest(b"rev-1 bytes")));
+            assert_eq!(std::fs::read(&p1.library_path).unwrap(), b"rev-1 bytes");
 
             let revised = artifact_update(serde_json::json!({
                 "id": created.summary.id,
@@ -1128,29 +1525,240 @@ mod tests {
                 "changeSummary": "v2"
             }))
             .unwrap();
-            let p2 = artifact_publication_record(serde_json::json!({
-                "artifactId": created.summary.id,
-                "revisionId": revised.revision.id,
-                "format": "docx",
-                "fileName": "Plan.docx",
-                "bytes": 4321
-            }))
-            .unwrap();
-            assert_eq!(p2.document_revision, "02", "a second publication is a second document revision");
-            assert_eq!(p2.revision_number, 2);
+            assert_eq!(revised.summary.status, "draft", "a new revision is no longer the published one");
 
-            // A publication naming a revision of ANOTHER artifact is refused.
-            let other = artifact_create(serde_json::json!({
-                "projectId": "p1", "title": "Other", "blocks": blocks_fixture()
+            let p2 = commit(&root, &revised, "02", "Plan — Framkvæmdaáætlun", b"rev-2 bytes").unwrap();
+            assert_eq!(p2.publication.document_revision, "02");
+            assert_eq!(p2.publication.revision_number, 2);
+            // Both formal documents coexist, byte-for-byte.
+            assert_eq!(std::fs::read(&p1.library_path).unwrap(), b"rev-1 bytes");
+            assert_eq!(std::fs::read(&p2.library_path).unwrap(), b"rev-2 bytes");
+            assert_eq!(files_in(&root).len(), 2);
+            assert_eq!(count("SELECT COUNT(*) FROM knowledge_base_documents WHERE knowledge_base_id = 'kb1'"), 2);
+            let _ = std::fs::remove_dir_all(&root);
+        });
+    }
+
+    #[test]
+    fn an_unchanged_version_is_never_issued_again_under_a_new_label() {
+        // Live: a failed edit, then "publish 02", issued the same revision as
+        // Document 01 and Document 02 — two formal revisions, no change.
+        with_db("publish_no_change", || {
+            seed_project("p1");
+            seed_kb("kb1");
+            let root = library_root("no_change");
+            let created = artifact_create(serde_json::json!({ "projectId": "p1", "title": "Plan", "blocks": blocks_fixture() })).unwrap();
+            let p1 = commit(&root, &created, "01", "Plan — Framkvæmdaáætlun", b"rev-1 bytes").unwrap();
+            let again = commit(&root, &created, "02", "Plan — Framkvæmdaáætlun", b"rev-1 bytes");
+            let err = again.expect_err("the same revision must not be published twice");
+            assert!(err.contains("already published as Document Revision 01"), "{}", err);
+            assert!(err.ends_with("Nothing was published."), "{}", err);
+            assert_eq!(count("SELECT COUNT(*) FROM artifact_publications"), 1);
+            assert_eq!(files_in(&root).len(), 1, "no second file");
+            assert_eq!(std::fs::read(&p1.library_path).unwrap(), b"rev-1 bytes");
+            let _ = std::fs::remove_dir_all(&root);
+        });
+    }
+
+    #[test]
+    fn a_same_titled_artifact_never_overwrites_another_formal_document() {
+        with_db("publish_collision", || {
+            seed_project("p1");
+            seed_kb("kb1");
+            let root = library_root("collision");
+            let a = artifact_create(serde_json::json!({ "projectId": "p1", "title": "Plan", "blocks": blocks_fixture() })).unwrap();
+            let b = artifact_create(serde_json::json!({ "projectId": "p1", "title": "Plan", "blocks": blocks_fixture() })).unwrap();
+            let pa = commit(&root, &a, "01", "Plan — Framkvæmdaáætlun", b"A").unwrap();
+            let pb = commit(&root, &b, "01", "Plan — Framkvæmdaáætlun", b"B").unwrap();
+            assert_ne!(pa.library_path, pb.library_path, "the second document must get its own file");
+            assert_eq!(std::fs::read(&pa.library_path).unwrap(), b"A", "the first formal document is untouched");
+            assert_eq!(std::fs::read(&pb.library_path).unwrap(), b"B");
+            let _ = std::fs::remove_dir_all(&root);
+        });
+    }
+
+    #[test]
+    fn a_long_icelandic_title_keeps_its_revision_label_and_extension() {
+        let stem = "Framkvæmdaáætlun fyrir breytingar á framleiðslugólfi í átöppunarsal — undirbúningur, niðurrif og framkvæmdir — Framkvæmdaáætlun";
+        assert!(stem.chars().count() > 112, "the fixture must be long enough to have broken the old cut");
+        let first = publication_file_name(stem, "01", "docx");
+        let second = publication_file_name(stem, "02", "docx");
+        assert!(first.ends_with(" 01.docx"), "{}", first);
+        assert!(second.ends_with(" 02.docx"), "{}", second);
+        assert_ne!(first, second);
+        // The old whole-string cut is what lost the label: prove it would have.
+        let old: String = format!("{} 01.docx", stem).chars().take(120).collect();
+        assert!(!old.ends_with(".docx"), "the pre-fix shape really did truncate the extension");
+    }
+
+    #[test]
+    fn a_failure_at_any_stage_publishes_nothing_and_leaves_no_file() {
+        with_db("publish_failures", || {
+            seed_project("p1");
+            let root = library_root("failures");
+            let created = artifact_create(serde_json::json!({ "projectId": "p1", "title": "Plan", "blocks": blocks_fixture() })).unwrap();
+            let before_docs = count("SELECT COUNT(*) FROM knowledge_base_documents");
+
+            // 1. No library.
+            let err = commit(&root, &created, "01", "Plan", b"x").unwrap_err();
+            assert!(err.contains("library does not exist") && err.contains("Nothing was published"), "{}", err);
+            seed_kb("kb1");
+
+            // 2. A label the caller did not render.
+            let err = commit(&root, &created, "02", "Plan", b"x").unwrap_err();
+            assert!(err.contains("landed at the same time"), "{}", err);
+
+            // 3. A revision that is no longer current.
+            let stale = created.clone();
+            let _ = artifact_update(serde_json::json!({
+                "id": created.summary.id, "blocks": [{ "id": "p9", "type": "paragraph", "text": "moved on" }]
             }))
             .unwrap();
-            let err = artifact_publication_record(serde_json::json!({
-                "artifactId": other.summary.id,
-                "revisionId": revised.revision.id,
-                "format": "pdf"
+            let err = commit(&root, &stale, "01", "Plan", b"x").unwrap_err();
+            assert!(err.contains("changed while it was being published"), "{}", err);
+            let current = artifact_get(created.summary.id.clone()).unwrap().unwrap();
+
+            // 4. The document row fails AFTER the file was written.
+            database::execute(
+                "CREATE TEMP TRIGGER inject_doc_failure BEFORE INSERT ON knowledge_base_documents \
+                 BEGIN SELECT RAISE(ABORT, 'injected document failure'); END;",
+                &[],
+            )
+            .unwrap();
+            let err = commit(&root, &current, "01", "Plan", b"x").unwrap_err();
+            assert!(err.contains("could not be filed") && err.contains("injected"), "{}", err);
+            database::execute("DROP TRIGGER inject_doc_failure", &[]).unwrap();
+
+            // 5. The publication row fails AFTER the file and the document row.
+            database::execute(
+                "CREATE TEMP TRIGGER inject_pub_failure BEFORE INSERT ON artifact_publications \
+                 BEGIN SELECT RAISE(ABORT, 'injected publication failure'); END;",
+                &[],
+            )
+            .unwrap();
+            let err = commit(&root, &current, "01", "Plan", b"x").unwrap_err();
+            assert!(err.contains("could not be recorded") && err.contains("injected"), "{}", err);
+            database::execute("DROP TRIGGER inject_pub_failure", &[]).unwrap();
+
+            // 6. The status update fails last.
+            database::execute(
+                "CREATE TEMP TRIGGER inject_status_failure BEFORE UPDATE OF status ON artifacts \
+                 BEGIN SELECT RAISE(ABORT, 'injected status failure'); END;",
+                &[],
+            )
+            .unwrap();
+            let err = commit(&root, &current, "01", "Plan", b"x").unwrap_err();
+            assert!(err.contains("could not be marked published"), "{}", err);
+            database::execute("DROP TRIGGER inject_status_failure", &[]).unwrap();
+
+            // Nothing from any of the six attempts survived.
+            assert!(files_in(&root).is_empty(), "no orphan file: {:?}", files_in(&root));
+            assert_eq!(count("SELECT COUNT(*) FROM knowledge_base_documents"), before_docs, "no orphan document row");
+            assert_eq!(count("SELECT COUNT(*) FROM artifact_publications"), 0, "no publication record");
+            let after = artifact_get(created.summary.id.clone()).unwrap().unwrap();
+            assert_eq!(after.summary.status, "draft", "the artifact was never marked published");
+            assert_eq!(after.summary.published_document_id, "");
+
+            // And the path still works afterwards.
+            let ok = commit(&root, &after, "01", "Plan", b"x").unwrap();
+            assert_eq!(ok.publication.document_revision, "01");
+            let _ = std::fs::remove_dir_all(&root);
+        });
+    }
+
+    #[test]
+    fn a_published_revision_is_never_rewritten_by_autosave() {
+        with_db("published_immutable", || {
+            seed_project("p1");
+            seed_kb("kb1");
+            let root = library_root("immutable");
+            let created = artifact_create(serde_json::json!({ "projectId": "p1", "title": "Plan", "blocks": blocks_fixture() })).unwrap();
+            let published = commit(&root, &created, "01", "Plan", b"issued").unwrap();
+            let issued_revision = artifact_revision_get(published.publication.revision_id.clone()).unwrap().unwrap();
+
+            // The user keeps typing after the publication.
+            let typed = artifact_autosave(serde_json::json!({
+                "id": created.summary.id,
+                "baseRevisionId": created.revision.id,
+                "blocks": [{ "id": "p1", "type": "paragraph", "text": "Typed after issue." }]
+            }))
+            .unwrap();
+            assert_eq!(typed.summary.current_revision_number, 2, "typing after a publication starts a new working revision");
+            assert_eq!(typed.revision.change_summary, "Edited after publication 01");
+            assert_eq!(typed.summary.status, "draft");
+
+            // Document Revision 01 still describes exactly what was issued.
+            let still = artifact_revision_get(published.publication.revision_id.clone()).unwrap().unwrap();
+            assert_eq!(still.blocks, issued_revision.blocks);
+            assert_eq!(still.blocks, blocks_fixture());
+            let publications = artifact_publication_list(created.summary.id.clone()).unwrap();
+            assert_eq!(publications.len(), 1);
+            assert_eq!(publications[0].revision_id, created.revision.id);
+            assert_eq!(std::fs::read(&published.library_path).unwrap(), b"issued");
+
+            // Further typing updates the NEW working revision in place.
+            let more = artifact_autosave(serde_json::json!({
+                "id": created.summary.id,
+                "baseRevisionId": typed.revision.id,
+                "blocks": [{ "id": "p1", "type": "paragraph", "text": "Typed more." }]
+            }))
+            .unwrap();
+            assert_eq!(more.summary.current_revision_number, 2);
+            assert_eq!(more.revision.id, typed.revision.id);
+            let _ = std::fs::remove_dir_all(&root);
+        });
+    }
+
+    #[test]
+    fn a_save_computed_against_an_older_revision_is_refused() {
+        with_db("stale", || {
+            seed_project("p1");
+            let created = artifact_create(serde_json::json!({ "projectId": "p1", "title": "Plan", "blocks": blocks_fixture() })).unwrap();
+            // Atlas appends revision 2 while the editor still holds revision 1.
+            let atlas = artifact_update(serde_json::json!({
+                "id": created.summary.id,
+                "baseRevisionId": created.revision.id,
+                "blocks": [{ "id": "p1", "type": "paragraph", "text": "Atlas moved the section." }],
+                "createdBy": "atlas"
+            }))
+            .unwrap();
+            // The editor's autosave, based on revision 1, must not erase it.
+            let err = artifact_autosave(serde_json::json!({
+                "id": created.summary.id,
+                "baseRevisionId": created.revision.id,
+                "blocks": [{ "id": "p1", "type": "paragraph", "text": "Stale typing." }]
             }))
             .unwrap_err();
-            assert!(err.contains("different artifact"), "{}", err);
+            assert!(err.contains("changed since it was read") && err.contains("Nothing was changed"), "{}", err);
+            let err = artifact_update(serde_json::json!({
+                "id": created.summary.id,
+                "baseRevisionId": created.revision.id,
+                "blocks": [{ "id": "p1", "type": "paragraph", "text": "Stale revision." }]
+            }))
+            .unwrap_err();
+            assert!(err.contains("changed since it was read"), "{}", err);
+            let now = artifact_get(created.summary.id.clone()).unwrap().unwrap();
+            assert_eq!(now.revision.id, atlas.revision.id);
+            assert_eq!(now.revision.blocks[0]["text"], "Atlas moved the section.");
+            assert_eq!(artifact_revision_list(created.summary.id).unwrap().len(), 2);
+        });
+    }
+
+    #[test]
+    fn published_is_a_fact_not_a_setting() {
+        with_db("status_published", || {
+            seed_project("p1");
+            let created = artifact_create(serde_json::json!({ "projectId": "p1", "title": "Plan", "blocks": blocks_fixture() })).unwrap();
+            let err = artifact_set_status(serde_json::json!({ "id": created.summary.id, "status": "published" })).unwrap_err();
+            assert!(err.contains("only by publishing"), "{}", err);
+            assert_eq!(artifact_get(created.summary.id.clone()).unwrap().unwrap().summary.status, "draft");
+            // Archiving is still a user decision, and survives a new revision.
+            artifact_set_status(serde_json::json!({ "id": created.summary.id, "status": "archived" })).unwrap();
+            let revised = artifact_update(serde_json::json!({
+                "id": created.summary.id, "blocks": [{ "id": "p1", "type": "paragraph", "text": "x" }]
+            }))
+            .unwrap();
+            assert_eq!(revised.summary.status, "archived");
         });
     }
 

@@ -19,6 +19,7 @@ import { useToast } from '../ui/toast';
 import { appError } from '../../store/useLogStore';
 import { artifactService } from '../../lib/artifacts/service';
 import { applyArtifactPatch, type ArtifactEditOp } from '../../lib/artifacts/editOps';
+import { blockMutationForProjectId } from '../../lib/projectAuthority';
 import { VerifiedConfirmations } from '../ai/VerifiedConfirmations';
 
 export interface ArtifactEditPreviewData {
@@ -66,6 +67,16 @@ export function ArtifactEditPreview({ preview }: { preview: ArtifactEditPreviewD
         setDismissed(true);
         return;
       }
+      // Authority is revalidated AT WRITE TIME. The proposal was computed while
+      // the project was active; if it has since been frozen or closed, applying
+      // Atlas's proposal is exactly the write that lifecycle refuses — the rule
+      // `actionProposals.revalidateProposal` applies to Mission proposals.
+      const lifecycle = await blockMutationForProjectId(doc.detail.summary.projectId);
+      if (lifecycle) {
+        toast.error(t('artifactPreviewFailed'), lifecycle.content);
+        setDismissed(true);
+        return;
+      }
       const applied = applyArtifactPatch(doc.document, { ops: preview.ops, summary: preview.summary });
       if (!applied.ok) {
         toast.error(t('artifactPreviewFailed'), applied.error);
@@ -77,7 +88,11 @@ export function ArtifactEditPreview({ preview }: { preview: ArtifactEditPreviewD
         blocks: applied.blocks,
         title: applied.title,
         changeSummary: preview.summary || applied.changeSummary,
-        createdBy: 'user',
+        // Atlas's proposal, approved by the user.
+        createdBy: 'atlas',
+        // Compare-and-swap: typing that lands between this read and the write
+        // (the editor's autosave) is never replaced by the proposal.
+        baseRevisionId: doc.detail.revision.id,
       });
       setDone({
         tool: 'edit_artifact',

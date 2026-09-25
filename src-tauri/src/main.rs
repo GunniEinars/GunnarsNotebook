@@ -561,7 +561,7 @@ fn main() {
             commands::artifact_revision_list,
             commands::artifact_revision_get,
             commands::artifact_revision_restore,
-            commands::artifact_publication_record,
+            commands::artifact_publish_commit,
             commands::artifact_publication_list,
             commands::artifact_set_status,
             commands::artifact_delete,

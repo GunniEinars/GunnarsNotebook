@@ -96,6 +96,14 @@ export function Notebook() {
   // The open work product, so the notebook chat knows WHICH document the user is in.
   const [openArtifactId, setOpenArtifactId] = useState<string | undefined>(undefined);
   const [openArtifactTitle, setOpenArtifactTitle] = useState<string | undefined>(undefined);
+  // A different notebook or linked project is a different document library: the
+  // open artifact of the previous one is no longer the chat's surface.
+  const linkedProjectForArtifacts = linkedProjectIds[0];
+  const selectedKbId = selectedKb?.id;
+  useEffect(() => {
+    setOpenArtifactId(undefined);
+    setOpenArtifactTitle(undefined);
+  }, [linkedProjectForArtifacts, selectedKbId]);
   const [showChat, setShowChat] = useState(true);
   const notebookResult = useNotebookResultStore((s) => s.result);
   const [ollamaHealthy, setOllamaHealthy] = useState<boolean | null>(null);
@@ -1326,6 +1334,11 @@ export function Notebook() {
                 <ArtifactWorkspace
                   projectId={linkedProjectIds[0]}
                   knowledgeBaseId={selectedKb.id}
+                  // Coming back to the tab reopens the SAME document: the page
+                  // owns which artifact is open, so a remount (tab switch)
+                  // neither loses it nor leaves the chat pointing at a document
+                  // that is no longer on screen.
+                  initialArtifactId={openArtifactId}
                   onOpenArtifact={(detail) => {
                     setOpenArtifactId(detail?.summary.id);
                     setOpenArtifactTitle(detail?.summary.title);

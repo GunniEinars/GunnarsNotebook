@@ -521,5 +521,12 @@
   "artifactRestoreFailed": "Could not restore the revision",
   "artifactRestoreHint": "Restoring APPENDS a new revision reproducing the older one — the history is always preserved.",
   "artifactCurrent": "current",
-  "artifactBack": "Back"
+  "artifactBack": "Back",
+  "artifactChangedElsewhere": "This document was changed elsewhere (by Atlas) while you had unsaved edits. Your unsaved edits have not been saved.",
+  "artifactReloadLatest": "Load the latest version",
+  "artifactKeepMine": "Save mine as a new revision",
+  "artifactUpdatedElsewhere": "The document was updated",
+  "artifactHistoryLoadFailed": "The revision history could not be loaded",
+  "artifactLinkUnresolved": "record not found",
+  "artifactLinkOtherProject": "outside this project"
 }

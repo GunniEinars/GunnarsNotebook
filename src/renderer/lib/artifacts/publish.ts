@@ -3,26 +3,28 @@
  *
  * The pipeline, and what owns each step:
  *
- *   structured artifact  →  render model (this module)
+ *   structured artifact  →  render model (live labels, `Óstaðfest` markers)
  *                        →  branded DOCX bytes (the `docx` library; the same
  *                           toolchain and livery the change-order documents use)
- *                        →  the project's document library on disk
- *                        →  a `knowledge_base_documents` row (searchable)
- *                        →  an `artifact_publications` row tying document ↔
- *                           artifact revision, with the derived document label
+ *                        →  ONE Rust transaction (`artifact_publish_commit`):
+ *                           the file on disk (never over an existing one), the
+ *                           searchable `knowledge_base_documents` row, the
+ *                           `artifact_publications` record and the status —
+ *                           all four or none
  *                        →  READ BACK the artifact and verify the link
  *                        →  only then a verified confirmation
  *
+ * 3.69.0 ran the persistence as four separate IPC calls and, when a later one
+ * failed, reported "Nothing was changed." with a file (and sometimes a document
+ * row) already on disk; a read-back failure after the record committed said the
+ * same about an artifact already marked published. The transaction removes both
+ * lies: a failure before the commit really changed nothing, and after the commit
+ * the outcome is reported as what it is.
+ *
  * Publishing is a WRITE, and it is treated like one everywhere: the executor's
  * write ledger classifies it, the write envelope can refuse it, a Frozen or
- * Closed project refuses it (through the same authority gate as any other
- * write), and the outcome is never announced until the read-back proves it.
- *
- * "Never silently overwrite a prior formal revision" is structural, not
- * careful: the file name carries the artifact title AND the new document
- * revision, and every publication is a NEW row. A second publication of the
- * same revision produces "02" — the record itself says so, because the label is
- * derived there and never supplied by a caller.
+ * Closed project refuses it, and the outcome is never announced until the
+ * read-back proves it.
  */
 
 import {
@@ -32,6 +34,7 @@ import {
   Header,
   HeadingLevel,
   ImageRun,
+  LevelFormat,
   PageNumber,
   Packer,
   Paragraph,
@@ -45,9 +48,10 @@ import {
 import verkisLogoUrl from '../../assets/verkis-logo.png';
 import { tauriAdapter } from '../tauriAdapter';
 import { artifactService, type ArtifactDetail, type SourceManifestEntry } from './service';
-import { type ArtifactBlock } from './blocks';
+import { type ArtifactBlock, blocksToPlainText } from './blocks';
 import {
   buildRenderModel,
+  linkLabel,
   type ArtifactRenderModel,
   type RenderSection,
 } from './renderModel';
@@ -55,6 +59,7 @@ import {
 const NAVY = '2E4F6E';
 const GREY = '64748B';
 const RED = 'C8102E';
+const NUMBERING_REF = 'artifact-numbered';
 
 export interface PublishInput {
   artifactId: string;
@@ -76,22 +81,68 @@ export interface PublishOutcome {
     documentId: string;
     bytes: number;
   };
-  /** What happened, in the user's words; on failure it ends with the contract sentence. */
+  /**
+   * What happened, in the user's words. A failure that changed nothing ends
+   * with the `wasApplied()` contract sentence; a failure AFTER the commit says
+   * exactly what is stored instead.
+   */
   message: string;
+  /** True when the formal document IS stored even though `ok` is false. */
+  committed?: boolean;
   detail?: ArtifactDetail;
+}
+
+// ── Text hygiene ─────────────────────────────────────────────────────────────
+
+/**
+ * Characters XML 1.0 cannot carry. Pasted Word text brings vertical tabs and
+ * form feeds; a JSON string can carry a lone surrogate. Written raw into
+ * `document.xml`, any of them makes Word refuse to open the file ("unreadable
+ * content") — the formal document is lost to a character nobody can see. They
+ * are removed; everything else is kept verbatim (the `docx` library escapes
+ * `& < > "`).
+ */
+const XML_INVALID = new RegExp(
+  `[${String.fromCharCode(0)}-${String.fromCharCode(8)}${String.fromCharCode(11)}${String.fromCharCode(12)}${String.fromCharCode(14)}-${String.fromCharCode(31)}\\uFFFE\\uFFFF]|[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]`,
+  'g'
+);
+
+export function xmlSafe(text: unknown): string {
+  return String(text ?? '').replace(XML_INVALID, '');
 }
 
 // ── Fonts / livery helpers ───────────────────────────────────────────────────
 
 function run(text: string, opts: Partial<{ bold: boolean; italics: boolean; color: string; size: number }> = {}) {
   return new TextRun({
-    text,
+    text: xmlSafe(text),
     bold: opts.bold,
     italics: opts.italics,
     color: opts.color,
     size: opts.size,
     font: 'Calibri',
   });
+}
+
+/**
+ * A paragraph's text as runs, with the user's own line breaks kept. A `\n`
+ * inside a single `w:t` is whitespace to Word, so a multi-line paragraph used
+ * to print as one run-on line.
+ */
+function runsWithBreaks(text: string, opts: Parameters<typeof run>[1] = {}): TextRun[] {
+  const lines = xmlSafe(text).split(/\r?\n/);
+  return lines.map(
+    (line, index) =>
+      new TextRun({
+        text: line,
+        break: index > 0 ? 1 : undefined,
+        bold: opts?.bold,
+        italics: opts?.italics,
+        color: opts?.color,
+        size: opts?.size,
+        font: 'Calibri',
+      })
+  );
 }
 
 async function loadLogo(): Promise<{ bytes: Uint8Array; width: number; height: number } | null> {
@@ -112,17 +163,18 @@ async function loadLogo(): Promise<{ bytes: Uint8Array; width: number; height: n
   }
 }
 
-function sanitiseFileName(name: string): string {
-  // Path separators, Windows-reserved characters and control characters. Built
-  // from char codes rather than a literal range so the linter can see there is
-  // no stray control character in the source.
+function sanitiseFileStem(name: string): string {
+  // Path separators, Windows-reserved characters and control characters. Rust
+  // sanitises again and appends the label and extension itself, so the stem is
+  // cut here WITHOUT them — a long title can no longer lose its ".docx".
   const controlChars = new RegExp(`[${String.fromCharCode(0)}-${String.fromCharCode(31)}]`, 'g');
   return String(name ?? '')
     .replace(/[\\/:*?"<>|]/g, '')
     .replace(controlChars, '')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 120);
+    .slice(0, 100)
+    .trim();
 }
 
 function pad2(n: number): string {
@@ -130,62 +182,99 @@ function pad2(n: number): string {
 }
 
 /** The document revision label this publication will carry. Derived the same
- * way Rust derives it (count + 1); the record is authoritative, and
- * `publishArtifact` verifies the two agree. */
+ * way Rust derives it (count + 1); Rust re-derives it inside the transaction and
+ * refuses the commit if the two disagree. */
 export function nextDocumentRevision(publications: unknown[]): string {
   return pad2(publications.length + 1);
 }
 
 // ── DOCX build ───────────────────────────────────────────────────────────────
 
-function blockParagraphs(block: ArtifactBlock, model: ArtifactRenderModel): Array<Paragraph | Table> {
+const HEADING_FOR_LEVEL = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3];
+const HEADING_SIZE = [28, 24, 22];
+
+function blockParagraphs(
+  block: ArtifactBlock,
+  model: ArtifactRenderModel,
+  nextListInstance: () => number
+): Array<Paragraph | Table> {
   const is = model.language === 'is';
+  const notStated = is ? 'Óstaðfest' : 'Not stated';
   switch (block.type) {
     case 'heading': {
-      const level =
-        block.level === 1 ? HeadingLevel.HEADING_1 : block.level === 2 ? HeadingLevel.HEADING_2 : HeadingLevel.HEADING_3;
-      return [new Paragraph({ heading: level, spacing: { before: 200, after: 80 }, children: [run(block.text, { bold: true, color: NAVY })] })];
+      const level = Math.min(3, Math.max(1, block.level)) - 1;
+      return [
+        new Paragraph({
+          heading: HEADING_FOR_LEVEL[level],
+          keepNext: true,
+          keepLines: true,
+          spacing: { before: 200, after: 80 },
+          children: [run(block.text, { bold: true, color: NAVY, size: HEADING_SIZE[level] })],
+        }),
+      ];
     }
     case 'paragraph':
-      return [new Paragraph({ spacing: { after: 120 }, children: [run(block.text)] })];
+      return [new Paragraph({ spacing: { after: 120 }, children: runsWithBreaks(block.text) })];
     case 'bullet_list':
       return block.items.map(
-        (i) => new Paragraph({ bullet: { level: 0 }, spacing: { after: 40 }, children: [run(i.text)] })
+        (i) => new Paragraph({ bullet: { level: 0 }, spacing: { after: 40 }, children: runsWithBreaks(i.text) })
       );
-    case 'numbered_list':
+    case 'numbered_list': {
+      // A numbered list IS its order — a sequence of work steps. 3.69.0 rendered
+      // it with bullets, so "1. rafmagnsrof 2. einangrun" lost its numbers in the
+      // formal document. Each list restarts at 1 (its own numbering instance).
+      const instance = nextListInstance();
       return block.items.map(
-        (i) => new Paragraph({ numbering: undefined, bullet: { level: 0 }, spacing: { after: 40 }, children: [run(i.text)] })
+        (i) =>
+          new Paragraph({
+            numbering: { reference: NUMBERING_REF, level: 0, instance },
+            spacing: { after: 40 },
+            children: runsWithBreaks(i.text),
+          })
       );
+    }
     case 'checklist':
       return block.items.map((item) => {
-        const meta = [item.owner ?? '', item.dueDate ?? ''].filter(Boolean).join(' · ');
+        const meta = [item.owner ?? '', item.dueDate ?? ''].filter((v) => String(v).trim()).join(' · ');
         return new Paragraph({
           spacing: { after: 60 },
+          keepLines: true,
           children: [
             run(`${item.checked ? '☒' : '☐'} `, { bold: true }),
-            run(item.text),
+            ...runsWithBreaks(item.text),
             ...(meta ? [run(`  (${meta})`, { color: GREY, size: 18 })] : []),
           ],
         });
       });
     case 'table': {
+      // Wide tables get a smaller face so long Icelandic words wrap inside the
+      // cell rather than splitting letter by letter.
+      const size = block.columns.length > 5 ? 16 : block.columns.length > 3 ? 18 : undefined;
       const header = new TableRow({
         tableHeader: true,
+        cantSplit: true,
         children: block.columns.map(
           (c) =>
             new TableCell({
               shading: { type: ShadingType.CLEAR, fill: NAVY },
-              children: [new Paragraph({ children: [run(c, { bold: true, color: 'FFFFFF' })] })],
+              children: [new Paragraph({ children: [run(c, { bold: true, color: 'FFFFFF', size })] })],
             })
         ),
       });
       const rows = block.rows.map(
         (row) =>
           new TableRow({
+            cantSplit: true,
             children: row.cells.map(
               (cell) =>
                 new TableCell({
-                  children: [new Paragraph({ children: [run(cell || (is ? 'Óstaðfest' : 'Not stated'))] })],
+                  children: [
+                    new Paragraph({
+                      children: String(cell ?? '').trim()
+                        ? runsWithBreaks(String(cell), { size })
+                        : [run(notStated, { italics: true, color: GREY, size })],
+                    }),
+                  ],
                 })
             ),
           })
@@ -193,6 +282,7 @@ function blockParagraphs(block: ArtifactBlock, model: ArtifactRenderModel): Arra
       return [
         new Table({
           width: { size: 100, type: WidthType.PERCENTAGE },
+          margins: CELL_MARGINS,
           rows: [header, ...rows],
         }),
         new Paragraph({ spacing: { after: 120 }, children: [] }),
@@ -205,31 +295,48 @@ function blockParagraphs(block: ArtifactBlock, model: ArtifactRenderModel): Arra
           border: {
             left: { style: 'single', size: 18, color: block.tone === 'attention' ? RED : block.tone === 'warning' ? 'D97706' : NAVY, space: 6 },
           },
-          children: [run(block.text, { italics: block.tone !== 'attention' })],
+          children: runsWithBreaks(block.text, { italics: block.tone !== 'attention' }),
         }),
       ];
     case 'divider':
       return [new Paragraph({ spacing: { before: 80, after: 80 }, border: { bottom: { style: 'single', size: 6, color: 'E2E8F0', space: 1 } }, children: [] })];
-    case 'entity_reference': {
-      const live = model.entityLabels.get(`${block.entityType}:${block.entityId}`);
-      const label = live || block.label || `${block.entityType} ${block.entityId}`;
-      return [new Paragraph({ spacing: { after: 80 }, children: [run(`→ ${label}`, { color: NAVY }), ...(block.note ? [run(` — ${block.note}`, { color: GREY })] : [])] })];
-    }
-    case 'source_reference': {
-      const label = block.label || block.sourceId;
-      return [new Paragraph({ spacing: { after: 80 }, children: [run(`↳ ${label}`, { color: NAVY })] })];
-    }
+    case 'entity_reference':
+      return [
+        new Paragraph({
+          spacing: { after: 80 },
+          children: [
+            run(`→ ${linkLabel(block, model)}`, { color: NAVY }),
+            ...(block.note ? [run(` — ${block.note}`, { color: GREY })] : []),
+          ],
+        }),
+      ];
+    case 'source_reference':
+      return [
+        new Paragraph({
+          spacing: { after: 80 },
+          children: [
+            run(`↳ ${linkLabel(block, model)}`, { color: NAVY }),
+            ...(block.note ? [run(` — ${block.note}`, { color: GREY })] : []),
+          ],
+        }),
+      ];
     default:
       return [];
   }
 }
 
+/** Cell padding (twips). Without it Word prints text flush against the rules. */
+const CELL_MARGINS = { top: 30, bottom: 30, left: 80, right: 80 };
+
 export async function buildArtifactDocx(model: ArtifactRenderModel): Promise<Blob> {
   const is = model.language === 'is';
   const logo = await loadLogo();
+  let listInstance = 0;
+  const nextListInstance = () => ++listInstance;
 
   const metaTable = new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
+    margins: CELL_MARGINS,
     rows: [
       [is ? 'Verkefni' : 'Project', `${model.projectName}${model.projectNr ? ` (${model.projectNr})` : ''}`],
       [is ? 'Skjalagerð' : 'Document type', model.artifactTypeLabel],
@@ -243,6 +350,7 @@ export async function buildArtifactDocx(model: ArtifactRenderModel): Promise<Blo
     ].map(
       ([k, v]) =>
         new TableRow({
+          cantSplit: true,
           children: [
             new TableCell({
               shading: { type: ShadingType.CLEAR, fill: 'F1F5F9' },
@@ -255,7 +363,7 @@ export async function buildArtifactDocx(model: ArtifactRenderModel): Promise<Blo
   });
 
   const body: Array<Paragraph | Table> = [
-    new Paragraph({ spacing: { after: 40 }, children: [run(model.title, { bold: true, color: NAVY, size: 36 })] }),
+    new Paragraph({ spacing: { after: 40 }, keepNext: true, children: [run(model.title, { bold: true, color: NAVY, size: 36 })] }),
     new Paragraph({ spacing: { after: 200 }, children: [run(model.artifactTypeLabel, { color: GREY, size: 24 })] }),
     metaTable,
     new Paragraph({ children: [] }),
@@ -263,17 +371,32 @@ export async function buildArtifactDocx(model: ArtifactRenderModel): Promise<Blo
 
   for (const section of model.sections) {
     if (section.heading) {
+      // The section keeps its OWN level: a level-2 subsection rendered as a
+      // level-1 heading flattened the plan's hierarchy in the formal document.
+      const level = Math.min(3, Math.max(1, section.level || 1)) - 1;
       body.push(
         new Paragraph({
-          heading: HeadingLevel.HEADING_1,
-          spacing: { before: 260, after: 100 },
-          border: { bottom: { style: 'single', size: 8, color: 'CBD5E1', space: 3 } },
-          children: [run(section.heading, { bold: true, color: NAVY, size: 28 })],
+          heading: HEADING_FOR_LEVEL[level],
+          keepNext: true,
+          keepLines: true,
+          spacing: { before: level === 0 ? 260 : 180, after: level === 0 ? 100 : 60 },
+          border: level === 0 ? { bottom: { style: 'single', size: 8, color: 'CBD5E1', space: 3 } } : undefined,
+          children: [run(section.heading, { bold: true, color: NAVY, size: HEADING_SIZE[level] })],
+        })
+      );
+    }
+    if (section.empty) {
+      // An empty section says so rather than printing a bare heading — but a
+      // chapter whose content is in its subsections is not empty.
+      body.push(
+        new Paragraph({
+          spacing: { after: 120 },
+          children: [run(is ? 'Ekkert skráð í þennan kafla.' : 'Nothing recorded in this section.', { italics: true, color: GREY })],
         })
       );
     }
     for (const block of section.blocks) {
-      body.push(...blockParagraphs(block, model));
+      body.push(...blockParagraphs(block, model, nextListInstance));
     }
   }
 
@@ -281,6 +404,7 @@ export async function buildArtifactDocx(model: ArtifactRenderModel): Promise<Blo
     body.push(
       new Paragraph({
         heading: HeadingLevel.HEADING_2,
+        keepNext: true,
         spacing: { before: 300, after: 80 },
         children: [run(is ? 'Heimildir' : 'Sources', { bold: true, color: NAVY })],
       }),
@@ -299,12 +423,28 @@ export async function buildArtifactDocx(model: ArtifactRenderModel): Promise<Blo
 
   const doc = new Document({
     creator: 'Verkís',
-    title: model.title,
-    description: model.artifactTypeLabel,
+    title: xmlSafe(model.title),
+    description: xmlSafe(model.artifactTypeLabel),
     styles: {
       default: {
         document: { run: { font: 'Calibri', size: 22 } },
       },
+    },
+    numbering: {
+      config: [
+        {
+          reference: NUMBERING_REF,
+          levels: [
+            {
+              level: 0,
+              format: LevelFormat.DECIMAL,
+              text: '%1.',
+              alignment: AlignmentType.START,
+              style: { paragraph: { indent: { left: 540, hanging: 300 } } },
+            },
+          ],
+        },
+      ],
     },
     sections: [
       {
@@ -364,15 +504,6 @@ export async function buildArtifactDocx(model: ArtifactRenderModel): Promise<Blo
 
 // ── The publish flow ─────────────────────────────────────────────────────────
 
-async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
-  try {
-    const digest = await crypto.subtle.digest('SHA-256', bytes);
-    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
-  } catch {
-    return '';
-  }
-}
-
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
   const chunk = 0x8000;
@@ -388,9 +519,7 @@ async function libraryKbFor(projectId: string, projectName: string): Promise<{ i
   // `project_get_linked_knowledge_bases` takes `id` (the PROJECT id) — not
   // `projectId`. Passing the wrong key threw, the catch below quietly treated
   // the project as having no library, and EVERY publish created a new
-  // "Skjöl — …" knowledge base instead of filing into the project's own. The
-  // native Part 28 caught it by listing the library it had linked and finding
-  // nothing; no unit fixture would have.
+  // "Skjöl — …" knowledge base instead of filing into the project's own.
   const linked = await tauriAdapter
     .invoke<any[]>('project_get_linked_knowledge_bases', { id: projectId })
     .catch(() => []);
@@ -400,14 +529,25 @@ async function libraryKbFor(projectId: string, projectName: string): Promise<{ i
   }
   const kb = await tauriAdapter.invoke<any>('knowledgebase_create', {
     data: {
-      name: `Skjöl — ${sanitiseFileName(projectName) || 'Verkefni'}`,
+      name: `Skjöl — ${sanitiseFileStem(projectName) || 'Verkefni'}`,
       description: 'Skjöl búin til úr Atlas-vinnslum (frumgögn og formleg skjöl).',
     },
   });
   const id = kb?.id;
   if (!id) throw new Error('Could not create the project document library.');
-  await tauriAdapter.invoke('project_link_knowledge_base', { projectId, knowledgeBaseId: id }).catch(() => {});
+  try {
+    await tauriAdapter.invoke('project_link_knowledge_base', { projectId, knowledgeBaseId: id });
+  } catch (error) {
+    // An unlinked library is invisible from the project — never leave one.
+    await discardCreatedLibrary(id);
+    throw error;
+  }
   return { id, created: true };
+}
+
+/** A library created for a publication that then failed must not outlive it. */
+async function discardCreatedLibrary(kbId: string): Promise<void> {
+  await tauriAdapter.invoke('knowledgebase_delete', { id: kbId }).catch(() => undefined);
 }
 
 export async function publishArtifact(input: PublishInput): Promise<PublishOutcome> {
@@ -435,18 +575,17 @@ export async function publishArtifact(input: PublishInput): Promise<PublishOutco
     documentRevision,
   });
 
-  // 1. Bytes.
-  let blob: Blob;
+  // 1. Bytes — nothing is written if rendering fails.
+  let bytes: Uint8Array;
   try {
-    blob = await buildArtifactDocx(model);
+    const blob = await buildArtifactDocx(model);
+    bytes = new Uint8Array(await blob.arrayBuffer());
   } catch (error) {
     return {
       ok: false,
       message: `The document could not be rendered (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
     };
   }
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  const sha = await sha256Hex(bytes.buffer.slice(0) as ArrayBuffer);
 
   // 2. The project's document library.
   let kbId: string;
@@ -462,123 +601,67 @@ export async function publishArtifact(input: PublishInput): Promise<PublishOutco
     };
   }
 
-  const fileName = sanitiseFileName(`${model.title} — ${model.artifactTypeLabel} ${documentRevision}.docx`);
-  const relativePath = `${model.title ? sanitiseFileName(model.title) : 'skjal'} ${documentRevision}.docx`;
-
-  // 3. Disk.
-  let libraryResult: any;
+  // 3. ONE transaction: file + document row + publication + status.
+  let committed: Awaited<ReturnType<typeof artifactService.publishCommit>>;
   try {
-    libraryResult = await tauriAdapter.invoke<any>('knowledgebase_write_library_file', {
-      knowledgeBaseId: kbId,
-      fileName,
-      base64Content: bytesToBase64(bytes),
-    });
-  } catch (error) {
-    return {
-      ok: false,
-      message: `The document file could not be written (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
-    };
-  }
-  const libraryPath = libraryResult?.path ?? libraryResult?.filePath ?? relativePath;
-
-  // 4. The searchable document row.
-  let documentId = '';
-  try {
-    const doc = await tauriAdapter.invoke<any>('knowledgebase_add_document', {
-      knowledgeBaseId: kbId,
-      name: fileName,
-      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      content: `${model.title} — ${model.artifactTypeLabel}. ${detail.revision.changeSummary}`,
-      metadata: {
-        generated: true,
-        artifactId: detail.summary.id,
-        artifactRevisionId: detail.revision.id,
-        artifactRevisionNumber: detail.revision.revisionNumber,
-        documentRevision,
-        format: 'docx',
-        fileName,
-        libraryPath,
-        bytes: bytes.length,
-        contentSha256: sha,
-        createdAt: Date.now(),
-      },
-    });
-    documentId = doc?.id ?? '';
-  } catch (error) {
-    return {
-      ok: false,
-      message: `The document was written but could not be filed (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
-    };
-  }
-
-  // 5. The publication record — the derived label is Rust's to assign.
-  let publication: any;
-  try {
-    publication = await artifactService.recordPublication({
+    committed = await artifactService.publishCommit({
       artifactId: detail.summary.id,
       revisionId: detail.revision.id,
-      format: 'docx',
-      fileName,
-      libraryPath: String(libraryPath),
-      documentId,
       knowledgeBaseId: kbId,
-      bytes: bytes.length,
-      contentSha256: sha,
+      expectedDocumentRevision: documentRevision,
+      fileStem: sanitiseFileStem(`${model.title} — ${model.artifactTypeLabel}`) || 'Skjal',
+      format: 'docx',
+      base64Content: bytesToBase64(bytes),
+      // The filed row is searchable by what the document SAYS, not by its title
+      // alone — Atlas is asked about published plans.
+      documentContent: `${model.title} — ${model.artifactTypeLabel}\n\n${blocksToPlainText(document.blocks)}`,
+      metadata: { createdAt: Date.now(), publishedBy: input.createdBy ?? 'user' },
     });
   } catch (error) {
+    if (kbCreated) await discardCreatedLibrary(kbId);
+    const reason = error instanceof Error ? error.message : String(error);
     return {
       ok: false,
-      message: `The document file exists but the publication record failed (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+      // Rust's own sentences already end "Nothing was published."; the
+      // contract sentence is added so every reader of `wasApplied()` agrees.
+      message: `${reason.replace(/\s*Nothing was published[^.]*\.?/i, '').trim()} Nothing was changed.`,
     };
   }
 
-  // 6. READ BACK — the only thing that makes the confirmation true.
-  const verified = await artifactService.get(detail.summary.id);
+  const publication = committed.publication;
+  const published = {
+    id: publication.id,
+    documentRevision: publication.documentRevision,
+    revisionNumber: publication.revisionNumber,
+    fileName: committed.fileName,
+    libraryPath: committed.libraryPath,
+    documentId: committed.documentId,
+    bytes: Number(publication.bytes),
+  };
+
+  // 4. READ BACK — the only thing that makes the confirmation true.
+  const verified = await artifactService.get(detail.summary.id).catch(() => null);
   const linkOk =
-    verified?.summary.status === 'published' &&
-    verified?.summary.publishedDocumentId === documentId &&
+    verified?.summary.publishedDocumentId === committed.documentId &&
     verified.publications.some((p) => p.id === publication.id && p.revisionId === detail.revision.id);
   if (!linkOk) {
+    // The transaction COMMITTED — the document exists. Saying "nothing was
+    // changed" here would be the exact lie this flow exists to prevent, so the
+    // message states what is stored and that the link could not be confirmed.
     return {
       ok: false,
-      message:
-        'The document was produced, but the artifact could not be read back with the publication linked. Nothing was changed.',
-      detail: verified ?? undefined,
-    };
-  }
-  if (publication.documentRevision !== documentRevision) {
-    // The record is authoritative; the file name would now be one off. Report it
-    // rather than silently disagreeing.
-    return {
-      ok: true,
-      publication: {
-        id: publication.id,
-        documentRevision: publication.documentRevision,
-        revisionNumber: publication.revisionNumber,
-        fileName,
-        libraryPath: String(libraryPath),
-        documentId,
-        bytes: bytes.length,
-      },
-      message:
-        `Published as document revision ${publication.documentRevision} (the file was named ${documentRevision} — ` +
-        'another publication landed at the same time). ' +
-        (kbCreated ? 'A project document library was created for it. ' : ''),
+      committed: true,
+      publication: published,
+      message: is
+        ? `Skjalið ${publication.documentRevision} var vistað í skjalasafn verkefnisins (${committed.fileName}), en ekki tókst að staðfesta tenginguna við vinnuskjalið. Athugaðu skjalasafnið.`
+        : `Document ${publication.documentRevision} was filed in the project library (${committed.fileName}), but its link to the work product could not be confirmed. Check the document library.`,
       detail: verified ?? undefined,
     };
   }
 
   return {
     ok: true,
-    publication: {
-      id: publication.id,
-      documentRevision: publication.documentRevision,
-      revisionNumber: publication.revisionNumber,
-      fileName,
-      libraryPath: String(libraryPath),
-      documentId,
-      bytes: bytes.length,
-    },
+    publication: published,
     message:
       `${is ? 'Skjalið var gefið út' : 'Document published'} — ${publication.documentRevision} ` +
       `(${is ? 'vinnsluútgáfa' : 'draft revision'} ${detail.revision.revisionNumber}).` +

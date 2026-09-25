@@ -20,10 +20,13 @@ export function ArtifactRevisionHistory({
   artifactId,
   currentRevisionNumber,
   onRestored,
+  onBeforeRestore,
 }: {
   artifactId: string;
   currentRevisionNumber: number;
   onRestored: () => Promise<void> | void;
+  /** Store the editor's pending typing first, so a restore never races it. */
+  onBeforeRestore?: () => Promise<boolean> | boolean | void;
 }) {
   const { t } = useTranslation(['notebook']);
   const toast = useToast();
@@ -31,13 +34,17 @@ export function ArtifactRevisionHistory({
   const [loading, setLoading] = useState(false);
   const [preview, setPreview] = useState<ArtifactRevision | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       setRevisions(await artifactService.listRevisions(artifactId));
-    } catch {
+    } catch (error) {
+      // A failed read is a failure, never "no earlier revisions".
       setRevisions([]);
+      setLoadError(error instanceof Error ? error.message : String(error));
     } finally {
       setLoading(false);
     }
@@ -51,6 +58,7 @@ export function ArtifactRevisionHistory({
     async (revision: ArtifactRevision) => {
       setRestoring(true);
       try {
+        await onBeforeRestore?.();
         await artifactService.restoreRevision(artifactId, revision.id, 'user');
         toast.success(t('notebook:artifactRestored'), `${t('notebook:artifactRevision')} ${revision.revisionNumber}`);
         setPreview(null);
@@ -62,7 +70,7 @@ export function ArtifactRevisionHistory({
         setRestoring(false);
       }
     },
-    [artifactId, load, onRestored, t, toast]
+    [artifactId, load, onBeforeRestore, onRestored, t, toast]
   );
 
   return (
@@ -71,7 +79,12 @@ export function ArtifactRevisionHistory({
         <History className="h-3 w-3" /> {t('notebook:artifactHistory')}
       </div>
       {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
-      {!loading && revisions.length === 0 && (
+      {loadError && (
+        <p className="text-xs text-destructive" data-testid="artifact-history-error">
+          {t('notebook:artifactHistoryLoadFailed')}: {loadError}
+        </p>
+      )}
+      {!loading && !loadError && revisions.length === 0 && (
         <p className="text-xs text-muted-foreground">{t('notebook:artifactNoHistory')}</p>
       )}
       {revisions.map((revision) => (
