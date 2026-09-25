@@ -1,0 +1,978 @@
+/**
+ * Reading what a MODEL wrote into the app's block model.
+ *
+ * Every rule in this file was derived from a live failure — twenty-odd shapes
+ * recorded in `docs/ATLAS_PROJECT_WORKSPACE_OPUS_REVIEW.md` (D-21, D-22,
+ * D-26–D-35), each captured byte-for-byte from a real provider before it was
+ * read. It lived in `toolExecutor.ts`; the review (limitation 9) recorded that
+ * pure model-output readers belong beside the block model, and Phase 1 needs
+ * them testable in isolation, so they moved here **verbatim** — the behaviour
+ * is 3.69.1's, and `artifactToolScope369` is the regression net for the move.
+ *
+ * The division of labour this file sits inside:
+ *
+ *   model output
+ *     → READ (this file: tolerant, structural only — never invents content)
+ *     → `normalizeArtifactDraft` / `normalizeArtifactPatch` (pure classification)
+ *     → `validateBlocks` (strict, final authority)
+ *     → one optional structural REPAIR (`repair.ts`) when validation is structural
+ *     → apply.
+ *
+ * Nothing here validates, persists or calls a model. A shape it cannot name is
+ * passed through untouched so the strict validator refuses it with a reason.
+ */
+
+import { type ArtifactBlock, isEntityType, newBlockId, validateBlocks } from './blocks';
+import type { ArtifactEditOp } from './editOps';
+
+/**
+ * The SHAPE a model writes a block in, read into the app's block model.
+ *
+ * Found live (3.69.1): Gemini 3.1 Flash-Lite — the documented model — writes a
+ * plan as {"heading":"1. Undirbúningur"}, {"text":"…"}: no type, no level. Every
+ * such document was refused whole ("unknown type", "empty heading", "invalid
+ * heading level"), so live artifact creation never worked. The KEY names the
+ * type; an h1/h2 type, a string level, text under content/title are all the same
+ * block. Only the shape is read generously: a block this cannot name is still
+ * refused by validateBlocks, with the reason.
+ */
+export const BLOCK_TYPE_ALIASES: Record<string, string> = {
+  // A list of tasks is what a checklist is (live, Flash-Lite: "task_list").
+  task_list: 'checklist',
+  todo_list: 'checklist',
+  action_list: 'checklist',
+  title: 'heading',
+  header: 'heading',
+  section: 'heading',
+  subheading: 'heading',
+  text: 'paragraph',
+  para: 'paragraph',
+  p: 'paragraph',
+  note: 'callout',
+  warning: 'callout',
+  bullets: 'bullet_list',
+  bullet: 'bullet_list',
+  list: 'bullet_list',
+  ul: 'bullet_list',
+  unordered_list: 'bullet_list',
+  numbered: 'numbered_list',
+  ordered_list: 'numbered_list',
+  ol: 'numbered_list',
+  steps: 'numbered_list',
+  todo: 'checklist',
+  check_list: 'checklist',
+  hr: 'divider',
+  separator: 'divider',
+};
+
+export function textOf(block: Record<string, unknown>, keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = block[key];
+    if (typeof value === 'string' && value.trim()) return value;
+  }
+  return undefined;
+}
+
+/** "1.2 Rafmagnsrof" is a second-level heading; an unnumbered one is first-level. */
+export function headingLevelFromNumbering(text: unknown): number {
+  const t = String(text ?? '');
+  if (/^\s*\d+\.\d+\.\d+/.test(t)) return 3;
+  if (/^\s*\d+\.\d+/.test(t)) return 2;
+  return 1;
+}
+
+/** Lines of a body string: "- a" bullets, "1. a" numbered items, anything else prose. */
+export const BULLET_LINE = /^\s*[-*•–]\s+(.*)$/;
+export const NUMBERED_LINE = /^\s*\d+[.)]\s+(.*)$/;
+
+/**
+ * Markdown emphasis is formatting, not content: "**Mæling:**" prints its
+ * asterisks in a formal document otherwise. Bold and single-star italics only —
+ * underscores are left alone, because ids carry them.
+ */
+export function plainText(value: string): string {
+  return value
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/(^|[\s(—–-])\*(?!\s)([^*\n]+?)\*(?=[\s).,;:!?—–-]|$)/g, '$1$2');
+}
+
+/**
+ * The display format (renderBlocksForModel) is one block per line, each
+ * prefixed "[blk_…]". A model mirroring it sometimes packs several on ONE line
+ * (live, Flash-Lite: "[blk_new_001] # 2.1 … [blk_new_002] Nauðsynlegar …"), and
+ * the markers were stored as text. A block marker is a line break; the id it
+ * carried is the model's (a new block gets its own).
+ */
+export function unmarkViewBlocks(text: string): string {
+  return String(text ?? '')
+    .replace(/\s*\[(?:blk|lnk)_[^\]\s]*\]\s*/g, '\n')
+    .replace(/^\n+/, '');
+}
+
+/**
+ * A body string read into blocks — consecutive bullet lines are one bullet list,
+ * consecutive numbered lines one numbered list, other lines paragraphs (a blank
+ * line ends a paragraph). Nothing in the string is dropped.
+ */
+export function blocksFromText(text: string): Record<string, any>[] {
+  text = unmarkViewBlocks(text);
+  const out: Record<string, any>[] = [];
+  let paragraph: string[] = [];
+  let list: { type: string; items: string[] } | null = null;
+  const flushParagraph = () => {
+    if (paragraph.length) out.push({ type: 'paragraph', text: plainText(paragraph.join(' ')) });
+    paragraph = [];
+  };
+  const flushList = () => {
+    if (list && list.items.length) out.push({ type: list.type, items: list.items });
+    list = null;
+  };
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) {
+      flushParagraph();
+      flushList();
+      continue;
+    }
+    // A markdown heading line opens a section: models write "# Frágangur" in a
+    // body as readily as a list — it is never prose.
+    const heading = line.match(/^(#{1,6})\s+(.+)$/);
+    if (heading) {
+      flushParagraph();
+      flushList();
+      out.push({ type: 'heading', level: Math.min(heading[1].length, 3), text: plainText(heading[2].trim()) });
+      continue;
+    }
+    // A line in the display format is that block, not prose.
+    if (/^(?:bullets|numbered|checklist|table columns|callout\((?:info|warning|attention)\)):/i.test(line)) {
+      const view = parseModelView(line);
+      if (view) {
+        flushParagraph();
+        flushList();
+        out.push(view);
+        continue;
+      }
+    }
+    // A markdown rule is a divider, not a paragraph reading "---".
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(line)) {
+      flushParagraph();
+      flushList();
+      out.push({ type: 'divider' });
+      continue;
+    }
+    const bullet = line.match(BULLET_LINE);
+    const numbered = bullet ? null : line.match(NUMBERED_LINE);
+    const kind = bullet ? 'bullet_list' : numbered ? 'numbered_list' : null;
+    if (kind) {
+      flushParagraph();
+      if (!list || list.type !== kind) {
+        flushList();
+        list = { type: kind, items: [] };
+      }
+      list.items.push(plainText(((bullet ?? numbered) as RegExpMatchArray)[1].trim()));
+    } else {
+      flushList();
+      paragraph.push(line);
+    }
+  }
+  flushParagraph();
+  flushList();
+  return out;
+}
+
+/** List items given as one string ("- a\n- b") — one item per line, markers dropped. */
+export function listItemsFromText(text: string): string[] {
+  return String(text)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => (line.match(BULLET_LINE) ?? line.match(NUMBERED_LINE))?.[1]?.trim() ?? line);
+}
+
+/**
+ * The document as the app SHOWS it to the model (renderBlocksForModel), read
+ * back. A model mirrors the format it is shown: live, Gemini wrote every edit as
+ * {"blockId":…, "content":"bullets: (item itm_1) … | (item itm_2) …"}. Item and
+ * row ids are kept, so an edit to one item leaves the others' identity intact.
+ * Returns null when the text is not in the view format.
+ */
+export function parseModelView(text: string, existing?: ArtifactBlock): Record<string, any> | null {
+  const t = String(text ?? '')
+    .trim()
+    .replace(/^\[[^\]\s]+\]\s*/, '');
+  // The view format is ONE line per block. Several lines are a section or a
+  // body ("# Frágangur\nbody\n- item"), which the section reader handles — a
+  // heading pattern run across lines swallowed the whole body into the title.
+  if (t.includes('\n')) return null;
+  const itemsOf = (body: string, withCheck = false) =>
+    body
+      .split(/\s+\|\s+/)
+      .map((part) => {
+        const m = part.match(/^\(item\s+([^)\s]+)\)\s*([\s\S]*)$/);
+        let rest = (m ? m[2] : part).trim();
+        let checked = false;
+        if (withCheck) {
+          const c = rest.match(/^\[( |x|X)\]\s*([\s\S]*)$/);
+          if (c) {
+            checked = c[1].toLowerCase() === 'x';
+            rest = c[2].trim();
+          }
+        }
+        return { ...(m ? { id: m[1] } : {}), text: rest, ...(withCheck ? { checked } : {}) };
+      })
+      .filter((item) => item.text);
+  let m: RegExpMatchArray | null;
+  if ((m = t.match(/^bullets:\s*([\s\S]*)$/i))) return { type: 'bullet_list', items: itemsOf(m[1]) };
+  if ((m = t.match(/^numbered:\s*([\s\S]*)$/i))) return { type: 'numbered_list', items: itemsOf(m[1]) };
+  if ((m = t.match(/^checklist:\s*([\s\S]*)$/i))) return { type: 'checklist', items: itemsOf(m[1], true) };
+  if ((m = t.match(/^callout\((info|warning|attention)\):\s*([\s\S]*)$/i))) {
+    return { type: 'callout', tone: m[1].toLowerCase(), text: m[2].trim() };
+  }
+  if ((m = t.match(/^table columns:\s*([\s\S]*?);\s*rows:\s*([\s\S]*)$/i))) {
+    const columns = m[1].split(/\s*\|\s*/).map((c) => c.trim());
+    const rows = m[2]
+      .split(/\s*;;\s*/)
+      .filter((r) => r.trim())
+      .map((r) => {
+        const rm = r.match(/^\(row\s+([^)\s]+)\)\s*([\s\S]*)$/);
+        return { ...(rm ? { id: rm[1] } : {}), cells: (rm ? rm[2] : r).split(/\s*\|\s*/).map((c) => c.trim()) };
+      });
+    return { type: 'table', columns, rows };
+  }
+  if ((m = t.match(/^(#{1,3})\s+([\s\S]+)$/))) return { type: 'heading', level: m[1].length, text: m[2].trim() };
+  if (existing) {
+    if (existing.type === 'heading') return { type: 'heading', level: existing.level, text: t };
+    if (existing.type === 'paragraph') return { type: 'paragraph', text: t };
+    if (existing.type === 'callout') return { type: 'callout', tone: (existing as any).tone, text: t };
+    if (existing.type === 'bullet_list' || existing.type === 'numbered_list' || existing.type === 'checklist') {
+      return { type: existing.type, items: t.includes(' | ') ? itemsOf(t, existing.type === 'checklist') : listItemsFromText(t) };
+    }
+  }
+  return null;
+}
+
+export const LIST_KEYS: Array<[string, string]> = [
+  ['items', 'bullet_list'],
+  ['bullets', 'bullet_list'],
+  ['bullet_list', 'bullet_list'],
+  // {"list": [...]} — the third shape Gemini wrote a plan in (live).
+  ['list', 'bullet_list'],
+  ['numbered_list', 'numbered_list'],
+  ['ordered_list', 'numbered_list'],
+  ['numbered', 'numbered_list'],
+  ['steps', 'numbered_list'],
+  ['checklist', 'checklist'],
+  ['todo', 'checklist'],
+];
+
+/**
+ * One model-written block read as the app's block(s). A SECTION — a heading that
+ * carries its own body ({"heading":"1. Undirbúningur","content":"- …\n- …"}, the
+ * shape Gemini writes a plan in) — becomes the heading AND its body. Found live:
+ * the first version of this reader kept the heading and dropped "content", so a
+ * plan was created as three empty headings with every item silently gone.
+ */
+export function canonicalBlocks(input: unknown): unknown[] {
+  if (typeof input === 'string') {
+    if (!input.trim()) return [];
+    const unmarked = unmarkViewBlocks(input);
+    const view = parseModelView(unmarked);
+    return view ? [view] : blocksFromText(unmarked);
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return [input];
+  const block: Record<string, any> = { ...(input as Record<string, unknown>) };
+  let type = typeof block.type === 'string' ? block.type.trim().toLowerCase() : '';
+  let impliedLevel: number | undefined;
+  const numbered = type.match(/^(?:h|heading[_ -]?)([1-6])$/);
+  if (numbered) {
+    type = 'heading';
+    impliedLevel = Number(numbered[1]);
+  } else if (type === 'list' && block.ordered === true) {
+    type = 'numbered_list';
+  } else if (BLOCK_TYPE_ALIASES[type]) {
+    if (type === 'warning' && !block.tone) block.tone = 'warning';
+    if (type === 'subheading') impliedLevel = 2;
+    type = BLOCK_TYPE_ALIASES[type];
+  }
+
+  // ── A whole document as one markdown body ──────────────────────────────
+  // Live (google/gemini-3.5-flash): the entire plan arrived as ONE block,
+  // {"type":"markdown","value":"# …\n## 1. …\n* **…**"}. It is a body like any
+  // other: headings, lists and paragraphs, read by the same reader.
+  if (type === 'markdown' || type === 'md') {
+    const text = textOf(block, ['value', 'content', 'text', 'markdown', 'body']);
+    return text ? blocksFromText(text) : [];
+  }
+
+  // ── A heading, possibly carrying its section body ──────────────────────
+  const shorthandHeadingKey = ['heading', 'subheading', 'section', 'title'].find(
+    (key) => typeof block[key] === 'string' && block[key].trim()
+  );
+  if (type === 'heading' || (!type && shorthandHeadingKey)) {
+    const titleKey =
+      type === 'heading'
+        ? ['text', 'heading', 'title', 'content', 'value'].find((key) => typeof block[key] === 'string' && block[key].trim())
+        : shorthandHeadingKey;
+    const title = titleKey ? String(block[titleKey]) : '';
+    if (!type && shorthandHeadingKey === 'subheading') impliedLevel = 2;
+    const body: unknown[] = [];
+    for (const key of ['content', 'body', 'text', 'paragraph', 'description']) {
+      if (key === titleKey) continue;
+      const value = block[key];
+      if (typeof value === 'string' && value.trim()) body.push(...blocksFromText(value));
+    }
+    for (const [key, listType] of LIST_KEYS) {
+      const value = block[key];
+      if (Array.isArray(value) && value.length > 0) body.push({ type: listType, items: value });
+    }
+    for (const key of ['blocks', 'children', 'sections']) {
+      const value = block[key];
+      if (Array.isArray(value)) body.push(...value.flatMap(canonicalBlocks));
+    }
+    // A titled table or link is a heading over it, never a heading instead of it.
+    if (Array.isArray(block.columns) && Array.isArray(block.rows)) {
+      body.push({ type: 'table', columns: block.columns, rows: block.rows });
+    }
+    if (typeof block.entityType === 'string' && typeof block.entityId === 'string') {
+      body.push({ type: 'entity_reference', entityType: block.entityType, entityId: block.entityId, ...(block.note ? { note: block.note } : {}) });
+    }
+    const level = parseInt(String(block.level ?? ''), 10);
+    const heading: Record<string, any> = {
+      ...(block.id ? { id: block.id } : {}),
+      type: 'heading',
+      text: title,
+      level: Number.isFinite(level) ? Math.min(3, Math.max(1, level)) : impliedLevel ?? headingLevelFromNumbering(title),
+    };
+    return [heading, ...body];
+  }
+
+  // ── Lists whose items arrive as a string, or under another key ─────────
+  const isList = (t: string) => t === 'bullet_list' || t === 'numbered_list' || t === 'checklist';
+  if (!type) {
+    const listKey = LIST_KEYS.find(([key]) => Array.isArray(block[key]));
+    if (typeof block.paragraph === 'string') {
+      type = 'paragraph';
+      block.text = block.paragraph;
+      delete block.paragraph;
+    } else if (listKey) {
+      type = listKey[1];
+      block.items = block[listKey[0]];
+      if (listKey[0] !== 'items') delete block[listKey[0]];
+    } else if (Array.isArray(block.columns) && Array.isArray(block.rows)) {
+      type = 'table';
+    } else if (block.table && typeof block.table === 'object' && Array.isArray(block.table.columns)) {
+      // {"table": {"columns": [...], "rows": [...]}}
+      type = 'table';
+      block.columns = block.table.columns;
+      block.rows = Array.isArray(block.table.rows) ? block.table.rows : [];
+      delete block.table;
+    } else if (['callout', 'note', 'warning'].some((key) => typeof block[key] === 'string' && block[key].trim())) {
+      const key = ['callout', 'warning', 'note'].find((k) => typeof block[k] === 'string' && block[k].trim()) as string;
+      type = 'callout';
+      block.text = block[key];
+      if (key === 'warning' && !block.tone) block.tone = 'warning';
+      delete block[key];
+    } else if (typeof block.entityType === 'string' && typeof block.entityId === 'string') {
+      type = 'entity_reference';
+    } else {
+      // Untyped text: read it as what it is — prose, a list, or both.
+      const raw = textOf(block, ['text', 'content', 'body', 'value']);
+      if (raw !== undefined) {
+        const text = unmarkViewBlocks(raw);
+        const view = parseModelView(text);
+        const read = view ? [view] : blocksFromText(text);
+        // The block's own id stays on the first block read from it — a
+        // replacement must keep the id it replaces.
+        if (block.id && read[0]) read[0].id = block.id;
+        return read;
+      }
+    }
+  }
+  if (type) block.type = type;
+  if (isList(block.type) && !Array.isArray(block.items)) {
+    const source = [block.items, block.content, block.text, block.body].find((v) => typeof v === 'string' || Array.isArray(v));
+    if (typeof source === 'string') block.items = listItemsFromText(source);
+    else if (Array.isArray(source)) block.items = source;
+  }
+  if (block.type === 'paragraph' || block.type === 'callout') {
+    if (typeof block.text !== 'string' || !block.text.trim()) {
+      const text = textOf(block, ['content', 'body', 'value']);
+      if (text !== undefined) block.text = text;
+    }
+  }
+  if (block.type === 'callout' && !['info', 'warning', 'attention'].includes(block.tone)) block.tone = 'info';
+  return [block];
+}
+
+// "[id:…]" (the bundle's own marker), or a typed marker a model writes from it
+// ("[task:uuid]", "[rfi:rfi_abc123]") — typed only when the value is id-shaped,
+// so "[note: TBD]" in real text is never touched. Round brackets too, with an
+// id-shaped value only — live (Gemini 3.5 Flash): "…Framleiðslugólf (id: 64a2…)"
+// printed the project's id in the formal DOCX; "(sjá kafla 3)" is never touched.
+export const INLINE_ID_MARKER = /\s*(?:\[(?:id:\s*([^\]\s]+)|[a-z_]{2,24}:\s*([0-9a-f]{8}-[0-9a-f-]{4,}|[a-z]{2,6}_[0-9a-z-]{6,}))\s*\]|\((?:id|ID|Id|[a-z_]{2,24}):\s*([0-9a-f]{8}-[0-9a-f-]{4,}|[a-z]{2,6}_[0-9a-z-]{6,})\s*\))/g;
+
+/**
+ * The grounding bundle marks every row "[id:…]" so the model can LINK it. Models
+ * copy the marker into prose, and a formal document must never print an id.
+ * Each marker is lifted out of the text; a row the model was actually shown
+ * (the turn's grounding manifest, for this project) becomes an entity_reference
+ * after the block — rendered as its live label — and any other id is dropped.
+ */
+export function liftInlineIdMarkers(blocks: ArtifactBlock[], knownRows: Map<string, string>): ArtifactBlock[] {
+  const out: ArtifactBlock[] = [];
+  const linked = new Set(
+    blocks.filter((b) => b.type === 'entity_reference').map((b: any) => `${b.entityType}:${b.entityId}`)
+  );
+  let counter = 0;
+  const strip = (value: unknown, ids: string[]): string =>
+    String(value ?? '')
+      .replace(INLINE_ID_MARKER, (_match, marked: string | undefined, typed: string | undefined, rounded: string | undefined) => {
+        const id = marked ?? typed ?? rounded;
+        if (id) ids.push(id);
+        return '';
+      })
+      // "(Verkefni: [task:…], Ábyrgð: X)" leaves "Verkefni: ," — a label whose
+      // value was the marker goes with it.
+      .replace(/(?<!\p{L})\p{L}+:\s*(?=[,;)])/gu, '')
+      .replace(/\(\s*[,;]\s*/g, '(')
+      .replace(/\s*[,;]\s*\)/g, ')')
+      .replace(/\(\s*\)/g, '')
+      .replace(/\s+([.,;:!?)])/g, '$1')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  for (const block of blocks) {
+    const ids: string[] = [];
+    let next: any = block;
+    if (typeof (block as any).text === 'string') next = { ...next, text: strip((block as any).text, ids) };
+    if (Array.isArray((block as any).items)) {
+      next = { ...next, items: (block as any).items.map((item: any) => ({ ...item, text: strip(item?.text, ids) })) };
+    }
+    if (block.type === 'table' && Array.isArray((block as any).rows)) {
+      next = {
+        ...next,
+        rows: (block as any).rows.map((row: any) => ({
+          ...row,
+          cells: Array.isArray(row?.cells) ? row.cells.map((cell: unknown) => strip(cell, ids)) : row?.cells,
+        })),
+      };
+    }
+    out.push(next as ArtifactBlock);
+    for (const id of ids) {
+      const entityType = knownRows.get(id);
+      if (!entityType) continue;
+      const key = `${entityType}:${id}`;
+      if (linked.has(key)) continue;
+      linked.add(key);
+      out.push({
+        id: `lnk_${Date.now().toString(36)}_${(counter++).toString(36)}`,
+        type: 'entity_reference',
+        entityType,
+        entityId: id,
+      } as ArtifactBlock);
+    }
+  }
+  return out;
+}
+
+/**
+ * Read model-written blocks into the app's shape, BEFORE validation.
+ *
+ * Split out of `normalizeModelBlocks` (Phase 1): the repair path needs the
+ * best-canonical-reading the app could make (`candidates`) even when that
+ * reading is structurally invalid, because it is both the repair MODEL's input
+ * and the baseline of the content-preservation fingerprint. Validation is not
+ * this function's job.
+ */
+export type ModelBlockRead =
+  | { ok: true; candidates: ArtifactBlock[]; rawItems: unknown[] }
+  | { ok: false; code: 'parse_error' | 'not_array'; message: string };
+
+export function readModelBlocks(raw: unknown, knownRows: Map<string, string> = new Map()): ModelBlockRead {
+  let value = raw as any;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return { ok: false, code: 'parse_error', message: 'the blocks were a string that is not JSON.' };
+    }
+  }
+  if (value && !Array.isArray(value) && Array.isArray(value.blocks)) value = value.blocks;
+  if (!Array.isArray(value)) return { ok: false, code: 'not_array', message: 'no blocks array was provided.' };
+  const rawItems = value.slice();
+
+  let counter = 0;
+  const nextId = (prefix: string) => `${prefix}_${Date.now().toString(36)}_${(counter++).toString(36)}`;
+  const coerce = (input: any): any => {
+    const shaped = input as any;
+    if (!shaped || typeof shaped !== 'object') return shaped;
+    const block = { ...shaped };
+    if (!block.id) block.id = nextId('blk');
+    if (block.type === 'bullet_list' || block.type === 'numbered_list' || block.type === 'checklist') {
+      if (Array.isArray(block.items)) {
+        block.items = block.items.map((item: any) =>
+          typeof item === 'string'
+            ? { id: nextId('itm'), text: item, checked: false }
+            : {
+                ...item,
+                id: item?.id || nextId('itm'),
+                ...(typeof item?.text !== 'string' && typeof item?.content === 'string' ? { text: item.content } : {}),
+                ...(block.type === 'checklist' ? { checked: item?.checked === true } : {}),
+              }
+        );
+      }
+    }
+    if (block.type === 'table' && Array.isArray(block.rows)) {
+      block.rows = block.rows.map((row: any) =>
+        Array.isArray(row) ? { id: nextId('row'), cells: row.map((c: any) => String(c ?? '')) } : { ...row, id: row?.id || nextId('row') }
+      );
+    }
+    return block;
+  };
+
+  // A LINK written without a type — live (Gemini, build l): six blocks shaped
+  // {id: <a row's uuid>, …} and nothing else, refused as 'unknown type
+  // "undefined"'. Read as a link only when it points at a row the turn SHOWED
+  // the model, or names an explicit entityType + entityId; the link validation
+  // below still refuses a row of another project, and anything else stays
+  // refused with its reason.
+  // A link sent back under another type name ("link", "reference" — live,
+  // Gemini 3.5 Flash) is read by the same rule as an untyped one.
+  // So is an entity_reference with no entityId whose `id` names the row (live,
+  // DeepSeek Direct: "links no entity id"); a well-formed link passes untouched.
+  const LINK_TYPE_NAMES = new Set(['link', 'entity_link', 'entity', 'reference', 'ref', 'row', 'entity_reference']);
+  const untypedLink = (input: any): any => {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
+    if (typeof input.type === 'string' && !LINK_TYPE_NAMES.has(input.type.trim().toLowerCase())) return input;
+    if (input.type === 'entity_reference' && typeof input.entityId === 'string' && input.entityId.trim()) {
+      // A row the model was SHOWN decides its own type when the model misnamed
+      // it (live, 3.5 Flash: "links an unknown entity type"); anything else is
+      // left for the validator to refuse.
+      if (isEntityType(input.entityType)) return input;
+      const known = knownRows.get(input.entityId);
+      return known && isEntityType(known) ? { ...input, entityType: known } : input;
+    }
+    const candidates = [input.entityId, input.entity_id, input.ref, input.rowId, input.id].filter(
+      (v): v is string => typeof v === 'string' && v.trim().length > 0
+    );
+    const known = candidates.find((v) => knownRows.has(v));
+    const explicitType = typeof input.entityType === 'string' && isEntityType(input.entityType) ? input.entityType : undefined;
+    const entityId = known ?? (explicitType ? candidates[0] : undefined);
+    if (!entityId) return input;
+    const entityType = explicitType ?? knownRows.get(entityId);
+    if (!entityType || !isEntityType(entityType)) return input;
+    const label = textOf(input, ['label', 'title', 'name', 'text', 'content']);
+    return { type: 'entity_reference', id: nextId('blk'), entityType, entityId, ...(label ? { label } : {}) };
+  };
+
+  const lifted = liftInlineIdMarkers(
+    value.flatMap(canonicalBlocks).map(untypedLink).map(coerce) as ArtifactBlock[],
+    knownRows
+  );
+  // The same row linked twice in one run of links (a marker lifted from the
+  // prose AND the model's own link — live, "→ RFI-012" printed twice) is one link.
+  const runKeys = new Set<string>();
+  const blocks = lifted.filter((b) => {
+    if (b.type !== 'entity_reference') {
+      runKeys.clear();
+      return true;
+    }
+    const key = `${b.entityType}:${b.entityId}`;
+    if (runKeys.has(key)) return false;
+    runKeys.add(key);
+    return true;
+  });
+  return { ok: true, candidates: blocks, rawItems };
+}
+
+/**
+ * The 3.69.1 entry point, preserved: read + validate, with a message.
+ * New callers that need classification or a repair path use
+ * `normalizeArtifactDraft` in `normalize.ts`.
+ */
+export function normalizeModelBlocks(
+  raw: unknown,
+  knownRows: Map<string, string> = new Map()
+): { ok: true; blocks: ArtifactBlock[] } | { ok: false; message: string } {
+  const read = readModelBlocks(raw, knownRows);
+  if (!read.ok) return { ok: false, message: read.message };
+  const issues = validateBlocks(read.candidates);
+  if (issues.length > 0) {
+    return { ok: false, message: `${issues[0].message}${issues.length > 1 ? ` (and ${issues.length - 1} more)` : ''}.` };
+  }
+  return { ok: true, blocks: read.candidates };
+}
+
+/**
+ * An edit operation as a model writes it, read into the patch vocabulary.
+ *
+ * Found live (Gemini 3.1 Flash-Lite): "Unknown operation \"replace\"", and an
+ * operation named under "operation"/"action" rejected as malformed. Only an
+ * UNAMBIGUOUS alias is mapped — "replace" with a blockId is replace_block, with a
+ * headingId replace_section — and the patch is still validated whole against the
+ * real block ids, so a mapped name can never reach a block that does not exist.
+ */
+export const BLOCK_TYPE_NAMES: ReadonlySet<string> = new Set([
+  'heading',
+  'paragraph',
+  'bullet_list',
+  'numbered_list',
+  'checklist',
+  'table',
+  'callout',
+  'divider',
+  'entity_reference',
+  'source_reference',
+]);
+
+export const OP_ALIASES: Record<string, string> = {
+  insert: 'insert_blocks',
+  add: 'insert_blocks',
+  add_blocks: 'insert_blocks',
+  add_block: 'insert_blocks',
+  add_section: 'insert_blocks',
+  append: 'insert_blocks',
+  append_block: 'insert_blocks',
+  append_blocks: 'insert_blocks',
+  append_section: 'insert_blocks',
+  insert_block: 'insert_blocks',
+  insert_section: 'insert_blocks',
+  move: 'move_block',
+  delete: 'delete_block',
+  remove: 'delete_block',
+  remove_block: 'delete_block',
+  rename: 'set_title',
+  title: 'set_title',
+  update_title: 'set_title',
+  link: 'link_entity',
+  add_link: 'link_entity',
+  check: 'update_checklist_item',
+  update_checklist: 'update_checklist_item',
+  add_rows: 'append_table_rows',
+  append_rows: 'append_table_rows',
+};
+
+export const REAL_OPS: ReadonlySet<string> = new Set([
+  'insert_blocks',
+  'replace_block',
+  'replace_section',
+  'move_block',
+  'delete_block',
+  'update_table',
+  'append_table_rows',
+  'update_checklist_item',
+  'link_entity',
+  'set_title',
+]);
+
+/** A replace verb + a block-type noun: "replace_list", "update_paragraph", "edit_heading". */
+export const TYPED_REPLACE =
+  /^(?:replace|update|edit|rewrite|change)_(?:block|list|bullets?|bullet_list|numbered_list|ordered_list|paragraph|text|heading|title_block|callout|note|checklist|table|content|item|items)$/;
+
+export function canonicalOpShape(raw: unknown): any {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const op: Record<string, any> = { ...(raw as Record<string, unknown>) };
+  const typeAsName = typeof op.type === 'string' && !BLOCK_TYPE_NAMES.has(op.type.trim().toLowerCase()) ? op.type : undefined;
+  const name = [op.op, op.operation, op.action, typeAsName].find((v) => typeof v === 'string' && v.trim());
+  if (typeAsName && name === typeAsName) delete op.type;
+  if (typeof name !== 'string') return op;
+
+  // The fields an op names, under the other names a model gives them — read as
+  // NAMES only (the patch is still validated whole against real ids), and
+  // assigned PER OPERATION: "target" is the block a replace edits but the
+  // DESTINATION of a move, so one global mapping would move the wrong block.
+  // An ambiguous name ("to", "destination", a move's "target") is not read, and
+  // the op is refused with its reason.
+  const pick = (...values: unknown[]): string | undefined =>
+    values.find((v): v is string => typeof v === 'string' && v.trim().length > 0);
+  const ownBlock = pick(op.blockId, op.block_id, op.id);
+  // For a replace or delete, the replacement block's OWN id names the target
+  // when nothing else does (Gemini writes {"block": {"id": …}} for adds too).
+  const nestedId = op.block && typeof op.block === 'object' && !Array.isArray(op.block) ? op.block.id : undefined;
+  const editTarget = pick(op.blockId, op.block_id, op.targetId, op.target_id, op.target, op.id, nestedId);
+  // An insert's anchor never comes from its own block — that id is the NEW block.
+  const anchorTarget = pick(op.blockId, op.block_id, op.targetId, op.target_id, op.target, op.id);
+  const sectionRef = pick(op.sectionHeadingId, op.headingId, op.sectionId, op.section_id, op.heading_id, op.section);
+  const afterRef = pick(op.afterId, op.after, op.after_id, op.afterBlockId);
+  const beforeRef = pick(op.beforeId, op.before, op.before_id, op.beforeBlockId);
+
+  let canonical = name.trim().toLowerCase();
+  if (canonical === 'replace' || canonical === 'update' || canonical === 'update_block' || canonical === 'edit') {
+    if (!pick(op.blockId, op.block_id, op.targetId, op.target_id, op.target, op.id) && sectionRef) {
+      canonical = 'replace_section';
+    } else if (editTarget) {
+      canonical = 'replace_block';
+    }
+  } else if (!REAL_OPS.has(canonical) && editTarget && TYPED_REPLACE.test(canonical)) {
+    // "replace_list", "update_paragraph", "edit_block" (live, Gemini): the verb
+    // says replace and the target says which block. The real ops that share a
+    // prefix (update_table, update_checklist_item) keep their own contracts.
+    canonical = 'replace_block';
+  } else if (/^(?:insert|add|append)_(?:after|below)$/.test(canonical)) {
+    // "insert_after" (live, Gemini 3.5 Flash) — the anchor arrives as the block.
+    op.afterId = afterRef ?? anchorTarget;
+    canonical = 'insert_blocks';
+  } else if (/^(?:insert|add)_(?:before|above)$/.test(canonical)) {
+    // After the block BEFORE the anchor; resolved in normalizeModelOps, which
+    // knows the order.
+    op.insertBefore = beforeRef ?? anchorTarget;
+    canonical = 'insert_blocks';
+  } else if (OP_ALIASES[canonical]) {
+    canonical = OP_ALIASES[canonical];
+  }
+
+  switch (canonical) {
+    case 'replace_block':
+    case 'delete_block':
+      if (editTarget) op.blockId = editTarget;
+      break;
+    case 'replace_section':
+      if (sectionRef ?? ownBlock) op.headingId = sectionRef ?? ownBlock;
+      break;
+    case 'move_block':
+      if (ownBlock) op.blockId = ownBlock;
+      if (sectionRef) op.sectionHeadingId = sectionRef;
+      if (afterRef) op.afterId = afterRef;
+      if (beforeRef) op.beforeId = beforeRef;
+      break;
+    case 'insert_blocks':
+    case 'link_entity':
+      if (sectionRef && !op.sectionHeadingId) op.sectionHeadingId = sectionRef;
+      if (afterRef && op.afterId === undefined) op.afterId = afterRef;
+      if (canonical === 'insert_blocks' && beforeRef && op.afterId === undefined && !op.insertBefore) op.insertBefore = beforeRef;
+      delete op.blockId;
+      break;
+    case 'update_table':
+    case 'append_table_rows':
+    case 'update_checklist_item':
+      if (!op.blockId) {
+        const table = pick(op.block_id, op.targetId, op.target_id, op.target);
+        if (table) op.blockId = table;
+      }
+      break;
+  }
+  delete op.operation;
+  delete op.action;
+  op.op = canonical;
+  return op;
+}
+
+/**
+ * A PATCH written as JSON-Patch — `{"op":"replace","path":"/blocks/3/text",
+ * "value":"…"}`.
+ *
+ * Captured LIVE (3.70.0 compatibility run, Gemini 3.1 Flash-Lite answering "Notaðu
+ * þessar nýju vettvangsnótur til að uppfæra áætlunina"): shapeKeys [op, path,
+ * value]. The readers knew the verbs but not the ADDRESSING, so the whole patch
+ * was unreadable and the one bounded repair was spent on it — and refused, for
+ * content, by the fingerprint. A path addresses by INDEX, which the app can
+ * resolve because it holds the document; the resolved block keeps its id, so the
+ * change is targeted by construction.
+ *
+ * Narrow on purpose: only a path that names a block index (optionally with a
+ * text field) is read, and only for the verbs whose meaning is unambiguous at an
+ * index. Anything else stays unread, for the repair path or an honest refusal.
+ */
+export function pathAddressedOp(
+  op: Record<string, any>,
+  existing: ArtifactBlock[]
+): Record<string, any> | null {
+  const path = typeof op.path === 'string' ? op.path : typeof op.targetPath === 'string' ? op.targetPath : undefined;
+  if (!path) return null;
+  const name = String(op.op ?? '').trim().toLowerCase();
+  const verbs: Record<string, 'replace' | 'insert' | 'delete'> = {
+    replace: 'replace',
+    update: 'replace',
+    set: 'replace',
+    add: 'insert',
+    insert: 'insert',
+    append: 'insert',
+    remove: 'delete',
+    delete: 'delete',
+  };
+  const kind = verbs[name];
+  if (!kind) return null;
+
+  // "/blocks/3/text", "blocks[3].text", "/sections/2/content", "/3" — an index
+  // into the document, optionally followed by a text field name.
+  const match =
+    path.match(/^\/?(?:blocks?|sections?|content)?\/?\[?(\d+)\]?(?:\/(text|content|value|title))?$/i) ??
+    path.match(/^\/?(?:blocks?|sections?)\[(\d+)\](?:\.(?:text|content|value|title))?$/i);
+  if (!match) return null;
+  const index = Number(match[1]);
+  if (!Number.isInteger(index) || index < 0 || index >= existing.length) return null;
+
+  const rawValue = op.value ?? op.text ?? op.content ?? op.new_value;
+  const asText = typeof rawValue === 'string' ? rawValue : undefined;
+  const asBlock = rawValue && typeof rawValue === 'object' && !Array.isArray(rawValue) ? rawValue : undefined;
+
+  if (kind === 'replace') {
+    const current = existing[index];
+    if (asBlock) {
+      const read = canonicalBlocks({ ...asBlock, id: current.id });
+      const first = read[0] as Record<string, any> | undefined;
+      if (!first) return null;
+      return { op: 'replace_block', blockId: current.id, block: { ...first, id: current.id } };
+    }
+    if (asText === undefined) return null;
+    if (current.type === 'heading') return { op: 'replace_block', blockId: current.id, block: { ...current, text: asText } };
+    if (current.type === 'paragraph') return { op: 'replace_block', blockId: current.id, block: { ...current, text: asText } };
+    if (current.type === 'callout') return { op: 'replace_block', blockId: current.id, block: { ...current, text: asText } };
+    // A list, checklist or table addressed by index alone with a text value is
+    // not a text replacement — leave it for the repair path.
+    return null;
+  }
+
+  if (kind === 'insert') {
+    const blocks = asBlock ? canonicalBlocks(asBlock) : asText !== undefined ? canonicalBlocks(asText) : [];
+    if (blocks.length === 0) return null;
+    return { op: 'insert_blocks', afterId: index === 0 ? null : existing[index - 1]?.id ?? null, blocks };
+  }
+
+  return { op: 'delete_block', blockId: existing[index].id };
+}
+
+/**
+ * Read model-written patch operations into the patch vocabulary, BEFORE the
+ * patch is applied. Split out of `normalizeModelOps` for the same reason
+ * `readModelBlocks` was split from `normalizeModelBlocks`: the repair path needs
+ * the best reading of an unusable patch.
+ */
+export type ModelOpRead =
+  | { ok: true; ops: ArtifactEditOp[]; rawItems: unknown[] }
+  | { ok: false; code: 'parse_error' | 'not_array' | 'malformed_op'; message: string };
+
+export function readModelOps(
+  raw: unknown,
+  knownRows: Map<string, string> = new Map(),
+  existing: ArtifactBlock[] = []
+): ModelOpRead {
+  let value = raw as any;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return { ok: false, code: 'parse_error', message: 'The edit operations were a string that is not JSON. Nothing was changed.' };
+    }
+  }
+  if (value && !Array.isArray(value) && Array.isArray(value.ops)) value = value.ops;
+  if (!Array.isArray(value) || value.length === 0) {
+    return { ok: false, code: 'not_array', message: 'The edit carried no operations. Nothing was changed.' };
+  }
+  const rawItems = value.slice();
+  const ops: ArtifactEditOp[] = [];
+  // Every id already in use across the WHOLE patch: the document's, and each one
+  // assigned to a block inserted by an earlier op. Generated ids restart their
+  // counter per call, so two inserts in one patch could collide with each other.
+  const taken = new Set(existing.map((b) => b.id));
+  const fresh = (blocks: ArtifactBlock[]): ArtifactBlock[] =>
+    blocks.map((b) => {
+      const out = taken.has(b.id) ? ({ ...b, id: newBlockId() } as ArtifactBlock) : b;
+      taken.add(out.id);
+      return out;
+    });
+  for (const rawOp of value) {
+    // A path-addressed patch (JSON-Patch) is resolved against the DOCUMENT
+    // first: the index IS the address, and it must win over the verb aliases —
+    // `{"op":"add","path":"/blocks/2"}` means "insert BEFORE index 2", not "add
+    // somewhere", and `{"op":"remove","path":"/blocks/2"}` names its target only
+    // by index. Captured live; see `pathAddressedOp`.
+    const pathOp =
+      rawOp && typeof rawOp === 'object' && !Array.isArray(rawOp)
+        ? pathAddressedOp(rawOp as Record<string, any>, existing)
+        : null;
+    const op = canonicalOpShape(pathOp ?? rawOp);
+    if (!op || typeof op !== 'object' || typeof op.op !== 'string') {
+      return { ok: false, code: 'malformed_op', message: 'An edit operation was malformed. Nothing was changed.' };
+    }
+    const normalized: any = { ...op };
+    // Content given as TEXT rather than as a block: a replacement keeps the
+    // replaced block's own type; an insertion is read like any body.
+    const rawContent = [op.content, op.text, op.new_content, op.value].find((v) => typeof v === 'string' && v.trim());
+    const contentText = typeof rawContent === 'string' ? unmarkViewBlocks(rawContent) : rawContent;
+    if (op.op === 'replace_block' && (!op.block || typeof op.block === 'string')) {
+      const current = existing.find((b) => b.id === op.blockId);
+      const source = typeof op.block === 'string' ? unmarkViewBlocks(op.block) : contentText;
+      const read = typeof source === 'string' ? parseModelView(source, current) : null;
+      if (read) op.block = { ...read, id: op.blockId };
+      else if (typeof source === 'string' && source.trim().includes('\n')) {
+        // Several lines: read as a body. The first block keeps the replaced id;
+        // the rest are inserted after it (the expansion below).
+        op.block = { id: op.blockId, content: source };
+      } else if (typeof source === 'string') op.block = { type: current?.type ?? 'paragraph', text: source, id: op.blockId };
+    }
+    if ((op.op === 'insert_blocks' || op.op === 'replace_section') && !Array.isArray(op.blocks)) {
+      if (op.block && typeof op.block === 'object' && !Array.isArray(op.block)) {
+        // One block under "block" (live: {"op":"add","block":{…}}).
+        op.blocks = [op.block];
+        delete normalized.block;
+      } else if (typeof contentText === 'string') {
+        op.blocks = canonicalBlocks(contentText);
+      }
+    }
+    if (op.op === 'insert_blocks' && typeof op.insertBefore === 'string') {
+      const at = existing.findIndex((b) => b.id === op.insertBefore);
+      if (at === -1) return { ok: false, code: 'malformed_op', message: `No block with id "${op.insertBefore}" exists. Nothing was changed.` };
+      op.afterId = at === 0 ? null : existing[at - 1].id;
+      normalized.afterId = op.afterId;
+    }
+    delete normalized.insertBefore;
+    if (
+      op.op === 'insert_blocks' &&
+      op.afterId === undefined &&
+      !op.sectionHeadingId &&
+      existing.length > 0
+    ) {
+      // No anchor at all: "add a section" means at the END of the document —
+      // the model left the position out (live: "Bættu stuttum kafla aftast …"
+      // arrived with no afterId), and the start, above the first chapter, is
+      // the one place it almost never means. An explicit `afterId: null` still
+      // inserts at the start.
+      normalized.afterId = existing[existing.length - 1].id;
+    }
+    for (const key of ['content', 'text', 'new_content', 'value']) delete normalized[key];
+    if (Array.isArray(op.blocks)) {
+      const coerced = normalizeModelBlocks(op.blocks, knownRows);
+      if (!coerced.ok) return { ok: false, code: 'malformed_op', message: coerced.message + ' Nothing was changed.' };
+      normalized.blocks = coerced.blocks;
+      if (op.op === 'insert_blocks') {
+        // An INSERTED block is new; an id it carries that is already in use is
+        // the model's guess (live, Gemini 3.5 Flash: a move written as insert +
+        // delete re-used the moved block's id and the whole patch was refused).
+        // It gets a fresh id; the patch's own delete still removes the original.
+        normalized.blocks = fresh(normalized.blocks as ArtifactBlock[]);
+      }
+    }
+    if (op.op === 'replace_block' && op.block && typeof op.block === 'object') {
+      // The replacement keeps the id it replaces; its shape is read like any
+      // block. A section (a heading with its body) replaces the block with the
+      // heading and inserts the body after it — nothing the model wrote is lost.
+      // `blockId` names the block being replaced; an id the model put on the
+      // replacement itself is its guess (live: a fresh id there refused the
+      // whole site-notes edit). The replacement always takes the target's id.
+      const expanded = normalizeModelBlocks([{ ...op.block, id: op.blockId || op.block.id }], knownRows);
+      if (!expanded.ok) return { ok: false, code: 'malformed_op', message: expanded.message + ' Nothing was changed.' };
+      normalized.block = expanded.blocks[0];
+      ops.push(normalized);
+      if (expanded.blocks.length > 1) {
+        ops.push({ op: 'insert_blocks', afterId: op.blockId, blocks: fresh(expanded.blocks.slice(1)) } as any);
+      }
+      continue;
+    }
+    ops.push(normalized);
+  }
+  return { ok: true, ops, rawItems };
+}
+
+/**
+ * The 3.69.1 entry point, preserved: read + message.
+ * New callers that need classification or a repair path use
+ * `normalizeArtifactPatch` in `normalize.ts`.
+ */
+export function normalizeModelOps(
+  raw: unknown,
+  knownRows: Map<string, string> = new Map(),
+  existing: ArtifactBlock[] = []
+): { ok: true; ops: ArtifactEditOp[] } | { ok: false; message: string } {
+  const read = readModelOps(raw, knownRows, existing);
+  return read.ok ? { ok: true, ops: read.ops } : { ok: false, message: read.message };
+}

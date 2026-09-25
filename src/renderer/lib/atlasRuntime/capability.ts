@@ -210,14 +210,14 @@ const EDIT_WORK_PRODUCT_PATTERNS: RegExp[] = [
   // Icelandic separable verbs: the object sits BETWEEN the verb and its
   // particle ("bættu ÖRYGGISATRIÐI við gátlistann"), so a fixed `bættu við`
   // pattern missed exactly the phrasing a person uses.
-  /(?<!\p{L})(?:bættu(?:\s+\p{L}+){0,4}\s+við|breyttu|færðu|uppfærðu|endurskrifaðu|fjarlægðu|eyddu|felldu\s+inn|lagaðu|leiðréttu|endurraðaðu|merktu(?:\s+\p{L}+){0,4}\s+sem|skráðu(?:\s+\p{L}+){0,4}\s+sem|setj\p{L}*\s+inn)(?!\p{L})/iu,
+  /(?<!\p{L})(?:bættu(?:\s+\p{L}+){0,4}\s+við|breyttu|færðu|uppfærðu|endurskrifaðu|fjarlægðu|eyddu|felldu\s+inn|lagaðu|leiðréttu|endurraðaðu|merktu(?:\s+\p{L}+){0,4}\s+sem|skráðu(?:\s+\p{L}+){0,4}\s+sem|setj\p{L}*\s+inn|tengdu|tengja)(?!\p{L})/iu,
   // "Notaðu þetta til að uppfæra áætlunina" — the instruction arrives as an
   // infinitive after "til að" / "að".
   /(?<!\p{L})(?:til\s+)?að\s+(?:uppfæra|breyta|bæta|færa|endurskrifa|laga|leiðrétta|endurraða|fylla\s+inn)(?!\p{L})/iu,
   // "Bættu stuttum kafla aftast" — "add" with a document-structure object and no
   // "við" particle; without this it routed to a canonical create (live).
   /(?<!\p{L})bættu\s+(?:\p{L}+\s+){0,3}?(?:kafl|undirkafl|málsgrein|töflu|tafl|dálk|fyrirsögn|lið|atriði)\p{L}*/iu,
-  /\b(?:add|change|move|rewrite|update|remove|delete|insert|reorder|edit|mark|check\s+off|fix|revise|amend)\b/i,
+  /\b(?:add|change|move|rewrite|update|remove|delete|insert|reorder|edit|mark|check\s+off|fix|revise|amend|link|attach)\b/i,
 ];
 
 /** Editing language that names STRUCTURE — declined forms included ("töfluna", "kaflann"). */
@@ -509,7 +509,16 @@ function routeCapabilityCore(
   if (editVerb) {
     const namesCanonicalRegister = [...intent.registers].some((r) => r !== 'notebook' && r !== 'artifact');
     const looksCanonical = intent.verb === 'write' && !structure && namesCanonicalRegister;
-    if (looksCanonical) {
+    // …unless the message names a row that ALREADY EXISTS. With a document open,
+    // "bættu við opnu RFI …" attaches that row (a link), and the create/update
+    // classifier cannot see the difference — it reads "bættu við" as CREATE
+    // either way. An explicit create ("búðu til", "create a new") vetoes this.
+    const existingRowRequest =
+      hasOpenArtifact &&
+      namesCanonicalRegister &&
+      !any(CREATE_STRICT_PATTERNS, text) &&
+      any(EXISTING_ENTITY_PATTERNS, text);
+    if (looksCanonical && !existingRowRequest) {
       return decision(
         intent.writeKind === 'create' ? 'create_canonical_records' : 'update_canonical_records',
         'high',
@@ -565,6 +574,26 @@ function routeCapabilityCore(
   // ── Everything else is an answer ────────────────────────────────────────
   return decision('answer_in_chat', 'medium', 'no durable product or register change was requested');
 }
+
+/**
+ * An EXISTING row, named as such — "opnu RFI" (the open RFI), "sem tengist …"
+ * (which relates to), "núverandi / fyrirliggjandi", "þetta / þessa",
+ * "existing / the open / already logged".
+ *
+ * Found LIVE (3.70.0 compat run, Gemini 3.1 Flash-Lite): with a plan open, the
+ * user asked "Bættu við opnu RFI sem tengist burðarveggi" — attach the existing
+ * RFI to the document. The create/update classifier reads "bættu við" as CREATE,
+ * so the turn routed to canonical records, the envelope authorised an RFI
+ * CREATE and refused the artifact edit: an RFI titled "Staðfesting á
+ * burðarvegg" was invented, and the link the user asked for was refused. The
+ * words are not ambiguous to the app once it notices the object already exists.
+ */
+const EXISTING_ENTITY_PATTERNS: RegExp[] = [
+  /(?<!\p{L})(?:opn\p{L}+|núverandi|fyrirliggjandi|nú\s+þegar\s+skráð\p{L}*)(?!\p{L})/iu,
+  /(?<!\p{L})(?:þessi|þetta|þessum|þessari|þann|þá)(?!\p{L})/iu,
+  /(?<!\p{L})sem\s+tengist(?!\p{L})/iu,
+  /\b(?:existing|the\s+open|already\s+(?:logged|recorded|created)|current)\b/i,
+];
 
 /** "section 4", "kafli 3" — a section the message itself names. */
 export function sectionRefIn(text: string): string | undefined {
@@ -636,7 +665,12 @@ export function renderCapabilityForPrompt(
       lines.push(
         decision.needsArtifactResolution
           ? 'Edit the artifact the user named. If the name is ambiguous, ask which one; never edit a different artifact.'
-          : 'Edit the artifact in scope with `edit_artifact` — one structured patch, not a whole-document rewrite.'
+          : 'Edit the artifact in scope with `edit_artifact` — one structured patch, not a whole-document rewrite.',
+        // Live (3.70.0 compat run): a document turn asked to "add the open RFI"
+        // invented an RFI to have something to add. Relating a document to a
+        // project row means LINKING the row that exists.
+        'To relate a project record (a task, an RFI, a risk, a meeting) to the document, insert an entity link to the',
+        'EXISTING row by the id you were shown — never create a register row to have something to link.'
       );
       break;
     case 'publish_artifact':

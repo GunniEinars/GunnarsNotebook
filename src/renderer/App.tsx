@@ -49,6 +49,7 @@ import { ReminderManager } from './components/ReminderManager';
 import { JobTracker } from './components/JobTracker';
 import { CommandPalette } from './components/CommandPalette';
 import { initRendererToolBridge, shutdownRendererToolBridge } from './lib/rendererToolBridge';
+import { installArtifactStructureTelemetry } from './lib/artifacts/compatTelemetry';
 import { initPresenceTracking, shutdownPresenceTracking } from './lib/autonomousAgent/presenceTracking';
 import { hydrateAllDurableState } from './lib/durableState';
 import { ollamaService } from './lib/ollamaService';
@@ -107,6 +108,12 @@ function App() {
     hydrateAllDurableState();
 
     initRendererToolBridge();
+
+    // Phase 1: expose the bounded, content-free artifact-structure telemetry
+    // ring so the live compatibility harness can score real provider runs
+    // (`docs/ATLAS_PHASE_1_ARTIFACT_NORMALIZATION_ACCEPTANCE.md` §9). Read-only,
+    // session-scoped, gone when the app exits.
+    installArtifactStructureTelemetry();
 
     // Feeds Atlas's presence resolution (chat vs OS toast vs Telegram) with real
     // window-focus/activity signals — see lib/autonomousAgent/presenceTracking.ts.

@@ -551,6 +551,112 @@ async function main() {
     const tasksAfter = (await invoke(driver, 'task_list', { projectId: P.id })) || [];
     check('7-tasks', tasksAfter.length === tasksMid.length, 'a repeat run creates ZERO more');
 
+    // ── 8. Phase 1 — structure normalization and the ONE bounded repair ────
+    //
+    // The live review's limitation 11: each model writes structure its own way,
+    // and an unread shape costs a turn. These four checks prove, in the BUILT
+    // app, that (a) known variants are read deterministically with NO extra
+    // model call, (b) an unread shape gets exactly ONE conversion attempt and
+    // is stored when it is content-preserving, (c) a conversion that would
+    // change the text is refused whole, and (d) the compatibility telemetry is
+    // readable and free of document content.
+    {
+      await go(driver, `#/projects/${P.id}`, projectReady(P.name));
+      await openAtlas(driver);
+
+      // 8a — the D-21 shape, read with no repair call.
+      await fakeReset();
+      await fakeQueue(
+        'Bý til minnispunktana.\n' +
+          action('create_artifact', {
+            title: 'E2E — Þekkt afbrigði',
+            artifactType: 'checklist',
+            // No `type`, no ids, the body under `content` — exactly what a live
+            // model wrote.
+            blocks: [
+              { heading: 'Undirbúningur', content: '- Rafmagnsrof\n- Einangrun lagna' },
+              { text: 'ATH: staðfesta við viðhaldsstjóra.' },
+            ],
+          }),
+        'Tilbúið.'
+      );
+      const reqBefore8a = (await fakeRequests()).length;
+      await chat(driver, 'Búðu til gátlista fyrir framkvæmdina');
+      const reqAfter8a = (await fakeRequests()).length;
+      const variantList = (await invoke(driver, 'artifact_list', { projectId: P.id })) || [];
+      const variant = variantList.find((a) => a.title === 'E2E — Þekkt afbrigði');
+      check('8a-variant', !!variant, 'a known variant shape was read and stored');
+      check('8a-variant', reqAfter8a - reqBefore8a === 1, `reading a known variant costs NO repair call (${reqAfter8a - reqBefore8a} model request(s))`);
+      if (variant) {
+        const body = await invoke(driver, 'artifact_get', { id: variant.id });
+        const text = (body.revision.blocks || []).map((b) => b.text ?? (b.items || []).map((i) => i.text).join(' ')).join(' ');
+        check('8a-variant', /Rafmagnsrof/.test(text) && /staðfesta/.test(text), 'its content survived, as a heading, a list and a paragraph');
+      }
+
+      // 8b — an unreadable structure is converted by EXACTLY one repair call.
+      await fakeReset();
+      await fakeQueue(
+        'Hér er skjalið.\n' +
+          action('create_artifact', {
+            title: 'E2E — Viðgerð',
+            artifactType: 'checklist',
+            blocks: [{ mystery: { payload: 'ATH: sannreyna burðarþol gólfs fyrir Krones línu.' } }],
+          }),
+        JSON.stringify([{ id: 'b1', type: 'callout', tone: 'warning', text: 'ATH: sannreyna burðarþol gólfs fyrir Krones línu.' }])
+      );
+      const reqBefore8b = (await fakeRequests()).length;
+      await chat(driver, 'Búðu til gátlista með áherslum');
+      const reqs8b = await fakeRequests();
+      const repairedList = (await invoke(driver, 'artifact_list', { projectId: P.id })) || [];
+      const repaired = repairedList.find((a) => a.title === 'E2E — Viðgerð');
+      check('8b-repair', !!repaired, 'an unreadable-but-JSON structure was converted and stored');
+      // The turn itself is one request; a follow-up summary is another. What must
+      // be TRUE is that exactly ONE request is the repair — that is the
+      // no-retry-loop proof, and it is stronger than counting a turn's calls.
+      const repairReqs = reqs8b.slice(reqBefore8b).filter((r) =>
+        /Convert the structure below into this canonical schema|DATA produced by another tool/i.test(JSON.stringify(r))
+      );
+      check('8b-repair', repairReqs.length === 1, `exactly ONE repair request was made (${repairReqs.length} of ${reqs8b.length - reqBefore8b} turn request(s))`);
+      const repairReq = JSON.stringify(repairReqs[0] ?? {});
+      check('8b-repair', /canonical schema|Convert the structure/i.test(repairReq), 'the repair request carried the target schema');
+      check('8b-repair', /DATA produced by another tool/.test(repairReq), 'the repair prompt framed the structure as DATA');
+      if (repaired) {
+        const body = await invoke(driver, 'artifact_get', { id: repaired.id });
+        check('8b-repair', JSON.stringify(body.revision.blocks).includes('sannreyna burðarþol'), 'the repaired content is what the model wrote');
+      }
+
+      // 8c — a repair that would CHANGE content is refused, and nothing lands.
+      const countBefore8c = ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).length;
+      await fakeReset();
+      await fakeQueue(
+        'Hér er skjalið.\n' +
+          action('create_artifact', {
+            title: 'E2E — Á ekki að verða til',
+            artifactType: 'checklist',
+            blocks: [{ mystery: { payload: 'Nota skal steypu í flokk C30/37.' } }],
+          }),
+        JSON.stringify([{ id: 'b1', type: 'paragraph', text: 'Nota skal steypu í flokk C35/45.' }])
+      );
+      await chat(driver, 'Búðu til gátlista úr þessu');
+      const answer8c = await lastAnswer(driver);
+      const countAfter8c = ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).length;
+      check('8c-changed', countAfter8c === countBefore8c, `a content-changing conversion created nothing (${countBefore8c} → ${countAfter8c})`);
+      check('8c-changed', /couldn't safely|eigi ekki|ekki hægt|Nothing was changed/i.test(answer8c), `the user was told honestly (${JSON.stringify(answer8c.slice(0, 140))})`);
+      const noSuch = ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).find((a) => a.title === 'E2E — Á ekki að verða til');
+      check('8c-changed', !noSuch, 'the refused document does not exist');
+
+      // 8d — the telemetry ring is readable, coded, and content-free.
+      const events = await driver.executeScript('return (window.__gnArtifactCompat && window.__gnArtifactCompat.events) ? window.__gnArtifactCompat.events() : null;');
+      check('8d-telemetry', Array.isArray(events) && events.length > 0, `the compatibility ring is readable (${events ? events.length : 0} events)`);
+      const evText = JSON.stringify(events ?? []);
+      check('8d-telemetry', /canonical_success|known_variant_normalized|repair_attempted/.test(evText), 'events carry the stable classifications');
+      check('8d-telemetry', /repair_content_changed/.test(evText), 'the refused conversion is classified, not silent');
+      check('8d-telemetry', !/steypu í flokk|burðarþol gólfs|Rafmagnsrof/.test(evText), 'no document content is in the telemetry');
+      const repairEvent = (events ?? []).find((e) => e.classification === 'repair_attempted');
+      check('8d-telemetry', repairEvent?.repair?.outcome === 'repair_ok' && repairEvent?.provider === 'openai-compatible',
+        `the repair event records its outcome and provider (${repairEvent?.repair?.outcome} / ${repairEvent?.provider})`);
+    }
+
     // ── Performance: a large document through the real commands and the editor ─
     {
       const blocks = [];

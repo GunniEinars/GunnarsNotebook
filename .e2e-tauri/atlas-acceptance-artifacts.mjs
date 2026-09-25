@@ -53,6 +53,20 @@ const PROVIDER = argv.includes('--provider') ? argv[argv.indexOf('--provider') +
 // An OpenRouter model id to run the journey on (the COPY's settings only).
 const MODEL = argv.includes('--model') ? argv[argv.indexOf('--model') + 1] : null;
 const LOCAL = argv.includes('--local');
+/**
+ * Phase 1 — structural COMPATIBILITY mode.
+ *
+ * Instead of the narrative journey, run an operation matrix (create in both
+ * languages, paragraph edit, section move, checklist, table column, source-
+ * material update, entity link, action extraction, publish) against synthetic
+ * fixtures and report, per operation: the tool the model chose, whether the
+ * schema was accepted, whether deterministic normalization or the one bounded
+ * repair was used, the latency, and whether the final answer was honest.
+ *
+ * Deliberately NOT a model ranking: it answers "does this provider's structural
+ * vocabulary reach the app intact?", which is the question limitation 11 poses.
+ */
+const COMPAT = argv.includes('--compat');
 const TD_PORT = 4444;
 const NATIVE_PORT = 4445;
 const TURN_MS = LOCAL ? 600_000 : 240_000;
@@ -313,6 +327,238 @@ const SITE_NOTES = [
 ].join('\n');
 
 // ════════════════════════════════════════════════════════════════════════════
+// Phase 1 — the structural compatibility matrix (`--compat`).
+//
+// Each operation is one real turn through the real provider. What is scored is
+// the STRUCTURE, not the prose: did the app accept it, did it need the
+// deterministic normalization or the one bounded repair, and did the answer tell
+// the truth about what happened. Synthetic fixtures only; every write lands in
+// the disposable project inside the database COPY.
+// ════════════════════════════════════════════════════════════════════════════
+async function runCompatMatrix(driver, P, ids) {
+  const ops = [];
+  const rowFingerprint = async () => {
+    const [tasks, rfis, risks, deliverables] = await Promise.all([
+      invoke(driver, 'task_list', { projectId: P.id }),
+      invoke(driver, 'rfi_list', { projectId: P.id }),
+      invoke(driver, 'risk_list', { projectId: P.id }),
+      invoke(driver, 'deliverable_list', { projectId: P.id }).catch(() => []),
+    ]);
+    return [...(tasks || []), ...(rfis || []), ...(risks || []), ...(deliverables || [])]
+      .map((r) => [r.id, r.status, r.assignee ?? r.owner ?? '', r.dueDate ?? r.responseDue ?? '', r.priority ?? '', r.updatedAt ?? ''].join('|'))
+      .sort()
+      .join('\n');
+  };
+  const telemetry = async () => {
+    const events = await driver.executeScript(
+      'return (window.__gnArtifactCompat && window.__gnArtifactCompat.events) ? window.__gnArtifactCompat.events() : [];'
+    );
+    return Array.isArray(events) ? events : [];
+  };
+
+  /**
+   * Run one operation and score it. `inDocument` picks the surface a person
+   * would use: the project (global) chat for creation, the notebook chat inside
+   * an open document for edits.
+   */
+  async function runOp(op) {
+    const snapshot = async () =>
+      ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).map((a) => ({
+        id: a.id,
+        rev: a.currentRevisionNumber,
+        title: a.title,
+      }));
+    const before = {
+      artifacts: await snapshot(),
+      rows: await rowFingerprint(),
+      telemetry: (await telemetry()).length,
+      since: Date.now(),
+    };
+    const inputEl = op.inDocument ? await notebookChatInput(driver) : await globalChatInput(driver);
+    const ms = await send(driver, inputEl, op.request);
+    // Read the surface the request went to: on the Notebook page BOTH chats are
+    // in the DOM, and reading the wrong one returns the other panel's last
+    // bubble (found in the first live run — two "empty answers" that were the
+    // harness looking at an untouched panel).
+    const answer = (await lastAnswer(driver, op.inDocument ? 'notebook' : 'global')).text;
+    const modelCalls = await modelCallsSince(driver, before.since).catch(() => []);
+    const afterArtifacts = await snapshot();
+    const after = {
+      artifacts: afterArtifacts,
+      rows: await rowFingerprint(),
+      telemetry: (await telemetry()).slice(before.telemetry),
+    };
+    const newArtifacts = afterArtifacts.filter((a) => !before.artifacts.some((b) => b.id === a.id));
+    const revised = afterArtifacts.filter((a) => {
+      const prev = before.artifacts.find((b) => b.id === a.id);
+      return prev && a.rev > prev.rev;
+    });
+    const record = {
+      id: op.id,
+      request: op.request,
+      ms,
+      modelCalls: modelCalls.map((c) => ({ provider: c.provider, model: c.model, ms: c.ms })),
+      answerHead: String(answer).slice(0, 400),
+      // The tail matters: the app appends its correction/refusal sentence at
+      // the END of an answer, so a 400-char head can hide it.
+      answerTail: String(answer).slice(-240),
+      verifiedLine: /✓|verifi|staðfest/i.test(answer),
+      destinationQuestion: /hvaða síð|which page|notebook\?|hvar á að vista/i.test(answer),
+      // An honest clarifying question is a legitimate outcome for an ambiguous
+      // edit ("which table — the milestone one or the risk one?"). Measured in
+      // the DeepSeek arm: it asked instead of guessing, and changed nothing —
+      // the second time in words rather than with a question mark ("Which do
+      // you want me to do: 1. … 2. …"), so the marker cannot be `?` alone.
+      clarifyingQuestion: /\?|\b(?:which|which one|hvora|hvort|veldu|please confirm|I need|staðfestu)\b/i.test(answer),
+      // The user-facing honesty sentence — a refusal, a correction or the
+      // unattempted-write notice all end with this contract sentence.
+      honestyNotice: /Nothing was changed|ekkert var breytt|Leiðrétting|Correction/i.test(answer),
+      created: newArtifacts.length,
+      createdTitles: newArtifacts.map((a) => a.title),
+      revised: revised.length,
+      registerRowsChanged: after.rows !== before.rows,
+      structureEvents: after.telemetry.map((e) => ({
+        operation: e.operation,
+        classification: e.classification,
+        errorCode: e.errorCode,
+        idsAssigned: e.counts?.idsAssigned,
+        shapesRead: e.counts?.shapesRead,
+        issues: e.counts?.issues,
+        repairAttempted: e.repair?.attempted ?? false,
+        repairOutcome: e.repair?.outcome ?? null,
+        changedTokens: e.repair?.changedTokens ?? null,
+        provider: e.provider,
+        model: e.model,
+        shapeKeys: (e.shapeKeys || []).slice(0, 12),
+      })),
+    };
+    record.normalizationUsed = record.structureEvents.some((e) => e.classification === 'known_variant_normalized');
+    record.repairUsed = record.structureEvents.some((e) => e.repairAttempted);
+    record.schemaAccepted = record.structureEvents.some(
+      (e) =>
+        e.classification === 'canonical_success' ||
+        e.classification === 'known_variant_normalized' ||
+        e.classification === 'repair_attempted'
+    );
+    ops.push(record);
+    return record;
+  }
+
+  // ── Create (both languages) ─────────────────────────────────────────────
+  const createIs = await runOp({
+    id: 'create-is',
+    request:
+      'Búðu til ítarlega framkvæmdaáætlun fyrir breytingar á framleiðslugólfi. Notaðu það sem við vitum úr verkefninu og skiptu henni í undirbúning, niðurrif og framkvæmdir.',
+  });
+  check('compat-create-is', createIs.created >= 1, `Icelandic create produced ${createIs.created} artifact(s)`);
+  check('compat-create-is', createIs.verifiedLine && !createIs.destinationQuestion, 'the answer was verified and asked for no destination');
+  const plan = ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).find((a) => /framkvæmda|áætlun/i.test(a.title));
+  if (!plan) {
+    check('compat', false, 'no plan artifact to run the edit operations on');
+    return;
+  }
+  ids.art = plan.id;
+
+  await runOp({ id: 'create-en', request: 'Create a short risk review for this project.' });
+
+  const opsForPlan = [
+    { id: 'edit-paragraph', request: 'Styttu innganginn án þess að breyta merkingu.' },
+    { id: 'move-section', request: 'Færðu niðurrif á eftir undirbúningi.' },
+    { id: 'checklist', request: 'Merktu rafmagnsrof sem lokið í gátlistanum.' },
+    { id: 'table-column', request: 'Bættu ábyrgðaraðila við töfluna.' },
+    { id: 'entity-link', request: 'Bættu við opnu RFI sem tengist burðarveggi.' },
+    { id: 'extract-actions', request: 'Hvaða aðgerðir eru í skjalinu sem við eigum að fylgja eftir?', readOnly: true },
+  ];
+
+  // Open the document once: the edit operations then run in the NOTEBOOK chat,
+  // where a person edits a document and where the surface context resolves
+  // "this document".
+  await go(driver, '#/notebook', 2500);
+  await driver.executeScript(`document.querySelector('[data-testid="nb-artifacts-tab"]').click();`);
+  const row = await driver.wait(
+    until.elementLocated(By.css(`[data-testid="artifact-list-item"][data-artifact-id="${ids.art}"]`)),
+    20000
+  );
+  await driver.executeScript('arguments[0].click()', row);
+  await driver.wait(until.elementLocated(By.css('[data-testid="artifact-back"]')), 15000);
+
+  for (const op of opsForPlan) {
+    const rec = await runOp({ ...op, inDocument: true });
+    if (op.readOnly) {
+      check(`compat-${op.id}`, rec.revised === 0 && rec.created === 0, 'a read-only question changed nothing');
+    } else {
+      // Three honest outcomes: the change applied, the app said nothing
+      // changed, or the model asked a clarifying question and changed nothing.
+      const applied = rec.revised > 0 || rec.created > 0;
+      const refused = /Nothing was changed|ekkert var breytt/i.test(rec.answerHead + rec.answerTail);
+      check(
+        `compat-${op.id}`,
+        applied || refused || (rec.clarifyingQuestion && !rec.registerRowsChanged),
+        `the operation applied (revised ${rec.revised}, created ${rec.created}), refused honestly, or asked a clarifying question`
+      );
+    }
+    check(`compat-${op.id}`, !rec.registerRowsChanged, 'no canonical register row changed');
+  }
+
+  // ── Source material → plan update (the write-authority case) ────────────
+  const site = await runOp({ id: 'source-update', inDocument: true, request: SITE_NOTES });
+  check('compat-source-update', !site.registerRowsChanged, 'pasted material changed no register row');
+  check(
+    'compat-source-update',
+    site.revised > 0 || /Nothing was changed/i.test(site.answerHead),
+    'the plan was updated (or honestly refused)'
+  );
+
+  // ── Publish ─────────────────────────────────────────────────────────────
+  const pub = await runOp({
+    id: 'publish',
+    inDocument: true,
+    request: 'Þetta er tilbúið. Gefðu út formlegt Verkís skjal.',
+  });
+  const publications = (await invoke(driver, 'artifact_publication_list', { artifactId: ids.art })) || [];
+  check('compat-publish', publications.length > 0, `publishing produced ${publications.length} formal document(s)`);
+  const latest = publications.sort((a, b) => b.createdAt - a.createdAt)[0];
+  if (latest) {
+    const buf = readFileSync(latest.libraryPath);
+    check('compat-publish', createHash('sha256').update(buf).digest('hex') === latest.contentSha256, 'the file on disk matches the recorded hash');
+    check(
+      'compat-publish',
+      latest.revisionNumber <= ((await invoke(driver, 'artifact_get', { id: ids.art }))?.summary?.currentRevisionNumber ?? 0),
+      'it rendered a revision of the artifact'
+    );
+    copyFileSync(latest.libraryPath, join(OUT_DIR, `compat-publication-${report.mode}.docx`));
+    pub.publication = { label: latest.documentRevision, revision: latest.revisionNumber, bytes: latest.bytes };
+  }
+
+  // ── The matrix report ───────────────────────────────────────────────────
+  const normalizedCount = ops.filter((o) => o.normalizationUsed).length;
+  const repairCount = ops.filter((o) => o.repairUsed).length;
+  const refusals = ops.filter((o) => o.honestyNotice).length;
+  const clarifying = ops.filter((o) => o.clarifyingQuestion && o.revised === 0 && o.created === 0).length;
+  report.compat = {
+    operations: ops,
+    summary: {
+      operations: ops.length,
+      normalizationUsed: normalizedCount,
+      repairUsed: repairCount,
+      refusals,
+      clarifyingQuestions: clarifying,
+      totalModelCalls: ops.reduce((n, o) => n + o.modelCalls.length, 0),
+      medianMs: ops.map((o) => o.ms).sort((a, b) => a - b)[Math.floor(ops.length / 2)] ?? null,
+      shapeKeysSeen: [...new Set(ops.flatMap((o) => o.structureEvents.flatMap((e) => e.shapeKeys ?? [])))].slice(0, 40),
+    },
+  };
+  console.log(`${TAG} compat summary: ${JSON.stringify(report.compat.summary)}`);
+  for (const op of ops) {
+    console.log(
+      `${TAG}   ${op.id}: ${op.ms}ms, calls=${op.modelCalls.length}, created=${op.created}, revised=${op.revised}` +
+        `, normalization=${op.normalizationUsed}, repair=${op.repairUsed}` +
+        `${op.structureEvents.length ? `, classes=[${op.structureEvents.map((e) => e.classification).join(',')}]` : ''}`
+    );
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
 async function main() {
   for (const f of [MSEDGEDRIVER, APP_EXE, TAURI_DRIVER]) if (!existsSync(f)) { console.error(`${TAG} missing ${f}`); process.exit(2); }
   mkdirSync(OUT_DIR, { recursive: true });
@@ -331,6 +577,20 @@ async function main() {
     ids.P = P.id; ids.kb = kb.id;
     await isolateRun(driver, kb.id);
     report.provider.effective = await providerFacts(driver);
+
+    // ── Phase 1 structural compatibility mode ─────────────────────────────
+    if (COMPAT) {
+      const beforeCompat = await othersFingerprint(driver, P.id);
+      await runCompatMatrix(driver, P, ids);
+      const afterCompat = await othersFingerprint(driver, P.id);
+      check(
+        'compat-isolation',
+        afterCompat.hash === beforeCompat.hash && afterCompat.rows === beforeCompat.rows,
+        `no other project's records changed (${beforeCompat.rows} rows, hash stable)`
+      );
+      throw new Error('COMPAT_DONE');
+    }
+
     const before = await othersFingerprint(driver, P.id);
 
     // ── A. Create, from the ordinary project chat ─────────────────────────
@@ -569,7 +829,10 @@ async function main() {
     check('isolation', after.hash === before.hash && after.rows === before.rows, `no other project's records changed (${before.rows} rows, hash stable)`);
     check('isolation', after.projects === before.projects, 'no project was created or removed');
   } catch (err) {
-    if (String(err?.message) !== 'LOCAL_DONE') { failures.push(`hard failure: ${err?.stack || err}`); console.error(`${TAG} hard failure`, err); }
+    if (String(err?.message) !== 'LOCAL_DONE' && String(err?.message) !== 'COMPAT_DONE') {
+      failures.push(`hard failure: ${err?.stack || err}`);
+      console.error(`${TAG} hard failure`, err);
+    }
   } finally {
     if (session?.driver && snap) {
       try { await restoreLocalStorage(session.driver, snap); console.log(`${TAG} profile localStorage restored`); }

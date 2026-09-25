@@ -146,6 +146,51 @@ describe('the prompt line', () => {
   });
 });
 
+describe('a document is open — attaching an EXISTING row is an edit, not a create', () => {
+  // Found LIVE in the 3.70.0 compatibility run (Gemini 3.1 Flash-Lite): with a
+  // plan open, "Bættu við opnu RFI sem tengist burðarveggi" routed to
+  // create_canonical_records, the envelope then authorised an RFI CREATE and
+  // refused the artifact edit — an invented RFI ("Staðfesting á burðarvegg")
+  // and no link. The app can see the object already exists; the classifier
+  // cannot, because "bættu við" reads as CREATE either way.
+  const open = { artifactId: 'a1', artifactType: 'execution_plan' as const };
+
+  it('routes an open-row link request to edit_artifact', () => {
+    const r = route('Bættu við opnu RFI sem tengist burðarveggi', open);
+    expect(r.target).toBe('edit_artifact');
+  });
+
+  it('routes the English equivalents too', () => {
+    expect(route('Add the open RFI about the load-bearing wall to the plan', open).target).toBe('edit_artifact');
+    expect(route('Link the existing risk to this document', open).target).toBe('edit_artifact');
+  });
+
+  it('still routes a NEW register row to canonical records', () => {
+    // No existing-row marker: "add a task about earthworks" is a real task.
+    const r = route('Bættu við verkþætti um jarðvinnu', open);
+    expect(r.target).toBe('create_canonical_records');
+  });
+
+  it('an explicit create vetoes the existing-row reading', () => {
+    const r = route('Búðu til nýja áhættu um burðarvegg', open);
+    expect(r.target).toBe('create_canonical_records');
+  });
+
+  it('without a document open, the same words stay canonical', () => {
+    // "Bættu við opnu RFI" in global chat, nothing on screen: a register write is
+    // the only reading the app can defend, and the envelope keeps it to the RFI
+    // register. (The user can say which document they meant.)
+    const r = route('Bættu við opnu RFI sem tengist burðarveggi', {});
+    expect(r.target).toBe('create_canonical_records');
+  });
+
+  it('the prompt forbids inventing a row to link', () => {
+    const line = renderCapabilityForPrompt(route('Bættu við opnu RFI sem tengist burðarveggi', open));
+    expect(line).toMatch(/EXISTING row/);
+    expect(line).toMatch(/never create a register row/);
+  });
+});
+
 describe('section references', () => {
   it('reads the section the user named, in both languages', () => {
     expect(sectionRefIn('Move section 4 above section 3.')).toBe('4');

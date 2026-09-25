@@ -1434,6 +1434,117 @@ mod restore_drill {
             }
         }
 
+        // ── 4b. The ARTIFACT chain ─────────────────────────────────────────────
+        // Phase 1's obligation: an artifact with revisions, sources, an entity
+        // link and a publication must survive with every RELATION intact. Row
+        // counts alone would pass while the content of every revision was lost,
+        // so this compares the blocks, the manifest, the change summary, the
+        // current pointer, the derived document labels and the hashes.
+        if src_tables.iter().any(|s| s == "artifacts") && count(&src, "artifacts") > 0 {
+            let mut checked = 0usize;
+            let mut stmt = src
+                .prepare(
+                    "SELECT id, title, artifact_type, status, current_revision_id, current_revision_number, published_document_id FROM artifacts",
+                )
+                .expect("prepare artifacts");
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, i64>(5)?,
+                        r.get::<_, String>(6)?,
+                    ))
+                })
+                .expect("query artifacts")
+                .collect::<Result<Vec<_>, _>>()
+                .expect("artifact rows");
+            for (id, title, artifact_type, status, rev_id, rev_no, doc_id) in rows {
+                let (t2, ty2, st2, rv2, rn2, d2): (String, String, String, String, i64, String) = dst
+                    .query_row(
+                        "SELECT title, artifact_type, status, current_revision_id, current_revision_number, published_document_id FROM artifacts WHERE id=?1",
+                        [&id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                    )
+                    .unwrap_or_else(|e| panic!("artifact {id} missing after restore: {e}"));
+                assert_eq!(
+                    (&title, &artifact_type, &status, &rev_id, rev_no, &doc_id),
+                    (&t2, &ty2, &st2, &rv2, rn2, &d2),
+                    "artifact {id} changed across the round trip"
+                );
+                let mut revs = src
+                    .prepare("SELECT revision_number, blocks_json, source_manifest, change_summary FROM artifact_revisions WHERE artifact_id=?1 ORDER BY revision_number")
+                    .expect("prepare revisions");
+                let rev_rows = revs
+                    .query_map([&id], |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                        ))
+                    })
+                    .expect("query revisions")
+                    .collect::<Result<Vec<_>, _>>()
+                    .expect("revision rows");
+                assert!(!rev_rows.is_empty(), "artifact {id} has no revisions in the source");
+                for (n, blocks, manifest, summary) in &rev_rows {
+                    let (b2, m2, s2): (String, String, String) = dst
+                        .query_row(
+                            "SELECT blocks_json, source_manifest, change_summary FROM artifact_revisions WHERE artifact_id=?1 AND revision_number=?2",
+                            rusqlite::params![&id, n],
+                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                        )
+                        .unwrap_or_else(|e| panic!("artifact {id} revision {n} missing after restore: {e}"));
+                    assert_eq!(blocks, &b2, "artifact {id} revision {n} CONTENT changed");
+                    assert_eq!(manifest, &m2, "artifact {id} revision {n} source manifest changed");
+                    assert_eq!(summary, &s2, "artifact {id} revision {n} change summary changed");
+                }
+                let mut pubs = src
+                    .prepare("SELECT document_revision, revision_number, format, content_sha256, bytes, library_path FROM artifact_publications WHERE artifact_id=?1")
+                    .expect("prepare publications");
+                let pub_rows = pubs
+                    .query_map([&id], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, i64>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, i64>(4)?,
+                            r.get::<_, String>(5)?,
+                        ))
+                    })
+                    .expect("query publications")
+                    .collect::<Result<Vec<_>, _>>()
+                    .expect("publication rows");
+                for (label, num, fmt, sha, bytes, path) in &pub_rows {
+                    let (n2, f2, s2, b2, p2): (i64, String, String, i64, String) = dst
+                        .query_row(
+                            "SELECT revision_number, format, content_sha256, bytes, library_path FROM artifact_publications WHERE artifact_id=?1 AND document_revision=?2",
+                            rusqlite::params![&id, label],
+                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                        )
+                        .unwrap_or_else(|e| panic!("artifact {id} publication {label} missing after restore: {e}"));
+                    assert_eq!(
+                        (num, fmt, sha, bytes, path),
+                        (&n2, &f2, &s2, &b2, &p2),
+                        "artifact {id} publication {label} changed"
+                    );
+                }
+                checked += 1;
+                println!(
+                    "[drill]   artifact \"{}\": {} revision(s), {} publication(s) — content, pointer, manifest, labels and hashes identical",
+                    title,
+                    rev_rows.len(),
+                    pub_rows.len()
+                );
+            }
+            assert!(checked > 0, "the drill found artifacts but checked none");
+        }
+
         // ── 5. Values, not just counts ─────────────────────────────────────────
         // A count can match while every field is null. Compare the actual content
         // of the largest project row, which is where Icelandic text and money live.
