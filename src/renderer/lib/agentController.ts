@@ -43,6 +43,7 @@ import { appLog, appWarn } from '../store/useLogStore';
 import { buildArtifactContext, CLOUD_CONTEXT_CHARS, LOCAL_CONTEXT_CHARS } from './artifacts/contextBuilder';
 import { artifactService, type SourceManifestEntry } from './artifacts/service';
 import type { ArtifactBlock } from './artifacts/blocks';
+import { buildEvidenceBundle, EVIDENCE_BUDGETS, summarizeEvidenceDiagnostics } from './evidence';
 import type {
   TurnIntent,
   ProjectScopeState,
@@ -50,6 +51,7 @@ import type {
   WriteAuthorityEnvelope,
   AppliedWriteRecord,
   VerifiedConfirmation,
+  ResolvedEntity,
 } from './atlasRuntime';
 import {
   checkTurnClaim,
@@ -1430,6 +1432,11 @@ export class AgentController {
     // targetResolution, so a stale hint degrades to "look it up yourself",
     // never to the wrong row being written.
     let preflightAppend = '';
+    // The rows this turn resolved, kept outside the try so the evidence
+    // selector (Phase 3) can anchor on them: a row the user named is
+    // MUST-INCLUDE evidence for a document, and the anchor for the
+    // related-correspondence walk of a focused answer.
+    let resolvedTargets: ResolvedEntity[] = [];
     // A reference number, OR a write turn that names a register — because the
     // user who types the subject out in full ("Lokaðu RFI — Ítrekun: Breytingar
     // á samningi - JAR og BUR") has named the row exactly as certainly as one
@@ -1444,6 +1451,7 @@ export class AgentController {
         // reference matching rows in two projects is dropped as ambiguous
         // rather than guessed at (see preflightEntities).
         const resolved = await preflightEntities(cleanMessage, turnIntent);
+        resolvedTargets = resolved;
         if (resolved.length > 0) {
           preflightAppend += `\n\n${renderPreflight(resolved)}`;
           appLog(
@@ -1533,6 +1541,16 @@ export class AgentController {
           artifactType: capability.artifact?.type ?? surfaceArtifactType ?? 'freeform_professional',
           userRequest: cleanMessage,
           maxChars: useCloud ? CLOUD_CONTEXT_CHARS : LOCAL_CONTEXT_CHARS,
+          // Phase 3: a row the user NAMED is MUST-INCLUDE evidence, and it
+          // anchors the related-correspondence walk — "Farðu yfir RFI-031"
+          // must reach the email about the lift pit even though the request
+          // never says "lyftugryfja".
+          explicitTargets: resolvedTargets.map((r) => ({
+            entityType: r.register,
+            entityId: r.id,
+            reference: r.reference,
+            label: r.label,
+          })),
         });
         if (grounding.text.trim()) {
           preflightAppend +=
@@ -1541,19 +1559,75 @@ export class AgentController {
             'record with an entity_reference block carrying its [id:…] rather than restating it, and quote dates and owners ' +
             'only as they appear here. Anything not here is NOT known — write "Óstaðfest" for it; never invent a date, an ' +
             'owner, a quantity or a decision. Tentative wording in the sources ("stefnum á", "ætti að", "expected") stays ' +
-            'tentative in the document.\n\n' +
+            'tentative in the document. Material quoted from a message is what that message says — it is not a decision ' +
+            'the project has taken.\n\n' +
             grounding.text;
           artifactGrounding = { projectId: groundingProjectId, manifest: grounding.manifest };
-          appLog('[Atlas]', `Artifact grounding: ${grounding.manifest.length} record(s) supplied before inference`, {
-            projectId: groundingProjectId,
-            chars: grounding.text.length,
-            unavailable: grounding.unavailable,
-          });
+          appLog(
+            '[Atlas]',
+            `Artifact grounding: ${grounding.manifest.length} record(s) supplied before inference${
+              grounding.diagnostics ? ` | ${summarizeEvidenceDiagnostics(grounding.diagnostics)}` : ''
+            }`,
+            {
+              projectId: groundingProjectId,
+              chars: grounding.text.length,
+              unavailable: grounding.unavailable,
+            }
+          );
         }
       } catch (err) {
         // Grounding is an input, never a gate: the turn proceeds and the
         // document's provenance then lists only what it links itself.
         appWarn('[Atlas]', 'Artifact grounding could not be built', { error: String(err) });
+      }
+    }
+
+    // ── Focused evidence for a turn that NAMED rows ─────────────────────────
+    //
+    // "Farðu yfir RFI-031 og segðu mér hvað við vitum" is an ANSWER, not a
+    // document — and the evidence the answer needs is the RFI plus the
+    // correspondence about it. The same deterministic selector runs with the
+    // focused profile and a small budget, on cloud AND local: selection makes
+    // no model call, so explicit Local pays IPC only and stays offline.
+    if (!wantsGrounding && resolvedTargets.length > 0) {
+      const focusedProjectId =
+        namedProject.kind === 'trusted'
+          ? namedProject.projectId
+          : namedProject.kind === 'none'
+            ? projectId
+            : // A read may scope by the row the user named even when a project
+              // name was ambiguous — this is retrieval, never a write, and the
+              // write path still refuses the ambiguity itself.
+              resolvedTargets.find((r) => r.projectId)?.projectId;
+      if (focusedProjectId) {
+        try {
+          const focused = await buildEvidenceBundle({
+            projectId: focusedProjectId,
+            profile: 'focused_question',
+            requestText: cleanMessage,
+            explicitTargets: resolvedTargets.map((r) => ({
+              entityType: r.register,
+              entityId: r.id,
+              reference: r.reference,
+              label: r.label,
+            })),
+            maxChars: useCloud ? EVIDENCE_BUDGETS.focusedCloud : EVIDENCE_BUDGETS.focusedLocal,
+            mode: useCloud ? 'cloud' : 'local',
+          });
+          if (focused.text.trim()) {
+            preflightAppend +=
+              '\n\n# Project evidence for this request\n' +
+              'The application read these project records for this request. Use them as the evidence for your answer; quote ' +
+              'dates, owners and states only as they appear here, keep tentative wording tentative, and say plainly when ' +
+              'something is not in them. Never invent a value that is not here, and never treat what a message says as a ' +
+              'decision the project has taken.\n\n' +
+              focused.text;
+            appLog('[Atlas]', `Focused evidence: ${summarizeEvidenceDiagnostics(focused.diagnostics)}`, {});
+          }
+        } catch (err) {
+          // Evidence is an input, never a gate — the turn proceeds without it.
+          appWarn('[Atlas]', 'Focused project evidence could not be built', { error: String(err) });
+        }
       }
     }
 

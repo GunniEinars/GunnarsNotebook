@@ -48,6 +48,12 @@ export interface ResolvedEntity {
   status?: string;
   /** Whether the app matched the row's number or the title the user typed out. */
   via?: 'reference' | 'title';
+  /**
+   * The row's own project, when the register carries one. SCOPE for the
+   * evidence selector (a global-chat turn that names a row still needs to know
+   * which project's evidence to read) — never authority.
+   */
+  projectId?: string;
 }
 
 /**
@@ -279,6 +285,17 @@ export async function preflightEntities(
         id: row.id,
         label,
         status: typeof row.status === 'string' ? row.status : undefined,
+        // Phase 3: the row's own project, when the register carries one. The
+        // evidence selector needs the SCOPE of a row the user named when the
+        // turn itself named no project ("Farðu yfir RFI-031 …" from global
+        // chat). It is scope, never authority: writes still resolve and gate
+        // on their own, and an absent value simply means "no project known".
+        projectId:
+          typeof row.projectId === 'string' && row.projectId
+            ? row.projectId
+            : typeof row.project_id === 'string' && row.project_id
+              ? row.project_id
+              : undefined,
         via: byRef ? 'reference' : 'title',
       });
     }

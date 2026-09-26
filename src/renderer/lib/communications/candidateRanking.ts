@@ -151,6 +151,91 @@ function stem(token: string): string {
   return stemToken(token);
 }
 
+// ── Compound-aware matching (Phase 3) ────────────────────────────────────────
+//
+// Icelandic compounds are one word where English has two: the register holds
+// `lyftugryfja` while the email says `gryfjuna`, and `járnbending` meets
+// `viðbótarjárnbendingu`. The five-character stem cannot see either pair — it
+// compares the START of each token, and the shared meaning moves to the MIDDLE
+// of the compound. The canonical Phase 3 case (the lift-pit email that never
+// says "RFI-031") fails on exactly this.
+//
+// So a second, deliberately bounded rule joins the stem: two tokens match when
+// the shorter one's five-character stem appears at a JOIN inside the longer one
+// (position > 0, longer token ≥ 8 characters, shorter ≥ 5). The stem rule
+// already covers the prefix position, so this only ever adds the compound case.
+// It is a heuristic, and it is confined to RETRIEVAL — it can offer a
+// candidate, never decide truth, so a false join costs a little context, not a
+// wrong write.
+//
+// Deliberately NOT folded into `rankEntityCandidates` below: that ranking's
+// admission arithmetic is tuned against the communications end-to-end corpus,
+// and Phase 3 must not silently change its behaviour. One owner of the RULES,
+// two consumers with their own thresholds.
+
+/** The shortest token that can be the contained half of a compound match. */
+export const COMPOUND_MIN_SHORT = 5;
+/** The shortest token a compound match can be found INSIDE. */
+export const COMPOUND_MIN_LONG = 8;
+
+/** A prebuilt view of one text's tokens, so many probes can be matched fast. */
+export interface TextMatcher {
+  tokens: Set<string>;
+  stems: Set<string>;
+  /** Five-character stems appearing at a JOIN inside a longer token. */
+  joinPieces: Set<string>;
+}
+
+/** Build the matcher for the text a probe is compared AGAINST. */
+export function buildTextMatcher(text: string): TextMatcher {
+  const tokens = new Set(tokenize(text));
+  const stems = new Set([...tokens].map(stem));
+  const joinPieces = new Set<string>();
+  for (const token of tokens) {
+    if (token.length < COMPOUND_MIN_LONG) continue;
+    // Every five-character window after position 0 is a possible compound join.
+    for (let i = 1; i + STEMMER_CHARS <= token.length; i++) {
+      joinPieces.add(token.slice(i, i + STEMMER_CHARS));
+    }
+  }
+  return { tokens, stems, joinPieces };
+}
+
+/**
+ * One token matched against a prebuilt matcher: exact, stemmed, or compound.
+ * Returns the kind so a caller can weight a compound match below an exact one.
+ *
+ * The compound check is SYMMETRIC, and that matters: `viðbótarjárnbendingu`
+ * (the email) contains the anchor's `járnbendingu` at a join just as much as
+ * the anchor's `lyftugryfju` contains the email's `gryfjuna`. Matching one
+ * direction only would find one of the two canonical pairs and not the other.
+ */
+export function tokenMatchKind(matcher: TextMatcher, token: string): 'exact' | 'stem' | 'compound' | null {
+  if (!token) return null;
+  if (matcher.tokens.has(token)) return 'exact';
+  if (matcher.stems.has(stem(token))) return 'stem';
+  if (token.length >= COMPOUND_MIN_SHORT && matcher.joinPieces.has(token.slice(0, STEMMER_CHARS))) {
+    return 'compound';
+  }
+  // The reverse direction: THIS token is the compound, and a matcher token's
+  // stem sits at one of its joins.
+  if (token.length >= COMPOUND_MIN_LONG) {
+    for (let i = 1; i + STEMMER_CHARS <= token.length; i++) {
+      if (matcher.stems.has(token.slice(i, i + STEMMER_CHARS))) return 'compound';
+    }
+  }
+  return null;
+}
+
+/** The probe's own content tokens that match the matcher — by any of the rules. */
+export function matchedTokens(matcher: TextMatcher, probe: string): string[] {
+  const out: string[] = [];
+  for (const token of tokenize(probe)) {
+    if (tokenMatchKind(matcher, token)) out.push(token);
+  }
+  return out;
+}
+
 /** The scored signals, in the order they are considered. */
 export const CANDIDATE_SIGNAL_WEIGHTS = {
   /** The entity's reference number or code appears verbatim in the message. */
