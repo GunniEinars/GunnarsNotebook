@@ -152,6 +152,13 @@ const DURABLE_NOUN_PATTERNS: RegExp[] = [
   /(?<!\p{L})gátlist\p{L}*/iu,
   /\bcheck\s?lists?\b/i,
   /(?<!\p{L})áhættugreining\p{L}*/iu,
+  // The other everyday word for the same document: "áhættuyfirferð" (áhætta +
+  // yfirferð). Found by the Phase 3 live acceptance: a PM asked "Búðu til
+  // áhættuyfirferð." and the router saw only the RISK register, so the write
+  // envelope scoped the turn to risk rows and refused the model's (correct)
+  // `create_artifact`. The document noun must be recognised for the turn to be
+  // a document turn at all.
+  /(?<!\p{L})áhættuyfirfer\p{L}*/iu,
   /\brisk\s+reviews?\b/i,
   /(?<!\p{L})(?:vikuskýrsl|stöðuskýrsl)\p{L}*/iu,
   /\bweekly\s+reports?\b/i,
@@ -181,6 +188,7 @@ const TYPE_PATTERNS: Array<{ type: ArtifactType; pattern: RegExp }> = [
   { type: 'execution_plan', pattern: /\bconstruction\s+plans?\b/i },
   { type: 'execution_plan', pattern: /\bwork\s*plans?\b/i },
   { type: 'risk_review', pattern: /(?<!\p{L})áhættugreining\p{L}*/iu },
+  { type: 'risk_review', pattern: /(?<!\p{L})áhættuyfirfer\p{L}*/iu },
   { type: 'risk_review', pattern: /\brisk\s+reviews?\b/i },
   { type: 'decision_summary', pattern: /\bdecision\s+summary\b/i },
   { type: 'decision_summary', pattern: /(?<!\p{L})ákvarðana?samantekt\p{L}*/iu },

@@ -16,7 +16,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { classifyTurn } from '../lib/atlasRuntime';
-import { routeCapability, renderCapabilityForPrompt, sectionRefIn } from '../lib/atlasRuntime/capability';
+import { routeCapability, renderCapabilityForPrompt, sectionRefIn, envelopeHintFor } from '../lib/atlasRuntime/capability';
 
 const route = (message: string, surface: Parameters<typeof routeCapability>[2] = {}) =>
   routeCapability(message, classifyTurn(message), surface);
@@ -107,6 +107,25 @@ describe('creation versus editing', () => {
     expect(route('Búðu til fundargerð úr þessu.').artifact?.type).toBe('meeting_minutes');
     expect(route('Build a risk review for tomorrow.').artifact?.type).toBe('risk_review');
     expect(route('Semdu vikuskýrslu.').artifact?.type).toBe('weekly_report');
+  });
+
+  it('"Búðu til áhættuyfirferð." is a document turn — the register word inside it is not a register request', () => {
+    // Found by the Phase 3 live acceptance: "áhættugreining" was known but the
+    // equally common "áhættuyfirferð" was not, so the router saw only the RISK
+    // register and the write envelope scoped the turn to risk rows — refusing
+    // the model's correct `create_artifact`. The document noun must be read.
+    const decision = route('Búðu til áhættuyfirferð.');
+    expect(decision.target).toBe('create_artifact');
+    expect(decision.artifact?.type).toBe('risk_review');
+    // And the envelope hint scopes the turn to the DOCUMENT, with no canonical
+    // register authorised by the document's own noun.
+    const hint = envelopeHintFor(decision);
+    expect(hint.documentScope).toBe(true);
+    expect([...(hint.documentOps ?? [])]).toContain('create');
+    expect(hint.canonicalAsks ?? []).toEqual([]);
+    // The declensions a user actually types.
+    expect(route('Uppfærðu áhættuyfirferðina.').target).toBe('edit_artifact');
+    expect(route('Búðu til ítarlega áhættuyfirferð fyrir verkefnið.').target).toBe('create_artifact');
   });
 });
 
