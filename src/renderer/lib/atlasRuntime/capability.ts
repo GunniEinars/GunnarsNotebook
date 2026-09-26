@@ -513,11 +513,26 @@ function routeCapabilityCore(
     // "bættu við opnu RFI …" attaches that row (a link), and the create/update
     // classifier cannot see the difference — it reads "bættu við" as CREATE
     // either way. An explicit create ("búðu til", "create a new") vetoes this.
+    //
+    // 3.70.1 — the rule is two conditions, not one, because 3.70.0's single
+    // marker was wrong in both directions. It MISSED the most explicit phrasing
+    // there is ("Bættu við RFI-031." with a plan open still created a second
+    // RFI-031), and it FIRED on a canonical write that merely used a
+    // demonstrative ("Skráðu þetta sem áhættu", "Update the open RFI to
+    // answered" — both diverted into the document).
+    //
+    //   1. the verb ATTACHES something to the document (add / insert / link /
+    //      bættu við / settu inn / tengdu) rather than changing a row's own
+    //      state (update / mark / close / uppfærðu / merktu sem); and
+    //   2. the object already exists — the message names a row by its reference
+    //      (RFI-031), or names it definitely ("the task", "verkefninu",
+    //      "opnu RFI", "sem tengist …").
     const existingRowRequest =
       hasOpenArtifact &&
       namesCanonicalRegister &&
       !any(CREATE_STRICT_PATTERNS, text) &&
-      any(EXISTING_ENTITY_PATTERNS, text);
+      any(ATTACH_VERB_PATTERNS, text) &&
+      (intent.references.length > 0 || any(EXISTING_ENTITY_PATTERNS, text) || any(DEFINITE_ROW_PATTERNS, text));
     if (looksCanonical && !existingRowRequest) {
       return decision(
         intent.writeKind === 'create' ? 'create_canonical_records' : 'update_canonical_records',
@@ -593,6 +608,35 @@ const EXISTING_ENTITY_PATTERNS: RegExp[] = [
   /(?<!\p{L})(?:þessi|þetta|þessum|þessari|þann|þá)(?!\p{L})/iu,
   /(?<!\p{L})sem\s+tengist(?!\p{L})/iu,
   /\b(?:existing|the\s+open|already\s+(?:logged|recorded|created)|current)\b/i,
+];
+
+/**
+ * ATTACHING something to the document, as opposed to changing a row's own state.
+ *
+ * This is the half 3.70.0 was missing, and it is what keeps the existing-row
+ * rule from eating canonical writes: "Update the open RFI to answered" and
+ * "Skráðu þetta sem áhættu" both carry an existing-row marker, and neither is a
+ * request about the document — the first changes the RFI, the second files a new
+ * risk. Only a verb that puts something INTO the open document can mean a link.
+ */
+const ATTACH_VERB_PATTERNS: RegExp[] = [
+  /(?<!\p{L})(?:bættu(?:\s+\p{L}+){0,4}\s+við|settu\s+inn|set(?:ji[ðu]|jum)?\s+inn|tengdu|tengja|vísaðu\s+í|vístu\s+í|felldu\s+inn)(?!\p{L})/iu,
+  /\b(?:add|insert|link|attach|include|reference|pull\s+in)\b/i,
+];
+
+/**
+ * A row named DEFINITELY — "the task", "verkefninu", "áhættuna".
+ *
+ * Icelandic marks the definite article as a suffix, so "verkefni" (a task) and
+ * "verkefninu" (the task) are one word apart, and that one word is the whole
+ * difference between creating a row and pointing at one that exists. The stems
+ * are the register nouns `intent.ts` already knows; the endings are the definite
+ * forms. An explicit reference (RFI-031) is handled separately — that one is a
+ * certainty, not a reading.
+ */
+const DEFINITE_ROW_PATTERNS: RegExp[] = [
+  /(?<!\p{L})(?:verkefn|verkþátt|verkþætt|áhætt|fyrirspurn|upplýsingabeiðn|beiðn|afurð|afhending|fundargerð|fundin|fylgibréf|efnissamþykkt|aukaverk|snertiflet|tengilið|áfang)\p{L}*(?:inn|ið|in|ina|inu|inni|unni|una|unum|anum|arnar|nar|nir)(?!\p{L})/iu,
+  /\b(?:the)\s+(?:\w+\s+){0,2}?(?:task|rfi|risk|deliverable|submittal|transmittal|change\s+order|milestone|interface|contact|meeting\s+minutes?)\b/i,
 ];
 
 /** "section 4", "kafli 3" — a section the message itself names. */

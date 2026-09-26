@@ -339,6 +339,12 @@ function repairRefusalMessage(code: string): string {
       'so I left the document alone. Nothing was changed.'
     );
   }
+  if (code === 'repair_retargeted') {
+    return (
+      "I couldn't safely apply that document change: converting the structure would have pointed the edit at a " +
+      'different part of the document, so I left it alone. Nothing was changed.'
+    );
+  }
   return (
     "I couldn't safely apply that document change because its structure did not match the document format. " +
     'Nothing was changed.'

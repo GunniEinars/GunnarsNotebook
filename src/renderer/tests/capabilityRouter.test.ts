@@ -189,6 +189,44 @@ describe('a document is open — attaching an EXISTING row is an edit, not a cre
     expect(line).toMatch(/EXISTING row/);
     expect(line).toMatch(/never create a register row/);
   });
+
+  /**
+   * 3.70.1 — the 3.70.0 rule was one marker, and it was wrong in both
+   * directions. Every case below fails against 3.70.0.
+   */
+  describe('the rule generalises, and stops at the register', () => {
+    it('a row named by its REFERENCE is an existing row — the app already resolved it', () => {
+      // "Bættu við RFI-031." with a plan open created a SECOND RFI-031 on 3.70.0.
+      // You cannot add an RFI that exists; the reference is a certainty, not a
+      // reading, and `intent.references` already holds it.
+      expect(route('Bættu við RFI-031.', open).target).toBe('edit_artifact');
+      expect(route('Tengdu RFI-031 við áætlunina.', open).target).toBe('edit_artifact');
+    });
+
+    it('a row named DEFINITELY is an existing row, in both languages', () => {
+      // Icelandic marks "the" as a suffix: verkefni → verkefninu, áhætta →
+      // áhættunni. One word apart, and the whole difference between creating a
+      // row and pointing at one.
+      expect(route('Bættu við verkefninu um rafmagnsrof.', open).target).toBe('edit_artifact');
+      expect(route('Bættu við áhættunni sem tengist gólfinu.', open).target).toBe('edit_artifact');
+      expect(route('Add the task about the electrical isolation to the plan.', open).target).toBe('edit_artifact');
+    });
+
+    it('an INDEFINITE row is still a canonical create', () => {
+      expect(route('Bættu við verkþætti um jarðvinnu', open).target).toBe('create_canonical_records');
+      expect(route('Add a task about earthworks', open).target).toBe('create_canonical_records');
+    });
+
+    it('changing a ROW’s own state stays canonical, existing-row wording and all', () => {
+      // 3.70.0 diverted both of these into the document, because "the open" and
+      // "þetta" were the whole rule. Only a verb that puts something INTO the
+      // open document can mean a link.
+      expect(route('Update the open RFI to answered.', open).target).toBe('update_canonical_records');
+      expect(route('Uppfærðu RFI-031 í svarað.', open).target).toBe('update_canonical_records');
+      expect(route('Merktu þessa áhættu sem lokaða.', open).target).toBe('update_canonical_records');
+      expect(route('Skráðu þetta sem áhættu.', open).target).toBe('create_canonical_records');
+    });
+  });
 });
 
 describe('section references', () => {

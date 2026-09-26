@@ -5010,3 +5010,79 @@ ever changed content and no document operation ever wrote a register row.
 
 Report: `docs/ATLAS_3_70_BUILDER_REPORT.md` · contract:
 `docs/ATLAS_PHASE_1_ARTIFACT_NORMALIZATION_ACCEPTANCE.md`.
+
+---
+
+## 3.70.1 — the independent review of artifact normalization: relationships are content
+
+Full record: [docs/ATLAS_3_70_OPUS_REVIEW.md](docs/ATLAS_3_70_OPUS_REVIEW.md).
+The architecture held — strict validation is still the final authority, the
+readers moved without a behaviour change, one repair is one repair, explicit
+Local never reaches a provider, a refusal writes nothing. What did not hold was
+the one guard everything else rests on.
+
+- **The content fingerprint sorted its tokens, so every RELATIONSHIP in a
+  document was invisible to it.** Proved through the real executor: a repair
+  that swapped two table rows' responsibilities, one that moved a checklist tick
+  to a different item, one that REVERSED a numbered safety procedure
+  (`Rjúfa rafmagn` after `Hefja niðurrif`) and one that filed a paragraph under
+  the wrong chapter were all accepted and STORED. The words were identical, so
+  the multiset was identical. **`contentFingerprint` is a SEQUENCE now.** The
+  tolerance for honest re-wrapping is bought by canonicalising each token
+  instead of by sorting: the reduction mirrors what the READER removes — markdown
+  emphasis, heading hashes, list markers, inline `[id:…]` markers, line splitting
+  — so a raw baseline and a read result are compared on the same terms. A
+  semantic boolean emits a token only when TRUE, because the reader writes
+  `checked: false` onto every list item it builds, bullets included, and counting
+  those reported a content change on every honest reading of a body string.
+- **`entityId` / `sourceId` are content, not identity.** Which canonical row a
+  document points at is what the document says (invariant 19: the label resolves
+  live from the register), so a re-pointed link renders a different record and
+  passes `validateModelReferences`. They are `ref:<id>` tokens now, and an inline
+  marker emits the same token where it sat so marker-lifting stays symmetric.
+- **A repaired PATCH may not be re-aimed.** An op's target is an id, an id was
+  structural, and a `delete_block` carries no text at all — so a repair could
+  overwrite a different paragraph, tick a different item, **delete an unrelated
+  safety paragraph**, or attach a record nobody asked for, all as "content
+  preserved". `retargetedIds()` is the provenance rule: every id an operation
+  uses to SELECT existing content must be one the model's own structure named.
+  An insertion ANCHOR is exempt — it removes nothing, and the reader supplies a
+  default when the model gives none. New code `repair_retargeted`.
+- **A comparison that could not be completed is a REFUSAL.** The walk is bounded
+  (20,000 nodes, depth 14); past the bound the fingerprint compared a prefix and
+  said "preserved". `walkExceedsBounds()` now makes that a refusal.
+- **The existing-row router rule was wrong in both directions.** It missed
+  `Bættu við RFI-031.` with a plan open — which created a SECOND RFI-031 on a
+  contractual register, the exact defect it was written to fix — and it diverted
+  `Update the open RFI to answered.` and `Skráðu þetta sem áhættu.` away from the
+  register and into the document. The rule is two conditions now: an ATTACH verb
+  (`bættu við` / `settu inn` / `tengdu` / add / insert / link / attach), **and**
+  an existing row — an explicit reference (`intent.references`, which the app has
+  already resolved), a demonstrative, or a register noun in definite form
+  (`verkefninu`, `áhættunni`, `the task`). A state-change verb stays canonical.
+- **A hole in the model's own array crashed the reader.** `blocks: [null, {…}]`
+  threw `Cannot read properties of null` inside `liftInlineIdMarkers`, so an
+  unreadable shape took the turn down instead of being refused with a reason and
+  classified. It passes through to `validateBlocks` now (*"block at index 0 is
+  not an object."*). Pre-existing since 3.69.1.
+- **Two smaller ones.** The 24 kB repair bound measured the compact JSON while
+  the prompt sends the pretty-printed form; and `shapeKeys` telemetry recorded
+  every object key, so a model keying an object by its content
+  (`{"1. Undirbúningur": …}`) put a heading in the app log — identifier-shaped
+  names only now.
+- **The backup drill's artifact assertions pass vacuously on a database with no
+  artifacts, and said otherwise.** The live database has none, so the chain was
+  never actually proven by anyone running it. It prints `artifact chain NOT
+  PROVEN` now; re-run against a disposable copy seeded with a real chain it
+  passes for real: 2 artifacts, 7 revisions, 1 publication, 74 tables, 6,374
+  rows, 0 rejected, content/pointers/manifests/hashes identical.
+
+**Gates (3.70.1):** tsc 0 · unit **3,228 passed / 5 skipped (186 files)** · Rust
+**179 passed / 7 ignored** · eslint 0 errors · `lint:ps1` 17 clean · DeepSweep
+210 classified, 0 requiring review · backup drill 4/4 on a real-database copy
+with a seeded artifact chain · native on the built 3.70.1 binary:
+artifact-journey **71 assertions** across a restart (with the new 8e
+relationship section), atlas-e2e 28 scenarios / 254 assertions, smoke,
+lifecycle-ui — all passed · live `--compat` on Gemini 3.1 Flash-Lite **20/20**
+and Gemini 3.5 Flash **20/20**, **0 canonical register writes on either**, and
+the RFI-link request produced no invented RFI on either.

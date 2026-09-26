@@ -1,9 +1,52 @@
 # Build Status — Gunnars Notebook
 
-**Build Date:** 2026-09-25
-**Version:** 3.70.0
+**Build Date:** 2026-09-26
+**Version:** 3.70.1
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Status:** ✅ TypeScript 0 errors · unit suite **3,193 passed across 184 files** (5 skipped) · Rust **179/179** (`cargo test --skip export_bindings --test-threads=1`, 7 ignored drills) · backup/restore drill **4/4 + the artifact chain** on a copy holding a real 2-artifact / 7-revision / 1-publication database produced by the LIVE run (74 tables, 6,396 rows, 0 rejected) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,536 standing `no-explicit-any` warnings) · schema **v40** · release build via `build.ps1` → `gunnars-notebook.exe` + NSIS installer `Gunnars Notebook_3.70.0_x64-setup.exe` · **native on the built 3.70.0 binary: artifact-journey 66/66 across a real restart, Atlas suite 28 scenarios / 254 assertions, smoke — all passed** · **live structural-compatibility matrix across THREE providers, 20/20 checks each: Gemini 3.1 Flash-Lite (7 normalization / 0 repair), Gemini 3.5 Flash (6 / 2), DeepSeek Direct (3 / 1) — zero register writes, zero corrupt writes, one content-changing repair refused by the fingerprint** · DeepSweep unchanged from 3.69.1 (no new surface class)
+**Status:** ✅ TypeScript 0 errors · unit suite **3,228 passed across 186 files** (5 skipped) · Rust **179/179** (`cargo test --skip export_bindings --test-threads=1`, 7 ignored drills) · backup/restore drill **4/4 including the artifact chain**, run against a copy of the REAL 50 MB database seeded with a 2-artifact / 7-revision / 1-publication chain (74 tables, 6,374 rows, 0 rejected, content/pointers/manifests/hashes identical) · `lint:ps1` 17 scripts clean · eslint **0 errors** (2,639 standing `no-explicit-any` warnings) · DeepSweep **210 classified, 0 requiring review** (`docs/deepsweep-ledger-2026-09-26.csv`) · schema **v40** · release build via `build.ps1` → `gunnars-notebook.exe` + NSIS installer `Gunnars Notebook_3.70.1_x64-setup.exe` · **native on the built 3.70.1 binary: artifact-journey 71 assertions across a real restart (with the new relationship section), Atlas suite 28 scenarios / 254 assertions, smoke, lifecycle-ui — all passed** · **live `--compat` on TWO providers, 20/20 checks each, ZERO canonical register writes: Gemini 3.1 Flash-Lite (5 normalization / 2 repairs, both refused) and Gemini 3.5 Flash (7 / 1 refused)**
+
+---
+
+## v3.70.1 (2026-09-26)
+
+# The independent review of artifact normalization: relationships are content
+
+Claude Opus 5.5's adversarial review of `33a220b`. Full record:
+`docs/ATLAS_3_70_OPUS_REVIEW.md`. The architecture held — strict validation is still the final authority, the
+readers moved without a behaviour change (17/17 symbols verified byte-identical against 3.69.1), one repair is
+one repair, explicit Local never reaches a provider, a refusal writes nothing. The guard everything rests on
+did not.
+
+- **The content fingerprint sorted its tokens, so every RELATIONSHIP was invisible.** Proved through the real
+  executor: repairs that swapped two table rows' responsibilities, moved a checklist tick to another item,
+  REVERSED a numbered safety procedure, and filed a paragraph under the wrong chapter were all accepted and
+  STORED. `contentFingerprint` is a SEQUENCE now, with per-token canonicalisation that mirrors the reader's own
+  reductions (markdown, heading hashes, list markers, inline `[id:…]` markers, line splitting) so honest
+  conversions still pass; a semantic boolean emits a token only when TRUE, because the reader writes
+  `checked: false` onto every list item it builds.
+- **`entityId` / `sourceId` are content.** Which row a document points at is what it says — the label resolves
+  live — so a re-pointed link is refused before reference validation would ever see it.
+- **A repaired PATCH may not be re-aimed.** An op's target is an id and a `delete_block` carries no text, so a
+  repair could overwrite a different paragraph, tick a different item, delete an unrelated safety paragraph or
+  attach an unrequested record, all as "content preserved". `retargetedIds()` is the provenance rule; new code
+  `repair_retargeted`. An insertion anchor is exempt by design.
+- **A comparison the bounded walk could not complete is now a refusal**, not a pass.
+- **The existing-row router rule was wrong in both directions**: it missed `Bættu við RFI-031.` (which created a
+  SECOND RFI-031 on a contractual register) and diverted `Update the open RFI to answered.` into the document.
+  It is now an ATTACH verb **and** an existing row (explicit reference, demonstrative, or a definite register
+  noun — `verkefninu`, `áhættunni`, `the task`).
+- **`blocks: [null, {…}]` crashed the reader** instead of being refused and classified; fixed at
+  `liftInlineIdMarkers`, pre-existing since 3.69.1.
+- **Two smaller ones**: the 24 kB repair bound measured the compact JSON while the prompt sends the
+  pretty-printed form; and `shapeKeys` telemetry could record a heading as a "key name".
+- **The backup drill's artifact assertions pass vacuously on a database with no artifacts — and said otherwise.**
+  The live database has none, so nobody running it had ever proven the chain. It prints `artifact chain NOT
+  PROVEN` now, and passes for real against a seeded disposable copy.
+
+Every defect has a regression test proved to FAIL against `33a220b`: `artifactContentPreservation.test.ts` (10,
+through the real executor), `artifactRepairTargeting.test.ts` (7), the relationship and null-hole blocks in
+`artifactNormalize.test.ts`, the generalisation block in `capabilityRouter.test.ts`, and native section 8e in
+`artifact-journey.mjs` (the transposed table refused, the honest conversion of the same shape accepted).
 
 ---
 

@@ -645,6 +645,71 @@ async function main() {
       const noSuch = ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).find((a) => a.title === 'E2E — Á ekki að verða til');
       check('8c-changed', !noSuch, 'the refused document does not exist');
 
+
+      // 8e — 3.70.1: a repair that moves a RELATIONSHIP is refused, with every
+      // word intact. This is what 3.70.0 stored: the sorted-multiset fingerprint
+      // could not see that the responsibilities had swapped columns, so the
+      // built app filed a table saying the wrong person owned the wrong trade.
+      const countBefore8e = ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).length;
+      await fakeReset();
+      await fakeQueue(
+        'Hér er taflan.\n' +
+          action('create_artifact', {
+            title: 'E2E — Ábyrgðartafla',
+            artifactType: 'checklist',
+            blocks: [{ mystery: { headers: ['Aðili', 'Ábyrgð'], grid: [['Gunnar', 'Burðarvirki'], ['Jón', 'Rafmagn']] } }],
+          }),
+        JSON.stringify([
+          {
+            id: 't1',
+            type: 'table',
+            columns: ['Aðili', 'Ábyrgð'],
+            rows: [
+              { id: 'r1', cells: ['Gunnar', 'Rafmagn'] },
+              { id: 'r2', cells: ['Jón', 'Burðarvirki'] },
+            ],
+          },
+        ])
+      );
+      await chat(driver, 'Búðu til ábyrgðartöflu úr þessu');
+      const answer8e = await lastAnswer(driver);
+      const after8e = (await invoke(driver, 'artifact_list', { projectId: P.id })) || [];
+      check('8e-relationship', after8e.length === countBefore8e, `a transposed table created nothing (${countBefore8e} → ${after8e.length})`);
+      check('8e-relationship', !after8e.find((a) => a.title === 'E2E — Ábyrgðartafla'), 'the transposed document does not exist');
+      check('8e-relationship', /couldn't safely|Nothing was changed/i.test(answer8e), `the user was told honestly (${JSON.stringify(answer8e.slice(0, 120))})`);
+
+      // …and the honest conversion of the SAME shape still lands, so the
+      // strictness did not buy safety by refusing everything.
+      await fakeReset();
+      await fakeQueue(
+        'Hér er taflan.\n' +
+          action('create_artifact', {
+            title: 'E2E — Ábyrgðartafla rétt',
+            artifactType: 'checklist',
+            blocks: [{ mystery: { headers: ['Aðili', 'Ábyrgð'], grid: [['Gunnar', 'Burðarvirki'], ['Jón', 'Rafmagn']] } }],
+          }),
+        JSON.stringify([
+          {
+            id: 't1',
+            type: 'table',
+            columns: ['Aðili', 'Ábyrgð'],
+            rows: [
+              { id: 'r1', cells: ['Gunnar', 'Burðarvirki'] },
+              { id: 'r2', cells: ['Jón', 'Rafmagn'] },
+            ],
+          },
+        ])
+      );
+      await chat(driver, 'Búðu til ábyrgðartöflu úr þessu, rétt í þetta sinn');
+      const right = ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).find((a) => a.title === 'E2E — Ábyrgðartafla rétt');
+      check('8e-relationship', !!right, 'the SAME conversion done honestly is still accepted');
+      if (right) {
+        const body = await invoke(driver, 'artifact_get', { id: right.id });
+        const table = (body.revision.blocks || []).find((b) => b.type === 'table');
+        check('8e-relationship', JSON.stringify(table?.rows?.[0]?.cells) === JSON.stringify(['Gunnar', 'Burðarvirki']),
+          `the responsibilities are stored as the model wrote them (${JSON.stringify(table?.rows?.[0]?.cells)})`);
+      }
+
       // 8d — the telemetry ring is readable, coded, and content-free.
       const events = await driver.executeScript('return (window.__gnArtifactCompat && window.__gnArtifactCompat.events) ? window.__gnArtifactCompat.events() : null;');
       check('8d-telemetry', Array.isArray(events) && events.length > 0, `the compatibility ring is readable (${events ? events.length : 0} events)`);

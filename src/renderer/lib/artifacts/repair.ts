@@ -28,6 +28,7 @@ import {
   checkContentPreserved,
   normalizeArtifactDraft,
   normalizeArtifactPatch,
+  walkJson,
   type NormalizationStats,
 } from './normalize';
 import { getCloudServiceWithFallback } from '../cloudProviderFactory';
@@ -40,6 +41,7 @@ export type RepairCode =
   | 'repair_unavailable'
   | 'repair_parse_failed'
   | 'repair_content_changed'
+  | 'repair_retargeted'
   | 'repair_validation_failed';
 
 export interface StructuralRepairInput {
@@ -132,6 +134,111 @@ function unavailable(code: RepairCode, message: string, started: number): Struct
   return { ok: false, code, message, latencyMs: Date.now() - started };
 }
 
+// ── A repair may not change WHICH content an edit touches (3.70.1) ──────────
+//
+// The content fingerprint answers "does the document still say the same thing?".
+// On a PATCH that is only half the question, because an operation's target is an
+// id, and an id is structure. Proved against 3.70.0 through the real
+// `attemptStructuralRepair`: a repair could move a `replace_block` onto a
+// different paragraph, move a checklist tick to a different item, ADD a
+// `delete_block` for an unrelated block (a delete carries no text at all, so the
+// fingerprint saw nothing), and attach an `entity_reference` the model never
+// asked for. Each was accepted as "content preserved", because it was — the ops'
+// own text had not changed.
+//
+// The rule is provenance: every id an operation uses to SELECT existing content
+// must be an id the model's own structure named. A conversion reorganises; it
+// does not get to choose a different target.
+
+/** Every string the model's own structure contained, at any depth. */
+function stringsIn(value: unknown): Set<string> {
+  const out = new Set<string>();
+  walkJson(value, (node) => {
+    if (typeof node !== 'string') return;
+    const trimmed = node.trim();
+    if (!trimmed) return;
+    out.add(trimmed);
+    // An id inside a sentence ("replace blk_7", "…the row 64a2f1c0-…") counts
+    // as named — refusing a repair because the model wrote the id in prose
+    // rather than in a field would cost a turn for nothing.
+    for (const m of trimmed.matchAll(/[A-Za-z][A-Za-z0-9_-]{2,}/g)) out.add(m[0]);
+    for (const m of trimmed.matchAll(/[0-9a-fA-F]{8}-[0-9a-fA-F-]{4,}/g)) out.add(m[0]);
+  });
+  return out;
+}
+
+/**
+ * The ids an operation uses to SELECT content that already exists.
+ *
+ * An INSERTION anchor (`afterId` on `insert_blocks` / `link_entity`) is
+ * deliberately not one: it neither removes nor overwrites anything, and the
+ * reader supplies a default anchor of its own when the model gives none, so
+ * demanding provenance there would refuse honest conversions.
+ */
+function selectionIdsOf(ops: ArtifactEditOp[]): string[] {
+  const ids: string[] = [];
+  const push = (v: unknown) => {
+    if (typeof v === 'string' && v.trim()) ids.push(v.trim());
+  };
+  for (const op of ops) {
+    const any = op as any;
+    switch (op.op) {
+      case 'replace_block':
+      case 'delete_block':
+      case 'update_table':
+      case 'append_table_rows':
+        push(any.blockId);
+        break;
+      case 'update_checklist_item':
+        push(any.blockId);
+        push(any.itemId);
+        break;
+      case 'replace_section':
+        push(any.headingId);
+        break;
+      case 'move_block':
+        push(any.blockId);
+        push(any.beforeId);
+        push(any.afterId);
+        push(any.sectionHeadingId);
+        break;
+      case 'link_entity':
+        push(any.entityId);
+        break;
+      default:
+        break;
+    }
+    // A reference inside content the patch introduces points at a canonical row
+    // just as a `link_entity` does.
+    const introduced: unknown[] = [
+      ...(Array.isArray(any.blocks) ? any.blocks : []),
+      ...(any.block && typeof any.block === 'object' ? [any.block] : []),
+    ];
+    walkJson(introduced, (node, key) => {
+      if ((key === 'entityId' || key === 'sourceId') && typeof node === 'string') push(node);
+    });
+  }
+  return ids;
+}
+
+/**
+ * Did the repair keep the edit pointed at what the model pointed it at?
+ * Returns the offending ids (bounded), or an empty array when it did.
+ */
+export function retargetedIds(
+  repaired: ArtifactEditOp[],
+  modelStructure: unknown,
+  baselineOps: ArtifactEditOp[] | undefined
+): string[] {
+  const named = stringsIn(modelStructure);
+  for (const id of selectionIdsOf(baselineOps ?? [])) named.add(id);
+  const bad: string[] = [];
+  for (const id of selectionIdsOf(repaired)) {
+    if (!named.has(id) && !bad.includes(id)) bad.push(id);
+  }
+  return bad.slice(0, 5);
+}
+
 /**
  * Ask once. Verify everything. The caller decides what to do with a refusal.
  */
@@ -156,7 +263,11 @@ export async function attemptStructuralRepair(
   if (input.structure === null || input.structure === undefined) {
     return unavailable('repair_unavailable', 'there is no structure to convert', started);
   }
-  const payload = JSON.stringify(input.structure);
+  // Measure what is actually SENT, not a compact form of it. The prompt
+  // pretty-prints the structure, which on a nested payload is several times the
+  // compact length — bounding the compact form would let a repair spend far
+  // more than the bound says.
+  const payload = JSON.stringify(input.structure, null, 1);
   if (!payload || payload.length > MAX_REPAIR_INPUT_CHARS) {
     return unavailable(
       'repair_unavailable',
@@ -225,7 +336,9 @@ export async function attemptStructuralRepair(
       return {
         ok: false,
         code: 'repair_content_changed',
-        message: `the repair would have changed content (${verdict.changed} token(s) differ)`,
+        message: verdict.truncated
+          ? 'the structure was too large to compare completely, so the repair could not be proved safe'
+          : `the repair would have changed content (${verdict.changed} token(s) differ)`,
         latencyMs: Date.now() - started,
         provider,
         model,
@@ -265,12 +378,31 @@ export async function attemptStructuralRepair(
     return {
       ok: false,
       code: 'repair_content_changed',
-      message: `the repair would have changed content (${verdict.changed} token(s) differ)`,
+      message: verdict.truncated
+        ? 'the structure was too large to compare completely, so the repair could not be proved safe'
+        : `the repair would have changed content (${verdict.changed} token(s) differ)`,
       latencyMs: Date.now() - started,
       provider,
       model,
       stats: normalized.stats,
       changedTokens: verdict.changed,
+    };
+  }
+  // Content-equal is not enough for an edit: the repair must also be pointed at
+  // the same blocks. An id it invented selects content the model never named.
+  const baselineOps = Array.isArray(input.baseline)
+    ? (input.baseline as unknown[]).filter((o) => o && typeof o === 'object' && typeof (o as any).op === 'string')
+    : [];
+  const retargeted = retargetedIds(normalized.candidates, input.structure, baselineOps as ArtifactEditOp[]);
+  if (retargeted.length > 0) {
+    return {
+      ok: false,
+      code: 'repair_retargeted',
+      message: `the repair aimed the edit at ${retargeted.length} block/record id(s) the request never named`,
+      latencyMs: Date.now() - started,
+      provider,
+      model,
+      stats: normalized.stats,
     };
   }
   return {

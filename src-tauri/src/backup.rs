@@ -1440,6 +1440,9 @@ mod restore_drill {
         // counts alone would pass while the content of every revision was lost,
         // so this compares the blocks, the manifest, the change summary, the
         // current pointer, the derived document labels and the hashes.
+        if src_tables.iter().any(|s| s == "artifacts") && count(&src, "artifacts") == 0 {
+            println!("[drill] artifact chain NOT PROVEN — this database holds no artifacts");
+        }
         if src_tables.iter().any(|s| s == "artifacts") && count(&src, "artifacts") > 0 {
             let mut checked = 0usize;
             let mut stmt = src
@@ -1917,7 +1920,14 @@ mod restore_drill {
         // revision pointer, its revisions' content and its publications all
         // survive — a restored `artifacts` row whose current revision did not
         // come back opens as an empty document.
-        if carried.iter().any(|t| t == "artifacts") {
+        if carried.iter().any(|t| t == "artifacts") && count(&src, "artifacts") == 0 {
+            // A drill that asserts over an empty table proves nothing, and the
+            // one thing it must never do is SAY it proved something. Seed an
+            // artifact with revisions and a publication into the copy and run
+            // again if this line appears.
+            println!("[drill] artifact chain NOT PROVEN — this database holds no artifacts");
+        }
+        if carried.iter().any(|t| t == "artifacts") && count(&src, "artifacts") > 0 {
             for table in ["artifacts", "artifact_revisions", "artifact_publications"] {
                 let n = count(&src, table);
                 assert_eq!(count(&dst, table), n, "{} lost rows in the round trip", table);

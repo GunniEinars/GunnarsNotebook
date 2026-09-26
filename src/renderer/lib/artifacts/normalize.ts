@@ -30,7 +30,7 @@
 
 import { type ArtifactBlock, validateBlocks, type BlockValidationIssue } from './blocks';
 import type { ArtifactEditOp } from './editOps';
-import { readModelBlocks, readModelOps, REAL_OPS } from './modelInput';
+import { BULLET_LINE, INLINE_ID_MARKER, NUMBERED_LINE, plainText, readModelBlocks, readModelOps, REAL_OPS } from './modelInput';
 
 /** Stable codes — telemetry and tests match on these, never on prose. */
 export type StructureClassification =
@@ -138,12 +138,55 @@ export function walkJson(
   }
 }
 
-/** Key NAMES only — never values, never text. Bounded. */
+/**
+ * Did the walk run out of budget on this structure?
+ *
+ * `walkJson` stops at `MAX_WALK_NODES` and skips below `MAX_WALK_DEPTH`, which
+ * is right for a bounded diagnostic and wrong for a GUARD: a comparison that
+ * silently stopped early would let a repair change anything past the bound. The
+ * content-preservation check asks this first and refuses when it is true.
+ */
+export function walkExceedsBounds(value: unknown, maxDepth = MAX_WALK_DEPTH): boolean {
+  type Job = { node: unknown; depth: number };
+  const stack: Job[] = [{ node: value, depth: 0 }];
+  let seen = 0;
+  while (stack.length > 0) {
+    if (seen >= MAX_WALK_NODES) return true;
+    const { node, depth } = stack.pop() as Job;
+    seen += 1;
+    if (node === null || node === undefined) continue;
+    if (depth > maxDepth) return true;
+    if (Array.isArray(node)) {
+      for (let i = node.length - 1; i >= 0; i--) stack.push({ node: node[i], depth: depth + 1 });
+      continue;
+    }
+    if (typeof node === 'object') {
+      const values = Object.values(node as Record<string, unknown>);
+      for (let i = values.length - 1; i >= 0; i--) stack.push({ node: values[i], depth: depth + 1 });
+    }
+  }
+  return false;
+}
+
+/**
+ * A key name is a FIELD name, not a sentence.
+ *
+ * Telemetry records key names because "this model writes structures under these
+ * keys" is the compatibility signal, and a field name is model vocabulary rather
+ * than project content. A model can also key an object BY its content, though —
+ * `{"1. Undirbúningur": [...]}` is a plausible way to write a plan — and that
+ * key is a document heading. Only identifier-shaped names are recorded, so a
+ * heading, a sentence or a person's name cannot ride into the log as a "key".
+ */
+const IDENTIFIER_KEY = /^[A-Za-z_$][A-Za-z0-9_$.-]{0,39}$/;
+
+/** Key NAMES only — never values, never text. Bounded, identifier-shaped. */
 export function shapeKeysOf(value: unknown, cap = 24): string[] {
   const keys = new Set<string>();
   walkJson(value, (node) => {
     if (keys.size >= cap || !node || typeof node !== 'object' || Array.isArray(node)) return;
     for (const key of Object.keys(node as Record<string, unknown>)) {
+      if (!IDENTIFIER_KEY.test(key)) continue;
       keys.add(key);
       if (keys.size >= cap) return;
     }
@@ -172,6 +215,9 @@ function statsFor(rawItems: unknown[], candidates: ArtifactBlock[], linksLifted:
   collectRawIds(rawItems, rawIds);
   let idsAssigned = 0;
   for (const block of candidates) {
+    // A hole the model left in its own array survives as far as the strict
+    // validator, which is what refuses it; counting it must not throw first.
+    if (!block || typeof block !== 'object') continue;
     if (!rawIds.has(block.id)) idsAssigned += 1;
   }
   let shapesRead = 0;
@@ -341,21 +387,44 @@ export function normalizeArtifactPatch(
     stats,
   };
 }
-
 // ── Content-preservation fingerprint ────────────────────────────────────────
 //
 // The guard the repair step cannot bypass: "reorganise structural wrappers" is
 // allowed, "change what the document says" is not. Deliberately strict — a
 // refused legitimate repair costs one turn; an accepted content change corrupts
 // a document (and the review's D-26 is exactly that class of harm).
+//
+// 3.70.1 — the fingerprint is a SEQUENCE, not a sorted multiset.
+//
+// 3.70.0 sorted the tokens, so every RELATIONSHIP in the document was invisible
+// to the guard. Proved through the real executor: a repair that swapped two
+// table rows' responsibilities, one that moved a checklist tick to a different
+// item, one that reversed a numbered procedure and one that filed a paragraph
+// under the wrong chapter were ALL accepted and stored — the leaf strings were
+// the same, so the sorted multiset was identical. Those are not representation
+// differences; they are the document saying something else.
+//
+// Order is meaning here: a table row binds a person to a responsibility by
+// position, a checklist tick belongs to the item it follows, a numbered
+// procedure is a sequence, and a paragraph belongs to the heading above it. So
+// the tokens are compared IN DOCUMENT ORDER, and the tolerance for honest
+// re-wrapping is bought by canonicalising each token instead of by sorting:
+// markdown emphasis, a heading's hashes, a list marker and an inline `[id:…]`
+// marker are all things the READER removes, so the baseline — which is often
+// the raw structure — is put through the same reduction as the reading it is
+// compared against.
 
 /**
  * Keys whose values are STRUCTURE or IDENTITY, never content. A repair may add,
  * move or rename these; it may not touch anything else.
  *
- * `id`-suffixed keys are covered by the suffix rule. `op`/`action` name the
- * operation. `checked`/`done`/`completed` are SEMANTIC booleans and are
- * deliberately NOT here — flipping a checkbox changes what the document says.
+ * `id`-suffixed keys are covered by the suffix rule, with ONE exception:
+ * `entityId` / `sourceId` name a canonical ROW, and which row a document points
+ * at IS content — the label is resolved live from the register, so a re-pointed
+ * link silently displays a different record. They are emitted as reference
+ * tokens below. `op`/`action` name the operation. `checked`/`done`/`completed`
+ * are SEMANTIC booleans and are deliberately not here — a checkbox state is
+ * what the document says.
  */
 const STRUCTURAL_KEYS = new Set([
   'id',
@@ -364,22 +433,26 @@ const STRUCTURAL_KEYS = new Set([
   'tone',
   'ordered',
   'entityType',
-  'entityId',
   'sourceType',
-  'sourceId',
   'op',
   'operation',
   'action',
   // Addressing, not content: a JSON-Patch `path` names a block the way an id
-  // does, and a repair that re-addresses a patch changes no text.
+  // does, and a repair that re-addresses a patch changes no text. Which blocks a
+  // patch TOUCHES is guarded separately, by id provenance in `repair.ts` — this
+  // fingerprint is about what a document says, not about what an edit selects.
   'path',
   'targetPath',
 ]);
+
+/** The two `*Id` keys that are content: they name a canonical row. */
+const REFERENCE_ID_KEYS = new Set(['entityId', 'sourceId']);
 
 /** Booleans that carry meaning — included as content tokens. */
 const SEMANTIC_BOOLEAN_KEYS = new Set(['checked', 'done', 'completed', 'selected', 'required']);
 
 export function isStructuralKey(key: string): boolean {
+  if (REFERENCE_ID_KEYS.has(key)) return false;
   if (STRUCTURAL_KEYS.has(key)) return true;
   // columnId / itemId / blockId / targetId / headingId … — identity by its own name.
   if (/Id$/.test(key) && key.length > 2) return true;
@@ -392,12 +465,54 @@ export function canonicalizeToken(value: string): string {
 }
 
 /**
- * The multiset of content tokens in any JSON-ish structure, sorted.
+ * One string leaf reduced to the content tokens a READING of it would produce.
  *
- * Tolerates what a repair legitimately does — re-wrapping, re-segmenting when
- * the token set is unchanged, adding ids/levels/types — and refuses what it must
- * not: dropped text, added text, substituted words, changed numbers, flipped
- * booleans. Multiset equality means counts matter.
+ * The baseline of a repair is often the RAW model structure while the result is
+ * always a reading of one, and reading is itself a transformation: a body string
+ * becomes list items, `**bold**` loses its asterisks, `# Kafli` loses its hashes,
+ * an inline `[id:…]` marker is lifted out of the prose. Comparing raw text to
+ * read text without that reduction reports a content change on every honest
+ * conversion — which is the other half of the guard being useless.
+ *
+ * A marker's id is emitted as a REFERENCE token where the marker sat, so the
+ * lifted link on the other side lands in the same position.
+ */
+function contentTokensOf(raw: string): string[] {
+  const markers = new RegExp(INLINE_ID_MARKER.source, 'gu');
+  const out: string[] = [];
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const ids: string[] = [];
+    const line = rawLine.replace(markers, (_m, marked?: string, typed?: string, rounded?: string) => {
+      const id = marked ?? typed ?? rounded;
+      if (id) ids.push(id);
+      return ' ';
+    });
+    let text = line.trim();
+    const heading = text.match(/^#{1,6}\s+(.*)$/);
+    if (heading) text = heading[1];
+    const item = text.match(BULLET_LINE) ?? text.match(NUMBERED_LINE);
+    if (item) text = item[1];
+    text = canonicalizeToken(plainText(text));
+    if (text) out.push(text);
+    for (const id of ids) out.push(`ref:${id}`);
+  }
+  return out;
+}
+
+/**
+ * The sequence of content tokens in a JSON-ish structure, in document order.
+ *
+ * Tolerates what a repair legitimately does — re-wrapping, re-typing, assigning
+ * ids and levels, splitting a body string into blocks — and refuses what it must
+ * not: dropped text, added text, substituted words, changed numbers, a moved
+ * checkbox, a transposed table, a reordered procedure, a re-pointed link, and
+ * content filed under a different heading.
+ *
+ * A semantic boolean contributes a token only when it is TRUE: the reader writes
+ * `checked: false` onto every list item it builds, plain bullets included, so
+ * counting the false ones would report a content change on every honest reading
+ * of a body string. A tick that appears, disappears or moves still changes the
+ * sequence.
  */
 export function contentFingerprint(value: unknown): string[] {
   const tokens: string[] = [];
@@ -405,8 +520,12 @@ export function contentFingerprint(value: unknown): string[] {
     if (node === null || node === undefined) return;
     if (typeof node === 'string') {
       if (key !== null && isStructuralKey(key)) return;
-      const token = canonicalizeToken(node);
-      if (token) tokens.push(token);
+      if (key !== null && REFERENCE_ID_KEYS.has(key)) {
+        const id = canonicalizeToken(node);
+        if (id) tokens.push(`ref:${id}`);
+        return;
+      }
+      tokens.push(...contentTokensOf(node));
       return;
     }
     if (typeof node === 'number') {
@@ -416,10 +535,10 @@ export function contentFingerprint(value: unknown): string[] {
       return;
     }
     if (typeof node === 'boolean') {
-      if (key !== null && SEMANTIC_BOOLEAN_KEYS.has(key)) tokens.push(node ? 'true' : 'false');
+      if (key !== null && SEMANTIC_BOOLEAN_KEYS.has(key) && node) tokens.push('[x]');
     }
   });
-  return tokens.sort();
+  return tokens;
 }
 
 export function fingerprintsEqual(a: string[], b: string[]): boolean {
@@ -437,13 +556,23 @@ export interface PreservationVerdict {
   preserved: boolean;
   beforeCount: number;
   afterCount: number;
-  /** How many tokens differ, either direction. */
+  /** How many tokens differ, either direction (or positions, on a pure reorder). */
   changed: number;
+  /** The walk hit its bound on one side, so the comparison could not be complete. */
+  truncated?: boolean;
 }
 
 export function checkContentPreserved(before: unknown, after: unknown): PreservationVerdict {
   const a = contentFingerprint(before);
   const b = contentFingerprint(after);
+  // A bounded walk that ran out of budget has compared a PREFIX of the two
+  // structures, so anything past the bound would be free to change. Reporting
+  // that as "preserved" makes the guard silently partial on exactly the largest
+  // documents, so an incomplete comparison is a refusal — the direction every
+  // other decision here leans.
+  if (walkExceedsBounds(before) || walkExceedsBounds(after)) {
+    return { preserved: false, beforeCount: a.length, afterCount: b.length, changed: 0, truncated: true };
+  }
   if (fingerprintsEqual(a, b)) {
     return { preserved: true, beforeCount: a.length, afterCount: b.length, changed: 0 };
   }
@@ -457,5 +586,10 @@ export function checkContentPreserved(before: unknown, after: unknown): Preserva
     else changed += 1;
   }
   for (const n of counts.values()) changed += n;
+  if (changed === 0) {
+    // Same tokens, different order: a relationship moved. Count the positions
+    // that disagree, so the telemetry says something true about how big it was.
+    for (let i = 0; i < Math.max(a.length, b.length); i++) if (a[i] !== b[i]) changed += 1;
+  }
   return { preserved: false, beforeCount: a.length, afterCount: b.length, changed };
 }

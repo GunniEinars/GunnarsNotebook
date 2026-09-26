@@ -421,7 +421,7 @@ export const INLINE_ID_MARKER = /\s*(?:\[(?:id:\s*([^\]\s]+)|[a-z_]{2,24}:\s*([0
 export function liftInlineIdMarkers(blocks: ArtifactBlock[], knownRows: Map<string, string>): ArtifactBlock[] {
   const out: ArtifactBlock[] = [];
   const linked = new Set(
-    blocks.filter((b) => b.type === 'entity_reference').map((b: any) => `${b.entityType}:${b.entityId}`)
+    blocks.filter((b) => b && (b as any).type === 'entity_reference').map((b: any) => `${b.entityType}:${b.entityId}`)
   );
   let counter = 0;
   const strip = (value: unknown, ids: string[]): string =>
@@ -441,6 +441,15 @@ export function liftInlineIdMarkers(blocks: ArtifactBlock[], knownRows: Map<stri
       .replace(/\s{2,}/g, ' ')
       .trim();
   for (const block of blocks) {
+    // A model can write a hole in its own array — `[{…}, null]` is what a
+    // dangling comma or a filtered list comes out as. 3.69.1 dereferenced it
+    // here and threw `Cannot read properties of null`, so an unreadable shape
+    // crashed the turn instead of being refused with its reason. It passes
+    // through untouched; `validateBlocks` is what refuses it.
+    if (!block || typeof block !== 'object') {
+      out.push(block as ArtifactBlock);
+      continue;
+    }
     const ids: string[] = [];
     let next: any = block;
     if (typeof (block as any).text === 'string') next = { ...next, text: strip((block as any).text, ids) };
@@ -572,11 +581,11 @@ export function readModelBlocks(raw: unknown, knownRows: Map<string, string> = n
   // prose AND the model's own link — live, "→ RFI-012" printed twice) is one link.
   const runKeys = new Set<string>();
   const blocks = lifted.filter((b) => {
-    if (b.type !== 'entity_reference') {
+    if (!b || typeof b !== 'object' || (b as any).type !== 'entity_reference') {
       runKeys.clear();
       return true;
     }
-    const key = `${b.entityType}:${b.entityId}`;
+    const key = `${(b as any).entityType}:${(b as any).entityId}`;
     if (runKeys.has(key)) return false;
     runKeys.add(key);
     return true;

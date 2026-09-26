@@ -66,6 +66,19 @@ describe('classification', () => {
     expect(types).toContain('paragraph');
   });
 
+  it('a HOLE in the model’s own array is refused, not a crash (3.70.1)', () => {
+    // `[{…}, null]` is what a dangling comma or a filtered list comes out as.
+    // 3.69.1/3.70.0 dereferenced it in `liftInlineIdMarkers` and threw
+    // `Cannot read properties of null`, so an unreadable shape took the turn
+    // down instead of being refused with its reason and classified.
+    const result = normalizeArtifactDraft([null, { type: 'paragraph', text: 'x' }]);
+    expect(result.ok).toBe(false);
+    expect(result.classification).toBe('schema_validation_error');
+    expect(String(result.message)).toMatch(/not an object/i);
+    expect(() => normalizeArtifactDraft([{ heading: 'H', blocks: [null, { text: 'x' }] }])).not.toThrow();
+    expect(() => normalizeArtifactPatch([null], { documentBlocks: [] })).not.toThrow();
+  });
+
   it('a string that is not JSON is parse_error and NOT repairable', () => {
     const result = normalizeArtifactDraft('hér er bara texti, engin JSON');
     expect(result.ok).toBe(false);
@@ -213,6 +226,127 @@ describe('content fingerprint — what a repair may not touch', () => {
   });
 });
 
+/**
+ * 3.70.1 — RELATIONSHIPS are content.
+ *
+ * 3.70.0 sorted the tokens, so which person owned which responsibility, which
+ * item carried the tick, which order the steps ran in and which heading a
+ * paragraph sat under were all invisible. Every case below passed 3.70.0's
+ * guard; they are the unit half of `artifactContentPreservation.test.ts`, which
+ * replays the same failures through the real executor.
+ */
+describe('content fingerprint — relationships, not just words', () => {
+  it('the fingerprint is a SEQUENCE: the same words in another order are not the same document', () => {
+    expect(contentFingerprint([{ text: 'a' }, { text: 'b' }])).toEqual(['a', 'b']);
+    expect(fingerprintsEqual(contentFingerprint([{ text: 'a' }, { text: 'b' }]), contentFingerprint([{ text: 'b' }, { text: 'a' }]))).toBe(false);
+  });
+
+  it('a table whose responsibilities are swapped is a different table', () => {
+    const rows = (a: string, b: string) => [
+      { id: 't', type: 'table', columns: ['Aðili', 'Ábyrgð'], rows: [
+        { id: 'r1', cells: ['Gunnar', a] },
+        { id: 'r2', cells: ['Jón', b] },
+      ] },
+    ];
+    expect(checkContentPreserved(rows('Burðarvirki', 'Rafmagn'), rows('Burðarvirki', 'Rafmagn')).preserved).toBe(true);
+    const swapped = checkContentPreserved(rows('Burðarvirki', 'Rafmagn'), rows('Rafmagn', 'Burðarvirki'));
+    expect(swapped.preserved).toBe(false);
+    expect(swapped.changed).toBeGreaterThan(0);
+  });
+
+  it('two cells transposed inside one row is a different table', () => {
+    const before = [{ type: 'table', columns: ['A', 'B'], rows: [{ id: 'r', cells: ['x', 'y'] }] }];
+    const after = [{ type: 'table', columns: ['A', 'B'], rows: [{ id: 'r', cells: ['y', 'x'] }] }];
+    expect(checkContentPreserved(before, after).preserved).toBe(false);
+  });
+
+  it('a checklist tick that moved to another item is caught', () => {
+    const list = (first: boolean, second: boolean) => [
+      { type: 'checklist', items: [
+        { id: 'i1', text: 'Rafmagnsrof', checked: first },
+        { id: 'i2', text: 'Einangrun', checked: second },
+      ] },
+    ];
+    expect(checkContentPreserved(list(true, false), list(false, true)).preserved).toBe(false);
+    expect(checkContentPreserved(list(true, false), list(true, false)).preserved).toBe(true);
+  });
+
+  it('an UNCHECKED box is not a token — the reader writes `checked:false` onto plain bullets', () => {
+    // Otherwise every honest reading of "- a\n- b" reports a content change.
+    expect(contentFingerprint([{ items: [{ text: 'a', checked: false }] }])).toEqual(['a']);
+    expect(contentFingerprint([{ items: [{ text: 'a', checked: true }] }])).toEqual(['a', '[x]']);
+  });
+
+  it('a reordered numbered procedure is caught', () => {
+    const steps = (order: string[]) => [{ type: 'numbered_list', items: order.map((t, i) => ({ id: `i${i}`, text: t })) }];
+    expect(checkContentPreserved(steps(['Rjúfa rafmagn', 'Hefja niðurrif']), steps(['Hefja niðurrif', 'Rjúfa rafmagn'])).preserved).toBe(false);
+  });
+
+  it('content moved under a different heading is caught', () => {
+    const doc = (a: string, b: string) => [
+      { type: 'heading', level: 1, text: 'Niðurrif' },
+      { type: 'paragraph', text: a },
+      { type: 'heading', level: 1, text: 'Rafmagn' },
+      { type: 'paragraph', text: b },
+    ];
+    expect(checkContentPreserved(doc('Asbest', 'Aðaltafla'), doc('Aðaltafla', 'Asbest')).preserved).toBe(false);
+  });
+
+  it('a link re-pointed at a different record is caught — the id IS the content', () => {
+    // The label renders live from the register, so a swapped id silently prints
+    // a different record in a formal document.
+    expect(isStructuralKey('entityId')).toBe(false);
+    expect(isStructuralKey('sourceId')).toBe(false);
+    expect(isStructuralKey('blockId')).toBe(true);
+    const link = (id: string) => [{ type: 'entity_reference', entityType: 'rfi', entityId: id }];
+    expect(checkContentPreserved(link('rfi-aaa'), link('rfi-bbb')).preserved).toBe(false);
+    expect(checkContentPreserved(link('rfi-aaa'), link('rfi-aaa')).preserved).toBe(true);
+  });
+
+  it('a link that appears out of nowhere is caught, even with no label to read', () => {
+    const before = [{ type: 'paragraph', text: 'Sjá nánar.' }];
+    const after = [{ type: 'paragraph', text: 'Sjá nánar.' }, { type: 'entity_reference', entityType: 'rfi', entityId: 'rfi-9999' }];
+    expect(checkContentPreserved(before, after).preserved).toBe(false);
+  });
+
+  it('reading a body string is representation, not a content change', () => {
+    // The baseline of a repair is often the RAW structure while the result is a
+    // reading of one — markdown, list markers, heading hashes and inline id
+    // markers are all things the reader removes, so both sides are reduced the
+    // same way. Without this the guard refused every honest conversion.
+    const raw = [{ heading: '1. Undirbúningur', content: '- **Rafmagnsrof**\n- Einangrun lagna' }];
+    const read = [
+      { id: 'h1', type: 'heading', level: 1, text: '1. Undirbúningur' },
+      { id: 'l1', type: 'bullet_list', items: [
+        { id: 'a', text: 'Rafmagnsrof', checked: false },
+        { id: 'b', text: 'Einangrun lagna', checked: false },
+      ] },
+    ];
+    expect(checkContentPreserved(raw, read).preserved).toBe(true);
+  });
+
+  it('an inline id marker lands where the lifted link lands', () => {
+    const raw = [{ text: 'Sjá [id:rfi-7] nánar' }];
+    const read = [
+      { id: 'p1', type: 'paragraph', text: 'Sjá nánar' },
+      { id: 'l1', type: 'entity_reference', entityType: 'rfi', entityId: 'rfi-7' },
+    ];
+    expect(checkContentPreserved(raw, read).preserved).toBe(true);
+  });
+
+  it('a comparison that could not be completed is a REFUSAL, never a pass', () => {
+    // The walk is bounded; a structure past the bound would otherwise be free to
+    // change anything past it and still report "preserved".
+    const huge = Array.from({ length: 30_000 }, (_, i) => ({ text: `lína ${i}` }));
+    const verdict = checkContentPreserved(huge, huge);
+    expect(verdict.preserved).toBe(false);
+    expect(verdict.truncated).toBe(true);
+    let deep: any = { text: 'botn' };
+    for (let i = 0; i < 40; i++) deep = { child: deep };
+    expect(checkContentPreserved(deep, deep).truncated).toBe(true);
+  });
+});
+
 describe('a JSON-Patch-addressed edit is read deterministically', () => {
   // Captured LIVE in the 3.70.0 compatibility run: Gemini answered "Notaðu
   // þessar nýju vettvangsnótur til að uppfæra áætlunina" with
@@ -278,6 +412,17 @@ describe('shape telemetry is bounded and content-free', () => {
     expect(keys).toContain('beta');
     expect(keys).toContain('gamma');
     expect(keys.join(',')).not.toContain('secret');
+  });
+
+  it('a key that is document TEXT is not recorded (3.70.1)', () => {
+    // A model can key an object by its content — `{"1. Undirbúningur": [...]}`
+    // is a plausible way to write a plan — and that key is a heading. Only
+    // identifier-shaped names are model vocabulary.
+    const keys = shapeKeysOf({ sections: { '1. Undirbúningur á vinnusvæði': { text: 'x' }, 'Jón Jónsson': 1 } });
+    expect(keys).toContain('sections');
+    expect(keys).toContain('text');
+    expect(keys.join('|')).not.toContain('Undirbúningur');
+    expect(keys.join('|')).not.toContain('Jón');
   });
 
   it('an oversized or deep structure cannot hang the walk', () => {
