@@ -113,17 +113,32 @@ const MAX_EVIDENCE_CHARS = 400;
  * boundaries are avoided in favour of plain substring matching on stems, because
  * Icelandic inflects and compounds freely and `\b` is ASCII-only anyway (the
  * lesson `detectRAGQuery` and `inboxWatcher` each learned).
+ *
+ * Phase 3B widened this list with the phrasings the Phase 3 review found
+ * missing (`kemur til greina`, `reynum að`, `gæti verið`, the conditional and
+ * lack-of-confirmation forms), each with the bounded grammatical variants the
+ * corpus names — plus one bounded NEGATION rule, because the inversion of a
+ * hedge is not the hedge: `kemur ekki til greina` and `reynum ekki að` are firm
+ * statements. `gæti ekki verið` is the deliberate exception: there the negation
+ * belongs to the COMPLEMENT, and the modality still hedges. The one removal is
+ * `var að`, which fired on ordinary past-tense constructions
+ * (`samþykkt var að opna…`) and was caught as a false tentative by the corpus;
+ * the surviving list is all and only what a sentence-level rule can back.
  */
 const HEDGE_MARKERS: readonly string[] = [
   // Icelandic
   'stefn',        // stefnum á, stefnt að
-  'ætla',         // ætlum að, áætlað
+  'ætla',         // ætla, ætlað
+  'ætla að',      // ætlum að, ætlar að (the person forms the bare stem missed)
+  'ætlum að',
+  'ætlar að',
   'likleg',       // líklega, líklegt
   'líkleg',
   'ætti',         // ætti að vera
   'kann að',
   'kannski',
-  'vonan',        // vonandi, vonast til
+  'vonan',        // vonandi
+  'vonast',       // vonast til, vonast er til
   'að því gefnu',
   'gefn',
   'ef allt gengur',
@@ -133,10 +148,27 @@ const HEDGE_MARKERS: readonly string[] = [
   'virðist',
   'hugsan',
   'mögulega',
-  'kannski',
   'timabund',     // tímabundið
   'hafi verið',
-  'var að',
+  // Phase 3B — the L1 gap and its bounded variants
+  'til greina',   // kemur/koma/komi/kæmi til greina (the negation is removed first)
+  'reynum að',
+  'reyna að',
+  'reynir að',
+  'reyni að',
+  'reynt að',
+  'reynt verður að',
+  'gæti',         // gæti, gætir
+  'gætu',         // gætu, gætum
+  // Phase 3B — conditional / lack-of-confirmation forms
+  'ef samþykki',
+  'fer eftir',
+  'óljós',
+  'óstaðfest',
+  'ekki staðfest',
+  'ekki verið staðfest',
+  'liggur ekki fyrir',
+  'ekki liggur fyrir',
   // English
   'expect',
   'hope',
@@ -167,14 +199,40 @@ const HEDGE_MARKERS: readonly string[] = [
 ];
 
 /**
- * Does this excerpt hedge? Case-insensitive, accent-insensitive on the ASCII
- * letters only — the Icelandic forms above are listed with their accents, so
- * matching is on the literal text as written.
+ * Hedges whose meaning survives a GAP of a few words — the bounded shapes of
+ * "not confirmed".
+ *
+ * `ekki` immediately before `staðfest` covers `ekki staðfest`; the ordinary
+ * Icelandic phrasing puts the auxiliary in between (`ekki hefur verið
+ * staðfest`, `ekki var staðfest`), which a plain substring cannot see. The gap
+ * is bounded at three words and cannot cross sentence punctuation, and it only
+ * ever recognises a LACK of confirmation — an affirmative sentence says
+ * `hefur verið staðfest` and has no `ekki` for it to find.
+ */
+const HEDGE_PATTERNS: readonly RegExp[] = [/\bekki(?:\s+\p{L}+){0,3}\s+staðfest/u];
+
+/**
+ * Forms that LOOK like a hedge marker but mean its opposite, removed before the
+ * scan so they can never fire it. Bounded to the one inversion the review's
+ * brief names and the corpus tests; the replacement keeps the words (as one
+ * string) so the neighbouring text is untouched.
+ */
+const NEGATED_HEDGE_FORMS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bekki\s+til\s+greina/gu, 'ekki tilgreina'],
+];
+
+/**
+ * Does this excerpt hedge? Case-insensitive. The Icelandic forms above are
+ * listed with their accents, so matching is on the literal text as written.
  */
 export function containsHedging(text: string): boolean {
-  const haystack = String(text ?? '').toLowerCase();
+  let haystack = String(text ?? '').toLowerCase();
   if (!haystack) return false;
-  return HEDGE_MARKERS.some((marker) => haystack.includes(marker));
+  for (const [pattern, replacement] of NEGATED_HEDGE_FORMS) {
+    haystack = haystack.replace(pattern, replacement);
+  }
+  if (HEDGE_MARKERS.some((marker) => haystack.includes(marker))) return true;
+  return HEDGE_PATTERNS.some((pattern) => pattern.test(haystack));
 }
 
 

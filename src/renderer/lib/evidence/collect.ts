@@ -280,10 +280,15 @@ function communicationCandidate(
 
   // What the model reads: when a message hedges, the VERBATIM hedged sentence is
   // what must survive — a summary normalises "við stefnum á" into "stefnir á",
-  // which is the same fact with the uncertainty quietly laundered out. For a
+  // which is the same fact with the uncertainty quietly laundered out. The
+  // validated finding's own quote is the best carrier; when no finding quoted
+  // the hedge (or the analysis was never run), the message's OWN hedged excerpt
+  // is next — Phase 3B: without it, a message whose summary lost the hedge
+  // rendered the summary and the qualifier arrived without its words. For a
   // plain message the validated summary is the compact, correct representation.
   const hedgeQuote = hedged ? findings.find((f) => f.evidence && containsHedging(f.evidence))?.evidence : '';
-  const bodyText = clip(hedgeQuote || analysis?.summary || excerpt, 300);
+  const hedgeExcerpt = hedged && excerpt && containsHedging(excerpt) ? excerpt : '';
+  const bodyText = clip(hedgeQuote || hedgeExcerpt || analysis?.summary || excerpt, 300);
 
   const note = anchorFinding
     ? ` about ${anchorFinding.entityLabel ?? anchorFinding.entityId} [${anchorFinding.relation ?? 'related'}]: "${clip(
