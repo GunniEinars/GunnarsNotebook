@@ -69,11 +69,17 @@ function profileIdOf(profile: BuildEvidenceInput['profile']): EvidenceProfileId 
 export async function buildEvidenceBundle(input: BuildEvidenceInput): Promise<EvidenceBundle> {
   const profileId = profileIdOf(input.profile);
   const now = input.now ?? Date.now();
+  // Project isolation, at the one boundary every caller crosses. A named row
+  // that belongs to a DIFFERENT project is not this project's evidence and is
+  // not this project's anchor either — see `EvidenceTarget.projectId`.
+  const explicitTargets = (input.explicitTargets ?? []).filter(
+    (target) => !target.projectId || target.projectId === input.projectId
+  );
   const query: EvidenceQuery = {
     projectId: input.projectId,
     profile: profileId,
     requestText: input.requestText,
-    explicitTargets: input.explicitTargets ?? [],
+    explicitTargets,
     now,
     maxChars: input.maxChars,
     mode: input.mode,

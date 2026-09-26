@@ -159,6 +159,15 @@ const DURABLE_NOUN_PATTERNS: RegExp[] = [
   // `create_artifact`. The document noun must be recognised for the turn to be
   // a document turn at all.
   /(?<!\p{L})áhættuyfirfer\p{L}*/iu,
+  // And the third spelling of the same document, left behind by that fix:
+  // "áhættuskýrsla". Found by the independent review — `Búðu til
+  // áhættuskýrslu.` routed to `create_canonical_records` and
+  // `Uppfærðu áhættuskýrsluna.` to `update_canonical_records`, so a request to
+  // write or edit a DOCUMENT authorised writing RISK ROWS, while the English
+  // "risk report" already routed to a document. `-skýrsla` is already a
+  // document word here (`vikuskýrsl`, `stöðuskýrsl`); this is the same noun
+  // with the register's word in front of it, not a new class of phrase.
+  /(?<!\p{L})áhættuskýrsl\p{L}*/iu,
   /\brisk\s+reviews?\b/i,
   /(?<!\p{L})(?:vikuskýrsl|stöðuskýrsl)\p{L}*/iu,
   /\bweekly\s+reports?\b/i,
@@ -189,7 +198,12 @@ const TYPE_PATTERNS: Array<{ type: ArtifactType; pattern: RegExp }> = [
   { type: 'execution_plan', pattern: /\bwork\s*plans?\b/i },
   { type: 'risk_review', pattern: /(?<!\p{L})áhættugreining\p{L}*/iu },
   { type: 'risk_review', pattern: /(?<!\p{L})áhættuyfirfer\p{L}*/iu },
+  { type: 'risk_review', pattern: /(?<!\p{L})áhættuskýrsl\p{L}*/iu },
   { type: 'risk_review', pattern: /\brisk\s+reviews?\b/i },
+  // The English sibling produced a document already, but an unrecognised type
+  // — a "risk report" is a risk review, and the profile that grounds it is the
+  // one that puts risks and uncertainty first.
+  { type: 'risk_review', pattern: /\brisk\s+reports?\b/i },
   { type: 'decision_summary', pattern: /\bdecision\s+summary\b/i },
   { type: 'decision_summary', pattern: /(?<!\p{L})ákvarðana?samantekt\p{L}*/iu },
   { type: 'decision_summary', pattern: /\bdecisions?\s+(?:summary|log)\b/i },

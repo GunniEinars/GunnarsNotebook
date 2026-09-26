@@ -236,6 +236,36 @@ export function matchedTokens(matcher: TextMatcher, probe: string): string[] {
   return out;
 }
 
+/**
+ * The same matches, WITH the rule each one fired on — because the kinds are
+ * not equally strong evidence and a caller that cannot tell them apart has to
+ * treat a compound join as if it were a shared word.
+ *
+ * A compound join is a five-character window at an arbitrary position inside a
+ * longer token, so it finds the real Icelandic pairs (`lyftugryfju`/`gryfjuna`)
+ * and also the ones that merely share a very common head: `starfsmaður`/
+ * `maðurinn`, `undirstöður`/`stöðuna`, `framleiðslu`/`leiðslur`. Measured on a
+ * realistic request ("undirstöður og framleiðslu"), two of the three rows
+ * selected were joins of that second kind. The join is worth keeping — it is
+ * what makes the lift-pit case work — but it is corroboration, not a reason on
+ * its own, and only a caller holding the kinds can enforce that.
+ */
+export function matchedTokenKinds(
+  matcher: TextMatcher,
+  probe: string
+): Array<{ token: string; kind: 'exact' | 'stem' | 'compound' }> {
+  const out: Array<{ token: string; kind: 'exact' | 'stem' | 'compound' }> = [];
+  const seen = new Set<string>();
+  for (const token of tokenize(probe)) {
+    if (seen.has(token)) continue;
+    const kind = tokenMatchKind(matcher, token);
+    if (!kind) continue;
+    seen.add(token);
+    out.push({ token, kind });
+  }
+  return out;
+}
+
 /** The scored signals, in the order they are considered. */
 export const CANDIDATE_SIGNAL_WEIGHTS = {
   /** The entity's reference number or code appears verbatim in the message. */

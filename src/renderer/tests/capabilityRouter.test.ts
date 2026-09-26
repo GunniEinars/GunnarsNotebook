@@ -127,6 +127,36 @@ describe('creation versus editing', () => {
     expect(route('Uppfærðu áhættuyfirferðina.').target).toBe('edit_artifact');
     expect(route('Búðu til ítarlega áhættuyfirferð fyrir verkefnið.').target).toBe('create_artifact');
   });
+
+  it('"áhættuskýrsla" is the same document under its third name', () => {
+    // The independent review of 3.72.0 found the sibling noun left behind by
+    // the fix above: `Búðu til áhættuskýrslu.` routed to
+    // `create_canonical_records` and `Uppfærðu áhættuskýrsluna.` to
+    // `update_canonical_records`, so a request to write or EDIT a document
+    // authorised writing risk ROWS — while the English "risk report" already
+    // produced a document. `-skýrsla` is already a document word here
+    // (`vikuskýrsl`, `stöðuskýrsl`); this is that noun with the register's
+    // word in front of it.
+    const created = route('Búðu til áhættuskýrslu.');
+    expect(created.target).toBe('create_artifact');
+    expect(created.artifact?.type).toBe('risk_review');
+    expect(envelopeHintFor(created).canonicalAsks ?? []).toEqual([]);
+    expect(route('Gerðu áhættuskýrslu fyrir verkefnið.').target).toBe('create_artifact');
+    expect(route('Uppfærðu áhættuskýrsluna.').target).toBe('edit_artifact');
+    // The English sibling now names its type rather than falling through.
+    expect(route('Build a risk report for the project.').artifact?.type).toBe('risk_review');
+  });
+
+  it('and the fix is not over-broadened: a register verb is still a register write', () => {
+    // The whole risk of teaching the router a new noun is that it swallows the
+    // canonical requests the register word belongs to.
+    expect(route('Uppfærðu áhættuna um gólfþol.').target).toBe('update_canonical_records');
+    expect(route('Bættu við áhættu vegna gólfþols.').target).toBe('create_canonical_records');
+    expect(route('Stofnaðu áhættu vegna gólfþols.').target).toBe('create_canonical_records');
+    expect(route('Skráðu áhættu vegna gólfþols.').target).toBe('create_canonical_records');
+    expect(route('Hverjar eru helstu áhætturnar?').target).toBe('answer_in_chat');
+    expect(route('Segðu mér hverjar helstu áhætturnar eru.').target).toBe('answer_in_chat');
+  });
 });
 
 describe('restraint — what must NOT route to an artifact', () => {

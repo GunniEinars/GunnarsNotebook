@@ -145,6 +145,19 @@ export interface EvidenceTarget {
   /** `RFI-031` as the register shows it, when the register has a reference. */
   reference?: string;
   label?: string;
+  /**
+   * The row's OWN project, when the resolver knew it.
+   *
+   * `preflightEntities` resolves a reference across every project, so on a
+   * project A page "RFI-031" can resolve to a row of project B when only B
+   * holds one. That row is not project A's evidence, and its words must not
+   * anchor project A's ranking either: an independent-review probe showed a
+   * foreign anchor re-scoring this project's rows and walking this project's
+   * ledger with another project's subject. A target whose project is known and
+   * different is dropped before collection — the bundle's own project is the
+   * only scope there is.
+   */
+  projectId?: string;
 }
 
 /** Everything the selector needs to know about the turn. */

@@ -153,7 +153,7 @@ export const EVIDENCE_PROFILES: Record<EvidenceProfileId, EvidenceProfile> = {
 
   weekly_report: {
     id: 'weekly_report',
-    order: ['task', 'risk', 'rfi', 'deliverable', 'communication', 'meeting_minutes', 'event', 'document'],
+    order: ['task', 'risk', 'rfi', 'deliverable', 'open_loop', 'communication', 'meeting_minutes', 'event', 'document'],
     types: Object.fromEntries([
       // The weekly report is the ONE profile where recency decides most of the
       // order: "what changed this week" is the question.
@@ -161,6 +161,12 @@ export const EVIDENCE_PROFILES: Record<EvidenceProfileId, EvidenceProfile> = {
       policy('risk', 9, 1, 8),
       policy('rfi', 9, 1, 10),
       policy('deliverable', 8, 1, 8),
+      // Unresolved items belong in a weekly report — "what is still owed" is
+      // half of what the reader is looking for. This profile was the only one
+      // of the eleven that did not name `open_loop` at all, so the type was
+      // never even COLLECTED for a weekly report and the corpus's own
+      // `l-decision` label was structurally unreachable rather than outranked.
+      policy('open_loop', 8, 1, 6),
       policy('communication', 7, 1, 6),
       policy('meeting_minutes', 7, 0, 4),
       policy('event', 5, 0, 5),

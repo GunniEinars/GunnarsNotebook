@@ -30,6 +30,7 @@ vi.mock('../lib/tauriAdapter', async () => {
 const { buildEvidenceBundle, summarizeEvidenceDiagnostics } = await import('../lib/evidence');
 const { anchorSearchTerms } = await import('../lib/evidence/collect');
 const { provenanceTypeFor } = await import('../lib/evidence/selection');
+const { EVIDENCE_SOURCE_TYPES } = await import('../lib/evidence/types');
 const { buildTextMatcher, tokenMatchKind } = await import('../lib/communications/candidateRanking');
 
 const ID_MARKER = /\[id:([^\]]+)\]/g;
@@ -186,17 +187,19 @@ describe('provenance is what was supplied', () => {
     expect(match, 'ARTIFACT_ENTITY_TYPES must be findable in artifacts.rs').not.toBeNull();
     const vocabulary = new Set([...match![1].matchAll(/"([^"]+)"/g)].map((m) => m[1]));
     expect(vocabulary.size).toBeGreaterThan(10);
-    const manifestTypes = [
-      'task',
-      'risk',
-      'rfi',
-      'deliverable',
-      'event',
-      'meeting_minutes',
-      'communication',
-      'document',
-      'project',
-    ];
+    // DERIVED from the selector's own vocabulary, not retyped: a source type
+    // added to `EVIDENCE_SOURCE_TYPES` and made manifest-eligible has to be a
+    // type Rust accepts, or the artifact write refuses at run time with
+    // "source manifest entry N names an unknown source type" — which is how
+    // `meeting_minutes` was caught, by a native run rather than a fixture.
+    // Two types are deliberately NEVER provenance and are named here so the
+    // exemption is a decision rather than an omission: an open loop is
+    // assistant memory and `material` is the user's own paste.
+    const NEVER_A_SOURCE: readonly string[] = ['open_loop', 'material'];
+    const manifestTypes: string[] = EVIDENCE_SOURCE_TYPES.filter((type) => !NEVER_A_SOURCE.includes(type));
+    // Plus the one type the adapter adds around the selector.
+    manifestTypes.push('project');
+    expect(manifestTypes).toContain('communication');
     for (const type of manifestTypes) {
       const mapped = provenanceTypeFor(type as Parameters<typeof provenanceTypeFor>[0]);
       expect(vocabulary.has(mapped), `${type} → ${mapped} must be a known Rust entity type`).toBe(true);

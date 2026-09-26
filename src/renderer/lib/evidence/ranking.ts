@@ -35,7 +35,7 @@
  * provenance checkable.
  */
 
-import { buildTextMatcher, matchedTokens, contentTokens } from '../communications/candidateRanking';
+import { buildTextMatcher, matchedTokens, matchedTokenKinds, contentTokens } from '../communications/candidateRanking';
 import type { TextMatcher } from '../communications/candidateRanking';
 import { profileOf, orderedTypes } from './profiles';
 import type {
@@ -91,12 +91,22 @@ function isDistinctiveFactory(candidates: EvidenceCandidate[]) {
   };
 }
 
-/** The prompt-facing name of a candidate — the label reasons and lines use. */
+/**
+ * The prompt-facing name of a candidate — the label the reasons, the rendered
+ * lines, the PERSISTED manifest entry and the diagnostics line all use.
+ *
+ * Whitespace is collapsed and the label is bounded for the same reason
+ * `selection.label` does it: a title is untrusted text, and this one reaches a
+ * stored `source_manifest` row as well as the bundle, so a newline in it would
+ * forge structure in two places at once.
+ */
 export function candidateLabel(candidate: Pick<EvidenceCandidate, 'reference' | 'title'>): string {
-  const reference = String(candidate.reference ?? '').trim();
-  const title = String(candidate.title ?? '').trim();
-  if (reference && title && reference !== title) return `${reference} — ${title}`;
-  return reference || title || '(untitled)';
+  const flat = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim();
+  const reference = flat(candidate.reference);
+  const title = flat(candidate.title);
+  const full = reference && title && reference !== title ? `${reference} — ${title}` : reference || title;
+  if (!full) return '(untitled)';
+  return full.length > 200 ? `${full.slice(0, 199)}…` : full;
 }
 
 function recencyBonus(
@@ -207,15 +217,33 @@ export function rankEvidence(
     }
 
     // ── 3. Semantic relevance to the request ───────────────────────────────
+    //
+    // A COMPOUND join is corroboration, not a reason on its own. The join rule
+    // is a five-character window inside a longer word, so it finds the real
+    // pairs (`lyftugryfju`/`gryfjuna`) and also the ones sharing only a very
+    // common Icelandic head — `undirstöður`/`stöðuna`, `framleiðslu`/
+    // `leiðslur`, `starfsmaður`/`maðurinn`. On the measured request
+    // "undirstöður og framleiðslu" two of the three rows admitted were joins
+    // of that second kind, each on a SINGLE token. So a join scores at the
+    // ordinary-word rate, never the distinctive rate, and one join alone does
+    // not create the "shares …" reason that admits a row into a bundle.
     if (requestMatcher) {
-      const shared = [...new Set(matchedTokens(requestMatcher, `${candidate.title} ${candidate.reference ?? ''} ${candidate.text}`))];
-      for (const token of shared) {
-        const distinctive = isDistinctive(token);
+      const matches = matchedTokenKinds(
+        requestMatcher,
+        `${candidate.title} ${candidate.reference ?? ''} ${candidate.text}`
+      );
+      let solidMatches = 0;
+      let compoundMatches = 0;
+      for (const { token, kind } of matches) {
+        if (kind === 'compound') compoundMatches += 1;
+        else solidMatches += 1;
+        const distinctive = kind !== 'compound' && isDistinctive(token);
         const base = distinctive ? EVIDENCE_WEIGHTS.requestTokenDistinctive : EVIDENCE_WEIGHTS.requestTokenCommon;
         score += Math.max(1, Math.round(base * weightScale));
       }
-      if (shared.length > 0 && !explicitlyNamed) {
-        reasons.push(`shares ${shared.slice(0, 3).map((t) => `"${t}"`).join(', ')}`);
+      const admissible = solidMatches > 0 || compoundMatches >= 2;
+      if (admissible && !explicitlyNamed) {
+        reasons.push(`shares ${matches.slice(0, 3).map((m) => `"${m.token}"`).join(', ')}`);
       }
     }
 

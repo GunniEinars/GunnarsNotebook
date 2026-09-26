@@ -1550,6 +1550,10 @@ export class AgentController {
             entityId: r.id,
             reference: r.reference,
             label: r.label,
+            // The row's OWN project. Preflight resolves a reference across
+            // EVERY project, so a row that belongs elsewhere must not become
+            // this project's evidence or its anchor; the selector drops it.
+            projectId: r.projectId,
           })),
         });
         if (grounding.text.trim()) {
@@ -1594,7 +1598,11 @@ export class AgentController {
         namedProject.kind === 'trusted'
           ? namedProject.projectId
           : namedProject.kind === 'none'
-            ? projectId
+            ? // The open route first; failing that, the named row's own project
+              // — which is the case the resolver's `projectId` was added for:
+              // "Farðu yfir RFI-031 …" typed in GLOBAL chat has no route
+              // project, and without this the focused bundle never ran at all.
+              (projectId ?? resolvedTargets.find((r) => r.projectId)?.projectId)
             : // A read may scope by the row the user named even when a project
               // name was ambiguous — this is retrieval, never a write, and the
               // write path still refuses the ambiguity itself.
@@ -1610,6 +1618,8 @@ export class AgentController {
               entityId: r.id,
               reference: r.reference,
               label: r.label,
+              // Scope, never authority — and never ANOTHER project's row.
+              projectId: r.projectId,
             })),
             maxChars: useCloud ? EVIDENCE_BUDGETS.focusedCloud : EVIDENCE_BUDGETS.focusedLocal,
             mode: useCloud ? 'cloud' : 'local',

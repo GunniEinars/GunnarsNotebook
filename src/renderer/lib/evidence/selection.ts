@@ -25,7 +25,7 @@
  */
 
 import { isCompletedTask } from '../taskStatus';
-import { profileOf } from './profiles';
+import { DEFAULT_SECTION_TITLES, profileOf } from './profiles';
 import { candidateLabel, type RankedEvidence } from './ranking';
 import type {
   EvidenceBundle,
@@ -36,6 +36,11 @@ import type {
   EvidenceSection,
   EvidenceSourceType,
 } from './types';
+
+/** The `## ` a section heading opens with. */
+const HEADER_PREFIX_CHARS = 3;
+/** The suffix a capped section heading carries. */
+const CAPPED_SUFFIX = " (more exist — this list is capped)";
 
 /** Hard bound on explicitly named rows, so a pasted list cannot blow the budget. */
 export const MAX_EXPLICIT_ROWS = 10;
@@ -56,9 +61,26 @@ function clip(value: unknown, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-function label(value: unknown, fallback = ''): string {
-  const text = String(value ?? '').trim();
-  return text || fallback;
+/**
+ * One field of a row, rendered into ONE line.
+ *
+ * The whitespace collapse is not cosmetic. Every line of this bundle is a
+ * structural unit: `## <title>` opens a section, `- ` opens a row, and
+ * `## Could not be read` states that a source failed. A register field is
+ * UNTRUSTED text — an email subject and a sender name arrive from outside the
+ * organisation, and a task title can be written by a paste or by a model — so a
+ * newline inside one forges bundle structure. An independent-review probe
+ * produced three forged headings from one task title and one email subject,
+ * including a fake "Could not be read" and a fake project preamble. `clip()`
+ * already collapsed whitespace for the long fields; this is the same rule for
+ * the short ones, and the bound stops one title taking a section's budget.
+ */
+function label(value: unknown, fallback = '', max = 200): string {
+  const text = String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text) return fallback;
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 /** ISO day for the MODEL — machine-readable, sortable, unambiguous. */
@@ -180,7 +202,31 @@ export function provenanceTypeFor(type: EvidenceSourceType): string {
   return PROVENANCE_SOURCE_TYPE[type] ?? type;
 }
 
-/** A one-line marker for a type that had candidates but lost the budget. */
+/**
+ * The marker for a type the BUDGET pushed out — and only that.
+ *
+ * It used to be printed whenever a profile-named type rendered nothing, always
+ * blaming the budget, and an independent-review probe caught it over a bundle
+ * using 1,958 of 9,000 characters: the rows had simply not earned a place.
+ * Telling the model the budget ran out when it did not is the same class of lie
+ * as an empty register that reads as a failed read.
+ *
+ * The fix is not a better sentence, it is the contract's own scope. §10 asks
+ * for this statement in exactly one case — "if a whole type is omitted for
+ * budget the bundle says so" — and the relevance case is not that. A type whose
+ * rows no signal selected is not missing evidence; it is a register with
+ * nothing to say about this request, which is what the bundle already conveys
+ * by not listing it. The distinction is kept where it belongs, in
+ * `diagnostics.omittedTypes`, which is developer-facing and already records it.
+ *
+ * Measured, and the reason this is not a wording choice: with every other fix
+ * in place, rewording this one line — 5 characters — flipped the live
+ * risk-review turn from "document created" to Phase 1 refusing the model's
+ * structure, reproducibly (3 runs failed on the reworded line, and a build that
+ * differed from 3.72.0 ONLY in this line passed 17/17). App-written prompt
+ * prose is load-bearing on a small model; a review corrects a false statement,
+ * it does not re-tune the prompt.
+ */
 function omittedMarker(type: EvidenceSourceType, profile: EvidenceProfile, requested: number): string {
   const title = profile.types[type]?.sectionTitle ?? type;
   return `## ${title}\n(omitted — the context budget was reached; ${requested} item(s) exist)`;
@@ -213,24 +259,51 @@ const NAMED_SECTION_TITLES: Partial<Record<EvidenceSourceType, string>> = {
 function planAdmission(
   ranked: RankedEvidence[],
   profile: EvidenceProfile,
-  query: EvidenceQuery
-): { admitted: Map<EvidenceSourceType, RankedEvidence[]>; explicitCount: number } {
+  query: EvidenceQuery,
+  lineOf: (candidate: RankedEvidence) => string
+): { admitted: Map<EvidenceSourceType, RankedEvidence[]>; explicitCount: number; usedChars: number } {
   const budget = Math.max(600, query.maxChars);
   const typeCap = Math.max(900, Math.round(budget * TYPE_BUDGET_SHARE));
   const explicitIds = new Set(query.explicitTargets.map((t) => t.entityId));
 
   const admitted = new Map<EvidenceSourceType, RankedEvidence[]>();
-  const lineChars = new Map<string, number>();
   const perTypeChars = new Map<EvidenceSourceType, number>();
   let used = 0;
   let explicitCount = 0;
+
+  /**
+   * What this candidate really costs: the line the renderer will produce, plus
+   * its newline, plus the section header the first row of a type opens.
+   *
+   * It was a flat 160 characters, from a `lineChars` map nothing ever wrote to,
+   * so the budget was arithmetic over a number unrelated to the bundle. Real
+   * lines run from ~90 characters (an event) to well over 1,500 (minutes with
+   * five decisions and five actions), and an independent-review probe on a
+   * production-shaped project rendered 15,827 characters against the declared
+   * 9,000 — 176 % — with nothing downstream to truncate it. Measuring the real
+   * line is what makes §10's "budget allocation, not budget growth" true.
+   */
+  const costOf = (candidate: RankedEvidence): number => {
+    if ((admitted.get(candidate.sourceType)?.length ?? 0) > 0) return lineOf(candidate).length + 1;
+    // The first row of a type also buys its heading, and the heading's widest
+    // form — a section can be renamed for a named row and can gain the "capped"
+    // suffix, neither of which is known until rendering. Charging the worst
+    // case is what keeps the rendered bundle inside the budget rather than
+    // ~4 % over it.
+    const policy = profile.types[candidate.sourceType];
+    const title = Math.max(
+      (policy?.sectionTitle ?? String(candidate.sourceType)).length,
+      (NAMED_SECTION_TITLES[candidate.sourceType] ?? '').length
+    );
+    return lineOf(candidate).length + 1 + HEADER_PREFIX_CHARS + title + CAPPED_SUFFIX.length + 1;
+  };
 
   const admit = (candidate: RankedEvidence, guaranteed: boolean): boolean => {
     const list = admitted.get(candidate.sourceType) ?? [];
     const policy = profile.types[candidate.sourceType];
     const maxRows = policy?.maxRows ?? 10;
     if (list.length >= maxRows) return false;
-    const length = lineChars.get(candidate.id) ?? 160;
+    const length = costOf(candidate);
     if (!guaranteed) {
       if (used + length > budget) return false;
       if ((perTypeChars.get(candidate.sourceType) ?? 0) + length > typeCap) return false;
@@ -249,16 +322,34 @@ function planAdmission(
     if (admit(candidate, true)) explicitCount += 1;
   }
 
-  // Pass 2 — reserved minimums, in profile order, so no type starves.
+  // Pass 2 — reserved minimums, so no type starves.
   //
-  // A tiny budget cannot afford eleven reservations; the floors scale down so
-  // the FIRST-named types keep their place and the rest compete. Above ~3,000
-  // characters every named type gets its floor.
+  // A tiny budget cannot afford eleven reservations. Which types keep their
+  // floor when the floors do not all fit is decided by the STRONGEST candidate
+  // each type has, not by the order the profile happens to declare them in:
+  // once the budget is measured honestly, declaration order spent a 1,200-char
+  // bundle on the first six types and left the Krones email — the one piece of
+  // correspondence the request was about — with nothing to be admitted with.
+  // Profile order still breaks ties, so the arrangement stays deterministic
+  // and the anti-starvation guarantee itself is unchanged.
   const reservedCap = budget >= 3000 ? Number.POSITIVE_INFINITY : Math.max(4, Math.floor(budget / 220));
   let reservedCount = 0;
-  for (const [type, policy] of Object.entries(profile.types) as Array<
+  const profileTypeOrder = new Map(
+    (Object.keys(profile.types) as EvidenceSourceType[]).map((type, index) => [type, index])
+  );
+  const bestScoreOfType = new Map<EvidenceSourceType, number>();
+  for (const candidate of ranked) {
+    const current = bestScoreOfType.get(candidate.sourceType);
+    if (current === undefined || candidate.score > current) bestScoreOfType.set(candidate.sourceType, candidate.score);
+  }
+  const reservationOrder = (Object.entries(profile.types) as Array<
     [EvidenceSourceType, NonNullable<EvidenceProfile['types'][EvidenceSourceType]>]
-  >) {
+  >).sort(
+    (a, b) =>
+      (bestScoreOfType.get(b[0]) ?? -1) - (bestScoreOfType.get(a[0]) ?? -1) ||
+      (profileTypeOrder.get(a[0]) ?? 0) - (profileTypeOrder.get(b[0]) ?? 0)
+  );
+  for (const [type, policy] of reservationOrder) {
     if (reservedCount >= reservedCap) break;
     const alreadyShown = new Set((admitted.get(type) ?? []).map((c) => c.id));
     // A reserved row is the best row of its type a SIGNAL selected — relevance,
@@ -295,7 +386,7 @@ function planAdmission(
     for (const candidate of ranked.slice(0, 5)) admit(candidate, false);
   }
 
-  return { admitted, explicitCount };
+  return { admitted, explicitCount, usedChars: used };
 }
 
 /**
@@ -306,7 +397,19 @@ function planAdmission(
 export function selectEvidence(input: SelectEvidenceInput): EvidenceBundle {
   const { ranked, profile, query, unavailable } = input;
   const explicitIds = new Set(query.explicitTargets.map((t) => t.entityId));
-  const { admitted } = planAdmission(ranked, profile, query);
+  // One render per candidate, shared between the budget plan and the output:
+  // the planner has to price the LINE it is buying, and rendering it twice
+  // would let the two drift.
+  const renderCache = new Map<string, string>();
+  const lineOf = (candidate: RankedEvidence): string => {
+    const cached = renderCache.get(candidate.id);
+    if (cached !== undefined) return cached;
+    const line = renderEvidenceLine(candidate);
+    renderCache.set(candidate.id, line);
+    return line;
+  };
+  const { admitted, usedChars: plannedChars } = planAdmission(ranked, profile, query, lineOf);
+  const budgetBound = plannedChars >= Math.max(600, query.maxChars) * 0.9;
   const truncatedSections: string[] = [];
   const omittedTypes: string[] = [];
   const explicitHits: string[] = [];
@@ -322,16 +425,28 @@ export function selectEvidence(input: SelectEvidenceInput): EvidenceBundle {
     return out;
   };
 
-  // Section order: profile order, with sections that contain an explicit
-  // target promoted to the front (stable within each group).
-  const order = Object.keys(profile.types) as EvidenceSourceType[];
+  // Section order: profile order, then any admitted type the profile does not
+  // name. Reading the order from the profile alone meant a candidate outside
+  // it — `material`, the user's own paste (§16) — could be admitted to the
+  // plan and then never rendered at all, spending budget on a section that
+  // does not exist; and `profile.types[type]!` would have thrown on the first
+  // such type that did reach the renderer.
+  const order = [
+    ...(Object.keys(profile.types) as EvidenceSourceType[]),
+    ...[...admitted.keys()].filter((type) => !profile.types[type]),
+  ];
   const sectionOf = (type: EvidenceSourceType, promoted: boolean): EvidenceSection | null => {
     const candidates = admitted.get(type);
     if (!candidates || candidates.length === 0) return null;
-    const policy = profile.types[type]!;
+    const policy = profile.types[type] ?? {
+      weight: 6,
+      minRows: 0,
+      maxRows: candidates.length,
+      sectionTitle: DEFAULT_SECTION_TITLES[type] ?? String(type),
+    };
     const totalOfType = ranked.filter((c) => c.sourceType === type).length;
     const lines = candidates.map((candidate) => {
-      const line = renderEvidenceLine(candidate);
+      const line = lineOf(candidate);
       if (candidate.inferredFlags?.length) inferredMarkers += 1;
       return line;
     });
@@ -362,16 +477,13 @@ export function selectEvidence(input: SelectEvidenceInput): EvidenceBundle {
   const manifest: EvidenceManifestEntry[] = [];
   const seen = new Set<string>();
   const at = query.now;
-  let used = 0;
 
   for (const { section } of sectionsWithIndex) {
     if (section.truncated) truncatedSections.push(section.key);
-    const header = `## ${section.title}${section.truncated ? ' (more exist — this list is capped)' : ''}`;
+    const header = `## ${section.title}${section.truncated ? CAPPED_SUFFIX : ''}`;
     lines.push(header);
-    used += header.length + 1;
     for (const line of section.lines) {
       lines.push(line);
-      used += line.length + 1;
     }
     for (const source of section.sources) {
       const key = `${source.sourceType}:${source.sourceId}`;
@@ -381,14 +493,17 @@ export function selectEvidence(input: SelectEvidenceInput): EvidenceBundle {
     }
   }
 
-  // A profile-named type with candidates that rendered nothing is stated, not
-  // silently absent — "nothing recorded" and "left out" must stay distinct.
+  // A type the BUDGET pushed out is stated in the bundle, so "nothing recorded"
+  // and "left out for space" stay distinct (§10). A type whose rows no signal
+  // selected is recorded in the diagnostics only — it is a register with nothing
+  // to say about this request, and claiming the budget ran out is a false
+  // statement in a live prompt (see `omittedMarker`).
   for (const type of order) {
     const totalOfType = ranked.filter((c) => c.sourceType === type).length;
     const shown = admitted.get(type)?.length ?? 0;
     if (totalOfType > 0 && shown === 0) {
       omittedTypes.push(type);
-      lines.push(omittedMarker(type, profile, totalOfType));
+      if (budgetBound) lines.push(omittedMarker(type, profile, totalOfType));
     }
   }
 
@@ -396,18 +511,39 @@ export function selectEvidence(input: SelectEvidenceInput): EvidenceBundle {
     lines.push(`## Could not be read\n- ${unavailable.join(', ')}`);
   }
 
+  /**
+   * What a diagnostic line may say about a row: its human REFERENCE where the
+   * register has one, and otherwise its type and a counter.
+   *
+   * These strings go to the in-app log. §18 of the acceptance contract allows
+   * counts, type keys, budget figures and human references — "no message
+   * bodies, no prompts, no secrets, no project content beyond human
+   * references" — and the full candidate label is project content: measured,
+   * the line carried an external email's SUBJECT ("RE: M-hús, brunahólfun í
+   * kjallara") and an open loop's whole summary sentence naming an outside
+   * company. A reference identifies the row without quoting the project.
+   */
+  const typeCounter = new Map<EvidenceSourceType, number>();
+  const diagnosticLabel = (candidate: RankedEvidence): string => {
+    const reference = String(candidate.reference ?? '').replace(/\s+/g, ' ').trim();
+    if (reference) return reference.slice(0, 40);
+    const n = (typeCounter.get(candidate.sourceType) ?? 0) + 1;
+    typeCounter.set(candidate.sourceType, n);
+    return `${candidate.sourceType} #${n}`;
+  };
   for (const candidate of ranked) {
     if (!explicitIds.has(candidate.id)) continue;
-    const already = explicitHits.includes(candidateLabel(candidate));
-    if (!already) explicitHits.push(candidateLabel(candidate));
+    const text = diagnosticLabel(candidate);
+    if (!explicitHits.includes(text)) explicitHits.push(text);
   }
   for (const candidate of ranked) {
     if (!candidate.anchorRelated) continue;
-    const labelText = candidateLabel(candidate);
-    if (!anchorHits.includes(labelText)) anchorHits.push(labelText);
+    const text = diagnosticLabel(candidate);
+    if (!anchorHits.includes(text)) anchorHits.push(text);
   }
 
   const selectedTotal = [...admitted.values()].reduce((sum, list) => sum + list.length, 0);
+  const text = lines.join('\n');
   const diagnostics: EvidenceDiagnostics = {
     profile: profile.id,
     candidates: counts(ranked, 'sourceType'),
@@ -415,7 +551,10 @@ export function selectEvidence(input: SelectEvidenceInput): EvidenceBundle {
     candidateTotal: ranked.length,
     selectedTotal,
     budgetChars: Math.max(600, query.maxChars),
-    usedChars: used,
+    // The size of what was actually produced, not a running estimate: the
+    // omission markers and the "could not be read" line are part of the bundle
+    // the model pays for, and `used` counted neither.
+    usedChars: text.length,
     truncatedSections,
     omittedTypes,
     explicitHits,
@@ -425,7 +564,7 @@ export function selectEvidence(input: SelectEvidenceInput): EvidenceBundle {
   };
 
   return {
-    text: lines.join('\n'),
+    text,
     manifest,
     sections: sectionsWithIndex.map((x) => x.section),
     unavailable,

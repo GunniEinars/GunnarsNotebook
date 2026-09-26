@@ -23,6 +23,7 @@ import type { Communication } from '../bindings';
 import { parseStoredAnalysis, type StoredAnalysis } from '../communications/types';
 import { containsHedging } from '../communications/findings';
 import { buildTextMatcher, contentTokens, matchedTokens } from '../communications/candidateRanking';
+import type { TextMatcher } from '../communications/candidateRanking';
 import { THREAD_LINK_TYPE, THREAD_ENTITY_RELATION, threadIdentity } from '../communications/threadEntityMemory';
 import { isOpenTask, isCompletedTask, isOverdueTask } from '../taskStatus';
 import { isOpenRisk } from '../riskStatus';
@@ -100,6 +101,65 @@ function rowInProject(row: Record<string, any>, projectId: string): boolean {
 function clip(value: unknown, max: number): string {
   const text = String(value ?? '').replace(/\s+/g, ' ').trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/**
+ * Cap a register AFTER the rows have been filtered, and keep the rows the
+ * request could be about.
+ *
+ * The caps used to be applied to the raw command result, before the project
+ * lock and before the open/terminal filter — and `task_list` is
+ * `ORDER BY sort_order ASC`, which is creation order. So on a long-running
+ * project the first 80 rows are the OLDEST, which is where the finished work
+ * is. An independent-review probe seeded 120 completed tasks followed by 380
+ * open ones whose titles matched the request word for word, and the bundle
+ * contained ZERO tasks, no task section, and no statement that any existed:
+ * the register was silently invisible to the work product built from it.
+ *
+ * Filtering first fixes the silence. Keeping the rows the request or the
+ * anchor actually mentions fixes WHICH rows survive when a register is still
+ * larger than the cap — the same lexical matcher the document collector
+ * already uses, in stable command order within each group, so the result stays
+ * deterministic and no ranking rule is duplicated here.
+ */
+function capEligible<T>(
+  rows: T[],
+  cap: number,
+  textOf: (row: T) => string,
+  matcher: TextMatcher | null
+): T[] {
+  if (rows.length <= cap) return rows;
+  if (!matcher) return rows.slice(0, cap);
+  const matched: T[] = [];
+  const rest: T[] = [];
+  for (const row of rows) {
+    if (matched.length >= cap) break;
+    (matchedTokens(matcher, textOf(row)).length > 0 ? matched : rest).push(row);
+  }
+  return [...matched, ...rest].slice(0, cap);
+}
+
+/**
+ * Drawing and register codes written in a request: `A-402`, `K-201`, `RFI-031`,
+ * `AF-102`. One to four letters, an optional separator, two to five digits.
+ *
+ * Matched as WRITTEN rather than through the tokenizer, which splits `A-402`
+ * into a discarded `a` and a bare `402` — indistinguishable from a year. A code
+ * is the most specific thing a construction request can contain, so it is the
+ * one signal allowed to stand alone.
+ */
+const REFERENCE_CODE = /(?<![\p{L}\d])(\p{L}{1,4})[-\s]?(\d{2,5})(?![\p{L}\d])/gu;
+
+export function referenceCodesIn(text: string): Array<{ code: string; pattern: RegExp }> {
+  const out = new Map<string, RegExp>();
+  for (const match of String(text ?? '').matchAll(REFERENCE_CODE)) {
+    const code = `${match[1]}-${match[2]}`.toLowerCase();
+    if (out.has(code)) continue;
+    // The document may write the same code with a hyphen, a space or nothing
+    // between the two halves; that difference carries no meaning.
+    out.set(code, new RegExp(`(?<![\\p{L}\\d])${match[1]}[-\\s]?${match[2]}(?![\\p{L}\\d])`, 'iu'));
+  }
+  return [...out].map(([code, pattern]) => ({ code, pattern }));
 }
 
 /** Open + overdue maths for the candidate's own materiality. */
@@ -278,26 +338,38 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
     .join(' ')
     .trim();
   const anchorIds = new Set(explicitTargets.map((t) => t.entityId));
+  // The words this turn is about — used to decide WHICH rows survive a
+  // register cap, never to decide what is true. One matcher, built once.
+  const scopeText = `${input.requestText} ${anchorText}`.trim();
+  const scopeMatcher: TextMatcher | null = scopeText ? buildTextMatcher(scopeText) : null;
 
   // ── Tasks ────────────────────────────────────────────────────────────────
   if (wants('task')) {
     const tasks = await safeInvoke<any[]>('task_list', { projectId });
     if (!Array.isArray(tasks)) unavailable.push('tasks');
     else {
-      for (const task of tasks.slice(0, COLLECT_CAPS.tasks)) {
-        if (!rowInProject(task, projectId)) continue;
-        const open = isOpenTask(task);
+      const eligibleTasks = tasks.filter((task) => {
+        if (!rowInProject(task, projectId)) return false;
         // An explicitly named row is collected whatever its state — "must
         // include" is a rule, not a score, and the user asking about a finished
         // row must be shown the row rather than an empty section.
-        const named = anchorIds.has(String(task.id));
+        if (anchorIds.has(String(task.id))) return true;
+        if (isOpenTask(task)) return true;
         // The weekly report is the one profile that needs what CHANGED, so a
         // recently completed task is evidence there and nowhere else.
-        const recentlyCompleted =
+        return (
           profile.changeWindowMs !== undefined &&
           isCompletedTask(task) &&
-          Number(task.completedAt ?? task.updatedAt ?? 0) >= now - profile.changeWindowMs;
-        if (!open && !recentlyCompleted && !named) continue;
+          Number(task.completedAt ?? task.updatedAt ?? 0) >= now - profile.changeWindowMs
+        );
+      });
+      for (const task of capEligible(
+        eligibleTasks,
+        COLLECT_CAPS.tasks,
+        (t) => `${t.title ?? ''} ${candidateText(t)}`,
+        scopeMatcher
+      )) {
+        const open = isOpenTask(task);
         const overdue = isOverdueTask(task, now);
         const dueIn = daysUntil(task.dueDate, now);
         let materiality = 0;
@@ -328,9 +400,15 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
     const risks = await safeInvoke<any[]>('risk_list', { projectId });
     if (!Array.isArray(risks)) unavailable.push('risks');
     else {
-      for (const risk of risks.slice(0, COLLECT_CAPS.risks)) {
-        if (!rowInProject(risk, projectId)) continue;
-        if (!isOpenRisk(risk) && !anchorIds.has(String(risk.id))) continue;
+      const eligibleRisks = risks.filter(
+        (risk) => rowInProject(risk, projectId) && (isOpenRisk(risk) || anchorIds.has(String(risk.id)))
+      );
+      for (const risk of capEligible(
+        eligibleRisks,
+        COLLECT_CAPS.risks,
+        (r) => `${r.title ?? ''} ${r.description ?? ''} ${r.mitigation ?? ''}`,
+        scopeMatcher
+      )) {
         const score = Number(risk.riskScore ?? risk.risk_score ?? 0);
         const reviewOverdue = isOverdue(risk.dueDate, now);
         candidates.push({
@@ -358,12 +436,20 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
     const rfis = await safeInvoke<any[]>('rfi_list', { projectId });
     if (!Array.isArray(rfis)) unavailable.push('rfis');
     else {
-      for (const rfi of rfis.slice(0, COLLECT_CAPS.rfis)) {
-        if (!rowInProject(rfi, projectId)) continue;
-        const awaiting = isAwaitingResponse(rfi);
-        const named = anchorIds.has(String(rfi.id));
+      const eligibleRfis = rfis.filter((rfi) => {
+        if (!rowInProject(rfi, projectId)) return false;
+        if (anchorIds.has(String(rfi.id))) return true;
+        if (isAwaitingResponse(rfi)) return true;
         const changed = Number(rfi.answeredAt ?? rfi.updatedAt ?? 0) >= now - (profile.changeWindowMs ?? 7 * DAY);
-        if (!awaiting && !(profile.changeWindowMs && changed) && !named) continue;
+        return Boolean(profile.changeWindowMs && changed);
+      });
+      for (const rfi of capEligible(
+        eligibleRfis,
+        COLLECT_CAPS.rfis,
+        (r) => `${r.rfiNo ?? ''} ${r.subject ?? ''} ${r.question ?? ''}`,
+        scopeMatcher
+      )) {
+        const awaiting = isAwaitingResponse(rfi);
         const overdue = awaiting && isOverdueRfi(rfi, now);
         candidates.push({
           id: String(rfi.id),
@@ -393,9 +479,15 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
     const deliverables = await safeInvoke<any[]>('deliverable_list', { projectId });
     if (!Array.isArray(deliverables)) unavailable.push('deliverables');
     else {
-      for (const deliverable of deliverables.slice(0, COLLECT_CAPS.deliverables)) {
-        if (!rowInProject(deliverable, projectId)) continue;
-        if (!isOpenDeliverable(deliverable) && !anchorIds.has(String(deliverable.id))) continue;
+      const eligibleDeliverables = deliverables.filter(
+        (d) => rowInProject(d, projectId) && (isOpenDeliverable(d) || anchorIds.has(String(d.id)))
+      );
+      for (const deliverable of capEligible(
+        eligibleDeliverables,
+        COLLECT_CAPS.deliverables,
+        (d) => `${d.code ?? ''} ${d.title ?? ''} ${d.description ?? ''}`,
+        scopeMatcher
+      )) {
         const overdue = isOverdueDeliverable(deliverable, now);
         const dueIn = daysUntil(deliverable.plannedDue, now);
         candidates.push({
@@ -460,8 +552,7 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
     const minutes = await safeInvoke<any[]>('meeting_minutes_list', { projectId });
     if (!Array.isArray(minutes)) unavailable.push('meeting minutes');
     else {
-      for (const minute of minutes.slice(0, COLLECT_CAPS.minutes)) {
-        if (!rowInProject(minute, projectId)) continue;
+      for (const minute of minutes.filter((m) => rowInProject(m, projectId)).slice(0, COLLECT_CAPS.minutes)) {
         const data = (minute.data ?? {}) as Record<string, any>;
         const decisions = Array.isArray(data.decisions) ? data.decisions.slice(0, 5).map((d: any) => d?.text ?? d) : [];
         const actions = Array.isArray(data.actions) ? data.actions.slice(0, 5).map((a: any) => a?.text ?? a) : [];
@@ -577,6 +668,7 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
       else {
         const haystack = `${input.requestText} ${anchorText}`.trim();
         const matcher = haystack ? buildTextMatcher(haystack) : null;
+        const requestCodes = referenceCodesIn(haystack);
         let nameOnly = 0;
         for (const doc of docs.slice(0, COLLECT_CAPS.documents)) {
           // Same second lock, on the notebook side: a document of another
@@ -590,11 +682,27 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
           // least two content words. A wholly unrelated document is noise —
           // an old drawing register must not spend the budget of a live plan.
           const nameMatches = matcher ? matchedTokens(matcher, name) : [];
-          const contentMatches = matcher ? [...new Set(matchedTokens(matcher, content.slice(0, 4000)))] : [];
-          if (nameMatches.length === 0 && contentMatches.length < 2) continue;
+          const head = content.slice(0, 4000);
+          const contentMatches = matcher ? [...new Set(matchedTokens(matcher, head))] : [];
+          // The exception the two-word rule needs: a DRAWING OR REGISTER CODE.
+          // "Hvað segir A-402?" carries exactly one piece of information, the
+          // tokenizer splits it into `a` (dropped, too short) and `402`, and
+          // the document that names it therefore scored one match and was
+          // dropped whole — the one document that could answer the question.
+          // A code is matched as WRITTEN, not through the tokenizer, so a bare
+          // year cannot qualify: the shape requires letters and digits.
+          const codeAt = (() => {
+            for (const { pattern } of requestCodes) {
+              const found = pattern.exec(head);
+              if (found) return found.index;
+            }
+            return -1;
+          })();
+          if (nameMatches.length === 0 && contentMatches.length < 2 && codeAt < 0) continue;
           let text = '';
-          if (contentMatches.length >= 2 && content) {
-            const at = content.toLowerCase().indexOf(String(contentMatches[0]).toLowerCase());
+          if ((contentMatches.length >= 2 || codeAt >= 0) && content) {
+            const at =
+              codeAt >= 0 ? codeAt : content.toLowerCase().indexOf(String(contentMatches[0] ?? '').toLowerCase());
             const from = at > 80 ? at - 80 : 0;
             text = clip(content.slice(from, from + 260), 260);
           }
@@ -625,7 +733,10 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
 
   // ── Turn material: the user's own paste is evidence for the work product,
   //    never canonical truth and never a manifest source.
-  if (input.materialText && input.materialText.trim() && wants('material')) {
+  // Not gated on `wants()`: no work-product profile declares `material` (it is
+  // not project evidence — it is what the user just handed over), so the gate
+  // made this branch unreachable for every profile that exists.
+  if (input.materialText && input.materialText.trim()) {
     candidates.push({
       id: 'material:this-request',
       sourceType: 'material',
