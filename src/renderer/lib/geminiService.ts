@@ -15,6 +15,7 @@
 
 import { ToolCall } from '@/shared/types';
 import { MODELS } from './models';
+import { applyTaskProfile, type TaskProfile } from './atlasRuntime/taskProfile';
 
 export interface GeminiResponse {
   response: string;
@@ -34,6 +35,12 @@ export interface ChatOptions {
   systemPrompt?: string;
   temperature?: number;
   maxTokens?: number;
+  /**
+   * The SEMANTIC task (see `atlasRuntime/taskProfile.ts`). Mapped here, inside
+   * the transport — never by callers branching on model names. Omitted ⇒ the
+   * caller's values go out exactly as before.
+   */
+  taskProfile?: TaskProfile;
   tools?: GeminiTool[];
   /**
    * Gemini's OWN `usageMetadata`, as soon as a chunk carries it.
@@ -156,13 +163,18 @@ class GeminiService {
     const tools = options?.tools ?? [];
 
     // Build request body for Gemini API — system prompt goes in system_instruction
+    const resolved = applyTaskProfile(
+      options?.taskProfile,
+      { temperature: options?.temperature, maxTokens: options?.maxTokens },
+      { temperature: MODELS.CLOUD_SAMPLING.temperature, maxTokens: 2048 },
+    );
     const requestBody: Record<string, unknown> = {
       ...(systemPrompt && { system_instruction: { parts: [{ text: systemPrompt }] } }),
       contents,
       generationConfig: {
-        temperature: options?.temperature ?? MODELS.CLOUD_SAMPLING.temperature,
+        temperature: resolved.temperature,
         topP: MODELS.CLOUD_SAMPLING.top_p,
-        maxOutputTokens: options?.maxTokens ?? 2048,
+        maxOutputTokens: resolved.maxTokens,
       },
       ...(tools.length > 0 && {
         tools: tools.map((tool) => ({
@@ -326,13 +338,18 @@ class GeminiService {
     // chat()). Convert OpenAI-compatible schemas to Gemini's functionDeclarations format.
     const toolsToUse = options?.tools ?? [];
 
+    const streamResolved = applyTaskProfile(
+      options?.taskProfile,
+      { temperature: options?.temperature, maxTokens: options?.maxTokens },
+      { temperature: MODELS.CLOUD_SAMPLING.temperature, maxTokens: 2048 },
+    );
     const requestBody: Record<string, unknown> = {
       ...(systemInstruction && { system_instruction: systemInstruction }),
       contents,
       generationConfig: {
-        temperature: options?.temperature ?? MODELS.CLOUD_SAMPLING.temperature,
+        temperature: streamResolved.temperature,
         topP: MODELS.CLOUD_SAMPLING.top_p,
-        maxOutputTokens: options?.maxTokens ?? 2048,
+        maxOutputTokens: streamResolved.maxTokens,
       },
     };
 

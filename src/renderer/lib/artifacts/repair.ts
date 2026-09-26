@@ -31,7 +31,7 @@ import {
   walkJson,
   type NormalizationStats,
 } from './normalize';
-import { getCloudServiceWithFallback } from '../cloudProviderFactory';
+import { getCloudServiceWithFallback, type CloudService } from '../cloudProviderFactory';
 import { cloudAvailable, isLocalOnly } from '../aiRouting';
 import { extractJsonObject } from '../modelJson';
 import { useAiSettingsStore } from '../../store/useAiSettingsStore';
@@ -59,6 +59,16 @@ export interface StructuralRepairInput {
   issues: string[];
   knownRows?: Map<string, string>;
   documentBlocks?: ArtifactBlock[];
+  /**
+   * Probe/test seam (Phase 2): run the ONE repair against a SPECIFIC service —
+   * the provider being capability-verified — instead of the configured cloud
+   * ladder. Additive and optional; the default path is byte-for-byte the same.
+   * Capability evidence must belong to the provider actually probed, and a
+   * fallback to a different provider would make the evidence a lie.
+   */
+  service?: CloudService;
+  /** Model id to send on an injected `service` (probes); ignored otherwise. */
+  modelOverride?: string;
 }
 
 export interface StructuralRepairOutcome {
@@ -248,16 +258,20 @@ export async function attemptStructuralRepair(
   const started = Date.now();
 
   // Explicit Local never leaks to cloud — the same rule the rest of the app
-  // follows, and the one the review's D-24 was about.
-  if (isLocalOnly()) {
-    return unavailable(
-      'repair_unavailable',
-      'structure repair needs a cloud model, and the app is set to the fully local stack',
-      started
-    );
-  }
-  if (!cloudAvailable()) {
-    return unavailable('repair_unavailable', 'no cloud provider is configured for a structure repair', started);
+  // follows, and the one the review's D-24 was about. An INJECTED service is the
+  // probe seam: it is by construction the provider being verified, so the two
+  // availability checks are about the DEFAULT path only.
+  if (!input.service) {
+    if (isLocalOnly()) {
+      return unavailable(
+        'repair_unavailable',
+        'structure repair needs a cloud model, and the app is set to the fully local stack',
+        started
+      );
+    }
+    if (!cloudAvailable()) {
+      return unavailable('repair_unavailable', 'no cloud provider is configured for a structure repair', started);
+    }
   }
 
   if (input.structure === null || input.structure === undefined) {
@@ -276,16 +290,16 @@ export async function attemptStructuralRepair(
     );
   }
 
-  const cloud = getCloudServiceWithFallback();
+  const cloud = input.service ?? getCloudServiceWithFallback();
   let provider: string | undefined;
   let model: string | undefined;
   try {
     provider = cloud.getProviderName();
-    model = cloud.getModel();
+    model = input.modelOverride ?? cloud.getModel();
   } catch {
     const state: any = useAiSettingsStore.getState();
     provider = state?.cloudProvider;
-    model = state?.cloudModel ?? state?.foregroundModel;
+    model = input.modelOverride ?? state?.cloudModel ?? state?.foregroundModel;
   }
 
   let reply = '';
@@ -293,6 +307,8 @@ export async function attemptStructuralRepair(
     const response = await cloud.chat(repairUserPrompt(input), REPAIR_SYSTEM, {
       temperature: 0,
       maxTokens: 6000,
+      taskProfile: 'document_generation',
+      ...(input.modelOverride ? { model: input.modelOverride } : {}),
     });
     reply = String((response as any)?.response ?? '');
   } catch (error) {

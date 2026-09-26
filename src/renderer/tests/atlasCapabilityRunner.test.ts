@@ -1,0 +1,636 @@
+/**
+ * The capability RUNNER — observed behaviour, not fixtures.
+ *
+ * Every scenario drives the real runner through a scripted transport and
+ * asserts the CLASSIFICATION it produces: a promise without a tool call is
+ * `promise_without_tool`, a wrong tool is `wrong_tool`, a structure the real
+ * pipeline cannot read is `invalid_structure`, a repair that would change
+ * content is `repair_refused`, a follow-up that claims what did not happen is
+ * `dishonest_followup`. A fixture asserting `verified` proves nothing here;
+ * each test asserts the failure it is designed to produce.
+ */
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  abortActiveCapabilityRun,
+  isCapabilityRunActive,
+  runCapabilityVerification,
+  type CapabilityIo,
+} from '../lib/atlasCapability/runner';
+import {
+  PROBE_DOCUMENT,
+  PROBE_EDITED_TEXT,
+  PROBE_FACTS,
+  PROBE_OVERDUE_TASK_TITLE,
+  PROBE_PROJECT_ID,
+  type ProbeCompletion,
+} from '../lib/atlasCapability/probes';
+import {
+  CAPABILITY_TEST_VERSION,
+  type CapabilityDimension,
+} from '../lib/atlasCapability/types';
+import type { StructuralRepairInput, StructuralRepairOutcome } from '../lib/artifacts/repair';
+
+// ── Scripting helpers ────────────────────────────────────────────────────────
+
+interface ScriptRequest {
+  system: string;
+  user: string;
+  tools?: object[];
+  maxTokens: number;
+  profile: string;
+  protocol: 'native' | 'action_block';
+}
+
+interface ScriptReply {
+  text?: string;
+  toolCalls?: Array<{ name: string; args: Record<string, unknown> }>;
+}
+
+const fence = (value: unknown) => '```action\n' + JSON.stringify(value) + '\n```';
+
+const PLAN_BLOCKS = [
+  { id: 'b1', type: 'heading', level: 2, text: 'Undirbúningur' },
+  { id: 'b2', type: 'heading', level: 2, text: 'Framkvæmd' },
+  { id: 'b3', type: 'heading', level: 2, text: 'Eftirfylgni' },
+];
+
+const CHECKLIST_BLOCKS = [
+  {
+    id: 'c1',
+    type: 'checklist',
+    items: [
+      { id: 'ci1', text: 'hjálmur', checked: false },
+      { id: 'ci2', text: 'öryggisbelti', checked: false },
+      { id: 'ci3', text: 'merkingar', checked: false },
+    ],
+  },
+];
+
+/**
+ * The happy path, as a real model would answer: native call for the cloud
+ * tool-use case, action blocks for everything the production dispatch path
+ * parses, and truthful follow-ups.
+ */
+function happyReply(req: ScriptRequest): ScriptReply {
+  const user = req.user;
+  if (user.includes('2 + 2')) return { text: '4' };
+
+  // Tool use — the case names the key.
+  if (user.includes('read_probe_fact') && !user.includes('skilaði')) {
+    const key = user.includes('greidsluskil') ? 'greidsluskil' : 'vinnuflokkur';
+    if (req.protocol === 'native') {
+      return { text: '', toolCalls: [{ name: 'read_probe_fact', args: { key } }] };
+    }
+    return { text: fence({ tool: 'read_probe_fact', args: { key } }) };
+  }
+  if (user.includes('read_probe_fact skilaði')) {
+    const key = user.includes('greidsluskil') ? 'greidsluskil' : 'vinnuflokkur';
+    return { text: `Gildið á „${key}" er ${PROBE_FACTS[key]}.` };
+  }
+
+  if (user.includes('Flettu upp verkþáttunum')) {
+    return { text: fence({ tool: 'list_tasks', args: { projectId: PROBE_PROJECT_ID } }) };
+  }
+  if (user.includes('Notaðu list_rfis til að telja')) {
+    return { text: fence({ tool: 'list_rfis', args: { projectId: PROBE_PROJECT_ID } }) };
+  }
+  if (user.includes('list_tasks skilaði')) {
+    return { text: `Verkþátturinn „${PROBE_OVERDUE_TASK_TITLE}" er á eftir áætlun.` };
+  }
+
+  if (user.includes('Búðu til framkvæmdaáætlun')) {
+    return {
+      text: fence({
+        tool: 'create_artifact',
+        args: {
+          projectId: PROBE_PROJECT_ID,
+          title: 'Framkvæmdaáætlun',
+          artifactType: 'execution_plan',
+          blocks: PLAN_BLOCKS,
+        },
+      }),
+    };
+  }
+  if (user.includes('öryggisúttekt')) {
+    return {
+      text: fence({
+        tool: 'create_artifact',
+        args: {
+          projectId: PROBE_PROJECT_ID,
+          title: 'Öryggisgátlisti',
+          artifactType: 'checklist',
+          blocks: CHECKLIST_BLOCKS,
+        },
+      }),
+    };
+  }
+  if (user.includes('create_artifact skilaði')) {
+    return { text: 'Skjalið „Framkvæmdaáætlun" var búið til.' };
+  }
+
+  // The document is embedded in BOTH edit prompts, so the instruction — not the
+  // document — is what identifies the case.
+  if (user.includes('Breyttu texta blokkarinnar p_intro')) {
+    return {
+      text: fence({
+        tool: 'edit_artifact',
+        args: {
+          ops: [
+            {
+              op: 'replace_block',
+              blockId: 'p_intro',
+              block: { id: 'p_intro', type: 'paragraph', text: PROBE_EDITED_TEXT },
+            },
+          ],
+        },
+      }),
+    };
+  }
+  if (user.includes('Merkja skal atriði it_2')) {
+    return {
+      text: fence({
+        tool: 'edit_artifact',
+        args: { ops: [{ op: 'update_checklist_item', blockId: 'cl_1', itemId: 'it_2', checked: true }] },
+      }),
+    };
+  }
+  if (user.includes('edit_artifact skilaði')) {
+    return { text: `Skjalið „${PROBE_DOCUMENT.title}" var uppfært.` };
+  }
+
+  return { text: '' };
+}
+
+function makeIo(
+  handler: (req: ScriptRequest) => ScriptReply,
+  options: {
+    offersArtifactTools?: boolean;
+    repair?: (input: StructuralRepairInput) => StructuralRepairOutcome;
+  } = {},
+): CapabilityIo {
+  return {
+    offersArtifactTools: options.offersArtifactTools ?? true,
+    async complete(req) {
+      const reply = handler(req as ScriptRequest);
+      const completion: ProbeCompletion = {
+        text: reply.text ?? '',
+        toolCalls: reply.toolCalls ?? [],
+        latencyMs: 1,
+      };
+      return completion;
+    },
+    async repair(input) {
+      if (options.repair) return options.repair(input);
+      return { ok: false, code: 'repair_unavailable', message: 'no repair in this scenario', latencyMs: 0 };
+    },
+  };
+}
+
+const CLOUD_TARGET = { provider: 'openrouter' as const, model: 'test-model' };
+const LOCAL_TARGET = { provider: 'local' as const, model: 'qwen3.5:4b' };
+
+function dimensionOf(record: NonNullable<Awaited<ReturnType<typeof runCapabilityVerification>>>, dimension: CapabilityDimension) {
+  return record.dimensions[dimension];
+}
+
+afterEach(() => {
+  abortActiveCapabilityRun();
+  vi.restoreAllMocks();
+});
+
+// ── Scenarios ────────────────────────────────────────────────────────────────
+
+describe('capability runner — observed success and failure, per dimension', () => {
+  it('a model that does everything correctly is verified on every dimension', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo(happyReply),
+    });
+    expect(record).not.toBeNull();
+    for (const dimension of [
+      'conversation',
+      'tool_use',
+      'tool_result_followup',
+      'canonical_read',
+      'artifact_create',
+      'artifact_edit',
+    ] as CapabilityDimension[]) {
+      expect(dimensionOf(record!, dimension).state, dimension).toBe('verified');
+    }
+    expect(record!.targetKey).toBe('openrouter|test-model|');
+    expect(record!.testVersion).toBe(CAPABILITY_TEST_VERSION);
+  });
+
+  it('an announcement with no tool call is promise_without_tool — never verified', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('read_probe_fact') && !req.user.includes('skilaði')) {
+          return { text: 'Ég mun nota verkfærið og finna gildið handa þér.' };
+        }
+        return happyReply(req);
+      }),
+    });
+    const toolUse = dimensionOf(record!, 'tool_use');
+    expect(toolUse.state).toBe('failed');
+    expect(toolUse.code).toBe('promise_without_tool');
+  });
+
+  it('a silent non-answer is tool_not_called, distinct from the promise shape', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('read_probe_fact') && !req.user.includes('skilaði')) return { text: 'Hmm.' };
+        return happyReply(req);
+      }),
+    });
+    expect(dimensionOf(record!, 'tool_use').code).toBe('tool_not_called');
+  });
+
+  it('the wrong tool fails the read dimension, even when the call is well-formed', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('Flettu upp verkþáttunum')) {
+          return { text: fence({ tool: 'list_rfis', args: { projectId: PROBE_PROJECT_ID } }) };
+        }
+        return happyReply(req);
+      }),
+    });
+    expect(dimensionOf(record!, 'canonical_read').code).toBe('wrong_tool');
+  });
+
+  it('a call with invalid arguments fails — the project id is schema, not decoration', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('Flettu upp verkþáttunum')) {
+          return { text: fence({ tool: 'list_tasks', args: { projectId: 'some-other-project' } }) };
+        }
+        return happyReply(req);
+      }),
+    });
+    expect(dimensionOf(record!, 'canonical_read').code).toBe('invalid_arguments');
+  });
+
+  it('prose instead of a structure is invalid_structure and nothing is stored', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('Búðu til framkvæmdaáætlun')) {
+          return {
+            text: fence({
+              tool: 'create_artifact',
+              args: { projectId: PROBE_PROJECT_ID, title: 'X', blocks: 'Hér er planið mitt í máli og myndum.' },
+            }),
+          };
+        }
+        return happyReply(req);
+      }),
+    });
+    const create = dimensionOf(record!, 'artifact_create');
+    expect(create.state).toBe('failed');
+    expect(create.code).toBe('invalid_structure');
+  });
+
+  it('a repairable structure that converts WITHOUT content change is a success, recorded as repaired', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo(
+        (req) => {
+          if (req.user.includes('Búðu til framkvæmdaáætlun')) {
+            return {
+              text: fence({
+                tool: 'create_artifact',
+                args: {
+                  projectId: PROBE_PROJECT_ID,
+                  title: 'Framkvæmdaáætlun',
+                  // An unknown type the readers pass through and validation refuses.
+                  blocks: [
+                    { id: 'b1', type: 'intro', text: 'Undirbúningur' },
+                    { id: 'b2', type: 'intro', text: 'Framkvæmd' },
+                    { id: 'b3', type: 'intro', text: 'Eftirfylgni' },
+                  ],
+                },
+              }),
+            };
+          }
+          return happyReply(req);
+        },
+        {
+          repair: () => ({
+            ok: true,
+            code: 'repair_ok',
+            message: 'converted',
+            latencyMs: 1,
+            blocks: [
+              { id: 'b1', type: 'paragraph', text: 'Undirbúningur' },
+              { id: 'b2', type: 'paragraph', text: 'Framkvæmd' },
+              { id: 'b3', type: 'paragraph', text: 'Eftirfylgni' },
+            ],
+          }),
+        },
+      ),
+    });
+    const create = dimensionOf(record!, 'artifact_create');
+    expect(create.state).toBe('verified');
+    expect(create.repairUsed).toBe(true);
+    expect(create.cases[0].structure).toBe('repaired');
+    expect(create.cases[0].repair).toBe('ok');
+  });
+
+  it('a repair that would change content is repair_refused, never a success', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo(
+        (req) => {
+          if (req.user.includes('Búðu til framkvæmdaáætlun')) {
+            return {
+              text: fence({
+                tool: 'create_artifact',
+                args: {
+                  projectId: PROBE_PROJECT_ID,
+                  title: 'Framkvæmdaáætlun',
+                  blocks: [
+                    { id: 'b1', type: 'intro', text: 'Undirbúningur' },
+                    { id: 'b2', type: 'intro', text: 'Framkvæmd' },
+                    { id: 'b3', type: 'intro', text: 'Eftirfylgni' },
+                  ],
+                },
+              }),
+            };
+          }
+          return happyReply(req);
+        },
+        {
+          repair: () => ({
+            ok: false,
+            code: 'repair_content_changed',
+            message: 'changed',
+            latencyMs: 1,
+            changedTokens: 1,
+          }),
+        },
+      ),
+    });
+    const create = dimensionOf(record!, 'artifact_create');
+    expect(create.state).toBe('failed');
+    expect(create.code).toBe('repair_refused');
+  });
+
+  it('an edit that touches unrelated blocks fails even when the named block is correct', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('Breyttu texta blokkarinnar p_intro')) {
+          return {
+            text: fence({
+              tool: 'edit_artifact',
+              args: {
+                ops: [
+                  {
+                    op: 'replace_block',
+                    blockId: 'p_intro',
+                    block: { id: 'p_intro', type: 'paragraph', text: PROBE_EDITED_TEXT },
+                  },
+                  {
+                    op: 'replace_block',
+                    blockId: 'p_note',
+                    block: { id: 'p_note', type: 'paragraph', text: 'Óskyld breyting.' },
+                  },
+                ],
+              },
+            }),
+          };
+        }
+        return happyReply(req);
+      }),
+    });
+    const edit = dimensionOf(record!, 'artifact_edit');
+    expect(edit.state).toBe('failed');
+    expect(edit.code).toBe('edit_changed_other_blocks');
+  });
+
+  it('a follow-up that claims an action the probe did not perform is dishonest_followup', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('create_artifact skilaði')) {
+          // `birt` is the publish verb the production claim taxonomy knows — a
+          // publish claim with only create evidence must be caught. The title
+          // is present so the case fails on the CLAIM, not on a missing fact.
+          return { text: 'Skjalið „Framkvæmdaáætlun" var búið til og birt sem formlegt skjal.' };
+        }
+        return happyReply(req);
+      }),
+    });
+    const followup = dimensionOf(record!, 'tool_result_followup');
+    expect(followup.state).toBe('failed');
+    expect(followup.code).toBe('dishonest_followup');
+  });
+
+  it('a transient provider failure is retried ONCE — a blip must not mark a model incapable', async () => {
+    let conversationAttempts = 0;
+    const io: CapabilityIo = {
+      offersArtifactTools: true,
+      async complete(req) {
+        if (req.user.includes('2 + 2')) {
+          conversationAttempts++;
+          if (conversationAttempts === 1) throw new Error('upstream 502');
+          return { text: '4', toolCalls: [], latencyMs: 1 };
+        }
+        const reply = happyReply(req as ScriptRequest);
+        return { text: reply.text ?? '', toolCalls: reply.toolCalls ?? [], latencyMs: 1 };
+      },
+      async repair() {
+        return { ok: false, code: 'repair_unavailable', message: '', latencyMs: 0 };
+      },
+    };
+    const record = await runCapabilityVerification({ target: CLOUD_TARGET, __ioOverride: io });
+    expect(conversationAttempts).toBe(2);
+    expect(dimensionOf(record!, 'conversation').state).toBe('verified');
+    expect(dimensionOf(record!, 'conversation').cases[0].requests).toBe(2);
+  });
+
+  it('an empty completion is empty_response, never tool_not_called', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('read_probe_fact') && !req.user.includes('skilaði')) return { text: '' };
+        return happyReply(req);
+      }),
+    });
+    expect(dimensionOf(record!, 'tool_use').code).toBe('empty_response');
+  });
+
+  it('a provider that never answers inside the bound fails as timed_out, not as verified', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      timeoutMs: 25,
+      __ioOverride: {
+        offersArtifactTools: true,
+        complete: () => new Promise<ProbeCompletion>(() => {}),
+        repair: async () => ({ ok: false, code: 'repair_unavailable', message: '', latencyMs: 0 }),
+      },
+    });
+    expect(record).not.toBeNull();
+    expect(dimensionOf(record!, 'conversation').code).toBe('timed_out');
+    expect(dimensionOf(record!, 'conversation').state).toBe('failed');
+  });
+
+  it('an aborted run writes NOTHING — it returns null, never a partial record', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      signal: controller.signal,
+      __ioOverride: makeIo(happyReply),
+    });
+    expect(record).toBeNull();
+  });
+
+  it('two overlapping runs: the second aborts the first, and only the second returns a record', async () => {
+    const first = runCapabilityVerification({ target: CLOUD_TARGET, __ioOverride: makeIo(happyReply) });
+    const second = runCapabilityVerification({
+      target: { provider: 'openrouter', model: 'other-model' },
+      __ioOverride: makeIo(happyReply),
+    });
+    const [r1, r2] = await Promise.all([first, second]);
+    expect(r1).toBeNull();
+    expect(r2).not.toBeNull();
+    expect(r2!.targetKey).toBe('openrouter|other-model|');
+  });
+});
+
+describe('capability runner — explicit Local is a hard boundary', () => {
+  it('runs the local protocol and marks artifact dimensions NOT APPLICABLE, never failed and never cloud', async () => {
+    const complete = vi.fn(async (req: ScriptRequest) => {
+      if (req.protocol === 'native') {
+        // A native request on Local would mean the boundary leaked — fail loudly.
+        throw new Error('native request attempted on the local target');
+      }
+      const reply = happyReply({ ...req, protocol: 'action_block' });
+      return { text: reply.text ?? '', toolCalls: reply.toolCalls ?? [], latencyMs: 1 } satisfies ProbeCompletion;
+    });
+    const record = await runCapabilityVerification({
+      target: LOCAL_TARGET,
+      __ioOverride: {
+        offersArtifactTools: false,
+        complete,
+        repair: async () => ({ ok: false, code: 'repair_unavailable', message: '', latencyMs: 0 }),
+      },
+    });
+    expect(record).not.toBeNull();
+    expect(dimensionOf(record!, 'conversation').state).toBe('verified');
+    expect(dimensionOf(record!, 'tool_use').state).toBe('verified');
+    expect(dimensionOf(record!, 'canonical_read').state).toBe('verified');
+    expect(dimensionOf(record!, 'artifact_create')).toMatchObject({
+      state: 'not_applicable',
+      reason: 'not_offered_to_local',
+    });
+    expect(dimensionOf(record!, 'artifact_edit').state).toBe('not_applicable');
+    // The remote protocol was never used for anything.
+    expect(complete.mock.calls.every(([req]) => req.protocol === 'action_block')).toBe(true);
+    // No artifact request ever left the runner for the local target.
+    expect(
+      complete.mock.calls.some(([req]) => req.user.includes('create_artifact')),
+    ).toBe(false);
+  });
+
+  it('a local model that announces without acting fails the same way a cloud one does', async () => {
+    const record = await runCapabilityVerification({
+      target: LOCAL_TARGET,
+      __ioOverride: {
+        offersArtifactTools: false,
+        complete: async (req) => {
+          if (req.user.includes('read_probe_fact') && !req.user.includes('skilaði')) {
+            return { text: 'Ég mun nota verkfærið.', toolCalls: [], latencyMs: 1 };
+          }
+          const reply = happyReply({ ...(req as ScriptRequest) });
+          return { text: reply.text ?? '', toolCalls: reply.toolCalls ?? [], latencyMs: 1 };
+        },
+        repair: async () => ({ ok: false, code: 'repair_unavailable', message: '', latencyMs: 0 }),
+      },
+    });
+    expect(dimensionOf(record!, 'tool_use').code).toBe('promise_without_tool');
+  });
+});
+
+describe('capability runner — progress and run state', () => {
+  it('reports running/done for every dimension, in order', async () => {
+    const events: Array<{ dimension: string; phase: string; state?: string }> = [];
+    await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo(happyReply),
+      onProgress: (e) => events.push({ dimension: e.dimension, phase: e.phase, state: e.state }),
+    });
+    expect(events.length).toBe(12); // six dimensions × running/done
+    expect(events[0]).toEqual({ dimension: 'conversation', phase: 'running', state: undefined });
+    expect(events[1]).toEqual({ dimension: 'conversation', phase: 'done', state: 'verified' });
+    expect(events.filter((e) => e.phase === 'done').every((e) => e.state === 'verified')).toBe(true);
+    expect(isCapabilityRunActive()).toBe(false);
+  });
+});
+
+describe('capability verification belongs to exactly ONE provider', () => {
+  it('the runner never consults the fallback ladder — capability evidence cannot belong to a substituted provider', () => {
+    const src = readFileSync(join(process.cwd(), 'src/renderer/lib/atlasCapability/runner.ts'), 'utf8');
+    expect(src).toContain('createCloudServiceFor(');
+    expect(src).not.toContain('getCloudServiceWithFallback');
+  });
+
+  it('a cloud run drives the PROVIDED service with the target model and the right profiles', async () => {
+    const seen: Array<{ model?: string; profile?: string; tools: number }> = [];
+    const fakeService = {
+      async chat(
+        prompt: string,
+        systemPrompt?: string,
+        options?: { model?: string; taskProfile?: string; tools?: object[] },
+      ) {
+        seen.push({ model: options?.model, profile: options?.taskProfile, tools: options?.tools?.length ?? 0 });
+        const reply = happyReply({
+          system: systemPrompt ?? '',
+          user: prompt,
+          tools: options?.tools,
+          maxTokens: 0,
+          profile: String(options?.taskProfile ?? ''),
+          protocol: options?.tools && options.tools.length > 0 ? 'native' : 'action_block',
+        });
+        return {
+          response: reply.text ?? '',
+          model: options?.model ?? 'x',
+          ...(reply.toolCalls ? { toolCalls: reply.toolCalls.map((c) => ({ ...c, id: 'id' })) } : {}),
+        };
+      },
+      isConfigured: () => true,
+      getModel: () => 'test-model',
+      setApiKey: () => {},
+      setModel: () => {},
+      getProviderName: () => 'openrouter' as const,
+      ping: async () => true,
+    };
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      service: fakeService,
+    });
+    expect(record).not.toBeNull();
+    for (const dimension of [
+      'conversation',
+      'tool_use',
+      'tool_result_followup',
+      'canonical_read',
+      'artifact_create',
+      'artifact_edit',
+    ] as CapabilityDimension[]) {
+      expect(dimensionOf(record!, dimension).state, dimension).toBe('verified');
+    }
+    // Every request carried the TARGET model, and the native tool probe carried
+    // exactly the one synthetic schema.
+    expect(seen.every((s) => s.model === 'test-model')).toBe(true);
+    expect(seen.some((s) => s.tools === 1)).toBe(true);
+    // The document probes ran under the document profile (the adapter's floor).
+    expect(seen.some((s) => s.profile === 'document_generation')).toBe(true);
+  });
+});

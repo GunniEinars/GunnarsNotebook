@@ -30,12 +30,22 @@ import { appError } from '../store/useLogStore';
 export const DURABLE_KEYS = {
   decisionsActions: 'gunnars_notebook_decisions_actions',
   projectState: 'gunnars_notebook_projects',
+  /**
+   * Model capability verification results (Phase 2). A verification outcome is a
+   * record — it must survive a restore, and it must be the SAME record on the
+   * next machine, not this machine's browser habit. See
+   * `lib/atlasCapability/`.
+   */
+  capabilityResults: 'gunnars_notebook_capability_results',
 } as const;
 
 export type DurableKey = (typeof DURABLE_KEYS)[keyof typeof DURABLE_KEYS];
 
 /** Keys already hydrated this session, so the lift runs once. */
 const hydrated = new Set<string>();
+
+/** Hydrations currently in flight, so two callers await the SAME work. */
+const inFlight = new Map<DurableKey, Promise<void>>();
 
 /**
  * Read the cache. Synchronous, because every caller was written against
@@ -54,18 +64,26 @@ export function readDurable(key: DurableKey): string | null {
 /**
  * Write both. localStorage first: it cannot fail in a way that loses the write,
  * and it keeps the value readable if the backend call throws.
+ *
+ * Returns the persistence promise. Most callers ignore it (a synchronous write
+ * that must not stall the UI), but a caller for which "recorded" is a claim the
+ * user will act on — a verification result, say — can AWAIT it, so completion
+ * is only reported once the database has the value.
  */
-export function writeDurable(key: DurableKey, value: string): void {
+export function writeDurable(key: DurableKey, value: string): Promise<void> {
   try {
     localStorage.setItem(key, value);
   } catch (e) {
     appError('[DurableState]', `Could not cache ${key}`, { error: String(e) });
   }
-  // Not awaited: callers are synchronous by design and a persistence failure
-  // must not stall the UI. It is reported, never swallowed.
-  void tauriAdapter.invoke('appState:set', { key, value }).catch((e) => {
-    appError('[DurableState]', `Could not persist ${key}`, { error: String(e) });
-  });
+  // Resolves even on failure (the failure is reported, never swallowed) so an
+  // awaiting caller finishes rather than hanging on a dead backend.
+  return tauriAdapter
+    .invoke('appState:set', { key, value })
+    .then(() => undefined)
+    .catch((e) => {
+      appError('[DurableState]', `Could not persist ${key}`, { error: String(e) });
+    });
 }
 
 /**
@@ -74,30 +92,43 @@ export function writeDurable(key: DurableKey, value: string): void {
  * The database wins when it has a value — that is what makes a restore work.
  * When it does not but the cache does, the cache is pushed down, which is how
  * records written before this existed get adopted rather than stranded.
+ *
+ * A caller that arrives while the boot hydration is still in flight awaits the
+ * SAME promise instead of returning early — otherwise a reader (the capability
+ * store, mounted from Settings) could read the cache before the database value
+ * arrived and believe the record did not exist.
  */
-export async function hydrateDurable(key: DurableKey): Promise<void> {
-  if (hydrated.has(key)) return;
-  hydrated.add(key);
+export function hydrateDurable(key: DurableKey): Promise<void> {
+  if (hydrated.has(key)) return Promise.resolve();
+  const pending = inFlight.get(key);
+  if (pending) return pending;
 
-  try {
-    const stored = await tauriAdapter.invoke<string | null>('appState:get', { key });
-    if (stored != null && stored !== '') {
-      try {
-        localStorage.setItem(key, stored);
-      } catch (e) {
-        appError('[DurableState]', `Could not refresh the ${key} cache`, { error: String(e) });
+  const task = (async () => {
+    try {
+      const stored = await tauriAdapter.invoke<string | null>('appState:get', { key });
+      if (stored != null && stored !== '') {
+        try {
+          localStorage.setItem(key, stored);
+        } catch (e) {
+          appError('[DurableState]', `Could not refresh the ${key} cache`, { error: String(e) });
+        }
+        return;
       }
-      return;
+      // Nothing stored yet — adopt whatever localStorage still holds.
+      const local = readDurable(key);
+      if (local) {
+        await tauriAdapter.invoke('appState:set', { key, value: local });
+      }
+    } catch (e) {
+      // A failed hydrate leaves the cache in place, which is the old behaviour.
+      appError('[DurableState]', `Could not hydrate ${key}`, { error: String(e) });
+    } finally {
+      hydrated.add(key);
+      inFlight.delete(key);
     }
-    // Nothing stored yet — adopt whatever localStorage still holds.
-    const local = readDurable(key);
-    if (local) {
-      await tauriAdapter.invoke('appState:set', { key, value: local });
-    }
-  } catch (e) {
-    // A failed hydrate leaves the cache in place, which is the old behaviour.
-    appError('[DurableState]', `Could not hydrate ${key}`, { error: String(e) });
-  }
+  })();
+  inFlight.set(key, task);
+  return task;
 }
 
 /** Hydrate every durable key. Called once at boot. */

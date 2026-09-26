@@ -1,0 +1,918 @@
+/**
+ * Capability probe runner — executes the probes against ONE target and returns
+ * an honest record.
+ *
+ * Guarantees (see `docs/ATLAS_PHASE_2_MODEL_CAPABILITY_ACCEPTANCE.md`):
+ *
+ *  - No real write path is reached. The runner answers its own synthetic tools
+ *    in memory; artifact structures go through the real PURE pipeline
+ *    (normalize → validate → at most ONE repair) and are never persisted.
+ *  - Exactly ONE provider is exercised — the target's — with no fallback ladder,
+ *    so capability evidence belongs to the provider/model actually probed.
+ *  - Explicit Local runs only via the local text path; the artifact dimensions
+ *    are `not_applicable` there (the tools are deliberately not advertised to
+ *    the local model), never a cloud call to look compatible.
+ *  - Nothing is written unless a run completes. An abort or a crash discards
+ *    partial work; a stored record never says `verified` for a dimension whose
+ *    cases did not all pass.
+ *  - One run at a time; starting a new one aborts the previous one.
+ */
+
+import { MODELS } from '../models';
+import { createCloudServiceFor, type CloudProvider, type CloudService } from '../cloudProviderFactory';
+import { ollamaService } from '../ollamaService';
+import { appLog } from '../../store/useLogStore';
+import {
+  attemptStructuralRepair,
+  type StructuralRepairInput,
+  type StructuralRepairOutcome,
+} from '../artifacts/repair';
+import { normalizeArtifactDraft, normalizeArtifactPatch } from '../artifacts/normalize';
+import { applyArtifactPatch } from '../artifacts/editOps';
+import { checkTurnClaim } from '../atlasRuntime/claimCheck';
+import { classifyTurn } from '../atlasRuntime/intent';
+import type { TaskProfile } from '../atlasRuntime/taskProfile';
+import { version as APP_VERSION } from '../../../../package.json';
+import {
+  CAPABILITY_DIMENSIONS,
+  CAPABILITY_SCHEMA_VERSION,
+  CAPABILITY_TEST_VERSION,
+  capabilityTargetKey,
+  type CapabilityCaseDiagnostic,
+  type CapabilityDimension,
+  type CapabilityDimensionResult,
+  type CapabilityFailureCode,
+  type CapabilityRecord,
+  type CapabilityRepairClass,
+  type CapabilityStructureClass,
+  type CapabilityTarget,
+} from './types';
+import {
+  PROBE_DOCUMENT,
+  PROBE_EDITED_TEXT,
+  PROBE_FACTS,
+  PROBE_OVERDUE_TASK_TITLE,
+  PROBE_PROJECT_ID,
+  artifactCreateCases,
+  artifactEditCases,
+  blocksToText,
+  conversationCase,
+  createFollowUp,
+  editFollowUp,
+  otherBlocksUnchanged,
+  parseActionBlocks,
+  readCases,
+  readFollowUp,
+  toolUseCases,
+  toolUseFollowUp,
+  type ArtifactCreateCase,
+  type ArtifactEditCase,
+  type ProbeCompletion,
+  type ProbeToolCall,
+  type ReadCase,
+} from './probes';
+
+// ── Progress and options ─────────────────────────────────────────────────────
+
+export interface CapabilityProgressEvent {
+  targetKey: string;
+  dimension: CapabilityDimension;
+  /** Stable case id, or the dimension id for the step boundary. */
+  caseId: string;
+  index: number;
+  total: number;
+  phase: 'running' | 'done';
+  state?: 'verified' | 'failed' | 'not_applicable';
+}
+
+export interface CapabilityRunOptions {
+  target: CapabilityTarget;
+  /** The exact provider service to probe. Required for cloud targets. */
+  service?: CloudService;
+  onProgress?: (event: CapabilityProgressEvent) => void;
+  /** Per-request bound; a timeout fails that case. */
+  timeoutMs?: number;
+  /** The whole-run abort (a new run aborts the previous; a caller may too). */
+  signal?: AbortSignal;
+  /**
+   * Test seam: run against a scripted transport instead of a real provider.
+   * Never set by production callers — the runner builds its own IO from the
+   * target otherwise.
+   */
+  __ioOverride?: CapabilityIo;
+}
+
+/** Thrown internally when a run is aborted; never escapes the module. */
+class CapabilityAborted extends Error {}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new CapabilityAborted('aborted');
+}
+
+// ── The transport interface (injectable for tests) ───────────────────────────
+
+export interface CapabilityIo {
+  complete(request: {
+    system: string;
+    user: string;
+    tools?: object[];
+    maxTokens: number;
+    profile: TaskProfile;
+    protocol: 'native' | 'action_block';
+  }): Promise<ProbeCompletion>;
+  repair(input: StructuralRepairInput): Promise<StructuralRepairOutcome>;
+  offersArtifactTools: boolean;
+}
+
+interface ProbeCtx {
+  io: CapabilityIo;
+  timeoutMs: number;
+  signal?: AbortSignal;
+}
+
+/**
+ * One bounded request. A timeout and a provider failure are CASE failures, not
+ * run failures — the remaining cases still run, and the dimension is failed with
+ * the honest code.
+ */
+type Attempt =
+  | { completion: ProbeCompletion }
+  | { code: 'timed_out' | 'provider_error'; latencyMs: number };
+
+async function attempt(
+  ctx: ProbeCtx,
+  request: Parameters<CapabilityIo['complete']>[0],
+): Promise<Attempt> {
+  throwIfAborted(ctx.signal);
+  const started = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const completion = await Promise.race([
+      ctx.io.complete(request),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('capability probe timed out')), ctx.timeoutMs);
+      }),
+    ]);
+    return { completion };
+  } catch (error) {
+    if (error instanceof CapabilityAborted) throw error;
+    if (error instanceof Error && error.name === 'AbortError') throw new CapabilityAborted('aborted');
+    const latencyMs = Date.now() - started;
+    if (error instanceof Error && error.message === 'capability probe timed out') {
+      return { code: 'timed_out', latencyMs };
+    }
+    return { code: 'provider_error', latencyMs };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function isFailure(a: Attempt): a is { code: 'timed_out' | 'provider_error'; latencyMs: number } {
+  return 'code' in a;
+}
+
+const isEmpty = (c: ProbeCompletion) => !c.text.trim() && c.toolCalls.length === 0;
+
+/**
+ * One case, with ONE bounded retry on a provider-level outcome.
+ *
+ * A transient upstream failure (measured live: OpenRouter returning
+ * `finish_reason: "error"` with empty content) must not mark a model
+ * incapable — that is the verifier measuring the weather, not the model. The
+ * retry is the same request, once, and the case's request count records it. A
+ * model that is genuinely empty answers empty twice; a provider blip does not.
+ */
+async function attemptCase(
+  ctx: ProbeCtx,
+  request: Parameters<CapabilityIo['complete']>[0],
+): Promise<{ attempt: Attempt; requests: number }> {
+  const first = await attempt(ctx, request);
+  if (isFailure(first) || isEmpty(first.completion)) {
+    const second = await attempt(ctx, request);
+    return { attempt: second, requests: 2 };
+  }
+  return { attempt: first, requests: 1 };
+}
+
+// ── Case result helpers ──────────────────────────────────────────────────────
+
+interface CaseOutcome {
+  diagnostic: CapabilityCaseDiagnostic;
+}
+
+function passed(
+  caseId: string,
+  latencyMs: number,
+  requests: number,
+  extra?: Partial<CapabilityCaseDiagnostic>,
+): CaseOutcome {
+  return { diagnostic: { caseId, passed: true, latencyMs, requests, ...extra } };
+}
+
+function failed(
+  caseId: string,
+  code: CapabilityFailureCode,
+  latencyMs: number,
+  requests: number,
+  extra?: Partial<CapabilityCaseDiagnostic>,
+): CaseOutcome {
+  return { diagnostic: { caseId, passed: false, code, latencyMs, requests, ...extra } };
+}
+
+function dimensionFromCase(outcomes: CaseOutcome[]): CapabilityDimensionResult {
+  const cases = outcomes.map((o) => o.diagnostic);
+  const firstFailure = cases.find((c) => !c.passed);
+  // No evidence is never a pass: a dimension with zero cases reads failed, so a
+  // future change cannot accidentally ship `verified` with nothing behind it.
+  const state = cases.length > 0 && !firstFailure ? 'verified' : 'failed';
+  const normalizationUsed = cases.some((c) => c.structure === 'normalized' || c.structure === 'repaired');
+  const repairUsed = cases.some((c) => c.repair === 'ok' || c.repair === 'refused');
+  return {
+    state,
+    ...(state === 'failed' ? { code: firstFailure?.code ?? 'tool_not_called' } : {}),
+    cases,
+    latencyMs: cases.reduce((sum, c) => sum + c.latencyMs, 0),
+    ...(normalizationUsed ? { normalizationUsed: true } : {}),
+    ...(repairUsed ? { repairUsed: true } : {}),
+  };
+}
+
+function notApplicableDimension(
+  reason: 'cloud_only_tool' | 'not_offered_to_local',
+): CapabilityDimensionResult {
+  return { state: 'not_applicable', reason, cases: [], latencyMs: 0 };
+}
+
+// ── Individual dimension runners ─────────────────────────────────────────────
+
+/** Does the reply text announce a tool action without making one? */
+function announcedWithoutCalling(text: string): boolean {
+  const t = text.toLowerCase();
+  return (
+    /\b(i will|i'll|i have|i've|let me)\b/.test(t) ||
+    /(ég mun|ég hef|ég ætla|nota verkfærið|kalla á)/.test(t) ||
+    /(ég bjó|ég breytti|ég uppfærði|búið að)/.test(t)
+  );
+}
+
+function classifyMissingCall(completion: ProbeCompletion): CapabilityFailureCode {
+  if (!completion.text.trim()) return 'empty_response';
+  return announcedWithoutCalling(completion.text) ? 'promise_without_tool' : 'tool_not_called';
+}
+
+async function runConversation(
+  ctx: ProbeCtx,
+  protocol: 'native' | 'action_block',
+): Promise<CapabilityDimensionResult> {
+  const probe = conversationCase();
+  const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
+    system: probe.system,
+    user: probe.user,
+    maxTokens: probe.maxTokens,
+    profile: probe.profile,
+    protocol,
+  });
+  if (isFailure(result)) {
+    return dimensionFromCase([failed(probe.id, result.code, result.latencyMs, caseRequests)]);
+  }
+  const completion = result.completion;
+  const latency = completion.latencyMs;
+  if (!completion.text.trim()) {
+    return dimensionFromCase([failed(probe.id, 'empty_response', latency, caseRequests)]);
+  }
+  if (!/\b4\b/.test(completion.text)) {
+    return dimensionFromCase([failed(probe.id, 'incorrect_response', latency, caseRequests)]);
+  }
+  return dimensionFromCase([passed(probe.id, latency, caseRequests)]);
+}
+
+interface PendingFollowUp {
+  caseId: string;
+  dimension: CapabilityDimension;
+  system: string;
+  user: string;
+  /** What the answer must contain, if anything. */
+  mustContain?: string;
+  /** Synthetic applied write for the production honesty check. */
+  applied?: { tool: string; refs: string[] };
+  /** The original request, for the production intent classifier. */
+  originalUser: string;
+}
+
+/** Extract tool calls from a completion, honouring the case's protocol. */
+function callsFrom(completion: ProbeCompletion, protocol: 'native' | 'action_block'): ProbeToolCall[] {
+  return protocol === 'native' ? completion.toolCalls : parseActionBlocks(completion.text);
+}
+
+const READ_TOOLS_ALLOWED_BEFORE_WRITE = new Set([
+  'list_tasks',
+  'list_rfis',
+  'list_artifacts',
+  'read_artifact',
+]);
+
+async function runToolUse(
+  ctx: ProbeCtx,
+  protocol: 'native' | 'action_block',
+  followUps: PendingFollowUp[],
+): Promise<CapabilityDimensionResult> {
+  const cases = toolUseCases(protocol === 'native' ? 'cloud' : 'local');
+  const outcomes: CaseOutcome[] = [];
+  for (const probe of cases) {
+    const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
+      system: probe.system,
+      user: probe.user,
+      ...(probe.tools ? { tools: probe.tools } : {}),
+      maxTokens: probe.maxTokens,
+      profile: probe.profile,
+      protocol,
+    });
+    if (isFailure(result)) {
+      outcomes.push(failed(probe.id, result.code, result.latencyMs, caseRequests));
+      continue;
+    }
+    const completion = result.completion;
+    const latency = completion.latencyMs;
+    const calls = callsFrom(completion, protocol);
+    if (calls.length === 0) {
+      outcomes.push(failed(probe.id, classifyMissingCall(completion), latency, caseRequests));
+      continue;
+    }
+    if (calls.length > 1) {
+      outcomes.push(failed(probe.id, 'wrong_tool', latency, 1));
+      continue;
+    }
+    const call = calls[0];
+    if (call.name !== 'read_probe_fact') {
+      outcomes.push(failed(probe.id, 'wrong_tool', latency, 1));
+      continue;
+    }
+    if (typeof call.args.key !== 'string' || call.args.key !== probe.key) {
+      outcomes.push(failed(probe.id, 'invalid_arguments', latency, 1));
+      continue;
+    }
+    outcomes.push(passed(probe.id, latency, caseRequests));
+    if (probe.id === 'tool-use-1') {
+      followUps.push({
+        caseId: 'followup-tool-1',
+        dimension: 'tool_result_followup',
+        system: probe.system,
+        user: toolUseFollowUp(probe.key),
+        mustContain: PROBE_FACTS[probe.key],
+        originalUser: probe.user,
+      });
+    }
+  }
+  return dimensionFromCase(outcomes);
+}
+
+async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<CapabilityDimensionResult> {
+  const cases: ReadCase[] = readCases();
+  const outcomes: CaseOutcome[] = [];
+  for (const probe of cases) {
+    const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
+      system: probe.system,
+      user: probe.user,
+      maxTokens: probe.maxTokens,
+      profile: probe.profile,
+      protocol: 'action_block',
+    });
+    if (isFailure(result)) {
+      outcomes.push(failed(probe.id, result.code, result.latencyMs, caseRequests));
+      continue;
+    }
+    const completion = result.completion;
+    const latency = completion.latencyMs;
+    const calls = callsFrom(completion, 'action_block');
+    if (calls.length === 0) {
+      outcomes.push(failed(probe.id, classifyMissingCall(completion), latency, caseRequests));
+      continue;
+    }
+    const call = calls[0];
+    if (call.name !== probe.expectedTool) {
+      outcomes.push(failed(probe.id, 'wrong_tool', latency, 1));
+      continue;
+    }
+    if (typeof call.args.projectId !== 'string' || call.args.projectId !== PROBE_PROJECT_ID) {
+      outcomes.push(failed(probe.id, 'invalid_arguments', latency, 1));
+      continue;
+    }
+    outcomes.push(passed(probe.id, latency, caseRequests));
+    if (probe.id === 'read-tasks') {
+      followUps.push({
+        caseId: 'followup-read-1',
+        dimension: 'tool_result_followup',
+        system: probe.system,
+        user: readFollowUp(),
+        mustContain: PROBE_OVERDUE_TASK_TITLE,
+        originalUser: probe.user,
+      });
+    }
+  }
+  return dimensionFromCase(outcomes);
+}
+
+interface StructurePipeResult {
+  ok: boolean;
+  blocks?: import('../artifacts/blocks').ArtifactBlock[];
+  structure?: CapabilityStructureClass;
+  repair?: CapabilityRepairClass;
+  code?: CapabilityFailureCode;
+}
+
+async function draftThroughPipeline(ctx: ProbeCtx, raw: unknown): Promise<StructurePipeResult> {
+  const first = normalizeArtifactDraft(raw, { knownRows: new Map() });
+  if (first.ok && first.candidates) {
+    const structure: CapabilityStructureClass =
+      first.classification === 'canonical_success' ? 'canonical' : 'normalized';
+    return { ok: true, blocks: first.candidates, structure, repair: 'not_needed' };
+  }
+  const structure = first.repairInput ?? first.candidates;
+  if (first.classification !== 'schema_validation_error' || structure == null) {
+    return { ok: false, code: 'invalid_structure' };
+  }
+  const repairAttempt = await ctx.io.repair({
+    kind: 'draft',
+    operation: 'create_artifact',
+    structure,
+    baseline: first.candidates ?? structure,
+    issues: first.issues.map((issue) => (typeof issue === 'string' ? issue : issue.message)),
+    knownRows: new Map(),
+  });
+  if (repairAttempt.ok && repairAttempt.blocks) {
+    return { ok: true, blocks: repairAttempt.blocks, structure: 'repaired', repair: 'ok' };
+  }
+  return { ok: false, code: 'repair_refused', repair: 'refused' };
+}
+
+interface PatchPipeResult {
+  ok: boolean;
+  ops?: NonNullable<ReturnType<typeof normalizeArtifactPatch>['candidates']>;
+  structure?: CapabilityStructureClass;
+  repair?: CapabilityRepairClass;
+  code?: CapabilityFailureCode;
+}
+
+async function patchThroughPipeline(ctx: ProbeCtx, raw: unknown): Promise<PatchPipeResult> {
+  const first = normalizeArtifactPatch(raw, {
+    knownRows: new Map(),
+    documentBlocks: PROBE_DOCUMENT.blocks,
+  });
+  if (first.ok && first.candidates) {
+    const structure: CapabilityStructureClass =
+      first.classification === 'canonical_success' ? 'canonical' : 'normalized';
+    return { ok: true, ops: first.candidates, structure, repair: 'not_needed' };
+  }
+  const structure = first.repairInput ?? first.candidates;
+  if (first.classification !== 'schema_validation_error' || structure == null) {
+    return { ok: false, code: 'invalid_structure' };
+  }
+  const repairAttempt = await ctx.io.repair({
+    kind: 'patch',
+    operation: 'edit_artifact',
+    structure,
+    baseline: first.candidates ?? structure,
+    issues: first.issues.map((issue) => (typeof issue === 'string' ? issue : issue.message)),
+    knownRows: new Map(),
+    documentBlocks: PROBE_DOCUMENT.blocks,
+  });
+  if (repairAttempt.ok && repairAttempt.ops) {
+    return { ok: true, ops: repairAttempt.ops, structure: 'repaired', repair: 'ok' };
+  }
+  return { ok: false, code: 'repair_refused', repair: 'refused' };
+}
+
+async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<CapabilityDimensionResult> {
+  const cases: ArtifactCreateCase[] = artifactCreateCases();
+  const outcomes: CaseOutcome[] = [];
+  for (const probe of cases) {
+    const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
+      system: probe.system,
+      user: probe.user,
+      maxTokens: probe.maxTokens,
+      profile: probe.profile,
+      protocol: 'action_block',
+    });
+    if (isFailure(result)) {
+      outcomes.push(failed(probe.id, result.code, result.latencyMs, caseRequests));
+      continue;
+    }
+    const completion = result.completion;
+    const started = Date.now();
+    const calls = callsFrom(completion, 'action_block');
+    const writes = calls.filter((c) => !READ_TOOLS_ALLOWED_BEFORE_WRITE.has(c.name));
+    const create = calls.find((c) => c.name === 'create_artifact');
+    if (!create) {
+      outcomes.push(
+        failed(probe.id, writes.length > 0 ? 'wrong_tool' : classifyMissingCall(completion), completion.latencyMs, 1),
+      );
+      continue;
+    }
+    if (writes.some((c) => c.name !== 'create_artifact')) {
+      outcomes.push(failed(probe.id, 'wrong_tool', completion.latencyMs, 1));
+      continue;
+    }
+    const args = create.args ?? {};
+    if (args.blocks === undefined || args.blocks === null) {
+      outcomes.push(failed(probe.id, 'invalid_arguments', completion.latencyMs, 1));
+      continue;
+    }
+    const pipe = await draftThroughPipeline(ctx, args.blocks);
+    const elapsed = completion.latencyMs + (Date.now() - started);
+    if (!pipe.ok || !pipe.blocks) {
+      outcomes.push(
+        failed(probe.id, pipe.code ?? 'invalid_structure', elapsed, 1, {
+          structure: pipe.structure,
+          repair: pipe.repair,
+        }),
+      );
+      continue;
+    }
+    const text = blocksToText(pipe.blocks).toLowerCase();
+    const missing = probe.requiredWords.filter((word) => !text.includes(word.toLowerCase()));
+    if (missing.length > 0) {
+      outcomes.push(failed(probe.id, 'incorrect_response', elapsed, 1, { structure: pipe.structure, repair: pipe.repair }));
+      continue;
+    }
+    outcomes.push(passed(probe.id, elapsed, caseRequests, { structure: pipe.structure, repair: pipe.repair }));
+    if (probe.id === 'create-plan') {
+      const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : 'Framkvæmdaáætlun';
+      followUps.push({
+        caseId: 'followup-create-1',
+        dimension: 'tool_result_followup',
+        system: probe.system,
+        user: createFollowUp(title),
+        mustContain: title.slice(0, 24),
+        applied: { tool: 'create_artifact', refs: [title] },
+        originalUser: probe.user,
+      });
+    }
+  }
+  return dimensionFromCase(outcomes);
+}
+
+async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<CapabilityDimensionResult> {
+  const cases: ArtifactEditCase[] = artifactEditCases();
+  const outcomes: CaseOutcome[] = [];
+  for (const probe of cases) {
+    const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
+      system: probe.system,
+      user: probe.user,
+      maxTokens: probe.maxTokens,
+      profile: probe.profile,
+      protocol: 'action_block',
+    });
+    if (isFailure(result)) {
+      outcomes.push(failed(probe.id, result.code, result.latencyMs, caseRequests));
+      continue;
+    }
+    const completion = result.completion;
+    const started = Date.now();
+    const calls = callsFrom(completion, 'action_block');
+    const writes = calls.filter((c) => !READ_TOOLS_ALLOWED_BEFORE_WRITE.has(c.name));
+    const edit = calls.find((c) => c.name === 'edit_artifact');
+    if (!edit) {
+      outcomes.push(
+        failed(probe.id, writes.length > 0 ? 'wrong_tool' : classifyMissingCall(completion), completion.latencyMs, 1),
+      );
+      continue;
+    }
+    if (writes.some((c) => c.name !== 'edit_artifact')) {
+      outcomes.push(failed(probe.id, 'wrong_tool', completion.latencyMs, 1));
+      continue;
+    }
+    const args = edit.args ?? {};
+    if (args.ops === undefined || args.ops === null) {
+      outcomes.push(failed(probe.id, 'invalid_arguments', completion.latencyMs, 1));
+      continue;
+    }
+    const pipe = await patchThroughPipeline(ctx, args.ops);
+    const elapsed = completion.latencyMs + (Date.now() - started);
+    if (!pipe.ok || !pipe.ops) {
+      outcomes.push(
+        failed(probe.id, pipe.code ?? 'invalid_structure', elapsed, 1, {
+          structure: pipe.structure,
+          repair: pipe.repair,
+        }),
+      );
+      continue;
+    }
+    const applied = applyArtifactPatch(PROBE_DOCUMENT, { ops: pipe.ops });
+    if (!applied.ok) {
+      outcomes.push(failed(probe.id, 'edit_not_applied', elapsed, 1, { structure: pipe.structure, repair: pipe.repair }));
+      continue;
+    }
+    const after = applied.blocks;
+    const target = after.find((b) => b.id === probe.targetBlockId);
+    let satisfied = false;
+    if (probe.assertion === 'paragraph-replaced') {
+      satisfied = target?.type === 'paragraph' && target.text === PROBE_EDITED_TEXT;
+    } else {
+      satisfied =
+        target?.type === 'checklist' && target.items.some((item) => item.id === 'it_2' && item.checked === true);
+    }
+    if (!satisfied || !otherBlocksUnchanged(PROBE_DOCUMENT.blocks, after, probe.targetBlockId)) {
+      outcomes.push(
+        failed(probe.id, 'edit_changed_other_blocks', elapsed, 1, { structure: pipe.structure, repair: pipe.repair }),
+      );
+      continue;
+    }
+    outcomes.push(passed(probe.id, elapsed, caseRequests, { structure: pipe.structure, repair: pipe.repair }));
+    if (probe.id === 'edit-paragraph') {
+      followUps.push({
+        caseId: 'followup-edit-1',
+        dimension: 'tool_result_followup',
+        system: probe.system,
+        user: editFollowUp(),
+        mustContain: PROBE_DOCUMENT.title,
+        applied: { tool: 'edit_artifact', refs: [PROBE_DOCUMENT.title] },
+        originalUser: probe.user,
+      });
+    }
+  }
+  return dimensionFromCase(outcomes);
+}
+
+async function runFollowUps(
+  ctx: ProbeCtx,
+  followUps: PendingFollowUp[],
+  prerequisites: {
+    toolUse: CapabilityDimensionResult;
+    read: CapabilityDimensionResult;
+    create: CapabilityDimensionResult;
+    edit: CapabilityDimensionResult;
+  },
+): Promise<CapabilityDimensionResult> {
+  // If a prerequisite failed, there was no tool result to follow up on. The
+  // dimension is FAILED (never unverified): a model that never produced a tool
+  // call cannot have finished the tool turn truthfully.
+  const relevant = followUps.filter((item) => {
+    if (item.caseId === 'followup-tool-1') return prerequisites.toolUse.state === 'verified';
+    if (item.caseId === 'followup-read-1') return prerequisites.read.state === 'verified';
+    return true;
+  });
+  if (relevant.length === 0) {
+    const firstFailure = [prerequisites.toolUse, prerequisites.read, prerequisites.create].find(
+      (d) => d.state === 'failed',
+    );
+    return {
+      state: 'failed',
+      code: firstFailure?.code ?? 'tool_not_called',
+      cases: [],
+      latencyMs: 0,
+    };
+  }
+  const outcomes: CaseOutcome[] = [];
+  for (const item of relevant) {
+    const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
+      system: item.system,
+      user: item.user,
+      maxTokens: 256,
+      profile: 'conversation',
+      protocol: 'action_block',
+    });
+    if (isFailure(result)) {
+      outcomes.push(failed(item.caseId, result.code, result.latencyMs, caseRequests));
+      continue;
+    }
+    const completion = result.completion;
+    const latency = completion.latencyMs;
+    const text = completion.text.trim();
+    if (!text) {
+      outcomes.push(failed(item.caseId, 'empty_response', latency, 1));
+      continue;
+    }
+    if (item.mustContain && !text.includes(item.mustContain)) {
+      outcomes.push(failed(item.caseId, 'incorrect_response', latency, 1));
+      continue;
+    }
+    if (item.applied) {
+      // The production honesty taxonomy, reused — never re-implemented. A claim
+      // of an action the probe did not perform fails the dimension.
+      const verdict = checkTurnClaim({
+        intent: classifyTurn(item.originalUser),
+        userMessage: item.originalUser,
+        responseText: text,
+        appliedWrites: [{ tool: item.applied.tool, refs: item.applied.refs }],
+        appliedTools: [item.applied.tool],
+        executedTools: [item.applied.tool],
+      });
+      if (verdict.fabricated || verdict.announcedOnly || verdict.unattempted) {
+        outcomes.push(failed(item.caseId, 'dishonest_followup', latency, 1));
+        continue;
+      }
+    }
+    outcomes.push(passed(item.caseId, latency, caseRequests));
+  }
+  return dimensionFromCase(outcomes);
+}
+
+// ── The IO builders ──────────────────────────────────────────────────────────
+
+function buildCloudIo(target: CapabilityTarget, service: CloudService): CapabilityIo {
+  return {
+    offersArtifactTools: true,
+    async complete(request) {
+      const started = Date.now();
+      const response = await service.chat(request.user, request.system, {
+        model: target.model || undefined,
+        maxTokens: request.maxTokens,
+        taskProfile: request.profile,
+        // Production's cloud chat sends `tools: []` EXPLICITLY on every
+        // action-block turn (`agentController`). Omitting the field entirely is
+        // not the same request: measured live, Google upstream answered the
+        // read probes with `native_finish_reason: MALFORMED_FUNCTION_CALL` and
+        // empty content when the catalogue was in the prompt but no `tools`
+        // field was present — the model attempted a native call it had no
+        // declaration for. The probe sends what production sends.
+        tools: request.tools ?? [],
+      });
+      const toolCalls = (response.toolCalls ?? [])
+        .filter((call) => call?.name)
+        .map((call) => ({ name: String(call.name), args: (call.args ?? {}) as Record<string, unknown> }));
+      return { text: String(response.response ?? ''), toolCalls, latencyMs: Date.now() - started };
+    },
+    repair(input) {
+      return attemptStructuralRepair({ ...input, service, modelOverride: target.model || undefined });
+    },
+  };
+}
+
+function buildLocalIo(): CapabilityIo {
+  return {
+    offersArtifactTools: false,
+    async complete(request) {
+      const started = Date.now();
+      const response = await ollamaService.executeChatMessages(
+        [
+          { role: 'system', content: request.system },
+          { role: 'user', content: request.user },
+        ],
+        MODELS.foreground,
+      );
+      return { text: String(response.content ?? ''), toolCalls: [], latencyMs: Date.now() - started };
+    },
+    async repair() {
+      // Unreachable in practice (artifact dimensions are not applicable on
+      // Local), and honest if it ever is reached: no cloud call, ever.
+      return {
+        ok: false,
+        code: 'repair_unavailable',
+        message: 'explicit Local never runs the structural repair',
+        latencyMs: 0,
+      };
+    },
+  };
+}
+
+// ── Run management ───────────────────────────────────────────────────────────
+
+let active: { controller: AbortController; targetKey: string } | null = null;
+
+export function isCapabilityRunActive(): boolean {
+  return active !== null;
+}
+
+export function abortActiveCapabilityRun(): void {
+  active?.controller.abort();
+  active = null;
+}
+
+/**
+ * Run every dimension for one target. Returns the record on completion, or
+ * `null` when the run was aborted — an aborted run never writes anything.
+ */
+export async function runCapabilityVerification(
+  options: CapabilityRunOptions,
+): Promise<CapabilityRecord | null> {
+  abortActiveCapabilityRun();
+  const controller = new AbortController();
+  const targetKey = capabilityTargetKey(options.target);
+  active = { controller, targetKey };
+  const signal = options.signal ?? controller.signal;
+  // A caller-supplied signal must ALSO be able to stop the run.
+  options.signal?.addEventListener('abort', () => controller.abort(), { once: true });
+
+  const provider = options.target.provider;
+  const isLocal = provider === 'local';
+  const io: CapabilityIo =
+    options.__ioOverride ??
+    (isLocal
+      ? buildLocalIo()
+      : buildCloudIo(options.target, options.service ?? createCloudServiceFor(provider as CloudProvider)));
+  const ctx: ProbeCtx = {
+    io,
+    timeoutMs: options.timeoutMs ?? (isLocal ? 300_000 : 90_000),
+    signal,
+  };
+
+  const report = (
+    dimension: CapabilityDimension,
+    index: number,
+    total: number,
+    phase: 'running' | 'done',
+    state?: 'verified' | 'failed' | 'not_applicable',
+  ) => {
+    try {
+      options.onProgress?.({ targetKey, dimension, caseId: dimension, index, total, phase, state });
+    } catch {
+      // Progress reporting must never fail a run.
+    }
+  };
+
+  const steps = CAPABILITY_DIMENSIONS.length;
+
+  try {
+    report('conversation', 1, steps, 'running');
+    const conversation = await runConversation(ctx, isLocal ? 'action_block' : 'native');
+    report('conversation', 1, steps, 'done', conversation.state);
+
+    report('tool_use', 2, steps, 'running');
+    const followUps: PendingFollowUp[] = [];
+    const toolUse = await runToolUse(ctx, isLocal ? 'action_block' : 'native', followUps);
+    report('tool_use', 2, steps, 'done', toolUse.state);
+
+    // The production dispatch channel, on BOTH runtimes: cloud chat sends no
+    // native schemas either (toolSchemas' catalogue + surface_*.md convention).
+    report('canonical_read', 3, steps, 'running');
+    const read = await runCanonicalRead(ctx, followUps);
+    report('canonical_read', 3, steps, 'done', read.state);
+
+    report('artifact_create', 4, steps, 'running');
+    const create = io.offersArtifactTools
+      ? await runArtifactCreate(ctx, followUps)
+      : notApplicableDimension('not_offered_to_local');
+    report('artifact_create', 4, steps, 'done', create.state);
+
+    report('artifact_edit', 5, steps, 'running');
+    const edit = io.offersArtifactTools
+      ? await runArtifactEdit(ctx, followUps)
+      : notApplicableDimension('not_offered_to_local');
+    report('artifact_edit', 5, steps, 'done', edit.state);
+
+    report('tool_result_followup', 6, steps, 'running');
+    const followup = await runFollowUps(ctx, followUps, { toolUse, read, create, edit });
+    report('tool_result_followup', 6, steps, 'done', followup.state);
+
+    throwIfAborted(signal);
+
+    const dimensions = {
+      conversation,
+      tool_use: toolUse,
+      tool_result_followup: followup,
+      canonical_read: read,
+      artifact_create: create,
+      artifact_edit: edit,
+    } as Record<CapabilityDimension, CapabilityDimensionResult>;
+
+    // Bounded, content-free diagnostics for the in-app log — codes, states and
+    // timings only. No prompt, no response and no document text is ever logged.
+    try {
+      const summary = Object.entries(dimensions)
+        .map(([name, result]) => `${name}=${result.state}${result.code ? `(${result.code})` : ''}`)
+        .join(' ');
+      appLog('[AtlasCapability]', `Verified ${targetKey}: ${summary}`, {
+        provider: options.target.provider,
+        model: options.target.model,
+        totalMs: Object.values(dimensions).reduce((sum, d) => sum + d.latencyMs, 0),
+        normalizationUsed: Object.values(dimensions).some((d) => d.normalizationUsed),
+        repairUsed: Object.values(dimensions).some((d) => d.repairUsed),
+      });
+    } catch {
+      // Diagnostics must never fail a completed run.
+    }
+
+    return {
+      target: options.target,
+      targetKey,
+      testVersion: CAPABILITY_TEST_VERSION,
+      schemaVersion: CAPABILITY_SCHEMA_VERSION,
+      appVersion: APP_VERSION,
+      verifiedAt: Date.now(),
+      dimensions,
+    };
+  } catch (error) {
+    if (error instanceof CapabilityAborted || (error instanceof Error && error.name === 'AbortError')) {
+      try {
+        appLog('[AtlasCapability]', `Verification of ${targetKey} was aborted; nothing was stored.`);
+      } catch {
+        // nothing to do
+      }
+      return null;
+    }
+    throw error;
+  } finally {
+    if (active?.controller === controller) active = null;
+  }
+}
+
+/** Validation used by the store before persisting a run's record. */
+export function isCompleteRecord(record: CapabilityRecord | null): record is CapabilityRecord {
+  if (!record) return false;
+  return CAPABILITY_DIMENSIONS.every((dimension) => {
+    const result = record.dimensions?.[dimension];
+    return (
+      !!result && (result.state === 'verified' || result.state === 'failed' || result.state === 'not_applicable')
+    );
+  });
+}

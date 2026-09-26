@@ -1978,6 +1978,11 @@ export class AgentController {
             // Heavy (doc analysis): large budget for full markdown output.
             // Non-heavy: 4096 tokens to allow multiple tool calls (e.g., task extraction).
             maxTokens: isHeavyTier ? _deepNumPredict1 * 2 : 4096,
+            // A document turn gets the document profile: the adapter raises the
+            // output floor so a plan/minutes action block cannot be cut off
+            // mid-JSON (a truncated document is a refused document). Ordinary
+            // turns are explicit `conversation` — byte-for-byte what shipped.
+            taskProfile: hasInlineDocContext ? 'document_generation' : 'conversation',
             // Explicitly disable native tool calling — cloud streaming uses action-block
             // fallback from the system prompt. Passing tools[] auto-injects 50+ schemas
             // which causes finish_reason=error on Gemini/Lite and is unreliable on OpenRouter.
@@ -2155,6 +2160,7 @@ export class AgentController {
               const _deepNumPredict2 = useAiSettingsStore.getState().deepNumPredict ?? 4000;
               for await (const chunk of cloudService.streamChat(orMessages, {
                 maxTokens: isHeavyTier ? _deepNumPredict2 * 2 : 4096,
+                taskProfile: hasInlineDocContext ? 'document_generation' : 'conversation',
                 tools: [], // explicitly disable — cloud streaming uses action-block fallback
               })) {
                 if (signal?.aborted) break;
@@ -2287,6 +2293,7 @@ export class AgentController {
           const _deepNumPredict3 = useAiSettingsStore.getState().deepNumPredict ?? 4000;
           for await (const chunk of cloudService.streamChat(orMessages, {
             maxTokens: isHeavyTier ? _deepNumPredict3 * 2 : 4096,
+            taskProfile: hasInlineDocContext ? 'document_generation' : 'conversation',
             tools: [], // explicitly disable — cloud streaming uses action-block fallback
           })) {
             if (signal?.aborted) break;
@@ -2766,6 +2773,7 @@ User's original request: "${message}"`;
             const followUpCloud = await cloudService.chat(followUpPrompt, followUpSystemPrompt, {
               temperature: 0.2,
               maxTokens: 1200,
+              taskProfile: 'tool_use',
               tools: [],
             });
             followUpRaw = followUpCloud.response || '';

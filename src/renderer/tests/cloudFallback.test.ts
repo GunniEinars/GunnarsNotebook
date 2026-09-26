@@ -129,6 +129,40 @@ describe('getCloudServiceWithFallback — chat()', () => {
     expect(res.response).toBe('from gemini');
     expect(openRouter.chat).not.toHaveBeenCalled();
   });
+
+  // ── Phase 2: a returned response is NEVER replayed against another provider ──
+  // The rule the brief restates: once a provider has produced anything — text,
+  // a tool call, a tool result — a second model must not silently continue or
+  // complete the turn. Replay safety beats availability.
+
+  it('a response carrying TOOL CALLS is returned whole; the secondary is never invoked', async () => {
+    gemini.isConfigured.mockReturnValue(true);
+    openRouter.isConfigured.mockReturnValue(true);
+    gemini.chat.mockResolvedValue({
+      response: '',
+      model: 'gemini-model',
+      toolCalls: [{ id: 't1', name: 'create_artifact', args: { title: 'X' } }],
+    });
+
+    const res = await getCloudServiceWithFallback().chat('hi', 'sys');
+    expect(res.toolCalls).toHaveLength(1);
+    expect(res.toolCalls?.[0].name).toBe('create_artifact');
+    // The tool call is the result of the turn — a second provider must not be
+    // asked to produce another one (that is how a turn gets executed twice).
+    expect(openRouter.chat).not.toHaveBeenCalled();
+  });
+
+  it('the identity on the answer is the provider that ACTUALLY answered', async () => {
+    gemini.isConfigured.mockReturnValue(true);
+    openRouter.isConfigured.mockReturnValue(true);
+    gemini.chat.mockRejectedValue(new Error('429 quota exceeded'));
+
+    const res = await getCloudServiceWithFallback().chat('hi', 'sys');
+    // Primary was gemini; the answer came from openrouter and says so. Nothing
+    // may render this as "gemini answered".
+    expect(res.model).toBe('openrouter-model');
+    expect(getCloudServiceWithFallback().getProviderName()).toBe('gemini'); // the CONFIGURED primary, not the answerer
+  });
 });
 
 describe('getCloudServiceWithFallback — streamChat()', () => {

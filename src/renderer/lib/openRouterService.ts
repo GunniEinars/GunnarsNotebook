@@ -20,6 +20,7 @@
 import { ToolCall } from '@/shared/types';
 import { MODELS } from './models';
 import { reasoningEffortForRequest } from './cloudModelCatalog';
+import { applyTaskProfile, type TaskProfile } from './atlasRuntime/taskProfile';
 import { appLog } from '../store/useLogStore';
 
 const reasoningBoundLogged = new Set<string>();
@@ -55,6 +56,12 @@ export interface ChatOptions {
   systemPrompt?: string;
   temperature?: number;
   maxTokens?: number;
+  /**
+   * The SEMANTIC task (see `atlasRuntime/taskProfile.ts`). Mapped here, inside
+   * the transport — never by callers branching on model names. Omitted ⇒ the
+   * caller's values go out exactly as before.
+   */
+  taskProfile?: TaskProfile;
   tools?: OpenRouterTool[];
   /**
    * The provider's OWN token usage, as soon as the transport reports it.
@@ -144,14 +151,22 @@ class OpenRouterService {
       messages.push({ role: 'user', content: prompt });
     }
 
+    const resolved = applyTaskProfile(
+      options?.taskProfile,
+      { temperature: options?.temperature, maxTokens: options?.maxTokens },
+      { temperature: MODELS.CLOUD_SAMPLING.temperature, maxTokens: 2000 },
+    );
     const requestBody: Record<string, unknown> = {
       model,
       messages,
     };
 
-    requestBody.temperature = options?.temperature ?? MODELS.CLOUD_SAMPLING.temperature;
+    requestBody.temperature = resolved.temperature;
     requestBody.top_p = MODELS.CLOUD_SAMPLING.top_p;
-    if (options?.maxTokens) {
+    if (options?.taskProfile) {
+      // The profile owns the bound — a document turn must have room to finish.
+      requestBody.max_tokens = resolved.maxTokens;
+    } else if (options?.maxTokens) {
       requestBody.max_tokens = options.maxTokens;
     }
 
@@ -191,7 +206,18 @@ class OpenRouterService {
         throw new Error('No response from OpenRouter');
       }
 
-      const message = data.choices[0].message;
+      const choice = data.choices[0];
+      // An in-stream model failure is loud on the STREAM path (v3.52.0) and was
+      // silent here: OpenRouter reports `finish_reason: "error"` with empty
+      // content (measured live: Google upstream `MALFORMED_FUNCTION_CALL`), and
+      // this method returned an empty string as if the model had answered
+      // nothing. A caller then cannot tell "empty answer" from "the provider
+      // refused the request".
+      if (choice?.finish_reason === 'error') {
+        const native = (choice as any).native_finish_reason || 'unknown';
+        throw new Error(`OpenRouter model error (${native})`);
+      }
+      const message = choice?.message;
       const content = message?.content || '';
 
       // Parse tool_calls for parity with local model action blocks
@@ -249,6 +275,11 @@ class OpenRouterService {
     }
 
     const model = options?.model || this.model;
+    const resolved = applyTaskProfile(
+      options?.taskProfile,
+      { temperature: options?.temperature, maxTokens: options?.maxTokens },
+      { temperature: MODELS.CLOUD_SAMPLING.temperature, maxTokens: 2000 },
+    );
     const requestBody: Record<string, unknown> = {
       model,
       messages,
@@ -258,8 +289,9 @@ class OpenRouterService {
       // estimated from output length. Widely supported; harmless when ignored.
       stream_options: { include_usage: true },
     };
-    if (options?.maxTokens) requestBody.max_tokens = options.maxTokens;
-    requestBody.temperature = options?.temperature ?? MODELS.CLOUD_SAMPLING.temperature;
+    if (options?.taskProfile) requestBody.max_tokens = resolved.maxTokens;
+    else if (options?.maxTokens) requestBody.max_tokens = options.maxTokens;
+    requestBody.temperature = resolved.temperature;
     requestBody.top_p = MODELS.CLOUD_SAMPLING.top_p;
     // Pass tools for native function calling when provided.
     // OpenRouter supports OpenAI-compatible tool calling for most models.

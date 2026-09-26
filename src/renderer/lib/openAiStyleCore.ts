@@ -27,6 +27,7 @@
  */
 
 import type { CloudChatOptions, CloudResponse } from './cloudProviderFactory';
+import { applyTaskProfile } from './atlasRuntime/taskProfile';
 
 export interface OpenAiStyleProfile {
   /** Provider id for logs/telemetry: 'deepseek' | 'openai-compatible'. */
@@ -77,11 +78,18 @@ export async function openAiStyleChat(
   systemPrompt?: string,
   options?: CloudChatOptions,
 ): Promise<CloudResponse> {
+  // The task profile is mapped HERE, once, for every OpenAI-compatible
+  // transport. Without a profile the caller's values are used verbatim.
+  const resolved = applyTaskProfile(
+    options?.taskProfile,
+    { temperature: options?.temperature, maxTokens: options?.maxTokens },
+    { temperature: 0.4, maxTokens: 2000 },
+  );
   const body: Record<string, unknown> = {
     model: options?.model || profile.model(),
     messages: buildMessages(prompt, systemPrompt, (options as any)?.images),
-    temperature: options?.temperature ?? 0.4,
-    max_tokens: options?.maxTokens ?? 2000,
+    temperature: resolved.temperature,
+    max_tokens: resolved.maxTokens,
     ...(profile.extraBody?.() ?? {}),
   };
   if (options?.tools?.length) {
@@ -150,12 +158,17 @@ export async function* openAiStyleStream(
   options?: CloudChatOptions,
 ): AsyncGenerator<string, void, unknown> {
   const model = options?.model || profile.model();
+  const resolved = applyTaskProfile(
+    options?.taskProfile,
+    { temperature: options?.temperature, maxTokens: options?.maxTokens },
+    { temperature: 0.4, maxTokens: 2000 },
+  );
   const requestBody: Record<string, unknown> = {
     model,
     messages,
     stream: true,
-    max_tokens: options?.maxTokens ?? 2000,
-    temperature: options?.temperature ?? 0.4,
+    max_tokens: resolved.maxTokens,
+    temperature: resolved.temperature,
     // Ask for the final usage frame; without it a streamed request reports no
     // token usage and the cost accounting can only estimate the output.
     stream_options: { include_usage: true },

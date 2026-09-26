@@ -79,6 +79,7 @@ import {
   type CloudModelOption,
 } from '../lib/cloudModelCatalog';
 import { ModelPicker } from '../components/settings/ModelPicker';
+import { AtlasCompatibilityCard } from '../components/settings/AtlasCompatibilityCard';
 import {
   DEEPSEEK_DEFAULT_MODEL,
   setDeepSeekCredentials,
@@ -1296,7 +1297,7 @@ export function Settings() {
                     toast.success(t('settings:providerOptimizedToastTitle', { mode: label }), t('settings:providerOptimizedToastDetail'));
                   }}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger data-testid="ai-provider-select">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1340,7 +1341,7 @@ export function Settings() {
                     value={cloudProvider}
                     onValueChange={(v) => setCloudProvider(v as CloudProvider)}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger data-testid="cloud-provider-select">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -1567,6 +1568,36 @@ export function Settings() {
             </div>
           </CardContent>
         </Card>
+
+        {/* ── ATLAS COMPATIBILITY ────────────────────────────────────────────── */}
+        {/* What the on-screen provider/model has actually been verified to do.
+            User-initiated only (it spends real provider requests) and stored
+            against the exact identity on screen. It never grants authority —
+            every write gate stays exactly where it is. */}
+        <AtlasCompatibilityCard
+          aiProvider={aiProvider}
+          provider={cloudProvider}
+          model={
+            cloudProvider === 'gemini'
+              ? geminiModel
+              : cloudProvider === 'deepseek'
+                ? deepseekModel
+                : cloudProvider === 'openai-compatible'
+                  ? customEndpointModel
+                  : openRouterModel
+          }
+          apiKey={
+            cloudProvider === 'gemini'
+              ? geminiApiKey
+              : cloudProvider === 'deepseek'
+                ? deepseekApiKey
+                : cloudProvider === 'openai-compatible'
+                  ? customEndpointApiKey
+                  : openRouterApiKey
+          }
+          endpointUrl={customEndpointUrl}
+          customEndpoint={{ url: customEndpointUrl, apiKey: customEndpointApiKey, model: customEndpointModel }}
+        />
 
         {/* ── PERFORMANCE ────────────────────────────────────────────────────── */}
         <Card>

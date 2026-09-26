@@ -40,6 +40,7 @@ import {
 import { isRetryableCloudFailure } from './cloudErrors';
 import { prewarmReasoningProfile } from './cloudModelCatalog';
 import { openAiStyleChat, openAiStyleStream, type OpenAiStyleProfile } from './openAiStyleCore';
+import type { TaskProfile } from './atlasRuntime/taskProfile';
 
 /** The four selectable cloud providers. One union, imported everywhere. */
 export type CloudProvider = 'openrouter' | 'gemini' | 'deepseek' | 'openai-compatible';
@@ -149,6 +150,12 @@ export interface CloudChatOptions {
   systemPrompt?: string;
   temperature?: number;
   maxTokens?: number;
+  /**
+   * The SEMANTIC task Atlas is performing. The adapter maps it to provider
+   * options (output bounds, determinism, reasoning effort); feature code never
+   * branches on model names. Omitted ⇒ the caller's values go out untouched.
+   */
+  taskProfile?: TaskProfile;
   /** Native tool schemas (OpenAI format) for function calling */
   tools?: object[];
   /**
