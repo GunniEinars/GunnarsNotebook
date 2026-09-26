@@ -121,6 +121,26 @@ function nonStreamCompletion(res, text) {
   });
 }
 
+/**
+ * The header status dots run ONE real cloud generation on mount
+ * (`runCloudModelTest()` → `chat('Say OK', undefined, { maxTokens: 10 })`).
+ * It is not a scripted turn, and consuming a queued reply for it makes any
+ * harness that scripts exactly one response racy (found while building the
+ * Phase 3 evidence harness: the probe ate the artifact reply, the turn got the
+ * empty-queue marker, and no document appeared). The probe gets a constant
+ * answer and does NOT shift the queue; every real turn still does.
+ */
+function isStatusProbe(body) {
+  const messages = Array.isArray(body?.messages) ? body.messages : [];
+  const userMessages = messages.filter((m) => m?.role === 'user');
+  return (
+    userMessages.length === 1 &&
+    String(userMessages[0].content ?? '').trim() === 'Say OK' &&
+    typeof body?.max_tokens === 'number' &&
+    body.max_tokens <= 16
+  );
+}
+
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
@@ -153,6 +173,12 @@ const server = createServer(async (req, res) => {
       const body = await readBody(req);
       capturedRequests.push({ path: url.pathname, body, at: Date.now() });
       console.log(`[fake-model-server] chat/completions hit: stream=${body.stream} nMsgs=${body.messages?.length} model=${body.model}`);
+
+      if (isStatusProbe(body)) {
+        console.log('[fake-model-server] status-dot probe answered without consuming the queue');
+        if (body.stream) return streamCompletion(res, 'OK');
+        return nonStreamCompletion(res, 'OK');
+      }
 
       const next = responseQueue.shift();
       const text = typeof next === 'string' ? next : next?.text;
