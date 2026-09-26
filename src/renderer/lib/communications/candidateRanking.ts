@@ -178,12 +178,105 @@ export const COMPOUND_MIN_SHORT = 5;
 /** The shortest token a compound match can be found INSIDE. */
 export const COMPOUND_MIN_LONG = 8;
 
+// ── Short-root compound carve-out (Phase 3B) ─────────────────────────────────
+//
+// The independent Phase 3 review found the remaining B-krones miss: four-
+// character Icelandic roots (`gólf` / `gólfið` / `gólfþol` / `gólfplata`) are
+// three different five-character stems, and the compound rule refuses a shorter
+// token below five characters — so a floor row whose only connection to the
+// request is *gólf* is unreachable. The same limit applies to `loft`, `járn`,
+// `stál`, `gler` and the three-character roots.
+//
+// Lowering `STEMMER_CHARS` to four is deliberately NOT the fix: it would widen
+// every window (the compound rule would join `stöð` inside `undirstöður` to the
+// stem of `stöðuna` — a known false positive) and would merge English pairs the
+// five-character stem protects (`membrane`/`member`), and it would silently
+// change the communications ranking.
+//
+// So the carve-out is COMPOUND-ONLY and ROOT-BOUNDED: a small, declared set of
+// four-character construction roots. A token "carries" a root when it starts
+// with it or contains it later (a compound join, with at least three characters
+// of lead-in — a one- or two-letter lead-in is not a compound modifier). Two
+// tokens match on a shared root only when AT LEAST ONE side carries it at token
+// START; that single condition is what keeps `burðarveggur` off `milliveggur`
+// (both carry VEGG at a join) while `veggur` still relates to both.
+//
+// The set is tiny and linguistically motivated, not a dictionary: each root is
+// the one the phase's corpus families demand (floor, wall, pipe), each is a core
+// construction noun, and choosing MORE roots is a product decision with its own
+// evidence (the review's `loft`, `járn`, `stál`, `gler`, `þak`, `rör`, `múr`
+// are measured in the 3B corpus as recorded limitations, not adopted here). The
+// `lögn` root is spelled without the plural's `lagn` allomorph on purpose:
+// adopting it would conflate `lagning` (floor LAYING), which lives in this very
+// domain. A root occurrence with fewer than three lead-in characters is not a
+// compound (`sveggja`, the archaic verb, does not match `veggur`).
+//
+// The match is SOLID, the same weight class as a shared word: the root is
+// allowlisted precisely because it is high-specificity (`gólf` is a floor and
+// nothing else), so a floor request reaching floor evidence is a real subject
+// match, not a join to be corroborated twice. The generic five-character window
+// above remains `compound`; `rankEntityCandidates` does not use either rule and
+// keeps its own thresholds.
+
+/** Declared four-character construction roots for the compound-only carve-out. */
+export const SHORT_COMPOUND_ROOTS: readonly string[] = ['gólf', 'vegg', 'lögn'];
+/** A join occurrence needs this much lead-in to count as a compound. */
+const SHORT_ROOT_MIN_LEAD_CHARS = 3;
+
+/**
+ * Which declared roots a token carries: `atStart` (token equals the root or
+ * begins with it) and `anywhere` (either at start or at a compound join).
+ */
+function shortRootsOf(token: string): { atStart: Set<string>; anywhere: Set<string> } {
+  const atStart = new Set<string>();
+  const anywhere = new Set<string>();
+  for (const root of SHORT_COMPOUND_ROOTS) {
+    if (token.startsWith(root)) {
+      atStart.add(root);
+      anywhere.add(root);
+      continue;
+    }
+    let from = 0;
+    while (from <= token.length - root.length) {
+      const at = token.indexOf(root, from);
+      if (at < 0) break;
+      if (at >= SHORT_ROOT_MIN_LEAD_CHARS) {
+        anywhere.add(root);
+        break;
+      }
+      from = at + 1;
+    }
+  }
+  return { atStart, anywhere };
+}
+
+/**
+ * The carve-out itself, symmetric in role but not in position: a shared root
+ * counts when either token carries it at start.
+ */
+function shortRootMatch(matcher: TextMatcher, token: string): boolean {
+  if (token.length < 4) return false;
+  const roots = shortRootsOf(token);
+  if (roots.anywhere.size === 0) return false;
+  for (const root of roots.anywhere) {
+    if (matcher.rootsAtStart.has(root)) return true;
+  }
+  for (const root of roots.atStart) {
+    if (matcher.rootsAnywhere.has(root)) return true;
+  }
+  return false;
+}
+
 /** A prebuilt view of one text's tokens, so many probes can be matched fast. */
 export interface TextMatcher {
   tokens: Set<string>;
   stems: Set<string>;
   /** Five-character stems appearing at a JOIN inside a longer token. */
   joinPieces: Set<string>;
+  /** Declared short roots carried at token start (Phase 3B). */
+  rootsAtStart: Set<string>;
+  /** Declared short roots carried anywhere in a token (Phase 3B). */
+  rootsAnywhere: Set<string>;
 }
 
 /** Build the matcher for the text a probe is compared AGAINST. */
@@ -191,29 +284,40 @@ export function buildTextMatcher(text: string): TextMatcher {
   const tokens = new Set(tokenize(text));
   const stems = new Set([...tokens].map(stem));
   const joinPieces = new Set<string>();
+  const rootsAtStart = new Set<string>();
+  const rootsAnywhere = new Set<string>();
   for (const token of tokens) {
-    if (token.length < COMPOUND_MIN_LONG) continue;
-    // Every five-character window after position 0 is a possible compound join.
-    for (let i = 1; i + STEMMER_CHARS <= token.length; i++) {
-      joinPieces.add(token.slice(i, i + STEMMER_CHARS));
+    if (token.length >= COMPOUND_MIN_LONG) {
+      // Every five-character window after position 0 is a possible compound join.
+      for (let i = 1; i + STEMMER_CHARS <= token.length; i++) {
+        joinPieces.add(token.slice(i, i + STEMMER_CHARS));
+      }
     }
+    const roots = shortRootsOf(token);
+    for (const root of roots.atStart) rootsAtStart.add(root);
+    for (const root of roots.anywhere) rootsAnywhere.add(root);
   }
-  return { tokens, stems, joinPieces };
+  return { tokens, stems, joinPieces, rootsAtStart, rootsAnywhere };
 }
 
 /**
- * One token matched against a prebuilt matcher: exact, stemmed, or compound.
- * Returns the kind so a caller can weight a compound match below an exact one.
+ * One token matched against a prebuilt matcher: exact, stemmed, short-root, or
+ * compound. Returns the kind so a caller can weight a compound match below a
+ * solid one.
  *
  * The compound check is SYMMETRIC, and that matters: `viðbótarjárnbendingu`
  * (the email) contains the anchor's `járnbendingu` at a join just as much as
  * the anchor's `lyftugryfju` contains the email's `gryfjuna`. Matching one
  * direction only would find one of the two canonical pairs and not the other.
  */
-export function tokenMatchKind(matcher: TextMatcher, token: string): 'exact' | 'stem' | 'compound' | null {
+export function tokenMatchKind(
+  matcher: TextMatcher,
+  token: string
+): 'exact' | 'stem' | 'root' | 'compound' | null {
   if (!token) return null;
   if (matcher.tokens.has(token)) return 'exact';
   if (matcher.stems.has(stem(token))) return 'stem';
+  if (shortRootMatch(matcher, token)) return 'root';
   if (token.length >= COMPOUND_MIN_SHORT && matcher.joinPieces.has(token.slice(0, STEMMER_CHARS))) {
     return 'compound';
   }
@@ -249,12 +353,15 @@ export function matchedTokens(matcher: TextMatcher, probe: string): string[] {
  * selected were joins of that second kind. The join is worth keeping — it is
  * what makes the lift-pit case work — but it is corroboration, not a reason on
  * its own, and only a caller holding the kinds can enforce that.
+ *
+ * A `root` match (Phase 3B) is the opposite: a declared, high-specificity
+ * four-character root, so it carries the same weight as a shared word.
  */
 export function matchedTokenKinds(
   matcher: TextMatcher,
   probe: string
-): Array<{ token: string; kind: 'exact' | 'stem' | 'compound' }> {
-  const out: Array<{ token: string; kind: 'exact' | 'stem' | 'compound' }> = [];
+): Array<{ token: string; kind: 'exact' | 'stem' | 'root' | 'compound' }> {
+  const out: Array<{ token: string; kind: 'exact' | 'stem' | 'root' | 'compound' }> = [];
   const seen = new Set<string>();
   for (const token of tokenize(probe)) {
     if (seen.has(token)) continue;

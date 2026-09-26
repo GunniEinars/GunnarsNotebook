@@ -227,6 +227,17 @@ export function rankEvidence(
     // of that second kind, each on a SINGLE token. So a join scores at the
     // ordinary-word rate, never the distinctive rate, and one join alone does
     // not create the "shares …" reason that admits a row into a bundle.
+    //
+    // A ROOT match (Phase 3B) is ADMISSIBLE on its own — a declared,
+    // high-specificity four-character root is a real subject relation, and one
+    // is enough to offer a floor row for a floor request — but it is scored at
+    // the ordinary rate too. It relates a compound COMPONENT to the request
+    // (`gólfþol` to `gólfið`), which is weaker evidence than sharing the word
+    // itself, and the Phase 3 Krones corpus proves the ordering matters: scored
+    // as distinctive, the robot-arm note out-ranked the task that matches the
+    // request's own exact term `Krones`, and the reviewed must-include contract
+    // for a tight budget broke. Held at the ordinary rate, exact and stemmed
+    // matches lead and the root still admits.
     if (requestMatcher) {
       const matches = matchedTokenKinds(
         requestMatcher,
@@ -237,7 +248,7 @@ export function rankEvidence(
       for (const { token, kind } of matches) {
         if (kind === 'compound') compoundMatches += 1;
         else solidMatches += 1;
-        const distinctive = kind !== 'compound' && isDistinctive(token);
+        const distinctive = kind !== 'compound' && kind !== 'root' && isDistinctive(token);
         const base = distinctive ? EVIDENCE_WEIGHTS.requestTokenDistinctive : EVIDENCE_WEIGHTS.requestTokenCommon;
         score += Math.max(1, Math.round(base * weightScale));
       }

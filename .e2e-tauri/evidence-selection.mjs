@@ -15,6 +15,12 @@
  *   2  Part 42 — "Farðu yfir RFI-031 og segðu mér hvað við vitum.": the named
  *      RFI and the lift-pit EMAIL (which never says "RFI-031") both reach the
  *      model, with the email's epistemic marker, and no register row changes.
+ *   3  Phase 3B — "Búðu til framkvæmdaáætlun fyrir framleiðslugólfið.": the
+ *      floor evidence whose ONLY connection is the four-character root GÓLF
+ *      (`gólfþol`, `gólfplata`, `gólfið`) reaches the model and the revision
+ *      manifest, a tentative sentence arrives verbatim and marked
+ *      `[tentative]`, the known-bad `stöðuna` decoy is not selected, the decoy
+ *      project stays out, and no register row changes.
  *
  * A fresh temporary database, so the seeded mailbox identities are synthetic
  * and there are no outbound credentials in it at all.
@@ -225,6 +231,20 @@ async function seed(driver, projectId, suffix, opts = {}) {
   await invoke(driver, 'task_create', {
     data: { projectId, title: 'Mála skrifstofu í annarri hæð', status: 'todo', description: 'Innréttingar og litaval á efri hæð.' },
   });
+  // Phase 3B — floor evidence whose ONLY connection to a floor request is the
+  // short root GÓLF (plus the known-bad `stöðuna` decoy, which must not relate).
+  const floorThol = await invoke(driver, 'task_create', {
+    data: { projectId, title: 'Mæla gólfþol fyrir vélina', status: 'todo', description: 'Meta þarf gólfþol áður en búnaður er festur.' },
+  });
+  const floorGolfid = await invoke(driver, 'task_create', {
+    data: { projectId, title: 'Styrkja gólfið undir róbótaarmi', status: 'todo', description: 'Styrkja þarf gólfið undir vélunum.' },
+  });
+  const floorPlata = await invoke(driver, 'task_create', {
+    data: { projectId, title: 'Álag á gólfplötu', status: 'todo', description: 'Álag á gólfplötu vegna snúningsálags þarf staðfestingu.' },
+  });
+  await invoke(driver, 'task_create', {
+    data: { projectId, title: 'Uppfæra stöðuna á vefsíðu félagsins', status: 'todo', description: 'Setja inn nýja stöðuna og myndir.' },
+  });
   await invoke(driver, 'risk_create', {
     data: {
       projectId,
@@ -325,6 +345,17 @@ async function seed(driver, projectId, suffix, opts = {}) {
     senderName: 'Anna Aradóttir',
     senderEmail: 'anna@verkis.example',
   }, {});
+  // Phase 3B — a tentative sentence with a post-L1 marker (`reynum að`), whose
+  // only request connection is GÓLF, so it must be selected on the root and
+  // arrive verbatim, marked `[tentative]`.
+  const tentativeId = await seedComm('E2E-TENTATIVE-' + suffix, {
+    threadId: 'THREAD-TENTATIVE-' + suffix,
+    subject: 'Framvinda gólfs',
+    bodyText: 'Við reynum að ljúka gólfinu fyrir föstudag.',
+    timestamp: NOW - 1 * DAY,
+    senderName: 'Jón Jónsson',
+    senderEmail: 'jon@verkis.example',
+  }, {});
 
   // Thread memory: the lift-pit thread was grounded to the RFI by analysis.
   await invoke(driver, 'entity_link_create', {
@@ -354,7 +385,16 @@ async function seed(driver, projectId, suffix, opts = {}) {
     },
   });
 
-  return { rfi: rfis[0], liftId, hedgeId, contradictionId, noiseId, loopId: loop?.id };
+  return {
+    rfi: rfis[0],
+    liftId,
+    hedgeId,
+    contradictionId,
+    noiseId,
+    loopId: loop?.id,
+    floorIds: [floorThol?.id, floorGolfid?.id, floorPlata?.id].filter(Boolean),
+    tentativeId,
+  };
 }
 
 async function main() {
@@ -505,8 +545,74 @@ async function main() {
       return nodes.length ? nodes[nodes.length - 1].innerText : '';`)).includes('Samantekt'),
       'the answer reached the user');
 
-    console.log(`${TAG} timings: part41 ${(turn41 / 1000).toFixed(1)}s, part42 ${(turn42 / 1000).toFixed(1)}s, total ${((Date.now() - started) / 1000).toFixed(1)}s`);
-    console.log(`${TAG} prompt sizes: part41 ${prompt41.length} chars, part42 ${prompt42.length} chars`);
+    // ── Phase 3B — floor roots and tentative wording, end to end ───────────
+    // The request connects to the floor evidence ONLY through the four-character
+    // root GÓLF; at 3.72.1 those rows had no admissible signal (proved by the
+    // unit corpus against the frozen matcher copy).
+    await go(driver, `#/projects/${P.id}`, `//h1[contains(text(), 'E2E Evidence')]`);
+    await openAtlas(driver);
+    await fakeReset();
+    await fakeQueue(
+      'Drögin eru tilbúin.\n' +
+        action('create_artifact', {
+          title: 'E2E — Framkvæmdaáætlun gólfs (3B)',
+          artifactType: 'execution_plan',
+          blocks: [
+            { id: 'b1', type: 'heading', level: 1, text: 'Undirbúningur' },
+            { id: 'b2', type: 'paragraph', text: 'Gólfþol verður mælt fyrir uppsetningu.' },
+            { id: 'b3', type: 'heading', level: 1, text: 'Framkvæmdir' },
+            { id: 'b4', type: 'paragraph', text: 'Framkvæmdir hefjast þegar gólfið þolir álagið.' },
+          ],
+        }),
+      'Drögin eru tilbúin.'
+    );
+    const t3b = Date.now();
+    await chat(driver, 'Búðu til framkvæmdaáætlun fyrir framleiðslugólfið.');
+    const turn3b = Date.now() - t3b;
+    const requests3b = await fakeRequests();
+    const prompt3b = requests3b.map(promptText).join('\n');
+    // The EVIDENCE BLOCK, not the whole prompt: the prompt also carries the
+    // live workspace snapshot (every open task with its id, all projects) and
+    // the chat history, which are not this selector's output. Isolation,
+    // noise-boundedness and the qualifier contract are about what the selector
+    // supplied — the same scope Part 46's manifest check uses.
+    const block3b = (prompt3b.split('# Project knowledge for this document')[1] ?? '').split(/\n# /)[0];
+    check('3b-block', block3b.length > 0, 'the 3B turn supplied an evidence block');
+    check('3b-floor-thol', block3b.includes('gólfþol'), 'the gólfþol row reached the model through the short root');
+    check('3b-floor-plata', block3b.includes('gólfplötu'), 'the gólfplata row reached the model');
+    check('3b-floor-golfid', block3b.includes('gólfið'), 'the gólfið row reached the model');
+    check(
+      '3b-tentative',
+      /\[tentative\]/.test(block3b) && block3b.includes('reynum að ljúka gólfinu'),
+      'the tentative sentence reached the model verbatim and marked tentative'
+    );
+    check('3b-noise', !block3b.includes('Uppfæra stöðuna') && !block3b.includes('nýja stöðuna'),
+      'the known-bad `stöðuna` decoy was not selected into the evidence');
+    const leak3b = [p2.rfi.id, p2.liftId, p2.hedgeId, p2.contradictionId, p2.noiseId, p2.tentativeId, ...(p2.floorIds ?? [])];
+    check('3b-isolation', !prompt3b.includes('RFI-077') && !leak3b.some((id) => block3b.includes(id)),
+      'no decoy-project evidence appears in the 3B evidence block');
+    check('3b-no-writes', (await p1State()) === before, 'no register row changed during the 3B generation');
+
+    // The floor evidence is real provenance: it is in the stored manifest.
+    const artifacts3b = (await invoke(driver, 'artifact_list', { projectId: P.id })) || [];
+    const created3b = artifacts3b.find((a) => a.title === 'E2E — Framkvæmdaáætlun gólfs (3B)');
+    if (check('3b-created', !!created3b, 'the 3B document was created in the project')) {
+      const got3b = await invoke(driver, 'artifact_get', { id: created3b.id });
+      const raw3b = got3b?.revision?.sourceManifest;
+      const manifest3b = typeof raw3b === 'string' ? JSON.parse(raw3b || '[]') : raw3b || [];
+      const manifestIds3b = new Set(manifest3b.map((m) => m.sourceId));
+      const floorInManifest = p1.floorIds.filter((id) => manifestIds3b.has(id));
+      check('3b-manifest-floor', floorInManifest.length >= 2,
+        `floor sources in the manifest: ${floorInManifest.length}/${p1.floorIds.length}`);
+      const phantom3b = manifest3b.filter((m) => !prompt3b.includes(`[id:${m.sourceId}]`));
+      check('3b-no-phantom', phantom3b.length === 0,
+        phantom3b.length ? `manifest lists rows the model never saw: ${phantom3b.map((m) => m.sourceId).join(', ')}` : 'every 3B manifest source was in the prompt');
+      check('3b-manifest-no-leak', manifest3b.every((m) => !leak3b.includes(m.sourceId)),
+        'no decoy-project source in the 3B manifest');
+    }
+
+    console.log(`${TAG} timings: part41 ${(turn41 / 1000).toFixed(1)}s, part42 ${(turn42 / 1000).toFixed(1)}s, part3b ${(turn3b / 1000).toFixed(1)}s, total ${((Date.now() - started) / 1000).toFixed(1)}s`);
+    console.log(`${TAG} prompt sizes: part41 ${prompt41.length} chars, part42 ${prompt42.length} chars, part3b ${prompt3b.length} chars`);
   } catch (err) {
     failures.push(`[harness] ${err.stack || err.message}`);
     console.error(`${TAG} harness error:`, err);
