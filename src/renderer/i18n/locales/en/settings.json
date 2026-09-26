@@ -414,8 +414,8 @@
   "capabilityNeverChecked": "Not verified yet",
   "capabilityCostNote": "Verification makes a handful of provider requests and may cost a small amount.",
   "capabilityStaleNote": "The verification criteria changed since this result — run it again to re-verify.",
+  "capabilityNotSaved": "the result could not be saved to the database — it will be gone on restart",
   "capabilityRunFailed": "Verification could not be completed: {{error}}",
-  "capabilityStatusLine": "Atlas compatibility: {{state}}",
   "capabilityLocalNote": "Local verification runs only on your own machine and never calls the cloud. Document authoring is cloud-only: the local model is not offered those tools.",
 
   "capabilityConversation": "Conversation",

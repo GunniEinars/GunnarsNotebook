@@ -70,19 +70,24 @@ export function readDurable(key: DurableKey): string | null {
  * user will act on — a verification result, say — can AWAIT it, so completion
  * is only reported once the database has the value.
  */
-export function writeDurable(key: DurableKey, value: string): Promise<void> {
+export function writeDurable(key: DurableKey, value: string): Promise<boolean> {
   try {
     localStorage.setItem(key, value);
   } catch (e) {
     appError('[DurableState]', `Could not cache ${key}`, { error: String(e) });
   }
   // Resolves even on failure (the failure is reported, never swallowed) so an
-  // awaiting caller finishes rather than hanging on a dead backend.
+  // awaiting caller finishes rather than hanging on a dead backend — but it
+  // resolves to WHETHER the database took the value. A caller that advertises
+  // "recorded" to the user must be able to tell: a promise that resolves
+  // identically on success and failure let the capability card print
+  // "Last checked <now>" for a record the database never received.
   return tauriAdapter
     .invoke('appState:set', { key, value })
-    .then(() => undefined)
+    .then(() => true)
     .catch((e) => {
       appError('[DurableState]', `Could not persist ${key}`, { error: String(e) });
+      return false;
     });
 }
 

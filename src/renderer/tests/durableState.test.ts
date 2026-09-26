@@ -111,12 +111,24 @@ describe('the durable keys are backed by a real table', () => {
     expect(db).toContain('CREATE TABLE IF NOT EXISTS app_state');
 
     const backup = fs.readFileSync(path.join(RUST, 'backup.rs'), 'utf8');
-    const excluded = backup.slice(
-      backup.indexOf('EXCLUDED_TABLES'),
-      backup.indexOf('fn is_excluded')
-    );
+    // The EXCLUDED_TABLES literal itself, not everything up to `fn is_excluded`
+    // — that wider slice now also spans REPLACE_ON_RESTORE, which legitimately
+    // names `app_state` (3.71.1).
+    const start = backup.indexOf('pub const EXCLUDED_TABLES');
+    const excluded = backup.slice(start, backup.indexOf('];', start));
     expect(excluded).not.toContain('app_state');
     expect(excluded).not.toContain('site_photos');
+
+    // And it must be REPLACED rather than skipped. `app_state` holds one row per
+    // key with the whole document in `value`, so under the additive
+    // `INSERT OR IGNORE` a restore onto a machine that had ever written that key
+    // kept the LOCAL document and counted the backup's as "already present" —
+    // measured, and the reason this line exists.
+    const replace = backup.slice(
+      backup.indexOf('pub const REPLACE_ON_RESTORE'),
+      backup.indexOf('fn replaces_on_restore')
+    );
+    expect(replace).toContain('app_state');
   });
 
   it('site photo records have their own table', () => {

@@ -22,6 +22,7 @@ import {
   checkTurnClaim,
   classifyTurn,
   fabricationNotice,
+  mismatchedClaimNotice,
   unsupportedAffirmationNotice,
   unfulfilledIntentNotice,
   unattemptedWriteNotice,
@@ -132,7 +133,10 @@ export async function routedChat(
         source,
         reason: claim.reason,
       });
-      return trimmed + (claim.affirmedOnly ? unsupportedAffirmationNotice(intent.language) : fabricationNotice(intent.language));
+      if (claim.affirmedOnly) return trimmed + unsupportedAffirmationNotice(intent.language);
+      // A write that DID apply must not be reported as "nothing was changed".
+      if (claim.wroteSomethingElse) return trimmed + mismatchedClaimNotice(intent.language);
+      return trimmed + fabricationNotice(intent.language);
     }
     // The other two shapes of the same failure were never handled here, on the
     // surface a PM uses from site — which is where this codebase has repeatedly

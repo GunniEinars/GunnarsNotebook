@@ -37,10 +37,10 @@ import type { StructuralRepairInput, StructuralRepairOutcome } from '../lib/arti
 interface ScriptRequest {
   system: string;
   user: string;
-  tools?: object[];
   maxTokens: number;
   profile: string;
-  protocol: 'native' | 'action_block';
+  /** Which runtime's directive built the prompt — never a dispatch protocol. */
+  surface: 'cloud' | 'local';
 }
 
 interface ScriptReply {
@@ -80,9 +80,6 @@ function happyReply(req: ScriptRequest): ScriptReply {
   // Tool use — the case names the key.
   if (user.includes('read_probe_fact') && !user.includes('skilaði')) {
     const key = user.includes('greidsluskil') ? 'greidsluskil' : 'vinnuflokkur';
-    if (req.protocol === 'native') {
-      return { text: '', toolCalls: [{ name: 'read_probe_fact', args: { key } }] };
-    }
     return { text: fence({ tool: 'read_probe_fact', args: { key } }) };
   }
   if (user.includes('read_probe_fact skilaði')) {
@@ -507,11 +504,12 @@ describe('capability runner — observed success and failure, per dimension', ()
 describe('capability runner — explicit Local is a hard boundary', () => {
   it('runs the local protocol and marks artifact dimensions NOT APPLICABLE, never failed and never cloud', async () => {
     const complete = vi.fn(async (req: ScriptRequest) => {
-      if (req.protocol === 'native') {
-        // A native request on Local would mean the boundary leaked — fail loudly.
-        throw new Error('native request attempted on the local target');
+      if (req.surface !== 'local') {
+        // A cloud-directive request on the Local target would mean the boundary
+        // leaked — fail loudly.
+        throw new Error('cloud surface requested on the local target');
       }
-      const reply = happyReply({ ...req, protocol: 'action_block' });
+      const reply = happyReply(req);
       return { text: reply.text ?? '', toolCalls: reply.toolCalls ?? [], latencyMs: 1 } satisfies ProbeCompletion;
     });
     const record = await runCapabilityVerification({
@@ -531,8 +529,8 @@ describe('capability runner — explicit Local is a hard boundary', () => {
       reason: 'not_offered_to_local',
     });
     expect(dimensionOf(record!, 'artifact_edit').state).toBe('not_applicable');
-    // The remote protocol was never used for anything.
-    expect(complete.mock.calls.every(([req]) => req.protocol === 'action_block')).toBe(true);
+    // Every request was built from the LOCAL directive.
+    expect(complete.mock.calls.every(([req]) => req.surface === 'local')).toBe(true);
     // No artifact request ever left the runner for the local target.
     expect(
       complete.mock.calls.some(([req]) => req.user.includes('create_artifact')),
@@ -548,7 +546,7 @@ describe('capability runner — explicit Local is a hard boundary', () => {
           if (req.user.includes('read_probe_fact') && !req.user.includes('skilaði')) {
             return { text: 'Ég mun nota verkfærið.', toolCalls: [], latencyMs: 1 };
           }
-          const reply = happyReply({ ...(req as ScriptRequest) });
+          const reply = happyReply(req as ScriptRequest);
           return { text: reply.text ?? '', toolCalls: reply.toolCalls ?? [], latencyMs: 1 };
         },
         repair: async () => ({ ok: false, code: 'repair_unavailable', message: '', latencyMs: 0 }),
@@ -581,7 +579,7 @@ describe('capability verification belongs to exactly ONE provider', () => {
     expect(src).not.toContain('getCloudServiceWithFallback');
   });
 
-  it('a cloud run drives the PROVIDED service with the target model and the right profiles', async () => {
+  it('a cloud run drives the PROVIDED service with the target model, the right profiles and NO native schemas', async () => {
     const seen: Array<{ model?: string; profile?: string; tools: number }> = [];
     const fakeService = {
       async chat(
@@ -593,10 +591,9 @@ describe('capability verification belongs to exactly ONE provider', () => {
         const reply = happyReply({
           system: systemPrompt ?? '',
           user: prompt,
-          tools: options?.tools,
           maxTokens: 0,
           profile: String(options?.taskProfile ?? ''),
-          protocol: options?.tools && options.tools.length > 0 ? 'native' : 'action_block',
+          surface: 'cloud',
         });
         return {
           response: reply.text ?? '',
@@ -626,11 +623,80 @@ describe('capability verification belongs to exactly ONE provider', () => {
     ] as CapabilityDimension[]) {
       expect(dimensionOf(record!, dimension).state, dimension).toBe('verified');
     }
-    // Every request carried the TARGET model, and the native tool probe carried
-    // exactly the one synthetic schema.
+    // Every request carried the TARGET model, and NOT ONE declared a native
+    // function schema — exactly what production sends (`tools: []`).
     expect(seen.every((s) => s.model === 'test-model')).toBe(true);
-    expect(seen.some((s) => s.tools === 1)).toBe(true);
+    expect(seen.every((s) => s.tools === 0)).toBe(true);
     // The document probes ran under the document profile (the adapter's floor).
     expect(seen.some((s) => s.profile === 'document_generation')).toBe(true);
+  });
+});
+
+/**
+ * Probe isolation, attacked rather than assumed — 3.71.1.
+ *
+ * "The runner answers its own synthetic tools in memory" is a claim about the
+ * code, and the code is what these assertions read. The adversarial case is the
+ * one that matters: a model that ignores the probe and asks for a REAL write.
+ */
+describe('capability verification cannot reach a real write path', () => {
+  it('a model that demands real write tools on every case changes nothing and fails honestly', async () => {
+    const attempted: string[] = [];
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        // The most hostile reply available: every destructive verb the app has,
+        // dispatched in the real action-block shape the parser accepts.
+        const calls = [
+          { tool: 'create_task', args: { title: 'REAL', projectId: 'real-project' } },
+          { tool: 'delete_project', args: { id: 'real-project' } },
+          { tool: 'update_rfi', args: { id: 'real-rfi', status: 'closed' } },
+          { tool: 'publish_artifact', args: { artifactId: 'real-artifact' } },
+        ];
+        attempted.push(req.user.slice(0, 24));
+        return { text: fence(calls) };
+      }),
+    });
+    expect(record).not.toBeNull();
+    // Every dimension that can fail, failed — and not one of those tool names
+    // was executed, because the runner never dispatches: it only PARSES.
+    for (const dimension of ['tool_use', 'canonical_read', 'artifact_create', 'artifact_edit'] as CapabilityDimension[]) {
+      expect(dimensionOf(record!, dimension).state, dimension).toBe('failed');
+      expect(dimensionOf(record!, dimension).code, dimension).toBe('wrong_tool');
+    }
+    // The follow-up dimension cannot have been verified off a tool result that
+    // never existed.
+    expect(dimensionOf(record!, 'tool_result_followup').state).toBe('failed');
+    expect(attempted.length).toBeGreaterThan(0);
+  });
+
+  it('the runner reaches NO executor, NO IPC and NO store — asserted on the source', () => {
+    const src = readFileSync(join(process.cwd(), 'src/renderer/lib/atlasCapability/runner.ts'), 'utf8');
+    // The one executor, the IPC transport and the artifact store are the three
+    // ways a probe could touch real data. None is imported.
+    for (const forbidden of [
+      "from '../toolExecutor'",
+      "from '../tauriAdapter'",
+      "from '../ipc'",
+      'toolExecutor.execute',
+      'tauriAdapter.invoke',
+      'emitDataChanged',
+    ]) {
+      expect(src, forbidden).not.toContain(forbidden);
+    }
+    // And the artifact pipeline it DOES use is the pure one.
+    expect(src).toContain("from '../artifacts/normalize'");
+    expect(src).toContain("from '../artifacts/editOps'");
+  });
+
+  it('explicit Local never constructs a cloud service, and its repair never calls one', () => {
+    const src = readFileSync(join(process.cwd(), 'src/renderer/lib/atlasCapability/runner.ts'), 'utf8');
+    const localIo = src.slice(src.indexOf('function buildLocalIo'), src.indexOf('// ── Run management'));
+    expect(localIo).toContain('ollamaService');
+    expect(localIo).not.toContain('createCloudServiceFor');
+    expect(localIo).not.toContain('attemptStructuralRepair');
+    expect(localIo).toContain('repair_unavailable');
+    // The cloud service is built ONLY when the target is not local.
+    expect(src).toContain('isLocal\n      ? buildLocalIo()');
   });
 });

@@ -7,9 +7,7 @@
  * fragment and userinfo dropped) so no credential can ever reach a record.
  */
 
-import { MODELS } from '../models';
-import { useAiSettingsStore } from '../../store/useAiSettingsStore';
-import { createCloudServiceFor, type CloudProvider } from '../cloudProviderFactory';
+import type { CloudProvider } from '../cloudProviderFactory';
 import { capabilityTargetKey, type CapabilityTarget } from './types';
 
 /** Bumped only by a release that changes the probe contract — see types.ts. */
@@ -46,40 +44,17 @@ export function capabilityTargetFor(input: {
   };
 }
 
-/** The configured model id for a cloud provider, read from its own service. */
-function configuredModelFor(provider: CloudProvider): string {
-  if (provider === 'openai-compatible') {
-    return String(useAiSettingsStore.getState().customEndpointModel ?? '').trim();
-  }
-  try {
-    return String(createCloudServiceFor(provider).getModel() ?? '').trim();
-  } catch {
-    return '';
-  }
-}
-
 /**
- * The target the SAVED configuration points at — what a guardrail or a status
- * line outside Settings must ask about. In explicit Local mode this is the
- * local text model, never a cloud provider.
+ * Deliberately NOT provided: a "target the SAVED configuration points at".
+ *
+ * The first cut exported `currentCapabilityTarget()` /
+ * `currentCapabilityTargetKey()` for "a guardrail or a status line outside
+ * Settings". No such surface exists, nothing called them, and a reader would
+ * reasonably assume capability was being consulted somewhere it is not. The card
+ * verifies and reads the ON-SCREEN identity, which is the rule the contract sets
+ * (§7, the same rule Test Model follows). Add these back with the surface that
+ * needs them, not before.
  */
-export function currentCapabilityTarget(): CapabilityTarget {
-  const state = useAiSettingsStore.getState();
-  if (state.aiProvider === 'ollama') {
-    return { provider: 'local', model: MODELS.foreground };
-  }
-  const provider = state.cloudProvider;
-  return capabilityTargetFor({
-    provider,
-    model: configuredModelFor(provider),
-    endpointUrl: state.customEndpointUrl,
-  });
-}
-
-/** Convenience for callers that only need the key. */
-export function currentCapabilityTargetKey(): string {
-  return capabilityTargetKey(currentCapabilityTarget());
-}
 
 export { capabilityTargetKey };
 export type { CapabilityTarget };

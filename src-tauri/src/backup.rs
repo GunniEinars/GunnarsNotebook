@@ -81,9 +81,27 @@ pub const EXCLUDED_TABLES: &[(&str, &str)] = &[
 /// configured app reverts its settings — but that is a visible consequence of
 /// an explicit action, where the alternative was a silent one.
 ///
-/// Only singleton CONFIG rows belong here. Never a register: replacing user
-/// records on restore is how you lose the newer of two edits.
-pub const REPLACE_ON_RESTORE: &[&str] = &["settings"];
+/// `app_state` is here for the SAME reason, found by the independent review of
+/// the model-capability work and proved against a real restore: it is a
+/// key→whole-document store (`durableState.ts`), one row per key, so
+/// `INSERT OR IGNORE` means "first writer wins" and a restore onto a machine
+/// that has ever written that key discards the backup's document and counts it
+/// as *skipped*, i.e. already present. Measured: a backup holding a capability
+/// record restored onto a machine that had run its own verification kept the
+/// LOCAL record and reported success, while the card went on advertising a
+/// "Last checked" date for evidence that was not the backup's.
+///
+/// Every key in there is a document whose backup copy is the one a restore is
+/// for: the capability records, the decision/action tracker, the project state
+/// manager, the photo metadata. The two cursor-like keys are safe by their own
+/// design — a replaced communication sync cursor costs a wider re-read and
+/// duplicates nothing (exactly-once lives on `(provider, external_id)`), and a
+/// replaced briefing watermark re-shows some news once.
+///
+/// Only singleton CONFIG rows and whole-document key/value state belong here.
+/// Never a register: replacing user records on restore is how you lose the newer
+/// of two edits.
+pub const REPLACE_ON_RESTORE: &[&str] = &["settings", "app_state"];
 
 fn replaces_on_restore(table: &str) -> bool {
     REPLACE_ON_RESTORE.contains(&table)
@@ -1099,18 +1117,84 @@ mod tests {
         assert_eq!(n, 1);
     }
 
-    /// The replace rule is for singleton CONFIG only. Applying it to a register
-    /// would silently overwrite the newer of two edits on a live database.
+    /// The replace rule is for singleton CONFIG and whole-document key/value
+    /// state only. Applying it to a register would silently overwrite the newer
+    /// of two edits on a live database.
     #[test]
     fn only_config_singletons_are_replaced() {
-        assert_eq!(REPLACE_ON_RESTORE, &["settings"]);
-        for t in ["projects", "tasks", "rfis", "change_orders", "notes", "project_risks"] {
+        assert_eq!(REPLACE_ON_RESTORE, &["settings", "app_state"]);
+        for t in [
+            "projects",
+            "tasks",
+            "rfis",
+            "change_orders",
+            "notes",
+            "project_risks",
+            "artifacts",
+            "artifact_revisions",
+            "artifact_publications",
+            "communications",
+        ] {
             assert!(
                 !REPLACE_ON_RESTORE.contains(&t),
                 "{} is user data — a restore must never overwrite it",
                 t
             );
         }
+    }
+
+    /// A whole-document `app_state` key must SURVIVE a restore onto a machine
+    /// that has already written that key.
+    ///
+    /// Found by the independent review of 3.71.0. `app_state` holds one row per
+    /// key and the whole document in `value`, so under `INSERT OR IGNORE` the
+    /// local row won and the backup's was counted as *skipped* — "already
+    /// present". The capability card then advertised a "Last checked" date for a
+    /// record the restore had discarded. Non-vacuous by construction: revert
+    /// `app_state` out of `REPLACE_ON_RESTORE` and the last assertion fails.
+    #[test]
+    fn an_app_state_document_is_restored_over_the_local_one() {
+        let src = migrated_db();
+        let from_backup = r#"{"records":[{"targetKey":"openrouter|google/gemini-3.5-flash|","verifiedAt":111}]}"#;
+        src.execute(
+            "INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('gunnars_notebook_capability_results', ?1, 1)",
+            rusqlite::params![from_backup],
+        )
+        .unwrap();
+        // A second key, to prove the whole table is covered and not one row.
+        src.execute(
+            "INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('gunnars_notebook_projects', '{\"a\":1}', 1)",
+            [],
+        )
+        .unwrap();
+        let envelope = collect(&src).unwrap();
+
+        let dst = migrated_db();
+        dst.execute(
+            "INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('gunnars_notebook_capability_results', '{\"records\":[{\"targetKey\":\"openrouter|other|\",\"verifiedAt\":999}]}', 2)",
+            [],
+        )
+        .unwrap();
+        let summary = restore(&dst, &envelope).unwrap();
+        assert_eq!(summary.failed, 0, "a replaced document must never be reported as failed");
+
+        let restored: String = dst
+            .query_row(
+                "SELECT value FROM app_state WHERE key = 'gunnars_notebook_capability_results'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        // Exactly one row per key — REPLACE must not duplicate.
+        let n: i64 = dst
+            .query_row(
+                "SELECT COUNT(*) FROM app_state WHERE key = 'gunnars_notebook_capability_results'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(restored, from_backup, "the restore kept the LOCAL document and discarded the backup's");
     }
 
     /// Site photos and documents are the part of a project that SQL cannot

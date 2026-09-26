@@ -341,3 +341,53 @@ restart in its first version, which made the restart-persistence checks vacuous.
 The harness is part of the acceptance evidence and was fixed with the same
 scrutiny as production code.
 
+
+## 15. Amendments forced by the INDEPENDENT REVIEW (3.71.1)
+
+The review of 3.71.0 (`docs/ATLAS_3_71_OPUS_REVIEW.md`) changed two things about
+the probe contract. Both are recorded here, because this document is the
+definition of correctness and must not drift quietly, and both bumped
+`CAPABILITY_TEST_VERSION` 1 → 2 so no 3.71.0 evidence is presented as current.
+
+1. **The probe's live-context tail is a production-SHAPED workspace snapshot.**
+   §3.1 said the fixtures must be synthetic; it did not say the tail must have
+   production's SHAPE, and the first implementation used a two-line note. Measured
+   live through the built binary: under that note,
+   `google/gemini-3.1-flash-lite` on OpenRouter answered every read-shaped probe
+   with `native_finish_reason: MALFORMED_FUNCTION_CALL` and **zero generated
+   tokens** — 20 requests across both transports, both languages, output bounds
+   of 384 and 8,192, temperatures 0.2 and 0.7. With a snapshot of production's
+   shape appended to the SAME directive and the SAME user message, the same model
+   dispatched `list_tasks {projectId}` correctly. §14.1 had already established
+   that a probe running under a prompt production never sends measures the probe;
+   the same rule applies to the volatile tail the assembler appends. The fixtures
+   remain 100% invented — this removes a probe-only impoverishment, it does not
+   make the probe easier.
+
+2. **`tool_use` tests the ```action block channel on BOTH runtimes.** §2.1 said
+   "native function calling for cloud providers", and that is not what this app
+   does: `agentController` states that "native function-calling schemas are
+   deliberately NEVER sent, on either runtime" and every cloud call hardcodes
+   `tools: []`. The dimension therefore measured a channel the product does not
+   dispatch through — and the 3.71.0 live matrix shows the harm, recording
+   `openai/gpt-5.6-luna` as `tool_use: verified` on native calls while 3.69.1 had
+   measured that same model as writing no action blocks at all. The cloud case now
+   runs the action-block channel under the real assembled directive with the
+   synthetic tool advertised as a catalogue line, exactly as the local case
+   already did; the native schema is removed rather than bypassed.
+
+Two prohibitions are now ENFORCED rather than structurally unreachable:
+
+- **P3** (never `verified` from a partial run): `isCompleteRecord()` shipped with
+  a doc comment saying the store called it, and no caller. The store now refuses a
+  record whose dimensions are not all terminal.
+- **P2/persistence honesty**: `writeDurable` resolved identically on success and
+  failure, so the card could advertise "Last checked" for a record the database
+  never took. It resolves to whether the value was persisted, and the card says so
+  when it was not.
+
+Also recorded: `app_state` had to join `REPLACE_ON_RESTORE`. It is a
+key→whole-document store, so the additive `INSERT OR IGNORE` meant a restore onto
+a machine that had ever written a key kept the LOCAL document and counted the
+backup's as *skipped* — measured with real capability records. §2.4's promise that
+records "are covered by backups" was true of the backup and false of the restore.

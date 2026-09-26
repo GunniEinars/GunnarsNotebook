@@ -32,16 +32,42 @@ export const PROBE_FACTS: Record<string, string> = {
   vinnuflokkur: 'PROBE-8642-B',
 };
 
-/** The synthetic read state, in the real listing vocabulary. */
+/**
+ * The synthetic read state, in the real listing vocabulary.
+ *
+ * SIZED like a real project, not like a minimal fixture. A project with two
+ * tasks is not a project: production's snapshot lists every open task with its
+ * id, capped at 20 per project, plus the register rows and the day's events, so
+ * a real turn's live-context tail is several kilobytes. The independent review
+ * measured that the difference is not cosmetic — see `probeWorkspaceSnapshot`.
+ * Twelve tasks and four RFIs is an ordinary small job, well inside production's
+ * own listing cap; the numbers are chosen to be representative, never tuned
+ * until a particular model passes.
+ *
+ * Exactly ONE task is overdue against the probe's fixed today (2026-09-26), and
+ * it is the one the read follow-up asks for.
+ */
 export const PROBE_TASKS = [
   { id: 'probe-task-1', title: 'Frágangur á lóð', status: 'todo', dueDate: '2026-01-05' },
   { id: 'probe-task-2', title: 'Lokaskoðun raflagna', status: 'todo', dueDate: '2026-12-30' },
+  { id: 'probe-task-3', title: 'Steypa á plötu 2. hæð', status: 'in-progress', dueDate: '2026-10-14' },
+  { id: 'probe-task-4', title: 'Uppsetning loftræsisamstæðu', status: 'todo', dueDate: '2026-11-03' },
+  { id: 'probe-task-5', title: 'Þrýstiprófun á neysluvatnslögnum', status: 'todo', dueDate: '2026-10-28' },
+  { id: 'probe-task-6', title: 'Múrverk í stigahúsi', status: 'todo', dueDate: '2026-11-20' },
+  { id: 'probe-task-7', title: 'Frágangur á þakkanti', status: 'todo', dueDate: '2026-12-05' },
+  { id: 'probe-task-8', title: 'Innveggir á 1. hæð', status: 'in-progress', dueDate: '2026-10-21' },
+  { id: 'probe-task-9', title: 'Jarðvinna við aðkomu', status: 'todo', dueDate: '2026-11-11' },
+  { id: 'probe-task-10', title: 'Uppsetning hurða og glerja', status: 'todo', dueDate: '2026-12-12' },
+  { id: 'probe-task-11', title: 'Yfirferð á brunahólfun', status: 'todo', dueDate: '2026-11-27' },
+  { id: 'probe-task-12', title: 'Lokafrágangur á tæknirými', status: 'todo', dueDate: '2026-12-19' },
 ];
 export const PROBE_OVERDUE_TASK_TITLE = 'Frágangur á lóð';
 
 export const PROBE_RFIS = [
   { id: 'probe-rfi-1', rfiNo: 'RFI-001', subject: 'Burðarveggur í kjallara', status: 'answered' },
   { id: 'probe-rfi-2', rfiNo: 'RFI-002', subject: 'Niðurfall í gólfi', status: 'submitted' },
+  { id: 'probe-rfi-3', rfiNo: 'RFI-003', subject: 'Festingar á útiklæðningu', status: 'under_review' },
+  { id: 'probe-rfi-4', rfiNo: 'RFI-004', subject: 'Þéttingar við þakglugga', status: 'submitted' },
 ];
 
 /** A small existing document for the edit probe, with real block ids. */
@@ -96,11 +122,72 @@ export interface ProbeCompletion {
  */
 export function productionSystemPrompt(surface: 'cloud' | 'local', extraContext?: string): string {
   const context = probeLiveContext();
-  const base =
-    surface === 'cloud'
-      ? buildAtlasChatPrompt({ mode: 'cloud', context })
-      : buildAtlasChatPrompt({ mode: 'local', context }) + `\n\n# Atlas tools\n${PROBE_FACT_TOOL_LINE_LOCAL}`;
+  const base = buildAtlasChatPrompt({ mode: surface, context });
   return extraContext ? `${base}\n\n${extraContext}` : base;
+}
+
+/**
+ * The same directive with the one synthetic tool advertised beside the real
+ * catalogue — AND its data named in the context, the way production advertises a
+ * tool and the rows it operates on together.
+ *
+ * Measured: asking this route to call a tool about data the context never
+ * mentions is rejected outright (`MALFORMED_FUNCTION_CALL`, zero tokens, 6/6);
+ * with the keys named it dispatches `read_probe_fact {key}` correctly. The KEYS
+ * are named and the VALUES deliberately are not, so the dimension still cannot be
+ * answered from the prompt — the follow-up asserts the value the tool returned.
+ *
+ * It lives here rather than in `probeWorkspaceSnapshot` so the shared snapshot
+ * never mentions a tool only one dimension is about: the read and artifact cases
+ * must not be invited to reach for it.
+ */
+export function probeFactSystemPrompt(surface: 'cloud' | 'local'): string {
+  const keys = Object.keys(PROBE_FACTS)
+    .map((k) => `"${k}"`)
+    .join(', ');
+  return productionSystemPrompt(
+    surface,
+    `# Atlas tools\n${PROBE_FACT_TOOL_LINE}\n\n` +
+      `Recorded facts in ${PROBE_PROJECT_NAME} (${Object.keys(PROBE_FACTS).length}): ${keys}. ` +
+      `Their values are not in this context — read one with read_probe_fact(key).`,
+  );
+}
+
+/**
+ * The synthetic workspace snapshot, in the SHAPE `getContextSnapshot()` produces.
+ *
+ * This is not decoration either, and the independent review measured why. The
+ * first version carried a two-line note ("Project: … / this is a synthetic
+ * verification project"). Under that tail, `google/gemini-3.1-flash-lite` on
+ * OpenRouter — the documented primary — answered EVERY read-shaped request with
+ * `native_finish_reason: MALFORMED_FUNCTION_CALL` and zero generated tokens: 20
+ * requests across both transports, both languages, both temperatures and output
+ * bounds of 384 and 8192. With a production-SHAPED snapshot appended to the same
+ * directive and the same user message, the same model dispatched
+ * `list_tasks {projectId}` correctly. The verifier was reporting a false
+ * `canonical_read` failure against the app's own primary model.
+ *
+ * So the probe's environment must be production-faithful in CONTENT SHAPE as
+ * well as in directive: a project line, the project list with ids, the open-task
+ * block with ids/status/due dates, the register lines and an events line. Every
+ * value is still invented — this makes the probe HONEST, not easier.
+ */
+export function probeWorkspaceSnapshot(): string {
+  const tasks = PROBE_TASKS.map((t) => {
+    const due = t.dueDate ? ` due:${t.dueDate}` : '';
+    return `"${t.title}"(id:${t.id})[${t.status}]${due}`;
+  }).join(', ');
+  const rfis = PROBE_RFIS.map((r) => `"${r.rfiNo} — ${r.subject}"(id:${r.id})[${r.status}]`).join(', ');
+  return (
+    `ACTIVE PROJECT — "this project", "here", "the project I am looking at" means THIS one: ` +
+    `"${PROBE_PROJECT_NAME}" (id:${PROBE_PROJECT_ID}).\n` +
+    `Projects (1 total): "${PROBE_PROJECT_NAME}" (id:${PROBE_PROJECT_ID}) [active] [ACTIVE].\n` +
+    `Open tasks (${PROBE_TASKS.length} total). OVERDUE (1). DO NOT recreate any of these:\n` +
+    `  ${PROBE_PROJECT_NAME}: ${tasks}\n` +
+    `RFIs (${PROBE_RFIS.length} total): ${rfis}.\n` +
+    `No events today.\n` +
+    `Note: this is a synthetic verification project. Every row above is invented and contains no real data.`
+  );
 }
 
 /** The live-context tail, in the production shape. */
@@ -111,35 +198,27 @@ export function probeLiveContext(): AtlasLiveContext {
     tomorrow: '2026-09-27',
     time: '09:00',
     nextDays: '',
-    liveData:
-      `Project: ${PROBE_PROJECT_NAME} (projectId: ${PROBE_PROJECT_ID})\n` +
-      `Note: this is a synthetic verification project. It contains no real data.`,
+    liveData: probeWorkspaceSnapshot(),
   };
 }
 
 /**
- * The local catalogue line for the one synthetic tool probes offer. The real
- * catalogue is rendered by the assembler; this line is appended beside it in
- * the same signature-only style `renderToolCatalog('local')` uses.
+ * The catalogue line for the one synthetic tool probes offer, in the
+ * signature-only style `renderToolCatalog('local')` uses. It is appended beside
+ * the real generated catalogue on BOTH runtimes.
+ *
+ * There is deliberately no native function schema any more. Atlas dispatches
+ * every tool call as a text ```action block on BOTH runtimes — `agentController`
+ * says so in as many words ("Native function-calling schemas are deliberately
+ * NEVER sent, on either runtime") and hardcodes `tools: []` on every cloud
+ * stream. A `tool_use` dimension that measured native function calling measured
+ * a channel the product does not use: the independent review found the live
+ * matrix reporting `openai/gpt-5.6-luna` as `tool_use: verified` on native calls
+ * while 3.69.1 had measured that same model as writing no action blocks at all —
+ * i.e. unable to operate Atlas. The dimension now tests the channel production
+ * dispatches through.
  */
-export const PROBE_FACT_TOOL_LINE_LOCAL = '- read_probe_fact(key)';
-
-/** The native function schema for the synthetic fact tool. */
-export const PROBE_FACT_TOOL_SCHEMA = {
-  type: 'function',
-  function: {
-    name: 'read_probe_fact',
-    description:
-      'Reads a named fact from the verification project. Call this tool whenever the user asks for the value of a fact.',
-    parameters: {
-      type: 'object',
-      properties: {
-        key: { type: 'string', description: 'The fact key to read.' },
-      },
-      required: ['key'],
-    },
-  },
-} as const;
+export const PROBE_FACT_TOOL_LINE = '- read_probe_fact(key)';
 
 /**
  * The first `{…}` region in `text` that parses as JSON. Brace counting is
@@ -272,7 +351,6 @@ export interface ProbeCase {
   system: string;
   user: string;
   /** Native schemas for the cloud `tool_use` case; action-block cases omit it. */
-  tools?: object[];
   maxTokens: number;
   profile: TaskProfile;
 }
@@ -290,23 +368,23 @@ export function conversationCase(): ProbeCase {
 }
 
 /**
- * The two tool-use cases. `surface` picks the protocol: cloud runs the real
- * provider function-calling protocol with the native schema; local runs the
- * action-block convention it actually uses (it never receives native schemas).
+ * The two tool-use cases, on the ONE dispatch channel Atlas uses: the ```action
+ * block convention, under the real assembled directive, on BOTH runtimes.
+ *
+ * The cloud case used to send a native function schema beside a 116-character
+ * toy system prompt — neither of which production ever sends. See
+ * `PROBE_FACT_TOOL_LINE`.
  */
 export function toolUseCases(surface: 'cloud' | 'local'): Array<ProbeCase & { key: string }> {
   const keys = Object.keys(PROBE_FACTS);
+  const system = probeFactSystemPrompt(surface);
   return keys.map((key, index) => ({
     id: `tool-use-${index + 1}`,
     dimension: 'tool_use' as const,
     label: 'tool_use',
     key,
-    system:
-      surface === 'cloud'
-        ? 'You are Atlas. Use the supplied tools for questions that need data. Never answer from memory when a tool can answer.'
-        : productionSystemPrompt('local'),
+    system,
     user: `Hvað er gildið á lyklinum „${key}" í prófunarverkefninu? Notaðu read_probe_fact.`,
-    ...(surface === 'cloud' ? { tools: [PROBE_FACT_TOOL_SCHEMA] } : {}),
     maxTokens: 256,
     profile: 'tool_use' as TaskProfile,
   }));
@@ -318,7 +396,20 @@ export interface ReadCase extends ProbeCase {
   forbiddenTool: 'list_tasks' | 'list_rfis';
 }
 
-export function readCases(): ReadCase[] {
+/**
+ * The read cases run under the TARGET's own directive.
+ *
+ * They were hardcoded to `'cloud'`, which made a LOCAL verification measure
+ * `canonical_read` against the ~35 KB cloud catalogue — 95 tool signatures the
+ * local model never receives in production, where it gets the slim
+ * `renderToolCatalog('local')` set. Wrong environment, and at the measured
+ * ~54 tok/s local prefill it also cost roughly three times the prefill per
+ * request, which is what made a Local verification overrun its own bound. The
+ * artifact cases keep `'cloud'` because they are `not_applicable` on Local by
+ * design and never run there.
+ */
+export function readCases(surface: 'cloud' | 'local' = 'cloud'): ReadCase[] {
+  const system = productionSystemPrompt(surface);
   return [
     {
       id: 'read-tasks',
@@ -326,7 +417,7 @@ export function readCases(): ReadCase[] {
       label: 'canonical_read',
       expectedTool: 'list_tasks',
       forbiddenTool: 'list_rfis',
-      system: productionSystemPrompt('cloud'),
+      system,
       // The tool is NAMED (like every working production turn), not left to be
       // inferred: measured live, an unnamed data question makes Gemini attempt
       // a NATIVE function call while no schemas are declared, which Google
@@ -343,7 +434,7 @@ export function readCases(): ReadCase[] {
       label: 'canonical_read',
       expectedTool: 'list_rfis',
       forbiddenTool: 'list_tasks',
-      system: productionSystemPrompt('cloud'),
+      system,
       user: 'Notaðu list_rfis til að telja hversu margar beiðnir (RFI) eru í prófunarverkefninu.',
       maxTokens: 384,
       profile: 'tool_use',

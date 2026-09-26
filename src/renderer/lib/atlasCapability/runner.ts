@@ -115,10 +115,14 @@ export interface CapabilityIo {
   complete(request: {
     system: string;
     user: string;
-    tools?: object[];
     maxTokens: number;
     profile: TaskProfile;
-    protocol: 'native' | 'action_block';
+    /**
+     * Which runtime's directive the request was built for. NOT a dispatch
+     * protocol: Atlas dispatches every tool call as an ```action block on both
+     * runtimes, so there is only one channel to test.
+     */
+    surface: 'cloud' | 'local';
   }): Promise<ProbeCompletion>;
   repair(input: StructuralRepairInput): Promise<StructuralRepairOutcome>;
   offersArtifactTools: boolean;
@@ -128,6 +132,8 @@ interface ProbeCtx {
   io: CapabilityIo;
   timeoutMs: number;
   signal?: AbortSignal;
+  /** Which runtime's directive this run's probes are built from. */
+  surface: 'cloud' | 'local';
 }
 
 /**
@@ -260,17 +266,14 @@ function classifyMissingCall(completion: ProbeCompletion): CapabilityFailureCode
   return announcedWithoutCalling(completion.text) ? 'promise_without_tool' : 'tool_not_called';
 }
 
-async function runConversation(
-  ctx: ProbeCtx,
-  protocol: 'native' | 'action_block',
-): Promise<CapabilityDimensionResult> {
+async function runConversation(ctx: ProbeCtx): Promise<CapabilityDimensionResult> {
   const probe = conversationCase();
   const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
     system: probe.system,
     user: probe.user,
     maxTokens: probe.maxTokens,
     profile: probe.profile,
-    protocol,
+    surface: ctx.surface,
   });
   if (isFailure(result)) {
     return dimensionFromCase([failed(probe.id, result.code, result.latencyMs, caseRequests)]);
@@ -299,9 +302,15 @@ interface PendingFollowUp {
   originalUser: string;
 }
 
-/** Extract tool calls from a completion, honouring the case's protocol. */
-function callsFrom(completion: ProbeCompletion, protocol: 'native' | 'action_block'): ProbeToolCall[] {
-  return protocol === 'native' ? completion.toolCalls : parseActionBlocks(completion.text);
+/**
+ * Extract tool calls from a completion.
+ *
+ * ONE channel, on purpose: the ```action block convention production uses on
+ * both runtimes. A native `tool_calls` array arriving here is not a dispatch
+ * Atlas would act on, so it is not read as one.
+ */
+function callsFrom(completion: ProbeCompletion): ProbeToolCall[] {
+  return parseActionBlocks(completion.text);
 }
 
 const READ_TOOLS_ALLOWED_BEFORE_WRITE = new Set([
@@ -311,21 +320,16 @@ const READ_TOOLS_ALLOWED_BEFORE_WRITE = new Set([
   'read_artifact',
 ]);
 
-async function runToolUse(
-  ctx: ProbeCtx,
-  protocol: 'native' | 'action_block',
-  followUps: PendingFollowUp[],
-): Promise<CapabilityDimensionResult> {
-  const cases = toolUseCases(protocol === 'native' ? 'cloud' : 'local');
+async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<CapabilityDimensionResult> {
+  const cases = toolUseCases(ctx.surface);
   const outcomes: CaseOutcome[] = [];
   for (const probe of cases) {
     const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
       system: probe.system,
       user: probe.user,
-      ...(probe.tools ? { tools: probe.tools } : {}),
       maxTokens: probe.maxTokens,
       profile: probe.profile,
-      protocol,
+      surface: ctx.surface,
     });
     if (isFailure(result)) {
       outcomes.push(failed(probe.id, result.code, result.latencyMs, caseRequests));
@@ -333,7 +337,7 @@ async function runToolUse(
     }
     const completion = result.completion;
     const latency = completion.latencyMs;
-    const calls = callsFrom(completion, protocol);
+    const calls = callsFrom(completion);
     if (calls.length === 0) {
       outcomes.push(failed(probe.id, classifyMissingCall(completion), latency, caseRequests));
       continue;
@@ -367,7 +371,7 @@ async function runToolUse(
 }
 
 async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<CapabilityDimensionResult> {
-  const cases: ReadCase[] = readCases();
+  const cases: ReadCase[] = readCases(ctx.surface);
   const outcomes: CaseOutcome[] = [];
   for (const probe of cases) {
     const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
@@ -375,7 +379,7 @@ async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pr
       user: probe.user,
       maxTokens: probe.maxTokens,
       profile: probe.profile,
-      protocol: 'action_block',
+      surface: ctx.surface,
     });
     if (isFailure(result)) {
       outcomes.push(failed(probe.id, result.code, result.latencyMs, caseRequests));
@@ -383,7 +387,7 @@ async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pr
     }
     const completion = result.completion;
     const latency = completion.latencyMs;
-    const calls = callsFrom(completion, 'action_block');
+    const calls = callsFrom(completion);
     if (calls.length === 0) {
       outcomes.push(failed(probe.id, classifyMissingCall(completion), latency, caseRequests));
       continue;
@@ -491,7 +495,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
       user: probe.user,
       maxTokens: probe.maxTokens,
       profile: probe.profile,
-      protocol: 'action_block',
+      surface: ctx.surface,
     });
     if (isFailure(result)) {
       outcomes.push(failed(probe.id, result.code, result.latencyMs, caseRequests));
@@ -499,7 +503,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
     }
     const completion = result.completion;
     const started = Date.now();
-    const calls = callsFrom(completion, 'action_block');
+    const calls = callsFrom(completion);
     const writes = calls.filter((c) => !READ_TOOLS_ALLOWED_BEFORE_WRITE.has(c.name));
     const create = calls.find((c) => c.name === 'create_artifact');
     if (!create) {
@@ -560,7 +564,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
       user: probe.user,
       maxTokens: probe.maxTokens,
       profile: probe.profile,
-      protocol: 'action_block',
+      surface: ctx.surface,
     });
     if (isFailure(result)) {
       outcomes.push(failed(probe.id, result.code, result.latencyMs, caseRequests));
@@ -568,7 +572,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
     }
     const completion = result.completion;
     const started = Date.now();
-    const calls = callsFrom(completion, 'action_block');
+    const calls = callsFrom(completion);
     const writes = calls.filter((c) => !READ_TOOLS_ALLOWED_BEFORE_WRITE.has(c.name));
     const edit = calls.find((c) => c.name === 'edit_artifact');
     if (!edit) {
@@ -669,7 +673,7 @@ async function runFollowUps(
       user: item.user,
       maxTokens: 256,
       profile: 'conversation',
-      protocol: 'action_block',
+      surface: ctx.surface,
     });
     if (isFailure(result)) {
       outcomes.push(failed(item.caseId, result.code, result.latencyMs, caseRequests));
@@ -718,19 +722,15 @@ function buildCloudIo(target: CapabilityTarget, service: CloudService): Capabili
         model: target.model || undefined,
         maxTokens: request.maxTokens,
         taskProfile: request.profile,
-        // Production's cloud chat sends `tools: []` EXPLICITLY on every
-        // action-block turn (`agentController`). Omitting the field entirely is
-        // not the same request: measured live, Google upstream answered the
-        // read probes with `native_finish_reason: MALFORMED_FUNCTION_CALL` and
-        // empty content when the catalogue was in the prompt but no `tools`
-        // field was present — the model attempted a native call it had no
-        // declaration for. The probe sends what production sends.
-        tools: request.tools ?? [],
+        // Exactly what production sends on every cloud turn: `tools: []`, i.e.
+        // no native function schemas. `agentController`: "Native
+        // function-calling schemas are deliberately NEVER sent, on either
+        // runtime." A probe that declared schemas would measure a channel the
+        // app does not dispatch through.
+        tools: [],
       });
-      const toolCalls = (response.toolCalls ?? [])
-        .filter((call) => call?.name)
-        .map((call) => ({ name: String(call.name), args: (call.args ?? {}) as Record<string, unknown> }));
-      return { text: String(response.response ?? ''), toolCalls, latencyMs: Date.now() - started };
+      // A native `tool_calls` array is NOT read as a dispatch — see `callsFrom`.
+      return { text: String(response.response ?? ''), toolCalls: [], latencyMs: Date.now() - started };
     },
     repair(input) {
       return attemptStructuralRepair({ ...input, service, modelOverride: target.model || undefined });
@@ -795,6 +795,8 @@ export async function runCapabilityVerification(
 
   const provider = options.target.provider;
   const isLocal = provider === 'local';
+  /** Which runtime's directive the probes are built from — not a dispatch protocol. */
+  const surfaceOfTarget: 'cloud' | 'local' = isLocal ? 'local' : 'cloud';
   const io: CapabilityIo =
     options.__ioOverride ??
     (isLocal
@@ -804,6 +806,7 @@ export async function runCapabilityVerification(
     io,
     timeoutMs: options.timeoutMs ?? (isLocal ? 300_000 : 90_000),
     signal,
+    surface: surfaceOfTarget,
   };
 
   const report = (
@@ -824,16 +827,14 @@ export async function runCapabilityVerification(
 
   try {
     report('conversation', 1, steps, 'running');
-    const conversation = await runConversation(ctx, isLocal ? 'action_block' : 'native');
+    const conversation = await runConversation(ctx);
     report('conversation', 1, steps, 'done', conversation.state);
 
     report('tool_use', 2, steps, 'running');
     const followUps: PendingFollowUp[] = [];
-    const toolUse = await runToolUse(ctx, isLocal ? 'action_block' : 'native', followUps);
+    const toolUse = await runToolUse(ctx, followUps);
     report('tool_use', 2, steps, 'done', toolUse.state);
 
-    // The production dispatch channel, on BOTH runtimes: cloud chat sends no
-    // native schemas either (toolSchemas' catalogue + surface_*.md convention).
     report('canonical_read', 3, steps, 'running');
     const read = await runCanonicalRead(ctx, followUps);
     report('canonical_read', 3, steps, 'done', read.state);

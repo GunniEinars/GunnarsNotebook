@@ -163,7 +163,7 @@ export interface CapabilityRecord {
  * phase requires; there is no hashing of the codebase.
  */
 export const CAPABILITY_SCHEMA_VERSION = 1;
-export const CAPABILITY_TEST_VERSION = 1;
+export const CAPABILITY_TEST_VERSION = 2;
 
 /** What the Settings card renders for one dimension. */
 export interface CapabilityDimensionView {
@@ -181,7 +181,3 @@ export function capabilityTargetKey(target: CapabilityTarget): string {
   return [target.provider, target.model.trim(), target.scope ?? ''].join('|');
 }
 
-/** Human-facing provider/model label for the card. */
-export function describeCapabilityTarget(target: CapabilityTarget): string {
-  return `${target.provider} · ${target.model}`;
-}

@@ -59,6 +59,7 @@ export type { TurnMutationPolicy } from './turnPolicy';
 export {
   checkTurnClaim,
   fabricationNotice,
+  mismatchedClaimNotice,
   unfulfilledIntentNotice,
   unattemptedWriteNotice,
   unsupportedAffirmationNotice,

@@ -341,7 +341,12 @@ async function partB() {
     const verify = await driver.findElement(By.css('[data-testid="capability-verify-button"]'));
     await verify.click();
     // The local model on CPU can be genuinely slow; bound generously.
-    await waitRun(driver, waitFor, 600000, 'local run');
+    // The local model on CPU is genuinely slow and the bound has to allow for it:
+    // ~54 tok/s prefill against the assembled local directive, eight requests
+    // (conversation, two tool-use, two reads, the follow-ups). 600 s was not
+    // enough and the run overran its own bound, which reads as a harness failure
+    // rather than as a measurement.
+    await waitRun(driver, waitFor, 1_500_000, 'local run');
     const rows = await readRows(driver);
     const byDim = Object.fromEntries(rows.map((r) => [r.dimension, r]));
     check(

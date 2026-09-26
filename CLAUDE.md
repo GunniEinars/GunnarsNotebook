@@ -5086,3 +5086,110 @@ relationship section), atlas-e2e 28 scenarios / 254 assertions, smoke,
 lifecycle-ui — all passed · live `--compat` on Gemini 3.1 Flash-Lite **20/20**
 and Gemini 3.5 Flash **20/20**, **0 canonical register writes on either**, and
 the RFI-link request produced no invented RFI on either.
+
+---
+
+## 3.71.x — model capability verification: a probe must not measure itself
+
+3.71.0 added **Atlas compatibility**: six dimensions (`conversation`, `tool_use`,
+`tool_result_followup`, `canonical_read`, `artifact_create`, `artifact_edit`),
+five states, one record per `provider | model | scope`, measured by synthetic
+probes through the real request path and stored in `app_state`. Contract:
+[docs/ATLAS_PHASE_2_MODEL_CAPABILITY_ACCEPTANCE.md](docs/ATLAS_PHASE_2_MODEL_CAPABILITY_ACCEPTANCE.md);
+independent review: [docs/ATLAS_3_71_OPUS_REVIEW.md](docs/ATLAS_3_71_OPUS_REVIEW.md).
+Capability is **awareness, never authority** — no write envelope, lifecycle gate,
+target resolver, `wasApplied()` check, claim check or artifact validation is
+touched by it, and nothing consults a capability record to decide whether an
+operation may happen.
+
+**The rule the review is named after: a probe's ENVIRONMENT is part of the
+measurement.** 3.71.0 already knew this for the DIRECTIVE (§14.1: a probe under a
+prompt production never sends measures the probe) and stopped one layer short. Its
+live-context tail was a two-line note where production appends a workspace
+snapshot — and under that note `google/gemini-3.1-flash-lite` on OpenRouter, the
+documented primary, answered **every** read-shaped probe with
+`native_finish_reason: MALFORMED_FUNCTION_CALL` and **zero generated tokens**. 20
+live requests ruled out the output bound (384 and 8,192 identical), the
+temperature, the transport (SSE and non-streaming identical) and the phrasing
+(both languages, tool named or not, projectId given or not); the same model passed
+the create probe under the identical 35 KB directive, and passed the read probe
+the moment a production-shaped (still invented) snapshot was in the tail. The card
+had been telling the user their configured model could not do project reads.
+`probeWorkspaceSnapshot()` fixes it and `CAPABILITY_TEST_VERSION` bumps, so no
+older record is shown as current. **When a probe fails a model, vary the request
+before believing it.**
+
+- **A dimension must test the channel the app dispatches through.** The cloud
+  `tool_use` probe sent NATIVE function schemas beside a 116-character toy prompt.
+  `agentController` says in as many words that "native function-calling schemas are
+  deliberately NEVER sent, on either runtime", and every cloud call hardcodes
+  `tools: []`. So the row labelled *Tool use* measured something Atlas never does
+  — and the live matrix proves the harm: `openai/gpt-5.6-luna` was recorded
+  `tool_use: verified` while 3.69.1 had measured that model as writing no action
+  blocks at all. One channel now, on both runtimes, under the real directive; the
+  native path is deleted, not bypassed. `tools: []` and an omitted `tools` are
+  byte-identical on the wire — the comment claiming otherwise is gone with it.
+- **An Icelandic PARTICIPLE has to resolve to its own action.** All three
+  Icelandic branches of `detectChangeClaims` look their match up in ONE `CONCEPTS`
+  table that carried only FINITE past forms, so every participle fell to
+  `?? 'updated'`. That broke the honesty guard in both directions at once: a
+  truthful "Ég hef **stofnað** nýtt skjal … sem er nú **vistað** sem drög" with a
+  real `create_artifact` was corrected as a fabrication ("Ekkert tól var keyrt"),
+  while a fabricated "hefur verið **birt**" or "hefur verið **eytt**" was CLEARED
+  by any applied update — defeating `CLAIM_ACCEPTANCE.published = ['publish']` and
+  `deleted = ['delete']`, the two rows that exist for exactly that. The
+  `búið að (skrá|stofna|…)` rule was dead as well (the branch stripped the prefix
+  before the lookup). Two mappings stay deliberately tolerant and say why:
+  `skráð` → `recorded` (the passive is ambiguous between logging a row and writing
+  onto one) and `tengt`/`fært` stay update-family (an `edit_artifact` op adds a
+  link and moves a block). **A correction must not lie either:**
+  `mismatchedClaimNotice` exists because "No tool ran and nothing was changed" is
+  false when Atlas edited the document and then said it had published it — and it
+  deliberately omits the `wasApplied()` sentence, because something was changed.
+- **`app_state` is REPLACED on restore, not skipped.** It is a key-to-whole-document
+  store, so the additive `INSERT OR IGNORE` meant a restore onto a machine that had
+  ever written a key kept the LOCAL document and counted the backup's as
+  *skipped* — "already present". Measured with real capability records: the card
+  went on advertising a "Last checked" date for evidence the restore had discarded.
+  This is the `settings` bug of 3.64.x on a table `durableState` has used since
+  v28. **A key/value blob cannot be merged; for a restore the backup's copy is the
+  point.**
+- **Awaiting a durable write is not the same as knowing it landed.** 3.71.0 fixed
+  fire-and-forget persistence and left the other half: `writeDurable` resolved
+  identically whether the row landed or the backend threw. It returns a boolean now,
+  and the card says the result was not saved instead of printing a date for it.
+- **Progress belongs to the run that started it.** `CapabilityProgressEvent`
+  carries a `targetKey` and the card compared nothing, so switching model mid-run
+  left the NEW model's rows spinning "Checking conversation…" from a run that was
+  not about it. The stored record was always keyed correctly; the screen was not.
+  There was no component test for the card at all.
+- **A predicate documented as used, with no caller, is worse than none.**
+  `isCompleteRecord()` shipped saying the store called it before persisting —
+  prohibition P3 rested on the runner happening to build all six dimensions. It is
+  wired. Deleted instead: `overallCapabilityState()` (which returned **`verified`**
+  when ONE dimension had passed and the rest were unverified — the single
+  misleading summary the six-dimension design exists to avoid),
+  `unprovenDimensions()` ("the guardrail query", with no guardrail),
+  `currentCapabilityTarget()`/`currentCapabilityTargetKey()`,
+  `describeCapabilityTarget()` and the `capabilityStatusLine` locale string.
+- **Probe isolation is proved adversarially, not asserted.** A scripted model that
+  answers every case with `create_task` + `delete_project` + `update_rfi` +
+  `publish_artifact` in the real action-block shape changes nothing and fails every
+  dimension `wrong_tool`: the runner holds no dispatcher, and a source assertion
+  pins that it imports neither `toolExecutor`, `tauriAdapter` nor `ipc`. Explicit
+  Local never constructs a cloud service and its repair seam never calls one.
+- **Task profiles** (`conversation | tool_use | document_generation`) map inside
+  the three transports, never in feature code. `conversation` is byte-identical to
+  what shipped. `document_generation`'s 16,384 ceiling cannot lower a caller's
+  bound: `deepNumPredict` is capped at 8,192 by its own field and the only scaling
+  caller uses twice that. A document case's own `maxTokens` is dead — the 8,192
+  floor wins — which is harmless and now documented.
+
+**Known and recorded, not fixed:** capability identity omits the API key/account
+and the local `AI_BACKEND`, because every alternative means handling the credential
+or invalidating evidence on a change nobody makes; `CAPABILITY_TEST_VERSION` is
+bumped by hand, so a directive or catalogue change belongs on the release
+checklist; `tool_result_followup` reports `failed` (never `verified`) when its
+prerequisite failed; there is no guardrail surface that consults a capability
+record, by design; and the `conversation` probe deliberately keeps a one-line
+prompt as the isolated liveness case.

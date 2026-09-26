@@ -39,7 +39,7 @@ import {
   recordForTarget,
   useAtlasCapabilityStore,
 } from '../../store/useAtlasCapabilityStore';
-import { capabilityTargetFor, type CapabilityTarget } from '../../lib/atlasCapability/target';
+import { capabilityTargetFor, capabilityTargetKey, type CapabilityTarget } from '../../lib/atlasCapability/target';
 import {
   runCapabilityVerification,
   type CapabilityProgressEvent,
@@ -101,7 +101,17 @@ export function AtlasCompatibilityCard(props: AtlasCompatibilityCardProps) {
   const hydrate = useAtlasCapabilityStore((s) => s.hydrate);
   const upsertRecord = useAtlasCapabilityStore((s) => s.upsertRecord);
 
-  const [running, setRunning] = useState(false);
+  /**
+   * The run's own identity, captured when Verify is pressed.
+   *
+   * Progress and the "verifying" state belong to the target the run STARTED for,
+   * never to whatever is selected now. Found by the independent review: the
+   * stored RECORD was always keyed correctly, but the card compared nothing — so
+   * changing the model mid-run left Model B's rows spinning "Checking
+   * conversation…" and its button disabled and reading "Verifying", from Model
+   * A's run. The identity is in the progress event; it just was not read.
+   */
+  const [runningKey, setRunningKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<CapabilityProgressEvent | null>(null);
   const mounted = useRef(true);
@@ -126,10 +136,15 @@ export function AtlasCompatibilityCard(props: AtlasCompatibilityCardProps) {
 
   const snapshot = useMemo(() => capabilitySnapshotFor(records, target), [records, target]);
   const storedRecord = useMemo(() => recordForTarget(records, target), [records, target]);
+  const targetKey = useMemo(() => capabilityTargetKey(target), [target]);
+  /** True only while THIS target's verification is running. */
+  const running = runningKey !== null && runningKey === targetKey;
+  /** A run is in flight for a DIFFERENT target — the button must not start a second. */
+  const otherRunning = runningKey !== null && runningKey !== targetKey;
 
   const run = async () => {
-    if (running) return;
-    setRunning(true);
+    if (runningKey !== null) return;
+    setRunningKey(targetKey);
     setError(null);
     setProgress(null);
 
@@ -163,7 +178,14 @@ export function AtlasCompatibilityCard(props: AtlasCompatibilityCardProps) {
         // is in the database, so a restart right after it cannot show the state
         // as unverified. The run was user-initiated and its result belongs to
         // the target it started for.
-        await upsertRecord(record);
+        //
+        // And SAY SO when the database refused it. Awaiting was not enough on its
+        // own: `writeDurable` resolves identically whether the row landed or the
+        // backend threw, so the card printed "Last checked <now>" from the
+        // in-memory store for a record a restart would not find. It now resolves
+        // to whether the value was persisted.
+        const persisted = await upsertRecord(record);
+        if (!persisted && mounted.current) setError(t('settings:capabilityNotSaved'));
       }
       // `null` means the run was aborted (a newer run started, or the app is
       // closing) — nothing is written, and there is nothing to report.
@@ -181,7 +203,7 @@ export function AtlasCompatibilityCard(props: AtlasCompatibilityCardProps) {
         });
       }
       if (mounted.current) {
-        setRunning(false);
+        setRunningKey(null);
         setProgress(null);
       }
     }
@@ -204,7 +226,8 @@ export function AtlasCompatibilityCard(props: AtlasCompatibilityCardProps) {
           {ORDER.map((dimension) => {
             const view = snapshot[dimension];
             const state = STATE_VIEW[view.state];
-            const isRunningRow = running && progress?.dimension === dimension && progress.phase === 'running';
+            const isRunningRow =
+              running && progress?.targetKey === targetKey && progress.dimension === dimension && progress.phase === 'running';
             const failureText =
               view.state === 'failed' && view.code
                 ? t(`settings:capabilityReason_${view.code}` as const)
@@ -266,7 +289,7 @@ export function AtlasCompatibilityCard(props: AtlasCompatibilityCardProps) {
             variant="outline"
             size="sm"
             onClick={() => void run()}
-            disabled={running || !model}
+            disabled={running || otherRunning || !model}
             className="h-7 text-[11px] w-fit"
             data-testid="capability-verify-button"
           >

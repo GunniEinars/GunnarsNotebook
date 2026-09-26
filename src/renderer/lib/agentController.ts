@@ -54,6 +54,7 @@ import type {
 import {
   checkTurnClaim,
   fabricationNotice,
+  mismatchedClaimNotice,
   unsupportedAffirmationNotice,
   unfulfilledIntentNotice,
   unattemptedWriteNotice,
@@ -3049,7 +3050,11 @@ User's original request: "${message}"`;
 
       const notice = claim.affirmedOnly
         ? unsupportedAffirmationNotice(turnIntent.language)
-        : fabricationNotice(turnIntent.language);
+        : claim.wroteSomethingElse
+          ? // A write DID apply — the standard notice's "nothing was changed"
+            // would be a second false statement on top of the model's.
+            mismatchedClaimNotice(turnIntent.language)
+          : fabricationNotice(turnIntent.language);
       if (escalation.escalate) {
         const retry =
           turnIntent.language === 'is'

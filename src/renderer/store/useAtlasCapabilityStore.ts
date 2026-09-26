@@ -16,11 +16,11 @@
 import { create } from 'zustand';
 import { DURABLE_KEYS, hydrateDurable, readDurable, writeDurable } from '../lib/durableState';
 import { appLog } from './useLogStore';
+import { isCompleteRecord } from '../lib/atlasCapability/runner';
 import {
   CAPABILITY_DIMENSIONS,
   CAPABILITY_SCHEMA_VERSION,
   CAPABILITY_TEST_VERSION,
-  type CapabilityDimension,
   type CapabilityRecord,
   type CapabilitySnapshot,
   type CapabilityTarget,
@@ -49,7 +49,7 @@ function parseRecords(raw: string | null): CapabilityRecord[] {
   }
 }
 
-function persist(records: CapabilityRecord[]): Promise<void> {
+function persist(records: CapabilityRecord[]): Promise<boolean> {
   return writeDurable(DURABLE_KEYS.capabilityResults, JSON.stringify({ records } satisfies PersistedShape));
 }
 
@@ -58,8 +58,13 @@ export interface AtlasCapabilityState {
   hydrated: boolean;
   /** Pull the durable value into the cache and into the store, once. */
   hydrate: () => Promise<void>;
-  /** Insert or replace the record for its own targetKey; bounded LRU. */
-  upsertRecord: (record: CapabilityRecord) => Promise<void>;
+  /**
+   * Insert or replace the record for its own targetKey; bounded LRU.
+   *
+   * Resolves to whether the DATABASE took the record. A run is only honestly
+   * "last checked" once it is durable; the caller shows the difference.
+   */
+  upsertRecord: (record: CapabilityRecord) => Promise<boolean>;
   /** Test seam. */
   __setRecords: (records: CapabilityRecord[]) => void;
 }
@@ -79,6 +84,13 @@ export const useAtlasCapabilityStore = create<AtlasCapabilityState>((set, get) =
   },
 
   upsertRecord: (record) => {
+    // A record with a dimension missing or non-terminal is not a completed run
+    // and must never be stored: P3 of the acceptance contract. The runner cannot
+    // produce one today, and this is the assertion that keeps that true.
+    if (!isCompleteRecord(record)) {
+      appLog('[AtlasCapability]', 'Refusing to store an incomplete capability record — nothing was written.');
+      return Promise.resolve(false);
+    }
     const next = [record, ...get().records.filter((r) => r.targetKey !== record.targetKey)]
       .sort((a, b) => b.verifiedAt - a.verifiedAt)
       .slice(0, MAX_CAPABILITY_RECORDS);
@@ -147,20 +159,15 @@ export function capabilitySnapshotFor(
   return out;
 }
 
-/** Overall state for a compact status line: worst-first. */
-export function overallCapabilityState(snapshot: CapabilitySnapshot): CapabilityState {
-  const states = CAPABILITY_DIMENSIONS.map((d) => snapshot[d].state);
-  if (states.every((s) => s === 'unverified')) return 'unverified';
-  if (states.includes('failed')) return 'failed';
-  if (states.includes('stale')) return 'stale';
-  if (states.includes('verified')) return 'verified';
-  return 'unverified';
-}
-
-/** Dimensions whose state is neither verified nor not-applicable — the guardrail query. */
-export function unprovenDimensions(snapshot: CapabilitySnapshot): CapabilityDimension[] {
-  return CAPABILITY_DIMENSIONS.filter((d) => {
-    const state = snapshot[d].state;
-    return state !== 'verified' && state !== 'not_applicable';
-  });
-}
+/**
+ * Deliberately NOT provided: an "overall" capability state.
+ *
+ * The first cut exported `overallCapabilityState()` (worst-first) and
+ * `unprovenDimensions()` (described in its own comment as "the guardrail
+ * query"), plus a `capabilityStatusLine` locale string. Nothing in the app
+ * called any of them, and the overall reducer returned `verified` when ONE
+ * dimension had passed and the rest were unverified — the single misleading
+ * summary this feature exists to avoid. Removed rather than left as a rounding
+ * of six honest answers into one, and rather than left implying a guardrail
+ * surface that does not exist. The card renders the six dimensions.
+ */

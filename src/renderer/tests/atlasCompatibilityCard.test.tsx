@@ -1,0 +1,209 @@
+/**
+ * The compatibility card must never show one model's run as another's — 3.71.1.
+ *
+ * The acceptance contract (§8) requires that a selection change mid-run can
+ * never store A's result under B, and the record was always keyed correctly. The
+ * CARD, however, compared nothing: `progress` and a bare `running` boolean were
+ * rendered against whatever target was selected at paint time, and the
+ * `targetKey` the runner puts on every progress event was never read. So changing
+ * the model while a run was in flight left the NEW model's six rows spinning
+ * "Checking conversation…" with its button disabled and reading "Verifying" —
+ * progress inherited from a run that was not about it.
+ *
+ * The unit suite could not see this: there was no component test for the card at
+ * all, and the native harness only switches provider AFTER a completed run.
+ *
+ * These tests drive the real component with a scripted runner.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act } from 'react';
+import { createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+
+(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+import '../i18n';
+
+import type { CapabilityProgressEvent } from '../lib/atlasCapability/runner';
+
+// The runner is the seam: the card's job is to render its events honestly.
+const runMock = vi.fn();
+vi.mock('../lib/atlasCapability/runner', async () => {
+  const actual = await vi.importActual<typeof import('../lib/atlasCapability/runner')>(
+    '../lib/atlasCapability/runner',
+  );
+  return { ...actual, runCapabilityVerification: (...args: unknown[]) => runMock(...args) };
+});
+
+// No provider is ever constructed in these tests.
+vi.mock('../lib/cloudProviderFactory', async () => {
+  const actual = await vi.importActual<typeof import('../lib/cloudProviderFactory')>('../lib/cloudProviderFactory');
+  return {
+    ...actual,
+    createCloudServiceFor: () => ({
+      chat: async () => ({ response: '', model: 'x' }),
+      isConfigured: () => true,
+      getModel: () => 'm',
+      setApiKey: () => {},
+      setModel: () => {},
+      getProviderName: () => 'openrouter',
+      ping: async () => true,
+    }),
+  };
+});
+
+const { AtlasCompatibilityCard } = await import('../components/settings/AtlasCompatibilityCard');
+const { useAtlasCapabilityStore } = await import('../store/useAtlasCapabilityStore');
+
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
+interface Row {
+  dimension: string;
+  state: string;
+  running: boolean;
+}
+
+function readRows(container: HTMLElement): Row[] {
+  return [...container.querySelectorAll('[data-testid="capability-row"]')].map((el) => ({
+    dimension: el.getAttribute('data-dimension') ?? '',
+    state: el.getAttribute('data-state') ?? '',
+    running: !!el.querySelector('.animate-spin'),
+  }));
+}
+
+function readButton(container: HTMLElement): { disabled: boolean; text: string } {
+  const btn = container.querySelector('[data-testid="capability-verify-button"]') as HTMLButtonElement;
+  return { disabled: btn.disabled, text: btn.textContent ?? '' };
+}
+
+describe('AtlasCompatibilityCard — progress belongs to the run that started it', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    runMock.mockReset();
+    useAtlasCapabilityStore.setState({ records: [], hydrated: true });
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  const render = async (model: string) => {
+    await act(async () => {
+      root.render(
+        createElement(AtlasCompatibilityCard, {
+          aiProvider: 'openrouter' as const,
+          provider: 'openrouter' as const,
+          model,
+          apiKey: 'k',
+          endpointUrl: '',
+        }),
+      );
+    });
+    await flush();
+  };
+
+  it('a run started for model A leaves model B unverified, idle and startable', async () => {
+    let emit: ((e: CapabilityProgressEvent) => void) | undefined;
+    let finish: (() => void) | undefined;
+    runMock.mockImplementation((options: any) => {
+      emit = options.onProgress;
+      return new Promise((resolve) => {
+        finish = () => resolve(null);
+      });
+    });
+
+    await render('model-a');
+    const button = container.querySelector('[data-testid="capability-verify-button"]') as HTMLButtonElement;
+    await act(async () => {
+      button.click();
+    });
+    await flush();
+
+    // A's run is in flight and reports progress on the first dimension.
+    await act(async () => {
+      emit?.({
+        targetKey: 'openrouter|model-a|',
+        dimension: 'conversation',
+        caseId: 'conversation',
+        index: 1,
+        total: 6,
+        phase: 'running',
+      });
+    });
+    await flush();
+    expect(readRows(container).find((r) => r.dimension === 'conversation')?.running).toBe(true);
+    expect(readButton(container).disabled).toBe(true);
+
+    // The user switches the model WHILE the run is in flight.
+    await render('model-b');
+    const bRows = readRows(container);
+    expect(bRows).toHaveLength(6);
+    expect(bRows.every((r) => r.state === 'unverified')).toBe(true);
+    // ── The defect this test exists for ─────────────────────────────────────
+    expect(bRows.some((r) => r.running)).toBe(false);
+    // B must not be reported as verifying, and a verification for B must still
+    // be startable rather than silently blocked by A's run.
+    expect(readButton(container).text.toLowerCase()).not.toContain('verifying');
+
+    // A progress event from A's run, arriving while B is on screen, changes nothing.
+    await act(async () => {
+      emit?.({
+        targetKey: 'openrouter|model-a|',
+        dimension: 'tool_use',
+        caseId: 'tool_use',
+        index: 2,
+        total: 6,
+        phase: 'running',
+      });
+    });
+    await flush();
+    expect(readRows(container).some((r) => r.running)).toBe(false);
+
+    await act(async () => {
+      finish?.();
+    });
+    await flush();
+  });
+
+  it('while A is running, pressing Verify on B does not start a second run', async () => {
+    runMock.mockImplementation(() => new Promise(() => {}));
+    await render('model-a');
+    await act(async () => {
+      (container.querySelector('[data-testid="capability-verify-button"]') as HTMLButtonElement).click();
+    });
+    await flush();
+    expect(runMock).toHaveBeenCalledTimes(1);
+
+    await render('model-b');
+    const btn = container.querySelector('[data-testid="capability-verify-button"]') as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    await act(async () => {
+      btn.click();
+    });
+    await flush();
+    // One run at a time — a second would abort the first and lose its work.
+    expect(runMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('the run is started for the target on screen when Verify was pressed', async () => {
+    runMock.mockResolvedValue(null);
+    await render('model-a');
+    await act(async () => {
+      (container.querySelector('[data-testid="capability-verify-button"]') as HTMLButtonElement).click();
+    });
+    await flush();
+    expect(runMock.mock.calls[0][0].target).toEqual({ provider: 'openrouter', model: 'model-a' });
+  });
+});

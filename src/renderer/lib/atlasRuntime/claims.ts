@@ -210,39 +210,84 @@ const IS_NOUN_PARTICIPLE_ACTION = /\b(?:created|updated|changed|published|genera
   action: ClaimAction;
 }
 
+/**
+ * Every Icelandic rule carries the FINITE past, the PARTICIPLE and the
+ * INFINITIVE of its verb — because all three branches of `detectChangeClaims`
+ * look their match up in this one table.
+ *
+ * Found by the independent review, reproduced against `checkTurnClaim`: the
+ * participle branch matched `IS_PARTICIPLE` (`stofnað`, `vistað`, `birt`,
+ * `eytt`, …) and then found NO rule for it, so every unmapped participle fell to
+ * `rule?.action ?? 'updated'`. That broke the guard in both directions at once:
+ *
+ *   • A truthful Icelandic CREATE confirmation was corrected as a fabrication.
+ *     Live, with `create_artifact` applied: "Ég hef stofnað nýtt skjal … sem er
+ *     nú vistað sem drög" → claim `updated`, whose evidence families are
+ *     update|sync|publish, so real CREATE evidence could not clear it and the
+ *     user was told "no write tool was applied. Nothing was changed."
+ *   • A fabricated PUBLISH or DELETE claim was CLEARED by any applied update:
+ *     "hefur verið birt" and "hefur verið eytt" both resolved to `updated`,
+ *     defeating `CLAIM_ACCEPTANCE.published = ['publish']` and
+ *     `deleted = ['delete']` — the two rows whose whole point is that a
+ *     different kind of write does not vouch for them.
+ *
+ * The `búið að <verb>` rule below could never fire either: the branch stripped
+ * "búið að " before looking the rule up, so a pattern containing "búið að" was
+ * tested against a bare infinitive. The branch now tests the whole phrase first.
+ *
+ * Two participles are deliberately left resolving to the update family:
+ * `tengt` and `fært`. An artifact edit adds an entity link and moves a block
+ * through `edit_artifact` (family `update`), so "hefur verið tengt" is genuinely
+ * ambiguous between a link-table write and a document edit — and the tolerant
+ * reading is the one that does not correct a truthful answer.
+ */
 const CONCEPTS: ConceptRule[] = [
   // ── create ────────────────────────────────────────────────────────────────
-  { pattern: /(?<!\p{L})(?:stofnaði|skráði|bjó\s+til|innleiddi)(?!\p{L})/iu, action: 'created' },
   { pattern: /(?<!\p{L})búið\s+að\s+(?:skrá|stofna|búa\s+til|setja\s+inn)(?!\p{L})/iu, action: 'created' },
+  { pattern: /(?<!\p{L})(?:stofnaði|stofnað|stofna|innleiddi|bjó\s+til|búa\s+til|búið\s+til)(?!\p{L})/iu, action: 'created' },
   { pattern: /\b(?:created|added|logged)\b/i, action: 'created' },
   { pattern: /\b(?:escalated|registered)\b/i, action: 'created' },
+  // `skráð` is the passive of both "logged a new row" and "wrote a value onto a
+  // row", so it takes the tolerant action (`recorded` accepts create OR update)
+  // rather than the finite form's `created`. Correcting a truthful answer is the
+  // failure this asymmetry avoids.
+  { pattern: /(?<!\p{L})skráð(?!\p{L})/iu, action: 'recorded' },
+  { pattern: /(?<!\p{L})(?:skráði|skrá)(?!\p{L})/iu, action: 'created' },
   // ── update ────────────────────────────────────────────────────────────────
-  { pattern: /(?<!\p{L})(?:uppfærði|breytti|merkti|bætti|færði|lagfærði|hreinsaði|hækkaði|lækkaði|endurskrifaði)(?!\p{L})/iu, action: 'updated' },
+  {
+    pattern:
+      /(?<!\p{L})(?:uppfærði|uppfært|uppfæra|breytti|breytt|breyta|merkti|merkt|merkja|bætti|bætt|bæta|færði|fært|færa|lagfærði|lagfært|hreinsaði|hreinsað|hreinsa|hækkaði|lækkaði|endurskrifaði|flutt|flytja|tengt|tengja)(?!\p{L})/iu,
+    action: 'updated',
+  },
   { pattern: /(?<!\p{L})(?:setti)(?!\s+saman)(?!\p{L})/iu, action: 'changed' },
   { pattern: /\b(?:updated|changed|set|marked|moved|assigned|bumped|rescheduled|re-?baselined|reopened)\b/i, action: 'updated' },
   // ── close / complete / approve ─────────────────────────────────────────────
-  { pattern: /(?<!\p{L})(?:lokaði|kláraði|samþykkti|afgreiddi)(?!\p{L})/iu, action: 'closed' },
+  {
+    pattern:
+      /(?<!\p{L})(?:lokaði|lokið|loka|kláraði|klárað|klára|samþykkti|samþykkt|samþykkja|afgreiddi|afgreitt)(?!\p{L})/iu,
+    action: 'closed',
+  },
   { pattern: /\b(?:closed|completed|approved|resolved|finished)\b/i, action: 'closed' },
   // ── save / record ─────────────────────────────────────────────────────────
-  { pattern: /(?<!\p{L})(?:vistaði|skráði\s+niður)(?!\p{L})/iu, action: 'saved' },
+  { pattern: /(?<!\p{L})(?:vistaði|vistað|vista)(?!\p{L})/iu, action: 'saved' },
   { pattern: /\b(?:saved|recorded|stored)\b/i, action: 'saved' },
   // ── publish / generate ────────────────────────────────────────────────────
-  { pattern: /(?<!\p{L})(?:birti|útbýtti|framleiddi|myndaði)(?!\p{L})/iu, action: 'published' },
+  { pattern: /(?<!\p{L})(?:birti|birt|birta|útbýtti|framleiddi|myndaði|gefið\s+út|gefa\s+út)(?!\p{L})/iu, action: 'published' },
   { pattern: /\b(?:published|exported|released)\b/i, action: 'published' },
   { pattern: /\b(?:generated|produced|rendered|compiled)\b/i, action: 'generated' },
   // ── send ──────────────────────────────────────────────────────────────────
-  { pattern: /(?<!\p{L})(?:sendi|útskýrði\s+póst)(?!\p{L})/iu, action: 'sent' },
+  { pattern: /(?<!\p{L})(?:sendi|senda|útskýrði\s+póst)(?!\p{L})/iu, action: 'sent' },
   { pattern: /\b(?:sent|emailed|shared|forwarded|notified)\b/i, action: 'sent' },
   // ── link / schedule / sync ────────────────────────────────────────────────
   { pattern: /(?<!\p{L})(?:tengdi)(?!\p{L})/iu, action: 'linked' },
   { pattern: /\b(?:linked|attached)\b/i, action: 'linked' },
-  { pattern: /(?<!\p{L})(?:bókaði)(?!\p{L})/iu, action: 'scheduled' },
+  { pattern: /(?<!\p{L})(?:bókaði|bókað|bóka)(?!\p{L})/iu, action: 'scheduled' },
   { pattern: /\b(?:scheduled|booked|synced|synchronised|synchronized)\b/i, action: 'synced' },
   // ── delete ────────────────────────────────────────────────────────────────
-  { pattern: /(?<!\p{L})(?:eyddi|fjarlægði|henti)(?!\p{L})/iu, action: 'deleted' },
+  { pattern: /(?<!\p{L})(?:eyddi|eytt|eyða|fjarlægði|fjarlægt|fjarlægja|henti)(?!\p{L})/iu, action: 'deleted' },
   { pattern: /\b(?:deleted|removed|dropped|archived)\b/i, action: 'deleted' },
   // ── restore ───────────────────────────────────────────────────────────────
-  { pattern: /(?<!\p{L})endurheimti(?!\p{L})/iu, action: 'restored' },
+  { pattern: /(?<!\p{L})(?:endurheimti|endurheimt|endurheimta)(?!\p{L})/iu, action: 'restored' },
   { pattern: /\b(?:restored|reverted|rolled\s+back)\b/i, action: 'restored' },
   // ── apply ─────────────────────────────────────────────────────────────────
   { pattern: /\b(?:applied|applied\s+the\s+change)\b/i, action: 'applied' },
@@ -365,7 +410,17 @@ function isStateParticipial(sentence: string, index: number, length: number): bo
  * single-line spans of at most 120 characters are neutralised — what a quoted
  * name looks like — so a quoted paragraph is still read.
  */
-const QUOTED_NAME = /"[^"\n]{1,120}"|“[^”\n]{1,120}”|„[^“”\n]{1,120}[“”]|«[^»\n]{1,120}»/gu;
+/**
+ * The closing delimiter may be a STRAIGHT quote after a curly opener.
+ *
+ * Found while testing the participle fix: `„Breytt framkvæmdaáætlun"` — the
+ * low-9 opener with a straight close — was not neutralised, so a title
+ * containing a change verb still produced a claim. That mixed shape is not
+ * hypothetical: it is what this app's own Icelandic strings use
+ * (`is/tasks.json`, `is/dashboard.json` all write `„{{title}}"`), so it is what a
+ * model writing Icelandic mixes too.
+ */
+const QUOTED_NAME = /"[^"\n]{1,120}"|“[^”"\n]{1,120}[”"]|„[^“”"\n]{1,120}[“”"]|«[^»\n]{1,120}»/gu;
 
 export function neutraliseQuotedNames(sentence: string): string {
   return sentence.replace(QUOTED_NAME, '"X"');
@@ -438,8 +493,11 @@ export function detectChangeClaims(text: string): DetectedClaim[] {
     // ── Icelandic "búið að …" ───────────────────────────────────────────────
     const bunad = firstAsserted(scan, IS_BUNAD_AD);
     if (bunad) {
+      // The WHOLE phrase first, so the `búið að (skrá|stofna|…)` rule can fire
+      // at all — stripping the prefix before the lookup made it dead code — then
+      // the bare infinitive, which the Icelandic rules now also carry.
       const verb = bunad[0].replace(/^búið\s+að\s+/iu, '');
-      const rule = CONCEPTS.find((c) => c.pattern.test(verb));
+      const rule = CONCEPTS.find((c) => c.pattern.test(bunad[0])) ?? CONCEPTS.find((c) => c.pattern.test(verb));
       add(rule?.action ?? 'updated', bunad[0]);
     }
 

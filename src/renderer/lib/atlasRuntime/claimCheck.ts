@@ -205,6 +205,17 @@ export interface ClaimVerdict {
    * this conversation; Atlas cannot vouch for it).
    */
   affirmedOnly?: boolean;
+  /**
+   * A write DID apply this turn — it was just not one that vouches for the claim.
+   *
+   * This exists because the correction must not lie in the other direction. The
+   * standard fabrication notice says "no tool ran and nothing was changed", which
+   * is exactly right when nothing happened and false when Atlas edited the
+   * document and then announced it had PUBLISHED it. The independent review made
+   * that case reachable: until the participle taxonomy was fixed, an Icelandic
+   * "hefur verið birt" resolved to the update family and any edit cleared it.
+   */
+  wroteSomethingElse?: boolean;
   /** What was detected, for diagnostics and tests. */
   claims: DetectedClaim[];
   /** The claim language that produced a verdict, when one fired. */
@@ -456,16 +467,22 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
       )
   );
   if (unsupported) {
+    // Did ANY write apply this turn? If so the claim is still unsupported, but
+    // "no tool ran" would be a false statement about the app's own state.
+    const appliedThisTurn = evidence.some((r) => (r.source ?? 'turn') === 'turn' && isWriteTool(r.tool));
     return {
       fabricated: true,
       announcedOnly: false,
       unattempted: false,
       affirmedOnly: unsupported.affirmed === true,
+      ...(appliedThisTurn && !unsupported.affirmed ? { wroteSomethingElse: true } : {}),
       claims,
       matched: unsupported.text,
       reason: unsupported.affirmed
         ? `the answer affirmed a change (${unsupported.action}) that nothing in the record supports`
-        : `the answer reports a completed change (${unsupported.action}), but no write tool was applied`,
+        : appliedThisTurn
+          ? `the answer reports a completed change (${unsupported.action}) that no applied write supports — a different kind of write did apply`
+          : `the answer reports a completed change (${unsupported.action}), but no write tool was applied`,
     };
   }
 
@@ -586,6 +603,30 @@ export function fabricationNotice(language: TurnIntent['language']): string {
     'an action that did not happen. The register is untouched. ' +
     'Tell me which row to change (or give me its id) and I will actually do it. ' +
     'Nothing was changed.'
+  );
+}
+
+/**
+ * For a claim of the WRONG change, when a real one did happen.
+ *
+ * "No tool ran and nothing was changed" would itself be false here: Atlas edited
+ * the document and then said it had published it. What the user has to know is
+ * narrower and more useful — something was changed, but not the thing they were
+ * told about — so this notice deliberately does NOT carry the `wasApplied()`
+ * "Nothing was changed." sentence, because something was.
+ */
+export function mismatchedClaimNotice(language: TurnIntent['language']): string {
+  if (language === 'is') {
+    return (
+      '\n\n⚠️ **Leiðrétting:** Svarið hér að ofan lýsti aðgerð sem var EKKI framkvæmd. ' +
+      'Eitthvað var vistað í þessari beiðni, en ekki það sem svarið sagði. ' +
+      'Athugaðu skrána sjálf(ur) og segðu mér hvaða aðgerð þú vilt í raun.'
+    );
+  }
+  return (
+    '\n\n⚠️ **Correction:** The answer above described an action that was NOT performed. ' +
+    'Something was written in this turn, but not the change the answer reported. ' +
+    'Check the record and tell me which action you actually want.'
   );
 }
 

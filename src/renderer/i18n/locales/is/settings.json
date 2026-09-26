@@ -414,8 +414,8 @@
   "capabilityNeverChecked": "Ekki staðfest ennþá",
   "capabilityCostNote": "Staðfesting sendir nokkrar beiðnir til veitandans og getur kostað litla upphæð.",
   "capabilityStaleNote": "Staðfestingarskilyrðum hefur verið breytt síðan þessi niðurstaða varð til — keyrðu hana aftur.",
+  "capabilityNotSaved": "ekki var unnt að vista niðurstöðuna í gagnagrunninn — hún verður horfin eftir endurræsingu",
   "capabilityRunFailed": "Ekki tókst að ljúka staðfestingu: {{error}}",
-  "capabilityStatusLine": "Atlas samhæfni: {{state}}",
   "capabilityLocalNote": "Staðfesting keyrir eingöngu á þínum eigin vél og kallar aldrei á skýjaþjónustu. Skjalagerð er aðeins í boði í skýi: staðfanga líkaninu er ekki boðið upp á þau verkfæri.",
 
   "capabilityConversation": "Samtal",

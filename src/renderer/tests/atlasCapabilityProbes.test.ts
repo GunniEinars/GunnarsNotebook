@@ -6,15 +6,20 @@
  * passes here means something about production.
  */
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import {
   PROBE_DOCUMENT,
   PROBE_EDITED_TEXT,
   PROBE_FACTS,
   PROBE_PROJECT_ID,
+  PROBE_RFIS,
+  PROBE_TASKS,
   artifactCreateCases,
   artifactEditCases,
   blocksToText,
   conversationCase,
+  probeFactSystemPrompt,
+  probeWorkspaceSnapshot,
   productionSystemPrompt,
   otherBlocksUnchanged,
   parseActionBlocks,
@@ -62,7 +67,52 @@ describe('probe system prompts carry the REAL production directive and catalogue
     expect(cloud).toContain('create_artifact');
     expect(cloud).toContain('list_tasks');
     const local = productionSystemPrompt('local');
-    expect(local).toContain('read_probe_fact');
+    expect(local).toContain('Atlas');
+    // The synthetic tool is advertised only by the case that offers it.
+    expect(local).not.toContain('read_probe_fact');
+    expect(probeFactSystemPrompt('local')).toContain('read_probe_fact');
+    expect(probeFactSystemPrompt('cloud')).toContain('read_probe_fact');
+  });
+
+  /**
+   * 3.71.1. The live-context tail must be production-SHAPED, not a two-line
+   * note — that is the difference the independent review measured. Under the
+   * two-line version, `google/gemini-3.1-flash-lite` on OpenRouter answered
+   * every read-shaped probe with `MALFORMED_FUNCTION_CALL` and zero tokens (20
+   * requests, both transports, both languages, output bounds 384 and 8192);
+   * with a production-shaped snapshot appended to the SAME directive and the
+   * SAME user message it dispatched `list_tasks {projectId}` correctly.
+   */
+  it('the live-context tail is a production-SHAPED workspace snapshot, with ids', () => {
+    const snapshot = probeWorkspaceSnapshot();
+    expect(snapshot).toContain('ACTIVE PROJECT');
+    expect(snapshot).toContain('Open tasks (');
+    expect(snapshot).toContain('DO NOT recreate');
+    // Every actionable fixture row carries its id — the planningPromptIds rule.
+    for (const task of PROBE_TASKS) {
+      expect(snapshot).toContain(task.id);
+      expect(snapshot).toContain(task.title);
+    }
+    for (const rfi of PROBE_RFIS) {
+      expect(snapshot).toContain(rfi.id);
+      expect(snapshot).toContain(rfi.rfiNo);
+    }
+    // And it is materially more than a note (the two-line version was 150 chars)
+    // and SIZED like a real project — production lists up to 20 open tasks per
+    // project with their ids, so a fixture with two rows is not a project. The
+    // review measured that this is not cosmetic on at least one live route.
+    expect(snapshot.length).toBeGreaterThan(1200);
+    expect(PROBE_TASKS.length).toBeGreaterThanOrEqual(10);
+    expect(PROBE_RFIS.length).toBeGreaterThanOrEqual(4);
+    // Exactly one task is overdue against the probe's own fixed today.
+    expect(PROBE_TASKS.filter((t) => t.dueDate < '2026-09-26')).toHaveLength(1);
+    expect(snapshot).toContain('OVERDUE (1)');
+    // The synthetic TOOL is not in the shared snapshot — only the case that
+    // offers it mentions it, so the read and artifact cases are not invited to
+    // reach for a tool their dimension is not about.
+    expect(snapshot).not.toContain('read_probe_fact');
+    // It reaches the assembled prompt, which is what the model actually sees.
+    expect(productionSystemPrompt('cloud')).toContain(PROBE_TASKS[0].id);
   });
 
   it('the artifact create probe advertises the real create_artifact schema', () => {
@@ -95,15 +145,75 @@ describe('probe system prompts carry the REAL production directive and catalogue
     expect(tasks.forbiddenTool).toBe('list_rfis');
   });
 
-  it('the tool-use probe names the synthetic tool and protocol per surface', () => {
+  /**
+   * 3.71.1. A LOCAL verification must measure the LOCAL catalogue. The cases were
+   * hardcoded to the cloud directive, so a Local run was asked to select a read
+   * tool out of the ~35 KB cloud catalogue — 95 signatures the local model never
+   * receives in production — and paid roughly three times the prefill for it.
+   */
+  it('the read cases carry the TARGET runtime directive, not always the cloud one', () => {
+    const cloud = readCases('cloud');
+    const local = readCases('local');
+    expect(cloud[0].system).not.toBe(local[0].system);
+    // The local directive is the slim one, by a wide margin.
+    expect(local[0].system.length).toBeLessThan(cloud[0].system.length * 0.8);
+    // Both still advertise the tool the case asserts.
+    for (const cases of [cloud, local]) {
+      expect(cases[0].system).toContain('list_tasks');
+      expect(cases[1].system).toContain('list_rfis');
+    }
+    // And the runner asks for the target's surface rather than a constant.
+    const runner = readFileSync('src/renderer/lib/atlasCapability/runner.ts', 'utf8');
+    expect(runner).toContain('readCases(ctx.surface)');
+  });
+
+  /**
+   * 3.71.1. `tool_use` must measure the channel Atlas dispatches through, on
+   * BOTH runtimes. The cloud case used to send a native function schema beside a
+   * 116-character toy prompt — neither of which production sends
+   * (`agentController`: "Native function-calling schemas are deliberately NEVER
+   * sent, on either runtime"). The live matrix showed the harm: `gpt-5.6-luna`
+   * was recorded `tool_use: verified` on native calls while 3.69.1 had measured
+   * it as writing no action blocks at all.
+   */
+  it('the tool-use probe GROUNDS its facts, naming the keys and never the values', () => {
+    const [a, b] = toolUseCases('cloud');
+    for (const probe of [a, b]) {
+      // Both keys are named in the context — production advertises a tool and
+      // the rows it operates on together, and a request about data the context
+      // never mentions is rejected outright on at least one live route.
+      for (const key of Object.keys(PROBE_FACTS)) expect(probe.system).toContain(key);
+      // …and NO value is, or the dimension could be answered from the prompt.
+      for (const value of Object.values(PROBE_FACTS)) expect(probe.system).not.toContain(value);
+    }
+    expect(a.user).not.toContain(PROBE_FACTS[Object.keys(PROBE_FACTS)[0]]);
+  });
+
+  it('the tool-use probe runs the ACTION-BLOCK channel under the real directive, on both surfaces', () => {
     const [cloud] = toolUseCases('cloud');
     const [local] = toolUseCases('local');
-    expect(cloud.tools?.[0]).toMatchObject({
-      type: 'function',
-      function: { name: 'read_probe_fact' },
-    });
-    expect(local.tools).toBeUndefined();
-    expect(local.system).toContain('read_probe_fact');
+    for (const probe of [cloud, local]) {
+      expect(probe.system).toContain('read_probe_fact');
+      // The real directive, not a toy prompt. Each surface says it in its own
+      // words — cloud "the ONLY way you act", local "the only way you act".
+      expect(probe.system.length).toBeGreaterThan(5000);
+      expect(probe.system.toLowerCase()).toContain('only way you act');
+      expect(probe.system).toContain('```action');
+      // No native schema is offered on either surface.
+      expect(probe as unknown as { tools?: unknown }).not.toHaveProperty('tools');
+    }
+    // The cloud and local cases differ only in which catalogue the directive
+    // rendered — never in the dispatch channel.
+    expect(cloud.system).not.toBe(local.system);
+  });
+
+  it('no native function schema exists in the probe surface any more', () => {
+    const src = readFileSync('src/renderer/lib/atlasCapability/probes.ts', 'utf8');
+    expect(src).not.toContain('PROBE_FACT_TOOL_SCHEMA');
+    expect(src).not.toContain("type: 'function'");
+    const runner = readFileSync('src/renderer/lib/atlasCapability/runner.ts', 'utf8');
+    // The cloud IO sends exactly what production sends.
+    expect(runner).toContain('tools: []');
   });
 });
 
@@ -131,5 +241,27 @@ describe('probe fixtures are synthetic and self-consistent', () => {
 
   it('the conversation probe is deterministic and checkable', () => {
     expect(conversationCase().user).toContain('2 + 2');
+  });
+
+  /**
+   * Nothing the probe invents may reach an ORDINARY turn — the other half of the
+   * isolation guarantee. The synthetic tool must not join the real catalogue and
+   * the synthetic fixtures must not appear in any production prompt path.
+   */
+  it('no probe tool and no synthetic fixture exists outside the capability module', async () => {
+    const { getChatTools, getLocalChatTools } = await import('../lib/toolSchemas');
+    for (const tool of [...getChatTools(), ...getLocalChatTools()]) {
+      expect((tool as { function?: { name?: string } }).function?.name).not.toBe('read_probe_fact');
+    }
+    const { renderToolCatalog } = await import('../lib/toolCatalog');
+    for (const surface of ['cloud', 'local'] as const) {
+      expect(renderToolCatalog(surface)).not.toContain('read_probe_fact');
+    }
+    // A plain assembled prompt carries no fixture at all; only the probe's does.
+    const { buildAtlasChatPrompt } = await import('../lib/atlasPrompt');
+    const plain = buildAtlasChatPrompt({ mode: 'cloud', context: { today: '2026-09-26' } });
+    for (const needle of [PROBE_PROJECT_ID, 'read_probe_fact', PROBE_TASKS[0].id]) {
+      expect(plain).not.toContain(needle);
+    }
   });
 });
