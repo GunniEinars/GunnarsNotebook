@@ -49,6 +49,7 @@ import { fetchInboxBatch, type InboxMessage } from '../inboxWatcher';
 import { ingestInboxMessages } from '../communications/sync';
 import type { InboxBatchResult, IngestResult } from '../communications/sync';
 import { parseStoredAnalysis } from '../communications/types';
+import { encodeEvidenceValue } from '../evidence/serialize';
 import { matchAllTextToProjects, type ProjectRef } from '../projectTextMatch';
 import { contentTokens, stemToken } from '../communications/candidateRanking';
 import type { Communication } from '../bindings';
@@ -1331,12 +1332,16 @@ export function renderSearchOutcome(
   outcome: CommunicationSearchOutcome,
   clues: CommunicationSearchClues,
 ): string {
+  // The clues are the CALLER's strings — a model builds them, and a model that
+  // read a hostile message can copy its text into one. Echoed back they would
+  // sit on the head line of a block whose rows carry `[id:…]`, so they are
+  // encoded like every other untrusted value here.
   const applied = [
-    clues.person ? `person "${clues.person}"` : null,
-    clues.projectAlias ? `project "${clues.projectAlias}"` : null,
-    clues.topic ?? clues.text ? `topic "${clues.topic ?? clues.text}"` : null,
-    clues.subject ? `subject "${clues.subject}"` : null,
-    clues.entityRef ? `reference "${clues.entityRef}"` : null,
+    clues.person ? `person "${encodeEvidenceValue(clues.person, 120)}"` : null,
+    clues.projectAlias ? `project "${encodeEvidenceValue(clues.projectAlias, 120)}"` : null,
+    clues.topic ?? clues.text ? `topic "${encodeEvidenceValue(clues.topic ?? clues.text, 160)}"` : null,
+    clues.subject ? `subject "${encodeEvidenceValue(clues.subject, 160)}"` : null,
+    clues.entityRef ? `reference "${encodeEvidenceValue(clues.entityRef, 80)}"` : null,
     clues.dateHintMs ? 'a date you gave (searched approximately)' : null,
     clues.sinceMs ? `from ${new Date(clues.sinceMs).toISOString().slice(0, 10)}` : null,
     clues.untilMs ? `to ${new Date(clues.untilMs).toISOString().slice(0, 10)}` : null,
@@ -1345,14 +1350,14 @@ export function renderSearchOutcome(
     .join(', ');
 
   const personLine = outcome.resolvedPerson
-    ? `Person resolved: ${outcome.resolvedPerson.name}${
-        outcome.resolvedPerson.email ? ` <${outcome.resolvedPerson.email}>` : ''
-      } (${outcome.resolvedPerson.evidence}).`
+    ? `Person resolved: ${encodeEvidenceValue(outcome.resolvedPerson.name, 80)}${
+        outcome.resolvedPerson.email ? ` <${encodeEvidenceValue(outcome.resolvedPerson.email, 80)}>` : ''
+      } (${encodeEvidenceValue(outcome.resolvedPerson.evidence, 120)}).`
     : '';
   const projectLine =
     outcome.resolvedProjects.length > 0
       ? `Project understood as: ${outcome.resolvedProjects
-          .map((p) => `${p.name} (${p.via})`)
+          .map((p) => `${encodeEvidenceValue(p.name, 120)} (${p.via})`)
           .join('; ')}.`
       : '';
 
@@ -1393,24 +1398,37 @@ export function renderSearchOutcome(
     );
   }
 
+  // ONE ROW PER MESSAGE, and this surface tells the model outright to "cite the
+  // [id:…]" — so a value that could emit an `[id:…]` of its own is the worst
+  // case of the Phase 3C class, not a lesser one. The sender, the subject, the
+  // body excerpt, Atlas's own stored reading of the message and the project
+  // label are all untrusted text; each is a ONE-LINE field by design here, so
+  // each goes through the ONE encoding contract (`evidence/serialize.ts`).
+  // Raw, a hostile subject produced a complete second `• [id:rfi-031] … ·
+  // Verkís hf.` candidate with a forged approval quote. The `• `, the
+  // `[id:…]`, `matched:` and the provider note are the application's.
   const lines = outcome.candidates.slice(0, 12).map((c) => {
     const row = c.communication;
     const when = new Date(Number(row.timestamp)).toISOString().slice(0, 10);
-    const who = row.senderName || row.senderEmail || 'unknown sender';
-    const body = String(row.bodyText ?? '').replace(/\s+/g, ' ').trim();
-    const excerpt = body.length > 200 ? `${body.slice(0, 200)}…` : body;
+    const who = encodeEvidenceValue(row.senderName || row.senderEmail, 120) || 'unknown sender';
+    const excerpt = encodeEvidenceValue(row.bodyText, 200);
     const onProviderOnly = String(row.id).startsWith('provider:');
     const idNote = onProviderOnly ? ' [not yet on the communications record — read from the mailbox]' : '';
-    const project = c.projectLabel ? ` · ${c.projectLabel}` : '';
+    const project = c.projectLabel ? ` · ${encodeEvidenceValue(c.projectLabel, 80)}` : '';
     // A stored analysis is Atlas READING the message — labelled so a summary is
-    // never mistaken for the message's own words.
+    // never mistaken for the message's own words. It is STILL message data: a
+    // summary of a hostile message carries whatever the model wrote about it.
     const analysis = parseStoredAnalysis((row as any).analysisJson);
-    const understood = analysis?.summary ? `\n    Atlas read it as: ${analysis.summary}` : '';
+    const understood = analysis?.summary
+      ? `\n    Atlas read it as: ${encodeEvidenceValue(analysis.summary, 400)}`
+      : '';
     return (
       `• [id:${row.id}] ${when} · ${who}${project}${idNote}\n` +
-      `    "${row.subject}"\n` +
+      `    "${encodeEvidenceValue(row.subject, 200)}"\n` +
       `    ${excerpt}${understood}\n` +
-      `    matched: ${c.reasons.join('; ') || 'weak signal'}`
+      // A reason embeds the resolved person's name, the caller's own clue and a
+      // canonical row's label, so it is untrusted text too.
+      `    matched: ${encodeEvidenceValue(c.reasons.join('; '), 240) || 'weak signal'}`
     );
   });
 

@@ -47,6 +47,7 @@ import { runSkill, getSkill, renderSkillResult } from './skills';
 import { DATA_CHANGED_EVENT } from './constants';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { recordListing, recordCreated } from './workingSet';
+import { encodeEvidenceValue } from './evidence/serialize';
 import { normalizeTaskStatus } from './taskStatus';
 import { RFI_STATUSES, RFI_STATUS_ALIASES, isOverdueRfi } from './rfiStatus';
 import { RISK_STATUSES, isOpenRisk, riskScoreOf } from './riskStatus';
@@ -531,6 +532,26 @@ async function normalizePatchForTool(
       : 'The edit could not be read. Nothing was changed.',
   };
 }
+
+/**
+ * ONE untrusted value → one field of canonical data, for the tool results that
+ * render RECORDS back to the model.
+ *
+ * `list_communications`, `search_communications`, `fetch_inbox` and
+ * `list_open_loops` all speak the application's row grammar — `• ` opens a
+ * record, `[id:…]` names it, a quoted field carries a subject — and all four
+ * interpolated the subject, the sender, the body and the stored summary raw. A
+ * hostile subject therefore produced a COMPLETE second `• [id:rfi-031] …`
+ * record, in a result whose own closing sentence tells the model to "cite the
+ * [id:…]". The encoder is `evidence/serialize.ts` — the ONE contract Phase 3C
+ * established for the evidence bundle; there is no second escaping rule.
+ *
+ * NOT applied to `renderBlocksForModel` below: an artifact's own narrative is
+ * shown multi-line ON PURPOSE (the model edits it by block id), and a forged
+ * `[blk_…]` gains nothing because every operation's ids are validated against
+ * the real document before any write.
+ */
+const enc = (value: unknown, max: number): string => encodeEvidenceValue(value, max);
 
 /** The document as the model reads it — every block preceded by its id. */
 export function renderBlocksForModel(blocks: ArtifactBlock[]): string {
@@ -6689,10 +6710,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               msgs
                 .map(
                   (m) =>
-                    `• [${m.receivedText}] ${m.senderName}${m.senderEmail ? ` <${m.senderEmail}>` : ''}\n` +
-                    `  SUBJECT: ${m.subject}\n` +
-                    `  ${String(m.body || '').slice(0, 400)}` +
-                    (m.hasAttachments ? `\n  ATTACHMENTS: ${(m.attachments || []).join(', ')}` : '')
+                    `• [${enc(m.receivedText, 40)}] ${enc(m.senderName, 120)}${
+                      m.senderEmail ? ` <${enc(m.senderEmail, 120)}>` : ''
+                    }\n` +
+                    `  SUBJECT: ${enc(m.subject, 200)}\n` +
+                    `  ${enc(m.body, 400)}` +
+                    (m.hasAttachments ? `\n  ATTACHMENTS: ${enc((m.attachments || []).join(', '), 200)}` : '')
                 )
                 .join('\n') +
               truncationNote +
@@ -6909,8 +6932,8 @@ Analyze the current project state and suggest concrete, actionable tasks to move
 
           const lcLines = lcRows.map((row) => {
             const when = formatDate(row.timestamp);
-            const who = row.senderName || row.senderEmail || 'unknown sender';
-            const project = row.projectId ? (projectNames.get(String(row.projectId)) ?? '') : '';
+            const who = enc(row.senderName || row.senderEmail, 120) || 'unknown sender';
+            const project = row.projectId ? enc(projectNames.get(String(row.projectId)), 120) : '';
             const scope = project
               ? `project: ${project}`
               : row.associationState === 'ambiguous'
@@ -6923,9 +6946,11 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               ? `\n    ${analysis.findings
                   .slice(0, 4)
                   .map((f) => {
-                    const target = f.entityLabel || f.title || '';
-                    const value = f.status || f.resolvedDateIso || '';
-                    const mark = f.proposed ? 'proposed update awaiting approval' : (f.infoReason || 'information');
+                    const target = enc(f.entityLabel || f.title, 120);
+                    const value = enc(f.status || f.resolvedDateIso, 60);
+                    const mark = f.proposed
+                      ? 'proposed update awaiting approval'
+                      : enc(f.infoReason, 120) || 'information';
                     // The relation is shown when it is not the ordinary
                     // "related": "contradicts" and "supersedes" are the two the
                     // reader must not miss, and a bare kind list hides them.
@@ -6935,8 +6960,8 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                   })
                   .join('\n    ')}`
               : '';
-            const summary = analysis?.summary ? `\n    ${analysis.summary}` : '';
-            return `• [id:${row.id}] ${when} · ${row.kind} · ${who} · ${scope}\n    "${row.subject}"${summary}${findings}`;
+            const summary = analysis?.summary ? `\n    ${enc(analysis.summary, 400)}` : '';
+            return `• [id:${row.id}] ${when} · ${row.kind} · ${who} · ${scope}\n    "${enc(row.subject, 200)}"${summary}${findings}`;
           });
 
           return {
@@ -7007,13 +7032,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               const existing = await ipc.communication.get(scFocus.communicationId);
               if (existing && Math.abs(Number(existing.timestamp) - scHint) <= 48 * 3_600_000) {
                 const when = formatDate(Number(existing.timestamp));
-                const who = existing.senderName || existing.senderEmail || 'unknown sender';
-                const body = String(existing.bodyText ?? '').replace(/\s+/g, ' ').trim();
-                const excerpt = body.length > 300 ? `${body.slice(0, 300)}…` : body;
+                const who = enc(existing.senderName || existing.senderEmail, 120) || 'unknown sender';
+                const excerpt = enc(existing.bodyText, 300);
                 return {
                   content:
                     `That date matches the message already under discussion — no new search and no duplicate record was needed.\n` +
-                    `• [id:${existing.id}] ${when} · ${who}\n    "${existing.subject}"\n    ${excerpt}\n\n` +
+                    `• [id:${existing.id}] ${when} · ${who}\n    "${enc(existing.subject, 200)}"\n    ${excerpt}\n\n` +
                     `Read from the communications record; nothing was changed.`,
                   metadata: {
                     coverage: { providerRead: false, complete: true, incompleteReason: '', pages: 0, itemsScanned: 0, window: { sinceMs: 0, untilMs: 0 }, windowLabel: 'the identified communication', foldersWalked: [] },
@@ -7158,13 +7182,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           }
 
           const lolLines = lolRows.map((l) => {
-            const project = l.projectId ? lolProjectNames.get(l.projectId) ?? '' : '';
-            const owner = l.ownerName ? ` · owner ${l.ownerName}` : '';
-            const waiting = l.waitingOnName ? ` · waiting on ${l.waitingOnName}` : '';
+            const project = l.projectId ? enc(lolProjectNames.get(l.projectId), 120) : '';
+            const owner = l.ownerName ? ` · owner ${enc(l.ownerName, 80)}` : '';
+            const waiting = l.waitingOnName ? ` · waiting on ${enc(l.waitingOnName, 80)}` : '';
             const due = l.dueAt ? ` · due ${formatDate(Number(l.dueAt))}` : '';
             const entity = l.canonicalEntityId ? ` · about ${l.canonicalEntityType}:${l.canonicalEntityId}` : '';
-            const quote = l.sourceQuote ? `\n    "${String(l.sourceQuote).slice(0, 200)}"` : '';
-            return `• [id:${l.id}] ${l.kind}/${l.state}${project ? ` · ${project}` : ''}${owner}${waiting}${due}${entity}\n    ${l.summary}${quote}`;
+            const quote = l.sourceQuote ? `\n    "${enc(l.sourceQuote, 200)}"` : '';
+            return `• [id:${l.id}] ${l.kind}/${l.state}${project ? ` · ${project}` : ''}${owner}${waiting}${due}${entity}\n    ${enc(l.summary, 240)}${quote}`;
           });
 
           return {
@@ -7217,7 +7241,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           }
           return {
             content:
-              `Open loop [id:${rolUpdated.id}] (${rolUpdated.kind}) is now ${rolUpdated.state}: "${rolUpdated.summary}". ` +
+              `Open loop [id:${rolUpdated.id}] (${rolUpdated.kind}) is now ${rolUpdated.state}: "${enc(rolUpdated.summary, 240)}". ` +
               (rolUpdated.resolutionNote ? `Note: ${rolUpdated.resolutionNote}. ` : ''),
           };
         }

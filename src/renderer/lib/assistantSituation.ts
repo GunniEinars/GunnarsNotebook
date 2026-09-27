@@ -28,6 +28,7 @@
 import { tauriAdapter } from './tauriAdapter';
 import { ipc } from './ipc';
 import { formatTime } from './dateFormat';
+import { encodeEvidenceValue } from './evidence/serialize';
 import { loadSyncState, type CommunicationSyncState } from './communications/sync';
 import {
   briefingMarkFor,
@@ -171,7 +172,7 @@ export function summarizeSituation(inputs: SituationInputs): string {
   if (inputs.todayEvents.length > 0) {
     const names = inputs.todayEvents
       .slice(0, 3)
-      .map((e) => `${formatTime(e.startDate)} ${e.title}`)
+      .map((e) => `${formatTime(e.startDate)} ${encodeEvidenceValue(e.title, 80)}`)
       .join('; ');
     lines.push(`Dagatal today (${inputs.todayEvents.length}): ${names}.`);
   }
@@ -179,7 +180,7 @@ export function summarizeSituation(inputs: SituationInputs): string {
   if (inputs.activityToday.length > 0) {
     const names = inputs.activityToday
       .slice(0, 3)
-      .map((a) => a.title)
+      .map((a) => encodeEvidenceValue(a.title, 80))
       .join('; ');
     lines.push(`Atlas activity today (${inputs.activityToday.length} recorded): ${names}.`);
   }
@@ -212,7 +213,7 @@ export function summarizeSituation(inputs: SituationInputs): string {
       if (briefing.unseenMessages.length > 0) {
         const names = briefing.unseenMessages
           .slice(0, 3)
-          .map((m) => `"${m.subject}"`)
+          .map((m) => `"${encodeEvidenceValue(m.subject, 120)}"`)
           .join('; ');
         lines.push(`Newest: ${names}.`);
       }

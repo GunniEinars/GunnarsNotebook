@@ -31,6 +31,7 @@
 
 import { tauriAdapter } from '../tauriAdapter';
 import { appWarn } from '../../store/useLogStore';
+import { encodeEvidenceValue } from '../evidence/serialize';
 
 export const FOCUS_KEY_PREFIX = 'assistant_focus_v1:';
 /** A focus older than this is not "what we are talking about now". */
@@ -189,28 +190,34 @@ export function renderFocusForContext(focus: AssistantFocus | null): string {
   if (!focus || (!focus.projectId && !focus.personName && !focus.communicationId && !focus.topic)) {
     return '';
   }
+  // The focus is DERIVED from a search over the mailbox, so the project name,
+  // the person's name, the topic the user typed, the message subject and every
+  // entity label are untrusted text on a line that also carries the
+  // application's own `[id:…]` marker. They go through the ONE encoding
+  // contract (`evidence/serialize.ts`); the ids, the labels and `thread`/
+  // `contact` stay structural.
   const parts: string[] = [];
   if (focus.projectName || focus.projectId) {
-    parts.push(`project ${focus.projectName ?? focus.projectId}`);
+    parts.push(`project ${encodeEvidenceValue(focus.projectName, 120) || focus.projectId}`);
   }
   if (focus.personName) {
     parts.push(
-      `person ${focus.personName}${focus.personEmail ? ` <${focus.personEmail}>` : ''}${
-        focus.personContactId ? ` (contact ${focus.personContactId})` : ''
-      }`,
+      `person ${encodeEvidenceValue(focus.personName, 80)}${
+        focus.personEmail ? ` <${encodeEvidenceValue(focus.personEmail, 80)}>` : ''
+      }${focus.personContactId ? ` (contact ${focus.personContactId})` : ''}`,
     );
   }
-  if (focus.topic) parts.push(`about "${focus.topic}"`);
+  if (focus.topic) parts.push(`about "${encodeEvidenceValue(focus.topic, 120)}"`);
   if (focus.communicationId) {
     parts.push(
-      `source [id:${focus.communicationId}]${focus.communicationSubject ? ` "${focus.communicationSubject.slice(0, 80)}"` : ''}${
-        focus.communicationThreadId ? ` (thread ${focus.communicationThreadId})` : ''
-      }`,
+      `source [id:${focus.communicationId}]${
+        focus.communicationSubject ? ` "${encodeEvidenceValue(focus.communicationSubject, 80)}"` : ''
+      }${focus.communicationThreadId ? ` (thread ${focus.communicationThreadId})` : ''}`,
     );
   }
   const entities = focus.entities
     .slice(0, 4)
-    .map((e) => `${e.type}:${e.id}${e.label ? ` (${e.label})` : ''}`)
+    .map((e) => `${e.type}:${e.id}${e.label ? ` (${encodeEvidenceValue(e.label, 80)})` : ''}`)
     .join(', ');
   const line = `Working focus of this conversation: ${parts.join('; ')}.${entities ? ` Related: ${entities}.` : ''}`;
   return line.length > 600 ? `${line.slice(0, 597)}…` : line;

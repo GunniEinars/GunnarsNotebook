@@ -46,6 +46,7 @@
 import { ipc } from '../ipc';
 import type { AssistantAlias } from '../bindings';
 import { appWarn } from '../../store/useLogStore';
+import { encodeEvidenceValue } from '../evidence/serialize';
 import { foldDefinite } from './identity';
 
 /**
@@ -204,13 +205,20 @@ export function shouldLearnObservedAlias(input: ObservedAliasInput): { projectId
   return { projectId: distinct[0] };
 }
 
-/** The one-line rendering used in the assistant context block. */
+/**
+ * The one-line rendering used in the assistant context block.
+ *
+ * An OBSERVED alias is learned from message text, so the token itself is
+ * untrusted: it goes through the ONE encoding contract, and `(confirmed)` —
+ * which states that a HUMAN confirmed the mapping — is the application's word
+ * and can never come out of an alias.
+ */
 export function renderAliasLine(aliases: AssistantAlias[]): string {
   if (aliases.length === 0) return '';
   const byProject = new Map<string, string[]>();
   for (const a of aliases) {
     const list = byProject.get(a.projectId) ?? [];
-    list.push(`"${a.alias}"${a.source === 'user' ? ' (confirmed)' : ''}`);
+    list.push(`"${encodeEvidenceValue(a.alias, 60)}"${a.source === 'user' ? ' (confirmed)' : ''}`);
     byProject.set(a.projectId, list);
   }
   return [...byProject.values()].map((list) => list.slice(0, 6).join(', ')).join('; ');

@@ -108,17 +108,42 @@ async function projectPreamble(projectId: string): Promise<ArtifactContextSectio
   const project = await safeInvoke<any>('project_get', { id: projectId });
   if (!project) return null;
   const profile = project?.metadata?.profile ?? {};
+  // EVERY value on these lines is untrusted, including the two the first cut of
+  // Phase 3C left raw: the project NUMBER is free text typed into the project
+  // dialogs, and a profile KEY is whatever `metadata.profile` happens to hold —
+  // `update_project` spreads its remaining args into the payload, so a model can
+  // write the whole `metadata` blob and the key is not restricted to
+  // `projectProfile.ts`'s four fields. Raw, either one forged a `## Could not be
+  // read` heading, a second `Project:` line and an `[id:…]` marker ON THE
+  // PREAMBLE'S OWN FIRST LINE — the most trusted line in the bundle. The `[id:]`
+  // and the labels `Project:`/`Description:`/`status`/`nr` are the application's.
   const lines = [
-    `Project: ${label(project.name)} (status ${label(project.status, 'unknown')}${project.projectNr ? `, nr ${project.projectNr}` : ''}) [id:${project.id}]`,
+    `Project: ${label(project.name)} (status ${label(project.status, 'unknown')}${
+      project.projectNr ? `, nr ${label(project.projectNr)}` : ''
+    }) [id:${project.id}]`,
   ];
   if (project.description) lines.push(`Description: ${clip(project.description, 600)}`);
   for (const [key, value] of Object.entries(profile)) {
-    if (value && typeof value === 'string') lines.push(`${key}: ${clip(value, 300)}`);
+    if (value && typeof value === 'string') lines.push(`${label(key, '(field)')}: ${clip(value, 300)}`);
   }
   return {
     title: 'Project',
     lines,
-    sources: [{ sourceType: 'project', sourceId: project.id, label: label(project.name) }],
+    // The manifest label is PERSISTED on the revision and RENDERED IN THE UI
+    // (the Sources drawer), so it must be the project's own text — not the
+    // model-context encoding of it. Phase 3C §17 is explicit: "encoding happens
+    // only when building model context, never at storage", and routing this one
+    // through `label()` put `\"` into a stored, user-visible field for any
+    // project whose name carries a quote. Flattened and bounded exactly as
+    // `ranking.candidateLabel` does for every other source, for the same reason:
+    // a newline in it would forge structure in two places at once.
+    sources: [
+      {
+        sourceType: 'project',
+        sourceId: project.id,
+        label: String(project.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 200),
+      },
+    ],
   };
 }
 

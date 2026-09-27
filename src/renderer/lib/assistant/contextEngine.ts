@@ -35,6 +35,7 @@
 import { ipc } from '../ipc';
 import { appWarn } from '../../store/useLogStore';
 import { formatDate } from '../dateFormat';
+import { encodeEvidenceValue } from '../evidence/serialize';
 import { isManageableProject } from '../projectLifecycle';
 import type { Communication, Project } from '../bindings';
 import type { AssistantAlias, AssistantOpenLoop } from '../bindings';
@@ -120,6 +121,20 @@ export function mergeProjectPeople(
   return out.sort((a, b) => (a.source === b.source ? 0 : a.source === 'contact' ? -1 : 1)).slice(0, 8);
 }
 
+/**
+ * One untrusted value → one field of canonical data.
+ *
+ * This block is line-oriented and carries `[id:…]` markers for the episode
+ * pointers, so it is the same grammar the evidence bundle owns — and it ships
+ * on EVERY chat turn, not only on an artifact turn. A sender display name, an
+ * email subject, a project name, a person's company: all authored outside the
+ * application. Raw, a subject carrying a newline forged a second
+ * `[id:rfi-031] … · CEO · "Approved"` pointer, which is the Phase 3C class on a
+ * broader surface. The `[id:…]`, the labels and the lifecycle/authority words
+ * are the application's own and stay structural.
+ */
+const enc = (value: unknown, max: number): string => encodeEvidenceValue(value, max);
+
 /** Pure assembly, so the exact block is testable without IPC. */
 export function summarizeAssistantContext(inputs: AssistantContextInputs): string {
   const lines: string[] = [];
@@ -131,7 +146,10 @@ export function summarizeAssistantContext(inputs: AssistantContextInputs): strin
     const lifecycle = String(p.lifecycle ?? 'active');
     const authority = inputs.manageable ? '' : ' — NOT manageable: read only, do not propose or change';
     lines.push(
-      `Project: ${p.name}${p.projectNr ? ` (no. ${p.projectNr})` : ''}, status ${p.status}, lifecycle ${lifecycle}${authority}.`,
+      `Project: ${enc(p.name, 120)}${p.projectNr ? ` (no. ${enc(p.projectNr, 40)})` : ''}, status ${enc(
+        p.status,
+        40,
+      )}, lifecycle ${lifecycle}${authority}.`,
     );
   }
   const aliasLine = renderAliasLine(inputs.aliases);
@@ -141,10 +159,10 @@ export function summarizeAssistantContext(inputs: AssistantContextInputs): strin
     const people = inputs.people
       .slice(0, 6)
       .map((p) => {
-        const who = `${p.name}${p.email ? ` <${p.email}>` : ''}`;
+        const who = `${enc(p.name, 80)}${p.email ? ` <${enc(p.email, 80)}>` : ''}`;
         const note =
           p.source === 'contact'
-            ? p.company || (p.isInternal ? 'internal' : 'contact record')
+            ? enc(p.company, 80) || (p.isInternal ? 'internal' : 'contact record')
             : `observed sender${p.count ? `, ${p.count} message(s)` : ''}`;
         return `${who} (${note})`;
       })
@@ -162,7 +180,7 @@ export function summarizeAssistantContext(inputs: AssistantContextInputs): strin
   if (inputs.episodes.length > 0) {
     const eps = inputs.episodes
       .slice(0, 4)
-      .map((e) => `[id:${e.id}] ${formatDate(e.timestamp)} · ${e.sender} · "${e.subject.slice(0, 70)}"`)
+      .map((e) => `[id:${e.id}] ${formatDate(e.timestamp)} · ${enc(e.sender, 80)} · "${enc(e.subject, 70)}"`)
       .join('\n');
     lines.push(`Recent correspondence on record (pointers, not full text):\n${eps}`);
   }

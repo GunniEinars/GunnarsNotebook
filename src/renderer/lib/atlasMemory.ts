@@ -39,6 +39,7 @@
  */
 
 import { ipc } from './ipc';
+import { encodeEvidenceValue } from './evidence/serialize';
 import type { AgentPlan } from './autonomousAgent/types';
 import type { AtlasMemory as AtlasMemoryWire, AtlasMemoryMeta as AtlasMemoryMetaWire } from './bindings';
 
@@ -367,14 +368,25 @@ export async function loadRelevantMemories(
 // Prompt Formatting
 // ============================================================================
 
+/**
+ * ONE MEMORY PER LINE, and the line's structure — the number, the `[CATEGORY
+ * [scope]]` bracket — is the application's. A memory's title and content are
+ * Atlas's OWN prior prose, which is not a reason to trust them: the prose was
+ * written from project evidence, and evidence can be hostile. `title` had no
+ * whitespace handling at all and `preview` replaced only `\n` (a bare `\r`
+ * survived), so a memory title carrying a newline forged a second numbered
+ * line claiming a DECISION the project never took. Both go through the ONE
+ * encoding contract (`evidence/serialize.ts`); the category and the tag come
+ * from the app's own vocabulary.
+ */
 export function formatMemoriesForPrompt(memories: AtlasMemoryEntry[]): string {
   if (memories.length === 0) return '';
 
   const lines = memories.map((m, i) => {
     const cat     = m.metadata.category.toUpperCase();
     const proj    = m.metadata.projectId ? ` [${m.metadata.tags?.[0] ?? 'project'}]` : ' [global]';
-    const preview = m.content.slice(0, 200).replace(/\n/g, ' ');
-    return `${i + 1}. [${cat}${proj}] ${m.title}: ${preview}`;
+    const preview = encodeEvidenceValue(m.content, 200);
+    return `${i + 1}. [${cat}${proj}] ${encodeEvidenceValue(m.title, 120)}: ${preview}`;
   });
 
   return lines.join('\n');

@@ -47,6 +47,7 @@
 
 import { ipc } from '../ipc';
 import { tauriAdapter } from '../tauriAdapter';
+import { encodeEvidenceValue } from '../evidence/serialize';
 import type { AssistantOpenLoop } from '../bindings';
 import { appWarn } from '../../store/useLogStore';
 import type { CommunicationFinding, Certainty } from '../communications/types';
@@ -428,7 +429,19 @@ export async function reconcileLoopsWithCanonicalState(projectId?: string): Prom
   return resolved;
 }
 
-/** The compact block injected into the assistant context (bounded by caller). */
+/**
+ * The compact block injected into the assistant context (bounded by caller).
+ *
+ * ONE ROW PER LOOP, and every row is the application's grammar: `- [<kind>]`
+ * opens it, `[id:…]` names the canonical row. A loop's SUMMARY and its
+ * `sourceQuote` are derived from a message — untrusted text — so they go
+ * through the ONE encoding contract (`evidence/serialize.ts`) exactly as the
+ * evidence bundle's own open-loop line does. Raw, a summary carrying a newline
+ * forged a second `- [waiting_on] …` row and an `[id:rfi-031]` marker the
+ * application never emitted, in a block that ships on every chat turn.
+ * `kind` is validated against `OPEN_LOOP_KINDS` and the canonical entity
+ * type/id are the app's own, so those stay structural.
+ */
 export function renderOpenLoopsForContext(
   loops: AssistantOpenLoop[],
   projectNames: Map<string, string>,
@@ -437,13 +450,15 @@ export function renderOpenLoopsForContext(
   const rows = activeLoops(loops).slice(0, limit);
   if (rows.length === 0) return '';
   const lines = rows.map((l) => {
-    const project = l.projectId ? projectNames.get(l.projectId) ?? '' : '';
-    const owner = l.ownerName ? `, owner ${l.ownerName}` : '';
-    const waiting = l.waitingOnName ? `, waiting on ${l.waitingOnName}` : '';
+    const project = l.projectId ? encodeEvidenceValue(projectNames.get(l.projectId), 80) : '';
+    const owner = l.ownerName ? `, owner ${encodeEvidenceValue(l.ownerName, 80)}` : '';
+    const waiting = l.waitingOnName ? `, waiting on ${encodeEvidenceValue(l.waitingOnName, 80)}` : '';
     const due = l.dueAt ? `, due ${new Date(Number(l.dueAt)).toISOString().slice(0, 10)}` : '';
     const entity = l.canonicalEntityId ? `, about ${l.canonicalEntityType}:${l.canonicalEntityId}` : '';
-    const quote = l.sourceQuote ? ` — "${l.sourceQuote.slice(0, 120)}"` : '';
-    return `- [${l.kind}] ${l.summary}${project ? ` (${project})` : ''}${owner}${waiting}${due}${entity} [id:${l.id}]${quote}`;
+    const quote = l.sourceQuote ? ` — "${encodeEvidenceValue(l.sourceQuote, 120)}"` : '';
+    return `- [${l.kind}] ${encodeEvidenceValue(l.summary, 220)}${
+      project ? ` (${project})` : ''
+    }${owner}${waiting}${due}${entity} [id:${l.id}]${quote}`;
   });
   return lines.join('\n');
 }
