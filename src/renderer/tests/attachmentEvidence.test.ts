@@ -76,6 +76,8 @@ describe('attachment evidence — provenance', () => {
     expect(entry).toBeTruthy();
     expect(entry!.sourceId).toBe('comm-1');
     expect(entry!.label).toBe('Structural-note.pdf');
+    // Phase 3.77 adds the aggregated LOCATOR fields: which pages contributed,
+    // and how they were read. Both are app-derived from the selected chunks.
     expect(entry!.attachment).toEqual({
       attachmentIndex: 0,
       fileName: 'Structural-note.pdf',
@@ -83,7 +85,30 @@ describe('attachment evidence — provenance', () => {
       sizeBytes: 20480,
       contentSha256: 'a'.repeat(64),
       pages: 2,
+      pageNumbers: [2],
+      modality: 'native_text',
     });
+  });
+
+  it('a visually recovered page carries its page and its modality into the manifest', async () => {
+    const bundle = await build({
+      attachments: [
+        material({
+          pageCount: 3,
+          chunks: [
+            { index: 0, text: 'Nýtt gólfþol samkvæmt skönnuðu skjali: 35 kN/m².', pageNumber: 2, modality: 'vision_transcription' },
+            { index: 1, text: 'Cable tray attached to the wall.', pageNumber: 2, modality: 'visual_observation' },
+          ],
+        }),
+      ],
+    });
+    const entry = bundle.manifest.find((e) => e.sourceType === 'communication');
+    expect(entry!.attachment?.pageNumbers).toEqual([2]);
+    expect(entry!.attachment?.modality).toBe('mixed');
+    // The line says HOW it was read, so the model never treats a visual
+    // transcription as if the parser had produced it.
+    expect(bundle.text).toContain('[visual transcription]');
+    expect(bundle.text).toContain('[visual observation]');
   });
 
   it('TWO attachments of ONE message are two provenance facts', async () => {

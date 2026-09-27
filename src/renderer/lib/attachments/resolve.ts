@@ -20,7 +20,7 @@
  */
 
 import type { Communication } from '../bindings';
-import { isReadableAttachmentName } from './types';
+import { capabilityOf } from './capability';
 
 export interface AttachmentResolveCriteria {
   /** Sender display name or email, substring (case-insensitive). */
@@ -31,6 +31,18 @@ export interface AttachmentResolveCriteria {
   filename?: string;
   /** Prefer the newest matching message. */
   latest?: boolean;
+  /**
+   * Phase 3.77 — WHICH KIND of source the request is about.
+   *
+   * `false`/absent: a document request. Only text documents are candidates;
+   * images are never offered, which is what keeps "read the attachment" from
+   * becoming a question about logos in a message with nine signature images.
+   *
+   * `true`: the user explicitly asked to LOOK at something. Image candidates
+   * become eligible (and documents are not) — the model expresses the INTENT,
+   * the application still resolves the target.
+   */
+  visual?: boolean;
 }
 
 export interface AttachmentCandidate {
@@ -51,7 +63,17 @@ export interface AttachmentAvailableItem {
 export type AttachmentResolution =
   | { kind: 'resolved'; candidate: AttachmentCandidate }
   | { kind: 'ambiguous'; candidates: AttachmentCandidate[] }
-  | { kind: 'not-found'; available: AttachmentAvailableItem[] };
+  | {
+      kind: 'not-found';
+      available: AttachmentAvailableItem[];
+      /**
+       * Phase 3.77: images the CLASS FILTER excluded from this document
+       * request. The read reports them ("there is an image — ask me to look at
+       * it") instead of a bare "no attachments", which is the honest answer and
+       * the one that teaches the user the capability exists.
+       */
+      excludedVisuals?: number;
+    };
 
 const MAX_LISTED = 10;
 
@@ -151,7 +173,10 @@ export function resolveAttachment(
   criteria: AttachmentResolveCriteria,
   expectedProjectId?: string
 ): AttachmentResolution {
-  const all: AttachmentCandidate[] = [];
+  const visualIntent = criteria.visual === true;
+  const documents: AttachmentCandidate[] = [];
+  const realImages: AttachmentCandidate[] = [];
+  const decorativeImages: AttachmentCandidate[] = [];
   for (const row of rows ?? []) {
     if (!row || row.dismissed) continue;
     // The second lock. The caller already scoped its query; a row that still
@@ -160,13 +185,40 @@ export function resolveAttachment(
     if (expectedProjectId && String((row as any).projectId ?? '') !== String(expectedProjectId)) continue;
     const names = attachmentNamesOf(row);
     names.forEach((fileName, attachmentIndex) => {
-      if (!isReadableAttachmentName(fileName)) return;
-      all.push({ communication: row, attachmentIndex, fileName });
+      const candidate: AttachmentCandidate = { communication: row, attachmentIndex, fileName };
+      switch (capabilityOf(fileName)) {
+        case 'text_document':
+          documents.push(candidate);
+          break;
+        case 'visual_image':
+          realImages.push(candidate);
+          break;
+        case 'decorative_or_inline':
+          decorativeImages.push(candidate);
+          break;
+        default:
+          break;
+      }
     });
   }
 
+  // The class filter. A document request never sees an image at all; a visual
+  // request sees only images, with provider-inline-looking names (imageNNN)
+  // admitted only when nothing else could be the picture — never chosen among
+  // peers, never by array order (§64).
+  const all: AttachmentCandidate[] = visualIntent
+    ? realImages.length > 0
+      ? realImages
+      : decorativeImages
+    : documents;
+
   if (all.length === 0) {
-    return { kind: 'not-found', available: [] };
+    const excludedVisuals = visualIntent ? documents.length : realImages.length + decorativeImages.length;
+    return {
+      kind: 'not-found',
+      available: [],
+      ...(excludedVisuals > 0 ? { excludedVisuals } : {}),
+    };
   }
 
   const supplied: CriterionField[] = (['from', 'subject', 'filename'] as const).filter((f) =>

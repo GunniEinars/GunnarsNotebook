@@ -44,8 +44,26 @@ pub const MAX_CHUNKS: usize = 400;
 
 /// Declared extensions eligible for reading. The extension is an ELIGIBILITY
 /// FILTER only; the bytes decide the real format.
-pub const SUPPORTED_EXTENSIONS: &[&str] = &["pdf", "docx", "txt", "md", "markdown", "csv"];
+///
+/// Phase 3.77 adds the visual-capable image formats: they are verified exactly
+/// like documents (signature vs declared extension) and their pixels are only
+/// ever read by the application-owned visual reader on the caller's request.
+pub const SUPPORTED_EXTENSIONS: &[&str] = &["pdf", "docx", "txt", "md", "markdown", "csv", "png", "jpg", "jpeg", "webp"];
 const TEXT_EXTENSIONS: &[&str] = &["txt", "md", "markdown", "csv"];
+/// Extensions whose content is read visually rather than parsed as text.
+const VISUAL_IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp"];
+
+/// Decoded-pixel ceiling for an image attachment. A decompression bomb is
+/// rejected from its HEADER, before any decoder allocates memory: 40 MP is
+/// ~160 MB RGB, inside what the WebView can hold, and far above any real
+/// site photo.
+pub const MAX_IMAGE_PIXELS: u64 = 40_000_000;
+/// Per-axis ceiling, so a 1 × 40,000,001 strip is refused too.
+pub const MAX_IMAGE_DIMENSION: u32 = 20_000;
+/// Largest content payload returned to the renderer for visual processing.
+/// Base64 of this is ~27 MB over IPC; beyond it the read is honest about the
+/// source being too large to inspect visually rather than shipping it.
+pub const MAX_VISUAL_CONTENT_BYTES: u64 = 20 * 1024 * 1024;
 
 // ============================================================================
 // Result contract
@@ -61,6 +79,25 @@ pub struct AttachmentChunk {
     pub section_title: String,
 }
 
+/// One page's deterministic extraction stats (Phase 3.77). The Rust parser
+/// owns the numbers; the renderer's quality policy owns the thresholds. Every
+/// WALKED page gets one entry -- a page that produced no text is the ordinary
+/// shape of a scanned page, and reporting it is what makes page-level visual
+/// fallback possible.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PageStat {
+    pub page_number: i64,
+    /// "text" | "empty" | "failed"
+    pub status: String,
+    pub text_chars: i64,
+    pub alpha_chars: i64,
+    /// U+FFFD replacement characters in the extracted text.
+    pub replacement_chars: i64,
+    /// C0/C1 control characters (excluding tab/newline/CR) in the extracted text.
+    pub control_chars: i64,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentReadResult {
@@ -71,7 +108,8 @@ pub struct AttachmentReadResult {
     /// App-owned bounded sentence, safe to show the user/model. Never a
     /// library error, never a path.
     pub reason: String,
-    /// Verified actual format: "pdf" | "docx" | "text" | "csv" | "markdown" | ""
+    /// Verified actual format: "pdf" | "docx" | "text" | "csv" | "markdown"
+    /// | "png" | "jpeg" | "webp" | ""
     pub format: String,
     pub communication_id: String,
     pub attachment_index: i64,
@@ -90,6 +128,17 @@ pub struct AttachmentReadResult {
     pub images_not_read: i64,
     pub acquire_ms: i64,
     pub extract_ms: i64,
+    /// Phase 3.77: per-page extraction stats (PDF only; empty otherwise).
+    pub page_stats: Vec<PageStat>,
+    /// Phase 3.77: the exact acquired bytes, base64, returned ONLY when the
+    /// caller asked (`includeContent`) and the format is visually readable and
+    /// within `MAX_VISUAL_CONTENT_BYTES`. "" otherwise.
+    pub content_base64: String,
+    /// Verified format of the returned content ("" when none).
+    pub content_format: String,
+    /// Why no content was returned when it was requested; "" when not requested
+    /// or returned. App-owned codes: too_large_for_visual | format_not_visual | not_acquired
+    pub content_omitted: String,
 }
 
 // ============================================================================
@@ -237,6 +286,100 @@ fn detect_format(bytes: &[u8]) -> DetectedFormat {
     DetectedFormat::Binary
 }
 
+/// Read an image's pixel dimensions from its HEADER only, without decoding.
+///
+/// This is the decompression-bomb guard (Phase 3.77): a 300-byte PNG can claim
+/// 50,000 x 50,000 pixels, and a decoder that trusts it allocates gigabytes.
+/// PNG (IHDR), JPEG (first SOF marker) and WebP (VP8/VP8L/VP8X) all state their
+/// dimensions early; parsing them is a bounded walk over the first bytes.
+/// `None` means the header could not be read -- the caller treats that as
+/// corrupt and never decodes it.
+fn image_dimensions(bytes: &[u8], label: &str) -> Option<(u32, u32)> {
+    match label {
+        "png" => {
+            // Signature (8) + length (4) + "IHDR" (4) + width (4) + height (4).
+            if bytes.len() < 24 || &bytes[12..16] != b"IHDR" {
+                return None;
+            }
+            let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+            let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+            Some((w, h))
+        }
+        "jpeg" => {
+            // Walk the marker segments to the first SOFn (C0-CF except C4/C8/CC).
+            // 0xFF fill bytes between segments are legal and are skipped.
+            let mut i = 2usize;
+            while i + 9 < bytes.len() {
+                if bytes[i] != 0xFF {
+                    i += 1;
+                    continue;
+                }
+                let mut m = i + 1;
+                while m < bytes.len() && bytes[m] == 0xFF {
+                    m += 1;
+                }
+                if m >= bytes.len() {
+                    return None;
+                }
+                let marker = bytes[m];
+                if (0xC0..=0xCF).contains(&marker) && marker != 0xC4 && marker != 0xC8 && marker != 0xCC {
+                    // SOF: length(2) precision(1) height(2) width(2)
+                    let h = u16::from_be_bytes([bytes[m + 4], bytes[m + 5]]) as u32;
+                    let w = u16::from_be_bytes([bytes[m + 6], bytes[m + 7]]) as u32;
+                    return Some((w, h));
+                }
+                if marker == 0xD8 || marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+                    i = m + 1;
+                    continue;
+                }
+                if m + 3 >= bytes.len() {
+                    return None;
+                }
+                // Segment length is big-endian and counts its own two bytes.
+                let seg_len = u16::from_be_bytes([bytes[m + 1], bytes[m + 2]]) as usize;
+                if seg_len < 2 {
+                    return None;
+                }
+                i = m + 1 + seg_len;
+            }
+            None
+        }
+        "webp" => {
+            if bytes.len() < 30 {
+                return None;
+            }
+            match &bytes[12..16] {
+                b"VP8X" => {
+                    let w = 1 + u32::from_le_bytes([bytes[24], bytes[25], bytes[26], 0]);
+                    let h = 1 + u32::from_le_bytes([bytes[27], bytes[28], bytes[29], 0]);
+                    Some((w, h))
+                }
+                b"VP8 " => {
+                    // Lossy: 3-byte frame tag, then 3-byte start code, then w/h.
+                    if bytes.len() < 30 || &bytes[23..26] != b"\x9d\x01\x2a" {
+                        return None;
+                    }
+                    let w = u16::from_le_bytes([bytes[26], bytes[27]]) as u32 & 0x3FFF;
+                    let h = u16::from_le_bytes([bytes[28], bytes[29]]) as u32 & 0x3FFF;
+                    Some((w, h))
+                }
+                b"VP8L" => {
+                    // Lossless: 0x2f, then 14+14 bits little-endian.
+                    if bytes.len() < 25 || bytes[20] != 0x2F {
+                        return None;
+                    }
+                    let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
+                    let w = (bits & 0x3FFF) + 1;
+                    let h = ((bits >> 14) & 0x3FFF) + 1;
+                    Some((w, h))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 fn describe_format(detected: DetectedFormat) -> &'static str {
     match detected {
         DetectedFormat::Empty => "empty",
@@ -255,6 +398,9 @@ enum Classified {
     Pdf,
     Docx,
     Text(&'static str),
+    /// Phase 3.77: a verified image. `true` when it passed the pixel bound and
+    /// may be handed to the visual reader.
+    Image(&'static str, bool),
 }
 
 struct Refusal {
@@ -342,14 +488,49 @@ fn classify(bytes: &[u8], declared_ext: &str) -> Result<Classified, Refusal> {
                 Err(Refusal::mismatch(declared_ext, detected))
             }
         }
-        DetectedFormat::Image => Err(Refusal::unsupported(
-            if declared_ext == "pdf" || declared_ext == "docx" {
-                "format_mismatch"
-            } else {
-                "unsupported_format"
-            },
-            "The file's content is an image - this version reads text-based documents only (PDF, .docx, .txt/.md, CSV).",
-        )),
+        DetectedFormat::Image => {
+            // The bytes must agree with the declared image extension, or the
+            // file is refused exactly like a mismatched document.
+            let verified = match declared_ext {
+                "png" if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) => Some("png"),
+                "jpg" | "jpeg" if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) => Some("jpeg"),
+                "webp"
+                    if bytes.len() > 12
+                        && bytes.starts_with(b"RIFF")
+                        && &bytes[8..12] == b"WEBP" =>
+                {
+                    Some("webp")
+                }
+                _ => None,
+            };
+            match verified {
+                None => Err(Refusal::mismatch(declared_ext, detected)),
+                Some(label) => {
+                    // The decompression-bomb guard: a header dimension check
+                    // BEFORE any decoder allocates memory. A refused image is a
+                    // structured failure; its pixels are never returned.
+                    match image_dimensions(bytes, label) {
+                        Some((w, h))
+                            if w <= MAX_IMAGE_DIMENSION
+                                && h <= MAX_IMAGE_DIMENSION
+                                && (w as u64) * (h as u64) <= MAX_IMAGE_PIXELS =>
+                        {
+                            Ok(Classified::Image(label, true))
+                        }
+                        Some((w, h)) => Err(Refusal::unsupported(
+                            "image_too_large",
+                            &format!(
+                                "The image is {} x {} pixels - larger than the {} megapixel reading limit.",
+                                w, h, MAX_IMAGE_PIXELS / 1_000_000
+                            ),
+                        )),
+                        None => Err(Refusal::corrupt(
+                            "The image's dimensions could not be read from its header - it may be corrupt.",
+                        )),
+                    }
+                }
+            }
+        }
         DetectedFormat::Executable => Err(Refusal::unsupported(
             if declared_ext == "pdf" || declared_ext == "docx" || TEXT_EXTENSIONS.contains(&declared_ext) {
                 "format_mismatch"
@@ -401,6 +582,10 @@ struct ExtractionOutcome {
     warnings: Vec<String>,
     truncated: bool,
     images_not_read: i64,
+    page_stats: Vec<PageStat>,
+    /// True only for a verified image that passed the pixel bound: its bytes
+    /// may be handed to the visual reader.
+    image_ok: bool,
 }
 
 impl ExtractionOutcome {
@@ -416,6 +601,8 @@ impl ExtractionOutcome {
             warnings: vec![],
             truncated: false,
             images_not_read: 0,
+            page_stats: vec![],
+            image_ok: false,
         }
     }
     fn from_refusal(r: Refusal, format: &'static str) -> Self {
@@ -439,8 +626,24 @@ fn extract_attachment(bytes: &[u8], declared_ext: &str) -> ExtractionOutcome {
         Ok(Classified::Pdf) => extract_pdf(bytes),
         Ok(Classified::Docx) => extract_docx(bytes),
         Ok(Classified::Text(label)) => extract_text(bytes, label),
+        Ok(Classified::Image(label, ok)) => extract_image(label, ok),
         Err(refusal) => ExtractionOutcome::from_refusal(refusal, ""),
     }
+}
+
+/// A verified image has no native text by definition -- its content is only
+/// readable visually, and that reading is the CALLER's decision (§15: native
+/// text first, visual only when required). This reports it honestly and marks
+/// the bytes as eligible for the visual reader.
+fn extract_image(label: &'static str, image_ok: bool) -> ExtractionOutcome {
+    let mut outcome = ExtractionOutcome::state(
+        "text_unavailable",
+        "image_requires_vision",
+        "The file is an image, so it has no text layer; its content can only be read visually.",
+        label,
+    );
+    outcome.image_ok = image_ok;
+    outcome
 }
 
 fn extract_pdf(bytes: &[u8]) -> ExtractionOutcome {
@@ -476,6 +679,7 @@ fn extract_pdf(bytes: &[u8]) -> ExtractionOutcome {
     let mut truncated = false;
     let mut failed_pages = 0i64;
     let mut per_page: Vec<(i64, String)> = vec![];
+    let mut page_stats: Vec<PageStat> = vec![];
     let mut total = 0usize;
 
     'outer: for (idx, key) in pages.iter().enumerate() {
@@ -488,6 +692,26 @@ fn extract_pdf(bytes: &[u8]) -> ExtractionOutcome {
             Ok(raw) => {
                 let cleaned = normalize_newlines(&raw);
                 let text = cleaned.trim();
+                if text.is_empty() {
+                    page_stats.push(PageStat {
+                        page_number: idx as i64 + 1,
+                        status: "empty".to_string(),
+                        text_chars: 0,
+                        alpha_chars: 0,
+                        replacement_chars: 0,
+                        control_chars: 0,
+                    });
+                } else {
+                    let (alpha, replacement, control) = text_char_stats(text);
+                    page_stats.push(PageStat {
+                        page_number: idx as i64 + 1,
+                        status: "text".to_string(),
+                        text_chars: text.chars().count() as i64,
+                        alpha_chars: alpha,
+                        replacement_chars: replacement,
+                        control_chars: control,
+                    });
+                }
                 if !text.is_empty() {
                     let remaining = MAX_EXTRACTED_CHARS.saturating_sub(total);
                     if remaining == 0 {
@@ -513,7 +737,17 @@ fn extract_pdf(bytes: &[u8]) -> ExtractionOutcome {
                     per_page.push((idx as i64 + 1, text.to_string()));
                 }
             }
-            Err(_) => failed_pages += 1,
+            Err(_) => {
+                failed_pages += 1;
+                page_stats.push(PageStat {
+                    page_number: idx as i64 + 1,
+                    status: "failed".to_string(),
+                    text_chars: 0,
+                    alpha_chars: 0,
+                    replacement_chars: 0,
+                    control_chars: 0,
+                });
+            }
         }
     }
     if failed_pages > 0 {
@@ -544,17 +778,22 @@ fn extract_pdf(bytes: &[u8]) -> ExtractionOutcome {
         .join("\n\n");
     if !has_useful_text(&joined) {
         if failed_pages > 0 && failed_pages == page_count {
-            return ExtractionOutcome::from_refusal(
+            let mut outcome = ExtractionOutcome::from_refusal(
                 Refusal::corrupt("None of the pages could be read - the file may be corrupt."),
                 "pdf",
             );
+            outcome.page_stats = page_stats;
+            return outcome;
         }
-        return ExtractionOutcome::state(
+        let mut outcome = ExtractionOutcome::state(
             "text_unavailable",
             "no_text",
             "No extractable text was found - the PDF appears to be scanned or image-based, and this version cannot read those.",
             "pdf",
         );
+        outcome.page_count = Some(page_count);
+        outcome.page_stats = page_stats;
+        return outcome;
     }
 
     let (chunks, chunk_stopped) = chunks_from_pages(&per_page);
@@ -574,7 +813,32 @@ fn extract_pdf(bytes: &[u8]) -> ExtractionOutcome {
         warnings,
         truncated,
         images_not_read: 0,
+        page_stats,
+        image_ok: false,
     }
+}
+
+/// Deterministic character stats for one page of extracted text. They exist so
+/// the renderer's quality policy can tell a good page from a corrupt text layer
+/// (control characters, replacement characters, no alphabetic content) without
+/// guessing -- the same signals the `/Encoding`-loss class produces.
+fn text_char_stats(text: &str) -> (i64, i64, i64) {
+    let mut alpha = 0i64;
+    let mut replacement = 0i64;
+    let mut control = 0i64;
+    for c in text.chars() {
+        if c.is_alphabetic() {
+            alpha += 1;
+        }
+        if c == '\u{FFFD}' {
+            replacement += 1;
+        }
+        let code = c as u32;
+        if (code < 0x20 && c != '\t' && c != '\n' && c != '\r') || (0x80..=0x9F).contains(&code) {
+            control += 1;
+        }
+    }
+    (alpha, replacement, control)
 }
 
 fn chunks_from_pages(pages: &[(i64, String)]) -> (Vec<AttachmentChunk>, bool) {
@@ -782,6 +1046,8 @@ fn extract_docx(bytes: &[u8]) -> ExtractionOutcome {
         warnings,
         truncated,
         images_not_read,
+        page_stats: vec![],
+        image_ok: false,
     }
 }
 
@@ -1033,6 +1299,8 @@ fn extract_text(bytes: &[u8], label: &'static str) -> ExtractionOutcome {
         warnings,
         truncated,
         images_not_read: 0,
+        page_stats: vec![],
+        image_ok: false,
     }
 }
 
@@ -1315,9 +1583,42 @@ fn build_result(
     identity.warnings = outcome.warnings;
     identity.truncated = outcome.truncated;
     identity.images_not_read = outcome.images_not_read;
+    identity.page_stats = outcome.page_stats;
     identity.acquire_ms = acquire_ms;
     identity.extract_ms = extract_ms;
     identity
+}
+
+/// The content-inclusion rule, pure so it is testable without acquisition:
+/// return the exact bytes only when the caller asked, the format is one the
+/// visual reader can consume, the bytes passed the format-specific guard, and
+/// they are inside `MAX_VISUAL_CONTENT_BYTES`.
+fn visual_content_for(
+    include: bool,
+    format: &str,
+    image_ok: bool,
+    bytes: &[u8],
+) -> (String, String, String) {
+    if !include {
+        return (String::new(), String::new(), String::new());
+    }
+    let visual_capable = format == "pdf" || VISUAL_IMAGE_EXTENSIONS.contains(&format);
+    if !visual_capable {
+        return (String::new(), String::new(), "format_not_visual".to_string());
+    }
+    if VISUAL_IMAGE_EXTENSIONS.contains(&format) && !image_ok {
+        // A refused image (bomb / unreadable header) must never hand its bytes on.
+        return (String::new(), String::new(), "not_acquired".to_string());
+    }
+    if bytes.is_empty() {
+        return (String::new(), String::new(), "not_acquired".to_string());
+    }
+    if bytes.len() as u64 > MAX_VISUAL_CONTENT_BYTES {
+        return (String::new(), String::new(), "too_large_for_visual".to_string());
+    }
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    (encoded, format.to_string(), String::new())
 }
 
 impl AttachmentReadResult {
@@ -1341,6 +1642,10 @@ impl AttachmentReadResult {
             images_not_read: 0,
             acquire_ms: 0,
             extract_ms: 0,
+            page_stats: vec![],
+            content_base64: String::new(),
+            content_format: String::new(),
+            content_omitted: String::new(),
         }
     }
 }
@@ -1354,6 +1659,7 @@ pub fn read_attachment_impl(
     attachment_index: i64,
     expected_project_id: &str,
     fixture_path: Option<&str>,
+    include_content: bool,
 ) -> Result<serde_json::Value, String> {
     if communication_id.trim().is_empty() {
         return Err("communicationId is required.".to_string());
@@ -1396,7 +1702,8 @@ pub fn read_attachment_impl(
     let names = attachment_names_from_raw_metadata(&raw_metadata);
     let idx = attachment_index as usize;
     if idx >= names.len() {
-        let result = AttachmentReadResult::new(communication_id, attachment_index, "");
+        let mut result = AttachmentReadResult::new(communication_id, attachment_index, "");
+        note_content_omitted(&mut result, include_content);
         let outcome = script_failure("attachment_missing");
         return Ok(serde_json::to_value(build_result(result, outcome, 0, 0))
             .map_err(|e| e.to_string())?);
@@ -1407,11 +1714,12 @@ pub fn read_attachment_impl(
     // Eligibility filter: the declared type must be one we read at all. This
     // runs BEFORE acquisition, so a message full of logos is never fetched.
     if !SUPPORTED_EXTENSIONS.contains(&declared_ext.as_str()) {
-        let result = AttachmentReadResult::new(communication_id, attachment_index, &declared_name);
+        let mut result = AttachmentReadResult::new(communication_id, attachment_index, &declared_name);
+        note_content_omitted(&mut result, include_content);
         let outcome = ExtractionOutcome::state(
             "unsupported",
             "unsupported_format",
-            "This version can read PDF, Word (.docx), text (.txt / .md) and CSV attachments; that file type is not one of them.",
+            "This version can read PDF, Word (.docx), text (.txt / .md), CSV and image (PNG/JPEG/WebP) attachments; that file type is not one of them.",
             "",
         );
         return Ok(serde_json::to_value(build_result(result, outcome, 0, 0))
@@ -1427,7 +1735,8 @@ pub fn read_attachment_impl(
                 "[Attachment] acquisition failed for communication {} index {}: {} ({})",
                 communication_id, attachment_index, code, detail
             );
-            let result = AttachmentReadResult::new(communication_id, attachment_index, &declared_name);
+            let mut result = AttachmentReadResult::new(communication_id, attachment_index, &declared_name);
+            note_content_omitted(&mut result, include_content);
             let outcome = script_failure(&code);
             return Ok(serde_json::to_value(build_result(result, outcome, acquire_started.elapsed().as_millis() as i64, 0))
                 .map_err(|e| e.to_string())?);
@@ -1441,7 +1750,8 @@ pub fn read_attachment_impl(
         && !acquired.live_file_name.is_empty()
         && acquired.live_file_name != declared_name
     {
-        let result = AttachmentReadResult::new(communication_id, attachment_index, &declared_name);
+        let mut result = AttachmentReadResult::new(communication_id, attachment_index, &declared_name);
+        note_content_omitted(&mut result, include_content);
         let outcome = script_failure("attachment_changed");
         return Ok(serde_json::to_value(build_result(result, outcome, acquire_ms, 0))
             .map_err(|e| e.to_string())?);
@@ -1455,8 +1765,20 @@ pub fn read_attachment_impl(
     let mut result = AttachmentReadResult::new(communication_id, attachment_index, &declared_name);
     result.size_bytes = acquired.size_bytes as i64;
     result.content_sha256 = content_sha256;
+    let (content_base64, content_format, content_omitted) =
+        visual_content_for(include_content, outcome.format, outcome.image_ok, &acquired.bytes);
+    result.content_base64 = content_base64;
+    result.content_format = content_format;
+    result.content_omitted = content_omitted;
     Ok(serde_json::to_value(build_result(result, outcome, acquire_ms, extract_ms))
         .map_err(|e| e.to_string())?)
+}
+
+/// A requested-but-not-returned payload must say why, on every early-exit path.
+fn note_content_omitted(result: &mut AttachmentReadResult, include: bool) {
+    if include && result.content_omitted.is_empty() {
+        result.content_omitted = "not_acquired".to_string();
+    }
 }
 
 /// Read one attachment of one project email.
@@ -1465,11 +1787,17 @@ pub fn read_attachment_impl(
 /// resolved within; the app resolves the Outlook identity. There is no path,
 /// EntryID, hash or filesystem argument in this API, and the result carries
 /// none back.
+///
+/// `include_content` (Phase 3.77) additionally returns the exact acquired bytes
+/// as base64 when the format is visually readable and within the bound -- the
+/// caller uses them to render/read pages through the application-owned visual
+/// pipeline. Off by default: a clean text read never ships file bytes.
 #[command]
 pub fn outlook_read_attachment(
     communication_id: String,
     attachment_index: i64,
     expected_project_id: String,
+    include_content: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     let fixture = std::env::var("GNN_ATTACHMENT_FIXTURE")
         .ok()
@@ -1479,7 +1807,25 @@ pub fn outlook_read_attachment(
         attachment_index,
         &expected_project_id,
         fixture.as_deref(),
+        include_content.unwrap_or(false),
     )
+}
+
+/// The visual reader's backend seam (Phase 3.77).
+///
+/// The application owns which server answers visual reads. Production uses the
+/// configured local Ollama endpoint; `GNN_VISION_BASE_URL` is a TEST SEAM ONLY
+/// (the `GNN_LLAMA_BASE_URL` / `GNN_ATTACHMENT_FIXTURE` pattern) so the native
+/// harness can point the reader at a deterministic fixture backend without
+/// touching the machine's real Ollama. The model NAME is owned by the renderer's
+/// configuration (`MODELS.vision`) and is deliberately not returned here.
+#[command]
+pub fn vision_backend_info() -> Result<serde_json::Value, String> {
+    let base = std::env::var("GNN_VISION_BASE_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| crate::ollama_client::OLLAMA_BASE_URL.to_string());
+    Ok(serde_json::json!({ "baseUrl": base, "provider": "ollama" }))
 }
 
 // ============================================================================
@@ -1577,6 +1923,86 @@ mod tests {
         out.into_bytes()
     }
 
+    /// A PDF whose page streams are RAW (no escaping) — control-byte escapes
+    /// must reach the parser exactly as written for the corrupt-layer fixture.
+    fn build_pdf_with_page_streams(streams: &[&str]) -> Vec<u8> {
+        let mut objects: Vec<(u32, String)> = vec![];
+        let mut next_id = 1u32;
+        let catalog_id = next_id;
+        next_id += 1;
+        let pages_id = next_id;
+        next_id += 1;
+        let font_id = next_id;
+        next_id += 1;
+        objects.push((catalog_id, format!("<< /Type /Catalog /Pages {} 0 R >>", pages_id)));
+        let mut page_ids: Vec<u32> = vec![];
+        let mut content_objects: Vec<(u32, String)> = vec![];
+        for stream in streams {
+            let page_id = next_id;
+            next_id += 1;
+            let content_id = next_id;
+            next_id += 1;
+            page_ids.push(page_id);
+            content_objects.push((
+                content_id,
+                format!("<< /Length {} >>\nstream\n{}\nendstream", stream.len(), stream),
+            ));
+            objects.push((
+                page_id,
+                format!(
+                    "<< /Type /Page /Parent {} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 {} 0 R >> >> /Contents {} 0 R >>",
+                    pages_id, font_id, content_id
+                ),
+            ));
+        }
+        let kids = page_ids.iter().map(|id| format!("{} 0 R", id)).collect::<Vec<_>>().join(" ");
+        objects.push((pages_id, format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids, streams.len())));
+        objects.push((font_id, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string()));
+        objects.extend(content_objects);
+        objects.sort_by_key(|(id, _)| *id);
+        let mut out = String::from("%PDF-1.4\n");
+        let mut offsets: Vec<(u32, usize)> = vec![];
+        for (id, body) in &objects {
+            offsets.push((*id, out.len()));
+            out.push_str(&format!("{} 0 obj\n{}\nendobj\n", id, body));
+        }
+        let xref_pos = out.len();
+        out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
+        for (_, offset) in &offsets {
+            out.push_str(&format!("{:010} 00000 n \n", offset));
+        }
+        out.push_str(&format!(
+            "trailer\n<< /Size {} /Root {} 0 R >>\nstartxref\n{}\n%%EOF\n",
+            objects.len() + 1,
+            catalog_id,
+            xref_pos
+        ));
+        out.into_bytes()
+    }
+
+    /// A minimal PNG whose IHDR states the dimensions (no decoder is exercised:
+    /// the guard reads the header only).
+    fn build_png(width: u32, height: u32) -> Vec<u8> {
+        let mut out: Vec<u8> = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        out.extend_from_slice(&13u32.to_be_bytes()); // IHDR length
+        out.extend_from_slice(b"IHDR");
+        out.extend_from_slice(&width.to_be_bytes());
+        out.extend_from_slice(&height.to_be_bytes());
+        out.extend_from_slice(&[8, 2, 0, 0, 0]); // depth, colour, compression, filter, interlace
+        out.extend_from_slice(&[0, 0, 0, 0]); // CRC (not validated by the header guard)
+        out
+    }
+
+    /// A minimal JPEG with a real SOF0 segment stating the dimensions.
+    fn build_jpeg_header(width: u16, height: u16) -> Vec<u8> {
+        let mut out: Vec<u8> = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08];
+        out.extend_from_slice(&height.to_be_bytes());
+        out.extend_from_slice(&width.to_be_bytes());
+        out.extend_from_slice(&[0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01]);
+        out.extend_from_slice(&[0xFF, 0xD9]);
+        out
+    }
+
     fn build_docx(document_xml: &str) -> Vec<u8> {
         use std::io::Write;
         use zip::write::FileOptions;
@@ -1653,15 +2079,95 @@ mod tests {
         assert_eq!(outcome.reason_code, "format_mismatch");
     }
 
+    /// Phase 3.77 CONTRACT CHANGE: an image is now a READABLE source -- but it
+    /// has no text layer, so its native extraction reports `text_unavailable`
+    /// with `image_requires_vision` and the pixels are marked readable. The
+    /// OLE half is unchanged.
     #[test]
-    fn image_and_ole_content_are_unsupported_not_parsed() {
-        let png = [0x89u8, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+    fn a_verified_image_requires_vision_instead_of_refusal() {
+        let png = build_png(64, 64);
         let outcome = extract_attachment(&png, "png");
-        assert_eq!(outcome.status, "unsupported");
+        assert_eq!(outcome.status, "text_unavailable");
+        assert_eq!(outcome.reason_code, "image_requires_vision");
+        assert_eq!(outcome.format, "png");
+        assert!(outcome.image_ok, "a verified image's bytes are readable");
         let ole = [0xD0u8, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0];
         let outcome = extract_attachment(&ole, "docx");
         assert_eq!(outcome.status, "unsupported");
         assert_eq!(outcome.reason_code, "format_mismatch");
+    }
+
+    /// The byte signature must agree with the declared extension, exactly as
+    /// for documents: JPEG bytes named .png are refused, not decoded.
+    #[test]
+    fn an_image_whose_bytes_belie_its_extension_is_refused() {
+        let jpeg = build_jpeg_header(100, 50);
+        let outcome = extract_attachment(&jpeg, "png");
+        assert_eq!(outcome.status, "unsupported");
+        assert_eq!(outcome.reason_code, "format_mismatch");
+        let executable = b"MZ\x90\x00 absolutely not an image";
+        let outcome = extract_attachment(executable, "jpg");
+        assert_eq!(outcome.status, "unsupported");
+    }
+
+    /// A decompression bomb is refused from its HEADER: the declared pixel
+    /// dimensions exceed the bound, so the bytes are never handed on.
+    #[test]
+    fn an_image_bomb_is_refused_from_its_header() {
+        let bomb = build_png(60_000, 60_000);
+        let outcome = extract_attachment(&bomb, "png");
+        assert_eq!(outcome.status, "unsupported");
+        assert_eq!(outcome.reason_code, "image_too_large");
+        assert!(!outcome.image_ok);
+        // Just inside the bound is accepted (40 MP exactly).
+        let inside = build_png(8_000, 5_000);
+        let outcome = extract_attachment(&inside, "png");
+        assert_eq!(outcome.status, "text_unavailable");
+        assert!(outcome.image_ok);
+    }
+
+    /// The content-inclusion rule: only on request, only visual formats, only
+    /// within the bound, and never for a refused image.
+    #[test]
+    fn visual_content_is_returned_only_when_asked_and_bounded() {
+        let bytes = b"%PDF-1.4 small";
+        let (b64, format, omitted) = visual_content_for(true, "pdf", false, bytes);
+        assert!(!b64.is_empty() && format == "pdf" && omitted.is_empty());
+        let (b64, _, omitted) = visual_content_for(false, "pdf", false, bytes);
+        assert!(b64.is_empty() && omitted.is_empty());
+        let (_, _, omitted) = visual_content_for(true, "docx", false, bytes);
+        assert_eq!(omitted, "format_not_visual");
+        let (_, _, omitted) = visual_content_for(true, "png", false, bytes);
+        assert_eq!(omitted, "not_acquired");
+        let big = vec![0u8; (MAX_VISUAL_CONTENT_BYTES + 1) as usize];
+        let (_, _, omitted) = visual_content_for(true, "pdf", false, &big);
+        assert_eq!(omitted, "too_large_for_visual");
+    }
+
+    /// Page stats: a good page, an empty page, a failed page and a page whose
+    /// text layer is corrupt (control characters, no alphabetic content).
+    #[test]
+    fn pdf_page_stats_classify_good_empty_failed_and_corrupt_pages() {
+        let pdf = build_pdf_with_page_streams(&[
+            "BT /F1 12 Tf 72 720 Td (Golfthol og Krones vel) Tj ET",
+            // Paints a line and no text: the ordinary scanned-page shape.
+            "q 0.5 w 100 100 m 200 200 l S Q",
+            "BT /F1 12 Tf 72 720 Td (\\001\\002\\003\\004\\005\\006\\007\\010 #### ###) Tj ET",
+        ]);
+        let outcome = extract_attachment(&pdf, "pdf");
+        assert_eq!(outcome.page_stats.len(), 3, "{:?}", outcome.page_stats);
+        let good = &outcome.page_stats[0];
+        assert_eq!(good.status, "text");
+        assert!(good.text_chars > 10 && good.alpha_chars > 10);
+        assert_eq!(good.control_chars, 0);
+        assert_eq!(outcome.page_stats[1].status, "empty");
+        let corrupt = &outcome.page_stats[2];
+        assert_eq!(corrupt.status, "text");
+        // The parser strips the control bytes and leaves the letterless symbol
+        // run: text that exists but cannot be content. That is the signal the
+        // quality policy's `native_suspicious` class keys on (alphaRatio 0).
+        assert!(corrupt.text_chars > 0, "a corrupt layer yields text");
+        assert_eq!(corrupt.alpha_chars, 0, "{:?}", corrupt);
     }
 
     #[test]
@@ -2018,7 +2524,7 @@ mod tests {
         let payload = write_temp_bytes("gnn_attach_pdf", &pdf);
         let fixture = fixture_for("ENTRY-1", "Structural-note.pdf", &payload);
 
-        let value = read_attachment_impl("c1", 0, "p1", Some(fixture.to_str().unwrap()))
+        let value = read_attachment_impl("c1", 0, "p1", Some(fixture.to_str().unwrap()), false)
             .expect("the read must succeed");
         assert_eq!(value["status"], "complete");
         assert_eq!(value["format"], "pdf");
@@ -2039,7 +2545,7 @@ mod tests {
     fn command_refuses_a_different_project_before_any_acquisition() {
         setup_db("scope");
         seed_communication("c2", "p1", "ENTRY-2", &["note.pdf"]);
-        let err = read_attachment_impl("c2", 0, "p2", None).expect_err("must refuse");
+        let err = read_attachment_impl("c2", 0, "p2", None, false).expect_err("must refuse");
         assert!(err.contains("expected project"), "{}", err);
     }
 
@@ -2056,7 +2562,7 @@ mod tests {
             )
             .unwrap();
         }
-        let err = read_attachment_impl("c3", 0, "p1", None).expect_err("must refuse");
+        let err = read_attachment_impl("c3", 0, "p1", None, false).expect_err("must refuse");
         assert!(err.contains("expected project"), "{}", err);
     }
 
@@ -2064,7 +2570,7 @@ mod tests {
     fn command_reports_an_index_outside_the_recorded_attachments() {
         setup_db("index");
         seed_communication("c4", "p1", "ENTRY-4", &["only.pdf"]);
-        let value = read_attachment_impl("c4", 3, "p1", None).unwrap();
+        let value = read_attachment_impl("c4", 3, "p1", None, false).unwrap();
         assert_eq!(value["status"], "failed");
         assert_eq!(value["reasonCode"], "attachment_missing");
     }
@@ -2072,12 +2578,63 @@ mod tests {
     #[test]
     fn command_refuses_an_ineligible_extension_without_acquiring() {
         setup_db("ext");
-        seed_communication("c5", "p1", "ENTRY-5", &["logo.png"]);
-        let value = read_attachment_impl("c5", 0, "p1", None).unwrap();
+        seed_communication("c5", "p1", "ENTRY-5", &["scan.tiff"]);
+        let value = read_attachment_impl("c5", 0, "p1", None, false).unwrap();
         assert_eq!(value["status"], "unsupported");
         assert_eq!(value["reasonCode"], "unsupported_format");
         assert_eq!(value["acquireMs"], 0);
         assert!(value["contentSha256"].as_str().unwrap().is_empty());
+    }
+
+    /// Phase 3.77 end to end for an image: acquired, verified, reported as
+    /// needing vision, and its exact bytes returned ONLY when asked.
+    #[test]
+    fn command_reports_an_image_and_returns_content_on_request() {
+        setup_db("image");
+        seed_communication("c9", "p1", "ENTRY-9", &["site-photo.jpg"]);
+        let jpeg = build_jpeg_header(1600, 1000);
+        let payload = write_temp_bytes("gnn_attach_img", &jpeg);
+        let fixture = fixture_for("ENTRY-9", "site-photo.jpg", &payload);
+
+        let value =
+            read_attachment_impl("c9", 0, "p1", Some(fixture.to_str().unwrap()), false).unwrap();
+        assert_eq!(value["status"], "text_unavailable");
+        assert_eq!(value["reasonCode"], "image_requires_vision");
+        assert_eq!(value["format"], "jpeg");
+        assert!(value["contentBase64"].as_str().unwrap().is_empty(), "no bytes without a request");
+
+        let value =
+            read_attachment_impl("c9", 0, "p1", Some(fixture.to_str().unwrap()), true).unwrap();
+        assert_eq!(value["contentFormat"], "jpeg");
+        assert!(!value["contentBase64"].as_str().unwrap().is_empty());
+        assert_eq!(value["contentBase64"].as_str().unwrap().len(), {
+            use base64::Engine;
+            base64::engine::general_purpose::STANDARD.encode(&jpeg).len()
+        });
+        // The hash still describes the bytes that were handed back.
+        assert_eq!(value["contentSha256"].as_str().unwrap().len(), 64);
+        let _ = std::fs::remove_file(&payload);
+        let _ = std::fs::remove_file(&fixture);
+    }
+
+    /// A page-stats payload must be present in the serialized result so the
+    /// renderer's page-level policy can act on it.
+    #[test]
+    fn command_serializes_page_stats_for_a_pdf() {
+        setup_db("pages");
+        seed_communication("c10", "p1", "ENTRY-10", &["report.pdf"]);
+        let pdf = build_pdf(&["Sida eitt med texta", ""], false);
+        let payload = write_temp_bytes("gnn_attach_pages", &pdf);
+        let fixture = fixture_for("ENTRY-10", "report.pdf", &payload);
+        let value =
+            read_attachment_impl("c10", 0, "p1", Some(fixture.to_str().unwrap()), false).unwrap();
+        let stats = value["pageStats"].as_array().expect("pageStats present");
+        assert_eq!(stats.len(), 2);
+        assert_eq!(stats[0]["status"], "text");
+        assert_eq!(stats[1]["status"], "empty");
+        assert!(stats[0]["alphaChars"].as_i64().unwrap() > 0);
+        let _ = std::fs::remove_file(&payload);
+        let _ = std::fs::remove_file(&fixture);
     }
 
     #[test]
@@ -2086,7 +2643,7 @@ mod tests {
         seed_communication("c6", "p1", "ENTRY-6", &["recorded.pdf"]);
         let payload = write_temp_bytes("gnn_attach_changed", b"%PDF-1.4 fixture bytes");
         let fixture = fixture_for("ENTRY-6", "different.pdf", &payload);
-        let value = read_attachment_impl("c6", 0, "p1", Some(fixture.to_str().unwrap())).unwrap();
+        let value = read_attachment_impl("c6", 0, "p1", Some(fixture.to_str().unwrap()), false).unwrap();
         assert_eq!(value["status"], "failed");
         assert_eq!(value["reasonCode"], "attachment_changed");
         let _ = std::fs::remove_file(&payload);
@@ -2101,7 +2658,7 @@ mod tests {
         let bytes = vec![b'a'; (MAX_ATTACHMENT_BYTES + 1) as usize];
         let payload = write_temp_bytes("gnn_attach_huge", &bytes);
         let fixture = fixture_for("ENTRY-7", "huge.txt", &payload);
-        let value = read_attachment_impl("c7", 0, "p1", Some(fixture.to_str().unwrap())).unwrap();
+        let value = read_attachment_impl("c7", 0, "p1", Some(fixture.to_str().unwrap()), false).unwrap();
         assert_eq!(value["status"], "refused");
         assert_eq!(value["reasonCode"], "too_large");
         let _ = std::fs::remove_file(&payload);
@@ -2115,7 +2672,7 @@ mod tests {
         let bytes = vec![b'a'; MAX_ATTACHMENT_BYTES as usize];
         let payload = write_temp_bytes("gnn_attach_at", &bytes);
         let fixture = fixture_for("ENTRY-8", "atlimit.txt", &payload);
-        let value = read_attachment_impl("c8", 0, "p1", Some(fixture.to_str().unwrap())).unwrap();
+        let value = read_attachment_impl("c8", 0, "p1", Some(fixture.to_str().unwrap()), false).unwrap();
         // The byte limit is inclusive; extraction's own character bound then
         // makes the result partial, which is honest.
         assert_ne!(value["status"], "refused", "{}", value);

@@ -867,6 +867,9 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
           chunkIndex: index,
           pageNumber: chunk?.pageNumber,
           sectionTitle: chunk?.sectionTitle,
+          // Phase 3.77: native text vs a visual transcription vs a visual
+          // observation. The manifest locator aggregates this per source.
+          modality: chunk?.modality ?? 'native_text',
         },
       });
     }

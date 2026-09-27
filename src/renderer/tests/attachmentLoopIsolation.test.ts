@@ -55,6 +55,17 @@ describe('the autonomous loop cannot reach attachment content', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('no autonomousAgent module imports the vision modules (3.77)', () => {
+    const offenders: string[] = [];
+    for (const file of allFiles(AGENT_DIR)) {
+      const src = readFileSync(file, 'utf8');
+      if (/from\s+['"][^'"]*\/vision\//.test(src) || /require\(['"][^'"]*\/vision\//.test(src)) {
+        offenders.push(file);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
   it('no loop prompt builder names the tool', () => {
     for (const name of ['planningLayer.ts', 'observationLayer.ts', 'reportingLayer.ts']) {
       const src = readFileSync(join(AGENT_DIR, name), 'utf8');

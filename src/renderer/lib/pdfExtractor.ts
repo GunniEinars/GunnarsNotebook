@@ -7,11 +7,21 @@
 
 import * as pdfjsLib from 'pdfjs-dist';
 
+/**
+ * Point pdfjs at the bundled worker. ONE owner: both the text extractor and the
+ * Phase 3.77 visual page renderer call this, so the worker URL cannot drift
+ * between two configurations.
+ */
+export function ensurePdfjsWorker(): void {
+  if (pdfjsLib.GlobalWorkerOptions.workerSrc) return;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+    'pdfjs-dist/build/pdf.worker.mjs',
+    import.meta.url
+  ).toString();
+}
+
 // Configure the worker - use the bundled worker
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/build/pdf.worker.mjs',
-  import.meta.url
-).toString();
+ensurePdfjsWorker();
 
 /**
  * Extract text content from a PDF file

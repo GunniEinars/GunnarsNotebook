@@ -56,6 +56,34 @@ export interface OllamaChatMessage {
   content: string;
 }
 
+/**
+ * Phase 3.77 — bounded options for ONE visual-reader request. The reader layer
+ * owns the bounds (visual/reader.ts); this type only carries them to the HTTP
+ * call. `baseUrl` is the backend seam resolved by `vision/backend.ts`.
+ */
+export interface VisionRequestOptions {
+  baseUrl?: string;
+  numPredict?: number;
+  temperature?: number;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+/** AbortSignal.any where available; the timeout alone otherwise. */
+function anySignal(signals: AbortSignal[]): AbortSignal {
+  const anyFn = (AbortSignal as unknown as { any?: (s: AbortSignal[]) => AbortSignal }).any;
+  if (typeof anyFn === 'function') return anyFn(signals);
+  const controller = new AbortController();
+  for (const signal of signals) {
+    if (signal.aborted) {
+      controller.abort(signal.reason);
+      return controller.signal;
+    }
+    signal.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
+  }
+  return controller.signal;
+}
+
 export interface OllamaGenerateResponse {
   model: string;
   created_at: string;
@@ -852,8 +880,15 @@ export class OllamaService {
    * Analyze an image using unified model with vision capabilities.
    * Supports base64-encoded images for direct LLM processing.
    * @param model - Optional model override (defaults to vision model)
+   * @param options - Phase 3.77: bounded call options for the visual reader
+   *   (base URL seam, output bound, timeout, temperature). Omitted in chat use.
    */
-  async analyzeImage(imageBase64: string, prompt: string, model?: string): Promise<string> {
+  async analyzeImage(
+    imageBase64: string,
+    prompt: string,
+    model?: string,
+    options: VisionRequestOptions = {}
+  ): Promise<string> {
     const useModel = model || MODELS.vision;
     const messages = [
       {
@@ -867,6 +902,7 @@ export class OllamaService {
     const response = await this.chat(messages, {
       model: useModel,
       stream: false,
+      vision: options,
     });
 
     return response.content;
@@ -888,7 +924,7 @@ export class OllamaService {
    */
   async chat(
     messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string; images?: string[] }>,
-    options: { model?: string; stream?: boolean } = {}
+    options: { model?: string; stream?: boolean; vision?: VisionRequestOptions } = {}
   ): Promise<{ content: string }> {
     const model = options.model || MODELS.default;
 
@@ -897,7 +933,7 @@ export class OllamaService {
 
     if (hasImages) {
       // Use fetch directly for vision requests with images
-      return this.chatWithImages(messages, model);
+      return this.chatWithImages(messages, model, options.vision);
     }
 
     const response = await this.executeChatMessages(
@@ -914,7 +950,8 @@ export class OllamaService {
    */
   private async chatWithImages(
     messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string; images?: string[] }>,
-    model: string
+    model: string,
+    vision: VisionRequestOptions = {}
   ): Promise<{ content: string }> {
     this.noteUserRequest();
 
@@ -937,8 +974,8 @@ export class OllamaService {
         stream: true, // streaming keeps TCP alive during long CPU vision inference
         keep_alive: getModelKeepAlive(model),
         options: {
-          temperature: MODELS.LIMITS.chat.temperature,
-          num_predict: CHAT_NUM_PREDICT(),
+          temperature: vision.temperature ?? MODELS.LIMITS.chat.temperature,
+          num_predict: vision.numPredict ?? CHAT_NUM_PREDICT(),
           num_ctx: STANDARD_NUM_CTX,
           repeat_penalty: MODELS.LIMITS.chat.repeat_penalty,
         },
@@ -949,12 +986,15 @@ export class OllamaService {
 
         // Use streaming fetch directly — accumulate tokens into final response.
         // 10 min timeout: vision on CPU can take 5+ min for image encoding alone.
-        const timeoutSignal = AbortSignal.timeout(600000);
-        const response = await fetch(`${this.baseUrl}/api/chat`, {
+        // The visual reader passes its own bound (Phase 3.77) so one page cannot
+        // run unboundedly; chat keeps the long default.
+        const timeoutSignal = AbortSignal.timeout(vision.timeoutMs ?? 600000);
+        const signal = vision.signal ? anySignal([vision.signal, timeoutSignal]) : timeoutSignal;
+        const response = await fetch(`${vision.baseUrl ?? this.baseUrl}/api/chat`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(requestBody),
-          signal: timeoutSignal,
+          signal,
         });
 
         if (!response.ok) {

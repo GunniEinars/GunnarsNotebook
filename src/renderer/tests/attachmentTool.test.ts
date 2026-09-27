@@ -86,6 +86,18 @@ vi.mock('../lib/tauriAdapter', () => ({
   },
 }));
 
+// Phase 3.77: `read_attachment` now consults the visual reader for sources that
+// need it. This file proves the DOCUMENT paths, so the reader is made
+// unreachable — no unit test may dial the machine's real Ollama.
+vi.mock('../lib/vision/backend', () => ({
+  probeVisionBackend: async () => ({
+    available: false,
+    reasonCode: 'vision_unavailable',
+    reason: 'the vision server could not be reached (test)',
+  }),
+  resetVisionBackendCache: () => {},
+}));
+
 const run = async (args: Record<string, unknown>, context: Record<string, unknown> = {}) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
   return toolExecutor.execute({ name: 'read_attachment', args } as any, {
@@ -116,6 +128,9 @@ describe('read_attachment — resolution and the command contract', () => {
       communicationId: 'comm-1',
       attachmentIndex: 0,
       expectedProjectId: PROJECT,
+      // Phase 3.77: a clean read never asks for file bytes — the visual pass
+      // fetches them only when the page policy requires it.
+      includeContent: false,
     });
     // The API never carries a path or an Outlook identity out of the app.
     const serialized = JSON.stringify(readCall![1]);
@@ -183,9 +198,19 @@ describe('read_attachment — resolution and the command contract', () => {
   });
 
   it('a project with no readable attachments says so', async () => {
-    rows = [{ ...COMM, rawMetadata: JSON.stringify({ attachments: ['logo.png'] }) }];
+    rows = [{ ...COMM, rawMetadata: JSON.stringify({ attachments: ['scan.tiff'] }) }];
     const res = await run({});
     expect(res.content).toContain('No readable attachments are on record');
+  });
+
+  // Phase 3.77 contract change: an image-only message is no longer "nothing
+  // readable" — images ARE readable, with explicit visual intent, and the
+  // answer says so instead of leaving the capability undiscoverable.
+  it('an image-only message tells the user images need a visual request', async () => {
+    rows = [{ ...COMM, rawMetadata: JSON.stringify({ attachments: ['logo.png'] }) }];
+    const res = await run({});
+    expect(res.content).toContain('1 image attachment(s)');
+    expect(res.content).toContain('LOOK at it');
   });
 });
 
@@ -201,9 +226,27 @@ describe('read_attachment — honest failure, hostile content, no authority', ()
     });
     const res = await run({});
     expect(res.content).toContain('could not read it');
-    expect(res.content).toContain('scanned or image-based');
+    // Phase 3.77: a scanned PDF consults the visual reader; with the reader
+    // unreachable the answer says THAT — the cause, not a rounded-off symptom.
+    expect(res.content).toContain('VISUAL READER UNAVAILABLE');
+    expect(res.content).toContain('could not be reached');
     const { getAttachmentMaterials } = await import('../lib/attachments/materials');
     expect(getAttachmentMaterials('conv-A')).toHaveLength(0);
+  });
+
+  it('a non-visual hard failure still reports the extractor reason verbatim', async () => {
+    commandResult = wire({
+      status: 'failed',
+      reasonCode: 'decode_failed',
+      reason: 'None of the pages could be read - the file may be corrupt.',
+      format: 'pdf',
+      chunks: [],
+      pageCount: 0,
+      textChars: 0,
+    });
+    const res = await run({});
+    expect(res.content).toContain('could not read it');
+    expect(res.content).toContain('may be corrupt');
   });
 
   it('a command rejection is reported, never rendered as content', async () => {

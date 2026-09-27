@@ -555,6 +555,9 @@ fn main() {
             // resolves the Outlook identity from the ledger; the API carries
             // no path and accepts no EntryID.
             commands::outlook_read_attachment,
+            // Phase 3.77 — the visual reader's backend seam: the app owns which
+            // server answers visual reads (local Ollama in production).
+            commands::vision_backend_info,
             // Project artifacts (schema v40) — durable authored work products
             // with structured blocks and recoverable revisions.
             commands::artifact_list,

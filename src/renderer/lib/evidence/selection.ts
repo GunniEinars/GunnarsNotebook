@@ -175,7 +175,15 @@ export function renderEvidenceLine(candidate: RankedEvidence): string {
       const parent = raw.parentSubject ? ` from "${label(raw.parentSubject, '', 120)}"` : '';
       const locator =
         typeof raw.pageNumber === 'number' && raw.pageNumber > 0 ? ` page ${raw.pageNumber}` : '';
-      return `- [${candidate.epistemic}] ${file}${parent}${locator} — ${clip(candidate.text, 300)} ${id}`;
+      // Phase 3.77: the modality is app vocabulary and goes in the open, so a
+      // model reading a visually-recovered page knows it is not parser text.
+      const modality =
+        raw.modality === 'vision_transcription'
+          ? ' [visual transcription]'
+          : raw.modality === 'visual_observation'
+            ? ' [visual observation]'
+            : '';
+      return `- [${candidate.epistemic}] ${file}${parent}${locator}${modality} — ${clip(candidate.text, 300)} ${id}`;
     }
     case 'material':
       return `- ${clip(candidate.text, 240)} ${id}`;
@@ -212,6 +220,81 @@ export const PROVENANCE_SOURCE_TYPE: Partial<Record<EvidenceSourceType, string>>
 
 export function provenanceTypeFor(type: EvidenceSourceType): string {
   return PROVENANCE_SOURCE_TYPE[type] ?? type;
+}
+
+/**
+ * Phase 3.77 — source entries for the manifest, with the attachment LOCATOR
+ * aggregated across the chunks that contributed.
+ *
+ * Every chunk of one attachment is its own candidate (relevance decides which
+ * are shown), and they all carry the same (parent message, attachment ordinal,
+ * hash) identity. Aggregating HERE means the manifest can answer "which pages,
+ * read how?" with one entry per file — the page set and the modality are a
+ * property of the contributing evidence, not of whichever chunk happened to be
+ * rendered first.
+ */
+type EvidenceSource = EvidenceSection['sources'][number];
+
+function aggregateSources(candidates: RankedEvidence[]): EvidenceSource[] {
+  const out: EvidenceSource[] = [];
+  const byKey = new Map<
+    string,
+    { index: number; pages: Set<number>; modalities: Set<string> }
+  >();
+  for (const c of candidates) {
+    const raw = (c.raw ?? {}) as Record<string, any>;
+    const isAttachment = c.sourceType === 'attachment' && raw.communicationId;
+    if (!isAttachment) {
+      out.push({
+        sourceType: provenanceTypeFor(c.sourceType),
+        sourceId: c.id,
+        label: candidateLabel(c),
+      });
+      continue;
+    }
+    const attachment = {
+      attachmentIndex: Number(raw.attachmentIndex ?? 0),
+      fileName: String(raw.fileName ?? ''),
+      format: String(raw.format ?? ''),
+      ...(Number(raw.sizeBytes) > 0 ? { sizeBytes: Number(raw.sizeBytes) } : {}),
+      ...(raw.contentSha256 ? { contentSha256: String(raw.contentSha256) } : {}),
+      ...(Number(raw.pageCount) > 0 ? { pages: Number(raw.pageCount) } : {}),
+    };
+    const key = `communication:${String(raw.communicationId)}:att${attachment.attachmentIndex}:${attachment.contentSha256 ?? ''}`;
+    const existing = byKey.get(key);
+    const pages = existing?.pages ?? new Set<number>();
+    const modalities = existing?.modalities ?? new Set<string>();
+    if (typeof raw.pageNumber === 'number' && raw.pageNumber > 0) pages.add(Number(raw.pageNumber));
+    const modality = String(raw.modality ?? 'native_text');
+    modalities.add(modality === 'vision_transcription' || modality === 'visual_observation' ? modality : 'native_text');
+    if (existing) {
+      existing.pages = pages;
+      existing.modalities = modalities;
+      continue;
+    }
+    const entry: EvidenceSource = {
+      sourceType: provenanceTypeFor(c.sourceType),
+      // An attachment's provenance is its PARENT MESSAGE, not the chunk id.
+      sourceId: String(raw.communicationId),
+      label: candidateLabel(c),
+      attachment,
+    };
+    byKey.set(key, { index: out.length, pages, modalities });
+    out.push(entry);
+  }
+  // Second pass: stamp the aggregated page set and modality onto each locator.
+  for (const [, agg] of byKey) {
+    const entry = out[agg.index];
+    if (!entry.attachment) continue;
+    const modality =
+      agg.modalities.size > 1 ? 'mixed' : agg.modalities.size === 1 ? [...agg.modalities][0] : undefined;
+    entry.attachment = {
+      ...entry.attachment,
+      ...(agg.pages.size > 0 ? { pageNumbers: [...agg.pages].sort((a, b) => a - b) } : {}),
+      ...(modality ? { modality } : {}),
+    };
+  }
+  return out;
 }
 
 /**
@@ -466,29 +549,7 @@ export function selectEvidence(input: SelectEvidenceInput): EvidenceBundle {
       key: type,
       title: promoted ? NAMED_SECTION_TITLES[type] ?? policy.sectionTitle : policy.sectionTitle,
       lines,
-      sources: candidates
-        .filter((c) => c.manifestEligible)
-        .map((c) => {
-          const raw = (c.raw ?? {}) as Record<string, any>;
-          const isAttachment = c.sourceType === 'attachment' && raw.communicationId;
-          const attachment = isAttachment
-            ? {
-                attachmentIndex: Number(raw.attachmentIndex ?? 0),
-                fileName: String(raw.fileName ?? ''),
-                format: String(raw.format ?? ''),
-                ...(Number(raw.sizeBytes) > 0 ? { sizeBytes: Number(raw.sizeBytes) } : {}),
-                ...(raw.contentSha256 ? { contentSha256: String(raw.contentSha256) } : {}),
-                ...(Number(raw.pageCount) > 0 ? { pages: Number(raw.pageCount) } : {}),
-              }
-            : undefined;
-          return {
-            sourceType: provenanceTypeFor(c.sourceType),
-            // An attachment's provenance is its PARENT MESSAGE, not the chunk id.
-            sourceId: isAttachment ? String(raw.communicationId) : c.id,
-            label: candidateLabel(c),
-            ...(attachment ? { attachment } : {}),
-          };
-        }),
+      sources: aggregateSources(candidates.filter((c) => c.manifestEligible)),
       truncated: totalOfType > candidates.length,
     };
   };

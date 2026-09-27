@@ -14,13 +14,27 @@ export interface AttachmentSourceLocator {
   attachmentIndex: number;
   /** External filename -- display/audit data, never identity, never a path. */
   fileName: string;
-  /** Verified actual format: 'pdf' | 'docx' | 'text' | 'csv' | 'markdown'. */
+  /** Verified actual format: 'pdf' | 'docx' | 'text' | 'csv' | 'markdown'
+   *  | 'png' | 'jpeg' | 'webp'. */
   format: string;
   sizeBytes?: number;
   /** SHA-256 of the exact bytes -- content VERSION identity. */
   contentSha256?: string;
   /** Page count when the format has reliable pages (PDF only). */
   pages?: number;
+  /**
+   * Phase 3.77: the distinct page numbers whose evidence contributed to the
+   * work product, sorted (1-based, human numbering). App-derived from the
+   * selected chunks; the model never writes this.
+   */
+  pageNumbers?: number[];
+  /**
+   * Phase 3.77: how the contributing evidence was read —
+   * `native_text` | `vision_transcription` | `visual_observation` | `mixed`.
+   * A manifest entry can therefore answer "which source/page/image supported
+   * this revision, and how was it read?" without a second vocabulary.
+   */
+  modality?: string;
 }
 
 /** One chunk of extracted text, as the Rust extractor produced it. */
@@ -29,6 +43,11 @@ export interface AttachmentChunkWire {
   text: string;
   pageNumber?: number;
   sectionTitle?: string;
+  /**
+   * Phase 3.77: `native_text` for parser chunks; visual chunks carry
+   * `vision_transcription` or `visual_observation`. Absent means native.
+   */
+  modality?: string;
 }
 
 /** The structured result of `outlook_read_attachment` (Rust contract). */
@@ -84,6 +103,18 @@ export interface AttachmentMaterial {
   chunks: AttachmentChunkWire[];
   warnings: string[];
   registeredAt: number;
+  /**
+   * Phase 3.77: what the visual pass did for this source, when one ran. App
+   * metrics only — counts, statuses, codes; no model prose.
+   */
+  visual?: {
+    attempted: boolean;
+    status: string;
+    pagesRead: number;
+    pagesFailed: number;
+    pagesSkipped: number;
+    reasonCode?: string;
+  };
 }
 
 /**

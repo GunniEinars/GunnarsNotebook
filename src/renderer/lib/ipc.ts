@@ -385,12 +385,25 @@ export const ipc = {
       communicationId: string;
       attachmentIndex: number;
       expectedProjectId: string;
+      /** Phase 3.77: also return the exact bytes (bounded) for visual reading. */
+      includeContent?: boolean;
     }) =>
       tauriAdapter.invoke<T>('outlook_read_attachment', {
         communicationId: args.communicationId,
         attachmentIndex: args.attachmentIndex,
         expectedProjectId: args.expectedProjectId,
+        includeContent: args.includeContent === true,
       }),
+  },
+
+  /**
+   * Phase 3.77 — the visual reader's backend. The app owns which server answers
+   * visual reads; production is the configured local Ollama endpoint and
+   * `GNN_VISION_BASE_URL` is the test seam (`vision_backend_info`).
+   */
+  vision: {
+    backendInfo: <T = { baseUrl: string; provider: string }>() =>
+      tauriAdapter.invoke<T>('vision_backend_info'),
   },
 
   /**

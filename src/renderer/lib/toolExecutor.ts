@@ -7045,6 +7045,9 @@ Analyze the current project state and suggest concrete, actionable tasks to move
                 filename: raArgs.filename !== undefined ? String(raArgs.filename) : undefined,
                 latest: Boolean(raArgs.latest),
                 focus: raArgs.focus !== undefined ? String(raArgs.focus) : undefined,
+                // Phase 3.77: explicit "look at it" intent. Intent only — the
+                // application still resolves WHICH source it is.
+                visual: raArgs.visual === true,
               },
               {
                 projectId: raProject,
