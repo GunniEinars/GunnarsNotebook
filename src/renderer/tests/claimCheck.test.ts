@@ -556,3 +556,139 @@ describe('the classifier-miss corpus — verified live before the fix', () => {
     expect(v.fabricated).toBe(true);
   });
 });
+
+/**
+ * PHASE 4 (3.75.1) — naming the FILE is not claiming a change to the mailbox.
+ *
+ * 3.75.0 gave the `email` register the attachment vocabulary in `intent.ts` so a
+ * local turn saying "lestu vidhengid" is offered `read_attachment`. This
+ * classifier borrows the same function to answer a different question — what KIND
+ * of record does the sentence claim to have changed — and there "attached" /
+ * "vidhengid" made a truthful answer about a successful `edit_artifact` classify
+ * as the correspondence register, match no applied write's class, and earn the
+ * mismatch correction. The builder observed exactly this live and recorded it for
+ * this review.
+ *
+ * Non-vacuity, measured: with the strip disabled the two witnesses below — the
+ * English and the Icelandic sentence that credit the attached file — FAIL. The
+ * `fylgiskjal` / `meðfylgjandi` cases pass either way (their wording also trips
+ * the notebook register, so the document class was already present); they are
+ * coverage, not the witness. The negative cases fail if the strip is ever widened
+ * past the attachment words.
+ */
+describe('an attachment mention is not a claim about the correspondence register', () => {
+  const EDIT = [{ tool: 'edit_artifact', refs: [] as string[], at: 1, source: 'turn' as const }];
+  const documentTurn = (responseText: string, appliedWrites = EDIT) =>
+    checkTurnClaim({
+      intent: classifyTurn('Read the attached PDF and update the execution plan.'),
+      responseText,
+      appliedTools: ['read_attachment', 'edit_artifact'],
+      executedTools: ['read_attachment', 'edit_artifact'],
+      appliedWrites,
+      userMessage: 'Read the attached PDF and update the execution plan.',
+    });
+
+  it('an English answer that credits the attached file is supported by the artifact edit', () => {
+    const v = documentTurn('I have updated it with the data from the attached PDF.');
+    expect(v.fabricated).toBe(false);
+    expect(v.wroteSomethingElse).toBeFalsy();
+  });
+
+  it('the Icelandic form is supported too', () => {
+    const v = documentTurn('Ég uppfærði hana samkvæmt viðhenginu.');
+    expect(v.fabricated).toBe(false);
+  });
+
+  it('fylgiskjal and meðfylgjandi behave the same way', () => {
+    expect(documentTurn('Ég uppfærði hana eftir fylgiskjalinu.').fabricated).toBe(false);
+    expect(documentTurn('Ég uppfærði hana eftir meðfylgjandi skjali.').fabricated).toBe(false);
+  });
+
+  it('a REAL correspondence-register claim is still constrained — the strip removes the attachment words only', () => {
+    // "email" is not an attachment word: an artifact edit must not vouch for a
+    // claim about the email register.
+    const v = documentTurn('I have updated the email record for that message.');
+    expect(v.fabricated).toBe(true);
+    expect(v.wroteSomethingElse).toBe(true);
+  });
+
+  it('and the claim IS cleared once the matching write applies', () => {
+    const v = documentTurn('I have updated the email record for that message.', [
+      { tool: 'update_email', refs: [], at: 1, source: 'turn' as const },
+    ]);
+    expect(v.fabricated).toBe(false);
+  });
+
+  it('an outright fabrication on an attachment turn is still caught', () => {
+    const v = checkTurnClaim({
+      intent: classifyTurn('Read the attached PDF and update the execution plan.'),
+      responseText: 'I have updated the execution plan with the data from the attached PDF.',
+      appliedTools: ['read_attachment'],
+      executedTools: ['read_attachment'],
+      appliedWrites: [],
+      userMessage: 'Read the attached PDF and update the execution plan.',
+    });
+    expect(v.fabricated).toBe(true);
+    expect(v.wroteSomethingElse).toBeFalsy();
+  });
+
+  /**
+   * PRE-EXISTING and deliberately NOT fixed here (3.69.1-era, reproduced by this
+   * review): a register REFERENCE in an ADJUNCT clause drives the object scope
+   * even though the object is the document, so a truthful artifact edit whose
+   * sentence mentions the row it was compared against is corrected. The comment
+   * on `claimHasEvidence` names this exact sentence as handled; it is not.
+   * Pinned so a future fix is a deliberate change with a failing test, not a
+   * silent relaxation of the object gate (which is what stops a
+   * `create_artifact` clearing "Task created").
+   */
+  it('KNOWN GAP: a reference in an adjunct clause still over-fires (pinned, not fixed)', () => {
+    const v = documentTurn('I have updated the plan to reflect RFI-031.');
+    expect(v.fabricated).toBe(true);
+    expect(v.wroteSomethingElse).toBe(true);
+    // Naming the document explicitly is the workaround, and it works today.
+    expect(documentTurn('I have updated the execution plan to reflect RFI-031.').fabricated).toBe(false);
+  });
+});
+
+/**
+ * PHASE 4 review (3.75.1) — the OTHER app-authored tool-result string that reads
+ * as a claim. PRE-EXISTING Phase 1 code, reproduced here, deliberately NOT fixed.
+ *
+ * `editOps.ts:183` (byte-identical at the frozen 3.74.1 baseline) summarises an
+ * artifact edit as `"Added 1 block(s) (paragraph)."`. "Added" is a CREATE-family
+ * claim; `edit_artifact` is an UPDATE-family write, so a create claim's
+ * `accepts` set does not include it and the guard reports a fabrication on a
+ * genuinely successful edit. Captured live on the fixed 3.75.1 binary
+ * (`matched: "Added"`) after §2.1's fix removed the Phase 4 cause.
+ *
+ * Not fixed in this review: the candidate fixes are (a) editing frozen Phase 1
+ * result prose that native harnesses assert on, or (b) widening `created`'s
+ * accepted families to include `update`, which would let `update_task` clear
+ * "Task created" — the exact relaxation PRIORITY 65 forbids. The right fix is to
+ * stop treating APP-AUTHORED tool-result text as a model claim at all (it exists
+ * only because `wasApplied()` passed), which is an input-contract change, not a
+ * review patch. Pinned so that fix arrives with a failing test.
+ */
+describe('KNOWN GAP: an app-authored tool result can read as a claim its own tool cannot prove', () => {
+  const editTurn = (responseText: string) =>
+    checkTurnClaim({
+      intent: classifyTurn('Read the attached PDF and update the execution plan.'),
+      responseText,
+      appliedTools: ['read_attachment', 'edit_artifact'],
+      executedTools: ['read_attachment', 'edit_artifact'],
+      appliedWrites: [{ tool: 'edit_artifact', refs: [], at: 1, source: 'turn' as const }],
+      userMessage: 'Read the attached PDF and update the execution plan.',
+    });
+
+  it('"Added N block(s)" from editOps over-fires on a successful edit', () => {
+    const v = editTurn('Added 1 block(s) (paragraph). Revision 2 saved (3 blocks) in "Execution plan".');
+    expect(v.fabricated).toBe(true);
+    expect(v.matched).toBe('Added');
+  });
+
+  it("the same edit reported in the model own words is clean", () => {
+    expect(editTurn('I have updated the "Execution plan" to reflect the confirmation.').fabricated).toBe(false);
+    expect(editTurn('Ég hef uppfært „Execution plan“ til að endurspegla þessa staðfestingu.').fabricated).toBe(false);
+  });
+});

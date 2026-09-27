@@ -227,13 +227,35 @@ export interface ClaimVerdict {
 const ALREADY_SAYS_UNCHANGED = /nothing was changed\./i;
 
 /**
+ * Naming the FILE an answer read is not claiming a change to the correspondence
+ * register.
+ *
+ * 3.75.0 gave the `email` register the attachment vocabulary in `intent.ts` —
+ * correct there, because that classifier decides which TOOLS a local turn is
+ * offered and `read_attachment` belongs with the other mailbox senses. This
+ * classifier borrows the same function for a different question ("what KIND of
+ * record does this sentence claim to have changed?"), and there the words are
+ * wrong: there is no attachment WRITE tool at all, so an attachment mention can
+ * never be proven by any record. The effect was a truthful answer corrected as a
+ * fabrication — "I have updated it with the data from the attached PDF" after a
+ * real `edit_artifact` classified as `email`, matched no applied write's class,
+ * and earned `mismatchedClaimNotice`. At 3.74.1 those words named no register at
+ * all, so stripping them here RESTORES the frozen behaviour rather than relaxing
+ * it: a genuine correspondence-register claim still says "email" / "tölvupóst" /
+ * "inbox" / "mail" and is still constrained.
+ */
+const ATTACHMENT_WORDS =
+  /(?<!\p{L})(?:viðheng\p{L}*|fylgiskjal\p{L}*|fylgiskjöl\p{L}*|meðfylgjandi)|\battachments?\b|\battached\b/giu;
+
+/**
  * The KIND of record a text is about — register classes, with the two document
  * registers (Notebook sources and authored artifacts) folded into one class,
  * because "the document" names either.
  */
 function objectClassesOfText(text: string): Set<string> {
   const out = new Set<string>();
-  for (const register of classifyTurn(String(text ?? '')).registers) {
+  const subject = String(text ?? '').replace(ATTACHMENT_WORDS, ' ');
+  for (const register of classifyTurn(subject).registers) {
     out.add(register === 'notebook' || register === 'artifact' ? 'document' : register);
   }
   return out;

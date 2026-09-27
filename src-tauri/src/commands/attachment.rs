@@ -520,6 +520,23 @@ fn extract_pdf(bytes: &[u8]) -> ExtractionOutcome {
         warnings.push(format!("{} page(s) could not be read", failed_pages));
     }
 
+    // A page that PARSED and yielded no text is the ordinary shape of a scanned
+    // drawing bound into a text report — and the file is then half readable, not
+    // "complete". The app can see this (`per_page.len()` against the page count)
+    // and used to say nothing: the model was told "12 page(s), complete
+    // extraction" and could answer "the report does not mention X" when X was on
+    // an image-only page. Counting it is the same rule the module already applies
+    // to a page that failed outright; the honest direction is the one every other
+    // status predicate in this codebase takes when it is unsure.
+    let walked = pages.len().min(MAX_PDF_PAGES) as i64;
+    let pages_without_text = (walked - failed_pages - per_page.len() as i64).max(0);
+    if pages_without_text > 0 {
+        warnings.push(format!(
+            "{} of {} page(s) contained no extractable text - they may be scans or images, and their content was NOT read",
+            pages_without_text, page_count
+        ));
+    }
+
     let joined = per_page
         .iter()
         .map(|(_, t)| t.as_str())
@@ -545,7 +562,7 @@ fn extract_pdf(bytes: &[u8]) -> ExtractionOutcome {
         truncated = true;
         warnings.push(format!("only the first {} text sections were kept", MAX_CHUNKS));
     }
-    let partial = truncated || failed_pages > 0;
+    let partial = truncated || failed_pages > 0 || pages_without_text > 0;
     ExtractionOutcome {
         status: if partial { "partial" } else { "complete" },
         reason_code: "",
@@ -1670,6 +1687,56 @@ mod tests {
         assert!(outcome.chunks.iter().any(|c| c.page_number == Some(2)));
         let all: String = outcome.chunks.iter().map(|c| c.text.clone()).collect();
         assert!(all.contains("Krones"));
+    }
+
+    /// PHASE 4 (3.75.1) — a PDF that is half text and half scan says so.
+    ///
+    /// Independent review, reproduced against 3.75.0: a five-page PDF with text
+    /// on two pages and nothing extractable on three reported
+    /// `status: complete`, `pageCount: 5`, no warning — so the model was told
+    /// "5 page(s), complete extraction" and could answer "the report does not
+    /// mention X" when X was on an image-only page. The app can SEE the gap
+    /// (pages walked against pages that produced text) and now names it, which
+    /// is the same rule it already applies to a page that failed outright.
+    ///
+    /// Non-vacuous: against 3.75.0 the status is `complete` and `warnings` is
+    /// empty.
+    #[test]
+    fn a_pdf_with_unreadable_pages_is_partial_and_names_the_gap() {
+        let pdf = build_pdf(
+            &["Golfthol og Krones a fyrstu sidu", "", "Op i burdarvegg a thridju sidu", "", ""],
+            false,
+        );
+        let outcome = extract_attachment(&pdf, "pdf");
+        assert_eq!(outcome.status, "partial", "reason: {}", outcome.reason);
+        assert_eq!(outcome.page_count, Some(5));
+        // The text that IS there still arrives, with its real page locators.
+        assert!(outcome.chunks.iter().any(|c| c.page_number == Some(1)));
+        assert!(outcome.chunks.iter().any(|c| c.page_number == Some(3)));
+        let joined: String = outcome.chunks.iter().map(|c| c.text.clone()).collect();
+        assert!(joined.contains("Krones") && joined.contains("burdarvegg"));
+        // And the gap is stated in app-owned words the file cannot forge.
+        let warning = outcome
+            .warnings
+            .iter()
+            .find(|w| w.contains("no extractable text"))
+            .unwrap_or_else(|| panic!("no gap warning; warnings were {:?}", outcome.warnings));
+        assert!(warning.contains("3 of 5"), "warning was {}", warning);
+        assert!(warning.contains("NOT read"), "warning was {}", warning);
+    }
+
+    /// A PDF with text on EVERY page is still `complete` — the new warning must
+    /// not turn every ordinary read into a partial one.
+    #[test]
+    fn a_fully_readable_pdf_is_still_complete() {
+        let pdf = build_pdf(&["Fyrsta sida med texta", "Onnur sida med texta"], false);
+        let outcome = extract_attachment(&pdf, "pdf");
+        assert_eq!(outcome.status, "complete", "reason: {}", outcome.reason);
+        assert!(
+            outcome.warnings.is_empty(),
+            "a clean read carries no warnings, got {:?}",
+            outcome.warnings
+        );
     }
 
     #[test]

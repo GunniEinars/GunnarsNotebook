@@ -277,3 +277,84 @@ describe('the attachment preflight (resolve what an exact comparison can settle)
     expect(await attachmentPreflightHint(PROJECT)).toBe('');
   });
 });
+
+/**
+ * PHASE 4 (3.75.1) — the tool result is part of the answer the claim check reads.
+ *
+ * Independent review, reproduced on the live 3.75.1 build: the header said
+ * `" sent by <sender> on <date>"`, and `detectChangeClaims` reads "sent by …" as a
+ * SEND-family claim — Atlas asserting it sent something. Because
+ * `checkTurnClaim` inspects the WHOLE response, tool-result text included, every
+ * successful read whose parent message has a sender (every real email) had a
+ * correction appended to a correct answer: the blunt "No tool ran and nothing was
+ * changed" on a read-only turn, and the mismatch notice on a turn that also
+ * edited a document — which is the false positive the builder recorded and could
+ * not explain.
+ *
+ * The header is built HERE, by the real executor, and fed to the real claim
+ * check, so re-introducing a change verb in any app-authored provenance line
+ * fails this test rather than drifting past a copied string.
+ */
+describe('the tool result cannot read as a claim Atlas never made', () => {
+  const claimVerdict = async (answer: string, applied: string[], writes: any[], userMessage: string) => {
+    const { checkTurnClaim } = await import('../lib/atlasRuntime/claimCheck');
+    const { classifyTurn } = await import('../lib/atlasRuntime/intent');
+    return checkTurnClaim({
+      intent: classifyTurn(userMessage),
+      responseText: answer,
+      appliedTools: applied,
+      executedTools: applied,
+      appliedWrites: writes,
+      conversationWrites: [],
+      userMessage,
+    });
+  };
+
+  const READ_ASK = 'Lestu viðhengið frá Heklu og segðu mér hvað stendur um gólfþol.';
+  const EDIT_ASK = 'Read the attached PDF and update the execution plan.';
+
+  it('a READ-ONLY attachment turn earns no correction', async () => {
+    const result = await run({ projectId: PROJECT, from: 'Hekla' });
+    // The parent message HAS a sender — the case that fired.
+    expect(result.content).toContain('Hekla Birna');
+    const answer = `${result.content}
+
+Viðhengið segir að gólfþolið sé 35 kN/m2.`;
+    const verdict = await claimVerdict(answer, ['read_attachment'], [], READ_ASK);
+    expect(verdict.fabricated, `matched: ${verdict.matched}`).toBe(false);
+    expect(verdict.unattempted).toBe(false);
+  });
+
+  it('a read PLUS a real artifact edit earns no correction either', async () => {
+    const result = await run({ projectId: PROJECT, from: 'Hekla' });
+    const answer = `${result.content}
+
+I have updated the "Execution plan" to reflect the change.`;
+    const verdict = await claimVerdict(answer, ['read_attachment', 'edit_artifact'], [
+      { tool: 'edit_artifact', refs: [], at: 1, source: 'turn' },
+    ], EDIT_ASK);
+    expect(verdict.fabricated, `matched: ${verdict.matched}`).toBe(false);
+    expect(verdict.wroteSomethingElse).toBeFalsy();
+  });
+
+  it('a FAILED read carries the same provenance line and is still clean', async () => {
+    commandResult = wire({ status: 'text_unavailable', reasonCode: 'no_text', reason: 'No extractable text was found - the PDF appears to be scanned or image-based, and this version cannot read those.', chunks: [] });
+    const result = await run({ projectId: PROJECT, from: 'Hekla' });
+    expect(result.content).toContain('could not read it');
+    const verdict = await claimVerdict(result.content, ['read_attachment'], [], READ_ASK);
+    expect(verdict.fabricated, `matched: ${verdict.matched}`).toBe(false);
+  });
+
+  it('but a REAL fabrication in the same answer is still caught', async () => {
+    const result = await run({ projectId: PROJECT, from: 'Hekla' });
+    const verdict = await claimVerdict(`${result.content}
+
+I have closed RFI-031.`, ['read_attachment'], [], EDIT_ASK);
+    expect(verdict.fabricated).toBe(true);
+  });
+
+  it('and a REAL send claim is still caught', async () => {
+    const verdict = await claimVerdict('I have sent the transmittal to Arkís.', ['read_attachment'], [], 'Sendu fylgibréfið til Arkís.');
+    expect(verdict.fabricated).toBe(true);
+  });
+});

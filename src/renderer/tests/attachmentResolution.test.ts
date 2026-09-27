@@ -10,7 +10,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { resolveAttachment, attachmentNamesOf } from '../lib/attachments/resolve';
-import { selectAttachmentExcerpt } from '../lib/attachments/excerpt';
+import { selectAttachmentExcerpt, MAX_EXCERPT_LINE_CHARS } from '../lib/attachments/excerpt';
 import { isReadableAttachmentName, attachmentExtensionOf } from '../lib/attachments/types';
 
 const comm = (over: Record<string, any> = {}): any => ({
@@ -148,6 +148,75 @@ describe('resolveAttachment', () => {
     expect(resolveAttachment([comm()], { subject: 'steypa' }, 'p1').kind).toBe('not-found');
   });
 
+  /**
+   * PHASE 4 (3.75.1) — `latest` may narrow a STRICT match; it must never break a
+   * tie in the CONSISTENCY set.
+   *
+   * Independent review, reproduced: in the consistency pass every candidate has
+   * already FAILED at least one criterion, so letting recency pick among them
+   * drops a constraint and then chooses by date. "The structural engineer's
+   * latest attached PDF", in a project whose newest PDF is the ARCHITECT's
+   * method statement, resolved the architect's file, read it, and recorded its
+   * provenance under the engineer's request. That is `resolveWriteTarget`'s
+   * forbidden move — a fallback pick — on the newest resolver.
+   *
+   * Non-vacuous: without the `!viaConsistency` guard the first case resolves
+   * `Method-statement.pdf`.
+   */
+  it('latest never breaks a CONSISTENCY tie — the newest file of the wrong sender is not the answer', () => {
+    const engineer = comm({
+      id: 'c-eng',
+      senderName: 'Jón Jónsson',
+      senderEmail: 'jon@burdarvirki.is',
+      subject: 'Burðarþol',
+      timestamp: 1000,
+      rawMetadata: names(['Structural-note.pdf']),
+    });
+    const architect = comm({
+      id: 'c-arch',
+      senderName: 'Arki Arkisson',
+      senderEmail: 'arki@ark.is',
+      subject: 'Aðferðarlýsing',
+      timestamp: 9000,
+      rawMetadata: names(['Method-statement.pdf']),
+    });
+    // The model paraphrased the SENDER as "structural engineer" (matching
+    // neither sender) and the file as "PDF" (matching both).
+    const out = resolveAttachment(
+      [engineer, architect],
+      { from: 'structural engineer', filename: 'PDF', latest: true },
+      'p1'
+    );
+    expect(out.kind).toBe('ambiguous');
+    if (out.kind === 'ambiguous') {
+      expect(out.candidates.map((c) => c.fileName).sort()).toEqual([
+        'Method-statement.pdf',
+        'Structural-note.pdf',
+      ]);
+    }
+  });
+
+  it('latest STILL narrows a strict match across messages (unchanged)', () => {
+    const older = comm({ id: 'a', senderName: 'Jón Jónsson', timestamp: 1000, rawMetadata: names(['Report-A.pdf']) });
+    const newer = comm({ id: 'b', senderName: 'Jón Jónsson', timestamp: 9000, rawMetadata: names(['Report-B.pdf']) });
+    const out = resolveAttachment([older, newer], { from: 'Jón', latest: true }, 'p1');
+    expect(out.kind).toBe('resolved');
+    if (out.kind === 'resolved') expect(out.candidate.fileName).toBe('Report-B.pdf');
+  });
+
+  it('a SINGLE consistent candidate still resolves — the live replay is unaffected', () => {
+    const row = comm({
+      senderName: 'Structural Engineer ehf.',
+      subject: 'Structural note — production floor (Sal 2)',
+    });
+    const out = resolveAttachment(
+      [row],
+      { subject: 'structural engineer', filename: 'PDF', latest: true },
+      'p1'
+    );
+    expect(out.kind).toBe('resolved');
+  });
+
   it('reports what IS available when nothing matched', () => {
     const row = comm();
     const out = resolveAttachment([row], { filename: 'method-statement' }, 'p1');
@@ -211,5 +280,62 @@ describe('selectAttachmentExcerpt', () => {
     // so `[confirmed]` cannot present itself as an app qualifier.
     expect(out.lines[0].locator).toContain('\\[confirmed\\]');
     expect(out.lines[0].locator).not.toContain('[confirmed]');
+  });
+});
+
+/**
+ * PHASE 4 (3.75.1) — the excerpt budget is spent in the unit it is emitted in.
+ *
+ * Independent review, measured against 3.75.0: the selector costed a line at its
+ * RAW length (a chunk is ~2 400 chars, the chunker's own target) while
+ * `read.ts` emitted it through `enc(line.text, 420)`. A single relevant page of
+ * a structural note was selected against a 12 000-char budget, `omitted`
+ * reported 0 — nothing left out — and the model received 429 of the page's
+ * 2 102 characters with the number it had been asked for cut off. The honest
+ * failure that follows is "the attachment does not state the floor capacity".
+ */
+describe('the tool-result excerpt delivers what its budget paid for', () => {
+  const filler = (n: number, seed: string) =>
+    (seed + ' ').repeat(Math.ceil(n / (seed.length + 1))).slice(0, n);
+
+  /** A real page: the topic is named at the top, the NUMBER is in the table at the bottom. */
+  const page =
+    'Gólfþol og festingar í framleiðslusal. ' +
+    filler(2000, 'Almenn lýsing á verkinu, aðkoma, vinnusvæði og öryggisatriði') +
+    ' Krones lína: krafa um gólfþol er 35 kN/m2 og festingar M20.';
+
+  it('a selected section is not cut to a fifth of itself', () => {
+    const excerpt = selectAttachmentExcerpt([{ index: 0, pageNumber: 1, text: page }], 'gólfþol Krones', 12_000);
+    expect(excerpt.shown).toBe(1);
+    expect(excerpt.omitted).toBe(0);
+    // What the caller emits (`read.ts` uses this exact bound).
+    const emitted = excerpt.lines[0].text;
+    expect(emitted).toContain('35 kN/m2');
+    expect(emitted.length).toBeGreaterThan(1_500);
+    // And nothing was cut, so the honesty note stays off.
+    expect(excerpt.clipped).toBe(0);
+  });
+
+  it('a section longer than one line IS cut — and says so', () => {
+    const huge = filler(MAX_EXCERPT_LINE_CHARS + 500, 'gólfþol og Krones og festingar');
+    const excerpt = selectAttachmentExcerpt([{ index: 0, pageNumber: 1, text: huge }], 'gólfþol', 12_000);
+    expect(excerpt.lines[0].text.length).toBe(MAX_EXCERPT_LINE_CHARS);
+    expect(excerpt.clipped).toBe(1);
+  });
+
+  it('the budget still bounds the whole excerpt', () => {
+    const chunks = Array.from({ length: 12 }, (_, i) => ({
+      index: i,
+      pageNumber: i + 1,
+      text: filler(2_390, `gólfþol kafli ${i} um verkið`),
+    }));
+    const excerpt = selectAttachmentExcerpt(chunks, 'gólfþol', 12_000);
+    const total = excerpt.lines.reduce((a, l) => a + l.locator.length + l.text.length + 1, 0);
+    expect(total).toBeLessThanOrEqual(12_000);
+    expect(excerpt.omitted).toBeGreaterThan(0);
+    // Local is bounded by its own, smaller budget.
+    const local = selectAttachmentExcerpt(chunks, 'gólfþol', 3_000);
+    const localTotal = local.lines.reduce((a, l) => a + l.locator.length + l.text.length + 1, 0);
+    expect(localTotal).toBeLessThanOrEqual(3_000);
   });
 });

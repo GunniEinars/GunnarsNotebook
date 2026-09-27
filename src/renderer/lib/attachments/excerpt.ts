@@ -24,7 +24,26 @@ export interface AttachmentExcerpt {
   lines: AttachmentExcerptLine[];
   shown: number;
   omitted: number;
+  /** Selected sections that did not fit their own line bound and were cut. */
+  clipped: number;
 }
+
+/**
+ * The most one section may contribute to the tool result.
+ *
+ * It must agree with the chunker, or the budget stops meaning anything. The ONE
+ * chunker (`ingest_worker::chunk_text(text, 600)`) targets 600 tokens = 2 400
+ * characters, so a chunk IS about this long. Independent review measured what
+ * happened when this bound was 420 while the SELECTOR below costed the raw
+ * 2 400: a single relevant page of a structural note was selected, `omitted`
+ * reported 0 — nothing left out — and the model was handed 429 of its 2 102
+ * characters, with the answer it had been asked for ("35 kN/m2", in the table
+ * near the bottom) cut off behind an ellipsis. Atlas would then say the file
+ * does not state the floor capacity. Budgeting in one unit and emitting in
+ * another is how a bound becomes invisible; the selector now costs a line at
+ * what the caller will actually emit, and the caller emits exactly this.
+ */
+export const MAX_EXCERPT_LINE_CHARS = 2_400;
 
 function chunkLocator(chunk: AttachmentChunkWire): string {
   if (typeof chunk.pageNumber === 'number' && chunk.pageNumber > 0) {
@@ -44,7 +63,7 @@ export function selectAttachmentExcerpt(
   budgetChars: number
 ): AttachmentExcerpt {
   const list = Array.isArray(chunks) ? chunks : [];
-  if (list.length === 0) return { lines: [], shown: 0, omitted: 0 };
+  if (list.length === 0) return { lines: [], shown: 0, omitted: 0, clipped: 0 };
 
   const budget = Math.max(400, Math.floor(budgetChars));
   const matcher = String(focus ?? '').trim() ? buildTextMatcher(String(focus)) : null;
@@ -69,21 +88,28 @@ export function selectAttachmentExcerpt(
 
   const chosen: Array<{ chunk: AttachmentChunkWire; position: number }> = [];
   let used = 0;
+  let clipped = 0;
   for (const entry of pool) {
     if (!allowed(entry.score)) continue;
-    const text = String(entry.chunk.text ?? '');
-    if (text.length === 0) continue;
+    const raw = String(entry.chunk.text ?? '');
+    if (raw.length === 0) continue;
+    // Cost what the caller will EMIT, not what the extractor produced: a section
+    // longer than one line's bound is cut, and paying the full price for text
+    // nobody will see is what made the budget unspendable.
+    const text = raw.length > MAX_EXCERPT_LINE_CHARS ? raw.slice(0, MAX_EXCERPT_LINE_CHARS) : raw;
     const cost = chunkLocator(entry.chunk).length + text.length + 1;
     if (used + cost > budget) {
       if (chosen.length === 0) {
         // Always show one chunk, clipped, so a read never returns nothing.
         const room = Math.max(80, budget - chunkLocator(entry.chunk).length - 1);
         chosen.push({ chunk: { ...entry.chunk, text: text.slice(0, room) }, position: entry.position });
+        if (room < raw.length) clipped += 1;
         used += cost;
       }
       continue;
     }
-    chosen.push({ chunk: entry.chunk, position: entry.position });
+    if (text.length < raw.length) clipped += 1;
+    chosen.push({ chunk: { ...entry.chunk, text }, position: entry.position });
     used += cost;
   }
 
@@ -92,5 +118,5 @@ export function selectAttachmentExcerpt(
     locator: chunkLocator(chunk),
     text: String(chunk.text ?? ''),
   }));
-  return { lines, shown: chosen.length, omitted: Math.max(0, list.length - chosen.length) };
+  return { lines, shown: chosen.length, omitted: Math.max(0, list.length - chosen.length), clipped };
 }

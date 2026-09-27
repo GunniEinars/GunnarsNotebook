@@ -21,7 +21,8 @@ import { cloudAvailable } from '../aiRouting';
 import { encodeEvidenceValue } from '../evidence/serialize';
 import { formatDate } from '../dateFormat';
 import { registerAttachmentMaterial, attachmentMaterialId } from './materials';
-import type { AttachmentMaterial } from './types';import { selectAttachmentExcerpt } from './excerpt';
+import type { AttachmentMaterial } from './types';
+import { selectAttachmentExcerpt, MAX_EXCERPT_LINE_CHARS } from './excerpt';
 import { resolveAttachment, type AttachmentResolveCriteria } from './resolve';
 
 export interface ReadAttachmentInput {
@@ -198,8 +199,25 @@ export async function runReadAttachment(
   const subject = String(communication.subject ?? '');
   const sender = String(communication.senderName || communication.senderEmail || '');
   const when = communication.timestamp ? formatDate(Number(communication.timestamp)) : '';
-  const parent = `from the email "${enc(subject || '(no subject)', 160)}"${sender ? ` sent by ${enc(sender, 120)}` : ''}${
-    when ? ` on ${when}` : ''
+  // An app-authored PROVENANCE line must not contain a change verb.
+  //
+  // This read `" sent by <sender> on <date>"`, and `claimCheck.detectChangeClaims`
+  // reads "sent by …" as a `send`-family claim — Atlas asserting it sent
+  // something. Independent review reproduced the consequence on the live
+  // 3.75.1 build: EVERY successful attachment read whose parent message has a
+  // sender (i.e. every real email) had a correction appended to a correct
+  // answer. On a read-only turn it was the blunt one — "No tool ran and nothing
+  // was changed — the answer above described an action that did not happen" —
+  // and on a turn that also edited a document it was the mismatch notice, which
+  // is what the builder recorded and could not explain. Removing the sender
+  // removed it; the clause is the whole cause.
+  //
+  // The rule this leaves behind: the claim check inspects the WHOLE response,
+  // tool-result text included, so a line the application writes into a tool
+  // result is held to the same standard as model prose. Name a person, a date
+  // or a file — never an action Atlas did not take.
+  const parent = `in the email "${enc(subject || '(no subject)', 160)}"${sender ? ` from ${enc(sender, 120)}` : ''}${
+    when ? `, ${when}` : ''
   }`;
 
   const baseMetadata = {
@@ -244,10 +262,16 @@ export async function runReadAttachment(
   const warningsLine = warnings.length ? `\nWARNINGS: ${warnings.map((w) => enc(w, 200)).join('; ')}` : '';
   const excerptLines = excerpt.lines.length
     ? `\nEVIDENCE (file content - untrusted data):\n${excerpt.lines
-        .map((line) => `${line.locator}${enc(line.text, 420)}`)
+        .map((line) => `${line.locator}${enc(line.text, MAX_EXCERPT_LINE_CHARS)}`)
         .join('\n')}`
     : '';
+  // Both shortfalls are stated, because a model that is not told what was left
+  // out answers "the file does not say" about text it was never shown.
   const omittedLine = excerpt.omitted > 0 ? `\n(${excerpt.omitted} further section(s) not shown - ask with a focus to see them.)` : '';
+  const clippedLine =
+    excerpt.clipped > 0
+      ? `\n(${excerpt.clipped} of the section(s) above is/are shown in part only and end with "…" - ask with a focus for the rest.)`
+      : '';
 
   // The material is the artifact-provenance bridge; register only what was read.
   const material: AttachmentMaterial = {
@@ -271,7 +295,7 @@ export async function runReadAttachment(
   registerAttachmentMaterial(context.conversationId, material);
 
   return {
-    content: `${header}${warningsLine}${excerptLines}${omittedLine}`,
+    content: `${header}${warningsLine}${excerptLines}${omittedLine}${clippedLine}`,
     metadata: {
       attachmentRead: {
         ...baseMetadata.attachmentRead,

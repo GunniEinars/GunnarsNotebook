@@ -175,17 +175,20 @@ export function resolveAttachment(
 
   // STRICT: every supplied criterion matches (all its distinctive words).
   let candidates = all.filter((c) => supplied.every((f) => fieldMatches(c, f, criteria)));
+  let viaConsistency = false;
 
   // CONSISTENCY: a live model describes the file loosely — "the structural
   // engineer's latest attached PDF" became `subject: "structural engineer"`
   // (matching no subject) plus `filename: "PDF"` (matching the file). When the
   // strict pass finds nothing, a candidate consistent with ANY part of the
-  // description may still be the file the request meant — but only when
-  // EXACTLY ONE candidate is, or `latest` narrows to one. Several consistent
-  // candidates are asked about; none is refused with the list. The rule is the
-  // target-resolution one: resolve what is unambiguous; never pick among peers.
+  // description may still be the file the request meant — but ONLY when exactly
+  // one candidate is. Several consistent candidates are asked about (and
+  // `latest` is deliberately not allowed to break that tie — see below); none
+  // is refused with the list. The rule is the target-resolution one: resolve
+  // what is unambiguous; never pick among peers.
   if (candidates.length === 0 && supplied.length > 0) {
     candidates = all.filter((c) => supplied.some((f) => fieldMatches(c, f, criteria)));
+    viaConsistency = true;
   }
 
   if (candidates.length === 0) {
@@ -202,7 +205,17 @@ export function resolveAttachment(
     return a.attachmentIndex - b.attachmentIndex;
   };
 
-  if (criteria.latest && candidates.length > 1) {
+  // `latest` narrows a STRICT match, where every candidate satisfies everything
+  // the request said and only recency is left to choose by. It must NOT break a
+  // tie in the CONSISTENCY set: there each candidate FAILED at least one
+  // criterion, so picking the newest means dropping a constraint and then
+  // choosing by date. Asked for "the structural engineer's latest attached PDF"
+  // in a project whose newest PDF is the ARCHITECT's method statement, that
+  // resolved the architect's file and read it under the engineer's name, with
+  // provenance to match. This is `resolveWriteTarget`'s rule on the newest
+  // resolver: resolve what is unambiguous, ask about peers, never pick a
+  // fallback.
+  if (criteria.latest && candidates.length > 1 && !viaConsistency) {
     const newest = candidates.reduce((acc, c) => Math.max(acc, Number(c.communication.timestamp ?? 0)), 0);
     candidates = candidates.filter((c) => Number(c.communication.timestamp ?? 0) === newest);
   }
