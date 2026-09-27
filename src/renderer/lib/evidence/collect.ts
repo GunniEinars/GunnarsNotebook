@@ -30,6 +30,7 @@ import { isOpenRisk } from '../riskStatus';
 import { isAwaitingResponse, isOverdueRfi } from '../rfiStatus';
 import { isOpenDeliverable, isOverdueDeliverable } from '../registerStatus';
 import { isOpenLoop } from '../assistant/openLoops';
+import { encodeEvidenceValue } from './serialize';
 import { profileOf } from './profiles';
 import type {
   EvidenceCandidate,
@@ -329,11 +330,14 @@ function communicationCandidate(
   const hedgeExcerpt = hedged && excerpt && containsHedging(excerpt) ? hedgeCarrier(excerpt) : '';
   const bodyText = clip(hedgeQuote || hedgeExcerpt || analysis?.summary || excerpt, 300);
 
+  // The note is assembled HERE, so its untrusted parts (the row's label and
+  // the message's own quoted words) are encoded HERE; `[relation]` is the
+  // app's own vocabulary and stays a structural token. `selection.ts` renders
+  // the note verbatim — one owner encodes once (Phase 3C §54).
   const note = anchorFinding
-    ? ` about ${anchorFinding.entityLabel ?? anchorFinding.entityId} [${anchorFinding.relation ?? 'related'}]: "${clip(
-        anchorFinding.evidence,
-        160
-      )}"`
+    ? ` about ${encodeEvidenceValue(anchorFinding.entityLabel ?? anchorFinding.entityId, 120)} [${
+        anchorFinding.relation ?? 'related'
+      }]: "${encodeEvidenceValue(anchorFinding.evidence, 160)}"`
     : '';
 
   const timestamp = Number(communication.timestamp) || 0;

@@ -25,6 +25,7 @@
  */
 
 import { isCompletedTask } from '../taskStatus';
+import { encodeEvidenceValue } from './serialize';
 import { DEFAULT_SECTION_TITLES, profileOf } from './profiles';
 import { candidateLabel, type RankedEvidence } from './ranking';
 import type {
@@ -56,31 +57,24 @@ export interface SelectEvidenceInput {
   unavailable: string[];
 }
 
-function clip(value: unknown, max: number): string {
-  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
-
 /**
- * One field of a row, rendered into ONE line.
+ * One field of a row, rendered into ONE line of canonical evidence data.
  *
- * The whitespace collapse is not cosmetic. Every line of this bundle is a
- * structural unit: `## <title>` opens a section, `- ` opens a row, and
- * `## Could not be read` states that a source failed. A register field is
- * UNTRUSTED text — an email subject and a sender name arrive from outside the
- * organisation, and a task title can be written by a paste or by a model — so a
- * newline inside one forges bundle structure. An independent-review probe
- * produced three forged headings from one task title and one email subject,
- * including a fake "Could not be read" and a fake project preamble. `clip()`
- * already collapsed whitespace for the long fields; this is the same rule for
- * the short ones, and the bound stops one title taking a section's budget.
+ * The encoding lives in `serialize.ts` — the ONE contract (Phase 3C): every
+ * untrusted value is whitespace-collapsed (the Phase 3 rule) and structurally
+ * escaped, so a register field can never open a heading, forge an `[id:…]`
+ * marker, pass as an epistemic qualifier or emit a line break. The bound stops
+ * one title taking a section's budget, and it cuts only between complete
+ * escape chunks.
  */
 function label(value: unknown, fallback = '', max = 200): string {
-  const text = String(value ?? '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!text) return fallback;
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  const text = encodeEvidenceValue(value, max);
+  return text || fallback;
+}
+
+/** A body/excerpt field — same encoding, its own bound. */
+function clip(value: unknown, max: number): string {
+  return encodeEvidenceValue(value, max);
 }
 
 /** ISO day for the MODEL — machine-readable, sortable, unambiguous. */
@@ -89,7 +83,7 @@ function dateOf(value: unknown): string {
     const d = new Date(value);
     if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
   }
-  if (typeof value === 'string' && value.trim()) return value.trim().slice(0, 32);
+  if (typeof value === 'string' && value.trim()) return encodeEvidenceValue(value, 32);
   return '';
 }
 
@@ -175,7 +169,9 @@ export function renderEvidenceLine(candidate: RankedEvidence): string {
     case 'material':
       return `- ${clip(candidate.text, 240)} ${id}`;
     default:
-      return `- ${candidateLabel(candidate)} ${id}`;
+      // An unrecognised source type must never bypass the contract: its label
+      // is encoded exactly like every known type's fields (Phase 3C §67).
+      return `- ${encodeEvidenceValue(candidateLabel(candidate), 200)} ${id}`;
   }
 }
 
@@ -498,6 +494,17 @@ export function selectEvidence(input: SelectEvidenceInput): EvidenceBundle {
   // selected is recorded in the diagnostics only — it is a register with nothing
   // to say about this request, and claiming the budget ran out is a false
   // statement in a live prompt (see `omittedMarker`).
+  //
+  // Phase 3C records a pre-existing budget property here and does NOT change
+  // it: these statements are not priced by `planAdmission`, so a tight bundle
+  // can render ~100 characters past its declared budget when statements are
+  // emitted (measured: 1,007/900 focused, 1,180/900 competitive). Pricing them
+  // — by reserving room in `admit()` or by gate-dropping the statements —
+  // breaks Phase 3's must-include contract (`t-krones` fell out of its own
+  // binding-budget scenario) and §10's "the bundle says so", so both were tried
+  // and reverted. What Phase 3C DOES guarantee (its §29) is that the plan
+  // prices the FINAL encoded line: encoding can never push an admitted row past
+  // the budget it was admitted under.
   for (const type of order) {
     const totalOfType = ranked.filter((c) => c.sourceType === type).length;
     const shown = admitted.get(type)?.length ?? 0;

@@ -29,6 +29,7 @@
 
 import { tauriAdapter } from '../tauriAdapter';
 import { buildEvidenceBundle } from '../evidence';
+import { encodeEvidenceValue } from '../evidence/serialize';
 import type { EvidenceDiagnostics, EvidenceTarget } from '../evidence/types';
 import type { SourceManifestEntry } from './service';
 
@@ -74,14 +75,19 @@ export interface ArtifactContextInput {
 export const CLOUD_CONTEXT_CHARS = 9000;
 export const LOCAL_CONTEXT_CHARS = 1500;
 
+/**
+ * Preamble values are untrusted text (a project name, a profile note) — they
+ * go through the ONE encoding contract (`evidence/serialize.ts`), so they can
+ * never open a heading or forge the preamble's own labels. The `[id:…]` on the
+ * Project line stays application-emitted.
+ */
 function label(value: unknown, fallback = ''): string {
-  const text = String(value ?? '').trim();
+  const text = encodeEvidenceValue(value, 200);
   return text || fallback;
 }
 
 function clip(value: unknown, max: number): string {
-  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  return encodeEvidenceValue(value, max);
 }
 
 async function safeInvoke<T>(command: string, args: Record<string, unknown>): Promise<T | null> {
