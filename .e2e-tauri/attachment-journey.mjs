@@ -248,6 +248,13 @@ async function startSession() {
         ...process.env,
         GUNNARS_DB_PATH: TEMP_DB,
         GNN_LLAMA_BASE_URL: FAKE_MODEL_BASE,
+        // This journey tests the PHASE 4 document paths. Phase 3.77's visual
+        // reader would otherwise reach the machine's real Ollama for any page
+        // the native extractor calls empty (a 3-minute CPU read per page), so
+        // the vision endpoint is deliberately unreachable here — the document
+        // evidence must stand on its own, and `.e2e-tauri/visual-journey.mjs`
+        // owns the visual acceptance.
+        GNN_VISION_BASE_URL: 'http://127.0.0.1:9',
         // The ONLY test seam: the Rust command passes it to the acquisition
         // script, whose fixture mode copies bytes instead of touching COM.
         GNN_ATTACHMENT_FIXTURE: FIXTURE_JSON,
@@ -581,13 +588,20 @@ async function main() {
     reqs = await fakeRequests();
     capture('S6', reqs);
     text = requestText(reqs, 0);
-    check('S6-scan', text.includes('scanned or image-based'), 'a scanned PDF reports text-unavailable');
-    // Scope the honesty check to the request that CARRIES the failed read —
-    // earlier turns' successful excerpts are legitimately in the history.
-    const scanRequests = reqs.filter((r) => JSON.stringify(r.body).includes('scanned or image-based'));
+    // Phase 3.77 refined the sentence: a scanned PDF now names the REAL cause
+    // ("this source needs visual reading …"), and with the vision endpoint
+    // deliberately unreachable here it reports that. The contract is that it
+    // says honestly it could not read the file.
+    const failedReadRequests = reqs.filter((r) => JSON.stringify(r.body).includes('could not read it'));
+    check('S6-scan', failedReadRequests.length > 0, 'a scanned PDF reports honestly that it could not be read');
+    // Scope the honesty check to the FAILED READ's own tool result — earlier
+    // turns' successful excerpts are legitimately in the history.
+    const lastBody = JSON.stringify(reqs[reqs.length - 1]?.body ?? {});
+    const marker = lastBody.indexOf('could not read it');
+    const failedSeg = marker >= 0 ? lastBody.slice(marker, marker + 2000) : '';
     check(
       'S6-nofake',
-      scanRequests.length > 0 && !scanRequests.some((r) => JSON.stringify(r.body).includes('EVIDENCE (file content')),
+      marker >= 0 && !failedSeg.includes('EVIDENCE (file content'),
       'the failed read carries no fabricated content section'
     );
 

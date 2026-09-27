@@ -46,8 +46,20 @@ export interface AttachmentExcerpt {
 export const MAX_EXCERPT_LINE_CHARS = 2_400;
 
 function chunkLocator(chunk: AttachmentChunkWire): string {
+  // Phase 3.77: the modality is APP vocabulary, added beside the page so the
+  // model can tell a parser's own text from a visual transcription — without
+  // it, a recovered page reads exactly like native extraction.
+  const modalityTag =
+    chunk.modality === 'vision_transcription'
+      ? ' · visual transcription'
+      : chunk.modality === 'visual_observation'
+        ? ' · visual observation'
+        : '';
   if (typeof chunk.pageNumber === 'number' && chunk.pageNumber > 0) {
-    return `[page ${chunk.pageNumber}] `;
+    return `[page ${chunk.pageNumber}${modalityTag}] `;
+  }
+  if (modalityTag) {
+    return `[${modalityTag.slice(3)}] `;
   }
   if (chunk.sectionTitle) {
     // A DOCX heading is FILE CONTENT: the locator must not let it forge

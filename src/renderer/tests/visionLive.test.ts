@@ -52,11 +52,39 @@ function record(arm: string, ms: number, outcome: { text: string; observations: 
   }
 }
 
+/**
+ * The reader's transport is the Rust `vision_read` command (a renderer fetch
+ * cannot reach a default Ollama — its CORS middleware refuses the WebView
+ * origin; the live JOURNEY proves the Rust socket, this arm proves the READER
+ * against a real model). jsdom has no Tauri IPC, so this mock performs the
+ * SAME request the command performs — one user message, `stream:false`,
+ * `think:false` for qwen3, bounded output — directly against the configured
+ * endpoint. Keeping the body identical is deliberate: if the command's shape
+ * changes, this mirror must be updated with it.
+ */
 vi.mock('../lib/ipc', () => ({
   ipc: {
     vision: {
-      // Production default (the real local Ollama endpoint) — no test seam.
-      backendInfo: async () => ({ baseUrl: 'http://127.0.0.1:11434', provider: 'ollama' }),
+      backendInfo: async () => ({ baseUrl: 'http://127.0.0.1:11434', provider: 'ollama', available: true }),
+      read: async (args: { imageBase64: string; prompt: string; model: string }) => {
+        const body: Record<string, unknown> = {
+          model: args.model,
+          messages: [{ role: 'user', content: args.prompt, images: [args.imageBase64] }],
+          stream: false,
+          keep_alive: '5m',
+          options: { temperature: 0.1, num_predict: 2000 },
+        };
+        if (/^(qwen3|gemma4)/i.test(args.model)) body.think = false;
+        const response = await fetch('http://127.0.0.1:11434/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(300_000),
+        });
+        if (!response.ok) throw new Error(`vision_http: HTTP ${response.status}`);
+        const parsed = (await response.json()) as { message?: { content?: string } };
+        return { content: String(parsed?.message?.content ?? '') };
+      },
     },
   },
 }));

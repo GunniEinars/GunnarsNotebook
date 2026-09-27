@@ -41,6 +41,8 @@ export interface VisualPipelineDeps {
   renderPages?: (base64: string, pages: number[]) => Promise<RenderPdfResult>;
   normalizeImage?: (base64: string) => Promise<{ imageBase64: string; width: number; height: number }>;
   read?: (input: ReaderInput) => Promise<ReaderOutcome>;
+  /** Clock for the operation time budget (injectable for tests). */
+  now?: () => number;
 }
 
 function emptyMetrics(): VisualReadMetrics {
@@ -69,6 +71,7 @@ export async function runVisualRead(
   const renderPages = deps.renderPages ?? renderPdfPages;
   const normalizeImage = deps.normalizeImage ?? normalizeImageForVision;
   const read = deps.read ?? readVisualSource;
+  const now = deps.now ?? (() => Date.now());
 
   const metrics = emptyMetrics();
   const warnings: string[] = [];
@@ -124,7 +127,7 @@ export async function runVisualRead(
   }
 
   // ── Render or normalise exactly the pages that will be read ──────────────
-  const renderStarted = Date.now();
+  const renderStarted = now();
   const rendered = new Map<number, string>();
   if (isImage) {
     try {
@@ -132,7 +135,7 @@ export async function runVisualRead(
       rendered.set(1, normalized.imageBase64);
       metrics.pagesRendered = 1;
     } catch (error) {
-      metrics.renderMs = Date.now() - renderStarted;
+      metrics.renderMs = now() - renderStarted;
       return {
         attempted: true,
         status: 'text_unavailable',
@@ -158,17 +161,42 @@ export async function runVisualRead(
     }
     metrics.pagesRendered = result.pages.length;
   }
-  metrics.renderMs = Date.now() - renderStarted;
+  metrics.renderMs = now() - renderStarted;
 
   // ── Read the rendered pages, in document order, one at a time ────────────
   const requiredSet = new Set(required);
-  const visionStarted = Date.now();
+  const visionStarted = now();
+  const operationStarted = visionStarted;
+  let budgetStopped = false;
+  let fatalBackendCode: string | undefined;
   for (const pageNumber of toRead) {
     const image = rendered.get(pageNumber);
     if (!image) continue; // render failed; already marked
     const page = assessmentOf(pageNumber);
     const supplementary = !requiredSet.has(pageNumber);
     const mode = request.kind === 'image' || supplementary ? 'observe' : 'transcribe';
+    if (!budgetStopped && now() - operationStarted > VISUAL_LIMITS.maxOperationMs) {
+      // The whole-operation budget (§184): a slow CPU vision model must not be
+      // allowed to run for an hour. Everything not read yet is deferred by
+      // name, the document is partial, and the warning says what to do next.
+      budgetStopped = true;
+      warnings.push(
+        `the visual reading time budget was reached; page(s) ${[
+          toRead.filter((p) => {
+            const a = assessmentOf(p);
+            return a && (a.quality === 'visual_required' || a.quality === 'native_suspicious');
+          }).join(', '),
+        ].join('')} were not read - ask for a specific page range to continue`
+      );
+    }
+    if (budgetStopped) {
+      if (page && (page.quality === 'visual_required' || page.quality === 'native_suspicious')) {
+        page.quality = 'unreadable';
+        page.reason = 'time_budget';
+        metrics.pagesSkipped += 1;
+      }
+      continue;
+    }
     if (metrics.calls >= VISUAL_LIMITS.maxCallsPerOperation) {
       if (page && page.quality !== 'unreadable') {
         page.quality = 'unreadable';
@@ -206,7 +234,12 @@ export async function runVisualRead(
         page.quality = 'unreadable';
         page.reason = code;
       }
-      if (!warnings.some((w) => w.includes('could not be read visually'))) {
+      if (code === 'vision_unavailable' || code === 'vision_timeout') {
+        // Remember WHY the backend stopped: the status below must name the
+        // outage, not report a document as merely unreadable.
+        fatalBackendCode = code;
+        warnings.push('the vision reader stopped answering during this operation');
+      } else if (!warnings.some((w) => w.includes('could not be read visually'))) {
         warnings.push(
           request.kind === 'image'
             ? 'the image could not be read visually'
@@ -226,7 +259,7 @@ export async function runVisualRead(
       }
     }
   }
-  metrics.visionMs = Date.now() - visionStarted;
+  metrics.visionMs = now() - visionStarted;
 
   for (const page of assessments) {
     if (page.quality === 'visual_required' || page.quality === 'native_suspicious') {
@@ -252,8 +285,10 @@ export async function runVisualRead(
     reason = `${unreadable} page(s) that needed visual reading could not be read`;
   } else if (recovered === 0 && unreadable > 0) {
     status = 'text_unavailable';
-    reasonCode = 'visual_unreadable';
-    reason = 'no page that needed visual reading could be read';
+    reasonCode = fatalBackendCode ?? 'visual_unreadable';
+    reason = fatalBackendCode
+      ? 'the vision reader stopped answering mid-operation'
+      : 'no page that needed visual reading could be read';
   } else {
     // Only supplementary pages were inspected and all succeeded.
     status = 'not_required';

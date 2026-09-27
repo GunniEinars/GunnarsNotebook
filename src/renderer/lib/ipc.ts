@@ -400,10 +400,22 @@ export const ipc = {
    * Phase 3.77 — the visual reader's backend. The app owns which server answers
    * visual reads; production is the configured local Ollama endpoint and
    * `GNN_VISION_BASE_URL` is the test seam (`vision_backend_info`).
+   *
+   * The TRANSPORT is Rust, not the renderer: the WebView origin
+   * (`http://tauri.localhost`) is refused by a default Ollama (CORS 403,
+   * measured), so a renderer fetch can never reach it. Prompts and schema stay
+   * in `lib/vision/reader.ts`; `read` is a transport with a model and a prompt.
    */
   vision: {
-    backendInfo: <T = { baseUrl: string; provider: string }>() =>
-      tauriAdapter.invoke<T>('vision_backend_info'),
+    backendInfo: <T = { baseUrl: string; provider: string; available: boolean; reasonCode?: string; reason?: string }>(
+      model?: string
+    ) => tauriAdapter.invoke<T>('vision_backend_info', { model }),
+    read: (args: { imageBase64: string; prompt: string; model: string }) =>
+      tauriAdapter.invoke<{ content: string }>('vision_read', {
+        imageBase64: args.imageBase64,
+        prompt: args.prompt,
+        model: args.model,
+      }),
   },
 
   /**

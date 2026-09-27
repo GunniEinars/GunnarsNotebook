@@ -123,8 +123,20 @@ export const VISUAL_LIMITS = {
   maxUncertainItems: 10,
   /** Bytes of raw model output accepted before parsing. */
   maxRawOutputChars: 60_000,
-  /** Reader call timeout. */
-  visionTimeoutMs: 180_000,
+  /**
+   * Reader call timeout. MEASURED on the target machine (CPU, no GPU):
+   * qwen3-vl:4b-instruct transcribes a full A4 fixture page in ~178 s with
+   * `think: false`; a 180 s cap cut the same page off mid-transcription. The
+   * bound is per CALL and still finite — a dense page cannot run forever, and
+   * `maxOperationMs` bounds the whole operation.
+   */
+  visionTimeoutMs: 300_000,
+  /**
+   * Whole-operation budget. Twelve dense pages at ~3 min each would be an
+   * hour; after this the remaining pages are marked unreadable (`time_budget`)
+   * and the document is partial — deferred honestly, never silently.
+   */
+  maxOperationMs: 600_000,
   /** Health-probe timeout. */
   probeTimeoutMs: 4_000,
 } as const;

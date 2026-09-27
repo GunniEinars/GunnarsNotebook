@@ -47,7 +47,7 @@ import { runSkill, getSkill, renderSkillResult } from './skills';
 import { DATA_CHANGED_EVENT } from './constants';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { recordListing, recordCreated } from './workingSet';
-import { runReadAttachment } from './attachments/read';
+import { runReadAttachment, modalitySummary } from './attachments/read';
 import { getProjectAttachmentMaterials } from './attachments/materials';
 import { encodeEvidenceValue } from './evidence/serialize';
 import { normalizeTaskStatus } from './taskStatus';
@@ -832,6 +832,19 @@ function manifestFor(
   const attachmentConversationId = String((context as any)?.sessionId ?? '');
   if (attachmentConversationId) {
     for (const material of getProjectAttachmentMaterials(attachmentConversationId, projectId)) {
+      // Phase 3.77: the locator names the pages whose evidence the revision may
+      // claim and HOW they were read — `native_text`, `vision_transcription`,
+      // `visual_observation` or `mixed` — derived from the material's own
+      // chunks. App-derived; the model never writes these.
+      const chunks = Array.isArray(material.chunks) ? material.chunks : [];
+      const pageNumbers = [
+        ...new Set(
+          chunks
+            .map((chunk) => Number(chunk?.pageNumber))
+            .filter((page) => Number.isFinite(page) && page > 0)
+        ),
+      ].sort((a, b) => a - b);
+      const modality = chunks.length ? modalitySummary(chunks) : '';
       add({
         sourceType: 'communication',
         sourceId: material.communicationId,
@@ -845,6 +858,8 @@ function manifestFor(
           ...(material.sizeBytes > 0 ? { sizeBytes: material.sizeBytes } : {}),
           ...(material.contentSha256 ? { contentSha256: material.contentSha256 } : {}),
           ...(material.pageCount ? { pages: material.pageCount } : {}),
+          ...(pageNumbers.length ? { pageNumbers } : {}),
+          ...(modality ? { modality } : {}),
         },
       });
     }

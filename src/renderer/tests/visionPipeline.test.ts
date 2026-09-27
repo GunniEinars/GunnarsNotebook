@@ -41,17 +41,18 @@ function makeDeps(overrides: Partial<VisualPipelineDeps> = {}): {
 } {
   const renderCalls: number[][] = [];
   const readCalls: Array<{ mode: string; page: number }> = [];
-  let renderCounter = 0;
   let readCounter = 0;
   const deps: VisualPipelineDeps = {
     probe: async () => valid,
     renderPages: async (_base64, pages) => {
       renderCalls.push([...pages]);
       return {
-        pages: pages.map((pageNumber) => {
-          renderCounter += 1;
-          return { pageNumber, imageBase64: `page-${pageNumber}`, width: 100, height: 100 };
-        }),
+        pages: pages.map((pageNumber) => ({
+          pageNumber,
+          imageBase64: `page-${pageNumber}`,
+          width: 100,
+          height: 100,
+        })),
         failures: [],
       };
     },
@@ -228,6 +229,42 @@ describe('failures — isolated, honest, and never destructive to good evidence'
     expect(result.status).toBe('text_unavailable');
     expect(result.reasonCode).toBe('vision_unavailable');
     expect(result.pages[0]).toMatchObject({ quality: 'unreadable', reason: 'vision_unavailable' });
+  });
+
+  it('the operation TIME budget stops reading and defers the rest by name', async () => {
+    let clock = 0;
+    let calls = 0;
+    const { deps } = makeDeps({
+      now: () => clock,
+      read: async () => {
+        calls += 1;
+        clock += VISUAL_LIMITS.maxOperationMs + 1; // first page consumed the whole budget
+        return {
+          text: 'first page text',
+          observations: [],
+          uncertain: [],
+          hasVisibleText: true,
+          rawChars: 15,
+          repaired: false,
+        };
+      },
+    });
+    const result = await runVisualRead(
+      {
+        kind: 'pdf',
+        contentBase64: 'pdf',
+        fileName: 'slow.pdf',
+        pageCount: 3,
+        pageStats: [empty(1), empty(2), empty(3)],
+        visualIntent: false,
+      },
+      deps
+    );
+    expect(calls).toBe(1);
+    expect(result.status).toBe('partial');
+    expect(result.pages.filter((p) => p.reason === 'time_budget')).toHaveLength(2);
+    expect(result.warnings.join(' ')).toContain('time budget');
+    expect(result.warnings.join(' ')).toContain('page');
   });
 
   it('the page budget defers the rest and says so — never a silent truncation', async () => {

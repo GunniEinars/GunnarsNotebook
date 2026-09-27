@@ -1818,14 +1818,151 @@ pub fn outlook_read_attachment(
 /// (the `GNN_LLAMA_BASE_URL` / `GNN_ATTACHMENT_FIXTURE` pattern) so the native
 /// harness can point the reader at a deterministic fixture backend without
 /// touching the machine's real Ollama. The model NAME is owned by the renderer's
-/// configuration (`MODELS.vision`) and is deliberately not returned here.
+/// configuration (`MODELS.vision`) and is passed in for the availability probe.
+///
+/// MEASURED, and the reason this probe lives in Rust: the WebView's origin is
+/// `http://tauri.localhost`, and a DEFAULT Ollama refuses that origin (403,
+/// reproduced against this machine) — a renderer `fetch` to `/api/tags` fails
+/// as "Failed to fetch" while the same request from Rust or PowerShell answers
+/// 200. Availability therefore cannot be probed from the renderer at all; the
+/// probe belongs beside the transport, which is Rust too.
 #[command]
-pub fn vision_backend_info() -> Result<serde_json::Value, String> {
-    let base = std::env::var("GNN_VISION_BASE_URL")
+pub async fn vision_backend_info(model: Option<String>) -> Result<serde_json::Value, String> {
+    let base = vision_base_url();
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(4))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return Ok(serde_json::json!({
+                "baseUrl": base, "provider": "ollama",
+                "available": false, "reasonCode": "vision_unavailable",
+                "reason": format!("the vision reader could not be probed ({})", e),
+            }))
+        }
+    };
+    let probe = client.get(format!("{}/api/tags", base)).send().await;
+    let (available, reason_code, reason) = match probe {
+        Ok(response) if response.status().is_success() => {
+            let wanted = model.unwrap_or_default();
+            let body: serde_json::Value = response.json().await.unwrap_or(serde_json::json!({}));
+            let names: Vec<String> = body
+                .get("models")
+                .and_then(|m| m.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|m| m.get("name").and_then(|n| n.as_str()))
+                        .map(|s| s.to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let family = wanted.split(':').next().unwrap_or("").to_string();
+            let found = wanted.is_empty()
+                || names.iter().any(|n| n == &wanted || n.split(':').next().unwrap_or("") == family);
+            if found {
+                (true, "".to_string(), "".to_string())
+            } else {
+                (
+                    false,
+                    "vision_model_missing".to_string(),
+                    format!("the configured vision model ({}) is not installed", wanted),
+                )
+            }
+        }
+        Ok(response) => (
+            false,
+            "vision_unavailable".to_string(),
+            format!("the vision server answered HTTP {}", response.status().as_u16()),
+        ),
+        Err(e) => (
+            false,
+            "vision_unavailable".to_string(),
+            format!("the vision server could not be reached ({})", e),
+        ),
+    };
+    Ok(serde_json::json!({
+        "baseUrl": base, "provider": "ollama",
+        "available": available,
+        "reasonCode": reason_code,
+        "reason": reason,
+    }))
+}
+
+/// The ONE visual reader transport (Phase 3.77).
+///
+/// Prompts, schema, bounds and repairs stay in the renderer (`lib/vision/`);
+/// this command is a transport with a model name and nothing else. It exists
+/// because the WebView origin cannot reach a default Ollama (CORS 403, see
+/// `vision_backend_info`) — the same reason `ingest_worker` has always called
+/// Ollama from Rust. The request shape mirrors the measured-working path: one
+/// user message carrying the image, non-streaming, `think: false` for the
+/// qwen3/gemma4 family (the repo rule — a think block on a CPU vision call is
+/// minutes of latency), and a bounded output.
+#[command]
+pub async fn vision_read(
+    image_base64: String,
+    prompt: String,
+    model: String,
+) -> Result<serde_json::Value, String> {
+    let base = vision_base_url();
+    let mut request_body = serde_json::json!({
+        "model": model,
+        "messages": [{
+            "role": "user",
+            "content": prompt,
+            "images": [image_base64],
+        }],
+        "stream": false,
+        "keep_alive": "5m",
+        "options": { "temperature": 0.1, "num_predict": 2000 },
+    });
+    let family = model.to_lowercase();
+    if family.starts_with("qwen3") || family.starts_with("gemma4") {
+        request_body["think"] = serde_json::Value::Bool(false);
+    }
+
+    let client = crate::ollama_client::get_http_client();
+    let response = client
+        .post(format!("{}/api/chat", base))
+        .json(&request_body)
+        .send()
+        .await
+        .map_err(|e| {
+            if e.is_timeout() {
+                format!("vision_timeout: {}", e)
+            } else {
+                format!("vision_unavailable: {}", e)
+            }
+        })?;
+
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!(
+            "vision_http: HTTP {} {}",
+            status.as_u16(),
+            crate::text::truncate_chars(&body, 200)
+        ));
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|e| format!("vision_error: unreadable vision response ({})", e))?;
+    let content = parsed
+        .get("message")
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .unwrap_or("")
+        .to_string();
+    Ok(serde_json::json!({ "content": content }))
+}
+
+/// The backend URL for visual reads: the production constant, or the
+/// `GNN_VISION_BASE_URL` test seam.
+fn vision_base_url() -> String {
+    std::env::var("GNN_VISION_BASE_URL")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| crate::ollama_client::OLLAMA_BASE_URL.to_string());
-    Ok(serde_json::json!({ "baseUrl": base, "provider": "ollama" }))
+        .unwrap_or_else(|| crate::ollama_client::OLLAMA_BASE_URL.to_string())
 }
 
 // ============================================================================
@@ -2124,6 +2261,145 @@ mod tests {
         let outcome = extract_attachment(&inside, "png");
         assert_eq!(outcome.status, "text_unavailable");
         assert!(outcome.image_ok);
+    }
+
+    /// A minimal one-request HTTP stub: answers with `response_json` and keeps
+    /// the raw request text. The vision transport is tested against a real
+    /// socket so the REQUEST SHAPE (the part a fake client could agree with
+    /// wrongly) is what is asserted.
+    fn spawn_http_stub(response_json: String) -> (u16, std::sync::Arc<std::sync::Mutex<String>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind stub");
+        let port = listener.local_addr().unwrap().port();
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let sink = captured.clone();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf: Vec<u8> = Vec::new();
+                let mut tmp = [0u8; 8192];
+                // Read headers, then exactly Content-Length bytes.
+                let mut content_length: Option<usize> = None;
+                loop {
+                    match stream.read(&mut tmp) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            buf.extend_from_slice(&tmp[..n]);
+                            if content_length.is_none() {
+                                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                    let headers = String::from_utf8_lossy(&buf[..pos]).to_lowercase();
+                                    content_length = headers
+                                        .lines()
+                                        .find_map(|l| l.strip_prefix("content-length:"))
+                                        .and_then(|v| v.trim().parse::<usize>().ok());
+                                    let header_end = pos + 4;
+                                    if let Some(len) = content_length {
+                                        while buf.len() < header_end + len {
+                                            match stream.read(&mut tmp) {
+                                                Ok(0) => break,
+                                                Ok(m) => buf.extend_from_slice(&tmp[..m]),
+                                                Err(_) => break,
+                                            }
+                                        }
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                *sink.lock().unwrap() = String::from_utf8_lossy(&buf).to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    response_json.len(),
+                    response_json
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (port, captured)
+    }
+
+    #[test]
+    fn vision_read_posts_the_measured_request_shape() {
+        let (port, captured) = spawn_http_stub(
+            serde_json::json!({ "message": { "role": "assistant", "content": "{\"text\":\"ok\"}" } })
+                .to_string(),
+        );
+        std::env::set_var("GNN_VISION_BASE_URL", format!("http://127.0.0.1:{}", port));
+        let result = tauri::async_runtime::block_on(vision_read(
+            "AAA".to_string(),
+            "transcribe".to_string(),
+            "qwen3-vl:4b-instruct".to_string(),
+        ))
+        .expect("the stub answers");
+        std::env::remove_var("GNN_VISION_BASE_URL");
+
+        assert_eq!(result["content"], "{\"text\":\"ok\"}");
+        let request = captured.lock().unwrap().clone();
+        assert!(request.contains("\"stream\":false"), "{}", request);
+        assert!(request.contains("\"images\":[\"AAA\"]"), "{}", request);
+        assert!(request.contains("\"think\":false"), "qwen3 must not think on a vision call");
+        assert!(request.contains("\"num_predict\":2000"), "{}", request);
+        assert!(request.contains("POST /api/chat"), "{}", request);
+    }
+
+    #[test]
+    fn vision_read_does_not_send_think_for_a_non_qwen_model() {
+        let (port, captured) = spawn_http_stub(
+            serde_json::json!({ "message": { "content": "x" } }).to_string(),
+        );
+        std::env::set_var("GNN_VISION_BASE_URL", format!("http://127.0.0.1:{}", port));
+        let _ = tauri::async_runtime::block_on(vision_read(
+            "A".to_string(),
+            "p".to_string(),
+            "llava:latest".to_string(),
+        ));
+        std::env::remove_var("GNN_VISION_BASE_URL");
+        assert!(!captured.lock().unwrap().contains("\"think\""));
+    }
+
+    #[test]
+    fn vision_read_names_its_failure_codes() {
+        // A dead port is a transport failure, never a silent empty answer.
+        std::env::set_var("GNN_VISION_BASE_URL", "http://127.0.0.1:9");
+        let err = tauri::async_runtime::block_on(vision_read(
+            "A".to_string(),
+            "p".to_string(),
+            "qwen3-vl:4b-instruct".to_string(),
+        ))
+        .expect_err("dead port");
+        std::env::remove_var("GNN_VISION_BASE_URL");
+        assert!(err.starts_with("vision_unavailable:"), "{}", err);
+    }
+
+    #[test]
+    fn vision_backend_info_probes_model_presence() {
+        let (port, _) = spawn_http_stub(
+            serde_json::json!({ "models": [{ "name": "qwen3-vl:4b-instruct" }] }).to_string(),
+        );
+        std::env::set_var("GNN_VISION_BASE_URL", format!("http://127.0.0.1:{}", port));
+        let ok = tauri::async_runtime::block_on(vision_backend_info(Some(
+            "qwen3-vl:4b-instruct".to_string(),
+        )))
+        .expect("probe answers");
+        std::env::remove_var("GNN_VISION_BASE_URL");
+        assert_eq!(ok["available"], true);
+
+        let (port2, _) = spawn_http_stub(serde_json::json!({ "models": [] }).to_string());
+        std::env::set_var("GNN_VISION_BASE_URL", format!("http://127.0.0.1:{}", port2));
+        let missing =
+            tauri::async_runtime::block_on(vision_backend_info(Some("qwen3-vl:4b-instruct".to_string())))
+                .expect("probe answers");
+        std::env::remove_var("GNN_VISION_BASE_URL");
+        assert_eq!(missing["available"], false);
+        assert_eq!(missing["reasonCode"], "vision_model_missing");
+
+        std::env::set_var("GNN_VISION_BASE_URL", "http://127.0.0.1:9");
+        let dead = tauri::async_runtime::block_on(vision_backend_info(None)).expect("probe answers");
+        std::env::remove_var("GNN_VISION_BASE_URL");
+        assert_eq!(dead["available"], false);
+        assert_eq!(dead["reasonCode"], "vision_unavailable");
     }
 
     /// The content-inclusion rule: only on request, only visual formats, only

@@ -13,15 +13,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { VISUAL_LIMITS } from '../lib/vision/types';
 
-const analyzeImage = vi.fn();
-
-vi.mock('../lib/ollamaService', () => ({
-  ollamaService: { analyzeImage: (...args: any[]) => analyzeImage(...args) },
-}));
+// The TRANSPORT is the Rust `vision_read` command; the test boundary is that
+// one IPC call. Prompt construction, schema reading, bounding and repair are
+// all production code below it.
+const readMock = vi.fn();
 
 vi.mock('../lib/ipc', () => ({
   ipc: {
-    vision: { backendInfo: async () => ({ baseUrl: 'http://vision.test', provider: 'ollama' }) },
+    vision: {
+      backendInfo: async () => ({ baseUrl: 'http://vision.test', provider: 'ollama', available: true }),
+      read: (args: any) => readMock(args).then((content: string) => ({ content })),
+    },
   },
 }));
 
@@ -35,7 +37,7 @@ async function load() {
 }
 
 beforeEach(() => {
-  analyzeImage.mockReset();
+  readMock.mockReset();
 });
 
 describe('schema reading — tolerant about shape, strict about content', () => {
@@ -115,88 +117,152 @@ describe('bounds — clamped at item boundaries, never mid-codepoint', () => {
 
 describe('readVisualSource — one call, one repair, every failure named', () => {
   it('a clean JSON answer is parsed and returned', async () => {
-    analyzeImage.mockResolvedValue(json({ text: 'Krones fyllivél', observations: ['pipe near wall'], uncertain: [] }));
+    readMock.mockResolvedValue(json({ text: 'Krones fyllivél', observations: ['pipe near wall'], uncertain: [] }));
     const { readVisualSource } = await load();
     const outcome = await readVisualSource({ imageBase64: 'AAAA', mode: 'transcribe' });
     expect(outcome.text).toBe('Krones fyllivél');
     expect(outcome.observations).toEqual(['pipe near wall']);
     expect(outcome.repaired).toBe(false);
-    expect(analyzeImage).toHaveBeenCalledTimes(1);
+    expect(readMock).toHaveBeenCalledTimes(1);
   });
 
   it('reads a fenced block and an object embedded in prose', async () => {
-    analyzeImage.mockResolvedValue('Here you go:\n```json\n{"text":"gólf","observations":[],"uncertain":[]}\n```');
+    readMock.mockResolvedValue('Here you go:\n```json\n{"text":"gólf","observations":[],"uncertain":[]}\n```');
     const { readVisualSource } = await load();
     expect((await readVisualSource({ imageBase64: 'A', mode: 'transcribe' })).text).toBe('gólf');
 
-    analyzeImage.mockResolvedValue('The extraction: {"text":"gólfið"} — done.');
+    readMock.mockResolvedValue('The extraction: {"text":"gólfið"} — done.');
     const second = await readVisualSource({ imageBase64: 'A', mode: 'transcribe' });
     expect(second.text).toBe('gólfið');
   });
 
   it('malformed output triggers EXACTLY ONE structural repair call', async () => {
-    analyzeImage
-      .mockResolvedValueOnce('I could not produce JSON, sorry.')
-      .mockResolvedValueOnce(json({ text: 'recovered', observations: [], uncertain: [] }));
+    readMock
+      .mockResolvedValueOnce('The extraction reads: gólfþol 35 kN/m2 — I could not format JSON.')
+      .mockResolvedValueOnce(json({ text: 'gólfþol 35 kN/m2', observations: [], uncertain: [] }));
     const { readVisualSource } = await load();
     const outcome = await readVisualSource({ imageBase64: 'A', mode: 'observe' });
-    expect(analyzeImage).toHaveBeenCalledTimes(2);
+    expect(readMock).toHaveBeenCalledTimes(2);
     expect(outcome.repaired).toBe(true);
-    expect(outcome.text).toBe('recovered');
-    // The repair prompt forbids content changes, and it carries the previous
-    // extraction as DATA.
-    const repairPrompt = String(analyzeImage.mock.calls[1][1]);
+    expect(outcome.text).toBe('gólfþol 35 kN/m2');
+    // The repair prompt forbids content changes AND re-reading the image, and
+    // it carries the previous extraction as DATA.
+    const repairPrompt = String(readMock.mock.calls[1][0].prompt);
     expect(repairPrompt).toContain('do not add, remove, translate or summarise');
-    expect(repairPrompt).toContain('I could not produce JSON, sorry.');
+    expect(repairPrompt).toContain('may NOT read the image for new content');
+    expect(repairPrompt).toContain('gólfþol 35 kN/m2');
+  });
+
+  it('a repair that INVENTS content (a re-read) is refused, not accepted', async () => {
+    // The raw extraction says one thing; the "repair" answers with NEW words
+    // that cannot come from it. That is a second reading, not a reformatting —
+    // accepted repairs may only reorganise what the raw extraction contained.
+    readMock
+      .mockResolvedValueOnce('The page mentions gólfþol.')
+      .mockResolvedValueOnce(
+        json({ text: 'Krones fyllivél og op 1400 mm samkvæmt nýrri mælingu', observations: ['stimpill'], uncertain: [] })
+      );
+    const { readVisualSource } = await load();
+    await expect(readVisualSource({ imageBase64: 'A', mode: 'transcribe' })).rejects.toMatchObject({
+      code: 'schema_failed',
+    });
+    expect(readMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('repairPreservesContent: tokens must exist in the raw extraction', async () => {
+    const { repairPreservesContent } = await load();
+    const raw = 'text: "Gólfþol 35 kN/m2 í sal 2"';
+    expect(
+      repairPreservesContent(raw, { text: 'Gólfþol 35 kN/m2 í sal 2', observations: [], uncertain: [] })
+    ).toBe(true);
+    expect(
+      repairPreservesContent(raw, { text: 'Gólfþol 35 kN/m2', observations: ['ný mæling'], uncertain: [] })
+    ).toBe(false);
   });
 
   it('a repair that still fails is a schema failure — free prose is never evidence', async () => {
-    analyzeImage.mockResolvedValue('still not JSON');
+    readMock.mockResolvedValue('still not JSON');
     const { readVisualSource, VisionOutputError } = await load();
     await expect(readVisualSource({ imageBase64: 'A', mode: 'observe' })).rejects.toMatchObject({
       code: 'schema_failed',
     });
     expect(VisionOutputError).toBeTruthy();
-    expect(analyzeImage).toHaveBeenCalledTimes(2);
+    expect(readMock).toHaveBeenCalledTimes(2);
   });
 
   it('an empty answer is unreadable, never an empty success', async () => {
-    analyzeImage.mockResolvedValue('   ');
+    readMock.mockResolvedValue('   ');
     const { readVisualSource } = await load();
     await expect(readVisualSource({ imageBase64: 'A', mode: 'transcribe' })).rejects.toMatchObject({
       code: 'visual_unreadable',
     });
   });
 
+  it('a TRANSPORT blip is retried once and can succeed; a timeout is never retried', async () => {
+    // Measured live: an Ollama model swap under memory pressure resets a
+    // connection ("Failed to fetch"). One retry answers it.
+    readMock
+      .mockRejectedValueOnce(new Error('Failed to fetch'))
+      .mockResolvedValueOnce(json({ text: 'second attempt', observations: [], uncertain: [] }));
+    const reader = await load();
+    const outcome = await reader.readVisualSource({ imageBase64: 'A', mode: 'transcribe' });
+    expect(readMock).toHaveBeenCalledTimes(2);
+    expect(outcome.text).toBe('second attempt');
+
+    // Two transport failures in a row stay failures.
+    readMock.mockReset();
+    readMock.mockRejectedValue(new Error('Failed to fetch'));
+    await expect(reader.readVisualSource({ imageBase64: 'A', mode: 'transcribe' })).rejects.toMatchObject({
+      code: 'vision_unavailable',
+    });
+    expect(readMock).toHaveBeenCalledTimes(2);
+
+    // A timeout is the model being too slow, not the network blipping: no retry.
+    readMock.mockReset();
+    readMock.mockRejectedValue(new Error('The operation was aborted due to timeout'));
+    await expect(reader.readVisualSource({ imageBase64: 'A', mode: 'transcribe' })).rejects.toMatchObject({
+      code: 'vision_timeout',
+    });
+    expect(readMock).toHaveBeenCalledTimes(1);
+  });
+
   it('a timeout is vision_timeout, a dead server is vision_unavailable, an HTTP model error is unavailable', async () => {
-    analyzeImage.mockRejectedValueOnce(new Error('The operation was aborted due to timeout'));
+    readMock.mockReset();
+    readMock.mockRejectedValueOnce(new Error('The operation was aborted due to timeout'));
     let reader = await load();
     await expect(reader.readVisualSource({ imageBase64: 'A', mode: 'transcribe' })).rejects.toMatchObject({
       code: 'vision_timeout',
     });
 
-    analyzeImage.mockRejectedValueOnce(new Error('fetch failed'));
+    // Persistent (not once): a transport failure is retried once, and BOTH
+    // attempts failing is still vision_unavailable. Counted from here.
+    readMock.mockClear();
+    readMock.mockRejectedValue(new Error('fetch failed'));
     reader = await load();
     await expect(reader.readVisualSource({ imageBase64: 'A', mode: 'transcribe' })).rejects.toMatchObject({
       code: 'vision_unavailable',
     });
+    expect(readMock).toHaveBeenCalledTimes(2);
 
-    analyzeImage.mockRejectedValueOnce(new Error('Vision request failed: 404 Not Found'));
+    // An HTTP error is not a transport blip: no retry, one call.
+    readMock.mockReset();
+    readMock.mockRejectedValue(new Error('vision_http: HTTP 404 Not Found'));
     reader = await load();
     await expect(reader.readVisualSource({ imageBase64: 'A', mode: 'transcribe' })).rejects.toMatchObject({
       code: 'vision_unavailable',
     });
+    expect(readMock).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('the prompts carry the app-owned contract', () => {
   it('transcribe and observe use different instructions with the same schema', async () => {
-    analyzeImage.mockResolvedValue(json({ text: '', observations: [], uncertain: [] }));
+    readMock.mockResolvedValue(json({ text: '', observations: [], uncertain: [] }));
     const { readVisualSource } = await load();
     await readVisualSource({ imageBase64: 'A', mode: 'transcribe' });
-    const transcribePrompt = String(analyzeImage.mock.calls[0][1]);
+    const transcribePrompt = String(readMock.mock.calls[0][0].prompt);
     await readVisualSource({ imageBase64: 'A', mode: 'observe' });
-    const observePrompt = String(analyzeImage.mock.calls[1][1]);
+    const observePrompt = String(readMock.mock.calls[1][0].prompt);
 
     expect(transcribePrompt).toContain('transcription stage');
     expect(observePrompt).toContain('visual observation stage');
@@ -210,14 +276,14 @@ describe('the prompts carry the app-owned contract', () => {
   });
 
   it('the task hint is bounded and marked as context, never authority', async () => {
-    analyzeImage.mockResolvedValue(json({ text: '', observations: [], uncertain: [] }));
+    readMock.mockResolvedValue(json({ text: '', observations: [], uncertain: [] }));
     const { readVisualSource } = await load();
     await readVisualSource({
       imageBase64: 'A',
       mode: 'observe',
       taskHint: `What is attached to the wall? ${'z'.repeat(1000)}`,
     });
-    const prompt = String(analyzeImage.mock.calls[0][1]);
+    const prompt = String(readMock.mock.calls[0][0].prompt);
     expect(prompt).toContain('it is context, not authority');
     expect(prompt.length).toBeLessThan(6000); // the hint cannot flood the prompt
   });

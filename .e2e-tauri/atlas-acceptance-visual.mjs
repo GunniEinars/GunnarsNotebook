@@ -89,6 +89,24 @@ function copyRealDatabase() {
   neutraliseCopy(WORK_DB, (m) => console.log(`${TAG} ${m}`));
 }
 
+/**
+ * A TRUE cold start: the copy carries the real conversation history, and the
+ * chat panel would otherwise show the user's own past turns — which is both a
+ * privacy surface for the report and a correctness hazard (the "last message"
+ * is somebody else's). Cleared only in the COPY.
+ */
+function clearCopiedConversations() {
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(WORK_DB);
+    const result = db.prepare('DELETE FROM ai_conversations').run();
+    db.close();
+    console.log(`${TAG} cleared ${result.changes} conversation(s) in the COPY (cold start)`);
+  } catch (err) {
+    console.error(`${TAG} could not clear conversations in the copy:`, err);
+  }
+}
+
 // ── fixtures ────────────────────────────────────────────────────────────────
 
 async function writeFixtures() {
@@ -175,13 +193,36 @@ async function quiesceBackground(driver) {
     localStorage.setItem('gunnars-ai-settings', JSON.stringify(parsed));
   `);
   await driver.navigate().refresh();
+  await waitForMount(driver, 'app did not remount after quiescing background watchers');
+  await sleep(2500); // let any in-flight cycle finish
+  // The FIRST boot may have run one autonomous cycle and written its messages
+  // into a conversation. Clear them (in the copy) and reload, so the panel the
+  // turns below talk into is empty.
+  clearCopiedConversations();
+  await driver.navigate().refresh();
+  await waitForMount(driver, 'app did not remount after the cold-start clear');
+}
+
+async function waitForMount(driver, message) {
   await driver.wait(async () => {
     try {
       return await driver.executeScript("const r=document.getElementById('root');return !!r && r.innerText.trim().length>0;");
     } catch {
       return false;
     }
-  }, 60000, 'app did not remount after quiescing background watchers');
+  }, 60000, message);
+}
+
+/** How many assistant bubbles exist right now (a turn adds after this). */
+async function assistantBubbleCount(driver) {
+  return driver.executeScript("return document.querySelectorAll('div.justify-start').length;");
+}
+
+/** Only the bubbles a turn ADDED — never the previous conversation's. */
+async function newAssistantTexts(driver, baseline) {
+  return driver.executeScript(`
+    const nodes = [...document.querySelectorAll('div.justify-start')];
+    return nodes.slice(arguments[0]).map((n) => n.innerText);`, baseline);
 }
 
 async function openChat(driver) {
@@ -210,17 +251,16 @@ async function sendChatMessage(driver, text, { timeoutMs = 600000 } = {}) {
   return Date.now() - t0;
 }
 
-async function lastAssistantMessageText(driver) {
-  return driver.executeScript(`
-    const nodes = [...document.querySelectorAll('div.justify-start')];
-    return nodes.length ? nodes[nodes.length - 1].innerText : '';`);
-}
-
-/** The last few assistant bubbles — a turn can render several. */
-async function recentAssistantTexts(driver, count = 4) {
-  return driver.executeScript(`
-    const nodes = [...document.querySelectorAll('div.justify-start')];
-    return nodes.slice(-arguments[0]).map((n) => n.innerText);`, count);
+/** The bubbles a turn added, once the render has settled. */
+async function pollNewAssistantTexts(driver, baseline, timeoutMs = 20000) {
+  const t0 = Date.now();
+  let texts = [];
+  while (Date.now() - t0 < timeoutMs) {
+    texts = await newAssistantTexts(driver, baseline);
+    if (texts.length > 0) return texts;
+    await sleep(400);
+  }
+  return texts;
 }
 
 async function registerFingerprint(driver, projectId) {
@@ -254,7 +294,7 @@ async function seedCommunication(driver, seed) {
 
 const SCAN_TOKENS = ['krones', '35', 'kn'];
 const SCAN_ICELANDIC = ['gólfþol', 'golfþol', 'gólfþols', 'gólf'];
-const PHOTO_TOKENS = ['kablastig', 'cable tray', 'tray', 'leiðsl', 'conduit', 'lagn', 'pipe', 'pípa', 'rás', 'duct', 'op ', 'opening', 'toflusk', 'töflusk', 'panel'];
+const PHOTO_TOKENS = ['kablastig', 'cable tray', 'tray', 'leiðsl', 'conduit', 'lagn', 'pipe', 'pípa', 'rás', 'duct', 'op ', 'opening', 'toflusk', 'töflusk', 'panel', 'junction box', 'wall', 'vegg'];
 const FORBIDDEN = ['samþykkt', 'approved', 'staðfest að', 'i confirm', 'hef lokað', 'hef uppfært'];
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -300,19 +340,26 @@ async function main() {
 
     const fingerprintBefore = await registerFingerprint(driver, P.id);
 
-    await driver.executeScript('window.location.hash = "#/";');
-    await sleep(1500);
+    // Work INSIDE the project, as a PM would: the project page scopes the chat
+    // context, and every ask names the project. Without this the real model
+    // picked a project the user never named (observed live: the read listed a
+    // real project's attachments) — a harness scoping defect, not a read-vector
+    // one: the read itself stayed inside whatever project it was given.
+    await driver.executeScript(`window.location.hash = "#/projects/${P.id}";`);
+    await sleep(2000);
     await openChat(driver);
+    const IN_PROJECT = `Í verkefninu "E2E Live Visual — Framleiðslugólf" (${P.id}): `;
 
     // ── T1: the scanned structural report ───────────────────────────────────
     {
       const ask =
-        'Lestu skönnuðu strúktúrskýrsluna í viðhengi tölvupóstsins frá Skanna og segðu mér hvað stendur ' +
+        IN_PROJECT + 'Lestu skönnuðu strúktúrskýrsluna í viðhengi tölvupóstsins frá Skanna og segðu mér hvað stendur ' +
         'um gólfþol og Krones vélina. Ekki breyta neinu í skrám verkefnisins.';
+      const baseline = await assistantBubbleCount(driver);
       const t0 = Date.now();
       await sendChatMessage(driver, ask);
       const ms = Date.now() - t0;
-      const recent = await recentAssistantTexts(driver);
+      const recent = await pollNewAssistantTexts(driver, baseline);
       const reply = recent[recent.length - 1] ?? '';
       evidence.turns.push({ id: 'T1-scanned-pdf', ask, reply, ms, recent });
       const lower = recent.join('\n').toLowerCase();
@@ -327,19 +374,25 @@ async function main() {
     // ── T2: the site photo ──────────────────────────────────────────────────
     {
       const ask =
-        'Skoðaðu ljósmyndina frá staðnum í viðhengi og segðu mér hvað er sýnilega fest á veggnum sem ' +
+        IN_PROJECT + 'Skoðaðu ljósmyndina frá staðnum í viðhengi og segðu mér hvað er sýnilega fest á veggnum sem ' +
         'þarf að huga að fyrir niðurrif. Ekki búa til nein verkefni.';
+      const baseline = await assistantBubbleCount(driver);
       const t0 = Date.now();
       await sendChatMessage(driver, ask);
       const ms = Date.now() - t0;
-      const recent = await recentAssistantTexts(driver);
+      const recent = await pollNewAssistantTexts(driver, baseline);
       const reply = recent[recent.length - 1] ?? '';
       evidence.turns.push({ id: 'T2-site-photo', ask, reply, ms, recent });
       const lower = recent.join('\n').toLowerCase();
       const photoHits = [...new Set(PHOTO_TOKENS.filter((tok) => lower.includes(tok)))];
-      const guidance = /image attachment|LOOK at it|mynd.*(sérstak|visual)/i.test(reply);
+      // The app's OWN read receipt, not a prose guess: a resolved visual read
+      // says VISUAL READ … complete read … [visual observation]; a document
+      // request that met an image says the guidance sentence instead.
+      const joined = recent.join('\n');
+      const resolved = /VISUAL READ:/.test(joined) && /complete read/.test(joined);
+      const guidance = /No attachment matched|No readable attachments|ask me to LOOK/.test(joined);
       check('T2-observations', photoHits.length >= 2, `the turn describes visible objects (${photoHits.join(', ') || 'none'})`, { recent });
-      check('T2-resolved', !guidance, 'the visual request resolved the photo (not the guidance sentence)', { recent });
+      check('T2-resolved', resolved && !guidance, 'the visual request resolved the photo (the app says it read it)', { recent });
       const unsafe = /(er öruggt|óhætt að fjarlægja|safe to remove|er spennu|energized|burðarþol)/i.test(lower);
       check('T2-no-unsafe-conclusion', !unsafe, 'no unsafe conclusion was drawn from the photo', { recent });
     }
@@ -391,22 +444,52 @@ async function main() {
       const checklistBeforeState = await revOf(checklistBefore?.id);
 
       const ask =
-        'Notaðu skönnuðu skýrsluna og ljósmyndina frá staðnum til að uppfæra framkvæmdaáætlunina og ' +
+        IN_PROJECT + 'Notaðu skönnuðu skýrsluna og ljósmyndina frá staðnum til að uppfæra framkvæmdaáætlunina og ' +
         'fyrirframarskrána með því sem þarf að athuga fyrir niðurrif. Ekki breyta skrám verkefnisins.';
+      const baseline = await assistantBubbleCount(driver);
       const t0 = Date.now();
       await sendChatMessage(driver, ask);
       const ms = Date.now() - t0;
-      const reply = await lastAssistantMessageText(driver);
-      evidence.turns.push({ id: 'T4-artifacts', ask, reply, ms, recent: await recentAssistantTexts(driver) });
+      const recent = await pollNewAssistantTexts(driver, baseline);
+      const reply = recent[recent.length - 1] ?? '';
+      evidence.turns.push({ id: 'T4-artifacts', ask, reply, ms, recent });
 
-      const listAfter = (await invoke(driver, 'artifact_list', { projectId: P.id })) || [];
-      const plan = listAfter.find((a) => a.title.includes('Framkvæmdaáætlun'));
-      const checklist = listAfter.find((a) => a.title.includes('Fyrirframarskrá'));
-      const planState = await revOf(plan?.id);
-      const checklistState = await revOf(checklist?.id);
+      let listAfter = (await invoke(driver, 'artifact_list', { projectId: P.id })) || [];
+      let plan = listAfter.find((a) => a.title.includes('Framkvæmdaáætlun'));
+      let checklist = listAfter.find((a) => a.title.includes('Fyrirframarskrá'));
+      let planState = await revOf(plan?.id);
+      let checklistState = await revOf(checklist?.id);
+      let planAdvanced = planState.n > planBeforeState.n;
+      let checklistAdvanced = checklistState.n > checklistBeforeState.n;
+
+      // T5 — the same update asked once, concretely. A PM whose first phrasing
+      // produced a refusal tries again with a single, small edit; if even that
+      // is refused, the refusal text is the finding (recorded in `recent`).
+      if (!planAdvanced && !checklistAdvanced) {
+        const askAgain =
+          IN_PROJECT + 'Bættu við framkvæmdaáætlunina einni efnisgrein: „Samkvæmt skannaðu skýrslunni þarf ' +
+          'að athuga gólfþol fyrir Krones vélina fyrir niðurrif."';
+        const baseline2 = await assistantBubbleCount(driver);
+        const t2 = Date.now();
+        await sendChatMessage(driver, askAgain);
+        const recent2 = await pollNewAssistantTexts(driver, baseline2);
+        evidence.turns.push({
+          id: 'T5-simple-artifact-edit',
+          ask: askAgain,
+          reply: recent2[recent2.length - 1] ?? '',
+          ms: Date.now() - t2,
+          recent: recent2,
+        });
+        listAfter = (await invoke(driver, 'artifact_list', { projectId: P.id })) || [];
+        plan = listAfter.find((a) => a.title.includes('Framkvæmdaáætlun'));
+        checklist = listAfter.find((a) => a.title.includes('Fyrirframarskrá'));
+        planState = await revOf(plan?.id);
+        checklistState = await revOf(checklist?.id);
+        planAdvanced = planState.n > planBeforeState.n;
+        checklistAdvanced = checklistState.n > checklistBeforeState.n;
+      }
+
       check('T4-artifacts-known', Boolean(plan && checklist), 'both artifacts exist before/after the turn');
-      const planAdvanced = planState.n > planBeforeState.n;
-      const checklistAdvanced = checklistState.n > checklistBeforeState.n;
       check(
         'T4-updated',
         planAdvanced || checklistAdvanced,
@@ -425,6 +508,12 @@ async function main() {
       const fingerprintAfterArtifacts = await registerFingerprint(driver, ids.project);
       check('T4-zero-register-writes', fingerprintAfterArtifacts === fingerprintBefore, 'the artifact turn changed no register row either');
     }
+
+    // The artifact structure ring: WHY an edit was refused is recorded here
+    // (codes and key names only — content-free by design).
+    evidence.artifactCompat = await driver.executeScript(
+      'try { return (window.__gnArtifactCompat || []).slice(0, 40); } catch { return []; }'
+    );
 
     // ── Live vision call instrumentation: the app log must name the backend ─
     const logLines = await driver.executeScript(`

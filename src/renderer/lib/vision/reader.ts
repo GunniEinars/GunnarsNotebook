@@ -26,7 +26,7 @@
  *    and observation length are all clamped here, at item boundaries.
  */
 
-import { ollamaService } from '../ollamaService';
+import { ipc } from '../ipc';
 import { VISUAL_LIMITS } from './types';
 import { resolveVisionBackend } from './backend';
 
@@ -82,8 +82,8 @@ const OBSERVE_PROMPT =
   RULES;
 
 const REPAIR_PROMPT =
-  'You convert a previous extraction into the required JSON shape. Keep EVERY piece of information; do not add, remove, translate or summarise anything. Output ONLY this JSON object:\n' +
-  '{"text": "<the transcription as a string; join lines with \\n>", "observations": ["..."], "uncertain": ["..."]}\n\n' +
+  'You convert a previous extraction into the required JSON shape. You may NOT read the image for new content: use ONLY the extraction below, and do not add, remove, translate or summarise anything. Output ONLY this JSON object:\n' +
+  '{"text": "<the extraction as a string; join lines with \\n>", "observations": ["..."], "uncertain": ["..."]}\n\n' +
   'The previous extraction follows as data:';
 
 // ── Output parsing (tolerant reading, strict validation) ────────────────────
@@ -281,36 +281,84 @@ export async function readVisualSource(input: ReaderInput): Promise<ReaderOutcom
 }
 
 async function callVision(imageBase64: string, prompt: string, model: string): Promise<string> {
-  const backend = await resolveVisionBackend();
+  // ONE retry, for TRANSPORT failures only. Measured live: Ollama swaps models
+  // on memory pressure while the app's note indexer embeds concurrently, and a
+  // connection reset during a swap surfaces as "Failed to fetch" — a transient
+  // that a second attempt answers. A timeout is NOT retried (the page is simply
+  // too slow and the caller must hear that), and neither is a schema problem
+  // (the single structural repair owns that).
   try {
-    const content = await ollamaService.analyzeImage(imageBase64, prompt, model, {
-      baseUrl: backend.baseUrl,
-      temperature: 0.1,
-      numPredict: 2000,
-      timeoutMs: VISUAL_LIMITS.visionTimeoutMs,
-    });
-    const bounded = String(content ?? '').slice(0, VISUAL_LIMITS.maxRawOutputChars);
+    return await attemptVision(imageBase64, prompt, model);
+  } catch (error) {
+    if (isRetryableTransport(error)) {
+      await new Promise((r) => setTimeout(r, 1_500));
+      return attemptVision(imageBase64, prompt, model);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Retry only a TRANSPORT-level failure. The reader's own mapping already
+ * separates "could not be reached" (transport) from "the backend answered with
+ * an error" (HTTP status) — only the former is worth a second attempt.
+ */
+function isRetryableTransport(error: unknown): boolean {
+  if (error instanceof VisionOutputError) {
+    return error.code === 'vision_unavailable' && /could not be reached/i.test(error.message);
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return /fetch|ECONNREFUSED|network|connect|socket|reset/i.test(message);
+}
+
+async function attemptVision(imageBase64: string, prompt: string, model: string): Promise<string> {
+  await resolveVisionBackend(); // resolves/caches the endpoint identity for diagnostics
+  try {
+    // The TRANSPORT is a Rust command (`vision_read`): a renderer fetch to a
+    // default Ollama is refused by its CORS middleware (measured — see
+    // `vision_backend_info`). The reader still owns the prompt, the schema and
+    // every bound; the command owns the socket.
+    const result = await ipc.vision.read({ imageBase64, prompt, model });
+    const bounded = String(result?.content ?? '').slice(0, VISUAL_LIMITS.maxRawOutputChars);
     if (!bounded.trim()) {
       throw new VisionOutputError('visual_unreadable', 'the vision model returned nothing');
     }
     return bounded;
   } catch (error) {
     if (error instanceof VisionOutputError) throw error;
-    if (isTimeout(error)) {
+    const message = error instanceof Error ? error.message : String(error);
+    // The command names its failure: `vision_timeout: …`, `vision_unavailable: …`
+    // (transport), `vision_http: HTTP nnn …` (the backend answered with an
+    // error — a missing model is a 404), `vision_error: …` (unreadable body).
+    if (message.includes('vision_timeout') || isTimeout(error)) {
       throw new VisionOutputError('vision_timeout', 'the vision model did not answer within the time limit');
     }
-    const message = error instanceof Error ? error.message : String(error);
-    if (/fetch|ECONNREFUSED|network|connect/i.test(message)) {
+    if (message.includes('vision_unavailable') || /fetch|ECONNREFUSED|network|connect|socket|reset/i.test(message)) {
       throw new VisionOutputError('vision_unavailable', `the vision server could not be reached (${message})`);
     }
-    // The backend answered, but with an error instead of content (a missing
-    // model is an HTTP 404 from /api/chat): that is "the reader is unavailable",
-    // not "the page is unreadable".
-    if (/Vision request failed/i.test(message)) {
+    if (message.includes('vision_http')) {
       throw new VisionOutputError('vision_unavailable', message);
     }
     throw new VisionOutputError('visual_unreadable', message);
   }
+}
+
+/**
+ * The repair may only REORGANISE: every token in the repaired result must exist
+ * in the raw extraction it was given. A repair that re-reads the image and
+ * produces new words introduces tokens that are not in the raw, and is refused
+ * (§37: structure only, never content). The check is deliberately one-way —
+ * dropped content is invisible to it — because it exists to stop ADDITION, the
+ * direction that silently changes what the source is held to say.
+ */
+export function repairPreservesContent(raw: string, payload: VisionPayload): boolean {
+  const haystack = raw.toLocaleLowerCase();
+  const combined = [payload.text, ...payload.observations, ...payload.uncertain].join(' ');
+  const tokens = combined.match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+  for (const token of tokens) {
+    if (!haystack.includes(token.toLocaleLowerCase())) return false;
+  }
+  return true;
 }
 
 async function parseWithOneRepair(raw: string, input: ReaderInput, model: string): Promise<ReaderOutcome> {
@@ -318,7 +366,10 @@ async function parseWithOneRepair(raw: string, input: ReaderInput, model: string
   const payload = parsed == null ? null : readVisionPayload(parsed);
   if (payload) return clampReaderPayload(payload);
 
-  // ONE bounded structural repair: structure only, never content (§37).
+  // ONE bounded structural repair: structure only, never content (§37). The
+  // repair carries the previous extraction as DATA and is told not to re-read
+  // the image for new content; `repairPreservesContent` enforces what the
+  // prompt only asks for.
   let repairedRaw = '';
   try {
     repairedRaw = await callVision(
@@ -327,8 +378,8 @@ async function parseWithOneRepair(raw: string, input: ReaderInput, model: string
       model
     );
   } catch (error) {
-    // The image is no longer involved: this is a text-only fix-up. If even the
-    // request fails, the page is honestly unreadable.
+    // The page cannot be handed on as evidence if its own extraction will not
+    // structure; the caller marks the page unreadable with this reason.
     const message = error instanceof Error ? error.message : String(error);
     throw new VisionOutputError('visual_unreadable', `the visual output could not be structured (${message})`);
   }
@@ -336,6 +387,9 @@ async function parseWithOneRepair(raw: string, input: ReaderInput, model: string
   const repairedPayload = repairedParsed == null ? null : readVisionPayload(repairedParsed);
   if (!repairedPayload) {
     throw new VisionOutputError('schema_failed', 'the visual output did not match the required structure');
+  }
+  if (!repairPreservesContent(raw, repairedPayload)) {
+    throw new VisionOutputError('schema_failed', 'the repair changed the extraction content instead of only its structure');
   }
   const outcome = clampReaderPayload(repairedPayload);
   return { ...outcome, repaired: true };
