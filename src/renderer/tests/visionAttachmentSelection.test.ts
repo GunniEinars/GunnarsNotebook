@@ -139,6 +139,42 @@ describe('scope and intent edges', () => {
     expect(resolveAttachment([message], { visual: true }, PROJECT).kind).toBe('not-found');
   });
 
+  // Native journey S5, replayed: the description matches an IMAGE while the
+  // project also holds unrelated PDFs. Answering with a list of those PDFs and
+  // nothing else hides the file the user actually meant.
+  it('a document request whose description matches an image names that image', () => {
+    const photoMessage = row(['site-photo-wall.jpg'], { id: 'comm-photo', senderName: 'Ljósmyndari Ljósmyndason' });
+    const pdfMessage = row(['mixed.pdf'], { id: 'comm-pdf', senderName: 'Blöndungur Blandason' });
+    const resolution = resolveAttachment([photoMessage, pdfMessage], { from: 'Ljósmyndari' }, PROJECT);
+    expect(resolution.kind).toBe('not-found');
+    if (resolution.kind === 'not-found') {
+      expect((resolution.matchedExcludedImages ?? []).map((c) => c.fileName)).toEqual(['site-photo-wall.jpg']);
+      // The unrelated documents are still listed as what IS readable.
+      expect(resolution.available.map((c) => c.fileName)).toEqual(['mixed.pdf']);
+    }
+  });
+
+  it('the mirror case: a visual request whose description matches a document names that document', () => {
+    const photoMessage = row(['site-photo-wall.jpg'], { id: 'comm-photo', senderName: 'Ljósmyndari Ljósmyndason' });
+    const pdfMessage = row(['Structural-note.pdf'], { id: 'comm-pdf', senderName: 'Skanni Skannason' });
+    const resolution = resolveAttachment([photoMessage, pdfMessage], { visual: true, from: 'Skanni' }, PROJECT);
+    expect(resolution.kind).toBe('not-found');
+    if (resolution.kind === 'not-found') {
+      expect((resolution.matchedExcludedDocuments ?? []).map((c) => c.fileName)).toEqual(['Structural-note.pdf']);
+    }
+  });
+
+  it('no false note: an unmatched description produces neither matched list', () => {
+    const photoMessage = row(['site-photo-wall.jpg'], { id: 'comm-photo', senderName: 'Ljósmyndari Ljósmyndason' });
+    const pdfMessage = row(['mixed.pdf'], { id: 'comm-pdf', senderName: 'Blöndungur Blandason' });
+    const resolution = resolveAttachment([photoMessage, pdfMessage], { from: 'Enginn' }, PROJECT);
+    expect(resolution.kind).toBe('not-found');
+    if (resolution.kind === 'not-found') {
+      expect(resolution.matchedExcludedImages).toBeUndefined();
+      expect(resolution.available).toHaveLength(1);
+    }
+  });
+
   it('the project lock drops a row naming another project, whatever the caller passed', () => {
     const foreign = row(['site-photo-wall.jpg'], { projectId: 'p2' });
     const resolution = resolveAttachment([foreign], { visual: true }, PROJECT);

@@ -73,6 +73,10 @@ export type AttachmentResolution =
        * the one that teaches the user the capability exists.
        */
       excludedVisuals?: number;
+      /** Images the description actually MATCHED (document search). */
+      matchedExcludedImages?: AttachmentAvailableItem[];
+      /** Documents the description actually MATCHED (visual search). */
+      matchedExcludedDocuments?: AttachmentAvailableItem[];
     };
 
 const MAX_LISTED = 10;
@@ -244,7 +248,24 @@ export function resolveAttachment(
   }
 
   if (candidates.length === 0) {
-    return { kind: 'not-found', available: availableFrom(all) };
+    // Nothing in THIS request's class matched the description — but the other
+    // class might have, and saying so is the difference between "no such file"
+    // and "that message carries an image; ask me to look at it". A description
+    // that matches an image while the project also holds unrelated PDFs must
+    // not be answered with a list of those PDFs and nothing else.
+    const excludedPool = visualIntent ? documents : [...realImages, ...decorativeImages];
+    const excludedMatches = excludedPool.filter((c) => supplied.every((f) => fieldMatches(c, f, criteria)));
+    return {
+      kind: 'not-found',
+      available: availableFrom(all),
+      ...(visualIntent
+        ? excludedMatches.length
+          ? { matchedExcludedDocuments: availableFrom(excludedMatches) }
+          : {}
+        : excludedMatches.length
+          ? { matchedExcludedImages: availableFrom(excludedMatches) }
+          : {}),
+    };
   }
 
   const byNewest = (a: AttachmentCandidate, b: AttachmentCandidate) => {

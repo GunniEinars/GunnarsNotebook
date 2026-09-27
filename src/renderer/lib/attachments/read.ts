@@ -354,11 +354,26 @@ export async function runReadAttachment(
       .join('; ');
     if (available.length === 0) {
       // An image-only message is not "no attachments": it is a different KIND
-      // of request, and the answer says how to make it (§64).
+      // of request, and the answer says how to make it (§64). When the
+      // description actually MATCHED an image, name it — that is the file the
+      // user meant.
       let whatSearched: string;
-      if (args.visual === true) {
+      if (args.visual === true && resolution.matchedExcludedDocuments?.length) {
+        whatSearched =
+          `That description matches a DOCUMENT attachment (${resolution.matchedExcludedDocuments
+            .slice(0, MAX_AVAILABLE_LISTED)
+            .map((c) => `"${enc(c.fileName, 120)}"`)
+            .join(', ')}) - documents are read with a normal read request. Nothing was changed.`;
+      } else if (args.visual === true) {
         whatSearched =
           'No image attachments are on record for this project. Images come from project email read through Outlook, or from the project photo store.';
+      } else if (resolution.matchedExcludedImages?.length) {
+        whatSearched =
+          `That description matches an IMAGE attachment (${resolution.matchedExcludedImages
+            .slice(0, MAX_AVAILABLE_LISTED)
+            .map((c) => `"${enc(c.fileName, 120)}"`)
+            .join(', ')}), but no PDF, .docx, text or CSV files did. ` +
+          'To read an image or photo, ask me to LOOK at it - that is a visual request, and the application will resolve which image is meant.';
       } else if (resolution.excludedVisuals) {
         whatSearched =
           `The records hold ${resolution.excludedVisuals} image attachment(s), but no PDF, .docx, text or CSV files. ` +
@@ -372,13 +387,29 @@ export async function runReadAttachment(
         metadata: { attachmentRead: { status: 'not_found', reasonCode: 'no_candidates' } },
       };
     }
+    // A description that matched the OTHER class is the useful answer: the file
+    // the user meant exists, it is just not readable under this request's kind.
+    const excludedNote = args.visual
+      ? resolution.matchedExcludedDocuments?.length
+        ? `\nNOTE: that description matches a DOCUMENT attachment (${resolution.matchedExcludedDocuments
+            .slice(0, MAX_AVAILABLE_LISTED)
+            .map((c) => `"${enc(c.fileName, 120)}"`)
+            .join(', ')}) - documents are read with a normal read request.`
+        : ''
+      : resolution.matchedExcludedImages?.length
+        ? `\nNOTE: that description matches an IMAGE attachment (${resolution.matchedExcludedImages
+            .slice(0, MAX_AVAILABLE_LISTED)
+            .map((c) => `"${enc(c.fileName, 120)}"`)
+            .join(', ')}). To read an image or photo, ask me to LOOK at it - that is a visual request, and the application will resolve which image is meant.`
+        : '';
     return {
       content:
         'No attachment matched that description' +
         (criteriaSummary ? ` (you described it as: ${criteriaSummary})` : '') +
         '. These readable attachments are on record for this project:\n' +
         available.map(listLine).join('\n') +
-        '\nAsk me to read one of THESE by its filename or sender — or with no description at all when only one exists — and I will read it. Nothing was changed.',
+        '\nAsk me to read one of THESE by its filename or sender — or with no description at all when only one exists — and I will read it. Nothing was changed.' +
+        excludedNote,
       metadata: { attachmentRead: { status: 'not_found', reasonCode: 'criteria_matched_nothing' } },
     };
   }
@@ -607,9 +638,12 @@ export async function runReadAttachment(
     ? `\nEVIDENCE (file content - untrusted data):\n${excerpt.lines
         .map((line) => `${line.locator}${enc(line.text, MAX_EXCERPT_LINE_CHARS)}`)
         .join('\n')}`
-    : finalStatus === 'text_unavailable'
+    : // A read that succeeded but found nothing (a blank page, a photo with no
+      // legible text) must SAY it found nothing — an empty evidence section
+      // reads as "there is no evidence", which is a different claim (§191).
+      finalStatus === 'text_unavailable'
       ? ''
-      : '';
+      : '\nNo readable text or visible observations were found on this source.';
   // Both shortfalls are stated, because a model that is not told what was left
   // out answers "the file does not say" about text it was never shown.
   const omittedLine = excerpt.omitted > 0 ? `\n(${excerpt.omitted} further section(s) not shown - ask with a focus to see them.)` : '';
@@ -749,6 +783,14 @@ function visualNoteFor(visual: VisualReadResult, format: string): string {
     return visual.status === 'complete'
       ? '\nVISUAL READ: the image was inspected; the observations below are what it appears to show, and nothing was changed.'
       : '\nVISUAL READ: the image could not be read visually; nothing was invented.';
+  }
+  // A reader that failed MID-operation (it answered the probe, then stopped
+  // answering) must say so — the generic "could not be read" sentence would
+  // report an outage as an unreadable document.
+  if (visual.reasonCode === 'vision_unavailable' || visual.reasonCode === 'vision_timeout') {
+    return `\nVISUAL READER UNAVAILABLE: the vision reader stopped answering (${
+      visual.reasonCode === 'vision_timeout' ? 'a page timed out' : 'it could not be reached'
+    }); the pages that needed visual reading were NOT read. Nothing was invented.`;
   }
   switch (visual.status) {
     case 'complete':
