@@ -65,3 +65,12 @@ Write-Host "Using localhost:1420 and MSYS2 toolchain." -ForegroundColor Gray
 $env:CARGO_BUILD_TARGET = "x86_64-pc-windows-gnu"
 
 npx --no-install tauri dev
+
+# Same rule as build.ps1: `powershell -File` reports 0 when a script ends on a
+# failing native command, so `npm run dev:tauri` would report success when the
+# dev server never came up. Guard: buildScriptIntegrity.test.ts.
+if ($null -eq $LASTEXITCODE) {
+    Write-Host "[FAIL] The Tauri dev server did not run - no exit code was produced." -ForegroundColor Red
+    exit 1
+}
+exit $LASTEXITCODE

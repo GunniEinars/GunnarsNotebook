@@ -198,8 +198,30 @@ const IS_COPULA_STATE =
 /** "Búið að <verb>" — an explicitly completed construction. */
 const IS_BUNAD_AD = /(?<!\p{L})búið\s+að\s+\p{L}+/iu;
 
-const EN_I_CLAIM =
-  /\bI(?:'ve| have|'d| had)?\s+(?:just\s+|now\s+|already\s+)?(?:updated|closed|created|changed|set|recorded|saved|deleted|removed|marked|added|logged|published|generated|applied|approved|completed|reopened|moved|synced|linked|scheduled|sent|restored)\b/i;
+/**
+ * The adverbs that may stand between "I" (with its auxiliary) and the claim
+ * verb — measured, not guessed (3.76.2, independent review).
+ *
+ * The set was `just|now|already`, and ANY other adverb defeated the detector
+ * entirely: `I also closed RFI-031.`, `I then closed RFI-031.`, `I have also
+ * closed RFI-031.` and `I subsequently closed RFI-031.` all produced **no claim
+ * at all**, while `I closed RFI-031.` produced one. That is how a model
+ * conjoins a second action in its own sentence, and it is exactly the review's
+ * MIXED-CLAIMS shape: "I read the PDF and updated the execution plan. I also
+ * closed RFI-031." — the plan edit real, the RFI untouched, and the false close
+ * uncorrected because the sentence was never read as a claim (reproduced
+ * against the real detector on 3.75.1 and on 3.76.1: both silent).
+ *
+ * Kept a CLOSED set of non-hedging adverbs rather than a general `\p{L}+ly`,
+ * because a hedge ("I nearly updated it", "I almost closed it") is not a
+ * completed claim and must not become one.
+ */
+const EN_CLAIM_ADVERB = '(?:just\\s+|now\\s+|already\\s+|also\\s+|then\\s+|subsequently\\s+)?';
+
+const EN_I_CLAIM = new RegExp(
+  `\\bI(?:'ve| have|'d| had)?\\s+${EN_CLAIM_ADVERB}(?:updated|closed|created|changed|set|recorded|saved|deleted|removed|marked|added|logged|published|generated|applied|approved|completed|reopened|moved|synced|linked|scheduled|sent|restored)\\b`,
+  'i'
+);
 
 const EN_BEEN_CLAIM =
   /\b(?:has|have|was|were)\s+been\s+(?:updated|closed|created|changed|set|recorded|saved|deleted|removed|marked|added|logged|published|generated|applied|approved|completed|reopened|moved|synced|linked|scheduled|sent|restored)\b/i;
@@ -213,12 +235,52 @@ const EN_SUCCESSFULLY_CLAIM =
  *
  * The subject is elided, so `EN_I_CLAIM` (anchored on the verb right after
  * "I") cannot see it and the update half of a mixed claim would stand
- * unchecked — Part 25's exact sentence. Gated on a first-person "I" in the
- * sentence so a third party's verbs never match, and on `and`/`then` (never a
- * bare comma, which would read "the plan, updated yesterday" as a claim).
+ * unchecked — Part 25's exact sentence. Gated on `and`/`then` (never a bare
+ * comma, which would read "the plan, updated yesterday" as a claim).
  */
 const EN_AND_CLAIM =
   /\b(?:and|then)\s+(?:also\s+)?(?:updated|closed|created|changed|recorded|saved|deleted|removed|marked|added|logged|published|generated|applied|approved|completed|reopened|moved|synced|linked|scheduled|sent|restored)\b/i;
+
+/**
+ * The first-person CLAIM verb that actually authors the sentence — the gate
+ * for `EN_AND_CLAIM`.
+ *
+ * Adversarial pre-review, reproduced against the real detector: gating the
+ * conjunction on a bare `\bI\b` fired on THIRD-PARTY passive prose whose only
+ * "I" was inside a relative clause — "The drawings I received were stamped
+ * and approved by the engineer." produced a `closed` claim (matched "and
+ * approved") and a false correction, while the frozen 3.75.1 detector did not
+ * fire on it at all. `EN_AND_CLAIM`'s own doc comment claimed a third party's
+ * verbs could never match; this is the gate that makes that true.
+ *
+ * The verb immediately after "I" (auxiliary and one `-ly` adverb allowed)
+ * must be a claim or read verb: "I read … and updated", "I have successfully
+ * updated … and sent". In "I received were stamped and approved" the first
+ * verb is `received`, which authors nothing — no conjunction claim. The gate
+ * is deliberately narrower than `\bI\b`; a sentence whose first verb is not a
+ * claim verb is still subject to every other detector (the pre-existing
+ * attribution limitation is documented, not widened here).
+ */
+const EN_FIRST_PERSON_CLAIM = new RegExp(
+  `\\bI(?:'ve|'d| have| had)?\\s+(?:\\p{L}+ly\\s+)?${EN_CLAIM_ADVERB}(?:read|reviewed|studied|went\\s+through|went\\s+over|updated|closed|created|changed|set|recorded|saved|deleted|removed|marked|added|logged|published|generated|applied|approved|completed|reopened|moved|synced|linked|scheduled|sent|restored)\\b`,
+  'iu'
+);
+
+/**
+ * A finite auxiliary between the first-person verb and the conjunction means
+ * the two verbs are in DIFFERENT clauses — the second one's subject is not the
+ * implied "I".
+ *
+ * "The drawing I reviewed **was** stamped and approved by the engineer." — the
+ * "and approved" belongs to the passive "was stamped", not to Atlas. Reproduced
+ * against the real detector while measuring the gate above: with only the
+ * first-verb gate, this sentence still fired because `reviewed` is a claim verb.
+ * A real elided-subject continuation shares one clause: "I read the attachment
+ * and updated the task", "I have updated the plan and sent it" — no finite verb
+ * stands between the two.
+ */
+const FINITE_VERB_BETWEEN =
+  /\b(?:was|were|is|are|be|been|being|has|have|had|will|would|shall|should|can|could|may|might|must)\b/i;
 
 /**
  * The report opener the live incident used — "Done — updated RFI #1024 …".
@@ -260,8 +322,10 @@ const IS_NOUN_PARTICIPLE_ACTION = /\b(?:created|updated|changed|published|genera
 // skjalið" = "read the document" — an instruction to the user, not a claim),
 // and a plain document mention is excluded because reading an ARTIFACT
 // (`read_artifact`) is a different tool with no extraction status.
-const EN_READ_CLAIM =
-  /\bI(?:'ve| have)?\s+(?:just\s+|already\s+|now\s+)?(?:read|reviewed|studied|went\s+through|went\s+over)\b/i;
+const EN_READ_CLAIM = new RegExp(
+  `\\bI(?:'ve| have)?\\s+${EN_CLAIM_ADVERB}(?:read|reviewed|studied|went\\s+through|went\\s+over)\\b`,
+  'i'
+);
 
 const IS_READ_CLAIM =
   /(?<!\p{L})(?:ég\s+)?(?:las|lásu|hef\s+lesið|hefur\s+lesið|höfum\s+lesið|var\s+að\s+lesa|fór\s+yfir|fóru\s+yfir)(?!\p{L})/iu;
@@ -594,8 +658,20 @@ export function detectChangeClaims(text: string): DetectedClaim[] {
     }
 
     // A conjoined second verb with an elided subject ("… and updated the task").
-    if (/\bI\b/.test(scan)) {
-      const continuation = firstAsserted(scan, EN_AND_CLAIM);
+    // The gate is the first-person CLAIM verb — see `EN_FIRST_PERSON_CLAIM` —
+    // and the continuation must share its clause: no finite auxiliary may stand
+    // between them (`FINITE_VERB_BETWEEN`). Together they stop an unrelated "I"
+    // in a relative clause from turning a third party's passive verbs into
+    // Atlas's claims, without losing the mixed read/write sentence the rule
+    // exists for.
+    const firstPerson = firstAsserted(scan, EN_FIRST_PERSON_CLAIM);
+    if (firstPerson && firstPerson.index !== undefined) {
+      const conjunctionStart = firstPerson.index + firstPerson[0].length;
+      const continuation = firstAsserted(
+        scan,
+        EN_AND_CLAIM,
+        (m) => !FINITE_VERB_BETWEEN.test(scan.slice(conjunctionStart, m.index ?? conjunctionStart))
+      );
       if (continuation) {
         const rule = CONCEPTS.find((c) => c.pattern.test(continuation[0]));
         add(rule?.action ?? 'updated', continuation[0]);

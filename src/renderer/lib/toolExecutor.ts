@@ -4095,6 +4095,20 @@ export class ToolExecutor {
           if (eaRefIssue) return { content: eaRefIssue, metadata: { notApplied: true } };
           const size = assessEditSize(eaDoc.document.blocks, patch, applied);
 
+          // 3.76.1 (adversarial pre-review): the provenance the revision WOULD
+          // record is computed HERE, at preview time, and travels with the
+          // proposal — because the preview card applies the edit later, from a
+          // surface with no turn context, and `artifact_update` can only carry
+          // the CURRENT revision's manifest forward. Without this the sources
+          // the edit adds (an attachment read in this conversation, an entity
+          // link the patch introduces) were silently never recorded — found
+          // live: an attachment-backed previewed edit left no attachment
+          // locator anywhere. Same computation as the direct path below, and
+          // the same structured inputs — never reconstructed from prose.
+          const existingManifest = Array.isArray(eaDoc.detail.revision.sourceManifest)
+            ? (eaDoc.detail.revision.sourceManifest as unknown as SourceManifestEntry[])
+            : [];
+
           // Large edits PREVIEW. The model never decides this — the app does,
           // from the patch and the document it lands on. No write happens here;
           // the UI shows the proposal and the user applies it.
@@ -4125,15 +4139,13 @@ export class ToolExecutor {
                   counts: size.counts,
                   reason: size.reason,
                   ops: eaOps.ops,
+                  sourceManifest: manifestFor(applied.blocks, eaResolution.projectId, context, existingManifest),
                 },
               },
             };
           }
 
           try {
-            const existingManifest = Array.isArray(eaDoc.detail.revision.sourceManifest)
-              ? (eaDoc.detail.revision.sourceManifest as unknown as SourceManifestEntry[])
-              : [];
             const revised = await artifactService.revise({
               id: eaDoc.detail.summary.id,
               blocks: applied.blocks,

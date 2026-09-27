@@ -232,6 +232,16 @@ async function lastAnswer(driver) {
     return nodes.length ? nodes[nodes.length - 1].innerText : '';`);
 }
 
+/** An artifact revision's source manifest, whatever shape the wire gave it. */
+function manifestOf(detail) {
+  const raw = detail?.revision?.sourceManifest;
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') {
+    try { const parsed = JSON.parse(raw); return Array.isArray(parsed) ? parsed : []; } catch { return []; }
+  }
+  return [];
+}
+
 async function openWorkspaceArtifact(driver, artifactId) {
   await go(driver, '#/notebook');
   await driver.wait(until.elementLocated(By.css('[data-testid="nb-artifacts-tab"]')), 15000, 'no Notebook artifacts tab');
@@ -493,6 +503,81 @@ async function main() {
     check('5-lifecycle', (await revOf()) === 3, 'a preview applied AFTER the project was frozen is refused — authority revalidated at write time');
     await setLifecycle(driver, P.id, 'active');
 
+    // ── 5b. Preview-applied provenance (3.76.1, adversarial pre-review) ────
+    // An edit big enough to PREVIEW must keep the provenance it adds. Found on
+    // 3.75.x: the Apply card forwarded no manifest, so `artifact_update` carried
+    // the (empty) current manifest forward and the revision recorded NOTHING of
+    // what the edit drew from. 3.76.1 forwards the manifest the executor
+    // computed at proposal time; this drives the whole chain — seed, proposal,
+    // Apply control, Rust append — and session 2 re-asserts it after a restart.
+    const provContact = await invoke(driver, 'contact_create', {
+      data: { name: 'E2E Rafvirki', company: 'Verkís', projects: [P.id] },
+    });
+    ids.provContactId = provContact.id;
+    const provAttachment = {
+      sourceType: 'communication',
+      sourceId: 'e2e-prov-comm',
+      label: 'Structural-note.pdf',
+      at: Date.UTC(2026, 8, 26, 10, 0),
+      note: 'attachment read in this conversation',
+      attachment: {
+        attachmentIndex: 0,
+        fileName: 'Structural-note.pdf',
+        format: 'pdf',
+        sizeBytes: 1234,
+        contentSha256: 'a'.repeat(64),
+      },
+    };
+    const prov = await invoke(driver, 'artifact_create', {
+      data: {
+        projectId: P.id,
+        title: 'Provenance plan',
+        artifactType: 'execution_plan',
+        blocks: [
+          { id: 'q1', type: 'paragraph', text: 'Fyrri málsgrein um framleiðslugólf.' },
+          { id: 'q2', type: 'paragraph', text: 'Seinni málsgrein um burðarvirkið.' },
+        ],
+        sourceManifest: [provAttachment],
+      },
+    });
+    ids.prov = prov.summary.id;
+    const provBefore = await invoke(driver, 'artifact_get', { id: ids.prov });
+    const provManifestBefore = manifestOf(provBefore);
+    check('5b-seeded', provManifestBefore.length === 1 && provManifestBefore[0].attachment?.fileName === 'Structural-note.pdf',
+      'the base revision carries a non-empty manifest BEFORE any preview');
+
+    await go(driver, `#/projects/${P.id}`, projectReady(P.name));
+    await openAtlas(driver);
+    await fakeReset();
+    await fakeQueue(
+      action('edit_artifact', {
+        id: ids.prov,
+        summary: 'Tengja og endurskrifa',
+        ops: [
+          { op: 'replace_block', blockId: 'q1', block: { id: 'q1', type: 'paragraph', text: 'Uppfærð fyrri málsgrein.' } },
+          { op: 'insert_blocks', afterId: 'q1', blocks: [{ id: 'qr', type: 'entity_reference', entityType: 'contact', entityId: provContact.id }] },
+        ],
+      }),
+      'Tillagan er tilbúin.'
+    );
+    await chat(driver, 'Tengdu E2E Rafvirki við Provenance plan og uppfærðu fyrstu málsgreinina');
+    const provCards = await driver.findElements(By.css(`[data-testid="artifact-edit-preview"][data-artifact-id="${ids.prov}"]`));
+    check('5b-preview', provCards.length > 0, 'the provenance edit renders its preview card');
+    if (provCards.length > 0) {
+      await driver.executeScript('arguments[0].querySelector(\'[data-testid="artifact-preview-apply"]\').click()', provCards[provCards.length - 1]);
+      await sleep(1500);
+    }
+    const provAfter = await invoke(driver, 'artifact_get', { id: ids.prov });
+    const provManifestAfter = manifestOf(provAfter);
+    const keptAttachment = provManifestAfter.find((e) => e.attachment?.fileName === 'Structural-note.pdf');
+    check('5b-existing', !!keptAttachment && keptAttachment.sourceId === 'e2e-prov-comm' &&
+      keptAttachment.attachment.contentSha256 === 'a'.repeat(64) && keptAttachment.attachment.format === 'pdf',
+      'the seeded attachment provenance survived the apply, field for field');
+    const addedRef = provManifestAfter.find((e) => e.sourceType === 'contact' && e.sourceId === provContact.id);
+    check('5b-added', !!addedRef && addedRef.note === 'linked in the document',
+      'the link the patch introduced IS recorded — the 3.75.x preview-apply loss is fixed');
+    ids.provManifestAfterJson = JSON.stringify(provManifestAfter);
+
     // ── 6. Publication: 01, typing never rewrites it, then 02 ─────────────
     if (ids.plan) {
       await openWorkspaceArtifact(driver, ids.plan);
@@ -582,11 +667,20 @@ async function main() {
       );
       const reqBefore8a = (await fakeRequests()).length;
       await chat(driver, 'Búðu til gátlista fyrir framkvæmdina');
-      const reqAfter8a = (await fakeRequests()).length;
+      const reqsAfter8a = await fakeRequests();
+      // The background conversation-memory summariser fires between turns once
+      // the history crosses its threshold and is NOT part of the turn; exclude
+      // it the way 8b identifies the repair request. (The 3.76.1 adversarial
+      // pre-review added the 5b provenance turn earlier in this journey, which
+      // pushed the history over that threshold — the count must not depend on
+      // when the summariser happens to fire.)
+      const turnReqs8a = reqsAfter8a
+        .slice(reqBefore8a)
+        .filter((r) => !JSON.stringify(r).includes('Write a structured memory summary'));
       const variantList = (await invoke(driver, 'artifact_list', { projectId: P.id })) || [];
       const variant = variantList.find((a) => a.title === 'E2E — Þekkt afbrigði');
       check('8a-variant', !!variant, 'a known variant shape was read and stored');
-      check('8a-variant', reqAfter8a - reqBefore8a === 1, `reading a known variant costs NO repair call (${reqAfter8a - reqBefore8a} model request(s))`);
+      check('8a-variant', turnReqs8a.length === 1, `reading a known variant costs NO repair call (${turnReqs8a.length} turn request(s))`);
       if (variant) {
         const body = await invoke(driver, 'artifact_get', { id: variant.id });
         const text = (body.revision.blocks || []).map((b) => b.text ?? (b.items || []).map((i) => i.text).join(' ')).join(' ');
@@ -781,6 +875,18 @@ async function main() {
     await chat(driver, 'Breyttu titlinum á Frosin áætlun');
     const frozenFinal = await invoke(driver, 'artifact_get', { id: frozenDoc.summary.id });
     check('9-restart', frozenFinal.summary.currentRevisionNumber === 1, 'the frozen project is still refused after a restart');
+
+    // 5b-restart — the preview-applied provenance is durable, byte for byte.
+    if (ids.prov) {
+      const provRestart = await invoke(driver, 'artifact_get', { id: ids.prov });
+      const manifestRestart = manifestOf(provRestart);
+      check('5b-restart', JSON.stringify(manifestRestart) === ids.provManifestAfterJson,
+        `the applied provenance is IDENTICAL across the restart (${manifestRestart.length} source(s))`);
+      check('5b-restart', manifestRestart.some((e) => e.sourceType === 'contact' && e.sourceId === ids.provContactId),
+        'the link the patch introduced is still recorded after the restart');
+      check('5b-restart', manifestRestart.some((e) => e.attachment?.fileName === 'Structural-note.pdf'),
+        'the attachment locator survived the restart');
+    }
   } catch (err) {
     failures.push(`hard failure: ${err?.stack || err}`);
     console.error(`${TAG} hard failure`, err);

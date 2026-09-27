@@ -88,7 +88,11 @@ describe('source encoding', () => {
 
   it('the recovered Icelandic strings are really Icelandic again', () => {
     const src = readFileSync(join(ROOT, 'src/renderer/lib/agentController.ts'), 'utf8');
-    expect(src).toContain('(Reyni aftur á skýjamódelinu.)');
+    // 3.76.2: the canary was `(Reyni aftur á skýjamódelinu.)`, which the
+    // independent review deleted — it promised a cloud retry that never ran.
+    // `Óstaðfest` replaces it: same accented-Icelandic witness, and load-bearing
+    // in its own right (a missing value renders as Óstaðfest, never as a blank).
+    expect(src).toContain('Óstaðfest');
     expect(src).toContain('/svarið tímamörk|líkan kann að vera yfirhálað|villa við vinnslu/i');
     expect(src).toContain('✓ Analysis complete');
     expect(src).not.toContain('�');

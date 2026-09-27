@@ -65,3 +65,20 @@ Write-Host "Using MSYS2 toolchain for x86_64-pc-windows-gnu target." -Foreground
 $env:CARGO_BUILD_TARGET = "x86_64-pc-windows-gnu"
 
 npx --no-install tauri build --target x86_64-pc-windows-gnu
+
+# The script's exit code must be the BUILD's exit code.
+#
+# Measured, not assumed: `powershell -File <script>.ps1` returns 0 when the
+# script's LAST statement is a native command that exited non-zero (a two-line
+# probe whose final command returned 7 surfaced as 0 to the caller). Since
+# `npm run build:tauri` is exactly that -File invocation, a FAILED release build
+# reported success to npm, to CI, to an agent and to a scheduled task - with the
+# previous build's binary still sitting in target/, looking like the new one.
+# Guard: buildScriptIntegrity.test.ts.
+if ($null -eq $LASTEXITCODE) {
+    # The build command never ran at all (npx or tauri not found). Absence of a
+    # code is not success.
+    Write-Host "[FAIL] The Tauri build did not run - no exit code was produced." -ForegroundColor Red
+    exit 1
+}
+exit $LASTEXITCODE

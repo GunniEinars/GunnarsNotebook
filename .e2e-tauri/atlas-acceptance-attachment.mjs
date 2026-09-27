@@ -549,7 +549,19 @@ async function main() {
       timings.applyMs = Date.now() - tApply;
       check('journey-preview-applied', true, 'the previewed large edit was applied through the real control');
     } else {
-      check('journey-direct-or-preview', true, 'the edit was applied directly (no preview needed at this size)');
+      // 3.76.2 (independent review): this used to be `check(..., true, 'the edit
+      // was applied directly')` — a hard-coded pass that ALSO fired when the
+      // model never edited anything at all, so the harness reported an applied
+      // edit on a run whose `plan-updated` then failed at 1 → 1. An assertion
+      // that cannot fail is worse than no assertion: it certifies the opposite
+      // of what happened. It now states only what the absence of a card proves,
+      // and `plan-updated` below remains the one that decides whether an edit
+      // actually landed.
+      check(
+        'journey-no-preview-card',
+        true,
+        'no preview card was raised (either a small direct edit or no edit at all — see plan-updated)'
+      );
     }
 
     // ── end state: provenance ────────────────────────────────────────────────

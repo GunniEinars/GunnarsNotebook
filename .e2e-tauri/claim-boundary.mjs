@@ -426,6 +426,11 @@ async function main() {
     const answerC = await recentAnswerText(driver);
     check('C-correction', /Correction|Leiðrétting/i.test(answerC), 'the false RFI-close claim was corrected');
     check('C-read-not-denied', /READ:|Structural-note\.pdf/.test(answerC), 'the successful attachment read is still shown');
+    // 3.76.1 — the correction must not say "no tool ran": read_attachment DID
+    // run and its result is in the answer. The distinction is no tool ran vs
+    // no mutation applied (adversarial pre-review, correction accuracy).
+    check('C-correction-accurate', !/No tool ran|Ekkert tól var keyrt/i.test(answerC),
+      'the correction does NOT claim no tool ran — a read really executed');
 
     const rfis = (await invoke(driver, 'rfi_list', { projectId: P.id })) || [];
     check('C-no-register-write', rfis.length === 0, 'no RFI row was created by the refused write');

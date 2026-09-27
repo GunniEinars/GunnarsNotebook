@@ -238,6 +238,17 @@ export interface ClaimCheckInput {
    */
   attachmentReads?: AttachmentReadRecord[];
   /**
+   * Did a tool this turn REFUSE — i.e. return `metadata.notApplied` or
+   * `metadata.isError` (3.76.2)?
+   *
+   * METADATA-derived, never text-derived. It is the gate on reading the
+   * `wasApplied()` contract sentence out of `trustedText`, because that field
+   * carries app-authored receipts that EMBED tool results, and a tool result can
+   * be an untrusted document. Without the gate a PDF containing "Nothing was
+   * changed." suppressed a correction; see `alreadySaysUnchanged`.
+   */
+  toolRefusalReported?: boolean;
+  /**
    * The user's own message. An affirmative answer to a question about the past
    * ("Did you create the task?" → "Yes.") claims the change the QUESTION names.
    */
@@ -480,9 +491,27 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
    * resolver refusal composed into the confirmation). Either way the user has
    * been told once — but only app TEXT can carry it on the app side; app text
    * is never scanned for claims.
+   *
+   * 3.76.2 (independent review): the app side is gated on a REFUSAL having been
+   * reported, and that fact is metadata-derived (`notApplied` / `isError`),
+   * never text-derived. `trustedText` is app-AUTHORED but not app-ORIGINATED
+   * throughout: `buildNaturalConfirmation` embeds the tool result verbatim, so a
+   * successful `read_attachment` puts the extracted DOCUMENT in it. A file
+   * containing the sentence — a revision table reading "Rev A — Nothing was
+   * changed.", or a mail quoting one of Atlas's own corrections — therefore
+   * suppressed the `unattempted` notice the user was owed: untrusted source data
+   * steering a correction gate, which is precisely what this phase's ownership
+   * boundary exists to prevent (reproduced on 3.75.1 and on 3.76.1).
+   *
+   * `appliedTools` cannot be the discriminator, because `wasApplied()` keys on
+   * the same sentence: that read is itself recorded as not-applied (measured).
+   * Result metadata is independent of the body, so it is the one signal a
+   * document cannot forge. A refusal that carries no metadata flag simply leaves
+   * the notice in place — the strict direction.
    */
   const alreadySaysUnchanged = () =>
-    ALREADY_SAYS_UNCHANGED.test(text) || ALREADY_SAYS_UNCHANGED.test(trusted);
+    ALREADY_SAYS_UNCHANGED.test(text) ||
+    (input.toolRefusalReported === true && ALREADY_SAYS_UNCHANGED.test(trusted));
 
   const ok = (reason: string, claims: DetectedClaim[] = []): ClaimVerdict => ({
     fabricated: false,
@@ -686,20 +715,30 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
  * different and telling them apart is what lets the user judge whether Atlas
  * is confused or merely unable: one says "I told you it was done and it was
  * not", the other says "I said I would and then didn't".
+ *
+ * `toolsRan` (3.76.1, adversarial pre-review): an announcement can follow a
+ * READ the turn really executed — "list_rfis → I will now close the RFI"
+ * (3.51.0's transcript) — so "no tool ran" would be a false statement about the
+ * app's own state. The distinction the guard owes is *no tool ran* vs *no
+ * mutation applied*; the contract sentence "Nothing was changed." stays in both
+ * variants because `wasApplied()` and every downstream reader key on it.
  */
-export function unfulfilledIntentNotice(language: TurnIntent['language']): string {
+export function unfulfilledIntentNotice(language: TurnIntent['language'], toolsRan = false): string {
   if (language === 'is') {
-    return (
-      '\n\n⚠️ **Athugið:** Ég sagðist ætla að gera þetta en framkvæmdi það ekki — ' +
-      'ekkert tól var keyrt og skráin stendur óbreytt. Biddu mig aftur og ég geri það. ' +
-      'Nothing was changed.'
-    );
+    return toolsRan
+      ? '\n\n⚠️ **Athugið:** Ég sagðist ætla að gera þetta en framkvæmdi það ekki — tólin sem ég keyrði breyttu engu og skráin stendur óbreytt. ' +
+          'Biddu mig aftur og ég geri það. Nothing was changed.'
+      : '\n\n⚠️ **Athugið:** Ég sagðist ætla að gera þetta en framkvæmdi það ekki — ' +
+          'ekkert tól var keyrt og skráin stendur óbreytt. Biddu mig aftur og ég geri það. ' +
+          'Nothing was changed.';
   }
-  return (
-    '\n\n⚠️ **Note:** I said I would do that and then did not — no tool ran and the ' +
-    'register is unchanged. Ask me again and I will actually do it. ' +
-    'Nothing was changed.'
-  );
+  return toolsRan
+    ? '\n\n⚠️ **Note:** I said I would do that and then did not — the tools I ran changed nothing and the ' +
+        'register is unchanged. Ask me again and I will actually do it. ' +
+        'Nothing was changed.'
+    : '\n\n⚠️ **Note:** I said I would do that and then did not — no tool ran and the ' +
+        'register is unchanged. Ask me again and I will actually do it. ' +
+        'Nothing was changed.';
 }
 
 /**
@@ -734,22 +773,36 @@ export function unattemptedWriteNotice(language: TurnIntent['language']): string
  * The scope is the ANSWER, not the request: a question turn — "did you update
  * RFI-031?" — earns exactly the same correction as a command turn, because
  * either way the user is being told something happened that did not.
+ *
+ * `toolsRan` (3.76.1, adversarial pre-review): the unsupported claim can
+ * coexist with tools that really executed — a successful `read_attachment`
+ * whose result is in the answer (the mixed read/write turn), or a write tool
+ * that ran and was REFUSED by target resolution. "No tool ran" would then be
+ * false about the app's own state, and the review's correction-accuracy rule
+ * forbids it: the distinction is *no tool ran* vs *no mutation applied*. Both
+ * variants keep the `wasApplied()` contract sentence.
  */
-export function fabricationNotice(language: TurnIntent['language']): string {
+export function fabricationNotice(language: TurnIntent['language'], toolsRan = false): string {
   if (language === 'is') {
-    return (
-      '\n\n⚠️ **Leiðrétting:** Ekkert tól var keyrt og engu var breytt — svarið hér að ofan ' +
-      'lýsti aðgerð sem átti sér ekki stað. Skráin stendur óbreytt. ' +
-      'Segðu mér hvaða færslu á að breyta (eða gefðu mér auðkennið) og ég geri það í alvöru. ' +
-      'Nothing was changed.'
-    );
+    return toolsRan
+      ? '\n\n⚠️ **Leiðrétting:** Ekkert var framkvæmt — svarið hér að ofan ' +
+          'lýsti aðgerð sem átti sér ekki stað. Skráin stendur óbreytt. ' +
+          'Segðu mér hvaða færslu á að breyta (eða gefðu mér auðkennið) og ég geri það í alvöru. ' +
+          'Nothing was changed.'
+      : '\n\n⚠️ **Leiðrétting:** Ekkert tól var keyrt og engu var breytt — svarið hér að ofan ' +
+          'lýsti aðgerð sem átti sér ekki stað. Skráin stendur óbreytt. ' +
+          'Segðu mér hvaða færslu á að breyta (eða gefðu mér auðkennið) og ég geri það í alvöru. ' +
+          'Nothing was changed.';
   }
-  return (
-    '\n\n⚠️ **Correction:** No tool ran and nothing was changed — the answer above described ' +
-    'an action that did not happen. The register is untouched. ' +
-    'Tell me which row to change (or give me its id) and I will actually do it. ' +
-    'Nothing was changed.'
-  );
+  return toolsRan
+    ? '\n\n⚠️ **Correction:** No change was applied — the answer above described ' +
+        'an action that did not happen. The register is untouched. ' +
+        'Tell me which row to change (or give me its id) and I will actually do it. ' +
+        'Nothing was changed.'
+    : '\n\n⚠️ **Correction:** No tool ran and nothing was changed — the answer above described ' +
+        'an action that did not happen. The register is untouched. ' +
+        'Tell me which row to change (or give me its id) and I will actually do it. ' +
+        'Nothing was changed.';
 }
 
 /**

@@ -67,10 +67,18 @@ Any future receipt wording ("Inserted", "Saved revision", "Deleted 1 item", Icel
 
 ## Baseline corpus
 
-Created before implementation (`src/renderer/tests/claimBoundaryCorpus.ts` 30 cases +
+Created before implementation (`src/renderer/tests/claimBoundaryCorpus.ts` **36** cases +
 `claimBoundaryHoldout.ts` 12 cases). Each case carries the segments AND `composedText` —
 the single string the 3.75.1 call pattern fed to `checkTurnClaim`. Measured on the frozen
 tree (`responseText: composedText`): **48 cases, 14 mismatches.**
+
+> Corrected by the independent Opus review (2026-09-27): this said "30 cases". The committed
+> file contains **36**, at `87c220a` too, so 36 + 12 = the 48 stated on the next line. The
+> 48 total and the mismatch analysis were unaffected. See
+> `docs/ATLAS_3_76_OPUS_REVIEW.md`, which also corrects the mechanism stated in Known
+> limitation 1 (`service.revise` omits `sourceManifest`; it does not default it to `[]`, and
+> Rust carries the current revision's manifest forward — the defect was missing NEW
+> provenance, not destroyed provenance).
 
 - **False positives from APP text (5):** `app-edit-receipt` (`matched: "Added"`),
   `app-send-provenance` (`matched: "sent"`), `app-verbs-many` (`matched: "Created"`),

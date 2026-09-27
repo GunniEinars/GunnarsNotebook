@@ -3212,6 +3212,17 @@ User's original request: "${message}"`;
       )
       .filter((r): r is { status?: unknown } => !!r)
       .map((r) => ({ status: String(r.status ?? '') }));
+    // Did any tool REFUSE? Read from result METADATA only (3.76.2, independent
+    // review). This is what licenses the claim check to read the `wasApplied()`
+    // contract sentence out of the app-authored text — which embeds tool
+    // results, so a successful attachment read puts an untrusted DOCUMENT there.
+    // A file containing "Nothing was changed." must not be able to suppress a
+    // correction, and `appliedTools` cannot decide it because `wasApplied()`
+    // keys on that same sentence.
+    const toolRefusalReported = executedToolCalls.some((t) => {
+      const m = t.resultMetadata as Record<string, unknown> | undefined;
+      return m?.notApplied === true || m?.isError === true;
+    });
     const claim = checkTurnClaim({
       intent: turnIntent,
       modelText: modelOwnedText,
@@ -3221,6 +3232,7 @@ User's original request: "${message}"`;
       appliedWrites,
       conversationWrites,
       attachmentReads,
+      toolRefusalReported,
       // "Did you create the task?" → "Yes." — the question names the claim.
       userMessage: cleanMessage,
     });
@@ -3237,7 +3249,7 @@ User's original request: "${message}"`;
         executed: executedToolCalls.map((t) => t.name),
         matched: claim.matched,
       });
-      const note = unfulfilledIntentNotice(turnIntent.language);
+      const note = unfulfilledIntentNotice(turnIntent.language, executedToolCalls.length > 0);
       yield note;
       fullContent += note;
       correctionNotes.push(note);
@@ -3297,21 +3309,35 @@ User's original request: "${message}"`;
             ? // A write DID apply — the standard notice's "nothing was changed"
               // would be a second false statement on top of the model's.
               mismatchedClaimNotice(turnIntent.language)
-            : fabricationNotice(turnIntent.language);
+            : // 3.76.1: "no tool ran" is only true when nothing executed. A
+              // successful read or a REFUSED write is a tool that ran, so the
+              // notice says "no change was applied" instead — the distinction
+              // the adversarial review's correction-accuracy rule requires.
+              fabricationNotice(turnIntent.language, executedToolCalls.length > 0);
+      // 3.76.2 (independent review): this used to append "(Retrying on the cloud
+      // model.)" whenever `shouldEscalateAfterLocal` said the turn merited it —
+      // and NOTHING retried. The decision was never carried anywhere: no second
+      // request, no flag on the response, no consumer anywhere in the renderer
+      // (verified repo-wide, and identical at the frozen 3.75.1 baseline). So the
+      // application promised the user a second attempt that never came, which is
+      // the same failure this phase corrects in the MODEL — an execution
+      // statement nothing performed — with the app as its author.
+      //
+      // It is not fixed by escalating here: claim verification may accept,
+      // correct and append, and must never execute, retry or authorise. So the
+      // false sentence goes and the escalation survives as what it actually is —
+      // a DIAGNOSTIC in the app log, saying the turn would have merited a cloud
+      // attempt. Making it real is a routing change, deliberately out of scope.
       if (escalation.escalate && !claim.readMismatch) {
-        const retry =
-          turnIntent.language === 'is'
-            ? '\n\n(Reyni aftur á skýjamódelinu.)'
-            : '\n\n(Retrying on the cloud model.)';
-        yield notice + retry;
-        fullContent += notice + retry;
-        correctionNotes.push(notice + retry);
-        appLog('[Atlas]', `Escalating after fabricated claim — ${escalation.reason}`);
-      } else {
-        yield notice;
-        fullContent += notice;
-        correctionNotes.push(notice);
+        appLog(
+          '[Atlas]',
+          `Fabricated claim on a local turn that would merit a cloud attempt — ${escalation.reason} ` +
+            '(not retried: the claim guard never executes)'
+        );
       }
+      yield notice;
+      fullContent += notice;
+      correctionNotes.push(notice);
     }
 
     const response: AgentResponse = {

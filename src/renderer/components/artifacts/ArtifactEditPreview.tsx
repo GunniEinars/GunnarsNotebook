@@ -17,7 +17,7 @@ import { CheckCircle2, FileEdit, Loader2, X } from 'lucide-react';
 import { Button } from '../ui/button';
 import { useToast } from '../ui/toast';
 import { appError } from '../../store/useLogStore';
-import { artifactService } from '../../lib/artifacts/service';
+import { artifactService, type SourceManifestEntry } from '../../lib/artifacts/service';
 import { applyArtifactPatch, type ArtifactEditOp } from '../../lib/artifacts/editOps';
 import { blockMutationForProjectId } from '../../lib/projectAuthority';
 import { VerifiedConfirmations } from '../ai/VerifiedConfirmations';
@@ -37,6 +37,16 @@ export interface ArtifactEditPreviewData {
     totalBlocksAfter: number;
   };
   ops: ArtifactEditOp[];
+  /**
+   * The provenance the revision WOULD record, computed by the executor at
+   * preview time from the same structured inputs the direct edit path uses
+   * (`manifestFor`) — 3.76.1. The card must forward it at apply: without it,
+   * `artifact_update` carries only the CURRENT revision's manifest forward, so
+   * sources this edit adds (an attachment read in the turn, an entity link the
+   * patch introduces) were never recorded. Absent on previews persisted before
+   * 3.76.1; those keep the carry-forward behaviour.
+   */
+  sourceManifest?: SourceManifestEntry[];
 }
 
 export function ArtifactEditPreview({ preview }: { preview: ArtifactEditPreviewData }) {
@@ -88,6 +98,10 @@ export function ArtifactEditPreview({ preview }: { preview: ArtifactEditPreviewD
         blocks: applied.blocks,
         title: applied.title,
         changeSummary: preview.summary || applied.changeSummary,
+        // The provenance computed for this proposal (see the interface doc).
+        // Forwarded only when present, so a preview persisted before 3.76.1
+        // keeps the previous carry-forward behaviour instead of writing [].
+        ...(Array.isArray(preview.sourceManifest) ? { sourceManifest: preview.sourceManifest } : {}),
         // Atlas's proposal, approved by the user.
         createdBy: 'atlas',
         // Compare-and-swap: typing that lands between this read and the write
