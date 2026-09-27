@@ -285,6 +285,173 @@ describe('the real evidence path — candidate and rendered qualifier', () => {
   });
 });
 
+/**
+ * The 3.73.0 rule, copied verbatim, so the review cases below cannot go
+ * vacuous. It is deliberately only the two things 3.73.1 changed: the
+ * single-string negation neutralisation, and the `vonast` marker without its
+ * middle-voice person forms. `frozenIcelandic372.ts` is the 3.72.1 baseline and
+ * stays untouched; this is the baseline for THIS fix.
+ */
+function hedging3730(text: string): boolean {
+  const haystack = String(text ?? '')
+    .toLowerCase()
+    .replace(/\bekki\s+til\s+greina/gu, 'ekki tilgreina');
+  const markers = [
+    'til greina',
+    'reyna að',
+    'reynum að',
+    'reynir að',
+    'reyni að',
+    'reynt að',
+    'vonast',
+    'vonan',
+    'gæti',
+    'gætu',
+    'mögulega',
+  ];
+  return markers.some((m) => haystack.includes(m));
+}
+
+describe('review 3.73.1 — the word orders and person forms 3.73.0 missed', () => {
+  // Icelandic is V2: a refusal fronts the negator, and 3.73.0 neutralised only
+  // the contiguous `ekki til greina`. Measured against the frozen 3.72.1
+  // classifier these three were FALSE TENTATIVES THIS PHASE INTRODUCED — the
+  // markers they fire on are the ones 3.73.0 added.
+  const FRONTED_NEGATIONS = [
+    'Ekki kemur til greina að hefja niðurrif.',
+    'Það kemur aldrei til greina að fresta verkinu.',
+    'Ekki er verið að reyna að ljúka þessu.',
+    'Aldrei er reynt að flýta niðurrifi.',
+    'Ekki kæmi til greina að opna vegginn.',
+  ];
+
+  it('reads a fronted or adverbial negation as the refusal it is', () => {
+    for (const text of FRONTED_NEGATIONS) {
+      expect(containsHedging(text), text).toBe(false);
+    }
+  });
+
+  it('non-vacuity: 3.73.0 called every one of them tentative, and 3.72.1 did not', () => {
+    for (const text of FRONTED_NEGATIONS) {
+      expect(hedging3730(text), `${text} must be a real 3.73.0 false tentative`).toBe(true);
+      expect(frozenContainsHedging372(text), `${text} was firm at 3.72.1`).toBe(false);
+    }
+  });
+
+  it('does not neutralise a genuine uncertainty that merely contains `ekki`', () => {
+    // The bound is a few words and cannot cross punctuation, so these stay
+    // tentative — over-neutralising is the unsafe direction.
+    for (const text of [
+      'Ekki er víst að föstudagur komi til greina.',
+      'Ekki er víst að þeir reyni að koma.',
+      'Ekki veit ég hvort við reynum að klára.',
+      'Ekki kemur til greina að fresta, en mögulega þarf að styrkja plötuna.',
+    ]) {
+      expect(containsHedging(text), text).toBe(true);
+    }
+  });
+
+  it('keeps every negation the contract froze', () => {
+    for (const text of [
+      'Það kemur ekki til greina að hefja niðurrif áður en rafmagn er rofið.',
+      'Þetta kemur alls ekki til greina.',
+      'Kjallarinn kemur ekki til greina sem geymsla.',
+      'Við reynum ekki að klára þetta í þessari viku.',
+    ]) {
+      expect(containsHedging(text), text).toBe(false);
+    }
+    // the deliberate exception: the negation is on the COMPLEMENT
+    expect(containsHedging('Það gæti ekki verið hægt að halda framleiðslu gangandi.')).toBe(true);
+  });
+
+  it('reads a multi-word marker through a line break or a double space', () => {
+    // Most of these markers are more than one word and real mail is
+    // hard-wrapped; the certainty guard sees the RAW evidence the model quoted
+    // out of the body. 3.73.0 matched literal single-space strings, so a wrap
+    // inside the phrase silently made a hedged message read firm — and this
+    // phase is the one that added most of the multi-word markers.
+    for (const text of [
+      'Við reynum\nað klára gólfið á föstudag.',
+      'Við reynum   að klára gólfið á föstudag.',
+      'Föstudagur kemur til\ngreina.',
+      'Við ætlum\nað hefja vinnu á mánudag.',
+    ]) {
+      expect(containsHedging(text), JSON.stringify(text)).toBe(true);
+      expect(hedging3730(text), `${JSON.stringify(text)} must be a real 3.73.0 miss`).toBe(false);
+    }
+  });
+
+  it('joins only whitespace — punctuation still ends the phrase', () => {
+    expect(containsHedging('Hvað kemur til.\nGreina þarf málið.')).toBe(false);
+    expect(containsHedging('Við reynum.\nAð klára er annað mál.')).toBe(false);
+    // and the negation still neutralises across a wrap
+    expect(containsHedging('Það kemur\nekki til greina að hefja niðurrif.')).toBe(false);
+  });
+  it('hedges the middle-voice person forms of the verb this phase added', () => {
+    expect(containsHedging('Við vonumst til að klára á föstudag.')).toBe(true);
+    expect(containsHedging('Þið vonist til að klára á föstudag.')).toBe(true);
+    // non-vacuity in both directions: neither 3.73.0 nor 3.72.1 saw them,
+    // while the passive the contract named was already covered.
+    expect(hedging3730('Við vonumst til að klára á föstudag.')).toBe(false);
+    expect(frozenContainsHedging372('Við vonumst til að klára á föstudag.')).toBe(false);
+    expect(hedging3730('Vonast er til að afhending verði á föstudag.')).toBe(true);
+  });
+});
+
+describe('review 3.73.1 — a hedge beyond the render bound', () => {
+  // `selection.ts` clips a communication body to 280 characters. 3.73.0
+  // preferred the whole hedged excerpt over a laundered summary, which is only
+  // half a fix: with the hedge past the bound the line carried `[tentative]`
+  // over 280 characters of flatly firm prose — the qualifier without its words,
+  // which is what the fallback exists to prevent.
+  const FILLER = 'Verkið á gólfinu gengur samkvæmt verkáætlun og allar mælingar liggja fyrir hjá eftirlitsaðila á staðnum. '.repeat(3);
+  const LONG_BODY = `${FILLER}Við reynum að klára gólfið á föstudag.`;
+
+  async function lineFor(id: string, body: string, analysisJson: string) {
+    transport.bind(corpusWithCommunication(id, body, analysisJson));
+    const bundle = await buildEvidenceBundle({
+      projectId: SEM_P1,
+      profile: 'meeting_minutes',
+      requestText: 'Hvað er nýjast um gólfið?',
+      explicitTargets: [],
+      maxChars: 4000,
+      mode: 'cloud',
+      now: SEMANTICS_NOW,
+    });
+    return bundle.text.split('\n').find((l) => l.includes(`[id:${id}]`)) ?? '';
+  }
+
+  const analysis = (summary: string, evidence?: string) =>
+    JSON.stringify({
+      summary,
+      findings: evidence ? [{ kind: 'date_change', evidence, certainty: 'likely' }] : [],
+      analyzedAt: SEMANTICS_NOW,
+      version: 'lci-2',
+    });
+
+  it('carries the hedge onto the line when the excerpt would clip it away', async () => {
+    expect(LONG_BODY.indexOf('Við reynum')).toBeGreaterThan(280);
+    const line = await lineFor('rev-long-excerpt', LONG_BODY, analysis('Gólf klárast á föstudag.'));
+    expect(line.startsWith('- [tentative]')).toBe(true);
+    expect(line, 'the hedge must reach the model, not just the qualifier').toContain('reynum að');
+    expect(line).not.toContain('Gólf klárast á föstudag');
+  });
+
+  it("does the same for a finding's own long quote", async () => {
+    const line = await lineFor('rev-long-quote', LONG_BODY, analysis('Gólf klárast.', LONG_BODY));
+    expect(line.startsWith('- [tentative]')).toBe(true);
+    expect(line).toContain('reynum að');
+  });
+
+  it('changes nothing when the hedge already survives the bound', async () => {
+    // The narrowing that matters: a short message keeps its firm clauses.
+    const both = 'Rafmagn hefur verið rofið. Við reynum að hefja niðurrif á föstudag.';
+    const line = await lineFor('rev-short-both', both, '');
+    expect(line.startsWith('- [tentative]')).toBe(true);
+    expect(line).toContain('Rafmagn hefur verið rofið');
+    expect(line).toContain('reynum að');
+  });
+});
 describe('acceptance metrics — factual, per category', () => {
   it('reports the numbers and enforces the thresholds', () => {
     const dev = EPISTEMIC_CORPUS.filter((c) => c.binding === 'core');

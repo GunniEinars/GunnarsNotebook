@@ -116,6 +116,20 @@ export const EPISTEMIC_CORPUS: EpistemicCase[] = [
     note: 'the frozen model carries one qualifier per excerpt; the safe direction is tentative',
   },
 
+  // ── 3.73.1 review — word orders and person forms the 3.73.0 rule missed ──
+  //
+  // Added by the independent review, AFTER the implementation, so they are
+  // regression cases rather than evidence of generalisation: the holdout is
+  // deliberately left untouched. Each one was measured wrong on 3.73.0 and is
+  // named in `icelandicEpistemicSemantics.test.ts` § "review 3.73.1" with a
+  // local copy of the 3.73.0 rule that proves it.
+  { id: 'n-greina-fronted', category: 'negation', text: 'Ekki kemur til greina að hefja niðurrif.', expectedHedge: false, expectedEpistemic: 'observed', binding: 'core', note: 'V2 fronting — 3.73.0 read the refusal as the hedge it inverts' },
+  { id: 'n-greina-aldrei', category: 'negation', text: 'Það kemur aldrei til greina að fresta verkinu.', expectedHedge: false, expectedEpistemic: 'observed', binding: 'core', note: 'aldrei is the second negator' },
+  { id: 'n-reyna-fronted', category: 'negation', text: 'Ekki er verið að reyna að ljúka þessu.', expectedHedge: false, expectedEpistemic: 'observed', binding: 'core', note: 'the same fronting on the reyna family' },
+  { id: 't-vonumst', category: 'tentative', text: 'Við vonumst til að klára á föstudag.', expectedHedge: true, expectedEpistemic: 'tentative', binding: 'core', baselineMiss: true, note: 'the middle-voice 1pl of the verb 3.73.0 added as `vonast`' },
+  { id: 't-vist-greina', category: 'conditional', text: 'Ekki er víst að föstudagur komi til greina.', expectedHedge: true, expectedEpistemic: 'tentative', binding: 'core', baselineMiss: true, note: 'the negation bound must not swallow a genuine uncertainty' },
+  { id: 't-vist-reyna', category: 'conditional', text: 'Ekki er víst að þeir reyni að koma.', expectedHedge: true, expectedEpistemic: 'tentative', binding: 'core', baselineMiss: true, note: 'same guard on the reyna family' },
+  { id: 't-greina-second-hedge', category: 'tentative', text: 'Ekki kemur til greina að fresta, en mögulega þarf að styrkja plötuna.', expectedHedge: true, expectedEpistemic: 'tentative', binding: 'core', note: 'neutralising the inverted hedge must not neutralise an independent one' },
   // ── extended — measured, reported, not enforced ────────────────────────────
   { id: 'x-verdur', category: 'tentative', text: 'Afhending verði á föstudag.', expectedHedge: true, expectedEpistemic: 'tentative', binding: 'extended', note: 'subjunctive alone — outside the bounded marker set; recorded' },
   { id: 'x-verdur-ekki', category: 'negation', text: 'Afhending verður ekki á föstudag.', expectedHedge: false, expectedEpistemic: 'observed', binding: 'extended' },

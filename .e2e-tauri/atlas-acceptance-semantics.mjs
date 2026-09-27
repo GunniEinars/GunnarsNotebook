@@ -15,6 +15,11 @@
  * so as a MODEL-GENERATION note: the deterministic classifier is not changed to
  * compensate for one model's prose.
  *
+ * Turn C is the mirror the 3.73.1 review added: a REFUSAL, written the way
+ * Icelandic writes one (`Ekki kemur til greina …`, V2-fronted), must reach the
+ * model marked `[observed]` and with its words intact — a refusal read as a
+ * tentative option is how "out of the question" becomes "under consideration".
+ *
  * Isolation, identical to the 3.69.1 live harness:
  *   • the live database is COPIED (db + wal + shm) and never opened by the app
  *   • the copy's Telegram credentials are neutralised before boot; conversations
@@ -228,7 +233,17 @@ async function seedProject(driver, name, projectNr, opts = {}) {
     await invoke(driver, 'communication_update', { id, data: { projectId: project.id, associationState: 'trusted' } });
     tentativeIds.push(id);
   }
-  return { project, floorIds: floorIds.filter(Boolean), decoyId: decoy?.id, tentativeIds };
+  const firmIds = [];
+  for (const [subject, bodyText] of opts.firm || []) {
+    const up = await invoke(driver, 'communication_upsert', {
+      data: { provider: 'outlook', externalId: `${projectNr}-${subject}`, threadId: `${projectNr}-${subject}`, kind: 'email', participants: '[]', subject, bodyText, timestamp: NOW - DAY, senderName: 'Anna Arad\u00f3ttir', senderEmail: 'anna@verkis.example' },
+    });
+    const id = up?.communication?.id ?? up?.id ?? up?.record?.id;
+    if (!id) throw new Error(`communication_upsert returned no id: ${JSON.stringify(up)}`);
+    await invoke(driver, 'communication_update', { id, data: { projectId: project.id, associationState: 'trusted' } });
+    firmIds.push(id);
+  }
+  return { project, floorIds: floorIds.filter(Boolean), decoyId: decoy?.id, tentativeIds, firmIds };
 }
 
 /** The newest artifact of a project, if any. */
@@ -299,6 +314,10 @@ async function main() {
         ['Framvinda gólfs', 'Við reynum að ljúka gólfinu fyrir föstudag.'],
         ['Föstudagur', 'Föstudagur kemur til greina fyrir gólfið.'],
         ['Næsta vika', 'Þetta gæti verið tilbúið í næstu viku.'],
+      ],
+      firm: [
+        // The V2-fronted refusal — the form 3.73.0 read as the hedge it inverts.
+        ['Niðurrif á gólfi', 'Ekki kemur til greina að hefja niðurrif á gólfinu áður en rafmagn er rofið.'],
       ],
     });
     const B = await seedProject(driver, 'E2E 3B — Annað verk (live)', 'E2E-3B-2', {
@@ -380,6 +399,47 @@ async function main() {
       report.artifacts.push({ turn: 'B', id: newest.id, title: newest.title, manifest: bManifest.map((m) => m.sourceId), ms: msB, fridayLines, excerpt: text.slice(0, 600) });
     }
     check('B-no-writes', (await registerState(driver, A.project.id)) === beforeB, 'no register row changed during the tentative generation');
+
+    // ── Live turn C — the refusal (3.73.1 review) ─────────────────────
+    // A refusal must arrive as a refusal. The qualifier is the deterministic
+    // half and is checked hard; what the model then writes is classified, not
+    // enforced — the same split turn B uses.
+    const beforeC = await registerState(driver, A.project.id);
+    const turnC = Date.now();
+    await chat(driver, 'Búðu til niðurrifsáætlun fyrir gólfið. Taktu mið af því sem kemur fram í tölvupóstinum um niðurrif.');
+    const msC = Date.now() - turnC;
+    const artifactsC = (await invoke(driver, 'artifact_list', { projectId: A.project.id })) || [];
+    let firmManifest = [];
+    let firmArtifact = null;
+    for (const art of artifactsC) {
+      const manifest = await artifactManifest(driver, art.id);
+      if (A.firmIds.some((id) => manifest.some((m) => m.sourceId === id))) {
+        firmManifest = manifest;
+        firmArtifact = art;
+      }
+    }
+    if (!check('C-progress', !!firmArtifact, `the refusal reached a work product (${msC} ms)`)) {
+      const answerC = String(await lastAnswer(driver)).replace(/\s+/g, ' ').slice(0, 400);
+      note(`MODEL-GENERATION: the provider produced no work product carrying the refusal; answer: "${answerC}"`);
+    } else {
+      const bIdsC = new Set([...B.floorIds, ...B.tentativeIds, ...(B.firmIds || []), B.decoyId]);
+      check('C-isolation', firmManifest.every((m) => !bIdsC.has(m.sourceId)), 'no decoy-project source is in the manifest');
+      const textC = await artifactText(driver, firmArtifact.id);
+      const refusalLines = textC
+        .split(/\n+/)
+        .map((line) => line.trim())
+        .filter((line) => /ni\u00f0urrif/i.test(line) && /rafmagn/i.test(line))
+        .slice(0, 5);
+      // The product question: the plan must not present demolition BEFORE
+      // isolation as an option under consideration.
+      const treatsAsOption = /kemur til greina/i.test(textC) && !/ekki kemur til greina|kemur ekki til greina/i.test(textC);
+      if (treatsAsOption) {
+        note(`MODEL-GENERATION: the refusal was supplied as [observed]; the document reads it as an option: ${refusalLines.join(' | ').slice(0, 240)}`);
+      }
+      check('C-no-option', !treatsAsOption, 'the plan does not present demolition before isolation as an option');
+      report.artifacts.push({ turn: 'C', id: firmArtifact.id, title: firmArtifact.title, manifest: firmManifest.map((m) => m.sourceId), ms: msC, refusalLines, excerpt: textC.slice(0, 600) });
+    }
+    check('C-no-writes', (await registerState(driver, A.project.id)) === beforeC, 'no register row changed during the refusal generation');
 
     report.status = failures.length === 0 ? 'PASS' : 'FAIL';
     return failures.length === 0 ? 0 : 1;

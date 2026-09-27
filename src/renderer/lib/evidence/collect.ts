@@ -247,6 +247,42 @@ function candidateText(row: Record<string, any>): string {
 }
 
 /**
+ * The narrowest render bound a communication line survives: `selection.ts`
+ * clips the chosen body to 280 characters. Named here because the carrier
+ * below has to know whether the hedge is inside it.
+ */
+const HEDGE_SURVIVAL_CHARS = 280;
+
+/**
+ * The text that carries a hedge PAST the render bound.
+ *
+ * Preferring the hedged excerpt is only half a fix. A rendered communication
+ * line clips its body to 280 characters and a real message is routinely
+ * longer, so with the hedge past the bound the line carries `[tentative]`
+ * over 280 characters of flatly firm prose — the qualifier without its words,
+ * which is the laundering the fallback exists to prevent, in a longer and more
+ * convincing form. Measured: a 353-character message whose hedge sat at offset
+ * 315 rendered as a firm progress report under a tentative tag.
+ *
+ * So: when the hedge already survives the clip, the text is returned
+ * unchanged — the whole message is the better evidence and nothing is lost.
+ * Only when it would NOT survive is the text reduced to the sentence that
+ * hedges, which is exactly what the finding's own quote already does — one
+ * rule, two carriers. A hedge no single sentence carries (no marker in the
+ * list spans punctuation) leaves the text unchanged rather than guessing.
+ */
+function hedgeCarrier(text: string): string {
+  const flat = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (!flat) return '';
+  if (containsHedging(flat.slice(0, HEDGE_SURVIVAL_CHARS))) return flat;
+  const sentences = flat.match(/[^.!?]+[.!?]*/g) ?? [];
+  for (const sentence of sentences) {
+    const trimmed = sentence.trim();
+    if (trimmed && containsHedging(trimmed)) return trimmed;
+  }
+  return flat;
+}
+/**
  * One communication row → one candidate, with its epistemic state taken from
  * the STORED VALIDATED analysis (never re-derived by a second parser):
  * `tentative` when the analysis hedges or the text we would render hedges,
@@ -284,10 +320,13 @@ function communicationCandidate(
   // validated finding's own quote is the best carrier; when no finding quoted
   // the hedge (or the analysis was never run), the message's OWN hedged excerpt
   // is next — Phase 3B: without it, a message whose summary lost the hedge
-  // rendered the summary and the qualifier arrived without its words. For a
+  // rendered the summary and the qualifier arrived without its words. Either
+  // carrier passes through `hedgeCarrier`, so a hedge beyond the render bound
+  // cannot be clipped away and leave the qualifier standing on firm prose. For a
   // plain message the validated summary is the compact, correct representation.
-  const hedgeQuote = hedged ? findings.find((f) => f.evidence && containsHedging(f.evidence))?.evidence : '';
-  const hedgeExcerpt = hedged && excerpt && containsHedging(excerpt) ? excerpt : '';
+  const quoted = hedged ? findings.find((f) => f.evidence && containsHedging(f.evidence))?.evidence : '';
+  const hedgeQuote = quoted ? hedgeCarrier(quoted) : '';
+  const hedgeExcerpt = hedged && excerpt && containsHedging(excerpt) ? hedgeCarrier(excerpt) : '';
   const bodyText = clip(hedgeQuote || hedgeExcerpt || analysis?.summary || excerpt, 300);
 
   const note = anchorFinding

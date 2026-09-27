@@ -138,7 +138,9 @@ const HEDGE_MARKERS: readonly string[] = [
   'kann að',
   'kannski',
   'vonan',        // vonandi
-  'vonast',       // vonast til, vonast er til
+  'vonast',       // vonast til, vonast er til (3sg/3pl and the passive)
+  'vonumst',      // við vonumst til — the middle-voice 1pl the bare stem misses
+  'vonist',       // þið vonist til
   'að því gefnu',
   'gefn',
   'ef allt gengur',
@@ -212,24 +214,57 @@ const HEDGE_MARKERS: readonly string[] = [
 const HEDGE_PATTERNS: readonly RegExp[] = [/\bekki(?:\s+\p{L}+){0,3}\s+staðfest/u];
 
 /**
- * Forms that LOOK like a hedge marker but mean its opposite, removed before the
- * scan so they can never fire it. Bounded to the one inversion the review's
- * brief names and the corpus tests; the replacement keeps the words (as one
- * string) so the neighbouring text is untouched.
+ * Forms that LOOK like a hedge marker but mean its opposite, neutralised
+ * before the scan so they can never fire it.
+ *
+ * Icelandic is V2, so the negator moves: `kemur ekki til greina`, `Ekki kemur
+ * til greina` and `kemur aldrei til greina` are one refusal in three word
+ * orders, and only the first is contiguous. 3.73.0 neutralised the contiguous
+ * form alone and therefore read the other two — both ordinary ways to write
+ * a refusal — as the hedge they invert. Measured against the frozen 3.72.1
+ * classifier those are false tentatives this phase INTRODUCED, because the
+ * markers they fire on are the ones it added.
+ *
+ * The bound is the shape the `ekki … staðfest` pattern already uses: a few
+ * words, punctuation not crossed. `Ekki er víst að föstudagur komi til greina`
+ * is four words away and genuinely uncertain, so it is left alone. The
+ * replacement rewrites only the marker-forming words and keeps every other
+ * character, so a second, independent hedge in the same sentence still fires.
+ *
+ * `gæti ekki verið` is deliberately absent: there the negation belongs to the
+ * COMPLEMENT and the modality still hedges.
  */
-const NEGATED_HEDGE_FORMS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/\bekki\s+til\s+greina/gu, 'ekki tilgreina'],
+const NEGATED_HEDGE_FORMS: ReadonlyArray<readonly [RegExp, (match: string) => string]> = [
+  // (kemur) ekki / aldrei … til greina
+  [
+    /(?:ekki|aldrei)(?:\s+\p{L}+){0,2}\s+til\s+greina/gu,
+    (match) => match.replace(/til\s+greina/u, 'tilgreina'),
+  ],
+  // ekki / aldrei … reyna / reynum / reynir / reyni / reynt að
+  [
+    /(?:ekki|aldrei)(?:\s+\p{L}+){0,3}\s+reyn\p{L}*\s+að/gu,
+    (match) => match.replace(/\s+að$/u, 'ad'),
+  ],
 ];
 
 /**
  * Does this excerpt hedge? Case-insensitive. The Icelandic forms above are
  * listed with their accents, so matching is on the literal text as written.
+ *
+ * Whitespace is collapsed first, because most of these markers are more than
+ * one word and real mail is hard-wrapped: `Við reynum\n að klára` is the same
+ * sentence as `Við reynum að klára`, and the raw body is what the certainty
+ * guard sees (the model's chosen evidence is quoted verbatim from it). Only
+ * whitespace is joined — punctuation survives, so `kemur til.` + a line break +
+ * `Greina þarf` still does not read as `til greina`.
  */
 export function containsHedging(text: string): boolean {
-  let haystack = String(text ?? '').toLowerCase();
+  let haystack = String(text ?? '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
   if (!haystack) return false;
-  for (const [pattern, replacement] of NEGATED_HEDGE_FORMS) {
-    haystack = haystack.replace(pattern, replacement);
+  for (const [pattern, neutralise] of NEGATED_HEDGE_FORMS) {
+    haystack = haystack.replace(pattern, neutralise);
   }
   if (HEDGE_MARKERS.some((marker) => haystack.includes(marker))) return true;
   return HEDGE_PATTERNS.some((pattern) => pattern.test(haystack));
