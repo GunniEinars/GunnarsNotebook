@@ -1,7 +1,7 @@
 /**
  * Stage 1I — undo correctness.
  *
- * AiAuditPanel's Undo called `tauriAdapter.invoke(cmd, entry.entityId)` for
+ * The audit panel's Undo called `tauriAdapter.invoke(cmd, entry.entityId)` for
  * one of five delete commands, then unconditionally treated the absence of a
  * thrown exception as success — marking the entry undone and telling the
  * user their AI-created row was removed. A DELETE whose WHERE clause matches
@@ -43,7 +43,7 @@ beforeEach(() => {
 describe('undoEntry consults the real rows-affected count, not just "did it throw"', () => {
   it('returns 0 when the backend reports no row was deleted — the exact live bug shape', async () => {
     invoke.mockResolvedValue(0); // task_delete's new, correct return: no row matched
-    const { undoEntry } = await import('../components/ai/AiAuditPanel');
+    const { undoEntry } = await import('../lib/aiAuditUndo');
     const rowsDeleted = await undoEntry(entry);
     expect(rowsDeleted).toBe(0);
     expect(invoke).toHaveBeenCalledWith('task:delete', entry.entityId);
@@ -53,7 +53,7 @@ describe('undoEntry consults the real rows-affected count, not just "did it thro
     invoke.mockResolvedValue(0);
     const events: any[] = [];
     window.addEventListener('gunnars:data-changed', (e: any) => events.push(e.detail));
-    const { undoEntry } = await import('../components/ai/AiAuditPanel');
+    const { undoEntry } = await import('../lib/aiAuditUndo');
     await undoEntry(entry);
     expect(events).toHaveLength(0);
   });
@@ -63,7 +63,7 @@ describe('undoEntry consults the real rows-affected count, not just "did it thro
     const events: any[] = [];
     const handler = (e: any) => events.push(e.detail);
     window.addEventListener('gunnars:data-changed', handler);
-    const { undoEntry } = await import('../components/ai/AiAuditPanel');
+    const { undoEntry } = await import('../lib/aiAuditUndo');
     const rowsDeleted = await undoEntry(entry);
     window.removeEventListener('gunnars:data-changed', handler);
     expect(rowsDeleted).toBe(1);
@@ -73,11 +73,11 @@ describe('undoEntry consults the real rows-affected count, not just "did it thro
 });
 
 describe('the delete commands AiAuditPanel targets all report rows affected in Rust', () => {
-  it('AiAuditPanel.tsx no longer treats a not-thrown delete as automatic success', async () => {
+  it('AiActionsPanel.tsx no longer treats a not-thrown delete as automatic success', async () => {
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const src = readFileSync(
-      join(process.cwd(), 'src', 'renderer', 'components', 'ai', 'AiAuditPanel.tsx'),
+      join(process.cwd(), 'src', 'renderer', 'components', 'ai', 'AiActionsPanel.tsx'),
       'utf8'
     );
     // The handler must branch on the returned count, not call onUndo
@@ -91,7 +91,7 @@ describe('the delete commands AiAuditPanel targets all report rows affected in R
     expect(body.indexOf('rowsDeleted > 0')).toBeLessThan(body.indexOf('onUndo(entry.auditId)'));
   });
 
-  it('every _delete command AiAuditPanel maps to returns Result<usize, String> in Rust', async () => {
+  it('every _delete command the audit undo maps to returns Result<usize, String> in Rust', async () => {
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const entitiesSrc = readFileSync(

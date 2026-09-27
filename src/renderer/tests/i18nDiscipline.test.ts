@@ -167,7 +167,12 @@ describe('i18n discipline', () => {
     // 'project:delete' }` in an activity-log entry) — a real, distinct use of
     // the same string shape, not a translation lookup. These files are known
     // to contain that pattern and never contain an i18n label-key map.
-    const LOOKUP_MAP_EXCLUDED = ['components/ai/AiAuditPanel.tsx'];
+    //
+    // Empty since 3.77.0: the one entry (`AiAuditPanel.tsx`) was removed with
+    // the file itself when the duplicate bottom AI Actions launcher was
+    // consolidated into the header Actions menu — its successor
+    // (`AiActionsPanel.tsx`) carries no such string.
+    const LOOKUP_MAP_EXCLUDED: string[] = [];
     const LOOKUP_MAP_EXCLUDED_DIRS = ['lib/'];
 
     const offenders: string[] = [];
