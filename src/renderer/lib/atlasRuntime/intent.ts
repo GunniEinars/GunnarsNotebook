@@ -167,13 +167,25 @@ export const REGISTERS: RegisterSpec[] = [
   // already read from the mailbox and calendar, with what it understood. It is the
   // correspondence register's read side, so it belongs here rather than riding
   // along unclaimed on every turn.
-  R('email', ['email', 'log_email', 'fetch_inbox', 'communication', 'review_communication'], [
-    /tölvupóst/iu,
-    /(?<!\p{L})póst\p{L}*/iu,
-    /\bemails?\b/i,
-    /\binbox\b/i,
-    /\bmail\b/i,
-  ]),
+  R(
+    'email',
+    ['email', 'log_email', 'fetch_inbox', 'communication', 'review_communication', 'read_attachment'],
+    [
+      /tölvupóst/iu,
+      /(?<!\p{L})póst\p{L}*/iu,
+      /\bemails?\b/i,
+      /\binbox\b/i,
+      /\bmail\b/i,
+      // Phase 4: a turn about a file that came WITH a message belongs to the
+      // same register — "lestu viðhengið" must reach `read_attachment` on a
+      // local subset exactly as "skoðaðu pósthólfið" reaches `fetch_inbox`.
+      /(?<!\p{L})viðheng/iu,
+      /(?<!\p{L})fylgiskjal/iu,
+      /(?<!\p{L})meðfylgjandi/iu,
+      /\battachments?\b/i,
+      /\battached\b/i,
+    ]
+  ),
   R('finance', ['finance_row'], [/fjárhag/iu, /tímayfirlit/iu, /\bfinance\b/i, /\bhours\b/i, /\bbudget\b/i]),
   R(
     'costEstimate',

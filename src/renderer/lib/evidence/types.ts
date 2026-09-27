@@ -28,6 +28,8 @@
  *     evidence; neither is authorisation to change anything.
  */
 
+import type { AttachmentSourceLocator } from '../attachments/types';
+
 /**
  * The evidence types the bundle can carry. Deliberately exactly the ones the
  * brief names and the product stores — no type is added for symmetry.
@@ -45,7 +47,14 @@ export type EvidenceSourceType =
   | 'open_loop'
   | 'document'
   /** Material the user supplied in THIS turn (a paste). Never canonical. */
-  | 'material';
+  | 'material'
+  /**
+   * Phase 4 — text extracted from a file attached to a project email, read on
+   * the user's explicit request THIS conversation. The file's words are
+   * EVIDENCE, never project state; provenance resolves to its parent
+   * `communication` plus a structured attachment locator.
+   */
+  | 'attachment';
 
 export const EVIDENCE_SOURCE_TYPES: readonly EvidenceSourceType[] = [
   'task',
@@ -58,6 +67,7 @@ export const EVIDENCE_SOURCE_TYPES: readonly EvidenceSourceType[] = [
   'open_loop',
   'document',
   'material',
+  'attachment',
 ];
 
 /**
@@ -228,7 +238,13 @@ export interface EvidenceSection {
   title: string;
   lines: string[];
   /** Canonical rows this section drew from, with their register and label. */
-  sources: Array<{ sourceType: string; sourceId: string; label?: string }>;
+  sources: Array<{
+    sourceType: string;
+    sourceId: string;
+    label?: string;
+    /** Phase 4: which file of the parent email the evidence came from. */
+    attachment?: AttachmentSourceLocator;
+  }>;
   /** True when candidates existed beyond what the section shows. */
   truncated?: boolean;
 }
@@ -240,6 +256,8 @@ export interface EvidenceManifestEntry {
   label?: string;
   at?: number;
   note?: string;
+  /** Phase 4: structured attachment provenance (see `AttachmentSourceLocator`). */
+  attachment?: AttachmentSourceLocator;
 }
 
 /**

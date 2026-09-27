@@ -102,5 +102,5 @@ export type { VerifiedConfirmation } from './verifiedConfirmation';
 // 3.69.0 — which product capability does this request need? The user describes
 // the outcome; the router decides chat answer / artifact / publication /
 // register write / retrieval / intake, so they never choose a destination.
-export { routeCapability, renderCapabilityForPrompt, sectionRefIn, envelopeHintFor } from './capability';
+export { routeCapability, renderCapabilityForPrompt, sectionRefIn, envelopeHintFor, hasAttachmentMention } from './capability';
 export type { CapabilityTarget, CapabilityDecision, SurfaceContext, ArtifactDirective } from './capability';

@@ -19,6 +19,7 @@ import { profileForArtifactType, profileOf } from './profiles';
 import { collectProjectEvidence } from './collect';
 import { rankEvidence } from './ranking';
 import { selectEvidence } from './selection';
+import type { AttachmentMaterial } from '../attachments/types';
 import type {
   EvidenceBundle,
   EvidenceDiagnostics,
@@ -60,6 +61,11 @@ export interface BuildEvidenceInput {
   now?: number;
   /** Pasted material for a review turn — evidence, never canonical. */
   materialText?: string;
+  /**
+   * Phase 4 — attachments read on the user's request this conversation.
+   * Provenance maps to their parent communication plus a structured locator.
+   */
+  attachments?: AttachmentMaterial[];
 }
 
 function profileIdOf(profile: BuildEvidenceInput['profile']): EvidenceProfileId {
@@ -93,6 +99,7 @@ export async function buildEvidenceBundle(input: BuildEvidenceInput): Promise<Ev
     now: query.now,
     mode: query.mode,
     materialText: input.materialText,
+    attachments: input.attachments,
   });
 
   const ranked = rankEvidence(candidates, query, profileOf(profileId));

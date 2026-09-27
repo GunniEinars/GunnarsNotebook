@@ -29,6 +29,7 @@
 
 import { tauriAdapter } from './tauriAdapter';
 import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal, AIModelPerformance, Communication, CommunicationUpsertResult, AssistantOpenLoop, AssistantAlias } from './bindings';
+import type { AttachmentReadWire } from './attachments/types';
 
 type Dict = Record<string, unknown>;
 
@@ -369,6 +370,27 @@ export const ipc = {
       tauriAdapter.invoke<T>('communication_thread', { provider, threadId, excludeId, limit }),
     update: <T = Communication>(id: string, data: Dict) =>
       tauriAdapter.invoke<T>('communication_update', { id, data }),
+  },
+
+  /**
+   * Phase 4 — read ONE attachment of ONE project email.
+   *
+   * The API deliberately carries the LEDGER id, never an Outlook EntryID and
+   * never a filesystem path: the Rust side resolves the provider identity from
+   * its own row and refuses unless the row belongs to `expectedProjectId`.
+   * See `commands/attachment.rs`.
+   */
+  outlook: {
+    readAttachment: <T = AttachmentReadWire>(args: {
+      communicationId: string;
+      attachmentIndex: number;
+      expectedProjectId: string;
+    }) =>
+      tauriAdapter.invoke<T>('outlook_read_attachment', {
+        communicationId: args.communicationId,
+        attachmentIndex: args.attachmentIndex,
+        expectedProjectId: args.expectedProjectId,
+      }),
   },
 
   /**

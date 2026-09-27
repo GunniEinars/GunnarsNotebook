@@ -67,6 +67,14 @@ export const EVIDENCE_WEIGHTS = {
   requestTokenDistinctive: 14,
   /** Per ordinary token shared with the request. */
   requestTokenCommon: 4,
+  /**
+   * Phase 4: evidence from a file the user explicitly asked Atlas to read.
+   * An attachment material exists ONLY because the user asked for that file in
+   * this conversation, so its chunks are must-consider (Phase 4 §76) — strong,
+   * but far below an explicit canonical target, and it can never bury the
+   * named row's own evidence.
+   */
+  attachmentRequested: 45,
   /** Open/unresolved evidence, when the profile asks for it. */
   openBoost: 6,
   /** Recency bonus ceiling before the profile multiplier. */
@@ -188,6 +196,12 @@ export function rankEvidence(
       score += EVIDENCE_WEIGHTS.explicitTarget;
       reasons.push('named in the request');
       requestedIds.add(candidate.id);
+    }
+
+    // ── 1b. The file the request asked Atlas to read ───────────────────────
+    if (candidate.sourceType === 'attachment') {
+      score += EVIDENCE_WEIGHTS.attachmentRequested;
+      reasons.push('from the file the request asked to read');
     }
 
     // ── 2. Anchored relatedness ────────────────────────────────────────────

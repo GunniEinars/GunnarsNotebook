@@ -29,6 +29,7 @@ import type {
   ArtifactSummary,
 } from '../bindings';
 import { type ArtifactBlock, type ArtifactDocument, validateBlocks } from './blocks';
+import type { AttachmentSourceLocator } from '../attachments/types';
 
 export type { ArtifactDetail, ArtifactPublication, ArtifactRevision, ArtifactSummary };
 
@@ -53,6 +54,13 @@ export interface SourceManifestEntry {
   /** Epoch ms of the evidence as it was when the revision was made. */
   at?: number;
   note?: string;
+  /**
+   * Phase 4 — structured attachment provenance: when the evidence came from a
+   * FILE attached to the parent message (sourceType `communication`), this
+   * says which file, its verified format, size and content hash. Never parsed
+   * back into identity; never shown in the professional document.
+   */
+  attachment?: AttachmentSourceLocator;
 }
 
 export interface CreateArtifactInput {

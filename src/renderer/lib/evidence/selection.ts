@@ -166,6 +166,17 @@ export function renderEvidenceLine(candidate: RankedEvidence): string {
       const excerpt = candidate.text ? ` — ${clip(candidate.text, 200)}` : '';
       return `- ${label(candidate.title, '(unnamed)')}${excerpt} ${id}`;
     }
+    case 'attachment': {
+      // The file's own words are quoted text; the filename, the parent subject
+      // and any heading are VALUEs and pass the ONE encoder like every other
+      // field — the Phase 3C class, applied to the newest source type.
+      const raw = (candidate.raw ?? {}) as Record<string, any>;
+      const file = label(raw.fileName ?? candidate.title, '(attachment)', 120);
+      const parent = raw.parentSubject ? ` from "${label(raw.parentSubject, '', 120)}"` : '';
+      const locator =
+        typeof raw.pageNumber === 'number' && raw.pageNumber > 0 ? ` page ${raw.pageNumber}` : '';
+      return `- [${candidate.epistemic}] ${file}${parent}${locator} — ${clip(candidate.text, 300)} ${id}`;
+    }
     case 'material':
       return `- ${clip(candidate.text, 240)} ${id}`;
     default:
@@ -192,6 +203,11 @@ export function renderEvidenceLine(candidate: RankedEvidence): string {
 export const PROVENANCE_SOURCE_TYPE: Partial<Record<EvidenceSourceType, string>> = {
   meeting_minutes: 'meeting',
   document: 'source',
+  // Phase 4: an attachment IS evidence of its parent message; the manifest
+  // entry carries the parent communication id plus a structured locator
+  // (index, filename, format, hash), so the file is addressable without a
+  // second source-type vocabulary entering the Rust contract.
+  attachment: 'communication',
 };
 
 export function provenanceTypeFor(type: EvidenceSourceType): string {
@@ -452,7 +468,27 @@ export function selectEvidence(input: SelectEvidenceInput): EvidenceBundle {
       lines,
       sources: candidates
         .filter((c) => c.manifestEligible)
-        .map((c) => ({ sourceType: provenanceTypeFor(c.sourceType), sourceId: c.id, label: candidateLabel(c) })),
+        .map((c) => {
+          const raw = (c.raw ?? {}) as Record<string, any>;
+          const isAttachment = c.sourceType === 'attachment' && raw.communicationId;
+          const attachment = isAttachment
+            ? {
+                attachmentIndex: Number(raw.attachmentIndex ?? 0),
+                fileName: String(raw.fileName ?? ''),
+                format: String(raw.format ?? ''),
+                ...(Number(raw.sizeBytes) > 0 ? { sizeBytes: Number(raw.sizeBytes) } : {}),
+                ...(raw.contentSha256 ? { contentSha256: String(raw.contentSha256) } : {}),
+                ...(Number(raw.pageCount) > 0 ? { pages: Number(raw.pageCount) } : {}),
+              }
+            : undefined;
+          return {
+            sourceType: provenanceTypeFor(c.sourceType),
+            // An attachment's provenance is its PARENT MESSAGE, not the chunk id.
+            sourceId: isAttachment ? String(raw.communicationId) : c.id,
+            label: candidateLabel(c),
+            ...(attachment ? { attachment } : {}),
+          };
+        }),
       truncated: totalOfType > candidates.length,
     };
   };
@@ -482,10 +518,21 @@ export function selectEvidence(input: SelectEvidenceInput): EvidenceBundle {
       lines.push(line);
     }
     for (const source of section.sources) {
-      const key = `${source.sourceType}:${source.sourceId}`;
+      // Two attachments of ONE message are two provenance facts: the locator is
+      // part of the identity, never collapsed into the parent alone.
+      const attachmentKey = source.attachment
+        ? `:att${source.attachment.attachmentIndex}:${source.attachment.contentSha256 ?? ''}`
+        : '';
+      const key = `${source.sourceType}:${source.sourceId}${attachmentKey}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      manifest.push({ sourceType: source.sourceType, sourceId: source.sourceId, label: source.label, at });
+      manifest.push({
+        sourceType: source.sourceType,
+        sourceId: source.sourceId,
+        label: source.label,
+        at,
+        ...(source.attachment ? { attachment: source.attachment } : {}),
+      });
     }
   }
 

@@ -27,6 +27,8 @@ import { wasApplied } from './toolOutcome';
 import { explainCloudFailure } from './cloudErrors';
 import { appError } from '../store/useLogStore';
 import { renderWorkingSet, clearWorkingSet, WORKING_SET_CAP } from './workingSet';
+import { clearAttachmentMaterials, getProjectAttachmentMaterials } from './attachments/materials';
+import { attachmentPreflightHint } from './attachments/read';
 import {
   buildAtlasSituation,
   commitDeliveredBriefing,
@@ -78,6 +80,7 @@ import {
   renderPreflight,
   preflightProject,
   renderProjectPreflight,
+  hasAttachmentMention,
 } from './atlasRuntime';
 import { useAiConversationStore } from '../store/useAiConversationStore';
 import {
@@ -1516,6 +1519,35 @@ export class AgentController {
       console.warn('[AgentController] Project preflight failed (non-fatal):', err);
     }
 
+    // The project this turn's pre-inference work is scoped to: the one the user
+    // NAMED (trusted), else the active project when nothing was named, else
+    // unknown — an ambiguous/unresolved name resolves nothing.
+    const groundingProjectId =
+      namedProject.kind === 'trusted' ? namedProject.projectId : namedProject.kind === 'none' ? projectId : undefined;
+
+    // ── Phase 4 — the attachment preflight ───────────────────────────────────
+    //
+    // "Read the structural engineer's latest attached PDF" leaves the model
+    // guessing WHICH file that is — and a model that guesses wrong either
+    // stalls on "no attachment matched" or reads the wrong thing. When the app
+    // can be certain (exactly one readable attachment on record for the
+    // project), it resolves that file and hands the model its identity, so the
+    // turn collapses to ONE read_attachment call. Ambiguity is NOT resolved
+    // here: `attachmentPreflightHint` returns '' for two candidates and the
+    // TOOL asks instead. This is the entity-preflight rule — resolve what an
+    // exact comparison can settle, never invent what it cannot.
+    if (hasAttachmentMention(cleanMessage) && groundingProjectId) {
+      try {
+        const attachmentHint = await attachmentPreflightHint(groundingProjectId);
+        if (attachmentHint) {
+          preflightAppend += `\n\n${attachmentHint}`;
+          appLog('[Atlas]', 'Preflight resolved the sole readable email attachment before inference');
+        }
+      } catch (err) {
+        console.warn('[AgentController] Attachment preflight failed (non-fatal):', err);
+      }
+    }
+
     // ── Project knowledge for a work product — BEFORE the model writes ──────
     //
     // 3.69.0 built this bundle inside `create_artifact`, after the document was
@@ -1532,8 +1564,6 @@ export class AgentController {
       (capability.target === 'create_artifact' ||
         capability.target === 'edit_artifact' ||
         (capability.target === 'review_source_material' && !!surfaceArtifactId));
-    const groundingProjectId =
-      namedProject.kind === 'trusted' ? namedProject.projectId : namedProject.kind === 'none' ? projectId : undefined;
     if (wantsGrounding && groundingProjectId) {
       try {
         const grounding = await buildArtifactContext({
@@ -1541,6 +1571,11 @@ export class AgentController {
           artifactType: capability.artifact?.type ?? surfaceArtifactType ?? 'freeform_professional',
           userRequest: cleanMessage,
           maxChars: useCloud ? CLOUD_CONTEXT_CHARS : LOCAL_CONTEXT_CHARS,
+          // Phase 4: files the user asked Atlas to read earlier in THIS
+          // conversation are must-consider evidence for a document turn — the
+          // pre-inference half of attachment provenance (the mid-turn half is
+          // `manifestFor` in the executor).
+          attachments: getProjectAttachmentMaterials(convId, groundingProjectId),
           // Phase 3: a row the user NAMED is MUST-INCLUDE evidence, and it
           // anchors the related-correspondence walk — "Farðu yfir RFI-031"
           // must reach the email about the lift pit even though the request
@@ -1701,6 +1736,50 @@ export class AgentController {
         }
       } catch (err) {
         appWarn('[Atlas]', 'The open document could not be read for the edit', { error: String(err) });
+      }
+    }
+
+    // ── Phase 4 — the document the request NAMES, when nothing is open ───────
+    //
+    // The live attachment journey found the last hop missing: from the global
+    // chat the model chained read_attachment → list_artifacts → edit_artifact,
+    // but it had no BLOCK ids, so the edit refused and the user got "the
+    // document structure did not allow for an automated update". The
+    // application can be certain here — the project holds exactly ONE document
+    // of the type the request named — so it hands that document over the same
+    // way it hands over the one on screen. Two matches stay unresolved (the
+    // model lists); none is left alone; a document on screen wins.
+    if (
+      useCloud &&
+      !surfaceArtifactId &&
+      capability.target === 'edit_artifact' &&
+      capability.artifact?.type &&
+      groundingProjectId
+    ) {
+      try {
+        const named = (await artifactService.list(groundingProjectId)).filter(
+          (a) => a.artifactType === capability.artifact?.type
+        );
+        if (named.length === 1) {
+          const open = await artifactService.getDocument(named[0].id);
+          if (open && open.detail.summary.projectId === groundingProjectId) {
+            const rendered = renderBlocksForModel(open.document.blocks as ArtifactBlock[]);
+            const cap = OPEN_DOCUMENT_CHARS;
+            preflightAppend +=
+              '\n\n# The document the request names\n' +
+              `"${open.detail.summary.title}" (id: ${open.detail.summary.id}, revision ${open.detail.summary.currentRevisionNumber}). ` +
+              'Edit it with edit_artifact (id above). Every block below is preceded by its [block id]: name those ids in the ' +
+              'operations, change only what the request asks, and keep every other block as it is.\n\n' +
+              (rendered.length > cap
+                ? rendered.slice(0, cap) + '\n… (the document continues — read_artifact returns the rest)'
+                : rendered);
+            appLog('[Atlas]', 'Preflight resolved the named document before inference', {
+              artifactId: open.detail.summary.id,
+            });
+          }
+        }
+      } catch (err) {
+        appWarn('[Atlas]', 'The named document could not be read for the edit', { error: String(err) });
       }
     }
 
@@ -2774,6 +2853,10 @@ export class AgentController {
           // Reading a document is how a model finds the block ids an edit needs;
           // without a follow-up step the turn ended on the read.
           'read_artifact',
+          // Phase 4: a read attachment has been FOUND AND EXTRACTED, not
+          // answered — the turn still owes the user a synthesis, and an
+          // attachment read is what a plan/critique is built from.
+          'read_attachment',
         ]);
         const hasEvidenceRead = executedToolCalls.some((tc) => EVIDENCE_READS.has(tc.name));
         const hasCreateResult = executedToolCalls.some(
@@ -4163,6 +4246,10 @@ User's original request: "${message}"`;
       this.workingSetProjectId !== projectId
     ) {
       clearWorkingSet();
+      // Phase 4: attachment materials are scoped to the conversation AND the
+      // project for exactly the same reason — one conversation's files must
+      // never be citable in another, and another project's never at all.
+      clearAttachmentMaterials();
       this.workingSetConversationId = conversationId;
       this.workingSetProjectId = projectId;
     }
@@ -5342,6 +5429,9 @@ User's original request: "${message}"`;
       'update_email',
       'fetch_inbox',
       'log_email',
+      // Phase 4 — read one attachment of one project email. Advertised,
+      // gated and implemented together; a read that grants no authority.
+      'read_attachment',
       // The chat-facing assistant senses: Outlook calendar read, the
       // deterministic Outlook → Dagatal sync, the user-invoked communications
       // review, and the Activity read.

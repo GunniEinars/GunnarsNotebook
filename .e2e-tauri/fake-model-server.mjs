@@ -141,6 +141,23 @@ function isStatusProbe(body) {
   );
 }
 
+/**
+ * The background conversation-memory summariser (`compressConversation` in
+ * agentController.ts) fires between turns with a dedicated system prompt. It is
+ * not a scripted turn either: consuming a queued reply for it shifted every
+ * later response by one and made the Phase 4 attachment harness flaky in
+ * exactly the way the status probe did. It gets a constant summary and does not
+ * shift the queue.
+ */
+function isMemorySummariser(body) {
+  const messages = Array.isArray(body?.messages) ? body.messages : [];
+  const system = messages.find((m) => m?.role === 'system');
+  return (
+    typeof system?.content === 'string' &&
+    system.content.startsWith('Write a structured memory summary of this conversation')
+  );
+}
+
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
@@ -178,6 +195,13 @@ const server = createServer(async (req, res) => {
         console.log('[fake-model-server] status-dot probe answered without consuming the queue');
         if (body.stream) return streamCompletion(res, 'OK');
         return nonStreamCompletion(res, 'OK');
+      }
+
+      if (isMemorySummariser(body)) {
+        console.log('[fake-model-server] memory summariser answered without consuming the queue');
+        const constant = '- Working on: e2e run\n- Key facts: none\n- Decisions made: none\n- Open items: none';
+        if (body.stream) return streamCompletion(res, constant);
+        return nonStreamCompletion(res, constant);
       }
 
       const next = responseQueue.shift();

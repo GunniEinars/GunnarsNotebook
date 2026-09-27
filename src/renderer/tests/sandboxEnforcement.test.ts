@@ -184,6 +184,11 @@ describe('isWriteOperationName — the shared predicate both callers now use', (
       // half — create_artifact / edit_artifact / publish_artifact /
       // create_artifact_tasks — is classified by prefix like every other write.
       'list_artifacts', 'read_artifact', 'extract_artifact_actions',
+      // Phase 4: reading an email attachment acquires bytes into an app temp
+      // file, hashes and extracts them, and deletes the temp file. No register,
+      // no artifact, no message is touched — the write it could enable
+      // (edit_artifact) is separately gated by the envelope and lifecycle.
+      'read_attachment',
     ]);
 
     const unclassified = gated.filter((n) => !isWriteOperationName(n) && !KNOWN_READS.has(n));

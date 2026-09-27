@@ -47,6 +47,8 @@ import { runSkill, getSkill, renderSkillResult } from './skills';
 import { DATA_CHANGED_EVENT } from './constants';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { recordListing, recordCreated } from './workingSet';
+import { runReadAttachment } from './attachments/read';
+import { getProjectAttachmentMaterials } from './attachments/materials';
 import { encodeEvidenceValue } from './evidence/serialize';
 import { normalizeTaskStatus } from './taskStatus';
 import { RFI_STATUSES, RFI_STATUS_ALIASES, isOverdueRfi } from './rfiStatus';
@@ -808,7 +810,12 @@ function manifestFor(
   const out: SourceManifestEntry[] = [];
   const seen = new Set<string>();
   const add = (entry: SourceManifestEntry) => {
-    const key = `${entry.sourceType}:${entry.sourceId}`;
+    // Phase 4: the attachment locator is part of the identity — two files of
+    // one message are two provenance facts, never collapsed into one.
+    const attachmentKey = entry.attachment
+      ? `:att${entry.attachment.attachmentIndex}:${entry.attachment.contentSha256 ?? ''}`
+      : '';
+    const key = `${entry.sourceType}:${entry.sourceId}${attachmentKey}`;
     if (!entry.sourceId || seen.has(key)) return;
     seen.add(key);
     out.push(entry);
@@ -816,6 +823,31 @@ function manifestFor(
   for (const entry of existing) add(entry);
   if (context?.artifactContext && context.artifactContext.projectId === projectId) {
     for (const entry of context.artifactContext.manifest) add(entry);
+  }
+  // Phase 4: attachments the user asked Atlas to read in THIS conversation.
+  // Their text was put in front of the model by `read_attachment`, so a
+  // revision written in this conversation may claim them — with the structured
+  // locator, scoped to the same project, deduped per file (two attachments of
+  // one message stay two sources). Nothing here is authority: provenance only.
+  const attachmentConversationId = String((context as any)?.sessionId ?? '');
+  if (attachmentConversationId) {
+    for (const material of getProjectAttachmentMaterials(attachmentConversationId, projectId)) {
+      add({
+        sourceType: 'communication',
+        sourceId: material.communicationId,
+        label: material.fileName,
+        at: material.parentTimestamp || material.registeredAt,
+        note: 'attachment read in this conversation',
+        attachment: {
+          attachmentIndex: material.attachmentIndex,
+          fileName: material.fileName,
+          format: material.format,
+          ...(material.sizeBytes > 0 ? { sizeBytes: material.sizeBytes } : {}),
+          ...(material.contentSha256 ? { contentSha256: material.contentSha256 } : {}),
+          ...(material.pageCount ? { pages: material.pageCount } : {}),
+        },
+      });
+    }
   }
   const now = Date.now();
   for (const block of blocks) {
@@ -6970,6 +7002,51 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               `These are already reviewed. If the user asks what an email means, answer from the summary above; ` +
               `do NOT re-read the mailbox and do NOT re-log or re-file these messages.`,
           };
+        }
+
+        case 'read_attachment': {
+          // Phase 4. The model describes the file in the user's own terms; the
+          // APPLICATION resolves which attachment that is (resolve.ts — exactly
+          // one candidate or a refusal, never a guess), the Rust command
+          // acquires and extracts it, and this handler returns a bounded,
+          // ENCODED excerpt. The file's words are untrusted data: this is a
+          // read, it grants no write authority, and the Phase 3C serialiser
+          // keeps anything inside the file from looking like structure.
+          const raArgs = (toolCall.args ?? {}) as Record<string, any>;
+          const raProject =
+            (await this.resolveProjectId(raArgs.projectId ? String(raArgs.projectId) : undefined)) ??
+            context?.namedProjectId ??
+            context?.projectId;
+          if (!raProject) {
+            return {
+              content:
+                'Which project is the email in? I read attachments from project email, so I need the project named first. Nothing was changed.',
+              metadata: { isError: true },
+            };
+          }
+          try {
+            const outcome = await runReadAttachment(
+              {
+                projectId: raProject,
+                from: raArgs.from !== undefined ? String(raArgs.from) : undefined,
+                subject: raArgs.subject !== undefined ? String(raArgs.subject) : undefined,
+                filename: raArgs.filename !== undefined ? String(raArgs.filename) : undefined,
+                latest: Boolean(raArgs.latest),
+                focus: raArgs.focus !== undefined ? String(raArgs.focus) : undefined,
+              },
+              {
+                projectId: raProject,
+                conversationId: String((context as any)?.sessionId ?? ''),
+                rawUserMessage: context?.rawUserMessage,
+              }
+            );
+            return { content: outcome.content, metadata: outcome.metadata };
+          } catch (e) {
+            return {
+              content: `The attachment could not be read - ${String(e)}`,
+              metadata: { isError: true },
+            };
+          }
         }
 
         case 'search_communications': {

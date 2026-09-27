@@ -32,6 +32,7 @@ import { isOpenDeliverable, isOverdueDeliverable } from '../registerStatus';
 import { isOpenLoop } from '../assistant/openLoops';
 import { encodeEvidenceValue } from './serialize';
 import { profileOf } from './profiles';
+import type { AttachmentMaterial } from '../attachments/types';
 import type {
   EvidenceCandidate,
   EvidenceProfile,
@@ -53,6 +54,13 @@ export interface CollectEvidenceInput {
    * never canonical truth, and never a manifest source.
    */
   materialText?: string;
+  /**
+   * Phase 4 — attachments the user explicitly asked Atlas to read in THIS
+   * conversation (the conversation-scoped material store). Chunk-level
+   * candidates; a material whose project is not this turn's project is
+   * dropped regardless of the caller.
+   */
+  attachments?: AttachmentMaterial[];
 }
 
 export interface CollectEvidenceResult {
@@ -74,7 +82,18 @@ export const COLLECT_CAPS = {
   anchorSearches: 3,
   loops: 24,
   documents: 40,
+  /**
+   * Phase 4: attachment chunks are offered per turn, capped BEFORE ranking.
+   * The Phase 3C review's condition on attachment readiness was exactly this —
+   * bound the extracted text before it becomes a candidate.
+   */
+  attachmentChunksPerMaterial: 400,
+  attachmentChunksCloud: 240,
+  attachmentChunksLocal: 80,
 } as const;
+
+/** One attachment chunk's rendered text is clipped to this before ranking. */
+const ATTACHMENT_CANDIDATE_CLIP = 600;
 
 async function safeInvoke<T>(command: string, args: Record<string, unknown>): Promise<T | null> {
   try {
@@ -800,13 +819,67 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
     });
   }
 
+  // ── Phase 4: attachments the user explicitly asked Atlas to read in THIS
+  //    conversation. Chunk-level candidates so relevance — not file size —
+  //    decides what is shown; every candidate is bounded BEFORE it exists
+  //    (the callback requirement from the Phase 3C review). The project lock
+  //    is here as well as upstream: a material from another project is not
+  //    this project's evidence, whatever the caller passed.
+  if (Array.isArray(input.attachments) && input.attachments.length > 0) {
+    const chunkCap = input.mode === 'local' ? COLLECT_CAPS.attachmentChunksLocal : COLLECT_CAPS.attachmentChunksCloud;
+    const perMaterialItems: Array<{ material: AttachmentMaterial; index: number }> = [];
+    for (const material of input.attachments) {
+      if (!material || material.projectId !== projectId) continue;
+      const chunks = Array.isArray(material.chunks) ? material.chunks : [];
+      for (let i = 0; i < chunks.length && i < COLLECT_CAPS.attachmentChunksPerMaterial; i += 1) {
+        perMaterialItems.push({ material, index: i });
+      }
+    }
+    for (const { material, index } of perMaterialItems.slice(0, chunkCap)) {
+      const chunk = material.chunks[index];
+      const rawText = clip(String(chunk?.text ?? ''), ATTACHMENT_CANDIDATE_CLIP);
+      if (!rawText) continue;
+      candidates.push({
+        id: `${material.id}#c${index}`,
+        sourceType: 'attachment',
+        // The source label is the FILE, never a chunk locator: the manifest
+        // entry names what was read, and the page/section goes on the line.
+        title: material.fileName,
+        status: material.status,
+        timestamp: material.parentTimestamp || null,
+        updatedAt: material.registeredAt,
+        text: rawText,
+        epistemic: containsHedging(rawText) ? 'tentative' : 'observed',
+        materiality: 40,
+        open: false,
+        manifestEligible: true,
+        raw: {
+          materialId: material.id,
+          communicationId: material.communicationId,
+          attachmentIndex: material.attachmentIndex,
+          fileName: material.fileName,
+          format: material.format,
+          sizeBytes: material.sizeBytes,
+          contentSha256: material.contentSha256,
+          pageCount: material.pageCount,
+          parentSubject: material.parentSubject,
+          parentSender: material.parentSender,
+          chunkIndex: index,
+          pageNumber: chunk?.pageNumber,
+          sectionTitle: chunk?.sectionTitle,
+        },
+      });
+    }
+  }
+
   return { candidates, unavailable };
 }
 
 /** The collector, end to end, from an `EvidenceQuery`. */
 export async function collectForQuery(
   query: EvidenceQuery,
-  materialText?: string
+  materialText?: string,
+  attachments?: AttachmentMaterial[]
 ): Promise<CollectEvidenceResult> {
   return collectProjectEvidence({
     projectId: query.projectId,
@@ -816,5 +889,6 @@ export async function collectForQuery(
     now: query.now,
     mode: query.mode,
     materialText,
+    attachments,
   });
 }

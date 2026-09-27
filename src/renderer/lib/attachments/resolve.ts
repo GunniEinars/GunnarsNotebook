@@ -1,0 +1,216 @@
+/**
+ * Deterministic attachment resolution.
+ *
+ * The model expresses SEMANTIC criteria ("the structural engineer's latest PDF");
+ * this module turns project-scoped ledger rows into ONE concrete
+ * (communication, attachment ordinal) pair -- or refuses. It is pure: no IPC,
+ * no store, no model. The caller supplies rows it has ALREADY scoped to the
+ * turn's project (the same locks `evidence/collect.ts` uses), and this module
+ * never widens that scope.
+ *
+ * Rules, each deliberate:
+ *  - a candidate is a READABLE attachment (supported extension policy; logos,
+ *    signatures and tracking images are excluded deterministically);
+ *  - every supplied criterion is an AND filter;
+ *  - exactly one survivor resolves; more than one refuses as ambiguous unless
+ *    `latest` narrows to a single newest message -- the app never picks by
+ *    array order;
+ *  - a filename is a hint, never identity: candidates are (row, index) pairs,
+ *    so two same-named attachments stay distinct.
+ */
+
+import type { Communication } from '../bindings';
+import { isReadableAttachmentName } from './types';
+
+export interface AttachmentResolveCriteria {
+  /** Sender display name or email, substring (case-insensitive). */
+  from?: string;
+  /** Subject words, ALL must appear (case-insensitive). */
+  subject?: string;
+  /** Attachment filename, substring (case-insensitive). */
+  filename?: string;
+  /** Prefer the newest matching message. */
+  latest?: boolean;
+}
+
+export interface AttachmentCandidate {
+  communication: Communication;
+  attachmentIndex: number;
+  fileName: string;
+}
+
+export interface AttachmentAvailableItem {
+  fileName: string;
+  communicationId: string;
+  subject: string;
+  sender: string;
+  timestamp: number;
+  attachmentIndex: number;
+}
+
+export type AttachmentResolution =
+  | { kind: 'resolved'; candidate: AttachmentCandidate }
+  | { kind: 'ambiguous'; candidates: AttachmentCandidate[] }
+  | { kind: 'not-found'; available: AttachmentAvailableItem[] };
+
+const MAX_LISTED = 10;
+
+/**
+ * Words a criterion can carry that identify NOTHING: articles, prepositions
+ * and the attachment vocabulary itself ("the", "attached", "viðhengið",
+ * "latest"). A model describing "the structural engineer's latest attached
+ * PDF" copies those verbatim; matching them literally is how a resolvable
+ * request reports "no attachment matched". A criterion whose words are ALL
+ * filler is treated as absent rather than as an unmatched constraint — it
+ * cannot narrow anything, and keeping it would only refuse.
+ */
+const CRITERION_STOPWORDS = new Set([
+  'the', 'a', 'an', 'and', 'of', 'from', 'frá', 'um', 'og', 'með',
+  'attached', 'attachment', 'attachments', 'viðhengi', 'viðhengið', 'viðhengis',
+  'fylgiskjal', 'fylgiskjalið', 'fylgiskjöl', 'meðfylgjandi',
+  'file', 'files', 'skjal', 'skjalið', 'skjöl', 'document', 'documents',
+  'latest', 'newest', 'nýjasta', 'nýjustu', 'nýjast', 'seinasta',
+]);
+
+function normalize(value: unknown): string {
+  return String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/** Distinctive words of a criterion, in order; [] when it is all filler. */
+export function criterionTokens(value: unknown): string[] {
+  return normalize(value)
+    .split(/[^a-z0-9áéíóúýþæöð]+/u)
+    .filter((token) => token.length >= 2 && !CRITERION_STOPWORDS.has(token));
+}
+
+function allTokensIn(tokens: string[], haystack: string): boolean {
+  return tokens.every((token) => haystack.includes(token));
+}
+
+/** The attachment NAMES recorded on the ledger row (data; order = provider ordinal). */
+export function attachmentNamesOf(row: Communication): string[] {
+  try {
+    const parsed = JSON.parse(String(row?.rawMetadata ?? '{}')) as Record<string, unknown>;
+    const list = parsed?.attachments;
+    if (!Array.isArray(list)) return [];
+    return list.map((v) => String(v ?? ''));
+  } catch {
+    return [];
+  }
+}
+
+function senderMatches(row: Communication, criterion: string): boolean {
+  const tokens = criterionTokens(criterion);
+  if (tokens.length === 0) return true;
+  const haystack = `${normalize(row.senderName)} ${normalize(row.senderEmail)}`;
+  return allTokensIn(tokens, haystack);
+}
+
+function subjectMatches(subject: string, criterion: string): boolean {
+  const tokens = criterionTokens(criterion);
+  if (tokens.length === 0) return true;
+  return allTokensIn(tokens, normalize(subject));
+}
+
+function availableFrom(candidates: AttachmentCandidate[]): AttachmentAvailableItem[] {
+  return candidates.slice(0, MAX_LISTED).map((c) => ({
+    fileName: c.fileName,
+    communicationId: String(c.communication.id),
+    subject: String(c.communication.subject ?? ''),
+    sender: String(c.communication.senderName ?? c.communication.senderEmail ?? ''),
+    timestamp: Number(c.communication.timestamp ?? 0),
+    attachmentIndex: c.attachmentIndex,
+  }));
+}
+
+type CriterionField = 'from' | 'subject' | 'filename';
+
+function fieldMatches(candidate: AttachmentCandidate, field: CriterionField, criteria: AttachmentResolveCriteria): boolean {
+  if (field === 'from') return senderMatches(candidate.communication, criteria.from ?? '');
+  if (field === 'subject') return subjectMatches(String(candidate.communication.subject ?? ''), criteria.subject ?? '');
+  const tokens = criterionTokens(criteria.filename ?? '');
+  if (tokens.length === 0) return true;
+  return allTokensIn(tokens, normalize(candidate.fileName));
+}
+
+/**
+ * Is this criterion a supplied constraint at all? A model describing "the
+ * latest attached PDF" hands over words that identify nothing; they are not.
+ */
+function fieldSupplied(field: CriterionField, criteria: AttachmentResolveCriteria): boolean {
+  if (field === 'from') return criterionTokens(criteria.from ?? '').length > 0;
+  if (field === 'subject') return criterionTokens(criteria.subject ?? '').length > 0;
+  return criterionTokens(criteria.filename ?? '').length > 0;
+}
+
+export function resolveAttachment(
+  rows: Communication[],
+  criteria: AttachmentResolveCriteria,
+  expectedProjectId?: string
+): AttachmentResolution {
+  const all: AttachmentCandidate[] = [];
+  for (const row of rows ?? []) {
+    if (!row || row.dismissed) continue;
+    // The second lock. The caller already scoped its query; a row that still
+    // names a different project is not this project's attachment, whatever
+    // the caller passed (the Phase 3 isolation rule, mirrored in Rust).
+    if (expectedProjectId && String((row as any).projectId ?? '') !== String(expectedProjectId)) continue;
+    const names = attachmentNamesOf(row);
+    names.forEach((fileName, attachmentIndex) => {
+      if (!isReadableAttachmentName(fileName)) return;
+      all.push({ communication: row, attachmentIndex, fileName });
+    });
+  }
+
+  if (all.length === 0) {
+    return { kind: 'not-found', available: [] };
+  }
+
+  const supplied: CriterionField[] = (['from', 'subject', 'filename'] as const).filter((f) =>
+    fieldSupplied(f, criteria)
+  );
+
+  // STRICT: every supplied criterion matches (all its distinctive words).
+  let candidates = all.filter((c) => supplied.every((f) => fieldMatches(c, f, criteria)));
+
+  // CONSISTENCY: a live model describes the file loosely — "the structural
+  // engineer's latest attached PDF" became `subject: "structural engineer"`
+  // (matching no subject) plus `filename: "PDF"` (matching the file). When the
+  // strict pass finds nothing, a candidate consistent with ANY part of the
+  // description may still be the file the request meant — but only when
+  // EXACTLY ONE candidate is, or `latest` narrows to one. Several consistent
+  // candidates are asked about; none is refused with the list. The rule is the
+  // target-resolution one: resolve what is unambiguous; never pick among peers.
+  if (candidates.length === 0 && supplied.length > 0) {
+    candidates = all.filter((c) => supplied.some((f) => fieldMatches(c, f, criteria)));
+  }
+
+  if (candidates.length === 0) {
+    return { kind: 'not-found', available: availableFrom(all) };
+  }
+
+  const byNewest = (a: AttachmentCandidate, b: AttachmentCandidate) => {
+    const at = Number(a.communication.timestamp ?? 0);
+    const bt = Number(b.communication.timestamp ?? 0);
+    if (bt !== at) return bt - at;
+    const aid = String(a.communication.id ?? '');
+    const bid = String(b.communication.id ?? '');
+    if (aid !== bid) return aid.localeCompare(bid);
+    return a.attachmentIndex - b.attachmentIndex;
+  };
+
+  if (criteria.latest && candidates.length > 1) {
+    const newest = candidates.reduce((acc, c) => Math.max(acc, Number(c.communication.timestamp ?? 0)), 0);
+    candidates = candidates.filter((c) => Number(c.communication.timestamp ?? 0) === newest);
+  }
+
+  if (candidates.length === 1) {
+    return { kind: 'resolved', candidate: candidates[0] };
+  }
+
+  candidates.sort(byNewest);
+  return { kind: 'ambiguous', candidates: candidates.slice(0, MAX_LISTED) };
+}

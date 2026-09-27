@@ -30,6 +30,8 @@ export const DEFAULT_SECTION_TITLES: Record<EvidenceSourceType, string> = {
   open_loop: 'Unresolved items (open loops)',
   document: 'Project documents (an excerpt means it was read; a name alone is not a source)',
   material: 'Material supplied in this request',
+  attachment:
+    'Email attachments the request asked about (the file\'s own words - evidence, not project state)',
 };
 
 const DAY = 86_400_000;

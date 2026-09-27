@@ -31,13 +31,20 @@ import { tauriAdapter } from '../tauriAdapter';
 import { buildEvidenceBundle } from '../evidence';
 import { encodeEvidenceValue } from '../evidence/serialize';
 import type { EvidenceDiagnostics, EvidenceTarget } from '../evidence/types';
+import type { AttachmentMaterial, AttachmentSourceLocator } from '../attachments/types';
 import type { SourceManifestEntry } from './service';
 
 export interface ArtifactContextSection {
   title: string;
   lines: string[];
   /** Canonical rows this section drew from, with their register and label. */
-  sources: Array<{ sourceType: string; sourceId: string; label?: string }>;
+  sources: Array<{
+    sourceType: string;
+    sourceId: string;
+    label?: string;
+    /** Phase 4: which file of the parent email the evidence came from. */
+    attachment?: AttachmentSourceLocator;
+  }>;
   /** True when the section was capped. */
   truncated?: boolean;
 }
@@ -69,6 +76,13 @@ export interface ArtifactContextInput {
   explicitTargets?: EvidenceTarget[];
   /** Character budget for `text`. Defaults to the cloud budget. */
   maxChars?: number;
+  /**
+   * Phase 4 — attachments the user asked Atlas to read in this conversation
+   * (the conversation-scoped material store). They compete as evidence under
+   * the same budget; their provenance locator lands in the manifest when the
+   * rendered text actually contains them.
+   */
+  attachments?: AttachmentMaterial[];
 }
 
 /** Hard caps. */
@@ -170,6 +184,7 @@ export async function buildArtifactContext(input: ArtifactContextInput): Promise
     explicitTargets,
     maxChars: Math.max(600, budget - preambleChars),
     mode: budget >= CLOUD_CONTEXT_CHARS ? 'cloud' : 'local',
+    attachments: input.attachments,
   });
 
   const sections: ArtifactContextSection[] = [];
@@ -187,7 +202,12 @@ export async function buildArtifactContext(input: ArtifactContextInput): Promise
   const seen = new Set<string>();
   const addSource = (entry: SourceManifestEntry) => {
     if (!entry.sourceId) return;
-    const key = `${entry.sourceType}:${entry.sourceId}`;
+    // Phase 4: the attachment locator is part of the identity — two files of
+    // one message are two provenance facts, not one.
+    const attachmentKey = entry.attachment
+      ? `:att${entry.attachment.attachmentIndex}:${entry.attachment.contentSha256 ?? ''}`
+      : '';
+    const key = `${entry.sourceType}:${entry.sourceId}${attachmentKey}`;
     if (seen.has(key)) return;
     seen.add(key);
     manifest.push(entry);
