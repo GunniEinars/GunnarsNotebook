@@ -158,16 +158,21 @@ describe('ownership guards (contract §54/§74)', () => {
   });
 
   it('no production module imports the decoder — the app never parses its own output', () => {
-    const root = join(process.cwd(), 'src', 'renderer', 'lib');
+    // The WHOLE renderer, not just `lib`: a component or a store importing the
+    // decoder would be a production path that turns escaped evidence back into
+    // application syntax, and the 3.74.0 guard walked `lib` alone — so the claim
+    // it made was narrower than the claim it stated (3.74.1 review).
+    const root = join(process.cwd(), 'src', 'renderer');
     const offenders: string[] = [];
     const walk = (dir: string) => {
       for (const entry of readdirSync(dir)) {
         const full = join(dir, entry);
         if (statSync(full).isDirectory()) {
+          if (entry === 'tests') continue;
           walk(full);
           continue;
         }
-        if (!entry.endsWith('.ts')) continue;
+        if (!entry.endsWith('.ts') && !entry.endsWith('.tsx')) continue;
         const source = readFileSync(full, 'utf8');
         if (source.includes('decodeEvidenceValue') && !full.endsWith(join('evidence', 'serialize.ts'))) {
           offenders.push(full);
