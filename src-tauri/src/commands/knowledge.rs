@@ -442,7 +442,7 @@ fn attr(fragment: &str, name: &str) -> Option<String> {
 
 /// The five XML predefined entities. Without this an ampersand in a Verkís
 /// project name reaches the index as `&amp;`.
-fn decode_xml_entities(s: &str) -> String {
+pub(crate) fn decode_xml_entities(s: &str) -> String {
     if !s.contains('&') {
         return s.to_string();
     }

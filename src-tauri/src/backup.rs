@@ -1329,6 +1329,92 @@ mod tests {
             summary2.credentials_need_reentry
         );
     }
+
+    /// Phase 4: attachment provenance rides inside an artifact revision's
+    /// `source_manifest` JSON — there is no new table to forget. That makes it
+    /// automatic for a derived dump, but "automatic" is a claim about the
+    /// mechanism, not the result: this seeds a revision whose manifest carries
+    /// a real attachment locator, asserts the fixture is NON-VACUOUS before the
+    /// round trip, and compares the manifest afterwards — deep-equal, locator
+    /// included.
+    #[test]
+    fn attachment_provenance_survives_backup_and_restore() {
+        let conn = migrated_db();
+        conn.execute(
+            "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at) VALUES ('p1','M-hús','active',0,0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO artifacts (id, project_id, title, artifact_type, status, template_key, current_revision_id, current_revision_number, published_document_id, created_by, created_at, updated_at) \
+             VALUES ('a1','p1','Framkvæmdaáætlun','execution_plan','draft','','r1',1,'','tester',1,1)",
+            [],
+        )
+        .unwrap();
+        let manifest = serde_json::json!([
+            {
+                "sourceType": "communication",
+                "sourceId": "comm-1",
+                "label": "Structural-note.pdf",
+                "at": 1_700_000_000_000i64,
+                "note": "attachment read in this conversation",
+                "attachment": {
+                    "attachmentIndex": 0,
+                    "fileName": "Structural-note.pdf",
+                    "format": "pdf",
+                    "sizeBytes": 20480,
+                    "contentSha256": "a".repeat(64),
+                    "pages": 2
+                }
+            }
+        ]);
+        conn.execute(
+            "INSERT OR IGNORE INTO artifact_revisions (id, artifact_id, revision_number, title, blocks_json, change_summary, source_manifest, created_by, created_at) \
+             VALUES ('r1','a1',1,'Framkvæmdaáætlun','[]','',?1,'tester',1)",
+            rusqlite::params![manifest.to_string()],
+        )
+        .unwrap();
+
+        // Non-vacuity BEFORE the round trip — the mistake this repo has made
+        // is comparing an empty fixture and calling it preserved.
+        let before_raw: String = conn
+            .query_row(
+                "SELECT source_manifest FROM artifact_revisions WHERE id = 'r1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            before_raw.contains("Structural-note.pdf") && before_raw.contains("contentSha256"),
+            "the fixture itself must carry attachment provenance: {}",
+            before_raw
+        );
+        let before: serde_json::Value = serde_json::from_str(&before_raw).unwrap();
+
+        let envelope = collect(&conn).expect("collect");
+        let dumped = envelope["tables"]["artifact_revisions"]
+            .as_array()
+            .expect("artifact_revisions must be in the derived envelope");
+        assert_eq!(dumped.len(), 1, "the seeded revision must be in the envelope");
+
+        let target = migrated_db();
+        let sum = restore(&target, &envelope).expect("restore runs");
+        assert_eq!(sum.failed, 0, "restore must not reject the revision chain");
+
+        let after_raw: String = target
+            .query_row(
+                "SELECT source_manifest FROM artifact_revisions WHERE id = 'r1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let after: serde_json::Value = serde_json::from_str(&after_raw).unwrap();
+        assert_eq!(before, after, "the manifest — locator included — must survive");
+        assert_eq!(after[0]["sourceType"], "communication");
+        assert_eq!(after[0]["attachment"]["attachmentIndex"], 0);
+        assert_eq!(after[0]["attachment"]["contentSha256"], "a".repeat(64));
+        assert_eq!(after[0]["attachment"]["pages"], 2);
+    }
 }
 
 /// The restore drill — the acceptance test for this module, run against a COPY

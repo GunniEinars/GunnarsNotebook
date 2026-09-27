@@ -551,6 +551,10 @@ fn main() {
             commands::assistant_alias_list,
             commands::outlook_fetch_inbox,
             commands::outlook_fetch_calendar,
+            // Phase 4 — read ONE attachment of ONE project email. The app
+            // resolves the Outlook identity from the ledger; the API carries
+            // no path and accepts no EntryID.
+            commands::outlook_read_attachment,
             // Project artifacts (schema v40) — durable authored work products
             // with structured blocks and recoverable revisions.
             commands::artifact_list,

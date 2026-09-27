@@ -1279,7 +1279,11 @@ fn extract_jpeg_images_from_pdf(doc: &lopdf::Document) -> Vec<Vec<u8>> {
 ///      at sentence boundaries as a fallback
 ///
 /// `target_chunk_size` is in "tokens" (1 tok ≈ 4 chars per nomic-embed-text).
-fn chunk_text(text: &str, target_chunk_size: usize) -> Vec<String> {
+///
+/// `pub(crate)` since Phase 4: attachment extraction reuses the ONE chunker
+/// rather than growing a second one, so what the retrieval pipeline considers
+/// a chunk cannot differ between an uploaded document and an email attachment.
+pub(crate) fn chunk_text(text: &str, target_chunk_size: usize) -> Vec<String> {
     let target_chars = target_chunk_size * 4; // 600 * 4 = 2400 chars
     let overlap_chars = target_chars / 5; // 20% overlap = 480 chars
 
