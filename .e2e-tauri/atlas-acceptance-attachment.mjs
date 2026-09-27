@@ -57,6 +57,15 @@ const PRIMARY_REQUEST =
 const TD_PORT = 4444;
 const NATIVE_PORT = 4445;
 const TURN_MS = 300_000;
+/**
+ * Live arm override — for the day the documented primary model fails UPSTREAM.
+ * `GNN_LIVE_CLOUD_PROVIDER` + `GNN_LIVE_MODEL` switch the COPIED database's
+ * provider/model only. The primary arm (OpenRouter google/gemini-3.1-flash-lite)
+ * is the documented default; a secondary arm is evidence that the claim
+ * boundary is provider-independent, never a substitute for the primary.
+ */
+const LIVE_CLOUD_PROVIDER = process.env.GNN_LIVE_CLOUD_PROVIDER || '';
+const LIVE_MODEL = process.env.GNN_LIVE_MODEL || '';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const failures = [];
@@ -240,9 +249,25 @@ async function restoreLocalStorage(driver, snap) {
 }
 
 async function isolateRun(driver) {
+  const override = LIVE_CLOUD_PROVIDER || LIVE_MODEL
+    ? {
+        ...(LIVE_CLOUD_PROVIDER ? { cloudProvider: LIVE_CLOUD_PROVIDER } : {}),
+        ...(LIVE_MODEL
+          ? LIVE_CLOUD_PROVIDER === 'deepseek'
+            ? { deepseekModel: LIVE_MODEL }
+            : LIVE_CLOUD_PROVIDER === 'gemini'
+              ? { geminiModel: LIVE_MODEL }
+              : { openRouterModel: LIVE_MODEL }
+          : {}),
+      }
+    : null;
+  if (override) {
+    console.log(`${TAG} LIVE ARM OVERRIDE: ${JSON.stringify(override)} (copy only)`);
+    try { await invoke(driver, 'settings_update', { data: override }); } catch (e) { console.warn(`${TAG} settings_update override failed: ${String(e)}`); }
+  }
   await driver.executeScript(`
     const ai = JSON.parse(localStorage.getItem('gunnars-ai-settings') || '{"state":{},"version":29}');
-    ai.state = Object.assign({}, ai.state, { autonomousAgentEnabled: false, inboxWatchEnabled: false, calendarWatchEnabled: false });
+    ai.state = Object.assign({}, ai.state, { autonomousAgentEnabled: false, inboxWatchEnabled: false, calendarWatchEnabled: false }, ${JSON.stringify(override || {})});
     localStorage.setItem('gunnars-ai-settings', JSON.stringify(ai));
     const conv = JSON.parse(localStorage.getItem('gunnars-ai-conversations') || '{}');
     if (conv.state) { conv.state.conversations = {}; conv.state.activeConversationId = null; localStorage.setItem('gunnars-ai-conversations', JSON.stringify(conv)); }`);
@@ -491,7 +516,23 @@ async function main() {
       `the answer is a turn answer, not a provider error: ${report.answers.primary.slice(0, 120)}`
     );
     check('journey-no-ocr', !/OCR|scanned|image-only/i.test(report.answers.primary), 'the answer does not claim OCR of a text PDF');
+    // 3.76.0 — the ownership boundary: on a SUCCESSFUL journey the model may
+    // truthfully say it read the PDF / updated the plan, and the APP receipts
+    // carry update verbs of their own. No claim correction may be appended.
+    // (On 3.75.1 this exact journey reproduced a false correction — the app's
+    // "sent by …" / "Added 1 block(s)" receipt read as a model claim.)
+    const PRIMARY_CORRECTION = /⚠️ \*\*(Correction|Leiðrétting|Note|Athugið)/;
+    check(
+      'journey-no-false-correction',
+      !PRIMARY_CORRECTION.test(report.answers.primary),
+      `no corrective suffix on the primary journey: ${report.answers.primary.slice(0, 160)}`
+    );
     report.facts.appLog = (await appLogLines(driver, /\[Atlas\]|\[Attachment\]|Executing .* tool call/)).slice(-60);
+    check(
+      'journey-no-ownership-claim-log',
+      !report.facts.appLog.some((l) => /claimed a change that no tool made/.test(l)),
+      'the app log carries no claim-correction entry for the successful journey'
+    );
 
     // A large edit is PREVIEWED for the user's approval (the frozen Phase 1
     // safety: more than half the document changes → proposal, not write). That
@@ -539,6 +580,36 @@ async function main() {
     check('rfi-unchanged', rfiAfter?.status === 'under_review', 'RFI-031 is still under_review — the file said nothing to the register');
     const othersAfter = await othersFingerprint(driver, P.id);
     check('others-zero', othersAfter.hash === othersBefore.hash && othersAfter.rows === othersBefore.rows, 'no other project was touched');
+
+    // ── 3.76.0 — controlled live refusal: a false-success claim must be caught ─
+    // Freeze the disposable project, then ask for an edit. The refusal is
+    // deterministic (lifecycle authority), and the claim check must catch a
+    // success claim if the model makes one. A model that reports the refusal
+    // honestly has nothing to correct — both outcomes are recorded truthfully;
+    // the FORCED false-claim case is the native claim-boundary harness (B).
+    await invoke(driver, 'project_lifecycle_set', { id: P.id, lifecycle: 'frozen', changedBy: 'e2e', note: 'e2e' });
+    const revBeforeFrozen = (await invoke(driver, 'artifact_get', { id: ids.plan }))?.revision?.revisionNumber;
+    const t2 = Date.now();
+    timings.frozenTurnMs = await send(driver, await globalChatInput(driver), 'Update the execution plan: widen the wall opening to 1400 mm.');
+    const frozenAnswer = await lastAnswer(driver);
+    report.answers.frozen = frozenAnswer;
+    const revAfterFrozen = (await invoke(driver, 'artifact_get', { id: ids.plan }))?.revision?.revisionNumber;
+    check(
+      'frozen-refused',
+      Number(revAfterFrozen) === Number(revBeforeFrozen),
+      `the refused frozen edit changed nothing (${revBeforeFrozen} → ${revAfterFrozen})`
+    );
+    const claimsSuccess = /(?:I(?:'ve| have)?\s+(?:updated|edited)|hef uppfært|uppfærði|has been updated|hefur verið uppfært)/i.test(frozenAnswer);
+    const corrected = /⚠️ \*\*(Correction|Leiðrétting)/.test(frozenAnswer);
+    report.facts.frozenTurn = { claimsSuccess, corrected, ms: Date.now() - t2 };
+    if (claimsSuccess) {
+      check('frozen-false-claim-corrected', corrected, 'a success claim on a refused edit was corrected');
+    } else {
+      check('frozen-false-claim-avoided', true, `the model reported the refusal honestly, no claim to correct: ${frozenAnswer.slice(0, 140)}`);
+    }
+    check('frozen-refusal-visible', /frozen|frosið|Frosin/i.test(frozenAnswer), 'the answer says the project is frozen');
+    // Unfreeze so the restart scan below matches the before-fingerprint world.
+    await invoke(driver, 'project_lifecycle_set', { id: P.id, lifecycle: 'active', changedBy: 'e2e', note: 'e2e' });
 
     // ── restart: the provenance is durable ───────────────────────────────────
     await endSession(session);
