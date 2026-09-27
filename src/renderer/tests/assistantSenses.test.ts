@@ -129,7 +129,7 @@ describe('claim guard — a sync that created nothing cannot be reported as crea
   it('flags a claim when only the preview ran (nothing applied)', () => {
     const verdict = checkTurnClaim({
       intent,
-      responseText: 'Búið — bætti 1 fundi í Dagatal.',
+      modelText: 'Búið — bætti 1 fundi í Dagatal.',
       appliedTools: [],
       executedTools: ['sync_calendar'],
     });
@@ -139,7 +139,7 @@ describe('claim guard — a sync that created nothing cannot be reported as crea
   it('accepts the claim when the sync actually applied', () => {
     const verdict = checkTurnClaim({
       intent,
-      responseText: 'Búið — bætti 1 fundi í Dagatal.',
+      modelText: 'Búið — bætti 1 fundi í Dagatal.',
       appliedTools: ['sync_calendar'],
       executedTools: ['sync_calendar'],
     });

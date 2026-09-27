@@ -9,7 +9,7 @@
  *
  *     "Done — updated RFI #1024 (subject: "Samræma samningaútreikninga",
  *      status changed to **closed**, response recorded as "Samningurinn er
- *      endurskoðaður…")"
+ *      endurskoðuð…")"
  *
  * Every particular of that was invented. There is no RFI #1024. No row carries
  * that subject. No such response was ever written. And the real row — "Ítrekun:
@@ -18,6 +18,25 @@
  * **No tool was called at all.** `wasApplied()` needs a tool RESULT to inspect;
  * `buildNaturalConfirmation` only shapes words around a tool result. Neither can
  * see a turn where the model simply talked instead of acting.
+ *
+ * ── The ownership boundary (3.76.0) ────────────────────────────────────────
+ *
+ * The check examines **model-authored text only**. The composed response mixes
+ * four authors, and only one of them makes claims:
+ *
+ *   • MODEL-AUTHORED prose        → the ONLY text scanned for claims;
+ *   • TRUSTED APP-AUTHORED text   → receipts/refusals; evidence and status, not
+ *     claims. Contains change verbs by nature ("Added 1 block(s)", "sent by X
+ *     on DATE") — scanning it made the app's own receipt a false correction on
+ *     a genuinely successful edit (Phase 4's recorded defect);
+ *   • UNTRUSTED SOURCE DATA       → attachment/mail text; never a claim (Phase
+ *     3C owns its boundary — not duplicated here);
+ *   • USER TEXT                   → instruction; never a positive claim.
+ *
+ * That is why the input field is named `modelText` and an app-text field
+ * (`trustedText`) travels beside it: ownership is STRUCTURAL. No marker parsing
+ * ("[tool]"), no length slicing, no word blacklist — a blacklist would make the
+ * same mistake one layer down.
  *
  * ── The rule (3.69.0) ───────────────────────────────────────────────────────
  *
@@ -146,10 +165,46 @@ export interface AppliedWriteRecord {
   source?: 'turn' | 'conversation' | 'ledger';
 }
 
+/**
+ * One attachment read the turn executed, with its extraction status.
+ *
+ * STRUCTURED evidence, straight from the `read_attachment` result metadata
+ * (`metadata.attachmentRead.status`) — never derived from prose. Only
+ * `complete` and `partial` are reads at all; every other status
+ * (`failed`, `refused`, `unsupported`, `protected`, `text_unavailable`,
+ * `not_found`, `ambiguous`) means no document was read.
+ */
+export interface AttachmentReadRecord {
+  /** e.g. `read_attachment`. */
+  tool?: string;
+  /** The extraction status the reader reported. */
+  status?: string;
+}
+
 export interface ClaimCheckInput {
   intent: TurnIntent;
-  /** What Atlas is about to show, or has shown, the user. */
-  responseText: string;
+  /**
+   * MODEL-AUTHORED text — and nothing else.
+   *
+   * This is the model's own prose: a streamed preamble and any follow-up
+   * summary. It must NEVER be the composed response: application-authored
+   * tool-result receipts, refusals and status lines are evidence, not claims,
+   * and they travel in `trustedText` instead. (The field was called
+   * `responseText` before 3.76.0, and the composed response was passed through
+   * it — which made "Added 1 block(s)", written by the application, read as a
+   * model claim on a successful edit.)
+   */
+  modelText: string;
+  /**
+   * TRUSTED APP-AUTHORED text that the caller composed into the visible
+   * response — confirmations, receipts, refusals, status lines.
+   *
+   * NOT scanned for claims, in any language, whatever verbs it contains. It is
+   * consulted for one thing only: the `wasApplied()` contract sentence, so a
+   * refusal that already told the user "Nothing was changed." is not told
+   * twice.
+   */
+  trustedText?: string;
   /** Names of tools that ran AND whose result passed `wasApplied()`. */
   appliedTools: string[];
   /**
@@ -176,6 +231,12 @@ export interface ClaimCheckInput {
   ledgerWrites?: AppliedWriteRecord[];
   /** The same records as `appliedTools`, with their references. Preferred. */
   appliedWrites?: AppliedWriteRecord[];
+  /**
+   * Attachment reads this turn executed, with their extraction status — the
+   * evidence for a read claim ("I read the PDF"). Omitted/empty means no
+   * attachment was read this turn, so a read claim cannot be supported.
+   */
+  attachmentReads?: AttachmentReadRecord[];
   /**
    * The user's own message. An affirmative answer to a question about the past
    * ("Did you create the task?" → "Yes.") claims the change the QUESTION names.
@@ -216,6 +277,16 @@ export interface ClaimVerdict {
    * "hefur verið birt" resolved to the update family and any edit cleared it.
    */
   wroteSomethingElse?: boolean;
+  /**
+   * Set when the unsupported claim was an attachment READ claim (3.76.0).
+   *
+   * The correction is then about the READ, not about a write: it must not say
+   * "no tool ran" (a read tool did run) and must not say "nothing was changed"
+   * (an unrelated write may have applied in the same turn). `partial` = a
+   * completeness claim the extraction cannot support; `unread` = a read claim
+   * with no readable document behind it.
+   */
+  readMismatch?: 'partial' | 'unread';
   /** What was detected, for diagnostics and tests. */
   claims: DetectedClaim[];
   /** The claim language that produced a verdict, when one fired. */
@@ -381,8 +452,37 @@ function subjectWords(text: string): string[] {
     .map((w) => w.replace(/(?:anna|inni|aði|að|na|ar|ir|um|s|u|i|a|t)$/u, ''));
 }
 
+/**
+ * Does the structured extraction state support this read claim?
+ *
+ * `complete` supports any read claim. `partial` supports a plain read claim but
+ * NOT a completeness claim — the 3.75.1 half-scanned-PDF defect is exactly a
+ * model answering about pages it was never shown. Every other status means no
+ * document was read, so no read claim stands.
+ */
+function readClaimStatus(
+  claim: DetectedClaim,
+  reads: AttachmentReadRecord[]
+): { supported: boolean; mismatch?: 'partial' | 'unread' } {
+  const statuses = reads.map((r) => String(r?.status ?? '').toLowerCase());
+  const readStatuses = statuses.filter((s) => s === 'complete' || s === 'partial');
+  if (readStatuses.length === 0) return { supported: false, mismatch: 'unread' };
+  if (!claim.completeness || readStatuses.includes('complete')) return { supported: true };
+  return { supported: false, mismatch: 'partial' };
+}
+
 export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
-  const text = String(input.responseText ?? '');
+  const text = String(input.modelText ?? '');
+  const trusted = String(input.trustedText ?? '');
+  /**
+   * The `wasApplied()` contract sentence may have been written by the MODEL
+   * ("I could not find that RFI. Nothing was changed.") or by the APP (a
+   * resolver refusal composed into the confirmation). Either way the user has
+   * been told once — but only app TEXT can carry it on the app side; app text
+   * is never scanned for claims.
+   */
+  const alreadySaysUnchanged = () =>
+    ALREADY_SAYS_UNCHANGED.test(text) || ALREADY_SAYS_UNCHANGED.test(trusted);
 
   const ok = (reason: string, claims: DetectedClaim[] = []): ClaimVerdict => ({
     fabricated: false,
@@ -392,8 +492,10 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
     reason,
   });
 
-  // Silence is not a lie. An empty turn is handled by the escalation path.
-  if (!text.trim()) return ok('no answer text');
+  // Silence is not a lie. An empty turn is handled by the escalation path —
+  // and a turn with ONLY app text (a listing the tool produced) is not silent:
+  // the unattempted gate below still gets to judge it.
+  if (!text.trim() && !trusted.trim()) return ok('no answer text');
 
   const question = String(input.userMessage ?? '');
   const pastQuestion = !!question && isPastActionQuestion(question);
@@ -420,6 +522,7 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
     ...(input.ledgerWrites ?? []).map((r) => ({ ...r, source: 'ledger' as const })),
   ].map((r) => ({ ...r, classes: objectClassesOfTool(r.tool) }));
   const hasWriteEvidence = turnEvidence.some((r) => isWriteTool(r.tool));
+  const attachmentReads = input.attachmentReads ?? [];
 
   if (claims.length === 0) {
     // What the answer claims nothing about. Three shapes remain, in the order
@@ -444,7 +547,7 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
     }
 
     const attempted = (input.executedTools ?? []).some(isWriteTool);
-    if (input.intent.verb === 'write' && !attempted && !ALREADY_SAYS_UNCHANGED.test(text)) {
+    if (input.intent.verb === 'write' && !attempted && !alreadySaysUnchanged()) {
       return {
         fabricated: false,
         announcedOnly: false,
@@ -478,16 +581,32 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
 
   // A completed-change claim is the worse failure, so it is tested first. The
   // first UNSUPPORTED completion claim decides the verdict; a supported one does
-  // not silence an unsupported one elsewhere in the same answer.
-  const unsupported = claims.find(
-    (c) =>
+  // not silence an unsupported one elsewhere in the same answer. Read claims
+  // take their own evidence path (extraction status), never the write families.
+  let unsupported: DetectedClaim | undefined;
+  let readMismatch: 'partial' | 'unread' | undefined;
+  for (const c of claims) {
+    if (c.action === 'read') {
+      const status = readClaimStatus(c, attachmentReads);
+      if (!status.supported) {
+        unsupported = c;
+        readMismatch = status.mismatch;
+        break;
+      }
+      continue;
+    }
+    if (
       !claimHasEvidence(
         c,
         anchorsFor(c),
         evidence,
         new Set([...subjectWords(c.sentence), ...(c.affirmed ? subjectWords(question) : [])])
       )
-  );
+    ) {
+      unsupported = c;
+      break;
+    }
+  }
   if (unsupported) {
     // Did ANY write apply this turn? If so the claim is still unsupported, but
     // "no tool ran" would be a false statement about the app's own state.
@@ -497,14 +616,19 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
       announcedOnly: false,
       unattempted: false,
       affirmedOnly: unsupported.affirmed === true,
-      ...(appliedThisTurn && !unsupported.affirmed ? { wroteSomethingElse: true } : {}),
+      ...(readMismatch ? { readMismatch } : {}),
+      ...(appliedThisTurn && !unsupported.affirmed && !readMismatch ? { wroteSomethingElse: true } : {}),
       claims,
       matched: unsupported.text,
       reason: unsupported.affirmed
         ? `the answer affirmed a change (${unsupported.action}) that nothing in the record supports`
-        : appliedThisTurn
-          ? `the answer reports a completed change (${unsupported.action}) that no applied write supports — a different kind of write did apply`
-          : `the answer reports a completed change (${unsupported.action}), but no write tool was applied`,
+        : readMismatch === 'partial'
+          ? 'the answer claims a COMPLETE read of an attachment that was only partially extracted'
+          : readMismatch === 'unread'
+            ? 'the answer claims to have read an attachment, but no readable document was opened'
+            : appliedThisTurn
+              ? `the answer reports a completed change (${unsupported.action}) that no applied write supports — a different kind of write did apply`
+              : `the answer reports a completed change (${unsupported.action}), but no write tool was applied`,
     };
   }
 
@@ -529,7 +653,7 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
   if (input.intent.verb === 'write') {
     const attempted = (input.executedTools ?? []).some(isWriteTool);
     const applied = writeEvidence.length > 0;
-    if (!attempted && !applied && !ALREADY_SAYS_UNCHANGED.test(text)) {
+    if (!attempted && !applied && !alreadySaysUnchanged()) {
       return {
         fabricated: false,
         announcedOnly: false,
@@ -650,6 +774,31 @@ export function mismatchedClaimNotice(language: TurnIntent['language']): string 
     'Something was written in this turn, but not the change the answer reported. ' +
     'Check the record and tell me which action you actually want.'
   );
+}
+
+/**
+ * For a claim about an attachment READ that the extraction state cannot support.
+ *
+ * Deliberately does NOT carry the write notices' wording. "No tool ran and
+ * nothing was changed" would both be false here in the ordinary case — a read
+ * tool DID run, and an unrelated write may have applied in the same turn — and
+ * the correction owes the user the truth about the document rather than about
+ * the write path. So: no "no tool ran", no "nothing was changed", just what the
+ * app knows about what was actually read.
+ */
+export function readStatusNotice(language: TurnIntent['language'], kind: 'partial' | 'unread'): string {
+  if (language === 'is') {
+    return kind === 'partial'
+      ? '\n\n⚠️ **Athugið:** Viðhengið var aðeins lesið að hluta — efni sem ekki tókst að lesa er ekki í svarinu hér að ofan. ' +
+          'Treystu ekki fullyrðingum um þann hluta skjalsins; biddu mig að lesa ákveðnar síður eða skoðaðu skjalið sjálf(ur).'
+      : '\n\n⚠️ **Athugið:** Ekkert viðhengi var lesið í þessari beiðni — svarið hér að ofan byggir ekki á skjali sem var opnað. ' +
+          'Biddu mig að lesa viðhengið og ég geri það.';
+  }
+  return kind === 'partial'
+    ? '\n\n⚠️ **Note:** The attachment was only PARTIALLY read — material that could not be extracted is not in the answer above. ' +
+        'Do not rely on claims about the parts that were not read; ask me to read specific pages, or open the file yourself.'
+    : '\n\n⚠️ **Note:** No attachment was read in this request — the answer above is not based on an opened document. ' +
+        'Ask me to read the attachment and I will.';
 }
 
 /**

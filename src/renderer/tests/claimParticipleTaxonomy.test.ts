@@ -29,11 +29,11 @@ import { classifyTurn } from '../lib/atlasRuntime/intent';
 
 const actions = (text: string) => detectChangeClaims(text).map((c) => c.action);
 
-function verdict(userMessage: string, responseText: string, tool: string, refs: string[]) {
+function verdict(userMessage: string, modelText: string, tool: string, refs: string[]) {
   return checkTurnClaim({
     intent: classifyTurn(userMessage),
     userMessage,
-    responseText,
+    modelText,
     appliedWrites: [{ tool, refs }],
     appliedTools: [tool],
     executedTools: [tool],
@@ -148,7 +148,7 @@ describe('the verdict against real evidence', () => {
     const v = checkTurnClaim({
       intent: classifyTurn('Gefðu út skjalið.'),
       userMessage: 'Gefðu út skjalið.',
-      responseText: 'Skjalið hefur verið birt sem formlegt skjal.',
+      modelText: 'Skjalið hefur verið birt sem formlegt skjal.',
       appliedWrites: [],
       appliedTools: [],
       executedTools: [],

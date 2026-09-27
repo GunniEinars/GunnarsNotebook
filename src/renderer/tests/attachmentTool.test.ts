@@ -296,43 +296,65 @@ describe('the attachment preflight (resolve what an exact comparison can settle)
  * fails this test rather than drifting past a copied string.
  */
 describe('the tool result cannot read as a claim Atlas never made', () => {
-  const claimVerdict = async (answer: string, applied: string[], writes: any[], userMessage: string) => {
+  // 3.76.0: ownership is explicit. The tool result is TRUSTED APP text
+  // (`trustedText`), the model's own sentence is `modelText`, and the
+  // extraction status is structured evidence — never recovered from prose.
+  const claimVerdict = async (input: {
+    modelText: string;
+    trustedText?: string;
+    applied: string[];
+    writes?: any[];
+    userMessage: string;
+    attachmentReads?: Array<{ status: string }>;
+  }) => {
     const { checkTurnClaim } = await import('../lib/atlasRuntime/claimCheck');
     const { classifyTurn } = await import('../lib/atlasRuntime/intent');
     return checkTurnClaim({
-      intent: classifyTurn(userMessage),
-      responseText: answer,
-      appliedTools: applied,
-      executedTools: applied,
-      appliedWrites: writes,
+      intent: classifyTurn(input.userMessage),
+      modelText: input.modelText,
+      ...(input.trustedText !== undefined ? { trustedText: input.trustedText } : {}),
+      appliedTools: input.applied,
+      executedTools: input.applied,
+      appliedWrites: input.writes ?? [],
       conversationWrites: [],
-      userMessage,
+      ...(input.attachmentReads ? { attachmentReads: input.attachmentReads } : {}),
+      userMessage: input.userMessage,
     });
   };
+  const readEvidenceOf = (result: { metadata?: any }) =>
+    result.metadata?.attachmentRead
+      ? [{ status: String(result.metadata.attachmentRead.status) }]
+      : undefined;
 
   const READ_ASK = 'Lestu viðhengið frá Heklu og segðu mér hvað stendur um gólfþol.';
   const EDIT_ASK = 'Read the attached PDF and update the execution plan.';
 
   it('a READ-ONLY attachment turn earns no correction', async () => {
     const result = await run({ projectId: PROJECT, from: 'Hekla' });
-    // The parent message HAS a sender — the case that fired.
+    // The parent message HAS a sender — the case that fired when app text was
+    // scanned as a claim.
     expect(result.content).toContain('Hekla Birna');
-    const answer = `${result.content}
-
-Viðhengið segir að gólfþolið sé 35 kN/m2.`;
-    const verdict = await claimVerdict(answer, ['read_attachment'], [], READ_ASK);
+    const verdict = await claimVerdict({
+      modelText: 'Viðhengið segir að gólfþolið sé 35 kN/m2.',
+      trustedText: result.content,
+      applied: ['read_attachment'],
+      userMessage: READ_ASK,
+      attachmentReads: readEvidenceOf(result),
+    });
     expect(verdict.fabricated, `matched: ${verdict.matched}`).toBe(false);
     expect(verdict.unattempted).toBe(false);
   });
 
   it('a read PLUS a real artifact edit earns no correction either', async () => {
     const result = await run({ projectId: PROJECT, from: 'Hekla' });
-    const answer = `${result.content}
-
-I have updated the "Execution plan" to reflect the change.`;
-    const verdict = await claimVerdict(answer, ['read_attachment', 'edit_artifact'], [
-      { tool: 'edit_artifact', refs: [], at: 1, source: 'turn' },
-    ], EDIT_ASK);
+    const verdict = await claimVerdict({
+      modelText: 'I have updated the "Execution plan" to reflect the change.',
+      trustedText: result.content,
+      applied: ['read_attachment', 'edit_artifact'],
+      writes: [{ tool: 'edit_artifact', refs: [], at: 1, source: 'turn' }],
+      userMessage: EDIT_ASK,
+      attachmentReads: readEvidenceOf(result),
+    });
     expect(verdict.fabricated, `matched: ${verdict.matched}`).toBe(false);
     expect(verdict.wroteSomethingElse).toBeFalsy();
   });
@@ -341,20 +363,34 @@ I have updated the "Execution plan" to reflect the change.`;
     commandResult = wire({ status: 'text_unavailable', reasonCode: 'no_text', reason: 'No extractable text was found - the PDF appears to be scanned or image-based, and this version cannot read those.', chunks: [] });
     const result = await run({ projectId: PROJECT, from: 'Hekla' });
     expect(result.content).toContain('could not read it');
-    const verdict = await claimVerdict(result.content, ['read_attachment'], [], READ_ASK);
+    const verdict = await claimVerdict({
+      modelText: '',
+      trustedText: result.content,
+      applied: ['read_attachment'],
+      userMessage: READ_ASK,
+      attachmentReads: readEvidenceOf(result),
+    });
     expect(verdict.fabricated, `matched: ${verdict.matched}`).toBe(false);
   });
 
   it('but a REAL fabrication in the same answer is still caught', async () => {
     const result = await run({ projectId: PROJECT, from: 'Hekla' });
-    const verdict = await claimVerdict(`${result.content}
-
-I have closed RFI-031.`, ['read_attachment'], [], EDIT_ASK);
+    const verdict = await claimVerdict({
+      modelText: 'I have closed RFI-031.',
+      trustedText: result.content,
+      applied: ['read_attachment'],
+      userMessage: EDIT_ASK,
+      attachmentReads: readEvidenceOf(result),
+    });
     expect(verdict.fabricated).toBe(true);
   });
 
   it('and a REAL send claim is still caught', async () => {
-    const verdict = await claimVerdict('I have sent the transmittal to Arkís.', ['read_attachment'], [], 'Sendu fylgibréfið til Arkís.');
+    const verdict = await claimVerdict({
+      modelText: 'I have sent the transmittal to Arkís.',
+      applied: ['read_attachment'],
+      userMessage: 'Sendu fylgibréfið til Arkís.',
+    });
     expect(verdict.fabricated).toBe(true);
   });
 });

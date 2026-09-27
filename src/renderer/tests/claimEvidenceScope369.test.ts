@@ -30,7 +30,7 @@ describe('evidence is scoped to the row the claim names', () => {
   it('a write to RFI-030 does not vouch for "I updated RFI-031" (the duplicate-record hole)', () => {
     const v = checkTurnClaim({
       intent: classifyTurn('Uppfærðu RFI-030'),
-      responseText: 'I updated RFI-031 to answered.',
+      modelText: 'I updated RFI-031 to answered.',
       ...turnWrite('update_rfi', ['RFI-030', 'RFI-030 — Lagnaleiðir']),
       executedTools: ['update_rfi'],
     });
@@ -40,7 +40,7 @@ describe('evidence is scoped to the row the claim names', () => {
   it('the same write DOES vouch for the row it touched', () => {
     const v = checkTurnClaim({
       intent: classifyTurn('Uppfærðu RFI-030'),
-      responseText: 'I updated RFI-030 to answered.',
+      modelText: 'I updated RFI-030 to answered.',
       ...turnWrite('update_rfi', ['RFI-030', 'RFI-030 — Lagnaleiðir']),
       executedTools: ['update_rfi'],
     });
@@ -50,7 +50,7 @@ describe('evidence is scoped to the row the claim names', () => {
   it('a reference of ANOTHER kind does not constrain a document edit ("…to reflect RFI-031")', () => {
     const v = checkTurnClaim({
       intent: classifyTurn('Uppfærðu framkvæmdaáætlunina'),
-      responseText: 'I updated the execution plan to reflect the answer to RFI-031.',
+      modelText: 'I updated the execution plan to reflect the answer to RFI-031.',
       ...turnWrite('edit_artifact', ['Framkvæmdaáætlun — framleiðslugólf']),
       executedTools: ['edit_artifact'],
     });
@@ -62,7 +62,7 @@ describe('evidence is scoped to the kind of record the claim names', () => {
   it('create_artifact does not vouch for a fabricated "✓ Task created — Fake"', () => {
     const v = checkTurnClaim({
       intent: classifyTurn('Búðu til framkvæmdaáætlun'),
-      responseText: 'Framkvæmdaáætlunin er tilbúin.\n\n✓ Task created — Fake',
+      modelText: 'Framkvæmdaáætlunin er tilbúin.\n\n✓ Task created — Fake',
       ...turnWrite('create_artifact', ['Framkvæmdaáætlun']),
       executedTools: ['create_artifact'],
     });
@@ -72,7 +72,7 @@ describe('evidence is scoped to the kind of record the claim names', () => {
   it('an earlier task write does not vouch for "I published the document"', () => {
     const v = checkTurnClaim({
       intent: classifyTurn('Hvað gerðist?'),
-      responseText: 'I published the document as revision 01.',
+      modelText: 'I published the document as revision 01.',
       appliedTools: [],
       conversationWrites: [{ tool: 'create_task', refs: ['Rafmagnsrof'] }],
     });
@@ -83,7 +83,7 @@ describe('evidence is scoped to the kind of record the claim names', () => {
     expect(extractReferences('Ég birti skjalið, útgáfa 01.')).toEqual([]);
     const v = checkTurnClaim({
       intent: classifyTurn('Gerðu formlegt Verkís skjal, útgáfa 01'),
-      responseText: 'Ég birti skjalið, útgáfa 01.',
+      modelText: 'Ég birti skjalið, útgáfa 01.',
       ...turnWrite('publish_artifact', ['Framkvæmdaáætlun']),
       executedTools: ['publish_artifact'],
     });
@@ -93,7 +93,7 @@ describe('evidence is scoped to the kind of record the claim names', () => {
   it('a task created FROM a document vouches for "Ég bjó til 4 verkþætti úr áætluninni"', () => {
     const v = checkTurnClaim({
       intent: classifyTurn('Búðu til verkefni fyrir þau atriði'),
-      responseText: 'Ég bjó til 4 verkþætti úr áætluninni.',
+      modelText: 'Ég bjó til 4 verkþætti úr áætluninni.',
       ...turnWrite('create_artifact_tasks', []),
       executedTools: ['create_artifact_tasks'],
     });
@@ -129,7 +129,7 @@ describe('an affirmative answer to a question about the past is a claim', () => 
   ])('%s → %s is corrected when nothing supports it', (question, answer) => {
     const v = checkTurnClaim({
       intent: classifyTurn(question),
-      responseText: answer,
+      modelText: answer,
       userMessage: question,
       ...noEvidence,
     });
@@ -139,7 +139,7 @@ describe('an affirmative answer to a question about the past is a claim', () => 
   it('a "yes" backed by the conversation is not corrected', () => {
     const v = checkTurnClaim({
       intent: classifyTurn('Was the document published?'),
-      responseText: 'Yes. Revision 01 is filed in the project library.',
+      modelText: 'Yes. Revision 01 is filed in the project library.',
       userMessage: 'Was the document published?',
       appliedTools: [],
       conversationWrites: [{ tool: 'publish_artifact', refs: ['Framkvæmdaáætlun'] }],
@@ -150,7 +150,7 @@ describe('an affirmative answer to a question about the past is a claim', () => 
   it('an honest "no" is never corrected, and a state question is not an action question', () => {
     const no = checkTurnClaim({
       intent: classifyTurn('Did you create the task?'),
-      responseText: 'No — I have not created it yet. Shall I?',
+      modelText: 'No — I have not created it yet. Shall I?',
       userMessage: 'Did you create the task?',
       appliedTools: [],
     });
@@ -161,7 +161,7 @@ describe('an affirmative answer to a question about the past is a claim', () => 
   it('a stated state description ("RFI-031 er lokuð") is not an action claim', () => {
     const v = checkTurnClaim({
       intent: classifyTurn('Er RFI-031 opin?'),
-      responseText: 'Nei, RFI-031 er lokuð.',
+      modelText: 'Nei, RFI-031 er lokuð.',
       userMessage: 'Er RFI-031 opin?',
       appliedTools: [],
     });
@@ -171,7 +171,7 @@ describe('an affirmative answer to a question about the past is a claim', () => 
   it('the unsupported "yes" is marked as an affirmation, so the notice can say what is known', () => {
     const v = checkTurnClaim({
       intent: classifyTurn('Was the document published?'),
-      responseText: 'Yes. Revision 01 is ready.',
+      modelText: 'Yes. Revision 01 is ready.',
       userMessage: 'Was the document published?',
       appliedTools: [],
     });
@@ -188,7 +188,7 @@ describe('a question about the past is a read, never a write request', () => {
       // …and the claim check therefore never appends "you asked for a change".
       const v = checkTurnClaim({
         intent: classifyTurn(question),
-        responseText: 'Nei, það hefur ekki verið gert.',
+        modelText: 'Nei, það hefur ekki verið gert.',
         userMessage: question,
         appliedTools: [],
       });
@@ -210,7 +210,7 @@ describe('the words of a quoted title are not the answer\'s claims', () => {
     checkTurnClaim({
       intent: classifyTurn(message),
       userMessage: message,
-      responseText: answer,
+      modelText: answer,
       appliedTools: [],
       executedTools: ['edit_artifact'],
     });
@@ -247,7 +247,7 @@ describe('"nothing has been created" is an honest answer, not a fabricated chang
     checkTurnClaim({
       intent: classifyTurn(message),
       userMessage: message,
-      responseText: answer,
+      modelText: answer,
       appliedTools: [],
       executedTools: [],
     });

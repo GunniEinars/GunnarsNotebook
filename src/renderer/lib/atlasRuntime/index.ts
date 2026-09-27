@@ -63,10 +63,11 @@ export {
   unfulfilledIntentNotice,
   unattemptedWriteNotice,
   unsupportedAffirmationNotice,
+  readStatusNotice,
   isWriteTool,
   writeFamilyOf,
 } from './claimCheck';
-export type { ClaimVerdict, ClaimCheckInput, AppliedWriteRecord } from './claimCheck';
+export type { ClaimVerdict, ClaimCheckInput, AppliedWriteRecord, AttachmentReadRecord } from './claimCheck';
 export type { ResolvedEntity, ResolvedProject, ProjectScopeState } from './entityPreflight';
 
 // 3.69.0 — the universal claim taxonomy (dialect: answer-centred, not turn-centred).

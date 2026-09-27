@@ -24,7 +24,7 @@ import { classifyTurn } from '../lib/atlasRuntime';
 
 const check = (
   message: string,
-  responseText: string,
+  modelText: string,
   opts: {
     appliedTools?: string[];
     executedTools?: string[];
@@ -34,7 +34,7 @@ const check = (
 ) =>
   checkTurnClaim({
     intent: classifyTurn(message),
-    responseText,
+    modelText,
     appliedTools: opts.appliedTools ?? [],
     executedTools: opts.executedTools ?? opts.appliedTools ?? [],
     conversationWrites: opts.conversationWrites,

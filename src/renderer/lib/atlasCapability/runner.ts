@@ -696,7 +696,7 @@ async function runFollowUps(
       const verdict = checkTurnClaim({
         intent: classifyTurn(item.originalUser),
         userMessage: item.originalUser,
-        responseText: text,
+        modelText: text,
         appliedWrites: [{ tool: item.applied.tool, refs: item.applied.refs }],
         appliedTools: [item.applied.tool],
         executedTools: [item.applied.tool],

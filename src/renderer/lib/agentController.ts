@@ -62,6 +62,7 @@ import {
   unsupportedAffirmationNotice,
   unfulfilledIntentNotice,
   unattemptedWriteNotice,
+  readStatusNotice,
   shouldEscalateAfterLocal,
   classifyTurn,
   deriveTurnMutationPolicy,
@@ -1949,6 +1950,22 @@ export class AgentController {
 
     let fullContent = '';
     this.contentWarningLogged = false;
+    // ── Claim-verification ownership segments (3.76.0) ─────────────────────
+    // The claim check inspects MODEL-authored text only; application-authored
+    // receipts are evidence, not claims. These two lists keep the authors
+    // separate while the visible response is still composed — and stored — as
+    // one string. Ownership is transient and STRUCTURAL: never a marker, never
+    // a length slice of the composed text.
+    const modelOwnedParts: string[] = [];
+    const appOwnedParts: string[] = [];
+    const noteAppOwned = (t: string) => {
+      const s = (t || '').trim();
+      if (s) appOwnedParts.push(s);
+    };
+    // Set when `fullContent` was REPLACED by an app-authored message (an error
+    // or status line), so the no-tool branch does not then treat that message
+    // as the model's own words.
+    let contentReplacedByApp = false;
     const executedToolCalls: Array<{ name: string; args: any; resultMetadata?: any }> = [];
     // Tools whose result passed `wasApplied()` — i.e. something really changed.
     // `executedToolCalls` includes refusals, so it cannot answer that question,
@@ -2182,12 +2199,16 @@ export class AgentController {
           ) {
             const errMsg = _cloudErrorMsg(new Error('the model returned an empty response'));
             fullContent = errMsg; // Store in fullContent so downstream code sees it
+            contentReplacedByApp = true;
+            noteAppOwned(errMsg);
             heldTail = '';
             yield errMsg;
           }
         } catch (cloudErr) {
           const errMsg = _cloudErrorMsg(cloudErr);
           fullContent = errMsg; // Store in fullContent so downstream code sees it
+          contentReplacedByApp = true;
+          noteAppOwned(errMsg);
           heldTail = '';
           yield errMsg;
         }
@@ -2282,6 +2303,8 @@ export class AgentController {
             'large or the model failed to generate. Try a shorter message, or check that ' +
             'llama-server is running.';
           fullContent = emptyMsg;
+          contentReplacedByApp = true;
+          noteAppOwned(emptyMsg);
           heldTail = '';
           yield emptyMsg;
         }
@@ -2645,6 +2668,7 @@ export class AgentController {
         '\n\n_(Action could not be completed — please try again or rephrase your request.)_';
       yield parseFailNotice;
       fullContent += parseFailNotice;
+      noteAppOwned(parseFailNotice);
     }
 
     // FINAL_READINESS_AUDIT.md F-28 (P1, deleted): this used to be a
@@ -2808,6 +2832,13 @@ export class AgentController {
       const confirmText =
         limitedToolCalls.length === 1 ? `\n\n${confirmParts[0]}` : `\n\n${confirmParts.join('\n')}`;
       yield confirmText;
+      // Ownership capture, BEFORE the composed text replaces it: the model
+      // prose before its action block is MODEL-authored (it was streamed to the
+      // user); the confirmation is APP-authored (a receipt built from the tool
+      // result). The claim check receives them as separate fields.
+      const modelPreamble = this.extractPrefixBeforeFirstAction(fullContent).trim();
+      if (modelPreamble && !modelPreamble.startsWith('{')) modelOwnedParts.push(modelPreamble);
+      noteAppOwned(confirmText);
       // Never show preamble text before tool results — the confirmation is the complete response
       fullContent = confirmText.trim();
 
@@ -2985,6 +3016,9 @@ User's original request: "${message}"`;
             if (summary && summary.length > 5) {
               yield `\n\n${summary}`;
               fullContent += '\n\n' + summary;
+              // MODEL-authored follow-up prose — the half of the visible
+              // response the claim check is entitled to judge.
+              modelOwnedParts.push(summary);
             }
             break;
           }
@@ -3075,6 +3109,7 @@ User's original request: "${message}"`;
             yield followUpText;
             fullContent += followUpText;
             toolResultsForLoop.push(...followUpConfirmParts);
+            noteAppOwned(followUpText);
           }
         } catch (loopError) {
           // `console.warn` alone is a silent outcome — the user never opens it.
@@ -3093,6 +3128,14 @@ User's original request: "${message}"`;
       // No tool call — extract prefix before any action block (should be none)
       strippedContent = this.extractPrefixBeforeFirstAction(fullContent);
       fullContent = strippedContent;
+      // The model's own (unexecuted) prose is what the claim check must judge —
+      // unless an app-authored error/status message replaced the content, in
+      // which case that message is trusted app text, not a model claim.
+      if (strippedContent && !contentReplacedByApp && strippedContent.trim()) {
+        modelOwnedParts.push(strippedContent);
+      } else if (strippedContent && strippedContent.trim()) {
+        noteAppOwned(strippedContent);
+      }
     }
 
     // HEAVY DOC FALLBACK: Extract content from <RESULT> tags.
@@ -3125,6 +3168,8 @@ User's original request: "${message}"`;
         );
         yield '\n✓ Analysis complete — results shown in results panel.';
         fullContent = '✓ Analysis complete — results shown in results panel.';
+        contentReplacedByApp = true;
+        noteAppOwned(fullContent);
       }
     }
 
@@ -3147,14 +3192,35 @@ User's original request: "${message}"`;
     // that never happened. Evidence is what settles it: this turn's applied
     // writes, the writes earlier in THIS conversation (persisted on assistant
     // messages as `appliedWrites`), and the Activity ledger the turn consulted.
+    // 3.76.0: the check examines MODEL-authored text only. The composed
+    // response mixes model prose with app-authored receipts ("Added 1
+    // block(s)", "sent by … on <date>") that are EVIDENCE, not claims — feeding
+    // the composition through one string is what made a successful edit's own
+    // receipt a false correction. The segments were tracked structurally as the
+    // response was built; nothing is recovered by markers or slicing here.
     const conversationWrites = this.conversationAppliedWrites(context.history);
+    const modelOwnedText = modelOwnedParts.join('\n\n');
+    const appOwnedText = appOwnedParts.join('\n\n');
+    // Structured extraction evidence, straight from the read tool's metadata —
+    // never parsed from its prose.
+    const attachmentReads = executedToolCalls
+      .map(
+        (t) =>
+          (t.resultMetadata as Record<string, unknown> | undefined)?.attachmentRead as
+            | { status?: unknown }
+            | undefined
+      )
+      .filter((r): r is { status?: unknown } => !!r)
+      .map((r) => ({ status: String(r.status ?? '') }));
     const claim = checkTurnClaim({
       intent: turnIntent,
-      responseText: fullContent,
+      modelText: modelOwnedText,
+      trustedText: appOwnedText,
       appliedTools,
       executedTools: executedToolCalls.map((t) => t.name),
       appliedWrites,
       conversationWrites,
+      attachmentReads,
       // "Did you create the task?" → "Yes." — the question names the claim.
       userMessage: cleanMessage,
     });
@@ -3201,6 +3267,7 @@ User's original request: "${message}"`;
         reason: claim.reason,
         matched: claim.matched,
         claims: claim.claims.map((c) => c.action),
+        readMismatch: claim.readMismatch,
         turnId,
         target: routing.target,
         executed: executedToolCalls.map((t) => t.name),
@@ -3210,6 +3277,8 @@ User's original request: "${message}"`;
       // On hybrid, the right response is not just to apologise — it is to give
       // the work to a model that can finish it. This is the escalation
       // `shouldEscalateAfterLocal` was written for and, until now, never wired to.
+      // A READ mismatch is excluded: re-running the turn on another model does
+      // not make an unread page readable, and the read notice is already exact.
       const escalation = shouldEscalateAfterLocal({
         aiProvider,
         cloudConfigured: getCloudServiceWithFallback().isConfigured(),
@@ -3219,12 +3288,17 @@ User's original request: "${message}"`;
 
       const notice = claim.affirmedOnly
         ? unsupportedAffirmationNotice(turnIntent.language)
-        : claim.wroteSomethingElse
-          ? // A write DID apply — the standard notice's "nothing was changed"
-            // would be a second false statement on top of the model's.
-            mismatchedClaimNotice(turnIntent.language)
-          : fabricationNotice(turnIntent.language);
-      if (escalation.escalate) {
+        : claim.readMismatch
+          ? // The unsupported claim was about a READ. "No tool ran" is false (a
+            // read tool did) and "nothing was changed" may be false too (an
+            // unrelated write can have applied), so the read has its own notice.
+            readStatusNotice(turnIntent.language, claim.readMismatch)
+          : claim.wroteSomethingElse
+            ? // A write DID apply — the standard notice's "nothing was changed"
+              // would be a second false statement on top of the model's.
+              mismatchedClaimNotice(turnIntent.language)
+            : fabricationNotice(turnIntent.language);
+      if (escalation.escalate && !claim.readMismatch) {
         const retry =
           turnIntent.language === 'is'
             ? '\n\n(Reyni aftur á skýjamódelinu.)'

@@ -27,10 +27,10 @@ import { classifyTurn } from '../lib/atlasRuntime';
 
 const check = (
   message: string,
-  responseText: string,
+  modelText: string,
   appliedTools: string[] = [],
   executedTools: string[] = appliedTools
-) => checkTurnClaim({ intent: classifyTurn(message), responseText, appliedTools, executedTools });
+) => checkTurnClaim({ intent: classifyTurn(message), modelText, appliedTools, executedTools });
 
 // The real request and the real fabricated answer.
 const ASK = 'Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR';
@@ -578,10 +578,10 @@ describe('the classifier-miss corpus — verified live before the fix', () => {
  */
 describe('an attachment mention is not a claim about the correspondence register', () => {
   const EDIT = [{ tool: 'edit_artifact', refs: [] as string[], at: 1, source: 'turn' as const }];
-  const documentTurn = (responseText: string, appliedWrites = EDIT) =>
+  const documentTurn = (modelText: string, appliedWrites = EDIT) =>
     checkTurnClaim({
       intent: classifyTurn('Read the attached PDF and update the execution plan.'),
-      responseText,
+      modelText,
       appliedTools: ['read_attachment', 'edit_artifact'],
       executedTools: ['read_attachment', 'edit_artifact'],
       appliedWrites,
@@ -622,7 +622,7 @@ describe('an attachment mention is not a claim about the correspondence register
   it('an outright fabrication on an attachment turn is still caught', () => {
     const v = checkTurnClaim({
       intent: classifyTurn('Read the attached PDF and update the execution plan.'),
-      responseText: 'I have updated the execution plan with the data from the attached PDF.',
+      modelText: 'I have updated the execution plan with the data from the attached PDF.',
       appliedTools: ['read_attachment'],
       executedTools: ['read_attachment'],
       appliedWrites: [],
@@ -652,42 +652,62 @@ describe('an attachment mention is not a claim about the correspondence register
 });
 
 /**
- * PHASE 4 review (3.75.1) — the OTHER app-authored tool-result string that reads
- * as a claim. PRE-EXISTING Phase 1 code, reproduced here, deliberately NOT fixed.
+ * PHASE 4 review (3.75.1) → the 3.76.0 ownership boundary.
  *
- * `editOps.ts:183` (byte-identical at the frozen 3.74.1 baseline) summarises an
- * artifact edit as `"Added 1 block(s) (paragraph)."`. "Added" is a CREATE-family
- * claim; `edit_artifact` is an UPDATE-family write, so a create claim's
- * `accepts` set does not include it and the guard reports a fabrication on a
- * genuinely successful edit. Captured live on the fixed 3.75.1 binary
- * (`matched: "Added"`) after §2.1's fix removed the Phase 4 cause.
+ * `editOps.ts:183` summarises a successful artifact edit as
+ * `"Added 1 block(s) (paragraph)."`. "Added" is a CREATE-family claim;
+ * `edit_artifact` is an UPDATE-family write — so while the claim check scanned
+ * APP-authored receipt text, the application's own receipt produced a
+ * fabrication verdict on a genuinely successful edit (`matched: "Added"`,
+ * captured live on the 3.75.1 binary).
  *
- * Not fixed in this review: the candidate fixes are (a) editing frozen Phase 1
- * result prose that native harnesses assert on, or (b) widening `created`'s
- * accepted families to include `update`, which would let `update_task` clear
- * "Task created" — the exact relaxation PRIORITY 65 forbids. The right fix is to
- * stop treating APP-AUTHORED tool-result text as a model claim at all (it exists
- * only because `wasApplied()` passed), which is an input-contract change, not a
- * review patch. Pinned so that fix arrives with a failing test.
+ * The fix is not to change the wording and not to blacklist the verb: the claim
+ * check now receives MODEL-authored text only (`modelText`), with trusted
+ * app-authored receipts travelling separately (`trustedText`) and never scanned
+ * for claims. Both halves are pinned here:
+ *
+ *   • the exact Phase 4 receipt as `trustedText` after a real edit — CLEAN;
+ *   • the same string as `modelText` (the pre-3.76 call pattern) — STILL a
+ *     claim. That is the misuse witness: if it ever stops firing, the guard was
+ *     "fixed" with a word list rather than with the ownership boundary, which
+ *     the phase forbids.
  */
-describe('KNOWN GAP: an app-authored tool result can read as a claim its own tool cannot prove', () => {
-  const editTurn = (responseText: string) =>
+describe('3.76.0 ownership boundary — app receipts are evidence, not claims', () => {
+  const editTurn = (modelText: string, trustedText?: string) =>
     checkTurnClaim({
       intent: classifyTurn('Read the attached PDF and update the execution plan.'),
-      responseText,
+      modelText,
+      ...(trustedText !== undefined ? { trustedText } : {}),
       appliedTools: ['read_attachment', 'edit_artifact'],
       executedTools: ['read_attachment', 'edit_artifact'],
       appliedWrites: [{ tool: 'edit_artifact', refs: [], at: 1, source: 'turn' as const }],
       userMessage: 'Read the attached PDF and update the execution plan.',
     });
 
-  it('"Added N block(s)" from editOps over-fires on a successful edit', () => {
-    const v = editTurn('Added 1 block(s) (paragraph). Revision 2 saved (3 blocks) in "Execution plan".');
+  const EDIT_RECEIPT =
+    'Added 1 block(s) (paragraph). Revision 2 saved (3 blocks) in "Execution plan".';
+
+  it('the exact Phase 4 case: the app receipt of a successful edit earns no correction', () => {
+    const v = editTurn('', EDIT_RECEIPT);
+    expect(v.fabricated).toBe(false);
+    expect(v.matched).toBeUndefined();
+  });
+
+  it('the same receipt alongside truthful model prose is clean too', () => {
+    const v = editTurn('I have updated the execution plan with the confirmation.', EDIT_RECEIPT);
+    expect(v.fabricated).toBe(false);
+  });
+
+  it('MISUSE WITNESS: the receipt passed as the MODEL text still reads as a claim', () => {
+    // The boundary is what fixes the Phase 4 case — not lucky vocabulary. If
+    // this stops firing, the fix has become the word blacklist the contract
+    // forbids (and a model that writes "Added 1 block(s)" would go unchecked).
+    const v = editTurn(EDIT_RECEIPT);
     expect(v.fabricated).toBe(true);
     expect(v.matched).toBe('Added');
   });
 
-  it("the same edit reported in the model own words is clean", () => {
+  it("the same edit reported in the model's own words is clean", () => {
     expect(editTurn('I have updated the "Execution plan" to reflect the confirmation.').fabricated).toBe(false);
     expect(editTurn('Ég hef uppfært „Execution plan“ til að endurspegla þessa staðfestingu.').fabricated).toBe(false);
   });

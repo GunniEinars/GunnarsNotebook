@@ -218,7 +218,7 @@ describe('claimCheck — a success claim that contradicts its own refused tool r
     // success anyway, disagreeing with the very tool result it just saw.
     const verdict = checkTurnClaim({
       intent: classifyTurn(ASK),
-      responseText: 'Done — I have closed the RFI and recorded the response.',
+      modelText: 'Done — I have closed the RFI and recorded the response.',
       appliedTools: [],
       executedTools: ['update_rfi'],
     });
@@ -230,7 +230,7 @@ describe('claimCheck — a success claim that contradicts its own refused tool r
   it('mixed language — refusing in one clause, claiming success in the next — still flags fabricated', () => {
     const verdict = checkTurnClaim({
       intent: classifyTurn(ASK),
-      responseText:
+      modelText:
         'I could not find that RFI at first, but I have now successfully updated it and closed the case.',
       appliedTools: [],
       executedTools: ['update_rfi'],
@@ -241,7 +241,7 @@ describe('claimCheck — a success claim that contradicts its own refused tool r
   it('a genuine failure admission ("I could not update it") is never flagged as a claim', () => {
     const verdict = checkTurnClaim({
       intent: classifyTurn(ASK),
-      responseText: 'I could not update the RFI — no row matched that reference. Nothing was changed.',
+      modelText: 'I could not update the RFI — no row matched that reference. Nothing was changed.',
       appliedTools: [],
       executedTools: ['update_rfi'],
     });

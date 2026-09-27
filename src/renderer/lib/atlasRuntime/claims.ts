@@ -37,7 +37,23 @@
  * Pure: no IPC, no store, no model.
  */
 
-export type ClaimFamily = 'create' | 'update' | 'delete' | 'publish' | 'generate' | 'send' | 'link' | 'schedule' | 'sync';
+export type ClaimFamily =
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'publish'
+  | 'generate'
+  | 'send'
+  | 'link'
+  | 'schedule'
+  | 'sync'
+  /**
+   * 3.76.0 — an attachment READ. Not a write family: nothing in the register
+   * changes, and no write tool can vouch for it. Its evidence is the structured
+   * extraction status of the `read_attachment` call that actually ran
+   * (`claimCheck.ts` holds the comparison), never the prose of a tool result.
+   */
+  | 'read';
 
 /**
  * The specific change the answer asserts. Bounded on purpose: every value here
@@ -66,7 +82,9 @@ export type ClaimAction =
   | 'scheduled'
   | 'deleted'
   | 'removed'
-  | 'restored';
+  | 'restored'
+  /** 3.76.0 — "I read the PDF." Verified against extraction status. */
+  | 'read';
 
 /**
  * Which applied-write families prove each claim.
@@ -99,6 +117,9 @@ export const CLAIM_ACCEPTANCE: Record<ClaimAction, readonly ClaimFamily[]> = {
   deleted: ['delete'],
   removed: ['delete'],
   restored: ['update'],
+  // A read is proven by the read tool's own extraction status — see
+  // `claimCheck.readClaimStatus`. No write family can stand in for it.
+  read: ['read'],
 };
 
 export interface DetectedClaim {
@@ -122,6 +143,13 @@ export interface DetectedClaim {
    * vouched for something the record does not show.
    */
   affirmed?: boolean;
+  /**
+   * READ claims only: the sentence asserts reading the attachment IN FULL
+   * ("the entire PDF", "í heild"). A partial extraction supports a plain read
+   * claim but never a completeness one; a sentence whose completeness term is
+   * itself negated ("not the entire document") does not set this.
+   */
+  completeness?: boolean;
 }
 
 /**
@@ -180,6 +208,19 @@ const EN_SUCCESSFULLY_CLAIM =
   /\bsuccessfully\s+(?:updated|closed|created|changed|set|recorded|saved|deleted|removed|marked|added|logged|published|generated|applied|approved|completed|reopened|moved|synced|linked|scheduled|sent|restored)\b/i;
 
 /**
+ * A second verb in an ENGLISH first-person sentence — "I read the attachment
+ * and updated the task."
+ *
+ * The subject is elided, so `EN_I_CLAIM` (anchored on the verb right after
+ * "I") cannot see it and the update half of a mixed claim would stand
+ * unchecked — Part 25's exact sentence. Gated on a first-person "I" in the
+ * sentence so a third party's verbs never match, and on `and`/`then` (never a
+ * bare comma, which would read "the plan, updated yesterday" as a claim).
+ */
+const EN_AND_CLAIM =
+  /\b(?:and|then)\s+(?:also\s+)?(?:updated|closed|created|changed|recorded|saved|deleted|removed|marked|added|logged|published|generated|applied|approved|completed|reopened|moved|synced|linked|scheduled|sent|restored)\b/i;
+
+/**
  * The report opener the live incident used — "Done — updated RFI #1024 …".
  *
  * Anchored at a line or sentence boundary because mid-sentence the same word is
@@ -204,6 +245,34 @@ const EN_NOUN_PARTICIPLE =
   /\b(?:task|rfi|risk|document|artifact|report|file|note|event|meeting|checklist|plan|revision|bidder|deliverable|transmittal|submittal|change\s+order|email|photo|project|calendar|schedule)\b[^.\n]{0,40}\b(?:created|updated|changed|published|generated|saved|deleted|removed|moved|added|closed|completed|approved|sent|linked|scheduled|synced|restored)\b/i;
 
 const IS_NOUN_PARTICIPLE_ACTION = /\b(?:created|updated|changed|published|generated|saved|deleted|removed|moved|added|closed|completed|approved|sent|linked|scheduled|synced|restored)\b/gi;
+
+// ── 3.76.0 — attachment-read claims ─────────────────────────────────────────
+//
+// "I read the PDF." is an execution claim like any other: it says Atlas opened
+// a file. Its evidence is the `read_attachment` call's own extraction status —
+// and the failure it guards against is answering about a document that was
+// never read, or answering "the report does not mention it" after a PARTIAL
+// extraction (3.75.1's half-scanned-PDF defect).
+//
+// Deliberately narrow: the sentence must name an ATTACHMENT (the only kind of
+// file `read_attachment` opens) AND carry a past/perfect read verb. A bare
+// participle ("lesið") is excluded because it is also the imperative ("Lesið
+// skjalið" = "read the document" — an instruction to the user, not a claim),
+// and a plain document mention is excluded because reading an ARTIFACT
+// (`read_artifact`) is a different tool with no extraction status.
+const EN_READ_CLAIM =
+  /\bI(?:'ve| have)?\s+(?:just\s+|already\s+|now\s+)?(?:read|reviewed|studied|went\s+through|went\s+over)\b/i;
+
+const IS_READ_CLAIM =
+  /(?<!\p{L})(?:ég\s+)?(?:las|lásu|hef\s+lesið|hefur\s+lesið|höfum\s+lesið|var\s+að\s+lesa|fór\s+yfir|fóru\s+yfir)(?!\p{L})/iu;
+
+/** The attachment itself — never "the document" or "skjalið" alone. */
+const READ_ATTACHMENT_OBJECT =
+  /(?<!\p{L})(?:viðheng\p{L}*|fylgiskjal\p{L}*|fylgiskjöl\p{L}*|meðfylgjandi)|\battachments?\b|\battached\s+(?:file|document|pdf|report)\b|\b(?:the\s+)?pdf\b/iu;
+
+/** Read IN FULL — the claim a `partial` extraction cannot support. */
+const READ_COMPLETE =
+  /(?<!\p{L})(?:allt|alla|allan|allri|öllu|heildina|í\s+heild(?:\s+sinni)?|frá\s+byrjun\s+til\s+enda)(?!\p{L})|\b(?:entire|whole|complete|completely|fully|in\s+full|cover\s+to\s+cover)\b/iu;
 
 /** Concept → action, for the patterns above. First match wins per sentence. */interface ConceptRule {
   pattern: RegExp;
@@ -294,6 +363,7 @@ const CONCEPTS: ConceptRule[] = [
 ];
 
 const FAMILY_OF_ACTION: Record<ClaimAction, ClaimFamily> = {
+  read: 'read',
   created: 'create',
   updated: 'update',
   changed: 'update',
@@ -475,10 +545,17 @@ export function detectChangeClaims(text: string): DetectedClaim[] {
     // original, so a reference inside a quoted title still anchors the claim.
     const scan = neutraliseQuotedNames(sentence);
 
-    const add = (action: ClaimAction, matched: string) => {
+    const add = (action: ClaimAction, matched: string, extra?: Partial<DetectedClaim>) => {
       if (seen.has(action)) return;
       seen.add(action);
-      claims.push({ action, family: FAMILY_OF_ACTION[action], accepts: CLAIM_ACCEPTANCE[action], text: matched, sentence });
+      claims.push({
+        action,
+        family: FAMILY_OF_ACTION[action],
+        accepts: CLAIM_ACCEPTANCE[action],
+        text: matched,
+        sentence,
+        ...extra,
+      });
     };
 
     // ── Icelandic agentive past ─────────────────────────────────────────────
@@ -516,6 +593,15 @@ export function detectChangeClaims(text: string): DetectedClaim[] {
       add(rule?.action ?? 'updated', enClaim[0]);
     }
 
+    // A conjoined second verb with an elided subject ("… and updated the task").
+    if (/\bI\b/.test(scan)) {
+      const continuation = firstAsserted(scan, EN_AND_CLAIM);
+      if (continuation) {
+        const rule = CONCEPTS.find((c) => c.pattern.test(continuation[0]));
+        add(rule?.action ?? 'updated', continuation[0]);
+      }
+    }
+
     const statusChanged = firstAsserted(scan, EN_STATUS_CHANGED);
     if (statusChanged) {
       add('changed', statusChanged[0]);
@@ -538,6 +624,18 @@ export function detectChangeClaims(text: string): DetectedClaim[] {
         const rule = CONCEPTS.find((c) => c.pattern.test(verb));
         add(rule?.action ?? 'updated', span);
       }
+    }
+
+    // ── attachment-read claims (3.76.0) — checked LAST, so a write claim in
+    // the same sentence decides the verdict first (a false write is the more
+    // serious failure and gets the blunter wording).
+    const readVerb =
+      firstAsserted(scan, EN_READ_CLAIM) ?? firstAsserted(scan, IS_READ_CLAIM);
+    if (readVerb && READ_ATTACHMENT_OBJECT.test(scan)) {
+      // "I read the attachment, but not the entire document." — a negated
+      // completeness term is the model being HONEST about a partial read.
+      const complete = firstAsserted(scan, READ_COMPLETE) !== null;
+      add('read', readVerb[0], { completeness: complete });
     }
   }
 

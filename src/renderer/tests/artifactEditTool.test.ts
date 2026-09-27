@@ -181,10 +181,14 @@ describe('edit_artifact through the real executor', () => {
     expect(res.content.trim().endsWith('Nothing was changed.')).toBe(true);
     const { checkTurnClaim, classifyTurn } = await import('../lib/atlasRuntime');
     const message = 'Endurskrifaðu allt skjalið';
+    // 3.76.0: the preview text is TRUSTED APP text (evidence), the model's own
+    // sentence travels separately. Scanning the app text was what could turn a
+    // correct preview into a false claim.
     const verdict = checkTurnClaim({
       intent: classifyTurn(message),
       userMessage: message,
-      responseText: res.content,
+      modelText: 'I prepared a preview of the change; nothing is applied until you confirm.',
+      trustedText: res.content,
       appliedTools: [],
       executedTools: ['edit_artifact'],
     });
@@ -197,14 +201,27 @@ describe('edit_artifact through the real executor', () => {
     const old =
       'This is a large change (removes 5 blocks) — Removed paragraph; Removed paragraph; Removed paragraph; ' +
       'Removed paragraph; Removed paragraph. I have not changed the document yet: review the proposal and confirm it.';
+    // As MODEL prose it is a claim and must be corrected…
     const verdict = checkTurnClaim({
       intent: classifyTurn(message),
       userMessage: message,
-      responseText: old,
+      modelText: old,
       appliedTools: [],
       executedTools: ['edit_artifact'],
     });
     expect(verdict.fabricated).toBe(true);
+    // …and as TRUSTED APP text it is evidence, not a claim (3.76.0). The
+    // wording regression itself is caught by the direct assertion on the result
+    // text in the test above — not by mis-attributing it to the model.
+    const asAppText = checkTurnClaim({
+      intent: classifyTurn(message),
+      userMessage: message,
+      modelText: 'I prepared a preview of the change; nothing is applied until you confirm.',
+      trustedText: old,
+      appliedTools: [],
+      executedTools: ['edit_artifact'],
+    });
+    expect(asAppText.fabricated).toBe(false);
   });
 
   it('a preview applied against an unchanged revision becomes a new revision', async () => {

@@ -23,6 +23,7 @@ import {
   classifyTurn,
   fabricationNotice,
   mismatchedClaimNotice,
+  readStatusNotice,
   unsupportedAffirmationNotice,
   unfulfilledIntentNotice,
   unattemptedWriteNotice,
@@ -121,9 +122,11 @@ export async function routedChat(
     const intent = classifyTurn(prompt);
     // No action block means Rust will dispatch nothing, so no tool ran and none
     // was even attempted — whatever this reply says, the register is untouched.
+    // The reply text is MODEL-authored; this surface composes no app receipts
+    // into it, so it is the model segment by construction.
     const claim = checkTurnClaim({
       intent,
-      responseText: trimmed,
+      modelText: trimmed,
       appliedTools: [],
       executedTools: [],
       userMessage: prompt,
@@ -132,8 +135,12 @@ export async function routedChat(
       appError('[RoutedChat]', 'Reply claimed a change with no action block — correcting', {
         source,
         reason: claim.reason,
+        readMismatch: claim.readMismatch,
       });
       if (claim.affirmedOnly) return trimmed + unsupportedAffirmationNotice(intent.language);
+      // An attachment-read claim has its own correction: "no tool ran" is true
+      // here, but the read notice is what the user needs to know about the file.
+      if (claim.readMismatch) return trimmed + readStatusNotice(intent.language, claim.readMismatch);
       // A write that DID apply must not be reported as "nothing was changed".
       if (claim.wroteSomethingElse) return trimmed + mismatchedClaimNotice(intent.language);
       return trimmed + fabricationNotice(intent.language);
