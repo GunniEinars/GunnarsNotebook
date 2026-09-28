@@ -203,8 +203,11 @@ consistent with the standing ledger.
 
 ## 20. EXACT COMMIT
 
-Recorded by the follow-up commit that adds this line's hash (a second, documentation-only commit;
-the code commit is the one immediately preceding it).
+Code + tests + harnesses + both reports: **`2ccb9103631c0563867358ade8f2b9e43610c3b6`**
+("fix(atlas): the visual survey journey - image size truth, document-turn writes, correction
+family, evidence discipline (3.78.1)"), auto-pushed to `origin/feature/atlas-pm-workflows` by the
+repository's post-commit hook. The hash line of this section lives in the documentation-only
+follow-up commit immediately after it.
 
 ---
 
