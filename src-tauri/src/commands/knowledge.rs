@@ -63,6 +63,64 @@ fn sanitize_extension(ext: &str) -> String {
     }
 }
 
+/// One asset id, one directory.
+///
+/// The app mints asset ids as UUIDs, but the id that reaches this function can
+/// also come out of a restored database row — and a path separator, `..` or a
+/// drive prefix in it would make `root.join(id)` escape app-owned storage. The
+/// guard is lexical and total: an id that is not a single plain folder name is
+/// refused, and a refused id can never be written to or read from.
+fn managed_asset_dir(root: &std::path::Path, asset_id: &str) -> Result<std::path::PathBuf, String> {
+    let id = asset_id.trim();
+    if id.is_empty() {
+        return Err("A managed source copy needs its asset id.".to_string());
+    }
+    let single_component = id != "."
+        && id != ".."
+        && !id.contains(['/', '\\', ':'])
+        && !id.contains('\0');
+    if !single_component {
+        return Err(format!(
+            "The asset id {:?} is not a single safe folder name, so no managed copy is written or read.",
+            asset_id
+        ));
+    }
+    Ok(root.join(id))
+}
+
+/// The canonical managed copy for an asset under THIS root, if one exists — the
+/// file whose stem is the stored hash (the upload chose its extension).
+///
+/// `assets.path` records where the bytes were when the row was written, which
+/// is the wrong absolute path after a restore onto a different machine or app
+/// data root — and it can be stale for a legacy asset whose managed copy a
+/// previous resolution already made. The bytes are still the asset's own: the
+/// directory is keyed by the asset id from the row, and the caller re-hashes the
+/// file against the stored SHA-256 before anything is served, so a filename is
+/// never accepted as proof.
+fn find_managed_copy(
+    root: &std::path::Path,
+    asset_id: &str,
+    stored_sha: &str,
+) -> Option<std::path::PathBuf> {
+    if stored_sha.trim().is_empty() {
+        return None;
+    }
+    let dir = managed_asset_dir(root, asset_id).ok()?;
+    let entries = std::fs::read_dir(&dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        if stem.eq_ignore_ascii_case(stored_sha.trim()) {
+            return Some(path);
+        }
+    }
+    None
+}
+
 /// Write the immutable managed copy for one uploaded source.
 ///
 /// Written to a `.part` file and renamed, so an interrupted upload can never
@@ -76,10 +134,7 @@ pub fn write_managed_source_copy(
     extension: &str,
     bytes: &[u8],
 ) -> Result<std::path::PathBuf, String> {
-    if asset_id.trim().is_empty() {
-        return Err("A managed source copy needs its asset id.".to_string());
-    }
-    let dir = root.join(asset_id);
+    let dir = managed_asset_dir(root, asset_id)?;
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("Failed to create the source storage folder: {}", e))?;
     let path = dir.join(format!("{}.{}", sha256, sanitize_extension(extension)));
@@ -4256,14 +4311,33 @@ fn load_asset_row(asset_id: &str) -> Result<Option<(String, String, String)>, St
 
 /// The ingest-time vision model, when the asset was analysed — the app-owned
 /// fact behind "its meaning reached the synthesis model as text, not pixels".
-fn vision_model_for(asset_id: &str) -> Result<Option<String>, String> {
+///
+/// Returns `(model, recorded)`:
+///   • `recorded: true` — the row was written by a build that stores the model
+///     that ACTUALLY ran (3.79.1), so the model is a fact.
+///   • `recorded: false` — a legacy row. `asset_vision.vision_model` was
+///     hard-coded to the local model even when cloud vision answered
+///     (`process_image` prefers the cloud backend), so which model ran it is not
+///     knowable from the row. The analysis itself is real; the attribution is
+///     not, and provenance must say so instead of repeating a guess.
+fn vision_provenance_for(asset_id: &str) -> Result<Option<(String, bool)>, String> {
     let rows = database::query(
-        "SELECT vision_model FROM asset_vision WHERE asset_id = ?1",
+        "SELECT vision_model, details_json FROM asset_vision WHERE asset_id = ?1",
         &[&asset_id],
-        |row| row.get::<_, String>(0),
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
     )
     .map_err(|e| e.to_string())?;
-    Ok(rows.into_iter().next())
+    Ok(rows.into_iter().next().map(|(model, details)| {
+        let recorded = serde_json::from_str::<serde_json::Value>(&details)
+            .ok()
+            .and_then(|v| {
+                v.get("visionAttribution")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s == "recorded")
+            })
+            .unwrap_or(false);
+        (model, recorded)
+    }))
 }
 
 fn is_managed_path(asset_path: &str, root: &std::path::Path) -> bool {
@@ -4272,11 +4346,12 @@ fn is_managed_path(asset_path: &str, root: &std::path::Path) -> bool {
 
 /// The canonical bytes, verified — with the bounded legacy migration.
 ///
-///   managed copy            → hash-checked, served
-///   legacy external, hash ok→ copied into managed storage ONCE, then served
-///   legacy external missing → missing_file
-///   stored hash empty       → unreadable (a hash we cannot verify is not evidence)
-///   anything mismatching    → hash_mismatch; the bytes are never served
+///   managed copy at `assets.path` → hash-checked, served
+///   managed copy under THIS root → hash-checked, served (stale path healed)
+///   legacy external, hash ok     → copied into managed storage ONCE, then served
+///   legacy external missing      → missing_file
+///   stored hash empty            → unreadable (a hash we cannot verify is not evidence)
+///   anything mismatching         → hash_mismatch; the bytes are never served
 fn read_verified_canonical(
     root: &std::path::Path,
     asset_id: &str,
@@ -4305,6 +4380,36 @@ fn read_verified_canonical(
                     .to_string(),
             ));
         }
+        return Ok(bytes);
+    }
+
+    // `assets.path` is not under THIS root, but the canonical managed copy may
+    // still be — the row was restored onto a different machine/app-data root,
+    // or a previous resolution already made the copy while the recorded path
+    // stayed external. The directory is keyed by the asset id from the row and
+    // the bytes are re-hashed, so a filename is never accepted as proof.
+    if let Some(managed) = find_managed_copy(root, asset_id, stored_sha) {
+        let bytes = std::fs::read(&managed).map_err(|e| {
+            (
+                "missing_file",
+                format!("The source image is missing from the app's own storage ({}).", e),
+            )
+        })?;
+        if sha256_hex(&bytes) != stored_sha {
+            return Err((
+                "hash_mismatch",
+                "The stored image no longer matches its recorded content hash, so it is not shown."
+                    .to_string(),
+            ));
+        }
+        // Heal the recorded path so the next resolution finds it directly. The
+        // bytes are already verified, so a failed bookkeeping update does not
+        // block them — the copy is re-found by the same rule next time.
+        let now = chrono::Utc::now().timestamp_millis();
+        let _ = database::execute(
+            "UPDATE assets SET path = ?2, updated_at = ?3 WHERE id = ?1",
+            &[&asset_id, &managed.to_string_lossy().to_string(), &now],
+        );
         return Ok(bytes);
     }
 
@@ -4535,7 +4640,13 @@ pub fn resolve_visual_source_in(
         Err((code, reason)) => return Ok(visual_unavailable(code, &reason)),
     };
 
-    let vision_model = vision_model_for(&source.asset_id)?;
+    // Vision provenance, honestly: the analysis happened iff a row exists, but
+    // the MODEL is only reported when the row records the model that actually
+    // ran (3.79.1). A legacy row carries the hard-coded local label and is not
+    // presented as a fact it cannot support.
+    let vision = vision_provenance_for(&source.asset_id)?;
+    let ingested_vision = vision.is_some();
+    let vision_model = vision.and_then(|(model, recorded)| if recorded { Some(model) } else { None });
     // The ORIGINAL dimensions come from the header (no decode needed twice).
     let original_dims = {
         use image::ImageReader;
@@ -4558,7 +4669,7 @@ pub fn resolve_visual_source_in(
         "height": original_dims.map(|d| d.1).unwrap_or(presentation.height),
         "bytes": bytes.len(),
         "sha256": stored_sha,
-        "ingestedVision": vision_model.is_some(),
+        "ingestedVision": ingested_vision,
         "visionModel": vision_model,
     });
     if include_presentation {
@@ -4584,8 +4695,14 @@ pub fn resolve_visual_source_in(
 /// `data`: `{ sourceId, projectId, includePresentation? }`. The absence of a
 /// path argument is deliberate: the model can never name a file here, and the
 /// renderer receives bytes, metadata and nothing addressable.
+///
+/// ASYNC on purpose: this decodes up to 80 MP, resizes with Lanczos3, encodes
+/// and base64s — seconds of CPU on a large photograph. A sync Tauri command
+/// runs on the main thread, so resolving a survey's images would freeze the
+/// window; the same work on the blocking pool does not (`api_server`'s and
+/// `ingest_worker`'s established pattern).
 #[command]
-pub fn knowledgebase_resolve_visual_source(
+pub async fn knowledgebase_resolve_visual_source(
     app: tauri::AppHandle,
     source_id: String,
     project_id: String,
@@ -4595,7 +4712,11 @@ pub fn knowledgebase_resolve_visual_source(
         .path()
         .app_data_dir()
         .map_err(|e| format!("Failed to resolve app data dir: {}", e))?;
-    resolve_visual_source_in(&app_data, &source_id, &project_id, include_presentation.unwrap_or(true))
+    tauri::async_runtime::spawn_blocking(move || {
+        resolve_visual_source_in(&app_data, &source_id, &project_id, include_presentation.unwrap_or(true))
+    })
+    .await
+    .map_err(|e| format!("The visual source resolver could not run: {}", e))?
 }
 
 /// The canonical source project-membership check (Capability 3).
@@ -4993,6 +5114,187 @@ mod visual_source_tests {
             let missing = knowledgebase_document_scope("nope".into()).unwrap();
             assert_eq!(missing["found"], false);
         });
+    }
+
+    /// 3.79.1 — a recorded path from ANOTHER app-data root must not hide the
+    /// managed copy this root holds. The row here is exactly what a restore onto
+    /// a different machine/root (or a legacy asset whose managed copy a previous
+    /// resolution already made) looks like: `assets.path` names the old
+    /// location, the bytes live under the current root.
+    #[test]
+    fn a_stale_asset_path_still_finds_the_managed_copy_under_the_current_root() {
+        with_env("stale-path", |app_data| {
+            seed_kb_project("kb1", "p1", true);
+            let png = tiny_png();
+            let sha = sha256_hex(&png);
+            // The bytes exist ONLY under this root's managed storage.
+            let managed = write_managed(app_data, "a1", &sha, "png", &png);
+            // The row records the path from a different root.
+            let stale = std::env::temp_dir()
+                .join("gn_some_other_root")
+                .join("source_assets")
+                .join("a1")
+                .join(format!("{}.png", sha));
+            assert!(!stale.exists());
+            seed_image_doc("d1", "kb1", "a1", &stale.to_string_lossy(), &sha, "image");
+
+            let resolved = resolve_visual_source_in(app_data, "d1", "p1", false).unwrap();
+            assert_eq!(resolved["status"], "ok", "{}", resolved);
+            assert_eq!(resolved["sha256"], sha);
+            assert_eq!(asset_path_now("a1"), managed, "the recorded path self-heals to the copy that was found");
+        });
+    }
+
+    /// The managed copy must never be accepted on its NAME alone: a same-named
+    /// file whose bytes differ is refused, wherever it was found.
+    #[test]
+    fn a_same_named_managed_file_with_other_bytes_is_refused() {
+        with_env("stale-tamper", |app_data| {
+            seed_kb_project("kb1", "p1", true);
+            let png = tiny_png();
+            let sha = sha256_hex(&png);
+            let managed = write_managed(app_data, "a1", &sha, "png", &png);
+            let stale = std::env::temp_dir()
+                .join("gn_some_other_root")
+                .join("source_assets")
+                .join("a1")
+                .join(format!("{}.png", sha));
+            seed_image_doc("d1", "kb1", "a1", &stale.to_string_lossy(), &sha, "image");
+            // Tamper with the managed copy the lookup will find.
+            let last = png.len() - 1;
+            let mut tampered = png.clone();
+            tampered[last] = tampered[last].wrapping_add(1);
+            std::fs::write(&managed, tampered).unwrap();
+
+            let resolved = resolve_visual_source_in(app_data, "d1", "p1", false).unwrap();
+            assert_eq!(resolved["status"], "unavailable");
+            assert_eq!(resolved["code"], "hash_mismatch");
+            assert!(resolved.get("presentation").is_none());
+        });
+    }
+
+    /// A crafted asset id can arrive through a restored database row. It must
+    /// never turn `root.join(id)` into a path outside app-owned storage.
+    #[test]
+    fn a_path_bearing_asset_id_can_never_escape_the_root() {
+        with_env("traversal", |app_data| {
+            let hostile = "../outside_the_root";
+            let err = write_managed_source_copy(&source_assets_root(app_data), hostile, "ab", "png", b"x")
+                .unwrap_err();
+            assert!(err.contains("single safe folder name"), "{}", err);
+            assert!(
+                !app_data.parent().unwrap().join("outside_the_root").exists(),
+                "nothing may be created outside the app-owned root"
+            );
+
+            // The resolver refuses such a row the same way — no read, no write,
+            // and the document still gets an honest unavailable answer.
+            seed_kb_project("kb1", "p1", true);
+            let png = tiny_png();
+            let sha = sha256_hex(&png);
+            let nowhere = app_data.join("no-such-folder").join("somewhere.png");
+            seed_image_doc("d1", "kb1", hostile, &nowhere.to_string_lossy(), &sha, "image");
+            let resolved = resolve_visual_source_in(app_data, "d1", "p1", false).unwrap();
+            assert_eq!(resolved["status"], "unavailable", "{}", resolved);
+        });
+    }
+
+    /// Vision attribution is reported only when the row says the model actually
+    /// ran. A legacy row (the hard-coded label, no marker) still counts as
+    /// ANALYSED — but the model is withheld rather than lied about.
+    #[test]
+    fn vision_attribution_is_reported_only_when_it_was_recorded() {
+        with_env("vision-attr", |app_data| {
+            seed_kb_project("kb1", "p1", true);
+            let png = tiny_png();
+            let sha = sha256_hex(&png);
+            let managed = write_managed(app_data, "a1", &sha, "png", &png);
+            seed_image_doc("d1", "kb1", "a1", &managed, &sha, "image");
+
+            // Legacy row exactly as 3.79.0's predecessor wrote it.
+            database::execute(
+                "INSERT INTO asset_vision (asset_id, caption, observations, safety_risks, visible_text, suggested_tasks, confidence, details_json, vision_model, created_at, updated_at) \
+                 VALUES ('a1', 'c', '[]', '[]', '', '[]', 0.5, '{}', 'qwen3-vl:4b-instruct', 1, 1)",
+                &[],
+            )
+            .unwrap();
+            let legacy = resolve_visual_source_in(app_data, "d1", "p1", false).unwrap();
+            assert_eq!(legacy["status"], "ok", "{}", legacy);
+            assert_eq!(legacy["ingestedVision"], true, "the analysis happened — that part is a fact");
+            assert!(legacy["visionModel"].is_null(), "a legacy row must not be repeated as a model attribution: {}", legacy);
+
+            // A row written by the fixed ingest stores the model that ran and
+            // marks it as recorded.
+            database::execute(
+                "UPDATE asset_vision SET vision_model = 'google/gemini-3.1-flash-lite', details_json = '{\"visionAttribution\":\"recorded\"}' WHERE asset_id = 'a1'",
+                &[],
+            )
+            .unwrap();
+            let recorded = resolve_visual_source_in(app_data, "d1", "p1", false).unwrap();
+            assert_eq!(recorded["ingestedVision"], true);
+            assert_eq!(recorded["visionModel"], "google/gemini-3.1-flash-lite");
+        });
+    }
+
+    /// EXIF orientation, proved with real bytes: a 2×1 JPEG whose APP1/EXIF
+    /// declares Orientation 6 (rotate 90° CW) must come back with a 1×2
+    /// PRESENTATION — the orientation is applied to the derivative, so the UI
+    /// and the DOCX agree on which way is up.
+    #[test]
+    fn an_exif_rotated_jpeg_is_presented_upright() {
+        with_env("exif", |app_data| {
+            seed_kb_project("kb1", "p1", true);
+            let jpeg = jpeg_with_exif_orientation_6();
+            let sha = sha256_hex(&jpeg);
+            let managed = write_managed(app_data, "a1", &sha, "jpg", &jpeg);
+            seed_image_doc("d1", "kb1", "a1", &managed, &sha, "image");
+
+            let resolved = resolve_visual_source_in(app_data, "d1", "p1", true).unwrap();
+            assert_eq!(resolved["status"], "ok", "{}", resolved);
+            assert_eq!(resolved["format"], "jpeg");
+            // The header truth: the stored bytes are landscape.
+            assert_eq!(resolved["width"], 2);
+            assert_eq!(resolved["height"], 1);
+            // The display truth: orientation 6 made them portrait.
+            assert_eq!(resolved["presentation"]["width"], 1, "{}", resolved);
+            assert_eq!(resolved["presentation"]["height"], 2, "{}", resolved);
+        });
+    }
+
+    /// A 2×1 JPEG with a hand-assembled APP1/EXIF segment carrying Orientation
+    /// 6. The encoder cannot write EXIF, so the segment is built byte by byte —
+    /// the shape a phone camera produces (Exif\0\0 + little-endian TIFF).
+    fn jpeg_with_exif_orientation_6() -> Vec<u8> {
+        use image::ImageFormat;
+        let img = image::RgbImage::from_fn(2, 1, |x, _| image::Rgb([(x * 120) as u8, 40, 90]));
+        let mut jpeg = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut jpeg), ImageFormat::Jpeg).unwrap();
+        assert_eq!(&jpeg[0..2], &[0xFF, 0xD8], "a JPEG starts with SOI");
+
+        // Minimal little-endian TIFF: IFD0 at offset 8 with ONE entry —
+        // Orientation (0x0112), type SHORT (3), count 1, value 6.
+        let mut tiff: Vec<u8> = Vec::new();
+        tiff.extend_from_slice(b"II\x2A\x00");
+        tiff.extend_from_slice(&8u32.to_le_bytes());
+        tiff.extend_from_slice(&1u16.to_le_bytes());
+        tiff.extend_from_slice(&0x0112u16.to_le_bytes());
+        tiff.extend_from_slice(&3u16.to_le_bytes());
+        tiff.extend_from_slice(&1u32.to_le_bytes());
+        tiff.extend_from_slice(&6u16.to_le_bytes());
+        tiff.extend_from_slice(&0u16.to_le_bytes());
+        tiff.extend_from_slice(&0u32.to_le_bytes());
+
+        let mut app1_payload: Vec<u8> = Vec::new();
+        app1_payload.extend_from_slice(b"Exif\x00\x00");
+        app1_payload.extend_from_slice(&tiff);
+
+        let mut out = Vec::with_capacity(jpeg.len() + app1_payload.len() + 4);
+        out.extend_from_slice(&jpeg[0..2]); // SOI
+        out.extend_from_slice(&[0xFF, 0xE1]); // APP1
+        out.extend_from_slice(&((app1_payload.len() + 2) as u16).to_be_bytes());
+        out.extend_from_slice(&app1_payload);
+        out.extend_from_slice(&jpeg[2..]); // the encoder's own segments and scan
+        out
     }
 }
 

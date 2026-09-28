@@ -19,7 +19,8 @@ import { useToast } from '../ui/toast';
 import { appError } from '../../store/useLogStore';
 import { artifactService, type SourceManifestEntry } from '../../lib/artifacts/service';
 import { applyArtifactPatch, type ArtifactEditOp } from '../../lib/artifacts/editOps';
-import { stampVisualEvidence } from '../../lib/artifacts/visualEvidence';
+import { stampVisualEvidence, type RecordedVisualEvidence } from '../../lib/artifacts/visualEvidence';
+import type { ArtifactBlock } from '../../lib/artifacts/blocks';
 import { blockMutationForProjectId } from '../../lib/projectAuthority';
 import { VerifiedConfirmations } from '../ai/VerifiedConfirmations';
 
@@ -96,12 +97,21 @@ export function ArtifactEditPreview({ preview }: { preview: ArtifactEditPreviewD
       }
       // 3.79.0 — image evidence is stamped at WRITE time, by the application:
       // the same rule the executor applies when Atlas edits directly. A block
-      // that already existed keeps its recorded evidence identity; a newly
-      // inserted image gets its hash/format/dimensions from the resolver.
+      // that already existed keeps its recorded evidence identity (guarded
+      // against re-pointing and against drift, 3.79.1); a newly inserted image
+      // gets its hash/format/dimensions from the resolver.
+      const recordedVisuals = new Map<string, RecordedVisualEvidence>(
+        doc.document.blocks
+          .filter((b): b is Extract<ArtifactBlock, { type: 'visual_evidence' }> => b.type === 'visual_evidence')
+          .map((b) => [
+            b.id,
+            { sourceId: b.sourceId, ...(b.contentSha256 ? { contentSha256: b.contentSha256 } : {}) },
+          ])
+      );
       const stamped = await stampVisualEvidence(
         applied.blocks,
         doc.detail.summary.projectId,
-        new Set(doc.document.blocks.map((b) => b.id))
+        recordedVisuals
       );
       if (!stamped.ok) {
         toast.error(t('artifactPreviewFailed'), stamped.message);

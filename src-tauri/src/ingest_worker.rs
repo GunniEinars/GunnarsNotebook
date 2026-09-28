@@ -578,35 +578,38 @@ async fn process_image(app_handle: &AppHandle, job: &IngestJob) -> Result<(), St
     let vision_result = if let Some(ref backend) = cloud {
         update_job_step(app_handle, job, 30, &format!("Vision analysis ({})", backend.label()))?;
         match backend.analyse(&image_base64).await {
-            Ok(result) => result,
+            Ok(result) => (result, backend.model_id().to_string()),
             Err(cloud_err) => {
                 println!(
                     "[IngestWorker] Cloud vision failed ({}), falling back to local...",
                     cloud_err
                 );
                 update_job_step(app_handle, job, 35, "Vision analysis (local)")?;
-                call_ollama_vision(&image_base64).await.map_err(|local_err| {
+                let result = call_ollama_vision(&image_base64).await.map_err(|local_err| {
                     format!(
                         "Both cloud and local vision failed. Cloud: {}; local: {}",
                         cloud_err, local_err
                     )
-                })?
+                })?;
+                (result, LOCAL_VISION_MODEL.to_string())
             }
         }
     } else {
         update_job_step(app_handle, job, 30, "Vision analysis (local)")?;
-        call_ollama_vision(&image_base64).await.map_err(|local_err| {
+        let result = call_ollama_vision(&image_base64).await.map_err(|local_err| {
             format!(
                 "Local vision failed and no cloud provider is configured: {}",
                 local_err
             )
-        })?
+        })?;
+        (result, LOCAL_VISION_MODEL.to_string())
     };
 
-    // Step 3: Store vision results
+    // Step 3: Store vision results — attributed to the model that actually ran.
     update_job_step(app_handle, job, 60, "Storing results")?;
 
-    store_vision_results(&job.asset_id, &vision_result)?;
+    let (vision_result, vision_model) = vision_result;
+    store_vision_results(&job.asset_id, &vision_result, &vision_model)?;
 
     // Combine caption and visible text for chunking
     let combined_text = format!(
@@ -853,6 +856,15 @@ impl CloudVision {
         match self {
             CloudVision::OpenRouter { .. } => "OpenRouter",
             CloudVision::Gemini { .. } => "Gemini",
+        }
+    }
+
+    /// The model that will actually answer — persisted as the ingest
+    /// attribution (3.79.1), never a label the app did not run.
+    fn model_id(&self) -> &str {
+        match self {
+            CloudVision::OpenRouter { model, .. } => model,
+            CloudVision::Gemini { model, .. } => model,
         }
     }
 
@@ -1443,17 +1455,30 @@ fn store_asset_text(
     Ok(())
 }
 
-fn store_vision_results(asset_id: &str, result: &VisionResult) -> Result<(), String> {
+/// The local vision model that `call_ollama_vision` actually asks for.
+const LOCAL_VISION_MODEL: &str = "qwen3-vl:4b-instruct";
+
+/// Persist one vision analysis — with the model that ACTUALLY ran.
+///
+/// 3.79.1: this used to hard-code 'qwen3-vl:4b-instruct' even when the cloud
+/// backend answered (`process_image` prefers cloud when a provider is
+/// configured), so the persisted attribution was wrong for every cloud ingest —
+/// and 3.79.0 stamps exactly this field into the artifact's formal provenance.
+/// The marker in `details_json` records that the row states the real model, so
+/// the resolver can tell a truthful row from a legacy one it must not repeat as
+/// a fact.
+fn store_vision_results(asset_id: &str, result: &VisionResult, vision_model: &str) -> Result<(), String> {
     let now = chrono::Utc::now().timestamp_millis();
 
     let observations_json = serde_json::to_string(&result.observations).unwrap_or_default();
     let safety_risks_json = serde_json::to_string(&result.safety_risks).unwrap_or_default();
     let suggested_tasks_json = serde_json::to_string(&result.suggested_tasks).unwrap_or_default();
+    let details_json = serde_json::json!({ "visionAttribution": "recorded" }).to_string();
 
     database::execute(
         r#"INSERT OR REPLACE INTO asset_vision 
            (asset_id, caption, observations, safety_risks, visible_text, suggested_tasks, confidence, details_json, vision_model, created_at, updated_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '{}', 'qwen3-vl:4b-instruct', ?8, ?8)"#,
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)"#,
         &[
             &asset_id,
             &result.caption,
@@ -1462,6 +1487,8 @@ fn store_vision_results(asset_id: &str, result: &VisionResult) -> Result<(), Str
             &result.visible_text,
             &suggested_tasks_json,
             &result.confidence,
+            &details_json,
+            &vision_model,
             &now,
         ]
     ).map_err(|e| format!("Failed to store vision results: {}", e))?;
@@ -1954,5 +1981,100 @@ mod document_sync_tests {
             )
             .unwrap();
         assert_eq!(n, 0);
+    }
+}
+
+/// 3.79.1 — provenance is only as good as its attribution.
+///
+/// The defect: `store_vision_results` hard-coded the local model label even when
+/// `process_image` had just let the CLOUD backend answer, and 3.79.0 stamps
+/// `asset_vision.vision_model` into an artifact's formal provenance. The row now
+/// states the model that actually ran, and carries the marker that says so; a
+/// legacy row is a fact about the ANALYSIS but not about the model.
+#[cfg(test)]
+mod vision_attribution_tests {
+    use super::{store_vision_results, LOCAL_VISION_MODEL};
+    use crate::database;
+    use crate::openrouter_client::VisionResult;
+
+    fn with_db<T>(name: &str, f: impl FnOnce() -> T) -> T {
+        let db_path = std::env::temp_dir().join(format!("gn_visattr_{}_{}.db", name, std::process::id()));
+        let _ = std::fs::remove_file(&db_path);
+        database::init_database(db_path.to_str().unwrap()).expect("init");
+        let result = f();
+        let _ = std::fs::remove_file(&db_path);
+        result
+    }
+
+    fn seed_asset(asset: &str) {
+        database::execute(
+            "INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at) \
+             VALUES (?1, NULL, 'image', 'site.png', 'C:/x/site.png', 'image/png', 'ab', 1, 'upload', 'searchable', 1, 1)",
+            &[&asset],
+        )
+        .unwrap();
+    }
+
+    fn sample_result() -> VisionResult {
+        VisionResult {
+            caption: "Vesturveggur".to_string(),
+            observations: vec![],
+            safety_risks: vec![],
+            visible_text: String::new(),
+            suggested_tasks: vec![],
+            confidence: 0.9,
+        }
+    }
+
+    fn stored_attribution(asset: &str) -> (String, String) {
+        database::query(
+            "SELECT vision_model, details_json FROM asset_vision WHERE asset_id = ?1",
+            &[&asset],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("a vision row")
+    }
+
+    #[test]
+    fn the_actual_model_that_ran_is_stored_and_marked() {
+        with_db("cloud", || {
+            seed_asset("a1");
+            // What `process_image` passes when the CLOUD backend answered.
+            store_vision_results("a1", &sample_result(), "google/gemini-3.1-flash-lite").unwrap();
+            let (model, details) = stored_attribution("a1");
+            assert_eq!(model, "google/gemini-3.1-flash-lite", "the cloud model must be persisted, not the local label");
+            assert!(details.contains("\"visionAttribution\":\"recorded\""), "the row must state that its model is a recorded fact: {}", details);
+        });
+    }
+
+    #[test]
+    fn the_local_path_stores_the_local_model_and_marks_it_too() {
+        with_db("local", || {
+            seed_asset("a2");
+            store_vision_results("a2", &sample_result(), LOCAL_VISION_MODEL).unwrap();
+            let (model, details) = stored_attribution("a2");
+            assert_eq!(model, LOCAL_VISION_MODEL);
+            assert!(details.contains("recorded"));
+        });
+    }
+
+    #[test]
+    fn a_legacy_row_has_no_marker_because_it_cannot_have_one() {
+        with_db("legacy", || {
+            seed_asset("a3");
+            // Exactly the pre-3.79.1 shape: the default label, details_json '{}'.
+            database::execute(
+                "INSERT INTO asset_vision (asset_id, caption, observations, safety_risks, visible_text, suggested_tasks, confidence, details_json, vision_model, created_at, updated_at) \
+                 VALUES (?1, 'c', '[]', '[]', '', '[]', 0.5, '{}', 'qwen3-vl:4b-instruct', 1, 1)",
+                &[&"a3"],
+            )
+            .unwrap();
+            let (model, details) = stored_attribution("a3");
+            assert_eq!(model, "qwen3-vl:4b-instruct", "the legacy row keeps whatever it stored…");
+            assert!(!details.contains("recorded"), "…but it carries no marker claiming the model is a fact");
+        });
     }
 }

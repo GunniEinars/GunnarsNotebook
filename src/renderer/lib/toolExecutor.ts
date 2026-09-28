@@ -145,7 +145,7 @@ import {
 } from './artifacts/actionExtraction';
 import { publishArtifact } from './artifacts/publish';
 import { validateModelReferences } from './artifacts/renderModel';
-import { stampVisualEvidence } from './artifacts/visualEvidence';
+import { stampVisualEvidence, type RecordedVisualEvidence } from './artifacts/visualEvidence';
 import { appWarn } from '../store/useLogStore';
 
 // Re-export for backward compatibility with existing imports
@@ -4242,11 +4242,22 @@ export class ToolExecutor {
           }
           // 3.79.0 — the app resolves and stamps image evidence before anything
           // is stored (and refuses a source it cannot verify). A block that
-          // ALREADY existed keeps its recorded evidence identity.
+          // ALREADY existed keeps its recorded evidence identity: the guard
+          // compares against what the DOCUMENT records for that block id, so a
+          // same-id `replace_block` cannot silently swap the photograph even
+          // when the model's replacement carries no stamp (3.79.1).
+          const eaRecordedVisuals = new Map<string, RecordedVisualEvidence>(
+            eaDoc.document.blocks
+              .filter((b): b is Extract<ArtifactBlock, { type: 'visual_evidence' }> => b.type === 'visual_evidence')
+              .map((b) => [
+                b.id,
+                { sourceId: b.sourceId, ...(b.contentSha256 ? { contentSha256: b.contentSha256 } : {}) },
+              ])
+          );
           const eaStamped = await stampVisualEvidence(
             applied.blocks,
             eaResolution.projectId,
-            new Set(eaDoc.document.blocks.map((b) => b.id))
+            eaRecordedVisuals
           );
           if (!eaStamped.ok) return { content: eaStamped.message, metadata: { notApplied: true } };
           const eaStampedApplied = { ...applied, blocks: eaStamped.blocks };
@@ -4300,7 +4311,12 @@ export class ToolExecutor {
                   summary: applied.changeSummary,
                   counts: size.counts,
                   reason: size.reason,
-                  ops: eaOps.ops,
+                  // The ops that were VALIDATED — with a source NAME already
+                  // resolved to its canonical id. Storing the raw model ops here
+                  // made the apply card re-run a name where an id belongs, and
+                  // the write-time stamp refused a preview whose own validation
+                  // had passed (3.79.1).
+                  ops: eaNamedOps,
                   sourceManifest: manifestFor(eaStampedApplied.blocks, eaResolution.projectId, context, existingManifest, eaStamped.records),
                 },
               },

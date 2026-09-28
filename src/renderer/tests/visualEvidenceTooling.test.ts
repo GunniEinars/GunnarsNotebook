@@ -277,9 +277,108 @@ describe('create_artifact with visual evidence', () => {
     expect(String(result.content)).toMatch(/no such record/i);
     expect(created).toBeNull();
   });
+
+  it('a PREVIEWED large edit stores the RESOLVED ops, so the apply card writes what was validated (3.79.1)', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const { applyArtifactPatch } = await import('../lib/artifacts/editOps');
+    const { stampVisualEvidence } = await import('../lib/artifacts/visualEvidence');
+
+    // An artifact exists to edit.
+    await toolExecutor.execute(visualRequest() as any, context());
+    expect(created).toBeTruthy();
+
+    const named = {
+      ...context(),
+      artifactContext: {
+        projectId: PROJECT,
+        manifest: [{ sourceType: 'source', sourceId: 'doc-west', label: 'wall-west.png' }],
+      },
+    } as any;
+
+    // A broad replacement (6 blocks) PREVIEWS; the model names the source by
+    // its document NAME — exactly the live shape the executor resolves (§12b).
+    const result = await toolExecutor.execute(
+      {
+        id: 't-preview',
+        name: 'edit_artifact',
+        args: {
+          id: ARTIFACT,
+          summary: 'Endurskoða kafla',
+          ops: [
+            {
+              op: 'replace_section',
+              headingId: 'h1',
+              blocks: [
+                { id: 'n1', type: 'paragraph', text: 'A' },
+                { id: 'n2', type: 'paragraph', text: 'B' },
+                { id: 'n3', type: 'paragraph', text: 'C' },
+                { id: 'n4', type: 'paragraph', text: 'D' },
+                { id: 'n5', type: 'paragraph', text: 'E' },
+                { id: 'nv', type: 'visual_evidence', sourceType: 'source', sourceId: 'wall-west.png[^2]', caption: 'Vestur' },
+              ],
+            },
+          ],
+        },
+      } as any,
+      named
+    );
+    expect(result.metadata?.notApplied).toBe(true);
+    const preview = (result.metadata as any)?.artifactEditPreview;
+    expect(preview, JSON.stringify(result)).toBeTruthy();
+    // The stored proposal must carry the CANONICAL id, not the name the model
+    // wrote — this is the op the apply card later writes through.
+    const proposed = preview.ops[0].blocks[5];
+    expect(proposed.sourceId).toBe('doc-west');
+
+    // The apply card's write path: patch → stamp → revise. It must succeed,
+    // which it cannot if the stored ops still carried the name.
+    const applied = applyArtifactPatch({ title: state.title, blocks: state.blocks } as any, { ops: preview.ops });
+    expect(applied.ok, JSON.stringify(applied)).toBe(true);
+    const recordedVisuals = new Map(
+      state.blocks
+        .filter((b: any) => b.type === 'visual_evidence')
+        .map((b: any) => [b.id, { sourceId: b.sourceId, contentSha256: b.contentSha256 }])
+    );
+    const stamped = await stampVisualEvidence((applied as any).blocks, PROJECT, recordedVisuals);
+    expect(stamped.ok, JSON.stringify(stamped)).toBe(true);
+    const visual = (stamped as any).blocks.find((b: any) => b.type === 'visual_evidence');
+    expect(visual.contentSha256).toBe(SHA_WEST);
+  });
 });
 
 describe('edit_artifact with visual evidence', () => {
+  it('an edit may NOT silently re-point recorded evidence to a different image', async () => {
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    await toolExecutor.execute(visualRequest() as any, context());
+    expect(created).toBeTruthy();
+    const updatesBefore = updateCalls;
+
+    // `replace_block` keeps the id, so the guard must compare against what the
+    // DOCUMENT records for that id — not against whatever the model supplied
+    // (read-back never shows the stamp, so a model-supplied hash is absent).
+    const result = await toolExecutor.execute(
+      {
+        id: 't-swap',
+        name: 'edit_artifact',
+        args: {
+          id: ARTIFACT,
+          summary: 'Skipti um mynd',
+          ops: [
+            {
+              op: 'replace_block',
+              blockId: 'v1',
+              block: { id: 'v1', type: 'visual_evidence', sourceType: 'source', sourceId: 'doc-east', caption: 'Vestur' },
+            },
+          ],
+        },
+      } as any,
+      context()
+    );
+    expect(result.metadata?.notApplied, JSON.stringify(result)).toBe(true);
+    expect(String(result.content)).toMatch(/re-point|different image|different source|replacing evidence/i);
+    expect(updateCalls).toBe(updatesBefore);
+  });
+
   it('an inserted visual block is stamped, and a hash mismatch on existing evidence is refused', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
     await toolExecutor.execute(visualRequest() as any, context());

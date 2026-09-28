@@ -133,6 +133,15 @@ export function visualEvidenceState(
 }
 
 /**
+ * What the DOCUMENT currently records for one visual block id — the evidence
+ * identity an edit may not silently replace.
+ */
+export interface RecordedVisualEvidence {
+  sourceId: string;
+  contentSha256?: string;
+}
+
+/**
  * Resolve and STAMP every visual block before it is stored — the ONE write-time
  * authority gate for image evidence, used by the tool executor AND by the
  * preview-apply card (a human applying Atlas's proposal writes through the same
@@ -140,15 +149,22 @@ export function visualEvidenceState(
  *
  *   • the source must exist, be an IMAGE, and belong to THIS project's
  *     notebooks (the resolver re-proves all three);
- *   • an EXISTING block (`existingBlockIds`) whose stamp no longer matches the
- *     stored bytes refuses the edit rather than silently replacing evidence;
- *     a newly written block's stamp is the app's to set, and a model-supplied
+ *   • an EXISTING block (`recordedVisuals`, keyed by block id) may not be
+ *     RE-POINTED to a different source, and its stored bytes may not have
+ *     changed — refused rather than silently replacing what the revision
+ *     records. The comparison is against the DOCUMENT's record, never against
+ *     whatever the model supplied: read-back never shows the stamp, so a
+ *     model's replacement block normally carries none, and the old check (only
+ *     the model's own hash) let a same-id `replace_block` swap Photo A for
+ *     Photo B (3.79.1). Replacing evidence deliberately is a delete + insert,
+ *     which is explicit and auditable;
+ *   • a newly written block's stamp is the app's to set, and a model-supplied
  *     hash on it is overwritten — the model cannot author evidence identity.
  */
 export async function stampVisualEvidence(
   blocks: ArtifactBlock[],
   projectId: string,
-  existingBlockIds: Set<string> = new Set()
+  recordedVisuals: Map<string, RecordedVisualEvidence> = new Map()
 ): Promise<
   | { ok: true; blocks: ArtifactBlock[]; records: Map<string, VisualManifestRecord> }
   | { ok: false; message: string }
@@ -177,17 +193,27 @@ export async function stampVisualEvidence(
               : `Image evidence "${shown}" cannot be used: ${resolution.reason} Nothing was changed.`,
       };
     }
-    if (
-      existingBlockIds.has(block.id) &&
-      block.contentSha256 &&
-      block.contentSha256.toLowerCase() !== resolution.sha256.toLowerCase()
-    ) {
-      return {
-        ok: false,
-        message:
-          `The image recorded in this document ("${shown}") no longer matches its stored content, ` +
-          'so the edit was refused rather than replacing evidence. Nothing was changed.',
-      };
+    const recorded = recordedVisuals.get(block.id);
+    if (recorded) {
+      if (recorded.sourceId !== block.sourceId) {
+        return {
+          ok: false,
+          message:
+            `The edit re-points recorded image evidence ("${shown}") to a different source, ` +
+            'so it was refused rather than silently replacing what this revision records. ' +
+            'Delete the old image and insert the new one if that is the intent. Nothing was changed.',
+        };
+      }
+      const recordedSha = String(recorded.contentSha256 ?? '').trim().toLowerCase();
+      const resolvedSha = String(resolution.sha256 ?? '').trim().toLowerCase();
+      if (recordedSha && recordedSha !== resolvedSha) {
+        return {
+          ok: false,
+          message:
+            `The image recorded in this document ("${shown}") no longer matches its stored content, ` +
+            'so the edit was refused rather than replacing evidence. Nothing was changed.',
+        };
+      }
     }
     const format = (VISUAL_EVIDENCE_FORMATS as readonly string[]).includes(resolution.format)
       ? (resolution.format as VisualEvidenceBlock['imageFormat'])
