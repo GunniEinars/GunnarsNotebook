@@ -35,6 +35,7 @@ import { KnowledgeBaseDocument } from '@/shared/types';
 import { AssetStatusBadge } from './AssetStatusBadge';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { formatDate } from '../../lib/dateFormat';
+import { documentSizeLabel } from '../../lib/documentSize';
 
 interface SourcesPanelProps {
   documents: KnowledgeBaseDocument[];
@@ -348,7 +349,7 @@ export function SourcesPanel({
                       )}
                     </div>
                     <p className="text-xs text-muted-foreground capitalize">
-                      {doc.type.split('/').pop()} • {Math.round((doc.content?.length || 0) / 1024)}KB
+                      {doc.type.split('/').pop()} • {documentSizeLabel(doc)}
                     </p>
                     {!digest && !projectState && (
                       <div className="flex items-center gap-2 mt-1">

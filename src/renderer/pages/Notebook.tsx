@@ -1579,6 +1579,11 @@ export function Notebook() {
                   knowledgeBaseId={selectedKb.id}
                   documents={kbDocuments}
                   selectedDocuments={selectedDocuments}
+                  // 3.78.1 — the chat panel's own checkboxes were dead: the prop
+                  // that persists a toggle was never passed, so a checked box
+                  // reverted on the next render and a user could only select
+                  // documents from the Sources panel.
+                  onDocumentsChange={setSelectedDocuments}
                   initialQuery={templateQuery}
                   autoSendQuery={autoSendQuery}
                   autoSendNonce={autoSendNonce}

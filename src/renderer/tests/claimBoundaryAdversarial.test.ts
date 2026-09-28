@@ -286,12 +286,16 @@ describe('3.76.1 fix B — the correction names what actually happened', () => {
     }
   });
 
-  it('the appender wiring passes whether tools ran (source pin)', async () => {
+  it('the appender wiring passes whether tools ran, and the write family (source pin)', async () => {
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const src = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'agentController.ts'), 'utf8');
-    expect(src).toContain('fabricationNotice(turnIntent.language, executedToolCalls.length > 0)');
-    expect(src).toContain('unfulfilledIntentNotice(turnIntent.language, executedToolCalls.length > 0)');
+    expect(src).toContain(
+      'fabricationNotice(turnIntent.language, executedToolCalls.length > 0, claimWriteFamily)'
+    );
+    expect(src).toMatch(
+      /unfulfilledIntentNotice\(\s*turnIntent\.language,\s*executedToolCalls\.length > 0,\s*claimWriteFamily\s*\)/
+    );
   });
 });
 

@@ -1,0 +1,171 @@
+/**
+ * 3.78.1 — a document-context turn that ASKS FOR A WRITE stays tool-capable.
+ *
+ * Reported live (first construction pilot): two Notebook images selected, an
+ * explicit "Create a NEW WORK PRODUCT / ARTIFACT … Actually CREATE the Work
+ * Product Artifact", and Atlas answered "✓ Analysis complete — results shown in
+ * results panel." with no Artifact. Two layers forbade the very call the
+ * capability router had decided on:
+ *
+ *   • the Notebook prompt said "Do NOT use action blocks or tool calls", and
+ *   • the heavy cloud branch appended "Do NOT use show_result or action blocks".
+ *
+ * These tests pin the decisions and the wiring. The behavioural proof (a real
+ * Artifact created from a document turn) is the native/live journey; this file
+ * is what fails the moment the read-only road is re-opened for a write turn.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  claimWriteFamilyFor,
+  isDocumentWriteCapability,
+  notebookSourceManifestEntries,
+  rewriteReadOnlyDocumentInstruction,
+  DOCUMENT_WRITE_INSTRUCTION_CLOUD,
+  DOCUMENT_WRITE_INSTRUCTION_LOCAL,
+} from '../lib/atlasRuntime/documentWriteTurn';
+
+describe('which document turns are WRITE turns', () => {
+  it('create / edit / publish artifact and tasks-from-document', () => {
+    for (const target of ['create_artifact', 'edit_artifact', 'publish_artifact']) {
+      expect(isDocumentWriteCapability({ target })).toBe(true);
+    }
+    expect(isDocumentWriteCapability({ target: 'create_canonical_records', tasksFromDocument: true })).toBe(true);
+  });
+
+  it('read-only targets stay read-only', () => {
+    expect(isDocumentWriteCapability({ target: 'review_source_material' })).toBe(false);
+    expect(isDocumentWriteCapability({ target: 'answer_in_chat' })).toBe(false);
+    expect(isDocumentWriteCapability({ target: 'search_project_knowledge' })).toBe(false);
+    expect(isDocumentWriteCapability(null)).toBe(false);
+  });
+
+  it('the correction family follows the artifact targets only', () => {
+    expect(claimWriteFamilyFor({ target: 'create_artifact' })).toBe('artifact');
+    expect(claimWriteFamilyFor({ target: 'edit_artifact' })).toBe('artifact');
+    expect(claimWriteFamilyFor({ target: 'publish_artifact' })).toBe('artifact');
+    expect(claimWriteFamilyFor({ target: 'update_canonical_records' })).toBe('register');
+    expect(claimWriteFamilyFor({ target: 'create_canonical_records', tasksFromDocument: true })).toBe(
+      'register'
+    );
+  });
+});
+
+describe('the read-only instruction is replaced, never supplemented', () => {
+  const DOC_ANALYSIS_TAIL =
+    '[DOCUMENT ANALYSIS MODE]\nDocuments provided (2): a.png, b.png\n\n' +
+    '[DOCUMENT: a.png]\nDuctwork and trays.\n\n---\n\nUser question: Create the Artifact.\n\n' +
+    'Produce a thorough, source-grounded analysis, then call show_result with the complete Markdown output.';
+
+  const MAP_REDUCE_TAIL =
+    '[DOCUMENT ANALYSIS MODE]\nSynthesize the document extractions below.\n\n' +
+    'User question: Create the Artifact.\n\n' +
+    'OUTPUT FORMAT (CRITICAL): Wrap your ENTIRE analysis in these XML tags:\n<RESULT>\n' +
+    '[your full markdown analysis here]\n</RESULT>\n' +
+    'Do NOT use action blocks or tool calls. Use ONLY the <RESULT> XML tags above.';
+
+  it('the journey-2 tail is replaced by the create instruction', () => {
+    const messages = [
+      { role: 'system', content: 'system' },
+      { role: 'user', content: 'older turn' },
+      { role: 'assistant', content: 'ok' },
+      { role: 'user', content: DOC_ANALYSIS_TAIL },
+    ];
+    const out = rewriteReadOnlyDocumentInstruction(messages, 'cloud');
+    const rewritten = out[3].content;
+    expect(rewritten).toContain('create_artifact');
+    expect(rewritten).toContain(DOCUMENT_WRITE_INSTRUCTION_CLOUD.trim().slice(0, 40));
+    // The prohibition must be GONE — both together is the defect.
+    expect(rewritten).not.toContain('call show_result');
+    // History is untouched.
+    expect(out[1].content).toBe('older turn');
+    expect(out[0].content).toBe('system');
+  });
+
+  it('the map-reduce tail is replaced the same way', () => {
+    const out = rewriteReadOnlyDocumentInstruction(
+      [{ role: 'user', content: MAP_REDUCE_TAIL }],
+      'cloud'
+    );
+    expect(out[0].content).not.toContain('Do NOT use action blocks');
+    expect(out[0].content).not.toContain('<RESULT>');
+    expect(out[0].content).toContain('create_artifact');
+  });
+
+  it('an explicit Local stack is told the truth, not given a tool it does not have', () => {
+    const out = rewriteReadOnlyDocumentInstruction([{ role: 'user', content: MAP_REDUCE_TAIL }], 'local');
+    expect(out[0].content).toContain(DOCUMENT_WRITE_INSTRUCTION_LOCAL.trim().slice(0, 40));
+    expect(out[0].content).toContain('LOCAL MODEL CANNOT AUTHOR');
+    expect(out[0].content).not.toContain('create_artifact`');
+  });
+
+  it('leaves a message with no read-only instruction exactly as it was', () => {
+    const messages = [{ role: 'user', content: 'Búðu til framkvæmdaáætlun.' }];
+    expect(rewriteReadOnlyDocumentInstruction(messages, 'cloud')).toBe(messages);
+  });
+});
+
+describe('notebook sources become provenance, not authority', () => {
+  it('maps the documents really shown, deduped, with labels', () => {
+    const entries = notebookSourceManifestEntries([
+      { id: 'doc-1', name: 'Léttur veggur (Vestur).png', type: 'image/png' },
+      { id: 'doc-1', name: 'duplicate', type: 'image/png' },
+      { id: '', name: 'no id' },
+      { name: 'no id either' },
+      null,
+    ]);
+    expect(entries).toEqual([
+      // `source` is the app's entity vocabulary for a notebook document
+      // (`ARTIFACT_ENTITY_TYPES`); anything else is refused by Rust at write time.
+      { sourceType: 'source', sourceId: 'doc-1', label: 'Léttur veggur (Vestur).png', note: 'notebook source supplied to this turn' },
+    ]);
+    expect(notebookSourceManifestEntries(undefined)).toEqual([]);
+    expect(notebookSourceManifestEntries('nope')).toEqual([]);
+  });
+});
+
+describe('agentController wires the decisions, and gates the read-only road', () => {
+  const src = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'agentController.ts'), 'utf8');
+
+  it('the heavy <RESULT> instruction is off for a document write turn', () => {
+    expect(src).toMatch(/const isHeavyTier = hasInlineDocContext && useCloud && !documentWriteTurn;/);
+  });
+
+  it('the Results-panel substitution cannot fire for a document write turn', () => {
+    const gate = src.slice(src.indexOf('if (!showResultCalled && hasInlineDocContext'), src.indexOf('if (!showResultCalled && hasInlineDocContext') + 120);
+    expect(gate).toContain('&& !documentWriteTurn');
+  });
+
+  it('all four provider calls receive the prepared messages', () => {
+    expect(src).not.toMatch(/buildCloudMessages\(chatMessages/);
+    expect(src.match(/buildCloudMessages\(preparedMessages/g)?.length).toBe(3);
+    expect(src).toContain('streamChatResponse(\n          preparedMessages');
+    expect(src).toContain('rewriteReadOnlyDocumentInstruction(chatMessages');
+  });
+
+  it('the capability line already told the model to create — and now the turn can', () => {
+    expect(src).toContain('isDocumentWriteCapability(capability)');
+  });
+
+  it('the correction family is passed to all three "nothing changed" notices', () => {
+    expect(src).toContain('const claimWriteFamily = claimWriteFamilyFor(capability);');
+    expect(src).toContain('unattemptedWriteNotice(turnIntent.language, claimWriteFamily)');
+    expect(src).toMatch(/unfulfilledIntentNotice\(\s*turnIntent\.language,\s*executedToolCalls\.length > 0,\s*claimWriteFamily\s*\)/);
+    expect(src).toContain('fabricationNotice(turnIntent.language, executedToolCalls.length > 0, claimWriteFamily)');
+  });
+
+  it('notebook sources reach the artifact manifest through one mapper', () => {
+    expect(src).toContain('notebookSourceManifestEntries(sourceDocuments)');
+  });
+});
+
+describe('the Telegram/ZeroClaw surface uses the same family', () => {
+  it('routedChat derives it from the capability router', () => {
+    const src = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'routedChat.ts'), 'utf8');
+    expect(src).toContain('claimWriteFamilyFor(routeCapability(prompt, intent))');
+    expect(src).toContain('unattemptedWriteNotice(intent.language, family)');
+    expect(src).toContain('fabricationNotice(intent.language, false, family)');
+    expect(src).toContain('unfulfilledIntentNotice(intent.language, false, family)');
+  });
+});

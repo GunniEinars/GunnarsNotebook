@@ -187,6 +187,11 @@ const DURABLE_NOUN_PATTERNS: RegExp[] = [
   // "Artifact" itself — the user may say it once they know the word.
   /(?<!\p{L})vinnuskjal\p{L}*/iu,
   /\bartifact\b/i,
+  // "Work Product" — the product's own term for the same thing, and the generic
+  // phrasing of the pilot journey ("Review this evidence and create a Work
+  // Product"). Without it that request routed to `review_source_material`,
+  // which is intake, not authoring.
+  /\bwork\s+products?\b/i,
   /\bdeliverable\s+document\b/i,
 ];
 
@@ -258,11 +263,19 @@ const EDIT_STRUCTURE_PATTERNS: RegExp[] = [
  * Publishing: the most consequential route, so it must be earned.
  *
  * STRONG phrasings name a formal document and stand alone. WEAK verbs —
- * "birtu", "publish", "issue", "release" — count only next to a document noun
- * or with a document open. 3.69.0 let every one stand alone, so "What is the
- * issue with RFI-031?", "Birtu mér lista yfir opnar áhættur" (show me…) and
- * "Export the RFI list to CSV" all routed to publish_artifact. "export" is not
- * publication at all (CSV, print) and is gone.
+ * "birtu", "publish" — count only next to a document noun or with a document
+ * open. 3.69.0 let every one stand alone, so "What is the issue with RFI-031?",
+ * "Birtu mér lista yfir opnar áhættur" (show me…) and "Export the RFI list to
+ * CSV" all routed to publish_artifact. "export" is not publication at all (CSV,
+ * print) and is gone.
+ *
+ * 3.78.1 — `release` and `issue` are ordinary construction words before they
+ * are publication verbs ("release of the wall for demolition", "open issues",
+ * "issued for construction" as a drawing status). Left among the weak verbs
+ * they routed the pilot's explicit create request to `publish_artifact`,
+ * because the message carried the word "release" inside a SECTION TITLE
+ * ("Demolition Release — Current Blockers") next to a durable noun. They now
+ * count only where they name a document as their object ("release the report").
  */
 const PUBLISH_STRONG: RegExp[] = [
   /(?<!\p{L})formleg\p{L}*\s+(?:\p{L}+\s+){0,2}?skjal\p{L}*/iu,
@@ -273,11 +286,21 @@ const PUBLISH_STRONG: RegExp[] = [
   /(?<!\p{L})formleg\p{L}*\s+útgáf\p{L}*/iu,
   /\bformal\s+(?:verk[ií]s\s+)?(?:documents?|version|release)\b/i,
   /\bfinal\s+(?:version|document)\b/i,
+  // The ambiguous English verbs, only as verb + (optional qualifier) + document
+  // object. "release the wall" / "the issues in the report" are not publication.
+  /\b(?:releases?|released|issues?|issued)\s+(?:the\s+|this\s+|that\s+|our\s+|final\s+|formal\s+)?(?:reports?|documents?|docs?|versions?|plans?|briefs?|minutes?|checklists?)\b/i,
 ];
 const PUBLISH_WEAK: RegExp[] = [
   /(?<!\p{L})birt(?:u|a|ið)(?!\s+mér)(?!\p{L})/iu,
-  /\b(?:publish|issue|release)\b/i,
+  /\b(?:publish|publishes|published)\b/i,
 ];
+
+/** One place decides "is this a publication request", for the router and the envelope. */
+function isPublishRequest(text: string, hasOpenArtifact: boolean): boolean {
+  if (any(PUBLISH_STRONG, text)) return true;
+  const durableNoun = detectedType(text) !== undefined || any(DURABLE_NOUN_PATTERNS, text);
+  return any(PUBLISH_WEAK, text) && (durableNoun || (hasOpenArtifact && any(DOCUMENT_OBJECT, text)));
+}
 const DOCUMENT_OBJECT: RegExp[] = [
   /(?<!\p{L})(?:skjal\p{L}*|þetta|það|hana|hann)(?!\p{L})/iu,
   /\b(?:document|doc|it|this|that)\b/i,
@@ -362,6 +385,16 @@ const CLAUSE_BOUNDARY = /[.;!?]+|,|(?<!\p{L})(?:og|en|síðan|svo|and|but|then)(
  * a compound request that widened to every register. So an ask counts only in a
  * clause that carries its own write verb, that is not about the document itself
  * (no work-product or structure noun), and that is not a pasted list line.
+ *
+ * 3.78.1 — a PROHIBITION is not a request. The pilot's own safeguard sentence
+ * ("Do NOT create or modify Tasks, RFIs, Risks…", "It is NOT a request to
+ * create or modify any canonical project register") was read as an ask for
+ * `task` / `project` and widened the envelope to canonical writes the user had
+ * just fenced off — on the one turn whose whole purpose was a document. A
+ * clause that negates its own write verb authorises nothing. The asymmetry is
+ * deliberate and matches the document says: wrongly suppressing a genuine ask
+ * costs a refused, retryable write; wrongly authorising one applies a change
+ * the user forbade.
  */
 export function explicitCanonicalAsks(message: string): RegisterId[] {
   const asks = new Set<RegisterId>();
@@ -369,6 +402,7 @@ export function explicitCanonicalAsks(message: string): RegisterId[] {
     if (!line.trim() || LIST_LINE.test(line)) continue;
     for (const clause of line.split(CLAUSE_BOUNDARY)) {
       if (!clause || !clause.trim()) continue;
+      if (isProhibitedClause(clause)) continue;
       if (any(DURABLE_NOUN_PATTERNS, clause) || any(EDIT_STRUCTURE_PATTERNS, clause) || detectedType(clause)) continue;
       const clauseIntent = classifyTurn(clause);
       if (clauseIntent.verb !== 'write') continue;
@@ -378,6 +412,20 @@ export function explicitCanonicalAsks(message: string): RegisterId[] {
     }
   }
   return [...asks];
+}
+
+/**
+ * "Do NOT create or modify Tasks" / "It is NOT a request to create…" /
+ * "ekki búa til verkþætti" — the negation governs the write within a few words.
+ * English and Icelandic, both directions of "not" placement that the live
+ * clauses actually used.
+ */
+const PROHIBITED_WRITE_PATTERNS: RegExp[] = [
+  /\b(?:do\s+not|don'?t|does\s+not|never|is\s+not|are\s+not|not)\s+(?:\w+\s+){0,3}?(?:create|add|make|generate|modify|change|update|delete|remove|close|reopen|log|record|schedule|link|send)\b/i,
+  /(?<!\p{L})(?:ekki|aldrei|hvorki)\s+(?:\p{L}+\s+){0,3}?(?:búa|búðu|stofna|skrá|skráðu|breyta|breyttu|uppfæra|uppfærðu|loka|lokaðu|eyða|eyddi|flytja|færðu|merkja|merkta|tengja|tengdu|setja|settu|gera|gerðu)(?!\p{L})/iu,
+];
+function isProhibitedClause(clause: string): boolean {
+  return any(PROHIBITED_WRITE_PATTERNS, clause);
 }
 
 /** The document operations a document turn asked for. */
@@ -392,7 +440,7 @@ function documentOpsFor(target: CapabilityTarget, text: string, surface: Surface
   }
   const hasOpenArtifact = typeof surface.artifactId === 'string' && surface.artifactId.length > 0;
   const durableNoun = detectedType(text) !== undefined || any(DURABLE_NOUN_PATTERNS, text);
-  if (any(PUBLISH_STRONG, text) || (any(PUBLISH_WEAK, text) && (durableNoun || (hasOpenArtifact && any(DOCUMENT_OBJECT, text))))) {
+  if (isPublishRequest(text, hasOpenArtifact)) {
     ops.add('publish');
   }
   if (any(EDIT_WORK_PRODUCT_PATTERNS, text) && (any(EDIT_STRUCTURE_PATTERNS, text) || hasOpenArtifact || durableNoun)) {
@@ -455,9 +503,7 @@ function routeCapabilityCore(
   const artifactType = detectedType(text);
   const durableNoun = artifactType !== undefined || any(DURABLE_NOUN_PATTERNS, text);
   const hasOpenArtifact = typeof surface.artifactId === 'string' && surface.artifactId.length > 0;
-  const publish =
-    any(PUBLISH_STRONG, text) ||
-    (any(PUBLISH_WEAK, text) && (durableNoun || (hasOpenArtifact && any(DOCUMENT_OBJECT, text))));
+  const publish = isPublishRequest(text, hasOpenArtifact);
   const createVerb = any(CREATE_WORK_PRODUCT_PATTERNS, text);
   const editVerb = any(EDIT_WORK_PRODUCT_PATTERNS, text);
   const structure = any(EDIT_STRUCTURE_PATTERNS, text);
@@ -763,7 +809,17 @@ export function renderCapabilityForPrompt(
     case 'create_artifact':
       lines.push(
         'This request asks for a durable project work product. Create it with `create_artifact` in the project',
-        'in scope — do NOT ask which page or where to save it, and do NOT create a note instead.'
+        'in scope — do NOT ask which page or where to save it, and do NOT create a note instead.',
+        // 3.78.1 — the first-pass structure, stated where the model is about to
+        // write it. A live text-only create was refused ONCE because the
+        // model's own shape had to go through the one structural repair, which
+        // changed its content and was therefore rejected (correctly). The
+        // action block is TEXT, so carry the canonical vocabulary with it.
+        'Emit `blocks` in the canonical shape, each block with a unique id:',
+        'heading {level:1|2|3,text}; paragraph {text}; bullet_list / numbered_list {items:[{text}]};',
+        'checklist {items:[{text,checked}]}; table {columns:[...], rows:[{cells:[...]}]} — every row exactly as many',
+        'cells as there are columns; callout {tone,text}; divider; and entity_reference {entityType,entityId} for a',
+        'project row you were shown. Do not wrap a table in prose and do not invent block types.'
       );
       break;
     case 'edit_artifact':

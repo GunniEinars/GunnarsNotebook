@@ -28,6 +28,7 @@ import { ConfirmDialog } from '../ui/confirm-dialog';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import type { KnowledgeBaseDocument } from '@/shared/types';
 import { formatDate } from '../../lib/dateFormat';
+import { documentSizeLabel } from '../../lib/documentSize';
 
 type Step = 'select' | 'generating' | 'review' | 'done';
 
@@ -304,7 +305,7 @@ export function DigestModal({
                           )}
                         </div>
                         <p className="text-[10px] text-muted-foreground">
-                          {Math.round((doc.content?.length || 0) / 1024)}KB
+                          {documentSizeLabel(doc)}
                           {' · '}
                           {formatDate(doc.createdAt)}
                         </p>

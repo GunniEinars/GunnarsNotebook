@@ -54,6 +54,8 @@ import { tauriAdapter } from '../../lib/tauriAdapter';
 import { MODELS } from '../../lib/models';
 import { ragService } from '../../lib/ragService';
 import { formatTime } from '../../lib/dateFormat';
+import { documentSizeLabel } from '../../lib/documentSize';
+import { hasVisualSource, VISUAL_EVIDENCE_DISCIPLINE } from '../../lib/vision/evidenceDiscipline';
 
 interface EnhancedChatPanelProps {
   knowledgeBaseId?: string;
@@ -1366,6 +1368,15 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
         }
       }
 
+      // Visual sources carry their own evidence contract. The synthesis model is
+      // the layer where a caption became a service identity, a wall became
+      // "primary support" and proximity became connectivity — the raw vision
+      // output contained none of it. Appended once, for every analysis branch,
+      // only when a selected source is actually visual.
+      if (hasSelectedDocuments && hasVisualSource(selectedDocuments) && queryIntent !== 'plain_chat') {
+        enhancedPrompt += `\n\n${VISUAL_EVIDENCE_DISCIPLINE}`;
+      }
+
       // doc_analysis: use an ephemeral conversation ID so each analysis is stateless.
       // Failed retries save error messages to the notebook conversation history, and on the
       // next attempt the model sees that contaminated history and produces trivial responses.
@@ -1392,6 +1403,11 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
         // Surface context: the work product open in the workspace, if any.
         surfaceArtifactId,
         surfaceArtifactTitle,
+        // The sources this turn was BUILT from. Provenance only — the revision
+        // a write produces may claim exactly what the model was shown, and the
+        // capability router already knows documents were selected.
+        sourceDocuments: selectedDocuments.map((d) => ({ id: d.id, name: d.name, type: d.type })),
+        documentsSelected: hasSelectedDocuments,
         signal: abortControllerRef.current.signal,
         // Single-brain: forceForeground is a no-op (one model handles everything).
         // Kept here for call-site compatibility; ignored in agentController.
@@ -1619,7 +1635,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                   />
                   <span className="text-xs truncate flex-1">{doc.name}</span>
                   <Badge variant="outline" className="text-xs">
-                    {Math.round((doc.content?.length ?? 0) / 1024)}KB
+                    {documentSizeLabel(doc)}
                   </Badge>
                 </label>
               ))}

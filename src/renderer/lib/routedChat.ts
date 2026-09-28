@@ -28,6 +28,8 @@ import {
   unfulfilledIntentNotice,
   unattemptedWriteNotice,
 } from './atlasRuntime';
+import { routeCapability } from './atlasRuntime/capability';
+import { claimWriteFamilyFor } from './atlasRuntime/documentWriteTurn';
 import { getCloudServiceWithFallback } from './cloudProviderFactory';
 import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
@@ -124,6 +126,11 @@ export async function routedChat(
     // was even attempted — whatever this reply says, the register is untouched.
     // The reply text is MODEL-authored; this surface composes no app receipts
     // into it, so it is the model segment by construction.
+    //
+    // The correction FAMILY is read from the same capability router the chat
+    // uses, so a Work Product create on Telegram is not answered with the
+    // register-row wording: there is no row, and the PM would go looking for one.
+    const family = claimWriteFamilyFor(routeCapability(prompt, intent));
     const claim = checkTurnClaim({
       intent,
       modelText: trimmed,
@@ -143,18 +150,18 @@ export async function routedChat(
       if (claim.readMismatch) return trimmed + readStatusNotice(intent.language, claim.readMismatch);
       // A write that DID apply must not be reported as "nothing was changed".
       if (claim.wroteSomethingElse) return trimmed + mismatchedClaimNotice(intent.language);
-      return trimmed + fabricationNotice(intent.language);
+      return trimmed + fabricationNotice(intent.language, false, family);
     }
     // The other two shapes of the same failure were never handled here, on the
     // surface a PM uses from site — which is where this codebase has repeatedly
     // found that a safety fix had not landed.
     if (claim.announcedOnly) {
       appWarn('[RoutedChat]', 'Reply announced an action with no action block', { source });
-      return trimmed + unfulfilledIntentNotice(intent.language);
+      return trimmed + unfulfilledIntentNotice(intent.language, false, family);
     }
     if (claim.unattempted) {
       appWarn('[RoutedChat]', 'Write request answered with no action block', { source });
-      return trimmed + unattemptedWriteNotice(intent.language);
+      return trimmed + unattemptedWriteNotice(intent.language, family);
     }
     return trimmed;
   };

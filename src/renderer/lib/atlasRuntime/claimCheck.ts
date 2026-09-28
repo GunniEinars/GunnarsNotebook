@@ -697,6 +697,15 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
 }
 
 /**
+ * Which thing a failed write was about — a canonical register row, or a durable
+ * document. The VERDICT is family-blind (a write that did not happen is a write
+ * that did not happen); the NOTICE is not: register wording asks for "the
+ * reference number or the exact title of the row", which is right for the seven
+ * register updates and wrong for an Artifact create/update/publish.
+ */
+export type ClaimWriteFamily = 'register' | 'artifact';
+
+/**
  * What the user is told instead.
  *
  * Deliberately blunt, bilingual, and it names the failure rather than hiding it.
@@ -723,7 +732,25 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
  * mutation applied*; the contract sentence "Nothing was changed." stays in both
  * variants because `wasApplied()` and every downstream reader key on it.
  */
-export function unfulfilledIntentNotice(language: TurnIntent['language'], toolsRan = false): string {
+export function unfulfilledIntentNotice(
+  language: TurnIntent['language'],
+  toolsRan = false,
+  family: ClaimWriteFamily = 'register'
+): string {
+  if (family === 'artifact') {
+    if (language === 'is') {
+      return toolsRan
+        ? '\n\n⚠️ **Athugið:** Ég sagðist ætla að búa til skjalið en framkvæmdi það ekki — tólin sem ég keyrði breyttu ' +
+            'engu og ekkert skjal var stofnað eða breytt. Biddu mig aftur og ég bý það til. Nothing was changed.'
+        : '\n\n⚠️ **Athugið:** Ég sagðist ætla að búa til skjalið en framkvæmdi það ekki — ekkert tól var keyrt og ' +
+            'ekkert skjal var stofnað eða breytt. Biddu mig aftur og ég bý það til. Nothing was changed.';
+    }
+    return toolsRan
+      ? '\n\n⚠️ **Note:** I said I would create the document and then did not — the tools I ran changed nothing and ' +
+          'no document was created or changed. Ask me again and I will actually create it. Nothing was changed.'
+      : '\n\n⚠️ **Note:** I said I would create the document and then did not — no tool ran and no document was ' +
+          'created or changed. Ask me again and I will actually create it. Nothing was changed.';
+  }
   if (language === 'is') {
     return toolsRan
       ? '\n\n⚠️ **Athugið:** Ég sagðist ætla að gera þetta en framkvæmdi það ekki — tólin sem ég keyrði breyttu engu og skráin stendur óbreytt. ' +
@@ -749,8 +776,32 @@ export function unfulfilledIntentNotice(language: TurnIntent['language'], toolsR
  * intent means "ask me again". This one means "I showed you something instead of
  * doing it" — so it names the row-identifying detail that gets it done in one
  * step, which is exactly what the seven register update tools now accept.
+ *
+ * `family` (3.78.1): the row-identifying detail is right for a REGISTER write
+ * and wrong for a document. Reported live: the first construction pilot asked
+ * for a Work Product and was told "give me the reference number or the exact
+ * title of the row" — there was no row, none was wanted, and the answer sent
+ * the user looking for one. An artifact notice says the document was not
+ * created and offers the one-step recovery that exists: ask again.
  */
-export function unattemptedWriteNotice(language: TurnIntent['language']): string {
+export function unattemptedWriteNotice(
+  language: TurnIntent['language'],
+  family: ClaimWriteFamily = 'register'
+): string {
+  if (family === 'artifact') {
+    if (language === 'is') {
+      return (
+        '\n\n⚠️ **Athugið:** Þú baðst um vinnuskjal og ég bjó það ekki til — ég sótti bara upplýsingar. ' +
+        'Ekkert skjal var stofnað eða breytt. Biddu mig aftur og ég bý það til. ' +
+        'Nothing was changed.'
+      );
+    }
+    return (
+      '\n\n⚠️ **Note:** You asked for a Work Product and I did not create it — I only looked things up. ' +
+      'No document was created or changed. Ask me again and I will create it. ' +
+      'Nothing was changed.'
+    );
+  }
   if (language === 'is') {
     return (
       '\n\n⚠️ **Athugið:** Þú baðst um breytingu en ég framkvæmdi hana ekki — ég sótti bara ' +
@@ -782,7 +833,26 @@ export function unattemptedWriteNotice(language: TurnIntent['language']): string
  * forbids it: the distinction is *no tool ran* vs *no mutation applied*. Both
  * variants keep the `wasApplied()` contract sentence.
  */
-export function fabricationNotice(language: TurnIntent['language'], toolsRan = false): string {
+export function fabricationNotice(
+  language: TurnIntent['language'],
+  toolsRan = false,
+  family: ClaimWriteFamily = 'register'
+): string {
+  if (family === 'artifact') {
+    if (language === 'is') {
+      return toolsRan
+        ? '\n\n⚠️ **Leiðrétting:** Ekkert var framkvæmt — svarið hér að ofan lýsti aðgerð sem átti sér ekki stað. ' +
+            'Ekkert skjal var stofnað eða breytt. Biddu mig aftur og ég bý það til. Nothing was changed.'
+        : '\n\n⚠️ **Leiðrétting:** Ekkert tól var keyrt og engu var breytt — svarið hér að ofan lýsti aðgerð sem ' +
+            'átti sér ekki stað. Ekkert skjal var stofnað eða breytt. Biddu mig aftur og ég bý það til. ' +
+            'Nothing was changed.';
+    }
+    return toolsRan
+      ? '\n\n⚠️ **Correction:** No change was applied — the answer above described an action that did not happen. ' +
+          'No document was created or changed. Ask me again and I will create it. Nothing was changed.'
+      : '\n\n⚠️ **Correction:** No tool ran and nothing was changed — the answer above described an action that did ' +
+          'not happen. No document was created or changed. Ask me again and I will create it. Nothing was changed.';
+  }
   if (language === 'is') {
     return toolsRan
       ? '\n\n⚠️ **Leiðrétting:** Ekkert var framkvæmt — svarið hér að ofan ' +
