@@ -670,5 +670,48 @@ export async function publishArtifact(input: PublishInput): Promise<PublishOutco
   };
 }
 
+export interface ExportPublicationOutcome {
+  ok: boolean;
+  cancelled?: boolean;
+  message: string;
+  path?: string;
+}
+
+/**
+ * Save a copy of an already-published document to a location the user picks,
+ * via the OS save dialog.
+ *
+ * `publishArtifact` files the DOCX into the app's own internal document
+ * library with no UI path back out to it — this is that path. It never
+ * re-renders: Rust reads the EXACT bytes already on disk for this
+ * publication, so what lands on the user's chosen path is byte-identical to
+ * the filed "01"/"02" document, not a fresh render that could drift from it.
+ */
+export async function exportArtifactPublication(
+  publicationId: string,
+  language: 'is' | 'en' = 'is'
+): Promise<ExportPublicationOutcome> {
+  const is = language === 'is';
+  try {
+    const result = await tauriAdapter.invoke<{ success: boolean; cancelled?: boolean; path?: string }>(
+      'artifact_publication_export',
+      { publicationId }
+    );
+    if (result?.cancelled) {
+      return { ok: false, cancelled: true, message: is ? 'Hætt við að vista.' : 'Save cancelled.' };
+    }
+    if (!result?.success) {
+      return { ok: false, message: is ? 'Ekki tókst að vista skjalið.' : 'Could not save the document.' };
+    }
+    return {
+      ok: true,
+      path: result.path,
+      message: is ? `Skjalið var vistað: ${result.path}` : `Document saved: ${result.path}`,
+    };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 export type { ArtifactRenderModel, RenderSection };
 export type { ArtifactDetail, SourceManifestEntry };

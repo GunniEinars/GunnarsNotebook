@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next';
 import {
   AlertTriangle,
   ChevronLeft,
+  Download,
   FileText,
   History,
   Link2,
@@ -44,7 +45,7 @@ import {
   resolveReferences,
   type ReferenceResolution,
 } from '../../lib/artifacts/renderModel';
-import { publishArtifact } from '../../lib/artifacts/publish';
+import { publishArtifact, exportArtifactPublication } from '../../lib/artifacts/publish';
 import {
   ARTIFACT_TYPES,
   type ArtifactBlock,
@@ -92,6 +93,7 @@ export function ArtifactWorkspace({
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showSources, setShowSources] = useState(false);
   // The editor must keep its width. Beside the Notebook's sources and chat
@@ -457,6 +459,31 @@ export function ArtifactWorkspace({
     }
   }, [flushAutosave, loadList, t, toast]);
 
+  /**
+   * Save a copy of the latest published document to a location the user
+   * picks, via the OS save dialog. Read-only against the artifact — it does
+   * not touch `ownWriteRef`/`loadList`, because nothing here mutates the
+   * artifact or its revisions, only reads bytes already on disk.
+   */
+  const downloadLatestPublication = useCallback(async () => {
+    const publication = openDetail?.publications[0];
+    if (!publication) return;
+    setExporting(true);
+    try {
+      const outcome = await exportArtifactPublication(publication.id, 'is');
+      if (outcome.cancelled) return;
+      if (!outcome.ok) {
+        toast.error(t('notebook:artifactDownloadFailed'), outcome.message);
+        return;
+      }
+      toast.success(t('notebook:artifactDownloadSaved'), outcome.path);
+    } catch (error) {
+      toast.error(t('notebook:artifactDownloadFailed'), error instanceof Error ? error.message : String(error));
+    } finally {
+      setExporting(false);
+    }
+  }, [openDetail, t, toast]);
+
   const createArtifact = useCallback(async () => {
     if (!projectId || !newTitle.trim()) return;
     setCreating(true);
@@ -559,6 +586,19 @@ export function ArtifactWorkspace({
                 {publishing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5 mr-1" />}
                 {t('notebook:artifactPublish')}
               </Button>
+              {openDetail.publications.length > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7"
+                  onClick={downloadLatestPublication}
+                  disabled={exporting}
+                  data-testid="artifact-download"
+                >
+                  {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5 mr-1" />}
+                  {t('notebook:artifactDownload')}
+                </Button>
+              )}
             </div>
           </div>
           {conflict && (

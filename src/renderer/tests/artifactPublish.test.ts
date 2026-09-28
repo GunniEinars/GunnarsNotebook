@@ -33,6 +33,8 @@ let readBackLosesLink = false;
 let linkedLibrary = true;
 let deletedKbs: string[] = [];
 let commitArgs: any = null;
+let exportResult: any = { success: true, path: 'C:/Users/pm/Desktop/Gátlisti — 01.docx' };
+let exportThrows: string | null = null;
 
 const detail = () => ({
   summary: {
@@ -98,6 +100,9 @@ const invoke = vi.fn(async (command: string, args: any) => {
       };
       return committed;
     }
+    case 'artifact_publication_export':
+      if (exportThrows) throw new Error(exportThrows);
+      return exportResult;
     default:
       return null;
   }
@@ -115,6 +120,8 @@ beforeEach(() => {
   linkedLibrary = true;
   deletedKbs = [];
   commitArgs = null;
+  exportResult = { success: true, path: 'C:/Users/pm/Desktop/Gátlisti — 01.docx' };
+  exportThrows = null;
   invoke.mockClear();
 });
 
@@ -213,5 +220,36 @@ describe('the DOCX itself', () => {
     // eslint-disable-next-line no-control-regex
     expect(xml).not.toMatch(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/);
     expect(new DOMParser().parseFromString(xml, 'application/xml').getElementsByTagName('parsererror')).toHaveLength(0);
+  });
+});
+
+// The download-a-copy path (the gap this closes: `artifact_publish_commit`
+// files the DOCX into the app's own internal library with no UI path back
+// out to it). This is read-only against the artifact — it never touches
+// `artifact_publish_commit`/`artifact_get`, only the one export command.
+describe('exportArtifactPublication', () => {
+  it('reports the saved path on success, with the publication id it was asked for', async () => {
+    const { exportArtifactPublication } = await import('../lib/artifacts/publish');
+    const outcome = await exportArtifactPublication('pub_1', 'is');
+    expect(outcome.ok).toBe(true);
+    expect(outcome.path).toBe('C:/Users/pm/Desktop/Gátlisti — 01.docx');
+    expect(calls).toEqual(['artifact_publication_export']);
+    expect(invoke).toHaveBeenCalledWith('artifact_publication_export', { publicationId: 'pub_1' });
+  });
+
+  it('is not an error when the user closes the save dialog', async () => {
+    exportResult = { success: false, cancelled: true };
+    const { exportArtifactPublication } = await import('../lib/artifacts/publish');
+    const outcome = await exportArtifactPublication('pub_1', 'is');
+    expect(outcome.ok).toBe(false);
+    expect(outcome.cancelled).toBe(true);
+  });
+
+  it('reports a real failure (e.g. the file missing from disk) truthfully', async () => {
+    exportThrows = 'The published file is missing from disk.';
+    const { exportArtifactPublication } = await import('../lib/artifacts/publish');
+    const outcome = await exportArtifactPublication('pub_1', 'is');
+    expect(outcome.ok).toBe(false);
+    expect(outcome.message).toContain('missing from disk');
   });
 });

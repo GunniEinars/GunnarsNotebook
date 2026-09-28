@@ -456,6 +456,15 @@ fn load_publications(artifact_id: &str) -> Result<Vec<ArtifactPublication>, Stri
     database::query(&sql, &[&artifact_id], row_to_publication).map_err(|e| e.to_string())
 }
 
+fn load_publication(id: &str) -> Result<ArtifactPublication, String> {
+    let sql = format!("SELECT {} FROM artifact_publications WHERE id = ?1", PUBLICATION_COLUMNS);
+    database::query(&sql, &[&id], row_to_publication)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .next()
+        .ok_or_else(|| format!("No publication with id \"{}\" exists.", id))
+}
+
 fn load_detail(id: &str) -> Result<ArtifactDetail, String> {
     let summary = load_summary(id)?;
     let revision = if summary.current_revision_id.is_empty() {
@@ -1235,6 +1244,79 @@ pub fn artifact_publication_list(
     load_publications(&artifact_id)
 }
 
+/// The security-relevant half of `artifact_publication_export`, pulled out as
+/// a pure function (no `AppHandle`, so it is unit-testable): a stored
+/// `library_path` is only ever read after it is canonicalized and proven to
+/// sit inside the canonicalized library root — the same mandatory-root,
+/// canonicalize-both-sides discipline `validate_path` (system.rs) uses for
+/// the folder tools, so a tampered or future-refactored row can never be used
+/// to read a file outside the app's own document library.
+fn canonicalize_within_library(
+    library_path: &str,
+    library_root: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    let canonical_root = std::fs::canonicalize(library_root)
+        .map_err(|e| format!("The document library could not be located ({}).", e))?;
+    let canonical_path = std::fs::canonicalize(library_path).map_err(|_| {
+        "The published file is missing from disk — it may have been moved or deleted outside the app.".to_string()
+    })?;
+    if !canonical_path.starts_with(&canonical_root) {
+        return Err("Refused: the publication's file is outside the app's document library.".to_string());
+    }
+    Ok(canonical_path)
+}
+
+/// Save a copy of an already-published document to a location the user
+/// chooses, via the OS save dialog.
+///
+/// `artifact_publish_commit` files the DOCX into the app's own internal
+/// library with no UI path back out to it — this closes that gap. It never
+/// re-renders: it reads the EXACT bytes already on disk for that publication,
+/// so what the user saves is byte-identical to what "01"/"02" actually is,
+/// not a fresh render that could drift from the filed, versioned document.
+#[command]
+pub fn artifact_publication_export(
+    app: tauri::AppHandle,
+    publication_id: String,
+) -> Result<serde_json::Value, String> {
+    use tauri::Manager;
+    use tauri_plugin_dialog::DialogExt;
+
+    let publication = load_publication(&publication_id)?;
+
+    let root = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data dir: {}", e))?
+        .join("library");
+    let canonical_path = canonicalize_within_library(&publication.library_path, &root)?;
+
+    let bytes = std::fs::read(&canonical_path)
+        .map_err(|e| format!("Failed to read the published file: {}", e))?;
+
+    let filter_name = match publication.format.as_str() {
+        "docx" => "Word Document",
+        "pdf" => "PDF Document",
+        _ => "Document",
+    };
+
+    let chosen = app
+        .dialog()
+        .file()
+        .set_file_name(&publication.file_name)
+        .add_filter(filter_name, &[publication.format.as_str()])
+        .blocking_save_file();
+
+    match chosen {
+        Some(p) => {
+            let dest = p.to_string();
+            std::fs::write(&dest, &bytes).map_err(|e| format!("Failed to save file: {}", e))?;
+            Ok(serde_json::json!({ "success": true, "path": dest }))
+        }
+        None => Ok(serde_json::json!({ "success": false, "cancelled": true })),
+    }
+}
+
 /// Archive or unarchive an artifact. Never deletes content: `archived` is a
 /// status, and the revisions stay.
 #[command]
@@ -1867,5 +1949,58 @@ mod tests {
             assert_eq!(&after, before, "{table} must be untouched by the migration");
         }
         println!("[artifact-drill] v40 migrated the real copy with no row loss");
+    }
+
+    /// `canonicalize_within_library` — the security boundary
+    /// `artifact_publication_export` refuses to read past. No `AppHandle`
+    /// needed, so this proves the real check, not a stand-in for it.
+    #[test]
+    fn canonicalize_within_library_accepts_a_file_actually_inside_the_root() {
+        let root = std::env::temp_dir().join(format!("gn_lib_ok_{}", std::process::id()));
+        let kb_dir = root.join("kb_1");
+        std::fs::create_dir_all(&kb_dir).unwrap();
+        let file = kb_dir.join("Gátlisti — 01.docx");
+        std::fs::write(&file, b"docx bytes").unwrap();
+
+        let result = canonicalize_within_library(file.to_str().unwrap(), &root);
+
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(result.is_ok(), "a real file inside the library root must be accepted");
+    }
+
+    /// The exact class of bug `validate_path`'s own history warns about
+    /// (CLAUDE.md, 3.64.1): a string-prefix check would accept
+    /// `.../library-evil/x` as inside `.../library`. A sibling directory that
+    /// merely SHARES the root's name as a prefix must still be refused.
+    #[test]
+    fn canonicalize_within_library_refuses_a_sibling_directory_sharing_the_prefix() {
+        let root = std::env::temp_dir().join(format!("gn_lib_sib_{}", std::process::id()));
+        let evil_root = std::env::temp_dir().join(format!("gn_lib_sib_{}-evil", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&evil_root).unwrap();
+        let outside_file = evil_root.join("not-really-published.docx");
+        std::fs::write(&outside_file, b"not a real publication").unwrap();
+
+        let result = canonicalize_within_library(outside_file.to_str().unwrap(), &root);
+
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::remove_dir_all(&evil_root).unwrap();
+        assert!(result.is_err(), "a sibling directory sharing the root's name as a prefix must be refused");
+        assert!(result.unwrap_err().contains("outside the app's document library"));
+    }
+
+    /// A publication row whose file has since been moved or deleted outside
+    /// the app must fail with a reason a user can act on, never a panic.
+    #[test]
+    fn canonicalize_within_library_reports_a_missing_file_honestly() {
+        let root = std::env::temp_dir().join(format!("gn_lib_missing_{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let never_written = root.join("never-written.docx");
+
+        let result = canonicalize_within_library(never_written.to_str().unwrap(), &root);
+
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("missing from disk"));
     }
 }

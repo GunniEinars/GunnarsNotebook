@@ -581,6 +581,16 @@ async function main() {
     // ── 6. Publication: 01, typing never rewrites it, then 02 ─────────────
     if (ids.plan) {
       await openWorkspaceArtifact(driver, ids.plan);
+
+      // Download button: absent before any publication exists. Checked here,
+      // before the first publish click, so 6-download-appears below is a real
+      // before/after — not just "it exists", which a stale render could pass
+      // even if the visibility condition were wrong.
+      const downloadBeforePublish = await driver.executeScript(
+        `return !!document.querySelector('[data-testid="artifact-download"]');`);
+      check('6-download-absent', downloadBeforePublish === false,
+        'no download button before anything has been published');
+
       const tPub = Date.now();
       await driver.executeScript(`document.querySelector('[data-testid="artifact-publish"]').click();`);
       let pubs = [];
@@ -591,6 +601,20 @@ async function main() {
       const file01 = p01 ? readFileSync(p01.libraryPath) : Buffer.alloc(0);
       check('6-publish', file01.length > 5000 && sha(file01) === p01?.contentSha256, 'the file on disk IS the recorded hash');
       const rev01Before = p01 ? await invoke(driver, 'artifact_revision_get', { id: p01.revisionId }) : null;
+
+      // Download button: appears once a publication exists, not disabled, and
+      // never clicked here — clicking it opens a real OS save dialog outside
+      // the WebView, which WebDriver cannot drive (the same reason
+      // `generate_document`, the sibling save-dialog command, has never had
+      // automated coverage). The DOM contract is what's provable natively;
+      // the dialog interaction is verified by manual use after this build.
+      await sleep(300);
+      const downloadState = await driver.executeScript(`
+        const btn = document.querySelector('[data-testid="artifact-download"]');
+        return btn ? { present: true, disabled: btn.disabled, text: btn.textContent } : { present: false };
+      `);
+      check('6-download-appears', downloadState.present === true, 'the download button appears once Document 01 exists');
+      check('6-download-enabled', downloadState.present && downloadState.disabled === false, 'it is enabled, not stuck loading');
 
       await typeIntoFirstParagraph(driver, 'Breytt eftir útgáfu 01.');
       await sleep(2800);

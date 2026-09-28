@@ -573,6 +573,7 @@ fn main() {
             commands::artifact_revision_restore,
             commands::artifact_publish_commit,
             commands::artifact_publication_list,
+            commands::artifact_publication_export,
             commands::artifact_set_status,
             commands::artifact_delete,
             // Contact Registry commands (schema v17)
