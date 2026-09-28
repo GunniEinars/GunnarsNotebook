@@ -603,15 +603,19 @@ for a row that may have been produced by any backend).
 
 ## 29. Exact review / fix commit(s)
 
-- **Fix + report commit:** see the hash-record commit below.
-- **Hash record:** the follow-up commit that stamps this document's final hashes.
+- **Fix + report commit:** `ac59a09` — `fix(atlas): adversarial review of 3.79.0 — evidence
+  substitution, provenance truth and storage hardening (3.79.1)` (14 files, +1,315 / −100;
+  auto-pushed to `origin/feature/atlas-pm-workflows` by the post-commit hook).
+- **Hash record:** the follow-up docs commit that stamps this document's hashes (this
+  document's §29/§30 update). Its own hash is the candidate HEAD below.
 
 ## 30. Exact candidate HEAD
 
 **Pre-review candidate:** `8235c68` — verified as the pushed and built state
 (binary FileVersion 3.79.0, built 2026-09-28 21:05).
-**Post-review HEAD:** `3.79.1` — see the commits above, on
-`feature/atlas-pm-workflows`.
+**Post-review HEAD:** the hash-record commit on top of `ac59a09` on
+`feature/atlas-pm-workflows`; the reviewed tree is `ac59a09` and the built binary is
+FileVersion **3.79.1** (release build EXIT 0, 2026-09-28 22:25).
 
 ---
 
