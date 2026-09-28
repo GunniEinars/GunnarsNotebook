@@ -606,14 +606,16 @@ for a row that may have been produced by any backend).
 - **Fix + report commit:** `ac59a09` — `fix(atlas): adversarial review of 3.79.0 — evidence
   substitution, provenance truth and storage hardening (3.79.1)` (14 files, +1,315 / −100;
   auto-pushed to `origin/feature/atlas-pm-workflows` by the post-commit hook).
-- **Hash record:** the follow-up docs commit that stamps this document's hashes (this
-  document's §29/§30 update). Its own hash is the candidate HEAD below.
+- **Hash record:** `dee9bd5` — `docs(atlas): record the 3.79.1 adversarial-review commit
+  hash`.
+- **Final docs touch-up:** the commit carrying this §33 performance section (its own hash
+  is the candidate HEAD below).
 
 ## 30. Exact candidate HEAD
 
 **Pre-review candidate:** `8235c68` — verified as the pushed and built state
 (binary FileVersion 3.79.0, built 2026-09-28 21:05).
-**Post-review HEAD:** the hash-record commit on top of `ac59a09` on
+**Post-review HEAD:** this commit, on top of `dee9bd5` → `ac59a09` → `8235c68`, on
 `feature/atlas-pm-workflows`; the reviewed tree is `ac59a09` and the built binary is
 FileVersion **3.79.1** (release build EXIT 0, 2026-09-28 22:25).
 
@@ -641,3 +643,21 @@ refused with a regression test; the provenance defect (D3) was a stored falsehoo
 project record, now withheld rather than guessed. Every fix is inside 3.79's own added
 code. Remaining limitations are stated in §22 and none of them corrupts data or widens
 authority.
+
+## 33. Performance observations (Area 37)
+
+Measured on the 3.79.1 binary (native journey timings object + live acceptance):
+
+- 400-block document: create 41 ms · get 19 ms · autosave 38 ms · open in editor
+  2,250 ms (editor render, unchanged by this phase);
+- publish: 269 ms (4×4 px fixture, journey) and **2,551 ms with the two real wall
+  images** (live) — resolution + derivative + DOCX + transaction;
+- reopen after restart 2,073 ms; boot 1,515 ms;
+- the live turn itself: 7.4 s end to end with the real provider.
+
+No repeated disk read / re-hash / re-conversion per React render was found: the
+workspace resolves each revision **once** (effect keyed on revision + project) and holds
+the results in state; the resolver re-hashes on every resolution by design (one pass per
+image per revision), which is the property that makes a stale copy detectable. The
+resolver is off the main thread after D6. These are single-run figures on this machine,
+not a benchmark; they are recorded as approximately-measured on the built app.
