@@ -318,10 +318,12 @@ sentences, the envelope assertion, and three injection/extraction cases) — exe
 
 ## 19. Exact final commits
 
-- `17e3208` — the three production fixes + the two test files.
-- `96d0e56` — this report.
-- The **frozen 3.78.1 baseline candidate is `96d0e56`** (head of
-  `feature/atlas-pm-workflows`; contains `17e3208`).
+- `17e3208` — the three production fixes + the two test files (the substantive review head).
+- `96d0e56` — this report (first revision).
+- `350cac3` — docs-only hash record for the two commits above.
+- The certified content is `17e3208` + `96d0e56`; **the frozen 3.78.1 baseline candidate is the
+  branch tip `350cac3`**, and every commit after it is documentation-only (it can correct this
+  line, never the code). No production file changed after `17e3208`.
 
 ## 20. Final verdict
 
