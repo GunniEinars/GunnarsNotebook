@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   claimWriteFamilyFor,
+  documentWriteInstruction,
   isDocumentWriteCapability,
   notebookSourceManifestEntries,
   rewriteReadOnlyDocumentInstruction,
@@ -72,7 +73,7 @@ describe('the read-only instruction is replaced, never supplemented', () => {
       { role: 'assistant', content: 'ok' },
       { role: 'user', content: DOC_ANALYSIS_TAIL },
     ];
-    const out = rewriteReadOnlyDocumentInstruction(messages, 'cloud');
+    const out = rewriteReadOnlyDocumentInstruction(messages, 'cloud', { target: 'create_artifact' });
     const rewritten = out[3].content;
     expect(rewritten).toContain('create_artifact');
     expect(rewritten).toContain(DOCUMENT_WRITE_INSTRUCTION_CLOUD.trim().slice(0, 40));
@@ -86,7 +87,8 @@ describe('the read-only instruction is replaced, never supplemented', () => {
   it('the map-reduce tail is replaced the same way', () => {
     const out = rewriteReadOnlyDocumentInstruction(
       [{ role: 'user', content: MAP_REDUCE_TAIL }],
-      'cloud'
+      'cloud',
+      { target: 'create_artifact' }
     );
     expect(out[0].content).not.toContain('Do NOT use action blocks');
     expect(out[0].content).not.toContain('<RESULT>');
@@ -94,7 +96,11 @@ describe('the read-only instruction is replaced, never supplemented', () => {
   });
 
   it('an explicit Local stack is told the truth, not given a tool it does not have', () => {
-    const out = rewriteReadOnlyDocumentInstruction([{ role: 'user', content: MAP_REDUCE_TAIL }], 'local');
+    const out = rewriteReadOnlyDocumentInstruction(
+      [{ role: 'user', content: MAP_REDUCE_TAIL }],
+      'local',
+      { target: 'create_artifact' }
+    );
     expect(out[0].content).toContain(DOCUMENT_WRITE_INSTRUCTION_LOCAL.trim().slice(0, 40));
     expect(out[0].content).toContain('LOCAL MODEL CANNOT AUTHOR');
     expect(out[0].content).not.toContain('create_artifact`');
@@ -102,7 +108,46 @@ describe('the read-only instruction is replaced, never supplemented', () => {
 
   it('leaves a message with no read-only instruction exactly as it was', () => {
     const messages = [{ role: 'user', content: 'Búðu til framkvæmdaáætlun.' }];
-    expect(rewriteReadOnlyDocumentInstruction(messages, 'cloud')).toBe(messages);
+    expect(
+      rewriteReadOnlyDocumentInstruction(messages, 'cloud', { target: 'create_artifact' })
+    ).toBe(messages);
+  });
+
+  // 3.78.1 independent review: the instruction follows the CAPABILITY. The
+  // first version planted the create instruction for every document write, so
+  // an edit turn was told to create a duplicate document (refused, edit undone)
+  // and a tasks-from-document turn was told to create an artifact instead of
+  // the tasks — which the envelope ALLOWS, so the wrong write could land.
+  it('an EDIT turn is told to edit, never to create a second document', () => {
+    const cloud = documentWriteInstruction({ target: 'edit_artifact' }, 'cloud');
+    expect(cloud).toContain('`edit_artifact`');
+    expect(cloud).not.toContain('calls `create_artifact`');
+    expect(cloud).toMatch(/never\s+edit a different document/);
+    // Edit is not in the local catalogue — the honest note, not the tool.
+    const local = documentWriteInstruction({ target: 'edit_artifact' }, 'local');
+    expect(local).toBe(DOCUMENT_WRITE_INSTRUCTION_LOCAL);
+  });
+
+  it('a PUBLISH turn is told to publish, never to create', () => {
+    const cloud = documentWriteInstruction({ target: 'publish_artifact' }, 'cloud');
+    expect(cloud).toContain('`publish_artifact`');
+    expect(cloud).not.toContain('calls `create_artifact`');
+    expect(documentWriteInstruction({ target: 'publish_artifact' }, 'local')).toBe(
+      DOCUMENT_WRITE_INSTRUCTION_LOCAL
+    );
+  });
+
+  it('a tasks-from-document turn is told the tasks tool — on BOTH runtimes', () => {
+    // `create_artifact_tasks` is in the LOCAL catalogue, so an explicit Local
+    // stack must not be told "the local model cannot author".
+    for (const runtime of ['cloud', 'local'] as const) {
+      const instruction = documentWriteInstruction(
+        { target: 'create_canonical_records', tasksFromDocument: true },
+        runtime
+      );
+      expect(instruction).toContain('`create_artifact_tasks`');
+      expect(instruction).not.toContain('LOCAL MODEL CANNOT AUTHOR');
+    }
   });
 });
 
@@ -141,7 +186,8 @@ describe('agentController wires the decisions, and gates the read-only road', ()
     expect(src).not.toMatch(/buildCloudMessages\(chatMessages/);
     expect(src.match(/buildCloudMessages\(preparedMessages/g)?.length).toBe(3);
     expect(src).toContain('streamChatResponse(\n          preparedMessages');
-    expect(src).toContain('rewriteReadOnlyDocumentInstruction(chatMessages');
+    // 3.78.1 review: the instruction is chosen from THIS turn's capability.
+    expect(src).toContain('rewriteReadOnlyDocumentInstruction(chatMessages, useCloud ? \'cloud\' : \'local\', capability)');
   });
 
   it('the capability line already told the model to create — and now the turn can', () => {

@@ -1982,7 +1982,7 @@ export class AgentController {
     // instruction and its prohibition at the same time. History is untouched;
     // only the last user message is rewritten.
     const preparedMessages = documentWriteTurn
-      ? rewriteReadOnlyDocumentInstruction(chatMessages, useCloud ? 'cloud' : 'local')
+      ? rewriteReadOnlyDocumentInstruction(chatMessages, useCloud ? 'cloud' : 'local', capability)
       : chatMessages;
     // ── Claim-verification ownership segments (3.76.0) ─────────────────────
     // The claim check inspects MODEL-authored text only; application-authored
@@ -4807,6 +4807,16 @@ User's original request: "${message}"`;
     if (userQuestionMatch) {
       return userQuestionMatch[1].trim();
     }
+    // The source-grounded Notebook prompt puts the document blocks FIRST and the
+    // user's own words last, after this marker. Without it the whole document
+    // body became the classified "message" — text inside an image or document
+    // could then widen the write envelope ("create Task T-999" authorised a task
+    // create) or flip the capability to publish. Source material is CONTENT; the
+    // request is what follows the marker.
+    const userRequestMatch = message.match(/\nUser request:\s*([\s\S]+)$/);
+    if (userRequestMatch && userRequestMatch[1].trim()) {
+      return userRequestMatch[1].trim();
+    }
     // Check for "Question: ..." pattern (used by help system)
     const questionMatch = message.match(/\nQuestion:\s*(.+?)(?:\n\nPlease provide|\n\n---|$)/s);
     if (questionMatch) {
@@ -4830,6 +4840,18 @@ User's original request: "${message}"`;
     if (message.includes('You have access to') || message.includes('You are focusing on')) {
       const uqMatch = message.match(/User question:\s*(.+?)(?:\n\nPlease provide|$)/s);
       if (uqMatch) return uqMatch[1].trim();
+    }
+    // No recognised marker but source blocks are present (3.78.1 review): the
+    // classifier must never receive a document body as the request. Strip the
+    // blocks; if nothing of the user's own remains, say so plainly rather than
+    // hand the source text to the router.
+    if (message.includes('[DOCUMENT:') || message.includes('--- DOCUMENT:')) {
+      const withoutSources = message
+        .replace(/\[DOCUMENT:[^\]]*\][\s\S]*?(?=\n\[DOCUMENT:|\[END DOCUMENT\]|$)/g, ' ')
+        .replace(/---\s*DOCUMENT:[\s\S]*?(?:---\s*END DOCUMENT\s*---|$)/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return withoutSources || '[source material only]';
     }
     return message;
   }

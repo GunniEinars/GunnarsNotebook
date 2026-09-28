@@ -286,9 +286,17 @@ const PUBLISH_STRONG: RegExp[] = [
   /(?<!\p{L})formleg\p{L}*\s+útgáf\p{L}*/iu,
   /\bformal\s+(?:verk[ií]s\s+)?(?:documents?|version|release)\b/i,
   /\bfinal\s+(?:version|document)\b/i,
-  // The ambiguous English verbs, only as verb + (optional qualifier) + document
+  // The ambiguous English verbs, only as verb + (optional qualifiers) + document
   // object. "release the wall" / "the issues in the report" are not publication.
-  /\b(?:releases?|released|issues?|issued)\s+(?:the\s+|this\s+|that\s+|our\s+|final\s+|formal\s+)?(?:reports?|documents?|docs?|versions?|plans?|briefs?|minutes?|checklists?)\b/i,
+  //
+  // 3.78.1 review — the first version allowed ONE qualifier and no article, so
+  // "issue a report", "issue/release the final report" and "release the weekly
+  // status report" matched nothing and — with `issue`/`release` no longer among
+  // the weak verbs — silently downgraded a publication request to an answer.
+  // Verified against the 3.78.0 module: all five routed to `publish_artifact`
+  // there. Qualifiers repeat, articles count, and the object must still be a
+  // document noun, so "release of the wall for demolition" stays out.
+  /\b(?:releases?|released|issues?|issued)\s+(?:(?:the|this|that|these|those|our|their|its|a|an|final|formal|new|latest|revised|updated|complete|full|weekly|monthly|status|project)\s+)*(?:reports?|documents?|docs?|versions?|plans?|briefs?|minutes?|checklists?)\b/i,
 ];
 const PUBLISH_WEAK: RegExp[] = [
   /(?<!\p{L})birt(?:u|a|ið)(?!\s+mér)(?!\p{L})/iu,

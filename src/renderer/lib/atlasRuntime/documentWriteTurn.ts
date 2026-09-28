@@ -77,10 +77,52 @@ export const DOCUMENT_WRITE_INSTRUCTION_CLOUD =
   'leave the work product only in a results panel. Anything the sources do not establish belongs ' +
   'in the document as an explicit unknown, never as an invented fact.';
 
+/**
+ * The instruction follows the CAPABILITY, not the mere presence of a document.
+ * Reported by the 3.78.1 independent review: the first version planted the
+ * create instruction for every document write, so an edit turn was told to call
+ * `create_artifact` (a duplicate document — refused by the document-ops
+ * envelope, leaving the requested edit undone) and a "create tasks from the
+ * document" turn was told to create an artifact instead of the tasks (which the
+ * envelope DOES allow, so the wrong write could land).
+ */
+export const DOCUMENT_WRITE_INSTRUCTION_EDIT_CLOUD =
+  '\n\nTHIS REQUEST EDITS AN EXISTING WORK PRODUCT. Emit one action block that calls `edit_artifact` ' +
+  'with a bounded patch for exactly the section, blocks or items the user named — do not recreate ' +
+  'the document and do not answer with the analysis alone. If the target is ambiguous, ask; never ' +
+  'edit a different document.';
+
+export const DOCUMENT_WRITE_INSTRUCTION_PUBLISH_CLOUD =
+  '\n\nTHIS REQUEST PUBLISHES A WORK PRODUCT. Emit one action block that calls `publish_artifact`; ' +
+  'the application renders and files the formal document. Do not create a second document and do ' +
+  'not answer with the analysis alone.';
+
+export const DOCUMENT_WRITE_INSTRUCTION_TASKS =
+  '\n\nTHIS REQUEST ASKS FOR PROJECT TASKS DRAWN FROM THE DOCUMENT. Use the document content above ' +
+  'as the source and create them NOW by emitting one action block that calls `create_artifact_tasks` ' +
+  'with the items the user named (or every action item). Do not create a project, do not create a ' +
+  'note or a separate document instead, and do not answer with the analysis alone.';
+
 export const DOCUMENT_WRITE_INSTRUCTION_LOCAL =
   '\n\nTHIS REQUEST ASKS FOR A DURABLE WORK PRODUCT, WHICH THE LOCAL MODEL CANNOT AUTHOR. Say ' +
   'plainly that creating or changing the document needs the cloud model (Settings → AI), and do ' +
   'not claim any document exists. If the user wants the analysis as prose instead, give it.';
+
+/** The instruction for THIS turn's capability and runtime. One decision, one owner. */
+export function documentWriteInstruction(
+  capability: DocumentWriteCapabilityLike | null | undefined,
+  runtime: 'cloud' | 'local'
+): string {
+  // Tasks from a document are canonical task writes the LOCAL model can do
+  // (`create_artifact_tasks` is in the local catalogue), so this is the one
+  // document-write target that stays executable on an explicit Local stack.
+  if (capability?.tasksFromDocument === true) return DOCUMENT_WRITE_INSTRUCTION_TASKS;
+  if (runtime === 'local') return DOCUMENT_WRITE_INSTRUCTION_LOCAL;
+  const target = capability?.target;
+  if (target === 'edit_artifact') return DOCUMENT_WRITE_INSTRUCTION_EDIT_CLOUD;
+  if (target === 'publish_artifact') return DOCUMENT_WRITE_INSTRUCTION_PUBLISH_CLOUD;
+  return DOCUMENT_WRITE_INSTRUCTION_CLOUD;
+}
 
 /**
  * The provenance entries for the Notebook documents a turn was built from.
@@ -145,15 +187,15 @@ const READ_ONLY_INSTRUCTION_PATTERNS: RegExp[] = [
 
 /**
  * Replace the read-only instruction in the TURN'S OWN message (the last user
- * message) — never history — with the create instruction. Returns the message
- * list unchanged when there is nothing to rewrite.
+ * message) — never history — with the instruction THIS capability needs.
+ * Returns the message list unchanged when there is nothing to rewrite.
  */
 export function rewriteReadOnlyDocumentInstruction<T extends { role: string; content: string }>(
   messages: T[],
-  runtime: 'cloud' | 'local'
+  runtime: 'cloud' | 'local',
+  capability: DocumentWriteCapabilityLike | null | undefined
 ): T[] {
-  const instruction =
-    runtime === 'cloud' ? DOCUMENT_WRITE_INSTRUCTION_CLOUD : DOCUMENT_WRITE_INSTRUCTION_LOCAL;
+  const instruction = documentWriteInstruction(capability, runtime);
   let lastUser = -1;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     if (messages[i].role === 'user') {
