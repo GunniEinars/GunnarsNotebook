@@ -407,10 +407,13 @@ type or a migration.
 ## 25. Exact commit(s)
 
 - **Baseline:** `bcc0afa` (3.78.1).
-- **This change:** one commit, `feat(atlas): 3.79.0 — visual evidence in
-  artifacts and professional publications` (see the commit hash in the session
-  log; the repository’s post-commit hook auto-pushes to the private remote, so
-  the commit is outward-facing — pushed state reported there).
+- **This change:** `7823a9d` — *"feat(atlas): visual evidence in artifacts and
+  professional publications (3.79.0)"* on `feature/atlas-pm-workflows`, 39 files
+  changed, +5,237/−80. The repository's post-commit hook auto-pushed it:
+  `origin/feature/atlas-pm-workflows` is at `7823a9d` (private remote).
+- One pre-existing untracked doc from the prior session
+  (`docs/ATLAS_3_77_REAL_PROJECT_STARTUP_AUDIT.md`) was deliberately left
+  untracked — not part of this change.
 
 ### Gate results at this commit
 
