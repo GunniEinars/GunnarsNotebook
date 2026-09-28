@@ -2,7 +2,7 @@
 
 **Reviewer role:** independent adversarial review of the builder's 3.78.1 hardening pass.
 **Baseline reviewed:** `4960428` (3.78.0) → `2ccb910` (builder implementation, 3.78.1) → `3ff4c45` (docs hash).
-**Review head:** the review fixes below, committed as `17e3208` (code) and `THE_REPORT_COMMIT (recorded in the follow-up docs commit)` (this report).
+**Review head:** the review fixes below, committed as `17e3208` (code) and `96d0e56` (this report).
 **Method:** read every changed production file and test; executed the real modules against the review's
 own attack list; read the real database (read-only, WAL included); ran the full unit suite, the Rust
 suite, eslint, `lint:ps1`, DeepSweep, four native harnesses against the release binary, and the LIVE
@@ -318,10 +318,10 @@ sentences, the envelope assertion, and three injection/extraction cases) — exe
 
 ## 19. Exact final commits
 
-- `__FIX_COMMIT__` — the three production fixes + the two test files.
-- `THE_REPORT_COMMIT (recorded in the follow-up docs commit)` — this report.
-- The **frozen 3.78.1 baseline candidate is `THE_REPORT_COMMIT (recorded in the follow-up docs commit)`** (head of
-  `feature/atlas-pm-workflows`; contains `__FIX_COMMIT__`).
+- `17e3208` — the three production fixes + the two test files.
+- `96d0e56` — this report.
+- The **frozen 3.78.1 baseline candidate is `96d0e56`** (head of
+  `feature/atlas-pm-workflows`; contains `17e3208`).
 
 ## 20. Final verdict
 
