@@ -220,8 +220,12 @@ export async function runVisualRead(
           // The page's OWN text is already native evidence; keep the visual
           // result as observation only — no duplicated paragraphs (§73/§74).
           page.modality = 'visual_observation';
-          if (page.quality === 'native_good') page.quality = 'native_good';
         } else {
+          // 3.77.1: remember what the page was BEFORE the visual read. A page
+          // that had no text at all may hand its content over to the visual
+          // transcription; a page whose text merely failed a quality signal
+          // keeps its own exact characters as well (see `nativeQuality`).
+          page.nativeQuality = page.quality;
           page.quality = 'visual_recovered';
           page.modality = outcome.hasVisibleText ? 'vision_transcription' : 'visual_observation';
         }

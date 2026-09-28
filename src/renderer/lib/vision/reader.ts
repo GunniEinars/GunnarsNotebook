@@ -343,13 +343,16 @@ async function attemptVision(imageBase64: string, prompt: string, model: string)
   }
 }
 
+/** Characters the repair window carries. The check must compare against the
+ *  slice the repair actually SAW, never the full raw. */
+const REPAIR_INPUT_CHARS = 8_000;
+
 /**
  * The repair may only REORGANISE: every token in the repaired result must exist
  * in the raw extraction it was given. A repair that re-reads the image and
  * produces new words introduces tokens that are not in the raw, and is refused
- * (§37: structure only, never content). The check is deliberately one-way —
- * dropped content is invisible to it — because it exists to stop ADDITION, the
- * direction that silently changes what the source is held to say.
+ * (§37: structure only, never content). This half stops ADDITION — the direction
+ * that changes what the source is held to say.
  */
 export function repairPreservesContent(raw: string, payload: VisionPayload): boolean {
   const haystack = raw.toLocaleLowerCase();
@@ -361,6 +364,59 @@ export function repairPreservesContent(raw: string, payload: VisionPayload): boo
   return true;
 }
 
+/**
+ * The OTHER direction (3.77.1): a repair may not silently DROP the page.
+ *
+ * 3.77.0 checked addition only and recorded the omission as a known limitation.
+ * Independent review measured what it lets through: a repair returning the first
+ * of two transcribed lines, a repair dropping two of three observations, a
+ * repair dropping `35 kN/m²`, `M20` and `Rev C`, and a repair deleting the word
+ * `NOT` from "The wall is NOT approved for demolition" were ALL accepted as
+ * content-preserving — and the page was then recorded `visual_recovered` and the
+ * document `complete`, so a partial reading was presented as a full one.
+ *
+ * The rule is deliberately about VOLUME, not about tokens. The raw that reaches
+ * a repair is an unparseable reply, so it legitimately carries some scaffolding
+ * the repair should drop ("Here is the transcription:", a stray key name): a
+ * token-exact rule would refuse honest repairs. A LARGE loss is what cannot be
+ * structural, so both an absolute floor and a share must be exceeded before the
+ * repair is refused. Fine-grained loss — one deleted negation, one dropped unit
+ * — is NOT detectable this way and is recorded as a limitation, not claimed.
+ */
+export const REPAIR_LOSS = {
+  /**
+   * Content characters that may vanish unconditionally. Sized from what a
+   * repair legitimately drops: the meta-prose an unparseable reply wraps its
+   * content in. Measured on real shapes — "Here is the text:" is 14 content
+   * characters, "Here is the transcription of the page in JSON form:" is 41,
+   * a near-miss key set ("transcription", "observations_list", "notes") is
+   * about 40. Sixty covers those and nothing substantive.
+   */
+  maxDroppedChars: 60,
+  /**
+   * …and above that floor, the share of the raw's content characters that must
+   * survive. This is what carries long pages, where a long preamble is still a
+   * small share of the page and a lost half never is.
+   */
+  minKeptShare: 0.75,
+} as const;
+
+/** Letters and digits only: whitespace, punctuation and JSON syntax are noise. */
+function contentCharCount(value: string): number {
+  return (String(value ?? '').match(/[\p{L}\p{N}]/gu) ?? []).length;
+}
+
+export function repairKeepsContent(rawSeen: string, payload: VisionPayload): boolean {
+  const before = contentCharCount(rawSeen);
+  if (before === 0) return true;
+  const after = contentCharCount(
+    [payload.text, ...payload.observations, ...payload.uncertain].join(' ')
+  );
+  const dropped = before - after;
+  if (dropped <= REPAIR_LOSS.maxDroppedChars) return true;
+  return after / before >= REPAIR_LOSS.minKeptShare;
+}
+
 async function parseWithOneRepair(raw: string, input: ReaderInput, model: string): Promise<ReaderOutcome> {
   const parsed = extractJsonObject(raw);
   const payload = parsed == null ? null : readVisionPayload(parsed);
@@ -370,13 +426,22 @@ async function parseWithOneRepair(raw: string, input: ReaderInput, model: string
   // repair carries the previous extraction as DATA and is told not to re-read
   // the image for new content; `repairPreservesContent` enforces what the
   // prompt only asks for.
+  // 3.77.1: the repair window is a bound on what the repair can SEE, so a raw
+  // extraction longer than it cannot be structured without loss. Refusing is the
+  // honest outcome — the page becomes unreadable, the document partial, and the
+  // user is told — where accepting would have presented ~8,000 characters of a
+  // longer page as the whole of it under a `complete` status (§12: never a
+  // silent truncation).
+  const rawSeen = raw.slice(0, REPAIR_INPUT_CHARS);
+  if (raw.length > REPAIR_INPUT_CHARS) {
+    throw new VisionOutputError(
+      'schema_failed',
+      'the visual output was too long to be restructured without dropping part of the page'
+    );
+  }
   let repairedRaw = '';
   try {
-    repairedRaw = await callVision(
-      input.imageBase64,
-      `${REPAIR_PROMPT}\n\n${raw.slice(0, 8_000)}`,
-      model
-    );
+    repairedRaw = await callVision(input.imageBase64, `${REPAIR_PROMPT}\n\n${rawSeen}`, model);
   } catch (error) {
     // The page cannot be handed on as evidence if its own extraction will not
     // structure; the caller marks the page unreadable with this reason.
@@ -390,6 +455,12 @@ async function parseWithOneRepair(raw: string, input: ReaderInput, model: string
   }
   if (!repairPreservesContent(raw, repairedPayload)) {
     throw new VisionOutputError('schema_failed', 'the repair changed the extraction content instead of only its structure');
+  }
+  if (!repairKeepsContent(rawSeen, repairedPayload)) {
+    throw new VisionOutputError(
+      'schema_failed',
+      'the repair dropped part of the extraction instead of only restructuring it'
+    );
   }
   const outcome = clampReaderPayload(repairedPayload);
   return { ...outcome, repaired: true };

@@ -6,12 +6,24 @@
  * rules that are stated here and asserted just-below / at / just-above in
  * `visionPageQuality.test.ts`.
  *
- * The three signals exist because each is a real failure shape:
+ * The four signals exist because each is a real failure shape:
  *  - too little text        → a page whose content is a scan
  *  - low alphabetic density → a text layer of symbols (corrupt/encoding loss)
  *  - replacement/control characters → the parser met bytes it could not map
+ *  - no word structure      → a `/Encoding` loss whose codes decode into
+ *                             plausible LETTERS with no spaces. 3.77.1: this
+ *                             signal (`maxTokenLen`, §5 of the contract) was
+ *                             missing, and it is the only one that sees that
+ *                             page — its alphabetic ratio is ~1.0, it has no
+ *                             replacement and no control characters, so every
+ *                             other rule passed it as clean and it never
+ *                             reached visual fallback. Measured on the real
+ *                             shapes: a no-space CID run scores ratio 0.97 and
+ *                             one 97-character token; a repeated-glyph run
+ *                             scores ratio 1.0 and one 58-character token.
  */
 
+import { VISUAL_LIMITS } from './types';
 import type { PageAssessment, PageQualityState, PageStatWire } from './types';
 
 export const QUALITY_THRESHOLDS = {
@@ -23,6 +35,22 @@ export const QUALITY_THRESHOLDS = {
   maxReplacementChars: 0,
   /** Any control character in the text means the layer is broken. */
   maxControlChars: 0,
+  /**
+   * The longest token a page may carry before it is read as having no word
+   * structure — but only together with `maxTokenShareOfPage`, because a long
+   * token on its own is ordinary: a URL in a footer, an email address or a
+   * drawing path can reach 55 characters on a perfectly good page. Measured
+   * against real shapes: the longest token on an Icelandic prose page is 16, on
+   * a magnskrá row 12, in a drawing title block 10; a corrupt no-space layer
+   * produces ONE token of 60-3,000 characters that IS the page.
+   */
+  maxTokenLen: 48,
+  /**
+   * …and that token must be at least this share of the page's characters. That
+   * is what makes the signal specific: a footer URL is 3% of a page, a
+   * structureless text layer is nearly all of it.
+   */
+  maxTokenShareOfPage: 0.5,
 } as const;
 
 /**
@@ -43,6 +71,16 @@ export function classifyPageStat(stat: PageStatWire | undefined): PageQualitySta
   if (alphaRatio < QUALITY_THRESHOLDS.minAlphaRatio) return 'native_suspicious';
   if ((Number(stat.replacementChars) || 0) > QUALITY_THRESHOLDS.maxReplacementChars) return 'native_suspicious';
   if ((Number(stat.controlChars) || 0) > QUALITY_THRESHOLDS.maxControlChars) return 'native_suspicious';
+  // No word structure: one token that IS the page. Absent on an older result
+  // shape, and absence is "no signal", never a failure.
+  const maxToken = Number(stat.maxTokenLen);
+  if (
+    Number.isFinite(maxToken) &&
+    maxToken >= QUALITY_THRESHOLDS.maxTokenLen &&
+    maxToken / chars >= QUALITY_THRESHOLDS.maxTokenShareOfPage
+  ) {
+    return 'native_suspicious';
+  }
   return 'native_good';
 }
 
@@ -93,7 +131,7 @@ export function pagesToRead(
     // A large, fully-native document with an explicit visual request: the app
     // cannot know WHICH page holds the diagram, so it inspects the first
     // bounded pages and says what it did (§110 tone; never silent).
-    for (const page of assessments.slice(0, Math.min(maxPages, 4))) {
+    for (const page of assessments.slice(0, Math.min(maxPages, VISUAL_LIMITS.intentPageLimit))) {
       chosen.add(page.pageNumber);
     }
   }

@@ -113,3 +113,68 @@ describe('pagesToRead — bounded, ordered, and never silent about the limit', (
     expect(pagesToRead(large, true, 12)).toEqual([1, 2, 3, 4]);
   });
 });
+
+// ════════════════════════════════════════════════════════════════════════════
+// 3.77.1 — `maxTokenLen`, the acceptance contract's §5 signal that the first
+// implementation shipped without.
+//
+// It closes a FALSE-GOOD class the other three signals cannot see: a
+// `/Encoding`-broken text layer whose codes decode into plausible LETTERS with
+// no word boundaries has ratio ~1.0, no replacement characters and no control
+// characters. Measured on the real shapes (independent review):
+//   no-space CID run        ratio 0.969  chars 97  longest token 97
+//   repeated-glyph run      ratio 1.000  chars 58  longest token 58
+// …both of which classified `native_good` in 3.77.0 and never reached the
+// visual reader.
+//
+// The signal is deliberately two-part, because a long token ALONE is ordinary.
+// Measured on realistic engineering pages: an Icelandic prose page's longest
+// token is 16, a magnskrá row's is 12, a drawing title block's is 10 — while a
+// footer URL can legitimately reach 55 characters on a perfectly good page.
+// ════════════════════════════════════════════════════════════════════════════
+
+describe('classifyPageStat — no word structure (3.77.1)', () => {
+  const withToken = (chars: number, maxTokenLen: number) =>
+    stat({ textChars: chars, alphaChars: Math.round(chars * 0.95), maxTokenLen });
+
+  it('the real corrupt shapes are suspicious', () => {
+    // A no-space CID run: 97 characters, all one token.
+    expect(classifyPageStat(withToken(97, 97))).toBe('native_suspicious');
+    // A repeated-glyph run: 58 characters, all one token.
+    expect(classifyPageStat(withToken(58, 58))).toBe('native_suspicious');
+    // A long corrupt run that is most of a bigger page.
+    expect(classifyPageStat(withToken(3_000, 2_600))).toBe('native_suspicious');
+  });
+
+  it('the token floor: just below is good, at is suspicious', () => {
+    // A page short enough that the SHARE is satisfied either way, so only the
+    // length floor can decide.
+    const chars = 60;
+    expect(classifyPageStat(withToken(chars, QUALITY_THRESHOLDS.maxTokenLen - 1))).toBe('native_good');
+    expect(classifyPageStat(withToken(chars, QUALITY_THRESHOLDS.maxTokenLen))).toBe('native_suspicious');
+  });
+
+  it('the share floor: a long token on a long page is ordinary content', () => {
+    // A 55-character footer URL on a 2,000-character page: 2.75% — good.
+    expect(classifyPageStat(withToken(2_000, 55))).toBe('native_good');
+    // Just below the share, and at it.
+    const chars = 200;
+    const below = Math.ceil(chars * QUALITY_THRESHOLDS.maxTokenShareOfPage) - 1;
+    expect(classifyPageStat(withToken(chars, below))).toBe('native_good');
+    expect(classifyPageStat(withToken(chars, below + 1))).toBe('native_suspicious');
+  });
+
+  it('a realistic Icelandic prose page is still good', () => {
+    // 171 characters, ratio 0.82, longest token 16 (measured).
+    expect(classifyPageStat(stat({ textChars: 171, alphaChars: 140, maxTokenLen: 16 }))).toBe('native_good');
+  });
+
+  it('an ABSENT stat is no signal, never a perfect score', () => {
+    // An older result shape carries no `maxTokenLen`; a page must not become
+    // suspicious for it, and must not become good because of a 0 either.
+    const legacy = stat({ textChars: 200, alphaChars: 160 });
+    expect('maxTokenLen' in legacy).toBe(false);
+    expect(classifyPageStat(legacy)).toBe('native_good');
+    expect(classifyPageStat(stat({ textChars: 200, alphaChars: 160, maxTokenLen: 0 }))).toBe('native_good');
+  });
+});

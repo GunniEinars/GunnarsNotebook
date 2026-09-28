@@ -96,6 +96,17 @@ pub struct PageStat {
     pub replacement_chars: i64,
     /// C0/C1 control characters (excluding tab/newline/CR) in the extracted text.
     pub control_chars: i64,
+    /// Longest run of non-whitespace characters on the page (3.77.1).
+    ///
+    /// The acceptance contract named this signal in §5 and the first
+    /// implementation shipped without it, which left a real FALSE-GOOD class
+    /// open: a `/Encoding`-broken text layer whose codes decode into plausible
+    /// letters with NO word boundaries has a high alphabetic ratio, no
+    /// replacement characters and no control characters, so every other signal
+    /// passed it as clean and the page never reached visual fallback. A page
+    /// with no word structure at all is the shape that catches it, and this is
+    /// the one number the renderer needs to say so.
+    pub max_token_len: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -323,7 +334,20 @@ fn image_dimensions(bytes: &[u8], label: &str) -> Option<(u32, u32)> {
                 }
                 let marker = bytes[m];
                 if (0xC0..=0xCF).contains(&marker) && marker != 0xC4 && marker != 0xC8 && marker != 0xCC {
-                    // SOF: length(2) precision(1) height(2) width(2)
+                    // SOF: length(2) precision(1) height(2) width(2).
+                    //
+                    // 3.77.1 -- the bound belongs on the index actually READ.
+                    // The loop's `i + 9 < len` guard is on `i`, not on `m`, and a
+                    // run of legal 0xFF fill bytes carries `m` far past `i`: a
+                    // crafted (or merely truncated) JPEG whose SOF marker lands in
+                    // the last bytes indexed past the end and PANICKED. Reproduced
+                    // by independent review with thirteen bytes -- FF D8, ten FF
+                    // fill bytes, C0 -- reachable from any email attachment named
+                    // `.jpg`. A panicking sync command never answers its IPC call,
+                    // so the read hung instead of refusing.
+                    if m + 7 >= bytes.len() {
+                        return None;
+                    }
                     let h = u16::from_be_bytes([bytes[m + 4], bytes[m + 5]]) as u32;
                     let w = u16::from_be_bytes([bytes[m + 6], bytes[m + 7]]) as u32;
                     return Some((w, h));
@@ -700,9 +724,10 @@ fn extract_pdf(bytes: &[u8]) -> ExtractionOutcome {
                         alpha_chars: 0,
                         replacement_chars: 0,
                         control_chars: 0,
+                        max_token_len: 0,
                     });
                 } else {
-                    let (alpha, replacement, control) = text_char_stats(text);
+                    let (alpha, replacement, control, max_token) = text_char_stats(text);
                     page_stats.push(PageStat {
                         page_number: idx as i64 + 1,
                         status: "text".to_string(),
@@ -710,6 +735,7 @@ fn extract_pdf(bytes: &[u8]) -> ExtractionOutcome {
                         alpha_chars: alpha,
                         replacement_chars: replacement,
                         control_chars: control,
+                        max_token_len: max_token,
                     });
                 }
                 if !text.is_empty() {
@@ -746,6 +772,7 @@ fn extract_pdf(bytes: &[u8]) -> ExtractionOutcome {
                     alpha_chars: 0,
                     replacement_chars: 0,
                     control_chars: 0,
+                    max_token_len: 0,
                 });
             }
         }
@@ -822,10 +849,12 @@ fn extract_pdf(bytes: &[u8]) -> ExtractionOutcome {
 /// the renderer's quality policy can tell a good page from a corrupt text layer
 /// (control characters, replacement characters, no alphabetic content) without
 /// guessing -- the same signals the `/Encoding`-loss class produces.
-fn text_char_stats(text: &str) -> (i64, i64, i64) {
+fn text_char_stats(text: &str) -> (i64, i64, i64, i64) {
     let mut alpha = 0i64;
     let mut replacement = 0i64;
     let mut control = 0i64;
+    let mut max_token = 0i64;
+    let mut token = 0i64;
     for c in text.chars() {
         if c.is_alphabetic() {
             alpha += 1;
@@ -837,8 +866,21 @@ fn text_char_stats(text: &str) -> (i64, i64, i64) {
         if (code < 0x20 && c != '\t' && c != '\n' && c != '\r') || (0x80..=0x9F).contains(&code) {
             control += 1;
         }
+        // The longest unbroken non-whitespace run: word structure, or its
+        // absence. Counted here so the renderer's policy owns the threshold.
+        if c.is_whitespace() {
+            if token > max_token {
+                max_token = token;
+            }
+            token = 0;
+        } else {
+            token += 1;
+        }
     }
-    (alpha, replacement, control)
+    if token > max_token {
+        max_token = token;
+    }
+    (alpha, replacement, control, max_token)
 }
 
 fn chunks_from_pages(pages: &[(i64, String)]) -> (Vec<AttachmentChunk>, bool) {
@@ -2261,6 +2303,92 @@ mod tests {
         let outcome = extract_attachment(&inside, "png");
         assert_eq!(outcome.status, "text_unavailable");
         assert!(outcome.image_ok);
+    }
+
+    /// 3.77.1 -- a malformed JPEG must be REFUSED, never panic the command.
+    ///
+    /// The header walk's loop bound was on `i` while the SOF read indexed `m`,
+    /// and a run of legal 0xFF fill bytes carries `m` past `i`. Thirteen bytes
+    /// -- FF D8, ten FF fill bytes, C0 -- indexed past the end. Reachable from
+    /// any email attachment named `.jpg`; the panicking sync command never
+    /// answered its IPC call, so the read hung rather than refusing. Every case
+    /// below panics against 3.77.0 (proved by reverting the `m + 7` guard).
+    #[test]
+    fn a_malformed_jpeg_header_is_refused_and_never_panics() {
+        let cases: Vec<Vec<u8>> = vec![
+            // SOF marker at the very end of a 0xFF fill run.
+            {
+                let mut b = vec![0xFFu8, 0xD8];
+                b.extend(std::iter::repeat(0xFF).take(10));
+                b.push(0xC0);
+                b
+            },
+            // A fill run that ends with SOF two bytes short of the dimensions.
+            {
+                let mut b = vec![0xFFu8, 0xD8];
+                b.extend(std::iter::repeat(0xFF).take(8));
+                b.extend_from_slice(&[0xC2, 0x00, 0x11, 0x08]);
+                b
+            },
+            // A longer run, SOF2, nothing after it at all.
+            {
+                let mut b = vec![0xFFu8, 0xD8, 0xFF];
+                b.extend(std::iter::repeat(0xFF).take(40));
+                b.push(0xC1);
+                b
+            },
+        ];
+        for (n, bytes) in cases.iter().enumerate() {
+            assert_eq!(
+                image_dimensions(bytes, "jpeg"),
+                None,
+                "case {n}: a truncated header has no dimensions"
+            );
+            let outcome = extract_attachment(bytes, "jpg");
+            assert_eq!(outcome.status, "failed", "case {n}: {:?}", outcome.reason);
+            assert_eq!(outcome.reason_code, "corrupt", "case {n}");
+            assert!(!outcome.image_ok, "case {n}: refused bytes are never handed on");
+        }
+        // A well-formed header still reads, so the guard is not a blanket refusal.
+        assert_eq!(image_dimensions(&build_jpeg_header(640, 480), "jpeg"), Some((640, 480)));
+    }
+
+    /// 3.77.1 -- `maxTokenLen`, the acceptance contract's §5 signal that the
+    /// first implementation shipped without.
+    ///
+    /// It is the only stat that separates a corrupt text layer with NO word
+    /// boundaries (a `/Encoding` loss whose codes decode into plausible letters)
+    /// from real prose: the alphabetic ratio, the replacement count and the
+    /// control count all pass such a page as clean.
+    #[test]
+    fn page_stats_report_the_longest_unbroken_token() {
+        let (_, _, _, prose) = text_char_stats("Burdarveggur i kjallara skal styrktur fyrir nidurrif.");
+        assert_eq!(prose, 12, "the longest real word on the page");
+        let (_, _, _, run) =
+            text_char_stats("BurdarvegguríkjallaraskalstyrkturfyrirnidurrifGolfthol35kNm2");
+        assert_eq!(run, 60, "a text layer with no word boundaries is one token");
+        let (_, _, _, none) = text_char_stats("   \n\t  ");
+        assert_eq!(none, 0);
+        let (_, _, _, trailing) = text_char_stats("ok haltuathugulega");
+        assert_eq!(trailing, 15, "a token that ends the page still counts");
+
+        // And it reaches the renderer, per page, from a real PDF.
+        let pdf = build_pdf_with_page_streams(&[
+            "BT /F1 12 Tf 72 720 Td (Golfthol og Krones vel a fyrstu sidu) Tj ET",
+            "BT /F1 12 Tf 72 720 Td (Golftholoferfimmogthrjatiukilonewtonapermetra) Tj ET",
+        ]);
+        let outcome = extract_attachment(&pdf, "pdf");
+        assert_eq!(outcome.page_stats.len(), 2);
+        assert!(
+            outcome.page_stats[0].max_token_len < 12,
+            "{:?}",
+            outcome.page_stats[0]
+        );
+        assert!(
+            outcome.page_stats[1].max_token_len >= 40,
+            "{:?}",
+            outcome.page_stats[1]
+        );
     }
 
     /// A minimal one-request HTTP stub: answers with `response_json` and keeps

@@ -322,17 +322,37 @@ const IS_NOUN_PARTICIPLE_ACTION = /\b(?:created|updated|changed|published|genera
 // skjalið" = "read the document" — an instruction to the user, not a claim),
 // and a plain document mention is excluded because reading an ARTIFACT
 // (`read_artifact`) is a different tool with no extraction status.
+// 3.77.1 — the VISUAL verbs belong here too.
+//
+// 3.77 gave `read_attachment` a second modality: a scanned page or a photo, read
+// by the vision reader. Its extraction status is `partial` or `text_unavailable`
+// far more often than a text document's — the backend can be down, a page can
+// exhaust the page or time budget, and a dense Icelandic page measured 240 s
+// against a 300 s per-call bound. The words a model uses about that source are
+// "I looked at the photo" / "Ég skoðaði myndina", which carried no read verb
+// here at all, so the one claim this guard exists to catch — a confident
+// completeness statement about a source that was NOT read — passed unflagged on
+// exactly the modality 3.77 introduced. Measured against `checkTurnClaim`:
+// "I looked at the whole photo and there is nothing on the wall" after a
+// `text_unavailable` visual read produced no verdict.
 const EN_READ_CLAIM = new RegExp(
-  `\\bI(?:'ve| have)?\\s+${EN_CLAIM_ADVERB}(?:read|reviewed|studied|went\\s+through|went\\s+over)\\b`,
+  `\\bI(?:'ve| have)?\\s+${EN_CLAIM_ADVERB}(?:read|reviewed|studied|examined|inspected|looked\\s+at|went\\s+through|went\\s+over)\\b`,
   'i'
 );
 
 const IS_READ_CLAIM =
-  /(?<!\p{L})(?:ég\s+)?(?:las|lásu|hef\s+lesið|hefur\s+lesið|höfum\s+lesið|var\s+að\s+lesa|fór\s+yfir|fóru\s+yfir)(?!\p{L})/iu;
+  /(?<!\p{L})(?:ég\s+)?(?:las|lásu|hef\s+lesið|hefur\s+lesið|höfum\s+lesið|var\s+að\s+lesa|fór\s+yfir|fóru\s+yfir|skoðaði|skoðuðum|hef\s+skoðað|hefur\s+skoðað|höfum\s+skoðað|var\s+að\s+skoða)(?!\p{L})/iu;
 
-/** The attachment itself — never "the document" or "skjalið" alone. */
+/**
+ * The source itself — never "the document" or "skjalið" alone (reading an
+ * ARTIFACT is a different tool with no extraction status).
+ *
+ * 3.77.1 adds the visual sources `read_attachment` now opens: a scanned page and
+ * an image. `mynd\p{L}*` covers mynd/myndina/myndinni/myndir and the compound
+ * ljósmynd; `skann\p{L}*`/`skönn\p{L}*` cover skannað/skönnuð/skönnunina.
+ */
 const READ_ATTACHMENT_OBJECT =
-  /(?<!\p{L})(?:viðheng\p{L}*|fylgiskjal\p{L}*|fylgiskjöl\p{L}*|meðfylgjandi)|\battachments?\b|\battached\s+(?:file|document|pdf|report)\b|\b(?:the\s+)?pdf\b/iu;
+  /(?<!\p{L})(?:viðheng\p{L}*|fylgiskjal\p{L}*|fylgiskjöl\p{L}*|meðfylgjandi|mynd\p{L}*|ljósmynd\p{L}*|skann\p{L}*|skönn\p{L}*)|\battachments?\b|\battached\s+(?:file|document|pdf|report|photo|image|drawing)\b|\b(?:the\s+)?pdf\b|\b(?:the\s+)?(?:photo|photograph|image|picture|scan|scanned\s+(?:page|report|document|drawing))\b/iu;
 
 /** Read IN FULL — the claim a `partial` extraction cannot support. */
 const READ_COMPLETE =

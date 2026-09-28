@@ -288,3 +288,92 @@ describe('the prompts carry the app-owned contract', () => {
     expect(prompt.length).toBeLessThan(6000); // the hint cannot flood the prompt
   });
 });
+
+// ════════════════════════════════════════════════════════════════════════════
+// 3.77.1 — the repair's OMISSION direction (independent review, REVIEW 17)
+//
+// 3.77.0 checked ADDITION only and recorded omission as a known limitation.
+// These are the cases that limitation let through, measured against the real
+// predicate: each was accepted as "content-preserving", the page was then
+// recorded `visual_recovered` and the document `complete`, so a partial reading
+// of a page was presented as a full one.
+//
+// Non-vacuity: every `REFUSED` case below passes `repairPreservesContent` (the
+// 3.77.0 check) and is caught only by `repairKeepsContent`, which is asserted
+// explicitly — so deleting the new predicate fails these tests and nothing else.
+// ════════════════════════════════════════════════════════════════════════════
+
+describe('a repair may not silently DROP the page (3.77.1)', () => {
+  const dense = [
+    'Burðarveggur í kjallara skal styrktur áður en niðurrif hefst. Allar lagnir og rafmagnsstigi skulu merktir og aftengdir fyrir niðurrif, og gryfja fyrir nýja vél skal mæld af landmælingamanni.',
+    'Gólfþol framleiðslugólfs er 35 kN/m2 og má ekki minnka. Styrking undir nýrri vél skal vera C30/37 og boltar M20. Sjá teikningu A-402 Rev C fyrir nákvæmar mælingar og útsetningu.',
+  ].join('\n');
+
+  it('half a dense transcription dropped is refused — and the OLD check accepted it', async () => {
+    const { repairKeepsContent, repairPreservesContent } = await load();
+    const payload = { text: dense.split('\n')[0], observations: [], uncertain: [] };
+    expect(repairPreservesContent(dense, payload)).toBe(true); // 3.77.0 said yes
+    expect(repairKeepsContent(dense, payload)).toBe(false); // 3.77.1 says no
+  });
+
+  it('most of a photo’s observations dropped is refused', async () => {
+    const { repairKeepsContent, repairPreservesContent } = await load();
+    const raw =
+      'Visible on the image: a cable tray fixed to the concrete wall at high level; a large diameter pipe crossing the opening in the block wall; a temporary propping frame under the steel beam; a yellow barrier around the floor penetration; a stack of formwork panels against the column.';
+    const payload = { text: '', observations: ['cable tray fixed to the concrete wall at high level'], uncertain: [] };
+    expect(repairPreservesContent(raw, payload)).toBe(true);
+    expect(repairKeepsContent(raw, payload)).toBe(false);
+  });
+
+  it('an honest repair that drops only its own meta-prose is still accepted', async () => {
+    const { repairKeepsContent } = await load();
+    const content =
+      'Burðarveggur í kjallara skal styrktur áður en niðurrif hefst. Gólfþol framleiðslugólfs er 35 kN/m2. Sjá teikningu A-402 Rev C. Boltar M20 og steypa C30/37 samkvæmt lýsingu.';
+    const raw = `Here is the transcription of the page in JSON form:\n${content}`;
+    expect(repairKeepsContent(raw, { text: content, observations: [], uncertain: [] })).toBe(true);
+    // …and so is a short page whose preamble is most of the reply.
+    expect(
+      repairKeepsContent('Here is the text:\nPipe DN100\nValve V-12', {
+        text: 'Pipe DN100\nValve V-12',
+        observations: [],
+        uncertain: [],
+      })
+    ).toBe(true);
+  });
+
+  it('the whole reader path reports a dropping repair as schema_failed, and calls the model exactly twice', async () => {
+    const { readVisualSource } = await load();
+    readMock
+      .mockResolvedValueOnce(dense) // unparseable prose: triggers the ONE repair
+      .mockResolvedValueOnce(json({ text: dense.split('\n')[0], observations: [], uncertain: [] }));
+    await expect(readVisualSource({ imageBase64: 'A', mode: 'transcribe' })).rejects.toMatchObject({
+      code: 'schema_failed',
+    });
+    expect(readMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('a raw extraction longer than the repair window is refused rather than truncated into a "complete" page', async () => {
+    const { readVisualSource } = await load();
+    // 9,000 characters of real content: the repair can only SEE 8,000, so a
+    // structured result cannot represent the page (§12: no silent truncation).
+    const long = 'Gólfþol framleiðslugólfs er 35 kN/m2 og má ekki minnka. '.repeat(170);
+    expect(long.length).toBeGreaterThan(8_000);
+    readMock.mockResolvedValueOnce(long);
+    await expect(readVisualSource({ imageBase64: 'A', mode: 'transcribe' })).rejects.toMatchObject({
+      code: 'schema_failed',
+    });
+    // No repair call was even spent on a page it could not restructure.
+    expect(readMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('LIMITATION, recorded not claimed: a single deleted word is NOT detectable structurally', async () => {
+    const { repairKeepsContent } = await load();
+    expect(
+      repairKeepsContent('The wall is NOT approved for demolition.', {
+        text: 'The wall is approved for demolition.',
+        observations: [],
+        uncertain: [],
+      })
+    ).toBe(true);
+  });
+});

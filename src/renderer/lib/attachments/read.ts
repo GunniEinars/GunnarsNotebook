@@ -194,25 +194,44 @@ export function composeReadStatus(native: NativeReadView, visual: VisualReadResu
  * Deterministic rules (§73–§75):
  *  - a native_good page keeps its own text; the visual pass contributes only
  *    observations for it (never a duplicate transcription);
- *  - a suspicious / image-only page that WAS recovered drops its degraded
- *    native text in favour of the visual transcription (the modality record
- *    and coverage line say the native layer existed and was corrupt);
+ *  - an IMAGE-ONLY page (no extractable text at all) that was recovered takes
+ *    its content from the visual transcription — there was nothing to keep;
+ *  - a page whose native text merely FAILED A QUALITY SIGNAL keeps its own
+ *    exact characters AND gains the visual transcription beside them, each
+ *    labelled with its modality (3.77.1).
+ *
+ *    The first implementation dropped the native text here too, and that is a
+ *    real loss of exact content: the alphabetic-density signal fires on
+ *    numeric-dense engineering pages — measured on realistic pages, a magnskrá
+ *    scores 0.19, a drawing title block 0.17 and a kostnaðaráætlun summary 0.26,
+ *    all far below the 0.35 floor — so a page of perfectly extracted figures had
+ *    them replaced by a 4B vision model's reading of the same page, and the
+ *    coverage line then told the model the text layer had been corrupt. Numbers
+ *    are exactly what this codebase never derives from a model. Keeping both is
+ *    also what `pageQuality.ts` always documented ("the two versions can be
+ *    compared rather than one silently replacing the other").
  *  - document order is preserved (native chunks are already in order; visual
  *    chunks carry their page number).
  */
 export function mergeVisualChunks(
   native: AttachmentChunkWire[],
   visual: VisualReadResult | null
-): { chunks: AttachmentChunkWire[]; replacedPages: number[] } {
+): { chunks: AttachmentChunkWire[]; replacedPages: number[]; supplementedPages: number[] } {
   const nativeChunks = (native ?? []).map((c) => ({
     ...c,
     modality: c.modality ?? 'native_text',
   }));
   if (!visual || visual.chunks.length === 0) {
-    return { chunks: reindex(nativeChunks), replacedPages: [] };
+    return { chunks: reindex(nativeChunks), replacedPages: [], supplementedPages: [] };
   }
-  const replaced = visual.pages
-    .filter((p) => p.quality === 'visual_recovered')
+  const recovered = visual.pages.filter((p) => p.quality === 'visual_recovered');
+  // Only a page that had NO native text hands its content over. A page whose
+  // text failed a quality signal keeps its own exact characters (3.77.1).
+  const replaced = recovered
+    .filter((p) => p.nativeQuality !== 'native_suspicious')
+    .map((p) => p.pageNumber);
+  const supplementedPages = recovered
+    .filter((p) => p.nativeQuality === 'native_suspicious')
     .map((p) => p.pageNumber);
   const replacedSet = new Set(replaced);
   const keptNative = nativeChunks.filter((c) => {
@@ -235,7 +254,7 @@ export function mergeVisualChunks(
     const bm = b.modality === 'native_text' ? 0 : b.modality === 'vision_transcription' ? 1 : 2;
     return am - bm;
   });
-  return { chunks: reindex(combined), replacedPages: replaced };
+  return { chunks: reindex(combined), replacedPages: replaced, supplementedPages };
 }
 
 function reindex(chunks: AttachmentChunkWire[]): AttachmentChunkWire[] {
@@ -250,14 +269,43 @@ export function describeCoverage(visual: VisualReadResult | null, format: string
   if (!visual || !visual.attempted || isVisualImageFormat(format)) return '';
   const byQuality = (q: string) =>
     visual.pages.filter((p) => p.quality === q).map((p) => p.pageNumber);
-  const recovered = byQuality('visual_recovered');
+  // 3.77.1: a recovered page that HAD native text is described differently from
+  // one that had none. Saying "corrupt text layer" about a numeric-dense page
+  // whose figures extracted perfectly is an app-authored false statement.
+  const recovered = visual.pages
+    .filter((p) => p.quality === 'visual_recovered' && p.nativeQuality !== 'native_suspicious')
+    .map((p) => p.pageNumber);
+  const supplemented = visual.pages
+    .filter((p) => p.quality === 'visual_recovered' && p.nativeQuality === 'native_suspicious')
+    .map((p) => p.pageNumber);
   const good = byQuality('native_good');
   const unreadable = visual.pages.filter((p) => p.quality === 'unreadable');
   const parts: string[] = [];
   if (good.length) parts.push(`pages ${rangeList(good)} read as native text`);
-  if (recovered.length) parts.push(`pages ${rangeList(recovered)} read visually (scanned or corrupt text layer)`);
+  if (recovered.length) parts.push(`pages ${rangeList(recovered)} read visually (no extractable text layer)`);
+  if (supplemented.length)
+    parts.push(
+      `pages ${rangeList(supplemented)} read BOTH ways - the file's own text and a visual transcription are both below, each labelled; where they disagree the file's own text is the exact extraction`
+    );
   if (unreadable.length) parts.push(`pages ${rangeList(unreadable.map((p) => p.pageNumber))} could not be read (${unreadable[0].reason ?? 'unreadable'})`);
   return parts.length ? `PAGES: ${parts.join('; ')}.` : '';
+}
+
+/**
+ * The header's character count, told truthfully when a visual pass contributed
+ * (3.77.1).
+ *
+ * The number Rust reports is the NATIVE extraction's, which for a scan is 0 —
+ * so the live acceptance produced the header `pdf, 1 page(s), 0 characters …
+ * STATUS: complete read`. Both halves were true and together they read as a
+ * contradiction. The two sources are named separately instead.
+ */
+export function charCountPhrase(nativeChars: number, visual: VisualReadResult | null): string {
+  const native = Math.max(0, Number(nativeChars) || 0);
+  const read = Math.max(0, Number(visual?.metrics?.chars) || 0);
+  if (read <= 0) return `${native} characters`;
+  if (native <= 0) return `${read} characters read visually`;
+  return `${native} characters of native text plus ${read} read visually`;
 }
 
 /** `[1,2,3,5]` → `1-3, 5`. */
@@ -365,8 +413,14 @@ export async function runReadAttachment(
             .map((c) => `"${enc(c.fileName, 120)}"`)
             .join(', ')}) - documents are read with a normal read request. Nothing was changed.`;
       } else if (args.visual === true) {
+        // 3.77.1: the project photo store is NOT a source this reader can open
+        // (it has no parent message, so it has no locator in the manifest
+        // vocabulary) — naming it here told the user a capability exists that
+        // does not. What the photo store DOES support is its own recorded
+        // analysis, which `list_photos` reads, so the honest answer points
+        // there instead of implying a visual read of a stored photo.
         whatSearched =
-          'No image attachments are on record for this project. Images come from project email read through Outlook, or from the project photo store.';
+          'No image attachments are on record for this project. An image I can LOOK at has to arrive as an attachment on project email read through Outlook. Photos in the project photo store are a separate record - I can report what is already noted against them, but I cannot open one and read it.';
       } else if (resolution.matchedExcludedImages?.length) {
         whatSearched =
           `That description matches an IMAGE attachment (${resolution.matchedExcludedImages
@@ -507,6 +561,11 @@ export async function runReadAttachment(
             alphaChars: Number(stat?.alphaChars ?? 0),
             replacementChars: Number(stat?.replacementChars ?? 0),
             controlChars: Number(stat?.controlChars ?? 0),
+            // 3.77.1: absent on an older result shape, and absence must read as
+            // "no signal" rather than 0 (which would be a perfect score).
+            ...(Number.isFinite(Number(stat?.maxTokenLen))
+              ? { maxTokenLen: Number(stat?.maxTokenLen) }
+              : {}),
           };
         })
         .filter((stat) => stat.pageNumber > 0)
@@ -605,20 +664,28 @@ export async function runReadAttachment(
     chunks: Array.isArray(result?.chunks) ? (result.chunks as AttachmentChunkWire[]) : [],
   };
   const finalStatus = composeReadStatus(native, visual);
-  const { chunks, replacedPages } = mergeVisualChunks(native.chunks, visual);
+  const { chunks, replacedPages, supplementedPages } = mergeVisualChunks(native.chunks, visual);
   const coverage = describeCoverage(visual, format);
   const visualWarnings = visual?.warnings ?? [];
   const warnings = [...visualAdjustedWarnings(nativeWarnings, visual), ...visualWarnings];
   if (replacedPages.length > 0) {
     warnings.push(
-      `page(s) ${rangeList(replacedPages)}: the document's own text layer was corrupt or missing; the visual transcription is used`
+      `page(s) ${rangeList(replacedPages)}: the document had no extractable text layer; the visual transcription is used`
+    );
+  }
+  if (supplementedPages.length > 0) {
+    warnings.push(
+      `page(s) ${rangeList(supplementedPages)}: the document's own text failed a quality check, so BOTH it and a visual transcription are shown - the file's own text is the exact extraction`
     );
   }
 
   const mediaLabel = isVisualImageFormat(format) ? 'VISUAL READ' : 'READ';
   const header =
     `${mediaLabel}: "${enc(fileName, 160)}" - ${format || 'file'}` +
-    `${pageCount > 0 ? `, ${pageCount} page(s)` : ''}, ${Number(result?.textChars ?? 0)} characters - ${parent}.\n` +
+    `${pageCount > 0 ? `, ${pageCount} page(s)` : ''}, ${charCountPhrase(
+      Number(result?.textChars ?? 0),
+      visual
+    )} - ${parent}.\n` +
     `STATUS: ${
       finalStatus === 'complete' ? 'complete read' : finalStatus === 'partial' ? 'PARTIAL read' : 'no usable content'
     }. ` +

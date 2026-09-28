@@ -338,3 +338,66 @@ describe('images — one source, observe mode, observations preserved as data', 
     expect(result.status).toBe('complete');
   });
 });
+
+// ════════════════════════════════════════════════════════════════════════════
+// 3.77.1 — a legitimately BLANK page produces no evidence at all.
+//
+// `blank-page.png` was generated into the corpus with `expectEmptyOrUnreadable:
+// true` and the builder report lists it among the test fixtures, but no test or
+// harness ever exercised it — so the "no invented text" property for a blank
+// scan was stated and unproven. It holds; this pins it.
+// ════════════════════════════════════════════════════════════════════════════
+
+describe('a blank page is read and reports nothing — never invented content', () => {
+  const blankRead = async () => ({
+    text: '',
+    observations: [],
+    uncertain: [],
+    hasVisibleText: false,
+    rawChars: 0,
+    repaired: false,
+  });
+
+  it('a blank scanned page yields zero chunks and is still counted as read', async () => {
+    const result = await runVisualRead(
+      { kind: 'pdf', contentBase64: 'AA', fileName: 'scan.pdf', pageCount: 1, pageStats: [empty(1)], visualIntent: false },
+      {
+        probe: async () => valid,
+        renderPages: async (_b, pages) => ({ pages: pages.map((p) => ({ pageNumber: p, imageBase64: 'IMG', width: 10, height: 10 })), failures: [] }),
+        read: blankRead,
+      }
+    );
+    expect(result.chunks).toEqual([]);
+    expect(result.metrics.pagesRead).toBe(1);
+    expect(result.metrics.observations).toBe(0);
+    expect(result.status).toBe('complete');
+    expect(result.pages[0].quality).toBe('visual_recovered');
+    // The distinction that matters: `read and empty` is not `failed`.
+    expect(result.pages[0].reason).toBeUndefined();
+    expect(result.metrics.pagesFailed).toBe(0);
+  });
+
+  it('a blank IMAGE is distinguished from an unreadable one', async () => {
+    const blank = await runVisualRead(
+      { kind: 'image', contentBase64: 'AA', fileName: 'blank-page.png', visualIntent: true },
+      { probe: async () => valid, normalizeImage: async () => ({ imageBase64: 'IMG', width: 10, height: 10 }), read: blankRead }
+    );
+    expect(blank.chunks).toEqual([]);
+    expect(blank.status).toBe('complete');
+    expect(blank.metrics.pagesFailed).toBe(0);
+
+    const broken = await runVisualRead(
+      { kind: 'image', contentBase64: 'AA', fileName: 'broken.png', visualIntent: true },
+      {
+        probe: async () => valid,
+        normalizeImage: async () => {
+          throw new Error('decode failed');
+        },
+        read: blankRead,
+      }
+    );
+    expect(broken.status).toBe('text_unavailable');
+    expect(broken.reasonCode).toBe('render_failed');
+    expect(broken.pages[0].quality).toBe('unreadable');
+  });
+});

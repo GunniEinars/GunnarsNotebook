@@ -38,6 +38,12 @@ export interface PageStatWire {
   alphaChars: number;
   replacementChars: number;
   controlChars: number;
+  /**
+   * Longest unbroken non-whitespace run on the page (§5 of the acceptance
+   * contract; added in 3.77.1, absent from the first implementation). Absent on
+   * an older result shape, which the policy treats as "no signal".
+   */
+  maxTokenLen?: number;
 }
 
 /** One page's final assessment for this operation. */
@@ -47,6 +53,17 @@ export interface PageAssessment {
   /** App-owned reason code when the page was not recovered. */
   reason?: string;
   modality?: VisualModality;
+  /**
+   * The classification BEFORE the visual pass ran (3.77.1).
+   *
+   * It is what separates "this page had NO text" from "this page had text that
+   * failed a quality signal": the first may have its native chunks replaced by
+   * the visual transcription, the second must NOT — its own words are the
+   * parser's exact characters, and a numeric-dense engineering page (a
+   * magnskrá, a title block, a kostnaðaráætlun summary) legitimately fails the
+   * alphabetic-density signal while carrying the figures that matter most.
+   */
+  nativeQuality?: PageQualityState;
 }
 
 /** One derived chunk produced by visual reading. */
@@ -111,7 +128,9 @@ export const VISUAL_LIMITS = {
   /** PDF render target, DPI (72 pt/inch → scale = dpi / 72). */
   renderTargetDpi: 150,
   /** Explicit visual intent on a large document inspects at most this many
-   *  otherwise-good pages (the named section is not known to the app). */
+   *  otherwise-good pages (the named section is not known to the app).
+   *  Read by `pagesToRead`; 3.77.0 hard-coded the 4 there and left this
+   *  constant unreferenced, so editing it changed nothing. */
   intentPageLimit: 4,
   /** Transcript per page, characters (clamped at line boundaries). */
   maxTranscriptionChars: 12_000,
@@ -126,9 +145,16 @@ export const VISUAL_LIMITS = {
   /**
    * Reader call timeout. MEASURED on the target machine (CPU, no GPU):
    * qwen3-vl:4b-instruct transcribes a full A4 fixture page in ~178 s with
-   * `think: false`; a 180 s cap cut the same page off mid-transcription. The
-   * bound is per CALL and still finite — a dense page cannot run forever, and
-   * `maxOperationMs` bounds the whole operation.
+   * `think: false` (independent review measured 240 s on a dense Icelandic
+   * page, 172 s on a drawing, 101 s on a photo); a 180 s cap cut a page off
+   * mid-transcription. The bound is per CALL and still finite — a dense page
+   * cannot run forever, and `maxOperationMs` bounds the whole operation.
+   *
+   * DOCUMENTATION, NOT CONFIGURATION. The transport is the Rust `vision_read`
+   * command and the socket timeout is `ollama_client::get_http_client()`'s
+   * 300 s — changing the number here changes nothing. It is kept because the
+   * measurement belongs beside the other bounds; change the Rust client if the
+   * real bound must move, and change both together.
    */
   visionTimeoutMs: 300_000,
   /**
@@ -137,7 +163,8 @@ export const VISUAL_LIMITS = {
    * and the document is partial — deferred honestly, never silently.
    */
   maxOperationMs: 600_000,
-  /** Health-probe timeout. */
+  /** Health-probe timeout — also DOCUMENTATION: the probe is
+   *  `vision_backend_info`, which builds its own 4 s client in Rust. */
   probeTimeoutMs: 4_000,
 } as const;
 
