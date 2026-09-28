@@ -55,6 +55,7 @@ import {
   type ArtifactRenderModel,
   type RenderSection,
 } from './renderModel';
+import { visualPresentationDataUrl } from './visualEvidence';
 
 const NAVY = '2E4F6E';
 const GREY = '64748B';
@@ -193,6 +194,52 @@ export function nextDocumentRevision(publications: unknown[]): string {
 const HEADING_FOR_LEVEL = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3];
 const HEADING_SIZE = [28, 24, 22];
 
+/** The presentation image a visual block embeds, or null when it cannot be
+ * embedded. `publishArtifact` refuses before this is called; the null branch is
+ * a belt-and-braces marker so a future caller can never silently drop evidence. */
+function visualImageBytes(model: ArtifactRenderModel, blockId: string): {
+  bytes: Uint8Array;
+  type: 'png' | 'jpg';
+  width: number;
+  height: number;
+} | null {
+  const state = model.visuals?.get(blockId);
+  if (!state || state.kind !== 'ok') return null;
+  const dataUrl = visualPresentationDataUrl(state.resolution);
+  const presentation = state.resolution.presentation;
+  if (!dataUrl || !presentation?.base64) return null;
+  try {
+    const binary = atob(presentation.base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    // `docx`'s ImageRun names JPEG "jpg"; the resolver's presentation format
+    // label stays "jpeg" for the data URL and the app's own vocabulary.
+    return {
+      bytes,
+      type: presentation.format === 'png' ? 'png' : 'jpg',
+      width: presentation.width,
+      height: presentation.height,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The DOCX size of one embedded image: fit inside the A4 text column
+ * (17 cm ≈ 642 px at 96 dpi) and a page-height bound, aspect ratio preserved.
+ * Deterministic; the model never lays out pages.
+ */
+const VISUAL_MAX_WIDTH_PX = 500;
+const VISUAL_MAX_HEIGHT_PX = 600;
+
+function visualDisplaySize(width: number, height: number): { width: number; height: number } {
+  const w = Math.max(1, width);
+  const h = Math.max(1, height);
+  const scale = Math.min(1, VISUAL_MAX_WIDTH_PX / w, VISUAL_MAX_HEIGHT_PX / h);
+  return { width: Math.round(w * scale), height: Math.round(h * scale) };
+}
+
 function blockParagraphs(
   block: ArtifactBlock,
   model: ArtifactRenderModel,
@@ -320,6 +367,51 @@ function blockParagraphs(
           ],
         }),
       ];
+    case 'visual_evidence': {
+      // The image itself, then its label/caption. The renderer owns format,
+      // size, aspect ratio and margins; the model owns nothing here.
+      const is = model.language === 'is';
+      const image = visualImageBytes(model, block.id);
+      const label = String(block.viewLabel ?? '').trim();
+      const caption = String(block.caption ?? '').trim();
+      const labelLine = [label, caption !== label ? caption : ''].filter(Boolean).join(' — ');
+      if (!image) {
+        // Reachable only if a caller skips the publish-time refusal — the
+        // marker keeps a missing image VISIBLE instead of silently absent.
+        return [
+          new Paragraph({
+            spacing: { after: 100 },
+            children: [run(is ? 'Myndin er ekki tiltæk í þessu skjali.' : 'The image is not available in this document.', { italics: true, color: GREY })],
+          }),
+        ];
+      }
+      const size = visualDisplaySize(image.width, image.height);
+      return [
+        new Paragraph({
+          spacing: { before: 100, after: 40 },
+          keepNext: true,
+          keepLines: true,
+          alignment: AlignmentType.CENTER,
+          children: [
+            new ImageRun({
+              data: image.bytes,
+              transformation: { width: size.width, height: size.height },
+              type: image.type,
+            }),
+          ],
+        }),
+        ...(labelLine
+          ? [
+              new Paragraph({
+                spacing: { after: 160 },
+                keepLines: true,
+                alignment: AlignmentType.CENTER,
+                children: [run(labelLine, { color: GREY, size: 18, italics: true })],
+              }),
+            ]
+          : [new Paragraph({ spacing: { after: 160 }, children: [] })]),
+      ];
+    }
     default:
       return [];
   }
@@ -574,6 +666,28 @@ export async function publishArtifact(input: PublishInput): Promise<PublishOutco
     language,
     documentRevision,
   });
+
+  // 3.79.0 — image evidence is part of the record. If any visual block cannot
+  // be embedded (missing, changed, foreign project), the formal document is
+  // REFUSED before anything is rendered: for contractor-facing evidence a
+  // silently incomplete publication is worse than no publication at all. This
+  // is the acceptance contract's chosen policy (§10), proved by test.
+  const blockedVisual = [...(model.visuals ?? new Map<string, never>())].find(([, state]) => state.kind !== 'ok');
+  if (blockedVisual) {
+    const state = blockedVisual[1];
+    const reason =
+      state.kind === 'unavailable'
+        ? state.reason
+        : is
+          ? 'innihald myndarinnar hefur breyst síðan þessi útgáfa var gerð'
+          : 'the source image has changed since this revision recorded it';
+    return {
+      ok: false,
+      message: is
+        ? `Útgáfa stöðvuð: ekki er hægt að setja myndgögn úr þessu skjali inn í formlega skjalið (${reason}). Nothing was changed.`
+        : `Publication stopped: image evidence in this document cannot be embedded (${reason}). Nothing was changed.`,
+    };
+  }
 
   // 1. Bytes — nothing is written if rendering fails.
   let bytes: Uint8Array;

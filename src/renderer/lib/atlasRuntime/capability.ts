@@ -32,6 +32,7 @@
 
 import { classifyTurn, isPastActionQuestion, type RegisterId, type TurnIntent } from './intent';
 import type { ArtifactTypeId } from '../artifacts/blocks';
+import { renderVisualInclusionLine, visualInclusionPolicy, type VisualInclusionPolicy } from '../artifacts/visualInclusion';
 import type { EnvelopeCapabilityHint } from './writeEnvelope';
 
 /**
@@ -117,6 +118,13 @@ export interface CapabilityDecision {
    */
   documentOps?: DocumentOp[];
   canonicalAsks?: RegisterId[];
+  /**
+   * 3.79.0 — whether this document turn should include its source images as
+   * visual evidence: explicitly asked, explicitly forbidden, permitted only by
+   * the photo-derived work-product vocabulary, or not at all. A negative always
+   * wins and always narrows.
+   */
+  visualInclusion?: VisualInclusionPolicy;
   /**
    * Phase 4: the message refers to a file attached to an email. It does NOT
    * change the capability — it adds one instruction naming `read_attachment`
@@ -476,6 +484,7 @@ export function routeCapability(
     ...withAttachment,
     documentOps: documentOpsFor(withAttachment.target, text, surface),
     canonicalAsks: explicitCanonicalAsks(text),
+    visualInclusion: visualInclusionPolicy(text),
   };
 }
 
@@ -813,6 +822,15 @@ export function renderCapabilityForPrompt(
     );
     return lines.join(' ');
   }
+  const visualPolicy = decision.visualInclusion ?? 'none';
+  const visualShapeLine =
+    visualPolicy === 'explicit_include' || visualPolicy === 'implicit'
+      ? // The image block is described ONLY when this turn may use it. An
+        // ordinary report is not nudged toward photographs merely because an
+        // image was available — that is the bounded-implicit rule.
+        'A source IMAGE from the context (marked [image]) can be embedded with visual_evidence ' +
+        '{sourceType:"source", sourceId, caption?, viewLabel?} — only with a sourceId you were shown.'
+      : '';
   switch (decision.target) {
     case 'create_artifact':
       lines.push(
@@ -827,7 +845,9 @@ export function renderCapabilityForPrompt(
         'heading {level:1|2|3,text}; paragraph {text}; bullet_list / numbered_list {items:[{text}]};',
         'checklist {items:[{text,checked}]}; table {columns:[...], rows:[{cells:[...]}]} — every row exactly as many',
         'cells as there are columns; callout {tone,text}; divider; and entity_reference {entityType,entityId} for a',
-        'project row you were shown. Do not wrap a table in prose and do not invent block types.'
+        'project row you were shown.',
+        ...(visualShapeLine ? [visualShapeLine] : []),
+        'Do not wrap a table in prose and do not invent block types.'
       );
       break;
     case 'edit_artifact':
@@ -858,6 +878,13 @@ export function renderCapabilityForPrompt(
       break;
     default:
       break;
+  }
+  // 3.79.0 — visual evidence vocabulary, appended for every document turn so a
+  // create, an edit and a review all hear the same rule about images. An empty
+  // line (policy `none`) adds nothing.
+  if (DOCUMENT_TARGETS.has(decision.target)) {
+    const visualLine = renderVisualInclusionLine(decision.visualInclusion ?? 'none');
+    if (visualLine) lines.push(visualLine);
   }
   return lines.join(' ');
 }

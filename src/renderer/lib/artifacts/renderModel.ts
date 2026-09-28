@@ -26,6 +26,7 @@
 import type { ArtifactPublication, ArtifactRevision, ArtifactSummary } from '../bindings';
 import { type ArtifactBlock, blocksToPlainText } from './blocks';
 import type { SourceManifestEntry } from './service';
+import { resolveVisualSource, visualEvidenceState, visualPresentationDataUrl, type VisualEvidenceState } from './visualEvidence';
 import { tauriAdapter } from '../tauriAdapter';
 import { formatDate } from '../dateFormat';
 
@@ -67,6 +68,13 @@ export interface ArtifactRenderModel {
   entityLabels: Map<string, string>;
   /** Every link's resolution — including `missing` / `other-project`. */
   references?: Map<string, ReferenceResolution>;
+  /**
+   * Every `visual_evidence` block's resolution, keyed by block id — the
+   * canonical resolver's verified bytes (bounded presentation) or an honest
+   * unavailable/changed state. Filled by `buildRenderModel`; empty for a
+   * document with no visual blocks.
+   */
+  visuals?: Map<string, VisualEvidenceState>;
   sourceManifest: SourceManifestEntry[];
   /** Metadata the document would normally carry but the project lacks. */
   missing: string[];
@@ -203,12 +211,38 @@ function belongsTo(entityType: string, row: any, projectId: string): boolean {
     const projects = Array.isArray(row.projects) ? row.projects : [];
     return projects.length === 0 || projects.includes(projectId);
   }
-  if (entityType === 'source') return true; // documents belong to notebooks, not projects
+  // NOTE (3.79.0): `source` no longer passes here — a Notebook document's
+  // ownership lives on its KNOWLEDGE BASE, and `resolveSourceDocument` proves
+  // that link against the artifact's project. This function stays for the
+  // register rows whose own `projectId` is the owner.
   const owner = row.projectId ?? row.project_id;
   return !owner || owner === projectId;
 }
 
+/**
+ * Resolve a Notebook document against the artifact's project (3.79.0).
+ *
+ * Before this, `belongsTo('source')` returned `true` unconditionally: a source
+ * from ANOTHER project's notebook resolved its name inside any artifact, and a
+ * source from an unlinked (global) notebook resolved everywhere. The canonical
+ * answer is the document's knowledge base and the projects it is linked to —
+ * asked in Rust (`knowledgebase_document_scope`), not re-derived here.
+ */
+async function resolveSourceDocument(id: string, projectId: string): Promise<ReferenceResolution> {
+  let scope: { found?: boolean; name?: string; projectIds?: string[] } | null = null;
+  try {
+    scope = await tauriAdapter.invoke<any>('knowledgebase_document_scope', { docId: id });
+  } catch {
+    scope = null;
+  }
+  if (!scope?.found) return { status: 'missing', label: '' };
+  const projects = Array.isArray(scope.projectIds) ? scope.projectIds : [];
+  if (projectId && !projects.includes(projectId)) return { status: 'other-project', label: '' };
+  return { status: 'ok', label: String(scope.name ?? '').trim() };
+}
+
 async function resolveOne(entityType: string, id: string, projectId: string): Promise<ReferenceResolution> {
+  if (entityType === 'source') return resolveSourceDocument(id, projectId);
   const reader = ENTITY_READERS[entityType];
   if (!reader) return { status: 'missing', label: '' };
   let row: any = null;
@@ -244,6 +278,12 @@ export async function resolveReferences(
     } else if (block.type === 'source_reference') {
       const key = referenceKey('source', block.sourceType, block.sourceId);
       if (!wanted.has(key) && wanted.size < cap) wanted.set(key, { type: block.sourceType, id: block.sourceId });
+    } else if (block.type === 'visual_evidence') {
+      // Image evidence resolves through the SAME source-scope contract — a
+      // foreign-project image is `other-project`, an unlinked notebook's is
+      // `missing`, and neither prints its id.
+      const key = referenceKey('source', 'source', block.sourceId);
+      if (!wanted.has(key) && wanted.size < cap) wanted.set(key, { type: 'source', id: block.sourceId });
     }
   }
   const out = new Map<string, ReferenceResolution>();
@@ -306,6 +346,27 @@ export interface RenderInput {
   documentRevision?: string;
 }
 
+/**
+ * Resolve every visual block's canonical bytes, bounded.
+ *
+ * One resolver call per block (hard cap 30) — a document with more image
+ * evidence than that is a design review's problem, not a renderer's. A failed
+ * resolution is an honest `unavailable`, never an excuse to skip the block.
+ */
+export async function resolveVisualBlocks(
+  blocks: ArtifactBlock[],
+  projectId: string,
+  cap = 30
+): Promise<Map<string, VisualEvidenceState>> {
+  const out = new Map<string, VisualEvidenceState>();
+  const visualBlocks = blocks.filter((b): b is Extract<ArtifactBlock, { type: 'visual_evidence' }> => b.type === 'visual_evidence');
+  for (const block of visualBlocks.slice(0, cap)) {
+    const resolution = await resolveVisualSource(block.sourceId, projectId, true);
+    out.set(block.id, visualEvidenceState(block, resolution));
+  }
+  return out;
+}
+
 export async function buildRenderModel(input: RenderInput): Promise<ArtifactRenderModel> {
   const language = input.language ?? 'is';
   const references = await resolveReferences(input.blocks, input.summary.projectId);
@@ -316,6 +377,7 @@ export async function buildRenderModel(input: RenderInput): Promise<ArtifactRend
   const sourceManifest = Array.isArray(input.revision.sourceManifest)
     ? (input.revision.sourceManifest as unknown as SourceManifestEntry[])
     : [];
+  const visuals = await resolveVisualBlocks(input.blocks, input.summary.projectId);
 
   return {
     title: input.summary.title,
@@ -333,6 +395,7 @@ export async function buildRenderModel(input: RenderInput): Promise<ArtifactRend
     sections: sectionsOf(input.blocks),
     entityLabels,
     references,
+    visuals,
     sourceManifest,
     missing,
   };
@@ -461,6 +524,35 @@ function renderBlockHtml(block: ArtifactBlock, model: ArtifactRenderModel): stri
       return `<p class="ref">→ ${esc(linkLabel(block, model))}${block.note ? ` — ${esc(block.note)}` : ''}</p>`;
     case 'source_reference':
       return `<p class="ref">↳ ${esc(linkLabel(block, model))}${block.note ? ` — ${esc(block.note)}` : ''}</p>`;
+    case 'visual_evidence': {
+      const is = model.language === 'is';
+      const state = model.visuals?.get(block.id);
+      const label = String(block.viewLabel ?? '').trim();
+      const caption = String(block.caption ?? '').trim();
+      const labelLine = [label, caption !== label ? caption : ''].filter(Boolean).join(' — ');
+      const captionHtml = labelLine ? `<figcaption>${escLines(labelLine)}</figcaption>` : '';
+      if (!state || state.kind === 'unavailable') {
+        // An unavailable image states so — it never vanishes into a gap that
+        // reads as "nothing to show" and never shows a different picture.
+        return `<figure class="visual-evidence unavailable"><div class="marker">${esc(
+          is ? 'Myndin er ekki tiltæk í þessu skjali' : 'The image is not available in this document'
+        )}</div>${captionHtml}</figure>`;
+      }
+      if (state.kind === 'changed') {
+        return `<figure class="visual-evidence unavailable"><div class="marker">${esc(
+          is
+            ? 'Myndinnihald hefur breyst síðan þessi útgáfa var gerð — ekki sýnt hér'
+            : 'The source image has changed since this revision — not shown here'
+        )}</div>${captionHtml}</figure>`;
+      }
+      const src = visualPresentationDataUrl(state.resolution);
+      if (!src) {
+        return `<figure class="visual-evidence unavailable"><div class="marker">${esc(
+          is ? 'Myndin er ekki tiltæk í þessu skjali' : 'The image is not available in this document'
+        )}</div>${captionHtml}</figure>`;
+      }
+      return `<figure class="visual-evidence"><img src="${src}" alt="${esc(labelLine || (is ? 'Myndgögn' : 'Visual evidence'))}"/>${captionHtml}</figure>`;
+    }
     default:
       return '';
   }
@@ -540,6 +632,11 @@ export function renderVerkisHtml(model: ArtifactRenderModel, logoDataUrl?: strin
   .callout.warning { border-left-color: #d97706; background: #fffbeb; }
   .callout.attention { border-left-color: ${RED}; background: #fef2f2; }
   .ref { color: ${NAVY}; font-size: 9.5pt; margin: 2px 0 8px; }
+  figure.visual-evidence { margin: 8px 0 14px; break-inside: avoid; }
+  figure.visual-evidence img { max-width: 100%; max-height: 90mm; }
+  figure.visual-evidence figcaption { font-size: 9pt; color: #475569; margin-top: 3px; }
+  figure.visual-evidence.unavailable { border: 1px dashed #cbd5e1; padding: 10px; }
+  figure.visual-evidence .marker { color: #64748b; font-style: italic; font-size: 9.5pt; }
   hr { border: none; border-top: 1px solid #e2e8f0; margin: 12px 0; }
   .muted { color: #94a3b8; }
   @media print { .section { page-break-inside: avoid; } h2 { page-break-after: avoid; } }

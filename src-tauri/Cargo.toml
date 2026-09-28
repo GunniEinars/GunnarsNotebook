@@ -1,6 +1,6 @@
 [package]
 name = "gunnars-notebook"
-version = "3.78.1"
+version = "3.79.0"
 edition = "2021"
 
 [build-dependencies]
@@ -43,8 +43,15 @@ tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
 open = "5.3.3"
 
-# Image resizing for vision model (CPU-efficient inference needs smaller images)
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# Image resizing for vision model (CPU-efficient inference needs smaller images).
+# 3.79.0 — the decoders the Notebook image pipeline actually accepts: a visual
+# source of any supported format must be verifiably decoded (magic bytes, bounds,
+# presentation derivative) before it can be embedded as artifact evidence.
+# TIFF decoding is NOT enabled: this environment's crates.io index cannot resolve
+# the `tiff` version image 0.25.10 requires, and the phase does not gamble the
+# build on an index refresh. TIFF sources resolve as `unsupported_format` — an
+# honest refusal, recorded as a limitation in the 3.79.0 builder report.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp"] }
 
 # PDF text extraction
 lopdf = "0.34"

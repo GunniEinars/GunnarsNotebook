@@ -31,6 +31,8 @@
 export interface DocumentWriteCapabilityLike {
   target?: string;
   tasksFromDocument?: boolean;
+  /** 3.79.0 — the image-inclusion decision for this turn. */
+  visualInclusion?: string;
 }
 
 /**
@@ -108,6 +110,32 @@ export const DOCUMENT_WRITE_INSTRUCTION_LOCAL =
   'plainly that creating or changing the document needs the cloud model (Settings → AI), and do ' +
   'not claim any document exists. If the user wants the analysis as prose instead, give it.';
 
+/**
+ * 3.79.0 — the image-inclusion clause, appended to whichever create/edit
+ * instruction this turn uses.
+ *
+ * Reported live: with the two survey photographs selected and the request
+ * saying "Include the photographs as visual evidence in the Work Product", the
+ * model created the document and wrote the images' NAMES into prose — no
+ * `visual_evidence` block at all. The capability line carried the rule, but the
+ * create instruction is the sentence the model acts on, so the inclusion
+ * decision travels WITH it, naming the exact block shape and pointing at the
+ * canonical-id list appended to the same message.
+ *
+ * The negative direction narrows and only narrows.
+ */
+export const VISUAL_INCLUDE_CLAUSE =
+  '\n\nTHE REQUEST ASKS FOR THE SOURCE IMAGES IN THE DOCUMENT: for each image source listed under ' +
+  '"NOTEBOOK SOURCES THIS REQUEST WAS BUILT FROM" (if that list is absent, for each image document in ' +
+  'the content above), add a `visual_evidence` block next to the section that relies on it — ' +
+  '{"id":"<short unique id>","type":"visual_evidence","sourceType":"source","sourceId":"<the listed ' +
+  'sourceId, exactly as written>","caption":"<what the photograph shows>","viewLabel":"<short side/area label>"}. ' +
+  'Every image the request covers gets its own block. Never put a file name, path or URL in sourceId.';
+
+export const VISUAL_EXCLUDE_CLAUSE =
+  '\n\nThe request asks for a TEXT-ONLY document: do NOT add `visual_evidence` blocks, whatever sources ' +
+  'are available.';
+
 /** The instruction for THIS turn's capability and runtime. One decision, one owner. */
 export function documentWriteInstruction(
   capability: DocumentWriteCapabilityLike | null | undefined,
@@ -119,9 +147,17 @@ export function documentWriteInstruction(
   if (capability?.tasksFromDocument === true) return DOCUMENT_WRITE_INSTRUCTION_TASKS;
   if (runtime === 'local') return DOCUMENT_WRITE_INSTRUCTION_LOCAL;
   const target = capability?.target;
-  if (target === 'edit_artifact') return DOCUMENT_WRITE_INSTRUCTION_EDIT_CLOUD;
-  if (target === 'publish_artifact') return DOCUMENT_WRITE_INSTRUCTION_PUBLISH_CLOUD;
-  return DOCUMENT_WRITE_INSTRUCTION_CLOUD;
+  const base =
+    target === 'edit_artifact'
+      ? DOCUMENT_WRITE_INSTRUCTION_EDIT_CLOUD
+      : target === 'publish_artifact'
+        ? DOCUMENT_WRITE_INSTRUCTION_PUBLISH_CLOUD
+        : DOCUMENT_WRITE_INSTRUCTION_CLOUD;
+  // 3.79.0 — the image decision rides the instruction the model actually acts
+  // on. A negative narrows; an explicit request names the block shape.
+  if (capability?.visualInclusion === 'explicit_include') return base + VISUAL_INCLUDE_CLAUSE;
+  if (capability?.visualInclusion === 'explicit_exclude') return base + VISUAL_EXCLUDE_CLAUSE;
+  return base;
 }
 
 /**
@@ -163,6 +199,39 @@ export function notebookSourceManifestEntries(sourceDocuments: unknown): Array<{
     });
   }
   return out;
+}
+
+/**
+ * 3.79.0 — the canonical ids of the Notebook documents THIS turn was built from.
+ *
+ * Reported live on the 3.79 visual-survey journey: the inline document blocks the
+ * UI puts in the prompt carry the NAME only (`[DOCUMENT: name]`), so a model
+ * asked to embed the source images wrote the NAME where a `sourceId` belongs,
+ * every link failed validation, and the whole artifact write was refused. The
+ * inspection of the 3.78.1 run shows why this is dangerous to leave to chance:
+ * the manifest could name the two source ids while the model had never been told
+ * them.
+ *
+ * The fix is to TELL the model the ids, next to the names it can see. The ids are
+ * canonical (the same ones the manifest uses), the block shapes named here are
+ * the app's own (`source_reference`, `visual_evidence`), and the executor still
+ * re-resolves everything — this only supplies what the model needs to name a
+ * source at all. A name the model writes anyway is resolved by the executor when
+ * it matches exactly one source (otherwise refused, never guessed).
+ *
+ * Returns '' when there is nothing to list: an ordinary turn gains no text.
+ */
+export function renderNotebookSourceIdsForPrompt(sourceDocuments: unknown): string {
+  const entries = notebookSourceManifestEntries(sourceDocuments);
+  if (entries.length === 0) return '';
+  const lines = entries.map((entry) => `- ${entry.label ?? '(unnamed source)'} — sourceId: ${entry.sourceId}`);
+  return (
+    '\n\nNOTEBOOK SOURCES THIS REQUEST WAS BUILT FROM (canonical ids). To cite or embed one of these, use the ' +
+    'sourceId EXACTLY as written here — never the name: a `source_reference` block {sourceType:"source", ' +
+    'sourceId, note?} for a text source, or a `visual_evidence` block {sourceType:"source", sourceId, caption?, ' +
+    'viewLabel?} to show an image source in the document.\n' +
+    lines.join('\n')
+  );
 }
 
 /**

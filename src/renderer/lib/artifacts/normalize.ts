@@ -94,6 +94,7 @@ const CANONICAL_BLOCK_TYPES = new Set([
   'divider',
   'entity_reference',
   'source_reference',
+  'visual_evidence',
 ]);
 
 /**
@@ -445,8 +446,11 @@ const STRUCTURAL_KEYS = new Set([
   'targetPath',
 ]);
 
-/** The two `*Id` keys that are content: they name a canonical row. */
-const REFERENCE_ID_KEYS = new Set(['entityId', 'sourceId']);
+/** The three `*Id`/hash keys that are content: they name a canonical row —
+ * `entityId`/`sourceId` — or the exact bytes a visual source pointed at
+ * (`contentSha256`, 3.79.0). A repair that re-points a link or re-hashes an
+ * image reference changes what the document SAYS, and is refused. */
+const REFERENCE_ID_KEYS = new Set(['entityId', 'sourceId', 'contentSha256']);
 
 /** Booleans that carry meaning — included as content tokens. */
 const SEMANTIC_BOOLEAN_KEYS = new Set(['checked', 'done', 'completed', 'selected', 'required']);

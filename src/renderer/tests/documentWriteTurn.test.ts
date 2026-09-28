@@ -22,6 +22,7 @@ import {
   documentWriteInstruction,
   isDocumentWriteCapability,
   notebookSourceManifestEntries,
+  renderNotebookSourceIdsForPrompt,
   rewriteReadOnlyDocumentInstruction,
   DOCUMENT_WRITE_INSTRUCTION_CLOUD,
   DOCUMENT_WRITE_INSTRUCTION_LOCAL,
@@ -149,6 +150,33 @@ describe('the read-only instruction is replaced, never supplemented', () => {
       expect(instruction).not.toContain('LOCAL MODEL CANNOT AUTHOR');
     }
   });
+
+  it('an explicit image request rides the create instruction with the block shape (3.79.0)', () => {
+    const instruction = documentWriteInstruction(
+      { target: 'create_artifact', visualInclusion: 'explicit_include' },
+      'cloud'
+    );
+    expect(instruction).toContain('`create_artifact`');
+    expect(instruction).toContain('visual_evidence');
+    expect(instruction).toContain('sourceType');
+    expect(instruction).toContain('sourceId');
+    expect(instruction).toMatch(/exactly as written/i);
+    expect(instruction).toMatch(/never put a file name, path or url/i);
+  });
+
+  it('a text-only request forbids image blocks and adds nothing else', () => {
+    const instruction = documentWriteInstruction(
+      { target: 'create_artifact', visualInclusion: 'explicit_exclude' },
+      'cloud'
+    );
+    expect(instruction).toMatch(/do NOT add `visual_evidence` blocks/i);
+    expect(instruction).not.toMatch(/THE REQUEST ASKS FOR THE SOURCE IMAGES/);
+  });
+
+  it('an ordinary document turn carries neither clause', () => {
+    const instruction = documentWriteInstruction({ target: 'create_artifact' }, 'cloud');
+    expect(instruction).not.toContain('visual_evidence');
+  });
 });
 
 describe('notebook sources become provenance, not authority', () => {
@@ -167,6 +195,33 @@ describe('notebook sources become provenance, not authority', () => {
     ]);
     expect(notebookSourceManifestEntries(undefined)).toEqual([]);
     expect(notebookSourceManifestEntries('nope')).toEqual([]);
+  });
+});
+
+describe('the ids of the documents the turn was built from are given to the model (3.79.0)', () => {
+  it('renders each document id next to the name it can already see', () => {
+    const text = renderNotebookSourceIdsForPrompt([
+      { id: 'doc-west', name: 'Léttur veggur (Vestur) sem á að rífa.png' },
+      { id: 'doc-east', name: 'Léttur veggur (austur) sem á að rífa.png' },
+    ]);
+    expect(text).toContain('sourceId: doc-west');
+    expect(text).toContain('sourceId: doc-east');
+    expect(text).toContain('Léttur veggur (Vestur) sem á að rífa.png');
+    // The model is told the block shapes, and told to use the id, never the name.
+    expect(text).toContain('visual_evidence');
+    expect(text).toContain('source_reference');
+    expect(text).toMatch(/never the name/i);
+  });
+
+  it('adds nothing when the turn was built from no documents', () => {
+    expect(renderNotebookSourceIdsForPrompt(undefined)).toBe('');
+    expect(renderNotebookSourceIdsForPrompt([])).toBe('');
+    expect(renderNotebookSourceIdsForPrompt([{ name: 'no id' }])).toBe('');
+  });
+
+  it('agentController appends it on a document-authoring turn (source wiring)', () => {
+    const src = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'agentController.ts'), 'utf8');
+    expect(src).toContain('renderNotebookSourceIdsForPrompt(sourceDocuments)');
   });
 });
 

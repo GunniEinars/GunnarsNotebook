@@ -430,6 +430,24 @@ const handlers: Record<string, (input: any) => any> = {
       documents
     };
   },
+  // ── 3.79.0 visual evidence: mirrors the Rust commands exactly ────────────
+  // The mock has NO managed source bytes, so a resolution is honestly
+  // `unavailable` — never a placeholder image — exactly as production behaves
+  // when a source's bytes cannot be verified. A fabricated thumbnail here would
+  // certify a feature the browser cannot exercise (the `search:global` lesson).
+  knowledgebase_document_scope: (arg?: { docId?: string }) => {
+    const doc = storage.knowledgeBaseDocuments.find((d: any) => d.id === arg?.docId);
+    if (!doc) return { found: false, knowledgeBaseId: '', projectIds: [], name: '' };
+    return { found: true, knowledgeBaseId: doc.knowledgeBaseId, projectIds: [], name: doc.name };
+  },
+  knowledgebase_resolve_visual_source: (arg?: { sourceId?: string; projectId?: string }) => {
+    console.log('[Mock IPC] knowledgebase_resolve_visual_source', arg);
+    return {
+      status: 'unavailable',
+      code: 'missing_file',
+      reason: 'Mock browser mode has no managed source bytes. Run the desktop app to resolve visual evidence.',
+    };
+  },
   'knowledgebase:uploadFile': (data: { knowledgeBaseId: string, filePath: string, name: string, type: string }) => {
     const isPdf = data.name.toLowerCase().endsWith('.pdf');
     const newDoc = {

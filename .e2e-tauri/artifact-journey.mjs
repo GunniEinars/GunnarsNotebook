@@ -34,10 +34,11 @@
  */
 import { spawn, execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, rmSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, readdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import seleniumPkg from 'selenium-webdriver';
 import JSZip from 'jszip';
 
@@ -54,6 +55,14 @@ const NATIVE_PORT = 4445;
 const FAKE_MODEL_PORT = 18080;
 const FAKE_MODEL_BASE = `http://127.0.0.1:${FAKE_MODEL_PORT}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * 3.79.0 — a real 4×4 PNG. It is uploaded through the REAL command, copied into
+ * app-owned storage, embedded as `visual_evidence` and published into the DOCX —
+ * so the native run proves the whole path with actual image bytes, not a label.
+ */
+const PNG_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGM4oaEBRwzEcQDRQxGBSNLB6wAAAABJRU5ErkJggg==';
 
 const failures = [];
 let assertions = 0;
@@ -660,6 +669,100 @@ async function main() {
     const tasksAfter = (await invoke(driver, 'task_list', { projectId: P.id })) || [];
     check('7-tasks', tasksAfter.length === tasksMid.length, 'a repeat run creates ZERO more');
 
+    // ── 7b. Visual evidence (3.79.0) ─────────────────────────────────────────
+    //
+    // The capability this release exists for, driven through the REAL app: a
+    // Notebook image uploaded through the real command (which must copy its
+    // bytes into app-owned storage), a Work Product that embeds it as
+    // `visual_evidence` through the real executor (which must resolve and STAMP
+    // the canonical identity), the workspace rendering the ACTUAL image, and
+    // the published DOCX carrying it — after the user's original file is gone.
+    {
+      const pngPath = join(os.tmpdir(), `gn_e2e_wall_${process.pid}.png`);
+      writeFileSync(pngPath, Buffer.from(PNG_B64, 'base64'));
+      const expectSha = sha(readFileSync(pngPath));
+      const uploaded = await invoke(driver, 'knowledgebase_upload_file', {
+        data: { knowledgeBaseId: kb.id, filePath: pngPath, name: 'E2E wall west.png' },
+      });
+      check('7b-upload', !!uploaded?.id && uploaded?.type === 'image', 'the wall image uploaded as an image source');
+      const visDb = new DatabaseSync(TEMP_DB, { readOnly: true });
+      const assetRow = visDb.prepare(
+        "SELECT a.path, a.sha256 FROM assets a JOIN knowledge_base_documents d ON json_extract(d.metadata, '$.assetId') = a.id WHERE d.id = ?"
+      ).get(uploaded.id);
+      visDb.close();
+      check('7b-managed', !!assetRow && String(assetRow.path).includes('source_assets') && assetRow.sha256 === expectSha,
+        'the canonical bytes were copied into app-owned storage under the uploaded hash');
+      check('7b-managed', !!assetRow && existsSync(assetRow.path), 'the managed copy exists on disk');
+      if (assetRow?.path) ids.assetDir = dirname(assetRow.path);
+      // The user's original file may now vanish — resolution must still serve.
+      rmSync(pngPath, { force: true });
+
+      await go(driver, `#/projects/${P.id}`, projectReady(P.name));
+      await openAtlas(driver);
+      await fakeReset();
+      await fakeQueue(
+        action('create_artifact', {
+          projectId: P.id,
+          title: 'E2E — Myndgögn',
+          artifactType: 'freeform_professional',
+          blocks: [
+            { id: 'vh', type: 'heading', level: 1, text: 'Ástand' },
+            { id: 'vv', type: 'visual_evidence', sourceType: 'source', sourceId: uploaded.id, caption: 'Vesturveggur — eftirlit' },
+          ],
+        }),
+        'Skjalið er til.'
+      );
+      await chat(driver, 'Búðu til skjal og settu myndina inn sem myndgögn');
+      const visArts = ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).filter((a) => a.title === 'E2E — Myndgögn');
+      check('7b-artifact', visArts.length === 1, 'exactly one work product was created with the image');
+      const visDetail = visArts[0] ? await invoke(driver, 'artifact_get', { id: visArts[0].id }) : null;
+      const visBlock = (visDetail?.revision?.blocks || []).find((b) => b.type === 'visual_evidence');
+      check('7b-stamp', !!visBlock && visBlock.contentSha256 === expectSha && visBlock.imageFormat === 'png',
+        'the executor resolved the source and stamped its canonical hash + format onto the block');
+      check('7b-manifest', (visDetail?.revision?.sourceManifest || []).some((m) => m.sourceId === uploaded.id && m.visual?.contentSha256 === expectSha),
+        'the revision records visual provenance for the embedded image');
+      ids.visual = visArts[0]?.id;
+
+      if (ids.visual) {
+        await openWorkspaceArtifact(driver, ids.visual);
+        const rendered = await driver.executeScript(`
+          const figure = document.querySelector('[data-testid="artifact-visual-evidence"]');
+          const img = document.querySelector('[data-testid="artifact-visual-image"]');
+          return figure ? { state: figure.getAttribute('data-visual-state'), src: img ? img.getAttribute('src') : '', text: figure.innerText } : null;`);
+        check('7b-render', rendered?.state === 'ok' && String(rendered?.src || '').startsWith('data:image/png;base64,'),
+          'the workspace renders the actual managed image from the canonical resolver');
+        check('7b-render', !/C:|source_assets/i.test(String(rendered?.text || '')),
+          'the rendered block shows no filesystem path and no managed-storage name');
+
+        // The formal document carries the actual image (presentation derivative).
+        await driver.executeScript(`document.querySelector('[data-testid="artifact-publish"]').click();`);
+        let visPubs = [];
+        for (let i = 0; i < 60 && visPubs.length < 1; i++) {
+          await sleep(250);
+          visPubs = (await invoke(driver, 'artifact_publication_list', { artifactId: ids.visual })) || [];
+        }
+        const visPub = visPubs[0];
+        check('7b-publish', !!visPub, 'the visual work product published Document 01');
+        if (visPub) {
+          const zip = await JSZip.loadAsync(readFileSync(visPub.libraryPath));
+          const media = Object.keys(zip.files).filter((n) => n.startsWith('word/media/') && !zip.files[n].dir);
+          let wallEmbedded = false;
+          for (const name of media) {
+            const bytes = Buffer.from(await zip.file(name).async('uint8array'));
+            if (bytes.length > 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes.readUInt32BE(16) === 4 && bytes.readUInt32BE(20) === 4) {
+              wallEmbedded = true;
+            }
+          }
+          check('7b-publish', wallEmbedded, `the DOCX embeds the 4×4 source image as a media part (${media.length} part(s))`);
+          const visXml = await zip.file('word/document.xml').async('string');
+          check('7b-publish', visXml.includes('<w:drawing>') && visXml.includes('Vesturveggur'),
+            'word/document.xml draws the image with its caption');
+        }
+        await driver.executeScript(`document.querySelector('[data-testid="artifact-back"]').click();`);
+        await sleep(600);
+      }
+    }
+
     // ── 8. Phase 1 — structure normalization and the ONE bounded repair ────
     //
     // The live review's limitation 11: each model writes structure its own way,
@@ -911,6 +1014,20 @@ async function main() {
       check('5b-restart', manifestRestart.some((e) => e.attachment?.fileName === 'Structural-note.pdf'),
         'the attachment locator survived the restart');
     }
+
+    // 8-restart — visual evidence survived the process restart, byte for byte,
+    // even though the user's original upload file was deleted mid-run.
+    if (ids.visual) {
+      await openWorkspaceArtifact(driver, ids.visual);
+      const renderedAgain = await driver.executeScript(`
+        const figure = document.querySelector('[data-testid="artifact-visual-evidence"]');
+        const img = document.querySelector('[data-testid="artifact-visual-image"]');
+        return figure ? { state: figure.getAttribute('data-visual-state'), src: img ? img.getAttribute('src') : '' } : null;`);
+      check('8-restart', renderedAgain?.state === 'ok' && String(renderedAgain?.src || '').startsWith('data:image/png;base64,'),
+        'the visual evidence still renders after a real process restart (managed bytes, not the user path)');
+      await driver.executeScript(`document.querySelector('[data-testid="artifact-back"]').click();`);
+      await sleep(600);
+    }
   } catch (err) {
     failures.push(`hard failure: ${err?.stack || err}`);
     console.error(`${TAG} hard failure`, err);
@@ -921,6 +1038,12 @@ async function main() {
     }
     await endSession(session);
     removeLibraryFolders(ids.kbs || [], TAG);
+    if (ids.assetDir) {
+      // The canonical source copy lands in the user's real app data (the temp
+      // DB isolates the database, not app data) — remove exactly the asset
+      // folder this run created.
+      try { rmSync(ids.assetDir, { recursive: true, force: true }); console.log(`${TAG} removed the acceptance source copy`); } catch {}
+    }
     try { fake.kill(); } catch {}
     for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) { try { rmSync(f); } catch {} }
   }

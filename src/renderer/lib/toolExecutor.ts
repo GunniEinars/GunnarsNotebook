@@ -124,6 +124,7 @@ import {
   resolveArtifactTarget,
   type ArtifactSummary,
   type SourceManifestEntry,
+  type VisualManifestRecord,
 } from './artifacts/service';
 import {
   type ArtifactBlock,
@@ -144,6 +145,7 @@ import {
 } from './artifacts/actionExtraction';
 import { publishArtifact } from './artifacts/publish';
 import { validateModelReferences } from './artifacts/renderModel';
+import { stampVisualEvidence } from './artifacts/visualEvidence';
 import { appWarn } from '../store/useLogStore';
 
 // Re-export for backward compatibility with existing imports
@@ -280,6 +282,88 @@ function formatTimestampAsDate(value: unknown): string {
 // unchanged; `artifactToolScope369` is the regression net for the move.
 // The Phase 1 layer on top of them (classification, repair, fingerprint) is
 // `artifacts/normalize.ts` and `artifacts/repair.ts`.
+
+/**
+ * 3.79.0 — resolve a source NAME the model wrote back to its canonical id.
+ *
+ * Reported live: asked to embed the two survey photographs, the model wrote the
+ * document NAME (with one of its own `[^2]` citation markers) as `sourceId` —
+ * the ids existed in the bundle, but the model reached for the name it could
+ * read. The house answer is the register rule: RESOLVE exactly, or refuse and
+ * let the validator say why.
+ *
+ * Bounded and deterministic: only names the turn actually showed (the artifact
+ * context's manifest labels for `source` entries, plus the document's own
+ * manifest for an edit), matched case-insensitively with whitespace collapsed
+ * and a trailing citation marker dropped. Exactly one candidate resolves; zero
+ * or several are left untouched for `validateModelReferences` to refuse with its
+ * reason. The resolved id is then re-resolved by the canonical resolver like any
+ * other — a name can never widen what a source is, only name the row it already
+ * was.
+ */
+function normalizeSourceName(value: string): string {
+  return String(value ?? '')
+    .replace(/\[\^\d+\]\s*$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function knownSourceNamesFor(
+  context: ExecutionContext | undefined,
+  projectId: string,
+  existing: SourceManifestEntry[] = []
+): Map<string, string[]> {
+  const names = new Map<string, string[]>();
+  const add = (entry: SourceManifestEntry) => {
+    if (entry?.sourceType !== 'source' || !entry.sourceId || !entry.label) return;
+    const key = normalizeSourceName(entry.label);
+    if (!key) return;
+    const ids = names.get(key) ?? [];
+    if (!ids.includes(entry.sourceId)) ids.push(entry.sourceId);
+    names.set(key, ids);
+  };
+  for (const entry of existing) add(entry);
+  if (context?.artifactContext && context.artifactContext.projectId === projectId) {
+    for (const entry of context.artifactContext.manifest) add(entry);
+  }
+  return names;
+}
+
+function resolveSourceNameInBlock(block: ArtifactBlock, names: Map<string, string[]>): ArtifactBlock {
+  if (block.type !== 'source_reference' && block.type !== 'visual_evidence') return block;
+  const raw = String(block.sourceId ?? '').trim();
+  if (!raw) return block;
+  const ids = names.get(normalizeSourceName(raw));
+  if (!ids || ids.length !== 1) return block;
+  if (ids[0] === raw) return block;
+  return { ...block, sourceId: ids[0] };
+}
+
+function resolveSourceNamesInBlocks(
+  blocks: ArtifactBlock[],
+  names: Map<string, string[]>
+): ArtifactBlock[] {
+  if (names.size === 0) return blocks;
+  return blocks.map((block) => resolveSourceNameInBlock(block, names));
+}
+
+function resolveSourceNamesInOps(
+  ops: Array<Record<string, unknown>>,
+  names: Map<string, string[]>
+): Array<Record<string, unknown>> {
+  if (names.size === 0) return ops;
+  return ops.map((op) => {
+    let next = op;
+    if (Array.isArray(op.blocks)) {
+      next = { ...next, blocks: resolveSourceNamesInBlocks(op.blocks as ArtifactBlock[], names) };
+    }
+    if (op.block && typeof op.block === 'object') {
+      next = { ...next, block: resolveSourceNameInBlock(op.block as ArtifactBlock, names) };
+    }
+    return next;
+  });
+}
 
 /**
  * The rows of THIS project the turn showed the model (and, for an edit, the rows
@@ -598,6 +682,15 @@ export function renderBlocksForModel(blocks: ArtifactBlock[]): string {
       case 'source_reference':
         lines.push(`[${block.id}] source ${block.sourceType}:${block.sourceId}${block.note ? ` — ${block.note}` : ''}`);
         break;
+      case 'visual_evidence':
+        // The model reads back the canonical id — never bytes, never a path.
+        // Showing the caption and the source id is what lets a targeted edit
+        // keep pointing at the same photograph.
+        lines.push(
+          `[${block.id}] visual evidence: source:${block.sourceId}` +
+            `${block.viewLabel ? ` — ${block.viewLabel}` : ''}${block.caption && block.caption !== block.viewLabel ? ` — ${block.caption}` : ''}`
+        );
+        break;
     }
   }
   return lines.join('\n');
@@ -795,6 +888,7 @@ async function artifactLifecycleRefusal(projectId: string): Promise<ToolResult |
   return block ? { content: block.content, metadata: block.metadata } : null;
 }
 
+
 /**
  * The provenance an artifact revision may claim: exactly what this turn put in
  * front of the model (the pre-inference project-knowledge bundle), plus every
@@ -805,10 +899,11 @@ function manifestFor(
   blocks: ArtifactBlock[],
   projectId: string,
   context: ExecutionContext | undefined,
-  existing: SourceManifestEntry[] = []
+  existing: SourceManifestEntry[] = [],
+  visualRecords: Map<string, VisualManifestRecord> = new Map()
 ): SourceManifestEntry[] {
   const out: SourceManifestEntry[] = [];
-  const seen = new Set<string>();
+  const seen = new Map<string, number>();
   const add = (entry: SourceManifestEntry) => {
     // Phase 4: the attachment locator is part of the identity — two files of
     // one message are two provenance facts, never collapsed into one.
@@ -816,8 +911,19 @@ function manifestFor(
       ? `:att${entry.attachment.attachmentIndex}:${entry.attachment.contentSha256 ?? ''}`
       : '';
     const key = `${entry.sourceType}:${entry.sourceId}${attachmentKey}`;
-    if (!entry.sourceId || seen.has(key)) return;
-    seen.add(key);
+    if (!entry.sourceId) return;
+    const at = seen.get(key);
+    if (at !== undefined) {
+      // A row already claimed by the bundle can be UPGRADED in place: an image
+      // the document embeds adds its visual record to the entry that already
+      // names it (Capability 14 — the source entry gains provenance, it is
+      // never duplicated).
+      if (entry.visual) {
+        out[at] = { ...out[at], ...entry, label: out[at].label ?? entry.label };
+      }
+      return;
+    }
+    seen.set(key, out.length);
     out.push(entry);
   };
   for (const entry of existing) add(entry);
@@ -870,6 +976,17 @@ function manifestFor(
       add({ sourceType: block.entityType, sourceId: block.entityId, at: now, note: 'linked in the document' });
     } else if (block.type === 'source_reference') {
       add({ sourceType: block.sourceType, sourceId: block.sourceId, at: now, note: 'cited in the document' });
+    } else if (block.type === 'visual_evidence') {
+      // Image evidence is a source the revision EMBEDDED — app-recorded
+      // provenance with the bytes' hash and how the image's meaning reached
+      // the synthesis model (its ingest vision output, never the pixels).
+      add({
+        sourceType: 'source',
+        sourceId: block.sourceId,
+        at: now,
+        note: 'included as visual evidence',
+        ...(visualRecords.get(block.id) ? { visual: visualRecords.get(block.id) } : {}),
+      });
     }
   }
   return out;
@@ -882,7 +999,9 @@ function newReferenceBlocks(before: ArtifactBlock[], after: ArtifactBlock[]): Ar
       ? `e:${b.entityType}:${b.entityId}`
       : b.type === 'source_reference'
         ? `s:${b.sourceType}:${b.sourceId}`
-        : '';
+        : b.type === 'visual_evidence'
+          ? `v:${b.sourceId}`
+          : '';
   const had = new Set(before.map(keyOf).filter(Boolean));
   return after.filter((b) => {
     const key = keyOf(b);
@@ -4017,19 +4136,28 @@ export class ToolExecutor {
           if (caBlocks.blocks.length === 0) {
             return { content: 'The document had no content. Nothing was changed.', metadata: { notApplied: true } };
           }
+          // A source the model named by NAME resolves to the canonical id when
+          // exactly one shown source carries that name (the live visual-survey
+          // refusal wrote the document name where a sourceId belongs).
+          const caFinalBlocks = resolveSourceNamesInBlocks(
+            caBlocks.blocks,
+            knownSourceNamesFor(context, caProject)
+          );
           // The application resolves identity: every link must name a real row
           // of THIS project, or nothing is stored.
-          const caRefIssue = await validateModelReferences(caBlocks.blocks, caProject);
+          const caStamped = await stampVisualEvidence(caFinalBlocks, caProject);
+          if (!caStamped.ok) return { content: caStamped.message, metadata: { notApplied: true } };
+          const caRefIssue = await validateModelReferences(caStamped.blocks, caProject);
           if (caRefIssue) return { content: caRefIssue, metadata: { notApplied: true } };
           try {
             const created = await artifactService.create({
               projectId: caProject,
               title: caTitle,
               artifactType: caType,
-              blocks: caBlocks.blocks,
+              blocks: caStamped.blocks,
               // Provenance is what this turn actually SHOWED the model, plus what
               // the document links — never rows gathered after it had written.
-              sourceManifest: manifestFor(caBlocks.blocks, caProject, context),
+              sourceManifest: manifestFor(caStamped.blocks, caProject, context, [], caStamped.records),
               createdBy: 'atlas',
             });
             // READ BACK — the create is only real if the row reads back with
@@ -4037,7 +4165,7 @@ export class ToolExecutor {
             const readBack = await artifactService.getDocument(created.summary.id);
             const verified =
               readBack &&
-              readBack.document.blocks.length === caBlocks.blocks.length &&
+              readBack.document.blocks.length === caStamped.blocks.length &&
               readBack.detail.revision.id === created.revision.id;
             if (!verified) {
               return {
@@ -4094,7 +4222,17 @@ export class ToolExecutor {
             'edit_artifact'
           );
           if (!eaOps.ok) return { content: eaOps.message, metadata: { notApplied: true } };
-          const patch = { ops: eaOps.ops, summary: String(toolCall.args.summary ?? '') };
+          // A source the model named by NAME resolves to the canonical id when
+          // exactly one shown source (the document's own manifest or the turn's
+          // bundle) carries that name — never guessed, never widened.
+          const existingManifest = Array.isArray(eaDoc.detail.revision.sourceManifest)
+            ? (eaDoc.detail.revision.sourceManifest as unknown as SourceManifestEntry[])
+            : [];
+          const eaNamedOps = resolveSourceNamesInOps(
+            eaOps.ops as unknown as Array<Record<string, unknown>>,
+            knownSourceNamesFor(context, eaResolution.projectId, existingManifest)
+          ) as unknown as typeof eaOps.ops;
+          const patch = { ops: eaNamedOps, summary: String(toolCall.args.summary ?? '') };
           const applied = applyArtifactPatch(eaDoc.document, patch);
           if (!applied.ok) {
             return {
@@ -4102,13 +4240,23 @@ export class ToolExecutor {
               metadata: { notApplied: true },
             };
           }
+          // 3.79.0 — the app resolves and stamps image evidence before anything
+          // is stored (and refuses a source it cannot verify). A block that
+          // ALREADY existed keeps its recorded evidence identity.
+          const eaStamped = await stampVisualEvidence(
+            applied.blocks,
+            eaResolution.projectId,
+            new Set(eaDoc.document.blocks.map((b) => b.id))
+          );
+          if (!eaStamped.ok) return { content: eaStamped.message, metadata: { notApplied: true } };
+          const eaStampedApplied = { ...applied, blocks: eaStamped.blocks };
           // Links the patch INTRODUCES must name real rows of this project.
           const eaRefIssue = await validateModelReferences(
-            newReferenceBlocks(eaDoc.document.blocks, applied.blocks),
+            newReferenceBlocks(eaDoc.document.blocks, eaStampedApplied.blocks),
             eaResolution.projectId
           );
           if (eaRefIssue) return { content: eaRefIssue, metadata: { notApplied: true } };
-          const size = assessEditSize(eaDoc.document.blocks, patch, applied);
+          const size = assessEditSize(eaDoc.document.blocks, patch, eaStampedApplied);
 
           // 3.76.1 (adversarial pre-review): the provenance the revision WOULD
           // record is computed HERE, at preview time, and travels with the
@@ -4120,9 +4268,8 @@ export class ToolExecutor {
           // live: an attachment-backed previewed edit left no attachment
           // locator anywhere. Same computation as the direct path below, and
           // the same structured inputs — never reconstructed from prose.
-          const existingManifest = Array.isArray(eaDoc.detail.revision.sourceManifest)
-            ? (eaDoc.detail.revision.sourceManifest as unknown as SourceManifestEntry[])
-            : [];
+          // (Defined above: the same manifest `knownSourceNamesFor` resolved names
+          // against, so the model's name and the recorded provenance agree.)
 
           // Large edits PREVIEW. The model never decides this — the app does,
           // from the patch and the document it lands on. No write happens here;
@@ -4154,7 +4301,7 @@ export class ToolExecutor {
                   counts: size.counts,
                   reason: size.reason,
                   ops: eaOps.ops,
-                  sourceManifest: manifestFor(applied.blocks, eaResolution.projectId, context, existingManifest),
+                  sourceManifest: manifestFor(eaStampedApplied.blocks, eaResolution.projectId, context, existingManifest, eaStamped.records),
                 },
               },
             };
@@ -4163,10 +4310,10 @@ export class ToolExecutor {
           try {
             const revised = await artifactService.revise({
               id: eaDoc.detail.summary.id,
-              blocks: applied.blocks,
-              title: applied.title,
-              changeSummary: patch.summary || applied.changeSummary,
-              sourceManifest: manifestFor(applied.blocks, eaResolution.projectId, context, existingManifest),
+              blocks: eaStampedApplied.blocks,
+              title: eaStampedApplied.title,
+              changeSummary: patch.summary || eaStampedApplied.changeSummary,
+              sourceManifest: manifestFor(eaStampedApplied.blocks, eaResolution.projectId, context, existingManifest, eaStamped.records),
               createdBy: 'atlas',
               // The patch was applied to THIS revision; if anything landed since
               // (the editor's autosave, another edit), Rust refuses rather than
@@ -4178,7 +4325,7 @@ export class ToolExecutor {
             const verified =
               readBack &&
               readBack.detail.revision.id === revised.revision.id &&
-              readBack.document.blocks.length === applied.blocks.length;
+              readBack.document.blocks.length === eaStampedApplied.blocks.length;
             if (!verified) {
               return {
                 content: `The edit was stored as revision ${revised.summary.currentRevisionNumber} but did not read back as written — open the document to check it.`,
@@ -4187,7 +4334,7 @@ export class ToolExecutor {
             }
             return {
               content:
-                `${applied.changeSummary}. Revision ${revised.summary.currentRevisionNumber} saved ` +
+                `${eaStampedApplied.changeSummary}. Revision ${revised.summary.currentRevisionNumber} saved ` +
                 `(${readBack.document.blocks.length} blocks) in "${revised.summary.title}". Artifact ID: ${revised.summary.id}`,
               metadata: { artifactId: revised.summary.id, revisionId: revised.revision.id },
             };

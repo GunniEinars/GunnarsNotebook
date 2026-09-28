@@ -136,6 +136,7 @@ function applyArtifactPatchUnchecked(document: ArtifactDocument, patch: Artifact
       case 'divider': return 'divider';
       case 'entity_reference': return `link to ${block.entityType}`;
       case 'source_reference': return 'source reference';
+      case 'visual_evidence': return 'visual evidence (image)';
     }
   };
 

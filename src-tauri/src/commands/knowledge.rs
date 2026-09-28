@@ -14,6 +14,90 @@ use std::collections::VecDeque;
 // KNOWLEDGE BASE COMMANDS
 // ============================================================================
 
+// ── Managed Notebook source assets (3.79.0) ─────────────────────────────────
+//
+// `assets.path` used to be the USER'S ORIGINAL file. If that file moved, the
+// Notebook document and its vision caption survived while the actual pixels did
+// not — no basis for professional visual evidence. Uploaded Notebook IMAGE
+// sources therefore get an app-owned, immutable canonical copy here:
+//
+//   {app_data_dir}/source_assets/{assetId}/{sha256}.{ext}
+//
+// Deliberately NOT `library/`: that folder is the generated/publication library
+// (`knowledgebase_list_library_files` lists it as documents), and a source image
+// must never be confused with, or filed as, a publication. The original user
+// path stays descriptive metadata only. The filename carries the content hash,
+// so a conflicting hash is a different file — a resolution never rewrites one.
+//
+// `BACKUP_FILE_DIRS` in `backup.rs` carries this directory beside the JSON, so
+// the bytes survive backup/restore exactly like `photos/` and `library/`.
+
+pub const SOURCE_ASSETS_DIR: &str = "source_assets";
+
+/// The app-owned root for canonical source bytes. Pure path math so the resolver
+/// core and its tests can share it without an `AppHandle`.
+pub fn source_assets_root(app_data: &std::path::Path) -> std::path::PathBuf {
+    app_data.join(SOURCE_ASSETS_DIR)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    format!("{:x}", hasher.finalize())
+}
+
+/// A file extension safe to join onto a path: lowercase alphanumerics only.
+fn sanitize_extension(ext: &str) -> String {
+    let cleaned: String = ext
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(8)
+        .collect();
+    if cleaned.is_empty() {
+        "bin".to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// Write the immutable managed copy for one uploaded source.
+///
+/// Written to a `.part` file and renamed, so an interrupted upload can never
+/// leave a truncated file at a name that claims a hash. If the destination
+/// already exists it is by definition the same asset+hash from an earlier
+/// upload; it is kept as-is (immutable).
+pub fn write_managed_source_copy(
+    root: &std::path::Path,
+    asset_id: &str,
+    sha256: &str,
+    extension: &str,
+    bytes: &[u8],
+) -> Result<std::path::PathBuf, String> {
+    if asset_id.trim().is_empty() {
+        return Err("A managed source copy needs its asset id.".to_string());
+    }
+    let dir = root.join(asset_id);
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed to create the source storage folder: {}", e))?;
+    let path = dir.join(format!("{}.{}", sha256, sanitize_extension(extension)));
+    if path.exists() {
+        return Ok(path);
+    }
+    let tmp = dir.join(format!(".{}.part", sha256));
+    std::fs::write(&tmp, bytes)
+        .map_err(|e| format!("Failed to write the managed source copy: {}", e))?;
+    // Rename is atomic on the same volume; on failure the .part file is removed
+    // so the next attempt is not confused by a half-written temp.
+    if let Err(e) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Failed to finalise the managed source copy: {}", e));
+    }
+    Ok(path)
+}
+
 #[command]
 pub fn knowledgebase_create(data: serde_json::Value) -> Result<KnowledgeBase, String> {
     let now = chrono::Utc::now().timestamp_millis();
@@ -543,7 +627,7 @@ fn parse_sheet_rows(xml: &str, shared: &[String]) -> Vec<Vec<String>> {
 
 #[command]
 pub async fn knowledgebase_upload_file(
-    _app: tauri::AppHandle,
+    app: tauri::AppHandle,
     data: serde_json::Value,
 ) -> Result<KnowledgeBaseDocument, String> {
     use lopdf::Document;
@@ -934,24 +1018,46 @@ pub async fn knowledgebase_upload_file(
         _ => "document",
     };
 
+    // Read the file ONCE: the SHA-256 below and — for images — the managed
+    // canonical copy both come from these same bytes.
+    let file_bytes: Option<Vec<u8>> = std::fs::read(&file_path).ok();
+
     // Compute SHA-256 hash from actual file content for deduplication
-    let sha256 = {
-        use sha2::{Sha256, Digest};
-        match std::fs::read(&file_path) {
-            Ok(bytes) => {
-                let mut hasher = Sha256::new();
-                hasher.update(&bytes);
-                format!("{:x}", hasher.finalize())
-            }
-            Err(_) => {
-                // Fallback: hash file path + size if file is unreadable
-                // (e.g., file deleted between selection and upload)
-                let mut hasher = Sha256::new();
-                hasher.update(file_path_str.as_bytes());
-                hasher.update(&file_size.to_le_bytes());
-                format!("{:x}", hasher.finalize())
-            }
+    let sha256 = match &file_bytes {
+        Some(bytes) => sha256_hex(bytes),
+        None => {
+            // Fallback: hash file path + size if file is unreadable
+            // (e.g., file deleted between selection and upload)
+            use sha2::Digest;
+            let mut hasher = sha2::Sha256::new();
+            hasher.update(file_path_str.as_bytes());
+            hasher.update(file_size.to_le_bytes());
+            format!("{:x}", hasher.finalize())
         }
+    };
+
+    // 3.79.0 — a Notebook IMAGE source must survive its original file: the
+    // canonical bytes are copied into app-owned storage, and `assets.path` is
+    // the managed copy. An image we cannot read cannot be verified or stored,
+    // so the upload refuses instead of registering a lookup into a file we do
+    // not control. Non-image sources keep their existing path behaviour.
+    let asset_path = if asset_type == "image" {
+        let bytes = file_bytes.as_deref().ok_or_else(|| {
+            format!(
+                "The image file could not be read ({}), so no durable copy could be stored. \
+                 Nothing was uploaded — check the file and try again.",
+                file_path_str
+            )
+        })?;
+        let app_data = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| format!("Failed to resolve app data dir: {}", e))?;
+        let managed =
+            write_managed_source_copy(&source_assets_root(&app_data), &asset_id, &sha256, &extension, bytes)?;
+        managed.to_string_lossy().to_string()
+    } else {
+        file_path_str.to_string()
     };
 
     // Wrap asset + document inserts in a transaction
@@ -978,7 +1084,7 @@ pub async fn knowledgebase_upload_file(
             conn.execute(
                 r#"INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at)
                    VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, 'upload', 'pending', ?8, ?8)"#,
-                rusqlite::params![&asset_id, &asset_type.to_string(), &file_name, &file_path_str, &format!("application/{}", extension), &sha256, &(file_size as i64), now]
+                rusqlite::params![&asset_id, &asset_type.to_string(), &file_name, &asset_path, &format!("application/{}", extension), &sha256, &(file_size as i64), now]
             ).map_err(|e| format!("Failed to create asset: {}", e))?;
         }
 
@@ -4014,3 +4120,879 @@ pub fn knowledgebase_list_library_files(
 
     Ok(serde_json::json!(files))
 }
+
+// ============================================================================
+// VISUAL SOURCE RESOLUTION (3.79.0)
+// ============================================================================
+//
+// ONE canonical resolver for Notebook visual evidence:
+//
+//   sourceId + expected project  →  verified visual source | honest unavailable
+//
+// It is the ONLY way image bytes reach an artifact, the workspace UI or the
+// publication renderer. It:
+//
+//   1. resolves the document and proves its knowledge base is linked to the
+//      expected project (a source of Project A never resolves in Project B);
+//   2. resolves the asset and refuses anything that is not an image;
+//   3. resolves the MANAGED canonical bytes — migrating a legacy external-path
+//      asset once when its bytes hash to the stored SHA-256 (§2.3 of the
+//      acceptance contract), and refusing when they do not;
+//   4. re-hashes the bytes and compares to the stored SHA-256 — a mismatch
+//      refuses and the bytes are never served;
+//   5. detects the real format from MAGIC BYTES (an extension is not authority);
+//   6. bounds size and pixels; a decode failure is `malformed_image`;
+//   7. returns safe metadata plus a bounded PRESENTATION derivative (the
+//      original file is never mutated, and no filesystem path ever leaves this
+//      process on the response — the model has no path input at all).
+
+/// Hard bounds. The original is bounded before decoding; the pixel count is
+/// checked from header dimensions BEFORE a decode allocates.
+pub const VISUAL_SOURCE_MAX_BYTES: u64 = 60 * 1024 * 1024;
+pub const VISUAL_SOURCE_MAX_PIXELS: u64 = 80_000_000;
+/// The presentation derivative the UI and the DOCX embed: bounded dimension,
+/// bounded bytes. The original stays the record; this is a view of it.
+pub const VISUAL_PRESENTATION_MAX_DIM: u32 = 1600;
+pub const VISUAL_PRESENTATION_FALLBACK_DIM: u32 = 1024;
+pub const VISUAL_PRESENTATION_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+/// The actual format, from magic bytes. This — never the file extension — is
+/// what the resolver trusts.
+pub fn detect_visual_format(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 8 && bytes[..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
+        return Some("png");
+    }
+    if bytes.len() >= 3 && bytes[..3] == [0xFF, 0xD8, 0xFF] {
+        return Some("jpeg");
+    }
+    if bytes.len() >= 6 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        return Some("gif");
+    }
+    if bytes.len() >= 2 && bytes.starts_with(b"BM") {
+        return Some("bmp");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("webp");
+    }
+    if bytes.len() >= 4 && (bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*")) {
+        return Some("tiff");
+    }
+    None
+}
+
+/// Format labels this build can DECODE (tiff detection exists so the refusal
+/// can say `unsupported_format` truthfully rather than "not an image").
+fn decodable_image_format(label: &str) -> Option<image::ImageFormat> {
+    match label {
+        "png" => Some(image::ImageFormat::Png),
+        "jpeg" => Some(image::ImageFormat::Jpeg),
+        "gif" => Some(image::ImageFormat::Gif),
+        "bmp" => Some(image::ImageFormat::Bmp),
+        "webp" => Some(image::ImageFormat::WebP),
+        _ => None,
+    }
+}
+
+fn visual_unavailable(code: &str, reason: &str) -> serde_json::Value {
+    serde_json::json!({ "status": "unavailable", "code": code, "reason": reason })
+}
+
+struct VisualSourceRef {
+    doc_name: String,
+    kb_id: String,
+    asset_id: String,
+}
+
+fn load_visual_source_ref(source_id: &str) -> Result<Option<VisualSourceRef>, String> {
+    let rows = database::query(
+        "SELECT name, knowledge_base_id, metadata FROM knowledge_base_documents WHERE id = ?1",
+        &[&source_id],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    let Some((doc_name, kb_id, metadata_json)) = rows.into_iter().next() else {
+        return Ok(None);
+    };
+    let metadata: serde_json::Value = serde_json::from_str(&metadata_json).unwrap_or_default();
+    let asset_id = metadata
+        .get("assetId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    Ok(Some(VisualSourceRef { doc_name, kb_id, asset_id }))
+}
+
+fn kb_linked_to_project(project_id: &str, kb_id: &str) -> Result<bool, String> {
+    let rows = database::query(
+        "SELECT COUNT(*) FROM project_knowledge_bases WHERE project_id = ?1 AND knowledge_base_id = ?2",
+        &[&project_id, &kb_id],
+        |row| row.get::<_, i64>(0),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(rows.into_iter().next().unwrap_or(0) > 0)
+}
+
+fn load_asset_row(asset_id: &str) -> Result<Option<(String, String, String)>, String> {
+    let rows = database::query(
+        "SELECT type, path, sha256 FROM assets WHERE id = ?1",
+        &[&asset_id],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(rows.into_iter().next())
+}
+
+/// The ingest-time vision model, when the asset was analysed — the app-owned
+/// fact behind "its meaning reached the synthesis model as text, not pixels".
+fn vision_model_for(asset_id: &str) -> Result<Option<String>, String> {
+    let rows = database::query(
+        "SELECT vision_model FROM asset_vision WHERE asset_id = ?1",
+        &[&asset_id],
+        |row| row.get::<_, String>(0),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(rows.into_iter().next())
+}
+
+fn is_managed_path(asset_path: &str, root: &std::path::Path) -> bool {
+    std::path::Path::new(asset_path).starts_with(root)
+}
+
+/// The canonical bytes, verified — with the bounded legacy migration.
+///
+///   managed copy            → hash-checked, served
+///   legacy external, hash ok→ copied into managed storage ONCE, then served
+///   legacy external missing → missing_file
+///   stored hash empty       → unreadable (a hash we cannot verify is not evidence)
+///   anything mismatching    → hash_mismatch; the bytes are never served
+fn read_verified_canonical(
+    root: &std::path::Path,
+    asset_id: &str,
+    asset_path: &str,
+    stored_sha: &str,
+    extension_hint: &str,
+) -> std::result::Result<Vec<u8>, (&'static str, String)> {
+    if is_managed_path(asset_path, root) {
+        let bytes = std::fs::read(asset_path).map_err(|e| {
+            (
+                "missing_file",
+                format!("The source image is missing from the app's own storage ({}).", e),
+            )
+        })?;
+        if stored_sha.trim().is_empty() {
+            return Err((
+                "unreadable",
+                "The source image has no recorded content hash, so its bytes cannot be verified."
+                    .to_string(),
+            ));
+        }
+        if sha256_hex(&bytes) != stored_sha {
+            return Err((
+                "hash_mismatch",
+                "The stored image no longer matches its recorded content hash, so it is not shown."
+                    .to_string(),
+            ));
+        }
+        return Ok(bytes);
+    }
+
+    // Legacy: `assets.path` is the user's original file.
+    if stored_sha.trim().is_empty() {
+        return Err((
+            "unreadable",
+            "The source image has no recorded content hash, so its bytes cannot be verified."
+                .to_string(),
+        ));
+    }
+    let bytes = std::fs::read(asset_path).map_err(|_| {
+        (
+            "missing_file",
+            "The original image file is no longer where it was uploaded from; no durable copy \
+             was made for it."
+                .to_string(),
+        )
+    })?;
+    if sha256_hex(&bytes) != stored_sha {
+        return Err((
+            "hash_mismatch",
+            "The file at the recorded path no longer matches the uploaded image's content hash, \
+             so it is not used."
+                .to_string(),
+        ));
+    }
+    // Verified — copy it into managed storage once. The extension is derived
+    // from the magic bytes, not from the legacy path.
+    let extension_hint = detect_visual_format(&bytes).unwrap_or(extension_hint);
+    let managed = write_managed_source_copy(root, asset_id, stored_sha, extension_hint, &bytes)
+        .map_err(|e| ("unreadable", e))?;
+    let now = chrono::Utc::now().timestamp_millis();
+    database::execute(
+        "UPDATE assets SET path = ?2, updated_at = ?3 WHERE id = ?1",
+        &[&asset_id, &managed.to_string_lossy().to_string(), &now],
+    )
+    .map_err(|e| ("unreadable", format!("The verified copy could not be recorded: {}", e)))?;
+    Ok(bytes)
+}
+
+struct Presentation {
+    bytes: Vec<u8>,
+    format: &'static str,
+    width: u32,
+    height: u32,
+}
+
+/// The presentation format rule: keep LOSSLESS sources lossless (a drawing or
+/// screenshot exported as PNG must not acquire JPEG artefacts on its way into a
+/// construction document), and compress the photographic formats. PNG also
+/// carries alpha, which JPEG cannot.
+fn presentation_is_png(format_label: &str, has_alpha: bool) -> bool {
+    has_alpha || matches!(format_label, "png" | "gif" | "bmp")
+}
+
+fn encode_presentation(
+    img: &image::DynamicImage,
+    has_alpha: bool,
+    lossless: bool,
+    quality: u8,
+) -> Result<Presentation, String> {
+    use image::ImageFormat;
+    if lossless {
+        let mut buf: Vec<u8> = Vec::new();
+        if has_alpha {
+            let rgba = img.to_rgba8();
+            image::DynamicImage::ImageRgba8(rgba)
+                .write_to(&mut std::io::Cursor::new(&mut buf), ImageFormat::Png)
+                .map_err(|e| e.to_string())?;
+        } else {
+            let rgb = img.to_rgb8();
+            image::DynamicImage::ImageRgb8(rgb)
+                .write_to(&mut std::io::Cursor::new(&mut buf), ImageFormat::Png)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(Presentation { bytes: buf, format: "png", width: img.width(), height: img.height() })
+    } else {
+        use image::codecs::jpeg::JpegEncoder;
+        let rgb = img.to_rgb8();
+        let mut buf: Vec<u8> = Vec::new();
+        let mut encoder = JpegEncoder::new_with_quality(std::io::Cursor::new(&mut buf), quality);
+        encoder
+            .encode(rgb.as_raw(), rgb.width(), rgb.height(), image::ColorType::Rgb8.into())
+            .map_err(|e| e.to_string())?;
+        Ok(Presentation { bytes: buf, format: "jpeg", width: img.width(), height: img.height() })
+    }
+}
+
+/// A bounded presentation derivative of the verified original. Never mutates
+/// the original; never upscales; preserves the aspect ratio; honours EXIF
+/// orientation where the decoder supports it.
+fn build_presentation(bytes: &[u8], format_label: &str) -> std::result::Result<Presentation, (&'static str, String)> {
+    use image::{ImageDecoder, ImageReader};
+    let fmt = decodable_image_format(format_label).ok_or_else(|| {
+        (
+            "unsupported_format",
+            format!(
+                "This build cannot decode {} images, so the source cannot be embedded as visual evidence.",
+                format_label
+            ),
+        )
+    })?;
+    // The pixel bound is checked from the HEADER, before any decode allocates —
+    // a decompression bomb is refused, not decoded and then refused.
+    let (declared_w, declared_h) = ImageReader::with_format(std::io::Cursor::new(bytes), fmt)
+        .into_dimensions()
+        .map_err(|e| ("malformed_image", format!("The image could not be read: {}", e)))?;
+    if (declared_w as u64) * (declared_h as u64) > VISUAL_SOURCE_MAX_PIXELS {
+        return Err((
+            "too_large",
+            format!(
+                "The image declares {}×{} pixels — larger than this app embeds as evidence.",
+                declared_w, declared_h
+            ),
+        ));
+    }
+    let mut decoder = ImageReader::with_format(std::io::Cursor::new(bytes), fmt)
+        .into_decoder()
+        .map_err(|e| ("malformed_image", format!("The image could not be decoded: {}", e)))?;
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(decoder)
+        .map_err(|e| ("malformed_image", format!("The image could not be decoded: {}", e)))?;
+    img.apply_orientation(orientation);
+
+    let has_alpha = img.color().has_alpha();
+    let lossless = presentation_is_png(format_label, has_alpha);
+    let (w, h) = (img.width(), img.height());
+
+    let bounded = if w > VISUAL_PRESENTATION_MAX_DIM || h > VISUAL_PRESENTATION_MAX_DIM {
+        img.resize(
+            VISUAL_PRESENTATION_MAX_DIM,
+            VISUAL_PRESENTATION_MAX_DIM,
+            image::imageops::FilterType::Lanczos3,
+        )
+    } else {
+        img
+    };
+    let presentation = encode_presentation(&bounded, has_alpha, lossless, 85)
+        .map_err(|e| ("malformed_image", format!("The presentation image could not be encoded: {}", e)))?;
+    if presentation.bytes.len() <= VISUAL_PRESENTATION_MAX_BYTES {
+        return Ok(presentation);
+    }
+    // A pathological PNG (noise at full resolution) can still exceed the bound:
+    // one bounded retry at a smaller dimension, then an honest refusal.
+    let fallback = bounded.resize(
+        VISUAL_PRESENTATION_FALLBACK_DIM,
+        VISUAL_PRESENTATION_FALLBACK_DIM,
+        image::imageops::FilterType::Lanczos3,
+    );
+    let presentation = encode_presentation(&fallback, has_alpha, lossless, 80)
+        .map_err(|e| ("malformed_image", format!("The presentation image could not be encoded: {}", e)))?;
+    if presentation.bytes.len() > VISUAL_PRESENTATION_MAX_BYTES {
+        return Err((
+            "too_large",
+            "The image cannot be reduced below the size this app embeds as evidence.".to_string(),
+        ));
+    }
+    Ok(presentation)
+}
+
+/// The resolver core — no `AppHandle`, so it is unit-testable against a real
+/// database and a temp `app_data` directory (`publish_commit_in`'s pattern).
+pub fn resolve_visual_source_in(
+    app_data: &std::path::Path,
+    source_id: &str,
+    project_id: &str,
+    include_presentation: bool,
+) -> Result<serde_json::Value, String> {
+    use base64::Engine;
+
+    if source_id.trim().is_empty() || project_id.trim().is_empty() {
+        return Ok(visual_unavailable(
+            "not_authorized",
+            "A visual source is resolved for one source and one project; neither may be empty.",
+        ));
+    }
+
+    let Some(source) = load_visual_source_ref(source_id)? else {
+        return Ok(visual_unavailable("not_found", "No such source exists in the Notebook."));
+    };
+    if !kb_linked_to_project(project_id, &source.kb_id)? {
+        return Ok(visual_unavailable(
+            "not_authorized",
+            "The source belongs to a notebook that is not linked to this project.",
+        ));
+    }
+    if source.asset_id.trim().is_empty() {
+        return Ok(visual_unavailable(
+            "not_found",
+            "The source has no stored file — only the document record exists.",
+        ));
+    }
+    let Some((asset_kind, asset_path, stored_sha)) = load_asset_row(&source.asset_id)? else {
+        return Ok(visual_unavailable("not_found", "The source's stored file record is missing."));
+    };
+    if asset_kind != "image" {
+        return Ok(visual_unavailable(
+            "not_image",
+            "Only image sources can be embedded as visual evidence.",
+        ));
+    }
+
+    let root = source_assets_root(app_data);
+    let bytes = match read_verified_canonical(&root, &source.asset_id, &asset_path, &stored_sha, "bin") {
+        Ok(bytes) => bytes,
+        Err((code, reason)) => return Ok(visual_unavailable(code, &reason)),
+    };
+    if bytes.len() as u64 > VISUAL_SOURCE_MAX_BYTES {
+        return Ok(visual_unavailable(
+            "too_large",
+            &format!(
+                "The source image is {:.1} MB — larger than the {} MB bound for visual evidence.",
+                bytes.len() as f64 / (1024.0 * 1024.0),
+                VISUAL_SOURCE_MAX_BYTES / (1024 * 1024)
+            ),
+        ));
+    }
+    if bytes.is_empty() || detect_visual_format(&bytes).is_none() {
+        return Ok(visual_unavailable(
+            "malformed_image",
+            "The stored file is not a readable image (its content does not match any supported image format).",
+        ));
+    }
+    let format_label = detect_visual_format(&bytes).unwrap_or("");
+    let presentation = match build_presentation(&bytes, format_label) {
+        Ok(p) => p,
+        Err((code, reason)) => return Ok(visual_unavailable(code, &reason)),
+    };
+
+    let vision_model = vision_model_for(&source.asset_id)?;
+    // The ORIGINAL dimensions come from the header (no decode needed twice).
+    let original_dims = {
+        use image::ImageReader;
+        match decodable_image_format(format_label) {
+            Some(fmt) => ImageReader::with_format(std::io::Cursor::new(&bytes), fmt)
+                .into_dimensions()
+                .ok(),
+            None => None,
+        }
+    };
+
+    let mut result = serde_json::json!({
+        "status": "ok",
+        "sourceId": source_id,
+        "projectId": project_id,
+        "knowledgeBaseId": source.kb_id,
+        "name": source.doc_name,
+        "format": format_label,
+        "width": original_dims.map(|d| d.0).unwrap_or(presentation.width),
+        "height": original_dims.map(|d| d.1).unwrap_or(presentation.height),
+        "bytes": bytes.len(),
+        "sha256": stored_sha,
+        "ingestedVision": vision_model.is_some(),
+        "visionModel": vision_model,
+    });
+    if include_presentation {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&presentation.bytes);
+        if let Some(obj) = result.as_object_mut() {
+            obj.insert(
+                "presentation".to_string(),
+                serde_json::json!({
+                    "base64": b64,
+                    "format": presentation.format,
+                    "width": presentation.width,
+                    "height": presentation.height,
+                    "bytes": presentation.bytes.len(),
+                }),
+            );
+        }
+    }
+    Ok(result)
+}
+
+/// The canonical visual resolver (Capabilities 1, 2, 5 and 15).
+///
+/// `data`: `{ sourceId, projectId, includePresentation? }`. The absence of a
+/// path argument is deliberate: the model can never name a file here, and the
+/// renderer receives bytes, metadata and nothing addressable.
+#[command]
+pub fn knowledgebase_resolve_visual_source(
+    app: tauri::AppHandle,
+    source_id: String,
+    project_id: String,
+    include_presentation: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data dir: {}", e))?;
+    resolve_visual_source_in(&app_data, &source_id, &project_id, include_presentation.unwrap_or(true))
+}
+
+/// The canonical source project-membership check (Capability 3).
+///
+/// `belongsTo('source')` used to return `true` unconditionally, so a source of
+/// another project's notebook resolved its name inside any artifact. This is
+/// the ONE query that answers "which project(s) may see this document": the
+/// knowledge bases it belongs to are the ones linked to projects.
+#[command]
+pub fn knowledgebase_document_scope(doc_id: String) -> Result<serde_json::Value, String> {
+    if doc_id.trim().is_empty() {
+        return Ok(serde_json::json!({ "found": false, "knowledgeBaseId": "", "projectIds": [], "name": "" }));
+    }
+    let rows = database::query(
+        "SELECT name, knowledge_base_id FROM knowledge_base_documents WHERE id = ?1",
+        &[&doc_id],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )
+    .map_err(|e| e.to_string())?;
+    let Some((name, kb_id)) = rows.into_iter().next() else {
+        return Ok(serde_json::json!({ "found": false, "knowledgeBaseId": "", "projectIds": [], "name": "" }));
+    };
+    let projects = database::query(
+        "SELECT project_id FROM project_knowledge_bases WHERE knowledge_base_id = ?1",
+        &[&kb_id],
+        |row| row.get::<_, String>(0),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "found": true,
+        "knowledgeBaseId": kb_id,
+        "projectIds": projects,
+        "name": name,
+    }))
+}
+
+// ── Visual source resolver tests (3.79.0) ────────────────────────────────────
+//
+// These ride `database::init_database` like the artifact suite, so the repo's
+// standing gate applies: `cargo test -- --test-threads=1`.
+
+#[cfg(test)]
+mod visual_source_tests {
+    use super::*;
+
+    /// A real on-disk SQLite, migrated, plus a temp app-data directory the
+    /// resolver owns — the `publish_commit_in` pattern.
+    fn with_env<T>(name: &str, f: impl FnOnce(&std::path::Path) -> T) -> T {
+        let db_path = std::env::temp_dir().join(format!("gn_visual_{}_{}.db", name, std::process::id()));
+        let app_data = std::env::temp_dir().join(format!("gn_visual_app_{}_{}", name, std::process::id()));
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&app_data);
+        crate::database::init_database(db_path.to_str().unwrap()).expect("init");
+        std::fs::create_dir_all(&app_data).unwrap();
+        let result = f(&app_data);
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&app_data);
+        result
+    }
+
+    fn seed_kb_project(kb: &str, project: &str, linked: bool) {
+        database::execute(
+            "INSERT INTO projects (id, name, description, type, status, color, created_at, updated_at, project_nr) \
+             VALUES (?1, 'Menningarhús', '', 'construction', 'active', '#000', 1, 1, '25150001')",
+            &[&project],
+        )
+        .unwrap();
+        database::execute(
+            "INSERT INTO knowledge_bases (id, name, description, created_at, updated_at) VALUES (?1, 'K', '', 1, 1)",
+            &[&kb],
+        )
+        .unwrap();
+        if linked {
+            database::execute(
+                "INSERT INTO project_knowledge_bases (id, project_id, knowledge_base_id, created_at) VALUES (?1, ?2, ?3, 1)",
+                &[&format!("link-{}", kb), &project, &kb],
+            )
+            .unwrap();
+        }
+    }
+
+    fn seed_image_doc(doc: &str, kb: &str, asset: &str, path: &str, sha: &str, asset_kind: &str) {
+        let metadata = serde_json::json!({ "assetId": asset }).to_string();
+        database::execute(
+            "INSERT INTO knowledge_base_documents (id, knowledge_base_id, name, content, type, metadata, created_at, updated_at) \
+             VALUES (?1, ?2, 'wall-west.png', '', 'image', ?3, 1, 1)",
+            &[&doc, &kb, &metadata],
+        )
+        .unwrap();
+        database::execute(
+            "INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at) \
+             VALUES (?1, NULL, ?2, 'wall-west.png', ?3, 'image/png', ?4, 0, 'upload', 'searchable', 1, 1)",
+            &[&asset, &asset_kind, &path, &sha],
+        )
+        .unwrap();
+    }
+
+    fn tiny_png() -> Vec<u8> {
+        use image::ImageFormat;
+        let img = image::RgbImage::from_fn(8, 8, |x, y| image::Rgb([(x * 30) as u8, (y * 30) as u8, 10]));
+        let mut buf = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut buf), ImageFormat::Png).unwrap();
+        buf
+    }
+
+    fn asset_path_now(asset: &str) -> String {
+        database::query("SELECT path FROM assets WHERE id = ?1", &[&asset], |row| row.get::<_, String>(0))
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+    }
+
+    fn write_managed(app_data: &std::path::Path, asset: &str, sha: &str, ext: &str, bytes: &[u8]) -> String {
+        write_managed_source_copy(&source_assets_root(app_data), asset, sha, ext, bytes)
+            .unwrap()
+            .to_string_lossy()
+            .to_string()
+    }
+
+    #[test]
+    fn managed_bytes_resolve_with_a_bounded_presentation() {
+        with_env("ok", |app_data| {
+            seed_kb_project("kb1", "p1", true);
+            let png = tiny_png();
+            let sha = sha256_hex(&png);
+            let managed = write_managed(app_data, "a1", &sha, "png", &png);
+            seed_image_doc("d1", "kb1", "a1", &managed, &sha, "image");
+
+            let resolved =
+                resolve_visual_source_in(app_data, "d1", "p1", true).expect("resolver must not error");
+            assert_eq!(resolved["status"], "ok", "{}", resolved);
+            assert_eq!(resolved["format"], "png");
+            assert_eq!(resolved["sha256"], sha);
+            assert_eq!(resolved["width"], 8);
+            assert_eq!(resolved["height"], 8);
+            let presentation = &resolved["presentation"];
+            assert_eq!(presentation["format"], "png");
+            assert!(presentation["width"].as_u64().unwrap() <= VISUAL_PRESENTATION_MAX_DIM as u64);
+            assert!(!presentation["base64"].as_str().unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn a_foreign_or_unlinked_notebook_is_never_authorized() {
+        with_env("foreign", |app_data| {
+            seed_kb_project("kbA", "pA", true);
+            seed_kb_project("kbB", "pB", true);
+            // A second notebook that belongs to no project at all.
+            database::execute(
+                "INSERT INTO knowledge_bases (id, name, description, created_at, updated_at) VALUES ('kb-global', 'G', '', 1, 1)",
+                &[],
+            )
+            .unwrap();
+            let png = tiny_png();
+            let sha = sha256_hex(&png);
+            let managed = write_managed(app_data, "a1", &sha, "png", &png);
+            seed_image_doc("d1", "kbA", "a1", &managed, &sha, "image");
+            seed_image_doc("d2", "kb-global", "a2", &managed, &sha, "image");
+
+            let foreign = resolve_visual_source_in(app_data, "d1", "pB", false).unwrap();
+            assert_eq!(foreign["status"], "unavailable");
+            assert_eq!(foreign["code"], "not_authorized");
+            assert!(foreign.get("presentation").is_none(), "no bytes may cross a project boundary");
+
+            let global = resolve_visual_source_in(app_data, "d2", "pA", false).unwrap();
+            assert_eq!(global["status"], "unavailable");
+            assert_eq!(global["code"], "not_authorized");
+
+            let missing = resolve_visual_source_in(app_data, "d-missing", "pA", false).unwrap();
+            assert_eq!(missing["code"], "not_found");
+        });
+    }
+
+    #[test]
+    fn a_legacy_external_asset_migrates_once_when_the_hash_matches() {
+        with_env("legacy-ok", |app_data| {
+            seed_kb_project("kb1", "p1", true);
+            let png = tiny_png();
+            let sha = sha256_hex(&png);
+            let external = app_data.join("user-original.png");
+            std::fs::write(&external, &png).unwrap();
+            seed_image_doc("d1", "kb1", "a1", &external.to_string_lossy(), &sha, "image");
+
+            let resolved = resolve_visual_source_in(app_data, "d1", "p1", false).unwrap();
+            assert_eq!(resolved["status"], "ok", "{}", resolved);
+            let managed = asset_path_now("a1");
+            assert!(
+                std::path::Path::new(&managed).starts_with(source_assets_root(app_data)),
+                "the asset must now point at the managed copy: {}",
+                managed
+            );
+            assert!(std::path::Path::new(&managed).exists());
+            // The original user file may now vanish without affecting resolution.
+            std::fs::remove_file(&external).unwrap();
+            let again = resolve_visual_source_in(app_data, "d1", "p1", false).unwrap();
+            assert_eq!(again["status"], "ok", "{}", again);
+        });
+    }
+
+    #[test]
+    fn a_legacy_asset_that_moved_or_changed_is_never_substituted() {
+        with_env("legacy-bad", |app_data| {
+            seed_kb_project("kb1", "p1", true);
+            let png = tiny_png();
+            let sha = sha256_hex(&png);
+
+            // Missing file.
+            seed_image_doc("d1", "kb1", "a1", &app_data.join("gone.png").to_string_lossy(), &sha, "image");
+            let missing = resolve_visual_source_in(app_data, "d1", "p1", false).unwrap();
+            assert_eq!(missing["status"], "unavailable");
+            assert_eq!(missing["code"], "missing_file");
+
+            // Present but different bytes.
+            let swapped = app_data.join("swapped.png");
+            let other = image::RgbImage::from_fn(8, 8, |_, _| image::Rgb([1, 2, 3]));
+            let mut other_bytes = Vec::new();
+            other
+                .write_to(&mut std::io::Cursor::new(&mut other_bytes), image::ImageFormat::Png)
+                .unwrap();
+            std::fs::write(&swapped, &other_bytes).unwrap();
+            seed_image_doc("d2", "kb1", "a2", &swapped.to_string_lossy(), &sha, "image");
+            let mismatch = resolve_visual_source_in(app_data, "d2", "p1", false).unwrap();
+            assert_eq!(mismatch["status"], "unavailable");
+            assert_eq!(mismatch["code"], "hash_mismatch");
+            assert!(mismatch.get("presentation").is_none());
+            // The mismatching file was NOT copied into managed storage.
+            assert!(!source_assets_root(app_data).join("a2").exists());
+        });
+    }
+
+    #[test]
+    fn tampered_managed_bytes_refuse_and_serve_nothing() {
+        with_env("tamper", |app_data| {
+            seed_kb_project("kb1", "p1", true);
+            let png = tiny_png();
+            let sha = sha256_hex(&png);
+            let managed = write_managed(app_data, "a1", &sha, "png", &png);
+            seed_image_doc("d1", "kb1", "a1", &managed, &sha, "image");
+            // Tamper: same size, different bytes.
+            let mut tampered = png.clone();
+            let last = tampered.len() - 1;
+            tampered[last] = tampered[last].wrapping_add(1);
+            std::fs::write(&managed, &tampered).unwrap();
+
+            let resolved = resolve_visual_source_in(app_data, "d1", "p1", true).unwrap();
+            assert_eq!(resolved["status"], "unavailable");
+            assert_eq!(resolved["code"], "hash_mismatch");
+            assert!(resolved.get("presentation").is_none());
+        });
+    }
+
+    #[test]
+    fn non_image_malformed_and_oversized_sources_are_refused_honestly() {
+        with_env("kinds", |app_data| {
+            seed_kb_project("kb1", "p1", true);
+
+            // A PDF asset is not a visual source.
+            let pdf_bytes = b"%PDF-1.4 not an image".to_vec();
+            let pdf_sha = sha256_hex(&pdf_bytes);
+            let pdf_path = write_managed(app_data, "a-pdf", &pdf_sha, "pdf", &pdf_bytes);
+            seed_image_doc("d-pdf", "kb1", "a-pdf", &pdf_path, &pdf_sha, "pdf");
+            let pdf = resolve_visual_source_in(app_data, "d-pdf", "p1", false).unwrap();
+            assert_eq!(pdf["code"], "not_image");
+
+            // Magic bytes say "not an image".
+            let junk = b"this is not an image at all".to_vec();
+            let sha = sha256_hex(&junk);
+            let junk_path = write_managed(app_data, "a-junk", &sha, "png", &junk);
+            seed_image_doc("d-junk", "kb1", "a-junk", &junk_path, &sha, "image");
+            let malformed = resolve_visual_source_in(app_data, "d-junk", "p1", false).unwrap();
+            assert_eq!(malformed["code"], "malformed_image");
+
+            // A PNG whose IHDR declares 100000×100000 pixels: refused from the
+            // header, before any decode allocates.
+            let bomb = png_with_declared_dimensions(100_000, 100_000);
+            let bomb_sha = sha256_hex(&bomb);
+            let bomb_path = write_managed(app_data, "a-bomb", &bomb_sha, "png", &bomb);
+            seed_image_doc("d-bomb", "kb1", "a-bomb", &bomb_path, &bomb_sha, "image");
+            let oversized = resolve_visual_source_in(app_data, "d-bomb", "p1", false).unwrap();
+            assert_eq!(oversized["code"], "too_large", "{}", oversized);
+        });
+    }
+
+    /// A structurally valid PNG signature + IHDR with a patched size and a
+    /// recomputed CRC — the shape a decompression bomb really takes.
+    fn png_with_declared_dimensions(w: u32, h: u32) -> Vec<u8> {
+        let mut bytes = tiny_png();
+        bytes[16..20].copy_from_slice(&w.to_be_bytes());
+        bytes[20..24].copy_from_slice(&h.to_be_bytes());
+        // IHDR data spans bytes 16..29; the chunk CRC covers type + data (12..29).
+        let crc = crc32(&bytes[12..29]);
+        bytes[29..33].copy_from_slice(&crc.to_be_bytes());
+        bytes
+    }
+
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc: u32 = 0xFFFF_FFFF;
+        for &byte in data {
+            crc ^= byte as u32;
+            for _ in 0..8 {
+                let mask = if crc & 1 == 1 { 0xEDB8_8320 } else { 0 };
+                crc = (crc >> 1) ^ mask;
+            }
+        }
+        !crc
+    }
+
+    /// A real 24-bit BMP: not a format `docx` embeds natively, so it must go
+    /// through the presentation derivative — proving the extra decoders really
+    /// decode (a feature flag that does not compile into a working path is the
+    /// "built but unreachable" pattern this codebase keeps recording).
+    fn tiny_bmp() -> Vec<u8> {
+        let (w, h) = (2u32, 2u32);
+        let row_padded = ((w * 3 + 3) / 4) * 4;
+        let pixel_bytes = (row_padded * h) as usize;
+        let mut out = Vec::with_capacity(54 + pixel_bytes);
+        out.extend_from_slice(b"BM");
+        out.extend_from_slice(&((54 + pixel_bytes) as u32).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&54u32.to_le_bytes());
+        out.extend_from_slice(&40u32.to_le_bytes());
+        out.extend_from_slice(&(w as i32).to_le_bytes());
+        out.extend_from_slice(&(h as i32).to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&24u16.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
+        out.extend_from_slice(&2835i32.to_le_bytes());
+        out.extend_from_slice(&2835i32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        for _ in 0..pixel_bytes {
+            out.push(if out.len() % 2 == 0 { 0x30 } else { 0xB0 });
+        }
+        out
+    }
+
+    #[test]
+    fn a_bmp_source_decodes_into_a_png_presentation_derivative() {
+        with_env("bmp", |app_data| {
+            seed_kb_project("kb1", "p1", true);
+            let bmp = tiny_bmp();
+            assert_eq!(detect_visual_format(&bmp), Some("bmp"));
+            let sha = sha256_hex(&bmp);
+            let managed = write_managed(app_data, "a1", &sha, "bmp", &bmp);
+            seed_image_doc("d1", "kb1", "a1", &managed, &sha, "image");
+
+            let resolved = resolve_visual_source_in(app_data, "d1", "p1", true).unwrap();
+            assert_eq!(resolved["status"], "ok", "{}", resolved);
+            assert_eq!(resolved["format"], "bmp");
+            assert_eq!(resolved["width"], 2);
+            assert_eq!(resolved["height"], 2);
+            // Lossless source → lossless presentation, and it decodes for real.
+            assert_eq!(resolved["presentation"]["format"], "png");
+            assert!(!resolved["presentation"]["base64"].as_str().unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn magic_bytes_decide_the_format_not_the_extension() {        assert_eq!(detect_visual_format(&tiny_png()), Some("png"));
+        assert_eq!(detect_visual_format(b"\xFF\xD8\xFF\xE0junk"), Some("jpeg"));
+        assert_eq!(detect_visual_format(b"GIF89a...."), Some("gif"));
+        assert_eq!(detect_visual_format(b"BM...."), Some("bmp"));
+        assert_eq!(detect_visual_format(b"RIFF\x00\x00\x00\x00WEBPVP8 "), Some("webp"));
+        assert_eq!(detect_visual_format(b"II*\x00rest"), Some("tiff"));
+        assert_eq!(detect_visual_format(b"%PDF-1.4"), None);
+        assert_eq!(detect_visual_format(b""), None);
+    }
+
+    #[test]
+    fn document_scope_reports_the_projects_a_notebook_is_linked_to() {
+        with_env("scope", |_app_data| {
+            seed_kb_project("kb1", "p1", true);
+            seed_kb_project("kb2", "p2", false);
+            seed_image_doc("d1", "kb1", "a1", "x", "y", "image");
+            database::execute(
+                "INSERT INTO knowledge_base_documents (id, knowledge_base_id, name, content, type, metadata, created_at, updated_at) \
+                 VALUES ('d2', 'kb2', 't', '', 'text', '{}', 1, 1)",
+                &[],
+            )
+            .unwrap();
+
+            let linked = knowledgebase_document_scope("d1".into()).unwrap();
+            assert_eq!(linked["found"], true);
+            assert_eq!(linked["knowledgeBaseId"], "kb1");
+            assert_eq!(linked["projectIds"], serde_json::json!(["p1"]));
+            assert_eq!(linked["name"], "wall-west.png");
+
+            let unlinked = knowledgebase_document_scope("d2".into()).unwrap();
+            assert_eq!(unlinked["found"], true);
+            assert_eq!(unlinked["projectIds"], serde_json::json!([]));
+
+            let missing = knowledgebase_document_scope("nope".into()).unwrap();
+            assert_eq!(missing["found"], false);
+        });
+    }
+}
+

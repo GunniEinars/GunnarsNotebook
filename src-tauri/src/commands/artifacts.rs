@@ -93,7 +93,25 @@ pub const ARTIFACT_BLOCK_TYPES: &[&str] = &[
     "divider",
     "entity_reference",
     "source_reference",
+    "visual_evidence",
 ];
+
+/// The source families a `visual_evidence` block may name.
+///
+/// Deliberately ONE: a durable Notebook image source. Photo Documentation and
+/// chat attachments are not canonical visual sources in this architecture, and
+/// pretending otherwise would fake provenance — an unsupported family is an
+/// honest refusal, never a substituted image.
+pub const ARTIFACT_VISUAL_SOURCE_TYPES: &[&str] = &["source"];
+
+/// The image formats a visual source may carry. Kept in step with the resolver's
+/// magic-byte vocabulary (`knowledge::detect_visual_format`).
+pub const ARTIFACT_VISUAL_FORMATS: &[&str] = &["png", "jpeg", "gif", "bmp", "webp", "tiff"];
+
+/// Keys a visual block must never carry: a model-supplied filesystem path, URL
+/// or inline bytes are not source authority. The refusal is the point — the one
+/// supported identity is `sourceId`, resolved by the application.
+const FORBIDDEN_VISUAL_KEYS: &[&str] = &["path", "base64", "url", "src", "data"];
 
 pub const ARTIFACT_ENTITY_TYPES: &[&str] = &[
     "task",
@@ -338,6 +356,70 @@ pub fn validate_blocks(blocks: &serde_json::Value) -> Result<(), String> {
                     return Err(format!("source reference \"{}\" names no source id", id));
                 }
             }
+            "visual_evidence" => {
+                // The block names ONE canonical source and nothing else. A path,
+                // a URL or inline bytes is refused here — the last gate — so a
+                // hand-edited database or a future caller cannot smuggle one in.
+                for key in FORBIDDEN_VISUAL_KEYS {
+                    if obj.contains_key(*key) {
+                        return Err(format!(
+                            "visual evidence \"{}\" carries \"{}\" — image evidence names a source id, never a path, url or bytes",
+                            id, key
+                        ));
+                    }
+                }
+                let source_type = obj.get("sourceType").and_then(|v| v.as_str()).unwrap_or("");
+                if !ARTIFACT_VISUAL_SOURCE_TYPES.contains(&source_type) {
+                    return Err(format!(
+                        "visual evidence \"{}\" names an unsupported source type (only a Notebook image source is supported)",
+                        id
+                    ));
+                }
+                if obj.get("sourceId").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty() {
+                    return Err(format!("visual evidence \"{}\" names no source id", id));
+                }
+                if let Some(caption) = obj.get("caption") {
+                    match caption.as_str() {
+                        Some(text) if text.chars().count() <= 512 => {}
+                        _ => return Err(format!("visual evidence \"{}\" has an invalid caption", id)),
+                    }
+                }
+                if let Some(label) = obj.get("viewLabel") {
+                    match label.as_str() {
+                        Some(text) if text.chars().count() <= 160 => {}
+                        _ => return Err(format!("visual evidence \"{}\" has an invalid view label", id)),
+                    }
+                }
+                if let Some(sha) = obj.get("contentSha256") {
+                    let valid = sha
+                        .as_str()
+                        .map(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
+                        .unwrap_or(false);
+                    if !valid {
+                        return Err(format!("visual evidence \"{}\" has an invalid content hash", id));
+                    }
+                }
+                if let Some(format) = obj.get("imageFormat") {
+                    let valid = format
+                        .as_str()
+                        .map(|s| ARTIFACT_VISUAL_FORMATS.contains(&s))
+                        .unwrap_or(false);
+                    if !valid {
+                        return Err(format!("visual evidence \"{}\" has an unknown image format", id));
+                    }
+                }
+                for key in ["imageWidth", "imageHeight"] {
+                    if let Some(value) = obj.get(key) {
+                        let valid = value
+                            .as_i64()
+                            .map(|n| n > 0 && n <= 100_000)
+                            .unwrap_or(false);
+                        if !valid {
+                            return Err(format!("visual evidence \"{}\" has an invalid image dimension", id));
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -358,6 +440,41 @@ fn validate_source_manifest(manifest: &serde_json::Value) -> Result<(), String> 
         }
         if obj.get("sourceId").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty() {
             return Err(format!("source manifest entry {} names no source id", index + 1));
+        }
+        // 3.79.0 — the app-written visual-evidence record. It extends provenance,
+        // never identity: same refusal for a path/url/bytes key as the block
+        // itself, and a bounded analysis vocabulary.
+        if let Some(visual) = obj.get("visual") {
+            let Some(visual) = visual.as_object() else {
+                return Err(format!("source manifest entry {} has an invalid visual record", index + 1));
+            };
+            for key in FORBIDDEN_VISUAL_KEYS {
+                if visual.contains_key(*key) {
+                    return Err(format!(
+                        "source manifest entry {} carries \"{}\" — visual evidence names a source id, never a path, url or bytes",
+                        index + 1,
+                        key
+                    ));
+                }
+            }
+            if let Some(analysis) = visual.get("analysis") {
+                let valid = analysis
+                    .as_str()
+                    .map(|s| s == "ingest_vision" || s == "none_recorded")
+                    .unwrap_or(false);
+                if !valid {
+                    return Err(format!("source manifest entry {} has an invalid visual analysis state", index + 1));
+                }
+            }
+            if let Some(sha) = visual.get("contentSha256") {
+                let valid = sha
+                    .as_str()
+                    .map(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
+                    .unwrap_or(false);
+                if !valid {
+                    return Err(format!("source manifest entry {} has an invalid visual content hash", index + 1));
+                }
+            }
         }
     }
     Ok(())
@@ -1463,6 +1580,105 @@ mod tests {
                 assert!(err.contains(needle), "expected {:?} in: {}", needle, err);
             }
             assert!(artifact_list(None).unwrap().is_empty(), "no invalid row may be stored");
+        });
+    }
+
+    #[test]
+    fn visual_evidence_names_one_source_and_refuses_paths() {
+        with_db("visual", || {
+            seed_project("p1");
+            let detail = artifact_create(serde_json::json!({
+                "projectId": "p1",
+                "title": "Existing Conditions Survey",
+                "artifactType": "freeform_professional",
+                "blocks": [
+                    { "id": "v1", "type": "visual_evidence", "sourceType": "source", "sourceId": "doc-1",
+                      "caption": "West wall, existing condition", "viewLabel": "West",
+                      "contentSha256": "a".repeat(64), "imageFormat": "png", "imageWidth": 1200, "imageHeight": 900 },
+                    { "id": "p1b", "type": "paragraph", "text": "Survey before demolition." }
+                ]
+            }))
+            .expect("a valid visual block must persist");
+            assert_eq!(detail.revision.blocks[0]["type"], "visual_evidence");
+            assert_eq!(detail.revision.blocks[0]["sourceId"], "doc-1");
+
+            let cases = vec![
+                (
+                    serde_json::json!([{ "id": "v", "type": "visual_evidence", "sourceType": "source" }]),
+                    "names no source id",
+                ),
+                (
+                    serde_json::json!([{ "id": "v", "type": "visual_evidence", "sourceType": "communication", "sourceId": "x" }]),
+                    "unsupported source type",
+                ),
+                (
+                    serde_json::json!([{ "id": "v", "type": "visual_evidence", "sourceType": "source", "sourceId": "x", "path": "C:/x.png" }]),
+                    "carries \"path\"",
+                ),
+                (
+                    serde_json::json!([{ "id": "v", "type": "visual_evidence", "sourceType": "source", "sourceId": "x", "base64": "AAAA" }]),
+                    "carries \"base64\"",
+                ),
+                (
+                    serde_json::json!([{ "id": "v", "type": "visual_evidence", "sourceType": "source", "sourceId": "x", "contentSha256": "not-a-hash" }]),
+                    "invalid content hash",
+                ),
+                (
+                    serde_json::json!([{ "id": "v", "type": "visual_evidence", "sourceType": "source", "sourceId": "x", "imageFormat": "exe" }]),
+                    "unknown image format",
+                ),
+            ];
+            for (blocks, needle) in cases {
+                let err = artifact_create(serde_json::json!({
+                    "projectId": "p1", "title": "X", "blocks": blocks
+                }))
+                .unwrap_err();
+                assert!(err.contains(needle), "expected {:?} in: {}", needle, err);
+            }
+            // Only the one valid artifact may exist.
+            assert_eq!(artifact_list(Some("p1".into())).unwrap().len(), 1);
+        });
+    }
+
+    #[test]
+    fn a_visual_source_manifest_entry_is_validated() {
+        with_db("visual-manifest", || {
+            seed_project("p1");
+            let created = artifact_create(serde_json::json!({
+                "projectId": "p1",
+                "title": "Survey",
+                "blocks": [{ "id": "v1", "type": "visual_evidence", "sourceType": "source", "sourceId": "doc-1" }],
+                "sourceManifest": [{
+                    "sourceType": "source",
+                    "sourceId": "doc-1",
+                    "label": "wall-west.png",
+                    "note": "included as visual evidence",
+                    "visual": {
+                        "contentSha256": "b".repeat(64),
+                        "format": "png",
+                        "width": 1200,
+                        "height": 900,
+                        "analysis": "ingest_vision",
+                        "visionModel": "qwen3-vl:4b-instruct"
+                    }
+                }]
+            }))
+            .expect("a visual manifest entry must persist");
+            let manifest = &created.revision.source_manifest;
+            assert_eq!(manifest[0]["visual"]["analysis"], "ingest_vision");
+
+            let bad = artifact_create(serde_json::json!({
+                "projectId": "p1",
+                "title": "Bad",
+                "blocks": [{ "id": "v1", "type": "visual_evidence", "sourceType": "source", "sourceId": "doc-1" }],
+                "sourceManifest": [{
+                    "sourceType": "source",
+                    "sourceId": "doc-1",
+                    "visual": { "path": "C:/x.png" }
+                }]
+            }))
+            .unwrap_err();
+            assert!(bad.contains("carries \"path\""), "{}", bad);
         });
     }
 

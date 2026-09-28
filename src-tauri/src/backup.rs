@@ -269,7 +269,11 @@ pub fn collect(conn: &Connection) -> Result<Value, String> {
 // module exists to prevent.
 
 /// The folders carried alongside a backup.
-pub const BACKUP_FILE_DIRS: &[&str] = &["photos", "library"];
+///
+/// `source_assets` joined in 3.79.0: the canonical bytes of uploaded Notebook
+/// image sources are real user content that no amount of SQL recovers, exactly
+/// like photos and generated documents.
+pub const BACKUP_FILE_DIRS: &[&str] = &["photos", "library", "source_assets"];
 
 #[derive(Debug, Default)]
 pub struct FileCopySummary {
@@ -1239,6 +1243,38 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(restored_to.join("library/kb-1/Áfangaskýrsla.md")).unwrap(),
             "# Skýrsla"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 3.79.0 — the canonical bytes of uploaded Notebook image sources are user
+    /// content no SQL recovers. They ride beside the JSON exactly like photos
+    /// and generated documents, because a restored database that names an
+    /// image it no longer holds is the failure this module exists to prevent.
+    #[test]
+    fn canonical_source_bytes_travel_with_the_backup() {
+        let root = std::env::temp_dir().join(format!("gn_srca_{}", std::process::id()));
+        let app_data = root.join("appdata");
+        let restored_to = root.join("appdata_restored");
+        let backup_json = root.join("gunnars-backup-src.json");
+        let _ = std::fs::remove_dir_all(&root);
+
+        let sha = "ab".repeat(32);
+        let dir = app_data.join("source_assets").join("asset-1");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{}.png", sha)), b"\x89PNG\r\n\x1a\nfake-bytes").unwrap();
+
+        let out = export_files(&app_data, backup_json.to_str().unwrap());
+        assert_eq!(out.files, 1, "errors: {:?}", out.errors);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+
+        let back = import_files(&restored_to, backup_json.to_str().unwrap());
+        assert_eq!(back.files, 1, "errors: {:?}", back.errors);
+        assert!(back.errors.is_empty(), "{:?}", back.errors);
+        assert_eq!(
+            std::fs::read(restored_to.join("source_assets").join("asset-1").join(format!("{}.png", sha))).unwrap(),
+            b"\x89PNG\r\n\x1a\nfake-bytes"
         );
 
         let _ = std::fs::remove_dir_all(&root);

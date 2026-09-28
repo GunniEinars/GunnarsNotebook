@@ -390,6 +390,10 @@ fn main() {
             commands::knowledgebase_generate_document,
             commands::knowledgebase_write_library_file,
             commands::knowledgebase_list_library_files,
+            // 3.79.0 — visual evidence: the ONE canonical resolver for Notebook
+            // visual sources and the source project-membership check.
+            commands::knowledgebase_resolve_visual_source,
+            commands::knowledgebase_document_scope,
             // Time Tracking commands (Phase 1.2)
             commands::time_entry_create,
             commands::time_entry_list,

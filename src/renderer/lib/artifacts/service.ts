@@ -61,6 +61,27 @@ export interface SourceManifestEntry {
    * back into identity; never shown in the professional document.
    */
   attachment?: AttachmentSourceLocator;
+  /**
+   * 3.79.0 — visual-evidence provenance, APP-WRITTEN from the canonical
+   * resolver. It records what actually happened, so nothing can imply the
+   * synthesis provider saw pixels it never received:
+   *
+   *   `ingest_vision`  — the image was analysed at ingestion and its resulting
+   *                      TEXT (caption / visible text) was what reached the
+   *                      synthesis model;
+   *   `none_recorded`  — no ingest-time vision analysis is on record for it.
+   */
+  visual?: VisualManifestRecord;
+}
+
+export interface VisualManifestRecord {
+  /** SHA-256 of the canonical source bytes this revision embedded. */
+  contentSha256?: string;
+  format?: string;
+  width?: number;
+  height?: number;
+  analysis: 'ingest_vision' | 'none_recorded';
+  visionModel?: string;
 }
 
 export interface CreateArtifactInput {

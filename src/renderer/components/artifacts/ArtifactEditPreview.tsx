@@ -19,6 +19,7 @@ import { useToast } from '../ui/toast';
 import { appError } from '../../store/useLogStore';
 import { artifactService, type SourceManifestEntry } from '../../lib/artifacts/service';
 import { applyArtifactPatch, type ArtifactEditOp } from '../../lib/artifacts/editOps';
+import { stampVisualEvidence } from '../../lib/artifacts/visualEvidence';
 import { blockMutationForProjectId } from '../../lib/projectAuthority';
 import { VerifiedConfirmations } from '../ai/VerifiedConfirmations';
 
@@ -93,9 +94,23 @@ export function ArtifactEditPreview({ preview }: { preview: ArtifactEditPreviewD
         setDismissed(true);
         return;
       }
+      // 3.79.0 — image evidence is stamped at WRITE time, by the application:
+      // the same rule the executor applies when Atlas edits directly. A block
+      // that already existed keeps its recorded evidence identity; a newly
+      // inserted image gets its hash/format/dimensions from the resolver.
+      const stamped = await stampVisualEvidence(
+        applied.blocks,
+        doc.detail.summary.projectId,
+        new Set(doc.document.blocks.map((b) => b.id))
+      );
+      if (!stamped.ok) {
+        toast.error(t('artifactPreviewFailed'), stamped.message);
+        setDismissed(true);
+        return;
+      }
       const revised = await artifactService.revise({
         id: preview.artifactId,
-        blocks: applied.blocks,
+        blocks: stamped.blocks,
         title: applied.title,
         changeSummary: preview.summary || applied.changeSummary,
         // The provenance computed for this proposal (see the interface doc).

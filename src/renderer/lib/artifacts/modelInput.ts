@@ -63,6 +63,19 @@ export const BLOCK_TYPE_ALIASES: Record<string, string> = {
   check_list: 'checklist',
   hr: 'divider',
   separator: 'divider',
+  // ── Visual evidence (3.79.0) ──────────────────────────────────────────
+  // Every photograph-shaped name a model reaches for. The block is still the
+  // app's `visual_evidence`: it names ONE canonical source id (resolved and
+  // re-validated by the application) and never a path, url or bytes.
+  image: 'visual_evidence',
+  img: 'visual_evidence',
+  photo: 'visual_evidence',
+  photograph: 'visual_evidence',
+  picture: 'visual_evidence',
+  figure: 'visual_evidence',
+  visual: 'visual_evidence',
+  image_evidence: 'visual_evidence',
+  photo_evidence: 'visual_evidence',
 };
 
 export function textOf(block: Record<string, unknown>, keys: string[]): string | undefined {
@@ -304,6 +317,38 @@ export function canonicalBlocks(input: unknown): unknown[] {
     return text ? blocksFromText(text) : [];
   }
 
+  // ── Visual evidence: one canonical source id, never a path or bytes ─────
+  //
+  // The synonyms ("image", "photo", …) are representation; the canonical keys
+  // are what storage reads. Forbidden keys (path/base64/url/src/data) are
+  // deliberately LEFT in place: the strict validator is what refuses them, with
+  // its reason, and a reader that quietly dropped a path would hide the exact
+  // attempt the refusal exists to make visible.
+  if (type === 'visual_evidence') {
+    block.type = 'visual_evidence';
+    const sourceType = textOf(block, ['sourceType', 'source_type']);
+    if (!sourceType) {
+      block.sourceType = 'source';
+    } else if (['image', 'document', 'notebook', 'photo'].includes(sourceType.trim().toLowerCase())) {
+      // The close synonyms a model writes for "a Notebook image source".
+      block.sourceType = 'source';
+    }
+    const sourceId = textOf(block, ['sourceId', 'source_id', 'documentId', 'docId']);
+    if (sourceId) block.sourceId = sourceId;
+    if (typeof block.caption !== 'string' || !block.caption.trim()) {
+      const cap = textOf(block, ['text', 'description', 'note', 'summary']);
+      if (cap) block.caption = cap;
+    }
+    if (typeof block.viewLabel !== 'string' || !block.viewLabel.trim()) {
+      const label = textOf(block, ['label', 'title', 'name']);
+      if (label) block.viewLabel = label;
+    }
+    for (const key of ['text', 'description', 'note', 'summary', 'label', 'title', 'name', 'source_id', 'documentId', 'docId']) {
+      delete block[key];
+    }
+    return [block];
+  }
+
   // ── A heading, possibly carrying its section body ──────────────────────
   const shorthandHeadingKey = ['heading', 'subheading', 'section', 'title'].find(
     (key) => typeof block[key] === 'string' && block[key].trim()
@@ -464,6 +509,25 @@ export function liftInlineIdMarkers(blocks: ArtifactBlock[], knownRows: Map<stri
           cells: Array.isArray(row?.cells) ? row.cells.map((cell: unknown) => strip(cell, ids)) : row?.cells,
         })),
       };
+    }
+    if (block.type === 'visual_evidence') {
+      // A caption must never print an id marker into a formal document; and a
+      // marker that names a SOURCE row the turn showed the model is how the
+      // image itself gets named when the model wrote the id inline instead of
+      // in `sourceId` ("West wall [id:doc-1]"). Any other marker is dropped.
+      const captionIds: string[] = [];
+      if (typeof (next as any).caption === 'string') {
+        next = { ...next, caption: strip((next as any).caption, captionIds) };
+      }
+      if (typeof (next as any).viewLabel === 'string') {
+        next = { ...next, viewLabel: strip((next as any).viewLabel, captionIds) };
+      }
+      if (!String((next as any).sourceId ?? '').trim()) {
+        const fromMarker = captionIds.find((id) => knownRows.get(id) === 'source');
+        if (fromMarker) next = { ...next, sourceId: fromMarker };
+      }
+      out.push(next as ArtifactBlock);
+      continue;
     }
     out.push(next as ArtifactBlock);
     for (const id of ids) {
@@ -631,6 +695,7 @@ export const BLOCK_TYPE_NAMES: ReadonlySet<string> = new Set([
   'divider',
   'entity_reference',
   'source_reference',
+  'visual_evidence',
 ]);
 
 export const OP_ALIASES: Record<string, string> = {

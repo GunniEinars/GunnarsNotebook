@@ -26,7 +26,8 @@ export type BlockType =
   | 'callout'
   | 'divider'
   | 'entity_reference'
-  | 'source_reference';
+  | 'source_reference'
+  | 'visual_evidence';
 
 /**
  * The canonical rows an artifact may LINK to.
@@ -173,6 +174,39 @@ export interface SourceReferenceBlock {
   note?: string;
 }
 
+/**
+ * A source IMAGE shown in the document as visual evidence (3.79.0).
+ *
+ * The block names ONE canonical identity — a Notebook image `sourceId` — and
+ * nothing else. There is deliberately no path, no URL and no bytes: the app's
+ * canonical resolver (`knowledgebase_resolve_visual_source`) is the only thing
+ * that turns that id into pixels, and it re-proves the source belongs to the
+ * document's project every time. `sourceId` is the same field the semantic
+ * fingerprint already protects, so a repair can never swap Photo A for Photo B.
+ *
+ * The `contentSha256` / `imageFormat` / dimensions are APP-STAMPED from the
+ * resolved canonical bytes when the document is written — never model-authored.
+ * They are what detects "the source bytes are no longer the evidence this
+ * revision referenced" at render and publication time.
+ */
+export interface VisualEvidenceBlock {
+  id: string;
+  type: 'visual_evidence';
+  /** The only durable supported family in 3.79 — a Notebook image source. */
+  sourceType: 'source';
+  sourceId: string;
+  /** What the evidence shows (one or two lines). */
+  caption?: string;
+  /** Short source-side label, e.g. "West wall — existing condition". */
+  viewLabel?: string;
+  /** App-stamped: the canonical bytes' SHA-256 for this revision's evidence. */
+  contentSha256?: string;
+  /** App-stamped canonical source format (from magic bytes, not the extension). */
+  imageFormat?: 'png' | 'jpeg' | 'gif' | 'bmp' | 'webp' | 'tiff';
+  imageWidth?: number;
+  imageHeight?: number;
+}
+
 export type ArtifactBlock =
   | HeadingBlock
   | ParagraphBlock
@@ -183,7 +217,8 @@ export type ArtifactBlock =
   | CalloutBlock
   | DividerBlock
   | EntityReferenceBlock
-  | SourceReferenceBlock;
+  | SourceReferenceBlock
+  | VisualEvidenceBlock;
 
 export interface ArtifactDocument {
   /** Bounded document metadata; content is the blocks. */
@@ -208,7 +243,24 @@ const BLOCK_TYPES: ReadonlySet<string> = new Set<BlockType>([
   'divider',
   'entity_reference',
   'source_reference',
+  'visual_evidence',
 ]);
+
+/**
+ * The image formats a visual source may carry — kept in step with the Rust
+ * resolver's magic-byte vocabulary (`knowledge::detect_visual_format`) and with
+ * `ARTIFACT_VISUAL_FORMATS` in `src-tauri/src/commands/artifacts.rs`.
+ */
+export const VISUAL_EVIDENCE_FORMATS = ['png', 'jpeg', 'gif', 'bmp', 'webp', 'tiff'] as const;
+
+/**
+ * Keys a visual block must never carry. A model-supplied filesystem path, URL
+ * or inline bytes is not source authority; the ONE supported identity is
+ * `sourceId`, resolved by the application. Refused, never stripped-and-kept.
+ */
+export const FORBIDDEN_VISUAL_KEYS = ['path', 'base64', 'url', 'src', 'data'] as const;
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 const ENTITY_TYPES: ReadonlySet<string> = new Set<EntityType>([
   'task',
@@ -367,6 +419,48 @@ export function validateBlocks(blocks: ArtifactBlock[]): BlockValidationIssue[] 
           issues.push({ blockId: block.id, message: `${where} links no source id` });
         }
         break;
+      case 'visual_evidence': {
+        const visual = block as VisualEvidenceBlock;
+        for (const key of FORBIDDEN_VISUAL_KEYS) {
+          if (Object.prototype.hasOwnProperty.call(block as object, key)) {
+            issues.push({
+              blockId: block.id,
+              message: `${where} carries "${key}" — image evidence names a source id, never a path, url or bytes`,
+            });
+          }
+        }
+        if (visual.sourceType !== 'source') {
+          issues.push({
+            blockId: block.id,
+            message: `${where} names an unsupported source type (only a Notebook image source is supported)`,
+          });
+        }
+        if (!String(visual.sourceId ?? '').trim()) {
+          issues.push({ blockId: block.id, message: `${where} names no source id` });
+        }
+        if (visual.caption !== undefined && (typeof visual.caption !== 'string' || visual.caption.length > 512)) {
+          issues.push({ blockId: block.id, message: `${where} has an invalid caption` });
+        }
+        if (visual.viewLabel !== undefined && (typeof visual.viewLabel !== 'string' || visual.viewLabel.length > 160)) {
+          issues.push({ blockId: block.id, message: `${where} has an invalid view label` });
+        }
+        if (visual.contentSha256 !== undefined && !SHA256_HEX.test(String(visual.contentSha256))) {
+          issues.push({ blockId: block.id, message: `${where} has an invalid content hash` });
+        }
+        if (
+          visual.imageFormat !== undefined &&
+          !(VISUAL_EVIDENCE_FORMATS as readonly string[]).includes(String(visual.imageFormat))
+        ) {
+          issues.push({ blockId: block.id, message: `${where} has an unknown image format` });
+        }
+        for (const key of ['imageWidth', 'imageHeight'] as const) {
+          const value = visual[key];
+          if (value !== undefined && (!Number.isInteger(value) || value <= 0 || value > 100000)) {
+            issues.push({ blockId: block.id, message: `${where} has an invalid image dimension` });
+          }
+        }
+        break;
+      }
       case 'divider':
         break;
     }
@@ -496,6 +590,14 @@ export function blocksToPlainText(blocks: ArtifactBlock[]): string {
       case 'source_reference':
         lines.push(`↳ source: ${block.label ?? block.sourceId}${block.note ? ` — ${block.note}` : ''}`);
         break;
+      case 'visual_evidence': {
+        // Text form for search, the model's read-back and the markdown
+        // renderer. Deliberately names the canonical source id — an edit that
+        // must keep pointing at the same photograph needs it.
+        const label = block.viewLabel ?? block.caption ?? 'visual evidence';
+        lines.push(`[image: ${label}] (source: ${block.sourceId})`);
+        break;
+      }
     }
   }
   return lines.join('\n\n');

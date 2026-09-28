@@ -43,8 +43,13 @@ import {
   artifactTypeLabel,
   referenceKey,
   resolveReferences,
+  resolveVisualBlocks,
   type ReferenceResolution,
 } from '../../lib/artifacts/renderModel';
+import {
+  visualPresentationDataUrl,
+  type VisualEvidenceState,
+} from '../../lib/artifacts/visualEvidence';
 import { publishArtifact, exportArtifactPublication } from '../../lib/artifacts/publish';
 import {
   ARTIFACT_TYPES,
@@ -128,6 +133,12 @@ export function ArtifactWorkspace({
   const [conflict, setConflict] = useState(false);
   /** Live labels for the links in the open document, so the editor never shows a UUID. */
   const [references, setReferences] = useState<Map<string, ReferenceResolution>>(new Map());
+  /**
+   * 3.79.0 — the canonical resolution of every visual block, keyed by block id:
+   * verified presentation bytes, or an honest unavailable/changed state. Loaded
+   * once per revision; never a path, never a guess.
+   */
+  const [visuals, setVisuals] = useState<Map<string, VisualEvidenceState>>(new Map());
 
   const saveTimer = useRef<number | null>(null);
   const openIdRef = useRef<string | null>(null);
@@ -359,6 +370,24 @@ export function ArtifactWorkspace({
     void resolveReferences(blocksRef.current, openProjectId)
       .then((map) => {
         if (!cancelled) setReferences(map);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [openRevisionId, openProjectId]);
+
+  // Image evidence, resolved through the canonical resolver — the actual bytes
+  // when they verify, an honest state when they do not.
+  useEffect(() => {
+    if (!openRevisionId || !openProjectId) {
+      setVisuals(new Map());
+      return;
+    }
+    let cancelled = false;
+    void resolveVisualBlocks(blocksRef.current, openProjectId)
+      .then((map) => {
+        if (!cancelled) setVisuals(map);
       })
       .catch(() => undefined);
     return () => {
@@ -675,6 +704,7 @@ export function ArtifactWorkspace({
                   onChange={(next) => updateBlocks(blocks.map((b) => (b.id === next.id ? next : b)))}
                   onDelete={() => updateBlocks(blocks.filter((b) => b.id !== block.id))}
                   references={references}
+                  visuals={visuals}
                 />
               ))}
               <div className="flex items-center gap-2 pt-2">
@@ -837,11 +867,13 @@ function BlockEditor({
   onChange,
   onDelete,
   references,
+  visuals,
 }: {
   block: ArtifactBlock;
   onChange: (next: ArtifactBlock) => void;
   onDelete: () => void;
   references: Map<string, ReferenceResolution>;
+  visuals: Map<string, VisualEvidenceState>;
 }) {
   const { t } = useTranslation(['notebook']);
   const shell = (children: React.ReactNode) => (
@@ -966,12 +998,16 @@ function BlockEditor({
       );
     case 'table':
       return shell(
-        <div className="rounded-lg border overflow-hidden">
-          <table className="w-full text-sm">
+        // 3.79.0 — a wide table must be USABLE: the wrapper scrolls
+        // horizontally instead of clipping (the pilot's truncated tables), the
+        // table takes the width its columns need, and each cell keeps a
+        // readable minimum. Ordinary narrow tables look exactly as before.
+        <div className="rounded-lg border overflow-x-auto" data-testid="artifact-table-scroll">
+          <table className="w-max min-w-full text-sm">
             <thead className="bg-muted/50">
               <tr>
                 {block.columns.map((column, index) => (
-                  <th key={`col-${index}`} className="p-2 text-left font-medium">
+                  <th key={`col-${index}`} className="p-2 text-left font-medium min-w-[8rem]">
                     <input
                       className="w-full bg-transparent outline-none"
                       value={column}
@@ -988,7 +1024,7 @@ function BlockEditor({
               {block.rows.map((row) => (
                 <tr key={row.id} className="border-t">
                   {row.cells.map((cell, index) => (
-                    <td key={`${row.id}-${index}`} className="p-2">
+                    <td key={`${row.id}-${index}`} className="p-2 min-w-[8rem] align-top">
                       <input
                         className="w-full bg-transparent outline-none"
                         value={cell}
@@ -1062,6 +1098,61 @@ function BlockEditor({
           </Badge>
         </div>
       );
+    case 'visual_evidence': {
+      const state = visuals.get(block.id);
+      const labelLine = [block.viewLabel, block.caption !== block.viewLabel ? block.caption : '']
+        .filter(Boolean)
+        .join(' — ');
+      const image =
+        state?.kind === 'ok' ? visualPresentationDataUrl(state.resolution) : null;
+      return shell(
+        <figure
+          className="rounded-lg border bg-card/40 p-3 space-y-2"
+          data-testid="artifact-visual-evidence"
+          data-source-id={block.sourceId}
+          data-visual-state={state?.kind ?? 'loading'}
+        >
+          {image ? (
+            <img
+              src={image}
+              alt={labelLine || t('notebook:artifactVisualEvidence')}
+              className="max-w-full max-h-[420px] rounded border object-contain mx-auto"
+              data-testid="artifact-visual-image"
+            />
+          ) : (
+            <div
+              className="flex items-center gap-2 rounded border border-dashed px-3 py-4 text-xs text-muted-foreground"
+              data-testid="artifact-visual-unavailable"
+            >
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {state?.kind === 'unavailable'
+                  ? t('notebook:artifactVisualUnavailable')
+                  : state?.kind === 'changed'
+                    ? t('notebook:artifactVisualChanged')
+                    : t('notebook:artifactVisualLoading')}
+              </span>
+            </div>
+          )}
+          <div className="space-y-1">
+            <Input
+              className="h-7 text-xs border-transparent hover:border-input"
+              placeholder={t('notebook:artifactVisualViewLabel')}
+              value={block.viewLabel ?? ''}
+              onChange={(e) => onChange({ ...block, viewLabel: e.target.value })}
+              data-testid="artifact-visual-view-label"
+            />
+            <Input
+              className="h-7 text-xs border-transparent hover:border-input"
+              placeholder={t('notebook:artifactVisualCaption')}
+              value={block.caption ?? ''}
+              onChange={(e) => onChange({ ...block, caption: e.target.value })}
+              data-testid="artifact-visual-caption"
+            />
+          </div>
+        </figure>
+      );
+    }
     case 'divider':
       return shell(<hr className="border-t" />);
     default:

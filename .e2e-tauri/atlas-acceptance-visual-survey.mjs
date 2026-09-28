@@ -29,13 +29,14 @@
  *   GNN_ACCEPT_KB="…" GNN_ACCEPT_DOCS="…, …" node .e2e-tauri/atlas-acceptance-visual-survey.mjs
  */
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
+import JSZip from 'jszip';
 import { neutraliseOutbound } from './neutralise-outbound.mjs';
 
 const { Builder, Capabilities, By, until, Key } = seleniumPkg;
@@ -287,16 +288,29 @@ function unsupportedClaims(text) {
 }
 
 const PROMPT = [
-  'Create a NEW WORK PRODUCT / ARTIFACT from the two selected Notebook images.',
-  '',
-  'Artifact type: freeform_professional',
-  'Artifact title: Wall Demolition — Existing Conditions Survey',
+  'Analyse these two wall images and create an Existing Conditions Survey.',
+  'Include the photographs as visual evidence in the Work Product.',
   '',
   'Actually CREATE the Work Product Artifact — do not merely return the analysis in the Results panel.',
   'Do NOT create or modify Tasks, RFIs, Risks, Decisions, Deliverables, Contacts, or any other project register.',
   '',
   'Keep observations, inferences and required site verification distinct, and mark anything you cannot identify as an explicit unknown.',
 ].join('\n');
+
+/** Open an artifact in the Notebook workspace (the UI publish button lives there). */
+async function openWorkspaceArtifact(driver, artifactId) {
+  await driver.executeScript(`window.location.hash = '#/notebook';`);
+  const tab = await driver.wait(until.elementLocated(By.css('[data-testid="nb-artifacts-tab"]')), 20000, 'no Notebook artifacts tab');
+  await driver.executeScript('arguments[0].click()', tab);
+  const row = await driver.wait(
+    until.elementLocated(By.css(`[data-testid="artifact-list-item"][data-artifact-id="${artifactId}"]`)),
+    20000,
+    `artifact ${artifactId} not listed in the workspace`
+  );
+  await driver.executeScript('arguments[0].click()', row);
+  await driver.wait(until.elementLocated(By.css('[data-testid="artifact-back"]')), 15000, 'the artifact did not open');
+  await sleep(1200);
+}
 
 // ════════════════════════════════════════════════════════════════════════════
 async function main() {
@@ -400,6 +414,79 @@ async function main() {
         'the document carries explicit verification/uncertainty language');
       check('3-no-correction', !/did not create it|bjó það ekki til/i.test(answer),
         'no execution-truth correction was needed — the write really happened');
+    }
+
+    // ── 3.79.0 — the photographs THEMSELVES in the Work Product ─────────────
+    const visualBlocks = [];
+    const chosenIds = chosen.map((d) => d.id).sort();
+    if (arts[0]) {
+      const detail = await invoke(driver, 'artifact_get', { id: arts[0].id });
+      for (const b of detail?.revision?.blocks || []) if (b.type === 'visual_evidence') visualBlocks.push(b);
+      const blockSourceIds = visualBlocks.map((b) => b.sourceId).sort();
+      check('3-visual', JSON.stringify(blockSourceIds) === JSON.stringify(chosenIds),
+        `exactly the two chosen images are embedded as visual evidence (${blockSourceIds.join(', ') || 'none'})`);
+      check('3-visual', visualBlocks.every((b) => b.sourceType === 'source' && /^[0-9a-f]{64}$/.test(String(b.contentSha256 || '')) && !!b.imageFormat),
+        'every embedded image names the source family and carries the app-stamped content hash + format');
+      const manifest = detail?.revision?.sourceManifest || [];
+      check('3-visual', chosen.every((d) => {
+        const entry = manifest.find((m) => m.sourceId === d.id);
+        const block = visualBlocks.find((b) => b.sourceId === d.id);
+        return !!entry?.visual && entry.visual.analysis === 'ingest_vision' && entry.visual.contentSha256 === block?.contentSha256;
+      }), 'the manifest records ingest-vision provenance for both images, hashes matching the blocks');
+      for (const d of chosen) {
+        const res = await invoke(driver, 'knowledgebase_resolve_visual_source', { sourceId: d.id, projectId });
+        const block = visualBlocks.find((b) => b.sourceId === d.id);
+        check('3-visual-resolver', res?.status === 'ok' && res.sha256 === block?.contentSha256 && !!res.presentation?.base64,
+          `the canonical resolver serves the verified bytes for ${d.name} (${res?.status ?? 'no result'})`);
+      }
+      report.visualBlocks = visualBlocks.map((b) => ({
+        id: b.id, sourceId: b.sourceId, caption: b.caption, viewLabel: b.viewLabel,
+        sha256: b.contentSha256, format: b.imageFormat,
+      }));
+    }
+
+    // ── 5. Real publication: the formal DOCX, inspected programmatically ────
+    if (arts[0]) {
+      const tPub = Date.now();
+      await openWorkspaceArtifact(driver, arts[0].id);
+      await driver.executeScript(`document.querySelector('[data-testid="artifact-publish"]').click();`);
+      let pubs = [];
+      for (let i = 0; i < 80 && pubs.length < 1; i++) { await sleep(250); pubs = (await invoke(driver, 'artifact_publication_list', { artifactId: arts[0].id })) || []; }
+      report.publishMs = Date.now() - tPub;
+      const pub = pubs[0];
+      check('5-publish', !!pub, `Document ${pub?.documentRevision ?? '01'} was recorded for the Work Product`);
+      if (pub) {
+        const buf = readFileSync(pub.libraryPath);
+        check('5-publish', createHash('sha256').update(buf).digest('hex') === pub.contentSha256,
+          'the file on disk IS the recorded hash');
+        const zip = await JSZip.loadAsync(buf);
+        const media = Object.keys(zip.files).filter((n) => n.startsWith('word/media/') && !zip.files[n].dir);
+        const embedded = new Set();
+        for (const name of media) {
+          embedded.add(createHash('sha256').update(Buffer.from(await zip.file(name).async('uint8array'))).digest('hex'));
+        }
+        check('5-media', embedded.size >= 2, `the DOCX embeds distinct real images as media parts (${embedded.size} distinct of ${media.length})`);
+        const xml = await zip.file('word/document.xml').async('string');
+        check('5-docx', xml.includes('<w:drawing>'), 'word/document.xml carries an image drawing');
+        const xmlHas = (text) => {
+          const t = String(text || '').trim();
+          if (!t) return null;
+          const escaped = t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+          return xml.includes(t.slice(0, 28)) || xml.includes(escaped.slice(0, 28));
+        };
+        for (const b of visualBlocks) {
+          const has = xmlHas(b.viewLabel) ?? xmlHas(b.caption);
+          if (has !== null) check('5-docx', has, `the source label/caption for ${b.sourceId} appears under its image`);
+        }
+        check('5-docx', !xml.includes('C:\\') && !xml.includes('source_assets') && chosen.every((d) => !xml.includes(d.id)),
+          'no path, no managed-storage name and no internal source id leaks into the formal document');
+        copyFileSync(pub.libraryPath, join(OUT_DIR, 'visual-survey-publication-01.docx'));
+        report.publication = { id: pub.id, documentRevision: pub.documentRevision, revision: pub.revisionNumber, file: pub.fileName };
+        // The publication file lands in the user's real app-data library (the
+        // copy isolates the DATABASE, not app data) — remove exactly the file
+        // this run created, after certifying it.
+        try { rmSync(pub.libraryPath, { force: true }); console.log(`${TAG} removed the acceptance publication file from the library`); } catch {}
+      }
     }
 
     const afterCounts = await projectRegisterCounts(driver, projectId);

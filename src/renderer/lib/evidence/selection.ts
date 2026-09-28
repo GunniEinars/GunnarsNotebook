@@ -163,8 +163,15 @@ export function renderEvidenceLine(candidate: RankedEvidence): string {
       return `- ${clip(candidate.text || candidate.title, 220)}${state}${owner}${due} ${id}`;
     }
     case 'document': {
+      // 3.79.0 — an image source is marked as such. The model can only place a
+      // `visual_evidence` block with an id it was SHOWN, and this tag is how it
+      // knows which of these ids are photographs; the id itself stays the
+      // `[id:…]` contract. The tag is app vocabulary from the document's own
+      // type, never model text.
+      const kind = String(raw.type ?? raw.docType ?? '').toLowerCase();
+      const imageTag = kind === 'image' ? ' [image]' : '';
       const excerpt = candidate.text ? ` — ${clip(candidate.text, 200)}` : '';
-      return `- ${label(candidate.title, '(unnamed)')}${excerpt} ${id}`;
+      return `- ${label(candidate.title, '(unnamed)')}${imageTag}${excerpt} ${id}`;
     }
     case 'attachment': {
       // The file's own words are quoted text; the filename, the parent subject

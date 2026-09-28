@@ -95,6 +95,7 @@ import {
   claimWriteFamilyFor,
   isDocumentWriteCapability,
   notebookSourceManifestEntries,
+  renderNotebookSourceIdsForPrompt,
   rewriteReadOnlyDocumentInstruction,
 } from './atlasRuntime/documentWriteTurn';
 import { isParkedProject, parkedProjectIds, partitionByProjectVisibility } from './projectVisibility';
@@ -1646,6 +1647,17 @@ export class AgentController {
         // document's provenance then lists only what it links itself.
         appWarn('[Atlas]', 'Artifact grounding could not be built', { error: String(err) });
       }
+    }
+
+    // 3.79.0 — the canonical ids of the Notebook documents this turn was built
+    // from. The inline `[DOCUMENT: name]` blocks carry the NAME only, so a model
+    // asked to embed the source images wrote the name where a `sourceId` belongs
+    // and every link failed validation (the live visual-survey refusal). The ids
+    // are the same canonical ids the manifest uses; the executor still resolves
+    // everything, and a name written anyway is resolved only when it matches
+    // exactly one source.
+    if (wantsGrounding) {
+      preflightAppend += renderNotebookSourceIdsForPrompt(sourceDocuments);
     }
 
     // ── Focused evidence for a turn that NAMED rows ─────────────────────────
