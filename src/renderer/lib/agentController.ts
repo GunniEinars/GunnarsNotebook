@@ -43,6 +43,8 @@ import {
 } from './assistant/contextEngine';
 import { appLog, appWarn } from '../store/useLogStore';
 import { buildArtifactContext, CLOUD_CONTEXT_CHARS, LOCAL_CONTEXT_CHARS } from './artifacts/contextBuilder';
+import { isBareArtifactDocument } from './artifacts/modelInput';
+import { stripVisualEvidenceDiscipline } from './vision/evidenceDiscipline';
 import { artifactService, type SourceManifestEntry } from './artifacts/service';
 import type { ArtifactBlock } from './artifacts/blocks';
 import { buildEvidenceBundle, EVIDENCE_BUDGETS, summarizeEvidenceDiagnostics } from './evidence';
@@ -90,7 +92,14 @@ import {
   initCloudServicesFromDB,
 } from './cloudProviderFactory';
 import { toolExecutor, isWriteOperationName, renderBlocksForModel } from './toolExecutor';
-import { ACTION_FENCE, balanceJsonBrackets, splitAtActionFence } from './atlasRuntime/actionFence';
+import {
+  balanceJsonBrackets,
+  hasActionFence,
+  indexOfActionFence,
+  maskForeignNamedFences,
+  parseActionFences,
+  splitAtActionFence,
+} from './atlasRuntime/actionFence';
 import {
   claimWriteFamilyFor,
   isDocumentWriteCapability,
@@ -2162,7 +2171,7 @@ export class AgentController {
       // PARTIAL fence is withheld wherever it falls — see `splitAtActionFence`.
       const split = splitAtActionFence(heldTail + chunk);
       heldTail = split.held;
-      if (split.fenced || fullContent.includes(ACTION_FENCE)) {
+      if (split.fenced || hasActionFence(fullContent)) {
         streamingToolBlock = true;
         heldTail = '';
         // The prose BEFORE the fence is the answer — show it; the block is not.
@@ -2740,14 +2749,12 @@ export class AgentController {
     if (
       limitedToolCalls.length === 0 &&
       !nativeToolCallsFromStream &&
-      fullContent.includes('```action')
+      hasActionFence(fullContent)
     ) {
+      const fenceAt = indexOfActionFence(fullContent);
       console.warn(
         '[AgentController] Found action block but failed to parse. Content around action:',
-        fullContent.substring(
-          fullContent.indexOf('```action'),
-          fullContent.indexOf('```action') + 200
-        )
+        fullContent.substring(fenceAt, fenceAt + 200)
       );
       // Surface the failure — user sees "Done!" but nothing was actually created.
       // A visible nudge prevents silent confusion and gives them a chance to retry.
@@ -4858,8 +4865,19 @@ User's original request: "${message}"`;
    * Extract the clean user question from an enhanced prompt.
    * Strips document context, RAG results, and help content preambles.
    * CRITICAL: This prevents document blobs from accumulating in history.
+   *
+   * 3.79.4 — the app's OWN instruction text is stripped last (the visual-evidence
+   * discipline block, and whatever a later layer appended after it on the same
+   * message). On the real Icelandic survey request that block's wording matched
+   * the EDIT vocabularies, so the router read a create request as an edit and the
+   * write envelope refused the model's correct `create_artifact`. The request is
+   * what the USER wrote — the same rule the 3.78.1 fix applies to source blocks.
    */
   private extractCleanMessage(message: string): string {
+    return stripVisualEvidenceDiscipline(this.extractRawCleanMessage(message));
+  }
+
+  private extractRawCleanMessage(message: string): string {
     // Check for "User question: ..." pattern (used by KB chat)
     const userQuestionMatch = message.match(
       /\nUser question:\s*(.+?)(?:\n\nPlease provide|\n\n---|$)/s
@@ -5407,16 +5425,23 @@ User's original request: "${message}"`;
    * Used when the model outputs multiple tool calls (e.g. CatchUp creates tasks + events + notes).
    */
   private parseToolCalls(content: string): ToolCall[] {
-    const strategies = [
-      this.parseJsonArrayTools.bind(this),
-      this.parseJsonObjectTools.bind(this),
-      this.parseMarkdownBlockTools.bind(this),
-      this.parseInlineToolFormat.bind(this),
+    // The JSON fallbacks read the text OUTSIDE every named code fence that is
+    // not an action fence. A tool-named JSON object has always dispatched bare
+    // (a 4B writes its action that way), and a recognised fence is read by the
+    // fence parser — but a JSON example inside ```sql/```typescript/```banana is
+    // documentation, and a model must not gain execution by renaming its fence
+    // (3.79.4).
+    const outsideForeignFences = maskForeignNamedFences(content);
+    const strategies: Array<{ name: string; run: () => ToolCall[] }> = [
+      { name: 'parseJsonArrayTools', run: () => this.parseJsonArrayTools(outsideForeignFences) },
+      { name: 'parseJsonObjectTools', run: () => this.parseJsonObjectTools(outsideForeignFences) },
+      { name: 'parseMarkdownBlockTools', run: () => this.parseMarkdownBlockTools(content) },
+      { name: 'parseInlineToolFormat', run: () => this.parseInlineToolFormat(outsideForeignFences) },
     ];
 
     for (const strategy of strategies) {
       try {
-        const tools = strategy(content);
+        const tools = strategy.run();
         if (tools.length > 0) {
           console.log(
             `[AgentController] Tool parsing succeeded with ${strategy.name}, found ${tools.length} tools`
@@ -5474,14 +5499,17 @@ User's original request: "${message}"`;
   }
 
   private parseMarkdownBlockTools(content: string): ToolCall[] {
-    // Match ALL ```action/json/tool ... ``` blocks (can be multiple)
-    const blockMatches = Array.from(content.matchAll(/```(?:json|tool|action)[\s\S]*?```/g));
-    if (blockMatches.length === 0) return [];
+    // Every recognised ```action/json/tool/artifact … ``` block (can be
+    // multiple). The recognised family lives in ONE place — actionFence.ts —
+    // because retyping it here, in the capability probe and in routedChat is
+    // how the real `artifact` fence came to be parsed by nobody.
+    const blocks = parseActionFences(content);
+    if (blocks.length === 0) return [];
 
     const tools: ToolCall[] = [];
 
-    for (const blockMatch of blockMatches) {
-      const blockContent = blockMatch[0].replace(/```(?:json|tool|action)?/g, '').trim();
+    for (const block of blocks) {
+      const blockContent = block.body.trim();
 
       // Try direct JSON.parse first — avoids regex truncating nested objects like {"args":{"key":"val"}}
       let parsedDirectly = false;
@@ -5520,6 +5548,22 @@ User's original request: "${message}"`;
               id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
               name: toolName,
               args: this.toolArgsOf(parsed as Record<string, any>),
+            });
+          } else if (!toolName && block.name === 'artifact' && isBareArtifactDocument(parsed)) {
+            // 3.79.4 — the provider named the fence after what it is dispatching
+            // and wrote the ARGUMENTS as the body (captured live, twice of three
+            // Icelandic acceptance runs): a complete artifact document with no
+            // `{"tool","args"}` wrapper. Read as the call the fence names.
+            //
+            // This is a TOOL selection, not authority: the write envelope still
+            // decides whether this turn asked for a create (`checkWriteAuthority`
+            // refuses it on a prohibition or an edit-only turn), and the
+            // executor's type resolution, project/lifecycle scope, source
+            // stamping and `validateBlocks` are all unchanged downstream.
+            tools.push({
+              id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+              name: 'create_artifact',
+              args: parsed as Record<string, any>,
             });
           }
         }
@@ -5751,10 +5795,20 @@ User's original request: "${message}"`;
   }
 
   /**
-   * Strip the ```action ... ``` block from model output so it doesn't display to user.
+   * Strip a fenced action block (any recognised fence name) from model output so
+   * it does not display to the user — the SAME family the parser executes.
    */
   private stripToolCallBlock(content: string): string {
-    return content.replace(/```(?:action|ac)\s*\n[\s\S]*?\n```/g, '').trim();
+    const blocks = parseActionFences(content);
+    if (blocks.length === 0) return content.trim();
+    let out = '';
+    let from = 0;
+    for (const block of blocks) {
+      out += content.slice(from, block.start);
+      from = block.start + block.raw.length;
+    }
+    out += content.slice(from);
+    return out.trim();
   }
 
   /**
@@ -5763,15 +5817,8 @@ User's original request: "${message}"`;
    * so we discard anything after it to avoid showing premature conclusions.
    */
   private extractPrefixBeforeFirstAction(content: string): string {
-    const actionIndex = content.indexOf('```action');
-    const acIndex = content.indexOf('```ac');
-    if (actionIndex === -1 && acIndex === -1) {
-      return content;
-    }
-    // Find the earliest valid index
-    let firstIndex = -1;
-    if (actionIndex !== -1) firstIndex = actionIndex;
-    if (acIndex !== -1 && (firstIndex === -1 || acIndex < firstIndex)) firstIndex = acIndex;
+    const firstIndex = indexOfActionFence(content);
+    if (firstIndex === -1) return content;
     return content.substring(0, firstIndex).trim();
   }
 

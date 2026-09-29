@@ -1595,26 +1595,46 @@ pub fn strip_think_blocks(text: &str) -> String {
 }
 
 fn strip_action_blocks(text: &str) -> String {
-    // Remove all ```action ... ``` blocks and trim
-    // Also handles ```json and plain ``` blocks
+    // Remove all fenced action blocks and trim.
+    // The fence NAMES are the family the parser executes
+    // (`json|tool|action|ac|artifact` — see `atlasRuntime/actionFence.ts`), so a
+    // block that runs is never also shown, and a fence named something else
+    // (`typescript`, `sql`, `toolkit`) is content, not a block.
     // Also handles plain JSON like {"tool": ...}
     let mut result = String::new();
     let mut remaining = text;
 
-    // Try multiple patterns
-    let patterns = ["```action", "```json", "```"];
+    // Try multiple patterns. A NAMED candidate counts only when the fence name
+    // ends there ("```actionable" is not an action block); the bare "```" is the
+    // legacy plain-fence tolerance and needs no name.
+    let patterns: [(&str, bool); 6] = [
+        ("```action", true),
+        ("```json", true),
+        ("```tool", true),
+        ("```ac", true),
+        ("```artifact", true),
+        ("```", false),
+    ];
 
     loop {
         let mut found_start = None;
         let mut found_pattern = None;
 
         // Find the earliest occurrence of any pattern
-        for pattern in &patterns {
-            if let Some(pos) = remaining.find(*pattern) {
-                if found_start.is_none() || pos < found_start.unwrap() {
-                    found_start = Some(pos);
-                    found_pattern = Some(*pattern);
+        for (pattern, needs_name_boundary) in &patterns {
+            let mut from = 0;
+            while let Some(pos) = remaining[from..].find(*pattern) {
+                let start = from + pos;
+                let boundary_ok =
+                    !*needs_name_boundary || crate::commands::fence_name_ended(remaining, start + pattern.len());
+                if boundary_ok {
+                    if found_start.is_none() || start < found_start.unwrap() {
+                        found_start = Some(start);
+                        found_pattern = Some(*pattern);
+                    }
+                    break;
                 }
+                from = start + pattern.len();
             }
         }
 

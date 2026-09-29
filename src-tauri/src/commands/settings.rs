@@ -1168,6 +1168,17 @@ pub(crate) async fn call_openrouter_chat(
         .to_string())
 }
 
+/// The fence NAME ends at `at`: "```toolkit" is a code fence named `toolkit`,
+/// not a tool block. The renderer's recogniser (`atlasRuntime/actionFence.ts`)
+/// applies the same rule, so the two readers agree about which fences are blocks.
+pub(crate) fn fence_name_ended(content: &str, at: usize) -> bool {
+    content[at..]
+        .chars()
+        .next()
+        .map(|c| !(c.is_alphanumeric() || c == '_' || c == '-'))
+        .unwrap_or(true)
+}
+
 /// Parse all ```action ... ``` blocks from a response string.
 /// Also handles plain "action" format without code fences.
 /// Validates each block before returning.
@@ -1175,12 +1186,17 @@ pub(crate) fn parse_action_blocks_rust(content: &str) -> Vec<serde_json::Value> 
     let mut blocks = Vec::new();
 
     // Helper: parse a fenced block starting with `open_marker` anywhere in content.
-    // Supports ```action, ```json, and ``` (plain fence).
+    // Supports ```action, ```json, ```tool, ```ac, ```artifact, and ``` (plain fence).
     fn parse_fenced(content: &str, open_marker: &str, blocks: &mut Vec<serde_json::Value>) {
         let close_marker = "```";
         let mut search_from = 0;
         while let Some(start_offset) = content[search_from..].find(open_marker) {
             let abs_open = search_from + start_offset + open_marker.len();
+            // The name must END at the marker: "```actionable" is not ```action.
+            if !fence_name_ended(content, abs_open) {
+                search_from = abs_open;
+                continue;
+            }
             // Skip to next newline (end of opening fence line)
             let json_start = if let Some(nl) = content[abs_open..].find('\n') {
                 abs_open + nl + 1
@@ -1204,9 +1220,15 @@ pub(crate) fn parse_action_blocks_rust(content: &str) -> Vec<serde_json::Value> 
         }
     }
 
-    // Parse all fenced formats — qwen3.5:4b may use ```json or plain ``` instead of ```action
+    // Parse all fenced formats. The fence NAME varies by provider — the family
+    // is the renderer's (`atlasRuntime/actionFence.ts`), and the 3.79.4 release
+    // verification failed because Gemini Direct wrapped a valid Artifact action
+    // in ````artifact```` while both readers knew only json|tool|action.
     parse_fenced(content, "```action", &mut blocks);
     parse_fenced(content, "```json", &mut blocks);
+    parse_fenced(content, "```tool", &mut blocks);
+    parse_fenced(content, "```ac", &mut blocks);
+    parse_fenced(content, "```artifact", &mut blocks);
     // Plain ``` fences only if they contain {"tool" to avoid false positives
     {
         let close_marker = "```";
@@ -1232,7 +1254,14 @@ pub(crate) fn parse_action_blocks_rust(content: &str) -> Vec<serde_json::Value> 
     }
 
     // Also catch single-line bare JSON: {"tool": "...", "args": {...}}
-    for line in content.lines() {
+    //
+    // The tolerance is for a model that writes its action as bare JSON with no
+    // fence (the local 4B does). A line INSIDE a code fence is that fence's
+    // content: a JSON example in ```` ```sql ```` is documentation, and a model
+    // must not gain execution by renaming its fence (3.79.4). A BARE fence keeps
+    // the tolerance, exactly as the renderer's reader does.
+    let unfenced = blank_foreign_named_fences(content);
+    for line in unfenced.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with("{") && trimmed.contains("\"tool\"") {
             if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
@@ -1246,6 +1275,44 @@ pub(crate) fn parse_action_blocks_rust(content: &str) -> Vec<serde_json::Value> 
     }
 
     blocks
+}
+
+/// The content with every TERMINATED code fence whose name is not a recognised
+/// action name blanked out.
+///
+/// Used only for the bare-line JSON tolerance: a fenced JSON example is that
+/// fence's content, while an unfenced line (or one inside a BARE fence) is still
+/// the model dispatching without a language name. A fence with no closing fence
+/// is not a fence, so its content counts as unfenced — the same rule the fence
+/// readers apply.
+pub(crate) fn blank_foreign_named_fences(content: &str) -> String {
+    let recognised = ["action", "json", "tool", "ac", "artifact"];
+    let mut out = String::new();
+    let mut from = 0usize;
+    let mut cursor = 0usize;
+    while cursor < content.len() {
+        let Some(rel) = content[cursor..].find("```") else { break };
+        let at = cursor + rel;
+        let name_start = at + 3;
+        let line_end = content[name_start..].find('\n').map(|n| name_start + n).unwrap_or(content.len());
+        let written = content[name_start..line_end].trim();
+        let close = content[name_start..].find("```").map(|c| name_start + c);
+        let is_recognised = recognised.contains(&written);
+        let named = !written.is_empty() && written.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        match close {
+            None => break,
+            Some(close_at) => {
+                if named && !is_recognised {
+                    out.push_str(&content[from..at]);
+                    out.push(' ');
+                    from = close_at + 3;
+                }
+                cursor = close_at + 3;
+            }
+        }
+    }
+    out.push_str(&content[from..]);
+    out
 }
 
 /// Validate an action block against allowed tools and required fields.
@@ -2034,5 +2101,79 @@ mod secret_recovery_tests {
         settings_update(serde_json::json!({ "theme": "dark" })).unwrap(); // unrelated save, same context
         assert_eq!(settings_get().unwrap().gemini_api_key.as_deref(), Some("sk-stable-secret"));
         assert_eq!(settings_get().unwrap().theme, "dark");
+    }
+}
+
+#[cfg(test)]
+mod action_fence_tests {
+    //! 3.79.4 — the router path on the routed (Telegram / API) surface reads the
+    //! same fence FAMILY the renderer does. The release verification failed
+    //! because Gemini Direct wrote a valid action inside ```` ```artifact ```` and
+    //! this reader (and every renderer reader) knew only json|tool|action, so the
+    //! block executed nothing while the raw JSON reached the user.
+    //!
+    //! Pure: no DB, no global connection — safe in the parallel suite.
+    use super::*;
+
+    fn tool_of(blocks: &[serde_json::Value]) -> Vec<String> {
+        blocks
+            .iter()
+            .map(|b| b.get("tool").and_then(|t| t.as_str()).unwrap_or("").to_string())
+            .collect()
+    }
+
+    /// Wrapping ONE real action in each recognised fence name dispatches it.
+    #[test]
+    fn every_recognised_fence_name_dispatches_the_same_action() {
+        let body = r#"{"tool":"create_task","args":{"title":"Steypa"}}"#;
+        for name in ["action", "json", "tool", "ac", "artifact"] {
+            let text = format!("```{}\n{}\n```", name, body);
+            let blocks = parse_action_blocks_rust(&text);
+            assert_eq!(tool_of(&blocks), vec!["create_task".to_string()], "fence {name}");
+            assert_eq!(
+                blocks[0].get("args").and_then(|a| a.get("title")).and_then(|t| t.as_str()),
+                Some("Steypa"),
+                "fence {name} kept its arguments"
+            );
+        }
+    }
+
+    /// The provider variance the 3.79.4 acceptance captured: an action inside
+    /// ```` ```artifact ```` is a block, not prose.
+    #[test]
+    fn an_artifact_fenced_action_is_parsed() {
+        let text = "```artifact\n{\"tool\":\"create_task\",\"args\":{\"title\":\"Niðurrif\"}}\n```";
+        let blocks = parse_action_blocks_rust(text);
+        assert_eq!(tool_of(&blocks), vec!["create_task".to_string()]);
+    }
+
+    /// A code fence is not a block: the name must END at the marker, and only
+    /// the recognised names count — a model must not gain execution by renaming
+    /// its fence, and a JSON example in documentation stays text.
+    #[test]
+    fn ordinary_and_unknown_code_fences_are_not_blocks() {
+        let body = r#"{"tool":"create_task","args":{"title":"Steypa"}}"#;
+        for name in ["typescript", "javascript", "sql", "markdown", "text", "yaml", "banana", "toolkit"] {
+            let text = format!("```{}\n{}\n```", name, body);
+            let blocks = parse_action_blocks_rust(&text);
+            assert!(blocks.is_empty(), "fence {name} must not dispatch");
+        }
+    }
+
+    /// Malformed inner content behaves exactly as it does under ```action —
+    /// adding the alias must not make invalid content acceptable.
+    #[test]
+    fn an_invalid_body_inside_an_artifact_fence_is_still_refused() {
+        for body in [
+            "{\"tool\":\"create_task\",\"args\":{\"title\":\"x\"",   // unterminated
+            "{\"tool\":\"not_a_real_tool\",\"args\":{}}",            // unknown tool
+            "{\"tool\":\"create_task\",\"args\":{}}",                // missing required title
+        ] {
+            let text = format!("```artifact\n{}\n```", body);
+            assert!(
+                parse_action_blocks_rust(&text).is_empty(),
+                "an invalid block must stay invalid: {body}"
+            );
+        }
     }
 }

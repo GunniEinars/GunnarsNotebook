@@ -477,8 +477,10 @@ export function namedReferenceVerdict(
  */
 const PROHIBITION_PATTERNS: RegExp[] = [
   // "don't change any project tasks", "without creating risks". NOT "don't
-  // forget to update the tasks" — that is a request.
-  /\b(?:do\s*n[o']t|don't|never|without)\s+(?!forget|fail|neglect|hesitate|miss)(?:(?:also|even|yet|now|ever|actually|please)\s+)?(?:change|touch|create|add|update|modify|edit|delete|remove|make|write|log)\w*\s+(?:any\s+|the\s+|new\s+|more\s+)*(?:project\s+)?(?<noun>[\p{L}-]+(?:\s+[\p{L}-]+)?)/iu,
+  // forget to update the tasks" — that is a request. The articles are part of
+  // the qualifier list: without `a|an`, "Do not create a Work Product." captured
+  // the noun "a Work" and the prohibition named nothing at all (3.79.4).
+  /\b(?:do\s*n[o']t|don't|never|without)\s+(?!forget|fail|neglect|hesitate|miss)(?:(?:also|even|yet|now|ever|actually|please)\s+)?(?:change|touch|create|add|update|modify|edit|delete|remove|make|write|log)\w*\s+(?:any\s+|the\s+|new\s+|more\s+|a\s+|an\s+)*(?:project\s+)?(?<noun>[\p{L}-]+(?:\s+[\p{L}-]+)?)/iu,
   /\bno\s+(?:new\s+)?(?<noun>tasks?|risks?|rfis?|deliverables?|events?|notes?)\b/iu,
   // "ekki breyta neinum verkþáttum", "án þess að stofna áhættur". NOT "ekki
   // gleyma að uppfæra verkþættina" — that is a request.
@@ -488,6 +490,17 @@ const PROHIBITION_PATTERNS: RegExp[] = [
   /(?<!\p{L})(?:engar?|engin|engum|enga)\s+(?:nýj\p{L}*\s+)?(?<noun>verkþ\p{L}+|áhætt\p{L}+|fyrirspurn\p{L}*|verkefn\p{L}*)/iu,
 ];
 
+/**
+ * The work product itself is not a register noun `classifyTurn` knows, so
+ * "Do not create a Work Product." contributed NO forbidden group — and the
+ * prohibition was unenforceable the moment a model dispatched an artifact
+ * anyway. 3.79.4 made the `artifact` fence executable (a provider writes a whole
+ * document under it), so the prohibition has to be enforceable in the same
+ * breath: an explicit negation of the work product forbids the artifact group.
+ */
+const WORK_PRODUCT_NOUN =
+  /(?<!\p{L})(?:work\s*products?|artifacts?|vinnuskjal\p{L}*|verkv[öo]r\p{L}*|skjal\p{L}*)(?!\p{L})/iu;
+
 export function prohibitedRegisters(message: string): Set<RegisterId> {
   const out = new Set<RegisterId>();
   const text = String(message ?? '');
@@ -496,6 +509,7 @@ export function prohibitedRegisters(message: string): Set<RegisterId> {
     for (const m of text.matchAll(re)) {
       const noun = m.groups?.noun ?? '';
       if (!noun) continue;
+      if (WORK_PRODUCT_NOUN.test(noun)) out.add('artifact');
       for (const register of classifyTurn(noun).registers) out.add(register);
     }
   }

@@ -18,6 +18,7 @@
  * the tool bridge did not cover.
  */
 import { cloudAvailable } from './aiRouting';
+import { hasActionFence, maskForeignNamedFences } from './atlasRuntime/actionFence';
 import {
   checkTurnClaim,
   classifyTurn,
@@ -78,13 +79,30 @@ export interface RoutedChatResult {
  * action block, nothing will run, and a reply that claims a completed change is
  * a fabrication that reaches the PM's phone with no tool ever dispatched.
  *
- * Matches the same shapes `agentController.parseToolCalls` accepts, because the
- * question is precisely "will the other parser find anything here".
+ * The question is therefore "will the OTHER parser find a call here", and the
+ * answer needs BOTH halves: a tool NAME (what makes a block a call) and one of
+ * the two shapes the reader dispatches from — a recognised fence (the family in
+ * `atlasRuntime/actionFence.ts`, so `tool` and `artifact` count; 3.79.4) or a
+ * bare single-line JSON object. A recognised fence whose body names no tool (a
+ * whole document, plain prose) executes nothing, so it must not silence the
+ * correction.
  */
 function carriesToolCall(text: string): boolean {
-  if (/```(?:json|tool|action)/i.test(text)) return true;
-  return /"(?:name|tool)"\s*:\s*"[a-z0-9_]+"/i.test(text);
+  if (!/"(?:name|tool)"\s*:\s*"[a-z0-9_]+"/i.test(text)) return false;
+  if (hasActionFence(text)) return true;
+  // Bare single-line objects count — but not one written inside a named code
+  // fence, which the Rust reader treats as that fence's content (3.79.4).
+  return maskForeignNamedFences(String(text ?? ''))
+    .split(/\r?\n/)
+    .some((line) => {
+      const trimmed = line.trim();
+      return trimmed.startsWith('{') && /"(?:name|tool)"/.test(trimmed);
+    });
 }
+
+/** Exported for the fence-contract regression (3.79.4): the routed surface must
+ *  recognise exactly what the renderer's parser and the Rust reader do. */
+export { carriesToolCall };
 
 export async function routedChat(
   prompt: string,

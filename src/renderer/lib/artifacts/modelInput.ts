@@ -22,7 +22,7 @@
  * passed through untouched so the strict validator refuses it with a reason.
  */
 
-import { type ArtifactBlock, isEntityType, newBlockId, validateBlocks } from './blocks';
+import { type ArtifactBlock, isBlockType, isEntityType, newBlockId, validateBlocks } from './blocks';
 import type { ArtifactEditOp } from './editOps';
 
 /**
@@ -301,6 +301,66 @@ export function tableColumnsOf(block: Record<string, unknown>): unknown[] | unde
 }
 
 /**
+ * The keys a model nests a whole table object under. `table` is the literal
+ * name; `content` is how Gemini Direct wrote it in the 3.79.4 Icelandic
+ * acceptance (`{"type":"table","content":{"headers":[…],"rows":[…]}}`) — the
+ * block's own type was right and the grid sat one level down, which the strict
+ * validator then refused as "no columns".
+ */
+const NESTED_TABLE_KEYS = ['table', 'content'] as const;
+
+function nestedTableOf(block: Record<string, unknown>): Record<string, unknown> | undefined {
+  for (const key of NESTED_TABLE_KEYS) {
+    const value = block[key];
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const nested = value as Record<string, unknown>;
+      if (tableColumnsOf(nested) || Array.isArray(nested.rows)) return nested;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * A list written UNDER ITS OWN TYPE NAME — `{"bullet_list":{"items":[…]}}`.
+ * Captured live (Gemini Direct, the 3.79.4 Icelandic acceptance run 3): the
+ * reader knew `{"bullet_list":[…]}` (an array) and `{"list":[…]}`, so the object
+ * form arrived as an untyped block and the strict validator refused the whole
+ * document. The nested array is what `items` is.
+ */
+function listPayloadOf(value: unknown): unknown[] | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const nested = value as Record<string, unknown>;
+  for (const key of ['items', 'list', 'bullets', 'points', 'entries', 'values']) {
+    if (Array.isArray(nested[key])) return nested[key] as unknown[];
+  }
+  return undefined;
+}
+
+/**
+ * A block whose TYPE is the KEY and whose payload is nested inside it —
+ * `{"id":"b1","heading":{"level":1,"text":"…"}}`.
+ *
+ * Captured live (Gemini Direct, the 3.79.4 Icelandic acceptance run 1): EVERY
+ * block of a complete document arrived in this shape — heading, paragraph,
+ * table, visual_evidence, bullet_list — and the reader knew none of them, so the
+ * whole document had to be converted by the one bounded repair call. The key
+ * names the block and the value IS the block: merging them is representation,
+ * not interpretation.
+ */
+function wrappedBlockPayload(
+  block: Record<string, unknown>
+): { key: string; type: string; payload: Record<string, unknown> } | null {
+  for (const [key, value] of Object.entries(block)) {
+    if (key === 'id' || key === 'type') continue;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const name = key.trim().toLowerCase();
+    const canonical = BLOCK_TYPE_ALIASES[name] ?? name;
+    if (isBlockType(canonical)) return { key, type: canonical, payload: value as Record<string, unknown> };
+  }
+  return null;
+}
+
+/**
  * One model-written block read as the app's block(s). A SECTION — a heading that
  * carries its own body ({"heading":"1. Undirbúningur","content":"- …\n- …"}, the
  * shape Gemini writes a plan in) — becomes the heading AND its body. Found live:
@@ -318,6 +378,20 @@ export function canonicalBlocks(input: unknown): unknown[] {
   const block: Record<string, any> = { ...(input as Record<string, unknown>) };
   let type = typeof block.type === 'string' ? block.type.trim().toLowerCase() : '';
   let impliedLevel: number | undefined;
+  // The type written as the KEY ("{"id":"b1","heading":{…}}"): unwrap the payload
+  // and read it as that block (3.79.4 — see wrappedBlockPayload). A LOOP, not a
+  // recursive call: the guard against self-recursive helpers cannot tell a
+  // bounded unwrap from a runaway one, and each unwrap sets `type`, so it cannot
+  // repeat.
+  while (!type) {
+    const wrapped = wrappedBlockPayload(block);
+    if (!wrapped) break;
+    const id = block.id;
+    delete block[wrapped.key];
+    Object.assign(block, wrapped.payload, { type: wrapped.type });
+    if (id !== undefined) block.id = id;
+    type = wrapped.type;
+  }
   const numbered = type.match(/^(?:h|heading[_ -]?)([1-6])$/);
   if (numbered) {
     type = 'heading';
@@ -346,6 +420,16 @@ export function canonicalBlocks(input: unknown): unknown[] {
   // deliberately LEFT in place: the strict validator is what refuses them, with
   // its reason, and a reader that quietly dropped a path would hide the exact
   // attempt the refusal exists to make visible.
+  //
+  // 3.79.4 — a visual block written with NO type at all, carrying the app's own
+  // required keys ({id:"ve_01", sourceType:"source", sourceId:"…", caption:"…"}),
+  // was refused as `unknown type "undefined"` and took the WHOLE document with
+  // it: captured live on the Icelandic acceptance (runs 2 and 3 of four), where
+  // the two images are exactly this shape. The keys name the block; the id is
+  // resolved and stamped by the application either way.
+  if (!type && textOf(block, ['sourceId', 'source_id', 'documentId', 'docId'])) {
+    type = 'visual_evidence';
+  }
   if (type === 'visual_evidence') {
     block.type = 'visual_evidence';
     const sourceType = textOf(block, ['sourceType', 'source_type']);
@@ -435,33 +519,31 @@ export function canonicalBlocks(input: unknown): unknown[] {
   const isList = (t: string) => t === 'bullet_list' || t === 'numbered_list' || t === 'checklist';
   if (!type) {
     const listKey = LIST_KEYS.find(([key]) => Array.isArray(block[key]));
+    // The same list one level down: {"bullet_list": {"items": […]}} (3.79.4).
+    const nestedListKey = listKey ? undefined : LIST_KEYS.find(([key]) => listPayloadOf(block[key]) !== undefined);
     if (typeof block.paragraph === 'string') {
       type = 'paragraph';
       block.text = block.paragraph;
       delete block.paragraph;
-    } else if (listKey) {
-      type = listKey[1];
-      block.items = block[listKey[0]];
-      if (listKey[0] !== 'items') delete block[listKey[0]];
+    } else if (listKey || nestedListKey) {
+      const [key, listType] = (listKey ?? nestedListKey) as [string, string];
+      type = listType;
+      block.items = listKey ? block[key] : listPayloadOf(block[key]);
+      if (key !== 'items') delete block[key];
     } else if (Array.isArray(block.columns) && Array.isArray(block.rows)) {
       type = 'table';
     } else if (Array.isArray(block.rows) && tableColumnsOf(block)) {
       type = 'table';
       block.columns = tableColumnsOf(block);
-    } else if (block.table && typeof block.table === 'object' && Array.isArray(block.table.columns)) {
-      // {"table": {"columns": [...], "rows": [...]}}
+    } else if (nestedTableOf(block)) {
+      // {"table": {"columns": […], "rows": […]}} — and the same shape one level
+      // down under `content`, with either column vocabulary.
+      const nested = nestedTableOf(block) as Record<string, unknown>;
       type = 'table';
-      block.columns = block.table.columns;
-      block.rows = Array.isArray(block.table.rows) ? block.table.rows : [];
-      delete block.table;
-    } else if (block.table && typeof block.table === 'object' && tableColumnsOf(block.table as Record<string, unknown>)) {
-      // {"table": {"headers": [...], "rows": [...]}} — the same shape, one vocabulary away.
-      type = 'table';
-      block.columns = tableColumnsOf(block.table as Record<string, unknown>);
-      block.rows = Array.isArray((block.table as Record<string, unknown>).rows)
-        ? (block.table as Record<string, unknown>).rows
-        : [];
-      delete block.table;
+      const columns = tableColumnsOf(nested);
+      if (columns) block.columns = columns;
+      block.rows = Array.isArray(nested.rows) ? nested.rows : [];
+      for (const key of NESTED_TABLE_KEYS) delete block[key];
     } else if (['callout', 'note', 'warning'].some((key) => typeof block[key] === 'string' && block[key].trim())) {
       const key = ['callout', 'warning', 'note'].find((k) => typeof block[k] === 'string' && block[k].trim()) as string;
       type = 'callout';
@@ -489,13 +571,12 @@ export function canonicalBlocks(input: unknown): unknown[] {
   // nested under a `table` object, is the same table — see `tableColumnsOf`
   // for the live evidence.
   if (block.type === 'table' && !Array.isArray(block.columns)) {
-    const nested =
-      block.table && typeof block.table === 'object' ? (block.table as Record<string, unknown>) : undefined;
+    const nested = nestedTableOf(block);
     const columns = tableColumnsOf(block) ?? (nested ? tableColumnsOf(nested) : undefined);
     if (columns) {
       block.columns = columns;
       if (!Array.isArray(block.rows) && nested && Array.isArray(nested.rows)) block.rows = nested.rows;
-      if (nested) delete block.table;
+      if (nested) for (const key of NESTED_TABLE_KEYS) delete block[key];
     }
   }
   if (isList(block.type) && !Array.isArray(block.items)) {
@@ -521,6 +602,37 @@ export function canonicalBlocks(input: unknown): unknown[] {
 export const INLINE_ID_MARKER = /\s*(?:\[(?:id:\s*([^\]\s]+)|[a-z_]{2,24}:\s*([0-9a-f]{8}-[0-9a-f-]{4,}|[a-z]{2,6}_[0-9a-z-]{6,}))\s*\]|\((?:id|ID|Id|[a-z_]{2,24}):\s*([0-9a-f]{8}-[0-9a-f-]{4,}|[a-z]{2,6}_[0-9a-z-]{6,})\s*\))/g;
 
 /**
+ * 3.79.4 — the provider dispatched a WHOLE artifact document with no action
+ * wrapper.
+ *
+ * Captured live (Gemini Direct / `gemini-3.1-flash-lite`, the Icelandic
+ * visual-survey acceptance, twice of three runs): the model wrote
+ *
+ *     ```artifact
+ *     { "title": "Úttekt …", "artifactType": "checklist", "blocks": [ … ] }
+ *     ```
+ *
+ * — the fence named after what it is dispatching, the arguments as the body,
+ * no `{"tool", "args"}` wrapper at all. Every consumer only looked for a tool
+ * key, so a complete, correctly shaped document executed nothing and the raw
+ * JSON became the answer.
+ *
+ * This predicate recognises the SHAPE (a titled object carrying a `blocks`
+ * array — exactly `create_artifact`'s own arguments) so the dispatch can be read
+ * as that call. It grants nothing: the write envelope, the capability routing,
+ * the project/lifecycle scope and `validateBlocks` all still decide whether the
+ * create may happen.
+ */
+export function isBareArtifactDocument(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const doc = value as Record<string, unknown>;
+  const title = typeof doc.title === 'string' ? doc.title : typeof doc.name === 'string' ? doc.name : '';
+  return title.trim().length > 0 && Array.isArray(doc.blocks);
+}
+
+/**
+ * Lift every inline id marker out of a block tree's text.
+ *
  * The grounding bundle marks every row "[id:…]" so the model can LINK it. Models
  * copy the marker into prose, and a formal document must never print an id.
  * Each marker is lifted out of the text; a row the model was actually shown

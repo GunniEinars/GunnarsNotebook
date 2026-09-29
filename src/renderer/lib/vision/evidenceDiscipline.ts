@@ -54,3 +54,37 @@ export function isVisualSource(doc: {
 export function hasVisualSource(docs: Array<{ type?: string | null; metadata?: unknown }>): boolean {
   return Array.isArray(docs) && docs.some((d) => isVisualSource(d));
 }
+
+/**
+ * The heading that opens the discipline block — the app's marker for the point
+ * where its OWN instruction text begins (the block is appended to the end of the
+ * turn message by `EnhancedChatPanel`, and anything a later layer appends after
+ * it is app-owned too).
+ */
+const DISCIPLINE_HEADING = '# VISUAL EVIDENCE DISCIPLINE';
+
+/**
+ * 3.79.4 — app-owned instruction text is not the user's request.
+ *
+ * The discipline block rides the turn message so the MODEL reads it. The router
+ * was reading it too: `extractCleanMessage` found no marker in the composed
+ * Notebook message and handed the whole thing to `classifyTurn` /
+ * `routeCapability` / `deriveWriteEnvelope`. On the real Icelandic acceptance
+ * request the block's own wording ("mark it \"UNKNOWN …\"", "Enumerate … items")
+ * matched the EDIT vocabularies, the router answered `edit_artifact`, and the
+ * write envelope then refused the model's correct `create_artifact` with
+ * "the request asked to edit the document, not to create one" — a request that
+ * says "Gerðu nýja verkvöru" (make a new work product) creating nothing.
+ *
+ * Same rule as the 3.78.1 fix for source blocks: the request is what the USER
+ * wrote. Everything from the discipline heading to the end of the message is the
+ * application's own instruction and is removed before classification. A message
+ * without the block is returned unchanged — this strips ONE known app-owned
+ * section, never a speculative guess about the user's text.
+ */
+export function stripVisualEvidenceDiscipline(message: string): string {
+  const text = String(message ?? '');
+  const at = text.indexOf(DISCIPLINE_HEADING);
+  if (at === -1) return text;
+  return text.slice(0, at).replace(/\s+$/, '');
+}

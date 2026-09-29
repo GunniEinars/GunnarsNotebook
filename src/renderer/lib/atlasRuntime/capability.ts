@@ -200,6 +200,13 @@ const DURABLE_NOUN_PATTERNS: RegExp[] = [
   // Product"). Without it that request routed to `review_source_material`,
   // which is intake, not authoring.
   /\bwork\s+products?\b/i,
+  // 3.79.4 — the Icelandic twin of "Work Product", which the English entry was
+  // the only one of. The real acceptance request says "Gerðu nýja verkvöru fyrir
+  // úttekt …" (make a new work product); without this the durable noun was
+  // invisible, the request routed on the rest of the turn text, and the write
+  // envelope refused the model's correct `create_artifact`. Declines freely
+  // (verkvara / verkvöru / verkvörur / verkvöruna) — the stem covers them.
+  /(?<!\p{L})verkv(?:ar|ör)\p{L}*/iu,
   /\bdeliverable\s+document\b/i,
 ];
 

@@ -29,7 +29,7 @@
  *   (GNN_ACCEPT_RUNS=3 to change the number of isolated runs)
  */
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -67,7 +67,19 @@ const ARTIFACT_TYPES = [
 ];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * The request this run replays.
+ *
+ * Default: the English production request, read live from the database (never
+ * committed as personal data). `GNN_ACCEPT_REQUEST_FILE` / `GNN_ACCEPT_REQUEST`
+ * override it so the SAME harness can replay another captured request — the
+ * 3.79.4 Icelandic one, whose bytes stay out of the repository for the same
+ * reason (a request is a user's words; the harness is the evidence).
+ */
 function loadFailingRequest() {
+  const fromFile = process.env.GNN_ACCEPT_REQUEST_FILE;
+  if (fromFile && existsSync(fromFile)) return readFileSync(fromFile, 'utf8').trim();
+  if (process.env.GNN_ACCEPT_REQUEST) return String(process.env.GNN_ACCEPT_REQUEST);
   const db = new DatabaseSync(REAL_DB, { readOnly: true });
   try {
     const row = db.prepare('SELECT messages FROM ai_conversations WHERE id = ?').get('doc_analysis_1790670640342');
@@ -76,6 +88,43 @@ function loadFailingRequest() {
   } finally {
     db.close();
   }
+}
+
+/** Reassemble the model's own text from the captured Gemini SSE body. */
+function decodeGeminiStream(sse) {
+  if (!sse) return '';
+  let out = '';
+  for (const line of String(sse).split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) continue;
+    const payload = trimmed.slice(5).trim();
+    if (!payload || payload === '[DONE]') continue;
+    try {
+      const json = JSON.parse(payload);
+      for (const candidate of json.candidates || []) {
+        for (const part of (candidate.content && candidate.content.parts) || []) {
+          if (typeof part.text === 'string') out += part.text;
+        }
+      }
+    } catch {
+      // A keep-alive or non-JSON frame — not model text.
+    }
+  }
+  return out;
+}
+
+/**
+ * The fence language names the provider actually wrote. The 3.79.3 release
+ * verification failed because Gemini wrapped a valid action in ```` ```artifact ````
+ * and every reader only knew json|tool|action — this is what makes that visible
+ * per run instead of inferred.
+ */
+function fenceNamesIn(text) {
+  const names = [];
+  const re = /```([A-Za-z][A-Za-z0-9_-]*)/g;
+  let match;
+  while ((match = re.exec(text || '')) !== null) names.push(match[1]);
+  return names;
 }
 
 function prepareCopy() {
@@ -361,6 +410,29 @@ async function main() {
       report.answer = answer.slice(0, 4000);
       console.log(`${TAG} [run ${run}] turn finished in ${Math.round(turnMs / 1000)}s`);
 
+      // ── the raw provider exchange (read FIRST: a failed run still records it) ──
+      const capture = await readCapture(driver);
+      report.raw = capture.raw.map((r) => ({
+        at: r.at,
+        status: r.status,
+        bytes: (r.sse || '').length,
+        hasRequest: !!r.request,
+        requestJson: (() => {
+          try {
+            return JSON.parse(r.request);
+          } catch {
+            return null;
+          }
+        })(),
+        sse: r.sse,
+      }));
+      report.compat = capture.compat;
+      const modelTexts = report.raw.map((r) => decodeGeminiStream(r.sse)).filter(Boolean);
+      report.modelText = modelTexts.join('\n---\n').slice(0, 40000);
+      report.fenceNames = [...new Set(modelTexts.flatMap((t) => fenceNamesIn(t)))];
+      console.log(`${TAG} [run ${run}] provider fence names: ${report.fenceNames.join(', ') || '(none captured)'}`);
+      writeFileSync(join(OUT_DIR, `run-${run}.json`), JSON.stringify(report, null, 2), 'utf8');
+
       // ── the artifact ──────────────────────────────────────────────────
       let arts = ((await invoke(driver, 'artifact_list', { projectId })) || []).filter((a) => !beforeArts.includes(a.id));
       if (arts.length === 0) {
@@ -461,22 +533,6 @@ async function main() {
       check(run, '7-not-blank', answer.trim().length > 10, 'the answer is not blank');
 
       // ── compatibility ring ────────────────────────────────────────────
-      const capture = await readCapture(driver);
-      report.raw = capture.raw.map((r) => ({
-        at: r.at,
-        status: r.status,
-        bytes: (r.sse || '').length,
-        hasRequest: !!r.request,
-        requestJson: (() => {
-          try {
-            return JSON.parse(r.request);
-          } catch {
-            return null;
-          }
-        })(),
-        sse: r.sse,
-      }));
-      report.compat = capture.compat;
       const codes = (report.compat ?? []).map((e) => e?.classification).filter(Boolean);
       report.compatCodes = codes;
       check(run, '8-no-content-repair', !codes.includes('repair_content_changed'), `no content-changing repair (${codes.join(',') || 'no events'})`);
@@ -506,7 +562,7 @@ async function main() {
     } finally {
       try { await endSession(session); } catch {}
     }
-    summary.runs.push({ run: report.run, artifactId: report.artifactId, artifactType: report.artifactType, blockCount: report.blockCount, visualSourceIds: report.visualSourceIds, compatCodes: report.compatCodes, turnMs: report.turnMs });
+    summary.runs.push({ run: report.run, artifactId: report.artifactId, artifactType: report.artifactType, blockCount: report.blockCount, visualSourceIds: report.visualSourceIds, compatCodes: report.compatCodes, fenceNames: report.fenceNames, turnMs: report.turnMs });
   }
   writeFileSync(join(OUT_DIR, 'summary.json'), JSON.stringify(summary, null, 2), 'utf8');
   console.log(`\n${TAG} reports in ${OUT_DIR}`);

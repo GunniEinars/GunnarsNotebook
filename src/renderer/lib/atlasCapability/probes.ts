@@ -17,6 +17,7 @@
 import { renderBlocksForModel } from '../toolExecutor';
 import { buildAtlasChatPrompt, type AtlasLiveContext } from '../atlasPrompt';
 import type { ArtifactBlock, ArtifactDocument } from '../artifacts/blocks';
+import { maskForeignNamedFences, parseActionFences } from '../atlasRuntime/actionFence';
 import type { TaskProfile } from '../atlasRuntime/taskProfile';
 import type { CapabilityDimension } from './types';
 
@@ -275,6 +276,11 @@ function firstBalancedJsonObject(text: string): unknown | null {
  * well-formed dispatch, and a malformed one is a real reliability signal, not a
  * tolerance test (production's bracket-repair tolerance is unchanged and is not
  * being re-certified here).
+ *
+ * The recognised fence FAMILY comes from `atlasRuntime/actionFence.ts` — the
+ * same one `agentController` parses and `routedChat` guards — so a provider that
+ * dispatches inside ```` ```artifact ```` is measured as dispatching, not as
+ * answering in prose (3.79.4).
  */
 export function parseActionBlocks(content: string): ProbeToolCall[] {
   const calls: ProbeToolCall[] = [];
@@ -288,9 +294,13 @@ export function parseActionBlocks(content: string): ProbeToolCall[] {
     calls.push({ name, args });
   };
 
-  const fenced = Array.from(content.matchAll(/```(?:json|tool|action)\s*([\s\S]*?)```/g));
-  for (const match of fenced) {
-    const body = match[1].trim();
+  // The bare-object fallback reads the text outside every named non-action code
+  // fence, exactly as the production parser does (a fenced JSON example is
+  // documentation, 3.79.4) — so the measurement cannot credit a dispatch the
+  // app would refuse to make.
+  const outsideForeignFences = maskForeignNamedFences(content);
+  for (const block of parseActionFences(content)) {
+    const body = block.body.trim();
     try {
       const parsed = JSON.parse(body);
       if (Array.isArray(parsed)) parsed.forEach(push);
@@ -304,7 +314,7 @@ export function parseActionBlocks(content: string): ProbeToolCall[] {
   }
 
   if (calls.length === 0) {
-    const recovered = firstBalancedJsonObject(content);
+    const recovered = firstBalancedJsonObject(outsideForeignFences);
     if (recovered) push(recovered);
   }
   return calls;
