@@ -321,10 +321,13 @@ shows the model adapting to the corrected instruction and not attempting one.
 
 ## 18/19. Commits and final HEAD
 
-- Fix commit: recorded in the follow-up docs commit below (hash appended there,
-  matching the repository's 3.79.0/3.79.1 convention).
-- This report: committed with the fix; the hash-recording docs commit is the last
-  commit of the chain.
+- **Fix commit:** `60a4171` — `fix(atlas): the real visual-survey create failed six ways
+  — prohibition routed to publish, flat arguments dropped, artifactType freehand, headers
+  unread, dependent calls executed on a phantom id (3.79.2)` (22 files, +3,017/−27;
+  auto-pushed to `origin/feature/atlas-pm-workflows`).
+- **This report** travels in that commit; the hash-recording docs commits follow it
+  (matching the 3.79.0/3.79.1 convention), and the last of them is the final HEAD of
+  the chain.
 
 ---
 
