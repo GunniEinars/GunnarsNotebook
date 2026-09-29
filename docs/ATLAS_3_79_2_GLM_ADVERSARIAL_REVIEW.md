@@ -352,9 +352,10 @@ teaches the canonical type and the model complies, while the readers still cover
 
 - Review baseline: `48718c9` (3.79.1) → reviewed candidate: `797d438` (3.79.2, commits
   `60a4171`, `a66af85`, `6b05490`, `cbf80d9`, `62367fe`).
-- This review's fixes ship as 3.79.3: the commit created by this review, containing the four
-  production fixes (D1–D4), their regressions, the manifest-BOM guard (D5), the version bump
-  and this report. The exact hash is recorded in the review commit itself.
+- This review's fixes ship as 3.79.3 in commit **`a44e15b`** on
+  `feature/atlas-pm-workflows` (auto-pushed to the private remote by the post-commit hook):
+  the four production fixes (D1–D4), their regressions, the manifest-BOM guard (D5), the
+  version bump and this report. Final HEAD at review close: `a44e15b`.
 
 ## Final verdict basis
 
