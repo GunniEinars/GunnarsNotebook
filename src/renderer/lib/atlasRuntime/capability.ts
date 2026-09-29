@@ -291,7 +291,7 @@ const EDIT_STRUCTURE_PATTERNS: RegExp[] = [
  * for a published, formal document`, the turn's own instruction became "THIS
  * REQUEST PUBLISHES A WORK PRODUCT. Emit one action block that calls
  * `publish_artifact`", and the write envelope authorised a publication the user
- * had just forbidden. `positivePublishText` removes clauses whose publish verb
+ * had just forbidden. `positiveRequestText` removes clauses whose publish verb
  * is negated before any publish pattern is tested, so "do not publish" and
  * "ekki birta" narrow — exactly the rule `explicitCanonicalAsks` already
  * applies to canonical registers.
@@ -329,10 +329,10 @@ function isPublishRequest(text: string, hasOpenArtifact: boolean): boolean {
   // "Do not publish the Work Product yet." contributes nothing — while
   // "Don't publish X yet, but release the report" still publishes on its own
   // positive clause. See PUBLISH_STRONG's note for the live evidence.
-  const positive = positivePublishText(text);
+  const positive = positiveRequestText(text);
   if (any(PUBLISH_STRONG, positive)) return true;
-  const durableNoun = detectedType(text) !== undefined || any(DURABLE_NOUN_PATTERNS, text);
-  return any(PUBLISH_WEAK, positive) && (durableNoun || (hasOpenArtifact && any(DOCUMENT_OBJECT, text)));
+  const durableNoun = detectedType(positive) !== undefined || any(DURABLE_NOUN_PATTERNS, positive);
+  return any(PUBLISH_WEAK, positive) && (durableNoun || (hasOpenArtifact && any(DOCUMENT_OBJECT, positive)));
 }
 const DOCUMENT_OBJECT: RegExp[] = [
   /(?<!\p{L})(?:skjal\p{L}*|þetta|það|hana|hann)(?!\p{L})/iu,
@@ -340,16 +340,52 @@ const DOCUMENT_OBJECT: RegExp[] = [
 ];
 
 /**
- * The message's clauses that do NOT negate their own write verb — the same
- * clause-splitting `explicitCanonicalAsks` uses, so "which words count as a
- * request" is answered once for both the register asks and the publish verb.
+ * The message's clauses that can carry a REQUEST — the ONE authority text every
+ * write-verb detector in this module reads (publish, create, edit, the tasks-
+ * from-document shape, the durable nouns).
+ *
+ * Two kinds of clause are removed before any pattern runs:
+ *
+ *  • a clause whose own write verb is NEGATED — "Do not publish the Work
+ *    Product yet.", "ekki birta skjalið", "Uppfærðu ekki áætlunina" — the same
+ *    clause-splitting `explicitCanonicalAsks` uses, so "which words count as a
+ *    request" is answered once for the register asks and the document verbs.
+ *    3.79.2 applied it to the publish family (the live pilot failure); the
+ *    3.79.2 adversarial review extended it to the CREATE/EDIT families after
+ *    reproducing the mirror bug: "Do not create a Work Product." routed to
+ *    `create_artifact`, instructed the model to create NOW, and the envelope
+ *    granted the create op — a prohibition granting the authority it forbids.
+ *  • a QUOTED span carrying a write verb — "the contractor wrote "release the
+ *    final document…"" — REPORTED SPEECH is not the user's request. A quoted
+ *    OBJECT is kept ("publish "the report"" keeps its verb outside the quotes).
+ *    Found by the adversarial review: pasted site notes containing a strong
+ *    publish phrase routed a create-only request to `publish_artifact` and the
+ *    envelope allowed the publication. Quoting discipline also keeps a
+ *    document TITLE that happens to contain a publish phrase ("Release the
+ *    final report") from publishing anything on its own.
  */
-function positivePublishText(text: string): string {
-  return String(text ?? '')
+function positiveRequestText(text: string): string {
+  return stripQuotedWriteSpeech(String(text ?? ''))
     .split(/\r?\n/)
     .flatMap((line) => line.split(CLAUSE_BOUNDARY))
     .filter((clause) => clause.trim() && !isProhibitedClause(clause))
     .join(' ');
+}
+
+/** A quoted span carrying a write verb is reported speech, not a request. */
+function stripQuotedWriteSpeech(text: string): string {
+  let out = text;
+  for (const quoted of [/"[^"\n]{0,240}"/g, /„[^“\n]{0,240}“/g]) {
+    out = out.replace(quoted, (span) =>
+      any(PUBLISH_STRONG, span) ||
+      any(PUBLISH_WEAK, span) ||
+      any(CREATE_WORK_PRODUCT_PATTERNS, span) ||
+      any(EDIT_WORK_PRODUCT_PATTERNS, span)
+        ? ' '
+        : span
+    );
+  }
+  return out;
 }
 
 /** Review/intake language: messy material that must be understood first. */
@@ -419,7 +455,11 @@ const DOCUMENT_TARGETS: ReadonlySet<CapabilityTarget> = new Set([
 
 /** A pasted list line ("- AC lagnir …", "1. Panta krana") is material, not an instruction. */
 const LIST_LINE = /^\s*(?:[-*•–]|\d+[.)])\s+/;
-const CLAUSE_BOUNDARY = /[.;!?]+|,|(?<!\p{L})(?:og|en|síðan|svo|and|but|then)(?!\p{L})/giu;
+// Em/en dashes are clause separators in both languages ("Don't publish it yet
+// — create the report instead"): the negation governs its own clause, and the
+// positive ask rides the next one. Without them a coordinated request whose
+// prohibition and request share one sentence lost BOTH halves (3.79.2 review).
+const CLAUSE_BOUNDARY = /[.;!?]+|,|—|–|(?<!\p{L})(?:og|en|síðan|svo|and|but|then)(?!\p{L})/giu;
 
 /**
  * The canonical registers a document turn's own INSTRUCTION asks to change —
@@ -472,11 +512,17 @@ export function explicitCanonicalAsks(message: string): RegisterId[] {
  * `publish_artifact` and the envelope authorised the publish the user forbade.
  */
 const PROHIBITED_WRITE_PATTERNS: RegExp[] = [
-  /\b(?:do\s+not|don'?t|does\s+not|never|is\s+not|are\s+not|not)\s+(?:\w+\s+){0,3}?(?:create|add|make|generate|modify|change|update|delete|remove|close|reopen|log|record|schedule|link|send|publish|issue|release)\b/i,
+  // The verb list is the UNION of the create, edit and publish families the
+  // router detects (3.79.2 review: `edit` was missing, so "Never edit the
+  // execution plan." still routed to `edit_artifact` with the edit op granted).
+  /\b(?:do\s+not|don'?t|does\s+not|never|is\s+not|are\s+not|not)\s+(?:\w+\s+){0,3}?(?:create|add|make|generate|modify|change|update|delete|remove|close|reopen|log|record|schedule|link|send|publish|issue|release|build|prepare|draft|write|compose|edit|rewrite|insert|reorder|mark|fix|revise|amend|attach)\b/i,
   /(?<!\p{L})(?:ekki|aldrei|hvorki)\s+(?:\p{L}+\s+){0,3}?(?:búa|búðu|stofna|skrá|skráðu|breyta|breyttu|uppfæra|uppfærðu|loka|lokaðu|eyða|eyddi|flytja|færðu|merkja|merkta|tengja|tengdu|setja|settu|gera|gerðu|birta|birtu|birtið)(?!\p{L})/iu,
   // "Birtu þetta ekki" / "gefðu það ekki út" — the Icelandic verb leads and the
-  // negation trails, the mirror of pattern 2's word order.
-  /(?<!\p{L})(?:birtu|birta|birtið|gefðu|gefa)\s+(?:\p{L}+\s+){0,2}?ekki(?!\p{L})/iu,
+  // negation trails, the mirror of pattern 2's word order. The verb list is the
+  // imperative half of pattern 2's: the 3.79.2 adversarial review found
+  // "Uppfærðu ekki áætlunina." (do not update the plan) still routing to
+  // `edit_artifact` because pattern 3 covered only the publish verbs.
+  /(?<!\p{L})(?:b[uú]ðu|stofnaðu|skráðu|breyttu|uppfærðu|lokaðu|eyddu|færðu|merktu|tengdu|settu|gerðu|skrifaðu|bættu|birtu|birta|birtið|gefðu|gefa)\s+(?:\p{L}+\s+){0,2}?ekki(?!\p{L})/iu,
 ];
 function isProhibitedClause(clause: string): boolean {
   return any(PROHIBITED_WRITE_PATTERNS, clause);
@@ -493,14 +539,22 @@ function documentOpsFor(target: CapabilityTarget, text: string, surface: Surface
     ops.add('edit');
   }
   const hasOpenArtifact = typeof surface.artifactId === 'string' && surface.artifactId.length > 0;
-  const durableNoun = detectedType(text) !== undefined || any(DURABLE_NOUN_PATTERNS, text);
+  // The ops the ENVELOPE trusts derive from the same authority text the router
+  // does (3.79.2 review): a prohibited clause must not grant the create/edit op
+  // any more than it may grant publish — "Do not create a draft; publish the
+  // existing report." used to authorise both.
+  const authorityText = positiveRequestText(text);
+  const durableNoun = detectedType(authorityText) !== undefined || any(DURABLE_NOUN_PATTERNS, authorityText);
   if (isPublishRequest(text, hasOpenArtifact)) {
     ops.add('publish');
   }
-  if (any(EDIT_WORK_PRODUCT_PATTERNS, text) && (any(EDIT_STRUCTURE_PATTERNS, text) || hasOpenArtifact || durableNoun)) {
+  if (
+    any(EDIT_WORK_PRODUCT_PATTERNS, authorityText) &&
+    (any(EDIT_STRUCTURE_PATTERNS, authorityText) || hasOpenArtifact || durableNoun)
+  ) {
     ops.add('edit');
   }
-  if (any(CREATE_STRICT_PATTERNS, text) && durableNoun) ops.add('create');
+  if (any(CREATE_STRICT_PATTERNS, authorityText) && durableNoun) ops.add('create');
   return [...ops];
 }
 
@@ -555,13 +609,22 @@ function routeCapabilityCore(
   surface: SurfaceContext = {}
 ): CapabilityDecision {
   const text = String(message ?? '');
-  const artifactType = detectedType(text);
-  const durableNoun = artifactType !== undefined || any(DURABLE_NOUN_PATTERNS, text);
+  // The authority text: clauses that can carry a request (negated clauses and
+  // quoted write-speech removed — see `positiveRequestText`). The 3.79.2
+  // adversarial review found the CREATE/EDIT verb detectors reading the raw
+  // text, so "Do not create a Work Product." routed to `create_artifact` and
+  // "Never edit the execution plan." to `edit_artifact` — the publish bug
+  // (RC-1) with the verb swapped. Reads that never gate authority (a named
+  // artifact, review language, past-action questions) still see the whole
+  // message.
+  const authorityText = positiveRequestText(text);
+  const artifactType = detectedType(authorityText);
+  const durableNoun = artifactType !== undefined || any(DURABLE_NOUN_PATTERNS, authorityText);
   const hasOpenArtifact = typeof surface.artifactId === 'string' && surface.artifactId.length > 0;
   const publish = isPublishRequest(text, hasOpenArtifact);
-  const createVerb = any(CREATE_WORK_PRODUCT_PATTERNS, text);
-  const editVerb = any(EDIT_WORK_PRODUCT_PATTERNS, text);
-  const structure = any(EDIT_STRUCTURE_PATTERNS, text);
+  const createVerb = any(CREATE_WORK_PRODUCT_PATTERNS, authorityText);
+  const editVerb = any(EDIT_WORK_PRODUCT_PATTERNS, authorityText);
+  const structure = any(EDIT_STRUCTURE_PATTERNS, authorityText);
   const review = any(REVIEW_PATTERNS, text);
   const namedArtifact = any(NAMED_ARTIFACT_PATTERNS, text) ? text : undefined;
 
@@ -594,9 +657,11 @@ function routeCapabilityCore(
   // create tasks for anything missing" names a plan, but what it CREATES is
   // tasks — the plan is the source.
   if (
-    (any(TASKS_FROM_DOCUMENT, text) &&
-      (durableNoun || hasOpenArtifact || /(?<!\p{L})(?:atriði|aðgerð)|\b(?:items?|actions?|document)\b/iu.test(text))) ||
-    (hasOpenArtifact && any(DEFINITE_TASKS_WITH_OPEN_DOCUMENT, text))
+    (any(TASKS_FROM_DOCUMENT, authorityText) &&
+      (durableNoun ||
+        hasOpenArtifact ||
+        /(?<!\p{L})(?:atriði|aðgerð)|\b(?:items?|actions?|document)\b/iu.test(authorityText))) ||
+    (hasOpenArtifact && any(DEFINITE_TASKS_WITH_OPEN_DOCUMENT, authorityText))
   ) {
     return decision('create_canonical_records', 'high', 'the request creates project tasks from the items in a document', {
       tasksFromDocument: true,

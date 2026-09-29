@@ -148,6 +148,64 @@ const FREEFORM_TOKENS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Words that NAME one of the structured types — "risk", "weekly", "meeting",
+ * "minutes", "checklist", … — every one a head of a canonical type the router
+ * recognizes. A compound carrying one of these plus only a GENERIC document
+ * word ("risk report", "weekly status report", "meeting report") is a variant
+ * spelling of that STRUCTURED type, and coercing it to freeform contradicts
+ * both the router's own decision and this module's rule that structured types
+ * are never guessed from synonyms. The 3.79.2 adversarial review found
+ * `resolveArtifactType('risk report')` returning `freeform_professional` while
+ * the router maps the same phrase to `risk_review`. Such a value is refused
+ * (with the vocabulary) — the model was already told the exact type by
+ * `documentWriteInstruction`, and a refusal is honest where a silently
+ * mistyped stored document is not.
+ */
+const STRUCTURED_TYPE_TOKENS: ReadonlySet<string> = new Set([
+  'weekly',
+  'status',
+  'risk',
+  'meeting',
+  'agenda',
+  'minutes',
+  'decision',
+  'rfi',
+  'checklist',
+  'execution',
+  'construction',
+  'work',
+  'project',
+  'brief',
+  'plan',
+  'minutes_of_the_meeting',
+]);
+
+/**
+ * Freeform FAMILY heads — words whose own meaning puts a compound document in
+ * the "none of the structured types fit" family regardless of modifiers
+ * ("site survey", "construction survey", "existing conditions report"). When
+ * one of these is present, a structured word in the same phrase is a modifier
+ * ("site survey of the weekly areas" is still a survey), not a type claim.
+ */
+const FREEFORM_FAMILY_HEADS: ReadonlySet<string> = new Set([
+  'survey',
+  'inspection',
+  'assessment',
+  'evaluation',
+  'existing',
+  'conditions',
+  'condition',
+  'site',
+  'defect',
+  'damage',
+  'snagging',
+  'memo',
+  'memorandum',
+  'doc',
+  'document',
+]);
+
+/**
  * The canonical type a model-written value means, or `null` when nothing
  * recognises it (the caller refuses, with the vocabulary, exactly as before).
  * The canonical names themselves and their case/spacing variants always resolve
@@ -159,7 +217,14 @@ export function resolveArtifactType(value: unknown): ArtifactTypeId | null {
   const direct = raw.toLowerCase().replace(/[\s-]+/g, '_');
   if ((ARTIFACT_TYPES as readonly string[]).includes(direct)) return direct as ArtifactTypeId;
   if (FREEFORM_ALIASES.has(direct)) return 'freeform_professional';
-  for (const token of direct.split('_')) {
+  const tokens = direct.split('_');
+  // A structured-type word with only a GENERIC document word ("risk report")
+  // is a variant of that structured type, not a freeform request — refuse and
+  // let the vocabulary answer. A freeform FAMILY head ("survey",
+  // "inspection") keeps the compound freeform whatever else it carries.
+  const hasFamilyHead = tokens.some((token) => FREEFORM_FAMILY_HEADS.has(token));
+  if (!hasFamilyHead && tokens.some((token) => STRUCTURED_TYPE_TOKENS.has(token))) return null;
+  for (const token of tokens) {
     if (FREEFORM_TOKENS.has(token)) return 'freeform_professional';
   }
   return null;

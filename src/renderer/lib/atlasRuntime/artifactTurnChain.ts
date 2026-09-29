@@ -76,24 +76,52 @@ export function artifactReferenceOf(args: Record<string, unknown> | undefined): 
 }
 
 /**
+ * A WRAPPED well-formed artifact id — `[id:art_…]`, `(id: art_…)`, `{{art_…}}`
+ * — the display's own id marker quoted back as a reference. The 3.79.2
+ * adversarial review found the bare bracket heuristic treating
+ * `[id:art_becfbac2]` (a real id of a DIFFERENT document) as a placeholder and
+ * BINDING the call to the artifact this turn created — a wrong-target write. A
+ * wrapped real id is a reference the executor can unwrap; only the ALL-CAPS
+ * word-joined forms ("[THE_ID_OF_THE_NEW_ARTIFACT]") are placeholders.
+ */
+const WRAPPED_ARTIFACT_ID =
+  /^\[?\(?\s*(?:id\s*:\s*)?(?:art_[0-9a-f-]{4,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*\)?\]?$/i;
+
+/** The id inside a wrapped reference, or the reference unchanged. */
+export function unwrapArtifactIdReference(reference: string): string {
+  const ref = String(reference ?? '').trim();
+  const match = /^\[?\(?\s*(?:id\s*:\s*)?(art_[0-9a-f-]{4,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*\)?\]?$/i.exec(
+    ref
+  );
+  return match ? match[1] : ref;
+}
+
+/**
  * Is this reference a PLACEHOLDER rather than a name or an id?
  *
  * Deliberately shape-based and bilingual: the bracketed/moustached forms, the
- * "id of the created artifact" phrasing, and the INSERT/TODO/PLACEHOLDER words
+ * "id of the created artifact" phrasing, and the INSERT/PLACEHOLDER words
  * are what models emit when they mean "the id I do not have". None of these can
  * be the title of a real document in this app — and when one is used, refusing
  * to treat it as a title is what stops the candidate-list dump.
+ *
+ * A wrapped WELL-FORMED id is not a placeholder (see `WRAPPED_ARTIFACT_ID`);
+ * `todo`/`tbd` are deliberately NOT placeholder words — the adversarial
+ * review found "TODO list for demolition" (a plausible document title)
+ * suppressed as a phantom dependency, and neither word appears in any
+ * captured placeholder.
  */
 export function isPlaceholderArtifactReference(reference: string): boolean {
   const ref = String(reference ?? '').trim();
   if (!ref) return true;
+  if (WRAPPED_ARTIFACT_ID.test(ref)) return false;
   if (/\[[^\]]{0,160}\]/.test(ref)) return true;
   if (/\{\{[^}]{0,160}\}\}/.test(ref)) return true;
   if (/<[^>]{0,160}>/.test(ref)) return true;
   // Underscores join the words of a placeholder ("INSERT_ID_FROM_PREVIOUS_STEP")
   // and are word characters, so `\binsert\b` never matched one.
   const words = ref.toLowerCase().replace(/[_-]+/g, ' ');
-  if (/(?:^|\s)(?:insert|placeholder|todo|tbd)(?:\s|$)/.test(words)) return true;
+  if (/(?:^|\s)(?:insert|placeholder)(?:\s|$)/.test(words)) return true;
   if (/\b(?:id|uuid|reference|ref)\s+of\s+the\b/i.test(ref)) return true;
   if (/\bprevious\s+step\b|\blast\s+step\b|\bcreated\s+artifact\b|\bnew\s+artifact\b/i.test(ref)) return true;
   return false;

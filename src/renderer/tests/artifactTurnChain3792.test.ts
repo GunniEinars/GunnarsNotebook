@@ -98,6 +98,25 @@ describe('placeholder detection', () => {
     expect(isPlaceholderArtifactReference('art_becfbac2-6bcf-40a1-a5f6-1d75cb3e4bf5')).toBe(false);
     expect(isPlaceholderArtifactReference('Léttur veggur (austur) sem á að rífa.png')).toBe(false);
   });
+
+  it('a WRAPPED real id is a reference, not a placeholder (adversarial review)', () => {
+    // The display's own `[id:…]` marker quoted back carries a real id of a REAL
+    // document — treating it as a placeholder BOUND the call to the artifact
+    // this turn created instead: a wrong-target write. The ALL-CAPS
+    // word-joined forms are still placeholders.
+    expect(isPlaceholderArtifactReference('[id:art_becfbac2-6bcf-40a1-a5f6-1d75cb3e4bf5]')).toBe(false);
+    expect(isPlaceholderArtifactReference('(id: art_becfbac2-6bcf-40a1-a5f6-1d75cb3e4bf5)')).toBe(false);
+    expect(isPlaceholderArtifactReference('[THE_ID_OF_THE_NEW_ARTIFACT]')).toBe(true);
+    expect(isPlaceholderArtifactReference('[id of the created artifact]')).toBe(true);
+  });
+
+  it('a plausible title containing TODO is not a placeholder (adversarial review)', () => {
+    // "TODO list for demolition" is a document a user could hold; `todo` never
+    // appeared in any captured placeholder, and flagging it suppressed a
+    // legitimate edit as a phantom dependency.
+    expect(isPlaceholderArtifactReference('TODO list for demolition')).toBe(false);
+    expect(isPlaceholderArtifactReference('INSERT_ID_FROM_PREVIOUS_STEP')).toBe(true);
+  });
 });
 
 describe('the turn chain rules', () => {
@@ -134,6 +153,19 @@ describe('the turn chain rules', () => {
     expect(byTitle.kind).toBe('bind');
     const byNothing = dependentArtifactVerdict('read_artifact', {}, state);
     expect(byNothing.kind).toBe('bind');
+  });
+
+  it('TWO creates in one turn: a placeholder binds the MOST RECENT one', () => {
+    const state = newArtifactTurnChainState();
+    recordArtifactChainOutcome(state, 'create_artifact', { title: 'First' }, 'Created "First" …', {
+      artifactId: 'art_first',
+    });
+    recordArtifactChainOutcome(state, 'create_artifact', { title: 'Second' }, 'Created "Second" …', {
+      artifactId: 'art_second',
+    });
+    const verdict = dependentArtifactVerdict('edit_artifact', { id: '[the new artifact]' }, state);
+    expect(verdict.kind).toBe('bind');
+    expect(verdict).toMatchObject({ id: 'art_second' });
   });
 
   it('a create that stored but did not read back does NOT authorise dependents', () => {
@@ -174,6 +206,48 @@ describe('the turn chain rules', () => {
     expect(bound.id).toBe('art_1');
     expect(bound.targetName).toBeUndefined();
     expect(bound.projectId).toBe('p1');
+  });
+
+  it('a dependent call naming ANOTHER document by a wrapped id PASSES, never binds (adversarial review)', () => {
+    // "create A, then edit [id:B]" — B is a real document the model named by
+    // the display's id marker. Binding it to A would edit the wrong document.
+    const state = newArtifactTurnChainState();
+    recordArtifactChainOutcome(state, 'create_artifact', { title: 'Wall Survey' }, 'Created …', {
+      artifactId: 'art_1',
+    });
+    const verdict = dependentArtifactVerdict(
+      'edit_artifact',
+      { id: '[id:art_becfbac2-6bcf-40a1-a5f6-1d75cb3e4bf5]' },
+      state
+    );
+    expect(verdict.kind).toBe('pass');
+  });
+
+  it('the executor UNWRAPS a wrapped id and resolves the document it names', async () => {
+    invoke.mockClear();
+    const res = await toolExecutor.execute(
+      {
+        id: 'call-wrap',
+        name: 'edit_artifact',
+        args: {
+          id: '[id:art_becfbac2-6bcf-40a1-a5f6-1d75cb3e4bf5]',
+          ops: [{ op: 'set_title', title: 'x' }],
+        },
+      } as any,
+      {
+        rawUserMessage: 'x',
+        projectId: PROJECT,
+        projectScope: { kind: 'trusted', projectId: PROJECT, projectName: 'PRÓFUN' },
+      } as any
+    );
+    // It was not refused as a placeholder and not silently bound to anything —
+    // it was resolved against the project's list like any other reference
+    // (here: the mock's one artifact is not the id asked for, so the refusal
+    // names the candidates — the honest outcome for an unresolvable id).
+    expect(res.content).not.toMatch(/placeholder/i);
+    expect(res.metadata?.notApplied).toBe(true);
+    const commands = invoke.mock.calls.map((c) => c[0]);
+    expect(commands).toContain('artifact_list');
   });
 
   it('BOTH dispatch loops consult the gate — a rule only one exit uses is half a rule', () => {

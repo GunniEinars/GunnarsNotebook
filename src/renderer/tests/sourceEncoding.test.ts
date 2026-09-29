@@ -86,6 +86,18 @@ describe('source encoding', () => {
     expect(() => new TextDecoder('utf-8', { fatal: true }).decode(cp1252)).toThrow();
   });
 
+  it('the root manifests carry no UTF-8 BOM (3.79.3 review)', () => {
+    // PowerShell 5.1's `Set-Content -Encoding utf8` writes a BOM, and a BOM'd
+    // package.json kills the build inside PostCSS ("Unexpected token '\uFEFF'") —
+    // reproduced during the 3.79.3 review build. A BOM is VALID UTF-8, so the
+    // decode check above cannot see it; the byte prefix can.
+    for (const manifest of ['package.json', 'src-tauri/tauri.conf.json', 'src-tauri/Cargo.toml']) {
+      const bytes = readFileSync(join(ROOT, manifest));
+      const hasBom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+      expect(hasBom, `${manifest} starts with a UTF-8 BOM — rewrite it without one`).toBe(false);
+    }
+  });
+
   it('the recovered Icelandic strings are really Icelandic again', () => {
     const src = readFileSync(join(ROOT, 'src/renderer/lib/agentController.ts'), 'utf8');
     // 3.76.2: the canary was `(Reyni aftur á skýjamódelinu.)`, which the

@@ -331,6 +331,22 @@ describe('3.79.2 — the artifact type contract', () => {
     expect(resolveArtifactType('unicorn')).toBeNull();
   });
 
+  it('a structured type spelled as a VARIANT is refused, never coerced to freeform (adversarial review)', () => {
+    // The router maps "risk report" → `risk_review` and "status report" →
+    // `weekly_report`; the token scan used to coerce both to
+    // `freeform_professional`, storing a mislabeled type that contradicted the
+    // app's own decision. A refusal names the vocabulary; a silent coercion
+    // lies about the record.
+    for (const word of ['risk report', 'weekly status report', 'meeting report', 'status report', 'decision report']) {
+      expect(resolveArtifactType(word), word).toBeNull();
+    }
+    // The freeform family is untouched — a survey with a structured-sounding
+    // modifier is still a survey.
+    for (const word of ['site survey', 'construction survey', 'existing conditions report', 'inspection report', 'assessment']) {
+      expect(resolveArtifactType(word), word).toBe('freeform_professional');
+    }
+  });
+
   it('an unknown type is still refused with the vocabulary and changes nothing', async () => {
     capturedCreate = null;
     const res = await toolExecutor.execute(

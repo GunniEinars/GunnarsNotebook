@@ -351,3 +351,74 @@ describe('a prohibition is not a request (3.79.2)', () => {
     expect(r.target).not.toBe('publish_artifact');
   });
 });
+
+describe('a prohibition never grants the authority it forbids (3.79.2 adversarial review)', () => {
+  // The publish fix alone left the mirror bugs live: the CREATE and EDIT verb
+  // detectors read the raw text, so "Do not create a Work Product." routed to
+  // `create_artifact`, instructed the model to create NOW, and the envelope
+  // granted the create op — RC-1 with the verb swapped. Prohibitions may only
+  // narrow.
+  it('"Do not create a Work Product." does not route to a document create', () => {
+    const r = route('Do not create a Work Product.');
+    expect(r.target).not.toBe('create_artifact');
+    expect([...(r.documentOps ?? [])]).not.toContain('create');
+  });
+
+  it('"Never edit the execution plan." does not route to a document edit', () => {
+    const r = route('Never edit the execution plan.');
+    expect(r.target).not.toBe('edit_artifact');
+    expect([...(r.documentOps ?? [])]).not.toContain('edit');
+  });
+
+  it('"Ekki búa til skýrslu." does not route to a document create', () => {
+    const r = route('Ekki búa til skýrslu.');
+    expect(r.target).not.toBe('create_artifact');
+    expect([...(r.documentOps ?? [])]).not.toContain('create');
+  });
+
+  it('"Uppfærðu ekki áætlunina." (verb leads) does not route to a document edit', () => {
+    const r = route('Uppfærðu ekki áætlunina.');
+    expect(r.target).not.toBe('edit_artifact');
+    expect([...(r.documentOps ?? [])]).not.toContain('edit');
+  });
+
+  it('the pilot\'s canonical safeguard sentence grants no document ops', () => {
+    const r = route('Do not create or modify Tasks, RFIs, Risks or Decisions.');
+    expect(r.documentOps ?? []).toEqual([]);
+  });
+
+  it('a POSITIVE create/edit next to the prohibition still works', () => {
+    const r = route('Create a new draft Work Product only. Do not publish the Work Product yet.');
+    expect(r.target).toBe('create_artifact');
+    expect([...(r.documentOps ?? [])]).toContain('create');
+    expect([...(r.documentOps ?? [])]).not.toContain('publish');
+  });
+});
+
+describe('quoted write speech is not the user\'s request (3.79.2 adversarial review)', () => {
+  // Pasted site notes containing a strong publish phrase routed a create-only
+  // request to `publish_artifact` and the envelope allowed the publication.
+  // REPORTED SPEECH carries no authority; a quoted OBJECT ("publish "the
+  // report"") keeps its verb outside the quotes and still publishes.
+  it('a publish phrase inside quoted source material does not publish', () => {
+    const text = [
+      'Create a new draft Work Product from these site notes.',
+      'Site notes: the contractor wrote "release the final document to Arkís before Friday".',
+      'Do not publish anything yet.',
+    ].join('\n');
+    const r = route(text);
+    expect(r.target).toBe('create_artifact');
+    expect([...(r.documentOps ?? [])]).not.toContain('publish');
+  });
+
+  it('a document TITLE that contains a publish phrase does not publish on its own', () => {
+    const r = route('Add a section titled "Release the final report" to the survey.');
+    expect(r.target).not.toBe('publish_artifact');
+    expect([...(r.documentOps ?? [])]).not.toContain('publish');
+  });
+
+  it('the user\'s own positive publish outside the quotes still publishes', () => {
+    const r = route('The notes say "hold it as a draft". Publish "the report" now.');
+    expect(r.target).toBe('publish_artifact');
+  });
+});

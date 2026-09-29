@@ -147,7 +147,7 @@ import {
 import { publishArtifact } from './artifacts/publish';
 import { validateModelReferences } from './artifacts/renderModel';
 import { stampVisualEvidence, type RecordedVisualEvidence } from './artifacts/visualEvidence';
-import { isPlaceholderArtifactReference } from './atlasRuntime/artifactTurnChain';
+import { isPlaceholderArtifactReference, unwrapArtifactIdReference } from './atlasRuntime/artifactTurnChain';
 import { appLog, appWarn } from '../store/useLogStore';
 
 // Re-export for backward compatibility with existing imports
@@ -726,7 +726,9 @@ async function resolveArtifactForTool(
       message: `The project's documents could not be read (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
     };
   }
-  const reference = String(args?.id ?? args?.targetName ?? args?.artifactName ?? '').trim();
+  const reference = unwrapArtifactIdReference(
+    String(args?.id ?? args?.targetName ?? args?.artifactName ?? '').trim()
+  );
   const pick = (a: ArtifactSummary): ArtifactResolved => ({
     ok: true,
     artifactId: a.id,
@@ -743,7 +745,9 @@ async function resolveArtifactForTool(
     // resolving that as a title produced a candidate dump about a document that
     // never existed on top of the real refusal. The turn chain suppresses the
     // call entirely in the in-app path; this is the honest refusal for any
-    // other surface that reaches the executor with one.
+    // other surface that reaches the executor with one. A WRAPPED real id
+    // (`[id:art_…]`, the display's own marker quoted back) is unwrapped before
+    // this point and resolves normally — only genuine placeholders reach here.
     if (isPlaceholderArtifactReference(reference)) {
       return {
         ok: false,
