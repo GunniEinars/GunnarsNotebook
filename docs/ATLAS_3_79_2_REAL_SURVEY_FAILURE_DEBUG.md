@@ -143,8 +143,10 @@ could hand the model the real id instead of asking it to invent one.
    `documentWriteInstruction` now state the decided `artifactType` (and the create
    instruction says the COMPLETE document goes in ONE call — no create-empty-then-edit).
 5. **`modelInput.ts`** — `tableColumnsOf` reads `headers`/`header` as columns wherever
-   `columns` is read (top level, nested `table` object, heading-with-body). Deterministic
-   representation, matching the 3.70 reader philosophy; the strict validator is untouched.
+   `columns` is read (top level, nested `table` object, heading-with-body), and a block
+   of shape `{level, text}` is read as a HEADING (section titles were being demoted to
+   paragraphs — found by live acceptance run 3, §15). Deterministic representation,
+   matching the 3.70 reader philosophy; the strict validator is untouched.
 6. **`repair.ts`** — `CANONICAL_DRAFT_SCHEMA` gains the `visual_evidence` line, and says
    outright that `sourceId` is kept exactly and that path/url/bytes are never authored.
 7. **`atlasRuntime/artifactTurnChain.ts`** (new, pure) + wiring in BOTH dispatch loops of
