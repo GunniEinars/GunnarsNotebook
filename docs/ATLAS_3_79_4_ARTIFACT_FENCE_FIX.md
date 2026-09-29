@@ -253,13 +253,15 @@ The native `artifact-journey.mjs` re-ran on this binary: **93 assertions across 
 
 ## 18. Exact commits
 
-* `3.79.4` — the fence recogniser, its five consumers, the four live reader gaps, the routing and
-  prohibition fixes, the acceptance-harness override/capture, the fixture and regression, the version
-  bump and this report. _(hash recorded in the follow-up docs commit, per the repository convention —
-  see the 3.79.2 review's own “record the review commit hash” commit.)_
+* `879c87b` — `fix(atlas): the real Icelandic survey request created nothing — the `artifact` fence plus five live defects behind it (3.79.4)`.
+  The single implementation commit: the fence recogniser, its five consumers, the four live reader
+  gaps, the routing and prohibition fixes, the acceptance-harness override/capture, the fixture and
+  regression, the version bump, the DeepSweep ledger and this report (19 files, +2,502/−109).
+* the follow-up docs commit that records this hash (the repository's own convention — see the
+  3.79.2 review's “record the review commit hash” commit `373dabc`).
 
 ## 19. Final HEAD
 
 `3.79.4` on `feature/atlas-pm-workflows`; the pre-change reviewed baseline was `373dabc`
-(short `373dabc`). The follow-up docs commit carries the implementation commit hash and becomes the
-final HEAD.
+(short `373dabc`), and the implementation commit is `879c87b`. The follow-up docs commit that records
+that hash becomes the final HEAD.
