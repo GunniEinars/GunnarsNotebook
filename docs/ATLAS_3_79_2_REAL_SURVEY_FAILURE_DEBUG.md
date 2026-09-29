@@ -328,6 +328,11 @@ shows the model adapting to the corrected instruction and not attempting one.
 - **This report** travels in that commit; the hash-recording docs commits follow it
   (matching the 3.79.0/3.79.1 convention), and the last of them is the final HEAD of
   the chain.
+- **Hash record:** `a66af85` — `docs(atlas): record the 3.79.2 fix commit hash`.
+- **Final HEAD of the 3.79.2 chain:** the commit carrying THIS paragraph —
+  `docs(atlas): add the final 3.79.2 hashes` — whose own hash is the chain tip
+  (`60a4171` fix → `a66af85` hash record → final docs commit). All three are
+  auto-pushed to `origin/feature/atlas-pm-workflows`.
 
 ---
 
