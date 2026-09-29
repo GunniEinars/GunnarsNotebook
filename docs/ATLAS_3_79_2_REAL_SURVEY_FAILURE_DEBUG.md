@@ -305,6 +305,30 @@ is present. The captured model output shows `artifactType: "freeform_professiona
 both canonical source ids in the visual blocks and `columns` on the table — on all
 three runs, with no repair call.
 
+### Content quality (did the fix merely force valid JSON?)
+
+No — inspected from the STORED documents, not the model's reply. All three surveys:
+
+- separate observation from inference ("Metal platform support bracket" as an
+  observation; "No items have been confirmed as identical physical services crossing the
+  wall based on current visual evidence" as an explicit non-conclusion);
+- refuse to guess service identity and say so in the document ("Unidentified pipe run
+  (horizontal)", "Conduit run (vertical)" with a verification column reading
+  "Trace source/destination");
+- carry the requested disposition vocabulary (**UNKNOWN — VERIFY ON SITE** in run 1's
+  table, "Verify" dispositions in runs 2–3) and a "Required Site Verification" /
+  "blockers" section of the prework the contractor must do first;
+- end with an honest readiness verdict ("The site is NOT ready for demolition. The
+  current visual evidence is insufficient…", "Readiness is LOW…"), never a release;
+- cite the source photograph per row and embed both photographs as app-stamped visual
+  evidence with captions;
+- contain no fabricated identifiers: every item id is the model's own local inventory
+  id (E-01/W-01), never a project-row id it could not have known.
+
+No wall-specific content is encoded in any production prompt — the wording comes from
+the user's own request (which is why the fixture is the captured request, not a tuned
+template).
+
 ## 16. Canonical register write count
 
 **Zero.** Each run compares `rfi_list`, `task_list`, `risk_list`, `submittal_list`,
