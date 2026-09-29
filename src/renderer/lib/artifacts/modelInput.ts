@@ -279,6 +279,28 @@ export const LIST_KEYS: Array<[string, string]> = [
 ];
 
 /**
+ * The column header array of a model-written table, under any of the names the
+ * app has evidence for.
+ *
+ * Live (Gemini 3.1 Flash-Lite, the 3.79.1 visual-survey failure): the model
+ * wrote the inventory as {"type":"table","headers":[…],"rows":[[…]]}. The
+ * reader only knew `columns`, so the table arrived with no columns and the
+ * strict validator refused the WHOLE document ("has no columns") — and the one
+ * bounded repair could not restore what the reader had dropped, because the
+ * repair model is handed the readers' best reading, not the raw JSON. A field
+ * rename is representation, and representation is what deterministic
+ * normalization exists to read. Bounded: `columns` first; `headers`/`header`
+ * accepted only as an array.
+ */
+export function tableColumnsOf(block: Record<string, unknown>): unknown[] | undefined {
+  for (const key of ['columns', 'headers', 'header']) {
+    const value = block[key];
+    if (Array.isArray(value)) return value;
+  }
+  return undefined;
+}
+
+/**
  * One model-written block read as the app's block(s). A SECTION — a heading that
  * carries its own body ({"heading":"1. Undirbúningur","content":"- …\n- …"}, the
  * shape Gemini writes a plan in) — becomes the heading AND its body. Found live:
@@ -353,11 +375,26 @@ export function canonicalBlocks(input: unknown): unknown[] {
   const shorthandHeadingKey = ['heading', 'subheading', 'section', 'title'].find(
     (key) => typeof block[key] === 'string' && block[key].trim()
   );
-  if (type === 'heading' || (!type && shorthandHeadingKey)) {
+  // 3.79.2 — live (acceptance run 3): Gemini wrote every section title as
+  // `{"level":1,"text":"Purpose and Scope"}` — no `type`, no shorthand key.
+  // A `level` in the heading range plus a text key IS a heading; without this
+  // the reader silently demoted a whole section structure to plain paragraphs
+  // (the document stored, the outline and the DOCX headings gone — structure
+  // is meaning, not decoration).
+  const levelField = Number((block as Record<string, unknown>).level);
+  const levelHeading =
+    !type &&
+    (block as Record<string, unknown>).level !== undefined &&
+    Number.isFinite(levelField) &&
+    levelField >= 1 &&
+    levelField <= 6 &&
+    !!textOf(block, ['text', 'title', 'heading', 'content', 'value']);
+  if (type === 'heading' || (!type && shorthandHeadingKey) || levelHeading) {
     const titleKey =
       type === 'heading'
         ? ['text', 'heading', 'title', 'content', 'value'].find((key) => typeof block[key] === 'string' && block[key].trim())
-        : shorthandHeadingKey;
+        : (shorthandHeadingKey ??
+          ['text', 'title', 'heading', 'content', 'value'].find((key) => typeof block[key] === 'string' && block[key].trim()));
     const title = titleKey ? String(block[titleKey]) : '';
     if (!type && shorthandHeadingKey === 'subheading') impliedLevel = 2;
     const body: unknown[] = [];
@@ -377,6 +414,9 @@ export function canonicalBlocks(input: unknown): unknown[] {
     // A titled table or link is a heading over it, never a heading instead of it.
     if (Array.isArray(block.columns) && Array.isArray(block.rows)) {
       body.push({ type: 'table', columns: block.columns, rows: block.rows });
+    } else if (Array.isArray(block.rows)) {
+      const titled = tableColumnsOf(block);
+      if (titled) body.push({ type: 'table', columns: titled, rows: block.rows });
     }
     if (typeof block.entityType === 'string' && typeof block.entityId === 'string') {
       body.push({ type: 'entity_reference', entityType: block.entityType, entityId: block.entityId, ...(block.note ? { note: block.note } : {}) });
@@ -405,11 +445,22 @@ export function canonicalBlocks(input: unknown): unknown[] {
       if (listKey[0] !== 'items') delete block[listKey[0]];
     } else if (Array.isArray(block.columns) && Array.isArray(block.rows)) {
       type = 'table';
+    } else if (Array.isArray(block.rows) && tableColumnsOf(block)) {
+      type = 'table';
+      block.columns = tableColumnsOf(block);
     } else if (block.table && typeof block.table === 'object' && Array.isArray(block.table.columns)) {
       // {"table": {"columns": [...], "rows": [...]}}
       type = 'table';
       block.columns = block.table.columns;
       block.rows = Array.isArray(block.table.rows) ? block.table.rows : [];
+      delete block.table;
+    } else if (block.table && typeof block.table === 'object' && tableColumnsOf(block.table as Record<string, unknown>)) {
+      // {"table": {"headers": [...], "rows": [...]}} — the same shape, one vocabulary away.
+      type = 'table';
+      block.columns = tableColumnsOf(block.table as Record<string, unknown>);
+      block.rows = Array.isArray((block.table as Record<string, unknown>).rows)
+        ? (block.table as Record<string, unknown>).rows
+        : [];
       delete block.table;
     } else if (['callout', 'note', 'warning'].some((key) => typeof block[key] === 'string' && block[key].trim())) {
       const key = ['callout', 'warning', 'note'].find((k) => typeof block[k] === 'string' && block[k].trim()) as string;
@@ -434,6 +485,19 @@ export function canonicalBlocks(input: unknown): unknown[] {
     }
   }
   if (type) block.type = type;
+  // A table whose headers arrived under another name (`headers`/`header`), or
+  // nested under a `table` object, is the same table — see `tableColumnsOf`
+  // for the live evidence.
+  if (block.type === 'table' && !Array.isArray(block.columns)) {
+    const nested =
+      block.table && typeof block.table === 'object' ? (block.table as Record<string, unknown>) : undefined;
+    const columns = tableColumnsOf(block) ?? (nested ? tableColumnsOf(nested) : undefined);
+    if (columns) {
+      block.columns = columns;
+      if (!Array.isArray(block.rows) && nested && Array.isArray(nested.rows)) block.rows = nested.rows;
+      if (nested) delete block.table;
+    }
+  }
   if (isList(block.type) && !Array.isArray(block.items)) {
     const source = [block.items, block.content, block.text, block.body].find((v) => typeof v === 'string' || Array.isArray(v));
     if (typeof source === 'string') block.items = listItemsFromText(source);

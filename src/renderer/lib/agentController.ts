@@ -98,6 +98,12 @@ import {
   renderNotebookSourceIdsForPrompt,
   rewriteReadOnlyDocumentInstruction,
 } from './atlasRuntime/documentWriteTurn';
+import {
+  boundArtifactArgs,
+  dependentArtifactVerdict,
+  newArtifactTurnChainState,
+  recordArtifactChainOutcome,
+} from './atlasRuntime/artifactTurnChain';
 import { isParkedProject, parkedProjectIds, partitionByProjectVisibility } from './projectVisibility';
 import { lifecycleOf } from './projectLifecycle';
 import { MODELS, calcTtfFromPolicy, getModePolicy, type ModePolicy } from './models';
@@ -2017,6 +2023,38 @@ export class AgentController {
     // `executedToolCalls` includes refusals, so it cannot answer that question,
     // and the fabrication guard below needs the difference.
     const appliedTools: string[] = [];
+    // ── 3.79.2 — the dependent-document chain ─────────────────────────────
+    // A batch that creates a document and then edits/publishes "the document it
+    // just created" may only run its follow-up when the create APPLIED and
+    // produced a canonical read-back id; when it did, the app injects that id
+    // (the model never invents one), and when it did not, the dependent call is
+    // skipped instead of producing a second, misleading error about a document
+    // that never existed. See `atlasRuntime/artifactTurnChain.ts` for the live
+    // evidence ([INSERT_ID_FROM_PREVIOUS_STEP] and friends).
+    const artifactChain = newArtifactTurnChainState();
+    const applyArtifactChainGate = (toolCall: { name?: string; args: Record<string, any> }): 'execute' | 'skip' => {
+      if (!toolCall.name) return 'execute';
+      const verdict = dependentArtifactVerdict(toolCall.name, toolCall.args, artifactChain);
+      if (verdict.kind === 'pass') return 'execute';
+      if (verdict.kind === 'bind') {
+        toolCall.args = boundArtifactArgs(toolCall.args, verdict.id);
+        appLog('[Atlas]', `Bound "${toolCall.name}" to the document this turn created`, {
+          artifactId: verdict.id,
+          reason: verdict.reason,
+        });
+        return 'execute';
+      }
+      appLog('[Atlas]', `Skipped "${toolCall.name}" — ${verdict.reason}`, {});
+      return 'skip';
+    };
+    const recordArtifactChain = (
+      toolCall: { name?: string; args: Record<string, any> },
+      resultText: string,
+      metadata?: Record<string, unknown>
+    ) => {
+      if (!toolCall.name) return;
+      recordArtifactChainOutcome(artifactChain, toolCall.name, toolCall.args, resultText, metadata);
+    };
     // Applied writes with their references, and the app-generated verified
     // confirmations built from them. These travel on the response metadata —
     // the ONE channel a model cannot write to — so the UI can render
@@ -2818,6 +2856,10 @@ export class AgentController {
           continue;
         }
 
+        // A document action that depends on a create earlier in THIS turn:
+        // bind to the applied create's canonical id, or skip (3.79.2).
+        if (applyArtifactChainGate(toolCall) === 'skip') continue;
+
         const toolCallObj = {
           id: `chat-tool-${Date.now()}`,
           name: toolCall.name,
@@ -2849,6 +2891,7 @@ export class AgentController {
             args: toolCall.args,
             resultMetadata: toolResult.metadata,
           });
+          recordArtifactChain(toolCall, toolResult.content || '', toolResult.metadata);
           this.recordAppliedOutcome(toolCall.name, toolCall.args, toolResult.content || '', toolResult.metadata, {
             appliedTools,
             appliedWrites,
@@ -3094,6 +3137,10 @@ User's original request: "${message}"`;
               continue;
             }
 
+            // The same dependent-document gate the main dispatch loop uses —
+            // ONE rule, both exits (3.79.2).
+            if (applyArtifactChainGate(toolCall) === 'skip') continue;
+
             const toolCallObj = {
               id: `loop-${Date.now()}-${iteration}`,
               name: toolCall.name,
@@ -3120,6 +3167,7 @@ User's original request: "${message}"`;
                 args: toolCall.args,
                 resultMetadata: toolResult.metadata,
               });
+              recordArtifactChain(toolCall, toolResult.content || '', toolResult.metadata);
               // The main path records `appliedTools` from `wasApplied()`; this
               // loop did not, so a write that genuinely applied while answering
               // a follow-up was invisible to `checkTurnClaim` — which could then
@@ -5310,6 +5358,51 @@ User's original request: "${message}"`;
   }
 
   /**
+   * The arguments of ONE parsed tool object, accepting both shapes the model
+   * actually writes.
+   *
+   * The canonical action block nests them — `{"tool":"create_rfi","args":{…}}`
+   * (surface_cloud.md / surface_local.md show exactly that), and that shape is
+   * read first and unchanged.
+   *
+   * **Found live on the 3.79.1 visual-survey failure (Gemini 3.1 Flash-Lite):**
+   * the model wrote the FLAT form instead —
+   * `{"tool":"create_artifact","projectId":"…","title":"…","blocks":[…]}` — and
+   * the parser read `parsed.args` only, so the call executed with `{}`: a
+   * complete document was silently reduced to "The artifact needs a title.
+   * Nothing was changed.", and the follow-up call to the same row read as
+   * "Which artifact do you mean?". Every argument the model wrote was dropped
+   * at the door. The flat keys ARE the arguments; `tool`/`name`/`args` are the
+   * envelope, everything else is the payload.
+   *
+   * An explicit `args` object (or a JSON string, as some models serialise it)
+   * always wins; the flat read is only the fallback, so the canonical contract
+   * is byte-for-byte unchanged.
+   */
+  private toolArgsOf(parsed: Record<string, any>): Record<string, any> {
+    const nested = parsed.args;
+    if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+      return nested as Record<string, any>;
+    }
+    if (typeof nested === 'string' && nested.trim()) {
+      try {
+        const decoded = JSON.parse(nested);
+        if (decoded && typeof decoded === 'object' && !Array.isArray(decoded)) {
+          return decoded as Record<string, any>;
+        }
+      } catch {
+        // A string that is not JSON is not arguments; fall through to the flat read.
+      }
+    }
+    const flat: Record<string, any> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (key === 'tool' || key === 'name' || key === 'args') continue;
+      flat[key] = value;
+    }
+    return flat;
+  }
+
+  /**
    * Parse ALL ```action ... ``` blocks from a model response.
    * Used when the model outputs multiple tool calls (e.g. CatchUp creates tasks + events + notes).
    */
@@ -5352,7 +5445,7 @@ User's original request: "${message}"`;
       .map((t) => ({
         id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         name: t.name || t.tool,
-        args: t.args || {},
+        args: this.toolArgsOf(t),
       }));
   }
 
@@ -5369,7 +5462,7 @@ User's original request: "${message}"`;
           {
             id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
             name: toolName,
-            args: tool.args || {},
+            args: this.toolArgsOf(tool),
           },
         ];
       }
@@ -5412,7 +5505,7 @@ User's original request: "${message}"`;
               tools.push({
                 id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
                 name: toolName,
-                args: item.args || {},
+                args: this.toolArgsOf(item),
               });
             }
           }
@@ -5426,7 +5519,7 @@ User's original request: "${message}"`;
             tools.push({
               id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
               name: toolName,
-              args: (parsed as any).args || {},
+              args: this.toolArgsOf(parsed as Record<string, any>),
             });
           }
         }

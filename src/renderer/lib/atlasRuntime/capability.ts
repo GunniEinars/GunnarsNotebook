@@ -284,6 +284,17 @@ const EDIT_STRUCTURE_PATTERNS: RegExp[] = [
  * because the message carried the word "release" inside a SECTION TITLE
  * ("Demolition Release — Current Blockers") next to a durable noun. They now
  * count only where they name a document as their object ("release the report").
+ *
+ * 3.79.2 — a PROHIBITION is not a request. The real pilot request ends
+ * "Do not publish the Work Product yet." and the weak verb `publish` matched
+ * inside that sentence: the router answered `publish_artifact — the user asked
+ * for a published, formal document`, the turn's own instruction became "THIS
+ * REQUEST PUBLISHES A WORK PRODUCT. Emit one action block that calls
+ * `publish_artifact`", and the write envelope authorised a publication the user
+ * had just forbidden. `positivePublishText` removes clauses whose publish verb
+ * is negated before any publish pattern is tested, so "do not publish" and
+ * "ekki birta" narrow — exactly the rule `explicitCanonicalAsks` already
+ * applies to canonical registers.
  */
 const PUBLISH_STRONG: RegExp[] = [
   /(?<!\p{L})formleg\p{L}*\s+(?:\p{L}+\s+){0,2}?skjal\p{L}*/iu,
@@ -313,14 +324,33 @@ const PUBLISH_WEAK: RegExp[] = [
 
 /** One place decides "is this a publication request", for the router and the envelope. */
 function isPublishRequest(text: string, hasOpenArtifact: boolean): boolean {
-  if (any(PUBLISH_STRONG, text)) return true;
+  // A NEGATED publish verb is not a publish request (3.79.2). The clauses whose
+  // publish verb a prohibition governs are removed before matching, so
+  // "Do not publish the Work Product yet." contributes nothing — while
+  // "Don't publish X yet, but release the report" still publishes on its own
+  // positive clause. See PUBLISH_STRONG's note for the live evidence.
+  const positive = positivePublishText(text);
+  if (any(PUBLISH_STRONG, positive)) return true;
   const durableNoun = detectedType(text) !== undefined || any(DURABLE_NOUN_PATTERNS, text);
-  return any(PUBLISH_WEAK, text) && (durableNoun || (hasOpenArtifact && any(DOCUMENT_OBJECT, text)));
+  return any(PUBLISH_WEAK, positive) && (durableNoun || (hasOpenArtifact && any(DOCUMENT_OBJECT, text)));
 }
 const DOCUMENT_OBJECT: RegExp[] = [
   /(?<!\p{L})(?:skjal\p{L}*|þetta|það|hana|hann)(?!\p{L})/iu,
   /\b(?:document|doc|it|this|that)\b/i,
 ];
+
+/**
+ * The message's clauses that do NOT negate their own write verb — the same
+ * clause-splitting `explicitCanonicalAsks` uses, so "which words count as a
+ * request" is answered once for both the register asks and the publish verb.
+ */
+function positivePublishText(text: string): string {
+  return String(text ?? '')
+    .split(/\r?\n/)
+    .flatMap((line) => line.split(CLAUSE_BOUNDARY))
+    .filter((clause) => clause.trim() && !isProhibitedClause(clause))
+    .join(' ');
+}
 
 /** Review/intake language: messy material that must be understood first. */
 const REVIEW_PATTERNS: RegExp[] = [
@@ -435,10 +465,18 @@ export function explicitCanonicalAsks(message: string): RegisterId[] {
  * "ekki búa til verkþætti" — the negation governs the write within a few words.
  * English and Icelandic, both directions of "not" placement that the live
  * clauses actually used.
+ *
+ * 3.79.2 — the PUBLISH family joins the vocabulary ("Do not publish the Work
+ * Product yet.", "ekki birta skjalið", "birtu það ekki"). Without it the pilot's
+ * own safeguard sentence was read as a publication request: the router answered
+ * `publish_artifact` and the envelope authorised the publish the user forbade.
  */
 const PROHIBITED_WRITE_PATTERNS: RegExp[] = [
-  /\b(?:do\s+not|don'?t|does\s+not|never|is\s+not|are\s+not|not)\s+(?:\w+\s+){0,3}?(?:create|add|make|generate|modify|change|update|delete|remove|close|reopen|log|record|schedule|link|send)\b/i,
-  /(?<!\p{L})(?:ekki|aldrei|hvorki)\s+(?:\p{L}+\s+){0,3}?(?:búa|búðu|stofna|skrá|skráðu|breyta|breyttu|uppfæra|uppfærðu|loka|lokaðu|eyða|eyddi|flytja|færðu|merkja|merkta|tengja|tengdu|setja|settu|gera|gerðu)(?!\p{L})/iu,
+  /\b(?:do\s+not|don'?t|does\s+not|never|is\s+not|are\s+not|not)\s+(?:\w+\s+){0,3}?(?:create|add|make|generate|modify|change|update|delete|remove|close|reopen|log|record|schedule|link|send|publish|issue|release)\b/i,
+  /(?<!\p{L})(?:ekki|aldrei|hvorki)\s+(?:\p{L}+\s+){0,3}?(?:búa|búðu|stofna|skrá|skráðu|breyta|breyttu|uppfæra|uppfærðu|loka|lokaðu|eyða|eyddi|flytja|færðu|merkja|merkta|tengja|tengdu|setja|settu|gera|gerðu|birta|birtu|birtið)(?!\p{L})/iu,
+  // "Birtu þetta ekki" / "gefðu það ekki út" — the Icelandic verb leads and the
+  // negation trails, the mirror of pattern 2's word order.
+  /(?<!\p{L})(?:birtu|birta|birtið|gefðu|gefa)\s+(?:\p{L}+\s+){0,2}?ekki(?!\p{L})/iu,
 ];
 function isProhibitedClause(clause: string): boolean {
   return any(PROHIBITED_WRITE_PATTERNS, clause);
@@ -832,10 +870,19 @@ export function renderCapabilityForPrompt(
         '{sourceType:"source", sourceId, caption?, viewLabel?} — only with a sourceId you were shown.'
       : '';
   switch (decision.target) {
-    case 'create_artifact':
+    case 'create_artifact': {
+      // 3.79.2 — the app DECIDED the artifact type; the model is told it. Live,
+      // Gemini wrote freehand values ("survey", "document") for the same request
+      // the router had already settled as `freeform_professional`, because no
+      // layer ever said the type out loud and the action-block channel carries no
+      // enum. The vocabulary line below lists the block shapes; the TYPE is one
+      // value the application owns.
+      const decidedType = decision.artifact?.type ?? 'freeform_professional';
       lines.push(
-        'This request asks for a durable project work product. Create it with `create_artifact` in the project',
-        'in scope — do NOT ask which page or where to save it, and do NOT create a note instead.',
+        `This request asks for a durable project work product (artifactType: "${decidedType}").`,
+        `Create it with \`create_artifact\` in the project in scope and set artifactType to exactly "${decidedType}" —`,
+        'the application decided the type from the request; never invent a type name of your own.',
+        'Do NOT ask which page or where to save it, and do NOT create a note instead.',
         // 3.78.1 — the first-pass structure, stated where the model is about to
         // write it. A live text-only create was refused ONCE because the
         // model's own shape had to go through the one structural repair, which
@@ -850,6 +897,7 @@ export function renderCapabilityForPrompt(
         'Do not wrap a table in prose and do not invent block types.'
       );
       break;
+    }
     case 'edit_artifact':
       lines.push(
         decision.needsArtifactResolution

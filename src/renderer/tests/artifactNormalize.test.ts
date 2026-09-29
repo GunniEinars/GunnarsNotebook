@@ -434,3 +434,100 @@ describe('shape telemetry is bounded and content-free', () => {
     expect(Array.isArray(contentFingerprint(big))).toBe(true);
   });
 });
+
+describe('a table written with `headers` is the same table (3.79.2)', () => {
+  // Live, Gemini 3.1 Flash-Lite on the real survey: the inventory arrived as
+  // {"type":"table","headers":[…],"rows":[[…]]}. The reader only knew
+  // `columns`, so the strict validator refused the WHOLE document ("has no
+  // columns") and the one bounded repair could not restore what the reader had
+  // dropped — the repair model is handed the reader's best reading, not the raw
+  // JSON — so the user lost the turn. A field rename is representation.
+  it('reads headers as columns and keeps every cell, through the real draft path', () => {
+    const raw = [
+      { id: 'sec_1', type: 'heading', text: 'Existing Conditions Inventory' },
+      {
+        id: 'table_inv',
+        type: 'table',
+        headers: ['ID', 'Location', 'Observation', 'Discipline', 'Disposition', 'Verification Required', 'Source'],
+        rows: [
+          ['1', 'East wall, upper zone', 'Metallic linear service', 'Unidentified', 'UNKNOWN — VERIFY ON SITE', 'Identify service', 'Photo east'],
+          ['2', 'East wall, lower zone', 'Conduit with junction box', 'Electrical (apparent)', 'UNKNOWN', 'Trace the circuit', 'Photo east'],
+        ],
+      },
+    ];
+    const result = normalizeArtifactDraft(raw);
+    expect(result.ok).toBe(true);
+    const table = (result.candidates ?? []).find((b) => b.type === 'table') as any;
+    expect(table).toBeTruthy();
+    expect(table.columns).toEqual([
+      'ID',
+      'Location',
+      'Observation',
+      'Discipline',
+      'Disposition',
+      'Verification Required',
+      'Source',
+    ]);
+    expect(table.rows).toHaveLength(2);
+    expect(table.rows[0].cells).toEqual([
+      '1',
+      'East wall, upper zone',
+      'Metallic linear service',
+      'Unidentified',
+      'UNKNOWN — VERIFY ON SITE',
+      'Identify service',
+      'Photo east',
+    ]);
+    // And the normalized result is idempotent — feeding it back changes nothing.
+    const again = normalizeArtifactDraft(result.candidates);
+    expect(again.ok).toBe(true);
+    expect(again.classification).toBe('canonical_success');
+  });
+
+  it('`columns` still wins when both are present', () => {
+    const result = normalizeArtifactDraft([
+      { type: 'table', columns: ['A'], headers: ['B'], rows: [['1']] },
+    ]);
+    expect(result.ok).toBe(true);
+    expect((result.candidates?.[0] as any).columns).toEqual(['A']);
+  });
+
+  it('a nested {"table":{"headers":…}} is read the same way', () => {
+    const result = normalizeArtifactDraft([
+      { type: 'table', table: { headers: ['A', 'B'], rows: [['1', '2']] } },
+    ]);
+    expect(result.ok).toBe(true);
+    expect((result.candidates?.[0] as any).columns).toEqual(['A', 'B']);
+  });
+});
+
+describe('a section title written as {"level":1,"text":…} is a heading (3.79.2)', () => {
+  // Live acceptance run 3 (Gemini 3.1 Flash-Lite): every section title arrived
+  // as `{"level":1,"text":"Purpose and Scope"}` — no `type`, no shorthand key.
+  // The reader demoted the whole section structure to paragraphs: the document
+  // stored, the outline and the DOCX headings gone. Structure is meaning.
+  it('reads level+text as a heading at that level', () => {
+    const result = normalizeArtifactDraft([
+      { level: 1, text: 'Purpose and Scope' },
+      { text: 'This survey documents the existing conditions.' },
+      { level: 2, text: 'Visual Evidence' },
+      { level: 1, text: 'Existing Conditions Inventory' },
+    ]);
+    expect(result.ok).toBe(true);
+    const types = (result.candidates ?? []).map((b) => b.type);
+    expect(types).toEqual(['heading', 'paragraph', 'heading', 'heading']);
+    expect((result.candidates?.[0] as any).level).toBe(1);
+    expect((result.candidates?.[2] as any).level).toBe(2);
+    expect((result.candidates?.[0] as any).text).toBe('Purpose and Scope');
+  });
+
+  it('a level outside the heading range is not promoted', () => {
+    const result = normalizeArtifactDraft([
+      { level: 9, text: 'Not a section title' },
+      { type: 'paragraph', text: 'ok' },
+    ]);
+    expect(result.ok).toBe(true);
+    const headingCount = (result.candidates ?? []).filter((b) => b.type === 'heading').length;
+    expect(headingCount).toBe(0);
+  });
+});

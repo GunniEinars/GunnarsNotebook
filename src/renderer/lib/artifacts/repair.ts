@@ -95,7 +95,8 @@ export const CANONICAL_DRAFT_SCHEMA = `A JSON array of block objects. Every bloc
 - {"id","type":"callout","tone":"info"|"warning"|"attention","text"}
 - {"id","type":"divider"}
 - {"id","type":"entity_reference","entityType","entityId","label"?}
-- {"id","type":"source_reference","sourceType","sourceId","label"?}`;
+- {"id","type":"source_reference","sourceType","sourceId","label"?}
+- {"id","type":"visual_evidence","sourceType":"source","sourceId","caption"?,"viewLabel"?} — an embedded Notebook image; keep "sourceId" EXACTLY as it appears in the input and never add a path, url or bytes (3.79.2: the schema predated the visual block, so a repair of a document containing one was asked to convert it into a vocabulary that did not include it)`;
 
 export const CANONICAL_PATCH_SCHEMA = `A JSON array of operation objects, each with "op":
 - {"op":"set_title","title"}

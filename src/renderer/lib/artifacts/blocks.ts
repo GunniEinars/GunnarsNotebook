@@ -86,6 +86,85 @@ export function isArtifactType(value: unknown): value is ArtifactTypeId {
   return typeof value === 'string' && (ARTIFACT_TYPES as readonly string[]).includes(value);
 }
 
+/**
+ * 3.79.2 — the natural words a model writes for a work product, mapped to the
+ * ONE canonical type they mean. A BOUNDED alias table, deliberately not a new
+ * database type.
+ *
+ * Live evidence (Gemini 3.1 Flash-Lite, the 3.79.1 visual-survey failure): the
+ * action-block channel carries no enum — the model writes JSON by hand — so the
+ * same request produced `"artifactType":"survey"` on one run and
+ * `"artifactType":"document"` on another, and the executor refused both with
+ * "is not an artifact type". The user should never need to know the internal
+ * term `freeform_professional`; these are all "none of the others fit"
+ * documents, which is exactly what that canonical type IS.
+ *
+ * Deliberately conservative: only the freeform family is aliased. A word that
+ * maps onto a STRUCTURED type (`execution_plan`, `weekly_report`, …) is left to
+ * the canonical name, because guessing structure from a synonym is how a risk
+ * review becomes a freeform essay. An unrecognised value is still refused.
+ */
+const FREEFORM_ALIASES: ReadonlySet<string> = new Set([
+  // Survey / inspection / condition-report family (the live request's own words).
+  'survey',
+  'site_survey',
+  'visual_survey',
+  'condition_survey',
+  'conditions_survey',
+  'existing_conditions',
+  'existing_conditions_survey',
+  'inspection',
+  'inspection_report',
+  'site_inspection',
+  'site_report',
+  'conditions_report',
+  'condition_report',
+  'existing_conditions_report',
+  'defect_report',
+  'damage_report',
+  'snagging_report',
+  'site_assessment',
+  'assessment',
+  'evaluation',
+  // The generic "it is a document" words.
+  'report',
+  'document',
+  'doc',
+  'memo',
+  'memorandum',
+  // The same natural-request family in Icelandic.
+  'úttekt',
+  'ástandsskoðun',
+  'skoðun',
+]);
+
+/** Tokens that place any compound alias in the freeform family ("x_survey", "inspection_x"). */
+const FREEFORM_TOKENS: ReadonlySet<string> = new Set([
+  'survey',
+  'inspection',
+  'assessment',
+  'report',
+  'memo',
+]);
+
+/**
+ * The canonical type a model-written value means, or `null` when nothing
+ * recognises it (the caller refuses, with the vocabulary, exactly as before).
+ * The canonical names themselves and their case/spacing variants always resolve
+ * first; the alias table and the token scan are the fallback.
+ */
+export function resolveArtifactType(value: unknown): ArtifactTypeId | null {
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  const direct = raw.toLowerCase().replace(/[\s-]+/g, '_');
+  if ((ARTIFACT_TYPES as readonly string[]).includes(direct)) return direct as ArtifactTypeId;
+  if (FREEFORM_ALIASES.has(direct)) return 'freeform_professional';
+  for (const token of direct.split('_')) {
+    if (FREEFORM_TOKENS.has(token)) return 'freeform_professional';
+  }
+  return null;
+}
+
 export interface HeadingBlock {
   id: string;
   type: 'heading';

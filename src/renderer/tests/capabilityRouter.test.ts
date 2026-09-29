@@ -313,3 +313,41 @@ describe('the deterministic fast path cannot hijack a work product', () => {
     expect(src).toContain('surfaceArtifactId');
   });
 });
+
+describe('a prohibition is not a request (3.79.2)', () => {
+  // Live evidence: the real visual-survey request ends "Do not publish the Work
+  // Product yet." — and the weak verb `publish` inside its own prohibition made
+  // the router answer `publish_artifact — the user asked for a published,
+  // formal document`, put "PUBLISH" in the turn's instruction and authorised a
+  // publication the user had just forbidden. Negative language narrows.
+  it('"Do not publish the Work Product yet." does not publish', () => {
+    const r = route('Create one new draft Work Product only. Do not publish the Work Product yet.');
+    expect(r.target).toBe('create_artifact');
+    expect([...(r.documentOps ?? [])]).not.toContain('publish');
+  });
+
+  it('Icelandic: "Ekki birta skjalið." does not publish', () => {
+    const r = route('Ekki birta skjalið.', { artifactId: 'a1' });
+    expect(r.target).not.toBe('publish_artifact');
+  });
+
+  it('a negated publish somewhere does not veto a POSITIVE publish elsewhere', () => {
+    const r = route('Do not publish the internal notes. Publish the final report.');
+    expect(r.target).toBe('publish_artifact');
+  });
+
+  it('"Don\'t publish it yet — create the report instead." creates', () => {
+    const r = route("Don't publish it yet — create the report instead.");
+    expect(r.target).toBe('create_artifact');
+  });
+
+  it('a positive weak publish still publishes next to a durable noun', () => {
+    expect(route('Publish the report.').target).toBe('publish_artifact');
+    expect(route('Birtu skýrsluna.', { artifactId: 'a1' }).target).toBe('publish_artifact');
+  });
+
+  it('"Birtu það ekki." does not publish (verb leads, negation trails)', () => {
+    const r = route('Birtu það ekki.', { artifactId: 'a1' });
+    expect(r.target).not.toBe('publish_artifact');
+  });
+});

@@ -131,6 +131,7 @@ import {
   ARTIFACT_TYPES,
   isEntityType,
   outlineOf,
+  resolveArtifactType,
 } from './artifacts/blocks';
 import { applyArtifactPatch, assessEditSize } from './artifacts/editOps';
 import { textOf } from './artifacts/modelInput';
@@ -146,7 +147,8 @@ import {
 import { publishArtifact } from './artifacts/publish';
 import { validateModelReferences } from './artifacts/renderModel';
 import { stampVisualEvidence, type RecordedVisualEvidence } from './artifacts/visualEvidence';
-import { appWarn } from '../store/useLogStore';
+import { isPlaceholderArtifactReference } from './atlasRuntime/artifactTurnChain';
+import { appLog, appWarn } from '../store/useLogStore';
 
 // Re-export for backward compatibility with existing imports
 export { DATA_CHANGED_EVENT };
@@ -733,7 +735,24 @@ async function resolveArtifactForTool(
   });
 
   if (reference) {
-    return resolveArtifactAgainst(reference, artifacts, projectId);
+    const resolved = await resolveArtifactAgainst(reference, artifacts, projectId);
+    if (resolved.ok) return resolved;
+    // 3.79.2 — a PLACEHOLDER is not a title. Live: the model, told to update
+    // "the document it just created" whose creation had been refused, wrote
+    // "[INSERT_ID_FROM_PREVIOUS_STEP]" (and two other phrasings on other runs);
+    // resolving that as a title produced a candidate dump about a document that
+    // never existed on top of the real refusal. The turn chain suppresses the
+    // call entirely in the in-app path; this is the honest refusal for any
+    // other surface that reaches the executor with one.
+    if (isPlaceholderArtifactReference(reference)) {
+      return {
+        ok: false,
+        message:
+          `"${reference}" is a placeholder, not the id or the title of a document, so I did not resolve it to any ` +
+          'artifact. Nothing was changed.',
+      };
+    }
+    return resolved;
   }
 
   if (surfaceArtifactId) {
@@ -4118,12 +4137,26 @@ export class ToolExecutor {
           if (!caTitle) {
             return { content: 'The artifact needs a title. Nothing was changed.', metadata: { notApplied: true } };
           }
-          const caType = String(toolCall.args.artifactType ?? 'freeform_professional');
-          if (!(ARTIFACT_TYPES as readonly string[]).includes(caType)) {
+          // 3.79.2 — the channel carries no enum, so the natural words a model
+          // writes ("survey", "document") resolve through ONE bounded alias
+          // table to the canonical type they mean; a genuinely unknown value is
+          // refused exactly as before. The type the ROUTER decided is stated to
+          // the model too (`documentWriteInstruction`); this is the safety net
+          // for a model that writes its own word anyway.
+          const caRawType = String(toolCall.args.artifactType ?? 'freeform_professional');
+          const caResolvedType = resolveArtifactType(caRawType);
+          if (!caResolvedType) {
             return {
-              content: `"${caType}" is not an artifact type. Valid values: ${ARTIFACT_TYPES.join(', ')}. Nothing was changed.`,
+              content: `"${caRawType}" is not an artifact type. Valid values: ${ARTIFACT_TYPES.join(', ')}. Nothing was changed.`,
               metadata: { notApplied: true },
             };
+          }
+          const caType = caResolvedType;
+          if (caRawType.trim().toLowerCase().replace(/[\s-]+/g, '_') !== caType) {
+            appLog(
+              '[Atlas]',
+              `Artifact type "${caRawType}" resolved to "${caType}" (the app's own vocabulary; nothing else changed)`
+            );
           }
           const caBlocks = await normalizeDraftForTool(
             toolCall.args.blocks,

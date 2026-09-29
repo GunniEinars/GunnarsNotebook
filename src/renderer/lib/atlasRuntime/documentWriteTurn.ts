@@ -33,6 +33,8 @@ export interface DocumentWriteCapabilityLike {
   tasksFromDocument?: boolean;
   /** 3.79.0 — the image-inclusion decision for this turn. */
   visualInclusion?: string;
+  /** 3.79.2 — the artifact type the router decided for a create. */
+  artifact?: { type?: string };
 }
 
 /**
@@ -75,9 +77,23 @@ export function claimWriteFamilyFor(
 export const DOCUMENT_WRITE_INSTRUCTION_CLOUD =
   '\n\nTHIS REQUEST ALSO ASKS FOR A DURABLE WORK PRODUCT. Use the document content above as the ' +
   'evidence base and create it NOW by emitting one action block that calls `create_artifact` ' +
-  '(title, artifactType, and complete `blocks`). Do not answer with the analysis alone and do not ' +
-  'leave the work product only in a results panel. Anything the sources do not establish belongs ' +
-  'in the document as an explicit unknown, never as an invented fact.';
+  '(title, artifactType, and complete `blocks`). The COMPLETE document goes in this one call — do ' +
+  'not create it empty or partial and edit it afterwards, and do not follow it with a publish. ' +
+  'Do not answer with the analysis alone and do not leave the work product only in a results panel. ' +
+  'Anything the sources do not establish belongs in the document as an explicit unknown, never as an ' +
+  'invented fact.';
+
+/**
+ * 3.79.2 — the create instruction carries the artifact TYPE the router decided.
+ *
+ * Live on the 3.79.1 survey: the router had settled `freeform_professional` for
+ * the request, but no layer ever told the model the type, and the action-block
+ * channel carries no enum — Gemini wrote `"artifactType":"survey"` on one run
+ * and `"document"` on another, and both were refused by the executor. The model
+ * cannot know a vocabulary nobody showed it; this states it where it acts.
+ */
+export const DOCUMENT_WRITE_TYPE_NOTE = (decided: string) =>
+  `\n\nUse artifactType "${decided}" — the application decided the type from the request; do not invent a type name.`;
 
 /**
  * The instruction follows the CAPABILITY, not the mere presence of a document.
@@ -152,7 +168,10 @@ export function documentWriteInstruction(
       ? DOCUMENT_WRITE_INSTRUCTION_EDIT_CLOUD
       : target === 'publish_artifact'
         ? DOCUMENT_WRITE_INSTRUCTION_PUBLISH_CLOUD
-        : DOCUMENT_WRITE_INSTRUCTION_CLOUD;
+        : DOCUMENT_WRITE_INSTRUCTION_CLOUD +
+          (target === 'create_artifact'
+            ? DOCUMENT_WRITE_TYPE_NOTE(capability?.artifact?.type ?? 'freeform_professional')
+            : '');
   // 3.79.0 — the image decision rides the instruction the model actually acts
   // on. A negative narrows; an explicit request names the block shape.
   if (capability?.visualInclusion === 'explicit_include') return base + VISUAL_INCLUDE_CLAUSE;
