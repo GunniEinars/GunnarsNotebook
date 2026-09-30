@@ -202,7 +202,12 @@ describe('3.79.2 — the real request routes to a CREATE, never a publish', () =
     const envelope = deriveWriteEnvelope(REAL_SURVEY_REQUEST, intent, envelopeHintFor(capability));
     const publish = checkWriteAuthority('publish_artifact', envelope, { id: 'art_1' }, REAL_SURVEY_REQUEST);
     expect(publish.allowed).toBe(false);
-    expect(publish.rule).toBe('document-op');
+    // 3.79.5: the request's own sentence ("…og ekki gefa verkvöruna út") is now
+    // enforced as an explicit per-op PROHIBITION, which is checked before the
+    // document-op rule — a more precise reason for the same refusal. Before
+    // 3.79.5 this arrived via 'document-op' (and, off a document turn, not at
+    // all: "Create a draft but do not publish it." permitted the publish).
+    expect(publish.rule).toBe('prohibited');
     const create = checkWriteAuthority('create_artifact', envelope, { title: 'x' }, REAL_SURVEY_REQUEST);
     expect(create.allowed).toBe(true);
   });

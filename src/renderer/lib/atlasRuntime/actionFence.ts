@@ -53,8 +53,13 @@ export const ACTION_FENCE_MARKERS: readonly string[] = ACTION_FENCE_NAMES.map((n
 
 /** The char after a name must not continue it into another language name (` ```actionable `). */
 function fenceNameEndsAt(content: string, at: number): boolean {
-  const next = content[at];
-  return next === undefined || !/[A-Za-z0-9_-]/.test(next);
+  // Unicode-aware, exactly like the Rust reader's `fence_name_ended`
+  // (`char::is_alphanumeric`): "```toolé" continues the name, so it is not the
+  // `tool` fence — an ASCII-only class called it a fence and let the renderer
+  // execute a body the routed (Rust) reader refuses. The contract is ONE rule in
+  // two languages; the classes must match.
+  const rest = content.slice(at);
+  return rest.length === 0 || !/^[\p{L}\p{N}_-]/u.test(rest);
 }
 
 /** The recognised name written at `at`, or undefined. Longest match wins. */
@@ -164,8 +169,17 @@ export function maskForeignNamedFences(content: string): string {
     }
     const lineEnd = text.indexOf('\n', searchFrom);
     const written = text.slice(searchFrom, lineEnd === -1 ? text.length : lineEnd).trim();
-    // A bare fence (``` on its own line) is not a named language: keep it.
-    if (!written || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(written) || close === -1) {
+    // A NAMED fence is content. "Named" is: a non-empty info string that is not
+    // itself a JSON payload. A BARE fence (``` on its own line) keeps the
+    // fallback tolerance, and a single-line `` ```{"tool":…}`` is still the
+    // model dispatching without a language — but EVERY other info string
+    // (`sql`, ` json`, `123`, `_x`, `sql; drop`) names a code fence, and the
+    // JSON inside it must not execute. This is the SAME predicate the Rust
+    // reader's `blank_foreign_named_fences` applies (3.79.5); before this the
+    // two readers disagreed in BOTH directions (`123` executed here, ` json`
+    // executed there).
+    const named = written.length > 0 && !written.startsWith('{') && !written.startsWith('[');
+    if (!named || close === -1) {
       cursor = searchFrom;
       continue;
     }

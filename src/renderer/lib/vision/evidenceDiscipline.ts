@@ -64,6 +64,17 @@ export function hasVisualSource(docs: Array<{ type?: string | null; metadata?: u
 const DISCIPLINE_HEADING = '# VISUAL EVIDENCE DISCIPLINE';
 
 /**
+ * A line only the app's own block carries. The strip must remove the APP's text,
+ * never a user's words that merely mention the heading (3.79.5): the previous
+ * rule cut at the FIRST heading occurrence anywhere in the message, so a user
+ * asking about the heading ("Hvað þýðir # VISUAL EVIDENCE DISCIPLINE?") lost
+ * everything after it, and the router classified the remainder. Anchoring on a
+ * sentence from the constant — which `EnhancedChatPanel` appends verbatim —
+ * makes a false positive require a verbatim copy of the block.
+ */
+const DISCIPLINE_SIGNATURE = 'The sources for this request are images or image-derived text.';
+
+/**
  * 3.79.4 — app-owned instruction text is not the user's request.
  *
  * The discipline block rides the turn message so the MODEL reads it. The router
@@ -77,14 +88,15 @@ const DISCIPLINE_HEADING = '# VISUAL EVIDENCE DISCIPLINE';
  * says "Gerðu nýja verkvöru" (make a new work product) creating nothing.
  *
  * Same rule as the 3.78.1 fix for source blocks: the request is what the USER
- * wrote. Everything from the discipline heading to the end of the message is the
- * application's own instruction and is removed before classification. A message
- * without the block is returned unchanged — this strips ONE known app-owned
- * section, never a speculative guess about the user's text.
+ * wrote. Only the app's OWN block is removed — the LAST heading that is followed
+ * by the block's signature sentence, cut to the end (the block is appended
+ * last, so anything after it is app-owned too). A message that merely mentions
+ * the heading is returned unchanged (3.79.5).
  */
 export function stripVisualEvidenceDiscipline(message: string): string {
   const text = String(message ?? '');
-  const at = text.indexOf(DISCIPLINE_HEADING);
+  const at = text.lastIndexOf(DISCIPLINE_HEADING);
   if (at === -1) return text;
+  if (!text.slice(at).includes(DISCIPLINE_SIGNATURE)) return text;
   return text.slice(0, at).replace(/\s+$/, '');
 }

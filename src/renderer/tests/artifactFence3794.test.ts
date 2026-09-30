@@ -161,11 +161,13 @@ import {
   ACTION_FENCE_MARKERS,
   ACTION_FENCE_NAMES,
   hasActionFence,
+  maskForeignNamedFences,
   parseActionFences,
   splitAtActionFence,
 } from '../lib/atlasRuntime/actionFence';
 import { parseActionBlocks } from '../lib/atlasCapability/probes';
 import { carriesToolCall } from '../lib/routedChat';
+import { VISUAL_EVIDENCE_DISCIPLINE } from '../lib/vision/evidenceDiscipline';
 import {
   ACTION_FENCED_CREATE_OUTPUT,
   ARTIFACT_FENCED_BARE_DOCUMENT_OUTPUT,
@@ -622,5 +624,113 @@ describe('3.79.4 — the consumers share ONE fence contract', () => {
       expect(src, name).not.toMatch(/```\(\?:json\|tool\|action/);
       expect(src, name).not.toMatch(/```\(\?:action\|ac\)/);
     }
+  });
+});
+
+// ――― 3.79.5 (adversarial review): the publish prohibition is per-OP ―――――――――
+
+describe('3.79.5 — "do not publish" is enforceable, per-op, in both languages', () => {
+  const bare = { title: 'Úttekt', artifactType: 'freeform_professional', blocks: [{ type: 'paragraph', text: 'x' }] };
+
+  it('a publish prohibition refuses publish_artifact on an otherwise unrestricted turn', () => {
+    for (const message of [
+      'Do not publish the Work Product yet.',
+      'Create a draft but do not publish it.',
+      'Create a draft of the survey but do not publish it.',
+      'without publishing the report',
+      'Búðu til drög en ekki birtu hana.',
+      'Birtu þetta ekki.',
+      'Gefðu það ekki út.',
+    ]) {
+      const envelope = envelopeFor(message);
+      const publish = checkWriteAuthority('publish_artifact', envelope, { artifactId: 'a' }, message);
+      expect(publish.allowed, message).toBe(false);
+      expect(publish.rule, message).toBe('prohibited');
+    }
+  });
+
+  it('the SAME sentence keeps the create it asked for (never a group prohibition)', () => {
+    for (const message of [
+      'Create a draft but do not publish it.',
+      'Create a draft of the survey but do not publish it.',
+      'Búðu til drög en ekki birtu hana.',
+    ]) {
+      const envelope = envelopeFor(message);
+      const create = checkWriteAuthority('create_artifact', envelope, bare as any, message);
+      expect(create.allowed, message).toBe(true);
+    }
+  });
+
+  it('a plain publish request is NOT prohibited', () => {
+    for (const message of ['Publish the Work Product.', 'Gefðu verkvöruna út.', 'Birtu verkvöruna.']) {
+      const envelope = envelopeFor(message);
+      expect(checkWriteAuthority('publish_artifact', envelope, { artifactId: 'a' }, message).allowed, message).toBe(true);
+    }
+  });
+
+  it('the Icelandic real request still refuses publish and still allows create', () => {
+    const envelope = envelopeFor(SURVEY_REQUEST_IS);
+    expect(checkWriteAuthority('publish_artifact', envelope, { artifactId: 'a' }, SURVEY_REQUEST_IS).allowed).toBe(false);
+    expect(checkWriteAuthority('create_artifact', envelope, bare as any, SURVEY_REQUEST_IS).allowed).toBe(true);
+    expect(envelope.forbiddenGroupKeys?.has('artifact')).toBe(false);
+  });
+
+  it('an artifact-fenced create is still REFUSED on a Work Product prohibition', () => {
+    const message = 'Do not create a Work Product.';
+    const envelope = envelopeFor(message);
+    expect(checkWriteAuthority('create_artifact', envelope, bare as any, message).allowed).toBe(false);
+    expect(checkWriteAuthority('publish_artifact', envelope, { artifactId: 'a' }, message).allowed).toBe(false);
+  });
+});
+
+// ――― 3.79.5 (adversarial review): ONE named-fence predicate in both readers ――
+
+describe('3.79.5 — a fence that is not exactly an action name is content', () => {
+  const flat = '{"tool":"delete_task","id":"x"}';
+
+  it('spaced, numeric, underscored, punctuated and Unicode-continued names are content', () => {
+    // Reproduced before the fix, in BOTH directions: the renderer executed a
+    // body inside ```123 / ```_x / ```sql; drop (its mask predicate required a
+    // letter-initial token), while the routed Rust reader executed a body inside
+    // ``` json / ``` ac (it treated the trimmed info line as "recognised" for
+    // masking but never parsed it as a fence). Both now share one predicate.
+    for (const info of [' json', ' ac', '\tjson', ' action', '123', '_x', 'sql; drop table x', 'toolé']) {
+      const text = '```' + info + '\n' + flat + '\n```';
+      expect(hasActionFence(text), `hasActionFence(${JSON.stringify(info)})`).toBe(false);
+      expect(parseActionFences(text), `parseActionFences(${JSON.stringify(info)})`).toHaveLength(0);
+      expect(
+        maskForeignNamedFences(text).includes('delete_task'),
+        `masked body leaked for ${JSON.stringify(info)}`
+      ).toBe(false);
+      expect(
+        parseCalls(text).map((c) => c.name),
+        `controller dispatched for ${JSON.stringify(info)}`
+      ).toEqual([]);
+    }
+  });
+
+  it('the tolerance itself is untouched: unfenced and bare-fence objects still dispatch', () => {
+    expect(parseCalls(flat).map((c) => c.name)).toEqual(['delete_task']);
+    expect(parseCalls('```\n' + flat + '\n```').map((c) => c.name)).toEqual(['delete_task']);
+  });
+});
+
+// ――― 3.79.5 (adversarial review): app text never reaches the router, user
+//      text that merely mentions the app heading survives ―――――――――――――――――――――
+
+describe('3.79.5 — extractCleanMessage strips the app block, never the user', () => {
+  it('the composed Notebook message routes on the user request alone', () => {
+    const user = 'Gerðu nýja verkvöru fyrir úttekt á núverandi aðstæðum.';
+    const composed = `[DOCUMENT: veggur.png]\nbytes\n[END DOCUMENT]\n\n---\n\nUser request: ${user}\n\n${VISUAL_EVIDENCE_DISCIPLINE}`;
+    const clean = (agentController as any).extractCleanMessage(composed) as string;
+    expect(clean).toBe(user);
+    // The capability the 3.79.4 defect refused is restored on the composed text.
+    const capability = routeCapability(clean, classifyTurn(clean), NOTEBOOK_SURFACE);
+    expect(capability.target).toBe('create_artifact');
+  });
+
+  it('a user turn that mentions the heading keeps its words', () => {
+    const message = 'Hvað þýðir # VISUAL EVIDENCE DISCIPLINE? Útskýrðu hana.';
+    expect((agentController as any).extractCleanMessage(message)).toBe(message);
   });
 });

@@ -70,6 +70,13 @@ export interface WriteAuthorityEnvelope {
   forbidden?: Set<RegisterId>;
   forbiddenGroupKeys?: Set<string>;
   /**
+   * Document operations the user explicitly put off-limits ("Búðu til drög en
+   * ekki birtu hana."). Per-OP, deliberately not the artifact group: a publish
+   * prohibition must refuse the publish and keep the create the same sentence
+   * asked for. Enforced even when `unrestricted` (3.79.5).
+   */
+  forbiddenDocumentOps?: Set<'create' | 'edit' | 'publish'>;
+  /**
    * A DOCUMENT turn (3.69.1): the document operations the request asked for.
    * Present only then; an artifact write outside it is refused, and the
    * name-allowance does not apply (material pasted into the turn is not the
@@ -106,6 +113,43 @@ const BULK_PATTERNS: RegExp[] = [
   /\b(?:all|every|each|bulk|batch|multiple|several)\b/i,
 ];
 
+/**
+ * 3.79.5 (adversarial review) — an explicit negation of PUBLICATION forbids the
+ * publish op, in both languages and both negation orders, exactly the publish
+ * family `capability.ts`'s `PROHIBITED_WRITE_PATTERNS` has carried since 3.79.2
+ * for the ROUTER. The envelope's own prohibition list had no publish verb at
+ * all, so outside document scope (where the document-op rule covers it) "Do not
+ * publish the Work Product yet." and "Búðu til drög en ekki birtu hana." left
+ * `publish_artifact` permitted on an otherwise unrestricted turn — the one
+ * instruction a draft request always carries was the one nothing enforced.
+ *
+ * Per-op, never the artifact group: the same sentence asks for the create, and
+ * a group prohibition would refuse it. False positives are harmless by
+ * construction (the op was never requested); a missed prohibition publishes a
+ * contractual document the user withheld.
+ */
+const PUBLISH_PROHIBITION_PATTERNS: RegExp[] = [
+  // "Do not publish the Work Product yet." / "without publishing the report".
+  /\b(?:do\s*n[o']t|don't|never|without)\s+(?!forget|fail|neglect|hesitate|miss)(?:(?:also|even|yet|now|ever|actually|please)\s+)?publish\w*\b/iu,
+  // "ekki birta skjalið", "ekki gefa verkvöruna út" — negation leads. `gefa`
+  // alone ("ekki gefa mér yfirlit") can only ever over-prohibit a publish the
+  // turn did not ask for; the asymmetric cost is the point.
+  /(?<!\p{L})(?:ekki|aldrei|án\s+þess\s+að)\s+(?!gleym)(?:(?:heldur|samt|núna|neitt)\s+)?(?:birta|birtu|birtið|gefa|gefðu)\b/iu,
+  // "Birtu þetta ekki" / "gefðu það ekki út" — the verb leads, the negation trails.
+  /(?<!\p{L})(?:birtu|birta|birtið|gefðu|gefa)\s+(?:\p{L}+\s+){0,2}?ekki(?!\p{L})/iu,
+];
+
+/** The document operations the message explicitly puts off-limits. */
+function prohibitedDocumentOps(message: string): Set<'create' | 'edit' | 'publish'> {
+  const out = new Set<'create' | 'edit' | 'publish'>();
+  const text = String(message ?? '');
+  for (const pattern of PUBLISH_PROHIBITION_PATTERNS) {
+    const re = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`);
+    if (re.test(text)) out.add('publish');
+  }
+  return out;
+}
+
 /** Plural/collective language on the user's own message. */
 function isBulkMessage(message: string): boolean {
   return BULK_PATTERNS.some((p) => p.test(message));
@@ -137,6 +181,7 @@ export function deriveWriteEnvelope(
       unrestricted: false,
       forbidden: forbiddenHere,
       forbiddenGroupKeys: groupKeysFor(forbiddenHere),
+      forbiddenDocumentOps: prohibitedDocumentOps(text),
       documentOps: new Set(hint.documentOps ?? []),
     };
   }
@@ -190,6 +235,7 @@ export function deriveWriteEnvelope(
     unrestricted,
     forbidden,
     forbiddenGroupKeys: groupKeysFor(forbidden),
+    forbiddenDocumentOps: prohibitedDocumentOps(text),
   };
 }
 
@@ -226,6 +272,7 @@ export function inheritEnvelope(previous: WriteAuthorityEnvelope): WriteAuthorit
     unrestricted: previous.unrestricted,
     forbidden: previous.forbidden ? new Set(previous.forbidden) : undefined,
     forbiddenGroupKeys: previous.forbiddenGroupKeys ? new Set(previous.forbiddenGroupKeys) : undefined,
+    forbiddenDocumentOps: previous.forbiddenDocumentOps ? new Set(previous.forbiddenDocumentOps) : undefined,
     documentOps: previous.documentOps ? new Set(previous.documentOps) : undefined,
   };
 }
@@ -352,6 +399,21 @@ export function checkWriteAuthority(
       rule: 'prohibited',
       reason: `the request said not to change ${[...(envelope.forbidden ?? [])].join('/')}`,
     };
+  }
+  // A per-op document prohibition (3.79.5): "Create a draft but do not publish
+  // it." keeps the create and refuses the publish — checked before
+  // `unrestricted`, exactly like the register prohibition above.
+  if (envelope.forbiddenDocumentOps?.size) {
+    const op =
+      tool === 'create_artifact' ? 'create' : tool === 'edit_artifact' ? 'edit' : tool === 'publish_artifact' ? 'publish' : null;
+    if (op && envelope.forbiddenDocumentOps.has(op)) {
+      const said = op === 'publish' ? 'publish' : op;
+      return {
+        allowed: false,
+        rule: 'prohibited',
+        reason: `the request said not to ${said} the document`,
+      };
+    }
   }
   if (envelope.unrestricted) return { allowed: true };
 

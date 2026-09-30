@@ -1179,6 +1179,26 @@ pub(crate) fn fence_name_ended(content: &str, at: usize) -> bool {
         .unwrap_or(true)
 }
 
+/// The recognised action-fence name written at `at` (the ``` position), or
+/// `None`. Longest-first, with the name boundary — exactly the renderer's
+/// `actionFenceNameAt`. A fence whose info string is ` json` (leading
+/// whitespace) or `toolé` is NOT an action fence; it is a named fence, which is
+/// content (3.79.5 — the routed reader used to treat ` json` as recognised for
+/// masking but executable via the bare-line tolerance).
+fn action_fence_name_at(content: &str, at: usize) -> Option<&'static str> {
+    let after = content.get(at..)?;
+    if !after.starts_with("```") {
+        return None;
+    }
+    for name in ["artifact", "action", "json", "tool", "ac"] {
+        let rest = &after[3..];
+        if rest.starts_with(name) && fence_name_ended(content, at + 3 + name.len()) {
+            return Some(name);
+        }
+    }
+    None
+}
+
 /// Parse all ```action ... ``` blocks from a response string.
 /// Also handles plain "action" format without code fences.
 /// Validates each block before returning.
@@ -1286,7 +1306,6 @@ pub(crate) fn parse_action_blocks_rust(content: &str) -> Vec<serde_json::Value> 
 /// is not a fence, so its content counts as unfenced — the same rule the fence
 /// readers apply.
 pub(crate) fn blank_foreign_named_fences(content: &str) -> String {
-    let recognised = ["action", "json", "tool", "ac", "artifact"];
     let mut out = String::new();
     let mut from = 0usize;
     let mut cursor = 0usize;
@@ -1297,8 +1316,15 @@ pub(crate) fn blank_foreign_named_fences(content: &str) -> String {
         let line_end = content[name_start..].find('\n').map(|n| name_start + n).unwrap_or(content.len());
         let written = content[name_start..line_end].trim();
         let close = content[name_start..].find("```").map(|c| name_start + c);
-        let is_recognised = recognised.contains(&written);
-        let named = !written.is_empty() && written.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        // The fence family is decided by the SAME rule the fence parser uses
+        // (`action_fence_name_at`) — NOT by trimming the info line. ` json` is a
+        // fence named ` json`, not a json block, so its content is masked and the
+        // bare-line tolerance cannot read it (3.79.5).
+        let is_recognised = action_fence_name_at(content, at).is_some();
+        // A NAMED fence is a non-empty info string that is not itself a JSON
+        // payload — the renderer's `maskForeignNamedFences` applies the identical
+        // predicate, so the two readers cannot disagree about what is content.
+        let named = !written.is_empty() && !written.starts_with('{') && !written.starts_with('[');
         match close {
             None => break,
             Some(close_at) => {
@@ -2175,5 +2201,52 @@ mod action_fence_tests {
                 "an invalid block must stay invalid: {body}"
             );
         }
+    }
+
+    /// 3.79.5 (adversarial review) — a fence whose info string is not EXACTLY an
+    /// action name is a NAMED code fence, and its content is content. The routed
+    /// reader used to treat ` json` / ` ac` as recognised for masking (so it did
+    /// not blank them) while `parse_fenced` did not parse them — leaving the
+    /// bare-line tolerance to execute a JSON example the renderer masked.
+    #[test]
+    fn a_spaced_action_fence_name_is_content() {
+        let body = r#"{"tool":"create_task","args":{"title":"x"}}"#;
+        for name in [" json", " ac", "\tjson", " action"] {
+            let text = format!("```{}\n{}\n```", name, body);
+            let blocks = parse_action_blocks_rust(&text);
+            assert!(
+                blocks.is_empty(),
+                "a fence named {name:?} executed: {:?}",
+                blocks
+            );
+        }
+    }
+
+    /// 3.79.5 — any other named fence is content too: a numeric name, an
+    /// underscore name, a punctuated name, and a Unicode continuation
+    /// ("```toolé" continues the name, so it is not the `tool` fence). The
+    /// renderer's `maskForeignNamedFences` applies the identical rule.
+    #[test]
+    fn non_action_named_fences_are_content() {
+        let body = r#"{"tool":"create_task","args":{"title":"x"}}"#;
+        for name in ["123", "_x", "sql; drop table x", "toolé", "json5", "toolkit"] {
+            let text = format!("```{}\n{}\n```", name, body);
+            let blocks = parse_action_blocks_rust(&text);
+            assert!(
+                blocks.is_empty(),
+                "a fence named {name:?} executed: {:?}",
+                blocks
+            );
+        }
+    }
+
+    /// The fallback tolerance itself is unchanged: an unfenced single-line
+    /// object and a BARE fence still dispatch (the shapes a local 4B writes).
+    #[test]
+    fn the_unfenced_and_bare_fence_tolerance_survives() {
+        let body = r#"{"tool":"create_task","args":{"title":"x"}}"#;
+        assert_eq!(parse_action_blocks_rust(body).len(), 1, "unfenced dispatch");
+        let bare = format!("```\n{}\n```", body);
+        assert_eq!(parse_action_blocks_rust(&bare).len(), 1, "bare-fence dispatch");
     }
 }
