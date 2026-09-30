@@ -58,3 +58,33 @@ code 0 = pass. A Gunnars Notebook window will appear and close during the run.
 - calling `invoke(driver, '<rust_command>', { data: {…} })` for backend round-trips, or
 - driving the UI with selenium `By`/`until` (navigate via `window.location.hash` — the app uses
   HashRouter). There are no `data-testid`s yet; select by text/role, or add test ids as needed.
+
+## Process lifecycle & safety (3.79.6)
+
+Native harnesses start a driver chain (`tauri-driver -> msedgedriver -> gunnars-notebook.exe`)
+through the shared `lib/tauri-session.mjs` + `lib/process-lifecycle.mjs`, never by hand. The rules:
+
+- **Single owner.** `atlas-acceptance-artifacts.mjs` takes a lock
+  (`%TEMP%\gn-acceptance-artifacts.lock`); a second invocation refuses to start (`exit 3`).
+  (Other, older harnesses still hard-code :4444/:4445 and are not yet migrated to this kernel.)
+- **The WebView2 profile is shared-EXCLUSIVE.** Tauri forces it to
+  `%LOCALAPPDATA%\com.gunnar.notebook\EBWebView` and WebView2 ignores
+  `WEBVIEW2_USER_DATA_FOLDER` when a folder is passed explicitly, so it cannot be made unique per
+  run without an app change. Instead: the harness **refuses to start if any `gunnars-notebook.exe`
+  is already running** — close the app first. (The old "it may fail to bind 9001" note is obsolete.)
+- **Unique ports per run**, allocated and verified free before launch.
+- **Owned process tree.** Every spawned PID is tracked; teardown kills TREE by PID
+  (`taskkill /PID … /T /F`) and reaps any residual owner of the run's own ports. Never an
+  image-name sweep.
+- **Bounded + finally + signals.** Every stage has a timeout; cleanup runs in `finally` and on
+  SIGINT/SIGTERM/crash (idempotent, one teardown).
+- **Quiescence gate** between runs and before the verdict: no owned PID alive, no owned port
+  LISTENING. A failure STOPS the suite.
+
+`atlas-acceptance-artifacts.mjs` also supports `--runs N` (N sequential attempts, one launch each,
+**never retried**) and `--dry-lifecycle` (real driver chain + app launch, no provider turn) for
+proving the lifecycle without Gemini:
+
+```
+node .e2e-tauri/atlas-acceptance-artifacts.mjs --dry-lifecycle --runs 2
+```

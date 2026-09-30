@@ -26,8 +26,15 @@
  *   node .e2e-tauri/atlas-acceptance-artifacts.mjs --provider gemini  # provider independence
  *   node .e2e-tauri/atlas-acceptance-artifacts.mjs --local         # explicit Local: honesty only
  *   node .e2e-tauri/atlas-acceptance-artifacts.mjs --model z-ai/glm-5.3-flash  # one OpenRouter model
+ *   node .e2e-tauri/atlas-acceptance-artifacts.mjs --runs 3        # 3 sequential attempts, no retry
+ *   node .e2e-tauri/atlas-acceptance-artifacts.mjs --dry-lifecycle --runs 2   # lifecycle only, no provider
+ *
+ * Process lifecycle (3.79.6): single-owner lock, dynamically allocated ports,
+ * one tracked process tree per run, bounded teardown in `finally`, SIGINT/crash
+ * cleanup, a quiescence gate between runs and before the verdict, and exact
+ * attempt accounting (requestedRuns / startedRuns / completedRuns). A failed
+ * product turn is FINAL — the suite never retries until green.
  */
-import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -37,8 +44,23 @@ import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
 import JSZip from 'jszip';
 import { neutraliseOutbound } from './neutralise-outbound.mjs';
+import {
+  ProcessLedger,
+  acquireSuiteLock,
+  computeVerdict,
+  findFreePorts,
+  installAbortHandlers,
+  killProcessTree,
+  listProcessesByName,
+  makeIdempotent,
+  makeRunId,
+  portOwnerPid,
+  runSequentially,
+  waitForQuiescence,
+} from './lib/process-lifecycle.mjs';
+import { startTauriSession, stopTauriSession } from './lib/tauri-session.mjs';
 
-const { Builder, Capabilities, By, until, Key } = seleniumPkg;
+const { By, until, Key } = seleniumPkg;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
 const TAG = '[live-artifacts]';
@@ -67,17 +89,42 @@ const LOCAL = argv.includes('--local');
  * vocabulary reach the app intact?", which is the question limitation 11 poses.
  */
 const COMPAT = argv.includes('--compat');
-const TD_PORT = 4444;
-const NATIVE_PORT = 4445;
+const APP_IMAGE = basename(APP_EXE);
+// The WebView2 profile Tauri forces (see main(); it cannot be made unique per
+// run without a production change, so it is shared-EXCLUSIVE instead).
+const PROFILE_DIR = join(process.env.LOCALAPPDATA || '', 'com.gunnar.notebook', 'EBWebView');
+// Single-owner lock: one acceptance suite per machine at a time.
+const LOCK_PATH = join(os.tmpdir(), 'gn-acceptance-artifacts.lock');
+/**
+ * Requested product-acceptance runs. ONE invocation == exactly this many
+ * attempts, executed sequentially and NEVER retried or replaced. Artificial
+ * infrastructure retries do not exist here: a failed product turn is final.
+ */
+const RUNS = (() => { const i = argv.indexOf('--runs'); const n = i >= 0 ? Number(argv[i + 1]) : 1; return Number.isInteger(n) && n > 0 ? n : 1; })();
+/**
+ * Deterministic LIFECYCLE mode (`--dry-lifecycle`): one real driver chain and
+ * one real app launch per run, but NO provider turn and NO register write. It
+ * exercises the whole ownership/ports/cleanup/quiescence path without Gemini.
+ */
+const DRY_LIFECYCLE = argv.includes('--dry-lifecycle');
 const TURN_MS = LOCAL ? 600_000 : 240_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const report = { startedAt: new Date().toISOString(), mode: LOCAL ? 'local' : MODEL ? `openrouter-${MODEL.replace(/[^a-z0-9.-]+/gi, '_')}` : PROVIDER || 'configured', steps: [], checks: [] };
+const report = { startedAt: new Date().toISOString(), mode: DRY_LIFECYCLE ? 'dry-lifecycle' : LOCAL ? 'local' : MODEL ? `openrouter-${MODEL.replace(/[^a-z0-9.-]+/gi, '_')}` : PROVIDER || 'configured', steps: [], checks: [] };
 const failures = [];
+// The attempt the current check()/step() belongs to. One attempt == one product
+// acceptance attempt; the suite runs `RUNS` of them, sequentially, no retry.
+let activeAttempt = null;
 function check(step, ok, message) {
-  report.checks.push({ step, ok: !!ok, message });
+  const rec = { step, ok: !!ok, message };
+  if (activeAttempt) activeAttempt.checks.push(rec);
+  report.checks.push(rec);
   if (ok) console.log(`${TAG}   ✓ ${step}: ${message}`);
-  else { failures.push(`[${step}] ${message}`); console.error(`${TAG}   ❌ ${step}: ${message}`); }
+  else {
+    failures.push(`[${step}] ${message}`);
+    if (activeAttempt) activeAttempt.failures.push(`[${step}] ${message}`);
+    console.error(`${TAG}   ❌ ${step}: ${message}`);
+  }
   return !!ok;
 }
 
@@ -95,23 +142,48 @@ async function invoke(driver, cmd, args) {
   return res.ok;
 }
 
+/**
+ * Run-local OWNERSHIP. Every process the run starts is tracked in the ledger so
+ * the suite can reap EXACTLY what it owns — by PID tree, never by image name.
+ * `sessionStarts` counts app launches so the report proves "one requested run
+ * == one launch" rather than inferring it.
+ */
+const suite = {
+  ledger: new ProcessLedger(),
+  lock: null,
+  activeSession: null,
+  ports: [],
+  preexistingAppPids: [],
+  sessionStarts: 0,
+};
+
+/** Start one driver chain + app session on freshly allocated, verified-free ports. */
 async function startSession() {
-  const td = spawn(TAURI_DRIVER, ['--port', String(TD_PORT), '--native-port', String(NATIVE_PORT), '--native-driver', MSEDGEDRIVER], {
-    env: { ...process.env, GUNNARS_DB_PATH: WORK_DB },
-    stdio: ['ignore', 'inherit', 'inherit'],
+  const [td, native] = await findFreePorts(2);
+  suite.ports.push(td, native);
+  report.lifecycle.ports = [...new Set(suite.ports)];
+  const session = await startTauriSession({
+    appExe: APP_EXE,
+    tauriDriverPath: TAURI_DRIVER,
+    msedgedriverPath: MSEDGEDRIVER,
+    // The app is a grandchild (tauri-driver -> msedgedriver -> app) and inherits
+    // this env, so the isolated DB path reaches the app process.
+    env: { GUNNARS_DB_PATH: WORK_DB },
+    ports: { td, native },
+    ledger: suite.ledger,
+    label: String(report.mode),
+    preexistingAppPids: suite.preexistingAppPids,
   });
-  await sleep(2500);
-  const caps = new Capabilities();
-  caps.set('tauri:options', { application: APP_EXE });
-  caps.setBrowserName('wry');
-  const driver = await new Builder().withCapabilities(caps).usingServer(`http://127.0.0.1:${TD_PORT}`).build();
-  await waitMount(driver);
-  return { driver, td };
+  suite.activeSession = session;
+  suite.sessionStarts += 1;
+  return session;
 }
-async function endSession(s) {
-  try { if (s?.driver) await s.driver.quit(); } catch {}
-  try { s?.td?.kill(); } catch {}
-  await sleep(3000);
+
+/** Stop the session; returns its quiescence verdict (never throws). */
+async function endSession(session) {
+  const q = await stopTauriSession(session, { cleanupTimeoutMs: 30000 });
+  if (suite.activeSession === session) suite.activeSession = null;
+  return q;
 }
 async function waitMount(driver) {
   await driver.wait(async () => {
@@ -268,6 +340,7 @@ async function step(driver, name, fn) {
   try { Object.assign(rec, await fn(rec)); } catch (e) { rec.error = String(e?.message || e); check(name, false, `step threw: ${rec.error}`); }
   rec.modelCalls = await modelCallsSince(driver, since).catch(() => []);
   report.steps.push(rec);
+  if (activeAttempt) activeAttempt.steps.push(rec);
   console.log(`${TAG} ${name}: ${rec.ms ?? '?'} ms, ${rec.modelCalls.length} model call(s) ${JSON.stringify(rec.modelCalls.map((c) => `${c.provider}/${c.model} ${c.ms}ms`))}`);
   return rec;
 }
@@ -559,14 +632,27 @@ async function runCompatMatrix(driver, P, ids) {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-async function main() {
-  for (const f of [MSEDGEDRIVER, APP_EXE, TAURI_DRIVER]) if (!existsSync(f)) { console.error(`${TAG} missing ${f}`); process.exit(2); }
+/**
+ * ONE product-acceptance attempt: the journey against a fresh COPY of the live
+ * database. In `--dry-lifecycle` mode it is instead a single real driver chain +
+ * app launch with no provider turn. It NEVER retries internally: a failed turn
+ * is final for this attempt (see `runSequentially` in main()).
+ */
+async function runArtifactAttempt(attempt) {
   mkdirSync(OUT_DIR, { recursive: true });
-  prepareCopy();
+  if (!DRY_LIFECYCLE) prepareCopy();
   let session = null;
   let snap = null;
   const ids = {};
   try {
+    if (DRY_LIFECYCLE) {
+      // Deterministic lifecycle proof: exactly one driver chain, one app launch,
+      // no provider call, no register write. The suite then tears it down and
+      // proves quiescence before any next run.
+      session = await startSession();
+      attempt.appLaunches = suite.sessionStarts;
+      return;
+    }
     session = await startSession();
     let driver = session.driver;
     snap = await snapshotLocalStorage(driver);
@@ -772,7 +858,12 @@ async function main() {
 
     // ── Restart, reopen ───────────────────────────────────────────────────
     console.log(`${TAG} restarting the application on the same copy …`);
-    await endSession(session);
+    // Prove the FIRST session is quiet before a second driver chain starts on
+    // new ports — the mid-run restart is gated exactly like a run boundary.
+    const restartQuiet = await endSession(session);
+    if (!restartQuiet.ok) {
+      throw Object.assign(new Error(`restart cleanup did not reach quiescence: ${JSON.stringify(restartQuiet.detail)}`), { code: 'QUIESCENCE_FAILED' });
+    }
     session = await startSession();
     driver = session.driver;
     await step(driver, 'F-reopen', async (rec) => {
@@ -906,6 +997,7 @@ async function main() {
   } catch (err) {
     if (String(err?.message) !== 'LOCAL_DONE' && String(err?.message) !== 'COMPAT_DONE') {
       failures.push(`hard failure: ${err?.stack || err}`);
+      if (activeAttempt) activeAttempt.failures.push(`hard failure: ${err?.message || err}`);
       console.error(`${TAG} hard failure`, err);
     }
   } finally {
@@ -913,18 +1005,169 @@ async function main() {
       try { await restoreLocalStorage(session.driver, snap); console.log(`${TAG} profile localStorage restored`); }
       catch (e) { failures.push(`could not restore localStorage: ${e?.message || e}`); }
     }
-    await endSession(session);
+    try { await endSession(session); } catch (e) { console.error(`${TAG} session teardown threw: ${e?.message || e}`); }
     removeLibraryFolders(ids.kb ? [ids.kb] : [], TAG);
     // GNN_LIVE_KEEP_COPY=1 keeps the copy for the backup/restore drill (the caller deletes it after).
     if (process.env.GNN_LIVE_KEEP_COPY === '1') console.log(`${TAG} copy KEPT for the drill: ${WORK_DB}`);
     else for (const s of ['', '-wal', '-shm']) { try { rmSync(WORK_DB + s); } catch {} }
-    report.finishedAt = new Date().toISOString();
+  }
+}
+
+/**
+ * Reap everything this suite owns — the active session's tree, every ledger PID
+ * by tree, any residual owner of a port this run allocated, and any app
+ * instance that appeared during the run (none predated it) — then prove quiet.
+ * Safe to call repeatedly; the abort path wraps it so it runs at most once.
+ */
+async function cleanupResources() {
+  if (suite.activeSession) {
+    const q = await stopTauriSession(suite.activeSession, { cleanupTimeoutMs: 30000 });
+    suite.activeSession = null;
+    return q;
+  }
+  await suite.ledger.killAll({ timeoutMs: 15000 });
+  for (const port of [...new Set(suite.ports)]) {
+    const pid = portOwnerPid(port);
+    if (pid) await killProcessTree(pid, { timeoutMs: 10000, reason: `residual owner of port ${port}` });
+  }
+  for (const pid of listProcessesByName(APP_IMAGE)) {
+    if (!suite.preexistingAppPids.includes(pid)) {
+      await killProcessTree(pid, { expectedImage: APP_IMAGE, timeoutMs: 10000, reason: 'owned app instance' });
+    }
+  }
+  return waitForQuiescence({ pids: suite.ledger.pids(), ports: [...new Set(suite.ports)], timeoutMs: 30000 });
+}
+
+const suiteCleanup = makeIdempotent(async () => {
+  try { await cleanupResources(); } catch (e) { console.error(`${TAG} cleanup failed: ${e?.message || e}`); }
+  try { if (suite.lock) suite.lock.release(); } catch { /* idempotent */ }
+});
+
+function writeReport() {
+  try {
+    report.finishedAt = report.finishedAt || new Date().toISOString();
     report.failures = failures;
     writeFileSync(join(OUT_DIR, `report-${report.mode}.json`), JSON.stringify(report, null, 2));
-    console.log(`${TAG} report: ${join(OUT_DIR, `report-${report.mode}.json`)}`);
+  } catch (e) { console.error(`${TAG} could not write report: ${e?.message || e}`); }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+async function main() {
+  report.requestedRuns = RUNS;
+  report.startedRuns = 0;
+  report.completedRuns = 0;
+  report.attempts = [];
+  report.lifecycle = {
+    mode: DRY_LIFECYCLE ? 'dry-lifecycle' : 'live',
+    lock: null,
+    preexistingAppPids: [],
+    ports: [],
+    sessionStarts: 0,
+    quiescence: [],
+    profile: { dir: PROFILE_DIR, mode: 'shared-exclusive', uniquePerRun: false },
+  };
+
+  for (const f of [MSEDGEDRIVER, APP_EXE, TAURI_DRIVER]) if (!existsSync(f)) { console.error(`${TAG} missing ${f}`); process.exit(2); }
+  mkdirSync(OUT_DIR, { recursive: true });
+
+  // 1. SINGLE-OWNER lock: one acceptance suite per machine at a time, so two
+  //    runs can never share the fixed WebView2 profile or collide on a driver.
+  const lock = acquireSuiteLock(LOCK_PATH, { owner: `artifacts:${process.pid}` });
+  suite.lock = lock.acquired ? lock : null;
+  report.lifecycle.lock = lock.acquired ? { acquired: true, pid: process.pid } : { acquired: false, holder: lock.holder };
+  if (!lock.acquired) {
+    console.error(`${TAG} ❌ another acceptance suite already holds ${LOCK_PATH} (pid ${lock.holder?.pid ?? '?'}). Refusing to start — one owner only.`);
+    process.exit(3);
   }
-  if (failures.length) { console.error(`\n${TAG} ❌ ${failures.length} failure(s):\n  - ${failures.join('\n  - ')}`); process.exit(1); }
-  console.log(`\n${TAG} ✅ LIVE ARTIFACT ACCEPTANCE PASSED (${report.checks.length} checks, mode ${report.mode}).`);
+
+  // Abort safety: ONE idempotent teardown on Ctrl+C / crash / unhandled error.
+  installAbortHandlers({
+    onAbort: async () => { await suiteCleanup(); writeReport(); },
+    exitCodes: { uncaughtException: 1, unhandledRejection: 1 },
+  });
+
+  // 2. WebView2-profile safety. Tauri forces the profile to
+  //    %LOCALAPPDATA%\com.gunnar.notebook\EBWebView, and WebView2 IGNORES
+  //    WEBVIEW2_USER_DATA_FOLDER when a folder is passed explicitly (Tauri
+  //    passes one), so a unique profile per run is NOT achievable without a
+  //    production change. It is shared-EXCLUSIVE instead: no other app may be
+  //    running for the whole suite, and the lock forbids a second harness.
+  suite.preexistingAppPids = listProcessesByName(APP_IMAGE);
+  report.lifecycle.preexistingAppPids = suite.preexistingAppPids;
+  if (suite.preexistingAppPids.length) {
+    console.error(`${TAG} ❌ ${suite.preexistingAppPids.length} ${APP_IMAGE} process(es) already running (pids ${suite.preexistingAppPids.join(', ')}).`);
+    console.error(`${TAG}    The WebView2 profile (${PROFILE_DIR}) is shared and cannot be isolated per run; close the app and re-run. Refusing to start.`);
+    await suiteCleanup();
+    process.exit(3);
+  }
+
+  console.log(`${TAG} single-owner lock held; ${RUNS} requested run(s), strictly sequential, no retry. profile=${PROFILE_DIR} (shared-exclusive).`);
+
+  // 3. Requested runs — one attempt each, sequential, NEVER retried or replaced.
+  await runSequentially(RUNS, async (index) => {
+    report.startedRuns = index;
+    const attempt = {
+      index,
+      mode: report.mode,
+      runId: makeRunId('artifact', index),
+      startedAt: new Date().toISOString(),
+      checks: [],
+      failures: [],
+      steps: [],
+      sessionStarts: 0,
+      appLaunches: 0,
+      outcome: 'running',
+    };
+    report.attempts.push(attempt);
+    activeAttempt = attempt;
+    const before = suite.sessionStarts;
+    let ok = true;
+    try { await runArtifactAttempt(attempt); }
+    catch (e) { ok = false; attempt.failures.push(String(e?.stack || e)); }
+    attempt.sessionStarts = suite.sessionStarts - before;
+    attempt.appLaunches = attempt.sessionStarts;
+    return { ok };
+  }, {
+    onSettled: async (rec, index) => {
+      const attempt = report.attempts[index - 1];
+      // QUIESCENCE GATE: prove the previous run's PIDs and ports are gone before
+      // anything else launches. A failure here STOPS the whole suite.
+      const q = await cleanupResources();
+      attempt.quiescence = q;
+      report.lifecycle.quiescence.push({ index, ...q });
+      const hadFailure = attempt.failures.length > 0 || rec.ok === false;
+      attempt.outcome = q.ok ? (hadFailure ? 'failed' : 'passed') : 'aborted';
+      attempt.finishedAt = new Date().toISOString();
+      report.completedRuns = index;
+      console.log(`${TAG} run ${index}/${RUNS}: ${attempt.outcome} (launches=${attempt.appLaunches}, checks=${attempt.checks.length}, quiescent=${q.ok})`);
+      if (!q.ok) {
+        console.error(`${TAG} ❌ run ${index} did not reach quiescence after cleanup (${JSON.stringify(q.detail)}) — STOPPING the suite; no further instance will launch.`);
+        return true;
+      }
+      return false;
+    },
+  });
+
+  // 4. FINAL suite-level cleanup + quiescence. The verdict waits for THIS, so a
+  //    PASS is never printed while the machine is still busy.
+  await suiteCleanup();
+  const finalQuiescence = await waitForQuiescence({ pids: suite.ledger.pids(), ports: [...new Set(suite.ports)], timeoutMs: 30000 });
+  report.finalQuiescence = finalQuiescence;
+  report.lifecycle.sessionStarts = suite.sessionStarts;
+  try { if (suite.lock) suite.lock.release(); } catch { /* idempotent */ }
+
+  const verdict = computeVerdict({ quiescence: finalQuiescence, failures });
+  report.verdict = verdict;
+  writeReport();
+  console.log(`${TAG} report: ${join(OUT_DIR, `report-${report.mode}.json`)}`);
+
+  if (!verdict.passed) {
+    console.error(`\n${TAG} ❌ ${verdict.message}`);
+    if (failures.length) console.error(`${TAG}    ${failures.length} failure(s):\n  - ${failures.join('\n  - ')}`);
+    process.exit(verdict.exitCode);
+  }
+  console.log(`\n${TAG} ✅ ${DRY_LIFECYCLE ? 'DRY LIFECYCLE' : 'LIVE ARTIFACT ACCEPTANCE'} PASSED (${report.checks.length} checks, ${report.attempts.length}/${RUNS} run(s), mode ${report.mode}).`);
+  process.exit(0);
 }
 
 main();
