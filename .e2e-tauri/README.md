@@ -6,7 +6,7 @@ The existing Playwright suite (`npm run test:e2e`) only drives the Vite frontend
 browser, so it cannot exercise the backend; this harness fills that gap.
 
 ```
-tauri-driver (:4444)  ─▶  msedgedriver (:4445)  ─▶  gunnars-notebook.exe (WebView2)
+tauri-driver (dynamic port)  ─▶  msedgedriver (dynamic port)  ─▶  gunnars-notebook.exe (WebView2)
 ```
 
 ## One-time setup
@@ -64,9 +64,10 @@ code 0 = pass. A Gunnars Notebook window will appear and close during the run.
 Native harnesses start a driver chain (`tauri-driver -> msedgedriver -> gunnars-notebook.exe`)
 through the shared `lib/tauri-session.mjs` + `lib/process-lifecycle.mjs`, never by hand. The rules:
 
-- **Single owner.** `atlas-acceptance-artifacts.mjs` takes a lock
-  (`%TEMP%\gn-acceptance-artifacts.lock`); a second invocation refuses to start (`exit 3`).
-  (Other, older harnesses still hard-code :4444/:4445 and are not yet migrated to this kernel.)
+- **Single owner.** Every canonical harness takes the same lock
+  (`%TEMP%\gn-acceptance.lock`) through `openTauriSession`; a second harness refuses to start while
+  it is held. (A small set of developer/one-off harnesses still use the old fixed-port lifecycle —
+  the exact list is pinned in `src/renderer/tests/harnessLifecycle.test.ts`.)
 - **The WebView2 profile is shared-EXCLUSIVE.** Tauri forces it to
   `%LOCALAPPDATA%\com.gunnar.notebook\EBWebView` and WebView2 ignores
   `WEBVIEW2_USER_DATA_FOLDER` when a folder is passed explicitly, so it cannot be made unique per

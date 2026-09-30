@@ -2,7 +2,7 @@
  * Native (WebView2) end-to-end smoke test for Gunnars Notebook.
  *
  * Drives the REAL built app through a W3C WebDriver session:
- *   tauri-driver (:4444)  ->  msedgedriver (:4445)  ->  gunnars-notebook.exe (WebView2)
+ *   tauri-driver (dynamic port)  ->  msedgedriver (dynamic port)  ->  gunnars-notebook.exe (WebView2)
  *
  * It exercises the full vertical slice — native boot -> WebView -> React (HashRouter) ->
  * the live Tauri IPC bridge -> Rust commands -> SQLite -> back to a rendered DOM — against
@@ -21,14 +21,15 @@
  * Run: npm run test:e2e:tauri
  */
 
-import { spawn, execSync } from 'node:child_process';
+import { execSync } from 'node:child_process';
 import { existsSync, rmSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
+import { openTauriSession } from './lib/tauri-session.mjs';
 
-const { Builder, Capabilities, By, until } = seleniumPkg;
+const { By, until } = seleniumPkg;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
@@ -39,9 +40,6 @@ const APP_EXE = join(REPO, 'src-tauri', 'target', 'x86_64-pc-windows-gnu', 'rele
 const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH
   || join(os.homedir(), '.cargo', 'bin', 'tauri-driver.exe');
 const TEMP_DB = join(os.tmpdir(), `gn_e2e_smoke_${process.pid}.db`);
-
-const TD_PORT = 4444;
-const NATIVE_PORT = 4445;
 
 function preflight() {
   const missing = [];
@@ -108,32 +106,20 @@ async function main() {
   preflight();
   for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) { try { rmSync(f); } catch {} }
 
-  console.log('[e2e] starting tauri-driver …');
-  const td = spawn(TAURI_DRIVER, [
-    '--port', String(TD_PORT),
-    '--native-port', String(NATIVE_PORT),
-    '--native-driver', MSEDGEDRIVER,
-  ], {
-    // The app is a grandchild (tauri-driver -> msedgedriver -> app) and inherits this env,
-    // so the isolated DB path reaches the app process.
-    env: { ...process.env, GUNNARS_DB_PATH: TEMP_DB },
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
-  td.on('exit', (code) => { if (code) console.error(`[e2e] tauri-driver exited early: ${code}`); });
-  await sleep(2500); // let tauri-driver + native driver come up
-
-  const caps = new Capabilities();
-  caps.set('tauri:options', { application: APP_EXE });
-  caps.setBrowserName('wry');
-
+  let session;
   let driver;
   let failed = false;
   try {
-    console.log('[e2e] launching app + WebDriver session …');
-    driver = await new Builder()
-      .withCapabilities(caps)
-      .usingServer(`http://127.0.0.1:${TD_PORT}`)
-      .build();
+    console.log('[e2e] launching the owned driver chain + WebDriver session …');
+    session = await openTauriSession({
+      appExe: APP_EXE,
+      tauriDriverPath: TAURI_DRIVER,
+      msedgedriverPath: MSEDGEDRIVER,
+      env: { GUNNARS_DB_PATH: TEMP_DB },
+      label: 'smoke',
+      mountTimeoutMs: 60000,
+    });
+    driver = session.driver;
 
     // Wait for React to actually render into #root.
     console.log('[e2e] waiting for the UI to mount …');
@@ -1593,10 +1579,9 @@ async function main() {
     failed = true;
     console.error('\n[e2e] ❌ SMOKE TEST FAILED:', err?.message || err);
   } finally {
-    try { if (driver) await driver.quit(); } catch {}
-    try { td.kill(); } catch {}
-    // best-effort: msedgedriver / app may linger; kill stragglers by image name is avoided
-    // (could hit the user's real app) — tauri-driver.kill() + driver.quit() handle the tree.
+    // The owned session tears down the whole driver tree by PID and proves
+    // quiescence (no owned PID alive, no owned port LISTENING).
+    try { if (session) { const q = await session.stop(); if (!q.ok) console.error('[e2e] session did not reach quiescence:', JSON.stringify(q.detail)); } } catch {}
     for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) { try { rmSync(f); } catch {} }
   }
   process.exit(failed ? 1 : 0);

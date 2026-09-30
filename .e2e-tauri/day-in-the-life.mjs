@@ -34,8 +34,9 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
+import { openTauriSession } from './lib/tauri-session.mjs';
 
-const { Builder, Capabilities, By, until, Key } = seleniumPkg;
+const { By, until, Key } = seleniumPkg;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
@@ -44,8 +45,6 @@ const APP_EXE = join(REPO, 'src-tauri', 'target', 'x86_64-pc-windows-gnu', 'rele
 const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH || join(os.homedir(), '.cargo', 'bin', 'tauri-driver.exe');
 const TEMP_DB = join(os.tmpdir(), `gn_day_${process.pid}.db`);
 
-const TD_PORT = 4444;
-const NATIVE_PORT = 4445;
 const FAKE_MODEL_PORT = 18081;
 const FAKE_MODEL_BASE = `http://127.0.0.1:${FAKE_MODEL_PORT}`;
 
@@ -109,35 +108,15 @@ async function openChatAndSend(driver, text) {
 }
 
 async function bootSession({ label }) {
-  const td = spawn(TAURI_DRIVER, [
-    '--port', String(TD_PORT),
-    '--native-port', String(NATIVE_PORT),
-    '--native-driver', MSEDGEDRIVER,
-  ], {
-    env: {
-      ...process.env,
-      GUNNARS_DB_PATH: TEMP_DB,
-      // The local-model seam: llama_client.rs talks to the scripted server.
-      GNN_LLAMA_BASE_URL: FAKE_MODEL_BASE,
-    },
-    stdio: ['ignore', 'inherit', 'inherit'],
+  return openTauriSession({
+    appExe: APP_EXE,
+    tauriDriverPath: TAURI_DRIVER,
+    msedgedriverPath: MSEDGEDRIVER,
+    // The local-model seam: llama_client.rs talks to the scripted server.
+    env: { GUNNARS_DB_PATH: TEMP_DB, GNN_LLAMA_BASE_URL: FAKE_MODEL_BASE },
+    label: `day:${label}`,
+    mountTimeoutMs: 60000,
   });
-  await sleep(2500);
-
-  const caps = new Capabilities();
-  caps.set('tauri:options', { application: APP_EXE });
-  caps.setBrowserName('wry');
-  const driver = await new Builder().withCapabilities(caps).usingServer(`http://127.0.0.1:${TD_PORT}`).build();
-
-  await driver.wait(async () => {
-    try {
-      return await driver.executeScript(
-        "const r = document.getElementById('root'); return !!r && r.innerText.trim().length > 0;",
-      );
-    } catch { return false; }
-  }, 60000, `${label}: UI did not mount`);
-
-  return { driver, td };
 }
 
 async function main() {
@@ -153,8 +132,7 @@ async function main() {
   await sleep(600);
 
   let session = await bootSession({ label: 'session 1' });
-  let { driver } = session;
-  let td = session.td;
+  let driver = session.driver;
 
   const now = Date.now();
   const DAY = 86_400_000;
@@ -396,13 +374,10 @@ async function main() {
     check(correctedText.includes('Leiðrétting'), 'a fabricated completion claim was corrected, not believed');
 
     console.log('\n[day] ── 16:30  close the app and open it again ──');
-    try { await driver.quit(); } catch { /* closing */ }
-    try { td.kill(); } catch { /* closing */ }
-    await sleep(2000);
+    try { await session.stop(); } catch { /* closing */ }
 
     session = await bootSession({ label: 'session 2' });
     driver = session.driver;
-    td = session.td;
 
     const tasksAfter = await invoke(driver, 'task_list', { projectId: project.id });
     check(tasksAfter.some((t) => t.title.includes('Jón fer yfir breytta teikningu')), 'the task is still there');
@@ -429,8 +404,7 @@ async function main() {
     console.error('[day] ❌ FAILED:', err?.stack || err);
     failures += 1;
   } finally {
-    try { await driver.quit(); } catch { /* gone */ }
-    try { td.kill(); } catch { /* gone */ }
+    try { if (session) await session.stop(); } catch { /* gone */ }
     try { fakeServer.kill(); } catch { /* gone */ }
     for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) { try { rmSync(f, { force: true }); } catch { /* fine */ } }
   }

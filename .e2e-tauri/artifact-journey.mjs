@@ -41,8 +41,9 @@ import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import seleniumPkg from 'selenium-webdriver';
 import JSZip from 'jszip';
+import { openTauriSession } from './lib/tauri-session.mjs';
 
-const { Builder, Capabilities, By, until, Key } = seleniumPkg;
+const { By, until, Key } = seleniumPkg;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
 const TAG = '[artifact-journey]';
@@ -50,8 +51,6 @@ const MSEDGEDRIVER = join(HERE, 'driver', 'msedgedriver.exe');
 const APP_EXE = join(REPO, 'src-tauri', 'target', 'x86_64-pc-windows-gnu', 'release', 'gunnars-notebook.exe');
 const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH || join(os.homedir(), '.cargo', 'bin', 'tauri-driver.exe');
 const TEMP_DB = join(os.tmpdir(), `gn_e2e_artifact_journey_${process.pid}.db`);
-const TD_PORT = 4444;
-const NATIVE_PORT = 4445;
 const FAKE_MODEL_PORT = 18080;
 const FAKE_MODEL_BASE = `http://127.0.0.1:${FAKE_MODEL_PORT}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -127,27 +126,22 @@ async function fakeRequests() { return (await (await fetch(`${FAKE_MODEL_BASE}/_
 const action = (name, args) => '```action\n' + JSON.stringify({ name, args }) + '\n```';
 
 async function startSession() {
-  const td = spawn(TAURI_DRIVER, ['--port', String(TD_PORT), '--native-port', String(NATIVE_PORT), '--native-driver', MSEDGEDRIVER], {
-    env: { ...process.env, GUNNARS_DB_PATH: TEMP_DB, GNN_LLAMA_BASE_URL: FAKE_MODEL_BASE },
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
-  await sleep(2500);
-  const caps = new Capabilities();
-  caps.set('tauri:options', { application: APP_EXE });
-  caps.setBrowserName('wry');
   const t0 = Date.now();
-  const driver = await new Builder().withCapabilities(caps).usingServer(`http://127.0.0.1:${TD_PORT}`).build();
-  await driver.wait(async () => {
-    try { return await driver.executeScript("const r=document.getElementById('root');return !!r && r.innerText.trim().length>0;"); }
-    catch { return false; }
-  }, 60000, 'app UI did not mount within 60s');
+  const session = await openTauriSession({
+    appExe: APP_EXE,
+    tauriDriverPath: TAURI_DRIVER,
+    msedgedriverPath: MSEDGEDRIVER,
+    env: { GUNNARS_DB_PATH: TEMP_DB, GNN_LLAMA_BASE_URL: FAKE_MODEL_BASE },
+    label: 'artifact-journey',
+    mountTimeoutMs: 60000,
+  });
   timings.bootMs = Date.now() - t0;
-  return { driver, td };
+  return session;
 }
 async function endSession(session) {
-  try { if (session?.driver) await session.driver.quit(); } catch {}
-  try { session?.td?.kill(); } catch {}
-  await sleep(3000);
+  if (!session) return;
+  const q = await session.stop();
+  if (!q.ok) console.error(`${TAG} session did not reach quiescence: ${JSON.stringify(q.detail)}`);
 }
 
 async function setLifecycle(driver, id, lifecycle) {

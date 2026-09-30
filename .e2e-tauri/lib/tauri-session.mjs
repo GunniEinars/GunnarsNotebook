@@ -18,9 +18,11 @@
  * Nothing is ever killed by image name globally; every kill addresses a PID tree.
  */
 import { spawn } from 'node:child_process';
-import { basename } from 'node:path';
+import os from 'node:os';
+import { basename, join } from 'node:path';
 import seleniumPkg from 'selenium-webdriver';
 import {
+  ACCEPTANCE_LOCK_PATH, ProcessLedger, acquireSuiteLock, findFreePorts, installAbortHandlers,
   isPortListening, killProcessTree, listProcessesByName, portOwnerPid, sleep, waitFor, waitForQuiescence,
 } from './process-lifecycle.mjs';
 
@@ -62,7 +64,7 @@ export async function waitForDriverPorts(ports, { timeoutMs = 25000, pollMs = 25
  */
 export async function startTauriSession({
   appExe, tauriDriverPath, msedgedriverPath, env = {}, ports, ledger,
-  label = '', preexistingAppPids = [],
+  label = '', preexistingAppPids = [], capabilities = {}, mount = null,
   driverBootTimeoutMs = 25000, sessionTimeoutMs = 60000, mountTimeoutMs = 90000,
 } = {}) {
   const td = spawn(
@@ -86,17 +88,18 @@ export async function startTauriSession({
     const caps = new Capabilities();
     caps.set('tauri:options', { application: appExe });
     caps.setBrowserName('wry');
+    for (const [name, value] of Object.entries(capabilities)) caps.set(name, value);
     session.driver = await withTimeout(
       new Builder().withCapabilities(caps).usingServer(`http://127.0.0.1:${ports.td}`).build(),
       sessionTimeoutMs,
       `WebDriver session did not start within ${sessionTimeoutMs}ms`,
     );
+    const mountCheck = mount || (async (d) => d.executeScript(
+      "const r=document.getElementById('root'); return !!r && r.innerText.trim().length>0;",
+    ));
     const mounted = await waitFor(async () => {
-      try {
-        return await session.driver.executeScript(
-          "const r=document.getElementById('root'); return !!r && r.innerText.trim().length>0;",
-        );
-      } catch { return false; }
+      try { return await mountCheck(session.driver); }
+      catch { return false; }
     }, { timeoutMs: mountTimeoutMs, pollMs: 400 });
     if (!mounted) throw new Error(`app UI did not mount within ${mountTimeoutMs}ms`);
     return session;
@@ -150,6 +153,104 @@ export async function stopTauriSession(session, { cleanupTimeoutMs = 30000 } = {
 /** Convenience: quiescence check for a set of ports without a session. */
 export async function assertPortsQuiet(ports, { timeoutMs = 15000 } = {}) {
   return waitForQuiescence({ pids: [], ports, timeoutMs });
+}
+
+// ── The canonical harness entry point ───────────────────────────────────────
+//
+// `openTauriSession()` is the ONE way a harness obtains a driver. It allocates
+// free ports, refuses to start while the app is already running (the WebView2
+// profile is shared-EXCLUSIVE — a unique per-run profile is not possible from
+// test infrastructure), spawns a tracked driver chain, connects, waits for
+// mount, and returns a session with `.driver` / `.td` / `.ports` / `.stop()`.
+//
+// A module-level ledger + registry means `stopAllOpenSessions()` can prove the
+// whole process is quiet, so a harness only needs:
+//
+//   import { openTauriSession } from './lib/tauri-session.mjs';
+//   const session = await openTauriSession({ appExe: APP_EXE, env: { GUNNARS_DB_PATH: DB } });
+//   ...
+//   finally { await session.stop(); }
+const sessionLedger = new ProcessLedger();
+const openSessions = new Set();
+const APP_IMAGE_DEFAULT = 'gunnars-notebook.exe';
+
+// The shared-exclusive WebView2 profile lease. Acquired on the first session
+// and held for the life of the harness process (released on exit), so two
+// canonical harnesses launched at once cannot both reach an app launch — the
+// second refuses with a clear reason instead of colliding on the profile.
+let profileLock = null;
+function ensureProfileLock() {
+  if (profileLock) return;
+  const lock = acquireSuiteLock(ACCEPTANCE_LOCK_PATH, { owner: `harness:${process.pid}` });
+  if (!lock.acquired) {
+    throw Object.assign(
+      new Error(`another acceptance harness holds the WebView2 profile lock (pid ${lock.holder?.pid ?? '?'}) — the profile is shared and cannot be isolated; run one harness at a time`),
+      { code: 'PROFILE_BUSY', holder: lock.holder },
+    );
+  }
+  profileLock = lock;
+  process.on('exit', () => { try { lock.release(); } catch { /* idempotent */ } });
+}
+
+/** Refuse to start if the shared-exclusive app/profile is already in use. */
+export function assertNoAppRunning(image = APP_IMAGE_DEFAULT) {
+  const pids = listProcessesByName(image);
+  if (pids.length) {
+    throw Object.assign(
+      new Error(`${pids.length} ${image} process(es) already running (pids ${pids.join(', ')}); the WebView2 profile is shared and cannot be isolated — close the app first`),
+      { code: 'APP_ALREADY_RUNNING', pids },
+    );
+  }
+  return true;
+}
+
+export async function openTauriSession({
+  appExe, tauriDriverPath, msedgedriverPath, env = {}, capabilities = {}, mount = null, label = '',
+  allowExistingApp = false, driverBootTimeoutMs, sessionTimeoutMs, mountTimeoutMs, ledger = sessionLedger,
+} = {}) {
+  const appImage = basename(appExe || APP_IMAGE_DEFAULT) || APP_IMAGE_DEFAULT;
+  ensureProfileLock();
+  const preexistingAppPids = listProcessesByName(appImage);
+  if (!allowExistingApp && preexistingAppPids.length) {
+    throw Object.assign(
+      new Error(`${preexistingAppPids.length} ${appImage} process(es) already running (pids ${preexistingAppPids.join(', ')}); the WebView2 profile is shared and cannot be isolated — close the app first`),
+      { code: 'APP_ALREADY_RUNNING', pids: preexistingAppPids },
+    );
+  }
+  const [td, native] = await findFreePorts(2);
+  const session = await startTauriSession({
+    appExe, tauriDriverPath, msedgedriverPath, env, capabilities, mount, label,
+    ports: { td, native }, ledger, preexistingAppPids,
+    driverBootTimeoutMs, sessionTimeoutMs, mountTimeoutMs,
+  });
+  openSessions.add(session);
+  session.stop = async (opts) => {
+    const q = await stopTauriSession(session, opts);
+    openSessions.delete(session);
+    return q;
+  };
+  return session;
+}
+
+/** Stop every open session (idempotent). Used by the abort guard and finally. */
+export async function stopAllOpenSessions(opts) {
+  const results = [];
+  for (const session of [...openSessions]) {
+    results.push(await stopTauriSession(session, opts));
+    openSessions.delete(session);
+  }
+  return results;
+}
+
+/**
+ * Install ONE abort guard that tears down every open session on Ctrl+C / crash.
+ * Call once, early in a harness's main().
+ */
+export function installSessionAbortGuard() {
+  installAbortHandlers({
+    onAbort: async () => { await stopAllOpenSessions({ cleanupTimeoutMs: 20000 }); },
+    exitCodes: { uncaughtException: 1, unhandledRejection: 1 },
+  });
 }
 
 export { sleep };

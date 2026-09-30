@@ -45,6 +45,7 @@ import seleniumPkg from 'selenium-webdriver';
 import JSZip from 'jszip';
 import { neutraliseOutbound } from './neutralise-outbound.mjs';
 import {
+  ACCEPTANCE_LOCK_PATH,
   ProcessLedger,
   acquireSuiteLock,
   computeVerdict,
@@ -93,8 +94,10 @@ const APP_IMAGE = basename(APP_EXE);
 // The WebView2 profile Tauri forces (see main(); it cannot be made unique per
 // run without a production change, so it is shared-EXCLUSIVE instead).
 const PROFILE_DIR = join(process.env.LOCALAPPDATA || '', 'com.gunnar.notebook', 'EBWebView');
-// Single-owner lock: one acceptance suite per machine at a time.
-const LOCK_PATH = join(os.tmpdir(), 'gn-acceptance-artifacts.lock');
+// Single-owner lock: one acceptance harness per machine at a time. The SAME
+// path every canonical harness uses (see lib/tauri-session.mjs), because the
+// WebView2 profile is shared and cannot be isolated per run.
+const LOCK_PATH = ACCEPTANCE_LOCK_PATH;
 /**
  * Requested product-acceptance runs. ONE invocation == exactly this many
  * attempts, executed sequentially and NEVER retried or replaced. Artificial

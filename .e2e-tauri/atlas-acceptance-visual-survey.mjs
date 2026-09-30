@@ -28,7 +28,6 @@
  * Usage:
  *   GNN_ACCEPT_KB="…" GNN_ACCEPT_DOCS="…, …" node .e2e-tauri/atlas-acceptance-visual-survey.mjs
  */
-import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -38,8 +37,9 @@ import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
 import JSZip from 'jszip';
 import { neutraliseOutbound } from './neutralise-outbound.mjs';
+import { openTauriSession } from './lib/tauri-session.mjs';
 
-const { Builder, Capabilities, By, until, Key } = seleniumPkg;
+const { By, until, Key } = seleniumPkg;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
 const TAG = '[acceptance-visual-survey]';
@@ -49,8 +49,6 @@ const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH || join(os.homedir(), '.cargo
 const REAL_DB = join(process.env.APPDATA || '', 'com.gunnar.notebook', 'database', 'gunnars.db');
 const WORK_DB = join(os.tmpdir(), `gn_acceptance_visual_survey_${process.pid}.db`);
 const OUT_DIR = join(os.tmpdir(), `gn_acceptance_visual_survey_out_${process.pid}`);
-const TD_PORT = 4444;
-const NATIVE_PORT = 4445;
 const TURN_MS = 300_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -84,22 +82,19 @@ async function invoke(driver, cmd, args) {
 }
 
 async function startSession() {
-  const td = spawn(TAURI_DRIVER, ['--port', String(TD_PORT), '--native-port', String(NATIVE_PORT), '--native-driver', MSEDGEDRIVER], {
-    env: { ...process.env, GUNNARS_DB_PATH: WORK_DB },
-    stdio: ['ignore', 'inherit', 'inherit'],
+  return openTauriSession({
+    appExe: APP_EXE,
+    tauriDriverPath: TAURI_DRIVER,
+    msedgedriverPath: MSEDGEDRIVER,
+    env: { GUNNARS_DB_PATH: WORK_DB },
+    label: 'acceptance-visual-survey',
+    mountTimeoutMs: 90000,
   });
-  await sleep(2500);
-  const caps = new Capabilities();
-  caps.set('tauri:options', { application: APP_EXE });
-  caps.setBrowserName('wry');
-  const driver = await new Builder().withCapabilities(caps).usingServer(`http://127.0.0.1:${TD_PORT}`).build();
-  await waitMount(driver);
-  return { driver, td };
 }
 async function endSession(s) {
-  try { if (s?.driver) await s.driver.quit(); } catch {}
-  try { s?.td?.kill(); } catch {}
-  await sleep(3000);
+  if (!s) return;
+  const q = await s.stop();
+  if (!q.ok) console.error(`${TAG} session did not reach quiescence: ${JSON.stringify(q.detail)}`);
 }
 async function waitMount(driver) {
   await driver.wait(async () => {

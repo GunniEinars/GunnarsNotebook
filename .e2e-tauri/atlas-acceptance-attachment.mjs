@@ -26,7 +26,7 @@
  *
  * Run: node .e2e-tauri/atlas-acceptance-attachment.mjs [--com-probe]
  */
-import { spawn, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -36,8 +36,9 @@ import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
 import JSZip from 'jszip';
 import { neutraliseOutbound } from './neutralise-outbound.mjs';
+import { openTauriSession } from './lib/tauri-session.mjs';
 
-const { Builder, Capabilities, By, until, Key } = seleniumPkg;
+const { By, until, Key } = seleniumPkg;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
 const TAG = '[live-attachment]';
@@ -54,8 +55,6 @@ const COM_PROBE = process.argv.includes('--com-probe');
 const PRIMARY_REQUEST =
   process.env.GNN_LIVE_REQUEST ||
   'Read the structural engineer\u2019s latest attached PDF, compare it with RFI-031 and what we already know about the production floor, and update the execution plan. Do not change project registers.';
-const TD_PORT = 4444;
-const NATIVE_PORT = 4445;
 const TURN_MS = 300_000;
 /**
  * Live arm override — for the day the documented primary model fails UPSTREAM.
@@ -169,22 +168,19 @@ async function invoke(driver, cmd, args) {
 }
 
 async function startSession() {
-  const td = spawn(TAURI_DRIVER, ['--port', String(TD_PORT), '--native-port', String(NATIVE_PORT), '--native-driver', MSEDGEDRIVER], {
-    env: { ...process.env, GUNNARS_DB_PATH: WORK_DB, GNN_ATTACHMENT_FIXTURE: FIXTURE_JSON },
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
-  await sleep(2500);
-  const caps = new Capabilities();
-  caps.set('tauri:options', { application: APP_EXE });
-  caps.setBrowserName('wry');
   // Edge/WebView2 honour `ms:loggingPrefs`; selenium's generic loggingPrefs is
   // ignored by msedgedriver, so INFO console lines (the app's own log mirror)
-  // were dropped and only warnings survived the scrape.
-  caps.set('ms:loggingPrefs', { browser: 'ALL' });
-  caps.setLoggingPrefs({ browser: 'ALL' });
-  const driver = await new Builder().withCapabilities(caps).usingServer(`http://127.0.0.1:${TD_PORT}`).build();
-  await waitMount(driver);
-  return { driver, td };
+  // were dropped and only warnings survived the scrape. Both are passed through
+  // the canonical session helper so the driver chain stays owned.
+  return openTauriSession({
+    appExe: APP_EXE,
+    tauriDriverPath: TAURI_DRIVER,
+    msedgedriverPath: MSEDGEDRIVER,
+    env: { GUNNARS_DB_PATH: WORK_DB, GNN_ATTACHMENT_FIXTURE: FIXTURE_JSON },
+    label: 'acceptance-attachment',
+    capabilities: { 'ms:loggingPrefs': { browser: 'ALL' }, loggingPrefs: { browser: 'ALL' } },
+    mountTimeoutMs: 90000,
+  });
 }
 
 /** The app's own console lines — a STRING survives the driver's flattening. */
@@ -197,9 +193,9 @@ async function appLogLines(driver, pattern) {
   }
 }
 async function endSession(s) {
-  try { if (s?.driver) await s.driver.quit(); } catch {}
-  try { s?.td?.kill(); } catch {}
-  await sleep(3000);
+  if (!s) return;
+  const q = await s.stop();
+  if (!q.ok) console.error(`${TAG} session did not reach quiescence: ${JSON.stringify(q.detail)}`);
 }
 async function waitMount(driver) {
   await driver.wait(async () => {
@@ -491,22 +487,16 @@ async function main() {
     console.log(`${TAG} turn took ${timings.turnMs} ms; ${report.facts.modelCalls.length} model call(s)`);
     console.log(`${TAG} answer (first 400 chars): ${report.answers.primary.slice(0, 400)}`);
 
-    // A provider that fails the whole turn is retried with backoff and every
-    // attempt is REPORTED — a degraded provider window is not a product pass.
+    // 3.79.6 — NO RETRY-UNTIL-GREEN. Once a product turn begins its outcome is
+    // FINAL for this run: a provider refusal, malformed response or empty turn
+    // is recorded and FAILS the run's checks below, and is never papered over
+    // by a replacement turn. (The release-verification rule: one requested run
+    // == one product attempt.) Infrastructure is preflighted separately by the
+    // browser/driver boot, which never reaches the provider.
     const providerFailurePattern = /MALFORMED_FUNCTION_CALL|returned no content|check API key|rate limit|server error|50[234]/i;
-    report.facts.turnAttempts = [];
-    let attempt = 0;
-    while (attempt < 3 && providerFailurePattern.test(report.answers.primary)) {
-      attempt += 1;
-      report.facts.turnAttempts.push({ attempt, head: report.answers.primary.slice(0, 160) });
-      const waitMs = attempt * 25_000;
-      console.log(`${TAG} attempt ${attempt} produced a provider error — waiting ${waitMs / 1000}s, then retrying (reported, never hidden)`);
-      await sleep(waitMs);
-      const t1 = Date.now();
-      timings[`retryTurnMs${attempt}`] = await send(driver, await globalChatInput(driver), PRIMARY_REQUEST);
-      report.answers.primary = await lastAnswer(driver);
-      report.facts.modelCalls.push(...(await modelCallsSince(driver, t1)));
-      console.log(`${TAG} retry ${attempt} answer (first 240 chars): ${report.answers.primary.slice(0, 240)}`);
+    report.facts.turnAttempts = [{ attempt: 1, head: report.answers.primary.slice(0, 160) }];
+    if (providerFailurePattern.test(report.answers.primary)) {
+      console.error(`${TAG} the single product turn produced a provider error — recorded as a FAILED attempt (no retry).`);
     }
 
     check('journey-answer', report.answers.primary.trim().length > 40, 'the turn produced a real answer');

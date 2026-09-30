@@ -28,7 +28,6 @@
  *   node .e2e-tauri/atlas-acceptance-survey-3792.mjs
  *   (GNN_ACCEPT_RUNS=3 to change the number of isolated runs)
  */
-import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -37,8 +36,9 @@ import { dirname, join } from 'node:path';
 import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
 import { neutraliseOutbound } from './neutralise-outbound.mjs';
+import { openTauriSession } from './lib/tauri-session.mjs';
 
-const { Builder, Capabilities, By, until, Key } = seleniumPkg;
+const { By, until, Key } = seleniumPkg;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
 const TAG = '[acceptance-3792]';
@@ -49,8 +49,6 @@ const REAL_DB = join(process.env.APPDATA || '', 'com.gunnar.notebook', 'database
 const RUN_DIR = join(os.tmpdir(), `gn_acceptance_3792_${process.pid}`);
 const WORK_DB = join(RUN_DIR, 'acceptance.db');
 const OUT_DIR = join(RUN_DIR, 'out');
-const TD_PORT = 4474;
-const NATIVE_PORT = 4475;
 const TURN_MS = 660_000;
 const RUNS = Math.max(1, Number(process.env.GNN_ACCEPT_RUNS || 3));
 const ARTIFACT_TYPES = [
@@ -145,22 +143,19 @@ function prepareCopy() {
 }
 
 async function startSession() {
-  const td = spawn(TAURI_DRIVER, ['--port', String(TD_PORT), '--native-port', String(NATIVE_PORT), '--native-driver', MSEDGEDRIVER], {
-    env: { ...process.env, GUNNARS_DB_PATH: WORK_DB },
-    stdio: ['ignore', 'ignore', 'inherit'],
+  return openTauriSession({
+    appExe: APP_EXE,
+    tauriDriverPath: TAURI_DRIVER,
+    msedgedriverPath: MSEDGEDRIVER,
+    env: { GUNNARS_DB_PATH: WORK_DB },
+    label: 'acceptance-3792',
+    mountTimeoutMs: 90000,
   });
-  await sleep(2500);
-  const caps = new Capabilities();
-  caps.set('tauri:options', { application: APP_EXE });
-  caps.setBrowserName('wry');
-  const driver = await new Builder().withCapabilities(caps).usingServer(`http://127.0.0.1:${TD_PORT}`).build();
-  await waitMount(driver);
-  return { driver, td };
 }
 async function endSession(s) {
-  try { if (s?.driver) await s.driver.quit(); } catch {}
-  try { s?.td?.kill(); } catch {}
-  await sleep(2500);
+  if (!s) return;
+  const q = await s.stop();
+  if (!q.ok) console.error(`${TAG} session did not reach quiescence: ${JSON.stringify(q.detail)}`);
 }
 async function waitMount(driver) {
   await driver.wait(async () => {

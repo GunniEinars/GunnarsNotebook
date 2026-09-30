@@ -23,7 +23,6 @@
  *
  * Run: node .e2e-tauri/atlas-acceptance-boundary-live.mjs
  */
-import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -31,8 +30,9 @@ import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import seleniumPkg from 'selenium-webdriver';
 import { neutraliseOutbound } from './neutralise-outbound.mjs';
+import { openTauriSession } from './lib/tauri-session.mjs';
 
-const { Builder, Capabilities, By, until, Key } = seleniumPkg;
+const { By, until, Key } = seleniumPkg;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
 const TAG = '[boundary-live]';
@@ -42,8 +42,6 @@ const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH || join(os.homedir(), '.cargo
 const REAL_DB = join(process.env.APPDATA || '', 'com.gunnar.notebook', 'database', 'gunnars.db');
 const WORK_DB = join(os.tmpdir(), `gn_live_boundary_${process.pid}.db`);
 const OUT_DIR = process.env.GNN_LIVE_OUT || join(os.tmpdir(), `gn_live_boundary_out_${process.pid}`);
-const TD_PORT = 4466;
-const NATIVE_PORT = 4467;
 const DAY = 86_400_000;
 const NOW = Date.now();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -109,17 +107,14 @@ function prepareCopy() {
 }
 
 async function startSession() {
-  const td = spawn(TAURI_DRIVER, ['--port', String(TD_PORT), '--native-port', String(NATIVE_PORT), '--native-driver', MSEDGEDRIVER], {
-    env: { ...process.env, GUNNARS_DB_PATH: WORK_DB },
-    stdio: ['ignore', 'inherit', 'inherit'],
+  return openTauriSession({
+    appExe: APP_EXE,
+    tauriDriverPath: TAURI_DRIVER,
+    msedgedriverPath: MSEDGEDRIVER,
+    env: { GUNNARS_DB_PATH: WORK_DB },
+    label: 'boundary-live',
+    mountTimeoutMs: 90000,
   });
-  await sleep(2500);
-  const caps = new Capabilities();
-  caps.set('tauri:options', { application: APP_EXE });
-  caps.setBrowserName('wry');
-  const driver = await new Builder().withCapabilities(caps).usingServer(`http://127.0.0.1:${TD_PORT}`).build();
-  await waitMount(driver);
-  return { driver, td };
 }
 
 async function snapshotLocalStorage(driver) {
@@ -426,8 +421,7 @@ async function main() {
     console.error(`${TAG} harness error:`, err);
   } finally {
     try { if (snap && session?.driver) await restoreLocalStorage(session.driver, snap); } catch {}
-    try { if (session?.driver) await session.driver.quit(); } catch {}
-    try { if (session?.td) session.td.kill(); } catch {}
+    try { if (session) { const q = await session.stop(); if (!q.ok) console.error(`${TAG} session did not reach quiescence: ${JSON.stringify(q.detail)}`); } } catch {}
     for (const suffix of ['', '-wal', '-shm']) { try { rmSync(WORK_DB + suffix); } catch {} }
   }
 

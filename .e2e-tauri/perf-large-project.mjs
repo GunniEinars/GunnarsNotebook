@@ -18,14 +18,15 @@
  * Run: node .e2e-tauri/perf-large-project.mjs   (needs a release build — see README.md)
  */
 
-import { spawn, execSync } from 'node:child_process';
+import { execSync } from 'node:child_process';
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
+import { openTauriSession } from './lib/tauri-session.mjs';
 
-const { Builder, Capabilities, By, until } = seleniumPkg;
+const { By, until } = seleniumPkg;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
@@ -33,9 +34,6 @@ const MSEDGEDRIVER = join(HERE, 'driver', 'msedgedriver.exe');
 const APP_EXE = join(REPO, 'src-tauri', 'target', 'x86_64-pc-windows-gnu', 'release', 'gunnars-notebook.exe');
 const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH || join(os.homedir(), '.cargo', 'bin', 'tauri-driver.exe');
 const TEMP_DB = join(os.tmpdir(), `gn_perf_${process.pid}.db`);
-
-const TD_PORT = 4444;
-const NATIVE_PORT = 4445;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -268,25 +266,18 @@ async function main() {
   }
 
   await checkDriverVersion();
-  console.log('[perf] starting tauri-driver …');
-  const td = spawn(TAURI_DRIVER, [
-    '--port', String(TD_PORT),
-    '--native-port', String(NATIVE_PORT),
-    '--native-driver', MSEDGEDRIVER,
-  ], {
-    env: { ...process.env, GUNNARS_DB_PATH: TEMP_DB },
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
-  td.on('exit', (code) => { if (code) console.error(`[perf] tauri-driver exited early: ${code}`); });
-  await sleep(2500);
-
-  const caps = new Capabilities();
-  caps.set('tauri:options', { application: APP_EXE });
-  caps.setBrowserName('wry');
-
+  console.log('[perf] starting the owned driver chain …');
+  let session;
   let driver;
   try {
-    driver = await new Builder().usingServer(`http://127.0.0.1:${TD_PORT}`).withCapabilities(caps).build();
+    session = await openTauriSession({
+      appExe: APP_EXE,
+      tauriDriverPath: TAURI_DRIVER,
+      msedgedriverPath: MSEDGEDRIVER,
+      env: { GUNNARS_DB_PATH: TEMP_DB },
+      label: 'perf-large-project',
+    });
+    driver = session.driver;
     await waitForApp(driver);
 
     const bootMs = Date.now();
@@ -364,8 +355,7 @@ async function main() {
 
     console.log('\n[perf] ✅ LARGE-PROJECT PERFORMANCE RUN COMPLETE');
   } finally {
-    if (driver) { try { await driver.quit(); } catch { /* already gone */ } }
-    try { td.kill(); } catch { /* already gone */ }
+    try { if (session) { const q = await session.stop(); if (!q.ok) console.error('[perf] session did not reach quiescence:', JSON.stringify(q.detail)); } } catch { /* already gone */ }
     for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) {
       try { rmSync(f, { force: true }); } catch { /* fine */ }
     }

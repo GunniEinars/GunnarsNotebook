@@ -26,9 +26,7 @@ import { existsSync, rmSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
-import seleniumPkg from 'selenium-webdriver';
-
-const { Builder, Capabilities } = seleniumPkg;
+import { openTauriSession } from './lib/tauri-session.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
@@ -39,8 +37,6 @@ const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH
   || join(os.homedir(), '.cargo', 'bin', 'tauri-driver.exe');
 const TEMP_DB = join(os.tmpdir(), `gn_e2e_routine_skill_${process.pid}.db`);
 
-const TD_PORT = 4444;
-const NATIVE_PORT = 4445;
 const FAKE_MODEL_PORT = 18080;
 const FAKE_MODEL_BASE = `http://127.0.0.1:${FAKE_MODEL_PORT}`;
 
@@ -93,19 +89,15 @@ async function invoke(driver, cmd, args) {
   return res.ok;
 }
 
-async function newSession() {
-  const caps = new Capabilities();
-  caps.set('tauri:options', { application: APP_EXE });
-  caps.setBrowserName('wry');
-  const driver = await new Builder().withCapabilities(caps).usingServer(`http://127.0.0.1:${TD_PORT}`).build();
-  await driver.wait(async () => {
-    try {
-      return await driver.executeScript(
-        "const r = document.getElementById('root'); return !!r && r.innerText.trim().length > 0;",
-      );
-    } catch { return false; }
-  }, 60000, 'app UI did not mount within 60s');
-  return driver;
+async function openSession() {
+  return openTauriSession({
+    appExe: APP_EXE,
+    tauriDriverPath: TAURI_DRIVER,
+    msedgedriverPath: MSEDGEDRIVER,
+    env: { GUNNARS_DB_PATH: TEMP_DB, GNN_LLAMA_BASE_URL: FAKE_MODEL_BASE },
+    label: 'routine-skill',
+    mountTimeoutMs: 60000,
+  });
 }
 
 async function main() {
@@ -118,21 +110,14 @@ async function main() {
   });
   await sleep(500);
 
-  console.log('[routine-skill] starting tauri-driver ...');
-  const td = spawn(TAURI_DRIVER, [
-    '--port', String(TD_PORT), '--native-port', String(NATIVE_PORT), '--native-driver', MSEDGEDRIVER,
-  ], {
-    env: { ...process.env, GUNNARS_DB_PATH: TEMP_DB, GNN_LLAMA_BASE_URL: FAKE_MODEL_BASE },
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
-  await sleep(2500);
-
+  let session = null;
   let driver = null;
   let hardFailure = null;
   try {
     // ---- PHASE 1: seed -----------------------------------------------------
     console.log('\n[routine-skill] --- PHASE 1: seed a due run_skill Routine ---');
-    driver = await newSession();
+    session = await openSession();
+    driver = session.driver;
     console.log('[routine-skill] phase-1 UI mounted \u2713');
 
     const projectA = await invoke(driver, 'project_create', { data: { name: 'E2E RoutineSkill A', status: 'active' } });
@@ -192,13 +177,14 @@ async function main() {
     check('seed', pulseIntent.commitmentKind === 'routine', 'the Project Pulse Routine is commitment_kind=routine');
     check('seed', pulseIntent.projectId === projectC.id, 'the Project Pulse Routine stores Project C as its canonical project');
 
-    await driver.quit();
+    await session.stop();
     driver = null;
     console.log('[routine-skill] phase-1 app closed');
 
     // ---- PHASE 2: let the startup tick run it ------------------------------
     console.log('\n[routine-skill] --- PHASE 2: reboot; startup tick evaluates the due Routine ---');
-    driver = await newSession();
+    session = await openSession();
+    driver = session.driver;
     console.log('[routine-skill] phase-2 UI mounted \u2713 (waiting for the 15s startup tick)');
 
     let row = null;
@@ -278,8 +264,7 @@ async function main() {
     hardFailure = err;
     console.error('\n[routine-skill] \u274c ROUTINE -> SKILL GATE FAILED:', err?.message || err);
   } finally {
-    try { if (driver) await driver.quit(); } catch {}
-    try { td.kill(); } catch {}
+    try { if (session) await session.stop(); } catch {}
     try { fakeServer.kill(); } catch {}
     for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) { try { rmSync(f); } catch {} }
   }

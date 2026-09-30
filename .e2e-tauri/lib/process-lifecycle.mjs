@@ -32,6 +32,16 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
+import { join } from 'node:path';
+
+/**
+ * The ONE single-owner lock every harness that can use the shared WebView2
+ * profile must hold. Because the profile cannot be isolated per run (Tauri
+ * forces it), exclusivity IS the safety property: one acceptance harness per
+ * machine at a time, and a second refuses cleanly.
+ */
+export const ACCEPTANCE_LOCK_PATH = join(os.tmpdir(), 'gn-acceptance.lock');
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

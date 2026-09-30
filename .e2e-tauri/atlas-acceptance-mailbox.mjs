@@ -41,15 +41,16 @@
  *       node .e2e-tauri/atlas-acceptance-mailbox.mjs --db <copied.db>   (skip the copy)
  */
 
-import { spawn, execSync } from 'node:child_process';
+import { execSync } from 'node:child_process';
 import { existsSync, copyFileSync, writeFileSync } from 'node:fs';
 import { neutraliseOutbound as neutraliseCopy } from './neutralise-outbound.mjs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
+import { openTauriSession } from './lib/tauri-session.mjs';
 
-const { Builder, Capabilities, By, until, Key } = seleniumPkg;
+const { By, until, Key } = seleniumPkg;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
@@ -67,9 +68,6 @@ const REQUEST = (process.env.GNN_ACCEPT_REQUEST ?? '').trim();
 const PERSON = (process.env.GNN_ACCEPT_PERSON ?? '').trim().toLowerCase();
 const TOPIC = (process.env.GNN_ACCEPT_TOPIC ?? '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
 const PROJECT_NAME = (process.env.GNN_ACCEPT_PROJECT ?? 'Menningarhús').trim();
-
-const TD_PORT = 4444;
-const NATIVE_PORT = 4445;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -291,38 +289,23 @@ async function main() {
     console.log(`[acceptance] ${ok ? 'PASS' : 'FAIL'} — ${name}${detail ? ` (${detail})` : ''}`);
   };
 
-  const td = spawn(TAURI_DRIVER, [
-    '--port', String(TD_PORT),
-    '--native-port', String(NATIVE_PORT),
-    '--native-driver', MSEDGEDRIVER,
-  ], {
+  let session = null;
+  let driver;
+
+  try {
     // The app is a grandchild (tauri-driver -> msedgedriver -> app) and inherits
     // this env, so the COPIED database path reaches the app process. Spawning a
     // second app instance by hand would leave the driver's own instance on the
     // REAL database, which is exactly what this harness must never do.
-    env: { ...process.env, GUNNARS_DB_PATH: WORK_DB },
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
-  td.on('exit', (code) => { if (code) console.error(`[acceptance] tauri-driver exited early: ${code}`); });
-  let driver;
-
-  try {
-    await sleep(2500);
-    const caps = new Capabilities();
-    caps.set('tauri:options', { application: APP_EXE });
-    caps.setBrowserName('wry');
-    driver = await new Builder()
-      .withCapabilities(caps)
-      .usingServer(`http://127.0.0.1:${TD_PORT}`)
-      .build();
-
-    await driver.wait(async () => {
-      try {
-        return await driver.executeScript(
-          "const r = document.getElementById('root'); return !!r && r.innerText.trim().length > 0;",
-        );
-      } catch { return false; }
-    }, 90000, 'app UI did not come up');
+    session = await openTauriSession({
+      appExe: APP_EXE,
+      tauriDriverPath: TAURI_DRIVER,
+      msedgedriverPath: MSEDGEDRIVER,
+      env: { GUNNARS_DB_PATH: WORK_DB },
+      label: 'acceptance-mailbox',
+      mountTimeoutMs: 90000,
+    });
+    driver = session.driver;
     await sleep(4000);
 
     const projects = await invoke(driver, 'project_list', {});
@@ -429,8 +412,7 @@ async function main() {
     console.error('[acceptance] ERROR:', report.error);
     process.exitCode = 1;
   } finally {
-    try { if (driver) await driver.quit(); } catch { /* session already closed */ }
-    try { td.kill(); } catch { /* already gone */ }
+    try { if (session) { const q = await session.stop(); if (!q.ok) console.error('[acceptance] session did not reach quiescence:', JSON.stringify(q.detail)); } } catch { /* already gone */ }
   }
 
   if (report.error) {

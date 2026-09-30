@@ -25,14 +25,15 @@
  * Exit code 0 = every assertion held.
  */
 
-import { spawn, execSync } from 'node:child_process';
+import { execSync } from 'node:child_process';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
+import { openTauriSession } from './lib/tauri-session.mjs';
 
-const { Builder, Capabilities, By, Key } = seleniumPkg;
+const { By, Key } = seleniumPkg;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
@@ -40,8 +41,6 @@ const MSEDGEDRIVER = join(HERE, 'driver', 'msedgedriver.exe');
 const APP_EXE = join(REPO, 'src-tauri', 'target', 'x86_64-pc-windows-gnu', 'release', 'gunnars-notebook.exe');
 const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH || join(os.homedir(), '.cargo', 'bin', 'tauri-driver.exe');
 const TEMP_DB = join(os.tmpdir(), `gn_picker_accept_${process.pid}.db`);
-const TD_PORT = 4444;
-const NATIVE_PORT = 4445;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -73,19 +72,18 @@ async function main() {
   preflight();
   for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) { try { rmSync(f); } catch {} }
 
-  const td = spawn(TAURI_DRIVER, ['--port', String(TD_PORT), '--native-port', String(NATIVE_PORT), '--native-driver', MSEDGEDRIVER], {
-    env: { ...process.env, GUNNARS_DB_PATH: TEMP_DB },
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
-  await sleep(2500);
-
-  const caps = new Capabilities();
-  caps.set('tauri:options', { application: APP_EXE });
-  caps.setBrowserName('wry');
-
+  let session;
   let driver;
   try {
-    driver = await new Builder().withCapabilities(caps).usingServer(`http://127.0.0.1:${TD_PORT}`).build();
+    session = await openTauriSession({
+      appExe: APP_EXE,
+      tauriDriverPath: TAURI_DRIVER,
+      msedgedriverPath: MSEDGEDRIVER,
+      env: { GUNNARS_DB_PATH: TEMP_DB },
+      label: 'settings-model-picker',
+      mountTimeoutMs: 60000,
+    });
+    driver = session.driver;
     const waitFor = async (fn, timeoutMs, label) => {
       try {
         await driver.wait(fn, timeoutMs, label);
@@ -378,12 +376,7 @@ async function main() {
     failures.push(`harness error: ${err?.message || err}`);
     console.error('\n[picker] HARNESS ERROR:', err?.message || err);
   } finally {
-    try {
-      if (driver) await driver.quit();
-    } catch {}
-    try {
-      td.kill();
-    } catch {}
+    try { if (session) { const q = await session.stop(); if (!q.ok) console.error('[picker] session did not reach quiescence:', JSON.stringify(q.detail)); } } catch {}
     for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) {
       try {
         rmSync(f);

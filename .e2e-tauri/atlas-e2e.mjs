@@ -39,8 +39,9 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
+import { openTauriSession } from './lib/tauri-session.mjs';
 
-const { Builder, Capabilities, By, until, Key } = seleniumPkg;
+const { By, until, Key } = seleniumPkg;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
@@ -51,8 +52,6 @@ const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH
   || join(os.homedir(), '.cargo', 'bin', 'tauri-driver.exe');
 const TEMP_DB = join(os.tmpdir(), `gn_e2e_atlas_${process.pid}.db`);
 
-const TD_PORT = 4444;
-const NATIVE_PORT = 4445;
 const FAKE_MODEL_PORT = 18080;
 const FAKE_MODEL_BASE = `http://127.0.0.1:${FAKE_MODEL_PORT}`;
 
@@ -2650,35 +2649,26 @@ async function main() {
   });
   await sleep(500);
 
-  console.log('[atlas-e2e] starting tauri-driver …');
-  const td = spawn(TAURI_DRIVER, [
-    '--port', String(TD_PORT),
-    '--native-port', String(NATIVE_PORT),
-    '--native-driver', MSEDGEDRIVER,
-  ], {
-    env: {
-      ...process.env,
-      GUNNARS_DB_PATH: TEMP_DB,
-      // The local-mode seam (Part 3): every llama_client.rs request goes to
-      // the fake server instead of a real llama-server process. Set BEFORE
-      // the app process exists — inherited through the grandchild chain,
-      // exactly like GUNNARS_DB_PATH above.
-      GNN_LLAMA_BASE_URL: FAKE_MODEL_BASE,
-    },
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
-  td.on('exit', (code) => { if (code) console.error(`[atlas-e2e] tauri-driver exited early: ${code}`); });
-  await sleep(2500);
-
-  const caps = new Capabilities();
-  caps.set('tauri:options', { application: APP_EXE });
-  caps.setBrowserName('wry');
-
+  console.log('[atlas-e2e] starting the owned driver chain …');
+  let session;
   let driver;
   let hardFailure = null;
   try {
     console.log('[atlas-e2e] launching app + WebDriver session …');
-    driver = await new Builder().withCapabilities(caps).usingServer(`http://127.0.0.1:${TD_PORT}`).build();
+    session = await openTauriSession({
+      appExe: APP_EXE,
+      tauriDriverPath: TAURI_DRIVER,
+      msedgedriverPath: MSEDGEDRIVER,
+      // The local-mode seam (Part 3): every llama_client.rs request goes to
+      // the fake server instead of a real llama-server process. Set BEFORE
+      // the app process exists — inherited through the grandchild chain,
+      // exactly like GUNNARS_DB_PATH below.
+      env: { GUNNARS_DB_PATH: TEMP_DB, GNN_LLAMA_BASE_URL: FAKE_MODEL_BASE },
+      label: 'atlas-e2e',
+      mountTimeoutMs: 60000,
+    });
+    driver = session.driver;
+
 
     console.log('[atlas-e2e] waiting for the UI to mount …');
     await driver.wait(async () => {
@@ -3094,8 +3084,7 @@ const scenarios = [
     hardFailure = err;
     console.error('\n[atlas-e2e] \u274c ATLAS E2E SUITE FAILED:', err?.message || err);
   } finally {
-    try { if (driver) await driver.quit(); } catch {}
-    try { td.kill(); } catch {}
+    try { if (session) { const q = await session.stop(); if (!q.ok) console.error('[atlas-e2e] session did not reach quiescence:', JSON.stringify(q.detail)); } } catch {}
     try { fakeServer.kill(); } catch {}
     for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) { try { rmSync(f); } catch {} }
   }

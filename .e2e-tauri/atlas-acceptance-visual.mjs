@@ -19,7 +19,6 @@
  *   node .e2e-tauri/atlas-acceptance-visual.mjs [--db path\to\copy.db]
  */
 
-import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir, homedir } from 'node:os';
@@ -29,7 +28,8 @@ import { neutraliseOutbound as neutraliseCopy } from './neutralise-outbound.mjs'
 
 const require = createRequire(import.meta.url);
 const seleniumPkg = require('selenium-webdriver');
-const { Builder, Capabilities, By, until, Key } = seleniumPkg;
+const { By, until, Key } = seleniumPkg;
+import { openTauriSession } from './lib/tauri-session.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
@@ -45,8 +45,6 @@ const RUN_DIR = join(tmpdir(), `gn_acceptance_visual_${process.pid}`);
 const FIXTURE_JSON = join(RUN_DIR, 'attachments-fixture.json');
 const REPORT_PATH = join(tmpdir(), `gn_acceptance_visual_report_${process.pid}.json`);
 
-const TD_PORT = 4450;
-const NATIVE_PORT = 4451;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const failures = [];
@@ -140,38 +138,25 @@ async function invoke(driver, cmd, args) {
 }
 
 async function startSession(profileSnapshotPath) {
-  const td = spawn(
-    TAURI_DRIVER,
-    ['--port', String(TD_PORT), '--native-port', String(NATIVE_PORT), '--native-driver', MSEDGEDRIVER],
-    {
-      env: {
-        ...process.env,
-        GUNNARS_DB_PATH: WORK_DB,
-        GNN_ATTACHMENT_FIXTURE: FIXTURE_JSON,
-        // NO GNN_VISION_BASE_URL: the REAL local vision backend answers.
-        // NO GNN_LLAMA_BASE_URL: the REAL configured provider answers.
-      },
-      stdio: ['ignore', 'inherit', 'inherit'],
-    }
-  );
-  await sleep(2500);
-  const caps = new Capabilities();
-  caps.set('tauri:options', { application: APP_EXE });
-  caps.setBrowserName('wry');
-  const driver = await new Builder().withCapabilities(caps).usingServer(`http://127.0.0.1:${TD_PORT}`).build();
-  await driver.wait(async () => {
-    try {
-      return await driver.executeScript("const r=document.getElementById('root');return !!r && r.innerText.trim().length>0;");
-    } catch {
-      return false;
-    }
-  }, 60000, 'app UI did not mount within 60s');
-  return { driver, td };
+  void profileSnapshotPath;
+  return openTauriSession({
+    appExe: APP_EXE,
+    tauriDriverPath: TAURI_DRIVER,
+    msedgedriverPath: MSEDGEDRIVER,
+    env: {
+      GUNNARS_DB_PATH: WORK_DB,
+      GNN_ATTACHMENT_FIXTURE: FIXTURE_JSON,
+      // NO GNN_VISION_BASE_URL: the REAL local vision backend answers.
+      // NO GNN_LLAMA_BASE_URL: the REAL configured provider answers.
+    },
+    label: 'acceptance-visual',
+    mountTimeoutMs: 60000,
+  });
 }
 async function endSession(session) {
-  try { if (session?.driver) await session.driver.quit(); } catch {}
-  try { session?.td?.kill(); } catch {}
-  await sleep(3000);
+  if (!session) return;
+  const q = await session.stop();
+  if (!q.ok) console.error(`${TAG} session did not reach quiescence: ${JSON.stringify(q.detail)}`);
 }
 
 async function snapshotLocalStorage(driver) {

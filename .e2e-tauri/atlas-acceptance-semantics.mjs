@@ -31,7 +31,6 @@
  * Run WITHOUT credentials reports NOT RUN and exits 0 — it never fabricates a
  * result.
  */
-import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -39,8 +38,9 @@ import { dirname, join } from 'node:path';
 import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
 import { neutraliseOutbound } from './neutralise-outbound.mjs';
+import { openTauriSession } from './lib/tauri-session.mjs';
 
-const { Builder, Capabilities, By, until, Key } = seleniumPkg;
+const { By, until, Key } = seleniumPkg;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
 const TAG = '[live-semantics]';
@@ -53,8 +53,6 @@ const OUT_DIR = process.env.GNN_SEMANTICS_OUT || join(os.tmpdir(), `gn_live_sema
 const argv = process.argv.slice(2);
 const PROVIDER = argv.includes('--provider') ? argv[argv.indexOf('--provider') + 1] : null;
 const MODEL = argv.includes('--model') ? argv[argv.indexOf('--model') + 1] : null;
-const TD_PORT = 4464;
-const NATIVE_PORT = 4465;
 const TURN_MS = 240_000;
 const DAY = 86_400_000;
 const NOW = Date.now();
@@ -87,22 +85,19 @@ async function invoke(driver, cmd, args) {
 }
 
 async function startSession() {
-  const td = spawn(TAURI_DRIVER, ['--port', String(TD_PORT), '--native-port', String(NATIVE_PORT), '--native-driver', MSEDGEDRIVER], {
-    env: { ...process.env, GUNNARS_DB_PATH: WORK_DB },
-    stdio: ['ignore', 'inherit', 'inherit'],
+  return openTauriSession({
+    appExe: APP_EXE,
+    tauriDriverPath: TAURI_DRIVER,
+    msedgedriverPath: MSEDGEDRIVER,
+    env: { GUNNARS_DB_PATH: WORK_DB },
+    label: 'acceptance-semantics',
+    mountTimeoutMs: 90000,
   });
-  await sleep(2500);
-  const caps = new Capabilities();
-  caps.set('tauri:options', { application: APP_EXE });
-  caps.setBrowserName('wry');
-  const driver = await new Builder().withCapabilities(caps).usingServer(`http://127.0.0.1:${TD_PORT}`).build();
-  await waitMount(driver);
-  return { driver, td };
 }
 async function endSession(s) {
-  try { if (s?.driver) await s.driver.quit(); } catch {}
-  try { s?.td?.kill(); } catch {}
-  await sleep(3000);
+  if (!s) return;
+  const q = await s.stop();
+  if (!q.ok) console.error(`${TAG} session did not reach quiescence: ${JSON.stringify(q.detail)}`);
 }
 async function waitMount(driver) {
   await driver.wait(async () => {

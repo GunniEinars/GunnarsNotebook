@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
 import {
+  ACCEPTANCE_LOCK_PATH,
   ProcessLedger,
   acquireSuiteLock,
   computeVerdict,
@@ -32,6 +33,7 @@ import {
   waitFor,
   waitForQuiescence,
 } from '../../../.e2e-tauri/lib/process-lifecycle.mjs';
+import { openTauriSession } from '../../../.e2e-tauri/lib/tauri-session.mjs';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -264,3 +266,122 @@ describe('harness source contract (3.79.6 hardening)', () => {
     expect(harness).not.toContain('/IM');
   });
 });
+
+/**
+ * 3.79.6 consolidation: ONE canonical test-process lifecycle.
+ *
+ * Every canonical release/acceptance harness must obtain its driver through
+ * `openTauriSession` (or the lower-level `startTauriSession` in the artifact
+ * acceptance) — never a bare `spawn(TAURI_DRIVER)`, a `td.kill()` teardown, or a
+ * hard-coded :4444/:4445. The remaining spawners are an EXPLICIT baseline of
+ * developer/one-off harnesses not on any release gate; the guard fails if a NEW
+ * spawner appears, so the deviation cannot spread silently.
+ */
+describe('canonical harness lifecycle contract (3.79.6 consolidation)', () => {
+  const dir = join(process.cwd(), '.e2e-tauri');
+  const readHarness = (name: string) => fs.readFileSync(join(dir, name), 'utf8');
+  const isSpawner = (src: string) => /spawn\s*\(\s*TAURI_DRIVER/s.test(src);
+
+  // Documented release/acceptance gates + the frozen acceptance family. These
+  // MUST use the canonical helper.
+  const CANONICAL = [
+    'smoke.mjs',
+    'artifact-journey.mjs',
+    'atlas-e2e.mjs',
+    'atlas-e2e-routine-skill.mjs',
+    'lifecycle-ui.mjs',
+    'settings-model-picker.mjs',
+    'perf-large-project.mjs',
+    'day-in-the-life.mjs',
+    'cloud-seam-regression.mjs',
+    'atlas-acceptance-artifacts.mjs',
+    'atlas-acceptance-attachment.mjs',
+    'atlas-acceptance-mailbox.mjs',
+    'atlas-acceptance-semantics.mjs',
+    'atlas-acceptance-visual.mjs',
+    'atlas-acceptance-visual-survey.mjs',
+    'atlas-acceptance-survey-3792.mjs',
+    'atlas-acceptance-boundary-live.mjs',
+    'atlas-repro-visual-survey.mjs',
+  ];
+
+  // Known developer/one-off harnesses still on the old lifecycle — recorded so
+  // the set cannot grow unnoticed. Migrating these is the documented follow-up.
+  const NON_CANONICAL_BASELINE = [
+    'attachment-journey.mjs',
+    'visual-journey.mjs',
+    'visual-survey-defect.mjs',
+    'evidence-selection.mjs',
+    'evidence-boundary.mjs',
+    'evidence-boundary-siblings.mjs',
+    'evidence-live-acceptance.mjs',
+    'claim-boundary.mjs',
+    'gate-b-local-qwen.mjs',
+    'gate-b2-bounded-skill.mjs',
+    'atlas-cloud-certify.mjs',
+    'atlas-e2e-failures.mjs',
+    'atlas-fallback-hybrid.mjs',
+    'atlas-final-certify.mjs',
+    'capability-verification.mjs',
+    'communications-live-sanity.mjs',
+    'pulse-live-sanity.mjs',
+  ];
+
+  it('every canonical harness uses the one owned lifecycle', () => {
+    for (const name of CANONICAL) {
+      const src = readHarness(name);
+      expect(src, `${name} must import the shared session helper`).toContain("from './lib/tauri-session.mjs'");
+      expect(
+        src.includes('openTauriSession(') || src.includes('startTauriSession('),
+        `${name} must obtain the driver through the helper`,
+      ).toBe(true);
+      expect(isSpawner(src), `${name} must not spawn tauri-driver directly`).toBe(false);
+      expect(src, `${name} must not teardown with td.kill()`).not.toMatch(/\.td\s*\.\s*kill|\.td\.kill/);
+      expect(src, `${name} must not hard-code the release driver ports`).not.toMatch(/\b4444\b|\b4445\b/);
+    }
+  });
+
+  it('the set of legacy spawners is exactly the recorded baseline (no silent growth)', () => {
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.mjs'));
+    const spawners = files.filter((f) => isSpawner(readHarness(f))).sort();
+    expect(spawners).toEqual([...NON_CANONICAL_BASELINE].sort());
+    for (const name of CANONICAL) expect(spawners).not.toContain(name);
+  });
+
+  it('the artifact acceptance has no provider/product retry-until-green', () => {
+    const src = readHarness('atlas-acceptance-artifacts.mjs');
+    expect(src).not.toMatch(/while\s*\(\s*attempt/);
+    expect(src).not.toMatch(/attempt\s*<\s*3/);
+    expect(src).toContain('runSequentially(');
+  });
+
+  it('the attachment acceptance runs ONE product turn (no retry loop, one attempt record)', () => {
+    const src = readHarness('atlas-acceptance-attachment.mjs');
+    expect(src).not.toMatch(/while\s*\(\s*attempt/);
+    expect(src).not.toMatch(/attempt\s*<\s*3/);
+    // The single attempt is recorded explicitly; there is no retry timer.
+    expect(src).toContain('turnAttempts = [{ attempt: 1');
+  });
+
+  it('no canonical harness sweeps by image name', () => {
+    for (const name of CANONICAL) {
+      const src = readHarness(name);
+      expect(src, `${name} must not use a global image kill`).not.toContain('/IM');
+    }
+  });
+
+  it('openTauriSession refuses to start while another harness holds the shared profile lock', async () => {
+    fs.rmSync(ACCEPTANCE_LOCK_PATH, { force: true });
+    const held = acquireSuiteLock(ACCEPTANCE_LOCK_PATH, { owner: 'test' });
+    expect(held.acquired).toBe(true);
+    try {
+      await expect(
+        openTauriSession({ appExe: 'gunnars-notebook.exe', tauriDriverPath: 'x', msedgedriverPath: 'y' }),
+      ).rejects.toMatchObject({ code: 'PROFILE_BUSY' });
+    } finally {
+      held.release();
+      fs.rmSync(ACCEPTANCE_LOCK_PATH, { force: true });
+    }
+  });
+});
+

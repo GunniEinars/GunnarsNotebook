@@ -32,8 +32,9 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
+import { openTauriSession } from './lib/tauri-session.mjs';
 
-const { Builder, Capabilities, By, until } = seleniumPkg;
+const { By, until } = seleniumPkg;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
@@ -45,8 +46,6 @@ const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH || join(os.homedir(), '.cargo
 const WORK = join(os.tmpdir(), `gn_cloud_seam_${process.pid}`);
 const TEMP_DB = join(WORK, 'gunnars.db');
 
-const TD_PORT = 4449;
-const NATIVE_PORT = 4450;
 const CLOUD_PORT = 18081;
 const LOCAL_PORT = 18082;
 const CLOUD_BASE = `http://127.0.0.1:${CLOUD_PORT}`;
@@ -154,23 +153,18 @@ async function main() {
   const localServer = spawn(process.execPath, [join(HERE, 'fake-model-server.mjs'), String(LOCAL_PORT)], { stdio: ['ignore', 'inherit', 'inherit'] });
   await sleep(700);
 
-  let td = null;
+  let session = null;
   let driver = null;
   try {
-    td = spawn(TAURI_DRIVER, ['--port', String(TD_PORT), '--native-port', String(NATIVE_PORT), '--native-driver', MSEDGEDRIVER], {
-      env: { ...process.env, GUNNARS_DB_PATH: TEMP_DB, GNN_LLAMA_BASE_URL: LOCAL_BASE },
-      stdio: ['ignore', 'inherit', 'inherit'],
+    session = await openTauriSession({
+      appExe: APP_EXE,
+      tauriDriverPath: TAURI_DRIVER,
+      msedgedriverPath: MSEDGEDRIVER,
+      env: { GUNNARS_DB_PATH: TEMP_DB, GNN_LLAMA_BASE_URL: LOCAL_BASE },
+      label: 'cloud-seam',
+      mountTimeoutMs: 60000,
     });
-    await sleep(2500);
-
-    const caps = new Capabilities();
-    caps.set('tauri:options', { application: APP_EXE });
-    caps.setBrowserName('wry');
-    driver = await new Builder().withCapabilities(caps).usingServer(`http://127.0.0.1:${TD_PORT}`).build();
-    await driver.wait(async () => {
-      try { return await driver.executeScript("const r=document.getElementById('root'); return !!r && r.innerText.trim().length>0;"); }
-      catch { return false; }
-    }, 60000, 'app UI did not mount');
+    driver = session.driver;
     console.log('[cloud-seam] app mounted ✓');
 
     // 1. A fresh install is NOT on cloud — which is exactly why the old helper's
@@ -239,8 +233,7 @@ async function main() {
     console.error(`\n[cloud-seam] ❌ CLOUD SEAM REGRESSION FAILED: ${err?.message || err}`);
     process.exitCode = 1;
   } finally {
-    try { if (driver) await driver.quit(); } catch {}
-    try { if (td) td.kill(); } catch {}
+    try { if (session) await session.stop(); } catch {}
     try { cloudServer.kill(); } catch {}
     try { localServer.kill(); } catch {}
     for (const s of ['', '-wal', '-shm']) { try { rmSync(`${TEMP_DB}${s}`); } catch {} }
