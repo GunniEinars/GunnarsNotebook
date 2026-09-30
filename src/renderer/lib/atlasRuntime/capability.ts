@@ -111,6 +111,14 @@ export interface CapabilityDecision {
    */
   tasksFromDocument?: boolean;
   /**
+   * 3.79.6 — the request explicitly asks for SEVERAL distinct work products
+   * ("Create both a survey and a checklist."). Only ONE document can be created
+   * at a time, so the app does NOT silently collapse the two into one
+   * `freeform_professional` artifact (or pick one by keyword order): the turn is
+   * a clarification and the write envelope forbids every artifact write.
+   */
+  multiDocument?: boolean;
+  /**
    * On a DOCUMENT turn (create / edit / publish / review): the operations on the
    * document the request asked for, and the canonical registers its own
    * instruction explicitly asks to change. The write envelope authorises exactly
@@ -165,6 +173,17 @@ const DURABLE_NOUN_PATTERNS: RegExp[] = [
   /\b(?:meeting\s+)?agendas?\b/i,
   /(?<!\p{L})gátlist\p{L}*/iu,
   /\bcheck\s?lists?\b/i,
+  // 3.79.6 — a survey / existing-conditions inspection is a professional work
+  // product (the real field artifact `art_be1f1c23-…` was one). Without the
+  // noun, "Búðu til úttekt." routed to a CHAT ANSWER: the document was invisible
+  // unless some other clause happened to name a type ("…grunnur að … gátlista").
+  // The `(?<!\p{L})` lookbehind keeps compounds out (`öryggisúttekt`,
+  // `vettvangsskoðun`) — those are inspections OF something, not a document
+  // noun on their own — matching how `áætlun`/`skýrsl` are bounded here.
+  /(?<!\p{L})úttekt\p{L}*/iu,
+  /(?<!\p{L})ástandsskoð\p{L}*/iu,
+  /\bsurveys?\b/i,
+  /\binspections?\b/i,
   /(?<!\p{L})áhættugreining\p{L}*/iu,
   // The other everyday word for the same document: "áhættuyfirferð" (áhætta +
   // yfirferð). Found by the Phase 3 live acceptance: a PM asked "Búðu til
@@ -463,6 +482,95 @@ const DOWNSTREAM_CLAUSE: RegExp[] = [
   /\bwill\s+be\s+used\s+as\s+(?:the\s+|a\s+)?basis\b/i,
   /\bbasis\s+for\b/i,
 ];
+
+/**
+ * 3.79.6 — an EXPLICIT request for MORE THAN ONE work product.
+ *
+ * "Create both a survey and a checklist." is two documents. The one-artifact
+ * create cannot honour it, and the app must NOT silently collapse the two into
+ * one `freeform_professional` artifact, pick the first/last type by keyword
+ * order, or guess which document the user cared about. This decides THAT
+ * question deterministically, before inference; the caller turns a positive
+ * answer into `ask_clarification` and a write envelope that forbids every
+ * artifact write (zero writes).
+ *
+ * The signal is COORDINATION, deliberately narrow:
+ *
+ *   • only a sentence carrying a CREATE verb can request anything, so two
+ *     separate imperative sentences ("… Úttekt … . … Búðu aðeins til eitt nýtt
+ *     drög að verkvöru.") are never read as one coordinated pair;
+ *   • within that sentence the objects are the comma / "og" / "and" / "&"
+ *     segments, so "Create a site survey report." (one segment, however many
+ *     document words it contains) is ONE product, while "Create a survey and a
+ *     report." (two segments) is two;
+ *   • a NEGATED segment is not requested ("Create the survey, not the
+ *     checklist.", "Búðu til úttekt, ekki gátlista.") and a DOWNSTREAM segment
+ *     is a later deliverable, not this request ("Create an existing-conditions
+ *     survey. We will create the checklist later.");
+ *   • only when ≥2 segments each name a work product AND their keys differ is
+ *     the request multi-document. Keys are the structured artifact type, or a
+ *     generic professional-document noun (survey/úttekt, report/skýrsla, …) — so
+ *     "survey + checklist" and "execution plan + checklist" both count, while
+ *     "a survey and a report" is one freeform family either way.
+ */
+const CREATE_SENTENCE_SPLIT = /[.!?\n]+/;
+const OBJECT_COORDINATION_SPLIT = /,|\s+(?:og|and)\s+|&/i;
+const NEGATED_OBJECT = /(?<!\p{L})(?:not|no|never|without|nor|ekki|hvorki|aldrei|án)(?!\p{L})/iu;
+
+/** A work product named by its own noun, beyond the structured types. */
+const GENERIC_WORK_PRODUCT_NOUNS: Array<{ key: string; pattern: RegExp }> = [
+  { key: 'survey', pattern: /(?<!\p{L})úttekt\p{L}*/iu },
+  { key: 'survey', pattern: /(?<!\p{L})ástandsskoð\p{L}*/iu },
+  { key: 'survey', pattern: /(?<!\p{L})skoðun\p{L}*/iu },
+  { key: 'survey', pattern: /\bsurveys?\b/i },
+  { key: 'inspection', pattern: /\binspections?\b/i },
+  { key: 'assessment', pattern: /\bassessments?\b/i },
+  { key: 'report', pattern: /(?<!\p{L})skýrsl\p{L}*/iu },
+  { key: 'report', pattern: /\breports?\b/i },
+  { key: 'work_product', pattern: /(?<!\p{L})vinnuskjal\p{L}*/iu },
+  { key: 'work_product', pattern: /(?<!\p{L})verkv(?:ar|ör)\p{L}*/iu },
+  { key: 'work_product', pattern: /\bwork\s+products?\b/i },
+  { key: 'work_product', pattern: /\bartifacts?\b/i },
+  { key: 'deliverable_document', pattern: /\bdeliverable\s+document\b/i },
+];
+
+/** Every work-product key one coordinated object names — the type, or the noun. */
+function workProductKeysIn(segment: string): Set<string> {
+  const keys = new Set<string>();
+  const type = detectedType(segment);
+  if (type) keys.add(type);
+  for (const { key, pattern } of GENERIC_WORK_PRODUCT_NOUNS) {
+    if (pattern.test(segment)) keys.add(key);
+  }
+  return keys;
+}
+
+/**
+ * True when the message coordinates TWO OR MORE distinct work products as the
+ * objects of ONE create request. Exported for the router's own tests; the
+ * production decision is `routeCapability`.
+ */
+export function isMultiDocumentCreateRequest(text: string): boolean {
+  for (const sentence of String(text ?? '').split(CREATE_SENTENCE_SPLIT)) {
+    if (!sentence.trim()) continue;
+    // Only a sentence that itself carries a create verb makes a request.
+    if (!any(CREATE_WORK_PRODUCT_PATTERNS, sentence)) continue;
+    let contributingSegments = 0;
+    const keys = new Set<string>();
+    for (const rawSegment of sentence.split(OBJECT_COORDINATION_SPLIT)) {
+      const segment = rawSegment.trim();
+      if (!segment) continue;
+      if (NEGATED_OBJECT.test(segment)) continue;
+      if (any(DOWNSTREAM_CLAUSE, segment)) continue;
+      const segmentKeys = workProductKeysIn(segment);
+      if (segmentKeys.size === 0) continue;
+      contributingSegments += 1;
+      for (const key of segmentKeys) keys.add(key);
+    }
+    if (contributingSegments >= 2 && keys.size >= 2) return true;
+  }
+  return false;
+}
 
 /**
  * The type of the document THIS request asks for — decided from the CREATE
@@ -780,6 +888,20 @@ function routeCapabilityCore(
   // skýrslan") must stay an answer, and a register write must stay canonical.
   // The verb decides which of the three this is.
   if (durableNoun) {
+    // 3.79.6 — an explicit request for TWO distinct work products. One artifact
+    // per create, so the app does NOT collapse them into one freeform document
+    // or pick one by keyword order: it asks which single one to create, and the
+    // write envelope forbids every artifact write. A request that means one
+    // document — single noun, a future/downstream mention, or a negation — never
+    // reaches here (see `isMultiDocumentCreateRequest`).
+    if (isMultiDocumentCreateRequest(text)) {
+      return decision(
+        'ask_clarification',
+        'high',
+        'the request names more than one work product, and this application creates one document at a time',
+        { multiDocument: true }
+      );
+    }
     // "Update the execution plan with the new demolition sequence" — editing a
     // product that already exists.
     if (editVerb && !createVerb) {
@@ -1098,6 +1220,16 @@ export function renderCapabilityForPrompt(
         'any canonical register changes (tasks, risks, RFIs) as SUGGESTIONS, never as silent writes.'
       );
       break;
+    case 'ask_clarification':
+      // 3.79.6 — the request named several distinct work products. Do NOT create
+      // one of them (or a merged one); ask which single document to make first.
+      lines.push(
+        'The request names MORE THAN ONE work product, and this application creates ONE document at a time.',
+        'Do NOT create, edit or publish any document, and do NOT choose one of them yourself. Name the work products',
+        'you understood the user to ask for and ask which SINGLE one to create first — the others can follow as',
+        'separate documents afterwards. Creating only the first, only the last, or one merged document is wrong.'
+      );
+      break;
     default:
       break;
   }
@@ -1120,6 +1252,8 @@ export function envelopeHintFor(decision: CapabilityDecision): EnvelopeCapabilit
     ...(decision.documentOps
       ? { documentScope: true, documentOps: decision.documentOps, canonicalAsks: decision.canonicalAsks ?? [] }
       : {}),
+    // 3.79.6 — a multi-document request authorises ZERO artifact writes.
+    multiDocument: decision.multiDocument === true,
     artifact:
       decision.durableWorkProduct ||
       decision.target === 'create_artifact' ||

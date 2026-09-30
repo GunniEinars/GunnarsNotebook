@@ -106,6 +106,14 @@ export interface EnvelopeCapabilityHint {
   documentScope?: boolean;
   documentOps?: Array<'create' | 'edit' | 'publish'>;
   canonicalAsks?: RegisterId[];
+  /**
+   * 3.79.6 — the request names SEVERAL distinct work products ("Create both a
+   * survey and a checklist."). Only one document can be created at a time, so
+   * the app asks which one instead of collapsing them: this forbids EVERY
+   * artifact write for the turn (the prohibition is enforced even when the rest
+   * of the envelope would be unrestricted), guaranteeing zero writes.
+   */
+  multiDocument?: boolean;
 }
 
 const BULK_PATTERNS: RegExp[] = [
@@ -155,8 +163,36 @@ function isBulkMessage(message: string): boolean {
   return BULK_PATTERNS.some((p) => p.test(message));
 }
 
-/** Review-shaped phrasing already implies no writes at all — handled elsewhere. */
+/**
+ * Derive the envelope, then apply the one hint that must survive every widening
+ * rule: a multi-document request authorises NO artifact write at all.
+ *
+ * 3.79.6 — "Create both a survey and a checklist." names two work products and
+ * the app asks which one to create. The prohibition is added AFTER the core so
+ * it is enforced even when the rest of the message would widen the envelope to
+ * unrestricted (the same "a prohibition is never widened away" rule as
+ * `forbiddenGroupKeys`), and so `narrowWorkProductProhibition` cannot remove it.
+ * `checkWriteAuthority` checks `forbiddenGroupKeys` first, so `create_artifact`,
+ * `edit_artifact`, `publish_artifact` and `create_artifact_tasks` are all
+ * refused — zero writes.
+ */
 export function deriveWriteEnvelope(
+  message: string,
+  intent: TurnIntent,
+  hint: EnvelopeCapabilityHint = {}
+): WriteAuthorityEnvelope {
+  const envelope = deriveWriteEnvelopeCore(message, intent, hint);
+  if (hint.multiDocument) {
+    const forbidden = envelope.forbidden ?? new Set<RegisterId>();
+    forbidden.add('artifact');
+    envelope.forbidden = forbidden;
+    envelope.forbiddenGroupKeys = groupKeysFor(forbidden);
+  }
+  return envelope;
+}
+
+/** Review-shaped phrasing already implies no writes at all — handled elsewhere. */
+function deriveWriteEnvelopeCore(
   message: string,
   intent: TurnIntent,
   hint: EnvelopeCapabilityHint = {}

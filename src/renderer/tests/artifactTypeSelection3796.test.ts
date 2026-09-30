@@ -88,9 +88,16 @@ describe('the type of the REQUESTED document, not a downstream mention', () => {
     expect(typeOf('Create a checklist.')).toBe('checklist');
   });
 
-  it('"both a survey and a checklist" is not chosen by keyword ordering', () => {
-    // One artifact per create: the app does not silently pick the second keyword.
-    expect(typeOf('Búðu til bæði úttekt og gátlista.')).toBe('freeform_professional');
+  it('"both a survey and a checklist" is NOT collapsed into one artifact (3.79.6 follow-up)', () => {
+    // Two distinct work products in one create request. The one-artifact path
+    // cannot honour them, so the app asks which single document to create — it
+    // must never pick the first/last keyword, merge them into one freeform, or
+    // guess. (3.79.6 initially collapsed this to `freeform_professional`; the
+    // independent review rejected that as unacceptable product semantics.)
+    const message = 'Búðu til bæði úttekt og gátlista.';
+    const decision = routeCapability(message, classifyTurn(message), { projectId: 'p1' } as any);
+    expect(decision.target).toBe('ask_clarification');
+    expect(decision.artifact).toBeUndefined();
   });
 
   it('the REAL survey fixture routes to the professional type (it was stored as checklist)', () => {
