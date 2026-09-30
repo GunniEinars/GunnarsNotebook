@@ -23,10 +23,18 @@ describe('artifact resolution', () => {
   ];
 
   it('an exact title wins outright, even when it is a prefix of others', () => {
-    const resolved = resolveArtifactTarget([...artifacts, artifact('a5', 'Execution Plan — Prework')], 'Execution Plan — Prework');
-    // Two exact matches would be ambiguous; the FIRST exact one is not chosen.
+    const resolved = resolveArtifactTarget(artifacts, 'Execution Plan — Prework');
     expect(resolved.kind).toBe('resolved');
     expect(resolved.artifact?.id).toBe('a2');
+  });
+
+  it('two artifacts with the SAME exact title are ambiguous — never the first one', () => {
+    // 3.79.6: the field produced two V01 work products; a create that would have
+    // added a second "Execution Plan — Prework" must not be resolvable by
+    // "the first exact match". The app resolves only on certainty.
+    const resolved = resolveArtifactTarget([...artifacts, artifact('a5', 'Execution Plan — Prework')], 'Execution Plan — Prework');
+    expect(resolved.kind).toBe('ambiguous');
+    expect(resolved.candidates.length).toBe(2);
   });
 
   it('an id resolves without a title match', () => {

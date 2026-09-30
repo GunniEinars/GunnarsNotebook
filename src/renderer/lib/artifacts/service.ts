@@ -313,9 +313,26 @@ export function resolveArtifactTarget(
   if (byId) return { kind: 'resolved', artifact: byId, candidates: [], message: `Matched artifact id ${ref}.` };
 
   const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
-  const exact = artifacts.find((a) => norm(a.title) === norm(ref));
-  if (exact) {
-    return { kind: 'resolved', artifact: exact, candidates: [], message: `Matched artifact "${exact.title}".` };
+  const exact = artifacts.filter((a) => norm(a.title) === norm(ref));
+  if (exact.length === 1) {
+    return { kind: 'resolved', artifact: exact[0], candidates: [], message: `Matched artifact "${exact[0].title}".` };
+  }
+  if (exact.length > 1) {
+    // 3.79.6 — two artifacts with the SAME title are not a match: "the first
+    // exact one" is the guess `targetResolution` exists to end. Refuse and name
+    // both, unless the caller's context (the surface or the turn's resolved
+    // document) picks one — which this pure resolver never sees.
+    return {
+      kind: 'ambiguous',
+      candidates: exact.slice(0, 25),
+      message:
+        `"${ref}" matches ${exact.length} artifacts with the same title: ` +
+        exact
+          .slice(0, 25)
+          .map((a) => `"${a.title}" (id: ${a.id})`)
+          .join('; ') +
+        '. Nothing was changed. Tell me which one you mean.',
+    };
   }
 
   const partial = artifacts.filter((a) => norm(a.title).includes(norm(ref)));
@@ -357,3 +374,160 @@ export function resolveArtifactTarget(
 }
 
 export type { ArtifactDocument };
+
+/**
+ * Which artifacts the message NAMES by their own title.
+ *
+ * The artifact preflight (`agentController`) needs to resolve the document the
+ * user typed out ("Uppfærðu NÚVERANDI verkvöru: V01 — Úttekt á núverandi
+ * aðstæðum …") before the model runs — exactly the same certainty the register
+ * preflight (`atlasRuntime/entityPreflight.ts`) already applies to a row named
+ * by its subject. Without it the model is handed a title and no id, which is
+ * where a fabricated id comes from.
+ *
+ * Deliberately the SAME rules as `entityPreflight`: containment (not equality,
+ * because the message wraps the title), only the things that carry no meaning
+ * normalised (case, whitespace runs, which dash was typed), and a minimum
+ * length so a one-word title cannot be "found" in half of a PM's messages.
+ * The caller treats the result as a HINT: two matches are ambiguous and resolve
+ * nothing, and the executor still resolves every write on its own.
+ */
+const ARTIFACT_TITLE_MIN_CHARS = 8;
+const TITLE_DASHES = /[\u2010-\u2015\u2212-]+/gu;
+
+function normalizeTitleText(value: unknown): string {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(TITLE_DASHES, '-')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
+export function artifactsNamedInMessage(
+  artifacts: ArtifactSummary[],
+  message: string
+): ArtifactSummary[] {
+  const haystack = normalizeTitleText(message);
+  if (!haystack) return [];
+  const matches = artifacts.filter((a) => {
+    const title = normalizeTitleText(a?.title);
+    return title.length >= ARTIFACT_TITLE_MIN_CHARS && haystack.includes(title);
+  });
+  if (matches.length <= 1) return matches;
+  // A shorter title can be a substring of a longer one ("V01 — Úttekt" inside
+  // "V01 — Úttekt (endurskoðuð)"). Prefer the most specific (longest) match when
+  // every other match nests inside it — the same asymmetric-containment
+  // reasoning `preflightProject` and `targetResolution` use. Genuinely
+  // independent titles stay ambiguous and resolve nothing.
+  const byLength = [...matches].sort(
+    (a, b) => normalizeTitleText(b.title).length - normalizeTitleText(a.title).length
+  );
+  const longest = normalizeTitleText(byLength[0].title);
+  if (byLength.slice(1).every((a) => longest.includes(normalizeTitleText(a.title)))) {
+    return [byLength[0]];
+  }
+  return matches;
+}
+
+export interface NamedArtifactPreflight {
+  /** How a single candidate was settled, or why none was. */
+  via: 'title' | 'type' | 'sole' | 'ambiguous' | 'none';
+  candidates: ArtifactSummary[];
+}
+
+/**
+ * The ONE deterministic pick of the document a request NAMES, used by the
+ * pre-inference artifact preflight (3.79.6).
+ *
+ * Order: the TITLE the user typed out (the strongest, and the one the 3.79.5
+ * preflight missed because it was gated on a detected artifact TYPE); then the
+ * detected type; then the sole document in the project — the same fallback
+ * `resolveArtifactForTool` applies. Two matches are `ambiguous` and resolve
+ * NOTHING: a coin-flip offered as "already looked up" is the confident-wrong-id
+ * failure this app refuses. `none` hands the turn back to the model.
+ */
+export function preflightArtifactCandidates(
+  artifacts: ArtifactSummary[],
+  message: string,
+  type?: string
+): NamedArtifactPreflight {
+  const namedByTitle = artifactsNamedInMessage(artifacts, message);
+  if (namedByTitle.length > 1) return { via: 'ambiguous', candidates: namedByTitle };
+  if (namedByTitle.length === 1) return { via: 'title', candidates: namedByTitle };
+  const byType = type ? artifacts.filter((a) => a.artifactType === type) : [];
+  if (byType.length > 1) return { via: 'ambiguous', candidates: byType };
+  if (byType.length === 1) return { via: 'type', candidates: byType };
+  if (artifacts.length === 1) return { via: 'sole', candidates: artifacts };
+  return { via: 'none', candidates: [] };
+}
+
+/**
+ * 3.79.6 — a revision number simulated in a TITLE.
+ *
+ * The real field duplicate: `create_artifact` produced a SECOND V01 artifact
+ * titled "… (Rev 02)", while the canonical V01 already had a real revision 2.
+ * Revision numbering belongs to `artifact_revisions`, never to the title; a
+ * model told "save it as a new revision" and forced onto the create path
+ * expresses the revision in the only field it controls.
+ */
+const REVISION_SUFFIX =
+  /[\s([–-]*(?:rev(?:ision)?\.?\s*\d+|útg(?:áfa)?\s*\d+|v\s*\d+)\s*[)\]]?\s*$/iu;
+
+/** A title with any trailing "(Rev 02)" / "(Revision 2)" / "v2" removed. */
+export function stripRevisionSuffix(title: string): string {
+  return String(title ?? '').replace(REVISION_SUFFIX, '').trim();
+}
+
+/** The user explicitly asked for a NEW / separate / copied document. */
+const EXPLICIT_NEW_DOCUMENT: RegExp[] = [
+  /\b(?:new|another|separate|second|fresh|copy\s+of|duplicate)\s+(?:\w+\s+){0,2}?(?:work\s*products?|documents?|docs?|artifacts?|reports?|plans?)/iu,
+  /(?<!\p{L})n[ýy]j\p{L}*\s+(?:\p{L}+\s+){0,2}?(?:verkv[öo]r\p{L}*|skjal\p{L}*|vinnuskjal\p{L}*|sk[ýy]rsl\p{L}*|áætlun\p{L}*)/iu,
+  /(?<!\p{L})(?:afrit|eintak)\b/iu,
+  /\bmake\s+a\s+copy\b/i,
+];
+
+/** The user pointed at the document that already exists. */
+const EXISTING_DOCUMENT_REFERENCE: RegExp[] = [
+  /(?<!\p{L})(?:n[úu]verandi|fyrirliggjandi|þessa\s+s[öo]mu|s[öo]mu|þetta|þessa|the\s+current|this\s+same|the\s+existing|existing|the\s+open)\b/iu,
+];
+
+/** What a create call means when an artifact the user targeted already exists. */
+export interface CreateSubstitutionVerdict {
+  refuse: boolean;
+  reason?: 'names-existing-document' | 'revision-suffix-title';
+  target?: ArtifactSummary;
+}
+
+/**
+ * 3.79.6 — must this `create_artifact` be refused because it substitutes for an
+ * EDIT of a document that already exists?
+ *
+ * A user who names the existing V01 work product, or points at it ("núverandi
+ * verkvöru", "þessa sömu verkvöru"), and does not ask for a new/separate
+ * document, is asking to CHANGE it — creating a second document of the same
+ * logical thing is the duplicate the field produced. A title carrying a
+ * revision suffix whose base matches an existing artifact is the same defect in
+ * its other shape.
+ *
+ * Deliberately narrow: an explicit "nýja verkvöru" / "new work product" / a
+ * copy request is always allowed (that IS how a second document is asked for).
+ */
+export function createSubstitutesExistingArtifact(
+  createTitle: string,
+  message: string,
+  existing: ArtifactSummary[]
+): CreateSubstitutionVerdict {
+  const text = String(message ?? '');
+  if (EXPLICIT_NEW_DOCUMENT.some((re) => re.test(text))) return { refuse: false };
+  const named = artifactsNamedInMessage(existing, text);
+  if (named.length === 1) return { refuse: true, reason: 'names-existing-document', target: named[0] };
+  if (existing.length === 1 && EXISTING_DOCUMENT_REFERENCE.some((re) => re.test(text))) {
+    return { refuse: true, reason: 'names-existing-document', target: existing[0] };
+  }
+  if (REVISION_SUFFIX.test(String(createTitle ?? ''))) {
+    const base = normalizeTitleText(stripRevisionSuffix(createTitle));
+    const match = base ? existing.find((a) => normalizeTitleText(a.title) === base) : undefined;
+    if (match) return { refuse: true, reason: 'revision-suffix-title', target: match };
+  }
+  return { refuse: false };
+}

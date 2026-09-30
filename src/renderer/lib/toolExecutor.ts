@@ -121,6 +121,7 @@ import { wasApplied } from './toolOutcome';
 // ── Project artifacts (3.69.0) ─────────────────────────────────────────────
 import {
   artifactService,
+  createSubstitutesExistingArtifact,
   resolveArtifactTarget,
   type ArtifactSummary,
   type SourceManifestEntry,
@@ -709,12 +710,13 @@ export function renderBlocksForModel(blocks: ArtifactBlock[]): string {
  * projects.
  */
 type ArtifactResolved = { ok: true; artifactId: string; title: string; projectId: string };
-type ArtifactRefused = { ok: false; message: string };
+type ArtifactRefused = { ok: false; message: string; kind?: 'ambiguous' | 'not-found' | 'cross-project' };
 
 async function resolveArtifactForTool(
   args: Record<string, any>,
   projectId: string | undefined,
-  surfaceArtifactId?: string
+  surfaceArtifactId?: string,
+  turnArtifactId?: string
 ): Promise<ArtifactResolved | ArtifactRefused> {
   // A failed read is a failure, never "this project has no artifacts".
   let artifacts: ArtifactSummary[];
@@ -756,7 +758,28 @@ async function resolveArtifactForTool(
           'artifact. Nothing was changed.',
       };
     }
+    // 3.79.6 — the call's own reference cannot settle the target, but the APP
+    // already resolved the turn's document deterministically (the open surface,
+    // or the user's own words). Two shapes must bind rather than refuse:
+    //   • a FABRICATED `art_…` id — a well-formed id matching no document is
+    //     what a model invents when it has none (the live V01 failure reported
+    //     `art_27145930-…` for a document it never touched);
+    //   • an AMBIGUOUS title — two documents share it, and the turn's resolved
+    //     target is the tie-breaker the invariant requires (never a guess).
+    // A reference that matches a REAL artifact is still respected above.
+    if (turnArtifactId) {
+      const bound = artifacts.find((a) => a.id === turnArtifactId);
+      const fabricatedId = /^art_[0-9a-f-]{20,}$/i.test(reference);
+      if (bound && (fabricatedId || resolved.kind === 'ambiguous')) return pick(bound);
+    }
     return resolved;
+  }
+
+  // The document the app resolved for this turn — the open one, or the one the
+  // user's words named — is preferred over the open-surface fallback below.
+  if (turnArtifactId) {
+    const bound = artifacts.find((a) => a.id === turnArtifactId);
+    if (bound) return pick(bound);
   }
 
   if (surfaceArtifactId) {
@@ -815,11 +838,12 @@ async function resolveArtifactAgainst(
   }
   const resolution = resolveArtifactTarget(pool, reference);
   if (resolution.kind !== 'resolved' || !resolution.artifact) {
-    return { ok: false, message: resolution.message };
+    return { ok: false, message: resolution.message, kind: resolution.kind === 'ambiguous' ? 'ambiguous' : 'not-found' };
   }
   if (projectId && resolution.artifact.projectId !== projectId) {
     return {
       ok: false,
+      kind: 'cross-project',
       message:
         `Artifact "${resolution.artifact.title}" belongs to a different project — I did not touch it. ` +
         'Nothing was changed.',
@@ -2099,6 +2123,18 @@ export interface ExecutionContext {
    * `resolveArtifactForTool` and are still gated by lifecycle + envelope.
    */
   surfaceArtifactId?: string;
+  /**
+   * 3.79.6 — the canonical document the app deterministically resolved for THIS
+   * turn: the document open on screen, or the one the user's own words named
+   * (`artifactsNamedInMessage`, run before inference). Distinct from
+   * `surfaceArtifactId` because it also covers the global-chat edit whose only
+   * identifier is a title the user typed out. It is the fallback an artifact
+   * call uses when it names nothing, and — crucially — when it carries a
+   * fabricated well-formed id that resolves to no document, so a hallucinated
+   * id cannot redirect (or silently abandon) the edit the user asked for.
+   * Still context, never authority: the write resolves and gates as always.
+   */
+  turnArtifactId?: string;
   /**
    * The project knowledge this turn put in front of the model BEFORE it wrote
    * (3.69.1 — `artifacts/contextBuilder.ts`, injected by `agentController` for
@@ -4100,7 +4136,8 @@ export class ToolExecutor {
           const raResolution = await resolveArtifactForTool(
             toolCall.args,
             raScope.projectId,
-            context?.surfaceArtifactId
+            context?.surfaceArtifactId,
+            context?.turnArtifactId
           );
           if (!raResolution.ok) return { content: raResolution.message, metadata: { notApplied: true } };
           const raDoc = await artifactService.getDocument(raResolution.artifactId);
@@ -4140,6 +4177,39 @@ export class ToolExecutor {
           const caTitle = String(toolCall.args.title ?? '').trim();
           if (!caTitle) {
             return { content: 'The artifact needs a title. Nothing was changed.', metadata: { notApplied: true } };
+          }
+
+          // 3.79.6 — a CREATE must not stand in for an EDIT of a document that
+          // already exists, and a revision number must not be simulated in a
+          // TITLE. Reported live: the canonical V01 work product (checklist,
+          // revision 2) was joined by a SECOND artifact titled "… (Rev 02)"
+          // (freeform_professional, revision 1) created from an update request.
+          // The router normally settles an edit and the envelope refuses the
+          // create — this is the guard for the turn where it does not. An
+          // explicit "new work product"/copy request is always allowed.
+          {
+            let caExisting: ArtifactSummary[] = [];
+            try {
+              caExisting = await artifactService.list(caProject);
+            } catch {
+              // A failed read is not evidence a document exists; fall through.
+              caExisting = [];
+            }
+            const verdict = createSubstitutesExistingArtifact(caTitle, context?.rawUserMessage ?? '', caExisting);
+            if (verdict.refuse && verdict.target) {
+              appLog('[Atlas]', 'Refused a create_artifact that substitutes for an edit of an existing document', {
+                artifactId: verdict.target.id,
+                reason: verdict.reason,
+              });
+              return {
+                content:
+                  `I did not create a second document. This request changes the existing "${verdict.target.title}" ` +
+                  `(id: ${verdict.target.id}); a revision belongs to the document's own revisions, never to its title. ` +
+                  'I edit it with edit_artifact and save a NEW revision of the SAME document — say ' +
+                  '"create a new separate document" if you really want a second one. Nothing was changed.',
+                metadata: { notApplied: true, artifactId: verdict.target.id },
+              };
+            }
           }
           // 3.79.2 — the channel carries no enum, so the natural words a model
           // writes ("survey", "document") resolve through ONE bounded alias
@@ -4235,7 +4305,8 @@ export class ToolExecutor {
           const eaResolution = await resolveArtifactForTool(
             toolCall.args,
             eaScope.projectId,
-            context?.surfaceArtifactId
+            context?.surfaceArtifactId,
+            context?.turnArtifactId
           );
           if (!eaResolution.ok) return { content: eaResolution.message, metadata: { notApplied: true } };
           // Lifecycle on the ARTIFACT's project — the call may have named the
@@ -4405,7 +4476,8 @@ export class ToolExecutor {
           const paResolution = await resolveArtifactForTool(
             toolCall.args,
             paScope.projectId,
-            context?.surfaceArtifactId
+            context?.surfaceArtifactId,
+            context?.turnArtifactId
           );
           if (!paResolution.ok) return { content: paResolution.message, metadata: { notApplied: true } };
           const paLifecycle = await artifactLifecycleRefusal(paResolution.projectId);
@@ -4442,7 +4514,8 @@ export class ToolExecutor {
           const exResolution = await resolveArtifactForTool(
             toolCall.args,
             exScope.projectId,
-            context?.surfaceArtifactId
+            context?.surfaceArtifactId,
+            context?.turnArtifactId
           );
           if (!exResolution.ok) return { content: exResolution.message, metadata: { notApplied: true } };
           const exExtraction = await extractArtifactActions(exResolution.artifactId);
@@ -4459,7 +4532,8 @@ export class ToolExecutor {
           const ctResolution = await resolveArtifactForTool(
             toolCall.args,
             ctScope.projectId,
-            context?.surfaceArtifactId
+            context?.surfaceArtifactId,
+            context?.turnArtifactId
           );
           if (!ctResolution.ok) return { content: ctResolution.message, metadata: { notApplied: true } };
           // The tasks belong to the ARTIFACT's project — not to whatever the

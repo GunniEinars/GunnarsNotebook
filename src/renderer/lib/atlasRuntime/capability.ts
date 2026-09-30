@@ -971,10 +971,26 @@ export function renderCapabilityForPrompt(
       break;
     }
     case 'edit_artifact':
+      // 3.79.6 — an explicit edit must be TOLD how to act, exactly as the create
+      // branch tells it. Reported live (the real V01 work product): the request
+      // "Uppfærðu NÚVERANDI verkvöru …" routed correctly to `edit_artifact`, the
+      // write envelope authorised it, and the model — given neither a tool to
+      // emit nor the patch vocabulary nor a block id — answered in PROSE and then
+      // fabricated an artifact id, a revision number and a block count. The
+      // create branch has always named the tool and the canonical `blocks` shape;
+      // the edit branch said only "edit the artifact". The patch is TEXT (native
+      // tool calling is off), so the model must be told to emit the action block.
       lines.push(
         decision.needsArtifactResolution
-          ? 'Edit the artifact the user named. If the name is ambiguous, ask which one; never edit a different artifact.'
-          : 'Edit the artifact in scope with `edit_artifact` — one structured patch, not a whole-document rewrite.',
+          ? 'This edits the artifact the user NAMED. Emit ONE action block that calls `edit_artifact` — never answer with the changed content as prose, and never recreate the document.'
+          : 'Edit the artifact in scope with `edit_artifact` — ONE action block carrying one structured patch, not a whole-document rewrite and not a prose answer.',
+        // A patch must name real block ids. If the app has shown the document
+        // above (the open one, or the one the request named), it carries its
+        // [block id]s — use them. Otherwise read it first; never guess an id.
+        'If a document is shown above with its `[block id]`s, name those exact ids. If it is not, call `read_artifact` first to get them, then edit.',
+        'Patch operations: set_title; insert_blocks (afterId or sectionHeadingId); replace_block (same id); replace_section (headingId — replaces that heading\u2019s own section); move_block; delete_block; update_table (blockId, columns and/or rows); append_table_rows (blockId + rows matching the column count); update_checklist_item (blockId + itemId); link_entity.',
+        'Change ONLY the blocks the request names: every block you do not target is preserved exactly, and the app appends a NEW revision — it never rewrites the old one.',
+        'State the artifact id, the revision number and the block count ONLY from the `edit_artifact` result; never state them from your own words. If the target is ambiguous, ask which one; never edit a different artifact.',
         // Live (3.70.0 compat run): a document turn asked to "add the open RFI"
         // invented an RFI to have something to add. Relating a document to a
         // project row means LINKING the row that exists.

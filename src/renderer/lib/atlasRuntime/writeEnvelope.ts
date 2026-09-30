@@ -169,6 +169,8 @@ export function deriveWriteEnvelope(
     // authorises its document operations and the registers its instruction
     // explicitly asks for, and nothing else.
     const forbiddenHere = prohibitedRegisters(text);
+    const forbiddenDocOps = prohibitedDocumentOps(text);
+    narrowWorkProductProhibition(forbiddenHere, forbiddenDocOps, hint.documentOps, text);
     const scoped = new Set<RegisterId>(['artifact', ...(hint.canonicalAsks ?? [])]);
     for (const register of forbiddenHere) scoped.delete(register);
     const refs = intent.references ?? [];
@@ -181,7 +183,7 @@ export function deriveWriteEnvelope(
       unrestricted: false,
       forbidden: forbiddenHere,
       forbiddenGroupKeys: groupKeysFor(forbiddenHere),
-      forbiddenDocumentOps: prohibitedDocumentOps(text),
+      forbiddenDocumentOps: forbiddenDocOps,
       documentOps: new Set(hint.documentOps ?? []),
     };
   }
@@ -195,6 +197,8 @@ export function deriveWriteEnvelope(
     registers.delete('project');
   }
   const forbidden = prohibitedRegisters(text);
+  const forbiddenDocOps = prohibitedDocumentOps(text);
+  narrowWorkProductProhibition(forbidden, forbiddenDocOps, hint.documentOps, text);
   for (const register of forbidden) registers.delete(register);
   const groupKeys = groupKeysFor(registers);
 
@@ -235,7 +239,7 @@ export function deriveWriteEnvelope(
     unrestricted,
     forbidden,
     forbiddenGroupKeys: groupKeysFor(forbidden),
-    forbiddenDocumentOps: prohibitedDocumentOps(text),
+    forbiddenDocumentOps: forbiddenDocOps,
   };
 }
 
@@ -576,6 +580,63 @@ export function prohibitedRegisters(message: string): Set<RegisterId> {
     }
   }
   return out;
+}
+
+/**
+ * 3.79.6 — WHICH work-product operation a prohibition negates.
+ *
+ * "Do not create a Work Product." forbids the artifact GROUP (create AND
+ * publish — the pinned 3.79.4/3.79.5 behaviour). But "Uppfærðu verkvöruna V01 en
+ * búðu ekki til nýja verkvöru" asks for an EDIT and forbids a CREATE, and a
+ * group prohibition refused the edit the user asked for while only the create
+ * needed refusing. This detects the specific op so the envelope can narrow to
+ * it — but only when the turn POSITIVELY asks for a different document op (see
+ * `narrowWorkProductProhibition`); a bare prohibition keeps the group.
+ */
+const WORK_PRODUCT_CREATE_NEGATION: RegExp[] = [
+  /\b(?:do\s*n[o']t|don't|never|without|no)\s+(?:(?:also|even|yet|now|ever|actually|please|a|an|any|new|another|more)\s+)*(?<!\p{L})(?:create|make|add|write|build|prepare|draft|generate|produce)\b/iu,
+  /(?<!\p{L})(?:ekki|aldrei|án\s+þess\s+að)\s+(?:(?:heldur|samt|núna|neitt|nýj\p{L}*|nýjan|neina|neinn|meiri)\s+)*(?<!\p{L})(?:búa\s+til|búðu\s+til|stofna|skrá|gera|gerðu|útbúa|semja|skrifa)/iu,
+  /(?<!\p{L})(?:búðu|stofnaðu|skráðu|gerðu)\s+ekki(?!\p{L})/iu,
+];
+const WORK_PRODUCT_EDIT_NEGATION: RegExp[] = [
+  /\b(?:do\s*n[o']t|don't|never|without)\s+(?:(?:also|even|yet|now|ever|actually|please|a|an|any|this|the)\s+)*(?<!\p{L})(?:edit|update|change|modify|rewrite|revise|amend|insert|delete|remove|reorder|mark|close)\b/iu,
+  /(?<!\p{L})(?:ekki|aldrei|án\s+þess\s+að)\s+(?:(?:heldur|samt|núna|neitt)\s+)*(?<!\p{L})(?:breyta|breyttu|uppfæra|uppfærðu|endurskrifa|laga|leiðrétta|endurraða|eyða|eyddu|fjarlæg|merktu|setja\s+inn)/iu,
+  /(?<!\p{L})(?:breyttu|uppfærðu|eyddu|fjarlægðu|merktu|skráðu)\s+(?:\p{L}+\s+){0,2}?ekki(?!\p{L})/iu,
+];
+
+export function prohibitedWorkProductOps(message: string): Set<'create' | 'edit' | 'publish'> {
+  const out = new Set<'create' | 'edit' | 'publish'>();
+  const text = String(message ?? '');
+  // Only meaningful when the message actually names a work product; a noun-less
+  // negation is about a register row and is handled by `prohibitedRegisters`.
+  if (!WORK_PRODUCT_NOUN.test(text)) return out;
+  if (WORK_PRODUCT_CREATE_NEGATION.some((re) => re.test(text))) out.add('create');
+  if (WORK_PRODUCT_EDIT_NEGATION.some((re) => re.test(text))) out.add('edit');
+  if (PUBLISH_PROHIBITION_PATTERNS.some((re) => re.test(text))) out.add('publish');
+  return out;
+}
+
+/**
+ * Narrow a work-product GROUP prohibition to the op it actually negates — but
+ * only when the turn positively asks for a DIFFERENT document op. The narrowing
+ * is the difference between "edit it, do not create a new one" (edit kept,
+ * create refused) and a bare "Do not create a Work Product." (the whole group
+ * stays refused, exactly as pinned since 3.79.4).
+ */
+function narrowWorkProductProhibition(
+  forbidden: Set<RegisterId>,
+  forbiddenDocOps: Set<'create' | 'edit' | 'publish'>,
+  documentOps: ReadonlyArray<'create' | 'edit' | 'publish'> | undefined,
+  text: string
+): void {
+  if (!forbidden.has('artifact')) return;
+  const negated = prohibitedWorkProductOps(text);
+  if (negated.size === 0) return;
+  const asks = documentOps ?? [];
+  // Narrow only when the request asks for an op the prohibition does NOT cover.
+  if (!asks.some((op) => !negated.has(op))) return;
+  forbidden.delete('artifact');
+  for (const op of negated) forbiddenDocOps.add(op);
 }
 
 /**

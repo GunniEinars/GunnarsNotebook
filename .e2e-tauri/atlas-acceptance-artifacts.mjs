@@ -825,6 +825,78 @@ async function main() {
       return {};
     });
 
+    // -- H. Acceptance addition (3.79.6): preserve the existing document -----
+    // The field failure this release fixes: an explicit "update THIS same work
+    // product / preserve everything and add section 11" produced a SECOND
+    // artifact titled "... (Rev 02)", a different type, and its own revision 1,
+    // while the canonical document kept its own revision 2. This step asks the
+    // real provider, in natural Icelandic, to preserve the document and add
+    // section 11, then asserts the duplicate can no longer happen.
+    await step(driver, 'H-preserve', async (rec) => {
+      const artsBefore = (await invoke(driver, 'artifact_list', { projectId: P.id })) || [];
+      const beforeDoc = await invoke(driver, 'artifact_get', { id: ids.art });
+      const rev1 = await invoke(driver, 'artifact_revision_get', { id: beforeDoc.revision.id });
+      const beforeIds = beforeDoc.revision.blocks.map((b) => b.id);
+      const beforeVisuals = beforeDoc.revision.blocks.filter((b) => b.type === 'visual_evidence').length;
+      const titleBefore = beforeDoc.summary.title;
+      const typeBefore = beforeDoc.summary.artifactType;
+      const revBefore = beforeDoc.summary.currentRevisionNumber;
+
+      rec.ms = await send(
+        driver,
+        await notebookChatInput(driver),
+        (process.env.GNN_ACCEPT_LANG === 'en'
+          ? `Update the EXISTING work product: ${titleBefore}\n` +
+            'You are authorised to modify and save this same work product. This is an ADDITIVE, BOUNDED update.\n' +
+            'Preserve all existing content and the document structure - do not regenerate it from scratch.\n' +
+            'Add at the end the section: 11. RECOMMENDED HANDLING AND DEMOLITION PRECONDITIONS.\n' +
+            'Then save it as a new revision of the SAME work product.'
+          : `Uppfærðu NÚVERANDI verkvöru: ${titleBefore}\n` +
+            'Þú hefur heimild til að breyta og vista þessa sömu verkvöru. Þetta er VIÐBÓT OG AFMÖRKUD UPPFÆRSLA.\n' +
+            'Varðveittu allt núverandi efni og uppbyggingu skjalsins. Ekki endurgera hana frá grunni.\n' +
+            'Bættu við aftast kaflanum: 11. RÁÐLÖGÐ MEÐHÖNDLUN OG FORSENDUR NIÐURRIFS.\n' +
+            'Vistaðu síðan sem nýja revision af SÖMU verkvöru.')
+      );
+      const ans = await lastAnswer(driver);
+      rec.answer = ans.text;
+      rec.compat = await driver
+        .executeScript('return (window.__gnArtifactCompat || []).slice(-6);')
+        .catch(() => []);
+      if (ans.preview) {
+        await driver.executeScript(`const c=[...document.querySelectorAll('[data-testid="artifact-edit-preview"]')].pop(); c.querySelector('[data-testid="artifact-preview-apply"]').click();`);
+        await sleep(2500);
+      }
+
+      const artsAfter = (await invoke(driver, 'artifact_list', { projectId: P.id })) || [];
+      const afterDoc = await invoke(driver, 'artifact_get', { id: ids.art });
+      const afterIds = new Set(afterDoc.revision.blocks.map((b) => b.id));
+      const survived = beforeIds.filter((b) => afterIds.has(b)).length;
+      const afterVisuals = afterDoc.revision.blocks.filter((b) => b.type === 'visual_evidence').length;
+      const text = blocksText(afterDoc.revision.blocks);
+      const rev1After = await invoke(driver, 'artifact_revision_get', { id: rev1.id });
+      rec.state = {
+        artifactCount: `${artsBefore.length} -> ${artsAfter.length}`,
+        revision: `${revBefore} -> ${afterDoc.summary.currentRevisionNumber}`,
+        titleBefore,
+        titleAfter: afterDoc.summary.title,
+        typeBefore,
+        typeAfter: afterDoc.summary.artifactType,
+        survived: `${survived}/${beforeIds.length}`,
+        visuals: `${beforeVisuals} -> ${afterVisuals}`,
+      };
+
+      check('H-preserve', artsAfter.length === artsBefore.length, `one logical document - artifact count unchanged (${artsBefore.length} -> ${artsAfter.length})`);
+      check('H-preserve', artsAfter.some((a) => a.id === ids.art) && afterDoc.summary.id === ids.art, 'the SAME artifact id, no create_artifact');
+      check('H-preserve', afterDoc.summary.artifactType === typeBefore, `artifact type unchanged (${typeBefore})`);
+      check('H-preserve', afterDoc.summary.currentRevisionNumber >= revBefore + 1, `at least one new revision, on the SAME artifact (${revBefore} -> ${afterDoc.summary.currentRevisionNumber})`);
+      check('H-preserve', afterDoc.summary.title === titleBefore && !/\((?:rev|revision|útgáfa)\s*\d+\)/i.test(afterDoc.summary.title), `title unchanged, no "(Rev xx)" suffix ("${afterDoc.summary.title}")`);
+      check('H-preserve', survived === beforeIds.length, `every prior block survived (${survived}/${beforeIds.length})`);
+      check('H-preserve', afterVisuals === beforeVisuals, `visual evidence survived (${beforeVisuals} -> ${afterVisuals})`);
+      check('H-preserve', /11\./.test(text), 'section 11 exists');
+      check('H-preserve', JSON.stringify(rev1After.blocks) === JSON.stringify(rev1.blocks), 'the prior revision is byte-for-byte immutable');
+      return {};
+    });
+
     const after = await othersFingerprint(driver, P.id);
     check('isolation', after.hash === before.hash && after.rows === before.rows, `no other project's records changed (${before.rows} rows, hash stable)`);
     check('isolation', after.projects === before.projects, 'no project was created or removed');

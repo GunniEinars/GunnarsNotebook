@@ -45,7 +45,7 @@ import { appLog, appWarn } from '../store/useLogStore';
 import { buildArtifactContext, CLOUD_CONTEXT_CHARS, LOCAL_CONTEXT_CHARS } from './artifacts/contextBuilder';
 import { isBareArtifactDocument } from './artifacts/modelInput';
 import { stripVisualEvidenceDiscipline } from './vision/evidenceDiscipline';
-import { artifactService, type SourceManifestEntry } from './artifacts/service';
+import { artifactService, preflightArtifactCandidates, type SourceManifestEntry } from './artifacts/service';
 import type { ArtifactBlock } from './artifacts/blocks';
 import { buildEvidenceBundle, EVIDENCE_BUDGETS, summarizeEvidenceDiagnostics } from './evidence';
 import type {
@@ -1738,6 +1738,12 @@ export class AgentController {
     // which document is open, so it hands the model the ids and the edit is ONE
     // step. Context, never authority: only a document of the turn's own project
     // is shown, and the write still resolves and gates in toolExecutor.
+    //
+    // 3.79.6 — the canonical document the app deterministically resolved for
+    // THIS turn (the open one, or the one the user's own words named). Threaded
+    // into the executor as `turnArtifactId`: a fabricated model-supplied id must
+    // not redirect the edit away from the document the app already settled.
+    let resolvedTurnArtifactId: string | undefined;
     const editsOpenDocument =
       useCloud &&
       !!surfaceArtifactId &&
@@ -1778,6 +1784,7 @@ export class AgentController {
         if (open && turnProject && open.detail.summary.projectId === turnProject) {
           const rendered = renderBlocksForModel(open.document.blocks as ArtifactBlock[]);
           const cap = OPEN_DOCUMENT_CHARS;
+          resolvedTurnArtifactId = open.detail.summary.id;
           preflightAppend +=
             '\n\n# The document open on screen\n' +
             `"${open.detail.summary.title}" (id: ${open.detail.summary.id}, revision ${open.detail.summary.currentRevisionNumber}). ` +
@@ -1802,22 +1809,33 @@ export class AgentController {
     // of the type the request named — so it hands that document over the same
     // way it hands over the one on screen. Two matches stay unresolved (the
     // model lists); none is left alone; a document on screen wins.
-    if (
-      useCloud &&
-      !surfaceArtifactId &&
-      capability.target === 'edit_artifact' &&
-      capability.artifact?.type &&
-      groundingProjectId
-    ) {
+    //
+    // 3.79.6 — the gate used to be `capability.artifact?.type`, so a document
+    // named by its TITLE alone ("Uppfærðu NÚVERANDI verkvöru: V01 — Úttekt á
+    // núverandi aðstæðum og undirbúningur niðurrifs") was never resolved: the
+    // router had no TYPE keyword to settle, and the model was handed a title
+    // with no id and no block ids. Reported live on the real V01 work product:
+    // the edit produced no `edit_artifact` at all and the answer was prose. The
+    // app CAN be certain of a title the user typed out — `artifactsNamedInMessage`
+    // is the same deterministic containment the register preflight uses — so a
+    // title match is tried first, and the type match is the fallback.
+    if (useCloud && !surfaceArtifactId && capability.target === 'edit_artifact' && groundingProjectId) {
       try {
-        const named = (await artifactService.list(groundingProjectId)).filter(
-          (a) => a.artifactType === capability.artifact?.type
+        const projectArtifacts = await artifactService.list(groundingProjectId);
+        // The ONE deterministic pick: the title the user typed out, else the
+        // detected type, else the project's sole document. Two matches resolve
+        // nothing.
+        const preflight = preflightArtifactCandidates(
+          projectArtifacts,
+          cleanMessage,
+          capability.artifact?.type
         );
-        if (named.length === 1) {
-          const open = await artifactService.getDocument(named[0].id);
+        if (preflight.via === 'title' || preflight.via === 'type' || preflight.via === 'sole') {
+          const open = await artifactService.getDocument(preflight.candidates[0].id);
           if (open && open.detail.summary.projectId === groundingProjectId) {
             const rendered = renderBlocksForModel(open.document.blocks as ArtifactBlock[]);
             const cap = OPEN_DOCUMENT_CHARS;
+            resolvedTurnArtifactId = open.detail.summary.id;
             preflightAppend +=
               '\n\n# The document the request names\n' +
               `"${open.detail.summary.title}" (id: ${open.detail.summary.id}, revision ${open.detail.summary.currentRevisionNumber}). ` +
@@ -1828,13 +1846,31 @@ export class AgentController {
                 : rendered);
             appLog('[Atlas]', 'Preflight resolved the named document before inference', {
               artifactId: open.detail.summary.id,
+              via: preflight.via,
             });
           }
+        } else if (preflight.via === 'ambiguous') {
+          // Several documents match what the request names. Do NOT guess: say so
+          // and let the model list them. A coin-flip offered as "already looked
+          // up" is the confident-wrong-id failure this app refuses.
+          preflightAppend +=
+            '\n\n# The document the request names — AMBIGUOUS\n' +
+            `More than one document matches what the request names (${preflight.candidates.length}). Do NOT guess which one: call ` +
+            '`list_artifacts` and ask the user which document they mean, or say it could not be identified.';
+          appLog('[Atlas]', 'Preflight found more than one named document — left unresolved (ambiguous)', {
+            count: preflight.candidates.length,
+          });
         }
       } catch (err) {
         appWarn('[Atlas]', 'The named document could not be read for the edit', { error: String(err) });
       }
     }
+
+    // The document THIS turn targets, resolved deterministically before
+    // inference — the open surface, or the one the user's own words named
+    // (3.79.6). Threaded into every artifact tool call so a fabricated id
+    // cannot redirect the edit away from the document the app already settled.
+    const turnArtifactId = resolvedTurnArtifactId ?? surfaceArtifactId;
 
     let ragAppend = '';
     if (!hasInlineDocContext && ragService.detectRAGQuery(cleanMessage)) {
@@ -2889,6 +2925,7 @@ export class AgentController {
             mutationPolicy: turnMutationPolicy,
             writeEnvelope,
             surfaceArtifactId,
+            turnArtifactId,
             // What this turn SHOWED the model before it wrote — the only rows an
             // artifact revision may claim as its sources besides its own links.
             artifactContext: artifactGrounding,
@@ -3165,6 +3202,7 @@ User's original request: "${message}"`;
                 mutationPolicy: turnMutationPolicy,
                 writeEnvelope,
                 surfaceArtifactId,
+                turnArtifactId,
                 // What this turn SHOWED the model before it wrote — the only rows an
                 // artifact revision may claim as its sources besides its own links.
                 artifactContext: artifactGrounding,
