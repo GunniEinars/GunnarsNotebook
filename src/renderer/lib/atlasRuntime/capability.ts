@@ -442,6 +442,88 @@ function detectedType(text: string): ArtifactType | undefined {
 }
 
 /**
+ * Clauses that describe a LATER / DOWNSTREAM deliverable — not the document
+ * being requested now.
+ *
+ * Found live: the canonical V01 survey ("Úttekt á núverandi aðstæðum og
+ * undirbúningur niðurrifs") was created as type `checklist`, because the request
+ * said the survey "verður hún notuð sem grunnur að framkvæmdaáætlun og gátlista"
+ * — a future deliverable. `detectedType` is first-match-wins over the whole
+ * message, so a downstream noun hijacked the type. A type keyword dated to a
+ * later stage is not the type of the artifact this turn creates.
+ */
+const DOWNSTREAM_CLAUSE: RegExp[] = [
+  /(?<!\p{L})(?:seinna|síðar|á\s+eftir|í\s+framhaldinu|næst|í\s+næstu\s+viku|ekki\s+enn|enn\s+ekki|ennþá\s+ekki)(?!\p{L})/iu,
+  // IS: "verður (hún) notuð/notað sem grunnur að …", "grunnur að …", "byggt á … síðar".
+  /(?<!\p{L})ver[ðd]\p{L}*\s+(?:\p{L}+\s+){0,3}?(?:notuð|notað|notaðar|grunnur|grunn)(?!\p{L})/iu,
+  /(?<!\p{L})grunnur\s+að(?!\p{L})/iu,
+  /(?<!\p{L})bygg\p{L}*\s+á(?!\p{L})/iu,
+  // EN.
+  /\b(?:later|afterwards|after\s+that|downstream|subsequently|in\s+the\s+future|at\s+a\s+later\s+stage)\b/i,
+  /\bwill\s+be\s+used\s+as\s+(?:the\s+|a\s+)?basis\b/i,
+  /\bbasis\s+for\b/i,
+];
+
+/**
+ * The type of the document THIS request asks for — decided from the CREATE
+ * clause, not from any type keyword anywhere in the message.
+ *
+ * The field defect (`checklist` for a survey) had two halves; this is the
+ * router half. The rule, stated once:
+ *
+ *   • the type named by the create clause IS the requested type;
+ *   • a create clause that names a durable document but no specific type is a
+ *     PROFESSIONAL document (`freeform_professional`) — never a type keyword
+ *     lifted from another clause;
+ *   • two or more distinct types named as primary is a multi-document request
+ *     the one-artifact create cannot honour, so the app decides NOTHING rather
+ *     than picking by keyword order;
+ *   • only when there is NO create clause does a single type keyword elsewhere
+ *     decide (a document turn named only by type).
+ *
+ * Downstream/future clauses are excluded from every step.
+ */
+function primaryArtifactType(text: string): ArtifactType | undefined {
+  // Extract clauses from the RAW text: `positiveRequestText` joins its surviving
+  // clauses with a space, which destroys the boundaries a primary-clause read
+  // depends on. The prohibition filter is the same one it applies.
+  const clauses = stripQuotedWriteSpeech(String(text ?? ''))
+    .split(/\r?\n/)
+    .flatMap((line) => line.split(CLAUSE_BOUNDARY))
+    .map((c) => c.trim())
+    .filter((c) => c && !isProhibitedClause(c));
+  const pool = clauses.filter((c) => !any(DOWNSTREAM_CLAUSE, c));
+  const considered = pool.length > 0 ? pool : clauses;
+  const createClauses = considered.filter((c) => any(CREATE_WORK_PRODUCT_PATTERNS, c));
+  if (createClauses.length > 0) {
+    const primary = new Set<ArtifactType>();
+    for (const clause of createClauses) {
+      const type = detectedType(clause);
+      if (type) primary.add(type);
+    }
+    if (primary.size === 1) return [...primary][0];
+    if (primary.size > 1) return undefined;
+    // The create clause itself names no type. It is a professional document
+    // ONLY when the turn is genuinely about a document — a durable noun (the
+    // user's own "verkvöru"/"work product") or a type keyword ANYWHERE in the
+    // message, including a NEGATED or downstream one. Those mentions cannot
+    // NAME the type ("Ekki búa til gátlista ennþá") but they do establish that
+    // the requested product is a document, so the primary is the professional
+    // default. Without a document signal, "Búðu til nýja áhættu" stays a
+    // canonical register create.
+    const documentTurn = detectedType(text) !== undefined || any(DURABLE_NOUN_PATTERNS, text);
+    return documentTurn ? 'freeform_professional' : undefined;
+  }
+  const all = new Set<ArtifactType>();
+  for (const clause of considered) {
+    const type = detectedType(clause);
+    if (type) all.add(type);
+  }
+  if (all.size === 1) return [...all][0];
+  return undefined;
+}
+
+/**
  * Decide the capability for one turn.
  *
  * `intent` is the caller's already-computed classification — reused, never
@@ -625,7 +707,11 @@ function routeCapabilityCore(
   // artifact, review language, past-action questions) still see the whole
   // message.
   const authorityText = positiveRequestText(text);
-  const artifactType = detectedType(authorityText);
+  // 3.79.6 — the type of the REQUESTED document, from the create clause; a
+  // downstream/future mention ("grunnur að … gátlista", "the checklist later")
+  // no longer hijacks it. See `primaryArtifactType`. It reads the RAW text so
+  // the clause boundaries survive.
+  const artifactType = primaryArtifactType(text);
   const durableNoun = artifactType !== undefined || any(DURABLE_NOUN_PATTERNS, authorityText);
   const hasOpenArtifact = typeof surface.artifactId === 'string' && surface.artifactId.length > 0;
   const publish = isPublishRequest(text, hasOpenArtifact);

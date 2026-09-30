@@ -1871,6 +1871,15 @@ export class AgentController {
     // (3.79.6). Threaded into every artifact tool call so a fabricated id
     // cannot redirect the edit away from the document the app already settled.
     const turnArtifactId = resolvedTurnArtifactId ?? surfaceArtifactId;
+    // 3.79.6 — the artifact TYPE the router decided for a create turn, from the
+    // create clause of the user's own message. Threaded into the executor so the
+    // app's decision is authoritative: the live V01 survey was told
+    // `freeform_professional` and stored as `checklist` because the model wrote
+    // its own type and the executor honoured it.
+    const turnArtifactType =
+      capability.target === 'create_artifact'
+        ? capability.artifact?.type ?? 'freeform_professional'
+        : undefined;
 
     let ragAppend = '';
     if (!hasInlineDocContext && ragService.detectRAGQuery(cleanMessage)) {
@@ -2926,6 +2935,7 @@ export class AgentController {
             writeEnvelope,
             surfaceArtifactId,
             turnArtifactId,
+            turnArtifactType,
             // What this turn SHOWED the model before it wrote — the only rows an
             // artifact revision may claim as its sources besides its own links.
             artifactContext: artifactGrounding,
@@ -3203,6 +3213,7 @@ User's original request: "${message}"`;
                 writeEnvelope,
                 surfaceArtifactId,
                 turnArtifactId,
+                turnArtifactType,
                 // What this turn SHOWED the model before it wrote — the only rows an
                 // artifact revision may claim as its sources besides its own links.
                 artifactContext: artifactGrounding,

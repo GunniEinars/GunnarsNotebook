@@ -608,6 +608,9 @@ async function main() {
         return {};
       }
       check('A-create', arts.length === 1, `one artifact in the disposable project (${arts.length})`);
+      // 3.79.6 — the app DECIDES the type; a model's own valid type must not
+      // override it. "ítarlega framkvæmdaáætlun" is decided as `execution_plan`.
+      check('A-type', arts[0]?.artifactType === 'execution_plan', `the app-decided type is stored (${arts[0]?.artifactType})`);
       check('A-create', !/hvaða síð|which page|in the notebook\?|í notebook\?/i.test(ans.text), 'no destination question');
       check('A-create', ans.verified, 'the confirmation is the app-verified line');
       if (arts[0]) {

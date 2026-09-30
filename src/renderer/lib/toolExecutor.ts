@@ -129,6 +129,7 @@ import {
 } from './artifacts/service';
 import {
   type ArtifactBlock,
+  type ArtifactTypeId,
   ARTIFACT_TYPES,
   isEntityType,
   outlineOf,
@@ -2135,6 +2136,17 @@ export interface ExecutionContext {
    * Still context, never authority: the write resolves and gates as always.
    */
   turnArtifactId?: string;
+  /**
+   * 3.79.6 — the artifact TYPE the router decided for THIS turn, from the
+   * create clause of the user's own message. The application owns the type
+   * (3.79.2): the capability line already tells the model to use it "exactly",
+   * but a model that wrote another valid type was silently honoured — the live
+   * V01 survey, told `freeform_professional`, was stored as `checklist` because
+   * the model wrote `"artifactType":"checklist"` (byte-exact provider capture
+   * in `realSurvey3794.ts`). When present it is authoritative: a create cannot
+   * change the type the app decided from the request.
+   */
+  turnArtifactType?: string;
   /**
    * The project knowledge this turn put in front of the model BEFORE it wrote
    * (3.69.1 — `artifacts/contextBuilder.ts`, injected by `agentController` for
@@ -4217,16 +4229,29 @@ export class ToolExecutor {
           // refused exactly as before. The type the ROUTER decided is stated to
           // the model too (`documentWriteInstruction`); this is the safety net
           // for a model that writes its own word anyway.
+          //
+          // 3.79.6 — and when the router DECIDED a type from the request, that
+          // decision is AUTHORITATIVE. Live: the V01 survey's capability line
+          // said `artifactType: "freeform_professional"` and the model wrote
+          // `"artifactType":"checklist"` anyway (byte-exact provider capture);
+          // the executor honoured the model, so a professional survey was
+          // stored as a checklist. The application owns the type.
+          const caTurnType = resolveArtifactType(String(context?.turnArtifactType ?? ''));
           const caRawType = String(toolCall.args.artifactType ?? 'freeform_professional');
-          const caResolvedType = resolveArtifactType(caRawType);
-          if (!caResolvedType) {
+          const caModelType = resolveArtifactType(caRawType);
+          if (!caTurnType && !caModelType) {
             return {
               content: `"${caRawType}" is not an artifact type. Valid values: ${ARTIFACT_TYPES.join(', ')}. Nothing was changed.`,
               metadata: { notApplied: true },
             };
           }
-          const caType = caResolvedType;
-          if (caRawType.trim().toLowerCase().replace(/[\s-]+/g, '_') !== caType) {
+          const caType = caTurnType ?? (caModelType as ArtifactTypeId);
+          if (caTurnType && caModelType && caModelType !== caTurnType) {
+            appLog(
+              '[Atlas]',
+              `Artifact type "${caModelType}" was overridden by the app-decided "${caTurnType}" (the request decided the type)`
+            );
+          } else if (caRawType.trim().toLowerCase().replace(/[\s-]+/g, '_') !== caType) {
             appLog(
               '[Atlas]',
               `Artifact type "${caRawType}" resolved to "${caType}" (the app's own vocabulary; nothing else changed)`

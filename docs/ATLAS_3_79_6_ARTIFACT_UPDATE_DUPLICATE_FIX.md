@@ -65,6 +65,33 @@ settled a create, the envelope allowed it, and the new title carried "(Rev 02)" 
 revision numbering had nowhere else to live. Two artifacts of the same logical document is
 exactly what the field produced.
 
+## 5b. Root cause D — the artifact TYPE: a downstream mention, and a model override
+
+The canonical V01 survey is stored as type `checklist` ("Gátlisti"), though it is a
+professional existing-conditions survey. Two independent halves, both proven from the
+byte-exact provider capture in `src/renderer/tests/fixtures/realSurvey3794.ts`:
+
+- **The executor honoured the model over the app.** The capability line told the model
+  `artifactType: "freeform_professional"` ("the application decided the type … never invent a
+  type name of your own"), and the model wrote `"artifactType":"checklist"` anyway — the
+  executor accepted it. A resolved valid type trivially replaced the app's decision. **This is
+  what produced the field artifact** (`SURVEY_REQUEST_IS` has no type keyword at all, so the
+  router had decided `freeform_professional`).
+- **The router was first-match-wins over the whole message.** `detectedType` scanned every
+  clause, so a downstream/future deliverable hijacked the type: a survey request ending
+  "… verður hún notuð sem grunnur að framkvæmdaáætlun og gátlista" routed as `execution_plan`,
+  "We will create the checklist later." as `checklist`, and "Create the survey, not the
+  checklist." as `checklist` — none of them the requested survey.
+
+**Fix.** `primaryArtifactType` reads the CREATE clause: the type it names is the requested
+type; a create clause naming a durable document but no type is the professional default
+(`freeform_professional`); two primary types is a multi-document request the one-artifact path
+cannot honour, so the app decides nothing rather than picking by keyword order; only with no
+create clause does a lone type keyword elsewhere decide. Downstream/future clauses — and the
+negated ones `positiveRequestText` already drops — are excluded from every step. The executor
+now treats `context.turnArtifactType` as authoritative: a model's own valid type cannot change
+the type the request decided.
+
 ## 6. Implementation
 
 - **`agentController`** — the named-document preflight now resolves by the TITLE the user
@@ -188,3 +215,30 @@ publications and the visual evidence all survived (`artifact-journey.mjs`, `H-pr
 
 `IMPLEMENTATION` — see the repository log for the 3.79.6 commit (hash reported in the task
 result). Final HEAD: the 3.79.6 commit on `main`.
+
+## Addendum — artifact type selection (root cause D)
+
+- **Why the canonical V01 became `checklist`**: a production defect, two halves. (1) The
+  executor honoured the model's `"artifactType":"checklist"` over the router's
+  `freeform_professional` — proven byte-exact from the captured provider output. (2) The
+  router's `detectedType` was first-match-wins over the whole message, so a downstream/future
+  type mention hijacks the type.
+- **Did 3.79.6 fix it?** Yes, and it did not fix it incidentally before this addendum — the
+  first 3.79.6 commit changed neither the type resolution nor the executor's type handling.
+- **Regressions added** (`src/renderer/tests/artifactTypeSelection3796.test.ts`, 11 cases,
+  **7 of which fail against the first 3.79.6 tree**): IS survey with a future plan+checklist →
+  `freeform_professional`; IS survey with "ekki búa til gátlista" → `freeform_professional`;
+  EN survey + future checklist → `freeform_professional`; EN "Create the survey, not the
+  checklist." → `freeform_professional`; explicit "Búðu til gátlista" / "Create a checklist" →
+  `checklist`; "both a survey and a checklist" not chosen by keyword order →
+  `freeform_professional`; the real survey fixture → `freeform_professional`; the executor
+  override (model `checklist` vs decided `freeform_professional`); the reverse override; the
+  no-decided-type caller honoured; an unknown type refused.
+- **Persisted Artifacts remain untouched.** No reclassification or migration of the live V01
+  rows was performed, and none is included in this change; the persisted `checklist` value
+  stays as field evidence. The fix is proven only against copies, unit fixtures and the live
+  acceptance's disposable-project copy.
+- **Live**: the rebuilt acceptance's new `A-type` assertion is green on every run where the
+  create succeeded — the stored type is the app-decided `execution_plan`, never the model's
+  word. `H-preserve` (the edit addition) remained green on the IS and EN runs.
+
