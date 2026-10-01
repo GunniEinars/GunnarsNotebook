@@ -1487,6 +1487,12 @@ async function scenarioActivityInbox(driver) {
   const missionRows = (await invoke(driver, 'scheduled_intent_list', { projectId: project.id })) || [];
   const mission = missionRows.find((r) => r.missionKind === 'rfi_resolution');
   check(scenario, !!mission, 'the Mission was created for this project');
+  // Every later assertion in this scenario depends on the Mission existing.
+  // A prerequisite failure is reported above and STOPS here: without this the
+  // scenario polls 30s, fails five more dependent checks, then throws
+  // `Cannot read properties of undefined (reading 'id')` on the absent attention
+  // row and buries the one root cause behind a TypeError.
+  if (!mission) return;
 
   // 2. A REAL RFI status change wakes the Mission (semantic event, not a sweep),
   //    which sees the approaching deadline and escalates. No model involved.
@@ -1511,9 +1517,13 @@ async function scenarioActivityInbox(driver) {
   }
   check(scenario, attention.length === 1, `exactly ONE open attention item was recorded (got ${attention.length})`);
   const item = attention[0];
-  check(scenario, !!item && item.eventType === 'mission.needs_attention', 'it is the Mission escalation, classified structurally');
-  check(scenario, !!item && item.projectId === project.id, 'scoped to the correct project');
-  check(scenario, !!item && item.entityId === rfi.id, 'carries the canonical RFI id, not a name');
+  // The attention row is the subject of every remaining assertion (and of the
+  // acknowledge call below). If it is absent, report that one fact and stop —
+  // never dereference `item.id` on undefined.
+  if (!item) return;
+  check(scenario, item.eventType === 'mission.needs_attention', 'it is the Mission escalation, classified structurally');
+  check(scenario, item.projectId === project.id, 'scoped to the correct project');
+  check(scenario, item.entityId === rfi.id, 'carries the canonical RFI id, not a name');
 
   // A second evaluation must not duplicate it.
   await fakeReset();

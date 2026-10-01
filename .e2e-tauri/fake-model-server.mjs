@@ -158,6 +158,30 @@ function isMemorySummariser(body) {
   );
 }
 
+/**
+ * The autonomous Agent's planning cycle (`generatePlan` in planningLayer.ts,
+ * reached through `planViaLocal`/`planViaCloud`) runs on its own timer and on
+ * reactive data-change triggers, so it can fire BETWEEN scripted turns. It is
+ * not a scripted turn, and its prompt carries the loop-only heading
+ * `# Autonomous cycle` in BOTH the local and cloud system prompts.
+ *
+ * 3.79.6: consuming a queued reply for it shifted every later response. That is
+ * the Part 20 release-gate failure verbatim — a background cycle ate the one
+ * queued `create_mission` reply, the `Fylgdu RFI-ASH eftir` turn got the
+ * empty-queue marker, no Mission was created, six assertions failed and the
+ * scenario then crashed on the missing attention row's `id`. It gets a constant
+ * "no action" plan (the documented no-op shape) and does NOT shift the queue.
+ */
+function isAutonomousLoopPlan(body) {
+  const messages = Array.isArray(body?.messages) ? body.messages : [];
+  return messages.some(
+    (m) =>
+      m?.role === 'system' &&
+      typeof m.content === 'string' &&
+      m.content.includes('# Autonomous cycle'),
+  );
+}
+
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
@@ -202,6 +226,13 @@ const server = createServer(async (req, res) => {
         const constant = '- Working on: e2e run\n- Key facts: none\n- Decisions made: none\n- Open items: none';
         if (body.stream) return streamCompletion(res, constant);
         return nonStreamCompletion(res, constant);
+      }
+
+      if (isAutonomousLoopPlan(body)) {
+        console.log('[fake-model-server] autonomous loop planning answered without consuming the queue');
+        const noAction = '{"action":"none","reasoning":"e2e harness: background cycle answered out of band"}';
+        if (body.stream) return streamCompletion(res, noAction);
+        return nonStreamCompletion(res, noAction);
       }
 
       const next = responseQueue.shift();
