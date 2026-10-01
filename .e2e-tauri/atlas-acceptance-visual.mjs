@@ -30,6 +30,7 @@ const require = createRequire(import.meta.url);
 const seleniumPkg = require('selenium-webdriver');
 const { By, until, Key } = seleniumPkg;
 import { openTauriSession } from './lib/tauri-session.mjs';
+import { waitForChatStart } from './lib/chat-readiness.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
@@ -231,7 +232,7 @@ async function sendChatMessage(driver, text, { timeoutMs = 600000 } = {}) {
   await ta.sendKeys(text);
   const t0 = Date.now();
   await ta.sendKeys(Key.ENTER);
-  await driver.wait(async () => (await ta.getAttribute('disabled')) !== null, 8000, 'chat did not start');
+  await waitForChatStart(driver, ta, { timeoutMs: 8000 });
   await driver.wait(async () => (await ta.getAttribute('disabled')) === null, timeoutMs, 'chat turn did not finish');
   return Date.now() - t0;
 }

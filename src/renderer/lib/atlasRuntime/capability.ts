@@ -414,6 +414,30 @@ function stripQuotedWriteSpeech(text: string): string {
   return out;
 }
 
+/**
+ * The same text with verb-less quoted spans (NAMES) blanked out.
+ *
+ * `stripQuotedWriteSpeech` removes a quoted span that CARRIES a command; this is
+ * its complement. A quoted span with no create/edit/publish verb is a NAME — the
+ * task title in `Mark "E2E-NAME — Úttekt" as done in <project>`, a row label —
+ * not a request for a document. Reading a durable noun out of it made that whole
+ * turn an `edit_artifact` and the write envelope then refused the task update
+ * (3.79.6 incident: "Úttekt" inside a quoted ROW NAME claimed the turn for the
+ * artifact register). Capability routing reads durable nouns from the text
+ * WITHOUT its quoted names; a genuine document edit names the document as the
+ * object of the verb ("Uppfærðu framkvæmdaáætlunina"), not inside quotes.
+ */
+function withoutQuotedNames(text: string): string {
+  const carriesCommand = (span: string) =>
+    any(PUBLISH_STRONG, span) ||
+    any(PUBLISH_WEAK, span) ||
+    any(CREATE_WORK_PRODUCT_PATTERNS, span) ||
+    any(EDIT_WORK_PRODUCT_PATTERNS, span);
+  return text
+    .replace(/"[^"\n]{0,240}"/g, (span) => (carriesCommand(span) ? span : ' '))
+    .replace(/„[^“\n]{0,240}“/g, (span) => (carriesCommand(span) ? span : ' '));
+}
+
 /** Review/intake language: messy material that must be understood first. */
 const REVIEW_PATTERNS: RegExp[] = [
   /(?<!\p{L})(?:farðu\s+yfir|yfirferð|greindu|taktu\s+saman\s+úr|hvað\s+skiptir\s+máli)(?!\p{L})/iu,
@@ -821,6 +845,11 @@ function routeCapabilityCore(
   // the clause boundaries survive.
   const artifactType = primaryArtifactType(text);
   const durableNoun = artifactType !== undefined || any(DURABLE_NOUN_PATTERNS, authorityText);
+  // A durable noun that survives ONLY inside a quoted NAME (a row title, not the
+  // object of the verb) is not a document request — see `withoutQuotedNames`.
+  const durableNounOutsideNames =
+    detectedType(withoutQuotedNames(text)) !== undefined ||
+    any(DURABLE_NOUN_PATTERNS, withoutQuotedNames(authorityText));
   const hasOpenArtifact = typeof surface.artifactId === 'string' && surface.artifactId.length > 0;
   const publish = isPublishRequest(text, hasOpenArtifact);
   const createVerb = any(CREATE_WORK_PRODUCT_PATTERNS, authorityText);
@@ -903,8 +932,17 @@ function routeCapabilityCore(
       );
     }
     // "Update the execution plan with the new demolition sequence" — editing a
-    // product that already exists.
-    if (editVerb && !createVerb) {
+    // product that already exists. A durable noun that survives ONLY inside a
+    // quoted NAME (a row title, not the object of the verb) does not make this a
+    // document turn: `Mark "… Úttekt" as done in <project>` changes a task, and
+    // treating it as a document edit made the write envelope refuse the task
+    // update. The document route is earned by an open document, a named/structural
+    // reference, or a durable noun OUTSIDE quoted names.
+    if (
+      editVerb &&
+      !createVerb &&
+      (hasOpenArtifact || namedArtifact || structure || durableNounOutsideNames)
+    ) {
       return decision(
         'edit_artifact',
         hasOpenArtifact ? 'high' : 'medium',
@@ -922,7 +960,13 @@ function routeCapabilityCore(
         }
       );
     }
-    if (createVerb || intent.verb === 'write' || intent.verb === 'analyze') {
+    // A durable noun used ONLY as a quoted name does not authorise a create
+    // either; a genuine create (`createVerb`) or an OPEN document does. Otherwise
+    // the register-less write falls through to the canonical default below.
+    if (
+      (createVerb || intent.verb === 'write' || intent.verb === 'analyze') &&
+      (createVerb || hasOpenArtifact || durableNounOutsideNames)
+    ) {
       const type = artifactType ?? 'freeform_professional';
       return decision(
         'create_artifact',
@@ -1004,7 +1048,13 @@ function routeCapabilityCore(
   }
 
   // ── Canonical record writes ─────────────────────────────────────────────
-  if (intent.verb === 'write' && intent.registers.size > 0) {
+  //
+  // A write that reached here named no document and no register: it is still a
+  // project change, and it must not fall through to an ANSWER (whose envelope
+  // would not authorise the row write the model chose). The classifier's
+  // writeKind decides create vs update; an unnarrowed write is treated as a
+  // create, matching the previous register-known branch.
+  if (intent.verb === 'write') {
     if (intent.writeKind === 'create') {
       return decision('create_canonical_records', 'high', 'the request creates canonical project records');
     }

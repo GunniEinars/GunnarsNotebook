@@ -37,6 +37,7 @@ import seleniumPkg from 'selenium-webdriver';
 import JSZip from 'jszip';
 import { neutraliseOutbound } from './neutralise-outbound.mjs';
 import { openTauriSession } from './lib/tauri-session.mjs';
+import { waitForChatStart } from './lib/chat-readiness.mjs';
 
 const { By, until, Key } = seleniumPkg;
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -296,7 +297,7 @@ async function send(driver, textarea, text) {
     setter.call(t, arguments[1]); t.dispatchEvent(new Event('input', { bubbles: true }));`, textarea, text);
   const t0 = Date.now();
   await textarea.sendKeys(Key.ENTER);
-  await driver.wait(async () => (await textarea.getAttribute('disabled')) !== null, 10000, 'the turn did not start');
+  await waitForChatStart(driver, textarea, { timeoutMs: 10000, message: 'the turn did not start' });
   await driver.wait(async () => (await textarea.getAttribute('disabled')) === null, TURN_MS, 'the turn did not finish');
   await sleep(800);
   return Date.now() - t0;

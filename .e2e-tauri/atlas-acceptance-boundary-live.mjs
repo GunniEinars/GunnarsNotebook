@@ -31,6 +31,7 @@ import { DatabaseSync } from 'node:sqlite';
 import seleniumPkg from 'selenium-webdriver';
 import { neutraliseOutbound } from './neutralise-outbound.mjs';
 import { openTauriSession } from './lib/tauri-session.mjs';
+import { waitForChatStart } from './lib/chat-readiness.mjs';
 
 const { By, until, Key } = seleniumPkg;
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -164,7 +165,7 @@ async function chat(driver, text, timeoutMs = 300000) {
   await ta.sendKeys(text);
   const t0 = Date.now();
   await ta.sendKeys(Key.ENTER);
-  await driver.wait(async () => (await ta.getAttribute('disabled')) !== null, 5000, 'chat did not start');
+  await waitForChatStart(driver, ta, { timeoutMs: 5000 });
   await driver.wait(async () => (await ta.getAttribute('disabled')) === null, timeoutMs, 'chat turn did not finish');
   return Date.now() - t0;
 }

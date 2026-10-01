@@ -35,6 +35,7 @@ import { dirname, join } from 'node:path';
 import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
 import { openTauriSession } from './lib/tauri-session.mjs';
+import { waitForChatStart } from './lib/chat-readiness.mjs';
 
 const { By, until, Key } = seleniumPkg;
 
@@ -101,8 +102,7 @@ async function openChatAndSend(driver, text) {
   await textarea.sendKeys(Key.DELETE);
   await textarea.sendKeys(text);
   await textarea.sendKeys(Key.ENTER);
-  await driver.wait(async () => (await textarea.getAttribute('disabled')) !== null, 5000,
-    'chat did not start');
+  await waitForChatStart(driver, textarea, { timeoutMs: 5000 });
   await driver.wait(async () => (await textarea.getAttribute('disabled')) === null, 45000,
     'chat turn did not finish');
 }

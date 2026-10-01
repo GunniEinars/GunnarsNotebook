@@ -34,6 +34,7 @@ import {
   waitForQuiescence,
 } from '../../../.e2e-tauri/lib/process-lifecycle.mjs';
 import { openTauriSession } from '../../../.e2e-tauri/lib/tauri-session.mjs';
+import { waitForChatStart } from '../../../.e2e-tauri/lib/chat-readiness.mjs';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -370,6 +371,72 @@ describe('canonical harness lifecycle contract (3.79.6 consolidation)', () => {
     }
   });
 
+  // The intermittent "chat did not start" (artifact-journey) was a harness
+  // observing the TRANSIENT `disabled` attribute to prove a turn had STARTED: a
+  // fast turn sets and clears it between two polls. The GLOBAL chat
+  // (ChatInterface) clears its input and sets `loading` in the SAME React
+  // commit, so an emptied input is a durable acceptance signal — every
+  // global-chat canonical harness now uses lib/chat-readiness.mjs.
+  //
+  // NOT migrated, deliberately: the NOTEBOOK chat input (EnhancedChatPanel)
+  // derives `loading` from the STORE (`isStreaming`), which turns true AFTER the
+  // synchronous `setInput('')` — so the input-clear signal is unsafe there. The
+  // four acceptance harnesses that drive it keep their original observation
+  // wait, as does artifact-journey's Notebook panel. They are recorded here so
+  // the set cannot grow silently.
+  const TRANSIENT_START_WAIT_BASELINE = [
+    // Notebook-input harnesses (store-driven loading; input-clear is not safe).
+    'artifact-journey.mjs', // its global chat() uses the helper; this is the nbInput line
+    'atlas-acceptance-artifacts.mjs',
+    'atlas-acceptance-survey-3792.mjs',
+    'atlas-acceptance-visual-survey.mjs',
+    'atlas-repro-visual-survey.mjs',
+    // Developer / one-off harnesses still on the old lifecycle.
+    'atlas-cloud-certify.mjs',
+    'atlas-fallback-hybrid.mjs',
+    'atlas-final-certify.mjs',
+    'attachment-journey.mjs',
+    'claim-boundary.mjs',
+    'evidence-boundary-siblings.mjs',
+    'evidence-boundary.mjs',
+    'evidence-live-acceptance.mjs',
+    'evidence-selection.mjs',
+    'gate-b-local-qwen.mjs',
+    'visual-journey.mjs',
+    'visual-survey-defect.mjs',
+  ];
+  const transientStartWait = (src: string) => /getAttribute\('disabled'\)\)\s*!==\s*null/.test(src);
+
+  // The canonical harnesses that drive the GLOBAL chat and therefore must use the
+  // durable readiness wait. (smoke / settings-model-picker / perf-large-project /
+  // cloud-seam-regression / routine-skill never send chat; the Notebook-input
+  // harnesses are listed in the baseline above.)
+  const GLOBAL_CHAT_CANONICAL = [
+    'artifact-journey.mjs',
+    'atlas-e2e.mjs',
+    'atlas-acceptance-attachment.mjs',
+    'atlas-acceptance-boundary-live.mjs',
+    'atlas-acceptance-mailbox.mjs',
+    'atlas-acceptance-semantics.mjs',
+    'atlas-acceptance-visual.mjs',
+    'day-in-the-life.mjs',
+    'lifecycle-ui.mjs',
+  ];
+
+  it('every global-chat canonical harness uses the durable readiness wait', () => {
+    for (const name of GLOBAL_CHAT_CANONICAL) {
+      const src = readHarness(name);
+      expect(src, `${name} must import the readiness helper`).toContain("from './lib/chat-readiness.mjs'");
+      expect(src, `${name} must use waitForChatStart`).toContain('waitForChatStart(');
+    }
+  });
+
+  it('the set of files still using a transient chat-start wait is exactly the recorded baseline', () => {
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.mjs'));
+    const users = files.filter((f) => transientStartWait(readHarness(f))).sort();
+    expect(users).toEqual([...TRANSIENT_START_WAIT_BASELINE].sort());
+  });
+
   it('openTauriSession refuses to start while another harness holds the shared profile lock', async () => {
     fs.rmSync(ACCEPTANCE_LOCK_PATH, { force: true });
     const held = acquireSuiteLock(ACCEPTANCE_LOCK_PATH, { owner: 'test' });
@@ -382,6 +449,44 @@ describe('canonical harness lifecycle contract (3.79.6 consolidation)', () => {
       held.release();
       fs.rmSync(ACCEPTANCE_LOCK_PATH, { force: true });
     }
+  });
+});
+
+describe('deterministic chat-start readiness (lib/chat-readiness.mjs)', () => {
+  // A driver whose textarea state changes per poll, exactly the shape the real
+  // WebView2 exposes: `value` and `disabled` sampled together.
+  const makeDriver = (states: Array<{ value: string; disabled: boolean }>) => {
+    let i = 0;
+    return {
+      calls: () => i,
+      executeScript: async () => states[Math.min(i++, states.length - 1)],
+    };
+  };
+
+  it('resolves when the input clears even though `disabled` is NEVER observed — the trace the old wait timed out on', async () => {
+    // The exact intermittent failure: the turn starts AND finishes between two
+    // polls, so `disabled` is never seen true. The old predicate (disabled-only)
+    // cannot resolve this trace; the durable input-clear does.
+    const driver = makeDriver([
+      { value: 'Mark it done', disabled: false },
+      { value: '', disabled: false },
+    ]);
+    await expect(waitForChatStart(driver, {}, { timeoutMs: 500, pollMs: 5 })).resolves.toBeUndefined();
+  });
+
+  it('still resolves when `loading` IS observed (the old signal is kept, not replaced)', async () => {
+    const driver = makeDriver([
+      { value: 'text', disabled: false },
+      { value: 'text', disabled: true },
+    ]);
+    await expect(waitForChatStart(driver, {}, { timeoutMs: 500, pollMs: 5 })).resolves.toBeUndefined();
+  });
+
+  it('still fails loudly when a turn never starts (non-empty box, loading never set)', async () => {
+    const driver = makeDriver([{ value: 'text', disabled: false }]);
+    await expect(
+      waitForChatStart(driver, {}, { timeoutMs: 60, pollMs: 5, message: 'chat did not start' }),
+    ).rejects.toThrow('chat did not start');
   });
 });
 

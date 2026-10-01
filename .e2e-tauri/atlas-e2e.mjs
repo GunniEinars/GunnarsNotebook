@@ -40,6 +40,7 @@ import { dirname, join } from 'node:path';
 import os from 'node:os';
 import seleniumPkg from 'selenium-webdriver';
 import { openTauriSession } from './lib/tauri-session.mjs';
+import { waitForChatStart } from './lib/chat-readiness.mjs';
 
 const { By, until, Key } = seleniumPkg;
 
@@ -169,10 +170,12 @@ async function sendChatMessage(driver, text, { timeoutMs = 30000 } = {}) {
   await textarea.sendKeys(text);
   await textarea.sendKeys(Key.ENTER);
 
-  // handleSend() sets loading=true synchronously and disables the textarea;
-  // it clears again only after the full stream + follow-up loop finish.
-  await driver.wait(async () => (await textarea.getAttribute('disabled')) !== null, 5000,
-    'chat did not appear to start (textarea never disabled)');
+  // handleSend() sets loading=true and clears the input in the SAME React
+  // update; it re-enables only after the full stream + follow-up loop finish.
+  // The input-clear is durable, the `disabled` attribute is transient — see
+  // lib/chat-readiness.mjs for the intermittent "chat did not start" this fixes.
+  await waitForChatStart(driver, textarea, { timeoutMs: 5000,
+    message: 'chat did not appear to start (textarea never disabled)' });
   await driver.wait(async () => (await textarea.getAttribute('disabled')) === null, timeoutMs,
     'chat turn did not finish within the timeout');
 }
