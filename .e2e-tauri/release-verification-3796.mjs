@@ -22,11 +22,13 @@ import {
 import {
   AI_SETTINGS_LS_KEY,
   PREFLIGHT_FAILURE_MARKER,
+  QUIET_MODE_TOGGLE_KEYS,
   REQUIRED_GEMINI_MODEL,
   evaluateGeminiDirectPreflight,
+  evaluateQuietMode,
   prepareGeminiDirectSession,
   readProviderState,
-  restoreProviderPreferences,
+  restoreAndVerifyProviderPreferences,
   runPreflightGatedAttempt,
   snapshotProviderPreferences,
 } from './lib/provider-preflight.mjs';
@@ -204,8 +206,12 @@ async function runAttempt(session, n, { prompt, useNotebook = false, openArtifac
   const workDb = session.workDb;
 
   // The product turn is only reached through the preflight gate; `evidence`
-  // proves it and is printed with the result so the run names its provider.
+  // proves it and is printed with the result so the run names its provider and
+  // its quiet-mode state.
   console.log(`${TAG} Attempt ${n} on ${evidence.effectiveProvider} (aiProvider=${evidence.aiProvider}, cloudProvider=${evidence.cloudProvider}, model=${evidence.geminiModel})`);
+  if (evidence.quietMode) {
+    console.log(`${TAG} Attempt ${n} quiet mode: ${QUIET_MODE_TOGGLE_KEYS.map((k) => `${k}=${evidence.quietMode[k]}`).join(', ')}`);
+  }
 
   // Baseline: verify V01 state before the turn (re-asserted defensively; the
   // authoritative baseline check ran in the preflight phase).
@@ -471,10 +477,18 @@ async function main() {
         // Always restore — including when the snapshot is absent (null/undefined
         // means the key did not exist, so restoring removes the key the preflight
         // just created). A `snapshot !== null` guard would leak the test selection
-        // into the user's shared profile.
+        // into the user's shared profile. `restoreAndVerifyProviderPreferences`
+        // restores AND reads back, so the user's original provider AND quiet-mode
+        // toggle values are proven back in place (true→true, false→false,
+        // absent→absent) before the session is torn down.
         if (providerSnapshotCaptured) {
-          try { await restoreProviderPreferences(session.driver, providerSnapshot); }
-          catch (e) { console.error(`${TAG} provider preference restore failed: ${e.message}`); }
+          try {
+            await restoreAndVerifyProviderPreferences(session.driver, providerSnapshot);
+            console.log(`${TAG} user provider + quiet-mode preferences restored and read-back verified`);
+          } catch (e) {
+            console.error(`${TAG} provider preference restore failed: ${e.message}`);
+            infrastructureFailures.push({ attempt: att.n, failures: [`preference restore: ${e.message}`] });
+          }
         }
         await endSession(session);
       }
@@ -566,13 +580,15 @@ async function runProviderPreflightOnly(masterDb) {
 
     const prepared = await preflightProviderAndBaseline(session.driver);
     const verdict = evaluateGeminiDirectPreflight(prepared);
+    const quiet = evaluateQuietMode(prepared);
     for (const [k, v] of Object.entries(verdict.evidence)) console.log(`${TAG} [preflight] ${k} = ${v}`);
+    console.log(`${TAG} [preflight] quiet mode: ${QUIET_MODE_TOGGLE_KEYS.map((k) => `${k}=${quiet.evidence[k]}`).join(', ')}`);
 
-    if (!verdict.ok) {
+    if (!verdict.ok || !quiet.ok) {
       console.error(`${TAG} ⛔ ${PREFLIGHT_FAILURE_MARKER}`);
-      for (const f of verdict.failures) console.error(`${TAG}    ${f}`);
+      for (const f of [...verdict.failures, ...quiet.failures]) console.error(`${TAG}    ${f}`);
     } else {
-      console.log(`${TAG} ✅ effective provider = ${verdict.evidence.effectiveProvider} (expected ${REQUIRED_GEMINI_MODEL}); stale local state did NOT survive`);
+      console.log(`${TAG} ✅ effective provider = ${verdict.evidence.effectiveProvider} (expected ${REQUIRED_GEMINI_MODEL}); stale local state did NOT survive; background automation OFF`);
       ok = true;
     }
   } catch (e) {
@@ -580,17 +596,23 @@ async function runProviderPreflightOnly(masterDb) {
   } finally {
     if (session) {
       // Always restore — a null/undefined snapshot means the key was absent, so
-      // restoring removes the key the preflight created. Read it back to PROVE it.
+      // restoring removes the key the preflight created. The shared helper reads
+      // it back to PROVE the provider AND quiet-mode toggle values are back.
       try {
-        await restoreProviderPreferences(session.driver, snapshot);
-        const restored = await snapshotProviderPreferences(session.driver);
+        await restoreAndVerifyProviderPreferences(session.driver, snapshot);
         const norm = (v) => (v === null || v === undefined ? null : v);
-        if (norm(restored) !== norm(snapshot)) throw new Error('provider preference read-back does not match the snapshot');
-        let origin = { aiProvider: '(absent)', cloudProvider: '(absent)' };
+        let origin = { aiProvider: '(absent)', cloudProvider: '(absent)', quiet: '(all absent)' };
         if (norm(snapshot) !== null) {
-          try { const st = JSON.parse(snapshot).state || {}; origin = { aiProvider: st.aiProvider, cloudProvider: st.cloudProvider }; } catch { /* keep placeholders */ }
+          try {
+            const st = JSON.parse(snapshot).state || {};
+            origin = {
+              aiProvider: st.aiProvider,
+              cloudProvider: st.cloudProvider,
+              quiet: QUIET_MODE_TOGGLE_KEYS.map((k) => `${k}=${st[k] === undefined ? '(absent)' : st[k]}`).join(', '),
+            };
+          } catch { /* keep placeholders */ }
         }
-        console.log(`${TAG} [preflight] user provider preference restored and verified (aiProvider=${origin.aiProvider}, cloudProvider=${origin.cloudProvider})`);
+        console.log(`${TAG} [preflight] user provider + quiet-mode preferences restored and read-back verified (aiProvider=${origin.aiProvider}, cloudProvider=${origin.cloudProvider}; ${origin.quiet})`);
       } catch (e) { console.error(`${TAG} [preflight] restore failed: ${e.message}`); ok = false; }
       await endSession(session);
     }

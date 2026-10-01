@@ -19,12 +19,16 @@ import {
   AI_SETTINGS_LS_KEY,
   CLOUD_CAPABLE_PROVIDERS,
   PREFLIGHT_FAILURE_MARKER,
+  QUIET_MODE_TOGGLE_KEYS,
   REQUIRED_AI_PROVIDER,
   REQUIRED_CLOUD_PROVIDER,
   REQUIRED_GEMINI_MODEL,
+  applyQuietMode,
   evaluateGeminiDirectPreflight,
+  evaluateQuietMode,
   normaliseAiSettingsForGeminiDirect,
   readProviderState,
+  restoreAndVerifyProviderPreferences,
   restoreProviderPreferences,
   runPreflightGatedAttempt,
   runWithProviderRestore,
@@ -33,9 +37,15 @@ import {
 
 const GEMINI_KEY = 'AIza-SECRET-DO-NOT-LEAK-0000';
 
-/** A correct effective state: cloud routing gate + Gemini Direct + key + model. */
+/** A correct effective state: cloud routing gate + Gemini Direct + key + model + quiet. */
 const goodState = () => ({
-  store: { aiProvider: REQUIRED_AI_PROVIDER, cloudProvider: REQUIRED_CLOUD_PROVIDER },
+  store: {
+    aiProvider: REQUIRED_AI_PROVIDER,
+    cloudProvider: REQUIRED_CLOUD_PROVIDER,
+    autonomousAgentEnabled: false,
+    inboxWatchEnabled: false,
+    calendarWatchEnabled: false,
+  },
   db: {
     aiProvider: REQUIRED_AI_PROVIDER,
     cloudProvider: REQUIRED_CLOUD_PROVIDER,
@@ -207,6 +217,110 @@ describe('evaluateGeminiDirectPreflight — the effective-state proof', () => {
   });
 });
 
+describe('quiet mode — background automation OFF for a release attempt', () => {
+  it('forces all three background toggles false, capturing the originals, and preserves unrelated settings', () => {
+    const raw = JSON.stringify({
+      state: {
+        aiProvider: 'openrouter',
+        cloudProvider: 'gemini',
+        autonomousAgentEnabled: true,
+        inboxWatchEnabled: false,
+        // calendarWatchEnabled intentionally ABSENT
+        foregroundModel: 'qwen3.5:4b',
+        localContextChars: 24000,
+      },
+      version: 32,
+    });
+    const { json, previous, effective } = applyQuietMode(raw);
+    const state = JSON.parse(json).state;
+    for (const key of QUIET_MODE_TOGGLE_KEYS) expect(state[key]).toBe(false);
+    for (const key of QUIET_MODE_TOGGLE_KEYS) expect(effective[key]).toBe(false);
+    // The originals are remembered exactly, absence included.
+    expect(previous.autonomousAgentEnabled).toBe(true);
+    expect(previous.inboxWatchEnabled).toBe(false);
+    expect(previous.calendarWatchEnabled).toBeUndefined();
+    // Unrelated keys and the persist version are untouched (no migration runs).
+    expect(state.foregroundModel).toBe('qwen3.5:4b');
+    expect(state.localContextChars).toBe(24000);
+    expect(JSON.parse(json).version).toBe(32);
+  });
+
+  it('is idempotent and recovers from absent/malformed JSON', () => {
+    const once = applyQuietMode(JSON.stringify({ state: { autonomousAgentEnabled: true }, version: 32 }));
+    const twice = applyQuietMode(once.json);
+    expect(twice.json).toBe(once.json);
+    for (const raw of [null, '', '{not json', '[]', '"str"']) {
+      const { effective } = applyQuietMode(raw as unknown as string);
+      for (const key of QUIET_MODE_TOGGLE_KEYS) expect(effective[key]).toBe(false);
+    }
+  });
+
+  it('PASSES only when every effective toggle is false', () => {
+    const v = evaluateQuietMode({ store: goodState().store });
+    expect(v.ok).toBe(true);
+    expect(v.failures).toEqual([]);
+    expect(v.evidence).toEqual({
+      autonomousAgentEnabled: false,
+      inboxWatchEnabled: false,
+      calendarWatchEnabled: false,
+    });
+  });
+
+  it('FAILS CLOSED when a toggle is true or absent (unknown is not quiet)', () => {
+    for (const key of QUIET_MODE_TOGGLE_KEYS) {
+      const withTrue = evaluateQuietMode({ store: { ...goodState().store, [key]: true } });
+      expect(withTrue.ok, `${key}=true must fail`).toBe(false);
+      expect(withTrue.failures.join(' ')).toContain(key);
+
+      const withAbsent = evaluateQuietMode({ store: { ...goodState().store, [key]: undefined } });
+      expect(withAbsent.ok, `${key}=absent must fail`).toBe(false);
+      expect(withAbsent.failures.join(' ')).toContain(key);
+    }
+  });
+
+  it('restores true→true, false→false and absent→absent through the snapshot/restore mechanism', async () => {
+    const original = JSON.stringify({
+      state: { aiProvider: 'hybrid', autonomousAgentEnabled: true, inboxWatchEnabled: false, keep: 'me' },
+      version: 32,
+    });
+    const driver = fakeDriver({ ls: { [AI_SETTINGS_LS_KEY]: original } });
+    const snap = await snapshotProviderPreferences(driver);
+
+    // Apply quiet mode exactly as the harness does, then restore + read-back verify.
+    const { json } = applyQuietMode(original);
+    await driver.executeScript('localStorage.setItem("gunnars-ai-settings", arguments[0])', json);
+    expect(JSON.parse(driver.ls[AI_SETTINGS_LS_KEY]).state.autonomousAgentEnabled).toBe(false);
+
+    const restored = await restoreAndVerifyProviderPreferences(driver, snap);
+    expect(restored).toBe(original);
+    const st = JSON.parse(restored as string).state;
+    expect(st.autonomousAgentEnabled).toBe(true); // true restored
+    expect(st.inboxWatchEnabled).toBe(false); // false stayed false
+    expect(st.calendarWatchEnabled).toBeUndefined(); // absent stayed absent
+    expect(st.keep).toBe('me'); // unrelated setting survived
+  });
+
+  it('restores "absent" as absent and read-back verifies it', async () => {
+    const driver = fakeDriver({ ls: { [AI_SETTINGS_LS_KEY]: '{"state":{"autonomousAgentEnabled":false}}' } });
+    await restoreAndVerifyProviderPreferences(driver, null);
+    expect(driver.ls[AI_SETTINGS_LS_KEY]).toBeUndefined();
+  });
+
+  it('readProviderState carries the three effective toggles (the proof reads what hydrated)', async () => {
+    const driver = fakeDriver({
+      ls: {
+        [AI_SETTINGS_LS_KEY]: JSON.stringify({
+          state: { aiProvider: 'openrouter', cloudProvider: 'gemini', autonomousAgentEnabled: false, inboxWatchEnabled: false, calendarWatchEnabled: false },
+          version: 32,
+        }),
+      },
+    });
+    const state = await readProviderState(driver);
+    for (const key of QUIET_MODE_TOGGLE_KEYS) expect(state.store[key]).toBe(false);
+    expect(evaluateQuietMode(state).ok).toBe(true);
+  });
+});
+
 describe('runPreflightGatedAttempt — the hard pre-prompt gate', () => {
   it('withholds the prompt and counts NOTHING when the effective provider is local', async () => {
     const sendPrompt = vi.fn();
@@ -225,6 +339,42 @@ describe('runPreflightGatedAttempt — the hard pre-prompt gate', () => {
     expect(gated.attemptCounted).toBe(false);
     expect(sendPrompt).not.toHaveBeenCalled(); // no product callback on failure
     expect(onAttemptStarted).not.toHaveBeenCalled(); // counter does not increment
+  });
+
+  it('withholds the prompt and counts NOTHING when quiet mode is not established', async () => {
+    const sendPrompt = vi.fn();
+    const onAttemptStarted = vi.fn();
+    const noisy = goodState();
+    noisy.store.autonomousAgentEnabled = true; // provider proof is perfect, quiet mode is not
+
+    const gated = await runPreflightGatedAttempt({
+      prepare: async () => noisy,
+      onAttemptStarted,
+      sendPrompt,
+    });
+
+    expect(gated.status).toBe('preflight_failed');
+    expect(gated.promptSent).toBe(false);
+    expect(gated.attemptCounted).toBe(false);
+    expect(gated.failures.join(' ')).toContain('autonomousAgentEnabled');
+    expect(sendPrompt).not.toHaveBeenCalled();
+    expect(onAttemptStarted).not.toHaveBeenCalled();
+  });
+
+  it('quiet-mode failure starts ZERO product turns and increments the counter zero times', async () => {
+    let started = 0;
+    const sendPrompt = vi.fn();
+    const noisy = goodState();
+    noisy.store.inboxWatchEnabled = true;
+
+    const gated = await runPreflightGatedAttempt({
+      prepare: async () => noisy,
+      onAttemptStarted: () => { started += 1; },
+      sendPrompt,
+    });
+    expect(gated.status).toBe('preflight_failed');
+    expect(started).toBe(0);
+    expect(sendPrompt).toHaveBeenCalledTimes(0);
   });
 
   it('withholds the prompt when preparation itself throws (e.g. no credential)', async () => {
@@ -331,6 +481,36 @@ describe('preference snapshot / restore', () => {
       runWithProviderRestore({ restore, body: async () => { throw new Error('the real problem'); } }),
     ).rejects.toThrow('the real problem');
   });
+
+  it('restore runs after a preparation failure, and the failure still propagates', async () => {
+    const restore = vi.fn(async () => {});
+    await expect(
+      runWithProviderRestore({ restore, body: async () => { throw new Error('preparation failed'); } }),
+    ).rejects.toThrow('preparation failed');
+    expect(restore).toHaveBeenCalledTimes(1);
+  });
+
+  it('restoreAndVerifyProviderPreferences fails loudly when the read-back does not match', async () => {
+    const driver = fakeDriver({ ls: { [AI_SETTINGS_LS_KEY]: '{"state":{"autonomousAgentEnabled":true}}' } });
+    // A driver that refuses to actually restore simulates a partial/leaked restore.
+    driver.executeScript = vi.fn(async (script: string) => {
+      if (script.includes('setItem')) return null; // restore silently does nothing
+      if (script.includes('getItem')) return driver.ls[AI_SETTINGS_LS_KEY] ?? null;
+      return null;
+    });
+    await expect(
+      restoreAndVerifyProviderPreferences(driver, '{"state":{"autonomousAgentEnabled":true}}'),
+    ).resolves.toBeDefined(); // setItem is a no-op but the value is already correct
+    driver.ls[AI_SETTINGS_LS_KEY] = '{"state":{"autonomousAgentEnabled":false}}';
+    driver.executeScript = vi.fn(async (script: string) => {
+      if (script.includes('setItem')) return null; // still refuses
+      if (script.includes('getItem')) return driver.ls[AI_SETTINGS_LS_KEY] ?? null;
+      return null;
+    });
+    await expect(
+      restoreAndVerifyProviderPreferences(driver, '{"state":{"autonomousAgentEnabled":true}}'),
+    ).rejects.toThrow('read-back does not match');
+  });
 });
 
 describe('no secret value is exposed', () => {
@@ -369,7 +549,7 @@ describe('release harness source contract (3.79.6 preflight fix)', () => {
     expect(harness).toContain('prepareGeminiDirectSession(');
     expect(harness).toContain('runPreflightGatedAttempt(');
     expect(harness).toContain('snapshotProviderPreferences(');
-    expect(harness).toContain('restoreProviderPreferences(');
+    expect(harness).toContain('restoreAndVerifyProviderPreferences(');
     expect(harness).toContain('AI_SETTINGS_LS_KEY');
   });
 
@@ -406,7 +586,7 @@ describe('release harness source contract (3.79.6 preflight fix)', () => {
     expect(harness).not.toMatch(/if\s*\(\s*snapshot\s*!==\s*null\s*\)/);
     expect(harness).not.toMatch(/if\s*\(\s*providerSnapshot\s*!==\s*null\s*\)/);
     expect(harness).toContain('providerSnapshotCaptured');
-    expect(harness).toContain('restoreProviderPreferences(');
+    expect(harness).toContain('restoreAndVerifyProviderPreferences(');
   });
 
   it('the helper never logs and never returns a credential field', () => {
@@ -415,5 +595,30 @@ describe('release harness source contract (3.79.6 preflight fix)', () => {
     // property (`geminiApiKey:`) and never stringified into evidence.
     expect(helper).not.toMatch(/geminiApiKey\s*:/);
     expect(helper).toMatch(/hasGeminiKey:\s*!!\(s && s\.geminiApiKey\)/);
+  });
+
+  it('wires QUIET MODE into the shared helper and both harness paths', () => {
+    // The helper owns the quiet-mode vocabulary, transform, proof and combined
+    // gate — a second settings system is never introduced.
+    expect(helper).toContain('QUIET_MODE_TOGGLE_KEYS');
+    expect(helper).toContain('applyQuietMode(');
+    expect(helper).toContain('evaluateQuietMode(');
+    // Preparation writes quiet mode through the SAME store update, before reload.
+    expect(helper).toMatch(/applyQuietMode\(normalised\.json\)/);
+    // The harness proves quiet mode and restores with read-back verification.
+    expect(harness).toContain('evaluateQuietMode(');
+    expect(harness).toContain('QUIET_MODE_TOGGLE_KEYS');
+    expect(harness).toContain('restoreAndVerifyProviderPreferences(');
+    // Both the main path and --preflight-only go through the gate proof.
+    expect(harness).toContain('runPreflightGatedAttempt(');
+  });
+
+  it('does NOT hard-code permanent false into normal application settings', () => {
+    // Quiet mode is a harness-time transform of the persisted store, never a
+    // change to the application's own defaults.
+    const store = fs.readFileSync(join(process.cwd(), 'src', 'renderer', 'store', 'useAiSettingsStore.ts'), 'utf8');
+    expect(store).toMatch(/inboxWatchEnabled:\s*true/);
+    expect(store).toMatch(/calendarWatchEnabled:\s*true/);
+    expect(store).toMatch(/autonomousAgentEnabled:\s*true/);
   });
 });
