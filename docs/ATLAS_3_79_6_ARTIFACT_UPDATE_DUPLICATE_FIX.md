@@ -1,5 +1,9 @@
 # ATLAS 3.79.6 — the explicit "update THIS work product" that executed nothing, and the duplicate V01 it produced
 
+> **HISTORICAL (fix log).** Records the `f4352a6` edit-targeting / duplicate-V01 fix and
+> its intermediate live results. The final certified 3.79.6 state is
+> [`ATLAS_3_79_6_RELEASE_VERIFICATION.md`](ATLAS_3_79_6_RELEASE_VERIFICATION.md).
+
 Baseline: frozen 3.79.5 candidate `9515c672226fd017dc539f4b002aa51742a1d6c2`.
 Fix version: **3.79.6**. This is a patch bump (real field-discovered defect after 3.79.5).
 

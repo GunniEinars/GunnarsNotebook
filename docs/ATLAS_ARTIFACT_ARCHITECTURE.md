@@ -308,3 +308,88 @@ architecture of §6 and corrected these statements about it:
 - **Test isolation.** `GUNNARS_DB_PATH` isolates the database only: a publication
   is written to the real app-data `library/` folder. The artifact harnesses remove
   the library folders of the notebooks they create; older suites do not.
+
+## 8. AS CERTIFIED (3.79.6)
+
+The 3.79.6 release certified the artifact edit contract end to end. This section is
+the conceptual record; the release facts live in
+[`ATLAS_3_79_6_RELEASE_VERIFICATION.md`](ATLAS_3_79_6_RELEASE_VERIFICATION.md).
+
+### 8.1 Edit targeting and the no-substitute rule
+
+An existing work product named by its full title resolves to its canonical id — from
+the global chat as well as from a project-scoped surface. The app-resolved document
+(`turnArtifactId`) binds the write whenever the model's own reference resolves to no
+in-scope real artifact (not-found or ambiguous); a **real** reference is still
+respected and a **cross-project** reference is still refused. Two identical titles are
+`ambiguous` and resolve nothing.
+
+`create_artifact` refuses to stand in for an edit: it refuses when the request
+names/points at an existing document without asking for a new/separate one, or when the
+requested title carries a revision suffix whose base matches an existing artifact. The
+`turnArtifactId` is a **hint** — every write still resolves and gates in `toolExecutor`.
+
+### 8.2 App-decided type authority
+
+**The app-decided type overrides the model-supplied type.** `primaryArtifactType` reads
+the CREATE clause: an explicitly named type is the requested type; a create clause
+naming a durable document but no type is the professional default
+(`freeform_professional`); two primary types is a multi-document request that the
+one-artifact path cannot honour, so the app decides nothing rather than picking by
+keyword order. Downstream/future/negated type mentions are excluded. The executor treats
+`context.turnArtifactType` as authoritative: a model's own valid type cannot change the
+type the request decided. `checklist` stays `checklist` when explicitly requested.
+
+### 8.3 Multi-document create = clarification + zero writes
+
+A request to create two documents in one turn asks **which to create first** and writes
+nothing. It is never collapsed into a single artifact. This is a deterministic
+capability decision, not a model choice.
+
+### 8.4 Whole-document echo normalization
+
+A model that answers an append with the WHOLE DOCUMENT is normalized deterministically
+to `insert_blocks` — but only when the app can **strictly prove** every existing block is
+present, exactly once, in order, unchanged (id, type, text, list/table content, source
+references, visual identity). The reader accepts every representation the app has
+evidence for (block objects; `[blk_…]` display strings; `{blockId, content}` records; a
+single wrapper under `blocks`/`document`/`content`/`body`, with or without an op name).
+Otherwise it refuses deterministically, and an identifiable echo is **never sent to
+repair** — a repair cannot see the document. There is **no fuzzy equivalence**.
+
+### 8.5 Keyed operation normalization
+
+A provider that names the operation as the object's **key** — `{ "insert_blocks": { … } }`
+— is read into the canonical `{ op, … }` form, but only when no explicit
+`op`/`operation`/`action` or operation-bearing `type` is present and **exactly one** key
+is drawn from the canonical/alias registries. The key is confirmed by the **same
+resolver** used everywhere else, so no second operation-name list can drift. Structure
+only: no argument is altered, invented or dropped; existing validation, target
+resolution and authority run afterwards unchanged. This shape needs **no repair-model
+round trip**; ambiguity beyond the known-operation registry still refuses.
+
+### 8.6 The `repair_content_changed` boundary
+
+Each model writes structure its own way. Known variant shapes (including §8.4 and §8.5)
+are normalized deterministically and idempotently. An unknown-but-JSON shape gets
+**exactly one** bounded repair call whose result must pass the same validator **and** an
+order-sensitive content fingerprint (3.70.1 made it a *sequence*, so a swapped table row,
+a moved checklist tick or a reversed procedure is caught). If the conversion would
+change the text, the guard refuses with `repair_content_changed`: **nothing is stored**
+and the cost is one turn. The application — never the model — decides whether the result
+may be stored.
+
+### 8.7 Authority is unchanged
+
+Artifact edits remain ordinary `toolExecutor` writes: sandbox, the review-turn veto, the
+project lifecycle gate (Frozen/Closed/unreadable) and the write-authority envelope all
+apply unchanged. A model cannot widen deterministic authority; success is reported only
+from persistence/read-back truth (`wasApplied()`).
+
+### 8.8 Diagnostic observability (opt-in, non-production)
+
+`artifacts/editDiagnostic.ts` is an opt-in, in-memory, bounded trace of the exact model
+payload and every deterministic step that acted on it. It is **off by default**
+(`__GN_ARTIFACT_DIAG__`), writes no disk or DB state, holds no secrets, and is enabled
+only by the acceptance harness. Production behaviour is byte-for-byte unchanged when the
+flag is absent. It is an acceptance/debug facility, not a user-facing logging feature.

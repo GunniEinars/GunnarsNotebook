@@ -1,5 +1,12 @@
 # ATLAS 3.79.6 — Artifact Edit Payload Reliability (whole-document echo)
 
+> **HISTORICAL / SUPERSEDED.** This log records the failed `ac2fb511` candidate and the
+> interim generalized fix. Its **"ARTIFACT EDIT CONTRACT STILL UNRELIABLE / not
+> live-proven"** verdict describes an **intermediate** candidate and is **superseded by
+> the final certification**: the certified 3.79.6 release is
+> [`ATLAS_3_79_6_RELEASE_VERIFICATION.md`](ATLAS_3_79_6_RELEASE_VERIFICATION.md)
+> (`44b04b4`, 7/7 acceptance attempts passed). Kept for forensic history.
+
 **Date:** 2026-10-01
 **Starting HEAD:** `ac2fb5118f4d4909185af8b6b45afb331654b21b` (the failed 3.79.6 candidate)
 **Branch:** `feature/atlas-pm-workflows`
