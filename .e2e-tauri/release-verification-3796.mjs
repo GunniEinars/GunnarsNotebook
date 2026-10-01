@@ -6,6 +6,7 @@
  * Each attempt uses a fresh DB copy from the real database.
  */
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -44,6 +45,12 @@ const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH || join(os.homedir(), '.cargo
 const REAL_DB = join(process.env.APPDATA || '', 'com.gunnar.notebook', 'database', 'gunnars.db');
 const OUT_DIR = join(os.tmpdir(), `gn_verify_3796_${process.pid}`);
 const APP_IMAGE = basename(APP_EXE);
+
+/** The commit this run is verifying — read from the worktree, never hand-written. */
+function headCommit() {
+  try { return execSync('git rev-parse HEAD', { cwd: REPO, encoding: 'utf8' }).trim(); }
+  catch { return 'unknown'; }
+}
 
 const ARTIFACT_V01 = 'art_be1f1c23-f323-4978-a57f-23ae94fa21d3';
 const ARTIFACT_DUPLICATE = 'art_27145930-f856-4c0f-a419-a2d5015752e7';
@@ -566,9 +573,11 @@ async function main() {
   const failed = results.filter((r) => !r.ok).length;
   const report = {
     version: '3.79.6',
-    // The PRODUCT candidate under verification is this source HEAD; this
-    // harness's own commit may be newer and changes no product source.
-    head: '4dd993381f821f6ce4e9d55666a21d48ab108255',
+    // The PRODUCT candidate under verification: the commit actually checked out
+    // when the run started. Read it, never hand-write it — a hard-coded HEAD
+    // drifts the moment any source changes and then misattributes a report to a
+    // build that is not the one that ran.
+    head: headCommit(),
     timestamp: new Date().toISOString(),
     total: results.length,
     passed,
