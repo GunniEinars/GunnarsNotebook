@@ -30,7 +30,16 @@
 
 import { type ArtifactBlock, validateBlocks, type BlockValidationIssue } from './blocks';
 import type { ArtifactEditOp } from './editOps';
-import { BULLET_LINE, INLINE_ID_MARKER, NUMBERED_LINE, plainText, readModelBlocks, readModelOps, REAL_OPS } from './modelInput';
+import {
+  BULLET_LINE,
+  INLINE_ID_MARKER,
+  NUMBERED_LINE,
+  plainText,
+  readModelBlocks,
+  readModelOps,
+  REAL_OPS,
+  wholeDocumentEchoToOps,
+} from './modelInput';
 
 /** Stable codes — telemetry and tests match on these, never on prose. */
 export type StructureClassification =
@@ -336,6 +345,48 @@ export function normalizeArtifactPatch(
   raw: unknown,
   options: PatchNormalizeOptions = {}
 ): NormalizationOutcome<ArtifactEditOp[]> {
+  // 3.79.6 follow-up — a WHOLE-DOCUMENT payload (the model answered an append by
+  // repeating the document instead of patching it). This is converted
+  // deterministically, and ONLY when the app can prove every existing block is
+  // preserved exactly, in order, and the only change is inserted new blocks;
+  // otherwise it is refused here and never sent to repair (a repair cannot see
+  // the document). Any payload that is not that shape falls through unchanged.
+  const echo = wholeDocumentEchoToOps(raw, options.documentBlocks ?? [], options.knownRows ?? new Map());
+  if (echo) {
+    if (echo.ok) {
+      const inserted = echo.ops.reduce(
+        (n, op) => n + (Array.isArray((op as any).blocks) ? (op as any).blocks.length : 0),
+        0
+      );
+      return {
+        ok: true,
+        candidates: echo.ops,
+        rawItems: [],
+        repairInput: null,
+        classification: 'known_variant_normalized',
+        issues: [],
+        stats: {
+          rawItems: echo.ops.length,
+          blocks: inserted,
+          idsAssigned: 0,
+          shapesRead: 1,
+          linksLifted: 0,
+          shapeKeys: shapeKeysOf(raw),
+        },
+      };
+    }
+    return {
+      ok: false,
+      candidates: null,
+      rawItems: [],
+      repairInput: null,
+      classification: 'schema_validation_error',
+      issues: [echo.reason],
+      stats: { ...EMPTY_STATS, shapeKeys: shapeKeysOf(raw) },
+      message: echo.reason,
+    };
+  }
+
   const read = readModelOps(raw, options.knownRows ?? new Map(), options.documentBlocks ?? []);
   if (!read.ok) {
     // A malformed OPERATION is a structural failure the repair path can convert

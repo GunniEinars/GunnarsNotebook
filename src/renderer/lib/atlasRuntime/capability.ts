@@ -1248,6 +1248,13 @@ export function renderCapabilityForPrompt(
         'If a document is shown above with its `[block id]`s, name those exact ids. If it is not, call `read_artifact` first to get them, then edit.',
         'Patch operations: set_title; insert_blocks (afterId or sectionHeadingId); replace_block (same id); replace_section (headingId — replaces that heading\u2019s own section); move_block; delete_block; update_table (blockId, columns and/or rows); append_table_rows (blockId + rows matching the column count); update_checklist_item (blockId + itemId); link_entity.',
         'Change ONLY the blocks the request names: every block you do not target is preserved exactly, and the app appends a NEW revision — it never rewrites the old one.',
+        // To APPEND, the model must not reproduce the document. Live (the V01
+        // certification attempt): "keep all existing content and append a
+        // section" produced a whole-document payload, which cannot be applied as
+        // a patch. The deterministic layer now normalizes a faithful echo, but
+        // the model should not send one: append means ONE insert_blocks op with
+        // ONLY the new blocks.
+        'To append or add content, send ONE `insert_blocks` operation carrying ONLY the new blocks (anchor it with afterId, sectionHeadingId, or nothing to add at the end) — never re-send or repeat the existing blocks.',
         'State the artifact id, the revision number and the block count ONLY from the `edit_artifact` result; never state them from your own words. If the target is ambiguous, ask which one; never edit a different artifact.',
         // Live (3.70.0 compat run): a document turn asked to "add the open RFI"
         // invented an RFI to have something to add. Relating a document to a

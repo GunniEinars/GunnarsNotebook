@@ -71,6 +71,14 @@ og málsgreininni:
 
 "Prófun á uppfærslu opinnar verkvöru."`;
 
+/**
+ * The exact certification Attempt 1 SHAPE (global chat, the work product named by
+ * its FULL TITLE, "keep everything, append a section"), with a
+ * `SANNPRÓFUN EDIT-CONTRACT` heading. `--attempt1-diagnostic` runs EXACTLY this
+ * one attempt and nothing else: first result counts, no retry.
+ */
+const ATTEMPT1_DIAGNOSTIC_PROMPT = `Uppfærðu verkvöruna "${V01_TITLE}". Haltu öllu núverandi efni, myndum, sjónrænum gögnum og heimildum. Bættu aftast við nýjum kafla með fyrirsögninni: "SANNPRÓFUN EDIT-CONTRACT — DIAGNOSTIC" og einni stuttri málsgrein: "Prófun á uppfærslu sömu verkvöru." Uppfærðu þessa sömu verkvöru.`;
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -486,6 +494,15 @@ async function main() {
     attempts.length = 0;
     attempts.push({ n: 1, prompt: DIAGNOSTIC_PROMPT, useNotebook: true, openArtifact: true });
     console.log(`\n${TAG} DIAGNOSTIC MODE — exactly ONE open-document edit attempt (no retry)`);
+  }
+
+  // --attempt1-diagnostic: the certification Attempt 1 SHAPE — global chat, the
+  // work product named by its full title. Exactly ONE attempt; first result
+  // counts; never a second.
+  if (process.argv.includes('--attempt1-diagnostic')) {
+    attempts.length = 0;
+    attempts.push({ n: 1, prompt: ATTEMPT1_DIAGNOSTIC_PROMPT });
+    console.log(`\n${TAG} ATTEMPT-1 DIAGNOSTIC MODE — exactly ONE named work-product edit (no retry)`);
   }
 
   // Run each attempt in a fresh session with a fresh DB copy.

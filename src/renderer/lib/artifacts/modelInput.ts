@@ -1226,3 +1226,386 @@ export function normalizeModelOps(
   const read = readModelOps(raw, knownRows, existing);
   return read.ok ? { ok: true, ops: read.ops } : { ok: false, message: read.message };
 }
+
+// ── A WHOLE-DOCUMENT payload, converted deterministically (3.79.6 follow-up) ──
+//
+// The live release failure (Gemini Direct / `gemini-3.1-flash-lite`, the
+// certification Attempt 1 on the canonical V01 work product) is the failure mode
+// this section closes. Asked to append a section "while keeping all existing
+// content", the model sometimes answers with the WHOLE DOCUMENT as its edit
+// payload instead of a small patch. Every item is then a block, not an operation,
+// so `readModelOps` refuses it as `malformed_op`; the ONE bounded repair is asked
+// to convert a bare block list into a patch the model cannot target, and the
+// content-preservation fingerprint — comparing a WHOLE-DOCUMENT baseline against
+// a small repaired patch — reports `repair_content_changed`. Nothing is written
+// and the user is told "converting the structure would have altered the text".
+//
+// The application already owns the current revision, so an append must never
+// require the model to reproduce existing content. When the payload demonstrably
+// IS the document plus new blocks, the app converts it itself: it proves every
+// existing block is present, in order, unchanged (identity, type, text, source
+// references and visual evidence), and emits only `insert_blocks` for the new
+// runs. When that proof cannot be made — a changed paragraph, a reordered or
+// dropped block, a replaced id — the payload is refused deterministically and NO
+// repair is attempted, because a repair cannot see the document and could only
+// guess. The repair path is untouched for every other shape.
+
+/** Whitespace-collapsed text — a local copy of `normalize.ts`'s
+ * `canonicalizeToken`, which cannot be imported here without a cycle (that
+ * module imports this one). */
+function collapse(value: unknown): string {
+  return String(value ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function sameText(a: unknown, b: unknown): boolean {
+  return collapse(a) === collapse(b);
+}
+
+function opNameOf(item: any): string {
+  const name = [item?.op, item?.operation, item?.action].find((v) => typeof v === 'string' && v.trim());
+  if (typeof name === 'string') return name.trim().toLowerCase();
+  // An operation name written under `type` when it is NOT a block type
+  // ("update_block" — live; `canonicalOpShape` reads it the same way).
+  const type = typeof item?.type === 'string' ? item.type.trim().toLowerCase() : '';
+  if (type && !BLOCK_TYPE_NAMES.has(type)) return type;
+  return '';
+}
+
+function isPlainBlockObject(item: unknown): boolean {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+  return opNameOf(item as any) === '';
+}
+
+function isBlockLikeItem(item: unknown): boolean {
+  if (typeof item === 'string') return item.trim().length > 0;
+  return isPlainBlockObject(item);
+}
+
+/**
+ * Would the NORMAL patch readers turn this into a real operation? If so it is
+ * not a whole-document wrapper and must be left to them — the check defers to
+ * `canonicalOpShape`, so every alias it understands (`replace` + a block,
+ * `insert_after`, `update_block`, a bare `add`, …) is recognised without a
+ * second hand-maintained list.
+ */
+function isKnownOpName(item: unknown): boolean {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+  const name = opNameOf(item as any);
+  if (!name) return false;
+  if (REAL_OPS.has(name) || OP_ALIASES[name]) return true;
+  const shaped = canonicalOpShape(item) as any;
+  return !!shaped && typeof shaped.op === 'string' && REAL_OPS.has(shaped.op);
+}
+
+/** Keys a wrapper object may carry the document under (one nesting level). */
+const ECHO_BLOCK_KEYS = ['blocks', 'document', 'content', 'body', 'sections', 'elements', 'items', 'children'];
+
+/** The block-array a wrapper object carries under a known key. */
+function blockArrayInside(value: unknown): unknown[] | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const o = value as Record<string, unknown>;
+  for (const key of ECHO_BLOCK_KEYS) {
+    const v = o[key];
+    if (Array.isArray(v) && v.length > 0) return v;
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const nested = (v as Record<string, unknown>).blocks;
+      if (Array.isArray(nested) && nested.length > 0) return nested;
+    }
+  }
+  if (o.block && typeof o.block === 'object' && !Array.isArray(o.block)) return [o.block];
+  return null;
+}
+
+/**
+ * The block list a payload expresses as the WHOLE DOCUMENT, or null when the
+ * payload is not that shape.
+ *
+ * Shapes read — each evidenced live, or directly derivable from how the app
+ * SHOWS a document to the model:
+ *   (A) the `ops` array is a bare list of block objects or display strings;
+ *   (B) a single wrapper carrying the document under `blocks`/`document`/
+ *       `content`/`body`/…, with an operation NAME the app does not recognise
+ *       (a REAL operation name is left to the readers above, so a legitimate
+ *       `insert_blocks` is never reinterpreted here);
+ *   (C) a bare wrapper object with no operation name at all.
+ */
+export function documentEchoBlockList(raw: unknown): unknown[] | null {
+  let value = raw;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const name = opNameOf(value as any);
+    if (!name || !isKnownOpName(value)) return blockArrayInside(value);
+    return null;
+  }
+  if (!Array.isArray(value) || value.length === 0) return null;
+  if (value.length === 1) {
+    const only = value[0];
+    if (only && typeof only === 'object' && !Array.isArray(only)) {
+      const name = opNameOf(only as any);
+      const unknown = !name || !isKnownOpName(only);
+      if (unknown) {
+        const inner = blockArrayInside(only);
+        if (inner) return inner;
+        if (typeof (only as any).content === 'string' && (only as any).content.trim()) return [(only as any).content];
+      }
+    }
+  }
+  if (value.every(isBlockLikeItem)) return value;
+  return null;
+}
+
+/**
+ * A display line (the format `renderBlocksForModel` shows) read back into a
+ * block WITH its recovered id.
+ *
+ * The document is handed to the model as `[blk_…] <display line>`, and models
+ * mirror that format back — as display strings, or as `{blockId, content}`
+ * records (both recorded live; see `parseModelView`). The general readers drop
+ * the id in both cases, which is exactly what made an otherwise faithful echo
+ * look like a whole-document REWRITE. The id is recovered here; the CONTENT is
+ * still read by the same readers, so nothing is invented.
+ */
+function displayLineToBlock(text: string, id: string): unknown[] {
+  const view = parseModelView(text);
+  if (view) return [{ ...view, id }];
+  const rest = text.trim();
+  const visual = rest.match(/^visual evidence:\s*source:([^\s—]+)(?:\s+—\s+([\s\S]+))?$/i);
+  if (visual) {
+    return [
+      {
+        id,
+        type: 'visual_evidence',
+        sourceType: 'source',
+        sourceId: visual[1],
+        ...(visual[2] ? { viewLabel: visual[2].trim() } : {}),
+      },
+    ];
+  }
+  const link = rest.match(/^link\s+([a-z_]+):([^\s—]+)/i);
+  if (link) return [{ id, type: 'entity_reference', entityType: link[1], entityId: link[2] }];
+  const source = rest.match(/^source\s+([a-z_]+):([^\s—]+)/i);
+  if (source) return [{ id, type: 'source_reference', sourceType: source[1], sourceId: source[2] }];
+  if (/^divider$/i.test(rest)) return [{ id, type: 'divider' }];
+  const read = blocksFromText(rest);
+  if (read.length === 0) return [];
+  read[0] = { ...read[0], id };
+  return read;
+}
+
+function normalizeEchoItem(item: unknown): unknown[] {
+  if (typeof item === 'string') {
+    const m = item.match(/^\s*\[([^\]\s]+)\]\s*([\s\S]*)$/);
+    if (m) return displayLineToBlock(m[2], m[1]);
+    return [item];
+  }
+  if (item && typeof item === 'object' && !Array.isArray(item)) {
+    const o = item as Record<string, any>;
+    if (opNameOf(o) === '' && typeof o.blockId === 'string' && o.blockId.trim() && !o.id) {
+      const content = [o.content, o.text, o.value, o.body, o.markdown].find(
+        (v) => typeof v === 'string' && v.trim()
+      );
+      if (typeof content === 'string') return displayLineToBlock(content, o.blockId.trim());
+    }
+  }
+  return [item];
+}
+
+/** Recover ids from the display/carried forms, flattening multi-block reads. */
+function normalizeEchoItems(items: unknown[]): unknown[] {
+  const out: unknown[] = [];
+  for (const item of items) out.push(...normalizeEchoItem(item));
+  return out;
+}
+
+/**
+ * Is the echoed block an EXACT copy of the document's block?
+ *
+ * Strict on purpose: identity (`id`), type, text, list/table membership, source
+ * references and visual identity must all match. The app-stamped visual fields
+ * (`contentSha256` / `imageFormat` / dimensions) are deliberately NOT required —
+ * they are written by the application from the resolved bytes and the model was
+ * never shown them, so demanding them would refuse every honest echo of a
+ * document that contains a photograph.
+ */
+function sameExistingBlock(doc: any, echo: any): boolean {
+  if (!doc || !echo || typeof echo !== 'object') return false;
+  if (doc.type !== echo.type || doc.id !== echo.id) return false;
+  switch (doc.type) {
+    case 'heading':
+      return Number(doc.level) === Number(echo.level) && sameText(doc.text, echo.text);
+    case 'paragraph':
+      return sameText(doc.text, echo.text);
+    case 'callout':
+      return doc.tone === echo.tone && sameText(doc.text, echo.text);
+    case 'divider':
+      return true;
+    case 'bullet_list':
+    case 'numbered_list':
+      return sameListItems(doc.items, echo.items, false);
+    case 'checklist':
+      return sameListItems(doc.items, echo.items, true);
+    case 'table': {
+      const docCols = doc.columns;
+      const echoCols = echo.columns;
+      if (!Array.isArray(docCols) || !Array.isArray(echoCols) || docCols.length !== echoCols.length) return false;
+      if (!docCols.every((c: unknown, i: number) => sameText(c, echoCols[i]))) return false;
+      const docRows = doc.rows;
+      const echoRows = echo.rows;
+      if (!Array.isArray(docRows) || !Array.isArray(echoRows) || docRows.length !== echoRows.length) return false;
+      return docRows.every((row: any, i: number) => {
+        const e = echoRows[i];
+        // Row identity (`row_…`) is structural: the stored existing block is
+        // copied VERBATIM from the document by `applyArtifactPatch` — the echo's
+        // own representation of an existing block is never adopted — so the
+        // proof only needs the cells to be unchanged, in order.
+        return (
+          !!e &&
+          Array.isArray(e.cells) &&
+          e.cells.length === row.cells.length &&
+          row.cells.every((c: unknown, j: number) => sameText(c, e.cells[j]))
+        );
+      });
+    }
+    case 'entity_reference':
+      return doc.entityType === echo.entityType && doc.entityId === echo.entityId;
+    case 'source_reference':
+      return doc.sourceType === echo.sourceType && doc.sourceId === echo.sourceId;
+    case 'visual_evidence': {
+      // The display shows ONE label ("… — <viewLabel or caption>"), so the model
+      // may echo it as either field. Compare the combined label: dropping it is a
+      // content change and is refused; WHICH field holds it is representation.
+      // The app-stamped fields (contentSha256 / format / dimensions) are not
+      // model-authored and are deliberately not required of the echo.
+      const docLabel = [doc.viewLabel, doc.caption].filter((v: unknown) => String(v ?? '').trim()).join(' — ');
+      const echoLabel = [echo.viewLabel, echo.caption].filter((v: unknown) => String(v ?? '').trim()).join(' — ');
+      return doc.sourceId === echo.sourceId && sameText(docLabel, echoLabel);
+    }
+    default:
+      return false;
+  }
+}
+
+function sameListItems(docItems: any, echoItems: any, withChecked: boolean): boolean {
+  if (!Array.isArray(docItems) || !Array.isArray(echoItems) || docItems.length !== echoItems.length) return false;
+  for (let i = 0; i < docItems.length; i++) {
+    const d = docItems[i];
+    const e = echoItems[i];
+    // Item identity (`itm_…`) is structural for the same reason as a table row:
+    // the stored existing block is the DOCUMENT's, verbatim. Content, order and
+    // semantic state must match exactly.
+    if (!d || !e || !sameText(d.text, e.text)) return false;
+    if (withChecked) {
+      if ((d.checked === true) !== (e.checked === true)) return false;
+      if (!sameText(d.owner ?? '', e.owner ?? '')) return false;
+      if (!sameText(d.dueDate ?? '', e.dueDate ?? '')) return false;
+    }
+  }
+  return true;
+}
+
+export type DocumentEchoResult = { ok: true; ops: ArtifactEditOp[] } | { ok: false; reason: string };
+
+function echoRefusal(kind: 'order' | 'content' | 'missing' | 'unchanged' | 'unreadable' | 'invalid' | 'collision', detail?: string): string {
+  switch (kind) {
+    case 'order':
+      return 'That payload repeated the document with its blocks in a different order, so it was refused. Nothing was changed.';
+    case 'content':
+      return 'That payload repeated an existing block with different content, so it was refused. Nothing was changed.';
+    case 'missing':
+      return 'That payload did not contain every existing block, so it was refused. Nothing was changed.';
+    case 'unreadable':
+      return 'That payload contained a new block the app could not read, so it was refused. Nothing was changed.';
+    case 'unchanged':
+      return 'That payload repeated the document with no new blocks, so there was nothing to insert. Nothing was changed.';
+    case 'collision':
+      return 'That payload reused an existing block id for new content, so it was refused. Nothing was changed.';
+    case 'invalid':
+    default:
+      return `The inserted blocks were invalid${detail ? `: ${detail}` : ''}. Nothing was changed.`;
+  }
+}
+
+/**
+ * Interpret a whole-document payload as the insertion(s) it expresses.
+ *
+ * Returns `null` when the payload is not a document echo (so the existing
+ * readers/repair path runs unchanged), a success with the `insert_blocks` ops
+ * when preservation is PROVED, or a refusal reason when it is demonstrably an
+ * echo that cannot be proved safe.
+ */
+export function wholeDocumentEchoToOps(
+  raw: unknown,
+  existing: ArtifactBlock[],
+  knownRows: Map<string, string> = new Map()
+): DocumentEchoResult | null {
+  if (!existing || existing.length === 0) return null;
+  const list = documentEchoBlockList(raw);
+  if (!list) return null;
+
+  const read = readModelBlocks(normalizeEchoItems(list), knownRows);
+  if (!read.ok) return null;
+  const echo = read.candidates;
+  if (echo.length === 0) return null;
+
+  const docIndex = new Map<string, number>();
+  existing.forEach((b, i) => docIndex.set(b.id, i));
+
+  // Only divert a payload that demonstrably refers to THIS document. A blocks
+  // payload sharing no id with the document is not an echo — it belongs to the
+  // readers/repair path exactly as before.
+  const looksLikeEcho = echo.some((b) => !!b && typeof b === 'object' && docIndex.has((b as any).id));
+  if (!looksLikeEcho) return null;
+
+  const runs: Array<{ afterId: string | null; blocks: ArtifactBlock[] }> = [];
+  let current: ArtifactBlock[] | null = null;
+  let expected = 0;
+
+  // Presence first, so a dropped block is reported as MISSING rather than as an
+  // order discontinuity (both refuse; the reason should be true).
+  const seenDoc = new Set<number>();
+  for (const block of echo) {
+    if (!block || typeof block !== 'object') continue;
+    const idx = docIndex.get((block as any).id);
+    if (idx === undefined) continue;
+    if (seenDoc.has(idx)) return { ok: false, reason: echoRefusal('order') };
+    seenDoc.add(idx);
+  }
+  if (seenDoc.size !== existing.length) return { ok: false, reason: echoRefusal('missing') };
+
+  for (const block of echo) {
+    const idx = block && typeof block === 'object' ? docIndex.get((block as any).id) : undefined;
+    if (idx !== undefined) {
+      if (idx !== expected) return { ok: false, reason: echoRefusal('order') };
+      if (!sameExistingBlock(existing[idx], block)) return { ok: false, reason: echoRefusal('content') };
+      current = null;
+      expected = idx + 1;
+      continue;
+    }
+    if (!block || typeof block !== 'object') return { ok: false, reason: echoRefusal('unreadable') };
+    if (!current) {
+      // A run of new blocks sits after the last existing block seen (or at the
+      // head, when nothing has been seen yet).
+      const afterId = expected === 0 ? null : existing[expected - 1].id;
+      current = [];
+      runs.push({ afterId, blocks: current });
+    }
+    current.push(block as ArtifactBlock);
+  }
+
+  if (runs.length === 0) return { ok: false, reason: echoRefusal('unchanged') };
+  if (expected !== existing.length) return { ok: false, reason: echoRefusal('missing') };
+
+  const inserted = runs.flatMap((run) => run.blocks);
+  if (inserted.some((b) => docIndex.has(b.id))) return { ok: false, reason: echoRefusal('collision') };
+  const issues = validateBlocks(inserted);
+  if (issues.length > 0) return { ok: false, reason: echoRefusal('invalid', issues[0].message) };
+
+  const ops: ArtifactEditOp[] = runs.map((run) => ({ op: 'insert_blocks', afterId: run.afterId, blocks: run.blocks }));
+  return { ok: true, ops };
+}
