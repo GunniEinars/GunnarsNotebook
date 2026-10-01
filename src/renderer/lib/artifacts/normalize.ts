@@ -32,6 +32,7 @@ import { type ArtifactBlock, validateBlocks, type BlockValidationIssue } from '.
 import type { ArtifactEditOp } from './editOps';
 import {
   BULLET_LINE,
+  documentEchoBlockList,
   INLINE_ID_MARKER,
   NUMBERED_LINE,
   plainText,
@@ -39,6 +40,7 @@ import {
   readModelOps,
   REAL_OPS,
   wholeDocumentEchoToOps,
+  type DocumentEchoResult,
 } from './modelInput';
 
 /** Stable codes — telemetry and tests match on these, never on prose. */
@@ -68,6 +70,29 @@ export interface NormalizationOutcome<T> {
   /** Bounded, content-free counters — compatibility telemetry. */
   stats: NormalizationStats;
   message?: string;
+  /**
+   * The deterministic decision trail, populated only when the caller passes
+   * `diagnostics: true` (the release harness's opt-in artifact-edit capture).
+   * Content-free — it names which reader/route ran and why it refused, never the
+   * document text. See `artifacts/editDiagnostic.ts`.
+   */
+  diagnostics?: StructureDiagnostics;
+}
+
+/** How the whole-document-echo converter saw the payload. */
+export interface EchoDiagnostics {
+  considered: boolean;
+  result: 'not_echo' | 'accepted' | 'refused';
+  reason?: string;
+  representation?: string;
+  blockCount?: number;
+  carriedIds?: number;
+  derivedOps?: number;
+}
+
+export interface StructureDiagnostics {
+  echo?: EchoDiagnostics;
+  read?: { ok: boolean; code?: string; message?: string; opCount?: number };
 }
 
 export interface NormalizationStats {
@@ -339,12 +364,78 @@ export interface PatchNormalizeOptions {
   knownRows?: Map<string, string>;
   /** The document the patch lands on — anchors and replacement types need it. */
   documentBlocks?: ArtifactBlock[];
+  /**
+   * Populate `NormalizationOutcome.diagnostics` with the deterministic decision
+   * trail. Opt-in: the common path pays nothing (no extra echo-list read, no
+   * shape classification). Used by the release harness's artifact-edit capture.
+   */
+  diagnostics?: boolean;
+}
+
+/** Coarse shape label for the payload the whole-document-echo converter saw. */
+function echoRepresentation(raw: unknown, list: unknown[]): string {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return 'wrapper';
+  if (list.length > 0 && list.every((i) => typeof i === 'string')) return 'display_strings';
+  if (
+    list.length > 0 &&
+    list.every(
+      (i) =>
+        i &&
+        typeof i === 'object' &&
+        !Array.isArray(i) &&
+        typeof (i as any).blockId === 'string' &&
+        typeof (i as any).id !== 'string'
+    )
+  ) {
+    return 'block_id_content';
+  }
+  return 'block_list';
+}
+
+/** How many items in the echo block list carried a recoverable id. */
+function carriedIdCount(list: unknown[]): number {
+  let n = 0;
+  for (const item of list) {
+    if (typeof item === 'string') {
+      if (/^\s*\[[^\]]+\]/.test(item)) n += 1;
+    } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const o = item as Record<string, unknown>;
+      if (typeof o.id === 'string' || typeof o.blockId === 'string') n += 1;
+    }
+  }
+  return n;
+}
+
+function echoDiagnosticsFor(
+  raw: unknown,
+  echo: DocumentEchoResult | null,
+  existing: ArtifactBlock[]
+): EchoDiagnostics {
+  const out: EchoDiagnostics = {
+    considered: existing.length > 0,
+    result: echo === null ? 'not_echo' : echo.ok ? 'accepted' : 'refused',
+  };
+  if (echo && !echo.ok) out.reason = echo.reason;
+  if (echo && echo.ok) {
+    out.derivedOps = echo.ops.reduce(
+      (n, op) => n + (Array.isArray((op as any).blocks) ? (op as any).blocks.length : 0),
+      0
+    );
+  }
+  const list = documentEchoBlockList(raw);
+  if (list) {
+    out.blockCount = list.length;
+    out.representation = echoRepresentation(raw, list);
+    out.carriedIds = carriedIdCount(list);
+  }
+  return out;
 }
 
 export function normalizeArtifactPatch(
   raw: unknown,
   options: PatchNormalizeOptions = {}
 ): NormalizationOutcome<ArtifactEditOp[]> {
+  const wantDiag = options.diagnostics === true;
   // 3.79.6 follow-up — a WHOLE-DOCUMENT payload (the model answered an append by
   // repeating the document instead of patching it). This is converted
   // deterministically, and ONLY when the app can prove every existing block is
@@ -352,6 +443,9 @@ export function normalizeArtifactPatch(
   // otherwise it is refused here and never sent to repair (a repair cannot see
   // the document). Any payload that is not that shape falls through unchanged.
   const echo = wholeDocumentEchoToOps(raw, options.documentBlocks ?? [], options.knownRows ?? new Map());
+  const diag: StructureDiagnostics | undefined = wantDiag
+    ? { echo: echoDiagnosticsFor(raw, echo, options.documentBlocks ?? []) }
+    : undefined;
   if (echo) {
     if (echo.ok) {
       const inserted = echo.ops.reduce(
@@ -373,6 +467,7 @@ export function normalizeArtifactPatch(
           linksLifted: 0,
           shapeKeys: shapeKeysOf(raw),
         },
+        ...(diag ? { diagnostics: diag } : {}),
       };
     }
     return {
@@ -384,10 +479,17 @@ export function normalizeArtifactPatch(
       issues: [echo.reason],
       stats: { ...EMPTY_STATS, shapeKeys: shapeKeysOf(raw) },
       message: echo.reason,
+      ...(diag ? { diagnostics: diag } : {}),
     };
   }
 
   const read = readModelOps(raw, options.knownRows ?? new Map(), options.documentBlocks ?? []);
+  if (diag) {
+    diag.read = {
+      ok: read.ok,
+      ...(read.ok ? { opCount: read.ops.length } : { code: read.code, message: read.message }),
+    };
+  }
   if (!read.ok) {
     // A malformed OPERATION is a structural failure the repair path can convert
     // (the raw ops are the repair's input and the fingerprint's baseline). A
@@ -402,6 +504,7 @@ export function normalizeArtifactPatch(
       issues: [read.message],
       stats: { ...EMPTY_STATS, shapeKeys: shapeKeysOf(raw) },
       message: read.message,
+      ...(diag ? { diagnostics: diag } : {}),
     };
   }
   // An op patch has no schema of its own beyond what `applyArtifactPatch`
@@ -427,6 +530,7 @@ export function normalizeArtifactPatch(
       issues,
       stats,
       message: `${issues[0]} Nothing was changed.`,
+      ...(diag ? { diagnostics: diag } : {}),
     };
   }
   return {
@@ -437,6 +541,7 @@ export function normalizeArtifactPatch(
     classification: classifyReadSuccess(stats),
     issues: [],
     stats,
+    ...(diag ? { diagnostics: diag } : {}),
   };
 }
 // ── Content-preservation fingerprint ────────────────────────────────────────

@@ -50,6 +50,7 @@ import { JobTracker } from './components/JobTracker';
 import { CommandPalette } from './components/CommandPalette';
 import { initRendererToolBridge, shutdownRendererToolBridge } from './lib/rendererToolBridge';
 import { installArtifactStructureTelemetry } from './lib/artifacts/compatTelemetry';
+import { installArtifactEditDiagnostics } from './lib/artifacts/editDiagnostic';
 import { initPresenceTracking, shutdownPresenceTracking } from './lib/autonomousAgent/presenceTracking';
 import { hydrateAllDurableState } from './lib/durableState';
 import { ollamaService } from './lib/ollamaService';
@@ -114,6 +115,11 @@ function App() {
     // (`docs/ATLAS_PHASE_1_ARTIFACT_NORMALIZATION_ACCEPTANCE.md` §9). Read-only,
     // session-scoped, gone when the app exits.
     installArtifactStructureTelemetry();
+
+    // Opt-in artifact-EDIT decision trail (raw payload + normalization order) so
+    // the release harness can retain exactly what a live model sent and which
+    // deterministic step acted on it. Inert unless `__GN_ARTIFACT_DIAG__` is set.
+    installArtifactEditDiagnostics();
 
     // Feeds Atlas's presence resolution (chat vs OS toast vs Telegram) with real
     // window-focus/activity signals — see lib/autonomousAgent/presenceTracking.ts.

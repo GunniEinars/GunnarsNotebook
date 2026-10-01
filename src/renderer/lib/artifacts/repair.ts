@@ -30,6 +30,7 @@ import {
   normalizeArtifactPatch,
   walkJson,
   type NormalizationStats,
+  type PreservationVerdict,
 } from './normalize';
 import { getCloudServiceWithFallback, type CloudService } from '../cloudProviderFactory';
 import { cloudAvailable, isLocalOnly } from '../aiRouting';
@@ -83,6 +84,15 @@ export interface StructuralRepairOutcome {
   model?: string;
   stats?: NormalizationStats;
   changedTokens?: number;
+  /**
+   * Diagnostic-only (never used for a decision): the parsed reply the repair
+   * model returned and the raw reply text, so the release harness can retain
+   * exactly what was asked and what came back. See `artifacts/editDiagnostic.ts`.
+   */
+  repairedStructure?: unknown;
+  rawReply?: string;
+  /** Diagnostic-only: the structures the content-preservation guard compared. */
+  fingerprint?: { verdict: PreservationVerdict; before: unknown; after: unknown };
 }
 
 /** The schema the repair model is asked to produce — generated, never hand-typed prose about the app. */
@@ -329,6 +339,7 @@ export async function attemptStructuralRepair(
       latencyMs: Date.now() - started,
       provider,
       model,
+      rawReply: reply,
     };
   }
 
@@ -346,6 +357,8 @@ export async function attemptStructuralRepair(
         provider,
         model,
         stats: normalized.stats,
+        rawReply: reply,
+        repairedStructure: parsed,
       };
     }
     const verdict = checkContentPreserved(input.baseline, normalized.candidates);
@@ -361,6 +374,9 @@ export async function attemptStructuralRepair(
         model,
         stats: normalized.stats,
         changedTokens: verdict.changed,
+        rawReply: reply,
+        repairedStructure: parsed,
+        fingerprint: { verdict, before: input.baseline, after: normalized.candidates },
       };
     }
     return {
@@ -372,6 +388,9 @@ export async function attemptStructuralRepair(
       provider,
       model,
       stats: normalized.stats,
+      rawReply: reply,
+      repairedStructure: parsed,
+      fingerprint: { verdict, before: input.baseline, after: normalized.candidates },
     };
   }
 
@@ -388,6 +407,8 @@ export async function attemptStructuralRepair(
       provider,
       model,
       stats: normalized.stats,
+      rawReply: reply,
+      repairedStructure: parsed,
     };
   }
   const verdict = checkContentPreserved(input.baseline, normalized.candidates);
@@ -403,6 +424,9 @@ export async function attemptStructuralRepair(
       model,
       stats: normalized.stats,
       changedTokens: verdict.changed,
+      rawReply: reply,
+      repairedStructure: parsed,
+      fingerprint: { verdict, before: input.baseline, after: normalized.candidates },
     };
   }
   // Content-equal is not enough for an edit: the repair must also be pointed at
@@ -420,6 +444,9 @@ export async function attemptStructuralRepair(
       provider,
       model,
       stats: normalized.stats,
+      rawReply: reply,
+      repairedStructure: parsed,
+      fingerprint: { verdict, before: input.baseline, after: normalized.candidates },
     };
   }
   return {
@@ -431,6 +458,9 @@ export async function attemptStructuralRepair(
     provider,
     model,
     stats: normalized.stats,
+    rawReply: reply,
+    repairedStructure: parsed,
+    fingerprint: { verdict, before: input.baseline, after: normalized.candidates },
   };
 }
 

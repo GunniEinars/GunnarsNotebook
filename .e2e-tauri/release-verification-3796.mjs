@@ -224,6 +224,51 @@ function prepareDbCopy(workDb) {
 
 // ── attempt runners ──────────────────────────────────────────────────────
 const results = [];
+/** Absolute paths of the artifact-edit traces written this run (one per attempt). */
+const artifactTracePaths = [];
+
+/**
+ * Turn on the opt-in artifact-edit diagnostic capture for the next turn. The app
+ * records nothing unless this flag is set, so production behaviour is unchanged;
+ * the capture is in-memory and is read back by `captureArtifactEditTrace`.
+ */
+async function enableArtifactDiag(driver) {
+  try {
+    await driver.executeScript('try { window.__GN_ARTIFACT_DIAG__ = true; } catch (e) {}');
+  } catch {
+    // Diagnostics are best-effort: never fail an attempt because capture is unavailable.
+  }
+}
+
+/**
+ * Read the bounded artifact-edit traces out of the page and persist them to the
+ * acceptance temp directory BEFORE the session is torn down (the ring is
+ * in-memory, so this is the only moment it can be read). Returns the path or null.
+ */
+async function captureArtifactEditTrace(driver, n) {
+  let traces = null;
+  try {
+    traces = await driver.executeScript(
+      'try { return (window.__gnArtifactEditDiag && window.__gnArtifactEditDiag.traces) ? window.__gnArtifactEditDiag.traces() : null; } catch (e) { return null; }'
+    );
+  } catch {
+    traces = null;
+  }
+  if (!Array.isArray(traces) || traces.length === 0) {
+    console.log(`${TAG} Attempt ${n}: no artifact-edit trace captured (no edit turn, or capture unavailable)`);
+    return null;
+  }
+  const path = join(OUT_DIR, `artifact-edit-trace-attempt-${n}.json`);
+  try {
+    writeFileSync(path, JSON.stringify({ version: '3.79.6', attempt: n, head: headCommit(), traces }, null, 2));
+    artifactTracePaths.push(path);
+    console.log(`${TAG} Attempt ${n}: artifact-edit-trace written → ${path} (${traces.length} trace(s))`);
+    return path;
+  } catch (e) {
+    console.error(`${TAG} Attempt ${n}: could not write artifact-edit-trace: ${e.message}`);
+    return null;
+  }
+}
 function record(n, ok, msg, detail = {}) {
   const r = { attempt: n, ok: !!ok, msg, ...detail };
   results.push(r);
@@ -307,6 +352,7 @@ async function runAttempt(session, n, { prompt, useNotebook = false, openArtifac
     textarea = await globalChatInput(driver);
   }
 
+  await enableArtifactDiag(driver);
   const t0 = Date.now();
   let answer;
   try {
@@ -317,6 +363,10 @@ async function runAttempt(session, n, { prompt, useNotebook = false, openArtifac
     return false;
   }
   const elapsed = Date.now() - t0;
+
+  // Retain the exact artifact-edit decision trail for this attempt, while the
+  // session is still alive. Failure to capture NEVER fails the attempt.
+  const artifactTracePath = await captureArtifactEditTrace(driver, n);
 
   // Read-back verification
   const after = await artifactState(driver, ARTIFACT_V01);
@@ -375,6 +425,8 @@ async function runAttempt(session, n, { prompt, useNotebook = false, openArtifac
     beforeBlocks: before.blocks.length, afterBlocks: after.blocks.length,
     newArtifacts: newArtifacts.map((a) => a.title),
     checks,
+    // The path to the exact raw Gemini artifact-edit payload + decision trail.
+    artifactEditTrace: artifactTracePath,
   };
 
   if (allOk) {
@@ -605,6 +657,9 @@ async function main() {
     attemptsLaunched,
     attemptsCompleted,
     infrastructureFailures,
+    // One artifact-edit trace file per attempt that produced one; the raw payload
+    // and every deterministic decision about it are inside.
+    artifactEditTraces: artifactTracePaths,
     results,
   };
   const reportPath = join(OUT_DIR, 'report.json');

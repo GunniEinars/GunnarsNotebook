@@ -918,9 +918,64 @@ export const REAL_OPS: ReadonlySet<string> = new Set([
 export const TYPED_REPLACE =
   /^(?:replace|update|edit|rewrite|change)_(?:block|list|bullets?|bullet_list|numbered_list|ordered_list|paragraph|text|heading|title_block|callout|note|checklist|table|content|item|items)$/;
 
+/**
+ * An operation named as the object's KEY — `{"insert_blocks": {…}}` — read
+ * deterministically into the canonical `{ op: "insert_blocks", … }` form.
+ *
+ * Captured LIVE (Gemini Direct / `gemini-3.1-flash-lite`, the 3.79.6 Attempt 1
+ * on the canonical V01 work product): the model emitted a fully-specified,
+ * semantically correct operation with its name in the KEY and its arguments as
+ * the value. The reader only looked in `op`/`operation`/`action`, so the payload
+ * was `malformed_op` and the ONE bounded repair call was spent merely moving the
+ * name from a key into `op` — deterministic work that must never cost a model.
+ *
+ * Applies ONLY when every safety condition holds:
+ *   • no explicit `op` / `operation` / `action` (those keep precedence and are
+ *     never reinterpreted);
+ *   • no operation-bearing `type` (already read by the name path below);
+ *   • EXACTLY ONE key drawn from the canonical (`REAL_OPS`) or alias
+ *     (`OP_ALIASES`) registries — a second known key is a conflict, refused;
+ *   • that key's value is a plain object of operation arguments, and it does not
+ *     itself carry an explicit operation name.
+ * The key is then confirmed to resolve to a real operation by the SAME resolver,
+ * so there is no second operation-name list to drift. Structure only: no
+ * argument is altered, invented or dropped, and existing validation, target
+ * resolution and authority all run afterwards unchanged.
+ */
+function keyedOperationShape(op: Record<string, unknown>): { key: string; args: Record<string, unknown> } | null {
+  for (const k of ['op', 'operation', 'action']) {
+    if (typeof op[k] === 'string' && (op[k] as string).trim()) return null;
+  }
+  if (typeof op.type === 'string' && op.type.trim()) return null;
+  const keys = Object.keys(op).filter((k) => REAL_OPS.has(k) || !!OP_ALIASES[k]);
+  if (keys.length !== 1) return null;
+  const key = keys[0];
+  const value = op[key];
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const args = value as Record<string, unknown>;
+  for (const k of ['op', 'operation', 'action']) {
+    if (typeof args[k] === 'string' && (args[k] as string).trim()) return null;
+  }
+  // Ask the ONE resolver whether the key names a real operation; an ambiguous
+  // verb ("replace" with no target) resolves to nothing and stays unread.
+  const probe = canonicalOpBody({ op: key, ...args });
+  if (!probe || typeof probe.op !== 'string' || !REAL_OPS.has(probe.op)) return null;
+  return { key, args };
+}
+
 export function canonicalOpShape(raw: unknown): any {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
-  const op: Record<string, any> = { ...(raw as Record<string, unknown>) };
+  const source = { ...(raw as Record<string, unknown>) };
+  const keyed = keyedOperationShape(source);
+  if (keyed) {
+    const merged: Record<string, any> = { ...source, op: keyed.key, ...keyed.args };
+    delete merged[keyed.key];
+    return canonicalOpBody(merged);
+  }
+  return canonicalOpBody(source);
+}
+
+function canonicalOpBody(op: Record<string, any>): any {
   const typeAsName = typeof op.type === 'string' && !BLOCK_TYPE_NAMES.has(op.type.trim().toLowerCase()) ? op.type : undefined;
   const name = [op.op, op.operation, op.action, typeAsName].find((v) => typeof v === 'string' && v.trim());
   if (typeAsName && name === typeAsName) delete op.type;

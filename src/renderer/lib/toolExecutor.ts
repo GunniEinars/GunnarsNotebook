@@ -137,9 +137,19 @@ import {
 } from './artifacts/blocks';
 import { applyArtifactPatch, assessEditSize } from './artifacts/editOps';
 import { textOf } from './artifacts/modelInput';
-import { normalizeArtifactDraft, normalizeArtifactPatch, type NormalizationOutcome } from './artifacts/normalize';
+import {
+  contentFingerprint,
+  normalizeArtifactDraft,
+  normalizeArtifactPatch,
+  type NormalizationOutcome,
+} from './artifacts/normalize';
 import { attemptStructuralRepair, currentCloudIdentity } from './artifacts/repair';
 import { recordArtifactStructureEvent } from './artifacts/compatTelemetry';
+import {
+  beginArtifactEditTrace,
+  finishArtifactEditTrace,
+  type ArtifactEditTrace,
+} from './artifacts/editDiagnostic';
 import {
   actionCandidateKey,
   extractActionCandidates,
@@ -538,11 +548,30 @@ async function normalizePatchForTool(
   raw: unknown,
   knownRows: Map<string, string>,
   documentBlocks: ArtifactBlock[],
-  operation: 'edit_artifact'
+  operation: 'edit_artifact',
+  diagnosticSeed?: { target?: ArtifactEditTrace['target']; rawArgs?: unknown }
 ): Promise<{ ok: true; ops: NonNullable<ReturnType<typeof normalizeArtifactPatch>['candidates']> } | { ok: false; message: string }> {
   const started = Date.now();
   const identity = await currentCloudIdentity();
-  const first = normalizeArtifactPatch(raw, { knownRows, documentBlocks });
+  // Diagnostic capture is opt-in (harness sets `__GN_ARTIFACT_DIAG__`); when it is
+  // off `beginArtifactEditTrace` returns null and every capture below is skipped,
+  // so production behaviour is byte-for-byte unchanged.
+  const trace = beginArtifactEditTrace({
+    provider: identity.provider,
+    model: identity.model,
+    target: diagnosticSeed?.target,
+    rawArgs: diagnosticSeed?.rawArgs,
+    rawOps: raw,
+  });
+  const first = normalizeArtifactPatch(raw, {
+    knownRows,
+    documentBlocks,
+    diagnostics: trace !== null,
+  });
+  if (trace && first.diagnostics) {
+    if (first.diagnostics.echo) trace.echo = first.diagnostics.echo;
+    if (first.diagnostics.read) trace.read = first.diagnostics.read;
+  }
   if (first.ok && first.candidates) {
     recordArtifactStructureEvent({
       at: Date.now(),
@@ -554,6 +583,15 @@ async function normalizePatchForTool(
       counts: structureCounts(first),
       latencyMs: Date.now() - started,
     });
+    if (trace) {
+      // The payload read straight through (canonical, a known variant, a proven
+      // whole-document echo, or a keyed `{"insert_blocks": {…}}` op): the ONE
+      // bounded repair was never reached. Stated explicitly so the trace answers
+      // `repair.attempted` without the reader having to interpret `undefined`.
+      trace.repair = { attempted: false };
+      trace.final = { ok: true, ops: first.candidates };
+      finishArtifactEditTrace(trace);
+    }
     return { ok: true, ops: first.candidates };
   }
 
@@ -572,6 +610,37 @@ async function normalizePatchForTool(
       attempt.code === 'repair_unavailable'
         ? null
         : { attempted: true, outcome: attempt.code, latencyMs: attempt.latencyMs, changedTokens: attempt.changedTokens };
+    if (trace) {
+      trace.repair = {
+        attempted: attempt.code !== 'repair_unavailable',
+        ...(attempt.code === 'repair_unavailable' ? { reason: attempt.message } : {}),
+        input: structure,
+        rawReply: attempt.rawReply,
+        output: attempt.repairedStructure,
+        parseResult:
+          attempt.code === 'repair_unavailable'
+            ? 'unavailable'
+            : attempt.repairedStructure === undefined
+              ? attempt.code === 'repair_parse_failed'
+                ? 'parse_error'
+                : 'no_structure'
+              : 'parsed',
+        code: attempt.code,
+        message: attempt.message,
+        changedTokens: attempt.changedTokens,
+        fingerprint: attempt.fingerprint
+          ? {
+              preserved: attempt.fingerprint.verdict.preserved,
+              changed: attempt.fingerprint.verdict.changed,
+              truncated: attempt.fingerprint.verdict.truncated,
+              beforeCount: attempt.fingerprint.verdict.beforeCount,
+              afterCount: attempt.fingerprint.verdict.afterCount,
+              baseline: contentFingerprint(attempt.fingerprint.before),
+              result: contentFingerprint(attempt.fingerprint.after),
+            }
+          : undefined,
+      };
+    }
     if (attempt.ok && attempt.ops) {
       recordArtifactStructureEvent({
         at: Date.now(),
@@ -584,6 +653,10 @@ async function normalizePatchForTool(
         repair,
         latencyMs: Date.now() - started,
       });
+      if (trace) {
+        trace.final = { ok: true, ops: attempt.ops };
+        finishArtifactEditTrace(trace);
+      }
       return { ok: true, ops: attempt.ops };
     }
     if (attempt.code !== 'repair_unavailable') {
@@ -599,7 +672,12 @@ async function normalizePatchForTool(
         repair,
         latencyMs: Date.now() - started,
       });
-      return { ok: false, message: repairRefusalMessage(attempt.code) };
+      const message = repairRefusalMessage(attempt.code);
+      if (trace) {
+        trace.final = { ok: false, refusalCode: attempt.code, refusalReason: message };
+        finishArtifactEditTrace(trace);
+      }
+      return { ok: false, message };
     }
   }
 
@@ -613,14 +691,17 @@ async function normalizePatchForTool(
     counts: structureCounts(first),
     latencyMs: Date.now() - started,
   });
-  return {
-    ok: false,
-    message: first.message
-      ? first.message.includes('Nothing was changed.')
-        ? first.message
-        : `${first.message} Nothing was changed.`
-      : 'The edit could not be read. Nothing was changed.',
-  };
+  const message = first.message
+    ? first.message.includes('Nothing was changed.')
+      ? first.message
+      : `${first.message} Nothing was changed.`
+    : 'The edit could not be read. Nothing was changed.';
+  if (trace) {
+    if (!trace.repair) trace.repair = { attempted: false, reason: first.message };
+    trace.final = { ok: false, refusalCode: first.classification, refusalReason: message };
+    finishArtifactEditTrace(trace);
+  }
+  return { ok: false, message };
 }
 
 /**
@@ -4358,7 +4439,16 @@ export class ToolExecutor {
                 : []
             ),
             eaDoc.document.blocks,
-            'edit_artifact'
+            'edit_artifact',
+            {
+              target: {
+                artifactId: eaResolution.artifactId,
+                projectId: eaResolution.projectId,
+                revisionNumber: eaDoc.detail.revision.revisionNumber,
+                blockCount: eaDoc.document.blocks.length,
+              },
+              rawArgs: toolCall.args,
+            }
           );
           if (!eaOps.ok) return { content: eaOps.message, metadata: { notApplied: true } };
           // A source the model named by NAME resolves to the canonical id when
