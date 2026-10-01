@@ -29,6 +29,7 @@ import {
   killProcessTree,
   makeIdempotent,
   makeRunId,
+  runAttemptsStopOnFailure,
   runSequentially,
   waitFor,
   waitForQuiescence,
@@ -265,6 +266,68 @@ describe('harness source contract (3.79.6 hardening)', () => {
   it('never sweeps processes by image name', () => {
     expect(harness).not.toMatch(/taskkill['"]?\s*,\s*\[['"]\/IM/);
     expect(harness).not.toContain('/IM');
+  });
+});
+
+describe('certification stops at the first failed product attempt (3.79.6)', () => {
+  it('a failed Attempt 1 ends the run — Attempt 2 is never invoked', async () => {
+    const invoked: number[] = [];
+    const suite = await runAttemptsStopOnFailure(7, async (i) => {
+      invoked.push(i);
+      return { ok: i !== 1 }; // Attempt 1 fails; a green Attempt 2 must never run.
+    });
+    expect(invoked).toEqual([1]);
+    expect(suite.started).toBe(1);
+    expect(suite.completed).toBe(1); // started === completed once stopped
+    expect(suite.completed).toBeLessThan(7);
+    expect(suite.records.map((r) => r.ok)).toEqual([false]);
+  });
+
+  it('a throw is a failure and also stops the run', async () => {
+    const invoked: number[] = [];
+    const suite = await runAttemptsStopOnFailure(5, async (i) => {
+      invoked.push(i);
+      if (i === 2) throw new Error('boom');
+      return { ok: true };
+    });
+    expect(invoked).toEqual([1, 2]);
+    expect(suite.started).toBe(2);
+    expect(suite.completed).toBe(2);
+  });
+
+  it('an all-passing run invokes every attempt exactly once, in order', async () => {
+    const invoked: number[] = [];
+    const suite = await runAttemptsStopOnFailure(4, async (i) => {
+      invoked.push(i);
+      return { ok: true };
+    });
+    expect(invoked).toEqual([1, 2, 3, 4]);
+    expect(suite.started).toBe(4);
+    expect(suite.completed).toBe(4);
+  });
+
+  it('onAttemptStarted fires only for attempts that actually begin', async () => {
+    const began: number[] = [];
+    await runAttemptsStopOnFailure(6, async (i) => ({ ok: i !== 3 }), { onAttemptStarted: (i) => began.push(i) });
+    expect(began).toEqual([1, 2, 3]); // never 4
+  });
+});
+
+describe('release-verification 3.79.6 harness contract', () => {
+  const src = fs.readFileSync(join(process.cwd(), '.e2e-tauri', 'release-verification-3796.mjs'), 'utf8');
+
+  it('stops at the first failed product attempt (no for-loop over every attempt)', () => {
+    expect(src).toContain('runAttemptsStopOnFailure(');
+    expect(src).not.toMatch(/for\s*\(\s*const\s+att\s+of\s+attempts/);
+  });
+
+  it('opens the canonical document the PROVEN way for an open-document attempt', () => {
+    // The previous version clicked a bare text node on the Notebook's default
+    // tab, where the workspace is not mounted — so surfaceArtifactId stayed
+    // unset and the open-document scenario ran with no document open.
+    expect(src).toContain('nb-artifacts-tab');
+    expect(src).toContain('artifact-list-item');
+    expect(src).toContain('artifact-back');
   });
 });
 

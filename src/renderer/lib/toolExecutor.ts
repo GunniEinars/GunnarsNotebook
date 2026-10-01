@@ -761,17 +761,23 @@ async function resolveArtifactForTool(
     }
     // 3.79.6 — the call's own reference cannot settle the target, but the APP
     // already resolved the turn's document deterministically (the open surface,
-    // or the user's own words). Two shapes must bind rather than refuse:
-    //   • a FABRICATED `art_…` id — a well-formed id matching no document is
-    //     what a model invents when it has none (the live V01 failure reported
+    // or the user's own words). Any reference with no in-scope real target must
+    // bind rather than refuse:
+    //   • a FABRICATED id — a well-formed id matching no document is what a model
+    //     invents when it has none (the live V01 failure reported
     //     `art_27145930-…` for a document it never touched);
+    //   • a BARE UUID the model copied from nearby context — the second live V01
+    //     failure reported the notebook's own id (`172b477c-…`) as the artifact id.
+    //     The first version matched only the `art_…` SHAPE, so this one was not
+    //     recognised as fabricated and a correct edit was refused;
     //   • an AMBIGUOUS title — two documents share it, and the turn's resolved
     //     target is the tie-breaker the invariant requires (never a guess).
-    // A reference that matches a REAL artifact is still respected above.
+    // A reference that matches a REAL artifact is respected above, and a
+    // CROSS-PROJECT reference is its own refusal — that one names a real document
+    // elsewhere, and the scope check is the point, so it is never re-bound here.
     if (turnArtifactId) {
       const bound = artifacts.find((a) => a.id === turnArtifactId);
-      const fabricatedId = /^art_[0-9a-f-]{20,}$/i.test(reference);
-      if (bound && (fabricatedId || resolved.kind === 'ambiguous')) return pick(bound);
+      if (bound && (resolved.kind === 'not-found' || resolved.kind === 'ambiguous')) return pick(bound);
     }
     return resolved;
   }

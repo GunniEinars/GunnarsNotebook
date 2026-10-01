@@ -45,7 +45,7 @@ import { appLog, appWarn } from '../store/useLogStore';
 import { buildArtifactContext, CLOUD_CONTEXT_CHARS, LOCAL_CONTEXT_CHARS } from './artifacts/contextBuilder';
 import { isBareArtifactDocument } from './artifacts/modelInput';
 import { stripVisualEvidenceDiscipline } from './vision/evidenceDiscipline';
-import { artifactService, preflightArtifactCandidates, type SourceManifestEntry } from './artifacts/service';
+import { artifactService, settleNamedArtifactForTurn, type SourceManifestEntry } from './artifacts/service';
 import type { ArtifactBlock } from './artifacts/blocks';
 import { buildEvidenceBundle, EVIDENCE_BUDGETS, summarizeEvidenceDiagnostics } from './evidence';
 import type {
@@ -1819,20 +1819,28 @@ export class AgentController {
     // app CAN be certain of a title the user typed out — `artifactsNamedInMessage`
     // is the same deterministic containment the register preflight uses — so a
     // title match is tried first, and the type match is the fallback.
-    if (useCloud && !surfaceArtifactId && capability.target === 'edit_artifact' && groundingProjectId) {
+    if (useCloud && !surfaceArtifactId && capability.target === 'edit_artifact') {
       try {
-        const projectArtifacts = await artifactService.list(groundingProjectId);
-        // The ONE deterministic pick: the title the user typed out, else the
-        // detected type, else the project's sole document. Two matches resolve
-        // nothing.
-        const preflight = preflightArtifactCandidates(
-          projectArtifacts,
-          cleanMessage,
-          capability.artifact?.type
-        );
+        // 3.79.7 — the global chat has no project in scope, so requiring one here
+        // meant a document named by its FULL title was never resolved and the
+        // model had to name it itself (live: it shortened "V01 — Úttekt …" to
+        // "V01" and was refused as ambiguous against the titled duplicate).
+        // `settleNamedArtifactForTurn` runs the SAME title rule unscoped — a title
+        // the user typed is a certainty about WHICH document — and refuses a
+        // type/sole pick once every project's documents are in the pool.
+        const scopedProjectId = groundingProjectId;
+        const projectArtifacts = await artifactService.list(scopedProjectId);
+        const preflight = settleNamedArtifactForTurn({
+          artifacts: projectArtifacts,
+          message: cleanMessage,
+          type: capability.artifact?.type,
+          scoped: !!scopedProjectId,
+        });
         if (preflight.via === 'title' || preflight.via === 'type' || preflight.via === 'sole') {
           const open = await artifactService.getDocument(preflight.candidates[0].id);
-          if (open && open.detail.summary.projectId === groundingProjectId) {
+          // Scoped: the document must belong to the turn's project. Unscoped:
+          // the document's own project becomes the scope for this write.
+          if (open && (!scopedProjectId || open.detail.summary.projectId === scopedProjectId)) {
             const rendered = renderBlocksForModel(open.document.blocks as ArtifactBlock[]);
             const cap = OPEN_DOCUMENT_CHARS;
             resolvedTurnArtifactId = open.detail.summary.id;

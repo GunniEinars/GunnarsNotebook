@@ -296,6 +296,35 @@ export async function runSequentially(count, run, { onSettled } = {}) {
 }
 
 /**
+ * Run the fixed attempt list and STOP at the first FAILED attempt.
+ *
+ * This is the certification contract, not retry behaviour: a product attempt is
+ * never retried and never replaced, and once one fails the run is over — later
+ * attempts must not begin. The previous release verification recorded a failure
+ * and kept going through every remaining attempt, which turned "first result
+ * counts" into "keep trying until something passes".
+ *
+ * `run` must resolve `{ ok: boolean, ... }` (a throw is also a failure). Returns
+ * `{ started, completed, records }`: on the first failure `started === completed`
+ * and no later index was ever invoked.
+ */
+export async function runAttemptsStopOnFailure(count, run, { onAttemptStarted } = {}) {
+  let started = 0;
+  const records = await runSequentially(
+    count,
+    async (index) => {
+      started += 1;
+      if (onAttemptStarted) await onAttemptStarted(index);
+      return run(index);
+    },
+    // Stop before the NEXT attempt launches. A failed run is recorded exactly
+    // once and is never retried.
+    { onSettled: (rec) => rec.ok === false },
+  );
+  return { started, completed: records.length, records };
+}
+
+/**
  * The ONE place the suite decides its verdict, so it cannot print a PASS before
  * the final quiescence gate has passed. A non-quiet machine is a hard failure
  * whatever the product checks said.

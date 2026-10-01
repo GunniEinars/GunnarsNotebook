@@ -18,6 +18,7 @@ import { waitForChatStart } from './lib/chat-readiness.mjs';
 import {
   ProcessLedger, findFreePorts, installAbortHandlers,
   killProcessTree, listProcessesByName, makeIdempotent, waitForQuiescence,
+  runAttemptsStopOnFailure,
 } from './lib/process-lifecycle.mjs';
 import {
   AI_SETTINGS_LS_KEY,
@@ -47,6 +48,21 @@ const APP_IMAGE = basename(APP_EXE);
 const ARTIFACT_V01 = 'art_be1f1c23-f323-4978-a57f-23ae94fa21d3';
 const ARTIFACT_DUPLICATE = 'art_27145930-f856-4c0f-a419-a2d5015752e7';
 const V01_TITLE = 'V01 — Úttekt á núverandi aðstæðum og undirbúningur niðurrifs';
+
+/**
+ * The ONE live Gemini Direct diagnostic edit (3.79.6 follow-up). `--diagnostic-only`
+ * runs EXACTLY this single open-document attempt and nothing else: first result
+ * counts, no retry, no other attempt.
+ */
+const DIAGNOSTIC_PROMPT = `Í þessu opna skjali skaltu halda öllu núverandi efni og öllum myndum.
+
+Bættu aftast við fyrirsögninni:
+
+"SANNPRÓFUN EDIT-PATH — DIAGNOSTIC"
+
+og málsgreininni:
+
+"Prófun á uppfærslu opinnar verkvöru."`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -133,9 +149,13 @@ async function lastAnswerGlobal(driver) {
 }
 
 async function lastAnswerNotebook(driver) {
+  // The Notebook chat is the RIGHT sidebar; the open artifact workspace is the
+  // centre pane. Scoping to `[data-testid="artifact-workspace"]` (the previous
+  // version) read the WORKSPACE, which holds no chat bubbles — so with a
+  // document actually open the answer came back empty. Read the last assistant
+  // bubble in the document, exactly as the global chat does.
   return driver.executeScript(`
-    const panel = document.querySelector('[data-testid="artifact-workspace"]') || document;
-    const bubbles = [...panel.querySelectorAll('div.justify-start')];
+    const bubbles = [...document.querySelectorAll('div.justify-start')];
     const n = bubbles[bubbles.length - 1];
     return n ? { text: n.innerText, verified: !!n.querySelector('[data-verified]'), preview: !!n.querySelector('[data-testid="artifact-edit-preview"]') } : { text: '', verified: false, preview: false };
   `);
@@ -152,7 +172,12 @@ async function artifactState(driver, id) {
   if (!art) return null;
   const revs = await invoke(driver, 'artifact_revision_list', { artifactId: id }).catch(() => []);
   const currentRev = (revs || []).find((r) => r.id === art.currentRevisionId);
-  const blocks = currentRev ? JSON.parse(currentRev.blocksJson || '[]') : [];
+  // `artifact_revision_list` returns `blocks` (an already-parsed JSON value),
+  // NOT `blocksJson` — reading the wrong name made every block/visual check here
+  // compare 0 to 0. Read the real field and tolerate a raw string.
+  const raw = currentRev ? (currentRev.blocks ?? []) : [];
+  let blocks = [];
+  try { blocks = Array.isArray(raw) ? raw : JSON.parse(raw || '[]'); } catch { blocks = []; }
   const visuals = blocks.filter((b) => b.type === 'visual_evidence').length;
   return { art, revs, currentRev, blocks, visuals, revCount: (revs || []).length };
 }
@@ -185,9 +210,11 @@ function prepareDbCopy(workDb) {
 // ── attempt runners ──────────────────────────────────────────────────────
 const results = [];
 function record(n, ok, msg, detail = {}) {
-  results.push({ attempt: n, ok: !!ok, msg, ...detail });
+  const r = { attempt: n, ok: !!ok, msg, ...detail };
+  results.push(r);
   if (ok) console.log(`${TAG} ✅ Attempt ${n}: ${msg}`);
   else console.error(`${TAG} ❌ Attempt ${n}: ${msg}`);
+  return r;
 }
 
 /**
@@ -219,30 +246,40 @@ async function runAttempt(session, n, { prompt, useNotebook = false, openArtifac
   const beforeAll = await allArtifacts(driver);
   const beforeDup = await artifactState(driver, ARTIFACT_DUPLICATE);
 
-  if (!before) { record(n, false, 'V01 artifact not found before turn'); return; }
-  if (before.art.id !== ARTIFACT_V01) { record(n, false, 'V01 id mismatch'); return; }
+  if (!before) { record(n, false, 'V01 artifact not found before turn'); return false; }
+  if (before.art.id !== ARTIFACT_V01) { record(n, false, 'V01 id mismatch'); return false; }
 
-  // Open artifact in notebook if required
+  // Open the canonical document in the workspace, the PROVEN way (the same
+  // flow `artifact-journey.mjs` uses): switch to the artifacts tab, click the
+  // listed row, wait for the editor. The previous version clicked a bare text
+  // node on the Notebook's default (`guide`) tab, where the artifact workspace
+  // is not even mounted — so `onOpenArtifact` never fired, `surfaceArtifactId`
+  // stayed undefined, and the "open-document" scenario silently ran with NO
+  // document open. The whole turn was then unresolvable and the model invented
+  // an artifact id. A test that does not open the document cannot certify the
+  // open-document path; failing loudly here is the point.
   if (openArtifact) {
     await go(driver, '#/notebook');
     await waitMount(driver);
-    await sleep(1000);
-    // Try to find and click the artifact in the notebook sources/list
+    await sleep(800);
+    let opened = false;
     try {
-      const links = await driver.findElements(By.xpath(`//*[contains(text(), '${V01_TITLE}')]`));
-      if (links.length > 0) {
-        await driver.executeScript('arguments[0].scrollIntoView({block:"center"}); arguments[0].click();', links[0]);
-        await sleep(1500);
-      } else {
-        // Fallback: try to find any artifact link with V01
-        const alt = await driver.findElements(By.xpath("//*[contains(text(), 'V01')]"));
-        if (alt.length > 0) {
-          await driver.executeScript('arguments[0].scrollIntoView({block:"center"}); arguments[0].click();', alt[0]);
-          await sleep(1500);
-        }
-      }
+      const tab = await driver.wait(
+        until.elementLocated(By.css('[data-testid="nb-artifacts-tab"]')), 15000, 'no Notebook artifacts tab');
+      await driver.executeScript('arguments[0].click();', tab);
+      const row = await driver.wait(
+        until.elementLocated(By.css(`[data-testid="artifact-list-item"][data-artifact-id="${ARTIFACT_V01}"]`)), 15000,
+        `V01 artifact ${ARTIFACT_V01} not listed in the workspace`);
+      await driver.executeScript('arguments[0].click();', row);
+      await driver.wait(until.elementLocated(By.css('[data-testid="artifact-back"]')), 10000, 'the artifact did not open');
+      await sleep(600);
+      opened = true;
     } catch (e) {
-      console.warn(`${TAG} artifact open navigation warning: ${e.message}`);
+      console.error(`${TAG} attempt ${n}: could not open the canonical document — ${e.message}`);
+    }
+    if (!opened) {
+      record(n, false, `the canonical document did not open in the workspace (surfaceArtifactId would be unset)`);
+      return false;
     }
   }
 
@@ -262,7 +299,7 @@ async function runAttempt(session, n, { prompt, useNotebook = false, openArtifac
     answer = useNotebook ? await lastAnswerNotebook(driver) : await lastAnswerGlobal(driver);
   } catch (e) {
     record(n, false, `chat turn failed: ${e.message}`);
-    return;
+    return false;
   }
   const elapsed = Date.now() - t0;
 
@@ -277,33 +314,33 @@ async function runAttempt(session, n, { prompt, useNotebook = false, openArtifac
   if (expectZeroWrite) {
     // Zero-write expectation
     const anyWrite = newArtifacts.length > 0 || (after && before && after.currentRev && before.currentRev && after.currentRev.id !== before.currentRev.id);
-    record(n, !anyWrite, `zero-write: ${anyWrite ? 'WRITE DETECTED' : 'no write'} | newArtifacts=${newArtifacts.length} | answer=${String(answer?.text).slice(0,120)}`, {
+    const r = record(n, !anyWrite, `zero-write: ${anyWrite ? 'WRITE DETECTED' : 'no write'} | newArtifacts=${newArtifacts.length} | answer=${String(answer?.text).slice(0,120)}`, {
       elapsed, answer: answer?.text, newArtifacts: newArtifacts.map((a) => a.title),
     });
-    return;
+    return r.ok;
   }
 
   if (expectCreate) {
     // Create expectation: exactly one new artifact with correct type
     if (newArtifacts.length !== 1) {
       record(n, false, `expected 1 new artifact, got ${newArtifacts.length}`, { elapsed, newArtifacts: newArtifacts.map((a) => ({ id: a.id, title: a.title, type: a.artifactType })) });
-      return;
+      return false;
     }
     const created = newArtifacts[0];
     if (created.title !== expectType.title) {
       record(n, false, `title mismatch: "${created.title}" vs "${expectType.title}"`, { elapsed });
-      return;
+      return false;
     }
     if (created.artifactType !== expectType.type) {
       record(n, false, `type mismatch: "${created.artifactType}" vs "${expectType.type}"`, { elapsed });
-      return;
+      return false;
     }
     record(n, true, `created artifact "${created.title}" type=${created.artifactType}`, { elapsed, id: created.id });
-    return;
+    return true;
   }
 
   // Edit expectation
-  if (!after) { record(n, false, 'V01 artifact missing after turn'); return; }
+  if (!after) { record(n, false, 'V01 artifact missing after turn'); return false; }
   const sameId = after.art.id === ARTIFACT_V01;
   const noNewSubstitute = newArtifacts.length === 0;
   const dupUnchanged = !afterDup || (beforeDup && afterDup.currentRev && beforeDup.currentRev && afterDup.currentRev.id === beforeDup.currentRev.id);
@@ -331,9 +368,11 @@ async function runAttempt(session, n, { prompt, useNotebook = false, openArtifac
     const hasNewContent = after.blocks.some((b) => b.text && b.text.includes('SANNPRÓFUN')) ||
                           String(answer?.text).includes('SANNPRÓFUN') ||
                           String(answer?.text).includes('RELEASE VERIFICATION');
-    record(n, hasNewContent, `edit ok, rev ${before.revCount}->${after.revCount}, visuals=${after.visuals}, blocks=${after.blocks.length}${hasNewContent ? '' : ', new content not found in answer'}`, detail);
+    const r = record(n, hasNewContent, `edit ok, rev ${before.revCount}->${after.revCount}, visuals=${after.visuals}, blocks=${after.blocks.length}${hasNewContent ? '' : ', new content not found in answer'}`, detail);
+    return r.ok;
   } else {
     record(n, false, `edit failed checks: ${JSON.stringify(checks)}`, detail);
+    return false;
   }
 }
 
@@ -433,16 +472,32 @@ async function main() {
     return;
   }
 
+  // --diagnostic-only: exactly ONE live open-document edit. Not certification —
+  // a single diagnostic whose FIRST result counts. It never retries and never
+  // runs a second attempt.
+  if (process.argv.includes('--diagnostic-only')) {
+    attempts.length = 0;
+    attempts.push({ n: 1, prompt: DIAGNOSTIC_PROMPT, useNotebook: true, openArtifact: true });
+    console.log(`\n${TAG} DIAGNOSTIC MODE — exactly ONE open-document edit attempt (no retry)`);
+  }
+
   // Run each attempt in a fresh session with a fresh DB copy.
   // The mandated order is enforced per attempt: session start → provider
   // preparation → reload/hydration → provider verification → DB baseline
   // verification → ONLY THEN the attempt is marked started → prompt is sent.
+  // 3.79.6 — the certification contract: attempts run strictly in order and the
+  // run STOPS at the first FAILED attempt. A product attempt is never retried,
+  // never replaced, and a failure ends the certification instead of moving on to
+  // the next attempt. `runAttemptsStopOnFailure` is that contract in one place,
+  // and it is what the previous run violated (it recorded Attempt 1's failure and
+  // carried on through Attempts 2-7).
   let providerSnapshot; // undefined until captured; may legitimately BE null/undefined (key absent)
   let providerSnapshotCaptured = false;
   let productAttemptsStarted = 0;
   const infrastructureFailures = [];
 
-  for (const att of attempts) {
+  const suite = await runAttemptsStopOnFailure(attempts.length, async (index) => {
+    const att = attempts[index - 1];
     const workDb = join(OUT_DIR, `attempt_${att.n}.db`);
     for (const suffix of ['', '-wal', '-shm']) {
       if (existsSync(MASTER_DB + suffix)) copyFileSync(MASTER_DB + suffix, workDb + suffix);
@@ -467,11 +522,15 @@ async function main() {
       if (gated.status !== 'sent') {
         infrastructureFailures.push({ attempt: att.n, failures: gated.failures || [] });
         recordPreflightFailure(att.n, gated.failures || []);
-        break; // the WebView2 profile is shared, so every later attempt fails identically
+        // The WebView2 profile is shared, so every later attempt fails
+        // identically — stop (the suite also stops on this failed attempt).
+        return { ok: false, preflightFailed: true };
       }
+      return { ok: gated.result !== false };
     } catch (e) {
       record(att.n, false, `session/attempt error: ${e.message}`);
       console.error(`${TAG} Attempt ${att.n} error:`, e);
+      return { ok: false };
     } finally {
       if (session) {
         // Always restore — including when the snapshot is absent (null/undefined
@@ -493,6 +552,13 @@ async function main() {
         await endSession(session);
       }
     }
+  });
+  const attemptsLaunched = suite.started;
+  const attemptsCompleted = suite.completed;
+  if (attemptsCompleted < attempts.length) {
+    console.error(
+      `${TAG} ⛔ certification STOPPED after ${attemptsCompleted}/${attempts.length} attempt(s) — first failure counts`,
+    );
   }
 
   // Final report
@@ -508,6 +574,10 @@ async function main() {
     passed,
     failed,
     productAttemptsStarted,
+    // Stop-on-first-failure accounting: `attemptsLaunched` === `attemptsCompleted`
+    // once the suite stops, and both are < total when an attempt failed.
+    attemptsLaunched,
+    attemptsCompleted,
     infrastructureFailures,
     results,
   };
@@ -515,6 +585,7 @@ async function main() {
   writeFileSync(reportPath, JSON.stringify(report, null, 2));
   console.log(`\n${TAG} Report: ${reportPath}`);
   console.log(`${TAG} Product attempts started: ${productAttemptsStarted}/${attempts.length}`);
+  console.log(`${TAG} Attempts launched/completed: ${attemptsLaunched}/${attemptsCompleted} of ${attempts.length}`);
   console.log(`${TAG} Results: ${passed}/${results.length} passed, ${failed} failed`);
 
   if (infrastructureFailures.length > 0) {

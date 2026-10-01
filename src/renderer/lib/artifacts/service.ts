@@ -462,6 +462,39 @@ export function preflightArtifactCandidates(
 }
 
 /**
+ * The deterministic pick for a turn, scoped or not.
+ *
+ * The global chat has no project in scope, so the 3.79.6 named-document
+ * preflight — which needs a project to list — never ran there, and a request
+ * that typed the document's FULL title ("Uppfærðu verkvöruna \"V01 — Úttekt á
+ * núverandi aðstæðum og undirbúningur niðurrifs\"") was handed to the model with
+ * no id: live, the model shortened the target to "V01" and the executor refused
+ * it as ambiguous against a similarly-titled duplicate.
+ *
+ * A title the user typed out is a certainty about WHICH document regardless of
+ * which project holds it, so when nothing is scoped the SAME title rule runs
+ * across the whole portfolio — and NOTHING ELSE does. A detected type or a sole
+ * document is only a certainty WITHIN one project's pool; across every project
+ * those are the coin-flip `preflightArtifactCandidates` exists to avoid, so the
+ * unscoped path resolves a title or nothing.
+ */
+export function settleNamedArtifactForTurn(input: {
+  artifacts: ArtifactSummary[];
+  message: string;
+  type?: string;
+  /** True when the turn has a trusted project the artifact must belong to. */
+  scoped: boolean;
+}): NamedArtifactPreflight {
+  if (input.scoped) {
+    return preflightArtifactCandidates(input.artifacts, input.message, input.type);
+  }
+  const byTitle = artifactsNamedInMessage(input.artifacts, input.message);
+  if (byTitle.length > 1) return { via: 'ambiguous', candidates: byTitle };
+  if (byTitle.length === 1) return { via: 'title', candidates: byTitle };
+  return { via: 'none', candidates: [] };
+}
+
+/**
  * 3.79.6 — a revision number simulated in a TITLE.
  *
  * The real field duplicate: `create_artifact` produced a SECOND V01 artifact
