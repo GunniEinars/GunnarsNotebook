@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../components/ui/button';
 import {
@@ -39,6 +39,7 @@ import {
   Pencil,
   Check,
   Wand2,
+  Folder,
 } from 'lucide-react';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
@@ -78,6 +79,16 @@ import {
   type ScaffoldSession,
 } from '../lib/scaffoldSessionService';
 import { ScaffoldReviewModal } from '../components/project/ScaffoldReviewModal';
+import { ProjectLibraryPanel } from '../components/notebook/ProjectLibraryPanel';
+import { SelectedContextTray } from '../components/notebook/SelectedContextTray';
+import {
+  indexProjectLibrary,
+  resolveAtlasProjectId,
+  toggleSelected,
+  removeSelected,
+  type LibraryScopeType,
+  type SelectedFile,
+} from '../lib/library/projectLibrary';
 
 export function Notebook() {
   const { t } = useTranslation(['notebook', 'common']);
@@ -88,6 +99,26 @@ export function Notebook() {
   const [selectedDocuments, setSelectedDocuments] = useState<KnowledgeBaseDocument[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [linkedProjectIds, setLinkedProjectIds] = useState<string[]>([]);
+  // Project Library — the browse container (project vs the global "My Library").
+  const [browseScope, setBrowseScope] = useState<LibraryScopeType>('library');
+  const [libraryProjectId, setLibraryProjectId] = useState<string | null>(null);
+  const [projectFolders, setProjectFolders] = useState<KnowledgeBase[]>([]);
+  const [projectDocuments, setProjectDocuments] = useState<KnowledgeBaseDocument[]>([]);
+  const [projectDocumentsByFolder, setProjectDocumentsByFolder] = useState<
+    Map<string, KnowledgeBaseDocument[]>
+  >(new Map());
+  // Auto-default the browse scope exactly once (the user can override via the toggle).
+  const scopeChosenRef = useRef(false);
+  // The ONE project context handed to Atlas. While the Project Library scope is
+  // active it is the project the user EXPLICITLY selected — deterministically,
+  // before any folder is opened, since the panel browses a project's files
+  // without a folder being "open". My Library keeps the existing canonical rule
+  // (the open notebook's linked project). No project is ever invented.
+  const atlasProjectId = resolveAtlasProjectId({
+    browseScope,
+    libraryProjectId,
+    notebookProjectId: linkedProjectIds[0],
+  });
   const [loading, setLoading] = useState(true);
   const [templateQuery, setTemplateQuery] = useState<string>('');
   const [autoSendQuery, setAutoSendQuery] = useState<string>('');
@@ -258,17 +289,41 @@ export function Notebook() {
     }
   }, []);
 
+  // ── Project Library ────────────────────────────────────────────────────────
+  // Aggregate the folders + files canonically linked to one project. No schema,
+  // no second model — this is the existing project_knowledge_bases join read.
+  const loadProjectLibrary = useCallback(async (projectId: string | null) => {
+    if (!projectId) {
+      setProjectFolders([]);
+      setProjectDocuments([]);
+      setProjectDocumentsByFolder(new Map());
+      return;
+    }
+    try {
+      const index = await indexProjectLibrary(projectId);
+      setProjectFolders(index.folders);
+      setProjectDocuments(index.documents);
+      setProjectDocumentsByFolder(index.documentsByFolder);
+    } catch (error) {
+      console.error('[Notebook] Failed to load project library:', error);
+      setProjectFolders([]);
+      setProjectDocuments([]);
+      setProjectDocumentsByFolder(new Map());
+    }
+  }, []);
+
   // Handle data change events from AI tool execution
   const handleDataChange = useCallback(
     (event: CustomEvent<DataChangedDetail>) => {
       console.log('[Notebook] Data changed, refreshing...', event.detail);
       loadKnowledgeBases();
+      loadProjectLibrary(libraryProjectId);
       if (selectedKb) {
         loadKbDocuments(selectedKb.id);
         loadLinkedProjects(selectedKb.id);
       }
     },
-    [loadKnowledgeBases, selectedKb, loadLinkedProjects]
+    [loadKnowledgeBases, loadProjectLibrary, libraryProjectId, selectedKb, loadLinkedProjects]
   );
 
   useEffect(() => {
@@ -306,13 +361,64 @@ export function Notebook() {
     if (selectedKb) {
       loadKbDocuments(selectedKb.id);
       loadLinkedProjects(selectedKb.id);
-      setSelectedDocuments([]); // Clear selected documents when switching knowledge bases
+      // Deliberately do NOT clear selectedDocuments here: switching the viewed
+      // notebook (folder) is a browse-container change, not a context-selection
+      // reset. A cross-folder selection must survive navigating between folders.
     } else {
       setKbDocuments([]);
       setSelectedDocuments([]);
       setLinkedProjectIds([]);
     }
   }, [selectedKb, loadLinkedProjects]);
+
+  // Default the browse scope to the notebook's linked project, exactly once.
+  useEffect(() => {
+    if (scopeChosenRef.current) return;
+    if (linkedProjectIds.length > 0) {
+      setLibraryProjectId((prev) => prev ?? linkedProjectIds[0]);
+      setBrowseScope('project');
+      scopeChosenRef.current = true;
+    }
+  }, [linkedProjectIds]);
+
+  // Re-index whenever the browsed project changes.
+  useEffect(() => {
+    loadProjectLibrary(libraryProjectId);
+  }, [libraryProjectId, loadProjectLibrary]);
+
+  const handleToggleDocument = useCallback((doc: KnowledgeBaseDocument) => {
+    setSelectedDocuments((prev) => toggleSelected(prev, doc));
+  }, []);
+
+  const handleRemoveDocument = useCallback((docId: string) => {
+    setSelectedDocuments((prev) => removeSelected(prev, docId));
+  }, []);
+
+  const handleClearSelection = useCallback(() => {
+    setSelectedDocuments([]);
+  }, []);
+
+  const openProjectFolder = useCallback((kb: KnowledgeBase) => {
+    setSelectedKb(kb);
+  }, []);
+
+  // Folder names for the selected-context tray, resolved from the global list.
+  const kbNameById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const kb of knowledgeBases) m.set(kb.id, kb.name);
+    return m;
+  }, [knowledgeBases]);
+
+  const selectedFiles: SelectedFile[] = useMemo(
+    () =>
+      selectedDocuments.map((doc) => ({
+        doc,
+        folderId: doc.knowledgeBaseId,
+        folderName: kbNameById.get(doc.knowledgeBaseId) ?? doc.knowledgeBaseId,
+        projectId: libraryProjectId,
+      })),
+    [selectedDocuments, kbNameById, libraryProjectId]
+  );
 
   const handleCreateKb = async () => {
     if (!newKbName.trim()) return;
@@ -1098,6 +1204,48 @@ export function Notebook() {
         {/* Left Sidebar: Sources - Primary Focus */}
         <aside className="w-72 border-r bg-muted/5 flex flex-col shrink-0">
           <div className="p-4 flex flex-col h-full overflow-hidden">
+            {/* Browse scope: Project Library vs the global My Library */}
+            <div className="mb-4">
+              <div className="bg-muted/50 p-0.5 rounded-full flex items-center gap-0.5 border">
+                <Button
+                  variant={browseScope === 'project' ? 'secondary' : 'ghost'}
+                  size="sm"
+                  className="h-7 flex-1 text-[10px] px-2 rounded-full font-medium"
+                  onClick={() => { scopeChosenRef.current = true; setBrowseScope('project'); }}
+                >
+                  <Folder className="h-3 w-3 mr-1" />
+                  {t('notebook:nbProjectLibrary')}
+                </Button>
+                <Button
+                  variant={browseScope === 'library' ? 'secondary' : 'ghost'}
+                  size="sm"
+                  className="h-7 flex-1 text-[10px] px-2 rounded-full font-medium"
+                  onClick={() => { scopeChosenRef.current = true; setBrowseScope('library'); }}
+                >
+                  <Library className="h-3 w-3 mr-1" />
+                  {t('notebook:nbMyLibrary')}
+                </Button>
+              </div>
+            </div>
+
+            {browseScope === 'project' ? (
+              <div className="flex-1 min-h-0 overflow-y-auto">
+                <ProjectLibraryPanel
+                  projects={projects}
+                  projectId={libraryProjectId}
+                  folders={projectFolders}
+                  documents={projectDocuments}
+                  documentsByFolder={projectDocumentsByFolder}
+                  folderNameById={kbNameById}
+                  selectedFolderId={selectedKb?.id ?? null}
+                  selectedDocuments={selectedDocuments}
+                  onProjectChange={setLibraryProjectId}
+                  onOpenFolder={openProjectFolder}
+                  onToggleDocument={handleToggleDocument}
+                />
+              </div>
+            ) : (
+              <>
             {/* Notebook Switcher - Dropdown */}
             <div className="mb-6">
               <div className="flex items-center justify-between mb-2 px-1">
@@ -1320,6 +1468,17 @@ export function Notebook() {
                   </Button>
                 </div>
               )}
+            </div>
+              </>
+            )}
+
+            {/* Selected context — persistent across folder navigation. */}
+            <div className="shrink-0 border-t pt-3 mt-2">
+              <SelectedContextTray
+                files={selectedFiles}
+                onRemove={handleRemoveDocument}
+                onClear={handleClearSelection}
+              />
             </div>
           </div>
         </aside>
@@ -1587,7 +1746,10 @@ export function Notebook() {
                   initialQuery={templateQuery}
                   autoSendQuery={autoSendQuery}
                   autoSendNonce={autoSendNonce}
-                  projectId={linkedProjectIds[0]}
+                  // The project the user is looking at, not the folder's project
+                  // link: switching the Project Library selector must align Atlas
+                  // immediately, without opening a folder in the new project.
+                  projectId={atlasProjectId}
                   surfaceArtifactId={openArtifactId}
                   surfaceArtifactTitle={openArtifactTitle}
                   onScaffoldSessionCreated={(sessionId, _projId) => {

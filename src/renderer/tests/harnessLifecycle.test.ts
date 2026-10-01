@@ -367,6 +367,8 @@ describe('canonical harness lifecycle contract (3.79.6 consolidation)', () => {
     'atlas-acceptance-survey-3792.mjs',
     'atlas-acceptance-boundary-live.mjs',
     'atlas-repro-visual-survey.mjs',
+    // 3.79.7 — the project-scoped library native acceptance (canonical lifecycle).
+    'project-library-journey.mjs',
   ];
 
   // Known developer/one-off harnesses still on the old lifecycle — recorded so
@@ -454,6 +456,8 @@ describe('canonical harness lifecycle contract (3.79.6 consolidation)', () => {
     'atlas-acceptance-survey-3792.mjs',
     'atlas-acceptance-visual-survey.mjs',
     'atlas-repro-visual-survey.mjs',
+    // 3.79.7 — project-library-journey drives the NOTEBOOK chat only.
+    'project-library-journey.mjs',
     // Developer / one-off harnesses still on the old lifecycle.
     'atlas-cloud-certify.mjs',
     'atlas-fallback-hybrid.mjs',
