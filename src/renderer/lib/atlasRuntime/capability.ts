@@ -785,7 +785,7 @@ const PROHIBITED_WRITE_PATTERNS: RegExp[] = [
   // The verb list is the UNION of the create, edit and publish families the
   // router detects (3.79.2 review: `edit` was missing, so "Never edit the
   // execution plan." still routed to `edit_artifact` with the edit op granted).
-  /\b(?:do\s+not|don'?t|does\s+not|never|is\s+not|are\s+not|not)\s+(?:\w+\s+){0,3}?(?:create|add|make|generate|modify|change|update|delete|remove|close|reopen|log|record|schedule|link|send|publish|issue|release|build|prepare|draft|write|compose|edit|rewrite|insert|reorder|mark|fix|revise|amend|attach)\b/i,
+  /\b(?:do\s+not|don'?t|does\s+not|never|is\s+not|are\s+not|not)\s+(?:\w+\s+){0,3}?(?:create|add|append|make|generate|modify|change|update|delete|remove|close|reopen|log|record|schedule|link|send|publish|issue|release|build|prepare|draft|write|compose|edit|rewrite|insert|reorder|mark|fix|revise|amend|attach|save|persist)\b/i,
   /(?<!\p{L})(?:ekki|aldrei|hvorki)\s+(?:\p{L}+\s+){0,3}?(?:búa|búðu|stofna|skrá|skráðu|breyta|breyttu|uppfæra|uppfærðu|loka|lokaðu|eyða|eyddi|flytja|færðu|merkja|merkta|tengja|tengdu|setja|settu|gera|gerðu|birta|birtu|birtið)(?!\p{L})/iu,
   // "Birtu þetta ekki" / "gefðu það ekki út" — the Icelandic verb leads and the
   // negation trails, the mirror of pattern 2's word order. The verb list is the
