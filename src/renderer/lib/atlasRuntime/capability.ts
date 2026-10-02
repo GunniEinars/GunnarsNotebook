@@ -298,7 +298,10 @@ const EDIT_WORK_PRODUCT_PATTERNS: RegExp[] = [
   // Icelandic separable verbs: the object sits BETWEEN the verb and its
   // particle ("bættu ÖRYGGISATRIÐI við gátlistann"), so a fixed `bættu við`
   // pattern missed exactly the phrasing a person uses.
-  /(?<!\p{L})(?:bættu(?:\s+\p{L}+){0,4}\s+við|skeyttu(?:\s+\p{L}+){0,4}\s+við|breyttu|færðu|uppfærðu|endurskrifaðu|fjarlægðu|eyddu|felldu\s+inn|lagaðu|leiðréttu|endurraðaðu|merktu(?:\s+\p{L}+){0,4}\s+sem|skráðu(?:\s+\p{L}+){0,4}\s+sem|setj\p{L}*\s+inn|tengdu|tengja|vistaðu|vista|geymdu)(?!\p{L})/iu,
+  // `(?:\s+|[:—–]\s*)` before the particle: an object introduced by a colon
+  // ("Bættu textanum: \"…\" við þessa verkvöru") is the ordinary way a PM names
+  // what is being inserted, and requiring bare whitespace misread it as a CREATE.
+  /(?<!\p{L})(?:bættu(?:\s+\p{L}+){0,4}(?:\s+|[:—–]\s*)við|skeyttu(?:\s+\p{L}+){0,4}(?:\s+|[:—–]\s*)við|breyttu|færðu|uppfærðu|endurskrifaðu|fjarlægðu|eyddu|felldu\s+inn|lagaðu|leiðréttu|endurraðaðu|merktu(?:\s+\p{L}+){0,4}\s+sem|skráðu(?:\s+\p{L}+){0,4}\s+sem|setj\p{L}*\s+inn|tengdu|tengja|vistaðu|vista|geymdu)(?!\p{L})/iu,
   // "Notaðu þetta til að uppfæra áætlunina" — the instruction arrives as an
   // infinitive after "til að" / "að".
   /(?<!\p{L})(?:til\s+)?að\s+(?:uppfæra|breyta|bæta|færa|endurskrifa|laga|leiðrétta|endurraða|fylla\s+inn)(?!\p{L})/iu,
@@ -444,7 +447,10 @@ function positiveRequestText(text: string): string {
   return stripQuotedWriteSpeech(String(text ?? ''))
     .split(/\r?\n/)
     .flatMap((line) => line.split(CLAUSE_BOUNDARY))
-    .filter((clause) => clause.trim() && !isProhibitedClause(clause))
+    // A clause with no letter carries no request: removing a prohibited clause
+    // can leave a stray closing quote or punctuation as its own fragment
+    // (3.79.12), and that fragment must not break the verb that surrounds it.
+    .filter((clause) => /\p{L}/u.test(clause) && !isProhibitedClause(clause))
     .join(' ');
 }
 

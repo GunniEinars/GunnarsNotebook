@@ -716,6 +716,92 @@ function hasNegatedWriteAction(message: string): boolean {
   return false;
 }
 
+// ── Persistence prohibitions — "create it, but don't save it" ────────────────
+//
+// 3.79.12 (adversarial review). A canonical create in Gunnars Notebook IS a
+// durable row: there is no non-persisted RFI, task or risk. "Create an RFI, but
+// don't save it." therefore cannot honestly create and persist the record
+// anyway — the explicit persistence prohibition wins, and the turn authorises
+// NO durable write. Atlas may still draft, preview or show the proposed content
+// in chat, which is exactly what a `noWrite` turn leaves available; nothing new
+// is persisted and no new draft state is invented.
+//
+// The prohibition must be told apart from a CROSS-OBJECT one: "Update the Risk
+// but don't save the Task." prohibits persisting a DIFFERENT object and must
+// not silence the requested Risk update. The discriminator is the object the
+// persistence verb governs — a pronoun / generic record noun (or no object at
+// all) is the object the message just asked to write; a named canonical
+// register is a different object, and becomes a register prohibition through
+// `prohibitedRegisters` instead.
+//
+// Deliberately NOT a second parser: it reuses the classifier's own negation
+// window (`writeVerbIsNegated`) and register vocabulary (`REGISTERS`), so it
+// cannot drift from `isNoWriteRequest`'s other prohibitions.
+
+const PERSISTENCE_VERB_RE = new RegExp(
+  `\\b(?:save|saves|saving|saved|persist|persists|persisting|persisted|store|stores|storing|stored|commit|commits|committing|committed|finali[sz]e|finali[sz]es|finali[sz]ing|finali[sz]ed)\\b|(?<!\\p{L})(?:vista|vistaðu|vistar|vistið|geyma|geymdu|geymir|geymið|festa|festu|festið)(?!\\p{L})`,
+  'giu'
+);
+
+/** A pronoun whose referent is the object the message just asked to write. */
+const SAME_OBJECT_PRONOUN =
+  /^(?:it|that|this|these|those|them|það|þetta|þau|þær|þá|hana|hann|þessa|þessu|þessum|þeim|þennan)\b/iu;
+/** A generic durable record/row noun — persistence of the requested object. */
+const GENERIC_RECORD_NOUN =
+  /^(?:records?|entries|entry|rows?|database\s+row|færsl\p{L}*|skráning\p{L}*)\b/iu;
+
+/** "ekki stofna færslu" / "don't create a record" — a persistence prohibition by shape. */
+const RECORD_CREATE_PROHIBITION: RegExp[] = [
+  /\b(?:do\s+not|don'?t|never|without|avoid)\s+(?:\w+\s+){0,2}?(?:create|make|write|save|persist|commit)\s+(?:\w+\s+){0,2}?(?:records?|entries|entry|rows?|database\s+row)\b/i,
+  /(?<!\p{L})(?:ekki|aldrei|án(?:\s+þess\s+að)?)\s+(?:\p{L}+\s+){0,2}?(?:stofna|búa\s+til|skrá|gera|vista)\s+(?:\p{L}+\s+){0,2}?(?:færsl|skráning)\p{L}*/iu,
+];
+
+export interface PersistenceProhibition {
+  /** The prohibition targets the SAME object the message asks to write. */
+  sameObject: boolean;
+  /** Canonical registers a persistence prohibition names as a DIFFERENT object. */
+  registers: Set<RegisterId>;
+}
+
+/** Does a short phrase name a canonical register (a cross-object target)? */
+function registersNamedIn(phrase: string): Set<RegisterId> {
+  const out = new Set<RegisterId>();
+  for (const spec of REGISTERS) {
+    if (spec.patterns.some((p) => p.test(phrase))) out.add(spec.id);
+  }
+  return out;
+}
+
+/**
+ * Classify every explicit persistence prohibition in the user's OWN words.
+ * Callers pass text with quoted spans already set aside (see `ownWords`).
+ */
+export function scanPersistenceProhibitions(text: string): PersistenceProhibition {
+  const out: PersistenceProhibition = { sameObject: false, registers: new Set<RegisterId>() };
+  PERSISTENCE_VERB_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = PERSISTENCE_VERB_RE.exec(text)) !== null) {
+    if (!writeVerbIsNegated(text, m.index, m.index + m[0].length)) continue;
+    const after = clauseSuffix(text, m.index + m[0].length).trim();
+    const first = after.split(/\s+/).filter(Boolean)[0] ?? '';
+    if (!first || SAME_OBJECT_PRONOUN.test(first) || GENERIC_RECORD_NOUN.test(after)) {
+      out.sameObject = true;
+      continue;
+    }
+    const named = registersNamedIn(after);
+    if (named.size > 0) {
+      for (const register of named) out.registers.add(register);
+    } else {
+      // An unnamed, non-register object ("don't save the draft") is the object
+      // the message is about. Conservatism favours treating it as same-object:
+      // a wrongly-refused write is retryable, a wrongly-persisted one is not.
+      out.sameObject = true;
+    }
+  }
+  if (RECORD_CREATE_PROHIBITION.some((re) => re.test(text))) out.sameObject = true;
+  return out;
+}
+
 /**
  * The application's verdict: this message asks for NO change.
  *
@@ -739,6 +825,10 @@ export function isNoWriteRequest(message: string): boolean {
   // which ones you would update first. Do not change anything."). "anything
   // else" is excluded: it forbids OTHER changes and leaves the named one.
   if (hasBlanketNoChangeProhibition(text)) return true;
+  // A SAME-OBJECT persistence prohibition ("Create an RFI, but don't save it.")
+  // forbids the durable write the create would perform. There is no
+  // non-persisted canonical object to fall back to, so the prohibition wins.
+  if (scanPersistenceProhibitions(text).sameObject) return true;
   return hasNegatedWriteAction(text) && !hasWriteActionLanguage(text);
 }
 

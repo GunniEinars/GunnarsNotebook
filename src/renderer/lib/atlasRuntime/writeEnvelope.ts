@@ -40,9 +40,11 @@ import {
   classifyTurn,
   extractReferences,
   groupKeysFor,
+  scanPersistenceProhibitions,
   type RegisterId,
   type TurnIntent,
 } from './intent';
+import { ownWords } from './quotedSpans';
 
 export type EnvelopeWriteKind = 'create' | 'update' | 'delete';
 
@@ -156,10 +158,17 @@ const PUBLISH_PROHIBITION_PATTERNS: RegExp[] = [
   /(?<!\p{L})(?:birtu|birta|birtið|gefðu|gefa)\s+(?:\p{L}+\s+){0,2}?ekki(?!\p{L})/iu,
 ];
 
-/** The document operations the message explicitly puts off-limits. */
+/**
+ * The document operations the message explicitly puts off-limits.
+ *
+ * Read from the user's OWN words only (3.79.12): a publish prohibition inside
+ * quoted CONTENT ("Add the sentence: \"Do not publish this.\"") is what the user
+ * asked to WRITE, not an instruction to the app. The shared `ownWords` reader
+ * sets those spans aside; an entirely-quoted message keeps its text.
+ */
 function prohibitedDocumentOps(message: string): Set<'create' | 'edit' | 'publish'> {
   const out = new Set<'create' | 'edit' | 'publish'>();
-  const text = String(message ?? '');
+  const text = ownWords(String(message ?? ''));
   for (const pattern of PUBLISH_PROHIBITION_PATTERNS) {
     const re = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`);
     if (re.test(text)) out.add('publish');
@@ -610,11 +619,11 @@ const PROHIBITION_PATTERNS: RegExp[] = [
   // forget to update the tasks" — that is a request. The articles are part of
   // the qualifier list: without `a|an`, "Do not create a Work Product." captured
   // the noun "a Work" and the prohibition named nothing at all (3.79.4).
-  /\b(?:do\s*n[o']t|don't|never|without)\s+(?!forget|fail|neglect|hesitate|miss)(?:(?:also|even|yet|now|ever|actually|please)\s+)?(?:change|touch|create|add|update|modify|edit|delete|remove|make|write|log)\w*\s+(?:any\s+|the\s+|new\s+|more\s+|a\s+|an\s+)*(?:project\s+)?(?<noun>[\p{L}-]+(?:\s+[\p{L}-]+)?)/iu,
+  /\b(?:do\s*n[o']t|don't|never|without)\s+(?!forget|fail|neglect|hesitate|miss)(?:(?:also|even|yet|now|ever|actually|please)\s+)?(?:change|touch|create|add|update|modify|edit|delete|remove|make|write|log)\w*\s+(?:any\s+|the\s+|new\s+|more\s+|a\s+|an\s+|this\s+|that\s+|these\s+|those\s+)*(?:project\s+)?(?<noun>[\p{L}-]+(?:\s+[\p{L}-]+)?)/iu,
   /\bno\s+(?:new\s+)?(?<noun>tasks?|risks?|rfis?|deliverables?|events?|notes?)\b/iu,
   // "ekki breyta neinum verkþáttum", "án þess að stofna áhættur". NOT "ekki
   // gleyma að uppfæra verkþættina" — that is a request.
-  /(?<!\p{L})(?:ekki|án\s+þess\s+að)\s+(?!gleym)(?:(?:heldur|samt|núna|neitt)\s+)?(?:breyta|breytið|breyttu|búa\s+til|stofna|skrá|bæta\s+við|uppfæra|snerta|eyða|fikta\s+í)\s+(?:neinu?m?\s+|nein\p{L}*\s+|í\s+|nýj\p{L}*\s+)*(?<noun>\p{L}+)/iu,
+  /(?<!\p{L})(?:ekki|án\s+þess\s+að)\s+(?!gleym)(?:(?:heldur|samt|núna|neitt)\s+)?(?:breyta|breytið|breyttu|búa\s+til|stofna|skrá|bæta\s+við|uppfæra|snerta|eyða|fikta\s+í)\s+(?:neinu?m?\s+|nein\p{L}*\s+|í\s+|nýj\p{L}*\s+|þetta\s+|þessi\s+|þessum\s+|þessa\s+|þennan\s+|þau\s+|þær\s+|þá\s+)*(?<noun>\p{L}+)/iu,
   // "búðu ekki til nýjar áhættur"
   /(?<!\p{L})(?:búðu|stofnaðu|skráðu|breyttu|uppfærðu)\s+ekki\s+(?:til\s+)?(?:nein\p{L}*\s+|nýj\p{L}*\s+)*(?<noun>\p{L}+)/iu,
   /(?<!\p{L})(?:engar?|engin|engum|enga)\s+(?:nýj\p{L}*\s+)?(?<noun>verkþ\p{L}+|áhætt\p{L}+|fyrirspurn\p{L}*|verkefn\p{L}*)/iu,
@@ -633,7 +642,10 @@ const WORK_PRODUCT_NOUN =
 
 export function prohibitedRegisters(message: string): Set<RegisterId> {
   const out = new Set<RegisterId>();
-  const text = String(message ?? '');
+  // 3.79.12 — the user's OWN words, never quoted CONTENT. A prohibition the user
+  // is asking to WRITE ("Add the sentence: \"Do not create a Work Product.\"")
+  // must not forbid the artifact operation the request actually asks for.
+  const text = ownWords(String(message ?? ''));
   for (const pattern of PROHIBITION_PATTERNS) {
     const re = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`);
     for (const m of text.matchAll(re)) {
@@ -643,6 +655,11 @@ export function prohibitedRegisters(message: string): Set<RegisterId> {
       for (const register of classifyTurn(noun).registers) out.add(register);
     }
   }
+  // A persistence prohibition that names a DIFFERENT canonical register
+  // ("Update the Risk but don't save the Task.") is a cross-object register
+  // prohibition. A same-object one ("…don't save it.") is handled by
+  // `intent.noWrite`, never here.
+  for (const register of scanPersistenceProhibitions(text).registers) out.add(register);
   return out;
 }
 
@@ -670,7 +687,9 @@ const WORK_PRODUCT_EDIT_NEGATION: RegExp[] = [
 
 export function prohibitedWorkProductOps(message: string): Set<'create' | 'edit' | 'publish'> {
   const out = new Set<'create' | 'edit' | 'publish'>();
-  const text = String(message ?? '');
+  // 3.79.12 — the user's own words: a negation inside quoted content is not a
+  // prohibition, and a real outside negation still is.
+  const text = ownWords(String(message ?? ''));
   // Only meaningful when the message actually names a work product; a noun-less
   // negation is about a register row and is handled by `prohibitedRegisters`.
   if (!WORK_PRODUCT_NOUN.test(text)) return out;

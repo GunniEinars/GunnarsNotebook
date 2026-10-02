@@ -67,12 +67,21 @@ describe('Adversarial no-write probes', () => {
     "Can you create an RFI for this?",
     "Please create an RFI for this.",
     "Create an RFI for this.",
-    "Create an RFI, but don't save it.", // the outer intent is still create
   ];
   it.each(EN_WRITE)('EN write: %s', (msg) => {
     const { intent, envelope } = chain(msg);
     expect(intent.noWrite ?? false, `intent.noWrite for "${msg}"`).toBe(false);
     expect(envelope.noWrite ?? false, `envelope.noWrite for "${msg}"`).toBe(false);
+  });
+
+  // 3.79.12 — the SAME-OBJECT persistence prohibition wins. Gunnars Notebook
+  // has no non-persisted RFI, so "don't save it" must mean ZERO durable writes
+  // (Atlas may still draft/show the content). The v3.79.11 probe pinned this as
+  // a write; the v3.79.11 adversarial review found that semantically wrong.
+  it("EN same-object persistence: Create an RFI, but don't save it. — no durable write", () => {
+    const { intent, envelope } = chain("Create an RFI, but don't save it.");
+    expect(intent.noWrite).toBe(true);
+    expect(envelope.noWrite).toBe(true);
   });
 
   // ── Quoted negation cases ──────────────────────────────────────────────────
