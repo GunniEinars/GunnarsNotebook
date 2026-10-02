@@ -34,6 +34,7 @@ import { classifyTurn, isPastActionQuestion, type RegisterId, type TurnIntent } 
 import type { ArtifactTypeId } from '../artifacts/blocks';
 import { renderVisualInclusionLine, visualInclusionPolicy, type VisualInclusionPolicy } from '../artifacts/visualInclusion';
 import type { EnvelopeCapabilityHint } from './writeEnvelope';
+import { replaceQuotedSpans } from './quotedSpans';
 
 /**
  * The bounded capability targets. One of these is what a request IS.
@@ -449,18 +450,19 @@ function positiveRequestText(text: string): string {
 
 /** A quoted span carrying a write verb is reported speech, not a request. */
 function stripQuotedWriteSpeech(text: string): string {
-  let out = text;
-  for (const quoted of [/"[^"\n]{0,240}"/g, /„[^“\n]{0,240}“/g]) {
-    out = out.replace(quoted, (span) =>
-      any(PUBLISH_STRONG, span) ||
-      any(PUBLISH_WEAK, span) ||
-      any(CREATE_WORK_PRODUCT_PATTERNS, span) ||
-      any(EDIT_WORK_PRODUCT_PATTERNS, span)
-        ? ' '
-        : span
-    );
-  }
-  return out;
+  return replaceQuotedSpans(String(text ?? ''), (span) =>
+    spanCarriesCommand(span.text) ? ' ' : span.text
+  );
+}
+
+/** Does a quoted span carry a create / edit / publish command of its own? */
+function spanCarriesCommand(span: string): boolean {
+  return (
+    any(PUBLISH_STRONG, span) ||
+    any(PUBLISH_WEAK, span) ||
+    any(CREATE_WORK_PRODUCT_PATTERNS, span) ||
+    any(EDIT_WORK_PRODUCT_PATTERNS, span)
+  );
 }
 
 /**
@@ -477,14 +479,9 @@ function stripQuotedWriteSpeech(text: string): string {
  * object of the verb ("Uppfærðu framkvæmdaáætlunina"), not inside quotes.
  */
 function withoutQuotedNames(text: string): string {
-  const carriesCommand = (span: string) =>
-    any(PUBLISH_STRONG, span) ||
-    any(PUBLISH_WEAK, span) ||
-    any(CREATE_WORK_PRODUCT_PATTERNS, span) ||
-    any(EDIT_WORK_PRODUCT_PATTERNS, span);
-  return text
-    .replace(/"[^"\n]{0,240}"/g, (span) => (carriesCommand(span) ? span : ' '))
-    .replace(/„[^“\n]{0,240}“/g, (span) => (carriesCommand(span) ? span : ' '));
+  return replaceQuotedSpans(String(text ?? ''), (span) =>
+    spanCarriesCommand(span.text) ? span.text : ' '
+  );
 }
 
 /** Review/intake language: messy material that must be understood first. */

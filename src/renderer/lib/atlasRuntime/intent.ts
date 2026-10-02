@@ -25,6 +25,8 @@
  * Pure: no IPC, no store, no model. Every branch is unit-testable.
  */
 
+import { ownWords } from './quotedSpans';
+
 /** Canonical register ids. These are OURS — tool group keys map onto them. */
 export type RegisterId =
   | 'project'
@@ -723,7 +725,12 @@ function hasNegatedWriteAction(message: string): boolean {
  * review-turn permission, the write envelope and the tool subset all read.
  */
 export function isNoWriteRequest(message: string): boolean {
-  const text = String(message ?? '').trim();
+  // The user's OWN words control this verdict. A prohibition inside quoted
+  // CONTENT ("Add this sentence: \"Don't change anything until shutdown.\"") is
+  // what the user asked to WRITE, not an instruction to the app, so the quoted
+  // span is set aside first — via the ONE quote reader `capability.ts` also uses.
+  // A message that is entirely a quoted span keeps its text (`ownWords`).
+  const text = ownWords(String(message ?? '')).trim();
   if (!text) return false;
   if (isPastActionQuestion(text)) return true;
   if (isInterrogativeNoWrite(text)) return true;
@@ -737,8 +744,16 @@ export function isNoWriteRequest(message: string): boolean {
 
 /** "Do not change anything." / "ekki breyta neinu" — a global no-change fence. */
 const BLANKET_NO_CHANGE: RegExp[] = [
-  /\b(?:do\s+not|don'?t|never|avoid|without)\b(?:\s+\w+){0,3}?\s+(?:change|modify|touch|update|edit|write|create|add|append|delete|remove|make|alter)\b(?:\s+\w+){0,2}?\s+(?:anything|a\s+thing)(?!\s+else)\b/i,
-  /(?<!\p{L})(?:ekki|aldrei|án(?:\s+þess\s+að)?)\s+(?:\p{L}+\s+){0,3}?(?:breyta|snerta|uppfæra|skrifa|eyða|bæta|gera)\s+(?:\p{L}+\s+){0,2}?(?:neinu|neitt|nokkru)(?!\p{L})(?!\s+(?:öðru|annarra))/iu,
+  // Change verbs AND the persistence verbs: "don't save anything" is as global
+  // a no-change fence as "don't change anything".
+  /\b(?:do\s+not|don'?t|never|avoid|without)\b(?!\s+(?:forget|fail|neglect|hesitate|miss))(?:\s+\w+){0,3}?\s+(?:change|modify|touch|update|edit|write|create|add|append|delete|remove|make|alter|save|persist|store|commit)\b(?:\s+\w+){0,2}?\s+(?:anything|a\s+thing)(?!\s+else)\b/i,
+  // "Don't save it yet." — deferring the persistence defers the durable write,
+  // whatever positive verb prepared the content. Deliberately requires the
+  // deferral marker: "Create an RFI, but don't save it." keeps its write intent.
+  /\b(?:do\s+not|don'?t|never|avoid|without)\b(?!\s+(?:forget|fail|neglect|hesitate|miss))(?:\s+\w+){0,3}?\s+(?:save|persist|store|commit)\b(?:\s+\w+){0,3}?\s+(?:yet|for\s+now|at\s+all)\b/i,
+  /(?<!\p{L})(?:ekki|aldrei|án(?:\s+þess\s+að)?)\s+(?!gleym)(?:\p{L}+\s+){0,3}?(?:breyta|snerta|uppfæra|skrifa|eyða|bæta|gera|vista|geyma)\s+(?:\p{L}+\s+){0,2}?(?:neinu|neitt|nokkru)(?!\p{L})(?!\s+(?:öðru|annarra))/iu,
+  // "ekki vista það ennþá" — the Icelandic deferral twin.
+  /(?<!\p{L})(?:ekki|aldrei|án(?:\s+þess\s+að)?)\s+(?!gleym)(?:\p{L}+\s+){0,3}?(?:vista|geyma)\s+(?:\p{L}+\s+){0,3}?(?:ennþá|enn)(?!\p{L})/iu,
 ];
 
 function hasBlanketNoChangeProhibition(message: string): boolean {
@@ -788,7 +803,9 @@ function isInterrogativeNoWrite(message: string): boolean {
  * (`resolveWriteTarget`, `wasApplied`, project scope) still apply.
  */
 export function hasExplicitWriteRequest(message: string): boolean {
-  const text = String(message ?? '');
+  // The user's own words, not the content they quoted: a write verb inside a
+  // quoted span ("remember the phrase \"create an RFI\"") is content.
+  const text = ownWords(String(message ?? ''));
   // A prohibition only carries a verb because it negates it.
   if (isNoWriteRequest(text)) return false;
   return anyPositiveMatch(WRITE_PATTERNS, text) || anyPositiveMatch(COMPOUND_WRITE_PATTERNS, text);
@@ -844,7 +861,12 @@ export function classifyTurn(message: string): TurnIntent {
   // compound request ("Hvað er nýtt? Búðu til verkþátt") keeps its real verb
   // and "Búðu til nýtt verkefni" is unaffected.
   const newnessQuestion = /(?<!\p{L})(?:hvað\s+(?:er|var)|what(?:'s|\s+is))\s+(?:\p{L}+\s+){0,3}?(?:nýtt?|new)(?!\p{L})/iu.test(text);
-  const writeText = newnessQuestion ? text.replace(/(?<!\p{L})(?:nýtt?|new)(?!\p{L})/giu, ' ') : text;
+  // The write verbs are read from the user's OWN words: a command inside a
+  // quoted span ("Show me the text \"Create an RFI.\"") is CONTENT, not the
+  // user's request (3.79.11). A message that is entirely a quoted span keeps
+  // its text (`ownWords`), so a copied command still classifies.
+  const ownText = ownWords(text);
+  const writeText = newnessQuestion ? ownText.replace(/(?<!\p{L})(?:nýtt?|new)(?!\p{L})/giu, ' ') : ownText;
 
   // The one application verdict the whole runtime reads: does this message ask
   // for a change at all? A prohibition, an explanation question or an advisory
