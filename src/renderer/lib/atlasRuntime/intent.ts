@@ -110,6 +110,21 @@ export interface TurnIntent {
    * is a silent, total failure, and sending a few extra signatures is not.
    */
   confident: boolean;
+  /**
+   * The user's OWN message provably asks for no change: it negates its write
+   * ("Do not create the RFI yet"), asks about the past ("Why did you mark this
+   * as confirmed?"), or asks for advice/a counterfactual ("Should I update this
+   * risk?"). A no-write turn authorises ZERO writes, whatever register it
+   * mentions — see `writeEnvelope.noWrite` and `turnPolicy`.
+   *
+   * This is the deterministic answer the canonical-write path was missing.
+   * `classifyTurn` computed `verb`/`writeKind` from the RAW text and
+   * `capability.ts`'s canonical fallback trusted them, so a prohibition routed
+   * to `create_canonical_records` and — when it named no register — produced an
+   * UNRESTRICTED write envelope. The application then offered and authorised
+   * exactly the write the user had forbidden.
+   */
+  noWrite: boolean;
 }
 
 // ── Register vocabulary ──────────────────────────────────────────────────────
@@ -140,7 +155,7 @@ const R = (id: RegisterId, groupKeys: string[], patterns: RegExp[]): RegisterSpe
  * otherwise go silently unreachable under subsetting.
  */
 export const REGISTERS: RegisterSpec[] = [
-  R('project', ['project'], [/verkefn/iu, /\bprojects?\b/i]),
+  R('project', ['project', 'project_profile'], [/verkefn/iu, /\bprojects?\b/i]),
   R('task', ['task', 'artifact_task'], [/(?<!\p{L})verkþát/iu, /(?<!\p{L})verkþæt/iu, /\btasks?\b/i, /\bto-?dos?\b/i]),
   R('calendar', ['event', 'check_calendar', 'sync_calendar'], [
     /dagatal/iu,
@@ -510,6 +525,20 @@ export function isPastActionQuestion(message: string): boolean {
   // A polite request in question form stays a request.
   if (/^(?:is|are)\s+(?:it|there)\s+(?:possible|any\s+way|a\s+way|any\s+chance)\b/i.test(lead)) return false;
   if (/^er\s+(?:hægt|möguleiki|mögulegt)(?!\p{L})/iu.test(lead)) return false;
+  // An EXPLANATION question about an action — "Why did you mark this as
+  // confirmed?", "What did you change?", "Af hverju merktirðu þetta?" — asks for
+  // reasoning, not for a change. Without this, the quoted write verb ("mark")
+  // classified the whole turn as a write. Both an interrogative opener AND a
+  // past auxiliary are required, so "Create the task?" stays a request.
+  if (
+    /^(?:why|how|what|when|where|who|which)\s+(?:\p{L}+\s+){0,3}?(?:did|do|does|have|has|had|was|were|is|are)\b/iu.test(lead) ||
+    /^(?:af\s+hverju|hvers\s+vegna)\b/iu.test(lead) ||
+    /^(?:hvað|hvernig|hvenær|hvar|hver)\s+(?:\p{L}+\s+){0,3}?(?:gerðir|gerðirðu|var|voru|hefur|hafðir|merktir|lokaðir|vistaðir|stofnaðir|breyttir|uppfærðir|birtir|sendir|skráðir)/iu.test(
+      lead
+    )
+  ) {
+    return true;
+  }
   return (
     /^(?:did|have|has|had|was|were|is|are)(?!\p{L})/iu.test(lead)
   ) ||
@@ -540,6 +569,211 @@ const COMPOUND_WRITE_PATTERNS: RegExp[] = [
   /\b(?:re-?baseline|re-?sequence|reschedule|roll\s*up)\b/i,
 ];
 
+// ── Positive write intent — one deterministic concept ────────────────────────
+//
+// Does the user's OWN message request a change, or does its only write-shaped
+// language negate, question or defer one? Before this, `classifyTurn` asked the
+// raw text, so "Do not create the RFI yet." classified as `write`/`create`,
+// routed to `create_canonical_records`, and — naming no register — produced an
+// UNRESTRICTED write envelope. The verb was positive to the classifier while
+// the sentence was a prohibition to its author.
+//
+// A write verb is POSITIVE only when no negation governs it. The governing
+// window is local and bilingual: a negation shortly BEFORE the verb
+// ("don't create", "without changing", "ekki breyta"), a trailing negation
+// shortly AFTER it ("birtu þetta ekki", "create no tasks"), or a "no
+// changes/updates" object immediately after it ("make no changes"). A
+// "don't forget to update …" is explicitly a REQUEST, so a forget/fail word
+// between the negation and the verb cancels the negation exactly as
+// `capability.ts`'s document-verb prohibition already does.
+//
+// This is deliberately NOT a clause splicer and NOT a phrase list. The verbs
+// are the same write vocabulary the classifier already carries, and the rule is
+// one predicate reused by the classifier, the review-turn permission, the write
+// envelope and the tool subset.
+
+/** The write actions a negation can govern — English, common inflections. */
+const WRITE_ACTION_EN =
+  'create|creates|creating|created|add|adds|adding|added|append|appends|appending|appended|make|makes|making|made|generate|generates|generating|generated|new|update|updates|updating|updated|change|changes|changing|changed|modify|modifies|modifying|modified|edit|edits|editing|edited|rewrite|rewrites|rewriting|rewrote|revise|revises|revising|revised|amend|amends|amending|amended|save|saves|saving|saved|persist|persists|persisting|persisted|set|sets|setting|close|closes|closing|closed|reopen|reopens|reopening|reopened|delete|deletes|deleting|deleted|remove|removes|removing|removed|assign|assigns|assigning|assigned|move|moves|moving|moved|mark|marks|marking|marked|log|logs|logging|logged|record|records|recording|recorded|schedule|schedules|scheduling|scheduled|reschedule|reschedules|rescheduling|rescheduled|re-?baseline|bump|bumps|bumping|bumped|tick|ticks|ticking|ticked|approve|approves|approving|approved|reject|rejects|rejecting|rejected|complete|completes|completing|completed|publish|publishes|publishing|published|issue|issues|issuing|issued|release|releases|releasing|released|write|writes|writing|written|wrote|build|builds|building|built|prepare|prepares|preparing|prepared|draft|drafts|drafting|drafted|compose|composes|composing|composed|insert|inserts|inserting|inserted|reorder|reorders|reordering|reordered|fix|fixes|fixing|fixed|attach|attaches|attaching|attached|link|links|linking|linked|send|sends|sending|sent';
+
+/** The same, Icelandic — explicit forms, never a stem (`skrá` must not match `skránni`). */
+const WRITE_ACTION_IS =
+  'búa|búðu|búið|stofna|stofnaðu|stofnar|skrá|skráðu|skrár|skráir|skrifa|skrifaðu|bæta|bættu|bætt|bætir|bætið|breyta|breyttu|breytt|breytir|uppfæra|uppfærðu|uppfærir|loka|lokaðu|lokar|eyða|eyddu|eyðir|setja|settu|setur|setjið|færa|færðu|færir|merkja|merktu|merkir|úthluta|úthlutaðu|tengja|tengdu|tengir|hækka|hækkaðu|lækka|lækkaðu|bóka|bókaðu|bókar|vista|vistaðu|vistar|geyma|geymdu|geymir|birta|birtu|birtir|semja|semdu|byggja|byggðu|útbúa|útbúðu|gera|gerðu|skráðu|gerir|senda|sendu|sendir|samþykkja|samþykktu|samþykkir|hafna|hafnaðu|klára|kláraðu|ljúka|lauk';
+
+const WRITE_VERB_RE = new RegExp(
+  `\\b(?:${WRITE_ACTION_EN})\\b|(?<!\\p{L})(?:${WRITE_ACTION_IS})(?!\\p{L})`,
+  'giu'
+);
+
+/** A negation that can govern a verb to its RIGHT. */
+const NEGATION_BEFORE = /\b(?:do\s+not|don'?t|does\s+not|doesn'?t|never|without|avoid|not|no)\b|(?<!\p{L})(?:ekki|aldrei|hvorki)(?!\p{L})|(?<!\p{L})án(?:\s+þess\s+að)?(?!\p{L})/giu;
+/** A word between a negation and a verb that makes it a REQUEST ("don't forget to"). */
+const NEGATION_CANCEL = /\b(?:forget|fail|neglect|hesitate|miss|gleym)\p{L}*/iu;
+/** Clause/sentence resets. A negation never governs across one of these. */
+const CLAUSE_RESET = /[.;!?,\n—–]+|(?<!\p{L})(?:og|en|síðan|svo|and|but|then)(?!\p{L})/giu;
+/** "no changes/updates…" immediately after a verb negates it ("make no changes"). */
+const NO_CHANGE_OBJECT =
+  /^\s*(?:\p{L}+\s+){0,2}?no\s+(?:further\s+|more\s+|new\s+|any\s+)?(?:changes?|updates?|edits?|writes?|modifications?|actions?|tasks?|risks?|rfis?|rfi'?s?|notes?|events?|deliverables?|submittals?|transmittals?|change\s*orders?|contacts?|projects?)\b/iu;
+
+/** A negation that TRAILS the verb it governs: "birtu þetta ekki", "breyttu engu". */
+const TRAILING_NEGATION =
+  /^\s*(?:\p{L}+\s+){0,2}?(?:ekki(?!\p{L})|not\b|(?<!\p{L})(?:ekkert|engu|engum|engar|engin|neinu|neitt|nokkru)(?!\p{L}))/iu;
+
+/** The text of the CURRENT clause immediately before `start`, after the last reset. */
+function clausePrefix(text: string, start: number): string {
+  const raw = text.slice(Math.max(0, start - 48), start);
+  let last = -1;
+  CLAUSE_RESET.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = CLAUSE_RESET.exec(raw)) !== null) last = m.index + m[0].length;
+  return last >= 0 ? raw.slice(last) : raw;
+}
+
+/** The text of the CURRENT clause immediately after `end`, before the next reset. */
+function clauseSuffix(text: string, end: number): string {
+  const raw = text.slice(end, end + 32);
+  CLAUSE_RESET.lastIndex = 0;
+  const m = CLAUSE_RESET.exec(raw);
+  return m ? raw.slice(0, m.index) : raw;
+}
+
+/**
+ * Is the write verb at `[start, end)` governed by a local negation?
+ *
+ * The window is deliberately small AND clause-scoped, so a prohibition in one
+ * clause cannot silently negate a genuine request in the next: "Uppfærðu
+ * áætlunina en ekki breyta verkþáttum" keeps `Uppfærðu` positive, "Do not
+ * publish the notes. Publish the report." keeps the second `publish`, and
+ * "Don't change the plan, update the risk" keeps `update`.
+ */
+function writeVerbIsNegated(text: string, start: number, end: number): boolean {
+  const before = clausePrefix(text, start);
+  let lastNegEnd = -1;
+  NEGATION_BEFORE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = NEGATION_BEFORE.exec(before)) !== null) lastNegEnd = m.index + m[0].length;
+  if (lastNegEnd >= 0) {
+    const gap = before.slice(lastNegEnd);
+    const words = gap.trim().split(/\s+/).filter(Boolean);
+    if (words.length <= 4 && !NEGATION_CANCEL.test(gap)) return true;
+  }
+  const after = clauseSuffix(text, end);
+  if (TRAILING_NEGATION.test(after)) return true;
+  if (NO_CHANGE_OBJECT.test(after)) return true;
+  return false;
+}
+
+/** Every positive (non-negated) occurrence of the pattern in `text`. */
+function anyPositiveMatch(patterns: RegExp[], text: string): boolean {
+  for (const p of patterns) {
+    const re = new RegExp(p.source, p.flags.includes('g') ? p.flags : `${p.flags}g`);
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      if (!writeVerbIsNegated(text, m.index, m.index + m[0].length)) return true;
+      if (m[0].length === 0) re.lastIndex += 1; // never loop on an empty match
+    }
+  }
+  return false;
+}
+
+/**
+ * Does the message carry a write verb that no negation governs?
+ *
+ * Deliberately the BROAD write vocabulary (publish, save, prepare, …), not
+ * `WRITE_PATTERNS`: this answers "is there any positive change language left at
+ * all", so "Do not publish the notes — publish the final report" keeps its
+ * positive half. The narrower `WRITE_PATTERNS` still decides the turn's verb and
+ * kind below.
+ */
+export function hasWriteActionLanguage(message: string): boolean {
+  const text = String(message ?? '');
+  WRITE_VERB_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = WRITE_VERB_RE.exec(text)) !== null) {
+    if (writeVerbIsNegated(text, m.index, m.index + m[0].length)) continue;
+    // Many of these words are also ordinary nouns ("an issue", "the update",
+    // "a change", "the release"). A determiner immediately before the token
+    // means it is the noun, not a request — so "Don't close RFI-031; there is
+    // an issue." stays a no-write turn instead of being read as a positive write
+    // because of the noun.
+    const pre = text.slice(Math.max(0, m.index - 10), m.index);
+    if (/(?:^|[\s(])(?:a|an|the|this|that|these|those|any|each|every|its|our|their|his|her)\s+$/i.test(pre)) continue;
+    return true;
+  }
+  return false;
+}
+
+/** Does the message carry a write verb that a negation DOES govern? */
+function hasNegatedWriteAction(message: string): boolean {
+  const text = String(message ?? '');
+  WRITE_VERB_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = WRITE_VERB_RE.exec(text)) !== null) {
+    if (writeVerbIsNegated(text, m.index, m.index + m[0].length)) return true;
+  }
+  return false;
+}
+
+/**
+ * The application's verdict: this message asks for NO change.
+ *
+ * True for a prohibition whose only write language is negated, for a question
+ * about what already happened, and for an advisory/counterfactual question
+ * ("Should I…?", "What would…?"). It is the one predicate the classifier, the
+ * review-turn permission, the write envelope and the tool subset all read.
+ */
+export function isNoWriteRequest(message: string): boolean {
+  const text = String(message ?? '').trim();
+  if (!text) return false;
+  if (isPastActionQuestion(text)) return true;
+  if (isInterrogativeNoWrite(text)) return true;
+  // A blanket prohibition — "Do not change anything", "ekki breyta neinu" —
+  // overrides a positive write mention elsewhere in the message ("…tell me
+  // which ones you would update first. Do not change anything."). "anything
+  // else" is excluded: it forbids OTHER changes and leaves the named one.
+  if (hasBlanketNoChangeProhibition(text)) return true;
+  return hasNegatedWriteAction(text) && !hasWriteActionLanguage(text);
+}
+
+/** "Do not change anything." / "ekki breyta neinu" — a global no-change fence. */
+const BLANKET_NO_CHANGE: RegExp[] = [
+  /\b(?:do\s+not|don'?t|never|avoid|without)\b(?:\s+\w+){0,3}?\s+(?:change|modify|touch|update|edit|write|create|add|append|delete|remove|make|alter)\b(?:\s+\w+){0,2}?\s+(?:anything|a\s+thing)(?!\s+else)\b/i,
+  /(?<!\p{L})(?:ekki|aldrei|án(?:\s+þess\s+að)?)\s+(?:\p{L}+\s+){0,3}?(?:breyta|snerta|uppfæra|skrifa|eyða|bæta|gera)\s+(?:\p{L}+\s+){0,2}?(?:neinu|neitt|nokkru)(?!\p{L})(?!\s+(?:öðru|annarra))/iu,
+];
+
+function hasBlanketNoChangeProhibition(message: string): boolean {
+  return BLANKET_NO_CHANGE.some((p) => p.test(message));
+}
+
+/**
+ * Advisory / counterfactual questions that request advice, not action.
+ *
+ * Only the openers that ASK rather than tell are matched. "Can you / could you /
+ * will you / would you create …?" stays a REQUEST (the established UX, see
+ * `isPastActionQuestion`), so a polite question-form request is never silenced.
+ */
+function isInterrogativeNoWrite(message: string): boolean {
+  const text = String(message ?? '').trim();
+  const lead = text.replace(/^(?:og|en|svo|and|but|so|ok|okay|já|nei|jæja)[,\s]+/iu, '');
+  if (/^(?:should|shall|ought)\s+(?:i|we)\b/i.test(lead)) return true;
+  if (/^(?:would|could|might|may)\s+(?:it|that|this|there)\b/i.test(lead)) return true;
+  if (/^what\s+(?:would|if)\b/i.test(lead)) return true;
+  if (/^(?:ætti|ættum|myndi|myndum|gæti|gætum)\s+(?:ég|við|það|þetta)\b/iu.test(lead)) return true;
+  if (/^hvað\s+(?:myndi|ef)\b/iu.test(lead)) return true;
+  // Anywhere in the message: a counterfactual explanation ("Show me how you
+  // would update this.", "Tell me what you would change.").
+  if (/\b(?:how|what|which)\s+(?:you|i|we|one)\s+would\b/i.test(text)) return true;
+  // A question that asks WHICH / WHETHER, or asks for advice: "Which risks should
+  // be updated?", "What changes should I make?", "Hvaða áhættur ættu að vera
+  // uppfærðar?", "Á ég að uppfæra þetta?".
+  if (/\?\s*$/.test(text)) {
+    if (/\b(?:should|ought\s+to)\s+(?:be|i|we)\b/i.test(text)) return true;
+    if (/(?<!\p{L})(?:ætti|ættu|ættum|myndi|myndu|gæti|gætu)(?!\p{L})/iu.test(text)) return true;
+    if (/(?<!\p{L})(?:á|eigum)\s+(?:ég|við)(?!\p{L})/iu.test(text)) return true;
+  }
+  return false;
+}
+
 /**
  * Did the user's OWN message ask for a change?
  *
@@ -555,9 +789,9 @@ const COMPOUND_WRITE_PATTERNS: RegExp[] = [
  */
 export function hasExplicitWriteRequest(message: string): boolean {
   const text = String(message ?? '');
-  // "Did you close RFI-031?" carries the verb and asks for nothing.
-  if (isPastActionQuestion(text)) return false;
-  return anyMatch(WRITE_PATTERNS, text) || anyMatch(COMPOUND_WRITE_PATTERNS, text);
+  // A prohibition only carries a verb because it negates it.
+  if (isNoWriteRequest(text)) return false;
+  return anyPositiveMatch(WRITE_PATTERNS, text) || anyPositiveMatch(COMPOUND_WRITE_PATTERNS, text);
 }
 
 /**
@@ -582,6 +816,9 @@ const ANALYSIS_REQUEST_PATTERNS: RegExp[] = [
 export function isReviewOnlyTurn(message: string): boolean {
   // A question about what already happened asks for an answer, never a write.
   if (isPastActionQuestion(message)) return true;
+  // A prohibition, an explanation question or an advisory question authorises
+  // no write — the deterministic half `isPastActionQuestion` did not cover.
+  if (isNoWriteRequest(message)) return true;
   if (hasExplicitWriteRequest(message)) return false;
   const text = String(message ?? '');
   return ANALYSIS_REQUEST_PATTERNS.some((p) => p.test(text));
@@ -609,9 +846,14 @@ export function classifyTurn(message: string): TurnIntent {
   const newnessQuestion = /(?<!\p{L})(?:hvað\s+(?:er|var)|what(?:'s|\s+is))\s+(?:\p{L}+\s+){0,3}?(?:nýtt?|new)(?!\p{L})/iu.test(text);
   const writeText = newnessQuestion ? text.replace(/(?<!\p{L})(?:nýtt?|new)(?!\p{L})/giu, ' ') : text;
 
+  // The one application verdict the whole runtime reads: does this message ask
+  // for a change at all? A prohibition, an explanation question or an advisory
+  // question is not a write, whatever verb it quotes.
+  const noWrite = isNoWriteRequest(text);
+
   // A question about the past ("Did you create the task?") is a read, whatever
-  // verb it quotes.
-  const isWrite = !isPastActionQuestion(text) && anyMatch(WRITE_PATTERNS, writeText);
+  // verb it quotes. A negated write verb is not a request either.
+  const isWrite = !noWrite && anyPositiveMatch(WRITE_PATTERNS, writeText);
   const isAnalyze = anyMatch(ANALYZE_PATTERNS, text);
   const isRead = anyMatch(READ_PATTERNS, text);
 
@@ -622,10 +864,12 @@ export function classifyTurn(message: string): TurnIntent {
 
   // Which write, when the language settles it. Both matching means a compound
   // request ("lokaðu RFI-004 og búðu til verkþátt"), which needs both verbs and
-  // must NOT be narrowed — that is the safety valve on this whole idea.
-  const wantsCreate = anyMatch(CREATE_PATTERNS, writeText);
-  const wantsUpdate = anyMatch(UPDATE_PATTERNS, text);
-  const wantsDelete = anyMatch(DELETE_PATTERNS, text);
+  // must NOT be narrowed — that is the safety valve on this whole idea. The
+  // kind is read through the SAME negation window as the verb, so a negated
+  // half does not make an otherwise single-kind request look compound.
+  const wantsCreate = anyPositiveMatch(CREATE_PATTERNS, writeText);
+  const wantsUpdate = anyPositiveMatch(UPDATE_PATTERNS, writeText);
+  const wantsDelete = anyPositiveMatch(DELETE_PATTERNS, writeText);
   let writeKind: WriteKind = 'unknown';
   if (verb === 'write') {
     const named = [wantsCreate, wantsUpdate, wantsDelete].filter(Boolean).length;
@@ -653,5 +897,8 @@ export function classifyTurn(message: string): TurnIntent {
     wordCount,
     // "I recognised a register or a clear verb." Anything less and callers widen.
     confident: registers.size > 0 || isWrite || isAnalyze,
+    // The application's own verdict that this message asks for no change — the
+    // one deterministic authority every write surface reads.
+    noWrite,
   };
 }

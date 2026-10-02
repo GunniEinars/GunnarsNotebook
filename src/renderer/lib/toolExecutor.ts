@@ -19,6 +19,7 @@ import {
 } from './targetResolution';
 import type { ProjectScopeState } from './atlasRuntime';
 import {
+  isProjectContainerWrite,
   isProjectScopedTool,
   reviewTurnRefusal,
   type TurnMutationPolicy,
@@ -2496,7 +2497,19 @@ export class ToolExecutor {
       // The row is read fresh here rather than trusted from the start of the
       // turn: the freeze may have happened mid-turn, and that is precisely the
       // race the release requires be closed.
-      if (isProjectScopedTool(toolCall.name) && isWriteOperationName(toolCall.name)) {
+      // The project CONTAINER writes (`update_project`,
+      // `update_project_profile`, `delete_project`) check the lifecycle on the
+      // RESOLVED project inside their own handlers: this gate runs before a
+      // name has become an id, and would read the route project instead.
+      // `create_project` is exempt too — there is no existing project whose
+      // lifecycle could refuse it, and gating it on the ACTIVE route project
+      // would wrongly block creating a new project while a frozen one is open.
+      if (
+        isProjectScopedTool(toolCall.name) &&
+        !isProjectContainerWrite(toolCall.name) &&
+        toolCall.name !== 'create_project' &&
+        isWriteOperationName(toolCall.name)
+      ) {
         const targetProjectId =
           (toolCall.args?.projectId as string | undefined) ||
           context?.projectId ||
@@ -3555,6 +3568,16 @@ export class ToolExecutor {
             );
           }
 
+          // Lifecycle authority on the RESOLVED project — the container is not
+          // exempt. Frozen/Closed/unknown must protect a project's own name,
+          // status and description exactly as they protect its registers.
+          {
+            const lifecycleBlock = await blockMutationForProjectId(projectId);
+            if (lifecycleBlock) {
+              return { content: lifecycleBlock.content, metadata: lifecycleBlock.metadata };
+            }
+          }
+
           // Capture previous state for undo support
           const prevProjectState = await this.fetchPreviousState('project', projectId);
 
@@ -3638,6 +3661,14 @@ export class ToolExecutor {
             return { content: target.message, metadata: { notApplied: true } };
           }
           const projectId = target.entity.id;
+
+          // Lifecycle authority on the RESOLVED project (see update_project).
+          {
+            const lifecycleBlock = await blockMutationForProjectId(projectId);
+            if (lifecycleBlock) {
+              return { content: lifecycleBlock.content, metadata: lifecycleBlock.metadata };
+            }
+          }
 
           const updates = { contractType, clientDisposition, currentPhase, priorityNotes };
           const hasAnyUpdate = Object.values(updates).some((v) => v !== undefined);
@@ -3744,6 +3775,14 @@ export class ToolExecutor {
               content: 'Could not identify which project to delete. Nothing was changed.',
               metadata: { notApplied: true },
             };
+          }
+          // Lifecycle authority on the RESOLVED project — a frozen, closed or
+          // unknown project may not be deleted any more than it may be renamed.
+          {
+            const lifecycleBlock = await blockMutationForProjectId(projId);
+            if (lifecycleBlock) {
+              return { content: lifecycleBlock.content, metadata: lifecycleBlock.metadata };
+            }
           }
           // Capture previous state for undo (recreate) support
           const prevProjState = await this.fetchPreviousState('project', projId);

@@ -934,6 +934,18 @@ function routeCapabilityCore(
     return decision('answer_in_chat', 'high', 'the user asked whether something already happened');
   }
 
+  // ── A prohibition or an advisory question authorises NOTHING ────────────
+  //
+  // The canonical-write path used to trust `intent.verb`/`writeKind`, which
+  // `classifyTurn` read from the raw text — so "Actually don't create it yet"
+  // routed to `create_canonical_records` and "Why did you mark this as
+  // confirmed?" to `update_canonical_records`. The application then offered and
+  // authorised exactly the write the user excluded. `intent.noWrite` is that
+  // verdict, computed once in `classifyTurn`; this is the routing half.
+  if (intent.noWrite) {
+    return decision('answer_in_chat', 'high', 'the request explicitly asked for no change');
+  }
+
   // ── Tasks FROM a document ───────────────────────────────────────────────
   //
   // Checked before the durable-noun rules: "Review this execution plan and

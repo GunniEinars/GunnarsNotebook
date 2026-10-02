@@ -31,6 +31,7 @@
  */
 
 import { toolGroupKey } from '../toolCatalog';
+import { isWriteOperationName } from '../writePredicate';
 import type { ToolSchema } from '../toolSchemas';
 import { CLAIMED_GROUP_KEYS as CLAIMED, groupKeysFor, type TurnIntent, type WriteKind } from './intent';
 import { isProjectScopedTool, type TurnMutationPolicy } from './turnPolicy';
@@ -163,6 +164,33 @@ export function applyProjectWriteConstraint(
   return { tools: kept, removed };
 }
 
+/**
+ * Remove EVERY write tool from a turn that provably asked for no change.
+ *
+ * `applyProjectWriteConstraint` above covers project-scoped writes only. A
+ * prohibition ("Analyze this but don't change anything") can name a register
+ * that is not project-scoped — contacts, reminders, links, folder writes — and
+ * the executor's envelope refuses those, but the model should not be offered
+ * them at all. Same reasoning as the two constraints above: offering a tool the
+ * turn cannot use turns a clean "nothing was changed" into a model mistake.
+ *
+ * This is a correctness constraint, applied to CLOUD as well: a turn that did
+ * not ask for a change has no legitimate use for any mutation tool.
+ */
+export function applyNoWriteConstraint(
+  tools: ToolSchema[],
+  intent: TurnIntent
+): { tools: ToolSchema[]; removed: string[] } {
+  if (!intent?.noWrite) return { tools, removed: [] };
+  const removed: string[] = [];
+  const kept = tools.filter((t) => {
+    if (!isWriteOperationName(t.function.name)) return true;
+    removed.push(t.function.name);
+    return false;
+  });
+  return { tools: kept, removed };
+}
+
 export function selectTools(opts: SelectionOptions): ToolSelection {
   const chosen = selectByRegister(opts);
   // Both constraints are applied LAST and unconditionally, so the
@@ -170,7 +198,8 @@ export function selectTools(opts: SelectionOptions): ToolSelection {
   // must not use.
   const writeKind = applyWriteKindConstraint(chosen.tools, opts.intent.writeKind);
   const projectWrite = applyProjectWriteConstraint(writeKind.tools, opts.mutationPolicy);
-  const removed = writeKind.removed.length + projectWrite.removed.length;
+  const noWrite = applyNoWriteConstraint(projectWrite.tools, opts.intent);
+  const removed = writeKind.removed.length + projectWrite.removed.length + noWrite.removed.length;
   if (removed === 0) return chosen;
 
   const reasons: string[] = [];
@@ -182,10 +211,13 @@ export function selectTools(opts: SelectionOptions): ToolSelection {
   if (projectWrite.removed.length > 0) {
     reasons.push(`${projectWrite.removed.length} project-write tool(s) on a review-only turn`);
   }
+  if (noWrite.removed.length > 0) {
+    reasons.push(`${noWrite.removed.length} write tool(s) on a no-write request`);
+  }
 
   return {
     ...chosen,
-    tools: projectWrite.tools,
+    tools: noWrite.tools,
     // `chosen.full` must NOT survive this spread. `selectByRegister` returns
     // `full: true` for cloud (and for local's "too small"/"saved nothing"
     // fallbacks) — every one of those paths means "chosen.tools IS the

@@ -77,6 +77,15 @@ export interface WriteAuthorityEnvelope {
    */
   forbiddenDocumentOps?: Set<'create' | 'edit' | 'publish'>;
   /**
+   * 3.80 — the request provably asks for NO change (a prohibition, a past-action
+   * question or an advisory/counterfactual question). Enforced BEFORE every
+   * other rule, including `unrestricted`: a negated request that named no
+   * register used to widen to unrestricted, which authorised exactly the write
+   * it forbade. One boolean, read from the SAME `classifyTurn` verdict the
+   * router and the tool subset use.
+   */
+  noWrite?: boolean;
+  /**
    * A DOCUMENT turn (3.69.1): the document operations the request asked for.
    * Present only then; an artifact write outside it is refused, and the
    * name-allowance does not apply (material pasted into the turn is not the
@@ -182,6 +191,10 @@ export function deriveWriteEnvelope(
   hint: EnvelopeCapabilityHint = {}
 ): WriteAuthorityEnvelope {
   const envelope = deriveWriteEnvelopeCore(message, intent, hint);
+  // The no-write verdict survives every widening rule, exactly like a
+  // prohibition: a negated request that named no register would otherwise be
+  // `unrestricted` and authorise the write it forbade.
+  if (intent.noWrite) envelope.noWrite = true;
   if (hint.multiDocument) {
     const forbidden = envelope.forbidden ?? new Set<RegisterId>();
     forbidden.add('artifact');
@@ -310,6 +323,10 @@ export function inheritEnvelope(previous: WriteAuthorityEnvelope): WriteAuthorit
     references: [...previous.references],
     plurality: previous.plurality,
     unrestricted: previous.unrestricted,
+    // A bare confirmation is itself a positive request ("yes, create them"), so
+    // it inherits the previous SCOPE but never its no-write fence — otherwise a
+    // "yes" after "Don't create it yet." would inherit the prohibition.
+    noWrite: false,
     forbidden: previous.forbidden ? new Set(previous.forbidden) : undefined,
     forbiddenGroupKeys: previous.forbiddenGroupKeys ? new Set(previous.forbiddenGroupKeys) : undefined,
     forbiddenDocumentOps: previous.forbiddenDocumentOps ? new Set(previous.forbiddenDocumentOps) : undefined,
@@ -428,6 +445,17 @@ export function checkWriteAuthority(
 ): WriteAuthorityCheck {
   if (!envelope) return { allowed: true };
   if (!tool || !isWriteOperationName(tool)) return { allowed: true };
+
+  // The request asked for no change at all. Refused before every other rule,
+  // including `unrestricted` — a negated request that named no register was
+  // exactly the case that widened and authorised the forbidden write.
+  if (envelope.noWrite) {
+    return {
+      allowed: false,
+      rule: 'prohibited',
+      reason: 'the request explicitly asked for no change',
+    };
+  }
 
   const groupKey = toolGroupKey(tool);
   const kind = envelopeKindOf(tool);

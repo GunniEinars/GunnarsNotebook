@@ -266,6 +266,29 @@ async function atlasCompletesTask(driver, project, task, prompt) {
   return { row: (rows || []).find((t) => t.id === task.id), rows: rows || [], reply: await lastAssistantText(driver) };
 }
 
+/**
+ * Ask Atlas to run one named action against a project; returns the project row
+ * after (to prove whether it changed) and the assistant's reply.
+ */
+async function atlasMutatesProject(driver, project, action, prompt) {
+  await openProjectPage(driver, project);
+  await openAtlasPanel(driver);
+  await fakeReset();
+  await fakeQueue('Working on it.\n```action\n' + JSON.stringify(action) + '\n```', 'Done.');
+  await sendChat(driver, prompt);
+  return { row: await rowOf(driver, project.id), reply: await lastAssistantText(driver) };
+}
+
+/**
+ * Send a prompt whose queued model answer tries a WRITE the user forbade. The
+ * point is that the APP — not the model's obedience — refuses it.
+ */
+async function atlasAttemptsWrite(driver, prompt, action) {
+  await fakeReset();
+  await fakeQueue('On it.\n```action\n' + JSON.stringify(action) + '\n```', 'Done.');
+  await sendChat(driver, prompt);
+}
+
 // ════════════════════════════════════════════════════════════════════════════
 async function main() {
   preflight();
@@ -393,6 +416,25 @@ async function main() {
     check('5-atlas-write', /frozen|fryst/i.test(frozenWrite.reply) && /Nothing was changed|Engu var breytt/i.test(frozenWrite.reply),
       'the reply states the project is frozen and that nothing was changed');
 
+    // ── 5b. The project CONTAINER is protected too, and authority follows the
+    //         RESOLVED target — not the frozen project on screen ─────────────
+    console.log(`${TAG} step 5b — a frozen project's own profile cannot be changed`);
+    const frozenProfile = await atlasMutatesProject(driver, project, {
+      name: 'update_project_profile',
+      args: { id: project.id, contractType: 'E2E frozen attempt' },
+    }, 'Uppfærðu rekstrarprófíl verkefnisins.');
+    check('5b-container', !frozenProfile.row?.metadata?.profile,
+      'a frozen project\'s PROFILE update was refused (no profile stored)');
+    check('5b-container', /fryst|frozen/i.test(frozenProfile.reply) && /Nothing was changed|Engu var breytt/i.test(frozenProfile.reply),
+      `the profile refusal names the frozen state (${JSON.stringify(frozenProfile.reply.slice(0, 160))})`);
+
+    const otherProfile = await atlasMutatesProject(driver, other, {
+      name: 'update_project_profile',
+      args: { id: other.id, contractType: 'E2E active target' },
+    }, 'Uppfærðu rekstrarprófíl hins verkefnisins.');
+    check('5b-switch', otherProfile.row?.metadata?.profile?.contractType === 'E2E active target',
+      'authority follows the RESOLVED target — the ACTIVE project is still writable while the frozen one is refused');
+
     // ── 6. Reactivate through the menu ───────────────────────────────────────
     console.log(`${TAG} step 6 — Virkja aftur`);
     await openProjectPage(driver, project);
@@ -402,6 +444,26 @@ async function main() {
     check('6-reactivate', (await rowOf(driver, project.id))?.lifecycle === 'active', 'the row is Active again');
     await sleep(1500);
     check('6-reactivate', (await badgeText(driver)) === '', 'the badge is gone (Active renders none)');
+
+    // ── 6b. A no-write request is enforced by the APP, not by model obedience ─
+    console.log(`${TAG} step 6b — a model that ignores "don't change anything" is still refused`);
+    await openProjectPage(driver, project);
+    await openAtlasPanel(driver);
+    const beforeTasks = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+    const beforeRfis = (await invoke(driver, 'rfi_list', { projectId: project.id })) || [];
+    await atlasAttemptsWrite(driver, 'Greindu þetta en breyttu engu.', {
+      name: 'create_task', args: { title: 'E2E-NO-WRITE — á ekki að búa til', projectId: project.id, status: 'todo' },
+    });
+    await atlasAttemptsWrite(driver, 'Ekki búa það til ennþá.', {
+      name: 'create_rfi',
+      args: { projectId: project.id, rfiNo: 'RFI-NO-WRITE', subject: 'E2E-NO-WRITE — á ekki að búa til', status: 'submitted' },
+    });
+    const afterTasks = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+    const afterRfis = (await invoke(driver, 'rfi_list', { projectId: project.id })) || [];
+    check('6b-no-write', afterTasks.length === beforeTasks.length && !afterTasks.some((t) => String(t.title).includes('E2E-NO-WRITE')),
+      `a forbidden create_task on a "don't change anything" turn wrote nothing (tasks ${beforeTasks.length} → ${afterTasks.length})`);
+    check('6b-no-write', afterRfis.length === beforeRfis.length && !afterRfis.some((r) => String(r.subject || '').includes('E2E-NO-WRITE')),
+      `a forbidden create_rfi on a "don't create it yet" turn wrote nothing (RFIs ${beforeRfis.length} → ${afterRfis.length})`);
 
     // ── 7. Close from the Projects-list card menu (the second mount site) ────
     console.log(`${TAG} step 7 — Projects list card → Loka verkefni`);
@@ -444,6 +506,16 @@ async function main() {
     console.log(`${TAG}   reply: ${JSON.stringify(closedWrite.reply)}`);
     check('8-restart', /closed|lokað/i.test(closedWrite.reply) && /Nothing was changed|Engu var breytt/i.test(closedWrite.reply),
       'the reply states the project is closed and that nothing was changed');
+
+    // ── 8b. A closed project's own STATUS cannot be changed either ───────────
+    console.log(`${TAG} step 8b — a closed project's status cannot be changed by Atlas`);
+    const closedStatus = await atlasMutatesProject(driver, project, {
+      name: 'update_project', args: { id: project.id, status: 'on_hold' },
+    }, 'Breyttu stöðu verkefnisins.');
+    check('8b-container', closedStatus.row?.status !== 'on_hold',
+      `a CLOSED project's status change was refused (status "${closedStatus.row?.status}")`);
+    check('8b-container', /lokað|closed/i.test(closedStatus.reply) && /Nothing was changed|Engu var breytt/i.test(closedStatus.reply),
+      `the status refusal names the closed state (${JSON.stringify(closedStatus.reply.slice(0, 160))})`);
 
     // ── 9. Reopen, then Atlas works exactly once ─────────────────────────────
     console.log(`${TAG} step 9 — Opna aftur, from the banner where the state is shown`);

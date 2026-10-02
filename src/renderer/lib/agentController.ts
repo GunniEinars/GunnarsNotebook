@@ -3648,6 +3648,13 @@ User's original request: "${message}"`;
     }
   ): boolean {
     if (!wasApplied(resultContent || '', resultMetadata)) return false;
+    // A WRITE that returned nothing is unverifiable, never a durable success.
+    // `wasApplied('')` is deliberately permissive for UNKNOWN shapes (a missing
+    // confirmation on a real write is worse than a redundant one), and the only
+    // handlers that return an empty content today are display tools
+    // (`show_result`, the Studio `generate_*` helpers) — not writes. This guard
+    // keeps a future write that returns nothing out of the app-verified record.
+    if (isWriteOperationName(toolName) && !String(resultContent ?? '').trim()) return false;
     sink.appliedTools.push(toolName);
     sink.appliedWrites.push({
       tool: toolName,

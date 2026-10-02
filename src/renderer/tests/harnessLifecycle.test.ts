@@ -456,6 +456,11 @@ describe('canonical harness lifecycle contract (3.79.6 consolidation)', () => {
     'atlas-acceptance-survey-3792.mjs',
     'atlas-acceptance-visual-survey.mjs',
     'atlas-repro-visual-survey.mjs',
+    // 3.79.9 — the native vision image-type acceptance drives the NOTEBOOK chat
+    // (it navigates to #/notebook and selects a document there), so the
+    // store-driven `loading` makes the input-clear signal unsafe for it exactly
+    // as for the harnesses above. Recorded here instead of migrated.
+    'atlas-acceptance-vision-image-type.mjs',
     // 3.79.7 — project-library-journey drives the NOTEBOOK chat only.
     'project-library-journey.mjs',
     // Developer / one-off harnesses still on the old lifecycle.

@@ -590,7 +590,6 @@ describe('tool selection — coverage, so nothing goes silently unreachable', ()
    * exists to catch, and a regex would quietly absorb it.
    */
   const CROSS_CUTTING = [
-    'update_project_profile',
     'web_search',
     'get_dashboard_insights',
     'summarize_project',

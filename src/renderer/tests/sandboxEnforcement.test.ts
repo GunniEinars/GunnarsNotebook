@@ -213,12 +213,21 @@ describe('isWriteOperationName — the shared predicate both callers now use', (
   });
 
   it('prefixless project writes check the lifecycle on the RESOLVED project themselves', async () => {
-    // The central gate covers register-named tools only. These three create
-    // project-bound state under other names, so each handler must ask.
+    // The central gate covers register-named tools only. These create
+    // project-bound state under other names, so each handler must ask — and the
+    // project CONTAINER writes are excluded from the central lifecycle gate
+    // (it runs before a name has become an id), so they must ask themselves too.
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const src = readFileSync(join(__dirname, '..', 'lib', 'toolExecutor.ts'), 'utf8');
-    for (const name of ['analyze_and_create_tasks', 'create_mission', 'watch_for_event']) {
+    for (const name of [
+      'analyze_and_create_tasks',
+      'create_mission',
+      'watch_for_event',
+      'update_project',
+      'update_project_profile',
+      'delete_project',
+    ]) {
       const at = src.indexOf(`case '${name}':`);
       expect(at, name).toBeGreaterThan(-1);
       const next = src.indexOf("\n        case '", at + 10);

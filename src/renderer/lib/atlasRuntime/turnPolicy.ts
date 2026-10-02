@@ -44,13 +44,24 @@ import { REGISTERS, isReviewOnlyTurn, type RegisterId, type TurnIntent } from '.
  * tool to a register puts it under this rule with no second edit.
  *
  * Deliberately EXCLUDED, because a row here is not a project's row:
- * `project` itself (a project is the container, and `update_project` is already
- * gated by its own unconditional `checkScopeBlocksWrite`), `contact` (rows carry
- * a `projects` array and may be portfolio-wide), `notebook` (a knowledge base,
- * not a register row), `reminder` and `link` (schedule intents and graph edges).
- * Blocking those on a review turn would be over-reach with no defect behind it.
+ * `contact` (rows carry a `projects` array and may be portfolio-wide),
+ * `notebook` (a knowledge base, not a register row), `reminder` and `link`
+ * (schedule intents and graph edges). Blocking those on a review turn would be
+ * over-reach with no defect behind it.
+ *
+ * 3.80 — `project` is INCLUDED now. It was excluded because `update_project`
+ * was said to be "already gated by its own unconditional `checkScopeBlocksWrite`"
+ * — but that check is SCOPE-only, so the project container bypassed the
+ * lifecycle gate, the review-turn veto and the tool subset entirely: a
+ * frozen/closed/unknown project's name, status, description or the project
+ * itself could still be changed or deleted by Atlas. The lifecycle half of that
+ * write is checked on the RESOLVED project inside each handler
+ * (`isProjectContainerWrite` below is excluded from the central lifecycle gate,
+ * which runs before a name has become an id); the review-turn veto and the tool
+ * subset are the central gate's job and now cover the container too.
  */
 const PROJECT_SCOPED_REGISTERS: ReadonlySet<RegisterId> = new Set<RegisterId>([
+  'project',
   'task',
   'calendar',
   'note',
@@ -108,6 +119,26 @@ export function isProjectScopedTool(name: string): boolean {
   if (!name) return false;
   if (!isWriteOperationName(name) && !PREFIXLESS_PROJECT_WRITES.has(name)) return false;
   return PROJECT_SCOPED_GROUP_KEYS.has(toolGroupKey(name));
+}
+
+/**
+ * A write to the project CONTAINER itself, rather than to a row inside it.
+ *
+ * These are project-scoped for the review-turn veto and the tool subset, but
+ * the lifecycle gate cannot run for them centrally: it resolves the target from
+ * `args.projectId`, and these handlers address the project by `id`/`name`,
+ * which is only turned into an id by their own `resolveWriteTarget`. The
+ * handler therefore checks `blockMutationForProjectId` on the RESOLVED project
+ * (see `toolExecutor`), and the central lifecycle gate skips them.
+ */
+const PROJECT_CONTAINER_WRITES: ReadonlySet<string> = new Set([
+  'update_project',
+  'update_project_profile',
+  'delete_project',
+]);
+
+export function isProjectContainerWrite(name: string): boolean {
+  return PROJECT_CONTAINER_WRITES.has(String(name ?? '').toLowerCase());
 }
 
 export interface TurnMutationPolicy {
