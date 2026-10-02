@@ -309,7 +309,7 @@ class GeminiService {
 
     // Convert messages to Gemini format — extract system prompt as system_instruction
     let systemInstruction: { parts: Array<{ text: string }> } | undefined;
-    const contents: Array<{ role: string; parts: Array<{ text: string }> }> = [];
+    const contents: Array<{ role: string; parts: Array<Record<string, unknown>> }> = [];
 
     const systemParts: string[] = [];
     for (const msg of messages) {
@@ -332,6 +332,28 @@ class GeminiService {
     // Gemini contents must start with a 'user' turn
     if (contents.length === 0 || contents[0].role !== 'user') {
       contents.unshift({ role: 'user', parts: [{ text: '.' }] });
+    }
+
+    // Native image parts (cloud vision turns): the ACTUAL pixels go to Gemini as
+    // `inlineData` on the last user turn. Absent images leave the request exactly
+    // as it was. Same shape `chat()` has always used.
+    const streamImages: string[] = (options as any)?.images || [];
+    if (streamImages.length > 0) {
+      let lastUser = -1;
+      for (let i = contents.length - 1; i >= 0; i -= 1) {
+        if (contents[i].role === 'user') {
+          lastUser = i;
+          break;
+        }
+      }
+      if (lastUser >= 0) {
+        for (const dataUrl of streamImages) {
+          const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+          if (match) {
+            contents[lastUser].parts.push({ inlineData: { mimeType: match[1], data: match[2] } });
+          }
+        }
+      }
     }
 
     // Enable native function calling only when tools are provided (same rule as

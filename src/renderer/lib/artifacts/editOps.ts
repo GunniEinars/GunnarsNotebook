@@ -124,6 +124,38 @@ function applyArtifactPatchUnchecked(document: ArtifactDocument, patch: Artifact
   const summaryParts: string[] = [];
 
   const indexOf = (id: string) => blocks.findIndex((b) => b.id === id);
+
+  // The deterministic boundary never receives an undefined/null/empty id. The
+  // readers resolve names to ids before this point; this is the last guard, so a
+  // malformed patch is refused about the REQUEST (`did not name a block`), never
+  // with `No block with id "undefined" exists.`
+  const named = (id: unknown): id is string =>
+    typeof id === 'string' && id.trim().length > 0 && id !== 'undefined' && id !== 'null';
+
+  // ── Insertion anchors CHAIN within one patch ────────────────────────────────
+  //
+  // A multi-section append arrives as several `insert_blocks` ops that all name
+  // the SAME `afterId` (the model anchors every new section to the last existing
+  // block). Applied against one snapshot, each "insert immediately after the
+  // anchor" lands directly after that same block, so the stored order is the
+  // REVERSE of the proposed order (the append-order defect). The application owns
+  // order: a second insert on an anchor lands after the first insert's LAST block,
+  // so proposal order is preserved exactly. `start` handles an explicit
+  // `afterId: null`; a `sectionHeadingId` insert needs no cursor because its span
+  // is recomputed against the live list, which already moves with each insert.
+  const anchorTail = new Map<string, string>();
+  /** The index AFTER the last block inserted at this anchor, `-1` when the
+   *  anchor went stale, or `null` when the anchor has not been used yet. */
+  const chainAt = (key: string | null): number | null => {
+    if (!key) return null;
+    const tail = anchorTail.get(key);
+    if (!tail) return null;
+    const at = indexOf(tail);
+    return at === -1 ? -1 : at + 1;
+  };
+  const recordAnchor = (key: string | null, inserted: ArtifactBlock[]) => {
+    if (key && inserted.length > 0) anchorTail.set(key, inserted[inserted.length - 1].id);
+  };
   const describeBlock = (block: ArtifactBlock): string => {
     switch (block.type) {
       case 'heading': return `heading "${block.text}"`;
@@ -165,6 +197,11 @@ function applyArtifactPatchUnchecked(document: ArtifactDocument, patch: Artifact
           return refuse(opIndex, 'An inserted block reuses an id that already exists.');
         }
 
+        const anchorKey = op.sectionHeadingId
+          ? null
+          : op.afterId
+            ? `after:${op.afterId}`
+            : 'start';
         let at: number;
         if (op.sectionHeadingId) {
           // The END of the section as the reader sees it — after its
@@ -173,19 +210,28 @@ function applyArtifactPatchUnchecked(document: ArtifactDocument, patch: Artifact
           if (!span) return refuse(opIndex, `No section with heading id "${op.sectionHeadingId}" exists.`);
           at = span[1];
         } else if (op.afterId) {
-          const after = indexOf(op.afterId);
-          if (after === -1) return refuse(opIndex, `No block with id "${op.afterId}" exists.`);
-          at = after + 1;
+          const chained = chainAt(anchorKey);
+          if (chained === -1) return refuse(opIndex, `No block with id "${op.afterId}" exists.`);
+          if (chained !== null) at = chained;
+          else {
+            const after = indexOf(op.afterId);
+            if (after === -1) return refuse(opIndex, `No block with id "${op.afterId}" exists.`);
+            at = after + 1;
+          }
         } else {
-          at = 0;
+          const chained = chainAt('start');
+          at = chained === null || chained === -1 ? 0 : chained;
         }
-        blocks.splice(at, 0, ...op.blocks.map(cloneBlock));
+        const inserted = op.blocks.map(cloneBlock);
+        blocks.splice(at, 0, ...inserted);
         op.blocks.forEach((b) => changed.add(b.id));
+        recordAnchor(anchorKey, inserted);
         summaryParts.push(`Added ${op.blocks.length} block(s) (${describeBlock(op.blocks[0])}${op.blocks.length > 1 ? ', …' : ''})`);
         break;
       }
 
       case 'replace_block': {
+        if (!named(op.blockId)) return refuse(opIndex, 'replace_block did not name a block to replace.');
         if (!op.block || op.block.id !== op.blockId) {
           return refuse(opIndex, 'replace_block must carry the block with the same id it replaces.');
         }
@@ -202,6 +248,7 @@ function applyArtifactPatchUnchecked(document: ArtifactDocument, patch: Artifact
       }
 
       case 'replace_section': {
+        if (!named(op.headingId)) return refuse(opIndex, 'replace_section did not name a section heading.');
         const span = sectionSpan(blocks, op.headingId);
         if (!span) return refuse(opIndex, `No section with heading id "${op.headingId}" exists.`);
         if (!Array.isArray(op.blocks) || op.blocks.length === 0) {
@@ -226,6 +273,7 @@ function applyArtifactPatchUnchecked(document: ArtifactDocument, patch: Artifact
       }
 
       case 'move_block': {
+        if (!named(op.blockId)) return refuse(opIndex, 'move_block did not name a block to move.');
         const at = indexOf(op.blockId);
         if (at === -1) return refuse(opIndex, `No block with id "${op.blockId}" exists.`);
 
@@ -252,15 +300,23 @@ function applyArtifactPatchUnchecked(document: ArtifactDocument, patch: Artifact
           if (before === -1) return refuse(opIndex, `No block with id "${op.beforeId}" exists.`);
           insertAt = before;
         } else if (op.afterId) {
-          const after = indexOf(op.afterId);
-          if (after === -1) return refuse(opIndex, `No block with id "${op.afterId}" exists.`);
-          // Immediately after that block: `afterId: <heading>` is how "first in
-          // that section" is said. The end of a section is `sectionHeadingId`.
-          insertAt = after + 1;
+          // Repeated moves to the same anchor chain for the same reason an
+          // append does: two moves "after X" would otherwise stack in reverse.
+          const chained = chainAt(`move:${op.afterId}`);
+          if (chained === -1) return refuse(opIndex, `No block with id "${op.afterId}" exists.`);
+          if (chained !== null) insertAt = chained;
+          else {
+            const after = indexOf(op.afterId);
+            if (after === -1) return refuse(opIndex, `No block with id "${op.afterId}" exists.`);
+            // Immediately after that block: `afterId: <heading>` is how "first in
+            // that section" is said. The end of a section is `sectionHeadingId`.
+            insertAt = after + 1;
+          }
         } else {
           return refuse(opIndex, 'move_block needs a destination (beforeId, afterId or sectionHeadingId).');
         }
         blocks.splice(insertAt, 0, ...movingGroup);
+        if (op.afterId) recordAnchor(`move:${op.afterId}`, movingGroup);
         movingGroup.forEach((b) => changed.add(b.id));
         const moving = movingGroup[0];
         summaryParts.push(
@@ -272,6 +328,7 @@ function applyArtifactPatchUnchecked(document: ArtifactDocument, patch: Artifact
       }
 
       case 'delete_block': {
+        if (!named(op.blockId)) return refuse(opIndex, 'delete_block did not name a block to remove.');
         const at = indexOf(op.blockId);
         if (at === -1) return refuse(opIndex, `No block with id "${op.blockId}" exists.`);
         const [removed] = blocks.splice(at, 1);
@@ -281,6 +338,7 @@ function applyArtifactPatchUnchecked(document: ArtifactDocument, patch: Artifact
       }
 
       case 'update_table': {
+        if (!named(op.blockId)) return refuse(opIndex, 'update_table did not name a table.');
         const at = indexOf(op.blockId);
         if (at === -1) return refuse(opIndex, `No table with id "${op.blockId}" exists.`);
         const existing = blocks[at];
@@ -311,6 +369,7 @@ function applyArtifactPatchUnchecked(document: ArtifactDocument, patch: Artifact
       }
 
       case 'append_table_rows': {
+        if (!named(op.blockId)) return refuse(opIndex, 'append_table_rows did not name a table.');
         const at = indexOf(op.blockId);
         if (at === -1) return refuse(opIndex, `No table with id "${op.blockId}" exists.`);
         const existing = blocks[at];
@@ -339,6 +398,8 @@ function applyArtifactPatchUnchecked(document: ArtifactDocument, patch: Artifact
       }
 
       case 'update_checklist_item': {
+        if (!named(op.blockId)) return refuse(opIndex, 'update_checklist_item did not name a checklist.');
+        if (!named(op.itemId)) return refuse(opIndex, 'update_checklist_item did not name an item.');
         const at = indexOf(op.blockId);
         if (at === -1) return refuse(opIndex, `No checklist with id "${op.blockId}" exists.`);
         const existing = blocks[at];
@@ -384,13 +445,20 @@ function applyArtifactPatchUnchecked(document: ArtifactDocument, patch: Artifact
           if (!span) return refuse(opIndex, `No section with heading id "${op.sectionHeadingId}" exists.`);
           at = span[1];
         } else if (op.afterId) {
-          const after = indexOf(op.afterId);
-          if (after === -1) return refuse(opIndex, `No block with id "${op.afterId}" exists.`);
-          at = after + 1;
+          const chained = chainAt(`link:${op.afterId}`);
+          if (chained === -1) return refuse(opIndex, `No block with id "${op.afterId}" exists.`);
+          if (chained !== null) at = chained;
+          else {
+            const after = indexOf(op.afterId);
+            if (after === -1) return refuse(opIndex, `No block with id "${op.afterId}" exists.`);
+            at = after + 1;
+          }
         } else {
-          at = blocks.length;
+          const chained = chainAt('link:end');
+          at = chained === null || chained === -1 ? blocks.length : chained;
         }
         blocks.splice(at, 0, link);
+        recordAnchor(op.afterId ? `link:${op.afterId}` : 'link:end', [link]);
         changed.add(link.id);
         summaryParts.push(`Linked ${op.entityType}`);
         break;

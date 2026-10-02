@@ -1089,6 +1089,11 @@ export class AgentController {
       // turn really showed them, and the published "Built from N …" note then
       // counts what was used rather than what happened to exist.
       sourceDocuments,
+      // Phase 6 — native image inputs for THIS turn. Base64 data URLs supplied
+      // by the Notebook when the active cloud provider can inspect images
+      // natively. Attached to the answering request as real multimodal parts;
+      // the document TEXT stays in the prompt as additive context.
+      images,
     } = options;
 
     // Stage 2G — a per-turn correlation id. `conversationId`/`sessionId` is a
@@ -2319,6 +2324,9 @@ export class AgentController {
             // fallback from the system prompt. Passing tools[] auto-injects 50+ schemas
             // which causes finish_reason=error on Gemini/Lite and is unreliable on OpenRouter.
             tools: [],
+            // Native image parts (cloud native vision only). Undefined on every
+            // text turn, where the adapters are byte-for-byte unchanged.
+            images,
           })) {
             if (signal?.aborted) break;
             if (isHeavyTier) {
@@ -2500,6 +2508,7 @@ export class AgentController {
                 maxTokens: isHeavyTier ? _deepNumPredict2 * 2 : 4096,
                 taskProfile: hasInlineDocContext ? 'document_generation' : 'conversation',
                 tools: [], // explicitly disable — cloud streaming uses action-block fallback
+                images, // native image parts for a cloud vision turn
               })) {
                 if (signal?.aborted) break;
                 if (isHeavyTier) {
@@ -2630,10 +2639,11 @@ export class AgentController {
           const orMessages = buildCloudMessages(preparedMessages, isHeavyTier);
           const _deepNumPredict3 = useAiSettingsStore.getState().deepNumPredict ?? 4000;
           for await (const chunk of cloudService.streamChat(orMessages, {
-            maxTokens: isHeavyTier ? _deepNumPredict3 * 2 : 4096,
-            taskProfile: hasInlineDocContext ? 'document_generation' : 'conversation',
-            tools: [], // explicitly disable — cloud streaming uses action-block fallback
-          })) {
+                maxTokens: isHeavyTier ? _deepNumPredict3 * 2 : 4096,
+                taskProfile: hasInlineDocContext ? 'document_generation' : 'conversation',
+                tools: [], // explicitly disable — cloud streaming uses action-block fallback
+                images, // native image parts for a cloud vision turn
+              })) {
             if (signal?.aborted) break;
             if (isHeavyTier) {
               fullContent += chunk;

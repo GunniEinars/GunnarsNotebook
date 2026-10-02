@@ -1144,7 +1144,163 @@ export function pathAddressedOp(
  */
 export type ModelOpRead =
   | { ok: true; ops: ArtifactEditOp[]; rawItems: unknown[] }
-  | { ok: false; code: 'parse_error' | 'not_array' | 'malformed_op'; message: string };
+  | { ok: false; code: 'parse_error' | 'not_array' | 'malformed_op' | 'unresolved_target'; message: string };
+
+// ── Structural references resolve to canonical ids BEFORE mutation ───────────
+//
+// The live failure: a reorder turn reached the mutation layer as
+// `No block with id "undefined" exists.` — the model named a block by a field the
+// reader did not map, so `blockId` was `undefined` and it crossed the deterministic
+// boundary. Nothing corrupted (the applier refused), but the user got a message
+// about `undefined` instead of about their request.
+//
+// The rule this enforces: a structural operation addresses a REAL block id.
+// The app owns the resolution:
+//   • an existing id is accepted;
+//   • "section 4" / "kafli 4" / a bare ordinal resolves to that heading;
+//   • an exact heading (or block) text resolves to its id, and an AMBIGUOUS name
+//     is refused rather than guessed;
+//   • a missing/empty reference is refused BEFORE the applier;
+//   • an id-shaped reference that no longer exists is left for the applier to
+//     report verbatim (a stale-id message, not an invented one).
+
+const STRUCTURAL_ID_PREFIX = /^(?:blk|row|itm|ref)_/i;
+const UUID_SHAPE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+function looksLikeBlockId(ref: string): boolean {
+  return STRUCTURAL_ID_PREFIX.test(ref) || UUID_SHAPE.test(ref);
+}
+
+function collapseName(value: string): string {
+  return value.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+type RefResolution =
+  | { ok: true; id: string }
+  | { ok: false; kind: 'missing' | 'ambiguous' | 'notfound' | 'stale-id'; ref: string };
+
+function resolveBlockRef(ref: unknown, existing: ArtifactBlock[]): RefResolution {
+  const raw = typeof ref === 'string' ? ref.trim() : '';
+  if (!raw || raw === 'undefined' || raw === 'null') return { ok: false, kind: 'missing', ref: '' };
+  if (existing.some((b) => b.id === raw)) return { ok: true, id: raw };
+  // A stale canonical id is the applier's to report, with the id verbatim.
+  if (looksLikeBlockId(raw)) return { ok: false, kind: 'stale-id', ref: raw };
+  // "section 4" / "kafli 4" / "4." — the Nth heading.
+  const ordinal = raw.match(
+    /^\s*(?:(?:section|sect|chapter|part|kafli|hluti|hlutur|li[ðd]ur)\s*)?(\d+)\s*[.)]?\s*$/iu
+  );
+  if (ordinal) {
+    const headings = existing.filter((b) => b.type === 'heading');
+    const n = Number(ordinal[1]);
+    if (n >= 1 && n <= headings.length) return { ok: true, id: headings[n - 1].id };
+    return { ok: false, kind: 'notfound', ref: raw };
+  }
+  const target = collapseName(raw);
+  const headingMatches = existing.filter(
+    (b) => b.type === 'heading' && collapseName(String((b as { text?: unknown }).text ?? '')) === target
+  );
+  if (headingMatches.length === 1) return { ok: true, id: headingMatches[0].id };
+  if (headingMatches.length > 1) return { ok: false, kind: 'ambiguous', ref: raw };
+  const textMatches = existing.filter(
+    (b) => typeof (b as { text?: unknown }).text === 'string' && collapseName((b as { text: string }).text) === target
+  );
+  if (textMatches.length === 1) return { ok: true, id: textMatches[0].id };
+  if (textMatches.length > 1) return { ok: false, kind: 'ambiguous', ref: raw };
+  return { ok: false, kind: 'notfound', ref: raw };
+}
+
+function refFailure(label: string, res: { kind: string; ref: string }): string {
+  if (res.kind === 'missing') return `The ${label} did not name which block to change. Nothing was changed.`;
+  if (res.kind === 'ambiguous') {
+    return `More than one block matches "${res.ref}", so the ${label} was refused rather than guessed. Nothing was changed.`;
+  }
+  return `No block in the document matches "${res.ref}", so the ${label} was refused. Nothing was changed.`;
+}
+
+/**
+ * Resolve every structural reference in a read patch against the CURRENT
+ * document snapshot, before the patch reaches mutation. Returns the patch with
+ * canonical ids, or a precise refusal. `stale-id` references are left untouched
+ * so the applier reports the unknown id verbatim.
+ */
+export function resolveStructuralRefs(
+  ops: ArtifactEditOp[],
+  existing: ArtifactBlock[]
+): { ok: true; ops: ArtifactEditOp[] } | { ok: false; message: string } {
+  const out: ArtifactEditOp[] = [];
+  for (const rawOp of ops) {
+    const op = { ...rawOp } as any;
+    const firstString = (...fields: string[]): string | undefined =>
+      fields.map((f) => op[f]).find((v): v is string => typeof v === 'string' && v.trim().length > 0);
+
+    const required = (label: string, fields: string[]): string | null => {
+      const res = resolveBlockRef(firstString(...fields), existing);
+      if (res.ok) {
+        op.blockId = res.id;
+        return null;
+      }
+      if (res.kind === 'stale-id') return null; // applier reports the unknown id
+      return refFailure(label, res);
+    };
+    const optionalAnchor = (field: string): string | null => {
+      const value = op[field];
+      if (typeof value !== 'string' || !value.trim()) return null;
+      const res = resolveBlockRef(value, existing);
+      if (res.ok) {
+        op[field] = res.id;
+        return null;
+      }
+      if (res.kind === 'stale-id') return null;
+      return refFailure('insertion anchor', res);
+    };
+
+    switch (op.op) {
+      case 'move_block': {
+        const failure = required('move', ['blockId', 'targetName', 'blockName', 'heading', 'from', 'target']);
+        if (failure) return { ok: false, message: failure };
+        for (const field of ['beforeId', 'afterId', 'sectionHeadingId']) {
+          const f = optionalAnchor(field);
+          if (f) return { ok: false, message: f };
+        }
+        break;
+      }
+      case 'replace_block':
+      case 'delete_block':
+      case 'update_table':
+      case 'append_table_rows': {
+        const failure = required('change', ['blockId', 'targetName', 'blockName', 'target']);
+        if (failure) return { ok: false, message: failure };
+        break;
+      }
+      case 'update_checklist_item': {
+        const failure = required('change', ['blockId', 'targetName', 'blockName', 'target']);
+        if (failure) return { ok: false, message: failure };
+        if (typeof op.itemId !== 'string' || !op.itemId.trim()) {
+          return { ok: false, message: 'The checklist change did not name which item to change. Nothing was changed.' };
+        }
+        break;
+      }
+      case 'replace_section': {
+        const res = resolveBlockRef(firstString('headingId', 'blockId', 'targetName', 'target'), existing);
+        if (res.ok) op.headingId = res.id;
+        else if (res.kind !== 'stale-id') return { ok: false, message: refFailure('section replace', res) };
+        break;
+      }
+      case 'insert_blocks':
+      case 'link_entity': {
+        for (const field of ['afterId', 'sectionHeadingId']) {
+          const f = optionalAnchor(field);
+          if (f) return { ok: false, message: f };
+        }
+        break;
+      }
+      default:
+        break;
+    }
+    out.push(op as ArtifactEditOp);
+  }
+  return { ok: true, ops: out };
+}
 
 export function readModelOps(
   raw: unknown,
@@ -1265,7 +1421,12 @@ export function readModelOps(
     }
     ops.push(normalized);
   }
-  return { ok: true, ops, rawItems };
+  // Every structural reference is resolved against the document BEFORE the
+  // patch can reach mutation, so an undefined/null/ambiguous name becomes a
+  // precise refusal instead of `No block with id "undefined" exists.`
+  const resolved = resolveStructuralRefs(ops, existing);
+  if (!resolved.ok) return { ok: false, code: 'unresolved_target', message: resolved.message };
+  return { ok: true, ops: resolved.ops, rawItems };
 }
 
 /**
@@ -1488,9 +1649,10 @@ function normalizeEchoItems(items: unknown[]): unknown[] {
  * never shown them, so demanding them would refuse every honest echo of a
  * document that contains a photograph.
  */
-function sameExistingBlock(doc: any, echo: any): boolean {
+function sameExistingBlock(doc: any, echo: any, ignoreId = false): boolean {
   if (!doc || !echo || typeof echo !== 'object') return false;
-  if (doc.type !== echo.type || doc.id !== echo.id) return false;
+  if (doc.type !== echo.type) return false;
+  if (!ignoreId && doc.id !== echo.id) return false;
   switch (doc.type) {
     case 'heading':
       return Number(doc.level) === Number(echo.level) && sameText(doc.text, echo.text);
@@ -1612,10 +1774,31 @@ export function wholeDocumentEchoToOps(
   existing.forEach((b, i) => docIndex.set(b.id, i));
 
   // Only divert a payload that demonstrably refers to THIS document. A blocks
-  // payload sharing no id with the document is not an echo — it belongs to the
-  // readers/repair path exactly as before.
+  // payload sharing no id with the document is normally not an echo — but a
+  // model that reproduces the document WITHOUT its `[id]` markers is a real,
+  // observed shape (the live "converting the structure would have altered the
+  // text" refusal: the reader assigned every block a fresh id, so no id matched
+  // and the one bounded repair was asked to reassemble a document it could not
+  // see). When the payload is LONGER than the document and its LEADING blocks are
+  // content-identical, in order, the remainder is new content: an append the app
+  // can convert deterministically, with no repair. Anything else (a changed or
+  // reordered leading block, a shorter payload) stays on the readers/repair path
+  // exactly as before — this only ever ADDS a safe conversion.
   const looksLikeEcho = echo.some((b) => !!b && typeof b === 'object' && docIndex.has((b as any).id));
-  if (!looksLikeEcho) return null;
+  if (!looksLikeEcho) {
+    if (echo.length <= existing.length) return null;
+    const leading = echo.slice(0, existing.length);
+    const leadingMatches = leading.every((b, i) => sameExistingBlock(existing[i], b, true));
+    if (!leadingMatches) return null;
+    const tail = echo.slice(existing.length) as ArtifactBlock[];
+    if (tail.some((b) => docIndex.has(b.id))) return { ok: false, reason: echoRefusal('collision') };
+    const tailIssues = validateBlocks(tail);
+    if (tailIssues.length > 0) return { ok: false, reason: echoRefusal('invalid', tailIssues[0].message) };
+    return {
+      ok: true,
+      ops: [{ op: 'insert_blocks', afterId: existing[existing.length - 1].id, blocks: tail }],
+    };
+  }
 
   const runs: Array<{ afterId: string | null; blocks: ArtifactBlock[] }> = [];
   let current: ArtifactBlock[] | null = null;

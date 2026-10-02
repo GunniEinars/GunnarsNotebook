@@ -21,6 +21,7 @@ import { ToolCall } from '@/shared/types';
 import { MODELS } from './models';
 import { reasoningEffortForRequest } from './cloudModelCatalog';
 import { applyTaskProfile, type TaskProfile } from './atlasRuntime/taskProfile';
+import { attachImagesToLastUser } from './openAiStyleCore';
 import { appLog } from '../store/useLogStore';
 
 const reasoningBoundLogged = new Set<string>();
@@ -282,7 +283,9 @@ class OpenRouterService {
     );
     const requestBody: Record<string, unknown> = {
       model,
-      messages,
+      // Native images attach to the last user message (cloud vision turns);
+      // without images this is the exact array the caller passed.
+      messages: attachImagesToLastUser(messages, (options as any)?.images),
       stream: true,
       // Ask for the final usage frame. Without it a streamed request reports no
       // token usage at all, which is why streamed turns could only ever be

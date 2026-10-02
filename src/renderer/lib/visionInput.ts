@@ -25,6 +25,7 @@ import { getCloudService } from './cloudProviderFactory';
 import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
 import { appLog, appWarn } from '../store/useLogStore';
+import { resolveVisualSource, visualPresentationDataUrl } from './artifacts/visualEvidence';
 
 const DESCRIBE_PROMPT =
   'You are assisting a construction project manager. Describe this image in full detail. ' +
@@ -35,6 +36,97 @@ const DESCRIBE_PROMPT =
 /** Strip a `data:<mime>;base64,` prefix to get raw base64 (Ollama wants raw base64). */
 function toRawBase64(dataUrl: string): string {
   return dataUrl.replace(/^data:[^;]+;base64,/, '');
+}
+
+/**
+ * Can the ACTIVE configuration inspect an image natively on the cloud provider?
+ *
+ * True only when the provider is a cloud provider (not the fully-local stack),
+ * the selected cloud provider accepts image parts (Gemini / OpenRouter — a
+ * custom OpenAI-compatible endpoint is NOT assumed to), and a key is configured.
+ * This decides whether selected Notebook images are sent as PIXELS (native
+ * multimodal) rather than only as their ingested text.
+ */
+export function cloudNativeVisionAvailable(): boolean {
+  const { aiProvider, cloudProvider } = useAiSettingsStore.getState() as {
+    aiProvider: string;
+    cloudProvider: string;
+  };
+  if (!providerUsesCloud(aiProvider)) return false;
+  if (cloudProvider !== 'gemini' && cloudProvider !== 'openrouter') return false;
+  try {
+    return getCloudService().isConfigured();
+  } catch {
+    return false;
+  }
+}
+
+/** One selected image resolved to a native multimodal payload, with provenance. */
+export interface ResolvedVisionImage {
+  /** Canonical KnowledgeBaseDocument id — the application-owned source identity. */
+  sourceId: string;
+  /** The display file name; a label, never trusted as an id. */
+  name: string;
+  mime: string;
+  /** `data:<mime>;base64,…` — the provider's native image payload. */
+  dataUrl: string;
+}
+
+/**
+ * Resolve selected Notebook documents that are IMAGES into native image payloads
+ * for a cloud vision turn. The application supplies the identity: the source is
+ * resolved through the SAME canonical resolver the document engine uses (it
+ * re-proves the source exists, is an image, and belongs to this project). An
+ * image that cannot be resolved is COUNTED and omitted — never silently swapped
+ * for another, and never represented by its filename alone.
+ *
+ * `projectId` is required by the resolver's authorization; without one (an
+ * unlinked notebook) nothing is resolved and the text path remains.
+ */
+export async function resolveDocumentsForVision(
+  docs: Array<{ id: string; name: string; type?: string | null }>,
+  projectId: string
+): Promise<{ images: ResolvedVisionImage[]; skipped: number }> {
+  const images: ResolvedVisionImage[] = [];
+  let skipped = 0;
+  if (!projectId) return { images, skipped: docs.length };
+  for (const doc of docs) {
+    const mime = String(doc.type ?? '').toLowerCase();
+    if (!mime.startsWith('image/')) continue;
+    try {
+      const resolution = await resolveVisualSource(doc.id, projectId, true);
+      const dataUrl =
+        resolution.status === 'ok' ? visualPresentationDataUrl(resolution) : null;
+      if (dataUrl) {
+        images.push({ sourceId: doc.id, name: doc.name, mime, dataUrl });
+      } else {
+        skipped += 1;
+        appWarn('[VisionInput]', `Selected image ${doc.name} could not be resolved for native vision`);
+      }
+    } catch {
+      skipped += 1;
+    }
+  }
+  return { images, skipped };
+}
+
+/**
+ * The provenance block appended to a vision turn's prompt. It names the images by
+ * the canonical sourceId the APPLICATION supplied and tells the model the pixels
+ * — not the filename or the OCR text — are the evidence. The model may cite these
+ * names; it may never invent a source identity.
+ */
+export function renderAttachedImagesForPrompt(images: ResolvedVisionImage[]): string {
+  if (images.length === 0) return '';
+  const lines = images.map(
+    (img, i) => `- image ${i + 1}: ${img.name} — sourceId: ${img.sourceId}`
+  );
+  return (
+    '\n\nNATIVE IMAGES ATTACHED THIS TURN (the actual image pixels are attached, in this order; ' +
+    'base your visual observations on what you SEE, and cite the file name and sourceId exactly as ' +
+    'shown — never invent a file name or source id):\n' +
+    lines.join('\n')
+  );
 }
 
 /**

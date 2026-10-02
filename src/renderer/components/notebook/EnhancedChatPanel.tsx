@@ -56,6 +56,12 @@ import { ragService } from '../../lib/ragService';
 import { formatTime } from '../../lib/dateFormat';
 import { documentSizeLabel } from '../../lib/documentSize';
 import { hasVisualSource, VISUAL_EVIDENCE_DISCIPLINE } from '../../lib/vision/evidenceDiscipline';
+import {
+  cloudNativeVisionAvailable,
+  resolveDocumentsForVision,
+  renderAttachedImagesForPrompt,
+  type ResolvedVisionImage,
+} from '../../lib/visionInput';
 
 interface EnhancedChatPanelProps {
   knowledgeBaseId?: string;
@@ -1396,6 +1402,29 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
         });
       }
 
+      // Phase 6 — CLOUD NATIVE VISION. When selected sources are IMAGES and the
+      // active cloud provider can inspect an image natively (Gemini / OpenRouter),
+      // the ACTUAL pixels go to the provider as multimodal parts. The document
+      // TEXT already in the prompt stays as ADDITIVE context; it is never a
+      // substitute for the image. Local mode is unchanged — its vision pipeline
+      // already turns an image into the text the local model reads.
+      let visionImages: ResolvedVisionImage[] = [];
+      if (hasSelectedDocuments && projectId && cloudNativeVisionAvailable()) {
+        const imageDocs = selectedDocuments.filter((d) =>
+          String(d.type || '').toLowerCase().startsWith('image/')
+        );
+        if (imageDocs.length > 0) {
+          try {
+            visionImages = (await resolveDocumentsForVision(imageDocs, projectId)).images;
+          } catch {
+            visionImages = [];
+          }
+          if (visionImages.length > 0) {
+            enhancedPrompt += `\n\n${renderAttachedImagesForPrompt(visionImages)}`;
+          }
+        }
+      }
+
       const stream = agentController.processMessageStream(enhancedPrompt, {
         conversationId: agentConversationId,
         projectId,
@@ -1408,6 +1437,10 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
         // capability router already knows documents were selected.
         sourceDocuments: selectedDocuments.map((d) => ({ id: d.id, name: d.name, type: d.type })),
         documentsSelected: hasSelectedDocuments,
+        // Native image payloads for this turn (cloud native vision only). Undefined
+        // on every text turn; the adapters are byte-for-byte unchanged without it.
+        images: visionImages.length > 0 ? visionImages.map((v) => v.dataUrl) : undefined,
+        imageSources: visionImages.map((v) => ({ sourceId: v.sourceId, name: v.name, mime: v.mime })),
         signal: abortControllerRef.current.signal,
         // Single-brain: forceForeground is a no-op (one model handles everything).
         // Kept here for call-site compatibility; ignored in agentController.

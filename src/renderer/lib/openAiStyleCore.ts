@@ -71,6 +71,42 @@ function errorText(status: number, body: string): string {
   return `HTTP ${status}${body ? ` — ${body.slice(0, 400)}` : ''}`;
 }
 
+/**
+ * Attach native image parts to the LAST user message of an OpenAI-style message
+ * array, for the STREAMING transport (which receives plain `{role, content}`
+ * messages from the chat pipeline rather than a prompt + images).
+ *
+ * A no-op without images, so every existing caller is byte-for-byte unchanged.
+ * The image parts are real `image_url` content — the provider inspects the
+ * pixels; the accompanying document text remains only additive context.
+ */
+export function attachImagesToLastUser<T extends { role: string; content: unknown }>(
+  messages: T[],
+  images: string[] | undefined
+): T[] {
+  if (!images || images.length === 0) return messages;
+  let idx = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i].role === 'user') {
+      idx = i;
+      break;
+    }
+  }
+  if (idx === -1) return messages;
+  const text = typeof messages[idx].content === 'string' ? (messages[idx].content as string) : '';
+  return messages.map((m, i) =>
+    i === idx
+      ? ({
+          ...m,
+          content: [
+            { type: 'text', text },
+            ...images.map((url) => ({ type: 'image_url', image_url: { url } })),
+          ],
+        } as T)
+      : m
+  );
+}
+
 /** Non-streaming completion. */
 export async function openAiStyleChat(
   profile: OpenAiStyleProfile,
@@ -165,7 +201,9 @@ export async function* openAiStyleStream(
   );
   const requestBody: Record<string, unknown> = {
     model,
-    messages,
+    // Native images attach to the last user message; without images this is the
+    // exact array the caller passed.
+    messages: attachImagesToLastUser(messages, options?.images),
     stream: true,
     max_tokens: resolved.maxTokens,
     temperature: resolved.temperature,

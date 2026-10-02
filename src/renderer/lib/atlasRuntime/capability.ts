@@ -56,6 +56,24 @@ export type CapabilityTarget =
 export type ArtifactType = ArtifactTypeId;
 
 /**
+ * WHAT KIND of artifact operation the turn is — an explicit, deterministic class
+ * the router derives from the request text (not a keyword the executor trusts).
+ *
+ * The distinction the pilot needed: "append this at the end", "change one
+ * section" and "reorder these sections" are three different SAFE plans, and the
+ * model must be told which one it is rather than left to choose a whole-document
+ * rewrite. `artifact_append` and `artifact_structural_edit` are the two the
+ * planning guidance names most explicitly, because they are the two that
+ * produced live refusals (a whole-document append; a move with `undefined`).
+ */
+export type ArtifactOperationIntent =
+  | 'none'
+  | 'artifact_create'
+  | 'artifact_edit'
+  | 'artifact_append'
+  | 'artifact_structural_edit';
+
+/**
  * Where the user is standing. CONTEXT, never authority.
  *
  * An open artifact makes "move section 4 above section 3" resolvable without
@@ -126,6 +144,8 @@ export interface CapabilityDecision {
    */
   documentOps?: DocumentOp[];
   canonicalAsks?: RegisterId[];
+  /** The explicit artifact operation class (see `ArtifactOperationIntent`). */
+  artifactOperation?: ArtifactOperationIntent;
   /**
    * 3.79.0 — whether this document turn should include its source images as
    * visual evidence: explicitly asked, explicitly forbidden, permitted only by
@@ -277,14 +297,18 @@ const EDIT_WORK_PRODUCT_PATTERNS: RegExp[] = [
   // Icelandic separable verbs: the object sits BETWEEN the verb and its
   // particle ("bættu ÖRYGGISATRIÐI við gátlistann"), so a fixed `bættu við`
   // pattern missed exactly the phrasing a person uses.
-  /(?<!\p{L})(?:bættu(?:\s+\p{L}+){0,4}\s+við|breyttu|færðu|uppfærðu|endurskrifaðu|fjarlægðu|eyddu|felldu\s+inn|lagaðu|leiðréttu|endurraðaðu|merktu(?:\s+\p{L}+){0,4}\s+sem|skráðu(?:\s+\p{L}+){0,4}\s+sem|setj\p{L}*\s+inn|tengdu|tengja)(?!\p{L})/iu,
+  /(?<!\p{L})(?:bættu(?:\s+\p{L}+){0,4}\s+við|skeyttu(?:\s+\p{L}+){0,4}\s+við|breyttu|færðu|uppfærðu|endurskrifaðu|fjarlægðu|eyddu|felldu\s+inn|lagaðu|leiðréttu|endurraðaðu|merktu(?:\s+\p{L}+){0,4}\s+sem|skráðu(?:\s+\p{L}+){0,4}\s+sem|setj\p{L}*\s+inn|tengdu|tengja|vistaðu|vista|geymdu)(?!\p{L})/iu,
   // "Notaðu þetta til að uppfæra áætlunina" — the instruction arrives as an
   // infinitive after "til að" / "að".
   /(?<!\p{L})(?:til\s+)?að\s+(?:uppfæra|breyta|bæta|færa|endurskrifa|laga|leiðrétta|endurraða|fylla\s+inn)(?!\p{L})/iu,
   // "Bættu stuttum kafla aftast" — "add" with a document-structure object and no
   // "við" particle; without this it routed to a canonical create (live).
   /(?<!\p{L})bættu\s+(?:\p{L}+\s+){0,3}?(?:kafl|undirkafl|málsgrein|töflu|tafl|dálk|fyrirsögn|lið|atriði)\p{L}*/iu,
-  /\b(?:add|change|move|rewrite|update|remove|delete|insert|reorder|edit|mark|check\s+off|fix|revise|amend|link|attach)\b/i,
+  // `append` was missing, so "Append a short section …" (with a document open)
+  // fell through to a chat answer — the edit intent was invisible in English
+  // while its Icelandic twin ("bættu … við") worked. Same English-only blind spot
+  // the classifier modules record elsewhere.
+  /\b(?:add|append|change|move|rewrite|update|remove|delete|insert|reorder|edit|mark|check\s+off|fix|revise|amend|link|attach|save|persist)\b/i,
 ];
 
 /** Editing language that names STRUCTURE — declined forms included ("töfluna", "kaflann"). */
@@ -292,6 +316,31 @@ const EDIT_STRUCTURE_PATTERNS: RegExp[] = [
   /(?<!\p{L})(?:hlut[ia]\p{L}*|kafl\p{L}*|málsgrein\p{L}*|töflu\p{L}*|tafl\p{L}*|atriði\p{L}*|lið(?:ur|inn|num|ar|ir|um)?|dálk\p{L}*|efnisyfirlit\p{L}*|fyrirsögn\p{L}*|undirkafl\p{L}*)(?!\p{L})/iu,
   /\b(?:section|chapter|paragraph|table|column|item|row|heading|outline|checklist\s+item)s?\b/i,
 ];
+
+/** "append at the end" / "bættu … aftast" — add content, keep everything else. */
+const APPEND_PATTERNS: RegExp[] = [
+  /(?<!\p{L})(?:bættu|skeyttu)(?:\s+\p{L}+){0,4}\s+(?:við|aftast|framhaldi|endann|enda)(?!\p{L})/iu,
+  /(?<!\p{L})(?:aftast|í\s+lok|við\s+enda|á\s+eftir\s+skjalinu)(?!\p{L})/iu,
+  /\b(?:append|add\s+(?:it\s+|them\s+|this\s+)?(?:at|to)\s+the\s+(?:end|bottom)|append\s+to\s+the\s+document)\b/i,
+];
+
+/** "reorder/move existing sections" — a structural move, never a rewrite. */
+const STRUCTURAL_MOVE_PATTERNS: RegExp[] = [
+  /(?<!\p{L})(?:endurraða\p{L}*|færðu|flyt(?:ja|ðu)|færa|raðaðu)(?!\p{L})/iu,
+  /\b(?:move|reorder|re-order|rearrange|swap)\b/i,
+];
+
+/** The deterministic artifact operation class for one turn. */
+export function classifyArtifactOperation(
+  authorityText: string,
+  target: CapabilityTarget
+): ArtifactOperationIntent {
+  if (target === 'create_artifact') return 'artifact_create';
+  if (target !== 'edit_artifact') return 'none';
+  if (any(STRUCTURAL_MOVE_PATTERNS, authorityText)) return 'artifact_structural_edit';
+  if (any(APPEND_PATTERNS, authorityText)) return 'artifact_append';
+  return 'artifact_edit';
+}
 
 /**
  * Publishing: the most consequential route, so it must be earned.
@@ -790,12 +839,16 @@ export function routeCapability(
     ...decided,
     mentionsAttachment: hasAttachmentMention(text),
   };
-  if (!DOCUMENT_TARGETS.has(withAttachment.target) || withAttachment.tasksFromDocument) {
-    return withAttachment;
+  const withOperation: CapabilityDecision = {
+    ...withAttachment,
+    artifactOperation: classifyArtifactOperation(positiveRequestText(text), withAttachment.target),
+  };
+  if (!DOCUMENT_TARGETS.has(withOperation.target) || withOperation.tasksFromDocument) {
+    return withOperation;
   }
   return {
-    ...withAttachment,
-    documentOps: documentOpsFor(withAttachment.target, text, surface),
+    ...withOperation,
+    documentOps: documentOpsFor(withOperation.target, text, surface),
     canonicalAsks: explicitCanonicalAsks(text),
     visualInclusion: visualInclusionPolicy(text),
   };
@@ -1248,6 +1301,13 @@ export function renderCapabilityForPrompt(
         'If a document is shown above with its `[block id]`s, name those exact ids. If it is not, call `read_artifact` first to get them, then edit.',
         'Patch operations: set_title; insert_blocks (afterId or sectionHeadingId); replace_block (same id); replace_section (headingId — replaces that heading\u2019s own section); move_block; delete_block; update_table (blockId, columns and/or rows); append_table_rows (blockId + rows matching the column count); update_checklist_item (blockId + itemId); link_entity.',
         'Change ONLY the blocks the request names: every block you do not target is preserved exactly, and the app appends a NEW revision — it never rewrites the old one.',
+        // The explicit operation class decides the SAFE plan, so the model is not
+        // left to choose a whole-document rewrite for a bounded request.
+        decision.artifactOperation === 'artifact_append'
+          ? 'This is an APPEND: emit ONE `insert_blocks` operation at the END (or the section the user named) carrying ONLY the new blocks, in the exact order the user listed them — never re-send the existing document.'
+          : decision.artifactOperation === 'artifact_structural_edit'
+            ? 'This is a STRUCTURAL move/reorder: name the EXISTING `[block id]`(s) to move and the destination (by id or `sectionHeadingId`). The app moves a heading together with its whole section. Never send a rewritten document.'
+            : 'Prefer the SMALLEST safe mutation: to add content use one `insert_blocks`; to change one section use `replace_section` (or edits to its blocks); to reorder use `move_block` with real ids. Never regenerate the whole document.',
         // To APPEND, the model must not reproduce the document. Live (the V01
         // certification attempt): "keep all existing content and append a
         // section" produced a whole-document payload, which cannot be applied as
