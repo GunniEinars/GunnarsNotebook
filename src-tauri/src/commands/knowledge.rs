@@ -4860,6 +4860,244 @@ mod visual_source_tests {
         });
     }
 
+    /// REAL-DATA DRILL (`--ignored`): run the canonical resolver against a COPY
+    /// of the real database and the real `source_assets` root, and write the
+    /// bounded presentation derivative it produces to a file the operator can
+    /// open. This is how "the pixels that reach the provider are the real
+    /// photograph" is proved against production-shaped data, not a fixture.
+    ///
+    ///   GNN_DRILL_DB=<copy.db> GNN_DRILL_APP_DATA=<app data root> \
+    ///   GNN_DRILL_SOURCE_ID=<knowledge_base_documents.id> \
+    ///   GNN_DRILL_PROJECT_ID=<project id> GNN_DRILL_OUT=<out.jpg> \
+    ///   cargo test real_source_presentation_drill -- --ignored --nocapture --test-threads=1
+    #[test]
+    #[ignore]
+    fn real_source_presentation_drill() {
+        use base64::Engine as _;
+        let db = std::env::var("GNN_DRILL_DB").expect("GNN_DRILL_DB");
+        let app_data = std::env::var("GNN_DRILL_APP_DATA").expect("GNN_DRILL_APP_DATA");
+        let source_id = std::env::var("GNN_DRILL_SOURCE_ID").expect("GNN_DRILL_SOURCE_ID");
+        let project_id = std::env::var("GNN_DRILL_PROJECT_ID").expect("GNN_DRILL_PROJECT_ID");
+        let out = std::env::var("GNN_DRILL_OUT").expect("GNN_DRILL_OUT");
+
+        crate::database::init_database(&db).expect("open the database copy");
+        let resolved = resolve_visual_source_in(
+            std::path::Path::new(&app_data),
+            &source_id,
+            &project_id,
+            true,
+        )
+        .expect("resolver must not error");
+        assert_eq!(resolved["status"], "ok", "{}", resolved);
+
+        let b64 = resolved["presentation"]["base64"]
+            .as_str()
+            .expect("presentation base64 is present");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .expect("presentation decodes");
+        std::fs::write(&out, &bytes).expect("write the presentation derivative");
+        println!(
+            "DRILL_RESULT {}",
+            serde_json::json!({
+                "sourceId": resolved["sourceId"],
+                "name": resolved["name"],
+                "format": resolved["format"],
+                "width": resolved["width"],
+                "height": resolved["height"],
+                "bytes": resolved["bytes"],
+                "sha256": resolved["sha256"],
+                "ingestedVision": resolved["ingestedVision"],
+                "visionModel": resolved["visionModel"],
+                "presentationFormat": resolved["presentation"]["format"],
+                "presentationWidth": resolved["presentation"]["width"],
+                "presentationHeight": resolved["presentation"]["height"],
+                "presentationBytes": resolved["presentation"]["bytes"],
+                "written": out,
+            })
+        );
+    }
+
+    /// LIVE GEMINI DRILL (`--ignored`): send the RESOLVED presentation bytes to
+    /// the configured Gemini provider with the acceptance questions, using the
+    /// app's own decrypted key (which is never printed), and print only the
+    /// model's text answer. Proves the pixels reach a real model that can reason
+    /// about them spatially.
+    ///
+    ///   GNN_DRILL_DB=<copy.db> GNN_DRILL_APP_DATA=<app data root> \
+    ///   GNN_DRILL_SOURCE_ID=<doc id> GNN_DRILL_PROJECT_ID=<project id> \
+    ///   cargo test real_gemini_vision_drill -- --ignored --nocapture --test-threads=1
+    #[test]
+    #[ignore]
+    fn real_gemini_vision_drill() {
+        use base64::Engine as _;
+        let db = std::env::var("GNN_DRILL_DB").expect("GNN_DRILL_DB");
+        let app_data = std::env::var("GNN_DRILL_APP_DATA").expect("GNN_DRILL_APP_DATA");
+        let source_id = std::env::var("GNN_DRILL_SOURCE_ID").expect("GNN_DRILL_SOURCE_ID");
+        let project_id = std::env::var("GNN_DRILL_PROJECT_ID").expect("GNN_DRILL_PROJECT_ID");
+
+        crate::database::init_database(&db).expect("open the database copy");
+        let resolved = resolve_visual_source_in(
+            std::path::Path::new(&app_data),
+            &source_id,
+            &project_id,
+            true,
+        )
+        .expect("resolver must not error");
+        assert_eq!(resolved["status"], "ok", "{}", resolved);
+        let b64 = resolved["presentation"]["base64"].as_str().unwrap().to_string();
+        let mime = format!(
+            "image/{}",
+            resolved["presentation"]["format"].as_str().unwrap_or("jpeg")
+        );
+
+        // The settings keys are AES-GCM encrypted with a machine-derived key;
+        // `initialize()` must run before any decryption (the app does this at
+        // boot). Same machine + same `%APPDATA%\gunnars-notebook\.encryption_salt`
+        // as the live app, so the real key decrypts here too — and is never
+        // printed.
+        crate::encryption::initialize();
+        let settings = crate::commands::settings_get().expect("settings");
+        assert!(
+            !crate::encryption::is_encryption_sentinel(
+                settings.gemini_api_key.as_deref().unwrap_or("")
+            ) && !crate::encryption::is_encryption_sentinel(
+                settings.open_router_api_key.as_deref().unwrap_or("")
+            ),
+            "a provider key failed to decrypt (context mismatch)"
+        );
+        let prefer_openrouter = matches!(settings.ai_provider.as_str(), "openrouter" | "hybrid");
+        let or_key = settings.open_router_api_key.clone().filter(|k| !k.is_empty());
+        let or_model = settings
+            .open_router_model
+            .clone()
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| "google/gemini-3.1-flash-lite".to_string());
+        let gem_key = settings.gemini_api_key.clone().filter(|k| !k.is_empty());
+        let gem_model = settings
+            .gemini_model
+            .clone()
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| "gemini-3.1-flash-lite".to_string());
+        let provider = if prefer_openrouter && or_key.is_some() {
+            "openrouter"
+        } else if gem_key.is_some() {
+            "gemini"
+        } else if or_key.is_some() {
+            "openrouter"
+        } else {
+            "none"
+        };
+        assert_ne!(provider, "none", "no cloud vision key configured");
+        let model = if provider == "openrouter" { or_model } else { gem_model };
+
+        let questions = [
+            "Hvernig er Pepsi-auglýsingin í laginu og hvað sést efst hægra megin á myndinni?",
+            "Hvað sjást mörg aðgreinanleg stór loftræstirör efst hægra megin? Lýstu staðsetningu þeirra.",
+        ];
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for q in questions {
+            let resp: serde_json::Value = if provider == "openrouter" {
+                let body = serde_json::json!({
+                    "model": model,
+                    "messages": [{
+                        "role": "user",
+                        "content": [
+                            { "type": "text", "text": q },
+                            { "type": "image_url", "image_url": { "url": format!("data:{};base64,{}", mime, b64) } }
+                        ]
+                    }],
+                    "temperature": 0.2,
+                    "max_tokens": 1024
+                });
+                let key = or_key.clone().unwrap();
+                rt.block_on(async {
+                    let send = reqwest::Client::new()
+                        .post("https://openrouter.ai/api/v1/chat/completions")
+                        .header("Authorization", format!("Bearer {}", key))
+                        .header("Content-Type", "application/json")
+                        .json(&body)
+                        .send()
+                        .await;
+                    let response = match send {
+                        Ok(r) => r,
+                        // Never Debug/Display a reqwest error: it can render the
+                        // Authorization header / URL. Redacted by construction.
+                        Err(_) => return serde_json::json!({ "error": "request_failed" }),
+                    };
+                    let status = response.status().as_u16();
+                    match response.json::<serde_json::Value>().await {
+                        Ok(mut v) => {
+                            v["_status"] = serde_json::json!(status);
+                            v
+                        }
+                        Err(_) => serde_json::json!({ "error": "decode_failed", "_status": status }),
+                    }
+                })
+            } else {
+                let body = serde_json::json!({
+                    "contents": [{
+                        "role": "user",
+                        "parts": [
+                            { "text": q },
+                            { "inline_data": { "mime_type": mime, "data": b64 } }
+                        ]
+                    }],
+                    "generationConfig": { "temperature": 0.2, "maxOutputTokens": 1024 }
+                });
+                let key = gem_key.clone().unwrap();
+                let url = format!(
+                    "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
+                    model, key
+                );
+                rt.block_on(async {
+                    let send = reqwest::Client::new().post(&url).json(&body).send().await;
+                    let response = match send {
+                        Ok(r) => r,
+                        Err(_) => return serde_json::json!({ "error": "request_failed" }),
+                    };
+                    let status = response.status().as_u16();
+                    match response.json::<serde_json::Value>().await {
+                        Ok(mut v) => {
+                            v["_status"] = serde_json::json!(status);
+                            v
+                        }
+                        Err(_) => serde_json::json!({ "error": "decode_failed", "_status": status }),
+                    }
+                })
+            };
+
+            // OpenRouter and Gemini shape the answer differently; read both.
+            let text = if provider == "openrouter" {
+                resp["choices"][0]["message"]["content"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string()
+            } else {
+                resp["candidates"][0]["content"]["parts"]
+                    .as_array()
+                    .map(|ps| {
+                        ps.iter()
+                            .filter_map(|p| p["text"].as_str())
+                            .collect::<Vec<_>>()
+                            .join("")
+                    })
+                    .unwrap_or_default()
+            };
+            println!(
+                "DRILL_VISION_ANSWER {}",
+                serde_json::json!({
+                    "q": q,
+                    "provider": provider,
+                    "model": model,
+                    "answer": text,
+                    "status": resp["_status"],
+                    "error": resp["error"],
+                })
+            );
+        }
+    }
+
     #[test]
     fn a_foreign_or_unlinked_notebook_is_never_authorized() {
         with_env("foreign", |app_data| {

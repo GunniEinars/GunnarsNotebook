@@ -61,15 +61,42 @@ export function cloudNativeVisionAvailable(): boolean {
   }
 }
 
+/**
+ * Is this Notebook document an IMAGE asset?
+ *
+ * The `knowledge_base_documents.type` column carries the app's COARSE KIND for
+ * an uploaded file — `"image"`, `"pdf"`, `"word"`, `"excel"`, `"text/markdown"` —
+ * not a MIME string (write site: `knowledge.rs` `doc_type`, e.g. `"image"` for
+ * jpg/png). A caller that holds a real MIME (`image/jpeg`) is accepted too, so
+ * the predicate is correct for both shapes. This is the ONE answer to "is this a
+ * picture?" on the native-vision path; a bare `startsWith('image/')` here is a
+ * silent total failure, because no production row ever holds `image/…`.
+ */
+export function isImageDocument(doc: { type?: string | null }): boolean {
+  const type = String(doc?.type ?? '').toLowerCase();
+  return type === 'image' || type.startsWith('image/');
+}
+
 /** One selected image resolved to a native multimodal payload, with provenance. */
 export interface ResolvedVisionImage {
   /** Canonical KnowledgeBaseDocument id — the application-owned source identity. */
   sourceId: string;
   /** The display file name; a label, never trusted as an id. */
   name: string;
+  /** The resolved image MIME (`image/jpeg` / `image/png`) — what the provider receives. */
   mime: string;
   /** `data:<mime>;base64,…` — the provider's native image payload. */
   dataUrl: string;
+  /** App-observed facts about the resolved pixels, for diagnostics. Never the bytes. */
+  format?: string;
+  width?: number;
+  height?: number;
+  /** Canonical (original) byte length of the source, as verified by the resolver. */
+  bytes?: number;
+  /** SHA-256 of the canonical source bytes, as verified by the resolver. */
+  sha256?: string;
+  /** Byte length of the bounded presentation derivative actually attached. */
+  presentationBytes?: number;
 }
 
 /**
@@ -91,14 +118,39 @@ export async function resolveDocumentsForVision(
   let skipped = 0;
   if (!projectId) return { images, skipped: docs.length };
   for (const doc of docs) {
-    const mime = String(doc.type ?? '').toLowerCase();
-    if (!mime.startsWith('image/')) continue;
+    if (!isImageDocument(doc)) continue;
     try {
       const resolution = await resolveVisualSource(doc.id, projectId, true);
       const dataUrl =
         resolution.status === 'ok' ? visualPresentationDataUrl(resolution) : null;
-      if (dataUrl) {
-        images.push({ sourceId: doc.id, name: doc.name, mime, dataUrl });
+      if (resolution.status === 'ok' && dataUrl) {
+        const mime = resolution.presentation
+          ? `image/${resolution.presentation.format}`
+          : 'image/png';
+        images.push({
+          sourceId: doc.id,
+          name: doc.name,
+          mime,
+          dataUrl,
+          format: resolution.format,
+          width: resolution.width,
+          height: resolution.height,
+          bytes: resolution.bytes,
+          sha256: resolution.sha256,
+          presentationBytes: resolution.presentation?.bytes,
+        });
+        // Bounded, content-free diagnostic: identity and shape only, never bytes.
+        appLog('[VisionInput]', 'Native vision image resolved', {
+          sourceId: doc.id,
+          name: doc.name,
+          mime,
+          format: resolution.format,
+          width: resolution.width,
+          height: resolution.height,
+          bytes: resolution.bytes,
+          presentationBytes: resolution.presentation?.bytes ?? 0,
+          sha256: resolution.sha256,
+        });
       } else {
         skipped += 1;
         appWarn('[VisionInput]', `Selected image ${doc.name} could not be resolved for native vision`);
@@ -106,6 +158,9 @@ export async function resolveDocumentsForVision(
     } catch {
       skipped += 1;
     }
+  }
+  if (images.length > 0) {
+    appLog('[VisionInput]', `Native vision turn: ${images.length} image(s) attached, ${skipped} skipped`);
   }
   return { images, skipped };
 }

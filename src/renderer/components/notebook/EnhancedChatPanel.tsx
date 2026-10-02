@@ -56,8 +56,10 @@ import { ragService } from '../../lib/ragService';
 import { formatTime } from '../../lib/dateFormat';
 import { documentSizeLabel } from '../../lib/documentSize';
 import { hasVisualSource, VISUAL_EVIDENCE_DISCIPLINE } from '../../lib/vision/evidenceDiscipline';
+import { appWarn } from '../../store/useLogStore';
 import {
   cloudNativeVisionAvailable,
+  isImageDocument,
   resolveDocumentsForVision,
   renderAttachedImagesForPrompt,
   type ResolvedVisionImage,
@@ -1410,14 +1412,20 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
       // already turns an image into the text the local model reads.
       let visionImages: ResolvedVisionImage[] = [];
       if (hasSelectedDocuments && projectId && cloudNativeVisionAvailable()) {
-        const imageDocs = selectedDocuments.filter((d) =>
-          String(d.type || '').toLowerCase().startsWith('image/')
-        );
+        const imageDocs = selectedDocuments.filter((d) => isImageDocument(d));
         if (imageDocs.length > 0) {
           try {
-            visionImages = (await resolveDocumentsForVision(imageDocs, projectId)).images;
-          } catch {
+            const resolvedVision = await resolveDocumentsForVision(imageDocs, projectId);
+            visionImages = resolvedVision.images;
+            if (resolvedVision.skipped > 0) {
+              appWarn(
+                '[Notebook]',
+                `${resolvedVision.skipped} selected image(s) could not be attached to this vision turn`
+              );
+            }
+          } catch (e) {
             visionImages = [];
+            appWarn('[Notebook]', 'Native vision resolution failed', { error: String(e) });
           }
           if (visionImages.length > 0) {
             enhancedPrompt += `\n\n${renderAttachedImagesForPrompt(visionImages)}`;
