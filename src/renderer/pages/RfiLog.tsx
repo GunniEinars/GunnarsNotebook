@@ -697,19 +697,21 @@ export function RfiLog() {
     setSelectedIds(new Set());
   }, [projectFilter, statusFilter, priorityFilter, overdueOnly, search]);
 
-  // Stage 2 — ground "this RFI" from the open/selected row. CONTEXT only.
+  // Stage 2 — ground "this RFI" from the open/selected row. CONTEXT only. A
+  // closed detail dialog clears the kind; the page's unmount clears it too.
   useEffect(() => {
-    if (!viewing) return;
-    useAtlasContextStore.getState().publishCurrentObject({
-      kind: 'rfi',
-      id: viewing.id,
-      projectId: viewing.projectId,
-      title: viewing.subject,
-      source: 'open',
-    });
-  }, [viewing]);
-
-  useEffect(() => {
+    const store = useAtlasContextStore.getState();
+    if (viewing) {
+      store.publishCurrentObject({
+        kind: 'rfi',
+        id: viewing.id,
+        projectId: viewing.projectId,
+        title: viewing.subject,
+        source: 'open',
+      });
+    } else {
+      store.clearCurrentObject('rfi');
+    }
     const selected = rfis
       .filter((r) => selectedIds.has(r.id))
       .map((r) => ({
@@ -719,8 +721,19 @@ export function RfiLog() {
         title: r.subject,
         source: 'selected' as const,
       }));
-    useAtlasContextStore.getState().setSelectedObjects(selected);
-  }, [selectedIds, rfis]);
+    store.setSelectedObjectsForKind('rfi', selected);
+    const surfaceProject = viewing?.projectId ?? (selected.length === 1 ? selected[0].projectId : null);
+    store.setSurfaceProject(surfaceProject ?? null);
+  }, [viewing, selectedIds, rfis]);
+
+  useEffect(
+    () => () => {
+      const store = useAtlasContextStore.getState();
+      store.clearKind('rfi');
+      store.setSurfaceProject(null);
+    },
+    []
+  );
 
   const load = useCallback(async () => {
     try {

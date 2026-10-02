@@ -110,18 +110,36 @@ also answers as a Decision.
 
 The executor's fallback (`resolveRegisterTarget({ kind })` and `update_task`)
 consumes `ExecutionContext.groundedObjects` — one unambiguous object per kind —
-**only when the call names no id/targetName/title**. A model-named id or title
-always wins, so the fallback can never substitute a different row.
+**only when the call names no id/targetName/title AND the user named no row of
+that kind this turn**. `ExecutionContext.namedTargets` carries the rows the USER
+named — a reference number OR a full title, resolved by `entityPreflight` before
+inference. When it holds a target of a kind:
+
+- the grounded fallback does **not** fire for that kind; and
+- after resolution the write must land on one of the named ids, or it is refused
+  with the `wasApplied()` sentence.
+
+So a user-named row (by reference **or title**) is never silently replaced with
+the open/selected row, and a model-supplied different id is refused rather than
+substituted. Model-generated ids still have no authority: an id that matches no
+live row resolves to not-found and refuses.
 
 Test: `turnContext.test.ts`, `currentObjectTargeting.test.ts`, `atlasRuntimeStage2.test.ts`.
 
 ## 5. Project-switch behaviour (Phase 4)
 
-Project-switch safety is a **read-time filter**, not an event-order race.
-`scopeTurnContext` discards any project-owned object whose `projectId` differs
-from the active project (`isProjectEligible`). Risk A opened in Project A is
-simply not eligible once Project B is active; the store need not clear, and no
-navigation/restart sequence can leave a cross-project referent authoritative.
+Project-switch safety is **fail-closed**, at both ends:
+
+- **Read time.** `scopeTurnContext` discards any project-owned object unless the
+  active project is known AND matches it (`isProjectEligible`). A different active
+  project is not eligible (Risk A cannot stay authoritative in Project B), and
+  **neither is "no active project"** — without a known active project there is no
+  authority to write a project-owned row, so it is discarded rather than treated
+  as a wildcard. (A project-less object is safe anywhere.)
+- **Surface-close.** A page CLEARS its kind when its open row closes/deselects or
+  the page unmounts (`clearKind`), so a dismissed or deleted row cannot linger as
+  a target. Clearing is kind-scoped, so one register's unmount never wipes
+  another's selection.
 
 Proven deterministically end-to-end through the real executor:
 `currentObjectTargeting.test.ts` — a foreign-project object is discarded by the
@@ -258,24 +276,28 @@ no `notApplied`, plus the new resolved status).
 per-attempt COPY of the database with outbound credentials neutralised, rows
 SEEDED through IPC (no hardcoded project/risk ids, no production DB):
 
-- **A** open a seeded Risk in the real register UI → the grounding chip names it
-  → ask "Uppfærðu þessa áhættu." with an `update_risk` that names no id → that
-  Risk is updated, no other row is touched.
-- **B** open a seeded Risk in a DIFFERENT project → the same request updates that
-  one and never re-writes the first project's row.
-- **C** no risk open → the chip is absent.
+- **A** select a seeded Risk in the real register UI → the grounding chip names
+  it → ask "Uppfærðu þessa áhættu." from the same page's Atlas drawer, with an
+  `update_risk` that names no id → that Risk is updated, no other row is touched.
+- **B** move the selection to a Risk in a DIFFERENT project → the same request
+  updates that one and never re-writes the first project's row.
+- **C** clear the selection → the chip disappears and the same request writes
+  nothing and reports the truthful refusal (fail closed on surface close).
 
-**Result on the built 3.79.13 binary: 7/7 checks passed** (deterministic fake
-model, seeded rows, isolated DB copy):
+**Result on the built 3.79.13 binary: 10/10 checks passed** (deterministic fake
+model, seeded rows, isolated DB copy, chat via the same page's Atlas drawer):
 
 ```
-A-chip            the grounding chip names the open risk
-A-grounded-write  R1 was updated by the grounded target (open → mitigating)
-A-no-other-row    no other risk was touched (R2 stayed open)
-A-verified        the turn produced a confirmation
-B-no-cross-project a risk in a NON-active project was not written (open)
-B-no-leak         the active project's risk was not re-written (stayed mitigating)
-model-called      the turns reached the model
+A-chip          the grounding chip names the selected risk
+A-grounded-write R1 was updated by the grounded target (open → mitigating)
+A-no-other-row  no other risk was touched (R2 stayed open)
+B-chip          the chip followed the new selection to R2 (another project)
+B-moved         R2 (the selected row) was updated (closed)
+B-no-leak       the first project's row was not re-written (stayed mitigating)
+C-chip-gone     no target is announced once the selection is cleared
+C-no-write      cleared grounding wrote nothing (R2 stayed closed)
+C-refusal       the reply is a truthful refusal
+model-called    the turns reached the model
 ```
 
 Existing native regression on the same binary: `smoke.mjs` PASSED;
@@ -304,19 +326,56 @@ Version `3.79.13` in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lo
 
 | Artifact | SHA-256 |
 |---|---|
-| `gunnars-notebook.exe` | `4764CCF7016533F6729D07EDCDB2BB688C42D3AC355636C7B06FF8947F6BB4CF` |
-| `Gunnars Notebook_3.79.13_x64-setup.exe` | `7CEF7CCCB3DE6202141F24DE37ECB48B1BF39E28EF9E422169E9AEEDD5F29B1D` |
+| `gunnars-notebook.exe` | `0802B987AE406D6478E56104EE648B10994A0762022A9E95571CDD529066EB08` |
+| `Gunnars Notebook_3.79.13_x64-setup.exe` | `831C9A390D48F66E90C5B3FA3BFF7284D0159D439D1924FD3E1CF28D56E0C7CB` |
 
 ### Full regression (v3.79.13)
 
 | Gate | Baseline v3.79.12 | Stage 2 v3.79.13 |
 |---|---|---|
 | `npx tsc --noEmit` | 0 errors | **0 errors** |
-| vitest | 4513 passed / 8 skipped | **4564 passed / 8 skipped / 0 fail** |
+| vitest | 4513 passed / 8 skipped | **4578 passed / 8 skipped / 0 fail** |
 | Rust (`--skip export_bindings --test-threads=1`) | 254 passed / 0 failed / 9 ignored | **254 passed / 0 failed / 9 ignored** (no Rust source changed) |
 | `npm run lint` | 0 errors | **0 errors** (3134 standing `no-explicit-any` warnings) |
 | `npm run lint:ps1` | clean (18) | **clean (18)** |
 | native | smoke + Stage-1 harnesses | **smoke PASS · lifecycle-ui PASS · project-library 70/0 · artifact-journey 93 · quote-persistence 11/11 · vision 26/0 · stage2-deixis 7/7** |
+
+---
+
+## Stage 2 remediation — independent review of this branch
+
+An independent `/review branch` of the Stage-2 diff raised two CRITICAL
+wrong-row-write findings, both fixed in the same release, narrowly scoped:
+
+1. **A row the user named by TITLE could be silently replaced with the grounded
+   row.** The envelope's reference check only covers reference *tokens*; a
+   title-named request whose model call omitted the target fell through to the
+   grounded fallback. Fixed by `ExecutionContext.namedTargets` (from
+   `entityPreflight`, so references AND titles): the fallback is disabled for a
+   named kind, and a resolved row that is not one of the named ids is refused.
+   `update_task` received the same guard.
+2. **The store was never cleared and "no active project" was a wildcard**, so the
+   project-agnostic global chat could target a row left current by a
+   previously-visited register page — possibly another project's. Fixed by
+   failing `isProjectEligible` closed when no active project is known, by
+   clearing a page's kind when its row closes/deselects or the page unmounts
+   (`clearKind`, kind-scoped), and — so the standalone register pages remain
+   usable — by a `surfaceProjectId` the page sets to the project of the row it
+   has open. The runtime's active project is the route's `/projects/:id`, else
+   that surface project, else **nothing** (fail closed). The chip uses the same
+   scope, so it never announces a target the executor would filter out.
+
+Stage-1 guarantees are unchanged (write/no-write, lifecycle, approval, canonical
+id, read-back). Regression coverage added:
+
+- `currentObjectTargeting.test.ts` — title-named row vs grounded row (omit →
+  refuse; grounded id → refuse; named id → writes); no-active-project grounds
+  nothing; invented id refused.
+- `turnContext.test.ts` — fail-closed eligibility with no active project (object
+  and artifact); project-less objects still eligible.
+- `atlasContextStore.test.ts` — surface-close invalidation (`clearKind`,
+  `clearCurrentObject`, kind-scoped selection replacement); a cleared surface
+  grounds nothing.
 
 ## 17. Limitations intentionally deferred to Stage 3
 

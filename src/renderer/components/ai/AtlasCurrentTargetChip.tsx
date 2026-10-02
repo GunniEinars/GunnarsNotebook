@@ -51,9 +51,13 @@ export function AtlasCurrentTargetChip({
   const { t } = useTranslation('ai');
   const currentObjects = useAtlasContextStore((s) => s.currentObjects);
   const selectedObjects = useAtlasContextStore((s) => s.selectedObjects);
+  const surfaceProjectId = useAtlasContextStore((s) => s.surfaceProjectId);
+  // The runtime scopes to the route project, or the row's own project on a
+  // standalone register route — the chip must use the SAME scope, so it never
+  // announces a target the executor would filter out.
   const context = scopeTurnContext(
     { currentObjects, selectedObjects, selectedEvidence: [] },
-    projectId
+    projectId ?? surfaceProjectId ?? undefined
   );
   const objects = groundedObjects(context).filter((o) => kinds.includes(o.kind));
   if (objects.length === 0) return null;

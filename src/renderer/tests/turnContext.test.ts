@@ -90,13 +90,22 @@ describe('project scoping — a switch cannot leak a referent', () => {
 
   it('treats an object with no project as eligible anywhere', () => {
     expect(isProjectEligible(undefined, A)).toBe(true);
-    expect(isProjectEligible(A, undefined)).toBe(true);
+    expect(isProjectEligible(undefined, undefined)).toBe(true);
     expect(isProjectEligible(A, B)).toBe(false);
   });
 
-  it('when NO project is active, the surface’s own objects are eligible', () => {
+  it('FAILS CLOSED: no active project does NOT make a project-owned object eligible', () => {
+    expect(isProjectEligible(A, undefined)).toBe(false);
     const scoped = scopeTurnContext(raw({ currentObjects: [openRisk('r1', A)] }), undefined);
-    expect(scoped.currentObjects.map((o) => o.id)).toEqual(['r1']);
+    expect(scoped.currentObjects).toEqual([]);
+  });
+
+  it('still grounds a project-less object with no active project', () => {
+    const scoped = scopeTurnContext(
+      raw({ currentObjects: [{ kind: 'note', id: 'n1', source: 'open' }] }),
+      undefined
+    );
+    expect(scoped.currentObjects.map((o) => o.id)).toEqual(['n1']);
   });
 });
 
@@ -194,6 +203,15 @@ describe('the open Work Product and evidence', () => {
   it('a foreign-project artifact is not eligible after a switch', () => {
     const ctx = buildTurnContext({
       activeProjectId: B,
+      raw: EMPTY_RAW_TURN_CONTEXT,
+      artifact: { id: 'art-1', projectId: A },
+    });
+    expect(resolveTurnObject(ctx, { kind: 'artifact' }).status).toBe('not_found');
+  });
+
+  it('an artifact is not grounded when NO project is active (fail closed)', () => {
+    const ctx = buildTurnContext({
+      activeProjectId: undefined,
       raw: EMPTY_RAW_TURN_CONTEXT,
       artifact: { id: 'art-1', projectId: A },
     });

@@ -1315,8 +1315,16 @@ async function resolveRegisterTarget(opts: {
   // resolves to not-found and refuses, exactly like any other missing id. A
   // model-supplied id or name always wins (the branch above), so this can never
   // substitute a different row for the one the model named.
+  // The rows the USER named this turn (by reference or full title). When this
+  // holds a target of this kind, "this" is NOT ambiguous — the user named the
+  // row — so the grounded fallback must not fire, and the write must land on one
+  // of these ids (checked after resolution).
+  const namedOfKind = kind
+    ? (context?.namedTargets ?? []).filter((n) => n.kind === kind)
+    : [];
+
   let resolutionSource: 'explicit' | 'current_object' = 'explicit';
-  if (!reference && kind) {
+  if (!reference && kind && namedOfKind.length === 0) {
     const grounded = context?.groundedObjects?.find((g) => g.kind === kind);
     if (grounded?.id) {
       reference = grounded.id;
@@ -1359,6 +1367,31 @@ async function resolveRegisterTarget(opts: {
           }
         : { status: 'not_found', kind, resolutionSource };
     return { ok: false, message: target.message, resolution };
+  }
+
+  // ── The user named a row of this kind; this write must land on it ─────────
+  //
+  // Covers the title case the envelope's reference check cannot see: a request
+  // that named a row by its full subject, where the model supplied a different
+  // id (or the grounded one). A named row is never silently replaced.
+  if (namedOfKind.length > 0 && !namedOfKind.some((n) => n.id === target.entity.id)) {
+    const named = namedOfKind.map((n) => n.label || n.id).join('", "');
+    console.log(
+      `[ToolExecutor] BLOCKED update_${entityLabel.toLowerCase()}: resolved "${labelOf(target.entity)}" but the request named "${named}"`
+    );
+    return {
+      ok: false,
+      message:
+        `The request named "${named}", but this call resolves to "${labelOf(target.entity)}". ` +
+        'Nothing was changed. Tell me which row you mean — or name the row exactly as the request did.',
+      resolution: {
+        status: 'resolved',
+        kind,
+        id: target.entity.id,
+        projectId: target.entity.projectId,
+        resolutionSource,
+      },
+    };
   }
 
   // The row names its project, and the call's own arguments may not have — an
@@ -2307,6 +2340,22 @@ export interface ExecutionContext {
    * the one the model named.
    */
   groundedObjects?: TurnObject[];
+  /**
+   * Stage 2 — the rows the USER named this turn for a groundable kind, resolved
+   * deterministically BEFORE inference (a reference number or the row's full
+   * title, via `entityPreflight`). This is the "a user-named row is never
+   * silently replaced" guard:
+   *
+   *   • when this holds a target of a kind, the grounded fallback does NOT fire
+   *     for that kind — the model must name the row (it was given the id), so a
+   *     turn that named a row can never be redirected to the open/selected row;
+   *   • after resolution, a write of that kind must land on one of these ids, or
+   *     it is refused — so a model that supplies a DIFFERENT (or the grounded)
+   *     row for a named request is refused rather than silently substituted.
+   *
+   * App-supplied, never model-supplied. A title is as binding as a reference.
+   */
+  namedTargets?: Array<{ kind: TurnEntityKind; id: string; label?: string }>;
   /**
    * What this turn is allowed to change, derived by the interactive chat turn
    * from the user's own message (`deriveTurnMutationPolicy`). Absent everywhere
@@ -3479,8 +3528,11 @@ export class ToolExecutor {
             // Stage 2 — "update this task" with no target named: use the object
             // the app grounded from application state (an open/selected task).
             // Resolved against the live rows below, so a deleted task refuses.
+            // If the USER named a task this turn (by reference or title), the
+            // fallback does NOT fire — the named row is authoritative.
+            const namedTasks = (context?.namedTargets ?? []).filter((n) => n.kind === 'task');
             let taskResolutionSource: 'explicit' | 'current_object' = 'explicit';
-            if (!reference) {
+            if (!reference && namedTasks.length === 0) {
               const grounded = context?.groundedObjects?.find((g) => g.kind === 'task');
               if (grounded?.id) {
                 reference = grounded.id;
@@ -3559,6 +3611,22 @@ export class ToolExecutor {
               projectId: (target.entity as any).projectId,
               resolutionSource: taskResolutionSource,
             };
+
+            // A user-named task is never silently replaced: when the turn named
+            // a task (by reference or title), this write must land on it.
+            if (namedTasks.length > 0 && !namedTasks.some((n) => n.id === taskId)) {
+              const named = namedTasks.map((n) => n.label || n.id).join('", "');
+              console.log(
+                `[ToolExecutor] BLOCKED update_task: resolves to "${(target.entity as any).title}" but the request named "${named}"`
+              );
+              return {
+                content:
+                  `The request named "${named}", but this call resolves to "${(target.entity as any).title}". ` +
+                  'Nothing was changed. Tell me which task you mean — or name the task exactly as the request did.',
+                metadata: { notApplied: true, ...targetResolutionMeta(taskResolution) },
+              };
+            }
+
             titleBeforeWrite = (target.entity as any).title;
             console.log(
               `[ToolExecutor] update_task → "${(target.entity as any).title}" (${taskId}) via ${target.matchedOn}`

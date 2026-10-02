@@ -385,22 +385,24 @@ export function RiskRegister({ projectId }: Props) {
   }, [filterStatus, selectedProject]);
 
   // Stage 2 — tell Atlas which Risk is open/selected so "this Risk" grounds
-  // deterministically. CONTEXT only: writes still resolve and gate. The last
-  // opened risk stays current for the page (a closed detail dialog is not a
-  // navigation), and `turnContext.scopeTurnContext` discards it if the user
-  // switches to another project.
+  // deterministically. CONTEXT only: writes still resolve and gate. A CLOSED
+  // detail dialog CLEARS the kind (a dismissed row must not linger as a target),
+  // and the page's unmount clears it too, so grounding cannot survive the
+  // surface that established it. `scopeTurnContext` additionally fails closed
+  // when no active project is known or the project differs.
   useEffect(() => {
-    if (!viewing) return;
-    useAtlasContextStore.getState().publishCurrentObject({
-      kind: 'risk',
-      id: viewing.id,
-      projectId: viewing.projectId,
-      title: viewing.title,
-      source: 'open',
-    });
-  }, [viewing]);
-
-  useEffect(() => {
+    const store = useAtlasContextStore.getState();
+    if (viewing) {
+      store.publishCurrentObject({
+        kind: 'risk',
+        id: viewing.id,
+        projectId: viewing.projectId,
+        title: viewing.title,
+        source: 'open',
+      });
+    } else {
+      store.clearCurrentObject('risk');
+    }
     const selected = risks
       .filter((r) => selectedIds.has(r.id))
       .map((r) => ({
@@ -410,8 +412,25 @@ export function RiskRegister({ projectId }: Props) {
         title: r.title,
         source: 'selected' as const,
       }));
-    useAtlasContextStore.getState().setSelectedObjects(selected);
-  }, [selectedIds, risks]);
+    store.setSelectedObjectsForKind('risk', selected);
+    // The surface's project: the open row's, else a single selected row's. On a
+    // standalone /risks route (no /projects/:id) this is what lets the Atlas
+    // drawer ground the row instead of failing closed; with nothing open or
+    // selected it clears, so no target survives the surface.
+    const surfaceProject = viewing?.projectId ?? (selected.length === 1 ? selected[0].projectId : null);
+    store.setSurfaceProject(surfaceProject ?? null);
+  }, [viewing, selectedIds, risks]);
+
+  // Leaving the page invalidates the grounding it published (kind-scoped, so
+  // another register's selection is untouched).
+  useEffect(
+    () => () => {
+      const store = useAtlasContextStore.getState();
+      store.clearKind('risk');
+      store.setSurfaceProject(null);
+    },
+    []
+  );
 
   const handleSave = async (data: Partial<Risk>) => {
     try {

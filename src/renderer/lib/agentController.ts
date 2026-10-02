@@ -91,9 +91,11 @@ import {
   renderTurnContextForPrompt,
   describeTurnContext,
   kindForRegisters,
+  REGISTER_KINDS,
   type TurnContext,
+  type TurnEntityKind,
 } from './atlasRuntime';
-import { readAtlasContextState } from '../store/useAtlasContextStore';
+import { readAtlasContextState, useAtlasContextStore } from '../store/useAtlasContextStore';
 import { useAiConversationStore } from '../store/useAiConversationStore';
 import {
   getCloudServiceWithFallback,
@@ -1183,9 +1185,15 @@ export class AgentController {
     // through `targetResolution`/lifecycle/envelope. The grounded object is
     // handed to the executor only as a fallback reference when a call names no
     // target, so a model-named id or title always wins.
+    const rawAtlasContext = readAtlasContextState();
+    // The active project is the route's `/projects/:id`, or — on a standalone
+    // register page with no such route — the project of the row the surface has
+    // open (`surfaceProjectId`). If neither is known, grounding FAILS CLOSED.
+    const surfaceProjectId = useAtlasContextStore.getState().surfaceProjectId ?? undefined;
+    const effectiveProjectId = projectId ?? surfaceProjectId ?? undefined;
     const turnContext: TurnContext = buildTurnContext({
-      activeProjectId: projectId,
-      raw: readAtlasContextState(),
+      activeProjectId: effectiveProjectId,
+      raw: rawAtlasContext,
       artifact: surfaceArtifactId
         ? {
             id: surfaceArtifactId,
@@ -1550,6 +1558,20 @@ export class AgentController {
         console.warn('[AgentController] Entity preflight failed (non-fatal):', err);
       }
     }
+
+    // Stage 2 — the rows the USER named this turn (a reference number OR a full
+    // title, whichever preflight resolved), mapped to groundable kinds. Passed
+    // to the executor so a user-named row can never be silently replaced with
+    // the open/selected one: for a named kind the grounded fallback is disabled
+    // and the write must land on a named id.
+    const namedTargets = resolvedTargets
+      .map((r) => {
+        const kind = REGISTER_KINDS[r.register];
+        return kind ? { kind, id: r.id, label: r.label } : null;
+      })
+      .filter(
+        (t): t is { kind: TurnEntityKind; id: string; label: string } => t !== null
+      );
 
     // ── FINAL_READINESS_AUDIT.md F-1c / F-30: resolve a NAMED project too ────
     //
@@ -3001,6 +3023,9 @@ export class AgentController {
             turnArtifactType,
             // Stage 2 — the objects app state grounded for "this"/"þetta".
             groundedObjects: groundedObjectList,
+            // Stage 2 — the rows the USER named this turn; a named row always
+            // beats the grounded one, so it is never silently replaced.
+            namedTargets,
             // What this turn SHOWED the model before it wrote — the only rows an
             // artifact revision may claim as its sources besides its own links.
             artifactContext: artifactGrounding,
@@ -3281,6 +3306,9 @@ User's original request: "${message}"`;
                 turnArtifactType,
                 // Stage 2 — the objects app state grounded for "this"/"þetta".
                 groundedObjects: groundedObjectList,
+                // Stage 2 — the rows the USER named this turn; a named row always
+                // beats the grounded one, so it is never silently replaced.
+                namedTargets,
                 // What this turn SHOWED the model before it wrote — the only rows an
                 // artifact revision may claim as its sources besides its own links.
                 artifactContext: artifactGrounding,

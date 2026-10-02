@@ -173,6 +173,48 @@ async function typeAndSend(driver, text) {
   await waitForChatStart(driver, t, { timeoutMs: 8000, message: 'the chat turn did not start' });
 }
 
+/** Open the right-hand Atlas drawer (the global chat), so the register page stays mounted. */
+async function openDrawer(driver) {
+  const btn = await driver.wait(
+    until.elementLocated(By.css('button[aria-controls="ai-assistant-panel"]')),
+    15000,
+    'no Atlas drawer toggle'
+  );
+  if ((await btn.getAttribute('aria-expanded')) !== 'true') await btn.click();
+  await driver.wait(
+    async () => (await btn.getAttribute('aria-expanded')) === 'true',
+    10000,
+    'the Atlas drawer did not open'
+  );
+}
+async function typeSendDrawer(driver, text) {
+  const t = await driver.wait(
+    until.elementLocated(By.css('div[role="complementary"] textarea')),
+    15000,
+    'no Atlas drawer chat input'
+  );
+  await driver.executeScript('arguments[0].scrollIntoView({block:"center"}); arguments[0].focus();', t);
+  await driver.executeScript(`
+    const el = arguments[0]; const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(el, arguments[1]); el.dispatchEvent(new Event('input', { bubbles: true }));`, t, text);
+  await t.sendKeys(Key.ENTER);
+  await waitForChatStart(driver, t, { timeoutMs: 8000, message: 'the drawer turn did not start' });
+}
+/** Toggle the register row's checkbox (no modal opens). */
+async function selectRisk(driver, title, want) {
+  const ok = await driver.executeScript(
+    `const title = arguments[0], want = arguments[1];
+     const cb = Array.from(document.querySelectorAll('input[type=checkbox]')).find((c) => (c.getAttribute('aria-label')||'').includes(title));
+     if (!cb) return false;
+     if (cb.checked !== want) cb.click();
+     return true;`,
+    title,
+    want
+  );
+  if (!ok) throw new Error(`no checkbox for risk "${title}"`);
+  await sleep(300);
+}
+
 async function seedRisk(driver, projectId, title) {
   const row = await invoke(driver, 'risk_create', {
     data: { projectId, title, description: '', category: 'general', likelihood: 3, impact: 3, status: 'open', mitigation: '', owner: '' },
@@ -246,23 +288,8 @@ async function main() {
     await useCloudFake(driver);
     await fakeReset();
 
-    // Learn which project the Notebook chat is scoped to, from the app's OWN
-    // assembled prompt (a probe turn). The runtime filters grounded objects to
-    // this project, so R1 must be seeded into it; R2 goes into a DIFFERENT
-    // project to prove the filter.
-    await go(driver, '#/notebook');
-    await fakeReset();
-    await fakeQueue('Halló.');
-    await typeAndSend(driver, 'Halló.');
-    await sleep(4000);
-    let activeProjectId = null;
-    try {
-      const rq = await (await fetch(`${FAKE_MODEL_BASE}/__test__/requests`)).json();
-      const body = JSON.stringify((rq.requests || []).map((r) => r.body));
-      activeProjectId = body.match(/ACTIVE PROJECT[\s\S]*?id:([0-9a-f-]{36})/)?.[1] ?? null;
-    } catch { /* fall through to a fresh project */ }
-    console.log(`${TAG} notebook active project: ${activeProjectId ?? '(none)'}`);
-
+    // Two FRESH projects — no dependency on the real database's projects, and
+    // nothing pre-existing is written.
     const mkProject = async (label) => {
       const p = await invoke(driver, 'project_create', {
         data: { name: `Stage2 deixis ${label} ${STAMP}`, status: 'active' },
@@ -270,23 +297,28 @@ async function main() {
       if (!p?.id) throw new Error(`project_create failed for ${label}`);
       return p.id;
     };
-    const P1 = activeProjectId ?? (await mkProject('P1'));
+    const P1 = await mkProject('P1');
     const P2 = await mkProject('P2');
     const R1 = await seedRisk(driver, P1, `Stage2 deixis R1 ${STAMP}`);
     const R2 = await seedRisk(driver, P2, `Stage2 deixis R2 ${STAMP}`);
     console.log(`${TAG} seeded R1 in ${P1}, R2 in ${P2}`);
 
-    // ── Scenario A — open R1, ask to update "this risk" with NO id
-    await openRiskInRegister(driver, `Stage2 deixis R1 ${STAMP}`);
+    // Chat from the register page's own Atlas drawer, so the surface stays
+    // mounted and its grounding is live. Selection is by CHECKBOX (no modal), so
+    // the grounded row survives while the user chats.
+    await go(driver, '#/risks');
+    await openDrawer(driver);
+
+    // ── Scenario A — select R1, ask to update "this risk" with NO id
+    await selectRisk(driver, `Stage2 deixis R1 ${STAMP}`, true);
     const chipA = await chipText(driver);
-    check('A-chip', chipA.includes('Stage2 deixis R1'), `the grounding chip names the open risk (chip="${chipA.trim()}")`);
+    check('A-chip', chipA.includes('Stage2 deixis R1'), `the grounding chip names the selected risk (chip="${chipA.trim()}")`);
 
     const r1Before = await riskStatus(driver, P1, R1);
     const r2Before = await riskStatus(driver, P2, R2);
-    await go(driver, '#/notebook');
     await fakeReset();
     await fakeQueue(action('update_risk', { status: 'mitigating' }), 'Uppfært — áhættan er nú í mótvægisaðgerð.');
-    await typeAndSend(driver, 'Uppfærðu þessa áhættu.');
+    await typeSendDrawer(driver, 'Uppfærðu þessa áhættu.');
     const landedA = await waitUntil(async () => (await riskStatus(driver, P1, R1)) === 'mitigating', 90000);
     if (!landedA) await dumpDiagnostics(driver, 'A');
     await sleep(500);
@@ -294,28 +326,40 @@ async function main() {
     const r2After = await riskStatus(driver, P2, R2);
     check('A-grounded-write', r1After === 'mitigating', `R1 was updated by the grounded target (${r1Before} → ${r1After})`);
     check('A-no-other-row', r2After === r2Before, `no other risk was touched (R2 stayed ${r2After})`);
-    const textA = await driver.executeScript('return document.body.innerText || ""');
-    check('A-verified', /Uppfært|mitigating|mótvægisaðgerð/i.test(textA), 'the turn produced a confirmation');
 
-    // ── Scenario B — a risk in a project that is NOT the chat's active project
-    // must not become authoritative. The grounded set is filtered to the active
-    // project, so "this risk" cannot reach across a project boundary: opening a
-    // foreign project's risk and asking to update "this" changes nothing.
-    if (activeProjectId) {
-      const r1AtB = await riskStatus(driver, P1, R1);
-      await openRiskInRegister(driver, `Stage2 deixis R2 ${STAMP}`);
-      await go(driver, '#/notebook');
-      await fakeReset();
-      await fakeQueue(action('update_risk', { status: 'closed' }), 'Lokað.');
-      await typeAndSend(driver, 'Uppfærðu þessa áhættu.');
-      await sleep(9000);
-      const r2AfterB = await riskStatus(driver, P2, R2);
-      const r1AfterB = await riskStatus(driver, P1, R1);
-      check('B-no-cross-project', r2AfterB === 'open', `a risk in a NON-active project was not written (${r2AfterB})`);
-      check('B-no-leak', r1AfterB === r1AtB, `the active project's risk was not re-written (stayed ${r1AfterB})`);
-    } else {
-      console.log(`${TAG} SKIP B: no active project; the cross-project filter was not exercised`);
-    }
+    // ── Scenario B — move the selection to R2 in ANOTHER project: the grounding
+    // follows the selected row, and the first project's row is never written.
+    await selectRisk(driver, `Stage2 deixis R1 ${STAMP}`, false);
+    await selectRisk(driver, `Stage2 deixis R2 ${STAMP}`, true);
+    await sleep(400);
+    const chipB = await chipText(driver);
+    check('B-chip', chipB.includes('Stage2 deixis R2'), `the chip followed the new selection (chip="${chipB.trim()}")`);
+    await fakeReset();
+    await fakeQueue(action('update_risk', { status: 'closed' }), 'Lokað.');
+    await typeSendDrawer(driver, 'Uppfærðu þessa áhættu.');
+    const landedB = await waitUntil(async () => (await riskStatus(driver, P2, R2)) === 'closed', 90000);
+    if (!landedB) await dumpDiagnostics(driver, 'B');
+    await sleep(500);
+    const r1AfterB = await riskStatus(driver, P1, R1);
+    const r2AfterB = await riskStatus(driver, P2, R2);
+    check('B-moved', r2AfterB === 'closed', `R2 (the selected row) was updated (${r2AfterB})`);
+    check('B-no-leak', r1AfterB === 'mitigating', `the first project's row was not re-written (stayed ${r1AfterB})`);
+
+    // ── Scenario C — clear the selection: the surface closes, grounding is
+    // invalidated, and the same request writes NOTHING (fail closed).
+    await selectRisk(driver, `Stage2 deixis R2 ${STAMP}`, false);
+    await sleep(500);
+    const chipC = await chipText(driver);
+    check('C-chip-gone', chipC.trim() === '', `no target is announced once the selection is cleared (chip="${chipC.trim()}")`);
+    const r2BeforeC = await riskStatus(driver, P2, R2);
+    await fakeReset();
+    await fakeQueue(action('update_risk', { status: 'accepted' }), 'Gert.');
+    await typeSendDrawer(driver, 'Uppfærðu þessa áhættu.');
+    await sleep(9000);
+    const r2AfterC = await riskStatus(driver, P2, R2);
+    const textC = await driver.executeScript('return document.body.innerText || ""');
+    check('C-no-write', r2AfterC === r2BeforeC, `cleared grounding wrote nothing (R2 stayed ${r2AfterC})`);
+    check('C-refusal', /Nothing was changed\./.test(textC), 'the reply is a truthful refusal');
 
     const reqs = await (await fetch(`${FAKE_MODEL_BASE}/__test__/requests`)).json();
     check('model-called', (reqs.requests || []).length > 0, `the turns reached the model (${(reqs.requests || []).length} request(s))`);

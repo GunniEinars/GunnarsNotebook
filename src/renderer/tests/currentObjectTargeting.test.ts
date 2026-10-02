@@ -203,6 +203,104 @@ describe('stale, missing and ambiguous grounding fail safe', () => {
   });
 });
 
+describe('a user-NAMED row is never replaced by the grounded row', () => {
+  const ctxNamed = (
+    named: Array<{ kind: 'risk' | 'task'; id: string; label?: string }>,
+    objects: TurnObject[]
+  ): ExecutionContext => ({ projectId: PROJECT, groundedObjects: objects, namedTargets: named });
+
+  it('a title-named risk + model omits the target → refuse (fallback does not fire)', async () => {
+    const res = await run(
+      'update_risk',
+      { status: 'mitigating' },
+      ctxNamed([{ kind: 'risk', id: uuid(2), label: 'Afhending stálgrindar' }], [groundedRisk(uuid(1))])
+    );
+
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(res.content).toMatch(/Nothing was changed.$/);
+    expect(risks[0].status).toBe('open'); // the grounded (open) risk was NOT used
+    expect(risks[1].status).toBe('open'); // the named risk was not written either (no target)
+  });
+
+  it('a title-named risk + model supplies the GROUNDED id → refuse (mismatch)', async () => {
+    const res = await run(
+      'update_risk',
+      { id: uuid(1), status: 'mitigating' },
+      ctxNamed([{ kind: 'risk', id: uuid(2), label: 'Afhending stálgrindar' }], [groundedRisk(uuid(1))])
+    );
+
+    expect(res.metadata?.notApplied).toBe(true);
+    // The `wasApplied()` contract sentence is present (guidance may follow it).
+    expect(res.content).toMatch(/Nothing was changed\./);
+    expect(risks[0].status).toBe('open');
+    expect(risks[1].status).toBe('open');
+  });
+
+  it('a title-named risk + model supplies the NAMED id → writes it', async () => {
+    const res = await run(
+      'update_risk',
+      { id: uuid(2), status: 'mitigating' },
+      ctxNamed([{ kind: 'risk', id: uuid(2), label: 'Afhending stálgrindar' }], [groundedRisk(uuid(1))])
+    );
+
+    expect(risks[1].status).toBe('mitigating');
+    expect(risks[0].status).toBe('open');
+    expect(res.metadata?.targetResolution?.resolutionSource).toBe('explicit');
+  });
+
+  it('a title-named task + model omits the target → refuse (no substitution)', async () => {
+    const res = await run(
+      'update_task',
+      { status: 'done' },
+      ctxNamed([{ kind: 'task', id: uuid(4), label: 'Lagnaleiðir' }], [groundedTask(uuid(3))])
+    );
+
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(tasks[0].status).toBe('todo');
+    expect(tasks[1].status).toBe('todo');
+  });
+
+  it('the named row applies even when it is not the grounded one', async () => {
+    const res = await run(
+      'update_task',
+      { id: uuid(4), status: 'done' },
+      ctxNamed([{ kind: 'task', id: uuid(4), label: 'Lagnaleiðir' }], [groundedTask(uuid(3))])
+    );
+    expect(tasks[1].status).toBe('done');
+    expect(tasks[0].status).toBe('todo');
+    expect(res.metadata?.targetResolution?.resolutionSource).toBe('explicit');
+  });
+});
+
+describe('no active project grounds nothing (fail closed)', () => {
+  it('a project-owned object is discarded when the active project is unknown', async () => {
+    // The store holds R1 in PROJECT, but the turn has NO active project.
+    const scoped = scopeTurnContext(
+      {
+        currentObjects: [{ kind: 'risk', id: uuid(1), projectId: PROJECT, source: 'open' }],
+        selectedObjects: [],
+        selectedEvidence: [],
+      },
+      undefined
+    );
+    const objects = groundedObjects(scoped);
+    expect(objects).toEqual([]);
+
+    const res = await run('update_risk', { status: 'mitigating' }, { groundedObjects: objects });
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(risks[0].status).toBe('open');
+  });
+});
+
+describe('model-generated ids cannot establish authority', () => {
+  it('an invented id that matches no row is refused', async () => {
+    const res = await run('update_risk', { id: 'risk_123', status: 'mitigating' }, ctxWith([]));
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(res.content).toMatch(/Nothing was changed.$/);
+    expect(risks.every((r) => r.status === 'open')).toBe(true);
+  });
+});
+
 describe('ambiguity carries candidates, never a guess', () => {
   it('an ambiguous title refuses and lists real candidate ids', async () => {
     tasks.push({ id: uuid(6), projectId: PROJECT, title: 'Frágangur þakflatar', status: 'todo' });

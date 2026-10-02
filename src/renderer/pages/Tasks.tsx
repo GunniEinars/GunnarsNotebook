@@ -192,18 +192,21 @@ export function Tasks() {
   const [bulkDeleting, setBulkDeleting] = useState(false);
 
   // Stage 2 — ground "this task" from the focused/selected task. CONTEXT only.
+  // Deselecting (or deleting) a task clears the kind so it cannot linger as a
+  // target; the page's unmount clears it too.
   useEffect(() => {
-    if (!selectedTask) return;
-    useAtlasContextStore.getState().publishCurrentObject({
-      kind: 'task',
-      id: selectedTask.id,
-      projectId: selectedTask.projectId,
-      title: selectedTask.title,
-      source: 'open',
-    });
-  }, [selectedTask]);
-
-  useEffect(() => {
+    const store = useAtlasContextStore.getState();
+    if (selectedTask) {
+      store.publishCurrentObject({
+        kind: 'task',
+        id: selectedTask.id,
+        projectId: selectedTask.projectId,
+        title: selectedTask.title,
+        source: 'open',
+      });
+    } else {
+      store.clearCurrentObject('task');
+    }
     const selected = allTasks
       .filter((t) => selectedTaskIds.has(t.id))
       .map((t) => ({
@@ -213,8 +216,19 @@ export function Tasks() {
         title: t.title,
         source: 'selected' as const,
       }));
-    useAtlasContextStore.getState().setSelectedObjects(selected);
-  }, [selectedTaskIds, allTasks]);
+    store.setSelectedObjectsForKind('task', selected);
+    const surfaceProject = selectedTask?.projectId ?? (selected.length === 1 ? selected[0].projectId : null);
+    store.setSurfaceProject(surfaceProject ?? null);
+  }, [selectedTask, selectedTaskIds, allTasks]);
+
+  useEffect(
+    () => () => {
+      const store = useAtlasContextStore.getState();
+      store.clearKind('task');
+      store.setSurfaceProject(null);
+    },
+    []
+  );
 
   // Phase grouping state — default ON, persisted
   const [groupByPhase, setGroupByPhase] = useState<boolean>(() => {

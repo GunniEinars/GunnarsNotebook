@@ -148,19 +148,26 @@ export function kindForRegisters(registers: Iterable<RegisterId>): TurnEntityKin
 /**
  * Is this object eligible while `activeProjectId` is the project on screen?
  *
- * The rule that makes a project switch safe: when a project IS active, an object
- * owned by a DIFFERENT project is not eligible — Risk A cannot remain
- * authoritative in Project B. An object with no project (rare) is eligible
- * anywhere; the active project itself may be undefined (global chat with no
- * route project), in which case every project-owned object is eligible for the
- * surface the user is actually standing in.
+ * FAIL CLOSED. A project-owned object is eligible ONLY when the active project
+ * is known AND matches it:
+ *
+ *   • a different active project → not eligible (Risk A cannot stay authoritative
+ *     in Project B — the project-switch guarantee);
+ *   • NO active project → not eligible either. "No project" is not permission to
+ *     ground any project's row: without a known active project there is no
+ *     authority to write a project-owned row, so it is discarded rather than
+ *     treated as a wildcard. (A project-less object — rare — is safe anywhere.)
+ *
+ * The previous behaviour returned `true` whenever the active project was
+ * undefined, which let a global-chat turn target a row left current by a
+ * previously-visited register page.
  */
 export function isProjectEligible(
   objectProjectId: string | undefined,
   activeProjectId: string | undefined
 ): boolean {
-  if (!activeProjectId) return true;
   if (!objectProjectId) return true;
+  if (!activeProjectId) return false;
   return objectProjectId === activeProjectId;
 }
 
