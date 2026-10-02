@@ -1,6 +1,6 @@
 [package]
 name = "gunnars-notebook"
-version = "3.79.13"
+version = "3.79.14"
 edition = "2021"
 
 [build-dependencies]
@@ -14,7 +14,7 @@ serde_json = "1"
 # TS type generation from Rust structs (kills hand-written shared/types drift).
 # serde-compat (default) honours #[serde(rename=...)] so generated TS matches the JSON.
 # serde-json-impl lets structs with serde_json::Value fields (metadata, etc.) derive TS.
-# Export tests are #[cfg(test)] — the TS trait impls are tiny; nothing extra ships.
+# Export tests are #[cfg(test)] â€” the TS trait impls are tiny; nothing extra ships.
 ts-rs = { version = "12", features = ["serde-json-impl"] }
 dirs = "5.0"
 rusqlite = { version = "0.32.1", features = ["bundled"] }
@@ -34,7 +34,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-shell = "2"
 tauri-plugin-notification = "2"
-# Stage 2D (N8) — the official Tauri single-instance guard. Must be the
+# Stage 2D (N8) â€” the official Tauri single-instance guard. Must be the
 # FIRST plugin registered in main.rs's builder chain (see the comment
 # there): a second launch is redirected into the running instance's
 # callback and its own process exits before any other plugin or .setup()
@@ -44,12 +44,12 @@ tauri-plugin-single-instance = "2"
 open = "5.3.3"
 
 # Image resizing for vision model (CPU-efficient inference needs smaller images).
-# 3.79.0 — the decoders the Notebook image pipeline actually accepts: a visual
+# 3.79.0 â€” the decoders the Notebook image pipeline actually accepts: a visual
 # source of any supported format must be verifiably decoded (magic bytes, bounds,
 # presentation derivative) before it can be embedded as artifact evidence.
 # TIFF decoding is NOT enabled: this environment's crates.io index cannot resolve
 # the `tiff` version image 0.25.10 requires, and the phase does not gamble the
-# build on an index refresh. TIFF sources resolve as `unsupported_format` — an
+# build on an index refresh. TIFF sources resolve as `unsupported_format` â€” an
 # honest refusal, recorded as a limitation in the 3.79.0 builder report.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp"] }
 

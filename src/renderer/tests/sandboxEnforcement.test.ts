@@ -186,9 +186,13 @@ describe('isWriteOperationName — the shared predicate both callers now use', (
       'list_artifacts', 'read_artifact', 'extract_artifact_actions',
       // Phase 4: reading an email attachment acquires bytes into an app temp
       // file, hashes and extracts them, and deletes the temp file. No register,
-      // no artifact, no message is touched — the write it could enable
+      // no artifact, no message is touched â€” the write it could enable
       // (edit_artifact) is separately gated by the envelope and lifecycle.
       'read_attachment',
+      // Stage 3: recording a PROPOSAL SET changes no project data â€” it is
+      // conversation continuity with app-owned ids. The write it can enable
+      // (`apply_workflow_proposals`) is the classified mutator.
+      'propose_canonical_records',
     ]);
 
     const unclassified = gated.filter((n) => !isWriteOperationName(n) && !KNOWN_READS.has(n));

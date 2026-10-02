@@ -610,6 +610,13 @@ describe('tool selection — coverage, so nothing goes silently unreachable', ()
     // `selectTools` treats an unclaimed key as undroppable, which is exactly
     // right for it. v3.67.0.
     'add_project_alias',
+    // Stage 3 — `propose_canonical_records` can propose for ANY register (rfi,
+    // risk, task, …), and `apply_workflow_proposals` applies whichever register
+    // its proposal set names. Neither belongs to one register; being unclaimed
+    // also keeps them undroppable in `selectTools`, which is correct — losing
+    // the proposal/apply pair on a narrowed turn would break continuity.
+    'propose_canonical_records',
+    'apply_workflow_proposals',
   ];
 
   it('every advertised tool is claimed by a register, in the floor, or knowingly cross-cutting', () => {
