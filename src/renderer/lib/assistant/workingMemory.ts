@@ -32,6 +32,12 @@
 import { tauriAdapter } from '../tauriAdapter';
 import { appWarn } from '../../store/useLogStore';
 import { encodeEvidenceValue } from '../evidence/serialize';
+import {
+  emptyWorkflowState,
+  isWorkflowEmpty,
+  parseWorkflowState,
+  type WorkflowContinuityState,
+} from '../atlasRuntime/workflowContinuity';
 
 export const FOCUS_KEY_PREFIX = 'assistant_focus_v1:';
 /** A focus older than this is not "what we are talking about now". */
@@ -66,6 +72,17 @@ export interface AssistantFocus {
   entities: AssistantFocusEntity[];
   /** Where the focus came from — inspectable. */
   source: 'search' | 'tool' | 'project' | 'user';
+  /**
+   * STAGE 3 — structured working continuity for this conversation: the prior
+   * results and proposal sets the user is still working on ("that analysis",
+   * "the RFIs you suggested", "create the first two"). Bounded and versioned.
+   *
+   * This is the ONE owner of structured cross-turn continuity. It is
+   * conversational state, NEVER canonical project truth and NEVER write
+   * authority: a remembered proposal is applied only through the normal
+   * executor, target resolution and lifecycle rules, after fresh validation.
+   */
+  workflow?: WorkflowContinuityState;
 }
 
 function keyFor(conversationId: string): string {
@@ -105,11 +122,18 @@ function parseFocus(raw: string | null, conversationId: string): AssistantFocus 
         : [],
       source: ['search', 'tool', 'project', 'user'].includes(parsed.source) ? parsed.source : 'search',
     };
+    const workflow = parseWorkflowState(parsed.workflow);
+    if (workflow) focus.workflow = workflow;
     // An intentionally CLEARED focus (all fields empty) reads as no focus at
     // all, so a caller checking `if (focus)` is not told there is context when
     // there is none.
     const hasContent =
-      focus.projectId || focus.personName || focus.communicationId || focus.topic || focus.entities.length > 0;
+      focus.projectId ||
+      focus.personName ||
+      focus.communicationId ||
+      focus.topic ||
+      focus.entities.length > 0 ||
+      !!focus.workflow;
     return hasContent ? focus : null;
   } catch {
     return null;
@@ -136,8 +160,10 @@ export async function loadFocus(conversationId: string): Promise<AssistantFocus 
  */
 export async function rememberFocus(
   conversationId: string,
-  patch: Partial<Omit<AssistantFocus, 'conversationId' | 'updatedAt' | 'entities'>> & {
+  patch: Partial<Omit<AssistantFocus, 'conversationId' | 'updatedAt' | 'entities' | 'workflow'>> & {
     entities?: AssistantFocusEntity[];
+    /** Replace the structured workflow state; `null` clears it. */
+    workflow?: WorkflowContinuityState | null;
   },
 ): Promise<AssistantFocus | null> {
   if (!conversationId) return null;
@@ -171,6 +197,12 @@ export async function rememberFocus(
         if (!merged.some((m) => m.type === e.type && m.id === e.id)) merged.push(e);
       }
       next.entities = merged.slice(-8);
+    }
+    // Stage 3 — structured workflow continuity. Replace semantics (the caller
+    // passes the whole bounded state from `workflowContinuity`), `null` clears.
+    if (patch.workflow !== undefined) {
+      if (patch.workflow === null || isWorkflowEmpty(patch.workflow)) delete next.workflow;
+      else next.workflow = patch.workflow;
     }
     await tauriAdapter.invoke('appState:set', { key: keyFor(conversationId), value: JSON.stringify(next) });
     return next;
@@ -221,4 +253,42 @@ export function renderFocusForContext(focus: AssistantFocus | null): string {
     .join(', ');
   const line = `Working focus of this conversation: ${parts.join('; ')}.${entities ? ` Related: ${entities}.` : ''}`;
   return line.length > 600 ? `${line.slice(0, 597)}…` : line;
+}
+
+// ── Stage 3 — structured working continuity (the ONE conversation-scoped owner) ─
+//
+// These helpers live here rather than in a new store because `AssistantFocus`
+// already IS the conversation-scoped, app_state-backed, TTL'd, restart-durable
+// record for this conversation. Adding a second key/store for workflow state
+// would be exactly the duplication the Stage-3 mission forbids. The pure model
+// and resolver live in `atlasRuntime/workflowContinuity.ts`; this is only the
+// transport in and out of the one owner.
+
+/** The conversation's structured workflow state, or `null` when there is none. */
+export async function loadWorkflowState(
+  conversationId: string,
+): Promise<WorkflowContinuityState | null> {
+  const focus = await loadFocus(conversationId);
+  return focus?.workflow ?? null;
+}
+
+/**
+ * Persist the conversation's workflow state. An empty state CLEARS it rather
+ * than storing an empty shell. Returns whether the write reached the database,
+ * so a caller never reports continuity it did not get.
+ */
+export async function saveWorkflowState(
+  conversationId: string,
+  state: WorkflowContinuityState | null,
+): Promise<boolean> {
+  if (!conversationId) return false;
+  const value = !state || isWorkflowEmpty(state) ? null : state;
+  const focus = await rememberFocus(conversationId, { workflow: value });
+  if (!focus && value) return false;
+  return true;
+}
+
+/** Clear ONLY working continuity — never a canonical register row or artifact. */
+export async function clearWorkflowState(conversationId: string): Promise<boolean> {
+  return saveWorkflowState(conversationId, emptyWorkflowState());
 }

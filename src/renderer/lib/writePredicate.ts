@@ -41,6 +41,12 @@ const PREFIXLESS_WRITES: ReadonlySet<string> = new Set([
   'autonomous_enable',
   'scaffold_project_comprehensive',
   'refine_scaffold',
+  // Stage 3 — `apply_workflow_proposals` mints canonical register rows from a
+  // proposal set. The name carries no write prefix, so without this every gate
+  // (sandbox, review-turn veto, lifecycle, claim check) would read it as a read
+  // while it created RFIs/tasks. The proposal SET itself
+  // (`propose_canonical_records`) changes no project data and stays a read.
+  'apply_workflow_proposals',
 ]);
 
 export function isWriteOperationName(name: string): boolean {

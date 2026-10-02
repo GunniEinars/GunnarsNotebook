@@ -47,7 +47,7 @@ import { runSkill, getSkill, renderSkillResult } from './skills';
 // Custom event to signal data changes for UI refresh
 import { DATA_CHANGED_EVENT } from './constants';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
-import { recordListing, recordCreated } from './workingSet';
+import { recordListing, recordCreated, getWorkingSet } from './workingSet';
 import { runReadAttachment, modalitySummary } from './attachments/read';
 import { getProjectAttachmentMaterials } from './attachments/materials';
 import { encodeEvidenceValue } from './evidence/serialize';
@@ -98,7 +98,7 @@ import {
   renderSearchOutcome,
   type CommunicationSearchClues,
 } from './assistant/progressiveSearch';
-import { loadFocus, rememberFocus } from './assistant/workingMemory';
+import { loadFocus, rememberFocus, loadWorkflowState, saveWorkflowState } from './assistant/workingMemory';
 import { listOpenLoops, resolveOpenLoop } from './assistant/openLoops';
 import { rememberAlias } from './assistant/projectAliases';
 // The ONE strict ISO-day parser. It round-trips the parsed date back through
@@ -119,6 +119,13 @@ import {
 import type { PriceIndexStamp } from '@/shared/types/estimate';
 import { diffUpdate } from './updateDiff';
 import { wasApplied } from './toolOutcome';
+import {
+  emptyWorkflowState,
+  recordProposalSet,
+  resolveProposalSet,
+  markProposalItemApplied,
+  markProposalItemFailed,
+} from './atlasRuntime/workflowContinuity';
 // ── Project artifacts (3.69.0) ─────────────────────────────────────────────
 import {
   artifactService,
@@ -2408,6 +2415,15 @@ export interface ExecutionContext {
    * its sources besides the ones it links itself.
    */
   artifactContext?: { projectId: string; manifest: SourceManifestEntry[] };
+  /**
+   * Stage 3 — the proposal set and subset the APPLICATION resolved from the
+   * user's own message this turn ("create the first two"). When present it is
+   * authoritative over whatever subset the model put in `apply_workflow_proposals`
+   * args: the model may not widen or re-aim a selection the app made from the
+   * user's words. Every item is still applied through the normal create path
+   * (envelope, scope, lifecycle, read-back).
+   */
+  workflowSelection?: { setId: string; itemIds: string[] };
 }
 
 /**
@@ -2446,6 +2462,36 @@ function statusRefusal(raw: string, vocabulary: readonly string[], entity: strin
       'Nothing was changed.',
     metadata: { notApplied: true },
   };
+}
+
+// ── Stage 3 — structured working continuity ──────────────────────────────────
+//
+// The registers `propose_canonical_records` may propose and the canonical create
+// tool each proposal item applies through. A proposal NEVER owns a canonical row:
+// the item is only a bounded `payload` that `apply_workflow_proposals` later runs
+// through the ONE executor, after fresh revalidation.
+const PROPOSAL_REGISTERS: Record<
+  string,
+  { tool: string; labelKey: string; workingSetKind: import('./workingSet').WorkingSetKind }
+> = {
+  rfi: { tool: 'create_rfi', labelKey: 'subject', workingSetKind: 'rfi' },
+  risk: { tool: 'create_risk', labelKey: 'title', workingSetKind: 'risk' },
+  task: { tool: 'create_task', labelKey: 'title', workingSetKind: 'task' },
+  deliverable: { tool: 'create_deliverable', labelKey: 'title', workingSetKind: 'deliverable' },
+  submittal: { tool: 'create_submittal', labelKey: 'title', workingSetKind: 'submittal' },
+  transmittal: { tool: 'create_transmittal', labelKey: 'title', workingSetKind: 'transmittal' },
+  changeorder: { tool: 'create_change_order', labelKey: 'title', workingSetKind: 'change order' },
+};
+
+function proposalRegisterKey(raw: unknown): string {
+  return String(raw ?? '').toLowerCase().replace(/[\s_-]+/g, '');
+}
+
+function normaliseForRef(text: unknown): string {
+  return String(text ?? '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export class ToolExecutor {
@@ -2599,7 +2645,14 @@ export class ToolExecutor {
     // (the autonomous loop, the Telegram bridge, Routines), which have their
     // own authority and no user message to derive from — the same rule the
     // mutationPolicy veto above follows.
-    if (context?.writeEnvelope) {
+    // Stage 3 — the proposal coordinator carries no register of its own, so the
+    // register-shaped envelope cannot judge it; the nested create calls it makes
+    // are each enveloped and gated individually. A NO-WRITE fence is the one
+    // thing that must still apply to the coordinator itself.
+    if (
+      context?.writeEnvelope &&
+      (toolCall.name !== 'apply_workflow_proposals' || context.writeEnvelope.noWrite)
+    ) {
       const authority = checkWriteAuthority(
         toolCall.name,
         context.writeEnvelope,
@@ -6443,6 +6496,190 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             console.error('[ToolExecutor] create_document failed:', e);
             return { content: `Error generating the document: ${e?.message || String(e)}` };
           }
+        }
+
+        // ── Stage 3 — structured working continuity ─────────────────────────
+        //
+        // `propose_canonical_records` records a bounded PROPOSAL SET (app-owned
+        // ids P1/P1.1…) into the conversation's workflow state. It creates no
+        // canonical row. `apply_workflow_proposals` later applies a resolved
+        // subset through the normal create path. See
+        // `atlasRuntime/workflowContinuity.ts` for the invariant.
+        case 'propose_canonical_records': {
+          const regKey = proposalRegisterKey(toolCall.args?.register);
+          const spec = PROPOSAL_REGISTERS[regKey];
+          if (!spec) {
+            return {
+              content:
+                `propose_canonical_records needs a register I can propose: rfi, risk, task, ` +
+                `deliverable, submittal, transmittal or change order. Got "${toolCall.args?.register ?? ''}". ` +
+                'Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          const rawItems = Array.isArray(toolCall.args?.items) ? toolCall.args.items : [];
+          if (rawItems.length === 0) {
+            return { content: 'Error: no proposal items were provided. Nothing was changed.', metadata: { notApplied: true } };
+          }
+          const proposalItems = rawItems
+            .slice(0, 20)
+            .map((raw: any) => {
+              const payload: Record<string, unknown> =
+                raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : { title: String(raw ?? '') };
+              const title = String(
+                (payload[spec.labelKey] as any) ?? (payload as any).title ?? (payload as any).name ?? ''
+              ).trim();
+              return {
+                kind: regKey,
+                title: title || '(untitled)',
+                payload,
+                sourceIds: Array.isArray((raw as any)?.sourceIds) ? (raw as any).sourceIds.map(String).slice(0, 20) : undefined,
+              };
+            })
+            .filter((i: { title: string; payload: Record<string, unknown> }) => i.title !== '(untitled)' || Object.keys(i.payload).length > 1);
+          if (proposalItems.length === 0) {
+            return { content: 'Error: every proposal item was empty. Nothing was changed.', metadata: { notApplied: true } };
+          }
+          const convId = context?.sessionId || 'default';
+          const proposalProjectId = context?.projectId ?? context?.namedProjectId ?? context?.lastCreatedProjectId;
+          const baseState = (await loadWorkflowState(convId)) ?? emptyWorkflowState();
+          const { state: nextState, set: proposalSet } = recordProposalSet(baseState, {
+            kind: regKey,
+            objective: typeof toolCall.args?.objective === 'string' ? toolCall.args.objective : undefined,
+            items: proposalItems,
+            sourceTurnId: context?.turnId,
+            projectId: proposalProjectId,
+          });
+          const persisted = await saveWorkflowState(convId, nextState);
+          const lines = proposalSet.items.map((i, n) => `${n + 1}. ${i.title} [${i.itemId}]`);
+          return {
+            content:
+              `Proposed ${proposalSet.items.length} ${regKey} — NOTHING was created yet. ` +
+              `The user can say "create the first two", "create them", or "don't create them yet".\n` +
+              lines.join('\n') +
+              (persisted ? '' : '\n(Note: this proposal could not be retained for later turns.)'),
+            metadata: {
+              workflowReferent: {
+                type: 'proposal_set',
+                setId: proposalSet.setId,
+                kind: proposalSet.kind,
+                items: proposalSet.items.map((i) => ({ itemId: i.itemId, title: i.title })),
+                persisted,
+              },
+            },
+          };
+        }
+
+        case 'apply_workflow_proposals': {
+          const convId = context?.sessionId || 'default';
+          const applyProjectId = context?.projectId ?? context?.namedProjectId;
+          const appSelection = context?.workflowSelection;
+          const state = await loadWorkflowState(convId);
+          if (!state) {
+            return {
+              content: 'There is no active proposal set to create. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          const requestedSetId =
+            appSelection?.setId ?? (typeof toolCall.args?.setId === 'string' ? toolCall.args.setId : undefined);
+          const resolution = resolveProposalSet(state, applyProjectId, requestedSetId);
+          if (resolution.status !== 'resolved') {
+            return {
+              content:
+                resolution.status === 'ambiguous'
+                  ? 'More than one proposal set is active — which one did you mean? Nothing was changed.'
+                  : 'I could not find that proposal set for this project. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          const set = resolution.set;
+          const spec = PROPOSAL_REGISTERS[proposalRegisterKey(set.kind)];
+          if (!spec) {
+            return { content: `I do not know how to create a "${set.kind}". Nothing was changed.`, metadata: { notApplied: true } };
+          }
+          const modelItemIds = Array.isArray(toolCall.args?.itemIds)
+            ? toolCall.args.itemIds.map((v: unknown) => String(v))
+            : undefined;
+          // The APP-resolved selection is authoritative: the model may not widen
+          // or re-aim what the user's own words asked for.
+          const requested = appSelection?.itemIds ?? modelItemIds ?? [];
+          const unknown = requested.filter((id) => !set.items.some((i) => i.itemId === id));
+          if (unknown.length > 0) {
+            return {
+              content: `This proposal set has no item ${unknown.join(', ')}. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          if (toolCall.args?.preview === true) {
+            return {
+              content: `Preview — ${requested.length} would be created. Nothing was changed.`,
+              metadata: { notApplied: true, workflowApply: { setId: set.setId, preview: true, itemIds: requested } },
+            };
+          }
+          const results: Array<Record<string, unknown>> = [];
+          let workingState = state;
+          for (const itemId of requested) {
+            const item = workingState.proposalSets
+              .flatMap((s) => s.items)
+              .find((i) => i.itemId === itemId);
+            if (!item) {
+              results.push({ itemId, status: 'unknown' });
+              continue;
+            }
+            if (item.state === 'applied') {
+              results.push({ itemId, status: 'already_applied', ref: item.appliedRef });
+              continue;
+            }
+            if (item.state === 'dismissed') {
+              results.push({ itemId, status: 'dismissed', message: 'That proposal item was dismissed. Nothing was changed.' });
+              continue;
+            }
+            const args: Record<string, unknown> = { ...item.payload };
+            if (!args.projectId && applyProjectId) args.projectId = applyProjectId;
+            // The ONE executor: envelope, project scope, lifecycle, read-back.
+            const result = await this.execute({ name: spec.tool, args } as any, context);
+            const applied = wasApplied(result.content || '', result.metadata);
+            if (applied) {
+              const created = getWorkingSet(spec.workingSetKind)[0];
+              const ref =
+                created && normaliseForRef(created.label) === normaliseForRef(item.title)
+                  ? { kind: set.kind, id: created.id, label: created.label }
+                  : undefined;
+              workingState = markProposalItemApplied(workingState, set.setId, itemId, ref, Date.now());
+              results.push({ itemId, status: 'applied', ref });
+            } else {
+              workingState = markProposalItemFailed(
+                workingState,
+                set.setId,
+                itemId,
+                String(result.content || 'the create was refused').slice(0, 200),
+                Date.now()
+              );
+              results.push({ itemId, status: 'failed', message: result.content });
+            }
+          }
+          const persisted = await saveWorkflowState(convId, workingState);
+          const appliedCount = results.filter((r) => r.status === 'applied').length;
+          const alreadyCount = results.filter((r) => r.status === 'already_applied').length;
+          const failed = results.filter((r) => r.status === 'failed');
+          const parts: string[] = [];
+          if (appliedCount > 0) parts.push(`Created ${appliedCount} ${set.kind}.`);
+          if (alreadyCount > 0) parts.push(`${alreadyCount} had already been created (nothing duplicated).`);
+          if (failed.length > 0) {
+            parts.push(
+              `${failed.length} could not be created: ` +
+                failed.map((f) => String(f.message || '').replace(/\s+/g, ' ').slice(0, 160)).join(' | ')
+            );
+          }
+          if (parts.length === 0) parts.push('Nothing was created.');
+          return {
+            content: parts.join(' '),
+            metadata: {
+              ...(appliedCount === 0 && failed.length > 0 ? { notApplied: true } : {}),
+              workflowApply: { setId: set.setId, results, persisted },
+            },
+          };
         }
 
         case 'show_result': {

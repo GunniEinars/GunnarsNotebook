@@ -95,6 +95,22 @@ import {
   type TurnContext,
   type TurnEntityKind,
 } from './atlasRuntime';
+// Stage 3 — structured working continuity. The durable, conversation-scoped
+// owner is `assistant/workingMemory` (app_state); the pure model/resolver is
+// `atlasRuntime/workflowContinuity`; the turn decision is
+// `atlasRuntime/continuityTurn`. CONTEXT, never authority.
+import { decideContinuityTurn } from './atlasRuntime/continuityTurn';
+import {
+  renderWorkflowForPrompt,
+  renderResumeSummary,
+  selectProposalItems,
+  dismissProposalItem,
+  recordReferent,
+  emptyWorkflowState,
+  describeWorkflow,
+  type WorkflowContinuityState,
+} from './atlasRuntime/workflowContinuity';
+import { loadWorkflowState, saveWorkflowState, clearWorkflowState } from './assistant/workingMemory';
 import { readAtlasContextState, useAtlasContextStore } from '../store/useAtlasContextStore';
 import { useAiConversationStore } from '../store/useAiConversationStore';
 import {
@@ -1216,6 +1232,139 @@ export class AgentController {
       );
     }
 
+    // ── Stage 3 — structured working continuity ──────────────────────────────
+    //
+    // "that analysis", "the RFIs you suggested", "create the first two",
+    // "continue where we left off". The conversation's bounded workflow state is
+    // loaded here and the turn is decided DETERMINISTICALLY against the user's
+    // own words. resume/clear/revise/dismiss/show/apply are handled by the
+    // APPLICATION with no model call; `referent` hands the model the grounded
+    // result and runs the normal turn.
+    //
+    // This is CONTEXT, never authority. `apply` still goes through the ONE
+    // executor, so Stage-1 no-write, the write envelope, project scope,
+    // lifecycle, target revalidation and read-back all apply — and a previous
+    // approval is never carried over.
+    const continuityConversationId = String(conversationId ?? MAIN_CHAT_CONVERSATION_ID);
+    const workflowState: WorkflowContinuityState | null = await loadWorkflowState(continuityConversationId);
+    const continuityDecision = decideContinuityTurn({
+      message: cleanMessage,
+      intent: turnIntent,
+      state: workflowState,
+      activeProjectId: effectiveProjectId,
+    });
+    const continuityResponse = (content: string, meta: Record<string, unknown>): AgentResponse => ({
+      content,
+      agentName: 'Atlas',
+      toolCalls: [],
+      metadata: { model: 'System', tier: 'ultraFast', ...meta },
+    });
+    if (
+      continuityDecision.mode !== 'none' &&
+      continuityDecision.mode !== 'referent' &&
+      workflowState
+    ) {
+      appLog(
+        '[Atlas]',
+        `Workflow continuity ${continuityDecision.mode} ${describeWorkflow(workflowState)}`
+      );
+    }
+    if (continuityDecision.mode === 'resume') {
+      const summary = renderResumeSummary(workflowState, effectiveProjectId);
+      const response = continuityResponse(
+        summary ?? 'There is no working workflow to resume in this conversation yet.',
+        { workflowContinuity: { mode: 'resume' } }
+      );
+      yield response;
+      return response;
+    }
+    if (continuityDecision.mode === 'clear') {
+      await clearWorkflowState(continuityConversationId);
+      const response = continuityResponse(
+        'Cleared the working workflow for this conversation. No Tasks, RFIs, Risks or documents were changed.',
+        { workflowContinuity: { mode: 'clear' } }
+      );
+      yield response;
+      return response;
+    }
+    if (
+      continuityDecision.mode === 'dismiss' &&
+      workflowState &&
+      continuityDecision.setId &&
+      continuityDecision.indices
+    ) {
+      let nextState = workflowState;
+      for (const index of continuityDecision.indices) {
+        nextState = dismissProposalItem(nextState, continuityDecision.setId, index);
+      }
+      await saveWorkflowState(continuityConversationId, nextState);
+      const response = continuityResponse(
+        'Set that proposal item aside. No Task, RFI, Risk or document was changed.',
+        { workflowContinuity: { mode: 'dismiss', setId: continuityDecision.setId } }
+      );
+      yield response;
+      return response;
+    }
+    if (
+      continuityDecision.mode === 'revise' &&
+      workflowState &&
+      continuityDecision.setId &&
+      continuityDecision.indices
+    ) {
+      const nextState = selectProposalItems(workflowState, continuityDecision.setId, continuityDecision.indices);
+      await saveWorkflowState(continuityConversationId, nextState);
+      const picked = continuityDecision.itemIds ?? [];
+      const response = continuityResponse(
+        `Understood — keeping ${picked.length} of the proposals: ${picked.join(', ')}. ` +
+          'Nothing has been created yet; say "create them" when you are ready.',
+        { workflowContinuity: { mode: 'revise', setId: continuityDecision.setId } }
+      );
+      yield response;
+      return response;
+    }
+    if (continuityDecision.mode === 'show') {
+      const response = continuityResponse(
+        `${continuityDecision.message ?? 'Here is the current proposal set.'}\n\nNo changes were made.`,
+        { workflowContinuity: { mode: 'show', setId: continuityDecision.setId } }
+      );
+      yield response;
+      return response;
+    }
+    if (
+      continuityDecision.mode === 'apply' &&
+      continuityDecision.setId &&
+      continuityDecision.itemIds
+    ) {
+      const result = await toolExecutor.execute(
+        {
+          name: 'apply_workflow_proposals',
+          args: { setId: continuityDecision.setId, itemIds: continuityDecision.itemIds },
+        } as any,
+        {
+          sessionId: continuityConversationId,
+          projectId: effectiveProjectId,
+          turnId,
+          rawUserMessage: cleanMessage,
+          writeEnvelope: deriveWriteEnvelope(cleanMessage, turnIntent),
+          mutationPolicy: deriveTurnMutationPolicy(cleanMessage, turnIntent),
+          workflowSelection: { setId: continuityDecision.setId, itemIds: continuityDecision.itemIds },
+        } as any
+      );
+      const response: AgentResponse = {
+        content: result.content,
+        agentName: 'Atlas',
+        toolCalls: [{ name: 'apply_workflow_proposals', args: { setId: continuityDecision.setId } }],
+        metadata: {
+          model: 'System',
+          tier: 'ultraFast',
+          workflowContinuity: { mode: 'apply', setId: continuityDecision.setId },
+          ...(result.metadata ?? {}),
+        },
+      };
+      yield response;
+      return response;
+    }
+
     // 1b. Direct CRUD — regex-matched create commands with explicit names.
     // Handles "create [type] project called X", "add task called X", etc.
     // No LLM involved — saves 15-25 s of CPU classification per request.
@@ -2047,7 +2196,19 @@ export class AgentController {
     // per-turn data, so it belongs in the tail with the rest of the live context
     // rather than anywhere that would break llama.cpp's KV-cache reuse of the
     // static prefix.
-    const finalSystemPrompt = [intelligentSystemPrompt, preflightAppend, ragAppend]
+    //
+    // Stage 3 adds the structured working-continuity block here for the same
+    // reason, plus the grounded prior-result instruction on a "that analysis"
+    // turn. Both are context, never authority.
+    const workflowBlock = workflowState
+      ? renderWorkflowForPrompt(workflowState, effectiveProjectId)
+      : '';
+    const continuityInstruction =
+      continuityDecision.mode === 'referent' ? continuityDecision.instruction : '';
+    const workflowAppend = [workflowBlock, continuityInstruction]
+      .filter((part) => part && part.trim())
+      .join('\n\n');
+    const finalSystemPrompt = [intelligentSystemPrompt, preflightAppend, ragAppend, workflowAppend]
       .filter((part) => part && part.trim())
       .join('\n');
 
@@ -3639,6 +3800,33 @@ User's original request: "${message}"`;
           : {}),
       },
     };
+    // ── Stage 3 — capture the turn's structured result for continuity ────────
+    //
+    // A substantive ANALYSIS answer becomes a bounded `analysis` referent, so a
+    // later turn's "add that analysis to this Work Product" has a deterministic
+    // referent instead of reconstructing it from chat prose. Only the
+    // user-visible answer plus application source ids are kept — never a
+    // reasoning trace.
+    //
+    // The state is RELOADED first: a `propose_canonical_records` call this turn
+    // wrote its proposal set into the same conversation record, and a stale copy
+    // must not clobber it.
+    if (turnIntent.verb === 'analyze' && !signal?.aborted && fullContent.trim().length >= 40) {
+      try {
+        const freshState =
+          (await loadWorkflowState(continuityConversationId)) ?? emptyWorkflowState();
+        const recorded = recordReferent(freshState, {
+          kind: 'analysis',
+          summary: fullContent.trim().slice(0, 400),
+          sourceTurnId: turnId,
+          projectId: effectiveProjectId,
+          sourceIds: turnContext.selectedEvidence.map((e) => e.id),
+        });
+        await saveWorkflowState(continuityConversationId, recorded.state);
+      } catch (e) {
+        appWarn('[Atlas]', 'Could not record the turn result for continuity', { error: String(e) });
+      }
+    }
     await this.updateContext(context, message, response);
 
     // "Since we last spoke" advances on DELIVERY: this answer to a briefing
@@ -5941,6 +6129,9 @@ User's original request: "${message}"`;
       'autonomous_add_goal',
       'autonomous_complete_goal',
       'autonomous_list_goals',
+      // Stage 3 — structured working continuity
+      'propose_canonical_records',
+      'apply_workflow_proposals',
     ];
     return validTools.includes(name);
   }

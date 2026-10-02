@@ -1266,6 +1266,58 @@ const CHAT_TOOLS: ToolSchema[] = [
     },
   },
 
+  // ── Structured working continuity (Stage 3) ───────────────────────────────
+  //
+  // "Suggest three RFIs" is a PROPOSAL, not a write. These two tools are the
+  // structured half of the Stage-3 workflow: the set is recorded with
+  // application-owned ids and applied later only through the normal executor.
+  {
+    type: 'function',
+    function: {
+      name: 'propose_canonical_records',
+      description:
+        'Propose register records (RFIs, risks, tasks, deliverables, submittals, transmittals or change orders) WITHOUT creating them. Use when the user asks you to suggest, draft or list records you would raise. Returns a proposal set the user can later accept with "create the first two" / "create them". Never call create_* as well.',
+      parameters: {
+        type: 'object',
+        properties: {
+          register: {
+            type: 'string',
+            enum: ['rfi', 'risk', 'task', 'deliverable', 'submittal', 'transmittal', 'change_order'],
+            description: 'The register to propose records for.',
+          },
+          objective: { type: 'string', description: 'Optional short description of what this set is for.' },
+          items: {
+            type: 'array',
+            description:
+              'The proposed records. Each item is an object of create_* arguments (e.g. for an RFI: subject, question, sentTo). Nothing is created until the user accepts.',
+            items: { type: 'object' },
+          },
+        },
+        required: ['register', 'items'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'apply_workflow_proposals',
+      description:
+        'Apply the user\'s accepted selection from the active proposal set — create exactly the proposed records they asked for ("create the first two", "create them"). The selection is resolved by the application from the user\'s own message. Already-created items are never duplicated.',
+      parameters: {
+        type: 'object',
+        properties: {
+          setId: { type: 'string', description: 'The proposal set id shown in the active workflow context (optional).' },
+          itemIds: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'The proposal item ids to create. Omit to use the application-resolved selection.',
+          },
+          preview: { type: 'boolean', description: 'Set true to preview without creating anything.' },
+        },
+      },
+    },
+  },
+
   // ── Daily Plan ────────────────────────────────────────────────────────────
   {
     type: 'function',
@@ -2913,6 +2965,12 @@ const LOCAL_TOOL_NAMES = new Set([
   'compare_cost_estimates',
   'reconcile_estimate',
   'show_result',
+  // Stage 3 — structured working continuity is offline-safe: recording a
+  // proposal and applying the user's accepted subset are simple arguments, and
+  // an offline assistant that can suggest RFIs but cannot then create them is
+  // the capability gap this feature exists to close.
+  'propose_canonical_records',
+  'apply_workflow_proposals',
   'create_document',
   'generate_document',
   // Work products — the LOCAL-SAFE half only (3.69.1). On local no native tool

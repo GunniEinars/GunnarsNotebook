@@ -135,3 +135,56 @@ export type {
   ObjectResolutionSource,
   CurrentArtifactInput,
 } from './turnContext';
+
+// Stage 3 — structured cross-turn working continuity. A structured prior result
+// ("that analysis") or a proposal set ("the RFIs you suggested", "create the
+// first two") is conversational state, never canonical project truth, and never
+// write authority. The conversation-scoped durable owner is
+// `assistant/workingMemory.ts`; this is the pure model and resolver.
+export {
+  WORKFLOW_VERSION,
+  MAX_REFERENTS,
+  MAX_PROPOSAL_SETS,
+  MAX_ITEMS_PER_SET,
+  emptyWorkflowState,
+  isWorkflowEmpty,
+  parseWorkflowState,
+  recordReferent,
+  markReferentStale,
+  recordProposalSet,
+  setActiveProposalSet,
+  getProposalSet,
+  selectProposalItems,
+  dismissProposalItem,
+  editProposalItem,
+  markProposalItemApplied,
+  markProposalItemFailed,
+  isReferentEligible,
+  eligibleReferents,
+  eligibleProposalSets,
+  resolveReferent,
+  resolveProposalSet,
+  openProposalItems,
+  appliedProposalItems,
+  parseSubsetSpec,
+  resolveSubsetSpec,
+  hasWord,
+  renderWorkflowForPrompt,
+  renderResumeSummary,
+  describeWorkflow,
+} from './workflowContinuity';
+export type {
+  ReferentKind,
+  ReferentStatus,
+  StaleReason,
+  CanonicalRef,
+  StructuredReferent,
+  ProposalItem,
+  ProposalItemState,
+  ProposalSet,
+  WorkflowContinuityState,
+  ReferentResolution,
+  ProposalSetResolution,
+  SubsetSpec,
+  SubsetSelection,
+} from './workflowContinuity';
