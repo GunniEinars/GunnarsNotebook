@@ -84,7 +84,16 @@ import {
   preflightProject,
   renderProjectPreflight,
   hasAttachmentMention,
+  // Stage 2 — the normalized per-turn current-object context and its deixis
+  // resolver. CONTEXT, never authority.
+  buildTurnContext,
+  groundedObjects,
+  renderTurnContextForPrompt,
+  describeTurnContext,
+  kindForRegisters,
+  type TurnContext,
 } from './atlasRuntime';
+import { readAtlasContextState } from '../store/useAtlasContextStore';
 import { useAiConversationStore } from '../store/useAiConversationStore';
 import {
   getCloudServiceWithFallback,
@@ -1166,6 +1175,39 @@ export class AgentController {
     const cleanMessage = this.extractCleanMessage(message);
     const turnIntent = classifyTurn(cleanMessage);
 
+    // Stage 2 — assemble the turn's current-object context ONCE, from
+    // application state (open/selected rows the pages published, the open Work
+    // Product, the Notebook's selected documents), filtered to the active
+    // project. It grounds "this / that / these / þetta" without the model
+    // guessing an id, and it is CONTEXT, never authority: writes still resolve
+    // through `targetResolution`/lifecycle/envelope. The grounded object is
+    // handed to the executor only as a fallback reference when a call names no
+    // target, so a model-named id or title always wins.
+    const turnContext: TurnContext = buildTurnContext({
+      activeProjectId: projectId,
+      raw: readAtlasContextState(),
+      artifact: surfaceArtifactId
+        ? {
+            id: surfaceArtifactId,
+            projectId,
+            title: surfaceArtifactTitle,
+            type: surfaceArtifactType,
+          }
+        : undefined,
+      sourceDocuments,
+    });
+    const groundedObjectList = groundedObjects(turnContext);
+    const requestedKind = kindForRegisters(turnIntent.registers);
+    if (groundedObjectList.length > 0 || (turnIntent.verb === 'write' && requestedKind)) {
+      // Privacy-safe: kinds and counts only — never a title, id, or body.
+      appLog(
+        '[Atlas]',
+        `Turn context ${describeTurnContext(turnContext)}${
+          requestedKind ? ` requested=${requestedKind}` : ''
+        } grounded=${groundedObjectList.length}`
+      );
+    }
+
     // 1b. Direct CRUD — regex-matched create commands with explicit names.
     // Handles "create [type] project called X", "add task called X", etc.
     // No LLM involved — saves 15-25 s of CPU classification per request.
@@ -1455,6 +1497,9 @@ export class AgentController {
       // The conversation's own id: working memory is SCOPED to it, so one
       // project's transient context can never leak into another conversation.
       conversationId: convId,
+      // Stage 2 — the grounded current object, rendered into the live-context
+      // tail so "this"/"þetta" has a canonical referent the model can use.
+      turnContext,
     });
 
     // Optionally add RAG context for document queries
@@ -2954,6 +2999,8 @@ export class AgentController {
             surfaceArtifactId,
             turnArtifactId,
             turnArtifactType,
+            // Stage 2 — the objects app state grounded for "this"/"þetta".
+            groundedObjects: groundedObjectList,
             // What this turn SHOWED the model before it wrote — the only rows an
             // artifact revision may claim as its sources besides its own links.
             artifactContext: artifactGrounding,
@@ -3232,6 +3279,8 @@ User's original request: "${message}"`;
                 surfaceArtifactId,
                 turnArtifactId,
                 turnArtifactType,
+                // Stage 2 — the objects app state grounded for "this"/"þetta".
+                groundedObjects: groundedObjectList,
                 // What this turn SHOWED the model before it wrote — the only rows an
                 // artifact revision may claim as its sources besides its own links.
                 artifactContext: artifactGrounding,
@@ -5945,6 +5994,12 @@ DO NOT respond in English or any other language under any circumstances.`;
       capability?: string;
       /** The conversation id — the scope of the assistant's working memory. */
       conversationId?: string;
+      /**
+       * Stage 2 — the turn's grounded current-object context, rendered into the
+       * live-context tail by `renderTurnContextForPrompt`. CONTEXT, never
+       * authority.
+       */
+      turnContext?: TurnContext;
     }
   ): Promise<string> {
     const { date, time, tomorrow, dayOfWeek, nextDays } = getCurrentDateTime();
@@ -6075,6 +6130,10 @@ DO NOT respond in English or any other language under any circumstances.`;
         nextDays,
         currentPage: routingContext.currentPage || undefined,
         capability: opts?.capability,
+        // Stage 2 — what "this"/"þetta" means, resolved from application state.
+        currentObject: opts?.turnContext
+          ? renderTurnContextForPrompt(opts.turnContext) || undefined
+          : undefined,
         liveData,
         situation: situation || undefined,
         assistantContext: assistantContext || undefined,

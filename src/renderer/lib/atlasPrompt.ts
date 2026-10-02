@@ -74,6 +74,13 @@ export interface AtlasLiveContext {
    * page a durable work product should live in.
    */
   capability?: string;
+  /**
+   * Stage 2 — the object(s) the user currently has open or selected, rendered by
+   * `atlasRuntime/turnContext.ts`. What "this / that / the current one /
+   * þetta / þessar" refers to, resolved from application state so the model
+   * never guesses an id. Omitted entirely when nothing is grounded.
+   */
+  currentObject?: string;
   /** Compressed workspace snapshot (projects, tasks, events). */
   liveData?: string;
   /** Recalled Atlas memories, already formatted. */
@@ -140,6 +147,10 @@ function buildLiveSection(ctx: AtlasLiveContext): string {
   // The router's decision, before the data: WHAT this turn is for outranks what
   // is known, because it decides which part of the known world to use.
   if (ctx.capability?.trim()) parts.push('', ctx.capability.trim());
+  // The grounded current object sits immediately after the capability decision:
+  // both answer "what is this turn about", and an id the model is about to use
+  // must outrank the general workspace snapshot when the budget squeezes.
+  if (ctx.currentObject?.trim()) parts.push('', ctx.currentObject.trim());
   if (ctx.liveData?.trim()) parts.push('', ctx.liveData.trim());
   // Before workingSet and memory: what Atlas already KNOWS about the outside
   // world decides whether a fresh read is needed at all, and a failed sense

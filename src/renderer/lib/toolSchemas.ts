@@ -290,14 +290,14 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'update_task',
       description:
-        'Update one existing task. Use status "archived" to take stale work off the board — NEVER mark something "done" that was not actually done, because completion metrics and project health are built on that. Pass the task id from list_tasks — call list_tasks first when you do not have it. Without an id the task is looked up by title, and an ambiguous title is refused rather than guessed, so ids are the reliable way to change several tasks in one turn.',
+        'Update one existing task. Identify it by id, or by `targetName` (its exact title); if you name neither, the app uses the task that is open or selected on screen ("this task"). Use status "archived" to take stale work off the board — NEVER mark something "done" that was not actually done, because completion metrics and project health are built on that. An ambiguous title is refused rather than guessed, so ids are the reliable way to change several tasks in one turn.',
       parameters: {
         type: 'object',
         properties: {
           id: {
             type: 'string',
             description:
-              'Task id from list_tasks. Strongly preferred — it is the only unambiguous way to name a task.',
+              'Task id from list_tasks, when you have one. Omit to identify the task by name, or to update the task open/selected on screen ("this task").',
           },
           targetName: {
             type: 'string',
@@ -340,7 +340,6 @@ const CHAT_TOOLS: ToolSchema[] = [
               'Ids of tasks that must finish BEFORE this one starts (predecessors). Set these when the order matters — a re-baseline computed from real predecessors beats one invented from the titles.',
           },
         },
-        required: ['id'],
       },
     },
   },

@@ -148,5 +148,7 @@
   "presenceAway": "Fjarverandi",
   "presenceResolvedAtDesk": "Við tölvuna",
   "presenceResolvedNearby": "Í nágrenninu",
-  "presenceResolvedAway": "Fjarverandi"
+  "presenceResolvedAway": "Fjarverandi",
+  "currentTarget": "Atlas mun vinna með: {{label}}",
+  "currentTargetTooltip": "Fundið út frá atriðinu sem er opið eða valið. Atlas staðfestir viðfangið áður en nokkuð er breytt."
 }

@@ -1,5 +1,7 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useProjectVisibility } from '../store/useProjectVisibilityStore';
+import { useAtlasContextStore } from '../store/useAtlasContextStore';
+import { AtlasCurrentTargetChip } from '../components/ai/AtlasCurrentTargetChip';
 import { partitionByProjectVisibility } from '../lib/projectVisibility';
 import { ParkedProjectsNotice, useProjectOptionLabel } from '../components/project/ParkedProjectsNotice';
 import { useTranslation } from 'react-i18next';
@@ -188,6 +190,31 @@ export function Tasks() {
 
   const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
+
+  // Stage 2 — ground "this task" from the focused/selected task. CONTEXT only.
+  useEffect(() => {
+    if (!selectedTask) return;
+    useAtlasContextStore.getState().publishCurrentObject({
+      kind: 'task',
+      id: selectedTask.id,
+      projectId: selectedTask.projectId,
+      title: selectedTask.title,
+      source: 'open',
+    });
+  }, [selectedTask]);
+
+  useEffect(() => {
+    const selected = allTasks
+      .filter((t) => selectedTaskIds.has(t.id))
+      .map((t) => ({
+        kind: 'task' as const,
+        id: t.id,
+        projectId: t.projectId,
+        title: t.title,
+        source: 'selected' as const,
+      }));
+    useAtlasContextStore.getState().setSelectedObjects(selected);
+  }, [selectedTaskIds, allTasks]);
 
   // Phase grouping state — default ON, persisted
   const [groupByPhase, setGroupByPhase] = useState<boolean>(() => {
@@ -568,6 +595,10 @@ export function Tasks() {
     <main aria-label="Tasks page" ref={scrollContainerRef} className="flex gap-6">
     {/* ── LEFT COLUMN: board + filters ─────────────────────────────────── */}
     <div className="flex-1 min-w-0">
+      <AtlasCurrentTargetChip
+        projectId={projectFilter !== 'all' ? projectFilter : undefined}
+        kinds={['task']}
+      />
       <div className="mb-6 flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold mb-2">{t('tasks:pageTitle')}</h1>

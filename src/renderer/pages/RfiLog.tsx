@@ -1,4 +1,6 @@
 import { useProjectVisibility } from '../store/useProjectVisibilityStore';
+import { useAtlasContextStore } from '../store/useAtlasContextStore';
+import { AtlasCurrentTargetChip } from '../components/ai/AtlasCurrentTargetChip';
 import { partitionByProjectVisibility } from '../lib/projectVisibility';
 import { ParkedProjectsNotice, useProjectOptionLabel } from '../components/project/ParkedProjectsNotice';
 import { useState, useEffect, useCallback } from 'react';
@@ -695,6 +697,31 @@ export function RfiLog() {
     setSelectedIds(new Set());
   }, [projectFilter, statusFilter, priorityFilter, overdueOnly, search]);
 
+  // Stage 2 — ground "this RFI" from the open/selected row. CONTEXT only.
+  useEffect(() => {
+    if (!viewing) return;
+    useAtlasContextStore.getState().publishCurrentObject({
+      kind: 'rfi',
+      id: viewing.id,
+      projectId: viewing.projectId,
+      title: viewing.subject,
+      source: 'open',
+    });
+  }, [viewing]);
+
+  useEffect(() => {
+    const selected = rfis
+      .filter((r) => selectedIds.has(r.id))
+      .map((r) => ({
+        kind: 'rfi' as const,
+        id: r.id,
+        projectId: r.projectId,
+        title: r.subject,
+        source: 'selected' as const,
+      }));
+    useAtlasContextStore.getState().setSelectedObjects(selected);
+  }, [selectedIds, rfis]);
+
   const load = useCallback(async () => {
     try {
       const [rfiList, projList, missionList] = await Promise.all([
@@ -984,6 +1011,12 @@ export function RfiLog() {
 
   return (
     <div className="flex flex-col h-full">
+      <div className="px-6 pt-3">
+        <AtlasCurrentTargetChip
+          projectId={projectFilter !== 'all' ? projectFilter : undefined}
+          kinds={['rfi']}
+        />
+      </div>
       {/* Header */}
       <div className="flex items-center justify-between px-6 py-4 border-b shrink-0">
         <div className="flex items-center gap-3">

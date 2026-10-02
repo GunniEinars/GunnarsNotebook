@@ -104,7 +104,11 @@ describe('a Frozen project is readable but not manageable', () => {
     const res = await run('update_rfi', { id: 'RFI-004', status: 'answered' });
 
     expect(res.content).toContain('frozen');
-    expect(res.metadata).toEqual({ notApplied: true });
+    // Stage 2: a resolved-then-lifecycle-refused write now carries the structured
+    // target resolution as well as `notApplied`. The refusal semantics are
+    // unchanged; only the additive field is new.
+    expect(res.metadata).toMatchObject({ notApplied: true });
+    expect(res.metadata?.targetResolution).toMatchObject({ status: 'resolved', id: uuid(1) });
     expect(invoke.mock.calls.some(([c]) => c === 'rfi:update')).toBe(false);
   });
 
@@ -157,7 +161,9 @@ describe('the lifecycle is re-read at the moment of the write', () => {
     // beginning and trusts it — `projectAuthority.loadProject` reads the row
     // fresh, so a mid-turn freeze takes effect on the very next gate.
     projectRow.lifecycle = 'active';
-    expect((await run('update_rfi', { id: uuid(1), projectId: PROJECT, status: 'answered' })).metadata).toBeUndefined();
+    // Stage 2 attaches an additively structured `targetResolution` on success;
+    // what this asserts is that the write APPLIED (no `notApplied`).
+    expect((await run('update_rfi', { id: uuid(1), projectId: PROJECT, status: 'answered' })).metadata?.notApplied).toBeFalsy();
 
     // Second turn, project frozen in between.
     projectRow.lifecycle = 'frozen';
@@ -173,7 +179,7 @@ describe('the lifecycle is re-read at the moment of the write', () => {
 
     projectRow.lifecycle = 'active';
     const after = await run('update_rfi', { id: uuid(1), projectId: PROJECT, status: 'answered' });
-    expect(after.metadata).toBeUndefined();
+    expect(after.metadata?.notApplied).toBeFalsy();
     expect(after.content).toContain('RFI-004');
   });
 });

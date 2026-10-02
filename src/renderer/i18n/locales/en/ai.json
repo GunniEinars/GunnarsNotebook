@@ -148,5 +148,7 @@
   "presenceAway": "Away",
   "presenceResolvedAtDesk": "At desk",
   "presenceResolvedNearby": "Nearby",
-  "presenceResolvedAway": "Away"
+  "presenceResolvedAway": "Away",
+  "currentTarget": "Atlas will act on: {{label}}",
+  "currentTargetTooltip": "Resolved from the item you have open or selected. Atlas verifies the target before any change."
 }

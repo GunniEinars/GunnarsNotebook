@@ -4,6 +4,8 @@
  */
 
 import { useProjectVisibility } from '../store/useProjectVisibilityStore';
+import { useAtlasContextStore } from '../store/useAtlasContextStore';
+import { AtlasCurrentTargetChip } from '../components/ai/AtlasCurrentTargetChip';
 import { partitionByProjectVisibility } from '../lib/projectVisibility';
 import { ParkedProjectsNotice, useProjectOptionLabel } from '../components/project/ParkedProjectsNotice';
 import { useState, useEffect, useCallback } from 'react';
@@ -382,6 +384,35 @@ export function RiskRegister({ projectId }: Props) {
     setSelectedIds(new Set());
   }, [filterStatus, selectedProject]);
 
+  // Stage 2 — tell Atlas which Risk is open/selected so "this Risk" grounds
+  // deterministically. CONTEXT only: writes still resolve and gate. The last
+  // opened risk stays current for the page (a closed detail dialog is not a
+  // navigation), and `turnContext.scopeTurnContext` discards it if the user
+  // switches to another project.
+  useEffect(() => {
+    if (!viewing) return;
+    useAtlasContextStore.getState().publishCurrentObject({
+      kind: 'risk',
+      id: viewing.id,
+      projectId: viewing.projectId,
+      title: viewing.title,
+      source: 'open',
+    });
+  }, [viewing]);
+
+  useEffect(() => {
+    const selected = risks
+      .filter((r) => selectedIds.has(r.id))
+      .map((r) => ({
+        kind: 'risk' as const,
+        id: r.id,
+        projectId: r.projectId,
+        title: r.title,
+        source: 'selected' as const,
+      }));
+    useAtlasContextStore.getState().setSelectedObjects(selected);
+  }, [selectedIds, risks]);
+
   const handleSave = async (data: Partial<Risk>) => {
     try {
       if (editingRisk) {
@@ -511,6 +542,10 @@ export function RiskRegister({ projectId }: Props) {
 
   return (
     <div className="space-y-4">
+      <AtlasCurrentTargetChip
+        projectId={projectId || (selectedProject !== 'all' ? selectedProject : undefined)}
+        kinds={['risk']}
+      />
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">

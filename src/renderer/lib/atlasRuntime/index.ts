@@ -105,3 +105,33 @@ export type { VerifiedConfirmation } from './verifiedConfirmation';
 // register write / retrieval / intake, so they never choose a destination.
 export { routeCapability, renderCapabilityForPrompt, sectionRefIn, envelopeHintFor, hasAttachmentMention } from './capability';
 export type { CapabilityTarget, CapabilityDecision, SurfaceContext, ArtifactDirective } from './capability';
+
+// Stage 2 — the normalized per-turn current-object context and its deterministic
+// deixis resolver. CONTEXT, never authority: a grounded object is a HINT the
+// executor may use when the model names nothing, and every write still resolves
+// and gates through `targetResolution`/lifecycle/envelope.
+export {
+  buildTurnContext,
+  scopeTurnContext,
+  resolveTurnObject,
+  groundedObjects,
+  resolveSelectedEvidence,
+  renderTurnContextForPrompt,
+  describeTurnContext,
+  kindForRegisters,
+  isProjectEligible,
+  artifactToObjects,
+  EMPTY_RAW_TURN_CONTEXT,
+  REGISTER_KINDS,
+} from './turnContext';
+export type {
+  TurnEntityKind,
+  TurnObject,
+  TurnObjectSource,
+  TurnEvidence,
+  TurnContext,
+  RawTurnContextState,
+  ObjectResolution,
+  ObjectResolutionSource,
+  CurrentArtifactInput,
+} from './turnContext';

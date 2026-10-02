@@ -17,7 +17,7 @@ import {
   pickUpdateReference,
   resolveWriteTarget,
 } from './targetResolution';
-import type { ProjectScopeState } from './atlasRuntime';
+import type { ProjectScopeState, TurnEntityKind, TurnObject } from './atlasRuntime';
 import {
   isProjectContainerWrite,
   isProjectScopedTool,
@@ -1237,6 +1237,29 @@ async function extractArtifactActions(
  * composite and `resolveWriteTarget`'s substring tier matches either half.
  * Resolution stays strict: exactly one row, or refuse with the candidate list.
  */
+/**
+ * Stage 2 — the structured outcome of resolving a register target. Reaches the
+ * caller as `ToolResult.metadata.targetResolution` (Phase 9): the success/
+ * ambiguity/not-found status is no longer flattened to prose, so a future
+ * consumer — or the model, through the bounded result summary — can tell a
+ * missing row apart from an ambiguous one. Additive: prose stays exactly as it
+ * was, and `wasApplied()` still reads `metadata.notApplied`.
+ */
+export interface RegisterTargetResolution {
+  status: 'resolved' | 'ambiguous' | 'not_found';
+  kind?: TurnEntityKind;
+  id?: string;
+  projectId?: string;
+  /** How the row was found: the model named it, or app state grounded "this". */
+  resolutionSource: 'explicit' | 'current_object';
+  candidates?: Array<{ id: string; label: string }>;
+}
+
+/** Spread into a ToolResult metadata to carry the structured resolution. */
+function targetResolutionMeta(resolution: RegisterTargetResolution): Record<string, any> {
+  return { targetResolution: resolution };
+}
+
 async function resolveRegisterTarget(opts: {
   /** IPC channel that lists the register, e.g. 'rfi:list'. */
   channel: string;
@@ -1256,25 +1279,50 @@ async function resolveRegisterTarget(opts: {
    * legitimately meant in a different project than the one on screen. It can
    * only ever narrow a genuine tie, never manufacture a match that an
    * unscoped search would not have found.
+   *
+   * Its `groundedObjects` are the app's Stage-2 answer to "this Risk": used as
+   * a fallback reference ONLY when this call names no target at all.
    */
   context?: ExecutionContext;
+  /** Which groundable kind this register is, for the "this" fallback. */
+  kind?: TurnEntityKind;
 }): Promise<
-  | { ok: true; id: string; row: any; usedTitleAsLookup: boolean }
-  | { ok: false; message: string }
+  | { ok: true; id: string; row: any; usedTitleAsLookup: boolean; resolution: RegisterTargetResolution }
+  | { ok: false; message: string; resolution: RegisterTargetResolution }
 > {
-  const { channel, entityLabel, args, lookupKeys = [], labelOf, context } = opts;
+  const { channel, entityLabel, args, lookupKeys = [], labelOf, context, kind } = opts;
 
   // `title` is the subtle one: with an id it is a rename, without one it is how
   // the caller named the row. pickUpdateReference flags that so the caller drops
   // it from the payload — applying a lookup title as a rename is what corrupted
   // the row in the original incident.
   const explicitAlias = lookupKeys.map((k) => args[k]).find((v) => typeof v === 'string' && v.trim());
-  const { reference, usedTitleAsLookup } = pickUpdateReference({
+  const picked = pickUpdateReference({
     id: args.id ?? args[`${entityLabel.toLowerCase()}Id`],
     targetName: args.targetName ?? explicitAlias,
     title: args.title,
     name: args.name,
   });
+  let { reference } = picked;
+  const { usedTitleAsLookup } = picked;
+
+  // ── "this Risk" / "þetta" — the application grounds the target ────────────
+  //
+  // The model named NOTHING. If app state deterministically established an
+  // object of this kind (an open row, a single selected row), use ITS canonical
+  // id as the reference. This is application state, never model output, and it
+  // is still resolved against the live rows below — a deleted/stale object
+  // resolves to not-found and refuses, exactly like any other missing id. A
+  // model-supplied id or name always wins (the branch above), so this can never
+  // substitute a different row for the one the model named.
+  let resolutionSource: 'explicit' | 'current_object' = 'explicit';
+  if (!reference && kind) {
+    const grounded = context?.groundedObjects?.find((g) => g.kind === kind);
+    if (grounded?.id) {
+      reference = grounded.id;
+      resolutionSource = 'current_object';
+    }
+  }
 
   const projectRef = (args.projectId as string | undefined) || undefined;
   const rows =
@@ -1297,7 +1345,21 @@ async function resolveRegisterTarget(opts: {
     }
   }
 
-  if (target.kind !== 'resolved') return { ok: false, message: target.message };
+  if (target.kind !== 'resolved') {
+    const resolution: RegisterTargetResolution =
+      target.kind === 'ambiguous'
+        ? {
+            status: 'ambiguous',
+            kind,
+            resolutionSource,
+            candidates: (target.candidates as any[]).slice(0, 25).map((c) => ({
+              id: c.id,
+              label: labelOf(c),
+            })),
+          }
+        : { status: 'not_found', kind, resolutionSource };
+    return { ok: false, message: target.message, resolution };
+  }
 
   // The row names its project, and the call's own arguments may not have — an
   // `update_rfi` addressed purely by subject carries no `projectId` at all. The
@@ -1310,7 +1372,17 @@ async function resolveRegisterTarget(opts: {
     console.log(
       `[ToolExecutor] BLOCKED update_${entityLabel.toLowerCase()} on ${target.entity.id}: project lifecycle is ${lifecycleBlock.reason}`
     );
-    return { ok: false, message: lifecycleBlock.content };
+    return {
+      ok: false,
+      message: lifecycleBlock.content,
+      resolution: {
+        status: 'resolved',
+        kind,
+        id: target.entity.id,
+        projectId: target.entity.projectId,
+        resolutionSource,
+      },
+    };
   }
 
   // ── The user named ONE row; this write must land on it ──────────────────
@@ -1335,6 +1407,13 @@ async function resolveRegisterTarget(opts: {
         message:
           `The request named "${named}", but this call resolves to "${labelOf(target.entity)}". ` +
           'Nothing was changed. Tell me which row you mean — or name the row exactly as the request did.',
+        resolution: {
+          status: 'resolved',
+          kind,
+          id: target.entity.id,
+          projectId: target.entity.projectId,
+          resolutionSource,
+        },
       };
     }
 
@@ -1358,16 +1437,42 @@ async function resolveRegisterTarget(opts: {
             message:
               `"${named}" exists in ${sameReference.length} projects, and this call pointed at one the request did not name. ` +
               'Nothing was changed. Name the project, or open it first.',
+            resolution: {
+              status: 'ambiguous',
+              kind,
+              resolutionSource,
+              candidates: sameReference.slice(0, 25).map((row: any) => ({
+                id: row.id,
+                label: labelOf(row),
+              })),
+            },
           };
         }
       }
     }
   }
 
+  if (resolutionSource === 'current_object') {
+    console.log(
+      `[ToolExecutor] update_${entityLabel.toLowerCase().replace(/\s+/g, '_')} → resolved "this ${kind}" from application state (${target.entity.id})`
+    );
+  }
   console.log(
     `[ToolExecutor] update_${entityLabel.toLowerCase().replace(/\s+/g, '_')} → "${labelOf(target.entity)}" (${target.entity.id}) via ${target.matchedOn}`
   );
-  return { ok: true, id: target.entity.id, row: target.entity, usedTitleAsLookup };
+  return {
+    ok: true,
+    id: target.entity.id,
+    row: target.entity,
+    usedTitleAsLookup,
+    resolution: {
+      status: 'resolved',
+      kind,
+      id: target.entity.id,
+      projectId: target.entity.projectId,
+      resolutionSource,
+    },
+  };
 }
 
 /**
@@ -2190,6 +2295,18 @@ export interface ExecutionContext {
    * preserve all the way to the write boundary.
    */
   projectScope?: ProjectScopeState;
+  /**
+   * Stage 2 — the objects the app deterministically grounded for "this" /
+   * "þetta", at most one per kind, assembled by `atlasRuntime/turnContext.ts`
+   * from application state (an open row, a single selected row, the open Work
+   * Product) and already filtered to the active project. CONTEXT, never
+   * authority: a register update uses it ONLY as a fallback reference when the
+   * call names NO target at all, and the row is still re-resolved against live
+   * data, lifecycle-gated and envelope-gated as always. A model-supplied id or
+   * name always wins over this, so it can never substitute a different row for
+   * the one the model named.
+   */
+  groundedObjects?: TurnObject[];
   /**
    * What this turn is allowed to change, derived by the interactive chat turn
    * from the user's own message (`deriveTurnMutationPolicy`). Absent everywhere
@@ -3343,6 +3460,7 @@ export class ToolExecutor {
           // eslint-disable-next-line prefer-const
           let { id: taskId, targetName, _needsTaskLookup, ...taskData } = toolCall.args;
           let titleBeforeWrite: string | undefined;
+          let taskResolution: RegisterTargetResolution | undefined;
 
           // Resolve which row this writes to. Previously, an unresolvable
           // reference fell back to "the most recently updated task" — so a batch
@@ -3350,11 +3468,25 @@ export class ToolExecutor {
           // making that row the most recent) while reporting success under the
           // requested names. Writes now resolve positively or refuse.
           {
-            const { reference, usedTitleAsLookup } = pickUpdateReference({
+            const picked = pickUpdateReference({
               id: taskId,
               targetName,
               title: taskData.title,
             });
+            let { reference } = picked;
+            const { usedTitleAsLookup } = picked;
+
+            // Stage 2 — "update this task" with no target named: use the object
+            // the app grounded from application state (an open/selected task).
+            // Resolved against the live rows below, so a deleted task refuses.
+            let taskResolutionSource: 'explicit' | 'current_object' = 'explicit';
+            if (!reference) {
+              const grounded = context?.groundedObjects?.find((g) => g.kind === 'task');
+              if (grounded?.id) {
+                reference = grounded.id;
+                taskResolutionSource = 'current_object';
+              }
+            }
 
             // A title used to FIND the row must not also be applied as a rename.
             if (usedTitleAsLookup) delete taskData.title;
@@ -3402,9 +3534,31 @@ export class ToolExecutor {
               }
             }
             if (target.kind !== 'resolved') {
-              return { content: target.message, metadata: { notApplied: true } };
+              taskResolution =
+                target.kind === 'ambiguous'
+                  ? {
+                      status: 'ambiguous',
+                      kind: 'task',
+                      resolutionSource: taskResolutionSource,
+                      candidates: target.candidates.slice(0, 25).map((t: any) => ({
+                        id: t.id,
+                        label: t.title,
+                      })),
+                    }
+                  : { status: 'not_found', kind: 'task', resolutionSource: taskResolutionSource };
+              return {
+                content: target.message,
+                metadata: { notApplied: true, ...targetResolutionMeta(taskResolution) },
+              };
             }
             taskId = target.entity.id;
+            taskResolution = {
+              status: 'resolved',
+              kind: 'task',
+              id: taskId,
+              projectId: (target.entity as any).projectId,
+              resolutionSource: taskResolutionSource,
+            };
             titleBeforeWrite = (target.entity as any).title;
             console.log(
               `[ToolExecutor] update_task → "${(target.entity as any).title}" (${taskId}) via ${target.matchedOn}`
@@ -3435,7 +3589,13 @@ export class ToolExecutor {
           const taskDiff = diffUpdate(prevTaskState, taskData, titleBeforeWrite || (prevTaskState as any)?.title || 'task');
           if (taskDiff.isNoOp) {
             console.log(`[ToolExecutor] update_task → no-op on ${taskId}: ${taskDiff.message}`);
-            return { content: taskDiff.message, metadata: { notApplied: true } };
+            return {
+              content: taskDiff.message,
+              metadata: {
+                notApplied: true,
+                ...(taskResolution ? targetResolutionMeta(taskResolution) : {}),
+              },
+            };
           }
 
           result = await tauriAdapter.invoke<any>('task:update', { id: taskId, data: taskData });
@@ -3474,6 +3634,7 @@ export class ToolExecutor {
           return {
             content: `Updated "${result.title}"${taskUpdates.length > 0 ? ` — ${taskUpdates.join(', ')}` : ''}.`,
             previousState: prevTaskState,
+            metadata: taskResolution ? targetResolutionMeta(taskResolution) : undefined,
           };
         }
 
@@ -6833,8 +6994,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             lookupKeys: ['rfiNo', 'rfiNumber', 'subject'],
             labelOf: (r) => registerLabel(r.rfiNo ?? r.rfiNumber, r.subject),
             context,
+            kind: 'rfi',
           });
-          if (!rfiTarget.ok) return { content: rfiTarget.message, metadata: { notApplied: true } };
+          if (!rfiTarget.ok)
+            return {
+              content: rfiTarget.message,
+              metadata: { notApplied: true, ...targetResolutionMeta(rfiTarget.resolution) },
+            };
           const rfiId = rfiTarget.id;
           const updates: Record<string, any> = {};
           // Resolve or REFUSE — never coerce. The module's tolerant
@@ -6886,7 +7052,11 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // nothing and stops a pointless write, a spurious data-changed event
           // and a false success in the action log.
           const noop = diffUpdate(rfiTarget.row, updates, registerLabel(rfiTarget.row?.rfiNo ?? rfiTarget.row?.rfiNumber, rfiTarget.row?.subject));
-          if (noop.isNoOp) return { content: noop.message, metadata: { notApplied: true } };
+          if (noop.isNoOp)
+            return {
+              content: noop.message,
+              metadata: { notApplied: true, ...targetResolutionMeta(rfiTarget.resolution) },
+            };
           const rfiRes = await tauriAdapter.invoke<any>('rfi:update', { id: rfiId, data: updates });
           emitDataChanged(
             { type: 'rfi', action: 'update', id: rfiId, projectId: (rfiRes?.projectId as string) ?? (rfiTarget.row?.projectId as string) },
@@ -6901,7 +7071,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (rfiResponse) parts.push('response added');
           // Read back the row that was written, never the request.
           const rfiName = registerLabel(rfiRes?.rfiNo ?? rfiRes?.rfiNumber, rfiRes?.subject);
-          return { content: `Updated RFI ${rfiName}${parts.length ? ` (${parts.join(', ')})` : ''}.` };
+          return {
+            content: `Updated RFI ${rfiName}${parts.length ? ` (${parts.join(', ')})` : ''}.`,
+            metadata: targetResolutionMeta(rfiTarget.resolution),
+          };
         }
 
         case 'delete_rfi': {
@@ -6986,8 +7159,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             lookupKeys: ['coNumber', 'coNo'],
             labelOf: (c) => registerLabel(c.coNumber, c.title),
             context,
+            kind: 'changeOrder',
           });
-          if (!coTarget.ok) return { content: coTarget.message, metadata: { notApplied: true } };
+          if (!coTarget.ok)
+            return {
+              content: coTarget.message,
+              metadata: { notApplied: true, ...targetResolutionMeta(coTarget.resolution) },
+            };
           const coId = coTarget.id;
           const updates: Record<string, any> = {};
           // Normalise before the diff. The schema used to advertise `cancelled`,
@@ -7015,6 +7193,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             content: `Updated change order ${registerLabel(coRes?.coNumber, coRes?.title)}${
               coUpdStatus ? ` → ${coRes?.status ?? coUpdStatus}` : ''
             }.`,
+            metadata: targetResolutionMeta(coTarget.resolution),
           };
         }
 
@@ -7056,8 +7235,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             args: { ...a, id: a.id ?? a.risk_id ?? a.riskId },
             labelOf: (r) => (typeof r.title === 'string' && r.title.trim() ? r.title : '(untitled)'),
             context,
+            kind: 'risk',
           });
-          if (!riskTarget.ok) return { content: riskTarget.message, metadata: { notApplied: true } };
+          if (!riskTarget.ok)
+            return {
+              content: riskTarget.message,
+              metadata: { notApplied: true, ...targetResolutionMeta(riskTarget.resolution) },
+            };
           const rId = riskTarget.id;
           const { status: rSt, mitigation: rMit, likelihood: rLh, impact: rIm } = a;
           const updates: Record<string, any> = {};
@@ -7082,7 +7266,11 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // nothing and stops a pointless write, a spurious data-changed event
           // and a false success in the action log.
           const noop = diffUpdate(riskTarget.row, updates, String(riskTarget.row?.title ?? 'risk'));
-          if (noop.isNoOp) return { content: noop.message, metadata: { notApplied: true } };
+          if (noop.isNoOp)
+            return {
+              content: noop.message,
+              metadata: { notApplied: true, ...targetResolutionMeta(riskTarget.resolution) },
+            };
           const riskRes = await tauriAdapter.invoke<any>('risk:update', { id: rId, data: updates });
             emitDataChanged(
               { type: 'risk', action: 'update', id: rId, projectId: (riskRes?.projectId as string) ?? (riskTarget.row?.projectId as string) },
@@ -7094,6 +7282,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               `Updated risk "${riskRes?.title ?? riskTarget.row.title}"` +
               `${rSt ? ` → ${riskRes?.status ?? rSt}` : ''}` +
               `${riskScore != null ? ` (score ${riskScore}/25)` : ''}.`,
+            metadata: targetResolutionMeta(riskTarget.resolution),
           };
         }
 
@@ -8378,8 +8567,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             lookupKeys: ['submittalNumber', 'submittalNo'],
             labelOf: (s) => registerLabel(s.submittalNumber, s.title),
             context,
+            kind: 'submittal',
           });
-          if (!subTarget.ok) return { content: subTarget.message, metadata: { notApplied: true } };
+          if (!subTarget.ok)
+            return {
+              content: subTarget.message,
+              metadata: { notApplied: true, ...targetResolutionMeta(subTarget.resolution) },
+            };
           const upSubId = subTarget.id;
           const upSubData: Record<string, any> = {};
           // The schema advertised `resubmit`; the register renders
@@ -8570,8 +8764,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             labelOf: (i) =>
               `${i.providerLabel ?? '?'}→${i.consumerLabel ?? '?'} ${i.title ?? ''}`.trim(),
             context,
+            kind: 'coordination',
           });
-          if (!ifTarget.ok) return { content: ifTarget.message, metadata: { notApplied: true } };
+          if (!ifTarget.ok)
+            return {
+              content: ifTarget.message,
+              metadata: { notApplied: true, ...targetResolutionMeta(ifTarget.resolution) },
+            };
           const uiId = ifTarget.id;
           const uiData: Record<string, any> = {};
           if (uiStatus !== undefined) uiData.status = uiStatus;
@@ -8806,8 +9005,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             lookupKeys: ['refNo', 'transmittalNo'],
             labelOf: (t) => registerLabel(t.refNo, t.title),
             context,
+            kind: 'transmittal',
           });
-          if (!txTarget.ok) return { content: txTarget.message, metadata: { notApplied: true } };
+          if (!txTarget.ok)
+            return {
+              content: txTarget.message,
+              metadata: { notApplied: true, ...targetResolutionMeta(txTarget.resolution) },
+            };
           const txId = txTarget.id;
           const updates: Record<string, any> = {};
           // `superseded` and `cancelled` were unreachable to Atlas until the
