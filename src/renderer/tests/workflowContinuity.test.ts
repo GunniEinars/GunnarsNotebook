@@ -296,6 +296,12 @@ describe('continuityTurn — decisions', () => {
     expect(d.instruction).toContain('NO writes');
   });
 
+  it('never applies on a persistence prohibition — "create them but don\'t save them"', () => {
+    const { state } = withRfis();
+    expect(decide("Create the first two but don't save them.", state).mode).toBe('none');
+    expect(decide('Stofnaðu fyrstu tvö en vistaðu þau ekki.', state).mode).toBe('none');
+  });
+
   it('dismisses "forget the second item" without deleting anything canonical', () => {
     const { state } = withRfis();
     const d = decide('Forget the second item of the proposal.', state);
