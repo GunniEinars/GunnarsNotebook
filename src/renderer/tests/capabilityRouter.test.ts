@@ -307,7 +307,11 @@ describe('the deterministic fast path cannot hijack a work product', () => {
   it('the controller gates the CRUD path on the capability', () => {
     const src = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'agentController.ts'), 'utf8');
     expect(src).toContain('const capabilityNeedsModel');
-    expect(src).toContain('const directCRUD = capabilityNeedsModel ? null : checkDirectCRUD(message);');
+    // The regex CRUD fast path only ever creates a canonical row, so it must be
+    // skipped for a document WRITE and for a PROPOSAL turn (Stage 3) — a
+    // proposal's content can only come from the model.
+    expect(src).toContain("capability.target === 'propose_canonical_records'");
+    expect(src).toContain('checkDirectCRUD(message)');
     // And the router must be consulted with the surface, so an OPEN artifact is
     // what makes "add a column" an edit rather than a create.
     expect(src).toContain('surfaceArtifactId');
