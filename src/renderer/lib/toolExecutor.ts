@@ -2648,10 +2648,15 @@ export class ToolExecutor {
     // Stage 3 — the proposal coordinator carries no register of its own, so the
     // register-shaped envelope cannot judge it; the nested create calls it makes
     // are each enveloped and gated individually. A NO-WRITE fence is the one
-    // thing that must still apply to the coordinator itself.
+    // thing that must still apply to the coordinator itself — and so is a
+    // PROPOSAL-only turn ("leggðu til þrjú RFI"), which must not be able to
+    // apply a proposal set the same turn. The genuine apply turn carries neither
+    // fence, so the exemption is unchanged for it.
     if (
       context?.writeEnvelope &&
-      (toolCall.name !== 'apply_workflow_proposals' || context.writeEnvelope.noWrite)
+      (toolCall.name !== 'apply_workflow_proposals' ||
+        context.writeEnvelope.noWrite ||
+        context.writeEnvelope.proposalOnly)
     ) {
       const authority = checkWriteAuthority(
         toolCall.name,

@@ -127,6 +127,29 @@ export interface TurnIntent {
    * exactly the write the user had forbidden.
    */
   noWrite: boolean;
+  /**
+   * The user asked for PROPOSALS — records to consider creating — rather than
+   * for canonical records to be created. "Leggðu til þrjú RFI" / "Suggest three
+   * RFIs" / "Draft an RFI" is a request for a structured PROPOSAL SET, not a
+   * write.
+   *
+   * This is the deterministic distinction the Stage-3 release was blocked on:
+   * proposal language fell through to an unclassifiable turn whose write
+   * envelope was UNRESTRICTED, so a model asked to suggest RFIs could call
+   * `create_rfi` and the app authorised it. Proposal language must never itself
+   * authorise canonical creation; the application decides the difference, and
+   * `propose_canonical_records` becomes the only way to satisfy the turn.
+   *
+   * Deliberately narrow: an explicit proposal verb ("suggest", "propose",
+   * "recommend", "draft", "leggðu til") AND a canonical register (rfi, risk,
+   * task, deliverable, submittal, transmittal, change order). A durable work
+   * product ("draft an execution plan") keeps its artifact route — the artifact
+   * register excludes it — and an analytical mention ("what RFIs might be
+   * needed?") is not a proposal.
+   */
+  proposal: boolean;
+  /** The canonical register to propose for, when the language settled one. */
+  proposalRegister?: string;
 }
 
 // ── Register vocabulary ──────────────────────────────────────────────────────
@@ -931,6 +954,116 @@ export function isReviewOnlyTurn(message: string): boolean {
   return ANALYSIS_REQUEST_PATTERNS.some((p) => p.test(text));
 }
 
+// ── Proposal language — propose, do not create ───────────────────────────────
+//
+// The Stage-3 release blocker: "Leggðu til þrjú RFI" (suggest three RFIs) is a
+// PROPOSAL. Before this, the classifier had no proposal concept, the turn fell
+// through to `converse` with an UNRESTRICTED write envelope, and the real model
+// called `create_rfi` ×3 — the writes were refused only because the model had
+// picked a frozen project. Proposal language must never itself authorise
+// canonical creation.
+//
+// Bounded and bilingual, in the same style as every other vocabulary here: an
+// explicit proposal verb plus a canonical register. Deliberately NOT a parser,
+// and deliberately not fired by an analytical mention ("what RFIs might be
+// needed?") — that stays an answer.
+
+/**
+ * The canonical registers `propose_canonical_records` can propose for. A durable
+ * work product is NOT here: "draft an execution plan" is an artifact create, and
+ * the artifact register excludes it (see `classifyTurn`).
+ */
+const PROPOSAL_REGISTER_BY_ID: ReadonlyMap<RegisterId, string> = new Map<RegisterId, string>([
+  ['rfi', 'rfi'],
+  ['risk', 'risk'],
+  ['task', 'task'],
+  ['deliverable', 'deliverable'],
+  ['submittal', 'submittal'],
+  ['transmittal', 'transmittal'],
+  ['changeOrder', 'change_order'],
+]);
+
+/**
+ * The proposal verbs. English requires an imperative / request shape for
+ * `draft` (sentence start, a polite opener or an infinitive) so a statement
+ * ("the draft RFI needs review") is not read as a request; Icelandic matches
+ * the phrasings a PM actually types ("leggðu til", "gerðu tillögu að",
+ * "útbúðu drög að").
+ */
+const PROPOSAL_PATTERNS: RegExp[] = [
+  // English — the unambiguous verbs.
+  /\b(?:suggest|suggests|suggesting|suggested|propose|proposes|proposing|proposed|recommend|recommends|recommending|recommended)\b/i,
+  // "prepare a draft (RFI)".
+  /\bprepares?\s+(?:a\s+|an\s+|the\s+|some\s+)?drafts?\b/i,
+  // "draft an RFI" only as a request: sentence start, a polite opener, or the
+  // infinitive after "to". "The draft RFI …" is a statement and never matches.
+  /(?:^|[.!?]\s*|\b(?:please|can|could|would|will|to|help\s+me)\s+)(?:you\s+)?drafts?\b/i,
+  // "show me possible …" / "give me three possible …".
+  /\bshows?\s+me\s+(?:some\s+|\d+\s+|two\s+|three\s+|several\s+)?(?:possible|potential|candidate)\b/i,
+  /\bgives?\s+me\s+(?:some\s+|\d+\s+|two\s+|three\s+|several\s+)?(?:possible|potential|candidate)\b/i,
+  // Icelandic — "leggðu til" and its inflections.
+  /(?<!\p{L})legg(?:ðu|ja|ur|jum|i)\s+(?:fram\s+)?til(?!\p{L})/iu,
+  // "gerðu tillögu (að …)" / "tillaga að …".
+  /(?<!\p{L})gerðu\s+(?:\p{L}+\s+){0,3}?till(?:ögu|ögur|agna)(?!\p{L})/iu,
+  /(?<!\p{L})till(?:aga|ögu)\s+að(?!\p{L})/iu,
+  // "gerðu drög að …" / "útbúðu drög að …" / "drög að …".
+  /(?<!\p{L})(?:gerðu|útbúðu|skrifaðu|semdu|búðu)\s+(?:\p{L}+\s+){0,3}?drög(?!\p{L})/iu,
+  /(?<!\p{L})drög\s+að(?!\p{L})/iu,
+  // "sýndu mér möguleg …".
+  /(?<!\p{L})sýndu\s+mér\s+(?:\p{L}+\s+){0,3}?möguleg\p{L}*/iu,
+];
+
+/** Clause/sentence boundaries for the per-clause proposal test. */
+const PROPOSAL_CLAUSE_SPLIT = /[.;!?\n—–]+|(?<!\p{L})(?:og|en|síðan|svo|and|but|then)(?!\p{L})/giu;
+
+/** The registers a single clause names. */
+function registersInText(text: string): Set<RegisterId> {
+  const out = new Set<RegisterId>();
+  for (const spec of REGISTERS) {
+    if (spec.patterns.some((p) => p.test(text))) out.add(spec.id);
+  }
+  return out;
+}
+
+/**
+ * Decide "is this a PROPOSAL request", and for which register — the ONE place
+ * the question is answered.
+ *
+ * Deliberately CLAUSE-SCOPED: a proposal verb and a canonical register must sit
+ * in the SAME clause. A long document request routinely contains the word
+ * "recommended" in a heading and the word "task" elsewhere, and a whole-message
+ * test read the real 6,199-char V01 survey request ("Recommended Additional
+ * Information", "task") as "propose a task". The clause rule keeps an explicit
+ * proposal verb attached to the register it is about, which is the bounded
+ * semantics Stage 1 asks for.
+ */
+export function detectProposal(message: string): { proposal: boolean; register?: string } {
+  const text = ownWords(String(message ?? ''));
+  if (!text) return { proposal: false };
+  for (const clause of text.split(PROPOSAL_CLAUSE_SPLIT)) {
+    if (!clause.trim()) continue;
+    if (!PROPOSAL_PATTERNS.some((p) => p.test(clause))) continue;
+    const register = proposalRegisterFor(registersInText(clause));
+    if (register) return { proposal: true, register };
+  }
+  return { proposal: false };
+}
+
+/**
+ * The register a proposal turn should propose for: the canonical registers the
+ * message names, mapped to the proposal-set vocabulary, in REGISTERS order.
+ * `undefined` when the message names none (then it is not a proposal turn).
+ */
+export function proposalRegisterFor(registers: Iterable<RegisterId>): string | undefined {
+  const named = new Set(registers);
+  for (const spec of REGISTERS) {
+    if (!named.has(spec.id)) continue;
+    const key = PROPOSAL_REGISTER_BY_ID.get(spec.id);
+    if (key) return key;
+  }
+  return undefined;
+}
+
 export function classifyTurn(message: string): TurnIntent {
   const text = String(message ?? '').trim();
   const registers = new Set<RegisterId>();
@@ -998,6 +1131,22 @@ export function classifyTurn(message: string): TurnIntent {
     // Two or more registers in one sentence is cross-register work by definition.
     registers.size >= 2;
 
+  // ── Proposal, not canonical creation ──────────────────────────────────────
+  //
+  // An explicit proposal verb AND a canonical register in the SAME clause, on
+  // the user's own words (see `detectProposal`). Excluded when the message names
+  // a durable WORK PRODUCT (the artifact register owns "draft an execution
+  // plan"), when it asks about the past ("did you suggest …"), and when it asks
+  // for ADVICE rather than action ("should we propose …"). `proposalRegister` is
+  // the register the language settled, carried so the model is told which one to
+  // propose for.
+  const proposalDecision =
+    !registers.has('artifact') && !isPastActionQuestion(text) && !isInterrogativeNoWrite(text)
+      ? detectProposal(ownText)
+      : { proposal: false as const };
+  const proposal = proposalDecision.proposal;
+  const proposalRegister = proposal ? proposalDecision.register : undefined;
+
   return {
     registers,
     verb,
@@ -1012,5 +1161,7 @@ export function classifyTurn(message: string): TurnIntent {
     // The application's own verdict that this message asks for no change — the
     // one deterministic authority every write surface reads.
     noWrite,
+    proposal,
+    ...(proposalRegister ? { proposalRegister } : {}),
   };
 }

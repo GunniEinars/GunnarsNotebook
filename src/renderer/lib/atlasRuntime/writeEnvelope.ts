@@ -88,6 +88,15 @@ export interface WriteAuthorityEnvelope {
    */
   noWrite?: boolean;
   /**
+   * Stage 3 — the request asks for PROPOSALS ("leggðu til þrjú RFI" / "suggest
+   * three RFIs"), not for records to be created. Like `noWrite`, enforced before
+   * every other rule including `unrestricted`: a proposal turn authorises ZERO
+   * canonical writes, so a model that emits `create_rfi` anyway is refused. The
+   * proposal tool itself (`propose_canonical_records`) is a READ and is not
+   * judged here; only a LATER, explicit create instruction authorises rows.
+   */
+  proposalOnly?: boolean;
+  /**
    * A DOCUMENT turn (3.69.1): the document operations the request asked for.
    * Present only then; an artifact write outside it is refused, and the
    * name-allowance does not apply (material pasted into the turn is not the
@@ -125,6 +134,12 @@ export interface EnvelopeCapabilityHint {
    * of the envelope would be unrestricted), guaranteeing zero writes.
    */
   multiDocument?: boolean;
+  /**
+   * Stage 3 — the router settled a PROPOSAL turn. Enforced even when the rest of
+   * the envelope would be unrestricted, exactly like `multiDocument`: the turn
+   * authorises zero canonical writes.
+   */
+  proposalOnly?: boolean;
 }
 
 const BULK_PATTERNS: RegExp[] = [
@@ -204,6 +219,11 @@ export function deriveWriteEnvelope(
   // prohibition: a negated request that named no register would otherwise be
   // `unrestricted` and authorise the write it forbade.
   if (intent.noWrite) envelope.noWrite = true;
+  // Stage 3 — a proposal turn authorises ZERO canonical writes, and the
+  // prohibition survives every widening rule for the same reason `noWrite`
+  // does: the turn names a register but no write verb, so the core would make
+  // it `unrestricted` and authorise exactly the create the user did not ask for.
+  if (hint.proposalOnly) envelope.proposalOnly = true;
   if (hint.multiDocument) {
     const forbidden = envelope.forbidden ?? new Set<RegisterId>();
     forbidden.add('artifact');
@@ -463,6 +483,19 @@ export function checkWriteAuthority(
       allowed: false,
       rule: 'prohibited',
       reason: 'the request explicitly asked for no change',
+    };
+  }
+
+  // Stage 3 — a proposal turn authorises zero canonical writes. Refused before
+  // `unrestricted`, for the same reason as `noWrite`: "Leggðu til þrjú RFI"
+  // names a register but no write verb, so the core envelope is unrestricted and
+  // would otherwise authorise the `create_rfi` the live model chose. The
+  // proposal set is recorded by `propose_canonical_records`, which is a read.
+  if (envelope.proposalOnly) {
+    return {
+      allowed: false,
+      rule: 'prohibited',
+      reason: 'the request asked for proposals to consider, not for records to be created',
     };
   }
 

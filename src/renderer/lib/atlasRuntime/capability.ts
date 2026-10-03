@@ -50,6 +50,7 @@ export type CapabilityTarget =
   | 'publish_artifact'
   | 'create_canonical_records'
   | 'update_canonical_records'
+  | 'propose_canonical_records'
   | 'search_project_knowledge'
   | 'ask_clarification';
 
@@ -160,6 +161,13 @@ export interface CapabilityDecision {
    * so the model asks the application for the file.
    */
   mentionsAttachment?: boolean;
+  /**
+   * Stage 3 — a PROPOSAL turn ("leggðu til þrjú RFI" / "suggest three RFIs").
+   * The one register the language settled for the proposal set, so the model is
+   * told which to propose for. A proposal set authorises NO canonical write; see
+   * `envelopeHintFor` and `writeEnvelope.proposalOnly`.
+   */
+  proposalRegister?: string;
 }
 
 /** An operation on an authored document. */
@@ -937,6 +945,25 @@ function routeCapabilityCore(
     return decision('answer_in_chat', 'high', 'the user asked whether something already happened');
   }
 
+  // ── A proposal, not a canonical create (Stage 3) ────────────────────────
+  //
+  // "Leggðu til þrjú RFI" / "Suggest three RFIs" is a request for a structured
+  // PROPOSAL SET, not for rows to be created. Checked BEFORE the no-write and
+  // canonical branches because proposal language can carry either: "leggðu til
+  // … en ekki stofna þau" is a no-write turn that must still produce the set,
+  // and a mixed "suggest three and create the first" must not let the "create"
+  // convert the whole turn into unconstrained canonical creation. The turn gets
+  // the proposal capability and a `proposalOnly` envelope that refuses every
+  // canonical write; only a later, explicit create instruction authorises rows.
+  if (intent.proposal) {
+    return decision(
+      'propose_canonical_records',
+      'high',
+      'the user asked for proposals to consider, not for records to be created',
+      { proposalRegister: intent.proposalRegister }
+    );
+  }
+
   // ── A prohibition or an advisory question authorises NOTHING ────────────
   //
   // The canonical-write path used to trust `intent.verb`/`writeKind`, which
@@ -1268,6 +1295,30 @@ export function renderCapabilityForPrompt(
         '{sourceType:"source", sourceId, caption?, viewLabel?} — only with a sourceId you were shown.'
       : '';
   switch (decision.target) {
+    case 'propose_canonical_records': {
+      // Stage 3 — the user asked to SUGGEST records, not to create them. The
+      // application has already decided that, narrowed the tool set to the
+      // proposal tool, and handed the turn a `proposalOnly` envelope that
+      // refuses every canonical write. The model's only job here is the
+      // CONTENT of the proposal, emitted through the one proposal tool.
+      const reg = decision.proposalRegister;
+      lines.push(
+        reg
+          ? `This request asks for PROPOSALS for the "${reg}" register — records the user can review and then accept.`
+          : 'This request asks for PROPOSALS — records the user can review and then accept.',
+        'Emit ONE action block that calls `propose_canonical_records` with the proposed items.',
+        reg
+          ? `Set "register" to "${reg}" — the application decided the register from the request; do not propose a different one.`
+          : 'Set "register" to the register the user named.',
+        'Pass the proposed records as "items", each an object of the arguments that register\'s create tool takes',
+        '(for an RFI: subject, question, sentTo; for a risk or task: title, description/priority as relevant).',
+        'This is a PROPOSAL ONLY: do NOT call any create_* tool, do NOT claim anything was created, and do NOT say you saved anything. ' +
+          'The application records the proposal set with its own ids; the user accepts it later with "create the first two" or "create them".',
+        'These are DRAFTS the user reviews before anything is created: propose the records the request and the project context support, ' +
+          'keep each item short, and mark any uncertainty in the wording rather than presenting a guess as established fact.'
+      );
+      break;
+    }
     case 'create_artifact': {
       // 3.79.2 — the app DECIDED the artifact type; the model is told it. Live,
       // Gemini wrote freehand values ("survey", "document") for the same request
@@ -1386,6 +1437,11 @@ export function envelopeHintFor(decision: CapabilityDecision): EnvelopeCapabilit
       : {}),
     // 3.79.6 — a multi-document request authorises ZERO artifact writes.
     multiDocument: decision.multiDocument === true,
+    // Stage 3 — a PROPOSAL turn authorises ZERO canonical writes. The proposal
+    // tool is a read (it records conversation-scoped continuity, not a project
+    // row), so this forbids every `create_*`/`update_*` the model might emit,
+    // including the `create_rfi` it chose live.
+    proposalOnly: decision.target === 'propose_canonical_records',
     artifact:
       decision.durableWorkProduct ||
       decision.target === 'create_artifact' ||

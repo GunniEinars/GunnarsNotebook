@@ -1403,7 +1403,13 @@ export class AgentController {
     // Product Artifact" was answered with "✓ Analysis complete — results shown
     // in results panel." and no Artifact, because both layers forbade the call.
     const documentWriteTurn = hasInlineDocContext && capabilityNeedsModel;
-    const directCRUD = capabilityNeedsModel ? null : checkDirectCRUD(message);
+    // A PROPOSAL turn must reach the model too — that is the only thing that can
+    // write the proposal CONTENT. The regex CRUD fast path only ever creates a
+    // canonical row, which is exactly what a proposal must not do.
+    const directCRUD =
+      capabilityNeedsModel || capability.target === 'propose_canonical_records'
+        ? null
+        : checkDirectCRUD(message);
     if (directCRUD) {
       console.log(`[AgentController] Direct CRUD: ${directCRUD.action}`, directCRUD.parameters);
       const crudContext = await this.getContext(conversationId, projectId);

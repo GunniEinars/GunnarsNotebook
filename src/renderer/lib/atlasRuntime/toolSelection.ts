@@ -165,7 +165,8 @@ export function applyProjectWriteConstraint(
 }
 
 /**
- * Remove EVERY write tool from a turn that provably asked for no change.
+ * Remove EVERY write tool from a turn that provably asked for no canonical
+ * change.
  *
  * `applyProjectWriteConstraint` above covers project-scoped writes only. A
  * prohibition ("Analyze this but don't change anything") can name a register
@@ -176,12 +177,18 @@ export function applyProjectWriteConstraint(
  *
  * This is a correctness constraint, applied to CLOUD as well: a turn that did
  * not ask for a change has no legitimate use for any mutation tool.
+ *
+ * Stage 3 adds the PROPOSAL turn to the same rule. "Leggðu til þrjú RFI" /
+ * "Suggest three RFIs" asks for a proposal SET, so every canonical write is
+ * removed while `propose_canonical_records` — a READ — stays. A model that is
+ * not offered `create_rfi` cannot choose it, and the `proposalOnly` envelope
+ * refuses it if the model emits one anyway.
  */
 export function applyNoWriteConstraint(
   tools: ToolSchema[],
   intent: TurnIntent
 ): { tools: ToolSchema[]; removed: string[] } {
-  if (!intent?.noWrite) return { tools, removed: [] };
+  if (!intent?.noWrite && !intent?.proposal) return { tools, removed: [] };
   const removed: string[] = [];
   const kept = tools.filter((t) => {
     if (!isWriteOperationName(t.function.name)) return true;
@@ -212,7 +219,9 @@ export function selectTools(opts: SelectionOptions): ToolSelection {
     reasons.push(`${projectWrite.removed.length} project-write tool(s) on a review-only turn`);
   }
   if (noWrite.removed.length > 0) {
-    reasons.push(`${noWrite.removed.length} write tool(s) on a no-write request`);
+    reasons.push(
+      `${noWrite.removed.length} write tool(s) on a ${opts.intent.proposal ? 'proposal' : 'no-write'} request`
+    );
   }
 
   return {
