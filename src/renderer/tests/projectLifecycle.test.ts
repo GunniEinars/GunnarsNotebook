@@ -208,7 +208,9 @@ describe('the refusal contract', () => {
     const blocked = blockProjectMutation({ lifecycle: 'frozen', status: 'active' }, 'Ölgerðin');
     expect(blocked).not.toBeNull();
     expect(blocked!.refused).toBe(true);
-    expect(blocked!.metadata).toEqual({ notApplied: true });
+    expect(blocked!.metadata).toMatchObject({ notApplied: true });
+    // Stage 4: the semantically-coded refusal is additive, not a substitution.
+    expect(blocked!.metadata.outcomeCode).toBe('PROJECT_FROZEN');
     expect(blocked!.content).toContain('Ölgerðin');
     expect(blocked!.content).toContain('Nothing was changed.');
 

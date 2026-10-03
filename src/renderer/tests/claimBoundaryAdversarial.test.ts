@@ -289,12 +289,17 @@ describe('3.76.1 fix B — the correction names what actually happened', () => {
   it('the appender wiring passes whether tools ran, and the write family (source pin)', async () => {
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
-    const src = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'agentController.ts'), 'utf8');
-    expect(src).toContain(
-      'fabricationNotice(turnIntent.language, executedToolCalls.length > 0, claimWriteFamily)'
+    // Stage 4: the notice mapping is the ONE shared verifier. The chat turn
+    // passes `toolsRan` and the write family INTO it, and the shared module
+    // forwards both to every notice — the same guarantees, one owner.
+    const controller = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'agentController.ts'), 'utf8');
+    expect(controller).toMatch(
+      /correctionNotesFor\(\s*claim,\s*turnIntent\.language,\s*executedToolCalls\.length > 0,\s*claimWriteFamily\s*\)/
     );
-    expect(src).toMatch(
-      /unfulfilledIntentNotice\(\s*turnIntent\.language,\s*executedToolCalls\.length > 0,\s*claimWriteFamily\s*\)/
+    const shared = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'atlasRuntime', 'claimVerification.ts'), 'utf8');
+    expect(shared).toContain('fabricationNotice(language, toolsRan, family)');
+    expect(shared).toMatch(
+      /unfulfilledIntentNotice\(\s*language,\s*toolsRan,\s*family\s*\)/
     );
   });
 });

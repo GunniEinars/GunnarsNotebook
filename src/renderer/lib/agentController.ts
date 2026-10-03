@@ -59,12 +59,7 @@ import type {
 } from './atlasRuntime';
 import {
   checkTurnClaim,
-  fabricationNotice,
-  mismatchedClaimNotice,
-  unsupportedAffirmationNotice,
-  unfulfilledIntentNotice,
-  unattemptedWriteNotice,
-  readStatusNotice,
+  correctionNotesFor,
   shouldEscalateAfterLocal,
   classifyTurn,
   deriveTurnMutationPolicy,
@@ -3676,14 +3671,6 @@ User's original request: "${message}"`;
         executed: executedToolCalls.map((t) => t.name),
         matched: claim.matched,
       });
-      const note = unfulfilledIntentNotice(
-        turnIntent.language,
-        executedToolCalls.length > 0,
-        claimWriteFamily
-      );
-      yield note;
-      fullContent += note;
-      correctionNotes.push(note);
     }
 
     // The turn was asked to change something, showed a listing instead, and
@@ -3699,10 +3686,6 @@ User's original request: "${message}"`;
         writeKind: turnIntent.writeKind,
         executed: executedToolCalls.map((t) => t.name),
       });
-      const note = unattemptedWriteNotice(turnIntent.language, claimWriteFamily);
-      yield note;
-      fullContent += note;
-      correctionNotes.push(note);
     }
 
     if (claim.fabricated) {
@@ -3728,37 +3711,6 @@ User's original request: "${message}"`;
         repeatedToolParseFailure: true,
         alreadyEscalated: useCloud,
       });
-
-      const notice = claim.affirmedOnly
-        ? unsupportedAffirmationNotice(turnIntent.language)
-        : claim.readMismatch
-          ? // The unsupported claim was about a READ. "No tool ran" is false (a
-            // read tool did) and "nothing was changed" may be false too (an
-            // unrelated write can have applied), so the read has its own notice.
-            readStatusNotice(turnIntent.language, claim.readMismatch)
-          : claim.wroteSomethingElse
-            ? // A write DID apply — the standard notice's "nothing was changed"
-              // would be a second false statement on top of the model's.
-              mismatchedClaimNotice(turnIntent.language)
-            : // 3.76.1: "no tool ran" is only true when nothing executed. A
-              // successful read or a REFUSED write is a tool that ran, so the
-              // notice says "no change was applied" instead — the distinction
-              // the adversarial review's correction-accuracy rule requires.
-              fabricationNotice(turnIntent.language, executedToolCalls.length > 0, claimWriteFamily);
-      // 3.76.2 (independent review): this used to append "(Retrying on the cloud
-      // model.)" whenever `shouldEscalateAfterLocal` said the turn merited it —
-      // and NOTHING retried. The decision was never carried anywhere: no second
-      // request, no flag on the response, no consumer anywhere in the renderer
-      // (verified repo-wide, and identical at the frozen 3.75.1 baseline). So the
-      // application promised the user a second attempt that never came, which is
-      // the same failure this phase corrects in the MODEL — an execution
-      // statement nothing performed — with the app as its author.
-      //
-      // It is not fixed by escalating here: claim verification may accept,
-      // correct and append, and must never execute, retry or authorise. So the
-      // false sentence goes and the escalation survives as what it actually is —
-      // a DIAGNOSTIC in the app log, saying the turn would have merited a cloud
-      // attempt. Making it real is a routing change, deliberately out of scope.
       if (escalation.escalate && !claim.readMismatch) {
         appLog(
           '[Atlas]',
@@ -3766,9 +3718,22 @@ User's original request: "${message}"`;
             '(not retried: the claim guard never executes)'
         );
       }
-      yield notice;
-      fullContent += notice;
-      correctionNotes.push(notice);
+    }
+
+    // The verdict-to-correction mapping is the SHARED Stage-4 verifier
+    // (`atlasRuntime/claimVerification`) — the same function the Telegram /
+    // Notebook API surface calls through the renderer bridge. One verifier, one
+    // wording, so the in-app chat and the surface a PM uses from site cannot
+    // disagree about whether a sentence may claim a completed change.
+    for (const note of correctionNotesFor(
+      claim,
+      turnIntent.language,
+      executedToolCalls.length > 0,
+      claimWriteFamily
+    )) {
+      yield note;
+      fullContent += note;
+      correctionNotes.push(note);
     }
 
     const response: AgentResponse = {

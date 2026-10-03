@@ -157,8 +157,9 @@ describe('the dormant renderer chat bridge (routedChat) carries the guard — no
   it('checks the claim before handing a reply back', () => {
     // Telegram is how a PM works from site, and this codebase's own history is
     // that every safety fix landed on the surface they were NOT using.
-    expect(src).toContain('checkTurnClaim');
-    expect(src).toContain('fabricationNotice');
+    // Stage 4: the verdict-to-correction mapping lives in the SHARED verifier
+    // (`atlasRuntime/claimVerification`), which routedChat now calls.
+    expect(src).toContain('claimCorrection');
   });
 
   it('applies the check at EVERY exit — local, cloud, and the fallback', () => {
@@ -438,8 +439,9 @@ describe('the turn that never tried', () => {
       join(process.cwd(), 'src', 'renderer', 'lib', 'agentController.ts'),
       'utf8'
     );
-    expect(controller).toContain('claim.unattempted');
-    expect(controller).toContain('unattemptedWriteNotice');
+    // Stage 4: the verdict-to-correction mapping is the SHARED verifier, so the
+    // three verdicts are handled in ONE place rather than inlined per surface.
+    expect(controller).toContain('correctionNotesFor');
     // The verdict cannot be reached without knowing what actually ran.
     expect(controller).toMatch(/executedTools:\s*executedToolCalls\.map/);
   });
@@ -450,11 +452,12 @@ describe('the turn that never tried', () => {
       'utf8'
     );
     // routedChat handled only `fabricated`, so the other two shapes of the same
-    // failure went uncorrected on whatever surface called it. This asserts the
-    // claim code lives in routedChat — it does NOT assert Telegram coverage:
-    // routedChat is dormant and the Telegram chat turn never adopted it.
-    expect(routed).toContain('claim.unattempted');
-    expect(routed).toContain('claim.announcedOnly');
+    // failure went uncorrected on whatever surface called it. Stage 4 shares the
+    // mapping so all three are handled by construction — this asserts the claim
+    // code reaches routedChat; it does NOT assert Telegram coverage: routedChat
+    // is dormant and the Telegram chat turn never adopted it (see
+    // `telegramChatPath.test.ts` for the real Telegram route).
+    expect(routed).toContain('claimCorrection');
   });
 });
 

@@ -1,7 +1,8 @@
 /**
  * The REAL Telegram path, pinned to what the code does today.
  *
- * Established by an independent review of v3.79.15. The Telegram text flow is:
+ * Established by an independent review of v3.79.15, and extended by Atlas
+ * Runtime Stage 4. The Telegram text flow is:
  *
  *   telegram_bot.rs::handle_text
  *     → POST /v1/notebook/chat/completions
@@ -10,22 +11,27 @@
  *     → parse_action_blocks_rust
  *     → renderer_bridge::execute_via_renderer(..., "telegram")
  *     → renderer toolExecutor
+ *     → (Stage 4) renderer_bridge::verify_execution_claim
+ *         → the ONE renderer claim verifier (atlasRuntime/claimVerification)
  *
- * Two consequences, and this file asserts BOTH:
+ * Three consequences, and this file asserts all three:
  *
- *   1. Telegram TOOL actions DO run through the deterministic renderer executor
+ *   1. Telegram TOOL actions run through the deterministic renderer executor
  *      (execute_via_renderer → toolExecutor, with target resolution and
  *      wasApplied). A refused write is still reported as a refusal.
  *
- *   2. Telegram CHAT-TURN GENERATION runs on the Notebook API's local backend
- *      and does NOT pass through the renderer chat bridge (`chat_via_renderer` /
- *      `routedChat` / `checkTurnClaim`). A pure textual execution claim with no
- *      action block is therefore NOT independently claim-verified on Telegram.
+ *   2. Telegram CHAT-TURN GENERATION still runs on the Notebook API's local
+ *      backend and does NOT pass through the renderer chat bridge
+ *      (`chat_via_renderer` / `routedChat`). Stage 4 deliberately did NOT route
+ *      the chat turn through the renderer — that would change a PM-critical
+ *      surface's provider/latency behaviour.
  *
- * Point (2) is a KNOWN, PRE-EXISTING limitation — not a regression from the
- * v3.79.15 laptop-assistant removal — and is deferred to Stage 4. This test
- * encodes it truthfully rather than asserting a guard that does not exist. It
- * contacts no Telegram, reads no secrets, and makes no network calls.
+ *   3. (Stage 4) Telegram's REPLY TEXT is claim-verified by the ONE shared
+ *      verifier, called through the bridge with the execution facts Rust already
+ *      holds. The KNOWN pre-existing gap v3.79.15 documented — a bare textual
+ *      "I updated the task." reaching the PM unchecked — is closed here.
+ *
+ * It contacts no Telegram, reads no secrets, and makes no network calls.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import fs from 'fs';
@@ -75,6 +81,13 @@ function telegramHandlerSource(): string {
   return src.slice(start, end > start ? end : undefined);
 }
 
+/** Reply to a claim-verification request, as the renderer would send it. */
+async function verifyClaim(req: Record<string, unknown>) {
+  await __testing.handleClaimVerify({ requestId: 'cv', source: 'telegram', ...req } as any);
+  const r = invoked.find((i) => i.channel === 'bridge:claimVerifyResult');
+  return r?.payload?.result as { verdict: string; correction: string; reason: string };
+}
+
 describe('the real Telegram chat endpoint (source contract)', () => {
   const handler = telegramHandlerSource();
 
@@ -100,15 +113,18 @@ describe('the real Telegram chat endpoint (source contract)', () => {
     expect(handler).toContain('Nothing was changed.');
   });
 
-  it('E — does NOT invoke the renderer chat bridge / claim guard (KNOWN LIMITATION)', () => {
-    // This is the honesty assertion. If this ever fails, the Telegram chat turn
-    // was wired through the renderer and point (2) in the header must be updated
-    // — and the limitation removed. Until then, it is truthfully absent.
+  it('E — the chat turn is NOT routed through the renderer chat bridge', () => {
+    // Generation stays local; only the VERIFICATION is asked of the renderer.
     expect(handler).not.toContain('chat_via_renderer');
-    expect(handler).not.toContain('checkTurnClaim');
     expect(handler).not.toContain('routedChat');
-    expect(handler).not.toContain('claimCheck');
-    expect(handler).not.toContain('verify(');
+  });
+
+  it('F — Stage 4: the reply is claim-verified by the ONE shared verifier', () => {
+    expect(handler).toContain('verify_execution_claim');
+    // The verifier consumes the execution facts Rust already holds.
+    expect(handler).toContain('executed_actions');
+    expect(handler).toContain('model_text');
+    expect(handler).toContain('trusted_parts');
   });
 });
 
@@ -124,7 +140,7 @@ describe('the Telegram tool bridge (real production function)', () => {
     expect(executed[0].ctx.aiSource).toBe('telegram');
   });
 
-  it('preserves metadata.notApplied so a Telegram refusal stays a refusal', async () => {
+  it('preserves notApplied so a Telegram refusal stays a refusal', async () => {
     nextResult = { content: 'No RFI matching "RFI-999". Nothing was changed.', metadata: { notApplied: true } };
     await __testing.handleRequest({
       requestId: 'tg2',
@@ -134,8 +150,87 @@ describe('the Telegram tool bridge (real production function)', () => {
     });
     const reply = invoked.find((i) => i.channel === 'bridge:toolResult');
     expect(reply).toBeTruthy();
-    expect(reply!.payload.result.metadata).toEqual({ notApplied: true });
+    // The refusal flag is untouched…
+    expect(reply!.payload.result.metadata.notApplied).toBe(true);
     expect(reply!.payload.result.content).toMatch(/Nothing was changed\./);
+    // …and the structured outcome travels beside it (Stage 4).
+    expect(reply!.payload.result.metadata.outcome.status).toBe('refused');
+    expect(reply!.payload.result.metadata.outcome.code).toBe('UNKNOWN');
+  });
+
+  it('a refused lifecycle write carries PROJECT_FROZEN in the outcome', async () => {
+    nextResult = {
+      content: '"X" is frozen — Atlas does not manage it. Nothing was changed.',
+      metadata: { notApplied: true, outcomeCode: 'PROJECT_FROZEN' },
+    };
+    await __testing.handleRequest({ requestId: 'tg3', tool: 'create_task', args: {}, source: 'telegram' });
+    const reply = invoked.find((i) => i.channel === 'bridge:toolResult');
+    expect(reply!.payload.result.metadata.outcome.code).toBe('PROJECT_FROZEN');
+    expect(reply!.payload.result.metadata.outcome.status).toBe('refused');
+  });
+});
+
+describe('Stage 4 — the shared claim verifier on the Telegram/API surface', () => {
+  it('A — a textual "I updated the task." with NO action is corrected', async () => {
+    const r = await verifyClaim({
+      modelText: 'I updated the task.',
+      userMessage: 'Update the task.',
+      executed: [],
+    });
+    expect(r.verdict).toBe('fabricated');
+    expect(r.correction).toMatch(/Nothing was changed\./);
+  });
+
+  it('B — a real successful tool mutation permits the success claim', async () => {
+    const r = await verifyClaim({
+      modelText: 'I updated the task.',
+      userMessage: 'Update the task.',
+      executed: [{ tool: 'update_task', applied: true }],
+    });
+    expect(r.verdict).toBe('ok');
+    expect(r.correction).toBe('');
+  });
+
+  it('C — a refused tool turns the same claim into a correction', async () => {
+    const r = await verifyClaim({
+      modelText: 'I updated the task.',
+      userMessage: 'Update the task.',
+      executed: [{ tool: 'update_task', applied: false }],
+    });
+    expect(r.verdict).toBe('fabricated');
+    expect(r.correction).toMatch(/Nothing was changed\./);
+  });
+
+  it('C2 — a refusal already reported by the app is not corrected twice', async () => {
+    const r = await verifyClaim({
+      modelText: 'I could not update the task. Nothing was changed.',
+      trustedText: '⚠️ Some actions failed:\n• update_task: No task matching "x". Nothing was changed.',
+      userMessage: 'Update the task.',
+      executed: [{ tool: 'update_task', applied: false }],
+    });
+    // The model's own refusal is not a fabrication; nothing is appended.
+    expect(r.correction).toBe('');
+  });
+
+  it('D — an imminent announcement with no action is corrected', async () => {
+    const r = await verifyClaim({
+      modelText: 'I will now close the RFI.',
+      userMessage: 'Close the RFI.',
+      executed: [],
+    });
+    expect(r.verdict).toBe('announcedOnly');
+    expect(r.correction).toMatch(/Nothing was changed\./);
+  });
+
+  it('E — an Icelandic claim with no action is corrected in Icelandic', async () => {
+    const r = await verifyClaim({
+      modelText: 'Ég uppfærði áhættuna.',
+      userMessage: 'Uppfærðu þessa áhættu.',
+      executed: [],
+    });
+    expect(r.verdict).toBe('fabricated');
+    expect(r.correction).toMatch(/Nothing was changed\./);
+    expect(r.correction).toMatch(/[Áá]hættu|Leiðrétting|breytt/);
   });
 });
 
@@ -149,5 +244,13 @@ describe('the renderer chat bridge is dormant on the Telegram surface', () => {
     expect(bridge).toContain('pub async fn chat_via_renderer');
     // It exists (retained as deferred debt) but is documented dormant.
     expect(bridge).toMatch(/DORMANT since v3\.79\.15/);
+  });
+
+  it('the Stage-4 verifier is registered and callable from Rust', () => {
+    const bridge = fs.readFileSync(path.join(RUST, 'renderer_bridge.rs'), 'utf8');
+    expect(bridge).toContain('pub async fn verify_execution_claim');
+    expect(bridge).toContain('renderer_claim_verify_result');
+    const main = fs.readFileSync(path.join(RUST, 'main.rs'), 'utf8');
+    expect(main).toContain('renderer_bridge::renderer_claim_verify_result');
   });
 });

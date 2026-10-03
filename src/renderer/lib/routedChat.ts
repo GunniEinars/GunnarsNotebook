@@ -17,21 +17,14 @@
  * endpoint. The **Telegram** chat turn never used `routedChat`; it runs on the
  * local inference backend directly (see CLAUDE.md's v3.79.15 removal note).
  * `routedChat` is therefore DORMANT in production as of v3.79.15, retained as
- * deferred technical debt. It still owns the claim guard (`checkTurnClaim`) for
- * whatever surface adopts it.
+ * deferred technical debt. Stage 4 moved its claim guard to the ONE shared
+ * verifier (`atlasRuntime/claimVerification`), which it now calls for whatever
+ * surface adopts it — and which the Telegram/Notebook API surface also calls
+ * through the renderer bridge (`renderer_bridge::verify_execution_claim`).
  */
 import { cloudAvailable } from './aiRouting';
 import { hasActionFence, maskForeignNamedFences } from './atlasRuntime/actionFence';
-import {
-  checkTurnClaim,
-  classifyTurn,
-  fabricationNotice,
-  mismatchedClaimNotice,
-  readStatusNotice,
-  unsupportedAffirmationNotice,
-  unfulfilledIntentNotice,
-  unattemptedWriteNotice,
-} from './atlasRuntime';
+import { claimCorrection, classifyTurn } from './atlasRuntime';
 import { routeCapability } from './atlasRuntime/capability';
 import { claimWriteFamilyFor } from './atlasRuntime/documentWriteTurn';
 import { getCloudServiceWithFallback } from './cloudProviderFactory';
@@ -153,39 +146,31 @@ export async function routedChat(
     // uses, so a Work Product create on Telegram is not answered with the
     // register-row wording: there is no row, and the PM would go looking for one.
     const family = claimWriteFamilyFor(routeCapability(prompt, intent));
-    const claim = checkTurnClaim({
-      intent,
-      modelText: trimmed,
-      appliedTools: [],
-      executedTools: [],
-      userMessage: prompt,
-    });
-    if (claim.fabricated) {
+    const { verdict, correction } = claimCorrection(
+      {
+        intent,
+        modelText: trimmed,
+        appliedTools: [],
+        executedTools: [],
+        userMessage: prompt,
+      },
+      family
+    );
+    if (verdict.fabricated) {
       appError('[RoutedChat]', 'Reply claimed a change with no action block — correcting', {
         source,
-        reason: claim.reason,
-        readMismatch: claim.readMismatch,
+        reason: verdict.reason,
+        readMismatch: verdict.readMismatch,
       });
-      if (claim.affirmedOnly) return trimmed + unsupportedAffirmationNotice(intent.language);
-      // An attachment-read claim has its own correction: "no tool ran" is true
-      // here, but the read notice is what the user needs to know about the file.
-      if (claim.readMismatch) return trimmed + readStatusNotice(intent.language, claim.readMismatch);
-      // A write that DID apply must not be reported as "nothing was changed".
-      if (claim.wroteSomethingElse) return trimmed + mismatchedClaimNotice(intent.language);
-      return trimmed + fabricationNotice(intent.language, false, family);
-    }
-    // The other two shapes of the same failure were never handled here, on the
-    // surface a PM uses from site — which is where this codebase has repeatedly
-    // found that a safety fix had not landed.
-    if (claim.announcedOnly) {
+    } else if (verdict.announcedOnly) {
+      // The other two shapes of the same failure were never handled here, on the
+      // surface a PM uses from site — which is where this codebase has repeatedly
+      // found that a safety fix had not landed.
       appWarn('[RoutedChat]', 'Reply announced an action with no action block', { source });
-      return trimmed + unfulfilledIntentNotice(intent.language, false, family);
-    }
-    if (claim.unattempted) {
+    } else if (verdict.unattempted) {
       appWarn('[RoutedChat]', 'Write request answered with no action block', { source });
-      return trimmed + unattemptedWriteNotice(intent.language, family);
     }
-    return trimmed;
+    return trimmed + correction;
   };
 
   if (!cloudAvailable()) {

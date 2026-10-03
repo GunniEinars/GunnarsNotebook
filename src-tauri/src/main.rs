@@ -364,6 +364,9 @@ fn main() {
             // executor so Telegram gets the same guards as in-app chat.
             renderer_bridge::renderer_tool_result,
             renderer_bridge::set_tool_catalog,
+            // Stage 4 — the ONE claim verifier, called by the Telegram/Notebook
+            // API surface so a model reply cannot present an unverified change.
+            renderer_bridge::renderer_claim_verify_result,
             // Site photos — records moved out of localStorage in v27 so they
             // are in the backup and visible outside the renderer.
             commands::site_photo_sync,

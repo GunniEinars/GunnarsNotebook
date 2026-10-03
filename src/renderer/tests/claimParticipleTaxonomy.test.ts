@@ -180,12 +180,20 @@ describe('the mismatched-claim notice', () => {
     expect(mismatchedClaimNotice('en')).toContain('NOT performed');
   });
 
-  it('both surfaces choose it — the chat path and the Telegram/API path', async () => {
+  it('one shared verifier chooses it, and every surface calls that verifier', async () => {
     const fs = await import('node:fs');
-    for (const file of ['src/renderer/lib/agentController.ts', 'src/renderer/lib/routedChat.ts']) {
+    // Stage 4: the mapping is written ONCE, in the shared verifier.
+    const shared = fs.readFileSync('src/renderer/lib/atlasRuntime/claimVerification.ts', 'utf8');
+    expect(shared).toContain('mismatchedClaimNotice');
+    expect(shared).toContain('wroteSomethingElse');
+    // …and the chat path and the Telegram/API path both call into it.
+    for (const [file, needle] of [
+      ['src/renderer/lib/agentController.ts', 'correctionNotesFor'],
+      ['src/renderer/lib/routedChat.ts', 'claimCorrection'],
+      ['src/renderer/lib/rendererToolBridge.ts', 'claimCorrection'],
+    ] as const) {
       const src = fs.readFileSync(file, 'utf8');
-      expect(src, file).toContain('mismatchedClaimNotice');
-      expect(src, file).toContain('wroteSomethingElse');
+      expect(src, file).toContain(needle);
     }
   });
 });

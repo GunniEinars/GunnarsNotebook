@@ -5252,3 +5252,70 @@ v3.79.14, before Stage 4.
   `telegramChatPath.test.ts` pins the real Telegram path (local-backend turn →
   `parse_action_blocks_rust` → `execute_via_renderer("telegram")`) and its
   documented absence of a renderer claim check.
+
+---
+
+## 3.79.16 — Atlas Runtime Stage 4: WHAT ACTUALLY HAPPENED, AND WHAT IS SAFE TO DO NEXT?
+
+Stage 1 answered *am I allowed to write?*; Stage 2 *what does this refer to?*;
+Stage 3 *what does that prior result/proposal refer to?*. Stage 4 makes the
+APPLICATION own execution truth and closes the v3.79.15 Telegram claim-boundary
+gap. Full record: `docs/ATLAS_RUNTIME_STAGE4_CERTIFICATION.md`.
+
+**The invariant.** `NO VERIFIED APPLICATION RESULT = NO VERIFIED EXECUTION
+CLAIM` — on every surface, including Telegram. A model saying "I updated the
+task." is never execution truth.
+
+**The contract.** `src/renderer/lib/atlasRuntime/executionOutcome.ts` (pure) is a
+small, application-owned semantic result: `ExecutionOutcome { status, code,
+operation, target, actualEffects, verification, recovery }` with a bounded status
+vocabulary (`success | refused | ambiguous | not_found | stale | conflict |
+partial | failed | unavailable | cancelled | unknown`) and codes each backed by a
+real path. `unknown` is never success. It is a NORMALIZER over the metadata the
+owners already set — `wasApplied()` is still the one success predicate, and
+`outcomeFromToolResult` reads it rather than replacing it. `targetResolution`,
+lifecycle, `writeAuthority` and Stage-3 `workflowApply` are read, never
+re-written. Codes were added at the narrowest authoritative layer
+(`projectLifecycle.blockProjectMutation`, `projectAuthority` fail-closed, the
+`toolExecutor` sandbox/review-turn gates) and travel as additive
+`metadata.outcomeCode`.
+
+**ONE claim verifier.** The verdict-to-correction mapping was inlined in
+`agentController` AND copied in `routedChat` — two copies of a safety rule. It is
+now `src/renderer/lib/atlasRuntime/claimVerification.ts` (`claimCorrection` /
+`correctionNotesFor`), called by `agentController`, `routedChat` and the new
+renderer bridge. `claimCheck.ts` still owns the rule and the wording; this owns
+the mapping, so the surfaces cannot disagree.
+
+**Telegram parity.** The chat TURN still runs on the local backend — deliberately
+NOT routed through `chat_via_renderer`/`routedChat` (that would change a
+PM-critical surface's provider/latency behaviour). Only the VERDICT is asked of
+the renderer: `renderer_bridge::verify_execution_claim` emits
+`atlas:claim-verify-request` with the model text plus the execution facts Rust
+already holds from `execute_via_renderer` (`metadata.notApplied`), and the ONE
+verifier returns the correction to append. This is surface-independent
+verification, not a second taxonomy. The bridge may accept/correct/append; it
+never executes, retries or authorises. The renderer is already required for every
+Telegram action, so no new dependency class was introduced.
+
+**Tool results carry the outcome.** `rendererToolBridge` attaches
+`metadata.outcome` beside the untouched `metadata.notApplied`, so a consumer can
+tell refused/failed/not-found/conflict without parsing prose.
+
+**No hidden retry.** `recovery` is advice, never authority. A timeout, uncertain
+persistence, read-back failure or conflict surfaces a semantic result; it never
+silently repeats a mutation. Retry stays Stage-1 controlled and revalidated.
+
+**New guards:** `executionOutcome.test.ts`, `claimVerification.test.ts`,
+`telegramChatPath.test.ts` (rewritten for the new path + Rust source contract),
+and `.e2e-tauri/atlas-stage4-failure-recovery.mjs` (deleted target, artifact
+revision conflict, partial batch, frozen project, evidence unavailable,
+API claim boundary, faulty-model create fallback). The existing claim source-pins
+(`claimCheck`, `claimParticipleTaxonomy`, `claimWriteFamily`, `documentWriteTurn`,
+`claimBoundaryAdversarial`) were repointed to the shared verifier without
+weakening their invariants.
+
+**Deliberately unchanged:** Stage-1 `writeEnvelope`/`turnPolicy`/`writePredicate`,
+Stage-2 `targetResolution`/`turnContext`, Stage-3 `workflowContinuity`, the
+`wasApplied()` predicate, and the Telegram credentials/allowlist/polling/presence
+machinery. `chat_via_renderer` and `routedChat` remain dormant deferred debt.

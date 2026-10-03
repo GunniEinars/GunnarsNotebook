@@ -332,6 +332,8 @@ const channelMap: Record<string, string> = {
   // One-assistant bridge: Rust hands a tool call to the renderer executor
   'bridge:toolResult': 'renderer_tool_result',
   'bridge:setToolCatalog': 'set_tool_catalog',
+  // Stage 4 — the renderer's reply to one claim-verification request.
+  'bridge:claimVerifyResult': 'renderer_claim_verify_result',
 
   // Backup/Export
   'export:backup': 'export_backup',

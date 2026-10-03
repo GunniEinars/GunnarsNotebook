@@ -232,14 +232,116 @@ pub fn renderer_tool_result(
     request_id: String,
     result: serde_json::Value,
 ) -> Result<(), String> {
+    resolve_pending(request_id, result)
+}
+
+/// A claim-verification request for the renderer's ONE claim verifier.
+///
+/// Stage 4 closes the KNOWN Telegram claim-boundary gap (`v3.79.15` recorded it
+/// as deferred to Stage 4): the chat TURN still runs on the local backend
+/// directly — no renderer dependency for generation, no cloud-routing surprise —
+/// but the verdict on the model's reply is produced by the SAME
+/// `atlasRuntime/claimVerification` the in-app chat uses. Rust sends the
+/// model-authored text plus the execution facts it already holds (which tools
+/// ran, which were refused); the renderer returns the correction to append.
+///
+/// This does not route Telegram through the renderer; it asks the renderer a
+/// pure, bounded question, exactly as `execute_via_renderer` already does for
+/// every action. The verifier never executes or authorises a mutation.
+#[derive(Serialize, Clone)]
+struct ClaimVerifyRequest {
+    #[serde(rename = "requestId")]
+    request_id: String,
+    #[serde(rename = "modelText")]
+    model_text: String,
+    #[serde(rename = "trustedText")]
+    trusted_text: String,
+    #[serde(rename = "userMessage")]
+    user_message: String,
+    source: String,
+    executed: Vec<ExecutedTool>,
+}
+
+#[derive(Serialize, Clone)]
+struct ExecutedTool {
+    tool: String,
+    applied: bool,
+}
+
+/// Shorter than the tool timeout: verification is a pure in-renderer function
+/// with no I/O, so a slow answer means the renderer is wedged, not that the
+/// check is expensive. A timeout does NOT fail the turn — Rust still holds its
+/// own outcome-based refusal notice — it only withholds the extra correction.
+const CLAIM_VERIFY_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Ask the renderer to verify one model-authored reply against the app's
+/// execution evidence. Returns `{ verdict, reason, correction }`.
+pub async fn verify_execution_claim(
+    model_text: &str,
+    trusted_text: &str,
+    user_message: &str,
+    source: &str,
+    executed: Vec<(String, bool)>,
+) -> Result<serde_json::Value, String> {
+    let app = crate::api_server::get_app_handle()
+        .ok_or_else(|| "The app is still starting up — try again in a moment.".to_string())?;
+
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let (tx, rx) = oneshot::channel();
+    PENDING
+        .lock()
+        .map_err(|_| "claim bridge is unavailable".to_string())?
+        .insert(request_id.clone(), tx);
+
+    let payload = ClaimVerifyRequest {
+        request_id: request_id.clone(),
+        model_text: model_text.to_string(),
+        trusted_text: trusted_text.to_string(),
+        user_message: user_message.to_string(),
+        source: source.to_string(),
+        executed: executed
+            .into_iter()
+            .map(|(tool, applied)| ExecutedTool { tool, applied })
+            .collect(),
+    };
+
+    if let Err(e) = app.emit("atlas:claim-verify-request", payload) {
+        PENDING.lock().ok().and_then(|mut p| p.remove(&request_id));
+        return Err(format!("Could not reach the app window: {}", e));
+    }
+
+    match tokio::time::timeout(CLAIM_VERIFY_TIMEOUT, rx).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(_)) => {
+            PENDING.lock().ok().and_then(|mut p| p.remove(&request_id));
+            Err("The app window did not answer the claim-verification request.".to_string())
+        }
+        Err(_) => {
+            PENDING.lock().ok().and_then(|mut p| p.remove(&request_id));
+            Err(format!(
+                "Claim verification timed out after {}s.",
+                CLAIM_VERIFY_TIMEOUT.as_secs()
+            ))
+        }
+    }
+}
+
+/// The renderer's reply to one `atlas:claim-verify-request`.
+#[command]
+pub fn renderer_claim_verify_result(
+    request_id: String,
+    result: serde_json::Value,
+) -> Result<(), String> {
+    resolve_pending(request_id, result)
+}
+
+/// Resolve a waiting bridge call. A late reply after a timeout is normal.
+fn resolve_pending(request_id: String, result: serde_json::Value) -> Result<(), String> {
     let sender = PENDING
         .lock()
-        .map_err(|_| "tool bridge is unavailable".to_string())?
+        .map_err(|_| "bridge is unavailable".to_string())?
         .remove(&request_id);
-
     match sender {
-        // A late reply after the timeout is normal, not an error — the waiting
-        // task has already given up and told the user.
         None => Ok(()),
         Some(tx) => {
             let _ = tx.send(result);
@@ -304,5 +406,28 @@ mod tests {
         assert!(tool_catalog().contains("create_rfi"));
         set_tool_catalog(String::new()).unwrap();
         assert_eq!(tool_catalog(), "");
+    }
+
+    #[test]
+    fn a_claim_verify_reply_resolves_the_waiting_call() {
+        // Stage 4: the claim-verification reply rides the SAME pending map as a
+        // tool result, resolved by `renderer_claim_verify_result`.
+        let id = "claim-test".to_string();
+        let (tx, mut rx) = oneshot::channel();
+        PENDING.lock().unwrap().insert(id.clone(), tx);
+
+        renderer_claim_verify_result(
+            id.clone(),
+            serde_json::json!({ "verdict": "fabricated", "correction": "Nothing was changed." }),
+        )
+        .unwrap();
+
+        let got = rx.try_recv().unwrap();
+        assert_eq!(got["verdict"], "fabricated");
+        assert_eq!(got["correction"], "Nothing was changed.");
+        assert!(
+            !PENDING.lock().unwrap().contains_key(&id),
+            "the pending entry must be removed so it cannot leak"
+        );
     }
 }

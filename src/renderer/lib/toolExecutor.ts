@@ -2601,7 +2601,7 @@ export class ToolExecutor {
           `🔒 Sandbox mode: "${toolCall.name}" is a write operation and is blocked. ` +
           `Switch to Supervised or Autonomous mode in Settings to allow AI modifications. ` +
           `Nothing was changed.`,
-        metadata: { notApplied: true },
+        metadata: { notApplied: true, outcomeCode: 'WRITE_NOT_AUTHORIZED' },
       };
     }
 
@@ -2629,7 +2629,10 @@ export class ToolExecutor {
         console.log(
           `[ToolExecutor] BLOCKED project-scoped write "${toolCall.name}": ${context.mutationPolicy.reason}`
         );
-        return { content: reviewTurnRefusal(context.mutationPolicy), metadata: { notApplied: true } };
+        return {
+          content: reviewTurnRefusal(context.mutationPolicy),
+          metadata: { notApplied: true, outcomeCode: 'WRITE_NOT_AUTHORIZED' },
+        };
       }
     }
 

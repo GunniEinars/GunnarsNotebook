@@ -67,7 +67,36 @@ export {
   isWriteTool,
   writeFamilyOf,
 } from './claimCheck';
-export type { ClaimVerdict, ClaimCheckInput, AppliedWriteRecord, AttachmentReadRecord } from './claimCheck';
+export type { ClaimVerdict, ClaimCheckInput, AppliedWriteRecord, AttachmentReadRecord, ClaimWriteFamily } from './claimCheck';
+
+// Stage 4 — THE one claim verifier every surface calls. `claimCheck` owns the
+// rule and the wording; this owns the verdict-to-correction mapping so the
+// in-app chat, the routed bridge and the Telegram/Notebook API cannot disagree.
+export { claimCorrection, correctionNotesFor } from './claimVerification';
+export type { ClaimCorrection } from './claimVerification';
+
+// Stage 4 — the application-owned semantic outcome contract
+// (WHAT ACTUALLY HAPPENED, AND WHAT IS SAFE TO DO NEXT?). A pure normalizer
+// over the metadata the existing owners already set; it owns no state and never
+// upgrades an unknown shape to a verified success.
+export {
+  outcomeFromToolResult,
+  outcomeFromBatch,
+  isVerifiedSuccess,
+  isUnverifiedWrite,
+  describeOutcome,
+  targetKindOf,
+} from './executionOutcome';
+export type {
+  ExecutionOutcome,
+  ExecutionOutcomeStatus,
+  ExecutionOutcomeCode,
+  OutcomeTarget,
+  ExecutionEffects,
+  ExecutionVerification,
+  ExecutionRecovery,
+  ToolResultLike,
+} from './executionOutcome';
 export type { ResolvedEntity, ResolvedProject, ProjectScopeState } from './entityPreflight';
 
 // 3.69.0 — the universal claim taxonomy (dialect: answer-centred, not turn-centred).

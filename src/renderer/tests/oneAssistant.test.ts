@@ -109,7 +109,9 @@ describe('the bridge runs Telegram through the one executor', () => {
     });
 
     const reply = invoked.find((i) => i.channel === 'bridge:toolResult')!;
-    expect(reply.payload.result.metadata).toEqual({ notApplied: true });
+    expect(reply.payload.result.metadata).toMatchObject({ notApplied: true });
+    // Stage 4 adds the structured outcome beside the flag, never replacing it.
+    expect(reply.payload.result.metadata.outcome).toMatchObject({ status: 'refused' });
     expect(reply.payload.result.content).toContain('Nothing was changed.');
   });
 
@@ -130,7 +132,7 @@ describe('the bridge runs Telegram through the one executor', () => {
     });
 
     const reply = invoked.find((i) => i.channel === 'bridge:toolResult')!;
-    expect(reply.payload.result.metadata).toEqual({ notApplied: true });
+    expect(reply.payload.result.metadata).toMatchObject({ notApplied: true });
     // Ends with the sentence wasApplied() reads as "no change happened".
     expect(reply.payload.result.content).toMatch(/Nothing was changed\.$/);
   });
@@ -258,10 +260,14 @@ describe('the Rust side does not keep a second executor', () => {
     expect(main).toContain('renderer_bridge::set_tool_catalog');
   });
 
-  it('both bridge channels are in the adapter map', () => {
+  it('all bridge channels are in the adapter map', () => {
     const adapter = fs.readFileSync(path.join(SRC, 'lib', 'tauriAdapter.ts'), 'utf8');
     expect(adapter).toContain("'bridge:toolResult': 'renderer_tool_result'");
     expect(adapter).toContain("'bridge:setToolCatalog': 'set_tool_catalog'");
+    // Stage 4 — the claim-verification reply. Found the hard way: the native
+    // harness failed this one check because the command existed in Rust but the
+    // renderer's channel map did not route to it, so the reply never resolved.
+    expect(adapter).toContain("'bridge:claimVerifyResult': 'renderer_claim_verify_result'");
   });
 
   it('the bridge is started at boot, or nothing over Telegram runs at all', () => {

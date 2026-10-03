@@ -27,7 +27,7 @@ export interface AuthorityRefusal {
   refused: true;
   reason: string;
   content: string;
-  metadata: { notApplied: true };
+  metadata: { notApplied: true; outcomeCode?: string };
 }
 
 /**
@@ -101,7 +101,7 @@ export async function blockMutationForProjectId(
       content:
         `Atlas could not read the project's state to confirm it may be changed (${String(e)}). ` +
         `Try again in a moment. Nothing was changed.`,
-      metadata: { notApplied: true },
+      metadata: { notApplied: true, outcomeCode: 'PROJECT_UNREADABLE' },
     };
   }
   reportUnknownLifecycle(project);

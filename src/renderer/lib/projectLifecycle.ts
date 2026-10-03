@@ -319,6 +319,19 @@ export function lifecycleRefusal(reason: string, projectName?: string): string {
 }
 
 /**
+ * The Stage-4 semantic code for each refusal reason, carried in the result
+ * metadata so a surface can tell a frozen project from a closed one without
+ * reading the sentence. The application owns the code; the model never sets it.
+ */
+const LIFECYCLE_OUTCOME_CODE: Record<string, string> = {
+  frozen: 'PROJECT_FROZEN',
+  closed: 'PROJECT_CLOSED',
+  finished: 'PROJECT_FINISHED',
+  unknown: 'PROJECT_UNKNOWN',
+  unverified: 'PROJECT_UNREADABLE',
+};
+
+/**
  * Should a mutation against this project be refused?
  *
  * Returns `null` when it may proceed, so the call site reads
@@ -328,14 +341,14 @@ export function lifecycleRefusal(reason: string, projectName?: string): string {
 export function blockProjectMutation(
   project: LifecycleCarrier | null | undefined,
   projectName?: string,
-): { refused: true; reason: string; content: string; metadata: { notApplied: true } } | null {
+): { refused: true; reason: string; content: string; metadata: { notApplied: true; outcomeCode: string } } | null {
   const authority = projectAuthority(project);
   if (authority.canApplyMutation) return null;
   return {
     refused: true,
     reason: authority.reason,
     content: lifecycleRefusal(authority.reason, projectName),
-    metadata: { notApplied: true },
+    metadata: { notApplied: true, outcomeCode: LIFECYCLE_OUTCOME_CODE[authority.reason] ?? 'PROJECT_UNKNOWN' },
   };
 }
 

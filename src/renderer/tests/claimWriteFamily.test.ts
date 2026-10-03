@@ -102,12 +102,14 @@ describe('the family is derived, not hand-passed as prose', () => {
   it('agentController derives it from the capability decision', () => {
     const src = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'agentController.ts'), 'utf8');
     expect(src).toContain('const claimWriteFamily = claimWriteFamilyFor(capability);');
-    expect(src).toContain('unattemptedWriteNotice(turnIntent.language, claimWriteFamily)');
+    // Stage 4: the family is passed into the shared correction mapping.
+    expect(src).toContain('correctionNotesFor(');
   });
 
   it('the Telegram surface derives it from the same router', () => {
-    const src = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'routedChat.ts'), 'utf8');
-    expect(src).toContain('claimWriteFamilyFor(routeCapability(prompt, intent))');
-    expect(src).toContain('unattemptedWriteNotice(intent.language, family)');
+    const routed = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'routedChat.ts'), 'utf8');
+    expect(routed).toContain('claimWriteFamilyFor(routeCapability(prompt, intent))');
+    const bridge = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'rendererToolBridge.ts'), 'utf8');
+    expect(bridge).toContain('claimWriteFamilyFor(routeCapability(');
   });
 });

@@ -28,7 +28,12 @@ import { tauriAdapter } from './tauriAdapter';
 import { toolExecutor } from './toolExecutor';
 import { renderToolCatalog } from './toolCatalog';
 import { routedChat } from './routedChat';
-import { appError } from '../store/useLogStore';
+import { appError, appWarn } from '../store/useLogStore';
+import { outcomeFromToolResult } from './atlasRuntime/executionOutcome';
+import { claimCorrection } from './atlasRuntime/claimVerification';
+import { classifyTurn, routeCapability } from './atlasRuntime';
+import { claimWriteFamilyFor } from './atlasRuntime/documentWriteTurn';
+import { isWriteOperationName } from './writePredicate';
 
 interface ToolRequest {
   requestId: string;
@@ -37,8 +42,33 @@ interface ToolRequest {
   source: string;
 }
 
+/**
+ * One claim-verification request from a NON-renderer surface (today, the
+ * Telegram / Notebook API chat endpoint in Rust).
+ *
+ * Rust already knows what the turn DID — which tool calls ran and which were
+ * refused (`metadata.notApplied`) — because every action travels through
+ * `execute_via_renderer`. What it cannot know is whether the model's REPLY
+ * asserts a completed change, and it must not re-implement that bilingual
+ * taxonomy in a second place. So the outcome facts travel up here and the ONE
+ * verifier (`atlasRuntime/claimVerification`) produces the correction.
+ */
+interface ClaimVerifyRequest {
+  requestId: string;
+  /** MODEL-authored reply text, action/think blocks already removed. */
+  modelText: string;
+  /** App-authored notices already appended (refusals, created-lines). */
+  trustedText?: string;
+  /** The user's message, so the turn's intent and family can be derived. */
+  userMessage: string;
+  source: string;
+  /** Every tool that ran, with whether it applied (`!notApplied`). */
+  executed: Array<{ tool: string; applied: boolean }>;
+}
+
 let unlisten: (() => void) | null = null;
 let unlistenChat: (() => void) | null = null;
+let unlistenClaim: (() => void) | null = null;
 
 /**
  * Reply to one request. Any failure to execute still gets a reply — a silent
@@ -66,11 +96,18 @@ async function handleRequest(req: ToolRequest): Promise<void> {
       { aiSource: req.source || 'telegram' }
     );
 
+    // Stage 4 — normalize the result into the application-owned outcome contract
+    // before it leaves the renderer. Existing metadata (notApplied, isError,
+    // targetResolution, lifecycle reason, …) is preserved UNTOUCHED and the
+    // structured outcome travels beside it, so a surface can tell refused from
+    // failed from not-found without parsing prose and without a second executor.
+    const outcome = outcomeFromToolResult(req.tool, result);
+
     await reply(req.requestId, {
       content: result.content,
       // Carry metadata through untouched. Dropping it would strip notApplied
       // and turn every refusal back into a reported success.
-      metadata: result.metadata,
+      metadata: { ...(result.metadata ?? {}), outcome },
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
@@ -79,8 +116,80 @@ async function handleRequest(req: ToolRequest): Promise<void> {
       // The wording matters: this is the sentence wasApplied() and the Rust
       // side both read as "no change happened".
       content: `Error running ${req.tool}: ${message}. Nothing was changed.`,
-      metadata: { notApplied: true },
+      metadata: {
+        notApplied: true,
+        outcome: outcomeFromToolResult(req.tool, {
+          content: `Error running ${req.tool}: ${message}. Nothing was changed.`,
+          metadata: { notApplied: true, isError: true },
+        }),
+      },
     });
+  }
+}
+
+/**
+ * Verify one model-authored reply against the app's execution evidence.
+ *
+ * This is the surface-independent half of the Telegram claim-boundary fix: the
+ * chat TURN still runs on the local backend in Rust (no renderer dependency for
+ * generation, no cloud routing surprise), but the VERDICT is the one shared
+ * verifier, so the answer a PM receives on Telegram obeys the same invariant as
+ * the in-app chat. It may accept, correct and append; it never executes.
+ */
+async function handleClaimVerify(req: ClaimVerifyRequest): Promise<void> {
+  if (!req?.requestId) return;
+  try {
+    const intent = classifyTurn(req.userMessage ?? '');
+    const family = claimWriteFamilyFor(routeCapability(req.userMessage ?? '', intent));
+    const executed = Array.isArray(req.executed) ? req.executed : [];
+    const executedTools = executed.map((e) => String(e.tool));
+    const appliedTools = executed.filter((e) => e.applied).map((e) => String(e.tool));
+    const toolRefusalReported = executed.some((e) => !e.applied && isWriteOperationName(String(e.tool)));
+    const { verdict, correction } = claimCorrection(
+      {
+        intent,
+        modelText: String(req.modelText ?? ''),
+        trustedText: String(req.trustedText ?? ''),
+        appliedTools,
+        executedTools,
+        toolRefusalReported,
+        userMessage: req.userMessage,
+      },
+      family
+    );
+    if (verdict.fabricated) {
+      appError('[ToolBridge]', 'Telegram/API reply claimed a change that no tool made', {
+        source: req.source,
+        reason: verdict.reason,
+        matched: verdict.matched,
+        readMismatch: verdict.readMismatch,
+      });
+    } else if (verdict.announcedOnly || verdict.unattempted) {
+      appWarn('[ToolBridge]', 'Telegram/API reply asserted an unperformed action', {
+        source: req.source,
+        reason: verdict.reason,
+      });
+    }
+    await replyClaim(req.requestId, {
+      verdict: verdict.fabricated ? 'fabricated' : verdict.announcedOnly ? 'announcedOnly' : verdict.unattempted ? 'unattempted' : 'ok',
+      reason: verdict.reason,
+      correction,
+    });
+  } catch (e) {
+    // A verifier failure must NOT silently pass an unverified claim through —
+    // but it also must not fail the turn. Report "ok" with an empty correction
+    // AND log loudly; Rust falls back to its own outcome-based error notice.
+    appError('[ToolBridge]', 'Claim verification failed to run', { error: String(e) });
+    await replyClaim(req.requestId, { verdict: 'unknown', reason: 'verifier-error', correction: '' });
+  }
+}
+
+/** Reply to one `atlas:claim-verify-request`. */
+async function replyClaim(requestId: string, result: Record<string, unknown>) {
+  try {
+    await tauriAdapter.invoke('bridge:claimVerifyResult', { requestId, result });
+  } catch (e) {
+    appError('[ToolBridge]', `Could not return the claim verdict for ${requestId}`, { error: String(e) });
   }
 }
 
@@ -160,6 +269,12 @@ export async function initRendererToolBridge(): Promise<void> {
     unlistenChat = await tauriAdapter.listen<ChatRequest>('atlas:chat-request', (event) => {
       void handleChatRequest(event.payload);
     });
+    unlistenClaim = await tauriAdapter.listen<ClaimVerifyRequest>(
+      'atlas:claim-verify-request',
+      (event) => {
+        void handleClaimVerify(event.payload);
+      }
+    );
     await publishCatalog();
     console.log('[ToolBridge] Listening — Telegram now runs through the one executor');
   } catch (e) {
@@ -171,11 +286,13 @@ export function shutdownRendererToolBridge(): void {
   try {
     unlisten?.();
     unlistenChat?.();
+    unlistenClaim?.();
   } finally {
     unlisten = null;
     unlistenChat = null;
+    unlistenClaim = null;
   }
 }
 
 /** Exposed for the guard test. */
-export const __testing = { handleRequest, handleChatRequest, publishCatalog };
+export const __testing = { handleRequest, handleChatRequest, handleClaimVerify, publishCatalog };

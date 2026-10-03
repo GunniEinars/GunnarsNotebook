@@ -90,7 +90,9 @@ describe('a Frozen project is readable but not manageable', () => {
     expect(res.content).toContain('frozen');
     expect(res.content).toContain('Reactivate the project first');
     expect(res.content).toContain('Nothing was changed.');
-    expect(res.metadata).toEqual({ notApplied: true });
+    expect(res.metadata).toMatchObject({ notApplied: true });
+    // Stage 4: the refusal carries the semantic code, not just the flag.
+    expect(res.metadata?.outcomeCode).toBe('PROJECT_FROZEN');
     // The decisive half: the register command was never reached.
     expect(invoke.mock.calls.some(([c]) => c === 'rfi:update')).toBe(false);
   });
@@ -128,7 +130,7 @@ describe('a Frozen project is readable but not manageable', () => {
     const res = await run('create_task', { title: 'Nýtt verkefni' }, { projectId: PROJECT });
 
     expect(res.content).toContain('frozen');
-    expect(res.metadata).toEqual({ notApplied: true });
+    expect(res.metadata).toMatchObject({ notApplied: true });
   });
 });
 
@@ -168,12 +170,12 @@ describe('the lifecycle is re-read at the moment of the write', () => {
     // Second turn, project frozen in between.
     projectRow.lifecycle = 'frozen';
     const second = await run('update_rfi', { id: uuid(1), projectId: PROJECT, status: 'answered' });
-    expect(second.metadata).toEqual({ notApplied: true });
+    expect(second.metadata).toMatchObject({ notApplied: true });
   });
 
   it('reactivating restores management without replaying anything', async () => {
     projectRow.lifecycle = 'frozen';
-    expect((await run('update_rfi', { id: uuid(1), projectId: PROJECT, status: 'answered' })).metadata).toEqual({
+    expect((await run('update_rfi', { id: uuid(1), projectId: PROJECT, status: 'answered' })).metadata).toMatchObject({
       notApplied: true,
     });
 
@@ -196,7 +198,7 @@ describe('an UNRECOGNISED lifecycle value fails CLOSED', () => {
 
     expect(res.content).toContain('unrecognised project state');
     expect(res.content).toContain('Nothing was changed.');
-    expect(res.metadata).toEqual({ notApplied: true });
+    expect(res.metadata).toMatchObject({ notApplied: true });
     // Never claim it is frozen or closed: the user never set that.
     expect(res.content).not.toContain('frozen');
     expect(res.content).not.toContain('closed');
@@ -217,7 +219,7 @@ describe('an UNRECOGNISED lifecycle value fails CLOSED', () => {
 
     const res = await run('create_task', { title: 'Nýtt verkefni' }, { projectId: PROJECT });
 
-    expect(res.metadata).toEqual({ notApplied: true });
+    expect(res.metadata).toMatchObject({ notApplied: true });
   });
 
   it('still READS the project, and lists it marked for recovery', async () => {
@@ -298,7 +300,7 @@ describe('a project that cannot be READ does not authorise an Atlas write (3.67.
       const res = await run('update_rfi', { id: uuid(1), projectId: PROJECT, status: 'answered' });
       expect(res.content).toContain('could not read the project');
       expect(res.content).toContain('Nothing was changed.');
-      expect(res.metadata).toEqual({ notApplied: true });
+      expect(res.metadata).toMatchObject({ notApplied: true });
       expect(invoke.mock.calls.some(([c]) => c === 'rfi:update')).toBe(false);
     } finally {
       if (previous) invoke.mockImplementation(previous);
@@ -311,7 +313,7 @@ describe('prefixless project writes are refused on a Frozen project too (3.67.1)
     projectRow.lifecycle = 'frozen';
     const res = await run('analyze_and_create_tasks', { projectId: PROJECT });
     expect(res.content).toContain('frozen');
-    expect(res.metadata).toEqual({ notApplied: true });
+    expect(res.metadata).toMatchObject({ notApplied: true });
     expect(invoke.mock.calls.some(([c]) => c === 'task:create')).toBe(false);
     // Refused BEFORE any model call is spent: no project context was even read.
     expect(invoke.mock.calls.some(([c]) => c === 'ai:getProjectContext')).toBe(false);
@@ -325,7 +327,7 @@ describe('prefixless project writes are refused on a Frozen project too (3.67.1)
     ] as const) {
       const res = await run(name, args as any);
       expect(res.content, name).toContain('closed');
-      expect(res.metadata, name).toEqual({ notApplied: true });
+      expect(res.metadata, name).toMatchObject({ notApplied: true });
     }
     expect(invoke.mock.calls.some(([c]) => c === 'scheduled_intent_create' || c === 'scheduledIntent:create')).toBe(false);
   });

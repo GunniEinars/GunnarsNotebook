@@ -249,11 +249,15 @@ describe('agentController wires the decisions, and gates the read-only road', ()
     expect(src).toContain('isDocumentWriteCapability(capability)');
   });
 
-  it('the correction family is passed to all three "nothing changed" notices', () => {
+  it('the correction family is passed to the shared verifier that owns all three notices', () => {
     expect(src).toContain('const claimWriteFamily = claimWriteFamilyFor(capability);');
-    expect(src).toContain('unattemptedWriteNotice(turnIntent.language, claimWriteFamily)');
-    expect(src).toMatch(/unfulfilledIntentNotice\(\s*turnIntent\.language,\s*executedToolCalls\.length > 0,\s*claimWriteFamily\s*\)/);
-    expect(src).toContain('fabricationNotice(turnIntent.language, executedToolCalls.length > 0, claimWriteFamily)');
+    // Stage 4: the three notices moved to the ONE shared mapping
+    // (`atlasRuntime/claimVerification`); agentController passes the family in.
+    expect(src).toMatch(/correctionNotesFor\(\s*claim,\s*turnIntent\.language,\s*executedToolCalls\.length > 0,\s*claimWriteFamily\s*\)/);
+    const shared = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'atlasRuntime', 'claimVerification.ts'), 'utf8');
+    expect(shared).toContain('unattemptedWriteNotice(language, family)');
+    expect(shared).toContain('unfulfilledIntentNotice(language, toolsRan, family)');
+    expect(shared).toContain('fabricationNotice(language, toolsRan, family)');
   });
 
   it('notebook sources reach the artifact manifest through one mapper', () => {
@@ -262,11 +266,11 @@ describe('agentController wires the decisions, and gates the read-only road', ()
 });
 
 describe('the dormant routedChat surface derives the write family (Telegram does not use routedChat)', () => {
-  it('routedChat derives it from the capability router', () => {
+  it('routedChat derives it from the capability router and passes it to the shared verifier', () => {
     const src = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'routedChat.ts'), 'utf8');
     expect(src).toContain('claimWriteFamilyFor(routeCapability(prompt, intent))');
-    expect(src).toContain('unattemptedWriteNotice(intent.language, family)');
-    expect(src).toContain('fabricationNotice(intent.language, false, family)');
-    expect(src).toContain('unfulfilledIntentNotice(intent.language, false, family)');
+    // Stage 4: the family is passed to the ONE shared verifier, which owns the
+    // notice wording for every surface.
+    expect(src).toMatch(/claimCorrection\(\s*\{[\s\S]*?\},\s*family\s*\)/);
   });
 });

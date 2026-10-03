@@ -462,8 +462,25 @@ async fn handle_notebook_chat_completions(
 
     let mut action_results: Vec<serde_json::Value> = vec![];
     let mut action_errors: Vec<String> = vec![];
+    // Stage 4 — every tool that ran, with whether it APPLIED (`!notApplied`).
+    // This is the execution evidence handed to the claim verifier: it is read
+    // from the SAME `metadata.notApplied` the executor sets, never derived from
+    // the model's prose.
+    let mut executed_actions: Vec<(String, bool)> = vec![];
     let mut followup_depth: u32 = 0;
     const MAX_FOLLOWUP_DEPTH: u32 = 5;
+
+    // The user's own message — the verifier needs it to classify the turn
+    // (write vs read) and to choose register vs document correction wording.
+    let user_message: String = req
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"))
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .unwrap_or("")
+        .to_string();
 
     // Execute action blocks one by one, feeding results back to AI if multiple
     for (i, block) in action_blocks.iter().enumerate() {
@@ -515,6 +532,7 @@ async fn handle_notebook_chat_completions(
                         .to_string();
                     println!("[ApiServer] Action '{}' was REFUSED: {}", tool_name, reason);
                     action_errors.push(format!("{}: {}", tool_name, reason));
+                    executed_actions.push((tool_name.to_string(), false));
                     continue;
                 }
                 println!("[ApiServer] Action '{}' succeeded: {:?}", tool_name, result);
@@ -523,6 +541,7 @@ async fn handle_notebook_chat_completions(
                     "tool": tool_name,
                     "result": result.clone()
                 }));
+                executed_actions.push((tool_name.to_string(), true));
 
                 // No data-changed emit here any more: toolExecutor calls
                 // emitDataChanged() itself, with the right entity type and the
@@ -618,6 +637,7 @@ async fn handle_notebook_chat_completions(
                                         follow_up_tool, reason
                                     );
                                     action_errors.push(format!("{}: {}", follow_up_tool, reason));
+                                    executed_actions.push((follow_up_tool.to_string(), false));
                                     break;
                                 }
                                 println!(
@@ -629,6 +649,7 @@ async fn handle_notebook_chat_completions(
                                     "tool": follow_up_tool,
                                     "result": follow_up_result.clone()
                                 }));
+                                executed_actions.push((follow_up_tool.to_string(), true));
 
                                 // Emit event to frontend for follow-up actions too
                                 if let Some(app) = get_app_handle() {
@@ -665,6 +686,7 @@ async fn handle_notebook_chat_completions(
                                     "[ApiServer] Follow-up CRUD action '{}' failed: {}",
                                     follow_up_tool, e
                                 );
+                                executed_actions.push((follow_up_tool.to_string(), false));
     }
 }
     }
@@ -674,12 +696,18 @@ async fn handle_notebook_chat_completions(
             Err(e) => {
                 eprintln!("[ApiServer] CRUD action '{}' failed: {}", tool_name, e);
                 action_errors.push(format!("{}: {}", tool_name, e));
+                executed_actions.push((tool_name.to_string(), false));
             }
         }
     }
 
-    // Strip action blocks and <think> blocks from the conversational reply
-    let mut clean_reply = strip_think_blocks(&strip_action_blocks(&raw_response));
+    // The MODEL-authored reply — action and think blocks removed. It is kept
+    // separate from the composed message because the claim verifier must scan
+    // ONLY the model's own prose. The app-authored notices below (refusals,
+    // created-lines) are evidence, not claims, and travel as `trustedText`.
+    let model_text = strip_think_blocks(&strip_action_blocks(&raw_response));
+    let mut clean_reply = model_text.clone();
+    let mut trusted_parts: Vec<String> = vec![];
 
     // If any actions failed, append explicit error notice so user is not misled
     if !action_errors.is_empty() {
@@ -687,6 +715,7 @@ async fn handle_notebook_chat_completions(
             "\n\n⚠️ Some actions failed:\n{}",
             action_errors.iter().map(|e| format!("• {}", e)).collect::<Vec<_>>().join("\n")
         );
+        trusted_parts.push(error_notice.clone());
         clean_reply.push_str(&error_notice);
     }
 
@@ -729,10 +758,47 @@ async fn handle_notebook_chat_completions(
             })
             .collect();
 
+        let created_block = lines.join("\n");
         if clean_reply.trim().is_empty() {
-            clean_reply = lines.join("\n");
+            clean_reply = created_block.clone();
         } else if !lines.is_empty() {
-            clean_reply = format!("{}\n\n{}", clean_reply.trim(), lines.join("\n"));
+            clean_reply = format!("{}\n\n{}", clean_reply.trim(), created_block);
+        }
+        if !lines.is_empty() {
+            trusted_parts.push(created_block);
+        }
+    }
+
+    // ── Stage 4 — the ONE claim verifier on the Telegram/Notebook surface ────
+    //
+    // v3.79.15 recorded this as a KNOWN gap: the chat TURN runs on the local
+    // backend directly (unchanged — no renderer dependency for generation, no
+    // cloud-routing surprise), and a reply that says "I updated the task." with
+    // no action block reached the PM unchecked. It does not any more: the reply
+    // is judged by the SAME `atlasRuntime/claimVerification` the in-app chat
+    // uses, called through the renderer bridge with the execution facts Rust
+    // already holds. The verifier may ACCEPT, CORRECT and APPEND — it never
+    // executes, retries or authorises. If it cannot run, the app's own outcome
+    // notice above is still the truth and the turn proceeds unchanged; a claim
+    // is never silently upgraded to a verified success.
+    match crate::renderer_bridge::verify_execution_claim(
+        &model_text,
+        &trusted_parts.join("\n\n"),
+        &user_message,
+        "telegram",
+        executed_actions,
+    )
+    .await
+    {
+        Ok(verdict) => {
+            if let Some(correction) = verdict.get("correction").and_then(|v| v.as_str()) {
+                if !correction.trim().is_empty() {
+                    clean_reply.push_str(correction);
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("[ApiServer] Claim verification unavailable: {}", e);
         }
     }
 
