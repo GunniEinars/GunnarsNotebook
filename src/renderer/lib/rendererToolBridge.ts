@@ -31,7 +31,7 @@ import { routedChat } from './routedChat';
 import { appError, appWarn } from '../store/useLogStore';
 import { outcomeFromToolResult, type ExecutionOutcome } from './atlasRuntime/executionOutcome';
 import { claimCorrection } from './atlasRuntime/claimVerification';
-import { claimRefsFromArgs, claimEffectsFromArgs } from './atlasRuntime/claimEvidence';
+import { buildClaimEvidence } from './atlasRuntime/claimEvidence';
 import { classifyTurn, routeCapability } from './atlasRuntime';
 import { claimWriteFamilyFor } from './atlasRuntime/documentWriteTurn';
 import { isWriteOperationName } from './writePredicate';
@@ -133,12 +133,7 @@ async function handleRequest(req: ToolRequest): Promise<void> {
         // The bounded claim evidence: canonical target identity (via `outcome`),
         // the call's own reference-like arguments, and the operation effect. Rust
         // transports this verbatim to the ONE verifier; it reinterprets nothing.
-        claimEvidence: {
-          tool: req.tool,
-          applied: outcome.status === 'success',
-          refs: claimRefsFromArgs(req.args, result.content || ''),
-          ...(isWrite ? { effects: claimEffectsFromArgs(req.args) ?? {} } : {}),
-        },
+        claimEvidence: buildClaimEvidence(req.tool, req.args, result.content || '', outcome, isWrite),
       },
     });
   } catch (e) {
@@ -157,12 +152,13 @@ async function handleRequest(req: ToolRequest): Promise<void> {
         outcome: failedOutcome,
         // A thrown write keeps its target scope (Phase 10), so a later success
         // on another row cannot stand in for it.
-        claimEvidence: {
-          tool: req.tool,
-          applied: false,
-          refs: claimRefsFromArgs(req.args, ''),
-          ...(isWriteOperationName(req.tool) ? { effects: claimEffectsFromArgs(req.args) ?? {} } : {}),
-        },
+        claimEvidence: buildClaimEvidence(
+          req.tool,
+          req.args,
+          '',
+          failedOutcome,
+          isWriteOperationName(req.tool)
+        ),
       },
     });
   }
