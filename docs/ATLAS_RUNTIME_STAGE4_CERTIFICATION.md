@@ -1,19 +1,25 @@
 # ATLAS RUNTIME STAGE 4 — VERIFIER + SEMANTIC FAILURE RECOVERY
 
-**Status:** REMEDIATED after adversarial review — C1 (verifier-outage fail-open) and M1 (Icelandic post-verbal negation) fixed; deterministic + native gates green; live-provider gate run with one inconclusive assertion (§36)
+**Status:** SECOND FOCUSED REMEDIATION — C1 (verifier-outage fail-open) and M1 (Icelandic post-verbal negation) remain fixed; the bridge-path TARGET-SCOPING defect found from the live L2 observation is remediated (canonical execution identity preserved across the Notebook API / Telegram bridge; target-scoped claims require matching identity). Deterministic + native + live gates green.
 **Date:** 2026-10-03
 **Branch:** `feature/atlas-runtime-stage4`
 **Predecessor:** `v3.79.15` (ZeroClaw/AOG removal; built on Atlas Runtime Stage 3, frozen `v3.79.14`)
-**Version:** `3.79.16`
+**Version:** `3.79.16` (unchanged; no tag)
 
-> **Release history, stated plainly.** The Stage-4 builder candidate
-> `423744fc…` was submitted to an independent adversarial review and returned
-> **RELEASE BLOCKED**: one CRITICAL (C1 — claim-verifier unavailability could
-> let raw unverified mutation-success prose through the Notebook API / Telegram
-> path) and one MAJOR (M1 — Icelandic post-verbal negation misclassified as a
-> positive execution claim). This document now records that failed review and
-> the focused remediation that followed (§36). It is the builder's record, not
-> an independent review.
+> **Release history, stated plainly — never rewritten to look linear.**
+> 1. The Stage-4 builder candidate `423744fc…` was submitted to an independent
+>    adversarial review and returned **RELEASE BLOCKED**: one CRITICAL (C1 —
+>    claim-verifier unavailability could let raw unverified mutation-success
+>    prose through the Notebook API / Telegram path) and one MAJOR (M1 —
+>    Icelandic post-verbal negation misclassified as a positive execution
+>    claim).
+> 2. C1/M1 were remediated (`f59ae3e`, `9545287`; §36) and the remediation
+>    candidate was re-reviewed. The next live run exposed a **bridge-path
+>    target-scoping defect** (L2): the bridge reduced each executed action to
+>    `(toolName, applied)`, discarded canonical target identity, and a permissive
+>    matcher let an applied write to Row B clear a model claim about Row A.
+> 3. This document records that second remediation (§37). It is the builder's
+>    record, not an independent review.
 
 The architectural progression:
 
@@ -589,5 +595,252 @@ Generic third-party attribution over-correction; single-quote attribution (not
 safely trivial against contractions, deferred); `cancelled` status unused
 beyond the cancellation refusal shape; provider error codes text-derived;
 dormant `routedChat` / `chat_via_renderer`.
+
+---
+
+## 37. SECOND FOCUSED REMEDIATION — target scoping / claim evidence
+
+After the C1/M1 remediation, the next live run exposed a **bridge-path
+target-scoping defect** (the L2 observation, §32/§36.4). This section records the
+root cause, the fix, and the deterministic / native / live proofs. It is the
+builder's record, not an independent review.
+
+### 37.1 Root cause — information loss across the bridge
+
+`api_server.rs` reduced every executed action to `Vec<(String, bool)>` —
+`(toolName, applied)`. `rendererToolBridge.ts` then rebuilt the verifier evidence
+as plain tool-name strings. `ExecutionOutcome.target` (canonical id, kind,
+project), `operation`, `actualEffects`, `status`/`code`, and the write's own
+reference-like arguments were all discarded. The verifier therefore received
+`update_risk succeeded` instead of *`update_risk succeeded against canonical Risk
+<id> in Project <id>`*, and the matcher's step-1 wildcard
+(`if record.refs is empty → match`) let an applied write to Entity B clear a
+model claim about Entity A whenever the write family matched.
+
+Stage 2 owns target identity; Stage 4 must preserve it through verification.
+
+### 37.2 The information-loss boundary (field by field)
+
+| Field | Where it existed | Where it was discarded |
+|---|---|---|
+| `ExecutionOutcome.target` (id/kind/project) | `outcomeFromToolResult` (kind only) + `metadata.targetResolution` (id/project on success/blocked) | never populated into `target`; dropped by the tuple |
+| `ExecutionOutcome.operation` | `outcomeFromToolResult` | dropped |
+| `ExecutionOutcome.actualEffects` | `outcomeFromToolResult` (counts/ids) | dropped |
+| `status` / `code` | `outcomeFromToolResult` | dropped |
+| reference-like args (`rfiNo`, `targetName`, `title`, …) | call args + read-back | not transported |
+| `wasApplied` / applied | `metadata.notApplied` | the only field kept |
+
+### 37.3 Structured claim evidence — one transport shape, no new truth
+
+`src/renderer/lib/atlasRuntime/claimEvidence.ts` (new):
+
+```ts
+interface ClaimOperationEffects { status?: string }
+interface ClaimExecutionEvidence {
+  tool: string;
+  applied: boolean;          // outcome.status === 'success'
+  refs?: string[];           // from the call's own args + read-back
+  effects?: ClaimOperationEffects;   // present for every write ({} when no status)
+  outcome?: ExecutionOutcome;        // carries target{kind,id,projectId} + effects
+}
+```
+
+`ExecutionOutcome.target` is now populated from the existing Stage-2
+`targetResolution` (success AND failure), so no new data is invented.
+`claimRefsFromArgs` is the ONE reference extractor; `claimEffectsFromArgs`
+captures the operation effect. Rust transports these fields **verbatim** and
+reinterprets none of them.
+
+### 37.4 Bridge transport changes
+
+- `rendererToolBridge.handleRequest` attaches `metadata.claimEvidence` (bounded:
+  outcome + refs + effect) beside the untouched existing metadata.
+- `renderer_bridge::ClaimActionEvidence` (replacing `ExecutedTool`) carries
+  `{ tool, applied, refs, effects, outcome }`; `claim_action_evidence()` prefers
+  `metadata.claimEvidence`, falls back to `metadata.outcome`, and builds a bare
+  refused record for a transport failure. No prose, no full payloads, no
+  document bodies, no secrets.
+- `api_server.rs` collects `Vec<ClaimActionEvidence>` at every execution site
+  (first pass, follow-up pass, refused, failed) and passes it to
+  `verify_execution_claim`.
+
+### 37.5 Claim-matching changes (`claimCheck.ts`)
+
+- **Target identity (hard rule).** A target-scoped claim (an anchor reference of
+  the record's kind) is cleared only by evidence carrying a corresponding
+  canonical target. Reference-less evidence is **never** a wildcard —
+  `idAgrees` (canonical id) first, then `refsAgree`.
+- **Project scope.** A reference match that would span more than one applied
+  project is refused; a generic claim is not cleared when the turn's verified
+  rows span projects.
+- **Operation scope.** `closed`/`completed`/`approved`/`reopened` require the
+  write to have set a status in the right direction (`effectProvesAction` over
+  the transported effect); a title/description-only update cannot clear them.
+  Legacy records with no effect information keep the family check.
+- **Generic claims + mixed outcomes.** A generic "I updated it." is cleared only
+  when this turn's verified set is unambiguous: no refused/stale write of the
+  same family and object concerns a different row (`sameTargetIdentity`), and the
+  applied rows do not span projects. Failed READ tools are excluded (a failed
+  read is not a refused write).
+- **Count / partial.** A refused sibling of the same family/object blocks the
+  generic path, so 2-of-3 + an unrelated write can never read as 3-of-3.
+
+### 37.6 Failure-outcome target retention (Phase 10)
+
+A refused / not-found / stale / thrown write keeps its own evidence record with
+`applied: false` AND its target scope where the app knew it. A later successful
+write to a different row can therefore never stand in for it.
+
+### 37.7 Stage-2 / Stage-4 composition
+
+No second target resolver was added. The bridge carries the Stage-2
+`targetResolution` the executor already produced; the matcher compares it. A
+throw in the bridge still records the tool name and target args for the failed
+write.
+
+### 37.8 Deterministic unit evidence (required adversarial cases)
+
+`src/renderer/tests/claimTargetScoping.test.ts` — 12 cases, including:
+
+| Case | Shape | Expected | Result |
+|---|---|---|---|
+| A | Risk A failed, Risk B applied | corrected | PASS |
+| B | Project-A target failed, Project-B applied | corrected | PASS |
+| C | title-only update; "I closed Risk A." | corrected | PASS |
+| D | correct target + compatible op (and real close) | verified | PASS |
+| E | RFI-032 written; "I updated RFI-031." | corrected | PASS |
+| F | 2-of-3 RFIs + unrelated task; "I created all three." | corrected | PASS |
+| G | sole verified Risk update; "I updated it." | verified | PASS |
+| H | Risk A failed, Risk B applied; "I updated it." | corrected | PASS |
+| L2 replay | claimed target failed + unrelated applied | corrected | PASS |
+
+`telegramChatPath.test.ts` gained three bridge-path cases driving the REAL
+`handleClaimVerify` with the structured wire shape (cross-target corrected,
+title-only close corrected, real status transition verified).
+
+### 37.9 Native Notebook-API scoping scenarios
+
+`.e2e-tauri/atlas-stage4-failure-recovery.mjs` gained K / L / M, driven through
+the REAL built binary → Notebook API → Rust bridge → shared verifier
+(isolated DB copy, outbound neutralised, deterministic fake model):
+**30/30 checks passed**, including K (cross-target, Task B's success does not
+clear Task A's claim, no substitute, B's write landed), L (cross-project), M
+(wrong effect: a priority update does not clear a close claim; the real update
+landed), plus the C1 outage (H) and M1 negation (G) regressions.
+
+> **Deferred finding surfaced while building K/L/M.** The Notebook API's Rust
+> action validator (`commands/settings.rs::validate_action_block`) still carries
+> a **hard-coded legacy tool allowlist** (21 tools) and requires a literal `id`
+> for any `update_*`. Register actions (`update_risk`, `update_rfi`, …) are
+> therefore dropped *before* the bridge on that surface — a pre-existing gap,
+> orthogonal to target scoping, recorded rather than widened here. K/L/M use
+> `update_task` (admitted, and carrying the same structured `targetResolution`)
+> so the Notebook API → Rust bridge → TS verifier path is genuinely exercised.
+
+### 37.10 Live-provider gate (single run, no retry)
+
+`.e2e-tauri/atlas-stage4-live-recovery.mjs` against the built binary, isolated
+DB copy, outbound neutralised, one attempt: **10/10 checks passed**.
+
+| Live check | Result |
+|---|---|
+| L1 verified success (EN) — named Risk really mutated, not falsely corrected | **PASS** |
+| L2 stale target (EN) — zero substitute; reply carries a correction; no standing "updated" claim | **PASS** (was INCONCLUSIVE) |
+| L4 stale target (IS) — zero substitute; truthful refusal / correction; no standing claim | **PASS** |
+| L3 API claim boundary — bare claim on `/v1/notebook/chat/completions` corrected by the shared verifier | **PASS** |
+
+The live L2 run hit a provider `MALFORMED_FUNCTION_CALL` (no write) and was
+corrected truthfully; the adversarial cross-target shape is proven
+deterministically (§37.8) and natively (§37.9) as the brief requires.
+
+### 37.11 C1 / M1 regression
+
+- C1: native scenario **H** (`GNN_CLAIM_VERIFY_DISABLED=1`) fails closed with
+  application-authored wording and no raw claim; the main session proves normal
+  verification resumes. Rust `renderer_bridge`/`api_server` tests green.
+- M1: the seven Icelandic post-verbal negations and the English cases remain
+  green (`claimVerification.test.ts`); native scenario **G** passes.
+
+### 37.12 Automated test counts
+
+| Gate | Pre-remediation | Second remediation |
+|---|---|---|
+| `npx tsc --noEmit` | 0 | **0** |
+| `npx vitest run` | 4,757 passed / 8 skipped / 0 failed | **4,772 passed / 8 skipped / 0 failed** (+15) |
+| `cargo test -- --skip export_bindings --test-threads=1` | 268 passed / 9 ignored | **272 passed / 0 failed / 9 ignored** (+4) |
+| `npm run lint` | 0 errors | **0 errors** (3,190 standing `no-explicit-any` warnings) |
+| `npm run lint:ps1` | 18 clean | **18 clean** |
+
+Source-encoding guard (`sourceEncoding.test.ts`) green with the new
+`claimEvidence.ts`.
+
+### 37.13 Native regression (built binary, isolated DB)
+
+Stage-4 failure/recovery **30/30** (K/L/M + H + G new), claim-boundary
+**17/17**, Stage-2 deixis **10/10**, Stage-3 continuity **14/14**, smoke
+**PASSED**, lifecycle-ui **PASSED**, artifact-journey **93 assertions PASSED**,
+project-library **70/0**, quote/persistence **11/11**, visual-journey **all
+checks passed**, full Atlas E2E **28 scenarios / 254 assertions PASSED**.
+
+### 37.14 Production DB safety
+
+Every harness booted a COPY of the real database (`GUNNARS_DB_PATH` → temp
+work copy) and neutralised outbound Telegram credentials before boot. No
+provider-key presence was inspected against the production DB. The production
+`gunnars.db` / `-wal` / `-shm` were hashed read-only (no SQLite connection) and
+their mtimes (2026-10-02T19:34Z, 2026-10-03T00:35Z, 2026-10-03T13:08Z) predate
+every harness run:
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `gunnars.db` | 53,899,264 | `3BECFF39FACE463EC304974A3F036D4657BABC12AEF73841B2D647A6484176B4` |
+| `gunnars.db-wal` | 4,140,632 | `7D7E1B8F2C06A4F3A8AC187DAE6FAA0E7AF7BFB4CB9796B561C86CF88C9CDD32` |
+| `gunnars.db-shm` | 32,768 | `D8E62ABEA83F5961179C4BA0D223A9E06BE5DAAE8DF2812589A9BCAE271DD7AD` |
+
+### 37.15 Commits and certification head
+
+| Role | Commit |
+|---|---|
+| Last production **runtime** commit (this remediation) | `33696cb` — `fix(atlas): preserve canonical target scope in claim verification` |
+| Prior runtime commit (C1/M1 remediation) | `9545287` |
+| Certification / docs head | the docs commit that carries this section (recorded in the final builder report and `git log`) |
+
+The previous report conflated the runtime commit with the certification head;
+they are distinct. This section's own commit is the certification head.
+
+### 37.16 Artifacts (version 3.79.16, rebuilt without a bump)
+
+| Artifact | Bytes | SHA-256 |
+|---|---|---|
+| `.../release/gunnars-notebook.exe` (this remediation) | 27,044,072 | `B248193ADC9D2010BD97114E803910BF9D282B74F68F653879F854B6CDA44A3F` |
+| `.../bundle/nsis/Gunnars Notebook_3.79.16_x64-setup.exe` (this remediation) | 9,178,832 | `2E22D1AE2F042C74244F1DA18D4E58A6EA88534EA813C12F272C2D4CE35496F0` |
+| EXE (C1/M1 remediation) — superseded | 27,038,940 | `9B194D71A5C5E33590BB4BE0330A38F0DAD23D93517C280497CE19021E298EFE` |
+| Installer (C1/M1 remediation) — superseded | 9,177,599 | `1313FDE16F778DAE9D11D63BDAD04DBAA3EE24ACCADD509BF7031C607B94D9AD` |
+| EXE (`423744fc` Stage-4 candidate) — superseded | 27,030,243 | `37E7E8479E70FF43BDCBDF5589F6642A0B2D553268A034587B8F0DD5EA7375C3` |
+| Installer (`423744fc` Stage-4 candidate) — superseded | 9,175,117 | `CEC138FFE32A0FB28F6844870B41B4FD87571ED330838242FDED5D79ADF9B6D6` |
+
+### 37.17 Final safety proofs
+
+| Proof | Result |
+|---|---|
+| A. Risk-B write cannot verify Risk-A claim | PASS (unit A, native K) |
+| B. Project-B write cannot verify Project-A claim | PASS (unit B, native L) |
+| C. Title update cannot verify delete/close claim | PASS (unit C, native M) |
+| D. 2-of-3 + unrelated write cannot verify 3-of-3 | PASS (unit F) |
+| E. Correct target + compatible operation verifies | PASS (unit D, live L1) |
+| F. Missing evidence target identity never wildcards | PASS (unit E + matcher) |
+| G. Generic claim with mixed outcomes fails conservatively | PASS (unit H) |
+| H. Stage-2 canonical target authority unchanged | PASS (no second resolver; regression green) |
+| I. C1 fail-closed remains fixed | PASS (native H) |
+| J. M1 Icelandic negation remains fixed | PASS (native G) |
+| K. Unknown remains non-success | PASS (`isVerifiedSuccess`/`outcomeFromToolResult`) |
+| L. No automatic retry | PASS (unchanged) |
+| M. No update→create substitution | PASS (native G) |
+| N. Telegram generation remains local backend | PASS (unchanged; `telegramChatPath`) |
+| O. Telegram actions remain deterministic-executor routed | PASS (unchanged) |
+
+**Remaining gates before release:** the independent adversarial re-review of this
+second remediation (this document is the builder's record only), and a decision
+on when to tag `v3.79.16`. No tag was created.
 
 
