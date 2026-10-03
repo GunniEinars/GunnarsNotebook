@@ -467,11 +467,13 @@ async fn handle_notebook_chat_completions(
 
     let mut action_results: Vec<serde_json::Value> = vec![];
     let mut action_errors: Vec<String> = vec![];
-    // Stage 4 — every tool that ran, with whether it APPLIED (`!notApplied`).
-    // This is the execution evidence handed to the claim verifier: it is read
-    // from the SAME `metadata.notApplied` the executor sets, never derived from
-    // the model's prose.
-    let mut executed_actions: Vec<(String, bool)> = vec![];
+    // Stage 4 — every tool that ran, with its bounded structured claim evidence:
+    // whether it applied, the canonical target identity and operation effect the
+    // renderer attached, and its outcome code. This is what the claim verifier
+    // matches a target-scoped claim against; it is read from the SAME
+    // `metadata.claimEvidence` / `metadata.outcome` the executor sets, never
+    // derived from the model's prose.
+    let mut executed_actions: Vec<crate::renderer_bridge::ClaimActionEvidence> = vec![];
     let mut followup_depth: u32 = 0;
     const MAX_FOLLOWUP_DEPTH: u32 = 5;
 
@@ -537,7 +539,11 @@ async fn handle_notebook_chat_completions(
                         .to_string();
                     println!("[ApiServer] Action '{}' was REFUSED: {}", tool_name, reason);
                     action_errors.push(format!("{}: {}", tool_name, reason));
-                    executed_actions.push((tool_name.to_string(), false));
+                    executed_actions.push(crate::renderer_bridge::claim_action_evidence(
+                        tool_name,
+                        false,
+                        Some(&result),
+                    ));
                     continue;
                 }
                 println!("[ApiServer] Action '{}' succeeded: {:?}", tool_name, result);
@@ -546,7 +552,11 @@ async fn handle_notebook_chat_completions(
                     "tool": tool_name,
                     "result": result.clone()
                 }));
-                executed_actions.push((tool_name.to_string(), true));
+                executed_actions.push(crate::renderer_bridge::claim_action_evidence(
+                    tool_name,
+                    true,
+                    Some(&result),
+                ));
 
                 // No data-changed emit here any more: toolExecutor calls
                 // emitDataChanged() itself, with the right entity type and the
@@ -642,7 +652,13 @@ async fn handle_notebook_chat_completions(
                                         follow_up_tool, reason
                                     );
                                     action_errors.push(format!("{}: {}", follow_up_tool, reason));
-                                    executed_actions.push((follow_up_tool.to_string(), false));
+                                    executed_actions.push(
+                                        crate::renderer_bridge::claim_action_evidence(
+                                            follow_up_tool,
+                                            false,
+                                            Some(&follow_up_result),
+                                        ),
+                                    );
                                     break;
                                 }
                                 println!(
@@ -654,7 +670,13 @@ async fn handle_notebook_chat_completions(
                                     "tool": follow_up_tool,
                                     "result": follow_up_result.clone()
                                 }));
-                                executed_actions.push((follow_up_tool.to_string(), true));
+                                executed_actions.push(
+                                    crate::renderer_bridge::claim_action_evidence(
+                                        follow_up_tool,
+                                        true,
+                                        Some(&follow_up_result),
+                                    ),
+                                );
 
                                 // Emit event to frontend for follow-up actions too
                                 if let Some(app) = get_app_handle() {
@@ -691,7 +713,13 @@ async fn handle_notebook_chat_completions(
                                     "[ApiServer] Follow-up CRUD action '{}' failed: {}",
                                     follow_up_tool, e
                                 );
-                                executed_actions.push((follow_up_tool.to_string(), false));
+                                executed_actions.push(
+                                    crate::renderer_bridge::claim_action_evidence(
+                                        follow_up_tool,
+                                        false,
+                                        None,
+                                    ),
+                                );
     }
 }
     }
@@ -701,7 +729,11 @@ async fn handle_notebook_chat_completions(
             Err(e) => {
                 eprintln!("[ApiServer] CRUD action '{}' failed: {}", tool_name, e);
                 action_errors.push(format!("{}: {}", tool_name, e));
-                executed_actions.push((tool_name.to_string(), false));
+                executed_actions.push(crate::renderer_bridge::claim_action_evidence(
+                    tool_name,
+                    false,
+                    None,
+                ));
             }
         }
     }

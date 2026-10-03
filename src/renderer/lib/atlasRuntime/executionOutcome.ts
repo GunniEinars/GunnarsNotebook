@@ -192,6 +192,30 @@ export function targetKindOf(operation: string): string | undefined {
   }
 }
 
+/**
+ * The canonical target an outcome is ABOUT, read from the structured Stage-2
+ * `targetResolution` the register/task handlers already attach (Phase 9) — never
+ * from prose and never re-resolved. This is what Stage 4 preserves across the
+ * bridge so a claim about Row A cannot be cleared by a write to Row B.
+ *
+ * A not-found resolution carries no id (the row could not be identified), but an
+ * ambiguity/blocked resolution DOES carry the id/project it resolved to, so a
+ * failure that never applied still keeps its target scope (Phase 10).
+ */
+function targetFromMetadata(operation: string, metadata: Record<string, any>): OutcomeTarget {
+  const derivedKind = targetKindOf(operation);
+  const tr = metadata?.targetResolution;
+  if (tr && typeof tr === 'object') {
+    const kind = typeof tr.kind === 'string' && tr.kind ? tr.kind : derivedKind;
+    const target: OutcomeTarget = {};
+    if (kind) target.kind = kind;
+    if (typeof tr.id === 'string' && tr.id) target.id = tr.id;
+    if (typeof tr.projectId === 'string' && tr.projectId) target.projectId = tr.projectId;
+    return target;
+  }
+  return derivedKind ? { kind: derivedKind } : {};
+}
+
 /** Map an explicit owner-set code (reused verbatim) onto a status. */
 function statusForCode(code: ExecutionOutcomeCode): ExecutionOutcomeStatus {
   switch (code) {
@@ -330,7 +354,7 @@ export function outcomeFromToolResult(operation: string, result: ToolResultLike 
     status: 'unknown',
     code: 'UNKNOWN',
     operation: operation || undefined,
-    target: { kind: targetKindOf(operation) },
+    target: targetFromMetadata(operation, metadata),
   };
 
   // 1. Explicit owner code.

@@ -79,6 +79,12 @@ import {
   preflightProject,
   renderProjectPreflight,
   hasAttachmentMention,
+  // Stage 4 remediation — the bounded structured claim evidence. `claimRefsFromArgs`
+  // is the ONE reference extractor the in-app path and the Notebook API bridge
+  // share; `buildClaimEvidence` preserves canonical target identity + effects.
+  claimRefsFromArgs,
+  claimEffectsFromArgs,
+  outcomeFromToolResult,
   // Stage 2 — the normalized per-turn current-object context and its deixis
   // resolver. CONTEXT, never authority.
   buildTurnContext,
@@ -3645,6 +3651,26 @@ User's original request: "${message}"`;
     // answered with "give me the reference number or the exact title of the
     // row" — there was no row, and none was ever wanted.
     const claimWriteFamily = claimWriteFamilyFor(capability);
+    // Stage 4 remediation — EVERY action this turn ran, with its structured
+    // outcome. `appliedWrites` carries what applied; this adds the refused/stale
+    // writes so a generic "I updated it." is not cleared when Row A failed and
+    // Row B succeeded in the SAME turn (the cross-target false-clearance).
+    const executedEvidence: AppliedWriteRecord[] = executedToolCalls.map((t) => {
+      const outcome = outcomeFromToolResult(t.name, {
+        content: '',
+        metadata: t.resultMetadata as Record<string, unknown> | undefined,
+      });
+      return {
+        tool: t.name,
+        applied: outcome.status === 'success',
+        refs: claimRefsFromArgs(t.args, ''),
+        ...(isWriteOperationName(t.name)
+          ? { effects: claimEffectsFromArgs(t.args) ?? {} }
+          : {}),
+        outcome,
+        source: 'turn' as const,
+      };
+    });
     const claim = checkTurnClaim({
       intent: turnIntent,
       modelText: modelOwnedText,
@@ -3652,6 +3678,7 @@ User's original request: "${message}"`;
       appliedTools,
       executedTools: executedToolCalls.map((t) => t.name),
       appliedWrites,
+      executedEvidence,
       conversationWrites,
       attachmentReads,
       toolRefusalReported,
@@ -3892,11 +3919,20 @@ User's original request: "${message}"`;
     // keeps a future write that returns nothing out of the app-verified record.
     if (isWriteOperationName(toolName) && !String(resultContent ?? '').trim()) return false;
     sink.appliedTools.push(toolName);
+    // The structured Stage-4 evidence: canonical target identity + the operation
+    // effect, so a later claim is matched to the ROW it is about rather than to a
+    // same-family write. `refs` is the same extractor the bridge uses.
+    const outcome = outcomeFromToolResult(toolName, {
+      content: resultContent || '',
+      metadata: resultMetadata,
+    });
     sink.appliedWrites.push({
       tool: toolName,
-      refs: appliedRefsFor(toolName, args, resultContent),
+      refs: claimRefsFromArgs(args, resultContent),
       at: Date.now(),
       source: 'turn',
+      outcome,
+      ...(isWriteOperationName(toolName) ? { effects: claimEffectsFromArgs(args) ?? {} } : {}),
     });
     const confirmation = buildVerifiedConfirmation(toolName, args, resultContent || '', resultMetadata);
     if (confirmation) sink.verifiedConfirmations.push(confirmation);
@@ -6500,40 +6536,8 @@ export function latestArtifactEditPreview(
 /**
  * Reference-like values from a write's own arguments and its read-back result.
  *
- * These are what let a later "did you update RFI-031?" be answered against
- * evidence: the record of the write carries what it identified. Argument keys
- * are the ones the register tools actually accept (see `registerTargeting`),
- * and the result string is scanned for REFERENCE-NUMBER shapes because every
- * register handler echoes the written row's label.
+ * Moved to `atlasRuntime/claimEvidence.ts` as `claimRefsFromArgs` so the in-app
+ * path and the Notebook API / Telegram bridge share ONE extractor — two copies
+ * of an evidence rule drift, which is the failure Stage 4 exists to close.
  */
-export function appliedRefsFor(
-  toolName: string,
-  args: Record<string, any> | undefined,
-  resultText: string
-): string[] {
-  const refs = new Set<string>();
-  for (const key of [
-    'rfiNo',
-    'coNumber',
-    'refNo',
-    'packageNo',
-    'targetName',
-    'title',
-    'name',
-    'subject',
-    'estimateName',
-  ]) {
-    const v = (args ?? {})[key];
-    if (typeof v === 'string' && v.trim() && v.trim().length <= 120) refs.add(v.trim());
-  }
-  for (const m of String(resultText ?? '')
-    .slice(0, 400)
-    .matchAll(/\b([A-ZÁÉÍÓÚÝÞÆÖÐ]{2,5})[-\s]?(\d{1,4})\b/giu)) {
-    refs.add(`${m[1].toUpperCase()}-${m[2].padStart(3, '0')}`);
-  }
-  // Tool name is carried by the record itself; a subtle rule: create_task's args
-  // `title` is the NEW row's name, which is exactly what a later claim about it
-  // would name.
-  void toolName;
-  return [...refs];
-}
+export { claimRefsFromArgs as appliedRefsFor } from './atlasRuntime/claimEvidence';

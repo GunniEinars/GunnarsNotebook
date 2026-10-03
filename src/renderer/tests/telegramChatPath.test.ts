@@ -278,6 +278,88 @@ describe('Stage 4 — the shared claim verifier on the Telegram/API surface', ()
   });
 });
 
+/**
+ * Stage 4 remediation — the bridge preserves canonical execution identity.
+ *
+ * The old wire shape was `{ tool, applied }`, which discarded the target and let
+ * a write to Row B clear a claim about Row A. These drive the REAL
+ * `handleClaimVerify` with the richer evidence the Rust bridge now transports.
+ */
+describe('Stage 4 remediation — target-scoped evidence through the bridge', () => {
+  const executedTarget = {
+    status: 'success',
+    code: 'OK',
+    operation: 'update_risk',
+    target: { kind: 'risk', id: 'risk-b', projectId: 'p1' },
+  };
+
+  it('a write to Risk B does NOT clear "I updated Risk A" when Risk A failed', async () => {
+    const r = await verifyClaim({
+      modelText: 'I updated Risk A.',
+      userMessage: 'Update Risk A.',
+      executed: [
+        {
+          tool: 'update_risk',
+          applied: false,
+          refs: ['Risk A'],
+          effects: {},
+          outcome: { status: 'not_found', code: 'TARGET_NOT_FOUND', target: { kind: 'risk' } },
+        },
+        { tool: 'update_risk', applied: true, refs: ['Risk B'], effects: { status: 'closed' }, outcome: executedTarget },
+      ],
+    });
+    expect(r.verdict).toBe('fabricated');
+    // A different write DID apply, so the correction must not claim "nothing was
+    // changed" — it says the reported change was not the one performed.
+    expect(r.correction).toMatch(/was NOT performed|not the change the answer reported/i);
+  });
+
+  it('a title-only update does NOT clear a "closed" claim on the same row', async () => {
+    const r = await verifyClaim({
+      modelText: 'I closed Risk A.',
+      userMessage: 'Update Risk A.',
+      executed: [
+        {
+          tool: 'update_risk',
+          applied: true,
+          refs: ['Risk A'],
+          effects: {},
+          outcome: {
+            status: 'success',
+            code: 'OK',
+            operation: 'update_risk',
+            target: { kind: 'risk', id: 'risk-a', projectId: 'p1' },
+          },
+        },
+      ],
+    });
+    expect(r.verdict).toBe('fabricated');
+  });
+
+  it('a status transition to a closing value DOES clear the same claim', async () => {
+    const r = await verifyClaim({
+      modelText: 'I closed Risk A.',
+      userMessage: 'Close Risk A.',
+      executed: [
+        {
+          tool: 'update_risk',
+          applied: true,
+          refs: ['Risk A'],
+          effects: { status: 'closed' },
+          outcome: {
+            status: 'success',
+            code: 'OK',
+            operation: 'update_risk',
+            target: { kind: 'risk', id: 'risk-a', projectId: 'p1' },
+          },
+        },
+      ],
+    });
+    expect(r.verdict).toBe('ok');
+    expect(r.correction).toBe('');
+  });
+});
+
 describe('the renderer chat bridge is dormant on the Telegram surface', () => {
   it('Telegram does not depend on chat_via_renderer', () => {
     // Global structural check, not just the handler slice: no live caller of the

@@ -29,8 +29,9 @@ import { toolExecutor } from './toolExecutor';
 import { renderToolCatalog } from './toolCatalog';
 import { routedChat } from './routedChat';
 import { appError, appWarn } from '../store/useLogStore';
-import { outcomeFromToolResult } from './atlasRuntime/executionOutcome';
+import { outcomeFromToolResult, type ExecutionOutcome } from './atlasRuntime/executionOutcome';
 import { claimCorrection } from './atlasRuntime/claimVerification';
+import { claimRefsFromArgs, claimEffectsFromArgs } from './atlasRuntime/claimEvidence';
 import { classifyTurn, routeCapability } from './atlasRuntime';
 import { claimWriteFamilyFor } from './atlasRuntime/documentWriteTurn';
 import { isWriteOperationName } from './writePredicate';
@@ -62,8 +63,26 @@ interface ClaimVerifyRequest {
   /** The user's message, so the turn's intent and family can be derived. */
   userMessage: string;
   source: string;
-  /** Every tool that ran, with whether it applied (`!notApplied`). */
-  executed: Array<{ tool: string; applied: boolean }>;
+  /**
+   * EVERY action the turn executed, with the structured evidence that preserves
+   * canonical execution identity: the app-owned `outcome` (target id/kind/
+   * project, actual effects, status/code), the `refs` from the call's own
+   * arguments and read-back, and the operation `effects`. `applied` is read from
+   * the same `metadata.notApplied` the executor sets — never from prose.
+   *
+   * This replaced a lossy `(toolName, applied)` pair, which discarded the target
+   * and let a write to Row B clear a model claim about Row A.
+   */
+  executed: ClaimExecutionWire[];
+}
+
+/** The bounded transport shape for one executed action (Stage 4 remediation). */
+interface ClaimExecutionWire {
+  tool: string;
+  applied?: boolean;
+  refs?: string[];
+  effects?: { status?: string } | null;
+  outcome?: ExecutionOutcome | null;
 }
 
 let unlisten: (() => void) | null = null;
@@ -102,26 +121,48 @@ async function handleRequest(req: ToolRequest): Promise<void> {
     // structured outcome travels beside it, so a surface can tell refused from
     // failed from not-found without parsing prose and without a second executor.
     const outcome = outcomeFromToolResult(req.tool, result);
+    const isWrite = isWriteOperationName(req.tool);
 
     await reply(req.requestId, {
       content: result.content,
       // Carry metadata through untouched. Dropping it would strip notApplied
       // and turn every refusal back into a reported success.
-      metadata: { ...(result.metadata ?? {}), outcome },
+      metadata: {
+        ...(result.metadata ?? {}),
+        outcome,
+        // The bounded claim evidence: canonical target identity (via `outcome`),
+        // the call's own reference-like arguments, and the operation effect. Rust
+        // transports this verbatim to the ONE verifier; it reinterprets nothing.
+        claimEvidence: {
+          tool: req.tool,
+          applied: outcome.status === 'success',
+          refs: claimRefsFromArgs(req.args, result.content || ''),
+          ...(isWrite ? { effects: claimEffectsFromArgs(req.args) ?? {} } : {}),
+        },
+      },
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     appError('[ToolBridge]', `Tool '${req.tool}' threw`, { error: String(e) });
+    const failedOutcome = outcomeFromToolResult(req.tool, {
+      content: `Error running ${req.tool}: ${message}. Nothing was changed.`,
+      metadata: { notApplied: true, isError: true },
+    });
     await reply(req.requestId, {
       // The wording matters: this is the sentence wasApplied() and the Rust
       // side both read as "no change happened".
       content: `Error running ${req.tool}: ${message}. Nothing was changed.`,
       metadata: {
         notApplied: true,
-        outcome: outcomeFromToolResult(req.tool, {
-          content: `Error running ${req.tool}: ${message}. Nothing was changed.`,
-          metadata: { notApplied: true, isError: true },
-        }),
+        outcome: failedOutcome,
+        // A thrown write keeps its target scope (Phase 10), so a later success
+        // on another row cannot stand in for it.
+        claimEvidence: {
+          tool: req.tool,
+          applied: false,
+          refs: claimRefsFromArgs(req.args, ''),
+          ...(isWriteOperationName(req.tool) ? { effects: claimEffectsFromArgs(req.args) ?? {} } : {}),
+        },
       },
     });
   }
@@ -143,8 +184,22 @@ async function handleClaimVerify(req: ClaimVerifyRequest): Promise<void> {
     const family = claimWriteFamilyFor(routeCapability(req.userMessage ?? '', intent));
     const executed = Array.isArray(req.executed) ? req.executed : [];
     const executedTools = executed.map((e) => String(e.tool));
-    const appliedTools = executed.filter((e) => e.applied).map((e) => String(e.tool));
-    const toolRefusalReported = executed.some((e) => !e.applied && isWriteOperationName(String(e.tool)));
+    // This turn's APPLIED writes carry their canonical identity + effects; the
+    // FULL set carries the refused/stale writes too, so a generic claim is not
+    // cleared across a row that actually failed.
+    const evidenceRecords = executed.map((e) => ({
+      tool: String(e.tool),
+      applied: e.applied === true,
+      refs: e.refs ?? [],
+      ...(e.effects ? { effects: e.effects } : {}),
+      ...(e.outcome ? { outcome: e.outcome } : {}),
+      source: 'turn' as const,
+    }));
+    const appliedWrites = evidenceRecords.filter((e) => e.applied);
+    const appliedTools = appliedWrites.map((e) => e.tool);
+    const toolRefusalReported = executed.some(
+      (e) => e.applied !== true && isWriteOperationName(String(e.tool))
+    );
     const { verdict, correction } = claimCorrection(
       {
         intent,
@@ -152,6 +207,8 @@ async function handleClaimVerify(req: ClaimVerifyRequest): Promise<void> {
         trustedText: String(req.trustedText ?? ''),
         appliedTools,
         executedTools,
+        appliedWrites,
+        executedEvidence: evidenceRecords,
         toolRefusalReported,
         userMessage: req.userMessage,
       },

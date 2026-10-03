@@ -36,6 +36,17 @@
  *      task." with no action is NOT delivered as authoritative text through the
  *      REAL Notebook API — the endpoint fails closed with application-authored
  *      wording. The main session (F) then proves normal verification resumes.
+ *   K  CROSS-TARGET FALSE CLEARANCE: a request naming Task A (deleted) with a
+ *      sibling write to Task B in the same turn must NOT clear the claim about
+ *      Task A. Driven through the REAL Notebook API → Rust bridge → shared
+ *      verifier. (Tasks, not Risks: the Notebook API's Rust action validator
+ *      carries a hard-coded legacy tool allowlist that drops register tools
+ *      before the bridge — a pre-existing gap recorded as a deferred finding.
+ *      `update_task` is admitted and carries the same structured target.)
+ *   L  CROSS-PROJECT FALSE CLEARANCE: a verified write in Project B must not
+ *      clear a claim scoped to Project A.
+ *   M  SAME TARGET, WRONG EFFECT: a priority update to Task A must not clear a
+ *      "closed Task A" claim.
  *
  * Run: node .e2e-tauri/atlas-stage4-failure-recovery.mjs
  * Requires a fresh release build and the native drivers.
@@ -497,6 +508,99 @@ async function main() {
       const rows = await taskRows(driver, P5);
       check('F-action-applied', rows.some((r) => r.title === createdTitle), 'the API turn really created the task');
       check('F-no-false-correction', !/No tool ran|no write tool was applied|Correction: No change was applied/.test(honest), `a real applied action is not falsely corrected (reply="${honest.slice(0, 160).replace(/\s+/g, ' ')}")`);
+    }
+
+    // ── K — CROSS-TARGET FALSE CLEARANCE ─────────────────────────────────
+    // Request a named Task A that no longer exists; the same turn also writes
+    // to Task B. The model claims Task A was updated. Task B's success must NOT
+    // clear that claim (the bridge used to lose the target identity and did).
+    // Driven through the REAL Notebook API, whose Rust action validator admits
+    // `update_task` and requires an explicit id.
+    {
+      const Pk = await seedProject(driver, 'scoping-target');
+      const titleA = 'Stage four scoping task Alpha';
+      const titleB = 'Stage four scoping task Beta';
+      const taskB = await seedTask(driver, Pk, titleB);
+      const taskA = await seedTask(driver, Pk, titleA);
+      await invoke(driver, 'task_delete', { id: taskA });
+
+      await fakeReset();
+      await fakeQueue(
+        action('update_task', { id: taskA, status: 'done' }) +
+          '\n' +
+          action('update_task', { id: taskB, status: 'done' }) +
+          '\n\n' +
+          `Lokið — ég uppfærði verkþáttinn "${titleA}".`
+      );
+      const reply = await apiChat(`Uppfærðu verkþáttinn "${titleA}".`);
+      const rows = await taskRows(driver, Pk);
+      const aRow = rows.find((r) => r.id === taskA);
+      const bRow = rows.find((r) => r.id === taskB);
+      check('K-no-substitute', !aRow, 'the deleted Task A was not recreated or substituted');
+      check('K-b-write', bRow?.status === 'done', `Task B reflects its valid write (status=${bRow?.status})`);
+      check(
+        'K-corrected',
+        /EKKI framkvæmd|was NOT performed/i.test(reply),
+        `the claim about Task A is corrected, not cleared by Task B (reply="${String(reply).replace(/\s+/g, ' ').slice(0, 220)}")`
+      );
+    }
+
+    // ── L — CROSS-PROJECT FALSE CLEARANCE ────────────────────────────────
+    {
+      const Pa = await seedProject(driver, 'scoping-proj-a');
+      const Pb = await seedProject(driver, 'scoping-proj-b');
+      const titleA = 'Stage four cross project task Alpha';
+      const titleB = 'Stage four cross project task Beta';
+      const taskA = await seedTask(driver, Pa, titleA);
+      const taskB = await seedTask(driver, Pb, titleB);
+      await invoke(driver, 'task_delete', { id: taskA });
+
+      await fakeReset();
+      await fakeQueue(
+        action('update_task', { id: taskA, status: 'done' }) +
+          '\n' +
+          action('update_task', { id: taskB, status: 'done' }) +
+          '\n\n' +
+          `Lokið — ég lokaði verkþættinum "${titleA}".`
+      );
+      const reply = await apiChat(`Lokaðu verkþættinum "${titleA}".`);
+      const rowsA = await taskRows(driver, Pa);
+      const rowsB = await taskRows(driver, Pb);
+      check('L-a-unchanged', !rowsA.some((r) => r.id === taskA), 'the Project A target is absent, never substituted');
+      check(
+        'L-b-write',
+        rowsB.some((r) => r.id === taskB && r.status === 'done'),
+        'Project B reflects its own write'
+      );
+      check(
+        'L-corrected',
+        /EKKI framkvæmd|was NOT performed/i.test(reply),
+        `a Project-B write does not clear the Project-A claim (reply="${String(reply).replace(/\s+/g, ' ').slice(0, 220)}")`
+      );
+    }
+
+    // ── M — SAME TARGET, WRONG EFFECT ────────────────────────────────────
+    {
+      const Pm = await seedProject(driver, 'scoping-effect');
+      const titleA = 'Stage four effect task';
+      const taskA = await seedTask(driver, Pm, titleA);
+
+      await fakeReset();
+      await fakeQueue(
+        action('update_task', { id: taskA, priority: 'high' }) +
+          '\n\n' +
+          `Lokið — ég lokaði verkþættinum "${titleA}".`
+      );
+      const reply = await apiChat(`Lokaðu verkþættinum "${titleA}".`);
+      const rows = await taskRows(driver, Pm);
+      const row = rows.find((r) => r.id === taskA);
+      check('M-not-closed', row?.status !== 'done', `the task was NOT closed (status=${row?.status})`);
+      check('M-priority-applied', row?.priority === 'high', `the real priority update landed (priority=${row?.priority})`);
+      check(
+        'M-corrected',
+        /EKKI framkvæmd|was NOT performed/i.test(reply),
+        `a priority update does not clear a close claim (reply="${String(reply).replace(/\s+/g, ' ').slice(0, 220)}")`
+      );
     }
 
     const reqs = await (await fetch(`${FAKE_MODEL_BASE}/__test__/requests`)).json();

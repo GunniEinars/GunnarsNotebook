@@ -99,6 +99,14 @@ export type {
 } from './executionOutcome';
 export type { ResolvedEntity, ResolvedProject, ProjectScopeState } from './entityPreflight';
 
+// Stage 4 remediation — the bounded structured claim-evidence record that
+// preserves canonical execution identity across the Notebook API / Telegram
+// bridge. Serialization, not semantics: Rust transports it and reinterprets
+// nothing. `claimRefsFromArgs` is the ONE reference extractor both the in-app
+// path and the bridge use.
+export { claimRefsFromArgs, claimEffectsFromArgs, buildClaimEvidence } from './claimEvidence';
+export type { ClaimExecutionEvidence, ClaimOperationEffects } from './claimEvidence';
+
 // 3.69.0 — the universal claim taxonomy (dialect: answer-centred, not turn-centred).
 export { detectChangeClaims, detectImminentIntent, detectAffirmedQuestionClaims, splitSentences } from './claims';
 export type { ClaimAction, ClaimFamily, DetectedClaim } from './claims';

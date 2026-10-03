@@ -259,13 +259,71 @@ struct ClaimVerifyRequest {
     #[serde(rename = "userMessage")]
     user_message: String,
     source: String,
-    executed: Vec<ExecutedTool>,
+    executed: Vec<ClaimActionEvidence>,
 }
 
-#[derive(Serialize, Clone)]
-struct ExecutedTool {
-    tool: String,
+/// One executed action's claim-relevant evidence, transported verbatim to the
+/// renderer's ONE claim verifier.
+///
+/// Stage 4 remediation: this replaced a `(toolName, applied)` pair. The pair
+/// discarded canonical execution identity, so a write to Row B could clear a
+/// model claim about Row A. Rust does NOT reinterpret any field — it carries
+/// what the renderer already computed in `metadata.claimEvidence` (the outcome,
+/// the reference-like arguments and the operation effect) and nothing else. The
+/// outcome is opaque JSON here; its semantics live in exactly one place,
+/// `atlasRuntime/executionOutcome.ts`.
+#[derive(Serialize, Clone, Default)]
+pub struct ClaimActionEvidence {
+    pub tool: String,
+    pub applied: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effects: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub outcome: serde_json::Value,
+}
+
+/// Build the bounded evidence record from one tool result.
+///
+/// Preferred source: the `metadata.claimEvidence` the renderer attached, which
+/// already carries canonical target identity and the operation effect. Falls back
+/// to `metadata.outcome` alone for a result that predates the contract, and to a
+/// bare refused record when there is no result at all (a transport error). No
+/// field is derived from prose and no target is re-resolved here.
+pub fn claim_action_evidence(
+    tool: &str,
     applied: bool,
+    result: Option<&serde_json::Value>,
+) -> ClaimActionEvidence {
+    let metadata = result.and_then(|r| r.get("metadata"));
+    let claim_evidence = metadata.and_then(|m| m.get("claimEvidence"));
+    if let Some(ce) = claim_evidence {
+        return ClaimActionEvidence {
+            tool: tool.to_string(),
+            applied: ce.get("applied").and_then(|v| v.as_bool()).unwrap_or(applied),
+            refs: ce
+                .get("refs")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .unwrap_or_default(),
+            effects: ce.get("effects").cloned().filter(|v| !v.is_null()),
+            outcome: metadata
+                .and_then(|m| m.get("outcome"))
+                .cloned()
+                .unwrap_or(serde_json::Value::Null),
+        };
+    }
+    ClaimActionEvidence {
+        tool: tool.to_string(),
+        applied,
+        refs: Vec::new(),
+        effects: None,
+        outcome: metadata
+            .and_then(|m| m.get("outcome"))
+            .cloned()
+            .unwrap_or(serde_json::Value::Null),
+    }
 }
 
 /// Shorter than the tool timeout: verification is a pure in-renderer function
@@ -353,7 +411,7 @@ pub async fn verify_execution_claim(
     trusted_text: &str,
     user_message: &str,
     source: &str,
-    executed: Vec<(String, bool)>,
+    executed: Vec<ClaimActionEvidence>,
 ) -> ClaimVerification {
     if claim_verification_disabled() {
         return ClaimVerification::Unavailable {
@@ -391,10 +449,7 @@ pub async fn verify_execution_claim(
         trusted_text: trusted_text.to_string(),
         user_message: user_message.to_string(),
         source: source.to_string(),
-        executed: executed
-            .into_iter()
-            .map(|(tool, applied)| ExecutedTool { tool, applied })
-            .collect(),
+        executed,
     };
 
     if let Err(e) = app.emit("atlas:claim-verify-request", payload) {
@@ -594,5 +649,86 @@ mod tests {
                 reason: "timed out".to_string()
             }
         );
+    }
+
+    // ── Stage-4 remediation: canonical identity survives the bridge ──────────
+
+    #[test]
+    fn claim_evidence_preserves_refs_applied_effects_and_outcome() {
+        // The renderer attaches `metadata.claimEvidence` beside the existing
+        // metadata; Rust must carry it VERBATIM, never re-derive it.
+        let result = serde_json::json!({
+            "content": "Updated risk \"Risk B\" → closed.",
+            "metadata": {
+                "outcome": {
+                    "status": "success",
+                    "code": "OK",
+                    "operation": "update_risk",
+                    "target": { "kind": "risk", "id": "risk-b", "projectId": "p1" }
+                },
+                "claimEvidence": {
+                    "tool": "update_risk",
+                    "applied": true,
+                    "refs": ["Risk B"],
+                    "effects": { "status": "closed" }
+                }
+            }
+        });
+        let ev = claim_action_evidence("update_risk", true, Some(&result));
+        assert_eq!(ev.tool, "update_risk");
+        assert!(ev.applied);
+        assert_eq!(ev.refs, vec!["Risk B".to_string()]);
+        assert_eq!(ev.effects.unwrap()["status"], "closed");
+        assert_eq!(ev.outcome["target"]["id"], "risk-b");
+        assert_eq!(ev.outcome["target"]["projectId"], "p1");
+    }
+
+    #[test]
+    fn a_refused_action_keeps_its_target_scope() {
+        // Phase 10: a write that did NOT apply still carries the row it resolved
+        // to, so a later success on another row cannot stand in for it.
+        let result = serde_json::json!({
+            "content": "That row could not be identified. Nothing was changed.",
+            "metadata": {
+                "notApplied": true,
+                "outcome": {
+                    "status": "not_found",
+                    "code": "TARGET_NOT_FOUND",
+                    "operation": "update_risk",
+                    "target": { "kind": "risk", "projectId": "olgerdin" }
+                },
+                "claimEvidence": {
+                    "tool": "update_risk",
+                    "applied": false,
+                    "refs": ["Risk A"],
+                    "effects": {}
+                }
+            }
+        });
+        let ev = claim_action_evidence("update_risk", false, Some(&result));
+        assert!(!ev.applied);
+        assert_eq!(ev.refs, vec!["Risk A".to_string()]);
+        assert_eq!(ev.outcome["target"]["projectId"], "olgerdin");
+    }
+
+    #[test]
+    fn evidence_falls_back_to_the_outcome_when_no_claim_evidence_travels() {
+        // A result that predates the contract still carries its outcome.
+        let result = serde_json::json!({
+            "content": "ok",
+            "metadata": { "outcome": { "status": "success", "code": "OK" } }
+        });
+        let ev = claim_action_evidence("update_task", true, Some(&result));
+        assert!(ev.refs.is_empty());
+        assert!(ev.effects.is_none());
+        assert_eq!(ev.outcome["status"], "success");
+    }
+
+    #[test]
+    fn a_transport_failure_keeps_the_tool_name_and_no_outcome() {
+        let ev = claim_action_evidence("update_task", false, None);
+        assert_eq!(ev.tool, "update_task");
+        assert!(!ev.applied);
+        assert!(ev.outcome.is_null());
     }
 }

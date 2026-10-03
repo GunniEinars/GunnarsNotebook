@@ -91,6 +91,8 @@
 import { classifyTurn, extractReferences, isPastActionQuestion, REGISTERS, type TurnIntent } from './intent';
 import { isWriteOperationName } from '../writePredicate';
 import { toolGroupKey } from '../toolCatalog';
+import type { ExecutionOutcome } from './executionOutcome';
+import type { ClaimOperationEffects } from './claimEvidence';
 import {
   detectAffirmedQuestionClaims,
   detectChangeClaims,
@@ -163,6 +165,25 @@ export interface AppliedWriteRecord {
   at?: number;
   /** Where the record came from: diagnostics and tests only. */
   source?: 'turn' | 'conversation' | 'ledger';
+  /**
+   * Stage 4 — the application-owned execution outcome for this action: the
+   * canonical target (id / project / kind), the operation and the actual effect
+   * count. Carried so a target-scoped claim can be matched to the ROW it is
+   * about instead of to a same-family write somewhere else.
+   */
+  outcome?: ExecutionOutcome;
+  /**
+   * Stage 4 — the operation effect the write carried (today, the `status` it
+   * set). Present for every write in the bridge / in-app paths; absent on legacy
+   * records. Used so a "closed" claim is not cleared by a title-only update.
+   */
+  effects?: ClaimOperationEffects;
+  /**
+   * Stage 4 — did this action apply? Only meaningful on `executedEvidence`
+   * (which carries refused/failed actions too); omitted on `appliedWrites` /
+   * `appliedTools`, where every record is applied by construction.
+   */
+  applied?: boolean;
 }
 
 /**
@@ -231,6 +252,17 @@ export interface ClaimCheckInput {
   ledgerWrites?: AppliedWriteRecord[];
   /** The same records as `appliedTools`, with their references. Preferred. */
   appliedWrites?: AppliedWriteRecord[];
+  /**
+   * Stage 4 — EVERY action the turn executed, applied OR not, with its
+   * structured outcome (target identity, operation effect, refusal code).
+   *
+   * This is what closes the cross-target / cross-project / partial-batch false
+   * clearance: a generic "I updated it." may only be cleared when the verified
+   * outcomes for THIS turn support it AND no contradictory refused/stale write
+   * of the same family and object exists beside it. `appliedWrites` alone cannot
+   * see the write that failed on Row A while Row B succeeded.
+   */
+  executedEvidence?: AppliedWriteRecord[];
   /**
    * Attachment reads this turn executed, with their extraction status — the
    * evidence for a read claim ("I read the PDF"). Omitted/empty means no
@@ -369,36 +401,108 @@ function normaliseRef(ref: string): string {
 
 interface EvidenceRecord extends AppliedWriteRecord {
   classes: Set<string>;
+  /** The canonical target the action resolved to, when the app knew it. */
+  targetId?: string;
+  /** The project the target belongs to, when the app knew it. */
+  projectId?: string;
+}
+
+/**
+ * Status values that mean "no longer open" across the registers' own
+ * vocabularies. A "closed"/"completed"/"approved" claim needs the write to have
+ * actually set one of these — a title-only update must not clear it (Phase 6).
+ */
+const CLOSE_LIKE_STATUS = new Set([
+  'closed',
+  'answered',
+  'mitigated',
+  'accepted',
+  'completed',
+  'done',
+  'archived',
+  'cancelled',
+  'rejected',
+  'approved',
+  'superseded',
+  'issued',
+  'delivered',
+  'resolved',
+  'withdrawn',
+]);
+
+const REOPEN_LIKE_STATUS = new Set([
+  'open',
+  'reopened',
+  'in_progress',
+  'under_review',
+  'submitted',
+  'todo',
+  'draft',
+  'planning',
+  'active',
+  'mitigating',
+  'occurred',
+  'revise_resubmit',
+]);
+
+/**
+ * Does the operation effect prove this claim's specific action?
+ *
+ * `updated`/`changed` are proven by any update; `closed`/`completed`/`approved`/
+ * `reopened` are STATUS transitions and are proven only when the write actually
+ * set a status in the right direction. When the record carries no effect
+ * information at all (legacy evidence, or a read) the family check stands — the
+ * tolerant direction for records that predate this contract. When effects ARE
+ * present and no status was set, the claim is NOT proven: a title-only update is
+ * not a close.
+ */
+function effectProvesAction(action: ClaimAction, effects: ClaimOperationEffects | undefined): boolean {
+  if (action !== 'closed' && action !== 'completed' && action !== 'approved' && action !== 'reopened') {
+    return true;
+  }
+  if (!effects) return true;
+  const status = String(effects.status ?? '').toLowerCase();
+  if (!status) return false;
+  return action === 'reopened' ? REOPEN_LIKE_STATUS.has(status) : CLOSE_LIKE_STATUS.has(status);
+}
+
+/** Do two evidence records provably concern the same row? */
+function sameTargetIdentity(a: EvidenceRecord, b: EvidenceRecord): boolean {
+  if (a.targetId && b.targetId) return normaliseRef(a.targetId) === normaliseRef(b.targetId);
+  const ar = (a.refs ?? []).map(normaliseRef).filter(Boolean);
+  const br = (b.refs ?? []).map(normaliseRef).filter(Boolean);
+  return ar.length > 0 && br.length > 0 && ar.some((x) => br.includes(x));
 }
 
 /**
  * Does the evidence vouch for this claim?
  *
- * Three scopes, each one closing a hole the 3.69.0 version left open:
+ * Three scopes, each one closing a hole the earlier versions left open:
  *
  *   • **Family** (`claims.ts`): a "published" claim needs a publish, a "closed"
- *     claim an update.
+ *     claim an update that actually set a closing status.
  *   • **Object**: when the claim's sentence names a kind of record ("Task
- *     created", "the document"), only a write to that kind vouches for it. A
- *     `create_artifact` used to clear "✓ Task created — Fake" because both are
- *     creates.
- *   • **Row**: a reference the sentence names (RFI-031) must be among the
- *     written row's references — applied only when the reference is of the
- *     record's own kind, so "I updated the plan to reflect RFI-031" is still
- *     proven by the plan edit.
+ *     created", "the document"), only a write to that kind vouches for it.
+ *   • **Row / identity (Stage 4)**: a claim that names a reference is cleared
+ *     ONLY by a write carrying a corresponding canonical target. Evidence with
+ *     no target identity is NEVER a wildcard for a target-scoped claim — that
+ *     permissiveness is what let a write to Row B clear a claim about Row A.
  *
  * Two standards, because the two kinds of evidence answer different questions.
- * **This turn's applied writes** vouch for the ACTION (a record with no
- * references at all still vouches for its class — the app verified this tool
- * applied). **Earlier writes in the conversation** vouch for the ROW, and must
- * agree on a reference or a subject word — or be the only write in the
- * conversation (an unambiguous antecedent).
+ * **This turn's applied writes** vouch for the ACTION. **Earlier writes in the
+ * conversation** vouch for the ROW, and must agree on a reference or a subject
+ * word — or be the only write in the conversation (an unambiguous antecedent).
+ *
+ * A GENERIC claim ("I updated it.") is cleared by this turn's verified set only
+ * when that set is unambiguous: no refused/stale write of the same family and
+ * object concerns a different row, and the applied rows do not span projects.
  */
 function claimHasEvidence(
   claim: DetectedClaim,
   anchorRefs: string[],
   evidence: EvidenceRecord[],
-  subject: Set<string>
+  subject: Set<string>,
+  refusedWrites: EvidenceRecord[]
 ): boolean {
   const claimClasses = objectClassesOfText(claim.sentence);
   const sameObject = (record: EvidenceRecord) =>
@@ -413,37 +517,67 @@ function claimHasEvidence(
     const recordRefs = (record.refs ?? []).map(normaliseRef).filter(Boolean);
     return refs.some((r) => recordRefs.includes(normaliseRef(r)));
   };
+  const idAgrees = (record: EvidenceRecord, refs: string[]) => {
+    const targetId = record.targetId;
+    return !!targetId && refs.some((r) => normaliseRef(r) === normaliseRef(targetId));
+  };
 
   const candidates = evidence.filter(
-    (r) => isWriteTool(r.tool) && claim.accepts.includes(writeFamilyOf(r.tool)) && sameObject(r)
+    (r) =>
+      isWriteTool(r.tool) &&
+      claim.accepts.includes(writeFamilyOf(r.tool)) &&
+      sameObject(r) &&
+      effectProvesAction(claim.action, r.effects)
   );
   const turnRecords = candidates.filter((r) => (r.source ?? 'turn') === 'turn');
   const earlierRecords = candidates.filter((r) => (r.source ?? 'turn') !== 'turn');
+  const distinctProjects = new Set(turnRecords.map((r) => r.projectId).filter(Boolean));
 
-  // 1. This turn's writes.
+  // 1. This turn's writes, target-scoped first.
   for (const record of turnRecords) {
     const refs = refsFor(record);
-    if (refs.length === 0) return true;
-    if ((record.refs ?? []).length === 0) return true;
-    if (refsAgree(record, refs)) return true;
+    if (refs.length > 0) {
+      // The claim names a row of this kind: the evidence MUST carry identity,
+      // and it must correspond. Missing identity never wildcards.
+      if (idAgrees(record, refs)) return true;
+      if ((record.refs ?? []).length > 0 && refsAgree(record, refs)) {
+        // The same reference in more than one project is a genuine ambiguity.
+        if (distinctProjects.size > 1) return false;
+        return true;
+      }
+      continue;
+    }
+
+    // 2. Generic for this record. Clear only when the turn's verified set is
+    // unambiguous about the row: no contradictory refused write of the same
+    // family/object concerns a different row, and the rows do not span projects.
+    if (distinctProjects.size > 1) continue;
+    const contradictory = refusedWrites.some(
+      (r) =>
+        !sameTargetIdentity(r, record) &&
+        claim.accepts.includes(writeFamilyOf(r.tool)) &&
+        sameObject(r) &&
+        effectProvesAction(claim.action, r.effects)
+    );
+    if (!contradictory) return true;
   }
 
-  // 2. Earlier writes: a reference of the record's kind must agree.
+  // 3. Earlier writes: a reference of the record's kind must agree.
   for (const record of earlierRecords) {
     const refs = refsFor(record);
-    if (refs.length > 0 && refsAgree(record, refs)) return true;
+    if (refs.length > 0 && (record.refs ?? []).length > 0 && refsAgree(record, refs)) return true;
   }
 
-  // 3–4. No reference to go on.
+  // 4. No reference to go on.
   const anyApplicableRef = earlierRecords.some((r) => refsFor(r).length > 0);
   if (!anyApplicableRef) {
-    // 3. A shared subject word is evidence of the same row.
+    // A shared subject word is evidence of the same row.
     for (const record of earlierRecords) {
       for (const ref of record.refs ?? []) {
         if (subjectWords(ref).some((w) => subject.has(w))) return true;
       }
     }
-    // 4. Exactly one distinct write tool in the conversation: the antecedent is
+    // Exactly one distinct write tool in the conversation: the antecedent is
     // unambiguous, so "yes, I updated it" is cleared by it.
     const allEarlierWrites = evidence.filter((r) => (r.source ?? 'turn') !== 'turn' && isWriteTool(r.tool));
     const distinct = new Set(allEarlierWrites.map((r) => r.tool));
@@ -545,11 +679,25 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
     input.appliedWrites && input.appliedWrites.length > 0
       ? input.appliedWrites.map((r) => ({ ...r, source: r.source ?? ('turn' as const) }))
       : (input.appliedTools ?? []).map((tool) => ({ tool, source: 'turn' as const }));
+  const executedEvidence = input.executedEvidence ?? [];
+  const withIdentity = (r: AppliedWriteRecord): EvidenceRecord => ({
+    ...r,
+    classes: objectClassesOfTool(r.tool),
+    targetId: r.outcome?.target?.id,
+    projectId: r.outcome?.target?.projectId,
+  });
   const evidence: EvidenceRecord[] = [
     ...turnEvidence,
     ...(input.conversationWrites ?? []).map((r) => ({ ...r, source: 'conversation' as const })),
     ...(input.ledgerWrites ?? []).map((r) => ({ ...r, source: 'ledger' as const })),
-  ].map((r) => ({ ...r, classes: objectClassesOfTool(r.tool) }));
+  ].map(withIdentity);
+  // Writes that RAN and did not apply — the evidence `appliedWrites` cannot see,
+  // and the reason a generic "I updated it." is not cleared when Row A failed and
+  // Row B succeeded in the same turn. Reads are excluded: a failed read is not a
+  // refused write, and `writeFamilyOf` would otherwise classify it as `update`.
+  const refusedWrites: EvidenceRecord[] = executedEvidence
+    .filter((r) => r.applied === false && isWriteTool(r.tool))
+    .map(withIdentity);
   const hasWriteEvidence = turnEvidence.some((r) => isWriteTool(r.tool));
   const attachmentReads = input.attachmentReads ?? [];
 
@@ -629,7 +777,8 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
         c,
         anchorsFor(c),
         evidence,
-        new Set([...subjectWords(c.sentence), ...(c.affirmed ? subjectWords(question) : [])])
+        new Set([...subjectWords(c.sentence), ...(c.affirmed ? subjectWords(question) : [])]),
+        refusedWrites
       )
     ) {
       unsupported = c;
