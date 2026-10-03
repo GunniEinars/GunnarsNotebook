@@ -270,28 +270,120 @@ struct ExecutedTool {
 
 /// Shorter than the tool timeout: verification is a pure in-renderer function
 /// with no I/O, so a slow answer means the renderer is wedged, not that the
-/// check is expensive. A timeout does NOT fail the turn — Rust still holds its
-/// own outcome-based refusal notice — it only withholds the extra correction.
+/// check is expensive.
 const CLAIM_VERIFY_TIMEOUT: Duration = Duration::from_secs(8);
 
+/// The outcome of a claim-verification round trip.
+///
+/// The ONE verifier may ACCEPT, CORRECT or APPEND — or it may be UNAVAILABLE
+/// (the bridge failed, timed out, or answered without a definitive verdict).
+/// The two states MUST be distinguishable by the caller, because the Stage-4
+/// invariant is
+///
+///     NO VERIFIED APPLICATION RESULT  =  NO VERIFIED EXECUTION CLAIM
+///
+/// and a verifier outage is NOT permission to deliver raw model prose that may
+/// assert a change the application never made. `Verified` carries the
+/// app-authored correction (empty when the answer is honest); `Unavailable`
+/// carries the reason and tells the caller to FAIL CLOSED.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClaimVerification {
+    /// The verifier ran to completion. `correction` is empty when honest.
+    Verified { correction: String },
+    /// The verifier could not establish a trustworthy result — fail closed.
+    Unavailable { reason: String },
+}
+
+/// The verdicts that mean the verifier actually RAN to completion. The
+/// catch-all in `rendererToolBridge.handleClaimVerify` reports `unknown`, which
+/// must NOT be read as a completed check that found nothing: an empty
+/// correction is only trustworthy once the verdict says the check ran. Any
+/// unrecognised or absent verdict fails closed too.
+fn claim_verdict_completed(verdict: &str) -> bool {
+    matches!(verdict, "ok" | "fabricated" | "announcedOnly" | "unattempted")
+}
+
+/// Normalize one bridge reply into the two-state contract. Pure, so the mapping
+/// is unit-testable without a running app.
+fn classify_claim_value(value: serde_json::Value) -> ClaimVerification {
+    let verdict = value.get("verdict").and_then(|v| v.as_str()).unwrap_or("");
+    if claim_verdict_completed(verdict) {
+        let correction = value
+            .get("correction")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        ClaimVerification::Verified { correction }
+    } else {
+        let reason = value
+            .get("reason")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("the verifier did not return a definitive result")
+            .to_string();
+        ClaimVerification::Unavailable { reason }
+    }
+}
+
+/// Normalize a whole round trip (transport error OR bridge reply).
+fn classify_claim_result(result: Result<serde_json::Value, String>) -> ClaimVerification {
+    match result {
+        Err(e) => ClaimVerification::Unavailable { reason: e },
+        Ok(value) => classify_claim_value(value),
+    }
+}
+
+/// Native-test seam: `GNN_CLAIM_VERIFY_DISABLED=1` makes the bridge answer
+/// `Unavailable` without emitting, so the fail-closed composition can be driven
+/// through the REAL Notebook API in the native failure harness
+/// (`.e2e-tauri/atlas-stage4-failure-recovery.mjs`). Read from the process
+/// environment at call time; unset in production, so the verifier always runs.
+fn claim_verification_disabled() -> bool {
+    matches!(
+        std::env::var("GNN_CLAIM_VERIFY_DISABLED").ok().as_deref(),
+        Some("1") | Some("true")
+    )
+}
+
 /// Ask the renderer to verify one model-authored reply against the app's
-/// execution evidence. Returns `{ verdict, reason, correction }`.
+/// execution evidence. Returns a [`ClaimVerification`] — never a bare `Result`
+/// a caller could mistake for "nothing to correct".
 pub async fn verify_execution_claim(
     model_text: &str,
     trusted_text: &str,
     user_message: &str,
     source: &str,
     executed: Vec<(String, bool)>,
-) -> Result<serde_json::Value, String> {
-    let app = crate::api_server::get_app_handle()
-        .ok_or_else(|| "The app is still starting up — try again in a moment.".to_string())?;
+) -> ClaimVerification {
+    if claim_verification_disabled() {
+        return ClaimVerification::Unavailable {
+            reason: "claim verification disabled by GNN_CLAIM_VERIFY_DISABLED".to_string(),
+        };
+    }
+
+    let app = match crate::api_server::get_app_handle() {
+        Some(app) => app,
+        None => {
+            return ClaimVerification::Unavailable {
+                reason: "The app is still starting up — try again in a moment.".to_string(),
+            }
+        }
+    };
 
     let request_id = uuid::Uuid::new_v4().to_string();
-    let (tx, rx) = oneshot::channel();
-    PENDING
-        .lock()
-        .map_err(|_| "claim bridge is unavailable".to_string())?
-        .insert(request_id.clone(), tx);
+    let rx = {
+        let mut pending = match PENDING.lock() {
+            Ok(p) => p,
+            Err(_) => {
+                return ClaimVerification::Unavailable {
+                    reason: "claim bridge is unavailable".to_string(),
+                }
+            }
+        };
+        let (tx, rx) = oneshot::channel();
+        pending.insert(request_id.clone(), tx);
+        rx
+    };
 
     let payload = ClaimVerifyRequest {
         request_id: request_id.clone(),
@@ -307,21 +399,25 @@ pub async fn verify_execution_claim(
 
     if let Err(e) = app.emit("atlas:claim-verify-request", payload) {
         PENDING.lock().ok().and_then(|mut p| p.remove(&request_id));
-        return Err(format!("Could not reach the app window: {}", e));
+        return ClaimVerification::Unavailable {
+            reason: format!("Could not reach the app window: {}", e),
+        };
     }
 
     match tokio::time::timeout(CLAIM_VERIFY_TIMEOUT, rx).await {
-        Ok(Ok(value)) => Ok(value),
+        Ok(Ok(value)) => classify_claim_result(Ok(value)),
         Ok(Err(_)) => {
             PENDING.lock().ok().and_then(|mut p| p.remove(&request_id));
-            Err("The app window did not answer the claim-verification request.".to_string())
+            classify_claim_result(Err(
+                "The app window did not answer the claim-verification request.".to_string(),
+            ))
         }
         Err(_) => {
             PENDING.lock().ok().and_then(|mut p| p.remove(&request_id));
-            Err(format!(
+            classify_claim_result(Err(format!(
                 "Claim verification timed out after {}s.",
                 CLAIM_VERIFY_TIMEOUT.as_secs()
-            ))
+            )))
         }
     }
 }
@@ -428,6 +524,75 @@ mod tests {
         assert!(
             !PENDING.lock().unwrap().contains_key(&id),
             "the pending entry must be removed so it cannot leak"
+        );
+    }
+
+    // ── Stage-4 remediation: the two-state verification contract ─────────────
+    //
+    // A verifier outage must never be read as "completed, no correction". The
+    // renderer's catch replies `{ verdict: "unknown", reason: "verifier-error",
+    // correction: "" }` — an empty correction that is NOT success.
+
+    #[test]
+    fn an_unknown_claim_verdict_is_unavailable_not_verified() {
+        let v = classify_claim_value(serde_json::json!({
+            "verdict": "unknown",
+            "reason": "verifier-error",
+            "correction": ""
+        }));
+        assert_eq!(
+            v,
+            ClaimVerification::Unavailable {
+                reason: "verifier-error".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn every_completed_verdict_is_verified_and_carries_its_correction() {
+        assert_eq!(
+            classify_claim_value(serde_json::json!({ "verdict": "ok", "correction": "" })),
+            ClaimVerification::Verified {
+                correction: String::new()
+            }
+        );
+        assert_eq!(
+            classify_claim_value(serde_json::json!({
+                "verdict": "fabricated",
+                "reason": "no write tool was applied",
+                "correction": "Nothing was changed."
+            })),
+            ClaimVerification::Verified {
+                correction: "Nothing was changed.".to_string()
+            }
+        );
+        for verdict in ["announcedOnly", "unattempted"] {
+            assert!(matches!(
+                classify_claim_value(serde_json::json!({ "verdict": verdict })),
+                ClaimVerification::Verified { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn a_missing_or_unrecognised_verdict_fails_closed() {
+        assert!(matches!(
+            classify_claim_value(serde_json::json!({})),
+            ClaimVerification::Unavailable { .. }
+        ));
+        assert!(matches!(
+            classify_claim_value(serde_json::json!({ "verdict": "whatever" })),
+            ClaimVerification::Unavailable { .. }
+        ));
+    }
+
+    #[test]
+    fn a_transport_error_is_unavailable() {
+        assert_eq!(
+            classify_claim_result(Err("timed out".to_string())),
+            ClaimVerification::Unavailable {
+                reason: "timed out".to_string()
+            }
         );
     }
 }

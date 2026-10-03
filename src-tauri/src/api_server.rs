@@ -376,11 +376,16 @@ async fn handle_notebook_chat_completions(
         .replace("{{CURRENT_TIME}}", &current_time);
 
     // Inject language preference - replace the hardcoded language rule
+    // `configured_language` is kept for the Stage-4 fail-closed composition:
+    // when claim verification is unavailable the reply is rebuilt from
+    // application truth, and it must be written in the user's language.
+    let mut configured_language = "auto".to_string();
     let notebook_settings_result = tokio::task::spawn_blocking(|| {
         crate::commands::settings_get()
     }).await;
 
     if let Ok(Ok(settings)) = notebook_settings_result {
+        configured_language = settings.language.clone();
         if settings.language != "auto" {
             let language_rule = if settings.language == "is" {
                 "LANGUAGE: Reply in Icelandic ONLY. Do NOT use English, German, Spanish, French or any other language. Icelandic names like Odinn, Gunnar, Prufa do NOT mean the user wants Icelandic — only reply in Icelandic if the user writes full Icelandic sentences."
@@ -778,9 +783,17 @@ async fn handle_notebook_chat_completions(
     // is judged by the SAME `atlasRuntime/claimVerification` the in-app chat
     // uses, called through the renderer bridge with the execution facts Rust
     // already holds. The verifier may ACCEPT, CORRECT and APPEND — it never
-    // executes, retries or authorises. If it cannot run, the app's own outcome
-    // notice above is still the truth and the turn proceeds unchanged; a claim
-    // is never silently upgraded to a verified success.
+    // executes, retries or authorises.
+    //
+    // FAIL CLOSED. If the verifier cannot establish a trustworthy result — the
+    // bridge timed out, the renderer was unavailable, or it answered without a
+    // definitive verdict — the raw model prose is NOT delivered as
+    // authoritative text and is NOT appended to. An unverified execution claim
+    // must never become a "verified" one merely because the check failed. The
+    // reply is rebuilt from application truth alone (verified applied-write
+    // counts and the app-authored refusal/creation notices). This is the ONE
+    // application-owned fallback composition point; the renderer composes no
+    // user-facing text.
     match crate::renderer_bridge::verify_execution_claim(
         &model_text,
         &trusted_parts.join("\n\n"),
@@ -790,15 +803,30 @@ async fn handle_notebook_chat_completions(
     )
     .await
     {
-        Ok(verdict) => {
-            if let Some(correction) = verdict.get("correction").and_then(|v| v.as_str()) {
-                if !correction.trim().is_empty() {
-                    clean_reply.push_str(correction);
-                }
+        crate::renderer_bridge::ClaimVerification::Verified { correction } => {
+            if !correction.trim().is_empty() {
+                clean_reply.push_str(&correction);
             }
         }
-        Err(e) => {
-            eprintln!("[ApiServer] Claim verification unavailable: {}", e);
+        crate::renderer_bridge::ClaimVerification::Unavailable { reason } => {
+            eprintln!(
+                "[ApiServer] Claim verification unavailable — failing closed: {}",
+                reason
+            );
+            let mut verified_changes = 0usize;
+            let mut partial_failures = 0usize;
+            for result in &action_results {
+                let (applied, failed) = count_action_truth(&result["result"]);
+                verified_changes += applied;
+                partial_failures += failed;
+            }
+            let refused_or_failed = action_errors.len() + partial_failures;
+            clean_reply = claim_verification_unavailable_reply(
+                reply_is_icelandic(&configured_language, &user_message),
+                verified_changes,
+                refused_or_failed,
+                &trusted_parts,
+            );
         }
     }
 
@@ -824,6 +852,122 @@ async fn handle_notebook_chat_completions(
     };
 
     Ok((StatusCode::OK, Json(response)))
+}
+
+/// Application-verified changes from ONE tool result, for the fail-closed
+/// fallback. Reads the structured `metadata.outcome` the renderer attaches —
+/// never prose, never a second claim parser. A write `success` counts one
+/// applied change; a read `success` (`NO_WRITE_REQUEST`) counts none; a
+/// `partial` batch counts its own `appliedCount` and the `workflowApply`
+/// failures that travelled beside it.
+fn count_action_truth(result: &serde_json::Value) -> (usize, usize) {
+    let metadata = &result["metadata"];
+    let outcome = &metadata["outcome"];
+    match outcome["status"].as_str().unwrap_or("") {
+        "success" => {
+            if outcome["code"].as_str() == Some("NO_WRITE_REQUEST") {
+                (0, 0)
+            } else {
+                (1, 0)
+            }
+        }
+        "partial" => {
+            let applied = outcome["actualEffects"]["appliedCount"]
+                .as_u64()
+                .unwrap_or(0) as usize;
+            let failed = metadata["workflowApply"]["results"]
+                .as_array()
+                .map(|rows| {
+                    rows.iter()
+                        .filter(|r| r["status"].as_str() == Some("failed"))
+                        .count()
+                })
+                .unwrap_or(0);
+            (applied, failed)
+        }
+        _ => (0, 0),
+    }
+}
+
+/// Which language the user is writing in, for the app-authored fallback. The
+/// configured setting wins; `"auto"` falls back to the user's own words —
+/// Icelandic letters are a deterministic signal, never model prose.
+fn reply_is_icelandic(configured_language: &str, user_message: &str) -> bool {
+    if configured_language == "is" {
+        return true;
+    }
+    if configured_language == "en" {
+        return false;
+    }
+    let lower = user_message.to_lowercase();
+    lower.contains('þ')
+        || lower.contains('ð')
+        || lower.contains('æ')
+        || lower.contains('ö')
+        || lower.contains('á')
+        || lower.contains('í')
+        || lower.contains('ó')
+        || lower.contains('ú')
+        || lower.contains('ý')
+}
+
+/// The application-authored reply when the ONE claim verifier is UNAVAILABLE.
+///
+/// It contains NO model-authored prose: with the verifier down there is no way
+/// to tell an honest answer from a fabricated confirmation, so the raw text is
+/// not delivered as authoritative output. Everything here is application truth
+/// — how many changes the app verified, how many actions were refused/failed,
+/// and the app-authored refusal/creation notices. It never claims a rollback:
+/// a verified write is REPORTED, not denied.
+fn claim_verification_unavailable_reply(
+    icelandic: bool,
+    verified_changes: usize,
+    refused_or_failed: usize,
+    trusted_parts: &[String],
+) -> String {
+    let mut out = if icelandic {
+        "⚠️ **Athugið:** Ekki tókst að staðfesta fullyrðingar um framkvæmd í svarinu.".to_string()
+    } else {
+        "⚠️ **Note:** I couldn't verify the execution claims in that response.".to_string()
+    };
+
+    if verified_changes == 0 && refused_or_failed == 0 {
+        out.push_str(if icelandic {
+            "\n\nEngin breyting er staðfest."
+        } else {
+            "\n\nNo change is confirmed."
+        });
+    } else {
+        if verified_changes > 0 {
+            out.push_str(&if icelandic {
+                format!(
+                    "\n\nForritið staðfesti {} breytingu/breytingar sem tókust.",
+                    verified_changes
+                )
+            } else {
+                format!(
+                    "\n\nThe application confirmed {} successful change(s).",
+                    verified_changes
+                )
+            });
+        }
+        if refused_or_failed > 0 {
+            out.push_str(&if icelandic {
+                format!(
+                    "\n\n{} aðgerð(ir) voru hafnaðar eða mistókust.",
+                    refused_or_failed
+                )
+            } else {
+                format!("\n\n{} action(s) were refused or failed.", refused_or_failed)
+            });
+        }
+    }
+
+    if !trusted_parts.is_empty() {
+        out.push_str("\n\n");
+        out.push_str(&trusted_parts.join("\n\n"));
+    }
+    out
 }
 
 /// Catch-Up Analysis handler — extracts tasks, events, notes from text/image
@@ -2789,5 +2933,114 @@ mod default_project_injection_tests {
         assert!(!args_reference_a_project(&serde_json::json!({
             "title": "x", "projectId": null
         })));
+    }
+}
+
+#[cfg(test)]
+mod claim_verification_fallback_tests {
+    //! Stage-4 remediation C1 — the fail-closed composition.
+    //!
+    //! When the ONE claim verifier is UNAVAILABLE, `handle_notebook_chat_completions`
+    //! rebuilds its reply from application truth. These pin the deterministic
+    //! wording and the count extraction. The end-to-end proof through the REAL
+    //! HTTP endpoint (with the verifier forced unavailable) lives in
+    //! `.e2e-tauri/atlas-stage4-failure-recovery.mjs`.
+    use super::*;
+
+    fn outcome(result: serde_json::Value) -> serde_json::Value {
+        // The shape `count_action_truth` receives is a ToolResult:
+        // `{ content, metadata: { outcome } }` (the caller passes `&action_entry["result"]`).
+        serde_json::json!({ "metadata": { "outcome": result } })
+    }
+
+    #[test]
+    fn a_verified_write_counts_one_change_and_a_read_counts_none() {
+        assert_eq!(
+            count_action_truth(&outcome(serde_json::json!({ "status": "success", "code": "OK" }))),
+            (1, 0)
+        );
+        // A read "success" changes nothing and must never vouch for a change.
+        assert_eq!(
+            count_action_truth(&outcome(
+                serde_json::json!({ "status": "success", "code": "NO_WRITE_REQUEST" })
+            )),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn a_partial_batch_reports_its_applied_count_and_failures() {
+        let result = serde_json::json!({
+            "metadata": {
+                "outcome": {
+                    "status": "partial",
+                    "code": "PARTIAL_APPLY",
+                    "actualEffects": { "appliedCount": 2 }
+                },
+                "workflowApply": { "results": [
+                    { "status": "applied" }, { "status": "applied" }, { "status": "failed" }
+                ] }
+            }
+        });
+        assert_eq!(count_action_truth(&result), (2, 1));
+    }
+
+    #[test]
+    fn a_refused_or_unknown_outcome_counts_nothing_as_applied() {
+        for status in ["refused", "not_found", "ambiguous", "stale", "conflict", "failed", "unavailable", "unknown", ""] {
+            let result = outcome(serde_json::json!({ "status": status, "code": "UNKNOWN" }));
+            assert_eq!(count_action_truth(&result), (0, 0), "status {status}");
+        }
+    }
+
+    #[test]
+    fn reply_language_follows_the_setting_then_the_users_own_words() {
+        assert!(reply_is_icelandic("is", "anything at all"));
+        assert!(!reply_is_icelandic("en", "Uppfærðu þessa áhættu."));
+        assert!(reply_is_icelandic("auto", "Uppfærðu þessa áhættu."));
+        assert!(!reply_is_icelandic("auto", "Update this task."));
+    }
+
+    #[test]
+    fn no_verified_change_reports_no_change_confirmed_and_no_model_prose() {
+        // CASE 1 — a bare false claim with no actions. The raw model sentence is
+        // NEVER passed to this function, so the only text is application truth.
+        let text = claim_verification_unavailable_reply(false, 0, 0, &[]);
+        assert!(text.contains("couldn't verify the execution claims"));
+        assert!(text.contains("No change is confirmed."));
+        assert!(!text.contains("updated"));
+    }
+
+    #[test]
+    fn verified_changes_are_reported_and_never_denied() {
+        // CASE 2/3 — application truth survives. It must NOT say "nothing
+        // changed" and must NOT echo any broader model claim (none is passed).
+        let text = claim_verification_unavailable_reply(false, 2, 0, &[]);
+        assert!(text.contains("confirmed 2 successful change(s)"));
+        assert!(!text.contains("Nothing was changed."));
+        assert!(!text.contains("No change is confirmed."));
+        // CASE 3 — partial: the refusal count is stated exactly.
+        let partial = claim_verification_unavailable_reply(false, 2, 1, &[]);
+        assert!(partial.contains("confirmed 2 successful change(s)"));
+        assert!(partial.contains("1 action(s) were refused or failed."));
+    }
+
+    #[test]
+    fn a_refusal_keeps_its_app_authored_truth() {
+        // CASE 5 — the model said "Updated successfully" but the write was
+        // refused. The app-authored refusal notice is preserved verbatim.
+        let notice = "⚠️ Some actions failed:\n• update_task: No task matching \"x\". Nothing was changed."
+            .to_string();
+        let text = claim_verification_unavailable_reply(false, 0, 1, &[notice.clone()]);
+        assert!(text.contains("1 action(s) were refused or failed."));
+        assert!(text.contains("Nothing was changed."));
+        assert!(!text.contains("No change is confirmed."));
+    }
+
+    #[test]
+    fn the_fallback_is_written_in_the_users_language() {
+        let is = claim_verification_unavailable_reply(true, 0, 0, &[]);
+        assert!(is.contains("Engin breyting er staðfest."));
+        assert!(!is.contains("No change"));
     }
 }

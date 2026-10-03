@@ -176,11 +176,15 @@ async function handleClaimVerify(req: ClaimVerifyRequest): Promise<void> {
       correction,
     });
   } catch (e) {
-    // A verifier failure must NOT silently pass an unverified claim through —
-    // but it also must not fail the turn. Report "ok" with an empty correction
-    // AND log loudly; Rust falls back to its own outcome-based error notice.
+    // A verifier failure must NOT silently pass an unverified claim through,
+    // and it must NOT be reported as an ordinary "ok" with an empty correction
+    // either — `correction === ''` only means "checked and honest". The reply
+    // is an explicit UNAVAILABLE verdict, which Rust distinguishes from a
+    // completed check and answers by failing closed (raw model prose is not
+    // delivered as authoritative text). This is the ONE application-owned
+    // fallback boundary; no user-facing text is composed here.
     appError('[ToolBridge]', 'Claim verification failed to run', { error: String(e) });
-    await replyClaim(req.requestId, { verdict: 'unknown', reason: 'verifier-error', correction: '' });
+    await replyClaim(req.requestId, { verdict: 'unavailable', reason: 'verifier-error', correction: '' });
   }
 }
 

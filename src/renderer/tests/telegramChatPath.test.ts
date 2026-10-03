@@ -126,6 +126,16 @@ describe('the real Telegram chat endpoint (source contract)', () => {
     expect(handler).toContain('model_text');
     expect(handler).toContain('trusted_parts');
   });
+
+  it('G — Stage 4 remediation: a verifier OUTAGE fails closed, never raw prose', () => {
+    // The two-state contract is matched explicitly; the Unavailable arm rebuilds
+    // the reply from application truth rather than delivering raw model claims.
+    expect(handler).toContain('ClaimVerification::Unavailable');
+    expect(handler).toContain('claim_verification_unavailable_reply');
+    expect(handler).toMatch(/No change is confirmed|Engin breyting er staðfest/);
+    // The old fail-open shape — log the error and proceed with clean_reply — is gone.
+    expect(handler).not.toMatch(/Claim verification unavailable: \{\}/);
+  });
 });
 
 describe('the Telegram tool bridge (real production function)', () => {
@@ -231,6 +241,40 @@ describe('Stage 4 — the shared claim verifier on the Telegram/API surface', ()
     expect(r.verdict).toBe('fabricated');
     expect(r.correction).toMatch(/Nothing was changed\./);
     expect(r.correction).toMatch(/[Áá]hættu|Leiðrétting|breytt/);
+  });
+
+  it('F — a verifier FAILURE is reported as unavailable, never as a clean "ok"', async () => {
+    // Form B of the C1 defect: the verifier throws and the catch used to reply
+    // `verdict: 'unknown', correction: ''` — an empty correction Rust could read
+    // as "checked, nothing to correct". It must be an explicit UNAVAILABLE
+    // verdict so Rust fails closed.
+    const req: Record<string, unknown> = {
+      requestId: 'cv-fail',
+      source: 'telegram',
+      userMessage: 'Update the task.',
+      executed: [],
+    };
+    Object.defineProperty(req, 'modelText', {
+      get() {
+        throw new Error('verifier blew up');
+      },
+    });
+    await __testing.handleClaimVerify(req as any);
+    const r = invoked.find((i) => i.channel === 'bridge:claimVerifyResult');
+    expect(r).toBeTruthy();
+    expect((r!.payload.result as any).verdict).toBe('unavailable');
+    expect((r!.payload.result as any).reason).toBe('verifier-error');
+    expect((r!.payload.result as any).correction).toBe('');
+  });
+
+  it('G — a post-verbally negated Icelandic answer is not a positive claim', async () => {
+    const r = await verifyClaim({
+      modelText: 'Ég uppfærði þetta ekki.',
+      userMessage: 'Uppfærðu þessa áhættu.',
+      executed: [],
+    });
+    expect(r.verdict).not.toBe('fabricated');
+    expect(r.correction).not.toMatch(/Leiðrétting/);
   });
 });
 

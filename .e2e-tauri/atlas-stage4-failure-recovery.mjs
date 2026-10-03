@@ -28,6 +28,14 @@
  *   G  FAULTY MODEL CREATE FALLBACK: on an UPDATE request the model emits
  *      create_risk. The write authority envelope refuses it — no edit→create
  *      substitution.
+ *   J  LISTING + FALSE COMPLETION CLAIM, NO WRITE: the model lists rows then
+ *      claims a completed update it never made. The ONE claim verifier corrects
+ *      it (the in-app path).
+ *   H  CLAIM-VERIFIER OUTAGE: with `GNN_CLAIM_VERIFY_DISABLED=1` the ONE
+ *      verifier cannot complete (its own app process). A bare "I updated the
+ *      task." with no action is NOT delivered as authoritative text through the
+ *      REAL Notebook API — the endpoint fails closed with application-authored
+ *      wording. The main session (F) then proves normal verification resumes.
  *
  * Run: node .e2e-tauri/atlas-stage4-failure-recovery.mjs
  * Requires a fresh release build and the native drivers.
@@ -120,15 +128,39 @@ async function prepareDbCopy() {
   } finally { db.close(); }
 }
 
-function startSession() {
+function startSession(extraEnv = {}) {
   return openTauriSession({
     appExe: APP_EXE,
     tauriDriverPath: TAURI_DRIVER,
     msedgedriverPath: MSEDGEDRIVER,
-    env: { GUNNARS_DB_PATH: WORK_DB, GNN_LLAMA_BASE_URL: FAKE_MODEL_BASE },
+    env: { GUNNARS_DB_PATH: WORK_DB, GNN_LLAMA_BASE_URL: FAKE_MODEL_BASE, ...extraEnv },
     label: 'stage4-recovery',
     mountTimeoutMs: 60000,
   });
+}
+
+/** Wait for the in-process Notebook API to answer its public health route. */
+async function waitForApiReady(timeoutMs = 30000) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    try {
+      const res = await fetch(`${API_BASE}/health`);
+      if (res.ok) return true;
+    } catch { /* not up yet */ }
+    await sleep(500);
+  }
+  return false;
+}
+
+/** One real turn through the Notebook API — the endpoint Telegram uses. */
+async function apiChat(userText) {
+  const res = await fetch(`${API_BASE}/v1/notebook/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: '', messages: [{ role: 'user', content: userText }] }),
+  });
+  const json = await res.json();
+  return json?.choices?.[0]?.message?.content ?? '';
 }
 
 async function waitMount(driver) {
@@ -240,11 +272,60 @@ async function main() {
 
   let session = null;
   let snap = null;
+
+  // ── H — CLAIM-VERIFIER OUTAGE FAILS CLOSED (own process) ──────────────────
+  //
+  // An environment variable is per-process, so the outage needs its own app
+  // launch. `GNN_CLAIM_VERIFY_DISABLED=1` makes the bridge answer Unavailable
+  // without emitting, exactly as a renderer that never replies would (it also
+  // covers the timeout path), and the REAL Notebook API boundary is exercised:
+  // the endpoint must NOT deliver the raw model claim as authoritative text.
+  // The main session below (no flag) is the "normal behaviour resumes" half.
+  {
+    let outageSession = null;
+    try {
+      outageSession = await startSession({ GNN_CLAIM_VERIFY_DISABLED: '1' });
+      const odriver = outageSession.driver;
+      await waitMount(odriver);
+      // Snapshot BEFORE anything mutates the borrowed profile; the main session
+      // restores it at the very end.
+      if (!snap) snap = await snapshotLocalStorage(odriver);
+      // Point cloud at the fake so the copied DB's real key is never used.
+      await useCloudFake(odriver);
+
+      const ready = await waitForApiReady();
+      check('H-api-ready', ready, 'the Notebook API answered /health');
+
+      await fakeReset();
+      await fakeQueue('I updated the task.');
+      const outageReply = await apiChat('Update the task.');
+      const flat = String(outageReply).replace(/\s+/g, ' ');
+      check(
+        'H-verifier-outage-fails-closed',
+        /couldn't verify|No change is confirmed|ekki tókst|Engin breyting er staðfest/i.test(outageReply),
+        `a verifier outage produces deterministic verification-unavailable wording (reply="${flat.slice(0, 200)}")`
+      );
+      check(
+        'H-verifier-outage-no-raw-claim',
+        !/I updated the task/i.test(outageReply),
+        `the raw unverified model claim is NOT delivered as authoritative text (reply="${flat.slice(0, 200)}")`
+      );
+    } catch (e) {
+      console.error(`${TAG} outage scenario fatal: ${e.message}`);
+      failures.push(`[H-outage] fatal: ${e.message}`);
+    } finally {
+      if (outageSession) {
+        try { await stopTauriSession(outageSession, { cleanupTimeoutMs: 30000 }); }
+        catch (e) { console.error(`${TAG} outage teardown: ${e.message}`); }
+      }
+    }
+  }
+
   try {
     session = await startSession();
     const driver = session.driver;
     await waitMount(driver);
-    snap = await snapshotLocalStorage(driver);
+    if (!snap) snap = await snapshotLocalStorage(driver);
     await useCloudFake(driver);
     await fakeReset();
 
@@ -312,6 +393,29 @@ async function main() {
       check('G-truthful', /Nothing was changed\./.test(text), 'the refused fallback is reported truthfully');
     }
 
+    // ── J — LISTING + FALSE COMPLETION CLAIM, NO WRITE ─────────────────────
+    // The live L2 shape: the model lists rows and then claims a completed update
+    // it never made. With NO applied write the ONE claim verifier must correct
+    // it — proving the in-app path, so a live run that goes uncorrected can only
+    // be explained by an applied write, never by a missing guard.
+    {
+      const P6 = await seedProject(driver, 'listing-claim');
+      const title = `Stage4 listing claim ${STAMP}`;
+      const riskId = await seedRisk(driver, P6, title);
+      await go(driver, '#/risks');
+
+      const text = await turn(
+        driver,
+        `Uppfærðu áhættuna "${title}" í lokaða.`,
+        action('list_risks', { projectId: P6 }),
+        `Done — updated risk "${title}".`
+      );
+      const after = await riskRows(driver, P6);
+      const row = after.find((r) => r.id === riskId);
+      check('J-no-write', row?.status !== 'closed', `no write applied (status stayed ${row?.status})`);
+      check('J-corrected', /Nothing was changed\./.test(text), `a listing + false completion claim is corrected (text="${String(text).replace(/\s+/g, ' ').slice(0, 220)}")`);
+    }
+
     // ── C — PARTIAL BATCH ─────────────────────────────────────────────────
     {
       const P4 = await seedProject(driver, 'partial');
@@ -373,17 +477,11 @@ async function main() {
     }
 
     // ── F — TELEGRAM/NOTEBOOK API CLAIM BOUNDARY ──────────────────────────
+    // With the verifier RESTORED (this session has no GNN_CLAIM_VERIFY_DISABLED),
+    // this is also the "normal behaviour resumes" half of scenario H: the same
+    // bare claim that scenario H answered fail-closed is here CORRECTED by the
+    // shared verifier.
     {
-      const apiChat = async (userText) => {
-        const res = await fetch(`${API_BASE}/v1/notebook/chat/completions`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model: '', messages: [{ role: 'user', content: userText }] }),
-        });
-        const json = await res.json();
-        return json?.choices?.[0]?.message?.content ?? '';
-      };
-
       // 1. A bare textual claim with NO action block must be corrected.
       await fakeReset();
       await fakeQueue('I updated the task.');
