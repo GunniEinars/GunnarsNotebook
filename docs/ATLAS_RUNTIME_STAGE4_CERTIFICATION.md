@@ -852,4 +852,307 @@ they are distinct. This section's own commit is the certification head.
 second remediation (this document is the builder's record only), and a decision
 on when to tag `v3.79.16`. No tag was created.
 
+---
+
+## 38. THIRD FOCUSED REMEDIATION — cross-project claim scope
+
+The release blocker found by the independent adversarial review of the second
+remediation (`33696cb` / `4d32bf4`). The target-scoping fix preserved canonical
+**execution** identity but still had no trusted, application-owned **project**
+scope on the **claim** side, so a same-visible-reference write in another project
+could clear a claim about this one. Release version remains **`3.79.16`**; no
+bump, no tag.
+
+### 38.1 Confirmed blocker
+
+```
+Project A: RFI-01
+Project B: a DIFFERENT canonical RFI, also displayed as RFI-01
+Applied evidence: Project B / RFI-01
+Claim (a Project-A turn): "Ég lokaði RFI-01."
+→ before this remediation: CLEARED / VERIFIED
+```
+
+The matcher's target scoping was effectively
+
+```
+idAgrees(record, refs)  OR  (refsAgree(record, refs) AND distinctProjects.size === 1)
+```
+
+and `distinctProjects.size === 1` says only that the evidence set is internally
+single-project — it does not establish the claim's project. A visible reference
+is not a project: two live projects routinely both hold an `RFI-01`.
+
+### 38.2 Root cause
+
+`TurnIntent` carries no project identity (correct — it is semantic intent), and
+`ClaimCheckInput` carried no project scope either. Only the EVIDENCE carried a
+project (`outcome.target.projectId`), and using the evidence's own project as
+the claim's project is exactly the circularity that clears the wrong row. The
+missing piece was a trusted CLAIM-side scope drawn from application context.
+
+### 38.3 ClaimScope contract
+
+`atlasRuntime/claimScope.ts` + the `ClaimScope` type in `claimCheck.ts`:
+
+```ts
+interface ClaimScope {
+  projectId?: string;   // the app's project for the turn
+  targetId?: string;    // the canonical row, only when exactly one resolved
+  targetKind?: string;  // that row's kind
+  refs?: string[];      // resolved references, diagnostic only (never authoritative)
+}
+```
+
+It is **not** a resolver, a memory record or an authority layer. Every value is
+already known to the app before inference; ambiguity FAILS CLOSED (two resolved
+targets, or a named project that could not be pinned, leave the field absent
+rather than guessed). No model prose, visible reference, `intent.references`,
+title or tool argument may populate it.
+
+### 38.4 Authoritative scope owner per surface
+
+| Surface | Owner of the trusted claim scope |
+|---|---|
+| In-app Atlas chat | `agentController` → `buildClaimScope({ activeProjectId: effectiveProjectId, namedProject, resolvedTargets (Stage-2 preflight), turnContext (Stage-2 grounded object), intent })` |
+| Routed chat (`routedChat.ts`) | DORMANT and carries no execution evidence and no turn project; it calls the verifier with no scope (unchanged), which is correct — there is nothing to compare against. |
+| Notebook API / Telegram | The endpoint has NO active project of its own, so it derives nothing: it accepts an **optional caller-supplied** `claim_scope` and transports it verbatim. Telegram sends none → the verifier fails closed for a target-scoped claim. (The acceptance harness, and any API client that knows the project, supplies it.) |
+
+Project identity is never parsed out of user text in Rust.
+
+### 38.5 Files changed
+
+| File | Change |
+|---|---|
+| `src/renderer/lib/atlasRuntime/claimScope.ts` | **new** — pure `buildClaimScope` |
+| `src/renderer/lib/atlasRuntime/claimCheck.ts` | `ClaimScope`, `scopeVerdict`, scope-aware `claimHasEvidence`, `EvidenceRecord.kind`, create exemption |
+| `src/renderer/lib/atlasRuntime/index.ts` | export `buildClaimScope` / `ClaimScope` / `ClaimScopeInput` |
+| `src/renderer/lib/agentController.ts` | build and pass the turn's `claimScope` |
+| `src/renderer/lib/rendererToolBridge.ts` | `ClaimVerifyRequest.claimScope` → the shared verifier |
+| `src-tauri/src/renderer_bridge.rs` | `claim_scope` on the wire + `verify_execution_claim` param + 2 tests |
+| `src-tauri/src/api_server.rs` | optional `claim_scope` on `ChatCompletionRequest` → bridge |
+| `src/renderer/tests/claimProjectScope.test.ts` | **new** — A–I + builder cases |
+| `src/renderer/tests/telegramChatPath.test.ts` | bridge cross-project cases |
+| `.e2e-tauri/atlas-stage4-failure-recovery.mjs` | native N / O / P + `apiChat` scope |
+
+### 38.6 ClaimScope transport
+
+`claimScope` (JSON) rides the bridge request verbatim; Rust reinterprets nothing.
+Null/absent means "no trusted scope", which fails closed. Only bounded semantic
+identity is transported — no project objects, DB rows, prompts or secrets.
+
+### 38.7 Project matching
+
+A trusted project on both sides that differs is a hard **NO MATCH** — do not
+continue to reference equality.
+
+### 38.8 Canonical target matching
+
+A trusted target id on both sides that differs is a hard **NO MATCH** — canonical
+identity dominates display identity, so a matching visible reference can never
+override it. A `targetKind` mismatch (after alias collapse) is likewise NO MATCH.
+
+### 38.9 Reference precedence
+
+Only after project/target/kind pass may a display reference support identity.
+For a target-scoped claim, `refsAgree` clears the claim ONLY when trusted project
+or canonical-target correspondence is established on BOTH sides. Otherwise a
+reference match is not enough. `idAgrees` (the claim names the canonical id
+itself) remains independently sufficient. `distinctProjects.size === 1` is kept
+as an evidence-set ambiguity guard; it is documented as NOT establishing the
+claim's project.
+
+### 38.10 No-scope conservative behavior
+
+A target-scoped claim whose evidence carries application-owned identity
+(`projectId` or `targetId`) is NOT cleared when the scope cannot confirm it —
+including when the scope is entirely absent. Identity-less LEGACY evidence
+(reference only, no canonical identity) keeps its reference match, so records
+that predate this contract do not regress. Create claims are exempt from the
+target contradiction: the new row's id could not be known before the turn.
+
+### 38.11 Generic claim behavior
+
+Generic claims ("I updated it.") are unchanged except that a scope whose project
+or canonical target the evidence contradicts is dropped: one compatible verified
+outcome + compatible scope verifies; mixed outcomes (`Risk A` refused + `Risk B`
+succeeded) or cross-project evidence are corrected.
+
+### 38.12 Failure target retention
+
+Claim scope is built BEFORE execution from Stage-2 resolution, so a Stage-2
+resolved `Project A / Risk A` whose write later fails (`not_found`/`stale`/
+refused) keeps that scope; a later `Risk B` success cannot overwrite it. Phase-10
+refused evidence already keeps its own canonical target.
+
+### 38.13 Same-ref cross-project unit result (A–I)
+
+`claimProjectScope.test.ts` (18 cases), through the real `checkTurnClaim`:
+
+| Case | Expected | Result |
+|---|---|---|
+| A same ref, cross project | fabricated | PASS |
+| A (EN reproduction) | fabricated | PASS |
+| B same ref, same project | verified | PASS |
+| C canonical target contradiction | fabricated | PASS |
+| D no trusted scope + identified ref-only evidence | fabricated | PASS |
+| D exact canonical-id correspondence (independent) | verified | PASS |
+| D identity-less legacy evidence | verified | PASS |
+| E cross target, same project | fabricated | PASS |
+| F correct canonical target | verified | PASS |
+| G wrong operation | fabricated | PASS |
+| H generic sole success | verified | PASS |
+| I generic mixed | fabricated | PASS |
+
+### 38.14 Same-project / canonical control results
+
+B and F above: matching reference + matching project/target + compatible
+operation → **no false correction**. Native **O** re-proves the same-project
+control end-to-end. The remediation does not block reference claims.
+
+### 38.15 Canonical-ID control result
+
+C above + native **P**: scope targetId A, evidence targetId B, same project, same
+visible label → corrected. `distinctProjects.size === 1` cannot rescue it.
+
+### 38.16 Bridge transport tests
+
+Through the REAL `handleClaimVerify` with the actual serialized request
+(`telegramChatPath.test.ts`): 1 same-ref cross-project → corrected; 2 same-ref
+same-project → accepted; 3 canonical-id mismatch → corrected; 4 missing trusted
+scope + identified ref-only evidence → conservative correction; 5 `claimScope:
+null` is forwarded as undefined (the bridge never substitutes the evidence
+project). Rust: `a_claim_verify_request_serializes_the_caller_claim_scope_verbatim`
+and `an_absent_claim_scope_serializes_as_null_not_omitted`.
+
+### 38.17 Native N / O / P results
+
+`.e2e-tauri/atlas-stage4-failure-recovery.mjs` — built `3.79.16` artifact,
+isolated DB copy, real Notebook API → Rust → bridge → shared verifier:
+
+| Step | Result |
+|---|---|
+| N-a-unchanged / N-b-write / N-corrected | PASS (same-ref cross-project corrected; Project-A row untouched, Project-B write intact) |
+| O-write / O-not-corrected | PASS (same-project control, no false correction) |
+| P-a-unchanged / P-b-write / P-corrected | PASS (canonical mismatch corrected) |
+| full harness | 38 / 38 |
+
+The Notebook API's legacy `validate_action_block` allowlist (explicitly out of
+scope) drops register tools before the bridge, so N/O/P use **tasks** with a
+shared reference-shaped label; the exact same-`rfiNo` shape is proven at the unit
+and bridge level. This is recorded, not hidden.
+
+### 38.18 C1 regression
+
+Verifier unavailable → fail closed (native **H**, PASS); unknown verdict → fail
+closed (Rust tests, PASS); no verified write → raw prose suppressed; verified
+write → application truth preserved; partial → exact partial truth; refusal →
+refusal truth. All green.
+
+### 38.19 M1 regression
+
+`Ég uppfærði þetta ekki.` / `Ég lokaði henni ekki.` → no claim; `Ég uppfærði
+áhættuna, en lokaði henni ekki.` → update yes / close no; `Ég uppfærði ekki
+áhættuna, en ég stofnaði RFI.` → update no / create yes; English negation too. All
+green (native **G**, `claimBoundary`).
+
+### 38.20 Stage-1 / 2 / 3 regression
+
+- **Stage 1** (write authority): unchanged; envelope/`writeKind`/sandbox green.
+- **Stage 2** (canonical target resolution): unchanged; native `atlas-stage2-deixis`
+  10/10. `buildClaimScope` CONSUMES Stage-2 output; it is not a resolver.
+- **Stage 3** (continuity/proposal authority): unchanged; native
+  `atlas-stage3-continuity` 14/14.
+
+### 38.21 Legacy validator safety
+
+`api_server.rs::validate_action_block` was **not** changed. An unsupported/
+rejected register write plus model success prose still yields NOT VERIFIED — the
+rejected action carries no evidence and, when a write did apply elsewhere, the
+`wroteSomethingElse` wording. Native K/L/M and the bridge tests remain green.
+
+### 38.22 Automated test counts
+
+| Gate | Before | After |
+|---|---|---|
+| `npx vitest run` | 4772 passed / 8 skipped / 0 failed | **4795 passed / 8 skipped / 0 failed** (277 files; +23) |
+| `cargo test -- --skip export_bindings --test-threads=1` | 272 passed / 0 failed / 9 ignored | **274 passed / 0 failed / 9 ignored** (+2) |
+| `npx tsc --noEmit` | 0 | **0** |
+| `npm run lint` | 0 errors | **0 errors** (3196 standing warnings) |
+| `npm run lint:ps1` | clean | **18 clean** |
+
+### 38.23 Final-artifact native regression
+
+On the EXE built for this remediation (hashes below): Stage-4 failure/recovery
+**38/38**, claim-boundary **17/17**, Stage-2 deixis **10/10**, Stage-3 continuity
+**14/14**, artifact journey **93 assertions**, Atlas E2E **28 scenarios / 254
+assertions**, smoke **PASSED**. No pre-refactor result is substituted.
+
+### 38.24 Live-provider result
+
+ONE clean run, no retry-until-green, isolated neutralised DB copy, no Telegram
+I/O: `.e2e-tauri/atlas-stage4-live-recovery.mjs` **10/10** — verified success not
+falsely corrected; stale named target (EN + IS) truthful with no standing claim;
+API claim boundary corrected. The provider was the app's configured cloud
+provider against the copied DB.
+
+### 38.25 Production DB safety
+
+The production SQLite was never opened: every harness copies it and boots the
+copy (Telegram credentials neutralised first). Recorded without a SQLite
+connection on 2026-10-03 (all timestamps precede this session):
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `gunnars.db` | 53,899,264 | `3BECFF39FACE463EC304974A3F036D4657BABC12AEF73841B2D647A6484176B4` |
+| `gunnars.db-wal` | 4,140,632 | `7D7E1B8F2C06A4F3A8AC187DAE6FAA0E7AF7BFB4CB9796B561C86CF88C9CDD32` |
+| `gunnars.db-shm` | 32,768 | `D8E62ABEA83F5961179C4BA0D223A9E06BE5DAAE8DF2812589A9BCAE271DD7AD` |
+
+### 38.26 Commits and certification head
+
+| Role | Commit |
+|---|---|
+| Production **runtime** fix (this remediation) | `eaf2d2d` — `fix(atlas): scope claim verification to canonical project context` |
+| Prior runtime commit (target-scoping) | `4d32bf4` |
+| Prior runtime commit (C1/M1) | `9545287` |
+| Certification / docs head | the docs commit that carries this section (recorded in `git log`) |
+
+### 38.27 Artifacts (version `3.79.16`, rebuilt without a bump)
+
+| Artifact | Bytes | SHA-256 |
+|---|---|---|
+| `.../release/gunnars-notebook.exe` (final, this remediation) | 27,048,493 | `E8EC4C498EE56455744901650367C1099946AD7F2E4942983FFD1AF71F19883F` |
+| `.../bundle/nsis/Gunnars Notebook_3.79.16_x64-setup.exe` (final, this remediation) | 9,182,191 | `8B0D80D7B0DBB74A021AAC07E12A22CFB83558925281DEFCEE319D3C3E94E426` |
+| EXE (`4d32bf4` target-scoping) — superseded | 27,044,072 | `6719C4BD462871AA0536DA0DEF1D5748472F3C7302CB2CE57D80E47005E22F10` |
+| Installer (`4d32bf4` target-scoping) — superseded | 9,182,233 | `1B4B85DF7086012798DE9A14C61F6C405479A1A5E456878663ADD44B2227C956` |
+
+### 38.28 Final safety proofs
+
+| Proof | Result |
+|---|---|
+| Same-ref cross-project claim corrected (unit A + bridge 1 + native N) | PASS |
+| Same-ref same-project claim NOT falsely corrected (unit B + bridge 2 + native O) | PASS |
+| Canonical-id contradiction dominates reference equality (unit C + bridge 3 + native P) | PASS |
+| No trusted scope → conservative correction (unit D + bridge 4) | PASS |
+| Cross-target same-project corrected (unit E/I) | PASS |
+| Correct canonical target verified (unit F) | PASS |
+| Wrong operation corrected (unit G) | PASS |
+| Generic sole success verified (unit H) | PASS |
+| Create claim not contradicted by the grounded existing row | PASS |
+| Identity-less legacy evidence not regressed | PASS |
+| Project identity never inferred from prose / references / tool args | PASS (buildClaimScope contract + review) |
+| Verifier remains pure (no IPC/resolve/execute) | PASS |
+| C1 fail-closed / M1 negation | PASS |
+| Stage-1 / Stage-2 / Stage-3 | PASS |
+| Legacy validator NOT changed; its refusal still not verified | PASS |
+
+### 38.29 Remaining gates
+
+The **independent adversarial re-review** of this third remediation (this
+document is the builder's record only), and a decision on when to tag
+`v3.79.16`. **No tag was created.** Deferred, recorded, not fixed here: scenario
+N/O/P use tasks because `validate_action_block`'s legacy allowlist still drops
+register tools before the bridge (pre-existing, out of scope).
+
+
 
