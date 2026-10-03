@@ -12,10 +12,13 @@
  * Same class as the thirteen hand-written copies of the provider test that
  * `aiRouting` now owns: identical today, drifting tomorrow.
  *
- * This is also what the Rust API server calls through the bridge, so the
- * Telegram and Catch-Up surfaces get the user's configured provider instead of
- * being hardwired to the local model — the half of the one-assistant work that
- * the tool bridge did not cover.
+ * This was also what the Rust API server called through the renderer chat
+ * bridge — but that bridge's ONLY caller was the retired laptop-assistant
+ * endpoint. The **Telegram** chat turn never used `routedChat`; it runs on the
+ * local inference backend directly (see CLAUDE.md's v3.79.15 removal note).
+ * `routedChat` is therefore DORMANT in production as of v3.79.15, retained as
+ * deferred technical debt. It still owns the claim guard (`checkTurnClaim`) for
+ * whatever surface adopts it.
  */
 import { cloudAvailable } from './aiRouting';
 import { hasActionFence, maskForeignNamedFences } from './atlasRuntime/actionFence';
@@ -130,11 +133,12 @@ export async function routedChat(
   /**
    * Never hand back a reply that CLAIMS a change no tool will make.
    *
-   * Reported live on the in-app chat and fixed there first; this is the same
-   * hole on the surface a PM actually uses from site, which is exactly where
-   * this codebase has historically found safety fixes had not landed. The rule
-   * and its wording live in ONE place (`atlasRuntime/claimCheck.ts`) — two
-   * copies of a safety rule drift, which is the failure being fixed.
+   * Reported live on the in-app chat and fixed there first; this applies the same
+   * rule to whatever surface calls `routedChat`. NOTE: the Telegram chat turn does
+   * NOT call `routedChat` (it runs on the local backend directly), so this guard
+   * does not currently cover Telegram. The rule and its wording live in ONE place
+   * (`atlasRuntime/claimCheck.ts`) — two copies of a safety rule drift, which is
+   * the failure being fixed.
    */
   const verify = (text: string): string => {
     const trimmed = (text || '').trim();

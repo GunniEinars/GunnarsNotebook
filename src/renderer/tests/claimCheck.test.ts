@@ -144,7 +144,11 @@ describe('write-tool recognition', () => {
   });
 });
 
-describe('the Telegram path carries the same guard', () => {
+// NOTE: this exercises `routedChat.ts`, which is the DORMANT renderer chat bridge
+// — NOT the Telegram path. The Telegram chat turn never calls routedChat (it runs
+// on the local backend directly), so the title deliberately does not claim
+// Telegram coverage. See `telegramChatPath.test.ts` for the real Telegram route.
+describe('the dormant renderer chat bridge (routedChat) carries the guard — not the Telegram path', () => {
   const src = readFileSync(
     join(process.cwd(), 'src', 'renderer', 'lib', 'routedChat.ts'),
     'utf8'
@@ -440,13 +444,15 @@ describe('the turn that never tried', () => {
     expect(controller).toMatch(/executedTools:\s*executedToolCalls\.map/);
   });
 
-  it('is wired into the Telegram turn too', () => {
+  it('is wired into the dormant routedChat bridge (Telegram does not use it)', () => {
     const routed = readFileSync(
       join(process.cwd(), 'src', 'renderer', 'lib', 'routedChat.ts'),
       'utf8'
     );
-    // That surface handled only `fabricated`, so the other two shapes of the
-    // same failure reached the PM's phone uncorrected.
+    // routedChat handled only `fabricated`, so the other two shapes of the same
+    // failure went uncorrected on whatever surface called it. This asserts the
+    // claim code lives in routedChat — it does NOT assert Telegram coverage:
+    // routedChat is dormant and the Telegram chat turn never adopted it.
     expect(routed).toContain('claim.unattempted');
     expect(routed).toContain('claim.announcedOnly');
   });

@@ -158,7 +158,11 @@ describe('the bridge runs Telegram through the one executor', () => {
   });
 });
 
-describe('the chat turn is routed too, not just the tools', () => {
+// NOTE: `handleChatRequest` / `routedChat` are DORMANT after the v3.79.15
+// removal — their only producer was the retired laptop-assistant endpoint. These
+// tests exercise the renderer chat bridge in isolation; they are NOT a
+// Telegram-path test. See `telegramChatPath.test.ts` for the real Telegram route.
+describe('the renderer chat bridge (dormant) runs a turn and returns the text', () => {
   it('runs the turn and returns the text', async () => {
     chatResult = { text: 'Þakvinna tefst um þrjár vikur.', usedCloud: true };
 
@@ -216,7 +220,9 @@ describe('the chat turn is routed too, not just the tools', () => {
 describe('the Rust side does not keep a second executor', () => {
   const apiServer = fs.readFileSync(path.join(RUST, 'api_server.rs'), 'utf8');
 
-  it('the notebook/Telegram endpoint routes through the bridge', () => {
+  it('the notebook/Telegram endpoint routes its TOOL actions through the bridge', () => {
+    // True and current: every Telegram action block runs through
+    // execute_via_renderer. This is the TOOL bridge, not the (dormant) chat turn.
     expect(apiServer).toContain('renderer_bridge::execute_via_renderer');
   });
 

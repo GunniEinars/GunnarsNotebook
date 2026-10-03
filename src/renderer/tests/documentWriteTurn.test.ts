@@ -261,7 +261,7 @@ describe('agentController wires the decisions, and gates the read-only road', ()
   });
 });
 
-describe('the Telegram surface uses the same family', () => {
+describe('the dormant routedChat surface derives the write family (Telegram does not use routedChat)', () => {
   it('routedChat derives it from the capability router', () => {
     const src = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'routedChat.ts'), 'utf8');
     expect(src).toContain('claimWriteFamilyFor(routeCapability(prompt, intent))');

@@ -1065,18 +1065,23 @@ settings**. The JSON drill also asserts the envelope header agrees with its own 
 written from a different variable than the data is how a backup reassures you while holding less
 than it says.
 
-### One assistant means one ROUTER too
+### One assistant means one ROUTER too — except the Telegram chat turn (see the limitation)
 
-The tool bridge routed Telegram's writes; the endpoint still resolved its own model and always
-called the local backend, so a cloud-primary user got the local 4B for every message from site.
-`chat_via_renderer` sends the turn to the renderer, which answers with the configured provider.
-**Rust composes the prompt, the renderer picks the backend** — assembly in one place, routing in
-another. Local survives as the fallback for a window still booting.
+The tool bridge routed Telegram's **writes**; the endpoint still resolved its own model and
+always called the local backend, so a cloud-primary user gets the local 4B for every message from
+site. `chat_via_renderer` was written to send the chat **turn** to the renderer — *Rust composes
+the prompt, the renderer picks the backend* — but that call site lived **only** in the retired
+AOG handler. **Telegram never used it**: `handle_notebook_chat_completions` has called
+`backend.chat_completion` directly since v3.12.7 (`api_server.rs`), so after the ZeroClaw/AOG
+removal `chat_via_renderer` is dormant. Telegram chat generation is therefore **local-backend
+routed and does not pass through renderer `claimCheck`** — a pre-existing gap, recorded and
+deferred to Stage 4 (see "ZeroClaw / AOG removed"), not fixed in a removal release.
 
 [`routedChat.ts`](src/renderer/lib/routedChat.ts) owns "cloud if configured, else local, fall
 back on failure", which had been hand-written in five services — each swallowing or rethrowing
 differently, none reporting which backend answered or why cloud failed. It returns `usedCloud`
-and an explained `cloudError`.
+and an explained `cloudError`. Its only production caller was the retired AOG endpoint's chat
+bridge, so it is dormant too; the chat-router plumbing is retained as deferred technical debt.
 
 ### The hand-over document must show everything, and lie about nothing
 
@@ -1681,7 +1686,8 @@ caller's OWN existing local fallback ever runs — cloud backs up cloud; local i
   local-vs-cloud policy checks — those are now correctly "is ANY cloud provider configured,"
   not just the primary), the autonomous loop's `planningLayer.ts::planViaCloud()` (sits inside
   the existing cloud→local catch block, so the chain is cloud → cloud → local), and the
-  Telegram/API-bridge chat in `routedChat.ts`.
+  the renderer chat bridge in `routedChat.ts` (dormant on the Telegram surface — the Telegram chat
+  turn never adopted it; see "One assistant means one ROUTER too").
 - **Deliberately not yet wired**: the ~18 other places that call `getCloudService()` directly for
   a specific content-generation feature — `atlasGanttService.ts`, `atlasRiskNarrativeService.ts`,
   `weeklyStatusService.ts`, `digestService.ts`, `kickoffWizardService.ts`, `scaffoldService.ts`,
@@ -2357,23 +2363,26 @@ to the cloud model that can actually finish it, once, never twice, and never
 against an explicit local-only choice. Guard: `atlasRuntime.test.ts` now asserts
 every decision the runtime exports is actually CALLED, not merely exported.
 
-**The same hole was open on Telegram, and that is where it matters most.**
-`routedChat` — the one routed turn shared by Telegram and the ZeroClaw endpoint
-— hands its text to Rust, which parses action blocks out of it and runs them
-through the tool bridge. A reply with no action block dispatches nothing, so a
-claimed change there is a fabrication that reaches the PM's phone. `routedChat`
-now runs the same check at **all three** exits (cloud, local, fallback) and skips
-it only when the reply genuinely carries an action block Rust will execute. One
-implementation, imported — two copies of a safety rule drift, which is the
-failure being fixed.
+**The claim guard was written for the routed renderer turn — and the Telegram chat
+turn never adopted it.** `routedChat` hands its text to Rust, which parses action
+blocks out of it and runs them through the tool bridge, so a reply with no action
+block dispatches nothing. `routedChat` runs `checkTurnClaim` at **all three**
+exits (cloud, local, fallback) and skips it only when the reply genuinely carries
+an action block Rust will execute. One implementation, imported — two copies of a
+safety rule drift, which is the failure being fixed. **But `routedChat`'s only
+production caller was the retired ZeroClaw/AOG endpoint.**
+`handle_notebook_chat_completions`, the route Telegram actually uses, resolves the
+local backend directly and never runs `checkTurnClaim`. So a pure textual
+execution claim on Telegram is currently not independently claim-verified — a
+**pre-existing** gap, not a regression, deferred to Stage 4 (see "ZeroClaw / AOG
+removed").
 
-**Telegram and ZeroClaw were verified intact** across the v3.46/3.47 model-mode
-work: `routedChat` and `chat_via_renderer` were never touched, the tool bridge
-still routes every write through `toolExecutor` with its resolution and
-`wasApplied` guards, and `oneAssistant`/`aiRouting`/`cloudFallback` all pass.
-The chat turn there does NOT use `routeTurn`'s shape-based routing — it keeps
-"cloud if configured, else local" — which is a deliberate remaining difference,
-recorded here rather than discovered later.
+**Telegram's TOOL execution is intact** across the v3.46/3.47 model-mode work:
+the tool bridge still routes every Telegram write through `toolExecutor` with its
+resolution and `wasApplied` guards, and `oneAssistant`/`aiRouting`/`cloudFallback`
+all pass. The Telegram chat *turn* does NOT use `routeTurn`'s shape-based routing
+and does not use `routedChat` either — it keeps the local backend — which is the
+remaining difference recorded here rather than left to be discovered later.
 
 ### `cargo test` must run single-threaded (v3.48.0)
 
@@ -2662,10 +2671,10 @@ nobody has hit yet.
   A reply already carrying that sentence is excluded for the same reason.
 - Ordered last, behind the two worse verdicts, so the bluntest wording still
   wins when more than one could match.
-- **`routedChat` handled only `fabricated`.** Telegram and ZeroClaw got the
-  correction for a lie and nothing for the other two shapes — the surface a PM
-  uses from site, which is where this codebase keeps finding a safety fix had
-  not landed. All three are wired there now.
+- **`routedChat` handled only `fabricated`.** The ZeroClaw/AOG endpoint (its only
+  caller) got the correction for a lie and nothing for the other two shapes. All
+  three are wired into `routedChat` now — but `routedChat` is the DORMANT
+  renderer chat bridge, not the Telegram path; see "ZeroClaw / AOG removed".
 - The follow-up loop's own silent exits now reach `appWarn`, not
   `console.warn`. That is the CAUSE in the app log to go with the OUTCOME in
   the chat, and it is what six rounds of transcripts could not supply.
@@ -3277,7 +3286,7 @@ The benchmark could not start on untrustworthy identity/pricing, so this landed 
 | `src/renderer/lib/rfiStatus.ts` | **What "awaiting a response" means for an RFI.** The register never writes `open` — never compare `status` to a string |
 | `src-tauri/src/text.rs` | **Character-safe truncation.** Never cut Icelandic text at a byte offset |
 | `src/renderer/lib/durableState.ts` | **Records go in the database, preferences stay in the browser.** Never add a localStorage key for user data |
-| `src/renderer/lib/routedChat.ts` | **One routed chat turn.** Never hand-write "cloud if configured, else local" again |
+| `src/renderer/lib/routedChat.ts` | **One routed chat turn** (cloud if configured, else local). Currently DORMANT — its only caller was the retired AOG endpoint; the Telegram chat turn never used it |
 | `src/renderer/lib/cloudProviderFactory.ts` | `getCloudServiceWithFallback()` — cloud-to-cloud-to-local. Keep unwrapped `getCloudService()` for single-provider tests/diagnostics only. `deepseek` is a first-class `CloudProvider` but is never APPENDED as another primary's fallback |
 | `src/renderer/lib/openAiStyleCore.ts` | The ONE OpenAI-compatible transport (request, SSE accumulation, tool-call sentinel, usage, empty-stream guard). `deepseek` and `openai-compatible` profiles ride it; never a second copy |
 | `src/renderer/lib/cloudModelCatalog.ts` | Model catalogue parse/order/cache for OpenRouter + Gemini + DeepSeek. **Exact before moving alias**, alias tagged, last-good retained, saved model always selectable. 3.66.1: ONE canonical model object with both price directions, context, modalities and `metadataSource` — an un-hydrated row says so rather than claiming "pricing unavailable" |
@@ -4754,15 +4763,38 @@ v3.79.14, before Stage 4.
   `AOG_SYSTEM_PROMPT`; the `~\.zeroclaw\config.toml` hints in
   Settings → Integrations; the retired ZeroClaw/AOG entries in
   `.claude/settings.json`.
-- **Kept, behaviourally unchanged**: the Telegram bot (it chats through
-  `/v1/notebook/chat/completions`, which was never the retired route),
-  `renderer_bridge.rs` / `rendererToolBridge.ts`, `routedChat`, the claim
-  boundary, `atlasMessenger` presence routing, and every loopback/Host/CORS/
-  Bearer middleware in the same order.
+- **Kept, behaviourally unchanged**: the Telegram bot (its chat turn posts to
+  `/v1/notebook/chat/completions`, which was never the retired route; the retired
+  route was `/v1/chat/completions`), the `renderer_bridge.rs` tool bridge
+  (`execute_via_renderer`) that every Telegram action still runs through,
+  `atlasMessenger` presence routing, and every loopback/Host/CORS/Bearer
+  middleware in the same order. The renderer chat bridge (`chat_via_renderer` /
+  `routedChat`) is retained but dormant — see the limitation below.
+- **KNOWN PRE-EXISTING TELEGRAM CLAIM-BOUNDARY GAP**: Telegram's *tool*
+  execution is deterministic and guarded (`execute_via_renderer` →
+  `toolExecutor`, `wasApplied`); Telegram's *chat-turn generation* runs on the
+  Notebook API's local inference backend and does NOT pass through the renderer's
+  `routedChat` / `checkTurnClaim`. A pure textual execution claim in a Telegram
+  reply, with no action block, is therefore not independently claim-verified.
+  This gap predates the ZeroClaw/AOG removal — the renderer chat bridge was only
+  ever wired to the AOG endpoint, never to Telegram — and is **not** a regression
+  introduced here.
+- **Release decision (v3.79.15)**: Telegram runtime behaviour is intentionally
+  UNCHANGED. Wiring Telegram's chat turn through `chat_via_renderer` / `routedChat`
+  would be an architecture change to a PM-critical surface and is out of scope
+  for a focused removal. The current behaviour is not claimed to be ideal; it is
+  unchanged and now documented truthfully. Runtime claim-verification alignment
+  is deferred to Atlas Runtime Stage 4 / a dedicated change.
+- **Deferred technical debt**: `chat_via_renderer`, `ChatRequest`,
+  `CHAT_TIMEOUT`, `tool_catalog`, `is_ready` and the dormant `routedChat` chat
+  bridge are left in place rather than deleted for dead-code-warning cleanliness.
+  Stage 4 or a later cleanup decides whether to reuse, redesign or remove them.
 - **Settings wording corrected**: the server is presented as the **Local
   Notebook API** (`Staðbundið Notebook API`), not an "OpenAI-compatible API" —
   the surviving chat route is Atlas's, not a generic OpenAI surface.
 - **Guards**: `zeroclawRemoval.test.ts` scans `src/` and `src-tauri/src/` so the
-  retired integration cannot quietly return, and `api_server::security_tests`
-  asserts the removed route 404s while `/v1/notebook/chat/completions` stays
-  routed.
+  retired integration cannot quietly return; `api_server::security_tests` asserts
+  the removed route 404s while `/v1/notebook/chat/completions` stays routed; and
+  `telegramChatPath.test.ts` pins the real Telegram path (local-backend turn →
+  `parse_action_blocks_rust` → `execute_via_renderer("telegram")`) and its
+  documented absence of a renderer claim check.

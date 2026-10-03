@@ -126,12 +126,24 @@ pub async fn execute_via_renderer(
 
 /// A chat turn the renderer should run with the USER'S configured provider.
 ///
-/// The tool bridge fixed half the two-assistant problem: Telegram's writes now
-/// go through the one executor. This is the other half. The endpoint resolved
-/// its own model and always used the local backend, so a user on a cloud-primary
-/// setup got the local 4B for every message from site — and when llama-server was
-/// not running, got nothing at all, with an error naming a service they had never
-/// chosen.
+/// **DORMANT since v3.79.15.** Its only caller was `handle_aog_chat_completions`
+/// (the retired laptop-assistant endpoint), which the removal deleted, so
+/// `chat_via_renderer` now has no production caller. The **Telegram** chat
+/// endpoint (`handle_notebook_chat_completions`) never called it: it resolves the
+/// local inference backend directly, so a Telegram chat reply does NOT pass
+/// through the renderer's claim guard. This is retained, deliberately, as
+/// deferred technical debt (see CLAUDE.md's v3.79.15 removal note) — not deleted
+/// for dead-code-warning cleanliness, and NOT the Telegram chat path.
+///
+/// The paragraph below describes what it was built to do for the retired
+/// endpoint; it never described Telegram behaviour.
+///
+/// The tool bridge fixed half the two-assistant problem: Telegram's writes go
+/// through the one executor. This is the other half, for the surface that adopted
+/// it. The endpoint resolved its own model and always used the local backend, so a
+/// user on a cloud-primary setup got the local 4B for every message from site —
+/// and when llama-server was not running, got nothing at all, with an error naming
+/// a service they had never chosen.
 ///
 /// Rust still composes the prompt (identity, projects, tool catalogue); the
 /// renderer only decides which backend answers and how a failure is explained.

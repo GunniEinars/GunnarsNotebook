@@ -96,11 +96,11 @@ interface ChatRequest {
 /**
  * Run one chat turn with the user's configured provider.
  *
- * The tool bridge fixed half the two-assistant problem — Telegram's writes go
- * through the one executor. This is the other half: the endpoint used to resolve
- * its own model and always call the local backend, so a cloud-primary user got
- * the local 4B for every message from site, and got nothing at all when
- * llama-server was down.
+ * **DORMANT since v3.79.15.** This listener is fed by the `atlas:chat-request`
+ * event, which only `renderer_bridge::chat_via_renderer` emits — and that
+ * function's only caller was the retired laptop-assistant endpoint. The Telegram
+ * chat turn does not use this path. Retained as deferred technical debt; the TOOL
+ * listener above is the part Telegram actually uses.
  *
  * Rust still composes the prompt; this only decides which backend answers, which
  * keeps prompt assembly in one place and routing in another.
