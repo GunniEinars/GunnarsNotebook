@@ -178,6 +178,13 @@ neutralises outbound credentials.
 | `gunnars-notebook.exe` | 27,139,912 | `4534FB0040EBAE4FA7BD49C3BA944E122FC6129B47F252AC3D1775166D65CE87` |
 | `Gunnars Notebook_3.79.14_x64-setup.exe` | 9,200,108 | `1AC0AE262BEA9B37A31A119DCA8B4E9E97DACFD1E4596C028F2E80CD86F960DF` |
 
+> **FREEZE AMENDMENT (2026-10-03).** These bytes/hashes are the remediation
+> build that produced this record, kept as history. Before the freeze the release
+> was rebuilt from the same production source `93fbe14`; the **canonical**
+> v3.79.14 hashes are `D41FC88A…F223` (exe, 27,140,936 bytes) and
+> `442BFEA8…CAB7` (installer, 9,199,569 bytes), recorded in
+> `docs/ATLAS_RUNTIME_STAGE3_CERTIFICATION.md` §27.4.
+
 Version 3.79.14 is retained: the candidate was never released or tagged, and the
 repository convention is patch-only for reviewed fixes.
 

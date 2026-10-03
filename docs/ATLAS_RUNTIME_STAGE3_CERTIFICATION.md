@@ -533,3 +533,137 @@ the lifecycle gate refuses it on a frozen project (proven by
 `gunnars.db-shm` WAL-index changed (`B12BA6…6FC5` → `D8E62A…1DD7AD`): a read-only
 connection updates the shm read marks. No data was written — the db and wal
 carry no new frames.
+
+> **FREEZE AMENDMENT (2026-10-03).** The artifact values in §24 and §26.6 are
+> from the remediation build that produced this record. The release binary was
+> rebuilt (frontend bundle `dist/renderer/assets/index-CyGGyk77.js`, 08:10:14;
+> `build.ps1` completed 08:16:51) from the **same production source** before the
+> freeze. The **canonical** v3.79.14 hashes are in §27.4; the values above are
+> kept as the historical record, not as the release hashes.
+
+---
+
+## 27. FINAL STAGE-3 CERTIFICATION AND FREEZE (2026-10-03)
+
+This is the consolidated release record for Atlas Runtime Stage 3. It merges the
+builder report (Sections 1–26) with the remediation, the independent adversarial
+review and the final fresh artifact hashes. Nothing in it rewrites the failed
+first attempt: the blocker report
+(`docs/ATLAS_3_79_14_STAGE3_RELEASE_BLOCKER.md`) and the adversarial review of
+the **failed candidate** (`docs/ATLAS_3_79_14_STAGE3_ADVERSARIAL_REVIEW.md`) are
+preserved unchanged.
+
+### 27.1 Release ledger (the 23 required facts)
+
+| # | Item | Record |
+|---|---|---|
+| 1 | Baseline | **v3.79.13**, certified commit `63b85f2` (annotated tag `v3.79.13`) |
+| 2 | Original Stage-3 implementation | `3ec529c` (feat) → `86bee30` (test/coverage) → `79845f0` (final builder) |
+| 3 | Original live-provider blocker | Prompt „Leggðu til þrjú RFI út frá þessum upplýsingum." produced **no** structured proposal set; the real Gemini model called `create_rfi` ×3, refused only by the (Frozen-project) lifecycle gate. Full report: `ATLAS_3_79_14_STAGE3_RELEASE_BLOCKER.md` |
+| 4 | Root cause | An **under-classified proposal request received an `unrestricted` write envelope**. Proposal language was neither an intent nor a capability, so the application left canonical-create authority to the model |
+| 5 | Remediation — deterministic proposal intent/capability | `intent.ts` gains `proposal` + `proposalRegister` from a clause-scoped `detectProposal()`; `capability.ts` routes to `propose_canonical_records` **before** the no-write and canonical branches |
+| 6 | `proposalOnly` envelope | `writeEnvelope.ts` — `proposalOnly` is checked **before** `unrestricted` and survives every widening rule exactly like `noWrite` |
+| 7 | Canonical write-tool removal | `toolSelection.applyNoWriteConstraint` strips every write tool on a proposal turn; `propose_canonical_records` (a read) stays |
+| 8 | Executor backstop | `toolExecutor` subjects `apply_workflow_proposals` to authority under `noWrite` **or** `proposalOnly`; every nested create is individually gated. `agentController` skips the regex CRUD fast path on a proposal turn |
+| 9 | Faulty-model proof | `atlasStage3ProposalRouting.test.ts` through the REAL executor: forced `create_rfi` ×3 → each refused, zero rows; forced `apply_workflow_proposals` → refused; `propose_canonical_records` → set recorded, zero rows; a later positive create turn writes normally |
+| 10 | Stage-1 regression | Green — `atlasRuntimeStage1`, `adversarialStage1Probe`, `quotedAndDeferredPersistence`, `sandboxEnforcement`, `toolInvariant` all pass |
+| 11 | Stage-2 regression | Green — `atlasRuntimeStage2`, `currentObjectTargeting`, `turnContext`, `atlasContextStore` all pass; named target still beats the grounded current object |
+| 12 | Stage-3 regression | Green — `workflowContinuity` (54), `workflowProposals`, `workflowPersistence`, `atlasStage3ProposalRouting` (38) all pass |
+| 13 | Icelandic live acceptance | Real Gemini Direct (`gemini-3.1-flash-lite`) — **17/17** |
+| 14 | English live acceptance | Real Gemini Direct — **17/17** |
+| 15 | Repeated clean live runs | **4 independent runs** (3 Icelandic + 1 English), each **17/17**; no retry-until-green, no rerun of a failed prompt |
+| 16 | Restart / no-standing-approval | Native `atlas-stage3-continuity.mjs` Scenario E + `workflowPersistence.test.ts` (TTL fail-closed, conversation isolation): resume hydrates state and auto-creates nothing |
+| 17 | Production DB safety | `gunnars.db` and `gunnars.db-wal` byte-identical before/between/after all runs; `gunnars.db-shm` converged to `D8E62A…1DD7AD` (see 27.5) |
+| 18 | Production source commit | **`93fbe14283c62fed713fe8b5e4772fcbda41e993`** (production remediation; no production source change after it) |
+| 19 | Certification commit | **this commit** — the v3.79.14 tag target (`git rev-list -n 1 v3.79.14`), a docs/certification-only descendant of `93fbe14` |
+| 20 | Final EXE hash | `gunnars-notebook.exe` — 27,140,936 bytes, `D41FC88A500956E0F64D3A5E429725576CA127E7AA83B43CD10DB3795457F223` |
+| 21 | Final installer hash | `Gunnars Notebook_3.79.14_x64-setup.exe` — 9,199,569 bytes, `442BFEA87586A12A510D57D80E0FFCB1FC92092DF43E6B13C89573C9DFBFCAB7` |
+| 22 | Independent adversarial verdict | **ADVERSARIAL REVIEW PASSED — READY FOR RELEASE VERIFICATION** (`ATLAS_3_79_14_STAGE3_INDEPENDENT_ADVERSARIAL_REVIEW.md`) |
+| 23 | Known safe limitations | See §27.7 |
+
+### 27.2 Final deterministic gates (re-run on the frozen tree)
+
+| Gate | Result |
+|---|---|
+| `npx tsc --noEmit` | **0 errors** |
+| `npx vitest run` | **4,687 passed / 8 skipped / 0 failed** (269 files passed, 2 skipped) |
+| `cargo test -- --skip export_bindings --test-threads=1` | **254 passed / 0 failed / 9 ignored** |
+| `npm run lint` | **0 errors** (3,172 standing `no-explicit-any` warnings, not suppressed) |
+| `npm run lint:ps1` | **18 clean** |
+
+### 27.3 Production history
+
+| Role | Commit |
+|---|---|
+| Stage-3 production baseline (unchanged history) | `3ec529c` → `86bee30` → `79845f0` |
+| Stage-3 final builder (pre-remediation) | `79845f0` |
+| Production remediation | **`93fbe14`** |
+| Test-only routing/authority tests | `f735aeb` |
+| Certification/docs/harness | `0f1e92d` |
+| Final certification / freeze (tag target) | **this commit** |
+
+No production source changed after `93fbe14`. `f735aeb` touches only
+`src/renderer/tests/**`; `0f1e92d` touches only `.e2e-tauri/**` and `docs/**`.
+
+### 27.4 Final release artifacts (fresh hashes, current verified build)
+
+| Artifact | Path | Bytes | Version | SHA-256 |
+|---|---|---|---|---|
+| Executable | `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe` | 27,140,936 | 3.79.14 | `D41FC88A500956E0F64D3A5E429725576CA127E7AA83B43CD10DB3795457F223` |
+| Installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.14_x64-setup.exe` | 9,199,569 | 3.79.14 | `442BFEA87586A12A510D57D80E0FFCB1FC92092DF43E6B13C89573C9DFBFCAB7` |
+
+Executable and installer `FileVersion`/`ProductVersion` both verify as
+`3.79.14`. Version strings in `package.json`, `src-tauri/Cargo.toml` and
+`src-tauri/tauri.conf.json` are all `3.79.14`.
+
+### 27.5 Source / binary correspondence
+
+- **PRODUCTION SOURCE: `93fbe14`** (the last commit containing Stage-3 production
+  runtime code).
+- **CERTIFICATION HEAD: this commit**, whose production delta from `93fbe14` is
+  **empty** (descendants touch tests and docs only).
+- The current binary was produced by a `build.ps1` run on a **clean tree at the
+  certification head**: the remediated frontend bundle
+  `dist/renderer/assets/index-CyGGyk77.js` was emitted 2026-10-03 08:10:14 and
+  **contains the remediation string** `"This request asks for PROPOSALS for the"`
+  (added by `93fbe14`); the executable and installer were linked at 08:16:51.
+  The independent adversarial review ran against this exact binary (it records
+  the identical 27,140,936-byte size).
+- **Conclusion: the current 27,140,936-byte binary corresponds to production
+  source `93fbe14` via certification head this commit.** No unreviewed production
+  change exists between the reviewed production commit and the tag target.
+
+### 27.6 Final Stage-3 authority proof (A–L)
+
+| # | Claim | Verdict | Evidence |
+|---|---|---|---|
+| A | Proposal language cannot authorize canonical creation | **PROVEN** | `capability.ts:958` routes `intent.proposal` → `propose_canonical_records`; `writeEnvelope.ts:494` refuses writes when `proposalOnly`; `toolSelection.ts:191` strips them. 18-case routing matrix + faulty-model test |
+| B | Faulty model cannot bypass `proposalOnly` | **PROVEN** | Forced `create_rfi` ×3 and forced `apply_workflow_proposals` both refused through the real executor; zero rows |
+| C | Proposal turn cannot reach unrestricted canonical-write authority | **PROVEN** | `proposalOnly` is evaluated **before** `unrestricted` (`writeEnvelope.ts:481` noWrite, `:494` proposalOnly, `:528` unrestricted) |
+| D | Later explicit create/apply instruction is a separate write-authorized turn | **PROVEN** | „Stofnaðu þrjú RFI." → `create_canonical_records` with normal authority; positive-create test; live T3 applies exactly two |
+| E | Stage-1 `noWrite` remains authoritative | **PROVEN** | `noWrite` checked first; Stage-1 suite green |
+| F | Stage-2 named/current target authority remains authoritative | **PROVEN** | Stage-2 suite green; Stage-2 files untouched by `93fbe14` |
+| G | Stage-3 project isolation remains authoritative | **PROVEN** | „never creates a Project-A proposal while Project B is active" (workflowProposals) |
+| H | Stage-3 conversation isolation remains authoritative | **PROVEN** | „ignores a workflow belonging to a different conversation id" (workflowPersistence) |
+| I | Proposal state does not persist write approval | **PROVEN** | Apply is per-turn; TTL fail-closed; resume states no standing approval |
+| J | Already-applied proposal items cannot silently duplicate records | **PROVEN** | „is idempotent — a repeated apply does not duplicate"; live T4 repeat created no duplicates |
+| K | Live Gemini Direct enters structured proposal flow in Icelandic | **PROVEN** | 3 Icelandic live runs, 17/17 each |
+| L | Live Gemini Direct enters structured proposal flow in English | **PROVEN** | 1 English live run, 17/17 |
+
+### 27.7 Known safe limitations (carried to later stages)
+
+- **Mixed proposal + create is staged, not atomic.** „Leggðu til þrjú og stofnaðu
+  það fyrsta" proposes only; the user's next explicit instruction applies.
+- **Multi-register proposals** mark a proposal turn and let the model choose one
+  register for the set; a set per register is future work.
+- **Approval-state restart** is not separately exercised live because this
+  journey has no approval card; the deterministic restart/no-standing-approval
+  property is proven natively.
+- **12h TTL** on the workflow record shares the assistant-focus TTL.
+- **Referent capture is conservative** (analysis turns and proposal sets only).
+- **Live provider observed one local (`llamacpp`) fallback call** during Run 3;
+  routing is model-agnostic and no canonical write occurred.
+- `gunnars.db-shm` is a transient WAL index, regenerated by SQLite; it is the
+  only byte that changed in the production DB directory and carries no frames.
+
+**Final verdict: STAGE 3 CERTIFIED — FROZEN AS `v3.79.14`.**
