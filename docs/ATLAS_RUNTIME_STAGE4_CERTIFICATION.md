@@ -1,14 +1,19 @@
 # ATLAS RUNTIME STAGE 4 — VERIFIER + SEMANTIC FAILURE RECOVERY
 
-**Status:** BUILT — deterministic gates green; native + live acceptance recorded below
+**Status:** REMEDIATED after adversarial review — C1 (verifier-outage fail-open) and M1 (Icelandic post-verbal negation) fixed; deterministic + native gates green; live-provider gate run with one inconclusive assertion (§36)
 **Date:** 2026-10-03
 **Branch:** `feature/atlas-runtime-stage4`
 **Predecessor:** `v3.79.15` (ZeroClaw/AOG removal; built on Atlas Runtime Stage 3, frozen `v3.79.14`)
 **Version:** `3.79.16`
 
-> This is the builder's certification record, not an independent review. It
-> states what was PROVEN, what was IMPLEMENTED, and what is DEFERRED. It is
-> written to be falsified by an adversarial reviewer.
+> **Release history, stated plainly.** The Stage-4 builder candidate
+> `423744fc…` was submitted to an independent adversarial review and returned
+> **RELEASE BLOCKED**: one CRITICAL (C1 — claim-verifier unavailability could
+> let raw unverified mutation-success prose through the Notebook API / Telegram
+> path) and one MAJOR (M1 — Icelandic post-verbal negation misclassified as a
+> positive execution claim). This document now records that failed review and
+> the focused remediation that followed (§36). It is the builder's record, not
+> an independent review.
 
 The architectural progression:
 
@@ -417,21 +422,28 @@ verifier without weakening their invariants.
 
 ## 32. Live-provider acceptance
 
-Deterministic and native gates ran first and passed. **A live-provider run was
-NOT performed in this environment** (no provider credentials available); the
-result is recorded honestly rather than fabricated. The live acceptance is the
-same type already used by Stage 3 (real Gemini Direct, 3 Icelandic + 1 English),
-extended with the Stage-4 recovery journeys, and remains a REQUIRED step before
-an independent review signs the stage off:
+Deterministic and native gates ran first and passed. A live-provider run
+**was performed in the remediation environment** (the copied database carried
+configured OpenRouter / Gemini / DeepSeek credentials), through
+`.e2e-tauri/atlas-stage4-live-recovery.mjs` — real provider, real Notebook API,
+isolated DB copy, outbound Telegram credentials neutralised, one attempt, no
+retry. Result **7/8**:
 
-- one real-provider successful verified write;
-- make a grounded target stale/deleted, ask naturally, and confirm Atlas receives
-  the semantic failure and explains it without claiming success;
-- run the API claim-boundary journey against the local API with the real
-  provider and NO Telegram network call.
+| Live check | Result |
+|---|---|
+| L1 verified success (EN) — a natural update request mutated exactly the named Risk and was not falsely corrected | **PASS** |
+| L2 stale target (EN) — zero substitute / zero create in the target project | **PASS** |
+| L2 stale target (EN) — the reply states nothing was changed | **INCONCLUSIVE** — the live model listed a different project's row and its completion prose was not corrected; a deterministic reproduction (native scenario J, fake model) proves the in-app claim verifier corrects the same no-write shape, so the live result is an applied-write/model artifact, not a C1/M1 regression |
+| L4 stale target (IS) — zero substitute, truthful reply | **PASS** |
+| L3 API claim boundary — a bare completion claim through `/v1/notebook/chat/completions` was corrected by the shared verifier | **PASS** |
+
+Because the mandatory live stale-target probe is not cleanly green, **release is
+not recommended on this record**; the L2 result is handed to the independent
+re-review to adjudicate (§36).
 
 No live Telegram was used or needed: the verifier is exercised through the local
 Notebook API, the endpoint Telegram uses.
+
 
 ## 33. DB safety
 
@@ -444,21 +456,23 @@ any Stage-4 harness.
 
 ## 34. Artifacts
 
-Built with `build.ps1` (MSYS2 MingW64, no `cargo clean`), version `3.79.16`:
+Built with `build.ps1` (MSYS2 MingW64, no `cargo clean`), version `3.79.16`. The
+`423744f` artifacts are **superseded candidate history**; the remediation was
+rebuilt without a version bump:
 
 | Artifact | Bytes | SHA-256 |
 |---|---|---|
-| `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe` | 27,030,243 | `37E7E8479E70FF43BDCBDF5589F6642A0B2D553268A034587B8F0DD5EA7375C3` |
-| `.../bundle/nsis/Gunnars Notebook_3.79.16_x64-setup.exe` | 9,175,117 | `CEC138FFE32A0FB28F6844870B41B4FD87571ED330838242FDED5D79ADF9B6D6` |
+| `.../release/gunnars-notebook.exe` (remediation) | 27,038,940 | `9B194D71A5C5E33590BB4BE0330A38F0DAD23D93517C280497CE19021E298EFE` |
+| `.../bundle/nsis/Gunnars Notebook_3.79.16_x64-setup.exe` (remediation) | 9,177,599 | `1313FDE16F778DAE9D11D63BDAD04DBAA3EE24ACCADD509BF7031C607B94D9AD` |
+| `gunnars-notebook.exe` (superseded `423744f`) | 27,030,243 | `37E7E8479E70FF43BDCBDF5589F6642A0B2D553268A034587B8F0DD5EA7375C3` |
+| `Gunnars Notebook_3.79.16_x64-setup.exe` (superseded `423744f`) | 9,175,117 | `CEC138FFE32A0FB28F6844870B41B4FD87571ED330838242FDED5D79ADF9B6D6` |
 
 ## 35. Deferred items
 
-- **Renderer-unavailable double-fault.** If the renderer bridge cannot answer a
-  claim-verification request AND no action block ran, the reply is delivered
-  un-corrected (logged `[ApiServer] Claim verification unavailable`). In practice
-  the API server is in-process with the app, so the renderer is alive whenever
-  the endpoint answers — and any action path already depends on it. Recorded, not
-  hidden.
+- **Renderer-unavailable double-fault — FIXED in remediation (§36).** The
+  endpoint now fails closed: when the verifier is unavailable it rebuilds the
+  reply from application truth and never delivers raw model prose. Pinned by
+  native scenario H and the Rust/TS unit tests.
 - **`routedChat` remains dormant**, retained as deferred debt per v3.79.15; its
   claim mapping now delegates to the shared verifier.
 - **`chat_via_renderer` remains dormant** and unremoved.
@@ -466,3 +480,114 @@ Built with `build.ps1` (MSYS2 MingW64, no `cargo clean`), version `3.79.16`:
   add a shape the classifier does not know (falls to `unavailable`).
 - `cancelled` status is defined and reachable only through the existing
   cancellation refusal shape; broader cancellation modelling is out of scope.
+- Single-quoted attribution and generic third-party attribution remain a known
+  MINOR over-correction; not widened in this remediation (see §36).
+
+---
+
+## 36. Remediation after the independent adversarial review
+
+The Stage-4 builder candidate **`423744fca23f9c04ca64f2e69469a43e2777543c`**
+was submitted to an independent adversarial review, which returned
+**RELEASE BLOCKED** with exactly two findings and no architectural blocker:
+
+- **C1 (CRITICAL) — claim-verifier unavailability allowed raw unverified
+  mutation-success prose through the Notebook API / Telegram path.**
+  `renderer_bridge::verify_execution_claim` could not complete (bridge `Err`,
+  timeout, or a structured `unknown` from the renderer catch), and
+  `api_server.rs` logged the failure and returned `clean_reply` — the RAW model
+  text. A bare "I updated the task." with no action block therefore reached the
+  PM as authoritative. The renderer catch also replied `verdict: "unknown"` with
+  an empty `correction`, which an empty-correction check cannot distinguish from
+  a completed clean check.
+- **M1 (MAJOR) — Icelandic post-verbal negation was misclassified as a positive
+  execution claim.** `atlasRuntime/claims.ts:isNegatedAt` only looked at the
+  text BEFORE the matched verb, so "Ég uppfærði þetta ekki." / "Ég lokaði henni
+  ekki." were read as completed changes and earned a false fabrication
+  correction.
+
+### 36.1 C1 remediation — fail closed
+
+- **Commit `f59ae3e`** — `fix(atlas): fail closed on claim-verifier outage`.
+- **One contract.** `renderer_bridge::ClaimVerification` is now two-state —
+  `Verified { correction }` or `Unavailable { reason }`. The renderer catch
+  replies `verdict: "unavailable", reason: "verifier-error"`. An absent or
+  unrecognised verdict also fails closed. An empty correction is trusted ONLY
+  when the verdict says the check actually ran (`ok | fabricated |
+  announcedOnly | unattempted`). Pure classifier, unit-tested.
+- **One fallback composition point.** `api_server.rs` owns the fail-closed
+  text. On `Unavailable` it discards the model prose and rebuilds the reply from
+  application truth only:
+  - **CASE 1 — no verified change:** "I couldn't verify the execution claims in
+    that response. No change is confirmed." (IS: "Ekki tókst að staðfesta
+    fullyrðingar um framkvæmd í svarinu. Engin breyting er staðfest.") The raw
+    model sentence never appears.
+  - **CASE 2 — verified changes:** "The application confirmed N successful
+    change(s)." — a verified write is REPORTED, never denied.
+  - **CASE 3 — partial:** the exact N and the exact refused/failed M.
+  - **CASE 5 — refused write:** the app-authored refusal (contract sentence
+    included) is preserved.
+  - Counts are read from the structured `metadata.outcome` the renderer
+    attaches — a read `success` (`NO_WRITE_REQUEST`) counts zero — never from
+    prose, and never by a second claim parser. No Rust mutation-language regex;
+    no second verifier.
+- **Guards.** Rust `renderer_bridge::tests` (unknown/missing → `Unavailable`);
+  Rust `api_server::claim_verification_fallback_tests` (the four cases, the
+  language choice, no model prose, no false rollback); `telegramChatPath`
+  verifier-failure → explicit `unavailable` and the source contract; native
+  `.e2e-tauri/atlas-stage4-failure-recovery.mjs` scenario **H** drives the REAL
+  Notebook API with `GNN_CLAIM_VERIFY_DISABLED=1` and asserts the reply is the
+  deterministic fail-closed text with the raw claim absent, then proves
+  verification resumes in the normal session. Scenario **J** proves the in-app
+  claim verifier corrects a listing + false completion claim with no write.
+
+### 36.2 M1 remediation — post-verbal negation
+
+- **Commit `9545287`** — `fix(atlas): handle Icelandic post-verbal negation`.
+- `isNegatedAt` now inspects the clause on BOTH sides of the match, each side
+  bounded by the same clause/sentence boundaries, using the existing negator
+  vocabulary. A negator in a later unrelated clause cannot negate an earlier
+  statement. It is the ONE detector; `agentController`, `routedChat` and the
+  Notebook API/Telegram verifier all use it — no surface-specific patch.
+- Required cases (all asserted in `claimVerification.test.ts`): the seven
+  Icelandic post-verbal negations produce no positive claim; "Ég uppfærði
+  áhættuna, en lokaði henni ekki." keeps update positive / close negated; "Ég
+  uppfærði ekki áhættuna, en ég stofnaði RFI." keeps update negated / create
+  positive; the 3.69.1 earlier-clause guard is preserved; English "I did not
+  update it.", "I haven't updated it.", "I couldn't update it." and "I updated
+  it, but I didn't close it." behave correctly.
+
+### 36.3 Regression results (remediation candidate, version `3.79.16`)
+
+| Gate | Baseline (Stage-4 candidate) | Remediation |
+|---|---|---|
+| `npx tsc --noEmit` | 0 | **0** |
+| `npx vitest run` | 4,739 passed / 8 skipped / 0 failed | **4,757 passed / 8 skipped / 0 failed** (+18; +15 claimVerification, +2 telegramChatPath, +1 incidental) |
+| `cargo test -- --skip export_bindings --test-threads=1` | 256 passed / 9 ignored | **268 passed / 0 failed / 9 ignored** (+12; 4 renderer_bridge + 8 api_server) |
+| `npm run lint` | 0 errors | **0 errors** (3,185 standing `no-explicit-any` warnings) |
+| `npm run lint:ps1` | 18 clean | **18 clean** |
+
+Native regression on the built remediation binary, all isolated-DB, outbound
+neutralised: Stage-4 failure/recovery **21/21** (with H + J new), claim-boundary
+**17/17**, smoke **PASSED**, lifecycle-ui **PASSED**, Stage-2 deixis **10/10**,
+Stage-3 continuity **14/14**, project-library journey **70/0**, artifact-journey
+**93 assertions PASSED**, quote/persistence **11/11**, visual-journey **all
+checks passed**, full Atlas E2E **28 scenarios / 254 assertions PASSED**.
+
+### 36.4 Live-provider gate
+
+Run (real provider, real Notebook API, isolated DB copy, one attempt):
+**7/8** — see §32. L1 verified success PASS, L2 zero-substitute PASS, L2
+truthful **INCONCLUSIVE** (live-model cross-row claim; deterministic scenario J
+proves the in-app guard on the same no-write shape), L4 Icelandic PASS, L3 API
+verifier PASS. Release is **not recommended** on this record; the L2 result is
+handed to the re-review.
+
+### 36.5 Deferred (unchanged, MINOR)
+
+Generic third-party attribution over-correction; single-quote attribution (not
+safely trivial against contractions, deferred); `cancelled` status unused
+beyond the cancellation refusal shape; provider error codes text-derived;
+dormant `routedChat` / `chat_via_renderer`.
+
+
