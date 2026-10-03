@@ -16,6 +16,18 @@
 > environment** (no release binary / WebView2 drivers were produced here); it is
 > marked NOT VERIFIED and must be run by a release verifier. Live-provider
 > wording was not exercised. Every deterministic gate WAS run and is named below.
+>
+> **REMEDIATION UPDATE (2026-10-03, later than the text below).** The
+> live-provider Stage-3 acceptance this document deferred was executed and it
+> **FAILED**: proposal language ("Leggðu til þrjú RFI") had no deterministic
+> routing, so the real model called `create_rfi` and was only stopped by the
+> lifecycle gate. v3.79.14 was therefore **not** tagged. The defect and its fix
+> are recorded in **`docs/ATLAS_3_79_14_STAGE3_REMEDIATION.md`** (the
+> release-verification record) and the historical failure in
+> **`docs/ATLAS_3_79_14_STAGE3_RELEASE_BLOCKER.md`**. §24's "not built in this
+> environment" and §25's "Native + live-provider acceptance not run here" are
+> superseded by that record — the history is kept, not erased. The deterministic
+> sections below remain accurate for the Stage-3 feature as originally built.
 
 ---
 
@@ -413,3 +425,111 @@ Version `3.79.14` in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lo
 | no hardcoded G9/Ölgerðin/V01/V02 | satisfied — tests use synthetic fixtures |
 | production DB not mutated in tests | satisfied — mock-only, SHA-verified |
 | success not claimed before read-back | satisfied — `appliedRef` after `wasApplied` |
+
+---
+
+## 26. REMEDIATION — deterministic proposal routing (2026-10-03)
+
+The live-provider Stage-3 acceptance this document deferred was executed against
+the built 3.79.14 candidate and **failed**. This section records it and the fix.
+Full release-verification record: `docs/ATLAS_3_79_14_STAGE3_REMEDIATION.md`.
+Historical failure report (preserved): `docs/ATLAS_3_79_14_STAGE3_RELEASE_BLOCKER.md`.
+
+### 26.1 The blocker
+
+Real Gemini Direct (`gemini-3.1-flash-lite`) through the real WebView2 runtime,
+prompt "Leggðu til þrjú RFI út frá þessum upplýsingum." (suggest three RFIs):
+
+- expected: a structured Stage-3 proposal set, zero canonical RFIs;
+- actual: `atlasRuntime/capability.ts` had **no proposal capability**. The turn
+  carried no write signal and no `propose` concept, so its write envelope was
+  **unrestricted** and the model called **`create_rfi` ×3**. The rows were refused
+  only because the model happened to target a Frozen project — safety by luck,
+  not by design. `propose_canonical_records` existed and was advertised; the
+  application relied on the model choosing it, and the release model did not.
+
+Note: the blocker report's summary said the turn routed to
+`create_canonical_records` with `writeKind: create`. Traced against the production
+module the exact verdict is `answer_in_chat` with an **unrestricted** envelope —
+which is worse (it authorises *any* write), and the fix closes both readings.
+
+### 26.2 The root cause
+
+Proposal language ("suggest / propose / draft / recommend / leggðu til / gerðu
+drög að / gerðu tillögu að") was neither an intent nor a capability. The
+application therefore could not decide PROPOSAL REQUEST ≠ CANONICAL CREATE
+REQUEST, and left canonical-create authority to the model.
+
+### 26.3 The remediation (production files)
+
+- **`atlasRuntime/intent.ts`** — `TurnIntent.proposal` + `proposalRegister`, from a
+  new clause-scoped `detectProposal()`: an explicit proposal verb AND a canonical
+  register (rfi, risk, task, deliverable, submittal, transmittal, change order)
+  in the SAME clause, excluding durable work products, past-action questions and
+  advisory questions. Clause-scoping is load-bearing: a whole-message test read
+  the real 6,199-char V01 survey request ("Recommended Additional Information" +
+  "task" elsewhere) as a proposal.
+- **`atlasRuntime/capability.ts`** — new target `propose_canonical_records`;
+  routed before the no-write branch; `renderCapabilityForPrompt` instructs
+  `propose_canonical_records` and forbids every `create_*`; `envelopeHintFor`
+  emits `proposalOnly`.
+- **`atlasRuntime/writeEnvelope.ts`** — `proposalOnly`, enforced before
+  `unrestricted`, refusing every canonical write on a proposal turn. Survives
+  every widening rule exactly like `noWrite`.
+- **`atlasRuntime/toolSelection.ts`** — `applyNoWriteConstraint` now also strips
+  every write tool on a proposal turn; `propose_canonical_records` is a read and
+  stays.
+- **`toolExecutor.ts`** — the `apply_workflow_proposals` coordinator is now
+  enveloped on a `noWrite` **or** `proposalOnly` turn, so a proposal turn can
+  never apply a set (and every nested create is gated individually anyway).
+- **`agentController.ts`** — the regex CRUD fast path is skipped on a proposal
+  turn, because only the model can write the proposal CONTENT.
+
+### 26.4 Proposal vs create authority
+
+| Turn | Capability | `create_rfi` authority |
+|---|---|---|
+| "Leggðu til þrjú RFI" / "Suggest three RFIs" | `propose_canonical_records` | **refused** (envelope + not offered) |
+| "Leggðu til … en ekki stofna þau" | `propose_canonical_records` (noWrite) | refused |
+| "Create three RFIs" / "Stofnaðu þrjú RFI" | `create_canonical_records` | allowed (normal path) |
+| "Should we create an RFI?" | `answer_in_chat` (advisory) | refused |
+| "What RFIs might be needed here?" | `answer_in_chat` | not a proposal; unchanged |
+| "Suggest three and create the first" | `propose_canonical_records` (staged) | refused this turn; apply is a separate authorised turn |
+
+Frozen/Closed semantics (unchanged, inspected): proposal generation is a READ and
+remains available; `apply_workflow_proposals` mints canonical rows as a write, so
+the lifecycle gate refuses it on a frozen project (proven by
+`workflowProposals.test.ts`).
+
+### 26.5 Evidence
+
+- Deterministic: `atlasStage3ProposalRouting.test.ts` — 38 cases including the
+  12-case routing matrix, both languages, the faulty-model proof through the REAL
+  executor (`create_rfi` refused, `propose_canonical_records` records the set),
+  and the mixed-request staging.
+- Full suite on the remediated source: tsc 0 · vitest **4,687 passed / 8 skipped**
+  (269 files) · Rust **254 passed / 9 ignored** · eslint 0 errors · `lint:ps1`
+  18 clean.
+- Native on the fresh binary: smoke, lifecycle-ui, project-library-journey
+  (70/0), artifact-journey (93 assertions, restart), visual-journey,
+  atlas-quote-persistence (11/11), stage2-deixis (10/10), stage3-continuity
+  (14/14), atlas-e2e (28 scenarios / 254 assertions).
+- Live provider (real Gemini Direct, isolated DB copy, real UI): Icelandic
+  **17/17** and English **17/17** — structured proposal sets with app-owned ids,
+  zero canonical rows from the proposal turn, exactly two applied with verified
+  `appliedRef`, idempotent repeat, third outstanding.
+
+### 26.6 Release artifacts
+
+| Artifact | Bytes | SHA-256 |
+|---|---|---|
+| `gunnars-notebook.exe` | 27,139,912 | `4534FB0040EBAE4FA7BD49C3BA944E122FC6129B47F252AC3D1775166D65CE87` |
+| `Gunnars Notebook_3.79.14_x64-setup.exe` | 9,200,108 | `1AC0AE262BEA9B37A31A119DCA8B4E9E97DACFD1E4596C028F2E80CD86F960DF` |
+
+### 26.7 Production DB safety
+
+`gunnars.db` (`3BECFF…4176B4`) and `gunnars.db-wal` (`7D7E1B…9CDD32`) are
+**byte-identical** before and after every native and live run. The transient
+`gunnars.db-shm` WAL-index changed (`B12BA6…6FC5` → `D8E62A…1DD7AD`): a read-only
+connection updates the shm read marks. No data was written — the db and wal
+carry no new frames.

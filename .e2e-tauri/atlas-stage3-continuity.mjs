@@ -164,7 +164,7 @@ async function useCloudFake(driver) {
 const MAIN_CHAT_CONVERSATION_ID = 'default-main-chat';
 
 async function readWorkflow(driver) {
-  const raw = await invoke(driver, 'appState:get', { key: `assistant_focus_v1:${MAIN_CHAT_CONVERSATION_ID}` });
+  const raw = await invoke(driver, 'app_state_get', { key: `assistant_focus_v1:${MAIN_CHAT_CONVERSATION_ID}` });
   if (!raw) return null;
   try { return JSON.parse(raw).workflow ?? null; } catch { return null; }
 }
