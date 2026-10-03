@@ -227,14 +227,20 @@ describe('retrieval quality and the safety contract, per scenario', () => {
   });
 
   it('under a binding budget: must-includes survive and noise is bounded', async () => {
-    // The real test of the allocation rules: with 1,200 characters the bundle
-    // fits ~8 rows, and the three Krones rows plus the noise must be chosen.
+    // The real test of the allocation rules: the bundle is deliberately tight,
+    // and the three Krones rows plus the noise must be chosen.
+    //
+    // STAGE 5 raised the per-row cost: every line now carries its canonical
+    // provenance cluster (`[class:…][epistemic][basis:…]`, ~60 chars). The
+    // allocation rules are unchanged — the budget is still the caller's — so
+    // the SAME scenario needs a larger budget to fit the SAME rows. 1,200 has
+    // become 2,400 for exactly that reason, not to admit more noise.
     const tight = await buildEvidenceBundle({
       projectId: P1,
       profile: 'execution_plan',
       requestText: 'Uppfærðu framkvæmdaáætlunina með kröfum Krones um gólfið.',
       explicitTargets: [],
-      maxChars: 1200,
+      maxChars: 2400,
       mode: 'cloud',
       now: CORPUS_NOW,
     });

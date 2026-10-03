@@ -40,7 +40,37 @@ export type {
   EvidenceSection,
   EvidenceSourceType,
   EvidenceTarget,
+  SourceClass,
+  EvidenceBasis,
+  Currentness,
+  EvidenceModality,
+  DocRole,
 } from './types';
+export {
+  SOURCE_CLASSES,
+  EVIDENCE_BASES,
+  CURRENTNESS_STATES,
+  EVIDENCE_MODALITIES,
+  DOC_ROLES,
+  parseSourceClass,
+  parseEvidenceBasis,
+  parseCurrentness,
+  parseModality,
+  parseDocRole,
+  sourceClassOrUnknown,
+  basisOrUnknown,
+  currentnessOrUnknown,
+  modalityOrUnknown,
+  docRoleOrUnknown,
+  defaultSourceClass,
+  renderSemanticTokens,
+  REPORTED_MARKER,
+  MODEL_GENERATED_MARKER,
+  USER_CONFIRMED_MARKER,
+  NARRATIVE_ROW_TYPES,
+  isNarrativeRowType,
+  manifestEligibleForClass,
+} from './vocabulary';
 export { EVIDENCE_PROFILE_IDS, profileForArtifactType, profileOf } from './profiles';
 export { rankEvidence, EVIDENCE_WEIGHTS, candidateLabel } from './ranking';
 export type { RankedEvidence } from './ranking';
@@ -66,6 +96,12 @@ export interface BuildEvidenceInput {
    * Provenance maps to their parent communication plus a structured locator.
    */
   attachments?: AttachmentMaterial[];
+  /**
+   * STAGE 5 — the artifact being authored/edited. Its own prior publications
+   * (documents stamped `metadata.artifactId`) are excluded from its evidence,
+   * so Artifact A can never cite itself. Artifact B may still cite A.
+   */
+  excludeArtifactId?: string;
 }
 
 function profileIdOf(profile: BuildEvidenceInput['profile']): EvidenceProfileId {
@@ -100,6 +136,7 @@ export async function buildEvidenceBundle(input: BuildEvidenceInput): Promise<Ev
     mode: query.mode,
     materialText: input.materialText,
     attachments: input.attachments,
+    ...(input.excludeArtifactId ? { excludeArtifactId: input.excludeArtifactId } : {}),
   });
 
   const ranked = rankEvidence(candidates, query, profileOf(profileId));

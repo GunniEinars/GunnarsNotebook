@@ -386,7 +386,11 @@ export function formatMemoriesForPrompt(memories: AtlasMemoryEntry[]): string {
     const cat     = m.metadata.category.toUpperCase();
     const proj    = m.metadata.projectId ? ` [${m.metadata.tags?.[0] ?? 'project'}]` : ' [global]';
     const preview = encodeEvidenceValue(m.content, 200);
-    return `${i + 1}. [${cat}${proj}] ${encodeEvidenceValue(m.title, 120)}: ${preview}`;
+    // STAGE 5 — Minni is MODEL-AUTHORED synthesis, not project truth. The
+    // marker keeps a later reader (or the loop) from reading a remembered
+    // interpretation as a canonical fact. It is manifest-ineligible by nature
+    // and never enters `source_manifest`.
+    return `${i + 1}. [${cat}${proj}] [model-generated] ${encodeEvidenceValue(m.title, 120)}: ${preview}`;
   });
 
   return lines.join('\n');

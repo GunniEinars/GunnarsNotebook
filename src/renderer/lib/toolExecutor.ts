@@ -51,6 +51,7 @@ import { recordListing, recordCreated, getWorkingSet } from './workingSet';
 import { runReadAttachment, modalitySummary } from './attachments/read';
 import { getProjectAttachmentMaterials } from './attachments/materials';
 import { encodeEvidenceValue } from './evidence/serialize';
+import { classifyStoredDocument } from './evidence/documentMetadata';
 import { normalizeTaskStatus } from './taskStatus';
 import { RFI_STATUSES, RFI_STATUS_ALIASES, isOverdueRfi } from './rfiStatus';
 import { RISK_STATUSES, isOpenRisk, riskScoreOf } from './riskStatus';
@@ -1031,6 +1032,22 @@ async function artifactLifecycleRefusal(projectId: string): Promise<ToolResult |
   return block ? { content: block.content, metadata: block.metadata } : null;
 }
 
+
+/**
+ * STAGE 5 — an artifact may never list its OWN prior publication as a source.
+ * The published document's source entry is `sourceType: 'source'` with the
+ * document id; strip it by identity (never by title, which can change).
+ * Artifact B may still cite Artifact A.
+ */
+function stripSelfArtifactSources(
+  entries: SourceManifestEntry[],
+  selfDocumentIds: Set<string>
+): SourceManifestEntry[] {
+  if (selfDocumentIds.size === 0) return entries;
+  return entries.filter(
+    (entry) => !(entry.sourceType === 'source' && selfDocumentIds.has(entry.sourceId))
+  );
+}
 
 /**
  * The provenance an artifact revision may claim: exactly what this turn put in
@@ -4786,6 +4803,25 @@ export class ToolExecutor {
           const existingManifest = Array.isArray(eaDoc.detail.revision.sourceManifest)
             ? (eaDoc.detail.revision.sourceManifest as unknown as SourceManifestEntry[])
             : [];
+          // STAGE 5 — the persistence-side self-reference guard. The pre-inference
+          // collector already excludes the artifact's own publications, and this
+          // is the second lock: a source entry that resolves to one of THIS
+          // artifact's published documents is stripped before it can be stored,
+          // whatever path produced it (a stale manifest, a model source_reference).
+          const selfPublicationDocs = new Set<string>();
+          if (eaDoc.detail.summary.publishedDocumentId) selfPublicationDocs.add(eaDoc.detail.summary.publishedDocumentId);
+          try {
+            for (const pub of await artifactService.listPublications(eaResolution.artifactId)) {
+              if (pub.documentId) selfPublicationDocs.add(pub.documentId);
+            }
+          } catch {
+            // A failed publication read narrows the guard, never blocks the edit.
+          }
+          const manifestForEdit = (blocksIn: ArtifactBlock[], recordsIn: Map<string, VisualManifestRecord>) =>
+            stripSelfArtifactSources(
+              manifestFor(blocksIn, eaResolution.projectId, context, existingManifest, recordsIn),
+              selfPublicationDocs
+            );
           const eaNamedOps = resolveSourceNamesInOps(
             eaOps.ops as unknown as Array<Record<string, unknown>>,
             knownSourceNamesFor(context, eaResolution.projectId, existingManifest)
@@ -4875,7 +4911,7 @@ export class ToolExecutor {
                   // the write-time stamp refused a preview whose own validation
                   // had passed (3.79.1).
                   ops: eaNamedOps,
-                  sourceManifest: manifestFor(eaStampedApplied.blocks, eaResolution.projectId, context, existingManifest, eaStamped.records),
+                  sourceManifest: manifestForEdit(eaStampedApplied.blocks, eaStamped.records),
                 },
               },
             };
@@ -4887,7 +4923,7 @@ export class ToolExecutor {
               blocks: eaStampedApplied.blocks,
               title: eaStampedApplied.title,
               changeSummary: patch.summary || eaStampedApplied.changeSummary,
-              sourceManifest: manifestFor(eaStampedApplied.blocks, eaResolution.projectId, context, existingManifest, eaStamped.records),
+              sourceManifest: manifestForEdit(eaStampedApplied.blocks, eaStamped.records),
               createdBy: 'atlas',
               // The patch was applied to THIS revision; if anything landed since
               // (the editor's autosave, another edit), Rust refuses rather than
@@ -6431,6 +6467,78 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         }
 
         // ── GENERATED DOCUMENTS ────────────────────────────────────────────────
+        case 'update_document_classification': {
+          // STAGE 5 — the trusted writer for a source document's durable
+          // semantic metadata. The write is a read-modify-write MERGE, so
+          // unrelated metadata survives; values are validated against the
+          // shared vocabulary; supersession is same-project only.
+          const args = toolCall.args as Record<string, any>;
+          const documentId = String(args.documentId ?? '').trim();
+          if (!documentId) {
+            return { content: 'Error: update_document_classification requires documentId. Nothing was changed.', metadata: { notApplied: true } };
+          }
+          const kbId = String(args.knowledgeBaseId ?? context?.knowledgeBaseId ?? '').trim();
+          const projectId = String(args.projectId ?? context?.projectId ?? '').trim();
+          if (!kbId) {
+            return {
+              content: 'Error: no notebook is open, so there is no document library to classify. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          if (!projectId) {
+            return {
+              content: 'Error: no project is in scope, so the document cannot be classified safely. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          const blocked = await blockMutationForProjectId(projectId);
+          if (blocked) return blocked;
+          // The notebook must belong to the gated project — fail closed if it
+          // cannot be proved, so the lifecycle gate cannot be aimed at B while
+          // the write lands in A's notebook.
+          try {
+            const linked = await tauriAdapter.invoke<any[]>('project_get_linked_knowledge_bases', { id: projectId });
+            const linkedIds = (Array.isArray(linked) ? linked : []).map((k: any) =>
+              String(k?.id ?? k?.knowledgeBaseId ?? k?.knowledge_base_id ?? '')
+            );
+            if (linkedIds.length > 0 && !linkedIds.includes(kbId)) {
+              return {
+                content: 'That notebook is not this project\u2019s document library. Nothing was changed.',
+                metadata: { notApplied: true },
+              };
+            }
+          } catch {
+            return {
+              content: 'The project\u2019s notebooks could not be read, so the document was not classified. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          const patch: Record<string, unknown> = {};
+          for (const key of [
+            'docRole',
+            'sourceClass',
+            'evidenceBasis',
+            'currentness',
+            'revision',
+            'issuedAt',
+            'approved',
+            'validFrom',
+            'supersedesId',
+            'supersededById',
+          ]) {
+            if (args[key] !== undefined) patch[key] = args[key];
+          }
+          const result = await classifyStoredDocument({ documentId, knowledgeBaseId: kbId, patch });
+          if (!result.ok) {
+            return {
+              content: `${result.reason ?? 'The classification was refused.'} Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          emitDataChanged({ type: 'knowledgebase', action: 'update', id: documentId });
+          return { content: `Updated the classification of the document.`, metadata: {} };
+        }
+
         case 'create_document': {
           const {
             title: docTitle,

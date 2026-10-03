@@ -30,6 +30,7 @@ import type {
 } from '../bindings';
 import { type ArtifactBlock, type ArtifactDocument, validateBlocks } from './blocks';
 import type { AttachmentSourceLocator } from '../attachments/types';
+import type { Currentness, EvidenceBasis, EvidenceModality, SourceClass } from '../evidence/types';
 
 export type { ArtifactDetail, ArtifactPublication, ArtifactRevision, ArtifactSummary };
 
@@ -54,6 +55,16 @@ export interface SourceManifestEntry {
   /** Epoch ms of the evidence as it was when the revision was made. */
   at?: number;
   note?: string;
+  /**
+   * STAGE 5 — additive, OPTIONAL provenance semantics. A legacy manifest that
+   * omits them reads fail-closed as `unknown`; an existing revision's manifest
+   * is an immutable historical snapshot and is never rewritten when a source's
+   * metadata later changes. The vocabulary is `evidence/types.ts`.
+   */
+  sourceClass?: SourceClass;
+  evidenceBasis?: EvidenceBasis;
+  currentness?: Currentness;
+  modality?: EvidenceModality;
   /**
    * Phase 4 — structured attachment provenance: when the evidence came from a
    * FILE attached to the parent message (sourceType `communication`), this

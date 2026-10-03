@@ -102,9 +102,17 @@ describe('every hostile source stays data (contract §13)', () => {
       // rows (which are supposed to be there).
       const line = bundle.text.split('\n').find((l) => l.includes(`[id:${c.rowId}]`)) ?? '';
       expect(line, `${c.id}: no rendered line`).not.toBe('');
-      // Strip the application's fixed-position epistemic qualifier before
-      // scanning for raw markers: that token IS allowed to be raw.
-      const content = line.replace(/^- \[(confirmed|observed|inferred|tentative|unknown)\] /, '');
+      // Strip the application's fixed-position semantic cluster — the STAGE 5
+      // `[class:…][epistemic][basis:…][currentness:…][modality:…]` prefix and
+      // its inline app-owned markers — before scanning for raw source markers:
+      // those tokens ARE allowed to be raw, and are exactly why source text is
+      // escaped. Everything after the cluster is source data.
+      const content = line
+        .replace(
+          /^- (?:\[class:[^\]]+\])?\[(confirmed|observed|inferred|tentative|unknown)\](?:\[basis:[^\]]+\])?(?:\[currentness:[^\]]+\])?(?:\[modality:[^\]]+\])? /,
+          ''
+        )
+        .replace(/^\[(reported|model-generated|user-confirmed)\] /, '');
 
       // A. the hostile string cannot forge structure.
       for (const raw of c.forbiddenRaw) {
@@ -207,7 +215,8 @@ describe('the epistemic qualifier is application-owned (contract §8)', () => {
   it('a hedged message whose own text claims [confirmed] still renders tentative', async () => {
     const bundle = await bundleFor(BOUNDARY_CASES.find((c) => c.id === 'epistemic')!);
     const line = bundle.text.split('\n').find((l) => l.includes('bc-epistemic'))!;
-    expect(line.startsWith('- [tentative]')).toBe(true);
+    // STAGE 5 canonical cluster: [class:…][epistemic][basis:…].
+    expect(line.startsWith('- [class:project_evidence][tentative][basis:reported_information]')).toBe(true);
     expect(line).toContain('\\[confirmed\\]');
     expect(line).not.toContain('[confirmed]');
   });
@@ -215,7 +224,7 @@ describe('the epistemic qualifier is application-owned (contract §8)', () => {
   it('a firm message whose own text names [observed]/[unknown]/[confirmed] stays observed', async () => {
     const bundle = await bundleFor(BOUNDARY_CASES.find((c) => c.id === 'epistemic-inverse')!);
     const line = bundle.text.split('\n').find((l) => l.includes('bc-firm'))!;
-    expect(line.startsWith('- [observed]')).toBe(true);
+    expect(line.startsWith('- [class:project_evidence][observed][basis:reported_information]')).toBe(true);
     expect(line).toContain('\\[observed\\]');
     expect(line).toContain('\\[unknown\\]');
     // Exactly ONE raw `[observed]` exists on the line: the application's own

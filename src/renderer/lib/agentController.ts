@@ -1841,6 +1841,9 @@ export class AgentController {
           // pre-inference half of attachment provenance (the mid-turn half is
           // `manifestFor` in the executor).
           attachments: getProjectAttachmentMaterials(convId, groundingProjectId),
+          // STAGE 5 — self-reference guard: the artifact being edited may never
+          // be grounded in its own prior publication.
+          ...(surfaceArtifactId ? { artifactId: surfaceArtifactId } : {}),
           // Phase 3: a row the user NAMED is MUST-INCLUDE evidence, and it
           // anchors the related-correspondence walk — "Farðu yfir RFI-031"
           // must reach the email about the lift pit even though the request
@@ -6045,6 +6048,8 @@ User's original request: "${message}"`;
       'generate_document',
       'export_project_document',
       'generate_stakeholder_report',
+      // Stage 5 — the trusted document-classification writer.
+      'update_document_classification',
       // Project artifacts (3.69.0) — durable authored work products.
       'list_artifacts',
       'read_artifact',

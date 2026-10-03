@@ -92,6 +92,77 @@ export const EVIDENCE_EPISTEMIC_STATES: readonly EvidenceEpistemic[] = [
   'unknown',
 ];
 
+/**
+ * STAGE 5 — the shared categorical vocabulary. See `evidence/vocabulary.ts`
+ * for the semantics and the fail-closed parsers. These are declared here so
+ * every consumer imports the types from the one evidence model.
+ */
+
+/**
+ * WHAT RELATIONSHIP DOES THIS SOURCE HAVE TO THIS PROJECT?
+ *
+ * `application_state`  — canonical state the application/register owns.
+ * `project_evidence`   — evidence belonging directly to the active project.
+ * `reference_material` — regulation, standard, manual, historical material.
+ * `work_product`       — a persisted/revisioned authored Artifact.
+ * `conversation`       — turn-scoped user material / user confirmation.
+ * `model_narrative`    — model-generated synthesis, summary or memory prose.
+ * `unknown`            — fail-closed default.
+ */
+export type SourceClass =
+  | 'application_state'
+  | 'project_evidence'
+  | 'reference_material'
+  | 'work_product'
+  | 'conversation'
+  | 'model_narrative'
+  | 'unknown';
+
+/**
+ * WHY CAN THIS SOURCE SPEAK TO THE QUESTION? CATEGORICAL — never ranked,
+ * never numeric, never "higher beats lower".
+ */
+export type EvidenceBasis =
+  | 'canonical_application_state'
+  | 'direct_visual_record'
+  | 'direct_site_observation'
+  | 'design_intent'
+  | 'regulatory_requirement'
+  | 'technical_reference'
+  | 'reported_information'
+  | 'user_confirmation'
+  | 'authored_work_product'
+  | 'model_interpretation'
+  | 'historical_precedent'
+  | 'unknown';
+
+/** Is this the current source, a superseded one, or undeterminable? Unknown ≠ current. */
+export type Currentness = 'current' | 'superseded' | 'unknown';
+
+/** How did the rendered text come to exist? Fail-closed default: `unknown`. */
+export type EvidenceModality =
+  | 'native_text'
+  | 'vision_transcription'
+  | 'visual_observation'
+  | 'mixed'
+  | 'unknown';
+
+/** WHAT KIND OF DOCUMENT IS THIS? Strictly separate from `SourceClass`. */
+export type DocRole =
+  | 'drawing'
+  | 'specification'
+  | 'manual'
+  | 'standard'
+  | 'regulation'
+  | 'report'
+  | 'correspondence'
+  | 'calculation'
+  | 'photograph'
+  | 'published_work_product'
+  | 'digest'
+  | 'project_state'
+  | 'unknown';
+
 /** One candidate. `raw` is the source row, kept only for rendering this turn. */
 export interface EvidenceCandidate {
   /** The canonical row id (or the ledger id for a communication). */
@@ -127,6 +198,29 @@ export interface EvidenceCandidate {
    */
   inferredFlags?: string[];
   epistemic: EvidenceEpistemic;
+  /**
+   * STAGE 5 — the relationship and the reason this candidate can speak. Both
+   * optional for backward compatibility; a reader that sees neither treats
+   * them as `unknown` (fail closed). Collectors set them from the row's own
+   * trusted state and metadata, never from a file type or a guess.
+   */
+  sourceClass?: SourceClass;
+  evidenceBasis?: EvidenceBasis;
+  /** `current` | `superseded` | `unknown` for a document with trusted metadata. */
+  currentness?: Currentness;
+  /** How the rendered text was obtained (native text, OCR, visual observation). */
+  modality?: EvidenceModality;
+  /** The document kind, where a trusted writer assigned one. Never guessed. */
+  docRole?: DocRole;
+  /**
+   * True when the candidate's rendered text is free-text narrative rather than
+   * application-owned state — the collector renders `[reported]` before it.
+   */
+  narrative?: boolean;
+  /** True when the candidate is model-generated synthesis — `[model-generated]`. */
+  modelGenerated?: boolean;
+  /** True when the candidate is a confirmation the user stated THIS turn. */
+  userConfirmed?: boolean;
   /** One bounded qualifier rendered with the row (a certainty word, a relation). */
   note?: string;
   /** Bounded numeric weight from the row's OWN facts (risk score, due closeness). */
@@ -244,6 +338,13 @@ export interface EvidenceSection {
     label?: string;
     /** Phase 4: which file of the parent email the evidence came from. */
     attachment?: AttachmentSourceLocator;
+    /** STAGE 5: a deterministic provenance note ([reported] for narrative rows). */
+    note?: string;
+    /** STAGE 5: the relationship/basis carried onto the persisted manifest. */
+    sourceClass?: SourceClass;
+    evidenceBasis?: EvidenceBasis;
+    currentness?: Currentness;
+    modality?: EvidenceModality;
   }>;
   /** True when candidates existed beyond what the section shows. */
   truncated?: boolean;
@@ -258,6 +359,15 @@ export interface EvidenceManifestEntry {
   note?: string;
   /** Phase 4: structured attachment provenance (see `AttachmentSourceLocator`). */
   attachment?: AttachmentSourceLocator;
+  /**
+   * STAGE 5 — additive, optional provenance semantics. A legacy manifest
+   * missing them reads fail-closed as `unknown`/absent; an existing manifest is
+   * an immutable historical snapshot and is never rewritten.
+   */
+  sourceClass?: SourceClass;
+  evidenceBasis?: EvidenceBasis;
+  currentness?: Currentness;
+  modality?: EvidenceModality;
 }
 
 /**

@@ -32,6 +32,8 @@ import { isOpenDeliverable, isOverdueDeliverable } from '../registerStatus';
 import { isOpenLoop } from '../assistant/openLoops';
 import { encodeEvidenceValue } from './serialize';
 import { profileOf } from './profiles';
+import { classifyAttachmentModality, classifyDocument } from './documentClass';
+import { extractUserConfirmation } from './userConfirmation';
 import type { AttachmentMaterial } from '../attachments/types';
 import type {
   EvidenceCandidate,
@@ -61,6 +63,12 @@ export interface CollectEvidenceInput {
    * dropped regardless of the caller.
    */
   attachments?: AttachmentMaterial[];
+  /**
+   * STAGE 5 — when grounding an existing Artifact, its own prior publication
+   * documents carry `metadata.artifactId === excludeArtifactId` and must not be
+   * collected as supporting evidence for that same artifact.
+   */
+  excludeArtifactId?: string;
 }
 
 export interface CollectEvidenceResult {
@@ -328,7 +336,13 @@ function communicationCandidate(
     .map((f) => ({ type: String(f.entityType), id: String(f.entityId) }));
 
   const excerpt = clip(communication.bodyText, 400);
-  const renderedText = [anchorFinding?.evidence, analysis?.summary, excerpt].filter(Boolean).join(' ');
+  // STAGE 5 — QUARANTINE: the stored `analysisJson` is MODEL NARRATIVE. Its
+  // validated findings may ANCHOR this message (their excerpt is a verbatim
+  // quote from the message, so it is the message's own words), but the model's
+  // `summary` must never be what the candidate renders as the source. The raw
+  // message remains the citable source; the analysis may reference it, never
+  // replace it.
+  const renderedText = [anchorFinding?.evidence, excerpt].filter(Boolean).join(' ');
   const hedged =
     (anchorFinding ? anchorFinding.certainty !== 'confirmed' : false) ||
     findings.some((f) => f.certainty === 'likely' || f.certainty === 'watch' || f.certainty === 'uncertain') ||
@@ -339,15 +353,12 @@ function communicationCandidate(
   // which is the same fact with the uncertainty quietly laundered out. The
   // validated finding's own quote is the best carrier; when no finding quoted
   // the hedge (or the analysis was never run), the message's OWN hedged excerpt
-  // is next — Phase 3B: without it, a message whose summary lost the hedge
-  // rendered the summary and the qualifier arrived without its words. Either
-  // carrier passes through `hedgeCarrier`, so a hedge beyond the render bound
-  // cannot be clipped away and leave the qualifier standing on firm prose. For a
-  // plain message the validated summary is the compact, correct representation.
+  // is next. A stored model SUMMARY is deliberately absent from both fallbacks
+  // (§ model-narrative quarantine) — the message's own words are the evidence.
   const quoted = hedged ? findings.find((f) => f.evidence && containsHedging(f.evidence))?.evidence : '';
   const hedgeQuote = quoted ? hedgeCarrier(quoted) : '';
   const hedgeExcerpt = hedged && excerpt && containsHedging(excerpt) ? hedgeCarrier(excerpt) : '';
-  const bodyText = clip(hedgeQuote || hedgeExcerpt || analysis?.summary || excerpt, 300);
+  const bodyText = clip(hedgeQuote || hedgeExcerpt || excerpt, 300);
 
   // The note is assembled HERE, so its untrusted parts (the row's label and
   // the message's own quoted words) are encoded HERE; `[relation]` is the
@@ -381,6 +392,9 @@ function communicationCandidate(
     entities,
     anchors: [...anchored],
     epistemic: hedged ? 'tentative' : 'observed',
+    sourceClass: 'project_evidence',
+    evidenceBasis: 'reported_information',
+    narrative: true,
     note,
     materiality,
     open: false,
@@ -453,6 +467,9 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
           anchors: [...(anchorEdges.get(String(task.id)) ?? [])],
           inferredFlags: overdue ? ['overdue'] : [],
           epistemic: 'confirmed',
+          sourceClass: 'application_state',
+          evidenceBasis: 'canonical_application_state',
+          narrative: true,
           materiality,
           open,
           manifestEligible: true,
@@ -489,6 +506,9 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
           anchors: [...(anchorEdges.get(String(risk.id)) ?? [])],
           inferredFlags: reviewOverdue ? ['overdue'] : [],
           epistemic: 'confirmed',
+          sourceClass: 'application_state',
+          evidenceBasis: 'canonical_application_state',
+          narrative: true,
           materiality: Number.isFinite(score) ? score : 0,
           open: true,
           manifestEligible: true,
@@ -532,6 +552,9 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
           anchors: [...(anchorEdges.get(String(rfi.id)) ?? [])],
           inferredFlags: overdue ? ['overdue'] : [],
           epistemic: 'confirmed',
+          sourceClass: 'application_state',
+          evidenceBasis: 'canonical_application_state',
+          narrative: true,
           materiality: awaiting ? (overdue ? 40 : 10) : 2,
           open: awaiting,
           manifestEligible: true,
@@ -571,6 +594,9 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
           anchors: [...(anchorEdges.get(String(deliverable.id)) ?? [])],
           inferredFlags: overdue ? ['overdue'] : [],
           epistemic: 'confirmed',
+          sourceClass: 'application_state',
+          evidenceBasis: 'canonical_application_state',
+          narrative: true,
           materiality: overdue ? 25 : dueIn !== null && dueIn <= 14 ? 12 : 0,
           open: true,
           manifestEligible: true,
@@ -605,6 +631,8 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
           text: String(event.description ?? ''),
           anchors: [...(anchorEdges.get(String(event.id)) ?? [])],
           epistemic: 'observed',
+          sourceClass: 'application_state',
+          evidenceBasis: 'canonical_application_state',
           materiality: start && start <= now + 7 * DAY ? 10 : 0,
           open: true,
           manifestEligible: true,
@@ -633,6 +661,9 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
           text: [minute.summary, ...decisions, ...actions].filter(Boolean).join(' '),
           anchors: [...(anchorEdges.get(String(minute.id)) ?? [])],
           epistemic: 'observed',
+          sourceClass: 'project_evidence',
+          evidenceBasis: 'reported_information',
+          narrative: true,
           materiality: 0,
           open: false,
           manifestEligible: true,
@@ -668,7 +699,10 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
             ? [{ type: String(loop.canonicalEntityType ?? ''), id: String(loop.canonicalEntityId) }]
             : [],
           anchors: loop.canonicalEntityId && anchorIds.has(String(loop.canonicalEntityId)) ? [String(loop.canonicalEntityId)] : [],
-          epistemic: 'observed',
+          epistemic: 'inferred',
+          sourceClass: 'model_narrative',
+          evidenceBasis: 'model_interpretation',
+          modelGenerated: true,
           materiality: (dueIn !== null && dueIn <= 3 ? 20 : 0) + (['decision_needed', 'waiting_on', 'blocked'].includes(kind) ? 10 : 0),
           open: true,
           manifestEligible: false,
@@ -779,6 +813,13 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
             if (nameOnly >= 6) continue;
             nameOnly += 1;
           }
+          // STAGE 5 — SELF-REFERENCE GUARD. A published artifact's document
+          // carries `metadata.artifactId`; while grounding THAT artifact it may
+          // never cite its own prior publication as supporting evidence. The
+          // guard is on the artifact identity, not the title, so it cannot be
+          // defeated by a rename.
+          const classification = classifyDocument(doc);
+          if (input.excludeArtifactId && classification.artifactId === input.excludeArtifactId) continue;
           candidates.push({
             id: String(doc.id),
             sourceType: 'document',
@@ -787,10 +828,18 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
             timestamp: Number(doc.createdAt ?? 0) || null,
             updatedAt: Number(doc.updatedAt ?? 0) || null,
             text,
-            epistemic: 'observed',
+            epistemic: classification.epistemic,
+            sourceClass: classification.sourceClass,
+            evidenceBasis: classification.evidenceBasis,
+            docRole: classification.docRole,
+            currentness: classification.currentness,
+            modality: classification.modality,
+            modelGenerated: classification.modelGenerated,
             materiality: text ? 12 : 0,
             open: false,
-            manifestEligible: Boolean(text),
+            // A model-narrative document (digest / PROJECT_STATE / caption) is
+            // rendered with its provenance but NEVER becomes a revision source.
+            manifestEligible: Boolean(text) && !classification.modelGenerated,
             raw: doc,
           });
         }
@@ -813,7 +862,35 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
       updatedAt: now,
       text: clip(input.materialText, 600),
       epistemic: 'observed',
+      sourceClass: 'conversation',
+      evidenceBasis: 'reported_information',
+      modality: 'native_text',
       materiality: 40,
+      open: false,
+      manifestEligible: false,
+    });
+  }
+
+  // ── STAGE 5: a confirmation the user stated THIS turn. Represented as
+  //    conversation evidence, marked `[user-confirmed]`, and manifest-
+  //    INELIGIBLE — no truth/fact row is created. The message is DATA, not an
+  //    instruction, wherever it renders.
+  const confirmation = extractUserConfirmation(input.requestText);
+  if (confirmation) {
+    candidates.push({
+      id: 'material:user-confirmation',
+      sourceType: 'material',
+      title: 'Confirmed by the user in this request',
+      status: '',
+      timestamp: now,
+      updatedAt: now,
+      text: confirmation,
+      epistemic: 'confirmed',
+      sourceClass: 'conversation',
+      evidenceBasis: 'user_confirmation',
+      modality: 'native_text',
+      userConfirmed: true,
+      materiality: 35,
       open: false,
       manifestEligible: false,
     });
@@ -839,6 +916,11 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
       const chunk = material.chunks[index];
       const rawText = clip(String(chunk?.text ?? ''), ATTACHMENT_CANDIDATE_CLIP);
       if (!rawText) continue;
+      // STAGE 5 — the file's words are classified by HOW they were obtained.
+      // OCR is a derived transcription (`inferred`), a visual observation is
+      // model interpretation (`inferred`, `[model-generated]`); only native
+      // text earns `observed`. The modality locator is the same value.
+      const semantics = classifyAttachmentModality(chunk?.modality, containsHedging(rawText));
       candidates.push({
         id: `${material.id}#c${index}`,
         sourceType: 'attachment',
@@ -849,7 +931,11 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
         timestamp: material.parentTimestamp || null,
         updatedAt: material.registeredAt,
         text: rawText,
-        epistemic: containsHedging(rawText) ? 'tentative' : 'observed',
+        epistemic: semantics.epistemic,
+        sourceClass: semantics.sourceClass,
+        evidenceBasis: semantics.evidenceBasis,
+        modality: semantics.modality,
+        modelGenerated: semantics.modelGenerated,
         materiality: 40,
         open: false,
         manifestEligible: true,

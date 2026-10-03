@@ -196,7 +196,7 @@ describe('the real evidence path — candidate and rendered qualifier', () => {
         tier: 'background',
         anchorRelated: false,
       });
-      if (!line.startsWith(`- [${c.expectedEpistemic}]`)) {
+      if (!line.startsWith(`- [class:project_evidence][${c.expectedEpistemic}][basis:reported_information]`)) {
         failures.push(`${c.id}: rendered line has no [${c.expectedEpistemic}] qualifier: ${line.slice(0, 40)}`);
       }
       if (!line.includes(c.text.slice(0, Math.min(30, c.text.length)))) {
@@ -229,7 +229,7 @@ describe('the real evidence path — candidate and rendered qualifier', () => {
       now: SEMANTICS_NOW,
     });
     const line = bundle.text.split('\n').find((l) => l.includes('[id:sem-c-tentative]')) ?? '';
-    expect(line.startsWith('- [tentative]')).toBe(true);
+    expect(line.startsWith('- [class:project_evidence][tentative][basis:reported_information]')).toBe(true);
     expect(line).toContain('reynum að');
   });
 
@@ -277,7 +277,7 @@ describe('the real evidence path — candidate and rendered qualifier', () => {
       now: SEMANTICS_NOW,
     });
     const line = bundle.text.split('\n').find((l) => l.includes('[id:sem-c-multiclaim]')) ?? '';
-    expect(line.startsWith('- [tentative]')).toBe(true);
+    expect(line.startsWith('- [class:project_evidence][tentative][basis:reported_information]')).toBe(true);
     expect(line).toContain('reynum að');
     expect(line).not.toContain('Niðurrif hefst á föstudag');
     // The firm clause may also be present (one qualifier per source, documented);
@@ -432,14 +432,14 @@ describe('review 3.73.1 — a hedge beyond the render bound', () => {
   it('carries the hedge onto the line when the excerpt would clip it away', async () => {
     expect(LONG_BODY.indexOf('Við reynum')).toBeGreaterThan(280);
     const line = await lineFor('rev-long-excerpt', LONG_BODY, analysis('Gólf klárast á föstudag.'));
-    expect(line.startsWith('- [tentative]')).toBe(true);
+    expect(line.startsWith('- [class:project_evidence][tentative][basis:reported_information]')).toBe(true);
     expect(line, 'the hedge must reach the model, not just the qualifier').toContain('reynum að');
     expect(line).not.toContain('Gólf klárast á föstudag');
   });
 
   it("does the same for a finding's own long quote", async () => {
     const line = await lineFor('rev-long-quote', LONG_BODY, analysis('Gólf klárast.', LONG_BODY));
-    expect(line.startsWith('- [tentative]')).toBe(true);
+    expect(line.startsWith('- [class:project_evidence][tentative][basis:reported_information]')).toBe(true);
     expect(line).toContain('reynum að');
   });
 
@@ -447,7 +447,7 @@ describe('review 3.73.1 — a hedge beyond the render bound', () => {
     // The narrowing that matters: a short message keeps its firm clauses.
     const both = 'Rafmagn hefur verið rofið. Við reynum að hefja niðurrif á föstudag.';
     const line = await lineFor('rev-short-both', both, '');
-    expect(line.startsWith('- [tentative]')).toBe(true);
+    expect(line.startsWith('- [class:project_evidence][tentative][basis:reported_information]')).toBe(true);
     expect(line).toContain('Rafmagn hefur verið rofið');
     expect(line).toContain('reynum að');
   });

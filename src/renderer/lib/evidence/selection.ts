@@ -26,6 +26,13 @@
 
 import { isCompletedTask } from '../taskStatus';
 import { encodeEvidenceValue } from './serialize';
+import {
+  MODEL_GENERATED_MARKER,
+  REPORTED_MARKER,
+  USER_CONFIRMED_MARKER,
+  defaultSourceClass,
+  renderSemanticTokens,
+} from './vocabulary';
 import { DEFAULT_SECTION_TITLES, profileOf } from './profiles';
 import { candidateLabel, type RankedEvidence } from './ranking';
 import type {
@@ -92,10 +99,42 @@ function dateOf(value: unknown): string {
  * used for the registers (the existing acceptance asserts them); the new types
  * get the same shape and carry their epistemic qualifier in the open.
  */
+/**
+ * STAGE 5 — the canonical semantic token cluster for one candidate:
+ * `[class:…][epistemic][basis:…][currentness:…][modality:…]`, in that fixed
+ * order. Application-emitted and therefore raw; source text that looks like a
+ * token is escaped upstream (`serialize.ts`) and can never occupy this
+ * position. `[reported]`, `[model-generated]` and `[user-confirmed]` are
+ * app-owned markers rendered inline by the per-type body.
+ */
+export function semanticTokens(candidate: RankedEvidence): string {
+  return renderSemanticTokens({
+    sourceClass: candidate.sourceClass ?? defaultSourceClass(candidate.sourceType),
+    epistemic: candidate.epistemic,
+    evidenceBasis: candidate.evidenceBasis ?? 'unknown',
+    ...(candidate.currentness ? { currentness: candidate.currentness } : {}),
+    ...(candidate.modality ? { modality: candidate.modality } : {}),
+  });
+}
+
+/**
+ * One candidate, one line. The formats are the ones the bundle has always
+ * used for the registers (the existing acceptance asserts them); the new types
+ * get the same shape and carry their epistemic qualifier in the open.
+ *
+ * STAGE 5 prepends the canonical semantic cluster to every line and inserts the
+ * app-owned `[reported]` / `[model-generated]` / `[user-confirmed]` markers
+ * where the source's own free text begins — so a model reading the context can
+ * tell application state from a source's words from model synthesis.
+ */
 export function renderEvidenceLine(candidate: RankedEvidence): string {
   const raw = (candidate.raw ?? {}) as Record<string, any>;
   const id = `[id:${candidate.id}]`;
   const inferred = candidate.inferredFlags ?? [];
+  const tokens = semanticTokens(candidate);
+  const reported = candidate.narrative ? ` ${REPORTED_MARKER}` : '';
+  const generated = candidate.modelGenerated ? ` ${MODEL_GENERATED_MARKER}` : '';
+  const confirmedByUser = candidate.userConfirmed ? ` ${USER_CONFIRMED_MARKER}` : '';
 
   switch (candidate.sourceType) {
     case 'task': {
@@ -103,7 +142,7 @@ export function renderEvidenceLine(candidate: RankedEvidence): string {
       const overdue = inferred.includes('overdue') ? ' (overdue)' : '';
       const assignee = raw.assignee ? ` — ${label(raw.assignee)}` : '';
       const completed = isCompletedTask(raw) ? ' (completed)' : '';
-      return `- ${label(raw.title, '(untitled)')} [${label(raw.status, 'todo')}]${due}${overdue}${assignee}${completed} ${id}`;
+      return `- ${tokens}${reported} ${label(raw.title, '(untitled)')} [${label(raw.status, 'todo')}]${due}${overdue}${assignee}${completed} ${id}`;
     }
     case 'risk': {
       const score = Number(raw.riskScore ?? raw.risk_score ?? 0);
@@ -111,56 +150,56 @@ export function renderEvidenceLine(candidate: RankedEvidence): string {
       const review = raw.dueDate ? ` review ${dateOf(raw.dueDate)}` : '';
       const mitigation = raw.mitigation ? ` — mitigation: ${clip(raw.mitigation, 120)}` : '';
       const inferredNote = inferred.includes('overdue') ? ' (review overdue)' : '';
-      return `- [score ${score}] ${label(raw.title, '(untitled)')} [${label(raw.status)}]${owner}${review}${inferredNote}${mitigation} ${id}`;
+      return `- ${tokens} [score ${score}]${reported} ${label(raw.title, '(untitled)')} [${label(raw.status)}]${owner}${review}${inferredNote}${mitigation} ${id}`;
     }
     case 'rfi': {
       const ref = label(raw.rfiNo ?? raw.rfiNumber, 'RFI');
       const subject = label(raw.subject, '(no subject)');
       const due = raw.responseDue ? ` response due ${dateOf(raw.responseDue)}` : '';
       const overdue = inferred.includes('overdue') ? ' (overdue)' : '';
-      const question = raw.question ? ` — asks: ${clip(raw.question, 160)}` : '';
-      const answer = raw.answer ? ` — answered: ${clip(raw.answer, 140)}` : '';
-      return `- ${ref} — ${subject} [${label(raw.status)}]${due}${overdue}${question}${answer} ${id}`;
+      const question = raw.question ? ` — asks:${reported} ${clip(raw.question, 160)}` : '';
+      const answer = raw.answer ? ` — answered:${reported} ${clip(raw.answer, 140)}` : '';
+      return `- ${tokens} ${ref} — ${subject} [${label(raw.status)}]${due}${overdue}${question}${answer} ${id}`;
     }
     case 'deliverable': {
       const code = label(raw.code, 'AF');
       const title = label(raw.title, '(untitled)');
       const due = raw.plannedDue ? ` due ${dateOf(raw.plannedDue)}` : '';
       const overdue = inferred.includes('overdue') ? ' (overdue)' : '';
-      return `- ${code} — ${title} [${label(raw.status)}]${due}${overdue} ${id}`;
+      return `- ${tokens}${reported} ${code} — ${title} [${label(raw.status)}]${due}${overdue} ${id}`;
     }
     case 'event': {
       const date = dateOf(raw.startTime ?? raw.startDate);
-      return `- ${date} ${label(raw.title, '(untitled)')} ${id}`;
+      return `- ${tokens} ${date} ${label(raw.title, '(untitled)')} ${id}`;
     }
     case 'meeting_minutes': {
       const data = (raw.data ?? {}) as Record<string, any>;
       const decisions = Array.isArray(data.decisions) ? data.decisions.slice(0, 5) : [];
       const actions = Array.isArray(data.actions) ? data.actions.slice(0, 5) : [];
       return (
-        `- ${label(raw.meetingDate || dateOf(raw.createdAt), '')} ${label(raw.title ?? raw.meetingTitle, 'Fundargerð')}` +
-        (decisions.length ? ` — decisions: ${decisions.map((d: any) => clip(d?.text ?? d, 140)).join('; ')}` : '') +
-        (actions.length ? ` — actions: ${actions.map((a: any) => clip(a?.text ?? a, 140)).join('; ')}` : '') +
+        `- ${tokens} ${label(raw.meetingDate || dateOf(raw.createdAt), '')} ${label(raw.title ?? raw.meetingTitle, 'Fundargerð')}` +
+        (decisions.length ? ` — decisions:${reported} ${decisions.map((d: any) => clip(d?.text ?? d, 140)).join('; ')}` : '') +
+        (actions.length ? ` — actions:${reported} ${actions.map((a: any) => clip(a?.text ?? a, 140)).join('; ')}` : '') +
         ` ${id}`
       );
     }
     case 'communication': {
-      // The epistemic qualifier is part of the line: a hedged message must stay
-      // hedged in the context, and the sender + date are what the model needs
-      // to weigh it. `text` is the summary-or-excerpt chosen by the collector.
+      // The epistemic qualifier is part of the cluster; the sender + date are
+      // what the model needs to weigh the message. `text` is the message's own
+      // excerpt chosen by the collector — never the stored model summary.
       const date = dateOf(candidate.timestamp);
       const sender = label(raw.senderName ?? raw.senderEmail, '');
       const kindTag = raw.kind === 'meeting' ? 'Meeting: ' : '';
       const note = candidate.note ? ` ${candidate.note}` : '';
-      return `- [${candidate.epistemic}] ${date} ${kindTag}"${label(raw.subject ?? candidate.title, '(no subject)')}"${
+      return `- ${tokens} ${date} ${kindTag}"${label(raw.subject ?? candidate.title, '(no subject)')}"${
         sender ? ` — ${sender}` : ''
-      }${note} — ${clip(candidate.text, 280)} ${id}`;
+      }${note} —${reported} ${clip(candidate.text, 280)} ${id}`;
     }
     case 'open_loop': {
       const owner = raw.ownerName ? ` — ${label(raw.ownerName)}` : '';
       const state = raw.state && raw.state !== 'open' ? ` [${label(raw.state)}]` : '';
       const due = raw.dueAt ? ` due ${dateOf(raw.dueAt)}` : '';
-      return `- ${clip(candidate.text || candidate.title, 220)}${state}${owner}${due} ${id}`;
+      return `- ${tokens}${generated} ${clip(candidate.text || candidate.title, 220)}${state}${owner}${due} ${id}`;
     }
     case 'document': {
       // 3.79.0 — an image source is marked as such. The model can only place a
@@ -171,33 +210,25 @@ export function renderEvidenceLine(candidate: RankedEvidence): string {
       const kind = String(raw.type ?? raw.docType ?? '').toLowerCase();
       const imageTag = kind === 'image' ? ' [image]' : '';
       const excerpt = candidate.text ? ` — ${clip(candidate.text, 200)}` : '';
-      return `- ${label(candidate.title, '(unnamed)')}${imageTag}${excerpt} ${id}`;
+      return `- ${tokens}${generated} ${label(candidate.title, '(unnamed)')}${imageTag}${excerpt} ${id}`;
     }
     case 'attachment': {
       // The file's own words are quoted text; the filename, the parent subject
       // and any heading are VALUEs and pass the ONE encoder like every other
-      // field — the Phase 3C class, applied to the newest source type.
-      const raw = (candidate.raw ?? {}) as Record<string, any>;
+      // field. The modality lives in the token cluster (`[modality:…]`), so a
+      // model reading a visually-recovered page knows it is not parser text.
       const file = label(raw.fileName ?? candidate.title, '(attachment)', 120);
       const parent = raw.parentSubject ? ` from "${label(raw.parentSubject, '', 120)}"` : '';
       const locator =
         typeof raw.pageNumber === 'number' && raw.pageNumber > 0 ? ` page ${raw.pageNumber}` : '';
-      // Phase 3.77: the modality is app vocabulary and goes in the open, so a
-      // model reading a visually-recovered page knows it is not parser text.
-      const modality =
-        raw.modality === 'vision_transcription'
-          ? ' [visual transcription]'
-          : raw.modality === 'visual_observation'
-            ? ' [visual observation]'
-            : '';
-      return `- [${candidate.epistemic}] ${file}${parent}${locator}${modality} — ${clip(candidate.text, 300)} ${id}`;
+      return `- ${tokens}${generated} ${file}${parent}${locator} — ${clip(candidate.text, 300)} ${id}`;
     }
     case 'material':
-      return `- ${clip(candidate.text, 240)} ${id}`;
+      return `- ${tokens}${confirmedByUser} ${clip(candidate.text, 240)} ${id}`;
     default:
       // An unrecognised source type must never bypass the contract: its label
       // is encoded exactly like every known type's fields (Phase 3C §67).
-      return `- ${encodeEvidenceValue(candidateLabel(candidate), 200)} ${id}`;
+      return `- ${tokens} ${encodeEvidenceValue(candidateLabel(candidate), 200)} ${id}`;
   }
 }
 
@@ -244,6 +275,13 @@ type EvidenceSource = EvidenceSection['sources'][number];
 
 function aggregateSources(candidates: RankedEvidence[]): EvidenceSource[] {
   const out: EvidenceSource[] = [];
+  const semanticsOf = (c: RankedEvidence): Partial<EvidenceSource> => ({
+    ...(c.narrative ? { note: REPORTED_MARKER } : {}),
+    sourceClass: c.sourceClass ?? defaultSourceClass(c.sourceType),
+    evidenceBasis: c.evidenceBasis ?? 'unknown',
+    ...(c.currentness ? { currentness: c.currentness } : {}),
+    ...(c.modality ? { modality: c.modality } : {}),
+  });
   const byKey = new Map<
     string,
     { index: number; pages: Set<number>; modalities: Set<string> }
@@ -256,6 +294,7 @@ function aggregateSources(candidates: RankedEvidence[]): EvidenceSource[] {
         sourceType: provenanceTypeFor(c.sourceType),
         sourceId: c.id,
         label: candidateLabel(c),
+        ...semanticsOf(c),
       });
       continue;
     }
@@ -599,7 +638,12 @@ export function selectEvidence(input: SelectEvidenceInput): EvidenceBundle {
         sourceId: source.sourceId,
         label: source.label,
         at,
+        ...(source.note ? { note: source.note } : {}),
         ...(source.attachment ? { attachment: source.attachment } : {}),
+        ...(source.sourceClass ? { sourceClass: source.sourceClass } : {}),
+        ...(source.evidenceBasis ? { evidenceBasis: source.evidenceBasis } : {}),
+        ...(source.currentness ? { currentness: source.currentness } : {}),
+        ...(source.modality ? { modality: source.modality } : {}),
       });
     }
   }

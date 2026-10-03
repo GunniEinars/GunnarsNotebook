@@ -141,6 +141,47 @@ pub const ARTIFACT_ENTITY_TYPES: &[&str] = &[
 
 pub const ARTIFACT_SOURCE_TYPES: &[&str] = &["source", "communication", "note"];
 
+/// STAGE 5 — the shared evidence vocabulary, kept in step with
+/// `src/renderer/lib/evidence/vocabulary.ts`. These are OPTIONAL on a manifest
+/// entry: a legacy manifest that omits them stays valid (it reads fail-closed
+/// as `unknown` in the application). When PRESENT, an unknown value is refused
+/// rather than stored, so a model or a stale writer cannot smuggle an invented
+/// semantic into durable provenance.
+pub const EVIDENCE_SOURCE_CLASSES: &[&str] = &[
+    "application_state",
+    "project_evidence",
+    "reference_material",
+    "work_product",
+    "conversation",
+    "model_narrative",
+    "unknown",
+];
+
+pub const EVIDENCE_BASES: &[&str] = &[
+    "canonical_application_state",
+    "direct_visual_record",
+    "direct_site_observation",
+    "design_intent",
+    "regulatory_requirement",
+    "technical_reference",
+    "reported_information",
+    "user_confirmation",
+    "authored_work_product",
+    "model_interpretation",
+    "historical_precedent",
+    "unknown",
+];
+
+pub const EVIDENCE_CURRENTNESS: &[&str] = &["current", "superseded", "unknown"];
+
+pub const EVIDENCE_MODALITIES: &[&str] = &[
+    "native_text",
+    "vision_transcription",
+    "visual_observation",
+    "mixed",
+    "unknown",
+];
+
 pub const ARTIFACT_PUBLICATION_FORMATS: &[&str] = &["pdf", "docx", "md", "xlsx"];
 
 // ── Wire types ───────────────────────────────────────────────────────────────
@@ -440,6 +481,28 @@ fn validate_source_manifest(manifest: &serde_json::Value) -> Result<(), String> 
         }
         if obj.get("sourceId").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty() {
             return Err(format!("source manifest entry {} names no source id", index + 1));
+        }
+        // STAGE 5 — optional additive semantics. Present ⇒ must be a real
+        // vocabulary member; absent ⇒ legacy and valid.
+        for (key, allowed) in [
+            ("sourceClass", EVIDENCE_SOURCE_CLASSES),
+            ("evidenceBasis", EVIDENCE_BASES),
+            ("currentness", EVIDENCE_CURRENTNESS),
+            ("modality", EVIDENCE_MODALITIES),
+        ] {
+            if let Some(value) = obj.get(key) {
+                let valid = value
+                    .as_str()
+                    .map(|s| allowed.contains(&s))
+                    .unwrap_or(false);
+                if !valid {
+                    return Err(format!(
+                        "source manifest entry {} has an invalid {} value",
+                        index + 1,
+                        key
+                    ));
+                }
+            }
         }
         // 3.79.0 — the app-written visual-evidence record. It extends provenance,
         // never identity: same refusal for a path/url/bytes key as the block
@@ -1679,6 +1742,64 @@ mod tests {
             }))
             .unwrap_err();
             assert!(bad.contains("carries \"path\""), "{}", bad);
+        });
+    }
+
+    #[test]
+    fn stage5_manifest_fields_validate_and_old_revisions_stay_immutable() {
+        with_db("stage5-manifest", || {
+            seed_project("p1");
+            // A Stage-5 entry persists every optional semantic; a legacy entry
+            // without them stays valid (backward compatible).
+            let created = artifact_create(serde_json::json!({
+                "projectId": "p1",
+                "title": "Plan",
+                "blocks": blocks_fixture(),
+                "sourceManifest": [
+                    {
+                        "sourceType": "rfi", "sourceId": "rfi-1", "label": "RFI-031",
+                        "note": "[reported]",
+                        "sourceClass": "application_state",
+                        "evidenceBasis": "canonical_application_state",
+                        "currentness": "current",
+                        "modality": "native_text"
+                    },
+                    { "sourceType": "source", "sourceId": "doc-legacy", "label": "Old drawing" }
+                ]
+            }))
+            .expect("Stage-5 and legacy manifest entries must both persist");
+            let rev1_manifest = created.revision.source_manifest.clone();
+            assert_eq!(rev1_manifest[0]["sourceClass"], "application_state");
+            assert_eq!(rev1_manifest[0]["note"], "[reported]");
+            assert!(rev1_manifest[1].get("sourceClass").is_none(), "legacy entry stays as written");
+
+            // An unknown value in any new field is refused, never stored.
+            for (key, value, needle) in [
+                ("sourceClass", "truth", "invalid sourceClass"),
+                ("evidenceBasis", "vibes", "invalid evidenceBasis"),
+                ("currentness", "fresh", "invalid currentness"),
+                ("modality", "telepathy", "invalid modality"),
+            ] {
+                let mut entry = serde_json::json!({ "sourceType": "rfi", "sourceId": "rfi-1" });
+                entry[key] = serde_json::json!(value);
+                let err = artifact_create(serde_json::json!({
+                    "projectId": "p1", "title": "Bad", "blocks": blocks_fixture(),
+                    "sourceManifest": [entry]
+                }))
+                .unwrap_err();
+                assert!(err.contains(needle), "expected {:?} in: {}", needle, err);
+            }
+
+            // A later revision's manifest does not rewrite the earlier snapshot.
+            let _ = artifact_update(serde_json::json!({
+                "id": created.summary.id,
+                "blocks": blocks_fixture(),
+                "changeSummary": "Moved on",
+                "sourceManifest": [{ "sourceType": "task", "sourceId": "t-9" }]
+            }))
+            .expect("revision 2 persists");
+            let reread = artifact_revision_get(created.revision.id.clone()).unwrap().unwrap();
+            assert_eq!(reread.source_manifest, rev1_manifest, "revision 1's manifest is immutable");
         });
     }
 

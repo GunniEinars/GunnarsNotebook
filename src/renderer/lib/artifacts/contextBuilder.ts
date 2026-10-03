@@ -31,6 +31,7 @@ import { tauriAdapter } from '../tauriAdapter';
 import { buildEvidenceBundle } from '../evidence';
 import { encodeEvidenceValue } from '../evidence/serialize';
 import type { EvidenceDiagnostics, EvidenceTarget } from '../evidence/types';
+import type { Currentness, EvidenceBasis, EvidenceModality, SourceClass } from '../evidence/types';
 import type { AttachmentMaterial, AttachmentSourceLocator } from '../attachments/types';
 import type { SourceManifestEntry } from './service';
 
@@ -44,6 +45,12 @@ export interface ArtifactContextSection {
     label?: string;
     /** Phase 4: which file of the parent email the evidence came from. */
     attachment?: AttachmentSourceLocator;
+    /** STAGE 5 — deterministic provenance semantics carried onto the manifest. */
+    note?: string;
+    sourceClass?: SourceClass;
+    evidenceBasis?: EvidenceBasis;
+    currentness?: Currentness;
+    modality?: EvidenceModality;
   }>;
   /** True when the section was capped. */
   truncated?: boolean;
@@ -83,6 +90,12 @@ export interface ArtifactContextInput {
    * rendered text actually contains them.
    */
   attachments?: AttachmentMaterial[];
+  /**
+   * STAGE 5 — the artifact being authored/edited. Its own published documents
+   * carry `metadata.artifactId` and are excluded from its grounding, so an
+   * artifact can never cite itself (Artifact B may still cite A).
+   */
+  artifactId?: string;
 }
 
 /** Hard caps. */
@@ -156,6 +169,8 @@ async function projectPreamble(projectId: string): Promise<ArtifactContextSectio
         sourceType: 'project',
         sourceId: project.id,
         label: String(project.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 200),
+        sourceClass: 'application_state',
+        evidenceBasis: 'canonical_application_state',
       },
     ],
   };
@@ -185,6 +200,7 @@ export async function buildArtifactContext(input: ArtifactContextInput): Promise
     maxChars: Math.max(600, budget - preambleChars),
     mode: budget >= CLOUD_CONTEXT_CHARS ? 'cloud' : 'local',
     attachments: input.attachments,
+    ...(input.artifactId ? { excludeArtifactId: input.artifactId } : {}),
   });
 
   const sections: ArtifactContextSection[] = [];

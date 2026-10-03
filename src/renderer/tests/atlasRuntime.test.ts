@@ -617,6 +617,9 @@ describe('tool selection — coverage, so nothing goes silently unreachable', ()
     // the proposal/apply pair on a narrowed turn would break continuity.
     'propose_canonical_records',
     'apply_workflow_proposals',
+    // Stage 5 — classification is a property of a notebook SOURCE document,
+    // which belongs to whichever register (or none) its content is about.
+    'update_document_classification',
   ];
 
   it('every advertised tool is claimed by a register, in the floor, or knowingly cross-cutting', () => {

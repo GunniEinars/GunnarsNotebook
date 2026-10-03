@@ -44,6 +44,12 @@ import { ARTIFACT_TYPES } from './artifacts/blocks';
 import { DOMAIN_EVENT_TYPES } from './autonomousAgent/domainEvents';
 import { MISSION_KINDS } from './autonomousAgent/missions';
 import { PROJECT_LIFECYCLE_STATES } from './projectLifecycle';
+import {
+  CURRENTNESS_STATES,
+  DOC_ROLES,
+  EVIDENCE_BASES,
+  SOURCE_CLASSES,
+} from './evidence/vocabulary';
 export interface ToolSchema {
   type: 'function';
   function: {
@@ -1079,6 +1085,44 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
         },
         required: ['title', 'content'],
+      },
+    },
+  },
+  // ── Document classification (Stage 5) ─────────────────────────────────────
+  //
+  // The trusted writer for a source document's durable semantic metadata. A
+  // generic PDF/DOCX/XLSX is NOT automatically a drawing/specification/
+  // calculation — only a trusted writer may assign a role, class or basis, and
+  // a legacy row stays `unknown`. The write is a read-modify-write MERGE, so
+  // unrelated metadata survives, and supersession is same-project only.
+  {
+    type: 'function',
+    function: {
+      name: 'update_document_classification',
+      description:
+        'Set the semantic classification of a notebook source document: its document role (drawing, standard, regulation, report, …), its relationship to the project, the evidence basis, and its currentness/revision. Use ONLY when the user states what a document is ("this is the current issued A-402", "that regulation is historical"). Never guess from the file name or extension. Leaves every other metadata field untouched.',
+      parameters: {
+        type: 'object',
+        properties: {
+          documentId: { type: 'string', description: 'The notebook document id to classify.' },
+          knowledgeBaseId: { type: 'string', description: 'The notebook holding it. Defaults to the open notebook.' },
+          projectId: { type: 'string', description: 'The project the notebook belongs to.' },
+          docRole: { type: 'string', enum: [...DOC_ROLES], description: 'WHAT KIND OF DOCUMENT it is.' },
+          sourceClass: {
+            type: 'string',
+            enum: [...SOURCE_CLASSES],
+            description: 'The relationship to THIS project — independent of docRole.',
+          },
+          evidenceBasis: { type: 'string', enum: [...EVIDENCE_BASES], description: 'WHY the source can speak.' },
+          currentness: { type: 'string', enum: [...CURRENTNESS_STATES] },
+          revision: { type: 'string', description: 'The document revision label, e.g. "Rev B".' },
+          issuedAt: { type: 'number', description: 'Epoch ms the document was issued, when known.' },
+          approved: { type: 'boolean' },
+          validFrom: { type: 'number' },
+          supersedesId: { type: 'string', description: 'The document id this one supersedes (same project only).' },
+          supersededById: { type: 'string', description: 'The document id that supersedes this one (same project only).' },
+        },
+        required: ['documentId'],
       },
     },
   },

@@ -270,7 +270,7 @@ describe('the end-to-end floor scenario (brewery corpus)', () => {
     }
     // The floor communication renders with its qualifier and its sentence.
     const commLine = bundle.text.split('\n').find((l) => l.includes(`[id:${FLOOR_EVIDENCE.comm}]`)) ?? '';
-    expect(commLine.startsWith('- [observed]')).toBe(true);
+    expect(commLine.startsWith('- [class:project_evidence][observed][basis:reported_information]')).toBe(true);
     expect(commLine).toContain('gólfþol');
   });
 

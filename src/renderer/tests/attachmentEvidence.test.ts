@@ -106,9 +106,10 @@ describe('attachment evidence — provenance', () => {
     expect(entry!.attachment?.pageNumbers).toEqual([2]);
     expect(entry!.attachment?.modality).toBe('mixed');
     // The line says HOW it was read, so the model never treats a visual
-    // transcription as if the parser had produced it.
-    expect(bundle.text).toContain('[visual transcription]');
-    expect(bundle.text).toContain('[visual observation]');
+    // transcription as if the parser had produced it. STAGE 5 carries it in the
+    // canonical `[modality:…]` token, alongside the epistemic state.
+    expect(bundle.text).toContain('[modality:vision_transcription]');
+    expect(bundle.text).toContain('[modality:visual_observation]');
   });
 
   it('TWO attachments of ONE message are two provenance facts', async () => {
