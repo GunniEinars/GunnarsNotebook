@@ -5,7 +5,7 @@
  * call sites that reach `toolExecutor.execute()` — agentController's primary
  * chat loop, and the autonomous loop's `executionLayer`. Every other path
  * (the PHASE 3 follow-up loop, hallucination recovery, `rendererToolBridge`
- * — Telegram and ZeroClaw — `PlaybookEngine`, `EnhancedChatPanel`, CatchUp,
+ * — Telegram — `PlaybookEngine`, `EnhancedChatPanel`, CatchUp,
  * ResultPanel, DashboardInsights, `scaffoldService`) had no check at all, and
  * the two that DID check had already drifted apart (executionLayer's list
  * was missing rename_/link_/unlink_/folder_*, so `folder_delete` from the

@@ -51,21 +51,6 @@ describe('one routing policy, asked rather than re-derived', () => {
     }
     expect(offenders, 'use cloudAvailable() / providerUsesCloud() from aiRouting').toEqual([]);
   });
-
-  it('the Telegram endpoint uses the configured provider, with local as fallback', () => {
-    // It used to be hardwired to the local model and said so nowhere, reporting
-    // "Ollama error" to users who had never chosen Ollama. Now the turn goes
-    // through the renderer, and the local backend is only the fallback for a
-    // window that has not finished booting.
-    const api = fs.readFileSync(
-      path.resolve(SRC, '../../src-tauri/src/api_server.rs'),
-      'utf8'
-    );
-    expect(api).toContain('renderer_bridge::chat_via_renderer');
-    expect(api).toContain('describe_local_backend_failure');
-    // And the message must not still claim the old behaviour.
-    expect(api).not.toMatch(/always use the LOCAL model/);
-  });
 });
 
 // ── Failure classification ───────────────────────────────────────────────────

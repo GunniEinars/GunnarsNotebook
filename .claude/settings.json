@@ -3,7 +3,6 @@
     "allow": [
       "Bash(PATH=\"/c/Users/goe/msys64/mingw64/bin:$PATH\" npm run tauri build)",
       "Bash(PATH=\"/c/Users/goe/msys64/mingw64/bin:$PATH\" npx tauri build)",
-      "Bash(find /c/Users/goe/Build/GunnarsNotebook -name *zeroclaw* -o -name *zero*claw*)",
       "Bash(wc -l /c/Users/goe/Build/GunnarsNotebook/src/renderer/lib/*.ts)",
       "Bash(wait b03ieuhf3 *)",
       "Bash(awk '{print $5, $6, $7, $8, $9}')",
@@ -103,8 +102,6 @@
       "Bash(awk '/generate_handler!\\\\[/,/\\\\]/' src-tauri/src/main.rs)",
       "Bash(awk '/generate_handler!\\\\[/{f=1} f{print} /\\\\]/{if\\(f\\)exit}' src-tauri/src/main.rs)",
       "Bash(cd /c/Users/goe/Build/GunnarsNotebook *)",
-      "Read(//c/Users/goe/.zeroclaw/scripts/**)",
-      "Read(//c/Users/goe/Documents/AOG/**)",
       "Bash(sleep 2)"
     ],
     "additionalDirectories": [

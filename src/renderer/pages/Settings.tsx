@@ -2573,7 +2573,7 @@ export function Settings() {
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-medium flex items-center gap-1.5">
-                  {t('settings:openAiCompatibleApiLabel')}
+                  {t('settings:localNotebookApiLabel')}
                   <span
                     className={`text-[10px] font-normal ${
                       apiServerOnline === null
@@ -2591,18 +2591,8 @@ export function Settings() {
                   </span>
                 </p>
                 <p className="text-[11px] text-muted-foreground truncate">
-                  <code className="bg-muted px-0.5 rounded">
-                    http://127.0.0.1:9001/v1/chat/completions
-                  </code>{' '}
-                  {t('settings:zeroClawConnectsHereText')}
-                </p>
-                <p className="text-[11px] text-muted-foreground mt-0.5">
-                  {t('settings:zeroClawConfigLabel')}{' '}
-                  <code className="bg-muted px-0.5 rounded">~\.zeroclaw\config.toml</code>
-                  {' → '}
-                  <code className="bg-muted px-0.5 rounded">
-                    base_url = &quot;http://127.0.0.1:9001/v1&quot;
-                  </code>
+                  <code className="bg-muted px-0.5 rounded">http://127.0.0.1:9001</code>{' '}
+                  {t('settings:localNotebookApiHint')}
                 </p>
               </div>
             </div>

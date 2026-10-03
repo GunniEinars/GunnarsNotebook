@@ -25,7 +25,6 @@ const Playbooks = lazy(() => import('./pages/Playbooks'));
 const EmailRegister = lazy(() => import('./pages/EmailRegister').then((m) => ({ default: m.EmailRegister })));
 const AtlasActivity = lazy(() => import('./pages/AtlasActivity'));
 const MemoryVault = lazy(() => import('./pages/MemoryVault'));
-const Aog = lazy(() => import('./pages/Aog').then((m) => ({ default: m.Aog })));
 const ContactsRegister = lazy(() => import('./pages/ContactsRegister').then((m) => ({ default: m.ContactsRegister })));
 const Team = lazy(() => import('./pages/Team').then((m) => ({ default: m.Team })));
 const CapacityView     = lazy(() => import('./pages/CapacityView').then((m) => ({ default: m.CapacityView })));
@@ -240,7 +239,7 @@ function App() {
 
   // Bridge: Tauri backend → browser CustomEvent
   // api_server.rs emits 'gunnars:data-changed' via app.emit() when external tools
-  // (zeroclaw, relay scripts) create records. Re-dispatch as a browser CustomEvent
+  // (the local API, relay scripts) create records. Re-dispatch as a browser CustomEvent
   // so TransmittalRegister, EmailRegister, and other pages reload automatically.
   useEffect(() => {
     let unlisten: (() => void) | null = null;
@@ -290,7 +289,6 @@ function App() {
                   <Route path="/activity" element={<Suspense fallback={<PageLoader />}><AtlasActivity /></Suspense>} />
                   <Route path="/memory" element={<Suspense fallback={<PageLoader />}><MemoryVault /></Suspense>} />
                   <Route path="/emails" element={<Suspense fallback={<PageLoader />}><EmailRegister /></Suspense>} />
-                  <Route path="/aog" element={<Suspense fallback={<PageLoader />}><Aog /></Suspense>} />
                   <Route path="/contacts"  element={<Suspense fallback={<PageLoader />}><ContactsRegister /></Suspense>} />
                   <Route path="/team" element={<Suspense fallback={<PageLoader />}><Team /></Suspense>} />
                   <Route path="/capacity" element={<Suspense fallback={<PageLoader />}><CapacityView /></Suspense>} />

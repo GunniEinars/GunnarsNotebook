@@ -127,12 +127,4 @@ describe('cross-language identity', () => {
     expect(src).toContain('include_str!("../../src/renderer/directives/atlas_identity.md")');
     expect(src).not.toContain("You are Gunnar's notebook assistant");
   });
-
-  it('leaves AOG alone — it is deliberately a different assistant', () => {
-    const src = readFileSync(
-      join(process.cwd(), 'src-tauri', 'src', 'api_server.rs'),
-      'utf8'
-    );
-    expect(src).toContain('You are **AOG**');
-  });
 });

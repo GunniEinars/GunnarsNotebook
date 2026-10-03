@@ -20,7 +20,6 @@ import {
   Workflow,
   Activity,
   Brain,
-  Terminal,
   Settings,
   type LucideIcon,
 } from 'lucide-react';
@@ -47,7 +46,7 @@ export interface NavItem {
  * Shared by BOTH the desktop `Header` (icon rail + "More" menu) and the mobile
  * `Layout` (hamburger drawer). Keeping ONE list here prevents the two navs from
  * drifting: before this was extracted, the desktop nav was missing Submittals /
- * Automations / Activity / Memory / AOG and the mobile nav was missing Procurement /
+ * Automations / Activity / Memory and the mobile nav was missing Procurement /
  * Contacts — so several built, routed pages were unreachable on one platform.
  *
  * INVARIANT: every `href` here MUST have a matching <Route> in App.tsx, and every
@@ -77,7 +76,6 @@ export const NAV_ITEMS: NavItem[] = [
   { name: 'Automations', href: '/playbooks', icon: Workflow, group: 'secondary' },
   { name: 'Activity', href: '/activity', icon: Activity, group: 'secondary' },
   { name: 'Memory', href: '/memory', icon: Brain, group: 'secondary' },
-  { name: 'AOG Assistant', href: '/aog', icon: Terminal, group: 'secondary' },
   // Pinned to the far end of the desktop rail
   { name: 'Settings', href: '/settings', icon: Settings, group: 'pinned' },
 ];

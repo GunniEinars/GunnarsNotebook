@@ -19,7 +19,7 @@
  *   - Per-event detail fetches RFIs via tauriAdapter on selection
  *   - DATA_CHANGED_EVENT in Calendar.tsx cascades all updates here
  *   - MeetingMinutesDialog wired with prefillEvent so title+date come from calendar event
- *   - CatchUp + zeroclaw event creations → DATA_CHANGED_EVENT → Calendar reloads → panel refreshes
+ *   - CatchUp + local API event creations → DATA_CHANGED_EVENT → Calendar reloads → panel refreshes
  */
 
 import { useEffect, useState, useMemo } from 'react';

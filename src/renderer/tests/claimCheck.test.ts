@@ -144,7 +144,7 @@ describe('write-tool recognition', () => {
   });
 });
 
-describe('the Telegram / ZeroClaw path carries the same guard', () => {
+describe('the Telegram path carries the same guard', () => {
   const src = readFileSync(
     join(process.cwd(), 'src', 'renderer', 'lib', 'routedChat.ts'),
     'utf8'
@@ -440,7 +440,7 @@ describe('the turn that never tried', () => {
     expect(controller).toMatch(/executedTools:\s*executedToolCalls\.map/);
   });
 
-  it('is wired into the Telegram/ZeroClaw turn too', () => {
+  it('is wired into the Telegram turn too', () => {
     const routed = readFileSync(
       join(process.cwd(), 'src', 'renderer', 'lib', 'routedChat.ts'),
       'utf8'

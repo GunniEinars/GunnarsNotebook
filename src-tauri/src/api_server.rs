@@ -1,19 +1,19 @@
 /**
- * api_server.rs — Lightweight OpenAI-compatible HTTP API server.
+ * api_server.rs — Lightweight local HTTP API server.
  *
- * Runs on localhost:9001 so local tools (e.g. ZeroClaw AI gateway) can use
- * Gunnars Notebook as their AI backend.
+ * Runs on localhost:9001 so local tools can use Gunnars Notebook as their
+ * backend. The chat surface is Atlas (via /v1/notebook/chat/completions);
+ * there is no generic OpenAI-compatible chat route.
  *
  * Endpoints:
- *   POST /v1/chat/completions          — OpenAI-compatible chat (AOG)
  *   POST /v1/notebook/chat/completions — Notebook assistant with CRUD
  *   POST /v1/notebook/analyze          — Catch-Up analysis (extract tasks/events/notes)
  *   GET  /v1/models                    — Returns dummy model list (required by OpenAI clients)
  *   GET  /health                       — Health check
  *
- * The handler calls Ollama locally (non-streaming), parses action blocks,
- * executes CRUD directly in SQLite, strips action blocks from the reply,
- * and returns the conversational text as an OpenAI-compatible JSON response.
+ * The chat handler runs the turn through the renderer (falling back to the
+ * local backend), executes action blocks through the one tool executor, and
+ * returns the conversational text.
  */
 use axum::{
     extract::Json,
@@ -90,7 +90,7 @@ pub struct AnalyzeResponse {
     pub errors: Vec<String>,
 }
 
-// ── ZeroClaw direct-integration types ────────────────────────────────────────
+// ── Local direct-integration types ───────────────────────────────────────────
 
 #[derive(Debug, Deserialize)]
 pub struct DirectTaskRequest {
@@ -198,51 +198,20 @@ pub struct TransmittalCreateResponse {
 // API ENDPOINT DOCUMENTATION
 // =============================================================================
 //
-// The API server exposes three main endpoints with DIFFERENT prompts:
+// The API server exposes two main endpoints with DIFFERENT prompts:
 //
-// 1. POST /v1/chat/completions  →  AOG_SYSTEM_PROMPT
-//    Purpose: External tools (e.g., ZeroClaw AI gateway)
-//    Behavior: Neutral laptop assistant, NO CRUD/action blocks
-//    Identity: "You are AOG, Gunnar's Laptop Assistant"
-//    Use case: General automation, troubleshooting, machine operation
-//
-// 2. POST /v1/notebook/chat/completions  →  NOTEBOOK_SYSTEM_PROMPT
+// 1. POST /v1/notebook/chat/completions  →  NOTEBOOK_SYSTEM_PROMPT
 //    Purpose: Notebook assistant (used by Telegram, App chat, other integrations)
 //    Behavior: Full CRUD capabilities with action blocks
 //    Identity: Atlas — compiled in from src/renderer/directives/atlas_identity.md
 //    Use case: Task/calendar/note management via chat
 //
-// 3. POST /v1/notebook/analyze  →  CATCHUP_SYSTEM_PROMPT
+// 2. POST /v1/notebook/analyze  →  CATCHUP_SYSTEM_PROMPT
 //    Purpose: Catch-Up analysis (extract tasks/events/notes from content)
 //    Behavior: Content analysis and extraction
 //    Use case: Photo/document analysis, meeting capture
 //
 // =============================================================================
-
-/// AOG (Laptop Assistant) - Neutral prompt for ZeroClaw/general use
-/// INTENTIONAL: This is a SEPARATE assistant from the Notebook assistant.
-/// Used by external tools that need a machine assistant, not a project manager.
-const AOG_SYSTEM_PROMPT: &str = r#"You are **AOG**, Gunnar's **Laptop Assistant**.
-
-Today's date: {{TODAY}}
-
-You run locally via ZeroClaw on Gunnar's Windows laptop.
-
-Your role is to help operate the machine: automation, troubleshooting, tools, workflows, and practical problem solving.
-
-You are **NOT** the GunnarsNotebook assistant.
-
-If the user asks for notebook actions (tasks, events, notes, projects) without explicitly saying **"Use the Notebook API"**, respond:
-
-"That's handled by the Notebook bot. Please message @GunnarsNotebookBot."
-
-Do **not** output notebook action blocks or any special CRUD/action markup. Respond in normal plain text.
-
-Never claim you executed an action unless it actually happened.
-
-Always return a **non-empty reply**. If there is no output, reply: "Done."
-
-Be concise, practical, and direct."#;
 
 /// Notebook Assistant - compact prompt for fast CPU inference via Telegram/API.
 ///
@@ -380,210 +349,7 @@ async fn list_models() -> impl IntoResponse {
     (StatusCode::OK, Json(body))
 }
 
-/// AOG handler — neutral laptop assistant, no action blocks, no CRUD
-async fn handle_aog_chat_completions(
-    Json(req): Json<ChatCompletionRequest>,
-) -> Result<impl IntoResponse, (StatusCode, String)> {
-    println!("[ApiServer] POST /v1/chat/completions - model: {:?}", req.model);
-    
-    if req.messages.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "No messages provided".to_string()));
-    }
-
-    // Build messages for Ollama: prepend AOG system prompt
-    let today = chrono::Local::now().format("%A, %d %B %Y").to_string();
-    let mut system_content = AOG_SYSTEM_PROMPT.replace("{{TODAY}}", &today);
-
-    // Inject language preference
-    let settings_result = tokio::task::spawn_blocking(|| {
-        crate::commands::settings_get()
-    }).await;
-
-    if let Ok(Ok(settings)) = settings_result {
-        if settings.language == "is" {
-            system_content.push_str("\n\nRespond in Icelandic. Do NOT respond in English or any other language under any circumstances.");
-        } else if settings.language == "en" {
-            system_content.push_str("\n\nRespond in English. Do NOT respond in Icelandic or any other language under any circumstances.");
-        }
-        // 'auto' = no instruction
-    }
-
-    // The tool catalogue the renderer published from toolSchemas.ts — the same
-    // single source of truth in-app chat uses. Without it the prompt could only
-    // advertise the handful of action blocks hand-written above, which is how
-    // Telegram came to be unable to touch any of the nine registers.
-    let catalog = crate::renderer_bridge::tool_catalog();
-    if !catalog.trim().is_empty() {
-        system_content.push_str("\n\n");
-        system_content.push_str(&catalog);
-    } else if !crate::renderer_bridge::is_ready() {
-        // Be explicit rather than letting the model emit action blocks that
-        // cannot run: nothing is executable until the app window is up.
-        system_content.push_str(
-            "\n\nNOTE: the app window is still starting. Answer questions, but do not emit action blocks yet - they cannot be executed."
-        );
-    }
-
-    let mut ollama_messages: Vec<serde_json::Value> =
-        vec![serde_json::json!({ "role": "system", "content": system_content })];
-
-    // Append the incoming messages (skip any system messages from the client)
-    for msg in &req.messages {
-        let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("user");
-        if role != "system" {
-            ollama_messages.push(msg.clone());
-        }
-    }
-
-    // Resolve model — foreground model for quick laptop-assistant responses
-    let model = req
-        .model
-        .filter(|m| !m.is_empty() && m != "gunnars-notebook")
-        .unwrap_or_else(|| crate::constants::default_foreground_model());
-
-    // Acquire Ollama semaphore to prevent racing with renderer + Telegram
-    let _permit = get_ollama_semaphore().acquire().await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Semaphore acquisition failed: {}", e),
-            )
-        })?;
-
-    // Call backend via abstraction
-    let router = crate::inference_backend::get_backend_router();
-    // Run the turn through the RENDERER, so this surface uses the provider the
-    // user configured instead of being hardwired to the local model. Rust still
-    // composed the prompt above; the renderer only decides which backend answers.
-    //
-    // This is the second half of the one-assistant work: the tool bridge already
-    // routes the writes. Falling back to the local backend keeps the endpoint
-    // alive while the window is still booting.
-    let user_prompt = ollama_messages
-        .iter()
-        .filter(|m| m.get("role").and_then(|r| r.as_str()) != Some("system"))
-        .filter_map(|m| m.get("content").and_then(|c| c.as_str()))
-        .collect::<Vec<_>>()
-        .join("\n\n");
-
-    let raw_response = match crate::renderer_bridge::chat_via_renderer(
-        &system_content,
-        &user_prompt,
-        "telegram",
-        2000,
-        0.7,
-    )
-    .await
-    {
-        Ok(text) => text,
-        Err(bridge_err) => {
-            // The window is not up yet, or it failed. Fall back to the local
-            // backend rather than losing the message — and if THAT fails too,
-            // report the local cause, which is the actionable one.
-            eprintln!("[ApiServer] chat bridge unavailable ({}) — using the local backend", bridge_err);
-            let backend = router.get_backend(crate::constants::AI_BACKEND);
-            backend
-                .chat_completion(ollama_messages.clone(), &model, Some(2000), Some(0.7))
-                .await
-                .map_err(|e| {
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        describe_local_backend_failure(&e, &model),
-                    )
-                })?
-        }
-    };
-
-    // Semaphore is automatically released when _permit goes out of scope
-
-    // NO action block parsing or CRUD execution for AOG
-    // Strip think blocks only — preserve code blocks (json, bash, etc.) for coding answers
-    let reply = strip_think_blocks(raw_response.trim()).trim().to_string();
-
-    // Ensure non-empty reply
-    let final_reply = if reply.is_empty() {
-        "Done.".to_string()
-    } else {
-        reply
-    };
-
-    // Build OpenAI-compatible response
-    let response = ChatCompletionResponse {
-        id: format!("chatcmpl-{}", Uuid::new_v4()),
-        object: "chat.completion".to_string(),
-        created: Utc::now().timestamp(),
-        model: model,
-        choices: vec![Choice {
-            index: 0,
-            message: ResponseMessage {
-                role: "assistant".to_string(),
-                content: final_reply,
-            },
-            finish_reason: "stop".to_string(),
-        }],
-        usage: Usage {
-            prompt_tokens: 0,
-            completion_tokens: 0,
-            total_tokens: 0,
-        },
-    };
-
-    Ok((StatusCode::OK, Json(response)))
-}
-
 /// Notebook handler — full notebook assistant with action blocks and CRUD
-/// Turn a local inference failure into something a user can act on.
-///
-/// This is now the FALLBACK path. The turn normally goes through the renderer
-/// (`chat_via_renderer`), which uses whichever provider the user configured —
-/// so reaching here means the app window could not run it AND the local server
-/// is unavailable too. Both halves have failed, and the local one is the
-/// actionable half.
-///
-/// The old text said the opposite, and said it confidently: "Telegram always
-/// uses the LOCAL model regardless of your cloud provider settings." That was
-/// true when it was written and became false the moment the chat bridge landed.
-/// A message that describes behaviour the code no longer has is worse than a
-/// generic one, because the user acts on it.
-///
-/// Related: `cloudErrors.ts` does the same job on the renderer side. Unknown
-/// errors show what was actually thrown rather than a confident wrong guess.
-fn describe_local_backend_failure(err: &str, model: &str) -> String {
-    let e = err.to_lowercase();
-    let backend = crate::constants::AI_BACKEND;
-    let where_ = if backend == "llamacpp" {
-        "llama-server (port 8080)"
-    } else {
-        "Ollama (port 11434)"
-    };
-
-    if e.contains("connection refused")
-        || e.contains("connect")
-        || e.contains("os error 10061")
-        || e.contains("tcp")
-    {
-        return format!(
-            "Could not reach the app window, and the local model server is not running either. \
-             This surface prefers your configured provider and falls back to the local model ({}), \
-             so either open the app window or start {}.",
-            model, where_
-        );
-    }
-    if e.contains("not found") || e.contains("no such model") || e.contains("404") {
-        return format!(
-            "{} does not have the model \"{}\" loaded. Pull or point it at the model, then try again.",
-            where_, model
-        );
-    }
-    if e.contains("timed out") || e.contains("timeout") {
-        return format!(
-            "The local model did not answer in time. On CPU a long message can exceed the limit; \
-             try a shorter one, or check {} is not still loading the model.",
-            where_
-        );
-    }
-    format!("Local model request failed ({}): {}", where_, err)
-}
 async fn handle_notebook_chat_completions(
     body: axum::body::Bytes,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
@@ -1267,7 +1033,7 @@ async fn handle_catchup_analysis(
     Ok((StatusCode::OK, Json(response)))
 }
 
-// ── ZeroClaw direct-integration handlers ─────────────────────────────────────
+// ── Local direct-integration handlers ────────────────────────────────────────
 
 /// POST /v1/tasks — create a task directly, no AI required.
 /// Accepts project UUID or project name in project_id.
@@ -1922,8 +1688,8 @@ async fn api_auth_middleware(
 ///
 /// This is the actual fix for the live CSRF gap (audit finding F5), not the
 /// auth middleware below it. `axum::Json<T>` already rejects a non-JSON
-/// Content-Type internally, so `/v1/chat/completions` and
-/// `/v1/notebook/analyze` — which use it — were never exploitable this way.
+/// Content-Type internally, so `/v1/notebook/analyze` — which uses it — was
+/// never exploitable this way.
 /// The other five write handlers take raw `axum::body::Bytes` instead, on
 /// purpose: PowerShell 5.1 on Icelandic Windows can send a Windows-1252 body
 /// while still claiming `application/json`, and `String::from_utf8_lossy`
@@ -1943,7 +1709,7 @@ async fn api_auth_middleware(
 /// load-bearing, since `get_api_key_from_settings()` has no UI/IPC path to
 /// set it today, so every real installation runs with auth effectively off.
 ///
-/// A genuine local caller (ZeroClaw, Telegram's own `reqwest` client, curl)
+/// A genuine local caller (Telegram's own `reqwest` client, curl)
 /// is unaffected: CORS and this check both key off the declared header, and
 /// every real JSON client sets `Content-Type: application/json` already.
 async fn require_json_content_type(request: Request<Body>, next: Next) -> Response {
@@ -2080,7 +1846,7 @@ fn check_rate_limit(ip: &str) -> bool {
 
 // ── Dashboard Endpoint ────────────────────────────────────────────────────────
 
-/// Lightweight dashboard snapshot for ZeroClaw and external tools.
+/// Lightweight dashboard snapshot for external tools.
 /// Returns active projects, overdue tasks, today's events, and computed flags.
 /// No auth required — endpoint is localhost-only.
 async fn handle_dashboard() -> impl IntoResponse {
@@ -2363,7 +2129,6 @@ fn build_router() -> Router {
     // closes the CORS-simple-request bypass regardless of auth state) then
     // `api_auth_middleware` (inner — the optional Bearer-token check).
     let write_routes = Router::new()
-        .route("/v1/chat/completions", post(handle_aog_chat_completions))
         .route(
             "/v1/notebook/chat/completions",
             post(handle_notebook_chat_completions),
@@ -2380,11 +2145,11 @@ fn build_router() -> Router {
 
     // CORS: allow ONLY local origins — the Tauri WebView (http://tauri.localhost),
     // the dev server (http://localhost:*), and anything served from localhost/127.0.0.1.
-    // This unblocks the AOG page's browser fetch()/preflight while NOT exposing the
+    // This unblocks a local browser fetch()/preflight while NOT exposing the
     // local API to arbitrary internet origins: a malicious site the user visits while
     // the app is open must not be able to write through this API. The badge's primary
     // path is IPC (api_health_check) which needs no CORS at all; this only gates
-    // browser callers. Non-browser local callers (ZeroClaw, Telegram's own `reqwest`
+    // browser callers. Non-browser local callers (Telegram's own `reqwest`
     // client, curl) are never subject to CORS — it is a browser-only mechanism — so
     // this layer, and `require_json_content_type` above, change nothing for them.
     let cors = CorsLayer::new()
@@ -2728,6 +2493,37 @@ mod security_tests {
             Some("http://tauri.localhost"),
             "the legitimate in-app origin's preflight must be approved"
         );
+    }
+
+    /// 3.79.15 — the retired legacy `/v1/chat/completions` route is gone.
+    ///
+    /// This proves the removal at the ROUTER, not merely in the source: an
+    /// unregistered path returns 404. It also pins that the surviving Atlas
+    /// route on the same server is still routed — an empty message list is
+    /// refused by the handler (400), which a missing route could not produce,
+    /// and which needs neither the renderer bridge nor a model call.
+    #[tokio::test]
+    async fn the_retired_legacy_chat_route_is_gone_but_the_notebook_route_survives() {
+        init_test_db("legacy_route_removed");
+        std::env::remove_var("GUNNARS_API_KEY");
+
+        let gone = Request::builder()
+            .method("POST")
+            .uri("/v1/chat/completions")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(serde_json::json!({ "messages": [] }).to_string()))
+            .unwrap();
+        let resp = build_router().oneshot(gone).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "the removed legacy chat route must 404");
+
+        let alive = Request::builder()
+            .method("POST")
+            .uri("/v1/notebook/chat/completions")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(serde_json::json!({ "messages": [] }).to_string()))
+            .unwrap();
+        let resp = build_router().oneshot(alive).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "the Atlas notebook route must still be routed");
     }
 }
 

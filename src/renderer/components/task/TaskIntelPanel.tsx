@@ -8,7 +8,7 @@
  *               from the same project, plus quick actions (status change, edit, done).
  *
  * All data flows through the parent's allTasks/filteredTasks state which already
- * refreshes on DATA_CHANGED_EVENT — so CatchUp, zeroclaw, and Atlas autonomous
+ * refreshes on DATA_CHANGED_EVENT — so CatchUp, the local API, and Atlas autonomous
  * agent actions all cascade into this panel automatically.
  */
 

@@ -575,8 +575,6 @@ endpoint in Rust — composes from the same layered directives in `src/renderer/
   message with the literal string `"..."`.)
 - Guard tests: `atlasPrompt.test.ts`, `atlasIdentityCoverage.test.ts`, `promptBudget.test.ts`,
   `toolInvariant.test.ts`.
-- **AOG is deliberately a different assistant** (`AOG_SYSTEM_PROMPT` in `api_server.rs`, the
-  ZeroClaw laptop assistant). Leave it alone.
 
 ### Atlas must be able to WORK every surface, not just read it
 
@@ -4739,3 +4737,32 @@ relationship section), atlas-e2e 28 scenarios / 254 assertions, smoke,
 lifecycle-ui — all passed · live `--compat` on Gemini 3.1 Flash-Lite **20/20**
 and Gemini 3.5 Flash **20/20**, **0 canonical register writes on either**, and
 the RFI-link request produced no invented RFI on either.
+
+---
+
+## 3.79.15 — ZeroClaw / AOG removed
+
+The ZeroClaw (AOG "laptop assistant") integration was removed from the
+application. This is a removal release: no Atlas runtime, Telegram, provider or
+architecture behaviour changed. It is the v3.79.15 candidate built on the frozen
+v3.79.14, before Stage 4.
+
+- **Gone**: the `/aog` cockpit page plus its navigation, smart-route and
+  translation entries; the `zeroclaw_gateway_health` / `zeroclaw_gateway_chat`
+  Rust commands and their `commands/ai.rs` gateway bridge; the OpenAI-compatible
+  `POST /v1/chat/completions` route on the Notebook API server and its
+  `AOG_SYSTEM_PROMPT`; the `~\.zeroclaw\config.toml` hints in
+  Settings → Integrations; the retired ZeroClaw/AOG entries in
+  `.claude/settings.json`.
+- **Kept, behaviourally unchanged**: the Telegram bot (it chats through
+  `/v1/notebook/chat/completions`, which was never the retired route),
+  `renderer_bridge.rs` / `rendererToolBridge.ts`, `routedChat`, the claim
+  boundary, `atlasMessenger` presence routing, and every loopback/Host/CORS/
+  Bearer middleware in the same order.
+- **Settings wording corrected**: the server is presented as the **Local
+  Notebook API** (`Staðbundið Notebook API`), not an "OpenAI-compatible API" —
+  the surviving chat route is Atlas's, not a generic OpenAI surface.
+- **Guards**: `zeroclawRemoval.test.ts` scans `src/` and `src-tauri/src/` so the
+  retired integration cannot quietly return, and `api_server::security_tests`
+  asserts the removed route 404s while `/v1/notebook/chat/completions` stays
+  routed.

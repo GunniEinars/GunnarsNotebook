@@ -261,7 +261,7 @@ describe('agentController wires the decisions, and gates the read-only road', ()
   });
 });
 
-describe('the Telegram/ZeroClaw surface uses the same family', () => {
+describe('the Telegram surface uses the same family', () => {
   it('routedChat derives it from the capability router', () => {
     const src = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'routedChat.ts'), 'utf8');
     expect(src).toContain('claimWriteFamilyFor(routeCapability(prompt, intent))');

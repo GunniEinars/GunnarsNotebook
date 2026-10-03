@@ -246,16 +246,6 @@ describe('the Rust side does not keep a second executor', () => {
     expect(loop).toContain('"type": entity_type_for_tool(tool_name)');
   });
 
-  it('the chat turn goes through the renderer, not straight to a backend', () => {
-    // The endpoint used to resolve its own model and always call the local
-    // backend, so a cloud-primary user got the local 4B for every message from
-    // site — and nothing at all when llama-server was down.
-    expect(apiServer).toContain('renderer_bridge::chat_via_renderer');
-    // The local backend survives only as the fallback for a window still booting.
-    const fallbackOnly = apiServer.slice(apiServer.indexOf('chat_via_renderer'));
-    expect(fallbackOnly).toContain('chat bridge unavailable');
-  });
-
   it('the bridge replies are registered as commands', () => {
     const main = fs.readFileSync(path.join(RUST, '..', 'src', 'main.rs'), 'utf8');
     expect(main).toContain('renderer_bridge::renderer_tool_result');

@@ -261,7 +261,7 @@ async function resolveWatchedEntity(
  * call sites that reach `execute()` — agentController's PRIMARY chat loop,
  * and the autonomous loop's `executionLayer`. Every other path (the PHASE 3
  * follow-up loop, hallucination recovery, `rendererToolBridge` — i.e.
- * Telegram and ZeroClaw — `PlaybookEngine`, `EnhancedChatPanel`, CatchUp,
+ * Telegram — `PlaybookEngine`, `EnhancedChatPanel`, CatchUp,
  * ResultPanel, DashboardInsights, `scaffoldService`) could reach a write with
  * sandbox mode on, because nothing there asked. And the two that DID check
  * had already drifted apart: agentController's list covered

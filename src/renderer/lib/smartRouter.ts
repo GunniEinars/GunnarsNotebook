@@ -453,7 +453,6 @@ const NAV_ALIASES: Record<string, string[]> = {
   '/playbooks': ['playbook', 'automation', 'sjálfvirkni'],
   '/activity': ['activity', 'atlas\\s*activity', 'virkni'],
   '/memory': ['memory', 'memories', 'minni'],
-  '/aog': ['aog'],
   '/settings': ['setting', 'preferences', 'stillingar'],
 };
 

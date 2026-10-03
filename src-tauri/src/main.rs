@@ -243,8 +243,8 @@ fn main() {
                 window.set_focus().ok();
             }
 
-            // Start the OpenAI-compatible API server on localhost:9001
-            // This allows ZeroClaw and other local tools to use Gunnars Notebook as AI backend.
+            // Start the local API server on localhost:9001
+            // This allows local tools to use Gunnars Notebook as a backend.
             // Use tauri::async_runtime::spawn — setup() is synchronous, tokio reactor isn't active yet
             let app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -328,8 +328,6 @@ fn main() {
             commands::ollama_health_check,
             commands::llamacpp_health_check,
             commands::api_health_check,
-            commands::zeroclaw_gateway_health,
-            commands::zeroclaw_gateway_chat,
             // Search commands
             commands::search_global,
             // File commands: `file_analyze`/`file_read`/`file_save` and the

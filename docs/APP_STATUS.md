@@ -211,7 +211,7 @@
 > **No tool was called**, which is why `wasApplied()` and every confirmation guard missed
 > it — they need a tool result to inspect. New `atlasRuntime/claimCheck.ts` fires when the
 > user asked for a write, the answer asserts one, and no write applied. The same hole was
-> open on the Telegram/ZeroClaw path and is now closed with the same implementation.
+> open on the Telegram path and is now closed with the same implementation.
 > Also: `shouldEscalateAfterLocal` had shipped in v3.46.0 wired to nothing — now wired,
 > with a guard asserting every runtime decision is actually called.
 
@@ -503,7 +503,7 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 | Recurring Events | ✅ | Daily/weekly/monthly/yearly with until date |
 | Data backup/restore | ✅ | JSON export + import with INSERT OR IGNORE |
 | Lazy route loading | ✅ | All 9 lazy routes show PageLoader spinner (no blank screen) |
-| ZeroClaw API integration | ✅ | POST /v1/tasks, /v1/notes, /v1/transmittals, /v1/email-register; UI refreshes via Tauri→browser event bridge |
+| Local API integration | ✅ | POST /v1/tasks, /v1/notes, /v1/transmittals, /v1/email-register; UI refreshes via Tauri→browser event bridge |
 
 ---
 
