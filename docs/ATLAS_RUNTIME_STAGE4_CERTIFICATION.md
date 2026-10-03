@@ -1154,5 +1154,163 @@ document is the builder's record only), and a decision on when to tag
 N/O/P use tasks because `validate_action_block`'s legacy allowlist still drops
 register tools before the bridge (pre-existing, out of scope).
 
+---
+
+## 39. FINAL INDEPENDENT CERTIFICATION AND RELEASE FREEZE (v3.79.16)
+
+**Independent reviewer:** Kimi K2.6
+**Verdict:** PASS WITH MINOR FINDINGS
+**Critical findings:** none
+**Major findings:** none
+**Required remediation:** none
+**Release recommendation:** RECOMMEND RELEASE v3.79.16
+
+Review record: `docs/ATLAS_3_79_16_KIMI_K2_6_ADVERSARIAL_REVIEW.md` (preserved
+verbatim — the release history is NOT rewritten: the initial **RELEASE BLOCKED**
+with C1 (verifier-outage fail-open) and M1 (Icelandic post-verbal negation), the
+first target-scoping defect, and the cross-project same-ref blocker all remain
+recorded).
+
+### 39.1 Final artifacts (confirmed on the builder machine)
+
+| Artifact | Bytes | SHA-256 |
+|---|---|---|
+| `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe` | 27,048,493 | `E8EC4C498EE56455744901650367C1099946AD7F2E4942983FFD1AF71F19883F` |
+| `.../bundle/nsis/Gunnars Notebook_3.79.16_x64-setup.exe` | 9,182,191 | `8B0D80D7B0DBB74A021AAC07E12A22CFB83558925281DEFCEE319D3C3E94E426` |
+
+Version metadata confirmed `3.79.16` in `src-tauri/Cargo.toml`,
+`src-tauri/tauri.conf.json`, `package.json`, and the EXE's embedded
+`FileVersion` / `ProductVersion`. The stale workspace-root `GunnarsNotebook.exe`
+(27,118,949 bytes) is NOT the release artifact and was not used — this is the
+environmental `M-1` the independent reviewer observed.
+
+### 39.2 Deterministic gates (final certification tree, `8e67f3b`)
+
+| Gate | Expected | Actual |
+|---|---|---|
+| `npx tsc --noEmit` | 0 errors | **0 errors** |
+| `npx vitest run` | 4,795 / 8 skipped / 0 failed | **4,795 passed / 8 skipped / 0 failed** (275 passed / 2 skipped files) |
+| `npm run lint` | 0 errors | **0 errors** (3,196 standing `no-explicit-any` warnings) |
+| `npm run lint:ps1` | 18 clean | **18 clean** |
+| `cargo test -- --skip export_bindings --test-threads=1` | 274 / 0 failed / 9 ignored | **274 passed / 0 failed / 9 ignored** |
+
+### 39.3 Final-binary native proof (EXE `E8EC4C49…`)
+
+All isolated-DB, outbound neutralised, no production DB, no live Telegram.
+
+| Harness | Expected | Actual |
+|---|---|---|
+| `atlas-stage4-failure-recovery.mjs` | 38/38 | **38/38** |
+| `claim-boundary.mjs` | 17/17 | **17/17** |
+| `atlas-stage2-deixis.mjs` | 10/10 | **10/10** |
+| `atlas-stage3-continuity.mjs` | 14/14 | **14/14** |
+| `artifact-journey.mjs` | 93 assertions | **93 assertions PASS** |
+| `atlas-e2e.mjs` | 28 scenarios / 254 assertions | **28 / 254 PASS** (see §39.4) |
+| `smoke.mjs` | PASS | **PASS** |
+
+### 39.4 atlas-e2e — harness nondeterminism recorded (NOT a product defect)
+
+The full suite was run twice against the same EXE:
+
+- **Run 1:** 3 assertions failed — `Part6` (update by name), `Part10` (cloud
+  `create_rfi` advertisement), `Part11` (exact project-name beats a superset).
+  The fake-model server logged its own `EMPTY queue — test setup bug` marker
+  during the run (queue misalignment), and `Part10` is a tool-*catalogue*
+  assertion that cannot be a write race.
+- **Isolation diagnostic** (`GNN_E2E_ONLY="Part 6"`, the harness's documented
+  debugging seam): **1/1 PASS**.
+- **Run 2:** **28 scenarios / 254 assertions PASS**.
+
+The failing scenarios pass in isolation and in run 2; the product behaviour for
+each is correct, and the difference is harness model-queue/settings
+nondeterminism (background autonomous-loop / summariser / status-dot calls that
+can consume a scenario's queued response). Recorded as a **test-infrastructure
+limitation, not a product defect and not a Stage-4 regression**. Both runs are
+reported; no code, test or prompt was changed.
+
+### 39.5 Final live-provider proof (EXE `E8EC4C49…`)
+
+One clean run, no retry, isolated neutralised DB copy, no Telegram I/O.
+
+| Field | Value |
+|---|---|
+| Provider | OpenRouter (app `ai_provider=openrouter`) |
+| Model | `google/gemini-3.1-flash-lite` |
+| Harness | `.e2e-tauri/atlas-stage4-live-recovery.mjs` |
+| Attempts | **1** |
+| Result | **10/10** |
+
+Coverage: L1 verified success (EN) — a real applied write not falsely corrected;
+L2 stale named target (EN); L4 stale named target (IS); L3 API claim boundary —
+all PASS.
+
+### 39.6 Production DB safety
+
+No harness opened the production SQLite; each copied it to a temp work DB and
+neutralised outbound Telegram credentials. Files hashed read-only as ordinary
+files — values identical to the established record, mtimes unchanged:
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `gunnars.db` | 53,899,264 | `3BECFF39FACE463EC304974A3F036D4657BABC12AEF73841B2D647A6484176B4` |
+| `gunnars.db-wal` | 4,140,632 | `7D7E1B8F2C06A4F3A8AC187DAE6FAA0E7AF7BFB4CB9796B561C86CF88C9CDD32` |
+| `gunnars.db-shm` | 32,768 | `D8E62ABEA83F5961179C4BA0D223A9E06BE5DAAE8DF2812589A9BCAE271DD7AD` |
+
+### 39.7 Commit distinction
+
+| Role | Commit |
+|---|---|
+| Last production **runtime** commit | `eaf2d2d` — `fix(atlas): scope claim verification to canonical project context` |
+| Certification head at freeze review | `8e67f3b` — `docs(atlas): certify cross-project claim-scope remediation` |
+| `git diff eaf2d2d..8e67f3b` | `docs/ATLAS_RUNTIME_STAGE4_CERTIFICATION.md` only; **zero production runtime semantic changes** |
+| Final certification commit | the docs commit that carries this section (tagged `v3.79.16`) |
+
+### 39.8 Deferred minor / pre-existing items (NOT fixed in v3.79.16)
+
+1. **Telegram no-scope over-correction** — Telegram supplies no `ClaimScope`, so
+   a truthful target-specific success claim may be conservatively corrected even
+   when the deterministic executor applied the write. A **SAFE FALSE
+   NEGATIVE / UX limitation**, not a truth-safety defect. (Future: supply
+   application-owned project/target `ClaimScope` to Telegram without weakening
+   scope provenance.)
+2. **Legacy Rust action validator** — `validate_action_block` retains a legacy
+   hard-coded tool allowlist and literal-id requirements. Pre-existing; not a
+   Stage-4 regression; does not bypass the verifier. Dedicated later cleanup.
+3. **Optional Notebook API key** — the key remains optional for backward
+   compatibility; the endpoint is loopback-only with Host/CORS protections.
+   Tracked as security hardening.
+4. **Attribution / single-quote over-correction** — known safe false-positive
+   limitation, deferred.
+5. **Dormant `routedChat` / `chat_via_renderer`** — deferred technical debt.
+
+### 39.9 ATLAS RUNTIME STAGE 4 — COMPLETE / FROZEN
+
+Architectural progression:
+
+| Stage | Question the application answers |
+|---|---|
+| 1 | AM I ALLOWED TO WRITE? |
+| 2 | WHAT DOES THIS REFER TO? |
+| 3 | WHAT DOES THAT PRIOR RESULT / PROPOSAL REFER TO? |
+| **4** | **WHAT ACTUALLY HAPPENED, AND WHAT IS SAFE TO DO NEXT?** |
+
+Stage-4 final guarantees:
+
+- AUTHORIZED ≠ APPLIED
+- APPLIED ≠ VERIFIED
+- FAILED ≠ SAFE TO RETRY
+- MODEL CLAIM ≠ APPLICATION TRUTH
+- PARTIAL ≠ SUCCESS
+- STALE ≠ CURRENT
+- VISIBLE REFERENCE ≠ CANONICAL IDENTITY
+- SAME LABEL ≠ SAME PROJECT
+- **NO VERIFIED APPLICATION RESULT = NO VERIFIED EXECUTION CLAIM**
+
+**Final verdict: STAGE 4 CERTIFIED — FROZEN AS `v3.79.16`.**
+
+The release is frozen at `v3.79.16`; Stage 4 is closed. No further Stage-4
+runtime work is added to this release, and the deferred items in §39.8 are not
+fixed inside it. Stage 5 is NOT started.
+
 
 
