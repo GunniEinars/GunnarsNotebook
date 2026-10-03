@@ -95,4 +95,63 @@ Remediated in commit on branch `fix/telegram-chat-path-truth` (docs/comments/tes
   router is retained as deferred technical debt; runtime claim-verification alignment is
   deferred to Stage 4.
 
-Re-review of the remediation: **pending independent adversarial re-review.**
+## 6. Independent adversarial re-review of the remediation
+
+- **Re-review target:** the `094deda` remediation on `fix/telegram-chat-path-truth`,
+  confirmed against the final certification tree.
+- **Runtime delta since the reviewed production commit `f6cc874`:** verified **ZERO**
+  executable change. The only source-file edits after `f6cc874` are **comment / doc-comment
+  only** (`renderer_bridge.rs`, `rendererToolBridge.ts`, `routedChat.ts`); everything else is
+  documentation plus test retitles and additions.
+- **Final verdict:** **PASS WITH MINOR FINDINGS**
+
+| Field | Result |
+|---|---|
+| Critical findings | **none** |
+| Major findings | **none** |
+| Required remediation | **none** |
+| Release recommendation | **CERTIFY v3.79.15** |
+
+The re-review confirmed:
+
+1. **Runtime remained unchanged.** No production runtime behaviour changed after `f6cc874`.
+   The canonical artifacts correspond to `f6cc874` (see §7 and `ATLAS_RUNTIME_STAGE4_BASELINE.md`).
+2. **Telegram architecture documentation and tests are now truthful.** `CLAUDE.md` /
+   `AGENTS.md` / `GEMINI.md`, `renderer_bridge.rs`, `routedChat.ts` and
+   `rendererToolBridge.ts` describe the real path, and `telegramChatPath.test.ts` pins it:
+   Telegram chat **generation** runs on the Notebook API **local inference backend**;
+   Telegram **action blocks** run through `execute_via_renderer(..., "telegram")` → the one
+   deterministic `toolExecutor`.
+3. **The known Telegram claim-boundary gap remains documented and deferred to Stage 4.**
+   The M-2 gap is a real, pre-existing limitation, now stated rather than hidden.
+4. **Artifact provenance was accepted.** The reviewer accepted the release model: the
+   production binary is built from the unchanged runtime commit `f6cc874`, while the release
+   tag is a docs/tests-only descendant; no rebuild is required to certify documentation-only
+   descendants.
+5. **ZeroClaw / AOG removal remained complete** — no removed surface returned;
+   `zeroclawRemoval.test.ts` and `api_server::security_tests` hold.
+
+---
+
+## 7. Final release record
+
+| # | Step | Commit / reference | Result |
+|---|---|---|---|
+| 1 | ZeroClaw / AOG removal implementation | `f6cc874138278b1867c17036868240eaf2e63654` | production runtime removal |
+| 2 | First independent review | reviewed `de700108..f6cc874` | **REMEDIATION REQUIRED** (docs/tests honesty only; removal code sound) |
+| 3 | Docs/tests honesty remediation | `094deda6dea2030455ab59427280f946f57fa983` | truthful Telegram docs/tests; zero runtime behaviour change |
+| 4 | Independent re-review | this section | **PASS WITH MINOR FINDINGS** |
+| 5 | Certification | final v3.79.15 certification docs commit + annotated tag (recorded in `docs/ATLAS_RUNTIME_STAGE4_BASELINE.md`) | **CERTIFY v3.79.15** |
+
+**Minor findings carried (non-blocking):**
+
+- The dormant renderer chat router (`chat_via_renderer`, `ChatRequest`, `CHAT_TIMEOUT`,
+  `tool_catalog`, `is_ready`, and the dormant `routedChat` bridge) is retained as deferred
+  technical debt; it must **not** be removed yet.
+- The Telegram textual claim-boundary gap (M-2) is a **known pre-existing limitation**, deferred
+  to Stage 4 as a first-class verification/recovery problem (see the Stage-4 baseline note's
+  *CROSS-SURFACE CLAIM-VERIFICATION PARITY* item).
+
+**Release decision:** Telegram runtime behaviour is **UNCHANGED**; runtime claim-verification
+alignment is deferred to Stage 4. In-app chat, the autonomous loop and the Telegram **tool**
+execution path are unaffected by this release.
