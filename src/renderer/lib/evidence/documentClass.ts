@@ -122,18 +122,16 @@ export function classifyDocument(doc: ClassifiableDocument): DocumentClassificat
   else sourceClass = 'unknown';
 
   // ── modality: HOW the rendered text exists ──────────────────────────────
-  let modality: EvidenceModality;
-  if (image) {
-    modality =
-      trustedModality ??
-      (meta.visualAnalysis === 'caption'
-        ? 'visual_observation'
-        : meta.ocr === true
-          ? 'vision_transcription'
-          : 'unknown');
-  } else {
-    modality = trustedModality ?? 'native_text';
-  }
+  // B3 — the modality is the WRITER's stamp. The production ingest writers
+  // (`ingest_worker.rs` and the `knowledge.rs` upload path) write
+  // `metadata.modality` with the modality they actually produced: a native
+  // extraction (`native_text`), an OCR/machine transcription
+  // (`vision_transcription`), or a model visual observation
+  // (`visual_observation`). A document whose modality was NOT stamped fails
+  // CLOSED to `unknown` — it is never silently promoted to `native_text`, and
+  // no fixture-only key (`visualAnalysis`, `ocr`) that no production writer
+  // emits is consulted.
+  const modality: EvidenceModality = trustedModality ?? 'unknown';
 
   // ── evidenceBasis: WHY this source can speak ────────────────────────────
   let evidenceBasis: EvidenceBasis;

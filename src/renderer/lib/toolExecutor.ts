@@ -6496,12 +6496,21 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // The notebook must belong to the gated project — fail closed if it
           // cannot be proved, so the lifecycle gate cannot be aimed at B while
           // the write lands in A's notebook.
+          //
+          // BLOCKER B4: ownership proof is POSITIVE. An empty linked list proves
+          // nothing, so it refuses — the previous `linkedIds.length > 0 && …`
+          // let a zero-linked project be used as a gate for a foreign write.
+          // The document→knowledge-base half is proved by
+          // `classifyStoredDocument`, which reads documents SCOPED to `kbId`
+          // (`knowledgebase:listDocuments`) and refuses a document that is not
+          // in it; there is no path that trusts a model-supplied documentId on
+          // its own.
           try {
             const linked = await tauriAdapter.invoke<any[]>('project_get_linked_knowledge_bases', { id: projectId });
             const linkedIds = (Array.isArray(linked) ? linked : []).map((k: any) =>
               String(k?.id ?? k?.knowledgeBaseId ?? k?.knowledge_base_id ?? '')
             );
-            if (linkedIds.length > 0 && !linkedIds.includes(kbId)) {
+            if (!linkedIds.includes(kbId)) {
               return {
                 content: 'That notebook is not this project\u2019s document library. Nothing was changed.',
                 metadata: { notApplied: true },

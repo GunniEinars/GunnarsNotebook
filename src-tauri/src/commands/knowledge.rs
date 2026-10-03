@@ -1143,7 +1143,16 @@ pub async fn knowledgebase_upload_file(
             ).map_err(|e| format!("Failed to create asset: {}", e))?;
         }
 
-        let doc = KnowledgeBaseDocument {
+        // STAGE 5 (blocker B3) — the modality this upload actually produced.
+        // A native extraction (PDF/DOCX/XLSX/text) is `native_text`; an
+        // image/other-binary placeholder carries NO modality, so the raw image
+        // identity stays `direct_visual_record` until the vision worker stamps
+        // `visual_observation`. The reader fails closed on its absence, so an
+        // unstamped document is never silently treated as native text.
+        let native_extraction = !(needs_ocr
+            && !matches!(extension.as_str(), "pdf" | "doc" | "docx" | "xlsx" | "xls"));
+
+        let mut doc = KnowledgeBaseDocument {
             id: id.clone(),
             knowledge_base_id: kb_id.to_string(),
             name: file_name.clone(),
@@ -1162,6 +1171,12 @@ pub async fn knowledgebase_upload_file(
             created_at: now,
             updated_at: now,
         };
+
+        if native_extraction {
+            if let Some(meta) = doc.metadata.as_mut() {
+                meta["modality"] = serde_json::json!("native_text");
+            }
+        }
 
         conn.execute(
             "INSERT INTO knowledge_base_documents (id, knowledge_base_id, name, content, type, metadata, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",

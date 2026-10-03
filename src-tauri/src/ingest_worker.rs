@@ -488,9 +488,16 @@ async fn process_pdf(app_handle: &AppHandle, job: &IngestJob) -> Result<(), Stri
     store_asset_text(&job.asset_id, &final_text, final_quality, word_count)?;
 
     // Scanned PDFs have the same problem as images: upload leaves a placeholder
-    // on the document, and only the OCR here knows the real text.
-    if final_quality == "ocr" || final_quality == "vl_ocr" {
-        sync_document_content(&job.asset_id, &final_text);
+    // on the document, and only the OCR here knows the real text. STAGE 5 (B3):
+    // stamp the modality this worker actually produced — OCR is a machine
+    // transcription (`vision_transcription`, inferred), native text is observed.
+    let document_modality = match final_quality {
+        "ocr" | "vl_ocr" => Some("vision_transcription"),
+        "native" => Some("native_text"),
+        _ => None,
+    };
+    if let Some(modality) = document_modality {
+        sync_document_content(&job.asset_id, &final_text, modality);
     }
 
     // Step 4: Chunk text
@@ -622,8 +629,10 @@ async fn process_image(app_handle: &AppHandle, job: &IngestJob) -> Result<(), St
     store_asset_text(&job.asset_id, &combined_text, "vl_ocr", word_count)?;
 
     // …and put it on the notebook document, so what the vision model read is
-    // what the user and Atlas actually see.
-    sync_document_content(&job.asset_id, &combined_text);
+    // what the user and Atlas actually see. STAGE 5 (B3): a combined caption +
+    // visible-text bundle is a MODEL visual observation, never the pixels and
+    // never native text.
+    sync_document_content(&job.asset_id, &combined_text, "visual_observation");
 
     // Step 4: Chunk text
     update_job_step(app_handle, job, 75, "Creating chunks")?;
@@ -834,13 +843,22 @@ struct AssetInfo {
 /// the match needs json_extract. Extracted to a const so the SQL is unit-tested
 /// against the real SQLite engine — a silent failure here puts us straight back
 /// to placeholder-only image documents.
+///
+/// STAGE 5 (blocker B3): the SAME statement stamps `metadata.modality` with the
+/// modality this worker actually produced — `visual_observation` for a model
+/// visual caption, `vision_transcription` for OCR, `native_text` for a native
+/// text layer. The reader (`documentClass.ts`) trusts that stamp and fails
+/// closed on its absence; without this, model-authored caption text inherited
+/// `direct_visual_record` certainty and OCR text inherited native-text
+/// certainty.
 const DOCUMENT_CONTENT_SYNC_SQL: &str = r#"UPDATE knowledge_base_documents
    SET content = ?2,
        metadata = json_set(
            COALESCE(metadata, '{}'),
            '$.needsOcr', json('false'),
            '$.processingStatus', 'completed',
-           '$.extractedChars', ?3
+           '$.extractedChars', ?3,
+           '$.modality', ?5
        ),
        updated_at = ?4
    WHERE json_extract(metadata, '$.assetId') = ?1"#;
@@ -933,7 +951,7 @@ async fn resolve_cloud_vision() -> Option<CloudVision> {
 ///
 /// Deliberately non-fatal: a failure here must not fail an otherwise successful
 /// ingest, because the chunks and embeddings are already stored.
-fn sync_document_content(asset_id: &str, text: &str) {
+fn sync_document_content(asset_id: &str, text: &str, modality: &str) {
     if text.trim().is_empty() {
         println!("[IngestWorker] No text to sync back for asset {}", asset_id);
         return;
@@ -952,7 +970,8 @@ fn sync_document_content(asset_id: &str, text: &str) {
             asset_id,
             text,
             text.chars().count() as i64,
-            chrono::Utc::now().timestamp_millis()
+            chrono::Utc::now().timestamp_millis(),
+            modality
         ],
     );
 
@@ -1907,17 +1926,17 @@ mod document_sync_tests {
         let n = conn
             .execute(
                 DOCUMENT_CONTENT_SYNC_SQL,
-                rusqlite::params!["asset-1", "Steypuvinna á 2. hæð. Visible text: Varúð", 42i64, 999i64],
+                rusqlite::params!["asset-1", "Steypuvinna á 2. hæð. Visible text: Varúð", 42i64, 999i64, "visual_observation"],
             )
             .unwrap();
         assert_eq!(n, 1);
 
-        let (content, needs_ocr, status, updated): (String, i64, String, i64) = conn
+        let (content, needs_ocr, status, updated, modality): (String, i64, String, i64, String) = conn
             .query_row(
-                "SELECT content, json_extract(metadata,'$.needsOcr'), json_extract(metadata,'$.processingStatus'), updated_at
+                "SELECT content, json_extract(metadata,'$.needsOcr'), json_extract(metadata,'$.processingStatus'), updated_at, json_extract(metadata,'$.modality')
                  FROM knowledge_base_documents WHERE id = 'doc-1'",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .unwrap();
 
@@ -1925,6 +1944,40 @@ mod document_sync_tests {
         assert_eq!(needs_ocr, 0, "needsOcr must be cleared so the UI stops showing it as pending");
         assert_eq!(status, "completed");
         assert_eq!(updated, 999);
+        assert_eq!(
+            modality, "visual_observation",
+            "B3: a model visual caption must be stamped visual_observation, never inherited as the pixels"
+        );
+    }
+
+    /// B3 — the writer stamps the modality it ACTUALLY produced, and the stamp
+    /// is the reader's whole contract. Non-vacuity: this fails against the
+    /// pre-remediation SQL, which stamped no modality at all.
+    #[test]
+    fn stamps_the_modality_the_worker_produced() {
+        for (modality, expected) in [
+            ("visual_observation", "visual_observation"),
+            ("vision_transcription", "vision_transcription"),
+            ("native_text", "native_text"),
+        ] {
+            let conn = setup();
+            // An upload that already stamped native_text must be OVERWRITTEN by
+            // the OCR/vision pass that produced the real text.
+            insert(&conn, "doc-1", r#"{"assetId":"asset-1","modality":"native_text"}"#);
+            conn.execute(
+                DOCUMENT_CONTENT_SYNC_SQL,
+                rusqlite::params!["asset-1", "text", 4i64, 2i64, modality],
+            )
+            .unwrap();
+            let stamped: String = conn
+                .query_row(
+                    "SELECT json_extract(metadata,'$.modality') FROM knowledge_base_documents WHERE id = 'doc-1'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(stamped, expected);
+        }
     }
 
     /// The assetId is preserved — losing it would orphan the document from its asset.
@@ -1934,7 +1987,7 @@ mod document_sync_tests {
         insert(&conn, "doc-1", r#"{"assetId":"asset-1","originalPath":"C:/x/site.jpg"}"#);
         conn.execute(
             DOCUMENT_CONTENT_SYNC_SQL,
-            rusqlite::params!["asset-1", "text", 4i64, 2i64],
+            rusqlite::params!["asset-1", "text", 4i64, 2i64, "native_text"],
         )
         .unwrap();
 
@@ -1959,7 +2012,7 @@ mod document_sync_tests {
         let n = conn
             .execute(
                 DOCUMENT_CONTENT_SYNC_SQL,
-                rusqlite::params!["asset-999", "text", 4i64, 2i64],
+                rusqlite::params!["asset-999", "text", 4i64, 2i64, "native_text"],
             )
             .unwrap();
         assert_eq!(n, 0);
@@ -1977,7 +2030,7 @@ mod document_sync_tests {
         let n = conn
             .execute(
                 DOCUMENT_CONTENT_SYNC_SQL,
-                rusqlite::params!["asset-1", "text", 4i64, 2i64],
+                rusqlite::params!["asset-1", "text", 4i64, 2i64, "native_text"],
             )
             .unwrap();
         assert_eq!(n, 0);

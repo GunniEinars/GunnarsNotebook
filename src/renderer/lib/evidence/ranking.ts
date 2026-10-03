@@ -39,6 +39,7 @@ import { buildTextMatcher, matchedTokens, matchedTokenKinds, contentTokens } fro
 import type { TextMatcher } from '../communications/candidateRanking';
 import { profileOf, orderedTypes } from './profiles';
 import type {
+  Currentness,
   EvidenceCandidate,
   EvidenceProfile,
   EvidenceProfileId,
@@ -82,6 +83,25 @@ export const EVIDENCE_WEIGHTS = {
   /** `weekly_report` extra for a row changed inside the change window. */
   changeWindowBonus: 30,
 } as const;
+
+/**
+ * STAGE 5 / B1 — a bounded CURRENTNESS preference for the final tie-break.
+ *
+ * Currentness is deliberately NOT a score: it never overrides an explicit
+ * target or a materially higher-relevance row. It only decides between
+ * otherwise equal candidates of the same type, so a known-current source
+ * cannot lose its place to a superseded one merely because the superseded id
+ * sorts first (`unknown` sits between them; unknown never means current).
+ */
+const CURRENTNESS_PREFERENCE: Record<Currentness, number> = {
+  current: 0,
+  unknown: 1,
+  superseded: 2,
+};
+
+function currentnessPreference(candidate: RankedEvidence): number {
+  return candidate.currentness ? CURRENTNESS_PREFERENCE[candidate.currentness] ?? 1 : 1;
+}
 
 function isDistinctiveFactory(candidates: EvidenceCandidate[]) {
   // Document frequency over THIS project's candidate set — computed fresh, no
@@ -316,6 +336,13 @@ export function rankEvidence(
     const at = typeRank(a.sourceType);
     const bt = typeRank(b.sourceType);
     if (at !== bt) return at - bt;
+    // STAGE 5 / B1 — among otherwise equal candidates of the same type, a
+    // known-current source must not be displaced by a superseded equivalent
+    // purely because its id sorts later. Bounded: this runs only after score,
+    // explicitness and type have all tied.
+    const ac = currentnessPreference(a);
+    const bc = currentnessPreference(b);
+    if (ac !== bc) return ac - bc;
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
 
