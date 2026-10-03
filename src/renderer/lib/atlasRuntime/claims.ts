@@ -586,20 +586,44 @@ export function neutraliseQuotedNames(sentence: string): string {
  * "No document has been created yet" — were corrected as fabricated changes,
  * which tells the user the assistant lied when it said the opposite.
  *
- * Scoped to the CLAUSE the verb is in: "Ég gat ekki fundið RFI-031 svo ég
- * stofnaði nýja" still claims a creation, and so does "Ég lokaði RFI-031 en
- * breytti ekki svarinu" (the negator comes after the claimed verb).
+ * Scoped to the CLAUSE the verb is in, on BOTH sides (see `isNegatedAt`):
+ * "Ég gat ekki fundið RFI-031 svo ég stofnaði nýja" still claims a creation,
+ * and so does "Ég lokaði RFI-031 en breytti ekki svarinu" — the negator there
+ * belongs to the second clause and does not reach back to `lokaði`.
  */
 const NEGATOR =
   /(?<!\p{L})(?:ekki|ekkert|ekkerts|engin|enginn|engu|engar|engir|enga|engan|einskis|hvorki|aldrei|not|no|never|nothing|none|nobody|neither|nor)(?!\p{L})|\p{L}n['’]t(?!\p{L})/iu;
 const CLAUSE_BOUNDARY =
   /[,;:—–]|(?<!\p{L})(?:og|en|svo|því|síðan|þannig|þar\s+sem|and|but|so|then|because|since|while)(?!\p{L})/giu;
 
-function isNegatedAt(sentence: string, index: number): boolean {
+/**
+ * Is the verb at `index` negated WITHIN ITS OWN CLAUSE?
+ *
+ * The clause is inspected on BOTH sides of the match. A backwards-only check
+ * missed the ordinary Icelandic construction, which places `ekki` AFTER the
+ * finite verb — "Ég uppfærði þetta ekki.", "Ég lokaði henni ekki." — and read
+ * those honest sentences as positive completion claims (the M1 defect found by
+ * the Stage-4 adversarial review). English has the same shape ("I updated it,
+ * but I didn't close it.").
+ *
+ * Each side is bounded by the same clause/sentence boundaries, so a negator in
+ * a LATER, unrelated clause cannot negate an earlier statement: in
+ * "Ég uppfærði áhættuna, en lokaði henni ekki." the update is positive and only
+ * the close is negated, because the comma separates the two clauses. `length`
+ * is the matched span, so the forward scan starts AFTER the verb rather than
+ * re-reading the boundary word a conjunction match begins with.
+ */
+function isNegatedAt(sentence: string, index: number, length = 0): boolean {
   const before = sentence.slice(0, index);
   let start = 0;
   for (const m of before.matchAll(CLAUSE_BOUNDARY)) start = (m.index ?? 0) + m[0].length;
-  return NEGATOR.test(before.slice(start));
+  if (NEGATOR.test(before.slice(start))) return true;
+
+  const after = sentence.slice(index + length);
+  for (const m of after.matchAll(CLAUSE_BOUNDARY)) {
+    return NEGATOR.test(after.slice(0, m.index ?? after.length));
+  }
+  return NEGATOR.test(after);
 }
 
 /** The first match of the pattern in the sentence that is not negated in its clause. */
@@ -611,7 +635,7 @@ function firstAsserted(
   const global = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g');
   for (const m of sentence.matchAll(global)) {
     if (m.index === undefined) continue;
-    if (isNegatedAt(sentence, m.index)) continue;
+    if (isNegatedAt(sentence, m.index, m[0].length)) continue;
     if (!accept(m)) continue;
     return m;
   }

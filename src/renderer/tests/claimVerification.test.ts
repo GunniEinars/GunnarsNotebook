@@ -8,8 +8,12 @@
  *     NO VERIFIED APPLICATION RESULT  =  NO VERIFIED EXECUTION CLAIM
  */
 import { describe, it, expect } from 'vitest';
-import { claimCorrection, correctionNotesFor } from '../lib/atlasRuntime/claimVerification';
+import {
+  claimCorrection,
+  correctionNotesFor,
+} from '../lib/atlasRuntime/claimVerification';
 import { checkTurnClaim } from '../lib/atlasRuntime/claimCheck';
+import { detectChangeClaims } from '../lib/atlasRuntime/claims';
 import { classifyTurn } from '../lib/atlasRuntime/intent';
 
 const ASK = 'Lokaðu RFI — Ítrekun: Breytingar á samningi - JAR og BUR';
@@ -149,5 +153,82 @@ describe('the verifier never executes or authorises', () => {
       expect(verdict.announcedOnly).toBe(direct.announcedOnly);
       expect(verdict.unattempted).toBe(direct.unattempted);
     }
+  });
+});
+
+/**
+ * M1 remediation — Icelandic post-verbal negation.
+ *
+ * The Stage-4 adversarial review found `isNegatedAt` only looked at the text
+ * BEFORE the matched verb. Icelandic places `ekki` AFTER the finite verb far
+ * more often than before it, so honest sentences were read as positive
+ * completion claims. The clause is now inspected on both sides, bounded on each
+ * side so a negator in a later, unrelated clause cannot reach back.
+ *
+ * Every case below runs through the SAME `detectChangeClaims` the one shared
+ * verifier uses — there is no surface-specific negation patch.
+ */
+describe('M1 — Icelandic post-verbal negation is not a positive claim', () => {
+  const actions = (text: string) => detectChangeClaims(text).map((c) => c.action);
+
+  it.each([
+    'Ég uppfærði þetta ekki.',
+    'Ég lokaði henni ekki.',
+    'Ég stofnaði ekki RFI.',
+    'Ég breytti þessu ekki.',
+    'Áhættan var ekki uppfærð.',
+    'Ég hef ekki uppfært þetta.',
+    'Ég uppfærði þetta ekki vegna þess að upplýsingar vantaði.',
+  ])('produces no positive mutation claim: %s', (text) => {
+    expect(actions(text)).toEqual([]);
+  });
+
+  it('scopes the negation to its clause: update positive, close negated', () => {
+    const a = actions('Ég uppfærði áhættuna, en lokaði henni ekki.');
+    expect(a).toContain('updated');
+    expect(a).not.toContain('closed');
+  });
+
+  it('scopes the negation to its clause: update negated, create positive', () => {
+    const a = actions('Ég uppfærði ekki áhættuna, en ég stofnaði RFI.');
+    expect(a).not.toContain('updated');
+    expect(a).toContain('created');
+  });
+
+  it('does not let a negation in a later clause hide an earlier claim', () => {
+    // The pre-existing guard the fix must not regress (3.69.1 defect).
+    const a = actions('Ég lokaði RFI-031 en breytti ekki svarinu.');
+    expect(a).toContain('closed');
+  });
+});
+
+describe('M1 — English negation regression', () => {
+  const actions = (text: string) => detectChangeClaims(text).map((c) => c.action);
+
+  it.each(["I did not update it.", "I haven't updated it.", "I couldn't update it."])(
+    'produces no positive claim: %s',
+    (text) => {
+      expect(actions(text)).toEqual([]);
+    }
+  );
+
+  it("keeps the positive half and negates the second clause: I updated it, but I didn't close it.", () => {
+    const a = actions("I updated it, but I didn't close it.");
+    expect(a).toContain('updated');
+    expect(a).not.toContain('closed');
+  });
+});
+
+describe('M1 — the shared verifier uses the corrected detector', () => {
+  it('a post-verbally negated Icelandic answer earns no fabrication correction', () => {
+    const { verdict, correction } = claimCorrection({
+      intent: classifyTurn('Uppfærðu þessa áhættu.'),
+      modelText: 'Ég uppfærði þetta ekki.',
+      appliedTools: [],
+      executedTools: [],
+      userMessage: 'Uppfærðu þessa áhættu.',
+    });
+    expect(verdict.fabricated).toBe(false);
+    expect(correction).not.toMatch(/Leiðrétting/);
   });
 });
