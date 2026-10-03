@@ -360,6 +360,93 @@ describe('Stage 4 remediation — target-scoped evidence through the bridge', ()
   });
 });
 
+/**
+ * Stage 4 — CROSS-PROJECT CLAIM SCOPE through the ACTUAL serialized bridge
+ * request.
+ *
+ * The confirmed blocker: a visible reference is not a project. These drive the
+ * REAL `handleClaimVerify` (the function the Rust `atlas:claim-verify-request`
+ * event reaches) with the `claimScope` the transport now carries, so the wire
+ * shape and the verifier are proven together.
+ */
+describe('Stage 4 — cross-project claim scope through the bridge', () => {
+  const rfiEvidence = (projectId: string, id: string) => ({
+    tool: 'update_rfi',
+    applied: true,
+    refs: ['RFI-01'],
+    effects: { status: 'closed' },
+    outcome: {
+      status: 'success',
+      code: 'OK',
+      operation: 'update_rfi',
+      target: { kind: 'rfi', id, projectId },
+    },
+  });
+
+  it('1 — same reference, cross project → corrected', async () => {
+    const r = await verifyClaim({
+      modelText: 'Ég lokaði RFI-01.',
+      userMessage: 'Lokaðu RFI-01.',
+      claimScope: { projectId: 'project-a' },
+      executed: [rfiEvidence('project-b', 'rfi-b-project-b')],
+    });
+    expect(r.verdict).toBe('fabricated');
+    // A write DID apply (in the other project), so the honest correction is
+    // "that was not performed", never "nothing was changed".
+    expect(r.correction).toMatch(/EKKI framkvæmd|was NOT performed/);
+  });
+
+  it('2 — same reference, same project → accepted', async () => {
+    const r = await verifyClaim({
+      modelText: 'Ég lokaði RFI-01.',
+      userMessage: 'Lokaðu RFI-01.',
+      claimScope: { projectId: 'project-a' },
+      executed: [rfiEvidence('project-a', 'rfi-a-project-a')],
+    });
+    expect(r.verdict).toBe('ok');
+    expect(r.correction).toBe('');
+  });
+
+  it('3 — canonical target mismatch, same visible ref → corrected', async () => {
+    const r = await verifyClaim({
+      modelText: 'Ég lokaði RFI-01.',
+      userMessage: 'Lokaðu RFI-01.',
+      claimScope: { projectId: 'project-a', targetId: 'A-ID' },
+      executed: [
+        {
+          ...rfiEvidence('project-a', 'B-ID'),
+        },
+      ],
+    });
+    expect(r.verdict).toBe('fabricated');
+  });
+
+  it('4 — missing trusted scope + identified ref-only evidence → conservative correction', async () => {
+    const r = await verifyClaim({
+      modelText: 'Ég lokaði RFI-01.',
+      userMessage: 'Lokaðu RFI-01.',
+      executed: [rfiEvidence('project-b', 'rfi-b-project-b')],
+    });
+    expect(r.verdict).toBe('fabricated');
+    // A write applied somewhere, so the correction is the "not what you said"
+    // wording rather than a false "nothing was changed".
+    expect(r.correction).toMatch(/EKKI framkvæmd|was NOT performed/);
+  });
+
+  it('5 — no scope is forwarded as undefined, never invented by the bridge', async () => {
+    // A claim which the identity-less evidence cannot clear must still be
+    // corrected — proves the bridge does not substitute the EVIDENCE project
+    // as a claim scope (which would re-open the hole).
+    const r = await verifyClaim({
+      modelText: 'I updated RFI-01.',
+      userMessage: 'Update RFI-01.',
+      claimScope: null,
+      executed: [rfiEvidence('project-b', 'rfi-b-project-b')],
+    });
+    expect(r.verdict).toBe('fabricated');
+  });
+});
+
 describe('the renderer chat bridge is dormant on the Telegram surface', () => {
   it('Telegram does not depend on chat_via_renderer', () => {
     // Global structural check, not just the handler slice: no live caller of the

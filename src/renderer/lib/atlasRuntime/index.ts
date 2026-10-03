@@ -67,7 +67,7 @@ export {
   isWriteTool,
   writeFamilyOf,
 } from './claimCheck';
-export type { ClaimVerdict, ClaimCheckInput, AppliedWriteRecord, AttachmentReadRecord, ClaimWriteFamily } from './claimCheck';
+export type { ClaimVerdict, ClaimCheckInput, AppliedWriteRecord, AttachmentReadRecord, ClaimWriteFamily, ClaimScope } from './claimCheck';
 
 // Stage 4 — THE one claim verifier every surface calls. `claimCheck` owns the
 // rule and the wording; this owns the verdict-to-correction mapping so the
@@ -106,6 +106,15 @@ export type { ResolvedEntity, ResolvedProject, ProjectScopeState } from './entit
 // path and the bridge use.
 export { claimRefsFromArgs, claimEffectsFromArgs, buildClaimEvidence } from './claimEvidence';
 export type { ClaimExecutionEvidence, ClaimOperationEffects } from './claimEvidence';
+
+// Stage 4 (cross-project remediation) — the application-owned claim scope. A
+// bounded snapshot of project/target identity the app ALREADY knows for the
+// turn (active project, Stage-2 grounded object, Stage-2 resolved entities);
+// never inferred from prose, a visible reference or a tool argument. The
+// verifier compares it against the evidence so a write in one project can never
+// clear a claim about a row in another.
+export { buildClaimScope } from './claimScope';
+export type { ClaimScopeInput } from './claimScope';
 
 // 3.69.0 — the universal claim taxonomy (dialect: answer-centred, not turn-centred).
 export { detectChangeClaims, detectImminentIntent, detectAffirmedQuestionClaims, splitSentences } from './claims';

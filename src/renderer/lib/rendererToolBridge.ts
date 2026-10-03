@@ -31,6 +31,7 @@ import { routedChat } from './routedChat';
 import { appError, appWarn } from '../store/useLogStore';
 import { outcomeFromToolResult, type ExecutionOutcome } from './atlasRuntime/executionOutcome';
 import { claimCorrection } from './atlasRuntime/claimVerification';
+import type { ClaimScope } from './atlasRuntime/claimCheck';
 import { buildClaimEvidence } from './atlasRuntime/claimEvidence';
 import { classifyTurn, routeCapability } from './atlasRuntime';
 import { claimWriteFamilyFor } from './atlasRuntime/documentWriteTurn';
@@ -63,6 +64,15 @@ interface ClaimVerifyRequest {
   /** The user's message, so the turn's intent and family can be derived. */
   userMessage: string;
   source: string;
+  /**
+   * Stage 4 cross-project remediation — the application-owned CLAIM scope: the
+   * project / canonical target the app already knows for this turn, supplied by
+   * the caller. Rust transports it verbatim and never derives it from user text;
+   * the renderer's ONE verifier compares it against the executed evidence so a
+   * same-reference write in another project cannot clear the claim. Absent means
+   * "no trusted scope", which fails closed.
+   */
+  claimScope?: ClaimScope | null;
   /**
    * EVERY action the turn executed, with the structured evidence that preserves
    * canonical execution identity: the app-owned `outcome` (target id/kind/
@@ -205,6 +215,9 @@ async function handleClaimVerify(req: ClaimVerifyRequest): Promise<void> {
         executedTools,
         appliedWrites,
         executedEvidence: evidenceRecords,
+        // The CLAIM side of the identity comparison, transported from the
+        // caller. The verifier NEVER resolves it; it only compares it.
+        claimScope: req.claimScope ?? undefined,
         toolRefusalReported,
         userMessage: req.userMessage,
       },

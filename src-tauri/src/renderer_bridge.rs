@@ -259,6 +259,14 @@ struct ClaimVerifyRequest {
     #[serde(rename = "userMessage")]
     user_message: String,
     source: String,
+    /// Stage 4 cross-project remediation — the application-owned CLAIM scope the
+    /// caller supplies (project id / canonical target id / kind). Rust transports
+    /// it VERBATIM and never derives it from user text or tool arguments. Opaque
+    /// JSON here; its semantics live in `atlasRuntime/claimScope.ts` and the
+    /// comparison in `claimCheck.ts`. Null means "no trusted scope", which the
+    /// verifier treats as fail-closed for a target-scoped claim.
+    #[serde(rename = "claimScope")]
+    claim_scope: serde_json::Value,
     executed: Vec<ClaimActionEvidence>,
 }
 
@@ -411,6 +419,7 @@ pub async fn verify_execution_claim(
     trusted_text: &str,
     user_message: &str,
     source: &str,
+    claim_scope: Option<serde_json::Value>,
     executed: Vec<ClaimActionEvidence>,
 ) -> ClaimVerification {
     if claim_verification_disabled() {
@@ -449,6 +458,7 @@ pub async fn verify_execution_claim(
         trusted_text: trusted_text.to_string(),
         user_message: user_message.to_string(),
         source: source.to_string(),
+        claim_scope: claim_scope.unwrap_or(serde_json::Value::Null),
         executed,
     };
 
@@ -730,5 +740,46 @@ mod tests {
         assert_eq!(ev.tool, "update_task");
         assert!(!ev.applied);
         assert!(ev.outcome.is_null());
+    }
+
+    // ── Stage 4 cross-project remediation: the CLAIM scope rides the wire ────
+
+    #[test]
+    fn a_claim_verify_request_serializes_the_caller_claim_scope_verbatim() {
+        // The renderer's ONE verifier needs the application-owned CLAIM scope to
+        // compare against the evidence. Rust carries it verbatim and derives
+        // nothing from user text; a null scope means "no trusted scope", which
+        // the verifier treats as fail-closed for a target-scoped claim.
+        let payload = ClaimVerifyRequest {
+            request_id: "cv-scope".into(),
+            model_text: "Ég lokaði RFI-01.".into(),
+            trusted_text: String::new(),
+            user_message: "Lokaðu RFI-01.".into(),
+            source: "telegram".into(),
+            claim_scope: serde_json::json!({
+                "projectId": "project-a",
+                "targetKind": "rfi"
+            }),
+            executed: Vec::new(),
+        };
+        let value = serde_json::to_value(&payload).unwrap();
+        assert_eq!(value["claimScope"]["projectId"], "project-a");
+        assert_eq!(value["claimScope"]["targetKind"], "rfi");
+        assert!(value.get("executed").is_some());
+    }
+
+    #[test]
+    fn an_absent_claim_scope_serializes_as_null_not_omitted() {
+        let payload = ClaimVerifyRequest {
+            request_id: "cv-none".into(),
+            model_text: "x".into(),
+            trusted_text: String::new(),
+            user_message: "y".into(),
+            source: "telegram".into(),
+            claim_scope: serde_json::Value::Null,
+            executed: Vec::new(),
+        };
+        let value = serde_json::to_value(&payload).unwrap();
+        assert!(value["claimScope"].is_null());
     }
 }

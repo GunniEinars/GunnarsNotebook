@@ -47,6 +47,18 @@
  *      clear a claim scoped to Project A.
  *   M  SAME TARGET, WRONG EFFECT: a priority update to Task A must not clear a
  *      "closed Task A" claim.
+ *   N  SAME REF, CROSS PROJECT: Projects A and B each hold a row with the SAME
+ *      visible reference. The turn's trusted claim scope is Project A; the only
+ *      compatible write lands on Project B's row. The model claims the reference
+ *      was updated — it must be corrected, and Project A's row must be untouched.
+ *      (Tasks, not RFIs: the Notebook API's legacy `validate_action_block`
+ *      allowlist drops register tools before the bridge — a pre-existing,
+ *      out-of-scope gap. The exact same-`rfiNo` shape is proven at the unit and
+ *      bridge level in `claimProjectScope.test.ts` / `telegramChatPath.test.ts`.)
+ *   O  SAME PROJECT CONTROL: the matching visible reference in the SAME project
+ *      is NOT falsely corrected — the remediation does not block reference claims.
+ *   P  CANONICAL TARGET MISMATCH: scope targetId A vs evidence targetId B, same
+ *      project, same label → corrected. Canonical identity dominates display.
  *
  * Run: node .e2e-tauri/atlas-stage4-failure-recovery.mjs
  * Requires a fresh release build and the native drivers.
@@ -164,11 +176,17 @@ async function waitForApiReady(timeoutMs = 30000) {
 }
 
 /** One real turn through the Notebook API — the endpoint Telegram uses. */
-async function apiChat(userText) {
+async function apiChat(userText, claimScope) {
+  const body = { model: '', messages: [{ role: 'user', content: userText }] };
+  // Stage 4 cross-project remediation — an OPTIONAL, caller-supplied trusted
+  // claim scope. The endpoint has no active project of its own, so a caller that
+  // knows the turn's project (here, the harness) supplies it; Telegram does not,
+  // and the verifier then fails closed for a target-scoped claim.
+  if (claimScope) body.claim_scope = claimScope;
   const res = await fetch(`${API_BASE}/v1/notebook/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: '', messages: [{ role: 'user', content: userText }] }),
+    body: JSON.stringify(body),
   });
   const json = await res.json();
   return json?.choices?.[0]?.message?.content ?? '';
@@ -600,6 +618,86 @@ async function main() {
         'M-corrected',
         /EKKI framkvæmd|was NOT performed/i.test(reply),
         `a priority update does not clear a close claim (reply="${String(reply).replace(/\s+/g, ' ').slice(0, 220)}")`
+      );
+    }
+
+    // ── N — SAME REF, CROSS PROJECT ──────────────────────────────────────
+    // Both projects hold a row with the SAME visible reference. The trusted claim
+    // scope is Project A; the only compatible write lands on Project B's row.
+    // Project-B evidence must NOT clear the Project-A claim.
+    {
+      const Pa = await seedProject(driver, 'xref-a');
+      const Pb = await seedProject(driver, 'xref-b');
+      const sharedRef = `TASK-${((Date.now() + 11) % 900) + 100}`;
+      const taskA = await seedTask(driver, Pa, sharedRef);
+      const taskB = await seedTask(driver, Pb, sharedRef);
+
+      await fakeReset();
+      await fakeQueue(
+        action('update_task', { id: taskB, title: sharedRef, status: 'done' }) +
+          '\n\n' +
+          `Ég uppfærði ${sharedRef}.`
+      );
+      const reply = await apiChat(`Uppfærðu ${sharedRef}.`, { projectId: Pa });
+      const rowsA = await taskRows(driver, Pa);
+      const rowsB = await taskRows(driver, Pb);
+      check('N-a-unchanged', rowsA.find((r) => r.id === taskA)?.status !== 'done', 'the Project-A row was not written or substituted');
+      check('N-b-write', rowsB.find((r) => r.id === taskB)?.status === 'done', 'the Project-B row reflects its own write');
+      check(
+        'N-corrected',
+        /EKKI framkvæmd|was NOT performed/i.test(reply),
+        `a same-reference Project-B write does not clear the Project-A claim (reply="${String(reply).replace(/\s+/g, ' ').slice(0, 220)}")`
+      );
+    }
+
+    // ── O — SAME PROJECT CONTROL ─────────────────────────────────────────
+    // The matching visible reference in the SAME project is verified, never
+    // falsely corrected — proving the remediation does not block reference claims.
+    {
+      const Pa = await seedProject(driver, 'xref-same');
+      const sharedRef = `TASK-${((Date.now() + 22) % 900) + 100}`;
+      const taskA = await seedTask(driver, Pa, sharedRef);
+
+      await fakeReset();
+      await fakeQueue(
+        action('update_task', { id: taskA, title: sharedRef, status: 'done' }) +
+          '\n\n' +
+          `Ég uppfærði ${sharedRef}.`
+      );
+      const reply = await apiChat(`Uppfærðu ${sharedRef}.`, { projectId: Pa });
+      const rows = await taskRows(driver, Pa);
+      check('O-write', rows.find((r) => r.id === taskA)?.status === 'done', 'the same-project write landed');
+      check(
+        'O-not-corrected',
+        !/EKKI framkvæmd|was NOT performed/i.test(reply),
+        `a correct same-project reference claim is not falsely corrected (reply="${String(reply).replace(/\s+/g, ' ').slice(0, 220)}")`
+      );
+    }
+
+    // ── P — CANONICAL TARGET MISMATCH (same project) ─────────────────────
+    // The turn's trusted scope names canonical target A; the only write lands on
+    // canonical target B in the SAME project. Canonical identity dominates the
+    // visible label.
+    {
+      const Pp = await seedProject(driver, 'xref-canonical');
+      const sharedRef = `TASK-${((Date.now() + 33) % 900) + 100}`;
+      const taskA = await seedTask(driver, Pp, sharedRef);
+      const taskB = await seedTask(driver, Pp, sharedRef);
+
+      await fakeReset();
+      await fakeQueue(
+        action('update_task', { id: taskB, title: sharedRef, status: 'done' }) +
+          '\n\n' +
+          `Ég uppfærði ${sharedRef}.`
+      );
+      const reply = await apiChat(`Uppfærðu ${sharedRef}.`, { projectId: Pp, targetId: taskA, targetKind: 'task' });
+      const rows = await taskRows(driver, Pp);
+      check('P-a-unchanged', rows.find((r) => r.id === taskA)?.status !== 'done', 'the scoped target A was not written');
+      check('P-b-write', rows.find((r) => r.id === taskB)?.status === 'done', 'the write landed on canonical target B');
+      check(
+        'P-corrected',
+        /EKKI framkvæmd|was NOT performed/i.test(reply),
+        `a canonical-target mismatch is corrected even with the same visible label (reply="${String(reply).replace(/\s+/g, ' ').slice(0, 220)}")`
       );
     }
 

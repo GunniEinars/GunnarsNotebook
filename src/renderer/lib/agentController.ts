@@ -85,6 +85,12 @@ import {
   claimRefsFromArgs,
   claimEffectsFromArgs,
   outcomeFromToolResult,
+  // Stage 4 cross-project remediation — the application-owned claim scope. It is
+  // built from context the app ALREADY resolved (the active project, the Stage-2
+  // grounded object, the Stage-2 resolved entities) and compared against the
+  // execution evidence so a same-reference write in another project cannot clear
+  // a claim about a row in this one.
+  buildClaimScope,
   // Stage 2 — the normalized per-turn current-object context and its deixis
   // resolver. CONTEXT, never authority.
   buildTurnContext,
@@ -3679,6 +3685,17 @@ User's original request: "${message}"`;
       executedTools: executedToolCalls.map((t) => t.name),
       appliedWrites,
       executedEvidence,
+      // Stage 4 cross-project remediation — the CLAIM side of the identity
+      // comparison, from application-owned context only. A target-scoped claim
+      // whose evidence lies in another project (or whose project the app cannot
+      // pin) is refused rather than cleared by a matching visible reference.
+      claimScope: buildClaimScope({
+        activeProjectId: effectiveProjectId,
+        namedProject,
+        resolvedTargets,
+        turnContext,
+        intent: turnIntent,
+      }),
       conversationWrites,
       attachmentReads,
       toolRefusalReported,

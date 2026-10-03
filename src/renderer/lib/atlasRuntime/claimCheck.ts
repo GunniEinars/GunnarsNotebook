@@ -91,7 +91,7 @@
 import { classifyTurn, extractReferences, isPastActionQuestion, REGISTERS, type TurnIntent } from './intent';
 import { isWriteOperationName } from '../writePredicate';
 import { toolGroupKey } from '../toolCatalog';
-import type { ExecutionOutcome } from './executionOutcome';
+import { targetKindOf, type ExecutionOutcome } from './executionOutcome';
 import type { ClaimOperationEffects } from './claimEvidence';
 import {
   detectAffirmedQuestionClaims,
@@ -187,6 +187,37 @@ export interface AppliedWriteRecord {
 }
 
 /**
+ * Stage 4 (cross-project remediation) — the application-owned scope of THIS turn.
+ *
+ * A claim is verified only against evidence about the same canonical row **in
+ * the same project**. `AppliedWriteRecord.outcome.target` supplies the EVIDENCE
+ * side of that comparison; this supplies the CLAIM side, and it must be built
+ * from application-owned context — the active project, the Stage-2 grounded
+ * object, the Stage-2 resolved entities — and NEVER from model prose, a visible
+ * reference number, `intent.references`, a title, or a tool argument alone.
+ *
+ * A visible reference is not a project: two live projects routinely both hold an
+ * `RFI-01`, so `refsAgree` alone can never establish correspondence.
+ *
+ * Absent — or present but missing the identity needed to compare — means the
+ * verifier has no trusted way to tie a reference-bearing claim to a row, and a
+ * TARGET-SCOPED claim is therefore NOT verified. That is the required
+ * conservative fallback: a false negative is safe, a cross-project false
+ * certainty is not.
+ */
+export interface ClaimScope {
+  /** The project the app believes the turn is about. */
+  projectId?: string;
+  /** The canonical row the app resolved for the turn, when exactly one did. */
+  targetId?: string;
+  /** The kind of that row (a `TurnEntityKind`, e.g. `rfi`, `risk`). */
+  targetKind?: string;
+  /** The references the app resolved, for the transport/diagnostic only —
+   *  never authoritative; correspondence is decided by project/target id. */
+  refs?: string[];
+}
+
+/**
  * One attachment read the turn executed, with its extraction status.
  *
  * STRUCTURED evidence, straight from the `read_attachment` result metadata
@@ -263,6 +294,14 @@ export interface ClaimCheckInput {
    * see the write that failed on Row A while Row B succeeded.
    */
   executedEvidence?: AppliedWriteRecord[];
+  /**
+   * Stage 4 (cross-project remediation) — the application-owned claim scope for
+   * this turn. See `ClaimScope`. When omitted the verifier has no trusted
+   * project/target to compare against, so a reference-bearing claim is only
+   * cleared by exact canonical-id correspondence or by identity-less legacy
+   * evidence — never by a bare visible-reference match.
+   */
+  claimScope?: ClaimScope;
   /**
    * Attachment reads this turn executed, with their extraction status — the
    * evidence for a read claim ("I read the PDF"). Omitted/empty means no
@@ -405,6 +444,8 @@ interface EvidenceRecord extends AppliedWriteRecord {
   targetId?: string;
   /** The project the target belongs to, when the app knew it. */
   projectId?: string;
+  /** The canonical target KIND (e.g. `rfi`, `risk`), when the app knew it. */
+  kind?: string;
 }
 
 /**
@@ -474,10 +515,79 @@ function sameTargetIdentity(a: EvidenceRecord, b: EvidenceRecord): boolean {
   return ar.length > 0 && br.length > 0 && ar.some((x) => br.includes(x));
 }
 
+/** Does the evidence carry any application-owned canonical identity at all? */
+function recordHasCanonicalIdentity(record: EvidenceRecord): boolean {
+  return !!record.targetId || !!record.projectId;
+}
+
+/** Lower-case, separator-free form of a canonical kind, for comparison. */
+function normaliseKind(kind: string | undefined): string {
+  return String(kind ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * Kinds that are different spellings of one register. `targetKindOf` yields
+ * `change_order` while `REGISTER_KINDS` yields `changeOrder`; a coordination
+ * target is `coordination` from the register but `coordination_interface` /
+ * `coordination_milestone` from the tool name. An alias mismatch would refuse a
+ * legitimate write, so they collapse here rather than in the matcher.
+ */
+const KIND_ALIASES: Record<string, string> = {
+  changeorder: 'changeorder',
+  coordinationinterface: 'coordination',
+  coordinationmilestone: 'coordination',
+};
+
+function canonKind(kind: string | undefined): string {
+  const n = normaliseKind(kind);
+  return KIND_ALIASES[n] ?? n;
+}
+
+type ScopeVerdict = 'match' | 'mismatch' | 'undetermined';
+
+/**
+ * Compare the application-owned CLAIM scope with ONE evidence record.
+ *
+ * PRECEDENCE (the release contract):
+ *   1. PROJECT       — a trusted project on both sides that differs is a hard NO.
+ *   2. CANONICAL TARGET — a trusted target id on both sides that differs is a
+ *      hard NO. Canonical identity outranks display identity, so a visible
+ *      reference can never be used once these two disagree.
+ *   3. ENTITY KIND   — both sides known and incompatible is a hard NO.
+ *
+ * Otherwise: `match` when a trusted identity on BOTH sides agrees (so a display
+ * reference may support it), `undetermined` when one side lacks the identity
+ * (so a display reference may NOT — that is the cross-project hole).
+ */
+function scopeVerdict(
+  scope: ClaimScope | undefined,
+  record: EvidenceRecord,
+  opts: { ignoreTarget?: boolean } = {}
+): ScopeVerdict {
+  if (!scope) return 'undetermined';
+  if (scope.projectId && record.projectId && scope.projectId !== record.projectId) {
+    return 'mismatch';
+  }
+  if (!opts.ignoreTarget && scope.targetId && record.targetId && scope.targetId !== record.targetId) {
+    return 'mismatch';
+  }
+  if (scope.targetKind && record.kind) {
+    const a = canonKind(scope.targetKind);
+    const b = canonKind(record.kind);
+    if (a && b && a !== b) return 'mismatch';
+  }
+  if (!opts.ignoreTarget && scope.targetId && record.targetId) return 'match';
+  if (scope.projectId && record.projectId) return 'match';
+  return 'undetermined';
+}
+
+
 /**
  * Does the evidence vouch for this claim?
  *
- * Three scopes, each one closing a hole the earlier versions left open:
+ * Four scopes, each one closing a hole the earlier versions left open:
  *
  *   • **Family** (`claims.ts`): a "published" claim needs a publish, a "closed"
  *     claim an update that actually set a closing status.
@@ -487,6 +597,13 @@ function sameTargetIdentity(a: EvidenceRecord, b: EvidenceRecord): boolean {
  *     ONLY by a write carrying a corresponding canonical target. Evidence with
  *     no target identity is NEVER a wildcard for a target-scoped claim — that
  *     permissiveness is what let a write to Row B clear a claim about Row A.
+ *   • **Project + canonical target (cross-project remediation)**: identity is
+ *     compared through `scopeVerdict` — a project or canonical-target
+ *     contradiction is a hard NO, and a bare visible-reference match clears a
+ *     target-scoped claim ONLY when trusted scope on BOTH sides agrees. Two live
+ *     projects routinely both hold an `RFI-01`, so `refsAgree` alone proves
+ *     nothing. Identity-less LEGACY evidence (refs only, no project/target) keeps
+ *     its reference match, so records that predate this contract do not regress.
  *
  * Two standards, because the two kinds of evidence answer different questions.
  * **This turn's applied writes** vouch for the ACTION. **Earlier writes in the
@@ -502,7 +619,8 @@ function claimHasEvidence(
   anchorRefs: string[],
   evidence: EvidenceRecord[],
   subject: Set<string>,
-  refusedWrites: EvidenceRecord[]
+  refusedWrites: EvidenceRecord[],
+  scope: ClaimScope | undefined
 ): boolean {
   const claimClasses = objectClassesOfText(claim.sentence);
   const sameObject = (record: EvidenceRecord) =>
@@ -531,26 +649,46 @@ function claimHasEvidence(
   );
   const turnRecords = candidates.filter((r) => (r.source ?? 'turn') === 'turn');
   const earlierRecords = candidates.filter((r) => (r.source ?? 'turn') !== 'turn');
+  // `distinctProjects.size === 1` means only that the EVIDENCE SET is
+  // internally single-project. It does NOT establish that this is the CLAIM's
+  // project — that comparison is `scopeVerdict` below, separately. Kept as the
+  // evidence-set ambiguity guard for the generic branch.
   const distinctProjects = new Set(turnRecords.map((r) => r.projectId).filter(Boolean));
 
   // 1. This turn's writes, target-scoped first.
   for (const record of turnRecords) {
     const refs = refsFor(record);
     if (refs.length > 0) {
-      // The claim names a row of this kind: the evidence MUST carry identity,
-      // and it must correspond. Missing identity never wildcards.
+      // The claim names a row of this kind. Project / canonical-target
+      // contradictions are decided FIRST, and a display reference is only ever
+      // supporting evidence — never a substitute for trusted correspondence.
+      const sv = scopeVerdict(scope, record);
+      if (sv === 'mismatch') continue;
       if (idAgrees(record, refs)) return true;
       if ((record.refs ?? []).length > 0 && refsAgree(record, refs)) {
-        // The same reference in more than one project is a genuine ambiguity.
-        if (distinctProjects.size > 1) return false;
+        // Trusted scope confirms the row: the reference match stands.
+        if (sv === 'match') return true;
+        // Trusted correspondence is undetermined and the evidence carries
+        // application-owned identity — a bare reference match is NOT enough.
+        // This is the cross-project false-clearance guard (and the no-scope
+        // conservative fallback).
+        if (recordHasCanonicalIdentity(record)) continue;
+        // Legacy, identity-less evidence: the reference match stands.
+        if (distinctProjects.size > 1) continue;
         return true;
       }
       continue;
     }
 
-    // 2. Generic for this record. Clear only when the turn's verified set is
-    // unambiguous about the row: no contradictory refused write of the same
-    // family/object concerns a different row, and the rows do not span projects.
+    // 2. Generic for this record. A scoped target the evidence CONTRADICTS is
+    // never a candidate (Risk A scope must not be cleared by a Risk-B write) —
+    // except for a CREATE claim, whose new row's id could not be known before
+    // the turn, so the app's grounded existing row must not contradict it.
+    const sv = scopeVerdict(scope, record, { ignoreTarget: claim.accepts.includes('create') });
+    if (sv === 'mismatch') continue;
+    // Clear only when the turn's verified set is unambiguous about the row: no
+    // contradictory refused write of the same family/object concerns a different
+    // row, and the applied rows do not span projects.
     if (distinctProjects.size > 1) continue;
     const contradictory = refusedWrites.some(
       (r) =>
@@ -562,10 +700,17 @@ function claimHasEvidence(
     if (!contradictory) return true;
   }
 
-  // 3. Earlier writes: a reference of the record's kind must agree.
+  // 3. Earlier writes: a reference of the record's kind must agree. A scope that
+  // CONTRADICTS the record's project/target still refuses, but an earlier
+  // conversation write is established context — its own reference match stands,
+  // so a truthful "yes, I updated it" about a recorded write is never corrected
+  // merely because this turn named no project.
   for (const record of earlierRecords) {
     const refs = refsFor(record);
-    if (refs.length > 0 && (record.refs ?? []).length > 0 && refsAgree(record, refs)) return true;
+    if (refs.length === 0 || (record.refs ?? []).length === 0) continue;
+    if (scopeVerdict(scope, record) === 'mismatch') continue;
+    if (idAgrees(record, refs)) return true;
+    if (refsAgree(record, refs)) return true;
   }
 
   // 4. No reference to go on.
@@ -685,6 +830,7 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
     classes: objectClassesOfTool(r.tool),
     targetId: r.outcome?.target?.id,
     projectId: r.outcome?.target?.projectId,
+    kind: r.outcome?.target?.kind ?? targetKindOf(r.tool),
   });
   const evidence: EvidenceRecord[] = [
     ...turnEvidence,
@@ -778,7 +924,8 @@ export function checkTurnClaim(input: ClaimCheckInput): ClaimVerdict {
         anchorsFor(c),
         evidence,
         new Set([...subjectWords(c.sentence), ...(c.affirmed ? subjectWords(question) : [])]),
-        refusedWrites
+        refusedWrites,
+        input.claimScope
       )
     ) {
       unsupported = c;

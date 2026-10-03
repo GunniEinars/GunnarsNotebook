@@ -36,6 +36,17 @@ pub struct ChatCompletionRequest {
     #[serde(default)]
     #[allow(dead_code)]
     pub stream: bool,
+    /// Stage 4 cross-project remediation — an OPTIONAL, caller-supplied trusted
+    /// claim scope (e.g. `{ "projectId": "…", "targetId": "…", "targetKind": "rfi" }`).
+    ///
+    /// It is application-owned input from the caller, never derived here from the
+    /// user's text or from a tool argument: the endpoint has no active project of
+    /// its own, so when this is absent the claim verifier has no trusted scope and
+    /// fails closed for a target-scoped claim. The Telegram client does not send
+    /// it; an API client (or the acceptance harness) that knows the turn's project
+    /// can. It never reaches a tool call — it is only the CLAIM-side identity.
+    #[serde(default)]
+    pub claim_scope: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Serialize)]
@@ -831,6 +842,11 @@ async fn handle_notebook_chat_completions(
         &trusted_parts.join("\n\n"),
         &user_message,
         "telegram",
+        // Stage 4 cross-project remediation — the caller-supplied trusted claim
+        // scope, transported verbatim. `None` when the caller named none (the
+        // Telegram client), which the verifier treats as fail-closed for a
+        // target-scoped claim.
+        req.claim_scope.clone(),
         executed_actions,
     )
     .await
