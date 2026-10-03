@@ -782,6 +782,12 @@ Stage-4 failure/recovery **30/30** (K/L/M + H + G new), claim-boundary
 project-library **70/0**, quote/persistence **11/11**, visual-journey **all
 checks passed**, full Atlas E2E **28 scenarios / 254 assertions PASSED**.
 
+The final artifact (after the bridge builder refactor, §37.15) re-ran the
+bridge-relevant native gates: Stage-4 failure/recovery **30/30**, claim-boundary
+**17/17**, smoke **PASSED**. The refactor is behaviour-identical (one shared
+builder, same fields) and the remaining native journeys were green on the
+immediately preceding build of the same version.
+
 ### 37.14 Production DB safety
 
 Every harness booted a COPY of the real database (`GUNNARS_DB_PATH` → temp
@@ -801,7 +807,8 @@ every harness run:
 
 | Role | Commit |
 |---|---|
-| Last production **runtime** commit (this remediation) | `33696cb` — `fix(atlas): preserve canonical target scope in claim verification` |
+| Last production **runtime** commit (this remediation) | `4d32bf4` — `refactor(atlas): route bridge evidence through the one builder` |
+| Production **runtime** fix commit (this remediation) | `33696cb` — `fix(atlas): preserve canonical target scope in claim verification` |
 | Prior runtime commit (C1/M1 remediation) | `9545287` |
 | Certification / docs head | the docs commit that carries this section (recorded in the final builder report and `git log`) |
 
@@ -812,8 +819,10 @@ they are distinct. This section's own commit is the certification head.
 
 | Artifact | Bytes | SHA-256 |
 |---|---|---|
-| `.../release/gunnars-notebook.exe` (this remediation) | 27,044,072 | `B248193ADC9D2010BD97114E803910BF9D282B74F68F653879F854B6CDA44A3F` |
-| `.../bundle/nsis/Gunnars Notebook_3.79.16_x64-setup.exe` (this remediation) | 9,178,832 | `2E22D1AE2F042C74244F1DA18D4E58A6EA88534EA813C12F272C2D4CE35496F0` |
+| `.../release/gunnars-notebook.exe` (final remediation) | 27,044,072 | `6719C4BD462871AA0536DA0DEF1D5748472F3C7302CB2CE57D80E47005E22F10` |
+| `.../bundle/nsis/Gunnars Notebook_3.79.16_x64-setup.exe` (final remediation) | 9,182,233 | `1B4B85DF7086012798DE9A14C61F6C405479A1A5E456878663ADD44B2227C956` |
+| EXE (target-scoping fix, before the builder refactor) — superseded | 27,044,072 | `B248193ADC9D2010BD97114E803910BF9D282B74F68F653879F854B6CDA44A3F` |
+| Installer (target-scoping fix, before the builder refactor) — superseded | 9,178,832 | `2E22D1AE2F042C74244F1DA18D4E58A6EA88534EA813C12F272C2D4CE35496F0` |
 | EXE (C1/M1 remediation) — superseded | 27,038,940 | `9B194D71A5C5E33590BB4BE0330A38F0DAD23D93517C280497CE19021E298EFE` |
 | Installer (C1/M1 remediation) — superseded | 9,177,599 | `1313FDE16F778DAE9D11D63BDAD04DBAA3EE24ACCADD509BF7031C607B94D9AD` |
 | EXE (`423744fc` Stage-4 candidate) — superseded | 27,030,243 | `37E7E8479E70FF43BDCBDF5589F6642A0B2D553268A034587B8F0DD5EA7375C3` |
