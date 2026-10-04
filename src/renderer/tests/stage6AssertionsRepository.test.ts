@@ -1,15 +1,15 @@
 /**
- * ATLAS RUNTIME STAGE 6 â€” PHASE 3: THE ASSERTION REPOSITORY.
+ * ATLAS RUNTIME STAGE 6 — PHASE 3: THE ASSERTION REPOSITORY.
  *
  * Two halves:
- *   1. PURE logic â€” the deterministic dedupe key and the promotion axes.
- *   2. ORCHESTRATION â€” the real `promoteAssertion` / `createManualAssertion` /
+ *   1. PURE logic — the deterministic dedupe key and the promotion axes.
+ *   2. ORCHESTRATION — the real `promoteAssertion` / `createManualAssertion` /
  *      `listAssertions` / `retractAssertion` driven through a mock that MIRRORS
  *      the Rust command (`assertion_create` applies the manual fail-closed
  *      defaults, enforces scope/provenance/lineage and is idempotent by
  *      `dedupe_key`). The DB behaviours themselves are proven against a real
  *      SQLite in `src-tauri/src/commands/assertions.rs`; this proves the
- *      renderer half â€” resolution, payload shape and refusal paths.
+ *      renderer half — resolution, payload shape and refusal paths.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -188,26 +188,44 @@ beforeEach(() => {
     messages: [
       { messageId: 'm0', role: 'user', content: 'All four V02 openings are new.' },
       { messageId: 'm1', role: 'assistant', content: 'Understood.' },
-      { messageId: 'm2', role: 'user', content: 'Ã‰g Ã¦tla aÃ° skoÃ°a Ã¾etta Ã¡ morgun.' },
+      { messageId: 'm2', role: 'user', content: 'Ég ætla að skoða þetta á morgun.' },
     ],
   });
   communications.set('comm-1', {
     id: 'comm-1',
     projectId: PROJECT_A,
-    subject: 'BurÃ°arveggur',
-    analysis: { summary: 'StaÃ°fest aÃ° burÃ°arveggur sÃ© Ã³breyttur.' },
-    bodyText: 'SjÃ¡ viÃ°hengi.',
+    subject: 'Burðarveggur',
+    analysis: { summary: 'Staðfest að burðarveggur sé óbreyttur.' },
+    bodyText: 'Sjá viðhengi.',
   });
   communications.set('comm-summary-only', {
     id: 'comm-summary-only',
     projectId: PROJECT_A,
-    subject: 'LoftrÃ¦sing',
-    analysis: { summary: 'RÃ¡Ã°gjafi telur aÃ° rÃ¡sin Ã¾urfi aÃ° stÃ¦kka.' },
+    subject: 'Loftræsing',
+    analysis: { summary: 'Ráðgjafi telur að rásin þurfi að stækka.' },
+    bodyText: '',
+  });
+  // M2 — a raw body carrying a hedge the canonical `containsHedging` knows
+  // ("gæti"), so the promoted axes must be tentative, never observed.
+  communications.set('comm-hedged', {
+    id: 'comm-hedged',
+    projectId: PROJECT_A,
+    subject: 'Rás',
+    analysis: { summary: '' },
+    bodyText: 'Ráðgjafi telur að rásin gæti þurft að stækka.',
+  });
+  // M3 — a subject with no body and no model summary: the subject alone is not
+  // evidence, so promotion must fail closed rather than manufacture a source.
+  communications.set('comm-subject-only', {
+    id: 'comm-subject-only',
+    projectId: PROJECT_A,
+    subject: 'Aðeins viðfangsefni',
+    analysis: {},
     bodyText: '',
   });
 });
 
-describe('Stage 6 â€” the dedupe key is deterministic and identity-oriented (Â§17)', () => {
+describe('Stage 6 — the dedupe key is deterministic and identity-oriented (§17)', () => {
   it('normalises NFC, case and whitespace, never semantics', () => {
     expect(normalizeAssertionContent('  All   FOUR\nV02  ')).toBe('all four v02');
     expect(assertionContentIdentity('A  b')).toBe(assertionContentIdentity('a b'));
@@ -268,7 +286,7 @@ describe('Stage 6 â€” the dedupe key is deterministic and identity-oriented
   });
 });
 
-describe('Stage 6 â€” manual entry fails closed (Â§11.2)', () => {
+describe('Stage 6 — manual entry fails closed (§11.2)', () => {
   it('defaults are exactly unknown / reported_information / unknown / unknown (14)', () => {
     expect(MANUAL_ASSERTION_DEFAULTS).toEqual({
       sourceClass: 'unknown',
@@ -298,7 +316,7 @@ describe('Stage 6 â€” manual entry fails closed (Â§11.2)', () => {
   });
 });
 
-describe('Stage 6 â€” promotion source resolution (Â§15/Â§16)', () => {
+describe('Stage 6 — promotion source resolution (§15/§16)', () => {
   it('resolves a confirmed conversation turn as conversation/user_confirmation/confirmed', async () => {
     const source = await resolvePromotionSource({ sourceType: 'conversation', sourceId: 'conv-1', messageId: 'm0' });
     expect(source?.sourceClass).toBe('conversation');
@@ -318,7 +336,7 @@ describe('Stage 6 â€” promotion source resolution (Â§15/Â§16)', () => {
   });
 
   it('refuses an assistant message, a missing message id, an unknown type and a missing row', async () => {
-    // Assistant message id â€” resolution requires role = user.
+    // Assistant message id — resolution requires role = user.
     expect(
       await resolvePromotionSource({ sourceType: 'conversation', sourceId: 'conv-1', messageId: 'm1' }),
     ).toBeNull();
@@ -326,7 +344,7 @@ describe('Stage 6 â€” promotion source resolution (Â§15/Â§16)', () => {
     expect(
       await resolvePromotionSource({ sourceType: 'conversation', sourceId: 'conv-1', messageId: 'm9' }),
     ).toBeNull();
-    // No message id at all â€” never an index fallback.
+    // No message id at all — never an index fallback.
     expect(await resolvePromotionSource({ sourceType: 'conversation', sourceId: 'conv-1' })).toBeNull();
     expect(await resolvePromotionSource({ sourceType: 'open_loop', sourceId: 'loop-1' })).toBeNull();
     expect(await resolvePromotionSource({ sourceType: 'communication', sourceId: 'ghost' })).toBeNull();
@@ -355,9 +373,9 @@ describe('Stage 6 â€” promotion source resolution (Â§15/Â§16)', () => {
     const source = await resolvePromotionSource({ sourceType: 'communication', sourceId: 'comm-1' });
     expect(source?.sourceClass).toBe('project_evidence');
     expect(source?.epistemic).toBe('observed');
-    expect(source?.content).toContain('SjÃ¡ viÃ°hengi.');
-    expect(source?.content).not.toContain('StaÃ°fest');
-    expect(source?.provenance.excerpt).toBe('SjÃ¡ viÃ°hengi.');
+    expect(source?.content).toContain('Sjá viðhengi.');
+    expect(source?.content).not.toContain('Staðfest');
+    expect(source?.provenance.excerpt).toBe('Sjá viðhengi.');
   });
 
   it('F2: a model-summary-only communication is labelled model interpretation, never project evidence', async () => {
@@ -366,11 +384,53 @@ describe('Stage 6 â€” promotion source resolution (Â§15/Â§16)', () => {
     expect(source?.evidenceBasis).toBe('model_interpretation');
     expect(source?.epistemic).toBe('inferred');
     expect(source?.currentness).toBe('unknown');
-    expect(source?.content).toContain('RÃ¡Ã°gjafi telur');
+    expect(source?.content).toContain('Ráðgjafi telur');
+  });
+
+  it('M2: a hedged raw body promotes as tentative project evidence', async () => {
+    // The hedge is recognised by the EXISTING `containsHedging` classifier
+    // ("gæti"); the resolver must not upgrade a guarded report to observed.
+    const source = await resolvePromotionSource({ sourceType: 'communication', sourceId: 'comm-hedged' });
+    expect(source?.sourceClass).toBe('project_evidence');
+    expect(source?.evidenceBasis).toBe('reported_information');
+    expect(source?.epistemic).toBe('tentative');
+    expect(source?.currentness).toBe('unknown');
+    expect(source?.content).toContain('gæti');
+
+    // The same axes survive the real promotion write.
+    const promoted = await promoteAssertion({
+      sourceType: 'communication',
+      sourceId: 'comm-hedged',
+      scope: 'project',
+      projectId: PROJECT_A,
+    });
+    expect(promoted.ok).toBe(true);
+    if (!promoted.ok) return;
+    expect(promoted.assertion.sourceClass).toBe('project_evidence');
+    expect(promoted.assertion.evidenceBasis).toBe('reported_information');
+    expect(promoted.assertion.epistemic).toBe('tentative');
+    expect(promoted.assertion.currentness).toBe('unknown');
+  });
+
+  it('M3: a subject-only communication (no body, no summary) refuses as source_unresolved', async () => {
+    // A subject is a label, not the message's evidence; with no body and no
+    // model summary there is nothing to remember from.
+    const source = await resolvePromotionSource({ sourceType: 'communication', sourceId: 'comm-subject-only' });
+    expect(source).toBeNull();
+
+    const result = await promoteAssertion({
+      sourceType: 'communication',
+      sourceId: 'comm-subject-only',
+      scope: 'project',
+      projectId: PROJECT_A,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe('source_unresolved');
+    expect(store.size).toBe(0);
   });
 });
 
-describe('Stage 6 â€” promotion preserves, never upgrades (Â§8.2)', () => {
+describe('Stage 6 — promotion preserves, never upgrades (§8.2)', () => {
   it('copies the source axes exactly (15)', async () => {
     const result = await promoteAssertion({
       sourceType: 'conversation',
@@ -446,7 +506,7 @@ describe('Stage 6 â€” promotion preserves, never upgrades (Â§8.2)', () =>
   });
 });
 
-describe('Stage 6 â€” listing and retraction (Â§17/Â§11)', () => {
+describe('Stage 6 — listing and retraction (§17/§11)', () => {
   it('lists a project only, never another project (24, 25)', async () => {
     await createManualAssertion({ content: 'A', scope: 'project', projectId: PROJECT_A });
     await createManualAssertion({ content: 'B', scope: 'project', projectId: PROJECT_B });
@@ -459,7 +519,7 @@ describe('Stage 6 â€” listing and retraction (Â§17/Â§11)', () => {
     expect(aWithGlobal.map((r) => r.content).sort()).toEqual(['A', 'G']);
   });
 
-  it('retracts on the same row and excludes it from the active listing (21â€“23)', async () => {
+  it('retracts on the same row and excludes it from the active listing (21–23)', async () => {
     const created = await createManualAssertion({ content: 'Forget me', scope: 'project', projectId: PROJECT_A });
     expect(created.ok).toBe(true);
     if (!created.ok) return;

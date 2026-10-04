@@ -90,9 +90,13 @@ vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: { invoke: (c: string, a: any) => h.invoke(c, a), listen: async () => () => {} },
 }));
 
-const run = async (name: string, args: Record<string, unknown>) => {
+const run = async (
+  name: string,
+  args: Record<string, unknown>,
+  context?: Record<string, unknown>,
+) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name, args } as any);
+  return toolExecutor.execute({ name, args } as any, context as any);
 };
 
 beforeEach(() => {
@@ -185,6 +189,43 @@ describe('Stage 6 — promote_memory requires a real source (§27–§31)', () =
     expect(first.content).toContain('Remembered');
     expect(second.content).toContain('Already remembered');
     expect(h.rows.size).toBe(1);
+  });
+});
+
+describe('Stage 6 — current-turn conversation promotion defaults by identity (B2)', () => {
+  it("uses THIS turn's active user message when no sourceMessageId is supplied", async () => {
+    h.conversations.set('conv-1', {
+      projectId: PROJECT_A,
+      messages: [
+        { messageId: 'm-old', role: 'user', content: 'An older, stale claim that must never be promoted.' },
+        { messageId: 'm-current', role: 'user', content: 'All four V02 openings are new.' },
+      ],
+    });
+    const res = await run(
+      'promote_memory',
+      { sourceType: 'conversation', sourceId: 'conv-1', projectId: PROJECT_A, scope: 'project' },
+      { sessionId: 'conv-1', activeUserMessageId: 'm-current' },
+    );
+    expect(res.metadata?.notApplied).toBeUndefined();
+    expect(res.content).toContain('Remembered [id:asm-1]');
+    const row = h.rows.get('asm-1');
+    // The EXACT current message resolved — canonical content, stable identity,
+    // never the earlier turn and never an array index.
+    expect(row?.content).toBe('All four V02 openings are new');
+    expect(row?.originSourceRevision).toBe('m-current');
+    expect(row?.content).not.toContain('older');
+    expect(h.rows.size).toBe(1);
+  });
+
+  it('fails closed when neither an active message id nor an explicit sourceMessageId exists', async () => {
+    const res = await run(
+      'promote_memory',
+      { sourceType: 'conversation', sourceId: 'conv-1', projectId: PROJECT_A, scope: 'project' },
+      { sessionId: 'conv-1' },
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(res.content.toLowerCase()).toContain('nothing was changed');
+    expect(h.rows.size).toBe(0);
   });
 });
 
