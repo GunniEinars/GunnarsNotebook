@@ -41,6 +41,12 @@ export type WorkingSetKind =
 export interface WorkingSetEntry {
   id: string;
   label: string;
+  /**
+   * The effective project this id was recorded for (Stage 6). `undefined` is a
+   * legacy/unstamped entry — it must NEVER be assumed to belong to the active
+   * project, so the render guard fails it closed.
+   */
+  projectId?: string;
 }
 
 /** Plural heading per kind — "tasks", "RFIs". */
@@ -68,6 +74,35 @@ const HEADING: Record<WorkingSetKind, string> = {
  */
 const listings = new Map<WorkingSetKind, WorkingSetEntry[]>();
 
+/**
+ * The effective project the module is currently recording for. Set explicitly
+ * by the caller (`setWorkingSetProject`), never derived here. Records made
+ * without an explicit project are stamped with this value; when it changes the
+ * whole set is dropped, so a missed caller-side clear cannot leak ids.
+ */
+let currentProjectId: string | undefined;
+
+/** Normalise the several "no project" spellings to a single `undefined`. */
+function normalizeProject(projectId: string | null | undefined): string | undefined {
+  return projectId === null || projectId === undefined || projectId === ''
+    ? undefined
+    : projectId;
+}
+
+/**
+ * Declare which project subsequent records belong to. A change clears the whole
+ * set (defense in depth — the render-time guard below is the real boundary).
+ * Safe to call repeatedly with the same value; that is the normal same-project
+ * turn and must NOT wipe ids recorded moments earlier.
+ */
+export function setWorkingSetProject(projectId: string | null | undefined): void {
+  const next = normalizeProject(projectId);
+  if (next !== currentProjectId) {
+    listings.clear();
+    currentProjectId = next;
+  }
+}
+
 /** Longest label kept — a 200-char task title would crowd out ten other rows. */
 const MAX_LABEL = 70;
 
@@ -86,15 +121,27 @@ function truncate(label: string): string {
 /**
  * Record what a `list_*` tool just returned. Rows without an id are dropped —
  * an entry with no id is exactly the thing this module exists to prevent.
+ *
+ * `projectId` is the effective project this listing belongs to. Omit it to use
+ * the project declared via `setWorkingSetProject` (the normal production path);
+ * pass it explicitly when the caller already knows it.
  */
 export function recordListing(
   kind: WorkingSetKind,
-  rows: Array<{ id?: unknown; label?: unknown }>
+  rows: Array<{ id?: unknown; label?: unknown }>,
+  projectId?: string | null
 ): void {
+  const effectiveProject = normalizeProject(
+    projectId === undefined ? currentProjectId : projectId
+  );
   const entries: WorkingSetEntry[] = [];
   for (const row of rows || []) {
     if (typeof row?.id !== 'string' || !row.id.trim()) continue;
-    entries.push({ id: row.id.trim(), label: truncate(String(row.label ?? '')) });
+    entries.push({
+      id: row.id.trim(),
+      label: truncate(String(row.label ?? '')),
+      projectId: effectiveProject,
+    });
   }
   if (entries.length === 0) listings.delete(kind);
   else listings.set(kind, entries);
@@ -117,18 +164,30 @@ const MAX_CREATED_KEPT = 60;
  * still reasoning about. Deduplicated by id so re-creating the same row cannot
  * push a real listing out.
  */
-export function recordCreated(kind: WorkingSetKind, id: unknown, label: unknown): void {
+export function recordCreated(
+  kind: WorkingSetKind,
+  id: unknown,
+  label: unknown,
+  projectId?: string | null
+): void {
   if (typeof id !== 'string' || !id.trim()) return;
+  const effectiveProject = normalizeProject(
+    projectId === undefined ? currentProjectId : projectId
+  );
   const cleanId = id.trim();
   const existing = listings.get(kind) ?? [];
   const withoutDupe = existing.filter((e) => e.id !== cleanId);
-  const next = [{ id: cleanId, label: truncate(String(label ?? '')) }, ...withoutDupe];
+  const next = [
+    { id: cleanId, label: truncate(String(label ?? '')), projectId: effectiveProject },
+    ...withoutDupe,
+  ];
   listings.set(kind, next.slice(0, MAX_CREATED_KEPT));
 }
 
 /** Drop everything — a new conversation must not inherit another one's ids. */
 export function clearWorkingSet(): void {
   listings.clear();
+  currentProjectId = undefined;
 }
 
 /** Test/diagnostic access. */
@@ -142,9 +201,58 @@ export function getWorkingSet(kind: WorkingSetKind): WorkingSetEntry[] {
  * `cap` is per kind, so listing tasks then RFIs does not push the tasks out.
  * When a listing is truncated the text says so and names the tool to call —
  * a partial list that reads as complete is what invites a fabricated id.
+ *
+ * Stage 6 — the render-time project guard is the ACTUAL safety boundary
+ * (caller discipline is insufficient: the global chat panel uses one constant
+ * conversationId across every project, so a project switch cannot depend on a
+ * conversation-id clear).
+ *
+ *   • `effectiveProjectId` present: every stored entry must carry exactly that
+ *     project. A legacy/unstamped entry, or an entry from another project,
+ *     renders NOTHING and the stale set is dropped.
+ *   • `effectiveProjectId` absent (no active project): project-scoped ids must
+ *     NOT render. Only genuinely unstamped legacy entries may (so the
+ *     non-project callers' existing behaviour is unchanged).
+ *
+ * A mismatched render never mutates canonical data or target resolution — it
+ * only drops the recall aid.
  */
-export function renderWorkingSet(cap: number): string {
+export function renderWorkingSet(cap: number, effectiveProjectId?: string | null): string {
   if (listings.size === 0 || cap <= 0) return '';
+
+  const effective = normalizeProject(effectiveProjectId);
+  const projectAware = effective !== undefined;
+
+  let matches: boolean;
+  if (projectAware) {
+    matches = [...listings.values()].every((entries) =>
+      entries.every((e) => e.projectId === effective)
+    );
+  } else {
+    matches = [...listings.values()].every((entries) =>
+      entries.every((e) => e.projectId === undefined)
+    );
+  }
+
+  if (!matches) {
+    // Fail closed: a foreign or unstamped id must never be offered as
+    // "already looked up", because an explicit id is targetResolution's
+    // highest-priority signal. Drop the whole set rather than render a subset.
+    const hadForeignStamp = [...listings.values()].some((entries) =>
+      entries.some((e) => e.projectId !== effective)
+    );
+    const reason = projectAware
+      ? 'does not match the effective project'
+      : 'is project-scoped but no project is active';
+    if (hadForeignStamp) {
+      console.warn(
+        `[WorkingSet] Dropping recall ids that ${reason}. Nothing was rendered.`
+      );
+    }
+    listings.clear();
+    currentProjectId = undefined;
+    return '';
+  }
 
   const blocks: string[] = [];
   for (const [kind, entries] of listings) {

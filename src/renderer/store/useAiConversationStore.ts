@@ -17,6 +17,10 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import {
+  applyRetention,
+  recentMessagesForProject,
+} from '../lib/conversationRetention';
 
 export interface SharedMessage {
   role: 'user' | 'assistant' | 'system';
@@ -90,11 +94,34 @@ interface AiConversationStore {
   /** Clear all conversations */
   clearAll: () => void;
 
-  /** Get messages from the most recent conversation (cross-context continuity) */
-  getRecentMessages: (limit?: number) => SharedMessage[];
+  /**
+   * Recent messages for ONE project (Stage 6).
+   *
+   * There is NO global/all-project aggregation any more: raw cross-conversation
+   * prose is not an ambient producer (architecture §6 H, §27 invariant 5). An
+   * absent project returns nothing rather than falling back to global recency.
+   */
+  getRecentMessages: (
+    projectId: string | null | undefined,
+    options?: { limit?: number }
+  ) => SharedMessage[];
+}
 
-  /** Get the current shared context summary for AI prompts */
-  getContextSummary: () => string;
+/**
+ * Apply the ONE retention algorithm at the store boundary. The store is a
+ * UI/cache mirror; this keeps it bounded and deterministic. SQLite
+ * (`ai_conversations`) stays the durable owner and is untouched.
+ */
+function pruneConversations(
+  conversations: Record<string, SharedConversation>,
+  protectConversationId?: string
+): Record<string, SharedConversation> {
+  const { kept } = applyRetention(Object.values(conversations), {
+    protectConversationId,
+  });
+  const next: Record<string, SharedConversation> = {};
+  for (const convo of kept) next[convo.id] = convo;
+  return next;
 }
 
 export const useAiConversationStore = create<AiConversationStore>()(
@@ -128,7 +155,7 @@ export const useAiConversationStore = create<AiConversationStore>()(
         };
 
         set((s) => ({
-          conversations: { ...s.conversations, [id]: newConvo },
+          conversations: pruneConversations({ ...s.conversations, [id]: newConvo }, id),
         }));
 
         return newConvo;
@@ -139,16 +166,17 @@ export const useAiConversationStore = create<AiConversationStore>()(
           const convo = s.conversations[conversationId];
           if (!convo) return s;
 
-          return {
-            conversations: {
-              ...s.conversations,
-              [conversationId]: {
-                ...convo,
-                messages: [...convo.messages, message],
-                lastActivity: Date.now(),
-              },
+          const updated: Record<string, SharedConversation> = {
+            ...s.conversations,
+            [conversationId]: {
+              ...convo,
+              messages: [...convo.messages, message],
+              lastActivity: Date.now(),
             },
           };
+          // Bound growth at the write boundary; the active transcript keeps its
+          // newest messages but is protected from whole-conversation deletion.
+          return { conversations: pruneConversations(updated, conversationId) };
         });
       },
 
@@ -186,48 +214,13 @@ export const useAiConversationStore = create<AiConversationStore>()(
         set({ conversations: {}, activeConversationId: null });
       },
 
-      getRecentMessages: (limit = 5) => {
+      getRecentMessages: (projectId, options) => {
         const state = get();
-        const allConvos = Object.values(state.conversations);
-        const sortedConvos = allConvos.sort((a, b) => b.lastActivity - a.lastActivity);
-
-        const messages: SharedMessage[] = [];
-        for (const convo of sortedConvos) {
-          const recentMsgs = convo.messages.slice(-limit);
-          messages.push(
-            ...recentMsgs.map((m) => ({
-              ...m,
-              content: `[${convo.source}] ${m.content}`,
-            }))
-          );
-          if (messages.length >= limit) break;
-        }
-
-        return messages.slice(0, limit);
-      },
-
-      getContextSummary: () => {
-        const state = get();
-        const ctx = state.sharedContext;
-        const lines: string[] = [];
-
-        if (ctx.projectId) {
-          lines.push(`Active project: ${ctx.projectId}`);
-        }
-        if (ctx.knowledgeBaseId) {
-          lines.push(`Active notebook: ${ctx.knowledgeBaseId}`);
-        }
-
-        if (ctx.recentOperations.length > 0) {
-          lines.push('Recent AI actions:');
-          ctx.recentOperations.forEach((op) => {
-            lines.push(
-              `  - ${op.action} ${op.entityType || 'item'}${op.entityName ? ` "${op.entityName}"` : ''}`
-            );
-          });
-        }
-
-        return lines.join('\n');
+        return recentMessagesForProject(
+          Object.values(state.conversations),
+          projectId,
+          options
+        ) as SharedMessage[];
       },
     }),
     {

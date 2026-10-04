@@ -85,8 +85,6 @@ export interface AtlasLiveContext {
   liveData?: string;
   /** Recalled Atlas memories, already formatted. */
   memory?: string;
-  /** Cross-surface conversation summary. */
-  crossContext?: string;
   /** Rolling summary of earlier turns in this conversation. */
   historySummary?: string;
   /**
@@ -164,7 +162,6 @@ function buildLiveSection(ctx: AtlasLiveContext): string {
   // decision when the budget squeezes the tail.
   if (ctx.workingSet?.trim()) parts.push('', ctx.workingSet.trim());
   if (ctx.memory?.trim()) parts.push('', `## Atlas memory`, ctx.memory.trim());
-  if (ctx.crossContext?.trim()) parts.push('', `## Cross-context`, ctx.crossContext.trim());
   if (ctx.historySummary?.trim())
     parts.push('', `## Earlier in this conversation`, ctx.historySummary.trim());
   return parts.join('\n');

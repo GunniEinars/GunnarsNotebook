@@ -1,70 +1,115 @@
 /**
- * ATLAS RUNTIME STAGE 6 — PHASE 0E: WORKING-SET PROJECT STAMP + RENDER GUARD.
+ * ATLAS RUNTIME STAGE 6 — PHASE 2: WORKING-SET PROJECT STAMP + RENDER GUARD.
  *
- * FROZEN FUTURE CONTRACT (architecture §14, Correction 16):
+ * FROZEN CONTRACT (architecture §14, Correction 16):
  *   The working set records the effective `projectId` it was built for, and the
  *   render seam renders NOTHING when the requested effective project differs
  *   from the stamp (and resets/clears it). "Caller discipline alone is
  *   insufficient — the render-time guard is the actual safety boundary."
  *
- * CURRENT v3.79.18 BEHAVIOUR (the defect):
- *   `workingSet.ts` keeps a module-level map with no project stamp and
- *   `renderWorkingSet(cap)` has no project parameter and no guard. The only
- *   thing preventing cross-project leakage is `agentController.getContext`
- *   calling `clearWorkingSet()` on a project change — caller discipline.
- *
- * This is a BEHAVIOURAL test of the REAL module. The future project argument is
- * expressed through a narrowed cast so `tsc` stays green on the baseline; the
- * real functions are driven exactly as production drives them.
- *
- * Expected green phase: Phase 2 (architecture §31).
+ * Before Phase 2 (v3.79.18) `renderWorkingSet(cap)` had no project parameter and
+ * no guard; the only thing preventing cross-project leakage was the caller
+ * calling `clearWorkingSet()`. The guard tests below were RED and are GREEN now.
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   recordListing,
+  recordCreated,
   renderWorkingSet,
   clearWorkingSet,
+  setWorkingSetProject,
+  getWorkingSet,
   WORKING_SET_CAP,
 } from '../lib/workingSet';
-import type { WorkingSetKind } from '../lib/workingSet';
 
 const PROJECT_A = 'aaaaaaaa-1111-4111-8111-111111111111';
 const PROJECT_B = 'bbbbbbbb-2222-4222-8222-222222222222';
-
-/**
- * The Stage-6 calling convention. Phase 2 adds the effective project to both
- * the recorder (the stamp) and the renderer (the guard). The casts keep this
- * probe compiling against today's single-argument signatures.
- */
-type Stage6Record = (
-  kind: WorkingSetKind,
-  rows: Array<{ id?: unknown; label?: unknown }>,
-  projectId?: string | null
-) => void;
-type Stage6Render = (cap: number, effectiveProjectId?: string | null) => string;
-
-const recordForProject = recordListing as unknown as Stage6Record;
-const renderForProject = renderWorkingSet as unknown as Stage6Render;
+const CAP = WORKING_SET_CAP.cloud;
 
 beforeEach(() => clearWorkingSet());
 
-describe('working set — project stamp + render-time mismatch guard (RED — Phase 2)', () => {
-  it('Project-A ids render NOTHING when the effective project is Project B', () => {
-    recordForProject('task', [{ id: 'task-in-project-A', label: 'Kickoff fundur' }], PROJECT_A);
+describe('working set — project stamp + render-time mismatch guard (GREEN — Phase 2)', () => {
+  // A — a same-project id is INCLUDED.
+  it('A. Project-A ids render under Project A', () => {
+    recordListing('task', [{ id: 'task-in-project-A', label: 'Kickoff fundur' }], PROJECT_A);
+
+    const out = renderWorkingSet(CAP, PROJECT_A);
+    expect(out).toContain('task-in-project-A');
+    expect(out).toContain('Kickoff fundur');
+  });
+
+  // B — a foreign id renders NOTHING even without an explicit clear.
+  it('B. Project-A ids render NOTHING under Project B without an explicit clear', () => {
+    recordListing('task', [{ id: 'task-in-project-A', label: 'Kickoff fundur' }], PROJECT_A);
 
     // Deliberately do NOT clear: the render-time guard must be the boundary,
     // exactly the scenario caller discipline fails to cover.
-    const out = renderForProject(WORKING_SET_CAP.cloud, PROJECT_B);
+    const out = renderWorkingSet(CAP, PROJECT_B);
 
     expect(out, 'a foreign project id reached the prompt').toBe('');
     expect(out).not.toContain('task-in-project-A');
   });
 
-  it('still renders its own project ids — the guard must not break the normal turn', () => {
-    recordForProject('task', [{ id: 'task-in-project-A', label: 'Kickoff fundur' }], PROJECT_A);
+  // C — the explicit project setter clears on a change.
+  it('C. an explicit project change clears the previous project set', () => {
+    setWorkingSetProject(PROJECT_A);
+    recordListing('task', [{ id: 'task-in-project-A', label: 'Kickoff fundur' }]);
+    expect(getWorkingSet('task')).toHaveLength(1);
 
-    const out = renderForProject(WORKING_SET_CAP.cloud, PROJECT_A);
-    expect(out).toContain('task-in-project-A');
+    setWorkingSetProject(PROJECT_B);
+    expect(getWorkingSet('task'), 'A state must be cleared on B').toHaveLength(0);
+    expect(renderWorkingSet(CAP, PROJECT_B)).toBe('');
+  });
+
+  // D — a legacy/unstamped entry fails closed under a project-aware render.
+  it('D. an unstamped/legacy entry renders NOTHING under an active project', () => {
+    // No project declared and none passed → the entry is unstamped.
+    recordListing('task', [{ id: 'legacy-id', label: 'Legacy' }]);
+
+    const out = renderWorkingSet(CAP, PROJECT_A);
+    expect(out, 'an unstamped id must not be assumed to belong to Project A').toBe('');
+    expect(out).not.toContain('legacy-id');
+  });
+
+  // E — no active project: project-stamped ids render NOTHING.
+  it('E. project-stamped ids render NOTHING when no effective project is active', () => {
+    recordListing('task', [{ id: 'task-in-project-A', label: 'Kickoff fundur' }], PROJECT_A);
+
+    expect(renderWorkingSet(CAP, undefined)).toBe('');
+    expect(renderWorkingSet(CAP, null)).toBe('');
+    expect(renderWorkingSet(CAP, '')).toBe('');
+  });
+
+  // F — a mismatched render drops the recall aid; it cannot leak later.
+  it('F. a mismatched render resets the stale set — it cannot resurrect or leak', () => {
+    recordListing('task', [{ id: 'task-in-project-A', label: 'Kickoff fundur' }], PROJECT_A);
+
+    expect(renderWorkingSet(CAP, PROJECT_B)).toBe('');
+    // The stale set was DROPPED, not merely skipped: a later render under B
+    // cannot surface it by accident.
+    expect(getWorkingSet('task')).toHaveLength(0);
+    expect(renderWorkingSet(CAP, PROJECT_B)).toBe('');
+    // The recall aid has no path to canonical state or target resolution: it
+    // returns a prompt fragment and nothing else.
+    expect(typeof renderWorkingSet(CAP, PROJECT_B)).toBe('string');
+  });
+
+  // G — normal same-project behaviour is intact.
+  it('G. normal same-project listing and creation still render', () => {
+    setWorkingSetProject(PROJECT_A);
+    recordListing('task', [{ id: 'task-1', label: 'Verkþáttur' }]);
+    recordCreated('task', 'task-2', 'Nýtt verk');
+
+    const out = renderWorkingSet(CAP, PROJECT_A);
+    expect(out).toContain('task-1');
+    expect(out).toContain('task-2');
+    expect(out).toContain('Verkþáttur');
+    expect(out).toContain('Nýtt verk');
+  });
+
+  it('stamps entries with the effective project so the guard can compare', () => {
+    recordListing('task', [{ id: 'task-in-project-A', label: 'Kickoff fundur' }], PROJECT_A);
+    expect(getWorkingSet('task')[0].projectId).toBe(PROJECT_A);
   });
 });

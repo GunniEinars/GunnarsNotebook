@@ -1,32 +1,28 @@
 /**
- * ATLAS RUNTIME STAGE 6 — PHASE 0C: CROSS-CONTEXT IS NOT AN AMBIENT PRODUCER.
+ * ATLAS RUNTIME STAGE 6 — PHASE 2: CROSS-CONTEXT IS REMOVED, NOT RENAMED.
  *
- * FROZEN FUTURE CONTRACT (architecture §6 "H", §13, Correction 18):
- *   Raw global cross-conversation prose (`sharedContext` /
- *   `getContextSummary` / `getRecentMessages`) must NOT be an ambient prompt
- *   producer. Continuity is scoped to the current conversation and to the
- *   effective project; there is no global recent-conversation injection.
+ * FROZEN CONTRACT (architecture §6 "H", §13, §27, Correction 18):
+ *   Raw global cross-conversation prose (`sharedContext` for message text /
+ *   `getContextSummary` / global `getRecentMessages`) is NOT an ambient prompt
+ *   producer. Continuity is scoped to the current conversation and the effective
+ *   project; there is no global recent-conversation injection.
  *
- * CURRENT v3.79.18 BEHAVIOUR (the defect):
- *   `agentController` reads `useAiConversationStore.getContextSummary()` and
- *   `getRecentMessages(3)`, joins them, and `atlasPrompt.buildLiveSection`
- *   renders them as a raw `## Cross-context` section.
+ * The distinction that matters:
+ *   • the user's CURRENT visible conversation history (and its rolling summary)
+ *     remains available through the normal history path — removing cross-context
+ *     does NOT delete the transcript;
+ *   • raw prose from OTHER conversations/projects must never reach the prompt.
  *
- * The assertions below encode the FUTURE contract, so they are RED today.
- * Expected green phase: Phase 2 (architecture §31).
- *
- * Two proofs are used deliberately:
- *   • a BEHAVIOURAL one against the real prompt builder (the section renders);
- *   • a bounded SOURCE-CONTRACT probe that the producer still exists — the
- *     producer is a call site inside a 6,500-line controller whose ambient
- *     wiring cannot be exercised without driving a whole model turn, and the
- *     contract is precisely that the WIRING is removed.
+ * Before Phase 2 (v3.79.18) `agentController` read `getContextSummary()` and
+ * `getRecentMessages(3)` and `atlasPrompt` rendered a raw `## Cross-context`
+ * section. These tests were RED and are now GREEN for the right reason.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildAtlasChatPrompt } from '../lib/atlasPrompt';
+import { useAiConversationStore } from '../store/useAiConversationStore';
 
 const AGENT_CONTROLLER = join(
   process.cwd(),
@@ -36,6 +32,9 @@ const AGENT_CONTROLLER = join(
   'agentController.ts'
 );
 
+const PROJECT_A = 'aaaaaaaa-1111-4111-8111-111111111111';
+const PROJECT_B = 'bbbbbbbb-2222-4222-8222-222222222222';
+
 const baseCtx = {
   today: '2026-10-04',
   dayOfWeek: 'Sunday',
@@ -44,7 +43,11 @@ const baseCtx = {
   nextDays: 'Mon 5, Tue 6',
 };
 
-describe('cross-context producer (RED — Phase 2 removes it)', () => {
+beforeEach(() => {
+  useAiConversationStore.setState({ conversations: {}, activeConversationId: null });
+});
+
+describe('cross-context producer is REMOVED (Phase 2, GREEN)', () => {
   it('buildAtlasChatPrompt does not render a raw `## Cross-context` section', () => {
     const prompt = buildAtlasChatPrompt({
       mode: 'cloud',
@@ -58,6 +61,94 @@ describe('cross-context producer (RED — Phase 2 removes it)', () => {
     expect(prompt).not.toContain('RAW GLOBAL PROSE FROM A DIFFERENT CONVERSATION');
   });
 
+  it('does not replace it with an equivalent renamed ambient block', () => {
+    // A rename would be a new heading carrying other-conversation prose. None of
+    // the forbidden shapes may exist in the composed prompt.
+    const prompt = buildAtlasChatPrompt({
+      mode: 'cloud',
+      context: {
+        ...baseCtx,
+        crossContext: 'RAW GLOBAL PROSE',
+      },
+    } as any);
+
+    const lower = prompt.toLowerCase();
+    for (const forbidden of [
+      '## cross-context',
+      '## cross context',
+      '## recent conversations',
+      '## global conversation',
+      'recent cross-context messages:',
+    ]) {
+      expect(lower).not.toContain(forbidden);
+    }
+  });
+
+  it('PRESERVES the current conversation history path (the transcript is not deleted)', () => {
+    const prompt = buildAtlasChatPrompt({
+      mode: 'cloud',
+      context: {
+        ...baseCtx,
+        historySummary: 'Earlier: the user asked about V02 openings; all four are new.',
+      },
+    } as any);
+
+    expect(prompt).toContain('## Earlier in this conversation');
+    expect(prompt).toContain('the user asked about V02 openings');
+  });
+
+  it('project-aware retrieval returns SAME-project messages only', () => {
+    useAiConversationStore.setState({
+      conversations: {
+        a: {
+          id: 'a',
+          title: 'A',
+          projectId: PROJECT_A,
+          lastActivity: 10,
+          source: 'chat',
+          messages: [{ role: 'user', content: 'Project A secret', timestamp: 10 }],
+        },
+        b: {
+          id: 'b',
+          title: 'B',
+          projectId: PROJECT_B,
+          lastActivity: 20,
+          source: 'chat',
+          messages: [{ role: 'user', content: 'Project B note', timestamp: 20 }],
+        },
+      },
+    });
+
+    const forA = useAiConversationStore.getState().getRecentMessages(PROJECT_A, { limit: 5 });
+    expect(forA.map((m) => m.content)).toEqual(['Project A secret']);
+    expect(forA.map((m) => m.content)).not.toContain('Project B note');
+  });
+
+  it('no-project retrieval returns NO project histories (no global aggregation)', () => {
+    useAiConversationStore.setState({
+      conversations: {
+        a: {
+          id: 'a',
+          title: 'A',
+          projectId: PROJECT_A,
+          lastActivity: 10,
+          source: 'chat',
+          messages: [{ role: 'user', content: 'Project A secret', timestamp: 10 }],
+        },
+      },
+    });
+
+    expect(useAiConversationStore.getState().getRecentMessages(undefined)).toEqual([]);
+    expect(useAiConversationStore.getState().getRecentMessages(null)).toEqual([]);
+    expect(useAiConversationStore.getState().getRecentMessages('')).toEqual([]);
+  });
+
+  it('the store no longer exposes a global cross-context prose summary', () => {
+    expect(
+      (useAiConversationStore.getState() as any).getContextSummary
+    ).toBeUndefined();
+  });
+
   it('agentController no longer reads the cross-conversation summary for ambient injection', () => {
     const src = readFileSync(AGENT_CONTROLLER, 'utf8');
     expect(
@@ -68,10 +159,6 @@ describe('cross-context producer (RED — Phase 2 removes it)', () => {
       src,
       'agentController still calls getRecentMessages(3) for ambient cross-context'
     ).not.toContain('getRecentMessages(3)');
-    // Rename-brittle: the two names above can both disappear from a harmless
-    // function rename while the unsafe raw cross-conversation producer still
-    // exists. Anchor on the producer LITERAL actually assembled into the prompt
-    // (agentController.ts) so a rename cannot make this probe GREEN alone.
     expect(
       src,
       'agentController still assembles the raw `Recent cross-context messages:` producer'

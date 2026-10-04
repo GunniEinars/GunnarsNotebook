@@ -26,7 +26,7 @@ import { NAVIGATE_EVENT } from './constants';
 import { wasApplied } from './toolOutcome';
 import { explainCloudFailure } from './cloudErrors';
 import { appError } from '../store/useLogStore';
-import { renderWorkingSet, clearWorkingSet, WORKING_SET_CAP } from './workingSet';
+import { renderWorkingSet, clearWorkingSet, setWorkingSetProject, WORKING_SET_CAP } from './workingSet';
 import { clearAttachmentMaterials, getProjectAttachmentMaterials } from './attachments/materials';
 import { attachmentPreflightHint } from './attachments/read';
 import {
@@ -4824,21 +4824,23 @@ User's original request: "${message}"`;
     // wrong project, with no resolution step to catch it.
     //
     // Clearing on project change too is the conservative fix: it costs a
-    // cheap list_* re-call the model would make anyway; the alternative is
-    // tagging every recordListing row with its source project and filtering
-    // renderWorkingSet by the active one; picked the smaller, sufficient fix
-    if (
-      this.workingSetConversationId !== conversationId ||
-      this.workingSetProjectId !== projectId
-    ) {
+    // cheap list_* re-call the model would make anyway. Stage 6 adds the real
+    // boundary — a project stamp on every recorded id plus a render-time guard
+    // — so even a missed clear cannot leak a foreign id into the prompt.
+    // `setWorkingSetProject` records which project subsequent
+    // `recordListing`/`recordCreated` calls belong to.
+    const conversationChanged = this.workingSetConversationId !== conversationId;
+    const projectChanged = this.workingSetProjectId !== projectId;
+    if (conversationChanged || projectChanged) {
       clearWorkingSet();
       // Phase 4: attachment materials are scoped to the conversation AND the
       // project for exactly the same reason — one conversation's files must
       // never be citable in another, and another project's never at all.
       clearAttachmentMaterials();
-      this.workingSetConversationId = conversationId;
-      this.workingSetProjectId = projectId;
     }
+    setWorkingSetProject(projectId);
+    this.workingSetConversationId = conversationId;
+    this.workingSetProjectId = projectId;
 
     const context: AgentContext = {
       conversationId,
@@ -6266,28 +6268,6 @@ DO NOT respond in English or any other language under any circumstances.`;
     // TokenJuice: compress context before sending to LLM
     const { compressed: liveData } = compressContext(rawContext, isLocalMode ? 80 : 120);
 
-    // Risk 3: Include cross-context summary from shared conversation store
-    let crossContext = '';
-    try {
-      const sharedCtx = useAiConversationStore.getState().getContextSummary();
-      const recentMsgs = useAiConversationStore.getState().getRecentMessages(3);
-      if (recentMsgs.length > 0 || sharedCtx) {
-        const parts: string[] = [];
-        if (sharedCtx) parts.push(sharedCtx);
-        if (recentMsgs.length > 0) {
-          parts.push('Recent cross-context messages:');
-          recentMsgs.forEach((m) => {
-            parts.push(
-              `  [${m.role}] ${m.content.substring(0, 100)}${m.content.length > 100 ? '...' : ''}`
-            );
-          });
-        }
-        crossContext = parts.join('\n');
-      }
-    } catch {
-      // Shared store is optional — don't block prompt building
-    }
-
     // Load Atlas memories (top 5 relevant) — silent fail, never blocks prompt building
     let memory = '';
     try {
@@ -6386,12 +6366,12 @@ DO NOT respond in English or any other language under any circumstances.`;
         situation: situation || undefined,
         assistantContext: assistantContext || undefined,
         memory,
-        crossContext,
         // Ids from this conversation's list_* calls. Tool results never reach
         // the message history, so this is the only way a follow-up turn knows
         // which row is which.
         workingSet: renderWorkingSet(
-          isLocalMode ? WORKING_SET_CAP.local : WORKING_SET_CAP.cloud
+          isLocalMode ? WORKING_SET_CAP.local : WORKING_SET_CAP.cloud,
+          activeProjectId
         ),
       },
     });
