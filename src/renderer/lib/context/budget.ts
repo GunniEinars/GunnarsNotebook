@@ -71,9 +71,26 @@ export interface ContextBudget {
   ceilings: Readonly<Record<ContextCandidateKind, number>>;
 }
 
-/** Resolve the shared budget for a profile (its default runtime, or an override). */
+/**
+ * Resolve the shared budget for a profile (its default runtime, or an override).
+ *
+ * An explicit override must be exactly `'local'` or `'cloud'`. An unknown value
+ * is a programming error — like an unknown profile — and FAILS CLOSED by
+ * throwing rather than falling through to the broader cloud cap. (The old
+ * `resolved === 'local' ? … : cloud` shape silently treated any typo as cloud,
+ * which is fail-open on a hard resource limit.)
+ */
 export function budgetFor(profileId: ContextProfileId, runtime?: ContextRuntime): ContextBudget {
-  const resolved = runtime ?? profileOf(profileId).runtime;
+  let resolved: ContextRuntime;
+  if (runtime === undefined) {
+    resolved = profileOf(profileId).runtime;
+  } else if (runtime === 'local' || runtime === 'cloud') {
+    resolved = runtime;
+  } else {
+    throw new Error(
+      `[ContextBundle] Invalid runtime override: ${String(runtime)} (expected 'local' or 'cloud')`
+    );
+  }
   return resolved === 'local'
     ? { runtime: 'local', capChars: LOCAL_CONTEXT_BUNDLE_CAP, ceilings: LOCAL_KIND_CEILINGS }
     : { runtime: 'cloud', capChars: CLOUD_CONTEXT_BUNDLE_CAP, ceilings: CLOUD_KIND_CEILINGS };

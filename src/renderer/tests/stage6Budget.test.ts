@@ -28,6 +28,7 @@ import type {
   ContextCandidate,
   ContextCandidateKind,
   ContextProvenance,
+  ContextRuntime,
 } from '../lib/context';
 
 const PROJECT = 'aaaaaaaa-1111-4111-8111-111111111111';
@@ -76,6 +77,41 @@ describe('Stage-6 ContextBundle budget — frozen hard caps', () => {
     expect(budgetFor('chat_cloud').runtime).toBe('cloud');
     expect(budgetFor('chat_cloud', 'local').capChars).toBe(LOCAL_CONTEXT_BUNDLE_CAP);
     expect(budgetFor('chat_local', 'cloud').capChars).toBe(CLOUD_CONTEXT_BUNDLE_CAP);
+  });
+
+  it('resolves explicit runtimes exactly, never falling through to the cloud cap (F4)', () => {
+    expect(budgetFor('chat_local', 'local').capChars).toBe(1600);
+    expect(budgetFor('chat_cloud', 'cloud').capChars).toBe(4000);
+    expect(budgetFor('chat_local', 'local').runtime).toBe('local');
+    expect(budgetFor('chat_cloud', 'cloud').runtime).toBe('cloud');
+  });
+
+  it('fails closed on an invalid explicit runtime override instead of granting the cloud cap (F4)', () => {
+    expect(() => budgetFor('chat_local', 'cloudx' as unknown as ContextRuntime)).toThrow(
+      /Invalid runtime override/
+    );
+    let cap: number | undefined;
+    let runtime: ContextRuntime | undefined;
+    try {
+      const bad = budgetFor('chat_local', 'cloudx' as unknown as ContextRuntime);
+      cap = bad.capChars;
+      runtime = bad.runtime;
+    } catch {
+      // expected: fail closed
+    }
+    expect(cap).toBeUndefined();
+    expect(runtime).toBeUndefined();
+  });
+
+  it('fails closed on an invalid runtime override passed through the bundle builder (F4)', () => {
+    expect(() =>
+      buildContextBundle({
+        profile: 'chat_local',
+        projectId: PROJECT,
+        runtime: 'cloudx' as unknown as ContextRuntime,
+        candidates: [makeCandidate('canonical_state', { id: 'state-1' })],
+      })
+    ).toThrow(/Invalid runtime override/);
   });
 });
 

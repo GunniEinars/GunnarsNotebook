@@ -15,6 +15,7 @@
  * coerced to `unknown`.
  */
 
+import { ENTITY_RELATIONS } from '../communications/types';
 import { EVIDENCE_EPISTEMIC_STATES } from '../evidence/types';
 import { parseCurrentness, parseEvidenceBasis, parseSourceClass } from '../evidence/vocabulary';
 import { budgetFor, planContextBudget, type BudgetEntry } from './budget';
@@ -46,6 +47,7 @@ export interface BuildContextBundleInput {
 export type CandidateRejectionReason =
   | 'not_an_object'
   | 'missing_id'
+  | 'invalid_id'
   | 'missing_kind'
   | 'unknown_kind'
   | 'invalid_scope'
@@ -53,7 +55,8 @@ export type CandidateRejectionReason =
   | 'missing_conversation_id'
   | 'invalid_body'
   | 'malformed_dedupe_key'
-  | 'invalid_provenance';
+  | 'invalid_provenance'
+  | 'invalid_relation';
 
 export interface CandidateRejection {
   index: number;
@@ -73,10 +76,37 @@ function memberOf(values: readonly string[], value: unknown): boolean {
   return typeof value === 'string' && values.includes(value);
 }
 
+/**
+ * Candidate ids are APP-OWNED identifiers — the renderer prints `[id:<id>]`
+ * verbatim, exactly as Stage 5 does. The grammar is therefore structural, not
+ * an enumerated charset: it rejects the characters that could forge a semantic
+ * token or break the line, and accepts every realistic id form in the repo
+ * (UUIDs, `blk_…`/`lnk_…` from `newBlockId`, register references such as
+ * `RFI-031`, Outlook EntryIDs, conversation ids). Charset restrictions are
+ * deliberately NOT imposed: a provider id may legitimately carry `=`, `+`, `/`
+ * or `.`, so over-restricting would reject real rows.
+ *
+ * Rejected at minimum: any whitespace (space, tab, CR, LF, NBSP, U+2028/9),
+ * any control character, and the structural delimiters `[` and `]`.
+ */
+export function isValidCandidateId(id: unknown): boolean {
+  if (typeof id !== 'string') return false;
+  const value = id.trim();
+  if (value === '') return false;
+  if (value.includes('[') || value.includes(']')) return false;
+  if (/\s/u.test(value)) return false;
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) return false;
+  }
+  return true;
+}
+
 /** The first reason this candidate is invalid, or `null` when it is well-formed. */
 function rejectionReasonOf(candidate: ContextCandidate): CandidateRejectionReason | null {
   if (!candidate || typeof candidate !== 'object') return 'not_an_object';
   if (!nonEmpty(candidate.id)) return 'missing_id';
+  if (!isValidCandidateId(candidate.id)) return 'invalid_id';
   if (typeof candidate.kind !== 'string') return 'missing_kind';
   if (!memberOf(CONTEXT_CANDIDATE_KINDS, candidate.kind)) return 'unknown_kind';
   if (!memberOf(CONTEXT_CANDIDATE_SCOPES, candidate.scope)) return 'invalid_scope';
@@ -105,6 +135,17 @@ function rejectionReasonOf(candidate: ContextCandidate): CandidateRejectionReaso
     parseCurrentness(provenance.currentness) === null
   ) {
     return 'invalid_provenance';
+  }
+  // The relation is a reference to the REAL Stage-5 relation vocabulary
+  // (`EntityRelation`). It is rendered raw as `[relation:…]`, so a value the
+  // frozen set does not contain is refused before dedupe/budget/render rather
+  // than allowed to forge a token.
+  if (
+    candidate.relation !== undefined &&
+    candidate.relation !== null &&
+    !memberOf(ENTITY_RELATIONS as readonly string[], candidate.relation)
+  ) {
+    return 'invalid_relation';
   }
   return null;
 }
