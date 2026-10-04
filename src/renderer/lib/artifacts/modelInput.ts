@@ -486,6 +486,15 @@ export function canonicalBlocks(input: unknown): unknown[] {
       if (key === titleKey) continue;
       const value = block[key];
       if (typeof value === 'string' && value.trim()) body.push(...blocksFromText(value));
+      // A section whose body is an ARRAY of blocks under `content`/`body` is the
+      // same body one level deeper. The reader kept `blocks`/`children`/
+      // `sections` arrays and `content` STRINGS but silently DROPPED the array
+      // form — so the heading arrived empty, the strict validator refused it, and
+      // the one bounded repair was handed a candidate whose body was already
+      // gone and could not restore it (AR-002). A reader never drops content.
+      else if (Array.isArray(value) && value.length > 0 && (key === 'content' || key === 'body')) {
+        body.push(...value.flatMap(canonicalBlocks));
+      }
     }
     for (const [key, listType] of LIST_KEYS) {
       const value = block[key];
@@ -724,6 +733,88 @@ export function liftInlineIdMarkers(blocks: ArtifactBlock[], knownRows: Map<stri
 }
 
 /**
+ * The keys a document may be WRAPPED under, one or two levels deep.
+ *
+ * Deliberately a bounded list of names with evidence as a document container.
+ * An unknown wrapper (`{"mystery":{"payload":…}}`) is absent on purpose: it is
+ * what the ONE bounded repair exists for, and normalizing it here would make the
+ * repair — and its content-preservation guard — unreachable.
+ */
+const DOCUMENT_CONTAINER_KEYS = ['blocks', 'sections', 'document', 'plan', 'elements', 'children'] as const;
+
+/**
+ * The only keys that may sit beside a document container without being content.
+ * Anything else is text this reader would silently DROP by unwrapping, so an
+ * object carrying it is refused here and left to the repair path.
+ */
+const DOCUMENT_METADATA_KEYS = new Set(['title', 'name', 'artifactType', 'artifactId', 'id', 'type']);
+
+/**
+ * The block array a top-level object wraps — when it wraps exactly ONE and the
+ * object is not itself a block (AR-002).
+ *
+ * A model asked to write a plan commonly answers with the DOCUMENT as an object
+ * (`{"sections":[…]}` or `{"document":{"blocks":[…]}}`) rather than a bare block
+ * array. That is a wrapper, not a different document. It is read only when the
+ * answer is UNAMBIGUOUS: exactly one container holds an array. Two candidates
+ * (`{"sections":[…],"document":[…]}`) are refused here and fall to the repair
+ * path — never guessed. An object that IS a block (a `type`, or a heading
+ * shorthand) is never unwrapped, or its own heading would be dropped.
+ *
+ * `content` is the one ambiguous key: it is a section's OWN body when the object
+ * is titled (`{"title":"Undirbúningur","content":[…]}`) but the document array
+ * when the object carries only a document name (`{"title":"Áætlun",…}`) — so a
+ * named object's `content` is never treated as the whole document.
+ */
+function wrappedDocumentBlocks(value: unknown): unknown[] | null {
+  // A loop, not recursion: `noSelfRecursiveHelpers` exists because a recursive
+  // helper that loses its base case takes the page down, and a walker over model
+  // output has no business being on its allowlist. The chain is at most two
+  // wrappers deep, so an explicit loop is trivially bounded.
+  let current: unknown = value;
+  for (let depth = 0; depth <= 2; depth++) {
+    if (!current || typeof current !== 'object' || Array.isArray(current)) return null;
+    const obj = current as Record<string, unknown>;
+    // The object names itself as a block or a section — reading past it would
+    // discard its own content.
+    if (typeof obj.type === 'string' && obj.type.trim()) return null;
+    for (const key of ['heading', 'subheading', 'section', 'entityType']) {
+      if (typeof obj[key] === 'string' && (obj[key] as string).trim()) return null;
+    }
+    const named =
+      (typeof obj.title === 'string' && obj.title.trim().length > 0) ||
+      (typeof obj.name === 'string' && obj.name.trim().length > 0);
+    let chosenKey: string | null = null;
+    for (const key of DOCUMENT_CONTAINER_KEYS) {
+      const child = obj[key];
+      const isContainer = Array.isArray(child) || (!!child && typeof child === 'object');
+      if (!isContainer) continue;
+      if (chosenKey !== null) return null; // more than one container — ambiguous, never guessed
+      chosenKey = key;
+    }
+    // An UNNAMED object whose only array is `content` is the document wrapper; a
+    // named one is a section (its title is its heading) and is left to the repair.
+    if (chosenKey === null && !named && Array.isArray(obj.content)) chosenKey = 'content';
+    if (chosenKey === null) return null;
+    // The unwrap drops every sibling key but the container. Only recognized
+    // metadata may be dropped; any other non-empty sibling is content, and this
+    // reader refuses rather than lose it.
+    for (const key of Object.keys(obj)) {
+      if (key === chosenKey || DOCUMENT_METADATA_KEYS.has(key)) continue;
+      const sibling = obj[key];
+      if (sibling === null || sibling === undefined) continue;
+      if (typeof sibling === 'string' && !sibling.trim()) continue;
+      return null;
+    }
+    const chosen = obj[chosenKey];
+    if (Array.isArray(chosen)) return chosen;
+    // The chosen value is a nested wrapper object — follow it.
+    current = chosen;
+  }
+  return null;
+}
+
+/**
  * Read model-written blocks into the app's shape, BEFORE validation.
  *
  * Split out of `normalizeModelBlocks` (Phase 1): the repair path needs the
@@ -745,7 +836,19 @@ export function readModelBlocks(raw: unknown, knownRows: Map<string, string> = n
       return { ok: false, code: 'parse_error', message: 'the blocks were a string that is not JSON.' };
     }
   }
-  if (value && !Array.isArray(value) && Array.isArray(value.blocks)) value = value.blocks;
+  if (value && !Array.isArray(value)) {
+    if (Array.isArray(value.blocks)) {
+      // The canonical shape: the document under the `blocks` key.
+      value = value.blocks;
+    } else if (value.blocks && typeof value.blocks === 'object') {
+      // A singleton block where the schema expects an array.
+      value = [value.blocks];
+    } else {
+      // A document wrapped in an object — read only when it is unambiguous.
+      const inner = wrappedDocumentBlocks(value);
+      if (inner) value = inner;
+    }
+  }
   if (!Array.isArray(value)) return { ok: false, code: 'not_array', message: 'no blocks array was provided.' };
   const rawItems = value.slice();
 

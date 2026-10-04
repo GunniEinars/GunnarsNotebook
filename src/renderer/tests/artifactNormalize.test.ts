@@ -87,11 +87,64 @@ describe('classification', () => {
   });
 
   it('JSON the readers could not name is a repairable schema error', () => {
-    const wrapped = { document: { sections: [{ heading: 'X' }] } };
+    // An UNKNOWN wrapper key stays unreadable on purpose: it is exactly what the
+    // one bounded repair exists for, and normalizing it here would make the
+    // repair — and its content-preservation guard — unreachable (AR-002).
+    const wrapped = { mystery: { payload: { sections: [{ heading: 'X' }] } } };
     const result = normalizeArtifactDraft(wrapped);
     expect(result.ok).toBe(false);
     expect(result.classification).toBe('schema_validation_error');
     expect(result.repairInput).toBe(wrapped);
+  });
+
+  it('a document wrapped in ONE unambiguous container is read, not sent to repair (AR-002)', () => {
+    // A model commonly answers with the document as an object. One container is
+    // a representation; the repair path is for shapes the app cannot name.
+    for (const wrapped of [
+      { sections: [{ heading: 'Undirbúningur', content: '- a\n- b' }] },
+      { document: { blocks: [{ type: 'heading', level: 1, text: 'Undirbúningur' }] } },
+      { plan: [{ heading: 'Undirbúningur' }, { text: 'x' }] },
+    ]) {
+      const result = normalizeArtifactDraft(wrapped);
+      expect(result.ok, JSON.stringify(wrapped)).toBe(true);
+      expect(result.classification, JSON.stringify(wrapped)).toBe('known_variant_normalized');
+    }
+  });
+
+  it('TWO containers are ambiguous and are never guessed (AR-002)', () => {
+    const result = normalizeArtifactDraft({ sections: [{ text: 'a' }], document: [{ text: 'b' }] });
+    expect(result.ok).toBe(false);
+    expect(result.classification).toBe('schema_validation_error');
+    expect(result.repairInput).toBeTruthy();
+  });
+
+  it('unwrapping never drops a sibling that is content, only recognized metadata', () => {
+    // `summary` is text beside the container — dropping it would lose content,
+    // so the reader refuses and leaves it to repair.
+    const withSummary = normalizeArtifactDraft({ summary: 'Samantekt sem má ekki glatast.', sections: [{ text: 'x' }] });
+    expect(withSummary.ok).toBe(false);
+    // `title`/`artifactType` are recognized metadata and may sit beside it.
+    const withMeta = normalizeArtifactDraft({
+      title: 'Framkvæmdaáætlun',
+      artifactType: 'execution_plan',
+      sections: [{ heading: 'Undirbúningur', content: '- a' }],
+    });
+    expect(withMeta.ok).toBe(true);
+  });
+
+  it('a section body as an ARRAY under `content`/`body` is kept, never dropped (AR-002)', () => {
+    // The pre-fix reader kept `content` STRINGS and `blocks`/`children` arrays
+    // but silently discarded the array form under `content` — the heading then
+    // arrived empty, the validator refused it, and the repair was handed a
+    // candidate whose body was already gone. Nothing is dropped now.
+    const raw = [
+      { heading: '1. Undirbúningur', content: [{ type: 'paragraph', text: 'Mæla gólfhalla.' }] },
+      { type: 'section', title: '2. Niðurrif', content: [{ type: 'bullet_list', items: ['Rífa vegg'] }] },
+    ];
+    const result = normalizeArtifactDraft(raw);
+    expect(result.ok).toBe(true);
+    const types = (result.candidates ?? []).map((b) => b.type);
+    expect(types).toEqual(['heading', 'paragraph', 'heading', 'bullet_list']);
   });
 
   it('an unknown block type keeps its candidates and is repairable', () => {

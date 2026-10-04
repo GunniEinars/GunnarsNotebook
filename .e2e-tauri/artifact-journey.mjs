@@ -930,6 +930,118 @@ async function main() {
           `the responsibilities are stored as the model wrote them (${JSON.stringify(table?.rows?.[0]?.cells)})`);
       }
 
+      // 8f — AR-002: an Icelandic execution plan whose phases are SECTIONS with
+      // their body as an ARRAY under `content`, WRAPPED in one document object.
+      // Pre-fix this was "no blocks array was provided" (the wrapper was unread)
+      // and, unwrapped, every section body was silently dropped. Both are read
+      // now, with no repair call.
+      const ar002Sections = [
+        {
+          heading: '1. Undirbúningur',
+          content: [
+            { type: 'paragraph', text: 'Mæla gólfhalla undir nýrri Krones línu.' },
+            { type: 'bullet_list', items: ['Staðfesta burðarþol gólfs.', 'Fá svar við RFI-031.'] },
+          ],
+        },
+        { type: 'section', title: '2. Niðurrif', content: [{ type: 'paragraph', text: 'Rífa burðarvegg við framleiðslugólf.' }] },
+        { heading: '3. Framkvæmdir', content: [{ type: 'numbered_list', items: ['Undirbúa undirstöður fyrir Krones vél.', 'Leggja nýtt gólf.'] }] },
+      ];
+      await fakeReset();
+      await fakeQueue(
+        'Hér er áætlunin.\n' +
+          action('create_artifact', {
+            title: 'E2E — Framkvæmdaáætlun AR-002',
+            artifactType: 'execution_plan',
+            blocks: { sections: ar002Sections },
+          }),
+        'Búið.'
+      );
+      await chat(driver, 'Búðu til ítarlega framkvæmdaáætlun og skiptu henni í undirbúning, niðurrif og framkvæmdir');
+      const arWrapped = ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).find((a) => a.title === 'E2E — Framkvæmdaáætlun AR-002');
+      check('8f-ar002', !!arWrapped, 'the WRAPPED Icelandic execution plan was created (AR-002)');
+      if (arWrapped) {
+        const body = await invoke(driver, 'artifact_get', { id: arWrapped.id });
+        const t = JSON.stringify(body.revision.blocks);
+        check('8f-ar002', /Mæla gólfhalla/.test(t) && /Rífa burðarvegg/.test(t) && /Undirbúa undirstöður/.test(t),
+          'every phase body reached the stored document');
+        check('8f-ar002', !/\[object Object\]/.test(t) && !/undefined/.test(t), 'no undefined or [object Object] in the stored blocks');
+        const rt = (body.revision.blocks || []).find((b) => b.type === 'numbered_list');
+        check('8f-ar002', !!rt, 'the third phase was read as a numbered list');
+      }
+
+      // 8g — the UNWRAPPED section-array form: bodies under `content` arrays must
+      // be KEPT, not silently dropped (the pre-fix integrity defect).
+      await fakeReset();
+      await fakeQueue(
+        'Hér er áætlunin.\n' +
+          action('create_artifact', {
+            title: 'E2E — AR-002 óumbúið',
+            artifactType: 'execution_plan',
+            blocks: [{ heading: 'Undirbúningur', content: [{ type: 'paragraph', text: 'Sannreyna burðarþol gólfs fyrir Krones.' }] }],
+          }),
+        'Búið.'
+      );
+      await chat(driver, 'Búðu til stutta framkvæmdaáætlun fyrir undirbúning');
+      const arUnwrapped = ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).find((a) => a.title === 'E2E — AR-002 óumbúið');
+      check('8g-ar002', !!arUnwrapped, 'the section-array form was created');
+      if (arUnwrapped) {
+        const body = await invoke(driver, 'artifact_get', { id: arUnwrapped.id });
+        check('8g-ar002', /Sannreyna burðarþol gólfs/.test(JSON.stringify(body.revision.blocks)),
+          'the section body under `content` was NOT dropped');
+        const ids = [];
+        for (const b of body.revision.blocks || []) {
+          ids.push(b.id);
+          for (const it of b.items || []) ids.push(it.id);
+          for (const r of b.rows || []) ids.push(r.id);
+        }
+        check('8g-ar002', ids.every((x) => typeof x === 'string' && x.length > 0) && new Set(ids).size === ids.length,
+          'no undefined id and no duplicate id after creation');
+      }
+
+      // 8h/8i — the Artifact TYPES that passed Stage-5 Parts 43/44 still create.
+      await fakeReset();
+      await fakeQueue(
+        'Hér er skýrslan.\n' +
+          action('create_artifact', {
+            title: 'E2E — Vikuskýrsla',
+            artifactType: 'weekly_report',
+            blocks: [
+              { type: 'heading', level: 1, text: 'Vikuskýrsla' },
+              { type: 'paragraph', text: 'Staða verkefnis í viku.' },
+              { type: 'bullet_list', items: ['Niðurrif í gangi.', 'Breyting á opum til skoðunar.'] },
+            ],
+          }),
+        'Búið.'
+      );
+      await chat(driver, 'Búðu til vikuskýrslu fyrir verkefnið');
+      const weekly = ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).find((a) => a.title === 'E2E — Vikuskýrsla');
+      check('8h-part43', !!weekly, 'the Part 43 weekly-report type still creates');
+      if (weekly) {
+        const body = await invoke(driver, 'artifact_get', { id: weekly.id });
+        check('8h-part43', /Niðurrif í gangi/.test(JSON.stringify(body.revision.blocks)), 'the weekly report carries its content');
+      }
+
+      await fakeReset();
+      await fakeQueue(
+        'Hér er yfirferðin.\n' +
+          action('create_artifact', {
+            title: 'E2E — Áhættuyfirferð',
+            artifactType: 'risk_review',
+            blocks: [
+              { type: 'heading', level: 1, text: 'Áhættuyfirferð' },
+              { type: 'bullet_list', items: ['Gólfþol undir Krones — í eftirliti.'] },
+            ],
+          }),
+        'Búið.'
+      );
+      await chat(driver, 'Búðu til áhættuyfirferð');
+      const riskRev = ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).find((a) => a.title === 'E2E — Áhættuyfirferð');
+      check('8i-part44', !!riskRev, 'the Part 44 risk-review type still creates');
+      if (riskRev) {
+        const body = await invoke(driver, 'artifact_get', { id: riskRev.id });
+        check('8i-part44', /Gólfþol undir Krones/.test(JSON.stringify(body.revision.blocks)), 'the risk review carries its content');
+      }
+
       // 8d — the telemetry ring is readable, coded, and content-free.
       const events = await driver.executeScript('return (window.__gnArtifactCompat && window.__gnArtifactCompat.events) ? window.__gnArtifactCompat.events() : null;');
       check('8d-telemetry', Array.isArray(events) && events.length > 0, `the compatibility ring is readable (${events ? events.length : 0} events)`);
