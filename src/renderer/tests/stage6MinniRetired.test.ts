@@ -134,10 +134,27 @@ describe('loop surface — Minni is not ambient (RED — Phase 4)', () => {
 });
 
 describe('the model-memory writer is stopped (RED — Phase 4)', () => {
-  it('AutonomousAgent no longer calls extractMemory', () => {
+  it('AutonomousAgent has no dependency on the atlasMemory model-memory writer', () => {
     const src = readFileSync(AUTONOMOUS_AGENT, 'utf8');
-    expect(src, 'AutonomousAgent still invokes the model Minni writer').not.toContain(
-      'extractMemory'
-    );
+
+    // Writer-surface names, bounded to the atlasMemory.ts exports. A rename of
+    // the writer must not let Phase 4 evade the writer-dependency contract.
+    for (const writer of ['extractMemory', 'extractMemories', 'recordMemory']) {
+      expect(
+        src,
+        `AutonomousAgent still references the model Minni writer \`${writer}\``
+      ).not.toContain(writer);
+    }
+
+    // The module import path. This file's ONLY atlasMemory dependency is the
+    // writer, so its reference must disappear with the writer. This probe is
+    // deliberately scoped to the autonomous writer in THIS file: legacy
+    // `atlas_memory` rows stay readable, so reads elsewhere (planningLayer's
+    // `loadRelevantMemories` / `formatMemoriesForPrompt`, agentController) are
+    // NOT forbidden here.
+    expect(
+      src,
+      'AutonomousAgent still imports from the atlasMemory model-memory module'
+    ).not.toContain('atlasMemory');
   });
 });

@@ -68,5 +68,13 @@ describe('cross-context producer (RED — Phase 2 removes it)', () => {
       src,
       'agentController still calls getRecentMessages(3) for ambient cross-context'
     ).not.toContain('getRecentMessages(3)');
+    // Rename-brittle: the two names above can both disappear from a harmless
+    // function rename while the unsafe raw cross-conversation producer still
+    // exists. Anchor on the producer LITERAL actually assembled into the prompt
+    // (agentController.ts) so a rename cannot make this probe GREEN alone.
+    expect(
+      src,
+      'agentController still assembles the raw `Recent cross-context messages:` producer'
+    ).not.toContain('Recent cross-context messages:');
   });
 });
