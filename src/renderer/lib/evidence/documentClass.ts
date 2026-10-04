@@ -14,6 +14,14 @@
  *     `vision_transcription` + `inferred`; an AI caption is
  *     `visual_observation` + `model_interpretation` + `inferred` and may never
  *     inherit `direct_visual_record` merely because the image is real.
+ *   • A PRE-Stage-5 processed image (historical ingest: `processingStatus:
+ *     'completed'` + `extractedChars > 0`, no `modality` stamp) fails closed to
+ *     `evidenceBasis: unknown` + `epistemic: unknown`: its text is a historical
+ *     model caption whose per-proposition provenance the app cannot prove, so
+ *     it may never masquerade as a direct visual record.
+ *   • The same pre-Stage-5 signature on a NON-image document (historical
+ *     `process_pdf` synced only for `ocr`/`vl_ocr`, never for native text) is a
+ *     machine OCR transcription: `epistemic: inferred`, never `observed`.
  *   • Digest and PROJECT_STATE documents are model synthesis: `model_narrative`
  *     + `model_interpretation` + `inferred`, never a citable project source.
  *   • A published artifact is a `work_product` (its `artifactId` link is the
@@ -133,11 +141,42 @@ export function classifyDocument(doc: ClassifiableDocument): DocumentClassificat
   // emits is consulted.
   const modality: EvidenceModality = trustedModality ?? 'unknown';
 
+  // ── legacy processed-content signature (PRE-Stage-5 ingest) ─────────────
+  // A pre-Stage-5 row whose content was written by the historical ingest worker
+  // carries `processingStatus: 'completed'` AND a positive `extractedChars`,
+  // but predates the `metadata.modality` stamp this stage introduced. The ONLY
+  // writer of `extractedChars` is the ingest worker's
+  // `DOCUMENT_CONTENT_SYNC_SQL`, so this exact shape deterministically means
+  // "the machine ingest produced this text":
+  //
+  //   • IMAGE — `process_image` → a MODEL visual caption + visible text
+  //     (`visual_observation`). The app cannot PROVE which proposition in it
+  //     came from the source material and which from that interpretation, so
+  //     it fails CLOSED: never `direct_visual_record` / `observed`.
+  //   • NON-IMAGE — the pre-Stage-5 `process_pdf` synced ONLY when the quality
+  //     was `ocr`/`vl_ocr` (native extraction did NOT sync before this stage),
+  //     so the text is a machine OCR transcription: `inferred`, never
+  //     `observed` (the fresh-OCR certainty).
+  //
+  // Fires ONLY when NO trusted Stage-5 modality was stamped. Explicit fresh
+  // Stage-5 metadata (`modality`, and a trusted `evidenceBasis` which is
+  // checked first) is never overridden — an unstamped-but-fresh raw image
+  // carries neither `processingStatus: 'completed'` nor `extractedChars`, so
+  // its raw identity stays intact.
+  const legacyProcessedSignature =
+    !trustedModality &&
+    meta.processingStatus === 'completed' &&
+    typeof meta.extractedChars === 'number' &&
+    meta.extractedChars > 0;
+  const hasLegacyProcessedContent = image && legacyProcessedSignature;
+  const hasLegacyTranscribedContent = !image && legacyProcessedSignature;
+
   // ── evidenceBasis: WHY this source can speak ────────────────────────────
   let evidenceBasis: EvidenceBasis;
   if (artifactId) evidenceBasis = 'authored_work_product';
   else if (digest || projectState) evidenceBasis = 'model_interpretation';
   else if (trustedBasis) evidenceBasis = trustedBasis;
+  else if (hasLegacyProcessedContent) evidenceBasis = 'unknown';
   else if (image) {
     evidenceBasis =
       modality === 'vision_transcription' || modality === 'visual_observation'
@@ -156,6 +195,8 @@ export function classifyDocument(doc: ClassifiableDocument): DocumentClassificat
   let epistemic: EvidenceEpistemic;
   if (digest || projectState) epistemic = 'inferred';
   else if (modality === 'vision_transcription' || modality === 'visual_observation') epistemic = 'inferred';
+  else if (hasLegacyProcessedContent) epistemic = 'unknown';
+  else if (hasLegacyTranscribedContent) epistemic = 'inferred';
   else epistemic = 'observed';
 
   const modelGenerated = digest || projectState || modality === 'visual_observation';
