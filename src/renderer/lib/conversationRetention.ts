@@ -48,7 +48,16 @@ export interface ConversationRetentionPolicy {
   maxConversationsPerProject: number;
   /** Keep at most this many messages per conversation (newest first). */
   maxMessagesPerConversation: number;
-  /** Keep at most this many characters of message content per conversation. */
+  /**
+   * A bounded TARGET for message-content characters per conversation — NOT a
+   * strict hard cap. The single newest message is atomic: it is always kept,
+   * even when that one message alone exceeds this value, so an over-long
+   * provider reply can never empty the transcript (see `boundMessages`).
+   * Upstream per-message size limits keep this effectively bounded in
+   * practice: `updateContext` truncates a stored user message at ~2000 chars
+   * and history compression caps the stored messages, so exceeding the target
+   * by more than one message's worth requires deliberately oversized content.
+   */
   maxCharsPerConversation: number;
 }
 
@@ -106,13 +115,18 @@ function byRecencyThenId(a: RetainedConversation, b: RetainedConversation): numb
  * Message cap: keep the newest N.
  * Char cap: from the message-capped list, drop the OLDEST messages until the
  * total content length fits. The newest message is atomic and always kept, so a
- * single over-long message cannot empty the transcript.
+ * single over-long message cannot empty the transcript — `maxChars` is a
+ * bounded TARGET, not a strict hard cap (M1).
+ *
+ * Generic over the element type so the SAME algorithm trims both the pure
+ * `RetainedMessage` shape and the richer `AgentContext.history` entries — a
+ * slice preserves every other field (`kind`, `agentName`, `metadata`) exactly.
  */
-function boundMessages(
-  messages: readonly RetainedMessage[],
+function boundMessages<T extends { content?: string }>(
+  messages: readonly T[],
   maxMessages: number,
   maxChars: number
-): { messages: RetainedMessage[]; dropped: number } {
+): { messages: T[]; dropped: number } {
   let working = [...messages];
 
   if (axisEnabled(maxMessages) && working.length > maxMessages) {
@@ -131,6 +145,24 @@ function boundMessages(
   }
 
   return { messages: working, dropped: messages.length - working.length };
+}
+
+/**
+ * Trim ONE conversation's messages to the policy bounds, using the SAME
+ * algorithm as `applyRetention` (there is only ever one). Returns the bounded
+ * messages and how many were dropped, so a durable caller can decide whether
+ * the row needs to be written back. `policy` overrides any axis.
+ */
+export function trimConversationMessages<T extends { content?: string }>(
+  messages: readonly T[],
+  policy: Partial<ConversationRetentionPolicy> = {}
+): { messages: T[]; dropped: number } {
+  const merged: ConversationRetentionPolicy = { ...CONVERSATION_RETENTION, ...policy };
+  return boundMessages(
+    messages,
+    merged.maxMessagesPerConversation,
+    merged.maxCharsPerConversation
+  );
 }
 
 /**

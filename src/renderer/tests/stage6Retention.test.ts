@@ -21,6 +21,11 @@ import {
   CONVERSATION_RETENTION,
   type RetainedConversation,
 } from '../lib/conversationRetention';
+import {
+  sweepDurableConversations,
+  type ConversationRetentionIo,
+  type DurableConversationRecord,
+} from '../lib/conversationRetentionSweep';
 import { useAiConversationStore } from '../store/useAiConversationStore';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -283,5 +288,261 @@ describe('retention policy and store ownership', () => {
     // The active conversation survived and kept its new message.
     expect(after.c0).toBeDefined();
     expect(after.c0.messages[after.c0.messages.length - 1].content).toBe('nyjasta');
+  });
+});
+
+// ============================================================================
+// B1 — DURABLE (SQLite) RETENTION
+//
+// The mirror tests above bound a cache; these bound the DURABLE store. The
+// orchestrator rides the EXISTING conversation commands and the SAME pure
+// algorithm, so these tests drive it against an in-memory durable store that
+// models `ai_conversations` (rows that survive a process restart).
+// ============================================================================
+
+const HOUR = 60 * 60 * 1000;
+
+function durableConvo(
+  id: string,
+  projectId: string | undefined,
+  updatedAt: number,
+  messages: string[]
+): DurableConversationRecord {
+  return {
+    id,
+    projectId: projectId ?? null,
+    title: id,
+    updatedAt,
+    messages: messages.map((content, i) => ({ role: 'user', content, timestamp: i })),
+  };
+}
+
+/**
+ * An in-memory durable store. The `rows` Map is the "SQLite file": a fresh IO
+ * built over the SAME Map models a restart/reload from disk (pruned rows are
+ * physically gone, so they cannot reappear).
+ */
+function makeDurableStore(seed: DurableConversationRecord[]) {
+  const rows = new Map<string, DurableConversationRecord>(
+    seed.map((r) => [r.id, { ...r, messages: [...r.messages] }])
+  );
+  const io: ConversationRetentionIo = {
+    async list() {
+      return [...rows.values()].map((r) => ({
+        id: r.id,
+        projectId: r.projectId ?? null,
+        updatedAt: r.updatedAt,
+      }));
+    },
+    async load(id) {
+      const r = rows.get(id);
+      return r ? { ...r, messages: [...r.messages] } : null;
+    },
+    async remove(id) {
+      rows.delete(id);
+    },
+    async save(rec) {
+      rows.set(rec.id, { ...rec, messages: [...rec.messages] });
+    },
+  };
+  return { io, rows };
+}
+
+describe('durable conversation retention (B1)', () => {
+  it('1. bounds the durable row count per project to the conversation cap', async () => {
+    const seed: DurableConversationRecord[] = [];
+    for (let i = 0; i < 25; i++) {
+      seed.push(durableConvo(`a${i}`, PROJECT_A, NOW - (25 - i) * HOUR, [`m${i}`]));
+    }
+    const { io, rows } = makeDurableStore(seed);
+
+    const result = await sweepDurableConversations(io, {
+      now: NOW,
+      policy: { maxConversationsPerProject: 20 },
+    });
+
+    expect(rows.size).toBe(20);
+    expect(result.deleted).toHaveLength(5);
+    // The OLDEST are the ones physically removed.
+    expect([...rows.keys()]).not.toContain('a0');
+    expect([...rows.keys()]).not.toContain('a4');
+    expect([...rows.keys()]).toContain('a5');
+    expect([...rows.keys()]).toContain('a24');
+  });
+
+  it('2. physically removes age-expired rows', async () => {
+    const { io, rows } = makeDurableStore([
+      durableConvo('old', PROJECT_A, NOW - 100 * DAY, ['gamalt']),
+      durableConvo('fresh', PROJECT_A, NOW - 1 * DAY, ['nýtt']),
+    ]);
+
+    const result = await sweepDurableConversations(io, {
+      now: NOW,
+      policy: { maxAgeDays: 90 },
+    });
+
+    expect(rows.has('old')).toBe(false);
+    expect(rows.has('fresh')).toBe(true);
+    expect(result.deleted).toContain('old');
+  });
+
+  it('3. persists the trimmed message array back to the durable row', async () => {
+    const { io, rows } = makeDurableStore([
+      durableConvo('c', PROJECT_A, NOW, ['m1', 'm2', 'm3', 'm4', 'm5']),
+    ]);
+
+    const result = await sweepDurableConversations(io, {
+      now: NOW,
+      policy: { maxMessagesPerConversation: 2 },
+    });
+
+    const stored = rows.get('c');
+    expect(stored?.messages.map((m) => m.content)).toEqual(['m4', 'm5']);
+    expect(result.resaved).toEqual(['c']);
+  });
+
+  it('3b. persists the char-trimmed array back to the durable row', async () => {
+    const { io, rows } = makeDurableStore([
+      durableConvo('c', PROJECT_A, NOW, [
+        'aaaaaaaaaa',
+        'bbbbbbbbbb',
+        'cccccccccc',
+        'dddddddddd',
+        'eeeeeeeeee',
+      ]),
+    ]);
+
+    await sweepDurableConversations(io, {
+      now: NOW,
+      policy: { maxCharsPerConversation: 25, maxMessagesPerConversation: 100 },
+    });
+
+    const kept = rows.get('c')?.messages.map((m) => m.content) ?? [];
+    expect(kept).toEqual(['dddddddddd', 'eeeeeeeeee']);
+    expect(kept.reduce((n, s) => n + s.length, 0)).toBeLessThanOrEqual(25);
+  });
+
+  it('4. a reload from the durable store does NOT resurrect pruned rows or messages', async () => {
+    const { io, rows } = makeDurableStore([
+      durableConvo('old', PROJECT_A, NOW - 100 * DAY, ['gamalt']),
+      ...Array.from({ length: 24 }, (_, i) =>
+        durableConvo(`a${i}`, PROJECT_A, NOW - (24 - i) * HOUR, ['m1', 'm2', 'm3', 'm4'])
+      ),
+    ]);
+
+    await sweepDurableConversations(io, {
+      now: NOW,
+      policy: { maxAgeDays: 90, maxConversationsPerProject: 20, maxMessagesPerConversation: 2 },
+    });
+
+    // Simulate a restart: a brand-new IO over the SAME durable backing store.
+    const reloaded = makeDurableStore([...rows.values()].map((r) => ({ ...r })));
+    const visible = await reloaded.io.list();
+    expect(visible).toHaveLength(20);
+    expect(visible.map((r) => r.id)).not.toContain('old');
+    for (const meta of visible) {
+      const rec = await reloaded.io.load(meta.id);
+      expect(rec?.messages.length).toBeLessThanOrEqual(2);
+    }
+  });
+
+  it('5. protects the active conversation from whole-conversation deletion', async () => {
+    const seed: DurableConversationRecord[] = [
+      // The active conversation is the OLDEST, i.e. the first the cap would drop.
+      durableConvo('active', PROJECT_A, NOW - 30 * DAY, ['still here']),
+      ...Array.from({ length: 24 }, (_, i) =>
+        durableConvo(`a${i}`, PROJECT_A, NOW - (24 - i) * HOUR, ['x'])
+      ),
+    ];
+    const { io, rows } = makeDurableStore(seed);
+
+    await sweepDurableConversations(io, {
+      now: NOW,
+      protectConversationId: 'active',
+      policy: { maxConversationsPerProject: 20 },
+    });
+
+    // The active conversation survives even though recency alone would evict it.
+    // It is a single bounded exception ON TOP of the per-project cap (exactly as
+    // the pure algorithm protects it), so the store holds cap + 1: still bounded,
+    // and the next sweep prunes it once it is no longer the active conversation.
+    expect(rows.has('active')).toBe(true);
+    expect(rows.size).toBe(21);
+  });
+
+  it('6. the protected active conversation still obeys its message/char limits', async () => {
+    const { io, rows } = makeDurableStore([
+      durableConvo('active', PROJECT_A, NOW, ['m1', 'm2', 'm3', 'm4']),
+    ]);
+
+    await sweepDurableConversations(io, {
+      now: NOW,
+      protectConversationId: 'active',
+      policy: { maxMessagesPerConversation: 2 },
+    });
+
+    expect(rows.get('active')?.messages.map((m) => m.content)).toEqual(['m3', 'm4']);
+  });
+
+  it('7. Project A volume does not delete a valid Project B conversation', async () => {
+    const seed: DurableConversationRecord[] = [];
+    for (let i = 0; i < 25; i++) {
+      seed.push(durableConvo(`a${i}`, PROJECT_A, NOW - (25 - i) * HOUR, [`A${i}`]));
+    }
+    // Project B: a single, quiet, within-age conversation.
+    seed.push(durableConvo('b-only', PROJECT_B, NOW - 40 * DAY, ['B']));
+    const { io, rows } = makeDurableStore(seed);
+
+    await sweepDurableConversations(io, {
+      now: NOW,
+      policy: { maxConversationsPerProject: 20 },
+    });
+
+    expect(rows.has('b-only')).toBe(true);
+    expect(rows.get('b-only')?.messages.map((m) => m.content)).toEqual(['B']);
+    // Only Project A's excess was pruned.
+    const remainingA = [...rows.values()].filter((r) => r.projectId === PROJECT_A);
+    expect(remainingA).toHaveLength(20);
+  });
+
+  it('8. retention produces only pruned conversations — no summaries/assertions/memory', async () => {
+    const { io, rows } = makeDurableStore([
+      durableConvo('c', PROJECT_A, NOW, ['m1', 'm2', 'm3']),
+    ]);
+
+    const result = await sweepDurableConversations(io, {
+      now: NOW,
+      policy: { maxMessagesPerConversation: 1 },
+    });
+
+    expect(Object.keys(result).sort()).toEqual(['deleted', 'resaved']);
+    const serialized = JSON.stringify([...rows.values(), result]).toLowerCase();
+    for (const forbidden of ['summary', 'assertion', 'memory']) {
+      expect(serialized).not.toContain(forbidden);
+    }
+    // Every surviving durable row is still a conversation with messages.
+    for (const r of rows.values()) {
+      expect(r).toHaveProperty('id');
+      expect(Array.isArray(r.messages)).toBe(true);
+    }
+  });
+
+  it('leaves an already-bounded store untouched (no needless writes)', async () => {
+    const { io } = makeDurableStore([
+      durableConvo('c', PROJECT_A, NOW - 1 * HOUR, ['m1', 'm2']),
+    ]);
+    let saves = 0;
+    const countingIo: ConversationRetentionIo = {
+      ...io,
+      save: async (rec) => {
+        saves++;
+        await io.save(rec);
+      },
+    };
+
+    const result = await sweepDurableConversations(countingIo, { now: NOW });
+    expect(result.deleted).toEqual([]);
+    expect(result.resaved).toEqual([]);
+    expect(saves).toBe(0);
   });
 });

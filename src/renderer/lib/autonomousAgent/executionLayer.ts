@@ -225,6 +225,12 @@ async function _executeStep(plan: AgentPlan, projectId: string): Promise<StepRes
       },
       {
         lastCreatedProjectId: projectId,
+        // Stage 6 Phase 2 (B2): the working-set stamp must come from the project
+        // THIS execution is managing, never the ambient chat project left by
+        // `agentController.getContext`. The autonomous loop is not a chat
+        // surface, so it fully isolates its temporary working set as well.
+        executionProjectId: projectId,
+        isolateWorkingSet: true,
         aiSource: 'autonomous_agent',
       }
     );

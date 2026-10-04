@@ -120,9 +120,22 @@ async function handleRequest(req: ToolRequest): Promise<void> {
   try {
     const result = await toolExecutor.execute(
       { name: req.tool, args: (req.args ?? {}) as Record<string, any> },
-      // Recorded in the AI audit log, so a write that arrived over Telegram is
-      // distinguishable from one made in the app.
-      { aiSource: req.source || 'telegram' }
+      {
+        // Recorded in the AI audit log, so a write that arrived over Telegram is
+        // distinguishable from one made in the app.
+        aiSource: req.source || 'telegram',
+        // Stage 6 Phase 2 (B2): the bridge is a non-chat executor with no active
+        // project of its own and no shared working-set state with the in-app
+        // chat. Fully isolate it — its temporary ids can never be misattributed
+        // to, evict, or leak into the chat's set. `executionProjectId` is kept so
+        // the isolated set is stamped with the project the call names, for any
+        // diagnostic reading of that boundary — see `toolExecutor.execute`.
+        executionProjectId:
+          typeof (req.args as any)?.projectId === 'string'
+            ? String((req.args as any).projectId)
+            : undefined,
+        isolateWorkingSet: true,
+      }
     );
 
     // Stage 4 — normalize the result into the application-owned outcome contract

@@ -71,8 +71,11 @@ const HEADING: Record<WorkingSetKind, string> = {
 /**
  * Only the most recent listing per kind survives. Older ones are noise: if Atlas
  * re-listed, the newer set is the one it is reasoning about.
+ *
+ * `let` (not `const`) so a non-chat executor can run inside a throwaway set —
+ * see `runIsolatedWorkingSet` — without ever touching the chat's set.
  */
-const listings = new Map<WorkingSetKind, WorkingSetEntry[]>();
+let listings = new Map<WorkingSetKind, WorkingSetEntry[]>();
 
 /**
  * The effective project the module is currently recording for. Set explicitly
@@ -188,6 +191,46 @@ export function recordCreated(
 export function clearWorkingSet(): void {
   listings.clear();
   currentProjectId = undefined;
+}
+
+/** The project subsequent records are stamped with (test/diagnostic + the
+ * `toolExecutor` boundary, which compares it to the execution's project). */
+export function getWorkingSetProject(): string | undefined {
+  return currentProjectId;
+}
+
+/**
+ * Stage 6 Phase 2 (B2) — run ONE tool execution inside an isolated working set.
+ *
+ * `currentProjectId` is module-global and set by the CHAT context. A non-chat
+ * executor (the autonomous loop, the Telegram/renderer bridge) may run a
+ * Project-B tool call while that global still holds Project A, so an id it
+ * records would be MISATTRIBUTED to A and then leak into A's next prompt. A
+ * stamped entry is only a recall aid, but an explicit id is target resolution's
+ * highest-priority signal, so a misattributed id is a write hazard.
+ *
+ * This swaps in a fresh set stamped with the EXECUTION's project for the
+ * duration of the call, then discards everything recorded during it and restores
+ * the caller's set. The isolation is complete — the executor's temporary state
+ * can neither be shown under another project nor evict the chat's own ids.
+ *
+ * Await-aware by construction: the caller must `await` the returned promise, so
+ * the restore runs after the async tool body, not when the promise is created.
+ */
+export async function runIsolatedWorkingSet<T>(
+  projectId: string | null | undefined,
+  fn: () => Promise<T> | T
+): Promise<T> {
+  const outerListings = listings;
+  const outerProject = currentProjectId;
+  listings = new Map();
+  currentProjectId = normalizeProject(projectId);
+  try {
+    return await fn();
+  } finally {
+    listings = outerListings;
+    currentProjectId = outerProject;
+  }
 }
 
 /** Test/diagnostic access. */

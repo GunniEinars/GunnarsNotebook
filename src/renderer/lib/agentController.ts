@@ -27,6 +27,11 @@ import { wasApplied } from './toolOutcome';
 import { explainCloudFailure } from './cloudErrors';
 import { appError } from '../store/useLogStore';
 import { renderWorkingSet, clearWorkingSet, setWorkingSetProject, WORKING_SET_CAP } from './workingSet';
+import { trimConversationMessages } from './conversationRetention';
+import {
+  sweepDurableConversations,
+  createTauriConversationIo,
+} from './conversationRetentionSweep';
 import { clearAttachmentMaterials, getProjectAttachmentMaterials } from './attachments/materials';
 import { attachmentPreflightHint } from './attachments/read';
 import {
@@ -5149,12 +5154,21 @@ User's original request: "${message}"`;
       .trim();
   }
 
+  /** The ONE durable-retention IO (existing conversation commands only). */
+  private conversationRetentionIo = createTauriConversationIo();
+
   private async saveContext(context: AgentContext) {
+    // Stage 6 Phase 2 (B1): the active conversation obeys the SAME per-message /
+    // per-char bounds BEFORE it reaches SQLite, so the durable row can never be
+    // larger than the bounded mirror. `trimConversationMessages` is the ONE
+    // retention algorithm — never a second SQL-side policy. Non-mutating: the
+    // caller's `context.history` is left as it was for the remainder of the turn.
+    const boundedHistory = trimConversationMessages(context.history).messages;
     try {
       await tauriAdapter.invoke('ai:saveConversation', {
         id: context.conversationId,
         projectId: context.projectId,
-        messages: context.history,
+        messages: boundedHistory,
         historySummary: context.historySummary,
       });
     } catch (e) {
@@ -5162,11 +5176,25 @@ User's original request: "${message}"`;
       localStorage.setItem(
         `conversation_${context.conversationId}`,
         JSON.stringify({
-          history: context.history,
+          history: boundedHistory,
           projectId: context.projectId,
           historySummary: context.historySummary,
         })
       );
+    }
+
+    // Stage 6 Phase 2 (B1): bound the DURABLE store, not just the mirror. Whole
+    // conversations beyond the age/per-project cap are deleted and every
+    // survivor is trimmed, per project, through the existing conversation
+    // commands (no schema migration, no Rust change). The active conversation is
+    // protected from whole deletion but still obeys its message bounds above.
+    // A sweep failure never breaks the save that just succeeded.
+    try {
+      await sweepDurableConversations(this.conversationRetentionIo, {
+        protectConversationId: context.conversationId,
+      });
+    } catch (e) {
+      console.warn('[AgentController] Durable conversation retention failed:', e);
     }
   }
 

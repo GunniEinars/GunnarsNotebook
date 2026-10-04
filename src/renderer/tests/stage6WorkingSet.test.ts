@@ -95,6 +95,23 @@ describe('working set — project stamp + render-time mismatch guard (GREEN — 
     expect(typeof renderWorkingSet(CAP, PROJECT_B)).toBe('string');
   });
 
+  // H (M2) — the complementary case: an unstamped/legacy entry with NO active
+  // project MAY render (this is the deliberately preserved non-project caller
+  // semantics; the guard is NOT broadened beyond it).
+  it('H. an unstamped/legacy entry may render when no project is active', () => {
+    recordListing('task', [{ id: 'legacy-id', label: 'Legacy' }]);
+
+    expect(renderWorkingSet(CAP, undefined)).toContain('legacy-id');
+    expect(renderWorkingSet(CAP, null)).toContain('legacy-id');
+    expect(renderWorkingSet(CAP, '')).toContain('legacy-id');
+  });
+
+  it('H2. an unstamped/legacy entry still renders NOTHING under an active project', () => {
+    recordListing('task', [{ id: 'legacy-id', label: 'Legacy' }]);
+
+    expect(renderWorkingSet(CAP, PROJECT_A)).toBe('');
+  });
+
   // G — normal same-project behaviour is intact.
   it('G. normal same-project listing and creation still render', () => {
     setWorkingSetProject(PROJECT_A);

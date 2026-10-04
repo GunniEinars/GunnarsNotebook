@@ -47,7 +47,13 @@ import { runSkill, getSkill, renderSkillResult } from './skills';
 // Custom event to signal data changes for UI refresh
 import { DATA_CHANGED_EVENT } from './constants';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
-import { recordListing, recordCreated, getWorkingSet } from './workingSet';
+import {
+  recordListing,
+  recordCreated,
+  getWorkingSet,
+  getWorkingSetProject,
+  runIsolatedWorkingSet,
+} from './workingSet';
 import { runReadAttachment, modalitySummary } from './attachments/read';
 import { getProjectAttachmentMaterials } from './attachments/materials';
 import { encodeEvidenceValue } from './evidence/serialize';
@@ -2305,6 +2311,22 @@ export interface ExecutionContext {
   /** Current project context — used by folder tools to resolve attachedFolder. */
   projectId?: string;
   /**
+   * Stage 6 Phase 2 (B2) — the project this execution is AUTHORITATIVELY
+   * operating for, supplied by a non-chat executor so the working-set stamp
+   * comes from the execution itself rather than a stale ambient chat project.
+   * Read ONLY by `executionProjectFor` (the working-set boundary); it is never
+   * used for target resolution, so it cannot change what any tool does.
+   */
+  executionProjectId?: string;
+  /**
+   * Stage 6 Phase 2 (B2) — force the working-set boundary to run this execution
+   * in an ISOLATED set, even when the execution's project happens to equal the
+   * ambient chat project. A non-chat executor (the autonomous loop, the
+   * Telegram/renderer bridge) sets this so its temporary ids can never enter,
+   * evict or leak into the chat's own set — read only by the executor boundary.
+   */
+  isolateWorkingSet?: boolean;
+  /**
    * Stage 2G — a per-CHAT-TURN correlation id (not per-conversation:
    * `sessionId`/`conversationId` is a constant for the whole main chat
    * panel, so it cannot tell two different turns apart). Generated once in
@@ -2511,6 +2533,33 @@ function normaliseForRef(text: unknown): string {
     .trim();
 }
 
+/** A trimmed non-empty project id, or `undefined`. */
+function projectIdArg(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+/**
+ * Stage 6 Phase 2 (B2) — the project a tool execution is operating for, read
+ * from the EXECUTION's own context, never from record-time ambient state.
+ *
+ * Priority: the executor-declared project first (`executionProjectId`, set by
+ * the autonomous loop and the bridge), then the chat turn's route project, then
+ * a project created earlier this turn, then the project THIS message named, and
+ * finally the call's own `projectId` argument. A chat turn always supplies
+ * `projectId`, so its behaviour is unchanged; a non-chat executor that supplies
+ * nothing yields the call's own argument (or `undefined`), which can only
+ * ISOLATE it — it can never inherit the chat's stale project.
+ */
+function executionProjectFor(toolCall: ToolCall, context?: ExecutionContext): string | undefined {
+  return (
+    projectIdArg(context?.executionProjectId) ??
+    projectIdArg(context?.projectId) ??
+    projectIdArg(context?.lastCreatedProjectId) ??
+    projectIdArg(context?.namedProjectId) ??
+    projectIdArg((toolCall?.args as any)?.projectId)
+  );
+}
+
 export class ToolExecutor {
   /**
    * Helper: Resolve project name to project ID.
@@ -2596,9 +2645,31 @@ export class ToolExecutor {
   }
 
   /**
-   * Execute a single tool call with optional chaining context
+   * Stage 6 Phase 2 (B2) — ONE boundary around every tool execution.
+   *
+   * Ids a tool records (`recordListing` / `recordCreated`) are stamped with the
+   * project the execution is actually for. When that differs from the project
+   * the working set currently declares — the autonomous loop running for another
+   * project, or a Telegram/bridge call — the execution runs inside an ISOLATED
+   * set, so its ids can never be misattributed to the chat's project and the
+   * chat's own ids are never evicted by it. A same-project chat turn is
+   * unchanged: the stamp matches, so recording continues in the live set.
    */
   async execute(toolCall: ToolCall, context?: ExecutionContext): Promise<ToolResult> {
+    const executionProject = executionProjectFor(toolCall, context);
+    if (
+      !context?.isolateWorkingSet &&
+      projectIdArg(executionProject) === projectIdArg(getWorkingSetProject())
+    ) {
+      return this._execute(toolCall, context);
+    }
+    return runIsolatedWorkingSet(executionProject, () => this._execute(toolCall, context));
+  }
+
+  /**
+   * Execute a single tool call with optional chaining context
+   */
+  private async _execute(toolCall: ToolCall, context?: ExecutionContext): Promise<ToolResult> {
     // Stage 2G: one line, at the one real entry point every tool call passes
     // through, tagged with the turn correlation id (when the caller has one)
     // so a developer reconstructing a reported failure can filter every
