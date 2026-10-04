@@ -20,6 +20,7 @@ import {
   CURRENTNESS_STATES,
 } from '../lib/evidence/vocabulary';
 import { EVIDENCE_EPISTEMIC_STATES } from '../lib/evidence/types';
+import { CONTEXT_CANDIDATE_KINDS } from '../lib/context';
 
 /** The frozen Stage-5 spellings, copied from the architecture §5.1 quote. */
 const FROZEN_SOURCE_CLASSES = [
@@ -91,5 +92,33 @@ describe('Stage 6 — the corrections the freeze encodes', () => {
     expect(EVIDENCE_BASES[0]).not.toBe('unknown');
     expect(EVIDENCE_EPISTEMIC_STATES[0]).not.toBe('unknown');
     expect(CURRENTNESS_STATES[0]).not.toBe('unknown');
+  });
+});
+
+describe('Stage 6 — the ContextCandidateKind vocabulary is frozen and additive (§15.2)', () => {
+  it('includes durable_user_memory and no Stage-7 model-memory kind', () => {
+    expect(CONTEXT_CANDIDATE_KINDS as readonly string[]).toContain('durable_user_memory');
+    for (const forbidden of [
+      'user_assertion',
+      'model_memory',
+      'minni',
+      'project_state',
+      'living_brief',
+    ]) {
+      expect(CONTEXT_CANDIDATE_KINDS as readonly string[]).not.toContain(forbidden);
+    }
+  });
+
+  it('is exactly the frozen eight, in the frozen order', () => {
+    expect([...CONTEXT_CANDIDATE_KINDS]).toEqual([
+      'canonical_state',
+      'project_evidence',
+      'durable_user_memory',
+      'open_loop',
+      'conversation_continuity',
+      'work_product_ref',
+      'current_object',
+      'working_set',
+    ]);
   });
 });

@@ -1,46 +1,233 @@
 /**
- * ATLAS RUNTIME STAGE 6 — PHASE 0I: THE DETERMINISTIC CONTEXT-CANDIDATE DEDUPE DOES NOT EXIST YET.
+ * ATLAS RUNTIME STAGE 6 — PHASE 1: DEDUPE, ORDERING AND STRUCTURAL SCOPE.
  *
- * FROZEN FUTURE CONTRACT (architecture §17, Correction 17):
- *   Context-candidate deduplication is deterministic, content/source-addressed
- *   and idempotent — never semantic similarity (no Jaccard/cosine/embeddings).
- *   A nullable source is a stable sentinel, not an omitted field, so the key
- *   cannot drift. `dedupe_key` has a UNIQUE constraint; the database is the
- *   final guard.
+ * These drive the REAL `dedupe.ts` and the real assembly. They replaced the
+ * Phase-0 source probes.
  *
- * At Phase 0 there is no `ContextCandidate` and no candidate dedupe contract.
- * The assertions below encode the FUTURE contract, so they are RED.
- * They are SOURCE-CONTRACT probes (a static import would break `tsc`).
- *
- * Expected green phase: Phase 1 (dedupe contracts), resolved across Phase 7.
+ * Frozen contract (architecture §12, §13, §17; Corrections 15 & 17):
+ *   • Dedupe is IDENTITY-based and deterministic — never semantic similarity.
+ *   • Two similar texts with different identities stay separate; two different
+ *     texts with the same identity collapse.
+ *   • Project isolation is STRUCTURAL: a foreign row is dropped BEFORE ranking,
+ *     never admitted with a lower weight. Conversation is continuity and never
+ *     becomes project evidence.
  */
 
 import { describe, it, expect } from 'vitest';
-import { sourceFiles, fileText, relOf, RENDERER } from './stage6SourceTree';
+import {
+  buildContextBundle,
+  candidateDedupeKey,
+  compareCandidates,
+  dedupeCandidates,
+  fallbackDedupeKey,
+  orderCandidates,
+} from '../lib/context';
+import type { ContextCandidate, ContextCandidateKind, ContextProvenance } from '../lib/context';
 
-const PRODUCTION = sourceFiles(RENDERER);
+const PROJECT_A = 'aaaaaaaa-1111-4111-8111-111111111111';
+const PROJECT_B = 'bbbbbbbb-2222-4222-8222-222222222222';
+const CONVERSATION_1 = 'conv-1111';
+const CONVERSATION_2 = 'conv-2222';
 
-function filesMatching(predicate: (text: string) => boolean): string[] {
-  return PRODUCTION.filter((f) => predicate(fileText(f))).map((f) => relOf(f, RENDERER));
+const PROVENANCE: ContextProvenance = {
+  sourceClass: 'application_state',
+  evidenceBasis: 'canonical_application_state',
+  epistemic: 'confirmed',
+  currentness: 'current',
+};
+
+function makeCandidate(
+  kind: ContextCandidateKind,
+  over: Partial<ContextCandidate> = {}
+): ContextCandidate {
+  return {
+    id: over.id ?? `${kind}-1`,
+    kind,
+    scope: 'project',
+    projectId: PROJECT_A,
+    body: 'body',
+    provenance: PROVENANCE,
+    ...over,
+  };
 }
 
-describe('Stage-6 context-candidate dedupe (RED — Phase 1)', () => {
-  it('references ContextCandidate at all', () => {
-    expect(
-      filesMatching((t) => t.includes('ContextCandidate')),
-      'no ContextCandidate type exists yet'
-    ).not.toEqual([]);
+describe('Stage-6 dedupe — identity, not semantics', () => {
+  it('collapses two candidates that share an explicit dedupe key', () => {
+    const a = makeCandidate('canonical_state', { id: 'a', dedupeKey: 'entity:rfi:17' });
+    const b = makeCandidate('canonical_state', { id: 'b', dedupeKey: 'entity:rfi:17' });
+    const { kept, collapsed } = dedupeCandidates([a, b]);
+    expect(kept).toHaveLength(1);
+    expect(collapsed).toHaveLength(1);
   });
 
-  it('declares a deterministic dedupe contract for context candidates', () => {
-    // The candidate dedupe must live with the candidate model, be deterministic
-    // (a key/function), and must NOT be a similarity metric.
-    const owner = filesMatching(
-      (t) => t.includes('ContextCandidate') && /dedupe/i.test(t)
-    );
-    expect(
-      owner,
-      'no deterministic ContextCandidate dedupe contract exists yet'
-    ).not.toEqual([]);
+  it('collapses two textually DIFFERENT items with the same identity', () => {
+    const a = makeCandidate('canonical_state', { id: 'a', dedupeKey: 'k', body: 'first wording' });
+    const b = makeCandidate('canonical_state', { id: 'b', dedupeKey: 'k', body: 'totally other' });
+    const { kept } = dedupeCandidates([a, b]);
+    expect(kept).toHaveLength(1);
+  });
+
+  it('keeps two textually IDENTICAL items with different identities', () => {
+    const a = makeCandidate('canonical_state', { id: 'a', dedupeKey: 'k1', body: 'same text' });
+    const b = makeCandidate('canonical_state', { id: 'b', dedupeKey: 'k2', body: 'same text' });
+    const { kept, collapsed } = dedupeCandidates([a, b]);
+    expect(kept.map((c) => c.id)).toEqual(['a', 'b']);
+    expect(collapsed).toHaveLength(0);
+  });
+
+  it('derives a structural fallback key from identity fields, never from the body', () => {
+    const a = makeCandidate('project_evidence', { id: 'a', sourceId: 'doc:7', body: 'alpha' });
+    const b = makeCandidate('project_evidence', { id: 'b', sourceId: 'doc:7', body: 'beta' });
+    expect(candidateDedupeKey(a)).toBe(candidateDedupeKey(b));
+    expect(fallbackDedupeKey(a)).not.toContain('alpha');
+    // Same source but a DIFFERENT kind is a different identity.
+    const c = makeCandidate('canonical_state', { id: 'c', sourceId: 'doc:7' });
+    expect(candidateDedupeKey(c)).not.toBe(candidateDedupeKey(a));
+  });
+
+  it('the higher-priority candidate wins a collision', () => {
+    const low = makeCandidate('canonical_state', { id: 'low', dedupeKey: 'k', priority: 1 });
+    const high = makeCandidate('canonical_state', { id: 'high', dedupeKey: 'k', priority: 9 });
+    const { kept } = dedupeCandidates([low, high]);
+    expect(kept.map((c) => c.id)).toEqual(['high']);
+  });
+
+  it('breaks an exact tie by the smaller id, independent of input order', () => {
+    const a = makeCandidate('canonical_state', { id: 'aaa', dedupeKey: 'k', priority: 3 });
+    const b = makeCandidate('canonical_state', { id: 'bbb', dedupeKey: 'k', priority: 3 });
+    expect(dedupeCandidates([a, b]).kept.map((c) => c.id)).toEqual(['aaa']);
+    expect(dedupeCandidates([b, a]).kept.map((c) => c.id)).toEqual(['aaa']);
+  });
+});
+
+describe('Stage-6 ordering — one deterministic total order', () => {
+  it('orders by kind priority, then candidate priority, then id', () => {
+    const workingSet = makeCandidate('working_set', { id: 'z' });
+    const stateLow = makeCandidate('canonical_state', { id: 'b', priority: 1 });
+    const stateHigh = makeCandidate('canonical_state', { id: 'c', priority: 5 });
+    const stateTie = makeCandidate('canonical_state', { id: 'a', priority: 5 });
+    const ordered = orderCandidates([workingSet, stateLow, stateHigh, stateTie]);
+    expect(ordered.map((c) => c.id)).toEqual(['a', 'c', 'b', 'z']);
+    // The comparator is antisymmetric and total for distinct ids.
+    expect(compareCandidates(stateHigh, stateLow)).toBeLessThan(0);
+  });
+});
+
+describe('Stage-6 structural scope — Project B never competes in Project A', () => {
+  it('drops a foreign project candidate before ranking or budgeting', () => {
+    const foreign = makeCandidate('canonical_state', {
+      id: 'foreign-state',
+      projectId: PROJECT_B,
+      priority: 100, // a higher score must NOT drag it in
+    });
+    const bundle = buildContextBundle({
+      profile: 'chat_local',
+      projectId: PROJECT_A,
+      candidates: [foreign],
+    });
+    expect(bundle.text).toBe('');
+    expect(bundle.text).not.toContain('foreign-state');
+    expect(bundle.diagnostics.droppedByKind.canonical_state).toBe(1);
+  });
+
+  it('admits the project candidate that matches the effective project', () => {
+    const own = makeCandidate('canonical_state', { id: 'own-state', projectId: PROJECT_A });
+    const bundle = buildContextBundle({
+      profile: 'chat_local',
+      projectId: PROJECT_A,
+      candidates: [own],
+    });
+    expect(bundle.text).toContain('own-state');
+  });
+
+  it('admits an explicitly global candidate across project boundaries', () => {
+    const globalState = makeCandidate('canonical_state', {
+      id: 'global-state',
+      scope: 'global',
+      projectId: null,
+    });
+    const bundle = buildContextBundle({
+      profile: 'chat_local',
+      projectId: PROJECT_A,
+      candidates: [globalState],
+    });
+    expect(bundle.text).toContain('global-state');
+  });
+
+  it('a global durable assertion is admitted by chat but refused by the loop', () => {
+    const globalMemory = makeCandidate('durable_user_memory', {
+      id: 'mem-1',
+      scope: 'global',
+      projectId: null,
+    });
+    const chat = buildContextBundle({
+      profile: 'chat_cloud',
+      projectId: PROJECT_A,
+      candidates: [globalMemory],
+    });
+    expect(chat.text).toContain('mem-1');
+
+    const loop = buildContextBundle({
+      profile: 'loop',
+      projectId: PROJECT_A,
+      candidates: [globalMemory],
+    });
+    expect(loop.text).toBe('');
+    expect(loop.diagnostics.droppedByKind.durable_user_memory).toBe(1);
+  });
+});
+
+describe('Stage-6 structural scope — conversation is continuity, not project evidence', () => {
+  it('admits a conversation candidate only for the current conversation', () => {
+    const continuity = makeCandidate('conversation_continuity', {
+      id: 'conv-note',
+      scope: 'conversation',
+      projectId: null,
+      conversationId: CONVERSATION_1,
+    });
+    const match = buildContextBundle({
+      profile: 'chat_cloud',
+      projectId: PROJECT_A,
+      conversationId: CONVERSATION_1,
+      candidates: [continuity],
+    });
+    expect(match.text).toContain('conv-note');
+
+    const mismatch = buildContextBundle({
+      profile: 'chat_cloud',
+      projectId: PROJECT_A,
+      conversationId: CONVERSATION_2,
+      candidates: [continuity],
+    });
+    expect(mismatch.text).toBe('');
+    expect(mismatch.diagnostics.droppedByKind.conversation_continuity).toBe(1);
+  });
+
+  it('a conversation candidate is refused by a profile that treats it as project evidence', () => {
+    const continuity = makeCandidate('conversation_continuity', {
+      id: 'conv-note',
+      scope: 'conversation',
+      projectId: null,
+      conversationId: CONVERSATION_1,
+    });
+    const artifact = buildContextBundle({
+      profile: 'artifact',
+      projectId: PROJECT_A,
+      conversationId: CONVERSATION_1,
+      candidates: [continuity],
+    });
+    expect(artifact.text).toBe('');
+    expect(artifact.diagnostics.droppedByKind.conversation_continuity).toBe(1);
+  });
+});
+
+describe('Stage-6 assembly — dedupe is visible and counted', () => {
+  it('reports collapsed duplicates and includes one winner', () => {
+    const a = makeCandidate('canonical_state', { id: 'a', dedupeKey: 'k' });
+    const b = makeCandidate('canonical_state', { id: 'b', dedupeKey: 'k' });
+    const bundle = buildContextBundle({ profile: 'chat_local', projectId: PROJECT_A, candidates: [a, b] });
+    expect(bundle.diagnostics.includedTotal).toBe(1);
+    expect(bundle.diagnostics.dedupedTotal).toBe(1);
+    expect(bundle.diagnostics.droppedTotal).toBe(1);
   });
 });
