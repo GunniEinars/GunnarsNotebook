@@ -32,6 +32,12 @@ export interface RetainedMessage {
   role?: string;
   content: string;
   timestamp?: number;
+  /**
+   * STAGE 6 (B2) — the stable message identity. Optional only because legacy
+   * rows predate it; the retention algorithm preserves every other field by
+   * slicing, so an id can never be lost while its message survives.
+   */
+  messageId?: string;
 }
 
 export interface RetainedConversation {

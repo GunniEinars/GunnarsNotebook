@@ -10,19 +10,24 @@
  *   • A nullable source is represented by a STABLE SENTINEL, never an omitted
  *     field, so the key cannot drift when a value is absent.
  *
- * The formula mirrors the frozen contract:
+ * IDENTITY IS COLLISION-FREE BY CONSTRUCTION. The Phase-3 key ended in a
+ * 32-bit FNV-1a digest of the normalized content, which is NOT an identity: two
+ * different texts can (and demonstrably do) share a digest, so one could be
+ * reported as "already remembered" when it had never been stored. Cryptographic
+ * SHA-256 is not synchronously available to this path without adding a bespoke
+ * implementation, so the canonical NORMALIZED CONTENT ITSELF is part of the
+ * key — `different normalized content → different key` is then a property, not
+ * a probability. The content is a bounded claim (≤ 2000 chars), so the key
+ * stays a reasonable size for a small table's UNIQUE index.
  *
- *   dedupe_key = join('|',
- *     scope,
- *     project_id | GLOBAL_SENTINEL,
- *     origin,
- *     origin_source_type | 'manual',
- *     origin_source_id   | 'none',
- *     normalized_content_hash(content))
+ * The key is the JSON encoding of the CANONICAL TUPLE, so a separator inside
+ * any field can never shift a boundary and forge a collision.
  *
- * The hash is a stated FNV-1a over a stated normalization (Unicode NFC,
- * case-fold, whitespace collapse). The DB's UNIQUE constraint is the final
- * guard; the same key maps to ONE row.
+ * IMPORTANT: this Phase-3 branch has never shipped as v41, so no production row
+ * uses an older key format. A v41 scratch/test row written before this change is
+ * still READ safely (nothing re-derives a key on read); it simply will not match
+ * a later promotion of the same content, which is acceptable for temporary data
+ * and deliberately not worth a migration.
  */
 
 import type { AssertionOrigin, AssertionScope } from './types';
@@ -47,19 +52,11 @@ export function normalizeAssertionContent(content: unknown): string {
 }
 
 /**
- * FNV-1a (32-bit) over the normalized content's UTF-16 code units, as 8 hex
- * chars. Deterministic across runs and platforms; no crypto requirement — this
- * is an identity fragment, not a security boundary.
+ * The content half of the identity: the canonical normalized content itself.
+ * Collision-free by construction — equal outputs mean equal normalized content.
  */
-export function assertionContentHash(content: unknown): string {
-  const text = normalizeAssertionContent(content);
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    // Math.imul keeps the multiply in 32-bit and identical on every engine.
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(16).padStart(8, '0');
+export function assertionContentIdentity(content: unknown): string {
+  return normalizeAssertionContent(content);
 }
 
 export interface AssertionDedupeInput {
@@ -71,7 +68,11 @@ export interface AssertionDedupeInput {
   content: string;
 }
 
-/** The deterministic identity of one assertion. Stable under field absence. */
+/**
+ * The deterministic identity of one assertion. Stable under field absence, and
+ * collision-free: the canonical tuple is JSON-encoded so the full normalized
+ * content participates in the identity.
+ */
 export function assertionDedupeKey(input: AssertionDedupeInput): string {
   const identity =
     input.scope === 'global'
@@ -79,12 +80,12 @@ export function assertionDedupeKey(input: AssertionDedupeInput): string {
       : String(input.projectId ?? '').trim() || NONE_DEDUPE_SENTINEL;
   const sourceType = String(input.originSourceType ?? '').trim() || MANUAL_DEDUPE_SENTINEL;
   const sourceId = String(input.originSourceId ?? '').trim() || NONE_DEDUPE_SENTINEL;
-  return [
+  return JSON.stringify([
     input.scope,
     identity,
     input.origin,
     sourceType,
     sourceId,
-    assertionContentHash(input.content),
-  ].join('|');
+    assertionContentIdentity(input.content),
+  ]);
 }

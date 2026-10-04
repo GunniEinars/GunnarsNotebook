@@ -2172,6 +2172,47 @@ mod restore_drill {
             println!("[drill] artifact revisions, pointers and publications preserved byte-for-byte");
         }
 
+        // Durable user assertions (schema v41): a recovered assertion must keep
+        // its four semantic axes, its origin provenance AND its `replaces_id`
+        // lineage. Row-count parity alone would report success while a
+        // correction chain came back flat (every row active with no replacement).
+        if carried.iter().any(|t| t == "project_memory_assertions") {
+            let fingerprint = |c: &Connection| -> Vec<String> {
+                let mut stmt = c
+                    .prepare(
+                        "SELECT id, scope, COALESCE(project_id,''), content, origin, source_class,
+                                evidence_basis, epistemic, currentness, COALESCE(replaces_id,''),
+                                dedupe_key, COALESCE(origin_source_type,''), COALESCE(origin_source_id,''),
+                                COALESCE(origin_source_revision,''), COALESCE(origin_excerpt,'')
+                         FROM project_memory_assertions ORDER BY id",
+                    )
+                    .unwrap();
+                let rows = stmt
+                    .query_map([], |r| {
+                        let parts: Vec<String> = (0..15).map(|i| r.get::<_, String>(i).unwrap_or_default()).collect();
+                        Ok(parts.join("\u{1f}"))
+                    })
+                    .unwrap()
+                    .map(|r| r.unwrap())
+                    .collect();
+                rows
+            };
+            let before = fingerprint(&src);
+            let after = fingerprint(&dst);
+            assert_eq!(before, after, "assertion fields or lineage changed across the round trip");
+            if before.is_empty() {
+                println!("[drill] assertion chain NOT PROVEN — this database holds no assertions");
+            } else {
+                let chain = after.iter().filter(|row| row.split('\u{1f}').nth(9).map(|s| !s.is_empty()).unwrap_or(false)).count();
+                println!(
+                    "[drill]   {:<30} {} rows ({} correcting another)",
+                    "project_memory_assertions",
+                    before.len(),
+                    chain
+                );
+            }
+        }
+
         // ── Restoring again changes nothing (except config singletons) ────────
         let again = super::restore(&dst, &on_disk).expect("second restore");
         let replaced: u64 = again

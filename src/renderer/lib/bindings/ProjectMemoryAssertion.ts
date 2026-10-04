@@ -28,4 +28,4 @@ dedupeKey: string,
 /**
  * Provenance of a promotion, kept SEPARATE from the semantics above.
  */
-originSourceType: string | null, originSourceId: string | null, originSourceRevision: string | null, originExcerpt: string | null, promotedAt: bigint, createdAt: bigint, updatedAt: bigint, };
+originSourceType: string | null, originSourceId: string | null, originSourceRevision: string | null, originExcerpt: string | null, promotedAt: number, createdAt: number, updatedAt: number, };

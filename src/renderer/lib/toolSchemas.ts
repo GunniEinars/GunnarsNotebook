@@ -2261,7 +2261,7 @@ const CHAT_TOOLS: ToolSchema[] = [
       function: {
         name: 'promote_memory',
         description:
-          'Remember ONE statement the user explicitly asked to keep, by naming the REAL source it came from — never by the model writing the memory itself. The content and its classification are copied from that exact source; this NEVER invents text and NEVER upgrades a claim to confirmed/current. Use only when the user says "mundu þetta", "remember this", "geymdu þetta". For a conversation source give the message index; for a communication give its ledger id.',
+          'Remember ONE statement the user explicitly asked to keep, by naming the REAL source it came from — never by the model writing the memory itself. The content and its classification are copied from that exact source; this NEVER invents text and NEVER upgrades a claim to confirmed/current. Use only when the user says "mundu þetta", "remember this", "geymdu þetta". For a conversation source, omit sourceMessageId to remember the user\'s CURRENT message, or give the stable message id of a specific earlier user message (never an array position); for a communication give its ledger id.',
         parameters: {
           type: 'object',
           properties: {
@@ -2270,13 +2270,22 @@ const CHAT_TOOLS: ToolSchema[] = [
               enum: [...ASSERTION_PROMOTION_SOURCE_TYPES],
               description: 'conversation = a user message in this conversation; communication = a message in the project ledger.',
             },
-            sourceId: { type: 'string', description: 'The conversation id or the communication ledger id.' },
-            sourceRevision: { type: 'string', description: 'For a conversation source: the zero-based user-message index.' },
+            sourceId: { type: 'string', description: 'The conversation id (defaults to this conversation) or the communication ledger id.' },
+            sourceMessageId: {
+              type: 'string',
+              description:
+                'For a conversation source: the STABLE id of the user message to remember. Omit it to remember the user\'s current message. Never a message position.',
+            },
+            sourceAnchor: {
+              type: 'string',
+              description:
+                'Optional short EXACT excerpt of the message being remembered. It is checked against the resolved message; a mismatch refuses the promotion. It never replaces the message\'s own words.',
+            },
             scope: { type: 'string', enum: [...ASSERTION_SCOPES], description: 'project = remember for this project; global = applies everywhere. Default project.' },
             projectId: { type: 'string', description: 'The project to remember it for. Defaults to the current project.' },
             replacesId: { type: 'string', description: 'Only to CORRECT an earlier memory: the id of the memory it replaces.' },
           },
-          required: ['sourceType', 'sourceId'],
+          required: ['sourceType'],
         },
       },
     },

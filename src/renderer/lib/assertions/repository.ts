@@ -25,6 +25,8 @@ import { ipc } from '../ipc';
 import { tauriAdapter } from '../tauriAdapter';
 import type { Currentness, EvidenceBasis, EvidenceEpistemic, SourceClass } from '../evidence/types';
 import { extractUserConfirmation } from '../evidence/userConfirmation';
+import { findMessageByStableId, verifySourceAnchor, type IdentifiableMessage } from '../conversationMessage';
+import { containsHedging } from '../communications/findings';
 import { assertionDedupeKey } from './dedupe';
 import { validateScope } from './validate';
 import type {
@@ -51,8 +53,17 @@ function flatten(value: unknown, max: number): string {
 export interface PromotionSourceRef {
   sourceType: string;
   sourceId: string;
-  /** For a conversation source: the zero-based message index. */
-  sourceRevision?: string | null;
+  /**
+   * STAGE 6 (B2) — for a conversation source, the STABLE message id of the user
+   * message. NEVER an array index: the stored history is trimmed and compressed,
+   * so a position does not identify a message durably.
+   */
+  messageId?: string | null;
+  /**
+   * Optional model-supplied excerpt used only as a CONSISTENCY CHECK against the
+   * resolved message's canonical content. It never supplies or replaces content.
+   */
+  anchor?: string | null;
   /** The effective project this promotion is for, when project-scoped. */
   expectedProjectId?: string | null;
 }
@@ -68,17 +79,26 @@ export interface ResolvedPromotionSource {
 }
 
 /**
- * A conversation turn is addressable by `(conversationId, messageIndex)`; the
- * message must be the USER's own (a model statement is not a user assertion).
- * The Stage-5 `extractUserConfirmation` decides whether the utterance is a
- * genuine confirmation — only then is it `user_confirmation`/`confirmed`.
+ * Resolve a conversation source by its STABLE message id.
+ *
+ * Rules (B2):
+ *   1. the canonical conversation is loaded;
+ *   2. exactly ONE message is found BY ID — never by array position;
+ *   3. it must be the USER's own message (a model statement is not an assertion);
+ *   4. a supplied anchor must match the resolved message's content;
+ *   5. content and axes are derived from the RESOLVED stored message;
+ *   6. the Stage-5 `extractUserConfirmation` runs on THAT message.
+ *
+ * A missing id, a removed message, a wrong role or an anchor mismatch all yield
+ * `null` — "source_unresolved", never a neighbouring message and never an index
+ * fallback. A legacy message with no id is simply not found, so it fails closed
+ * until it passes through the persistence boundary and is stamped.
  */
 async function resolveConversationSource(
   ref: PromotionSourceRef,
 ): Promise<ResolvedPromotionSource | null> {
-  const indexText = String(ref.sourceRevision ?? '').trim();
-  if (!ref.sourceId || !/^\d+$/.test(indexText)) return null;
-  const index = Number(indexText);
+  const messageId = String(ref.messageId ?? '').trim();
+  if (!ref.sourceId || !messageId) return null;
   let row: { projectId?: unknown; messages?: unknown } | null = null;
   try {
     row = await tauriAdapter.invoke('ai:getConversation', ref.sourceId);
@@ -86,10 +106,14 @@ async function resolveConversationSource(
     return null;
   }
   const messages = Array.isArray(row?.messages) ? (row?.messages as Array<Record<string, unknown>>) : [];
-  const message = messages[index];
+  const message = findMessageByStableId(messages as unknown as IdentifiableMessage[], messageId);
   if (!message || String(message.role ?? '') !== 'user') return null;
   const raw = flatten(message.content, ASSERTION_MAX_CONTENT_CHARS);
   if (!raw) return null;
+  // The anchor is a consistency check on the RESOLVED message — it never
+  // supplies content, and a mismatch is a refusal.
+  const anchor = String(ref.anchor ?? '').trim();
+  if (anchor && !verifySourceAnchor(anchor, raw)) return null;
   const confirmation = extractUserConfirmation(raw);
   const content = confirmation ? flatten(confirmation, ASSERTION_MAX_CONTENT_CHARS) : raw;
   return {
@@ -102,13 +126,20 @@ async function resolveConversationSource(
     provenance: {
       sourceType: 'conversation',
       sourceId: ref.sourceId,
-      revision: String(index),
+      // The stable message id — never an index.
+      revision: messageId,
       excerpt: flatten(confirmation ?? raw, ASSERTION_MAX_EXCERPT_CHARS),
     },
   };
 }
 
-/** A communication is a real ledger row; its own words are the excerpt. */
+/**
+ * A communication is a real ledger row. The SOURCE'S OWN words are the promoted
+ * content; the stored model `analysis.summary` is MODEL NARRATIVE and must never
+ * displace them (the Stage-5 model-narrative quarantine). Only when there is NO
+ * usable raw body does the summary become the promoted text — and then the
+ * assertion carries model-interpretation axes, never observed project evidence.
+ */
 async function resolveCommunicationSource(
   ref: PromotionSourceRef,
 ): Promise<ResolvedPromotionSource | null> {
@@ -122,22 +153,38 @@ async function resolveCommunicationSource(
   if (!row) return null;
   const analysis = (row.analysis ?? {}) as Record<string, unknown>;
   const subject = flatten(row.subject, 200);
-  const summary = flatten(analysis.summary, ASSERTION_MAX_CONTENT_CHARS);
   const body = flatten(row.bodyText ?? row.body, ASSERTION_MAX_CONTENT_CHARS);
-  const content = flatten([subject, summary || body].filter(Boolean).join(' — '), ASSERTION_MAX_CONTENT_CHARS);
-  if (!content) return null;
+  const summary = flatten(analysis.summary, ASSERTION_MAX_CONTENT_CHARS);
+
+  const useBody = body.length > 0;
+  const sourceText = useBody ? body : summary;
+  if (!sourceText) return null;
+  const content = flatten([subject, sourceText].filter(Boolean).join(' — '), ASSERTION_MAX_CONTENT_CHARS);
+
+  // The source's own words follow the canonical communication classification;
+  // a bare model summary is explicitly model interpretation.
+  const axes = useBody
+    ? {
+        sourceClass: 'project_evidence' as SourceClass,
+        evidenceBasis: 'reported_information' as EvidenceBasis,
+        epistemic: (containsHedging(sourceText) ? 'tentative' : 'observed') as EvidenceEpistemic,
+      }
+    : {
+        sourceClass: 'model_narrative' as SourceClass,
+        evidenceBasis: 'model_interpretation' as EvidenceBasis,
+        epistemic: 'inferred' as EvidenceEpistemic,
+      };
+
   return {
     content,
-    sourceClass: 'project_evidence',
-    evidenceBasis: 'reported_information',
-    epistemic: 'observed',
+    ...axes,
     currentness: 'unknown',
     projectId: typeof row.projectId === 'string' ? row.projectId : null,
     provenance: {
       sourceType: 'communication',
       sourceId: ref.sourceId,
       revision: null,
-      excerpt: flatten((summary || body || subject) as unknown, ASSERTION_MAX_EXCERPT_CHARS),
+      excerpt: flatten(sourceText, ASSERTION_MAX_EXCERPT_CHARS),
     },
   };
 }
@@ -251,7 +298,16 @@ export async function createManualAssertion(
 export interface PromoteAssertionInput {
   sourceType: string;
   sourceId: string;
-  sourceRevision?: string | null;
+  /**
+   * STAGE 6 (B2) — for a conversation source, the STABLE message id (never an
+   * index). For a communication source it is unused.
+   */
+  messageId?: string | null;
+  /**
+   * Optional model-supplied excerpt checked against the resolved source. It is
+   * a consistency check only; it never supplies the promoted content.
+   */
+  anchor?: string | null;
   scope: AssertionScope;
   /** The effective project. Required for project scope. */
   projectId?: string | null;
@@ -271,7 +327,8 @@ export async function promoteAssertion(input: PromoteAssertionInput): Promise<As
   const source = await resolvePromotionSource({
     sourceType: input.sourceType,
     sourceId: input.sourceId,
-    sourceRevision: input.sourceRevision,
+    messageId: input.messageId,
+    anchor: input.anchor,
     expectedProjectId: input.projectId,
   });
   if (!source) {

@@ -1,21 +1,21 @@
 /**
- * ATLAS RUNTIME STAGE 6 — PHASE 3: THE ASSERTION REPOSITORY.
+ * ATLAS RUNTIME STAGE 6 â€” PHASE 3: THE ASSERTION REPOSITORY.
  *
  * Two halves:
- *   1. PURE logic — the deterministic dedupe key and the promotion axes.
- *   2. ORCHESTRATION — the real `promoteAssertion` / `createManualAssertion` /
+ *   1. PURE logic â€” the deterministic dedupe key and the promotion axes.
+ *   2. ORCHESTRATION â€” the real `promoteAssertion` / `createManualAssertion` /
  *      `listAssertions` / `retractAssertion` driven through a mock that MIRRORS
  *      the Rust command (`assertion_create` applies the manual fail-closed
  *      defaults, enforces scope/provenance/lineage and is idempotent by
  *      `dedupe_key`). The DB behaviours themselves are proven against a real
  *      SQLite in `src-tauri/src/commands/assertions.rs`; this proves the
- *      renderer half — resolution, payload shape and refusal paths.
+ *      renderer half â€” resolution, payload shape and refusal paths.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   assertionDedupeKey,
-  assertionContentHash,
+  assertionContentIdentity,
   normalizeAssertionContent,
   GLOBAL_DEDUPE_SENTINEL,
   MANUAL_DEDUPE_SENTINEL,
@@ -186,24 +186,31 @@ beforeEach(() => {
   conversations.set('conv-1', {
     projectId: PROJECT_A,
     messages: [
-      { role: 'user', content: 'All four V02 openings are new.' },
-      { role: 'assistant', content: 'Understood.' },
-      { role: 'user', content: 'Ég ætla að skoða þetta á morgun.' },
+      { messageId: 'm0', role: 'user', content: 'All four V02 openings are new.' },
+      { messageId: 'm1', role: 'assistant', content: 'Understood.' },
+      { messageId: 'm2', role: 'user', content: 'Ã‰g Ã¦tla aÃ° skoÃ°a Ã¾etta Ã¡ morgun.' },
     ],
   });
   communications.set('comm-1', {
     id: 'comm-1',
     projectId: PROJECT_A,
-    subject: 'Burðarveggur',
-    analysis: { summary: 'Staðfest að burðarveggur sé óbreyttur.' },
-    bodyText: 'Sjá viðhengi.',
+    subject: 'BurÃ°arveggur',
+    analysis: { summary: 'StaÃ°fest aÃ° burÃ°arveggur sÃ© Ã³breyttur.' },
+    bodyText: 'SjÃ¡ viÃ°hengi.',
+  });
+  communications.set('comm-summary-only', {
+    id: 'comm-summary-only',
+    projectId: PROJECT_A,
+    subject: 'LoftrÃ¦sing',
+    analysis: { summary: 'RÃ¡Ã°gjafi telur aÃ° rÃ¡sin Ã¾urfi aÃ° stÃ¦kka.' },
+    bodyText: '',
   });
 });
 
-describe('Stage 6 — the dedupe key is deterministic and identity-oriented (§17)', () => {
+describe('Stage 6 â€” the dedupe key is deterministic and identity-oriented (Â§17)', () => {
   it('normalises NFC, case and whitespace, never semantics', () => {
     expect(normalizeAssertionContent('  All   FOUR\nV02  ')).toBe('all four v02');
-    expect(assertionContentHash('A  b')).toBe(assertionContentHash('a b'));
+    expect(assertionContentIdentity('A  b')).toBe(assertionContentIdentity('a b'));
   });
 
   it('is stable under absent fields via sentinels', () => {
@@ -211,6 +218,34 @@ describe('Stage 6 — the dedupe key is deterministic and identity-oriented (§1
     expect(key).toContain(GLOBAL_DEDUPE_SENTINEL);
     expect(key).toContain(MANUAL_DEDUPE_SENTINEL);
     expect(key).toContain(NONE_DEDUPE_SENTINEL);
+  });
+
+  it('F3: the demonstrated FNV-1a collision pair has DIFFERENT identities', () => {
+    // These two strings collided under the old 32-bit FNV-1a content hash, so
+    // the second promotion could be reported as "already remembered" when it had
+    // never been stored. Exact identity must not rely on a short hash.
+    const base = {
+      scope: 'project' as const,
+      projectId: PROJECT_A,
+      origin: 'user_manual' as const,
+    };
+    const first = assertionDedupeKey({ ...base, content: 'vziaicty' });
+    const second = assertionDedupeKey({ ...base, content: 'ikzbtlfa' });
+    expect(first).not.toBe(second);
+    expect(assertionContentIdentity('vziaicty')).not.toBe(assertionContentIdentity('ikzbtlfa'));
+  });
+
+  it('F3: still idempotent for the exact same normalized content', () => {
+    const base = {
+      scope: 'project' as const,
+      projectId: PROJECT_A,
+      origin: 'user_promoted' as const,
+      originSourceType: 'conversation',
+      originSourceId: 'conv-1',
+    };
+    expect(assertionDedupeKey({ ...base, content: '  Claim  ' })).toBe(
+      assertionDedupeKey({ ...base, content: 'claim' }),
+    );
   });
 
   it('gives the same content from the same source the same key, and a different key otherwise', () => {
@@ -233,7 +268,7 @@ describe('Stage 6 — the dedupe key is deterministic and identity-oriented (§1
   });
 });
 
-describe('Stage 6 — manual entry fails closed (§11.2)', () => {
+describe('Stage 6 â€” manual entry fails closed (Â§11.2)', () => {
   it('defaults are exactly unknown / reported_information / unknown / unknown (14)', () => {
     expect(MANUAL_ASSERTION_DEFAULTS).toEqual({
       sourceClass: 'unknown',
@@ -263,40 +298,84 @@ describe('Stage 6 — manual entry fails closed (§11.2)', () => {
   });
 });
 
-describe('Stage 6 — promotion source resolution (§15/§16)', () => {
+describe('Stage 6 â€” promotion source resolution (Â§15/Â§16)', () => {
   it('resolves a confirmed conversation turn as conversation/user_confirmation/confirmed', async () => {
-    const source = await resolvePromotionSource({ sourceType: 'conversation', sourceId: 'conv-1', sourceRevision: '0' });
+    const source = await resolvePromotionSource({ sourceType: 'conversation', sourceId: 'conv-1', messageId: 'm0' });
     expect(source?.sourceClass).toBe('conversation');
     expect(source?.evidenceBasis).toBe('user_confirmation');
     expect(source?.epistemic).toBe('confirmed');
     expect(source?.currentness).toBe('unknown');
     expect(source?.content).toBe('All four V02 openings are new');
     expect(source?.provenance.sourceId).toBe('conv-1');
-    expect(source?.provenance.revision).toBe('0');
+    expect(source?.provenance.revision).toBe('m0');
   });
 
   it('does not upgrade a plain user statement to confirmed', async () => {
-    const source = await resolvePromotionSource({ sourceType: 'conversation', sourceId: 'conv-1', sourceRevision: '2' });
+    const source = await resolvePromotionSource({ sourceType: 'conversation', sourceId: 'conv-1', messageId: 'm2' });
     expect(source?.sourceClass).toBe('conversation');
     expect(source?.evidenceBasis).toBe('reported_information');
     expect(source?.epistemic).toBe('unknown');
   });
 
-  it('refuses an assistant message, a missing index, an unknown type and a missing row', async () => {
-    expect(await resolvePromotionSource({ sourceType: 'conversation', sourceId: 'conv-1', sourceRevision: '1' })).toBeNull();
-    expect(await resolvePromotionSource({ sourceType: 'conversation', sourceId: 'conv-1', sourceRevision: '9' })).toBeNull();
-    expect(await resolvePromotionSource({ sourceType: 'conversation', sourceId: 'conv-1', sourceRevision: 'x' })).toBeNull();
+  it('refuses an assistant message, a missing message id, an unknown type and a missing row', async () => {
+    // Assistant message id â€” resolution requires role = user.
+    expect(
+      await resolvePromotionSource({ sourceType: 'conversation', sourceId: 'conv-1', messageId: 'm1' }),
+    ).toBeNull();
+    // A message id that is not in the conversation (removed or never existed).
+    expect(
+      await resolvePromotionSource({ sourceType: 'conversation', sourceId: 'conv-1', messageId: 'm9' }),
+    ).toBeNull();
+    // No message id at all â€” never an index fallback.
+    expect(await resolvePromotionSource({ sourceType: 'conversation', sourceId: 'conv-1' })).toBeNull();
     expect(await resolvePromotionSource({ sourceType: 'open_loop', sourceId: 'loop-1' })).toBeNull();
     expect(await resolvePromotionSource({ sourceType: 'communication', sourceId: 'ghost' })).toBeNull();
   });
+
+  it('B2: refuses when a supplied anchor does not match the resolved message', async () => {
+    expect(
+      await resolvePromotionSource({
+        sourceType: 'conversation',
+        sourceId: 'conv-1',
+        messageId: 'm0',
+        anchor: 'this text is not in the message',
+      }),
+    ).toBeNull();
+    // A matching anchor (normalised) resolves.
+    const ok = await resolvePromotionSource({
+      sourceType: 'conversation',
+      sourceId: 'conv-1',
+      messageId: 'm0',
+      anchor: 'all FOUR v02 OPENINGS',
+    });
+    expect(ok?.content).toBe('All four V02 openings are new');
+  });
+
+  it('F2: the raw communication body beats the stored model summary', async () => {
+    const source = await resolvePromotionSource({ sourceType: 'communication', sourceId: 'comm-1' });
+    expect(source?.sourceClass).toBe('project_evidence');
+    expect(source?.epistemic).toBe('observed');
+    expect(source?.content).toContain('SjÃ¡ viÃ°hengi.');
+    expect(source?.content).not.toContain('StaÃ°fest');
+    expect(source?.provenance.excerpt).toBe('SjÃ¡ viÃ°hengi.');
+  });
+
+  it('F2: a model-summary-only communication is labelled model interpretation, never project evidence', async () => {
+    const source = await resolvePromotionSource({ sourceType: 'communication', sourceId: 'comm-summary-only' });
+    expect(source?.sourceClass).toBe('model_narrative');
+    expect(source?.evidenceBasis).toBe('model_interpretation');
+    expect(source?.epistemic).toBe('inferred');
+    expect(source?.currentness).toBe('unknown');
+    expect(source?.content).toContain('RÃ¡Ã°gjafi telur');
+  });
 });
 
-describe('Stage 6 — promotion preserves, never upgrades (§8.2)', () => {
+describe('Stage 6 â€” promotion preserves, never upgrades (Â§8.2)', () => {
   it('copies the source axes exactly (15)', async () => {
     const result = await promoteAssertion({
       sourceType: 'conversation',
       sourceId: 'conv-1',
-      sourceRevision: '0',
+      messageId: 'm0',
       scope: 'project',
       projectId: PROJECT_A,
     });
@@ -315,7 +394,7 @@ describe('Stage 6 — promotion preserves, never upgrades (§8.2)', () => {
     const result = await promoteAssertion({
       sourceType: 'conversation',
       sourceId: 'conv-missing',
-      sourceRevision: '0',
+      messageId: 'm0',
       scope: 'project',
       projectId: PROJECT_A,
     });
@@ -327,7 +406,7 @@ describe('Stage 6 — promotion preserves, never upgrades (§8.2)', () => {
     const result = await promoteAssertion({
       sourceType: 'conversation',
       sourceId: 'conv-1',
-      sourceRevision: '0',
+      messageId: 'm0',
       scope: 'project',
       projectId: PROJECT_B,
     });
@@ -339,7 +418,7 @@ describe('Stage 6 — promotion preserves, never upgrades (§8.2)', () => {
     const result = await promoteAssertion({
       sourceType: 'conversation',
       sourceId: 'conv-1',
-      sourceRevision: '0',
+      messageId: 'm0',
       scope: 'global',
     });
     expect(result.ok).toBe(false);
@@ -367,7 +446,7 @@ describe('Stage 6 — promotion preserves, never upgrades (§8.2)', () => {
   });
 });
 
-describe('Stage 6 — listing and retraction (§17/§11)', () => {
+describe('Stage 6 â€” listing and retraction (Â§17/Â§11)', () => {
   it('lists a project only, never another project (24, 25)', async () => {
     await createManualAssertion({ content: 'A', scope: 'project', projectId: PROJECT_A });
     await createManualAssertion({ content: 'B', scope: 'project', projectId: PROJECT_B });
@@ -380,7 +459,7 @@ describe('Stage 6 — listing and retraction (§17/§11)', () => {
     expect(aWithGlobal.map((r) => r.content).sort()).toEqual(['A', 'G']);
   });
 
-  it('retracts on the same row and excludes it from the active listing (21–23)', async () => {
+  it('retracts on the same row and excludes it from the active listing (21â€“23)', async () => {
     const created = await createManualAssertion({ content: 'Forget me', scope: 'project', projectId: PROJECT_A });
     expect(created.ok).toBe(true);
     if (!created.ok) return;

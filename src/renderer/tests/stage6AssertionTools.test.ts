@@ -102,7 +102,10 @@ beforeEach(() => {
   h.communications.clear();
   h.conversations.set('conv-1', {
     projectId: PROJECT_A,
-    messages: [{ role: 'user', content: 'All four V02 openings are new.' }],
+    messages: [
+      { messageId: 'm0', role: 'user', content: 'All four V02 openings are new.' },
+      { messageId: 'm1', role: 'assistant', content: 'Understood.' },
+    ],
   });
   h.communications.set('comm-1', {
     id: 'comm-1',
@@ -152,7 +155,7 @@ describe('Stage 6 — promote_memory requires a real source (§27–§31)', () =
     const res = await run('promote_memory', {
       sourceType: 'conversation',
       sourceId: 'conv-1',
-      sourceRevision: '0',
+      sourceMessageId: 'm0',
       projectId: PROJECT_B,
       scope: 'project',
     });
@@ -164,7 +167,7 @@ describe('Stage 6 — promote_memory requires a real source (§27–§31)', () =
     const res = await run('promote_memory', {
       sourceType: 'conversation',
       sourceId: 'conv-1',
-      sourceRevision: '0',
+      sourceMessageId: 'm0',
       projectId: PROJECT_A,
       scope: 'project',
     });

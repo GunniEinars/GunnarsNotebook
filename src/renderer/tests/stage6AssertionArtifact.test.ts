@@ -90,6 +90,51 @@ describe('Stage 6 — an active promoted assertion is an artifact source (§10)'
   });
 });
 
+describe('Stage 6 — B1: manual memory is NOT artifact evidence', () => {
+  it('an ACTIVE user_manual assertion is NOT manifest eligible', () => {
+    const manual = assertion({
+      id: 'manual-1',
+      origin: 'user_manual',
+      content: 'This wall is definitely fire-rated EI60.',
+      sourceClass: 'unknown',
+      evidenceBasis: 'reported_information',
+      epistemic: 'unknown',
+      currentness: 'unknown',
+      originSourceType: null,
+      originSourceId: null,
+      originExcerpt: null,
+    });
+    expect(manual.status).toBe('active');
+    expect(assertionManifestEligible(manual)).toBe(false);
+    // Its four axes are NOT upgraded to manufacture eligibility.
+    expect(manual.sourceClass).toBe('unknown');
+    expect(manual.evidenceBasis).toBe('reported_information');
+    expect(manual.epistemic).toBe('unknown');
+    expect(manual.currentness).toBe('unknown');
+  });
+
+  it('an active user_manual assertion is NOT collected as an artifact source', () => {
+    const manual = assertion({ id: 'manual-1', origin: 'user_manual', sourceClass: 'unknown' });
+    expect(collectAssertionSources([manual])).toHaveLength(0);
+  });
+
+  it('maps a manual assertion to a context candidate that is NOT manifest eligible', () => {
+    const manual = assertion({ id: 'manual-1', origin: 'user_manual', sourceClass: 'unknown' });
+    expect(assertionToContextCandidate(manual).manifestEligible).toBe(false);
+  });
+
+  it('an ACTIVE user_promoted assertion remains eligible, including sourceClass = conversation', () => {
+    const promotedConversation = assertion({
+      id: 'promoted-1',
+      origin: 'user_promoted',
+      sourceClass: 'conversation',
+    });
+    expect(assertionManifestEligible(promotedConversation)).toBe(true);
+    expect(collectAssertionSources([promotedConversation])).toHaveLength(1);
+    expect(assertionToContextCandidate(promotedConversation).manifestEligible).toBe(true);
+  });
+});
+
 describe('Stage 6 — retracted and superseded assertions in the artifact', () => {
   it('excludes a retracted assertion by default (42)', () => {
     const sources = collectAssertionSources([assertion({ status: 'retracted' })]);

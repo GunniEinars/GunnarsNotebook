@@ -348,98 +348,156 @@ pub fn assertion_create(data: serde_json::Value) -> Result<ProjectMemoryAssertio
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
 
-    // Idempotency: the same identity is ONE row. Return the existing row without
-    // disturbing lineage — a re-promotion is not a new correction.
-    if let Some(existing) = conn
-        .query_row(
-            "SELECT * FROM project_memory_assertions WHERE dedupe_key = ?1",
-            [&dedupe_key],
-            map_assertion,
-        )
-        .ok()
-    {
-        return Ok(existing);
-    }
+    // F1 — ONE transaction for the whole write. A correction supersedes the
+    // prior row AND inserts the new one; those two statements are a single unit.
+    // Without a transaction a failure between them left the prior row
+    // `superseded` with no replacement, so the memory vanished from the default
+    // active/current view. `BEGIN IMMEDIATE` takes the write lock up front, so
+    // the idempotency pre-check below cannot race a concurrent insert either.
+    conn.execute_batch("BEGIN IMMEDIATE")
+        .map_err(|e| format!("could not start the assertion transaction: {e}"))?;
 
-    let replaces_id = opt_str(&data, "replacesId");
-    let prior = match replaces_id.as_deref() {
-        Some(prior_id) => {
-            let prior = read_assertion(conn, prior_id)?
-                .ok_or_else(|| "the assertion to replace does not exist".to_string())?;
-            if prior.id == row_id {
-                return Err("an assertion cannot replace itself".to_string());
-            }
-            validate_replacement(conn, &prior, &scope, project_id.as_deref())?;
-            Some(prior)
+    let outcome: Result<ProjectMemoryAssertion, String> = (|| {
+        // Idempotency: the same identity is ONE row. Return the existing row
+        // without disturbing lineage — a re-promotion is not a new correction.
+        if let Some(existing) = conn
+            .query_row(
+                "SELECT * FROM project_memory_assertions WHERE dedupe_key = ?1",
+                [&dedupe_key],
+                map_assertion,
+            )
+            .ok()
+        {
+            return Ok(existing);
         }
-        None => None,
-    };
 
-    // The prior row's currentness becomes `superseded` BECAUSE the explicit
-    // lineage establishes it deterministically. This is the one place a stored
-    // currentness is written by lineage rather than copied from a source, and it
-    // is exactly what architecture §9.3 describes.
-    if let Some(prior) = &prior {
+        let replaces_id = opt_str(&data, "replacesId");
+        let prior = match replaces_id.as_deref() {
+            Some(prior_id) => {
+                let prior = read_assertion(conn, prior_id)?
+                    .ok_or_else(|| "the assertion to replace does not exist".to_string())?;
+                if prior.id == row_id {
+                    return Err("an assertion cannot replace itself".to_string());
+                }
+                validate_replacement(conn, &prior, &scope, project_id.as_deref())?;
+                Some(prior)
+            }
+            None => None,
+        };
+
+        // The prior row's currentness becomes `superseded` BECAUSE the explicit
+        // lineage establishes it deterministically. This is the one place a
+        // stored currentness is written by lineage rather than copied from a
+        // source, and it is exactly what architecture §9.3 describes.
+        if let Some(prior) = &prior {
+            conn.execute(
+                "UPDATE project_memory_assertions SET currentness = 'superseded', updated_at = ?1 WHERE id = ?2",
+                rusqlite::params![now, prior.id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
+        // Test-only failpoint: proves the transaction rolls the supersede back
+        // when the insert cannot complete. Compiled out of production.
+        maybe_fail_after_supersede()?;
+
+        let row = ProjectMemoryAssertion {
+            id: row_id,
+            scope,
+            project_id,
+            content,
+            origin,
+            source_class,
+            evidence_basis,
+            epistemic,
+            currentness,
+            status,
+            replaces_id,
+            dedupe_key,
+            origin_source_type,
+            origin_source_id,
+            origin_source_revision: opt_str(&data, "originSourceRevision"),
+            origin_excerpt,
+            promoted_at: now,
+            created_at: now,
+            updated_at: now,
+        };
+
         conn.execute(
-            "UPDATE project_memory_assertions SET currentness = 'superseded', updated_at = ?1 WHERE id = ?2",
-            rusqlite::params![now, prior.id],
+            "INSERT INTO project_memory_assertions (
+                id, scope, project_id, content, origin, source_class, evidence_basis, epistemic,
+                currentness, status, replaces_id, dedupe_key, origin_source_type, origin_source_id,
+                origin_source_revision, origin_excerpt, promoted_at, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+            rusqlite::params![
+                row.id,
+                row.scope,
+                row.project_id,
+                row.content,
+                row.origin,
+                row.source_class,
+                row.evidence_basis,
+                row.epistemic,
+                row.currentness,
+                row.status,
+                row.replaces_id,
+                row.dedupe_key,
+                row.origin_source_type,
+                row.origin_source_id,
+                row.origin_source_revision,
+                row.origin_excerpt,
+                row.promoted_at,
+                row.created_at,
+                row.updated_at,
+            ],
         )
         .map_err(|e| e.to_string())?;
+
+        Ok(row)
+    })();
+
+    match outcome {
+        Ok(row) => {
+            conn.execute_batch("COMMIT")
+                .map_err(|e| format!("could not commit the assertion: {e}"))?;
+            Ok(row)
+        }
+        Err(e) => {
+            // ANY failure — a lineage refusal, the injected test failure, a
+            // UNIQUE conflict that somehow slipped past the pre-check — rolls
+            // the whole thing back. The prior row is exactly as it was and no
+            // partial correction is left behind.
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(e)
+        }
     }
+}
 
-    let row = ProjectMemoryAssertion {
-        id: row_id,
-        scope,
-        project_id,
-        content,
-        origin,
-        source_class,
-        evidence_basis,
-        epistemic,
-        currentness,
-        status,
-        replaces_id,
-        dedupe_key,
-        origin_source_type,
-        origin_source_id,
-        origin_source_revision: opt_str(&data, "originSourceRevision"),
-        origin_excerpt,
-        promoted_at: now,
-        created_at: now,
-        updated_at: now,
-    };
+// Test-only failpoint placed BETWEEN the supersede UPDATE and the INSERT, so a
+// rollback test can prove the two are one atomic unit. Compiled out of
+// production (`#[cfg(not(test))]` returns `Ok(())`).
+#[cfg(test)]
+thread_local! {
+    static FAIL_AFTER_SUPERSEDE: std::cell::Cell<bool> = std::cell::Cell::new(false);
+}
 
-    conn.execute(
-        "INSERT INTO project_memory_assertions (
-            id, scope, project_id, content, origin, source_class, evidence_basis, epistemic,
-            currentness, status, replaces_id, dedupe_key, origin_source_type, origin_source_id,
-            origin_source_revision, origin_excerpt, promoted_at, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
-        rusqlite::params![
-            row.id,
-            row.scope,
-            row.project_id,
-            row.content,
-            row.origin,
-            row.source_class,
-            row.evidence_basis,
-            row.epistemic,
-            row.currentness,
-            row.status,
-            row.replaces_id,
-            row.dedupe_key,
-            row.origin_source_type,
-            row.origin_source_id,
-            row.origin_source_revision,
-            row.origin_excerpt,
-            row.promoted_at,
-            row.created_at,
-            row.updated_at,
-        ],
-    )
-    .map_err(|e| e.to_string())?;
+#[cfg(test)]
+fn maybe_fail_after_supersede() -> Result<(), String> {
+    if FAIL_AFTER_SUPERSEDE.with(|f| f.get()) {
+        return Err("injected failure after supersede (test)".to_string());
+    }
+    Ok(())
+}
 
-    Ok(row)
+#[cfg(not(test))]
+#[inline]
+fn maybe_fail_after_supersede() -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(test)]
+fn set_fail_after_supersede(on: bool) {
+    FAIL_AFTER_SUPERSEDE.with(|f| f.set(on));
 }
 
 #[command]
@@ -893,6 +951,82 @@ mod tests {
         });
     }
 
+    /// F1 — a failure BETWEEN the supersede and the insert must roll the whole
+    /// correction back. Without the transaction the prior row stayed
+    /// `superseded` with no replacement, and the memory vanished from the
+    /// default active/current view.
+    #[test]
+    fn correction_failure_between_supersede_and_insert_rolls_back() {
+        with_db("correction-rollback", || {
+            seed_project("p1");
+            let prior = assertion_create(base_create("p1", "Opening 4 is new", "k-old")).unwrap();
+            assert_eq!(prior.currentness, "unknown");
+
+            let count_before = {
+                let guard = database::get_connection();
+                let conn = guard.as_ref().unwrap();
+                conn.query_row("SELECT COUNT(*) FROM project_memory_assertions", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap()
+            };
+
+            let mut correction = base_create("p1", "Opening 4 already existed", "k-new");
+            correction["replacesId"] = serde_json::json!(prior.id.clone());
+
+            set_fail_after_supersede(true);
+            let failed = assertion_create(correction);
+            set_fail_after_supersede(false);
+
+            assert!(failed.is_err(), "the injected failure must surface as an error");
+            // The prior row is byte-for-byte unchanged — no partial correction.
+            let prior_after = assertion_get(prior.id.clone()).unwrap().unwrap();
+            assert_eq!(
+                prior_after.currentness, "unknown",
+                "the supersede must roll back with the failed insert"
+            );
+            // No new row was left behind.
+            let count_after = {
+                let guard = database::get_connection();
+                let conn = guard.as_ref().unwrap();
+                conn.query_row("SELECT COUNT(*) FROM project_memory_assertions", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap()
+            };
+            assert_eq!(count_before, count_after, "no orphaned insert may survive");
+            // And the default listing is unchanged: the memory did NOT vanish.
+            let active =
+                assertion_list(Some("project".into()), Some("p1".into()), None, None, None, None).unwrap();
+            assert_eq!(active.len(), 1, "the memory must remain active and visible");
+            assert_eq!(active[0].id, prior.id);
+        });
+    }
+
+    /// F1 — an idempotent re-promotion (a UNIQUE conflict the transaction would
+    /// otherwise have to survive) returns the stored row and leaves the prior
+    /// row untouched: it must never supersede and then discover the duplicate.
+    #[test]
+    fn correction_that_resolves_to_a_stored_identity_leaves_the_prior_untouched() {
+        with_db("correction-duplicate", || {
+            seed_project("p1");
+            let prior = assertion_create(base_create("p1", "Old claim", "k-old")).unwrap();
+            let existing = assertion_create(base_create("p1", "Already stored", "k-existing")).unwrap();
+
+            // Correcting `prior` with an identity that already exists.
+            let mut correction = base_create("p1", "Already stored", "k-existing");
+            correction["replacesId"] = serde_json::json!(prior.id.clone());
+            let returned = assertion_create(correction).unwrap();
+
+            assert_eq!(returned.id, existing.id, "an existing identity returns its own row");
+            let prior_after = assertion_get(prior.id.clone()).unwrap().unwrap();
+            assert_eq!(
+                prior_after.currentness, "unknown",
+                "an idempotent re-promotion must not supersede the prior"
+            );
+        });
+    }
+
     #[test]
     fn retraction_keeps_the_row_and_listing_excludes_it_by_default() {
         with_db("retract", || {
@@ -1051,6 +1185,20 @@ mod tests {
         .unwrap();
         assert_eq!(global.scope, "global");
         assert!(global.project_id.is_none());
+        // Leave a CORRECTION CHAIN (a global replacement), so the backup/restore
+        // drill on the same copy can prove lineage survived the round trip — a
+        // single row proves field parity but not that `replaces_id` came back.
+        let mut global_correction = serde_json::json!({
+            "scope": "global",
+            "origin": "user_manual",
+            "content": "drill global memory (corrected)",
+            "dedupeKey": "k-drill-global-corrected",
+        });
+        global_correction["replacesId"] = serde_json::json!(global.id.clone());
+        let corrected = assertion_create(global_correction).unwrap();
+        assert_eq!(corrected.replaces_id.as_deref(), Some(global.id.as_str()));
+        let global_after = assertion_get(global.id.clone()).unwrap().unwrap();
+        assert_eq!(global_after.currentness, "superseded");
         println!("[v41-drill] PASS — real database migrated in place, rows preserved, table live");
     }
 }

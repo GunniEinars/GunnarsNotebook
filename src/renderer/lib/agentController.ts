@@ -32,6 +32,7 @@ import {
   sweepDurableConversations,
   createTauriConversationIo,
 } from './conversationRetentionSweep';
+import { newConversationMessageId, stampMessageIds } from './conversationMessage';
 import { clearAttachmentMaterials, getProjectAttachmentMaterials } from './attachments/materials';
 import { attachmentPreflightHint } from './attachments/read';
 import {
@@ -1426,7 +1427,9 @@ export class AgentController {
       console.log(`[AgentController] Direct CRUD: ${directCRUD.action}`, directCRUD.parameters);
       const crudContext = await this.getContext(conversationId, projectId);
       const crudCleanMsg = this.extractCleanMessage(message);
-      crudContext.history.push({ role: 'user' as const, kind: 'user', content: crudCleanMsg });
+      const crudMessageId = newConversationMessageId();
+      crudContext.activeUserMessageId = crudMessageId;
+      crudContext.history.push({ role: 'user' as const, kind: 'user', content: crudCleanMsg, messageId: crudMessageId });
       await this.saveContext(crudContext);
       const crudResponse = await this.executeAction(
         directCRUD.action,
@@ -1486,7 +1489,14 @@ export class AgentController {
 
     // 4. Push current user message to history (clean — strips doc context preambles)
     //    (`cleanMessage` was computed once at the top of this path.)
-    context.history.push({ role: 'user' as const, kind: 'user', content: cleanMessage });
+    //
+    //    Stage 6 (B2): the message carries a STABLE id, assigned here, on the
+    //    message the user actually sent. `activeUserMessageId` lets a promotion
+    //    that says "remember this" name the turn's own message by identity —
+    //    never by its position in a mutable array.
+    const currentUserMessageId = newConversationMessageId();
+    context.activeUserMessageId = currentUserMessageId;
+    context.history.push({ role: 'user' as const, kind: 'user', content: cleanMessage, messageId: currentUserMessageId });
     await this.saveContext(context);
 
     const routingContext = await this.getRoutingContext(projectId);
@@ -3021,6 +3031,7 @@ export class AgentController {
             rawUserMessage: message,
             sessionId: convId,
             turnId,
+            activeUserMessageId: context.activeUserMessageId,
             projectId: context.projectId,
             // The LLM-failure fallback is still this turn's write authority.
             projectScope: namedProject,
@@ -3194,6 +3205,7 @@ export class AgentController {
             rawUserMessage: message,
             sessionId: convId,
             turnId,
+            activeUserMessageId: context.activeUserMessageId,
             projectId: context.projectId,
             namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
             namedProjectName: namedProject.kind === 'trusted' ? namedProject.projectName : undefined,
@@ -3477,6 +3489,7 @@ User's original request: "${message}"`;
                 rawUserMessage: message,
                 sessionId: convId,
                 turnId,
+                activeUserMessageId: context.activeUserMessageId,
                 projectId: context.projectId,
                 namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
                 namedProjectName: namedProject.kind === 'trusted' ? namedProject.projectName : undefined,
@@ -4911,7 +4924,9 @@ User's original request: "${message}"`;
         strippedUserMsg.length > maxUserMsgSize
           ? strippedUserMsg.slice(0, maxUserMsgSize) + '...[truncated]'
           : strippedUserMsg;
-      context.history.push({ role: 'user', kind: 'user', content: finalUserMsg });
+      const userMessageId = newConversationMessageId();
+      context.activeUserMessageId = userMessageId;
+      context.history.push({ role: 'user', kind: 'user', content: finalUserMsg, messageId: userMessageId });
     }
 
     // Strip think blocks and tool-call action blocks before saving to history.
@@ -4986,6 +5001,7 @@ User's original request: "${message}"`;
         role: 'assistant',
         kind: 'assistant',
         content: historyContent,
+        messageId: newConversationMessageId(),
         agentName: response.agentName,
         sources: response.sources,
         metadata,
@@ -5001,6 +5017,7 @@ User's original request: "${message}"`;
         role: 'assistant',
         kind: 'claim_correction',
         content: correctionNotice,
+        messageId: newConversationMessageId(),
         agentName: 'System',
         metadata: { claimCorrection: true, at: Date.now() },
       });
@@ -5163,6 +5180,12 @@ User's original request: "${message}"`;
     // larger than the bounded mirror. `trimConversationMessages` is the ONE
     // retention algorithm — never a second SQL-side policy. Non-mutating: the
     // caller's `context.history` is left as it was for the remainder of the turn.
+    // Stage 6 Phase 3 (B2): the persistence boundary assigns a stable id to any
+    // message that lacks one (a legacy row, or a caller that pushed directly),
+    // ONCE, and the id is persisted with the message. Every turn crosses this
+    // point, so a legacy history is migrated the first time it is saved; until
+    // then a promotion naming it resolves to nothing and fails closed.
+    stampMessageIds(context.history);
     const boundedHistory = trimConversationMessages(context.history).messages;
     try {
       await tauriAdapter.invoke('ai:saveConversation', {

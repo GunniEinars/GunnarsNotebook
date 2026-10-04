@@ -13,12 +13,20 @@
  * SELECTED source is the durable user claim.
  *
  * MANIFEST ELIGIBILITY (Correction 7, the Phase-3 trap):
- *   ASSERTION CANDIDATE IDENTITY governs eligibility, NOT the preserved
- *   `sourceClass`. An active promoted assertion is eligible as
- *   `sourceType = 'assertion'` EVEN WHEN `sourceClass = conversation`, because
- *   promotion preserved the original semantics. Running it through
- *   `manifestEligibleForClass('conversation')` would wrongly exclude it — that
- *   ordinary rule still correctly excludes an UNPROMOTED conversation candidate.
+ *   ORIGIN governs eligibility, NOT the preserved `sourceClass`. An ACTIVE,
+ *   USER_PROMOTED assertion is eligible as `sourceType = 'assertion'` EVEN WHEN
+ *   `sourceClass = conversation`, because promotion preserved the original
+ *   semantics. Running it through `manifestEligibleForClass('conversation')`
+ *   would wrongly exclude it — that ordinary rule still correctly excludes an
+ *   UNPROMOTED conversation candidate.
+ *
+ *   A `user_manual` assertion is NOT artifact evidence merely because it is
+ *   durable. Manual memory is durable context for the USER (architecture §11.2:
+ *   "arbitrary text a person typed" fails closed), and there is no classified
+ *   source behind it, so it can never enter an artifact's manifest. Promotion is
+ *   the act that provides the classified source; only `user_promoted` rows have
+ *   one. `MANUAL MEMORY ≠ MODEL MEMORY`, and `MANUAL PERSISTENCE ≠ ARTIFACT
+ *   EVIDENCE`.
  */
 
 import type { Currentness, EvidenceBasis, SourceClass } from '../evidence/types';
@@ -43,9 +51,17 @@ export interface AssertionArtifactSource {
   origin: AssertionOriginTrace;
 }
 
-/** Is this an assertion the artifact may cite right now? */
+/**
+ * Is this an assertion the artifact may cite right now?
+ *
+ * Default eligibility requires BOTH:
+ *   • `status === 'active'`  — a retracted claim is not current memory; and
+ *   • `origin === 'user_promoted'` — only a promotion carries the CLASSIFIED
+ *     source an artifact may cite. A `user_manual` row is durable user context,
+ *     never project evidence, however active it is.
+ */
 export function assertionManifestEligible(assertion: ProjectMemoryAssertion): boolean {
-  return assertion.status === 'active';
+  return assertion.status === 'active' && assertion.origin === 'user_promoted';
 }
 
 /** The origin trace, kept apart from the preserved semantics. */

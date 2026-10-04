@@ -2318,6 +2318,14 @@ export interface ExecutionContext {
   knowledgeBaseId?: string;
   rawUserMessage?: string;
   sessionId?: string;
+  /**
+   * STAGE 6 (B2) — the STABLE id of THIS turn's user message, threaded from the
+   * conversation where it was created. `promote_memory` defaults a conversation
+   * source to it when the model does not name a message id: "remember this" is
+   * the turn's own message by identity, never an array position. It is not used
+   * by any other tool.
+   */
+  activeUserMessageId?: string;
   /** Which AI feature triggered this execution — recorded in the AI audit log. */
   aiSource?: string;
   /** Current project context — used by folder tools to resolve attachedFolder. */
@@ -8671,9 +8679,16 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // Remember a statement by naming a REAL source. The content and the
           // semantic axes are copied from that source; the model never writes
           // the memory text, and promotion never upgrades a claim.
+          //
+          // B2: a conversation source is identified by a STABLE message id, not
+          // an array index. The app defaults the id to THIS turn's own message
+          // (by identity) so "remember this" works without the model guessing a
+          // UUID; an explicit earlier message must be named by its id.
           const pmArgs = (toolCall.args ?? {}) as Record<string, any>;
           const pmSourceType = String(pmArgs.sourceType ?? '').trim();
-          const pmSourceId = String(pmArgs.sourceId ?? '').trim();
+          const pmSourceId = String(
+            pmArgs.sourceId ?? (pmSourceType === 'conversation' ? context?.sessionId ?? '' : ''),
+          ).trim();
           if (!pmSourceType || !pmSourceId) {
             return {
               content:
@@ -8681,6 +8696,21 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               metadata: { notApplied: true },
             };
           }
+          const pmMessageId =
+            pmSourceType === 'conversation'
+              ? String(pmArgs.sourceMessageId ?? context?.activeUserMessageId ?? '').trim()
+              : '';
+          if (pmSourceType === 'conversation' && !pmMessageId) {
+            return {
+              content:
+                'I could not identify which message to remember, so I have remembered nothing. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          const pmAnchor =
+            pmArgs.sourceAnchor !== undefined && pmArgs.sourceAnchor !== null
+              ? String(pmArgs.sourceAnchor)
+              : null;
           const pmScopeRaw = String(pmArgs.scope ?? 'project').trim();
           const pmScope = (['project', 'global'] as const).find((s) => s === pmScopeRaw);
           if (!pmScope) {
@@ -8708,9 +8738,8 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const pmResult = await promoteAssertion({
             sourceType: pmSourceType,
             sourceId: pmSourceId,
-            sourceRevision: pmArgs.sourceRevision !== undefined && pmArgs.sourceRevision !== null
-              ? String(pmArgs.sourceRevision)
-              : null,
+            messageId: pmMessageId || null,
+            anchor: pmAnchor,
             scope: pmScope,
             projectId: pmProjectId ?? null,
             replacesId: pmArgs.replacesId ? String(pmArgs.replacesId) : null,

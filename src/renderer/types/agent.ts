@@ -62,6 +62,12 @@ export interface AgentContext {
   documentIds?: string[];
   history: Array<{
     role: 'user' | 'assistant' | 'system';
+    /**
+     * STAGE 6 (B2) — the STABLE identity of this message, assigned once when it
+     * is created and persisted with the message. It survives trim, compression
+     * and reload, and is what a durable promotion names — never an array index.
+     */
+    messageId?: string;
     content: string;
     /**
      * What this entry IS. Absent on pre-3.69 history, where the role decides.
@@ -73,6 +79,13 @@ export interface AgentContext {
     sources?: string[];
     metadata?: Record<string, any>;
   }>;
+  /**
+   * STAGE 6 (B2) — the stable id of THIS turn's user message, set where that
+   * message is created. A promotion that omits a message id defaults to it:
+   * "remember this" means the message the user just sent, by its own identity,
+   * never "the last array element".
+   */
+  activeUserMessageId?: string;
   /**
    * Rolling summary of earlier conversation turns that were compressed out of
    * the active history window. Injected as a system context note before the
