@@ -48,11 +48,17 @@ import { runSkill, getSkill, renderSkillResult } from './skills';
 import { DATA_CHANGED_EVENT } from './constants';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import {
-  recordListing,
-  recordCreated,
+  recordListing as recordListingChat,
+  recordCreated as recordCreatedChat,
+  recordListingInto,
+  recordCreatedInto,
   getWorkingSet,
+  getWorkingSetFrom,
   getWorkingSetProject,
-  runIsolatedWorkingSet,
+  createWorkingSetState,
+  type WorkingSetState,
+  type WorkingSetKind,
+  type WorkingSetEntry,
 } from './workingSet';
 import { runReadAttachment, modalitySummary } from './attachments/read';
 import { getProjectAttachmentMaterials } from './attachments/materials';
@@ -2539,24 +2545,30 @@ function projectIdArg(value: unknown): string | undefined {
 }
 
 /**
- * Stage 6 Phase 2 (B2) — the project a tool execution is operating for, read
- * from the EXECUTION's own context, never from record-time ambient state.
+ * Stage 6 Phase 2 (B2 / D2) — the project a tool execution is operating for,
+ * read from the EXECUTION's own context, never from record-time ambient state.
  *
- * Priority: the executor-declared project first (`executionProjectId`, set by
- * the autonomous loop and the bridge), then the chat turn's route project, then
- * a project created earlier this turn, then the project THIS message named, and
- * finally the call's own `projectId` argument. A chat turn always supplies
- * `projectId`, so its behaviour is unchanged; a non-chat executor that supplies
- * nothing yields the call's own argument (or `undefined`), which can only
- * ISOLATE it — it can never inherit the chat's stale project.
+ * Precedence is by SPECIFICITY, so a tool that explicitly targets Project B can
+ * never be stamped with the ambient chat Project A:
+ *   1. `executionProjectId` — declared by a trusted non-chat executor;
+ *   2. `namedProjectId` — the project THIS message named, resolved before
+ *      inference (the user's own words, never model output);
+ *   3. the call's own `projectId` argument — the tool's explicit target;
+ *   4. `lastCreatedProjectId` — the row created earlier this turn;
+ *   5. `projectId` — the ambient chat route project, as a FALLBACK only.
+ *
+ * This is a working-set stamping decision, never target resolution: it cannot
+ * change what any tool does. A non-chat executor that supplies nothing yields
+ * the call's own argument (or `undefined`), which can only ISOLATE it — it can
+ * never inherit the chat's stale project.
  */
 function executionProjectFor(toolCall: ToolCall, context?: ExecutionContext): string | undefined {
   return (
     projectIdArg(context?.executionProjectId) ??
-    projectIdArg(context?.projectId) ??
-    projectIdArg(context?.lastCreatedProjectId) ??
     projectIdArg(context?.namedProjectId) ??
-    projectIdArg((toolCall?.args as any)?.projectId)
+    projectIdArg((toolCall?.args as any)?.projectId) ??
+    projectIdArg(context?.lastCreatedProjectId) ??
+    projectIdArg(context?.projectId)
   );
 }
 
@@ -2645,31 +2657,79 @@ export class ToolExecutor {
   }
 
   /**
-   * Stage 6 Phase 2 (B2) — ONE boundary around every tool execution.
+   * Stage 6 Phase 2 (B2 / D1) — ONE boundary around every tool execution.
    *
    * Ids a tool records (`recordListing` / `recordCreated`) are stamped with the
    * project the execution is actually for. When that differs from the project
-   * the working set currently declares — the autonomous loop running for another
-   * project, or a Telegram/bridge call — the execution runs inside an ISOLATED
-   * set, so its ids can never be misattributed to the chat's project and the
-   * chat's own ids are never evicted by it. A same-project chat turn is
-   * unchanged: the stamp matches, so recording continues in the live set.
+   * the chat's working set currently declares — the autonomous loop running for
+   * another project, or a Telegram/bridge call — the execution runs against a
+   * PRIVATE working-set state that is discarded on return, so its ids can never
+   * be misattributed to the chat's project and the chat's own ids are never
+   * evicted by it. A same-project chat turn is unchanged: the stamp matches, so
+   * recording continues in the chat's live set.
+   *
+   * The private state is an explicit object, never a module-global swap held
+   * open across an `await`: two overlapping isolated executions (and the chat
+   * itself) therefore cannot corrupt each other, in any release order.
+   *
+   * `enclosingState` is supplied ONLY by a tool whose handler fans out into
+   * further `this.execute` calls (create_artifact_tasks, apply_workflow_proposals)
+   * so those nested calls record into the SAME execution-local set and can read
+   * back what they just created. A top-level caller never passes it.
    */
-  async execute(toolCall: ToolCall, context?: ExecutionContext): Promise<ToolResult> {
+  async execute(
+    toolCall: ToolCall,
+    context?: ExecutionContext,
+    enclosingState?: WorkingSetState
+  ): Promise<ToolResult> {
     const executionProject = executionProjectFor(toolCall, context);
+    const currentProject = enclosingState
+      ? enclosingState.currentProjectId
+      : getWorkingSetProject();
     if (
       !context?.isolateWorkingSet &&
-      projectIdArg(executionProject) === projectIdArg(getWorkingSetProject())
+      projectIdArg(executionProject) === projectIdArg(currentProject)
     ) {
-      return this._execute(toolCall, context);
+      return this._execute(toolCall, context, enclosingState);
     }
-    return runIsolatedWorkingSet(executionProject, () => this._execute(toolCall, context));
+    const isolated = createWorkingSetState(executionProject);
+    return this._execute(toolCall, context, isolated);
   }
 
   /**
-   * Execute a single tool call with optional chaining context
+   * Execute a single tool call with optional chaining context.
+   *
+   * `workingSet` is the execution-local target for `recordListing` /
+   * `recordCreated`: supplied by `execute()` for an isolated (non-chat or
+   * cross-project) call and OMITTED for the chat fast path, which records into
+   * the chat's live set. The wrappers below shadow the module functions for this
+   * call only, so no handler needs to know which target it is writing to.
    */
-  private async _execute(toolCall: ToolCall, context?: ExecutionContext): Promise<ToolResult> {
+  private async _execute(
+    toolCall: ToolCall,
+    context?: ExecutionContext,
+    workingSet?: WorkingSetState
+  ): Promise<ToolResult> {
+    const recordListingTo = (
+      kind: WorkingSetKind,
+      rows: Array<{ id?: unknown; label?: unknown; projectId?: string | null }>,
+      projectId?: string | null
+    ): void =>
+      workingSet
+        ? recordListingInto(workingSet, kind, rows, projectId)
+        : recordListingChat(kind, rows, projectId);
+    const recordCreatedTo = (
+      kind: WorkingSetKind,
+      id: unknown,
+      label: unknown,
+      projectId?: string | null
+    ): void =>
+      workingSet
+        ? recordCreatedInto(workingSet, kind, id, label, projectId)
+        : recordCreatedChat(kind, id, label, projectId);
+    /** Read back what this execution recorded (the chat set, or the isolation set). */
+    const getRecordedTo = (kind: WorkingSetKind): WorkingSetEntry[] =>
+      workingSet ? getWorkingSetFrom(workingSet, kind) : getWorkingSet(kind);
     // Stage 2G: one line, at the one real entry point every tool call passes
     // through, tagged with the turn correlation id (when the caller has one)
     // so a developer reconstructing a reported failure can filter every
@@ -2885,7 +2945,7 @@ export class ToolExecutor {
           // dependency chain that were nowhere in the data. A PM assistant that
           // cannot see a due date must not be left to guess one.
           const now = Date.now();
-          recordListing('task', result.map((t: any) => ({ id: t.id, label: t.title })));
+          recordListingTo('task', result.map((t: any) => ({ id: t.id, label: t.title, projectId: t.projectId })));
           return {
             content:
               `Found ${result.length} tasks (today is ${formatTimestampAsDate(now)}):\n` +
@@ -2910,7 +2970,7 @@ export class ToolExecutor {
           result = await tauriAdapter.invoke<any>('project:create', projectData);
           if (!result) return { content: 'Error: Failed to create project.' };
           emitDataChanged({ type: 'project', action: 'create', id: result.id });
-          recordCreated('project', result.id, result.name);
+          recordCreatedTo('project', result.id, result.name);
           eventBus.emit('project:created', { project: result }, result.id);
           if (context?.aiSource) recordAiCreation('project', result.id, result.name, context.aiSource);
 
@@ -3098,7 +3158,7 @@ export class ToolExecutor {
           // Emit change event for UI refresh
           emitDataChanged({ type: 'task', action: 'create', id: result.id, projectId: taskData.projectId }, { origin: 'atlas' });
           // The next turn must be able to address the row it just made.
-          recordCreated('task', result.id, result.title);
+          recordCreatedTo('task', result.id, result.title);
           if (context?.aiSource) recordAiCreation('task', result.id, result.title, context.aiSource);
 
           // Emit to event bus for AI agents
@@ -3166,7 +3226,7 @@ export class ToolExecutor {
             };
           }
 
-          recordListing('project', lpRows.map((p: any) => ({ id: p.id, label: p.name })));
+          recordListingTo('project', lpRows.map((p: any) => ({ id: p.id, label: p.name, projectId: p.id })));
           const lpLines = lpRows.map((p: any) => {
             const state = lifecycleOf(p);
             // Only a NON-active lifecycle is labelled, and the label says what
@@ -3329,7 +3389,7 @@ export class ToolExecutor {
           if (!result) return { content: 'Error: Failed to create note.' };
 
           emitDataChanged({ type: 'note', action: 'create', id: result.id, projectId: noteData.projectId as string });
-          recordCreated('note', result.id, result.title);
+          recordCreatedTo('note', result.id, result.title);
           if (context?.aiSource) recordAiCreation('note', result.id, result.title, context.aiSource);
 
           // Phase 6B: Fire-and-forget embedding update for the new note
@@ -3584,7 +3644,7 @@ export class ToolExecutor {
           result = await tauriAdapter.invoke<CalendarEvent>('event_create', eventData);
           if (!result) return { content: 'Error: Failed to schedule event.' };
           emitDataChanged({ type: 'event', action: 'create', id: result.id, projectId: eventData.projectId as string });
-          recordCreated('event', result.id, result.title);
+          recordCreatedTo('event', result.id, result.title);
           if (context?.aiSource) recordAiCreation('event', result.id, result.title, context.aiSource);
           const startMins = result.startTime;
           const startTimeStr = `${String(Math.floor(startMins / 60)).padStart(2, '0')}:${String(startMins % 60).padStart(2, '0')}`;
@@ -4632,9 +4692,9 @@ export class ToolExecutor {
                 : 'No artifacts found.',
             };
           }
-          recordListing(
+          recordListingTo(
             'artifact',
-            artifacts.map((a) => ({ id: a.id, label: `${a.title} (${a.artifactType})` }))
+            artifacts.map((a) => ({ id: a.id, label: `${a.title} (${a.artifactType})`, projectId: (a as any).projectId }))
           );
           const laLines = artifacts
             .map(
@@ -5165,7 +5225,8 @@ export class ToolExecutor {
                   description: `Búið til úr skjalinu „${ctResolution.title}“.`,
                 },
               } as any,
-              { ...(context || {}), rawUserMessage: context?.rawUserMessage } as any
+              { ...(context || {}), rawUserMessage: context?.rawUserMessage } as any,
+              workingSet
             );
             const meta = (result as any).metadata as Record<string, any> | undefined;
             const taskId = meta?.createdId ?? (meta?.skipped ? meta?.existingId : undefined);
@@ -5237,7 +5298,7 @@ export class ToolExecutor {
                 : 'No cost estimates found.',
             };
           }
-          recordListing('cost estimate', estimates.map((e: any) => ({ id: e.id, label: e.title })));
+          recordListingTo('cost estimate', estimates.map((e: any) => ({ id: e.id, label: e.title, projectId: e.projectId })));
           const ceLines = estimates
             .map((e: any) => {
               const stamp = readEstimateIndexStamp(e);
@@ -6834,10 +6895,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             const args: Record<string, unknown> = { ...item.payload };
             if (!args.projectId && applyProjectId) args.projectId = applyProjectId;
             // The ONE executor: envelope, project scope, lifecycle, read-back.
-            const result = await this.execute({ name: spec.tool, args } as any, context);
+            const result = await this.execute({ name: spec.tool, args } as any, context, workingSet);
             const applied = wasApplied(result.content || '', result.metadata);
             if (applied) {
-              const created = getWorkingSet(spec.workingSetKind)[0];
+              const created = getRecordedTo(spec.workingSetKind)[0];
               const ref =
                 created && normaliseForRef(created.label) === normaliseForRef(item.title)
                   ? { kind: set.kind, id: created.id, label: created.label }
@@ -7003,7 +7064,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           });
           if (!created) return { content: 'Error: could not create the contact.', metadata: { isError: true } };
           emitDataChanged({ type: 'contact', action: 'create', id: created.id });
-          recordCreated('contact', created.id, created.name);
+          recordCreatedTo('contact', created.id, created.name);
           return {
             content: `Added contact "${created.name}"${created.company ? ` — ${created.company}` : ''}${created.role ? ` (${created.role})` : ''}.`,
           };
@@ -7123,7 +7184,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           });
           if (!created) return { content: 'Error: could not create the deliverable.', metadata: { isError: true } };
           emitDataChanged({ type: 'deliverable', action: 'create', id: created.id, projectId: delProjectId });
-          recordCreated('deliverable', created.id, created.title);
+          recordCreatedTo('deliverable', created.id, created.title);
           return {
             content: `Added deliverable "${created.title}" [${created.status}]${created.plannedDue ? ` — due ${formatTimestampAsDate(created.plannedDue)}` : ''}.`,
           };
@@ -7179,7 +7240,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           let rows = (await tauriAdapter.invoke<any[]>('deliverable_list', delProj ? { projectId: delProj } : {})) || [];
           if (la.status) rows = rows.filter((d: any) => d.status === la.status);
           if (rows.length === 0) return { content: 'No deliverables found.' };
-          recordListing('deliverable', rows.map((d: any) => ({ id: d.id, label: d.title })));
+          recordListingTo('deliverable', rows.map((d: any) => ({ id: d.id, label: d.title, projectId: d.projectId })));
           return {
             content:
               `Found ${rows.length} deliverable(s):\n` +
@@ -7358,7 +7419,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           let rfis = (await tauriAdapter.invoke<any[]>('rfi:list', projectId ? { projectId } : {})) || [];
           if (rfiStatus) rfis = rfis.filter((r: any) => r.status === rfiStatus);
           if (rfis.length === 0) return { content: 'No RFIs found.' };
-          recordListing('rfi', rfis.map((r: any) => ({ id: r.id, label: `${r.rfiNo ? r.rfiNo + ' — ' : ''}${r.subject ?? ''}` })));
+          recordListingTo('rfi', rfis.map((r: any) => ({ id: r.id, label: `${r.rfiNo ? r.rfiNo + ' — ' : ''}${r.subject ?? ''}`, projectId: r.projectId })));
           return {
             content:
               `Found ${rfis.length} RFI(s) (today is ${formatTimestampAsDate(Date.now())}):\n` +
@@ -7390,7 +7451,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           let risks = (await tauriAdapter.invoke<any[]>('risk:list', riskProjId ? { projectId: riskProjId } : {})) || [];
           if (riskStatusF) risks = risks.filter((r: any) => r.status === riskStatusF);
           if (risks.length === 0) return { content: 'No risks found.' };
-          recordListing('risk', risks.map((r: any) => ({ id: r.id, label: r.title })));
+          recordListingTo('risk', risks.map((r: any) => ({ id: r.id, label: r.title, projectId: r.projectId })));
           return {
             content:
               `Found ${risks.length} risk(s) (today is ${formatTimestampAsDate(Date.now())}):\n` +
@@ -7421,7 +7482,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           let subs = (await tauriAdapter.invoke<any[]>('submittal:list', subListProjId ? { projectId: subListProjId } : {})) || [];
           if (subListSt) subs = subs.filter((s: any) => s.status === subListSt);
           if (subs.length === 0) return { content: 'No submittals found.' };
-          recordListing('submittal', subs.map((s: any) => ({ id: s.id, label: `${s.submittalNumber ? s.submittalNumber + ' — ' : ''}${s.title ?? ''}` })));
+          recordListingTo('submittal', subs.map((s: any) => ({ id: s.id, label: `${s.submittalNumber ? s.submittalNumber + ' — ' : ''}${s.title ?? ''}`, projectId: s.projectId })));
           return {
             content:
               `Found ${subs.length} submittal(s):\n` +
@@ -7434,7 +7495,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           let transmittals = (await tauriAdapter.invoke<any[]>('transmittal:list', txListProjId ? { projectId: txListProjId } : {})) || [];
           if (txListStatus) transmittals = transmittals.filter((t: any) => t.status === txListStatus);
           if (transmittals.length === 0) return { content: 'No transmittals found.' };
-          recordListing('transmittal', transmittals.map((t: any) => ({ id: t.id, label: `${t.refNo ? t.refNo + ' — ' : ''}${t.title ?? ''}` })));
+          recordListingTo('transmittal', transmittals.map((t: any) => ({ id: t.id, label: `${t.refNo ? t.refNo + ' — ' : ''}${t.title ?? ''}`, projectId: t.projectId })));
           return {
             content:
               `Found ${transmittals.length} transmittal(s) (today is ${formatTimestampAsDate(Date.now())}):\n` +
@@ -7479,7 +7540,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           });
           if (rfi) {
             emitDataChanged({ type: 'rfi', action: 'create', id: rfi.id, projectId: resolvedRfiProjectId }, { origin: 'atlas' });
-            recordCreated('rfi', rfi.id, subject);
+            recordCreatedTo('rfi', rfi.id, subject);
             eventBus.emit('rfi:created', { rfi }, resolvedRfiProjectId);
             if (context?.aiSource) recordAiCreation('note', rfi.id, subject, context.aiSource);
           }
@@ -7591,7 +7652,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const { projectId: coProjId } = toolCall.args;
           const cos = (await tauriAdapter.invoke<any[]>('co:list', coProjId ? { projectId: coProjId } : {})) || [];
           if (cos.length === 0) return { content: 'No change orders found.' };
-          recordListing('change order', cos.map((c: any) => ({ id: c.id, label: `${c.coNumber ? c.coNumber + ' — ' : ''}${c.title ?? ''}` })));
+          recordListingTo('change order', cos.map((c: any) => ({ id: c.id, label: `${c.coNumber ? c.coNumber + ' — ' : ''}${c.title ?? ''}`, projectId: c.projectId })));
           return {
             content:
               `Found ${cos.length} change order(s) (today is ${formatTimestampAsDate(Date.now())}):\n` +
@@ -7645,7 +7706,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           });
           if (co) {
             emitDataChanged({ type: 'change_order', action: 'create', id: co.id });
-            recordCreated('change order', co.id, title);
+            recordCreatedTo('change order', co.id, title);
             if (context?.aiSource) recordAiCreation('note', co.id, title, context.aiSource);
           }
           return { content: `Created change order "${title}"${coNumber ? ` (${coNumber})` : ''}${coCostImpact ? ` — cost impact: ${coCostImpact}` : ''}.` };
@@ -7722,7 +7783,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           });
             if (risk) {
               emitDataChanged({ type: 'risk', action: 'create', id: risk.id, projectId: risk?.projectId }, { origin: 'atlas' });
-              recordCreated('risk', risk.id, riskTitle);
+              recordCreatedTo('risk', risk.id, riskTitle);
             }
           return { content: `Created risk "${riskTitle}" (score ${lh * im}/25, status: ${riskStatus || 'open'}).` };
         }
@@ -7829,7 +7890,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           });
           if (sub) {
             emitDataChanged({ type: 'submittal', action: 'create', id: sub.id });
-            recordCreated('submittal', sub.id, subTitle);
+            recordCreatedTo('submittal', sub.id, subTitle);
           }
           return { content: `Created submittal "${subTitle}"${submittalNumber ? ` (#${submittalNumber})` : ''}, type: ${submittalType || 'shop_drawing'}.` };
         }
@@ -8011,7 +8072,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             // undoable like any other Atlas-created row.
             for (const created of syncResult.created) {
               emitDataChanged({ type: 'event', action: 'create', id: created.eventId, projectId: created.projectId });
-              recordCreated('event', created.eventId, created.title);
+              recordCreatedTo('event', created.eventId, created.title);
               if (context?.aiSource) recordAiCreation('event', created.eventId, created.title, context.aiSource);
             }
           }
@@ -9203,7 +9264,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const pkgs = (await tauriAdapter.invoke<any[]>('procurementPackage:list', lpProjId ? { projectId: lpProjId } : {})) || [];
           if (pkgs.length === 0) return { content: 'No procurement packages found.' };
           const bids = (await tauriAdapter.invoke<any[]>('procurementBidder:list', lpProjId ? { projectId: lpProjId } : {})) || [];
-          recordListing('procurement bidder', bids.map((b: any) => ({ id: b.id, label: b.companyName })));
+          recordListingTo('procurement bidder', bids.map((b: any) => ({ id: b.id, label: b.companyName, projectId: b.projectId })));
           const lines = pkgs.map((p: any) => {
             const n = bids.filter((b: any) => b.packageId === p.id).length;
             return `- ${p.packageNo ? p.packageNo + ' ' : ''}${p.name} [${p.status}] — ${n} bidder(s) (ID: ${p.id})`;
@@ -9250,7 +9311,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           });
           if (iface) {
             emitDataChanged({ type: 'coordination', action: 'create', id: iface.id, projectId: resolvedCiProjId });
-            recordCreated('coordination interface', iface.id, ciTitle);
+            recordCreatedTo('coordination interface', iface.id, ciTitle);
           }
           return { content: `Created coordination interface "${providerLabel} → ${consumerLabel}: ${ciTitle}".` };
         }
@@ -9294,7 +9355,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const { projectId: lcProjId } = toolCall.args;
           const ifaces = (await ipc.coordination.interface.list(lcProjId ? { projectId: lcProjId } : undefined)) || [];
           if (ifaces.length === 0) return { content: 'No coordination interfaces found.' };
-          recordListing('coordination interface', (ifaces as any[]).map((i: any) => ({ id: i.id, label: `${i.providerLabel}→${i.consumerLabel} ${i.title ?? ''}` })));
+          recordListingTo('coordination interface', (ifaces as any[]).map((i: any) => ({ id: i.id, label: `${i.providerLabel}→${i.consumerLabel} ${i.title ?? ''}`, projectId: i.projectId })));
           const gates = (await ipc.coordination.milestone.list(lcProjId)) || [];
           const gateName = new Map((gates as any[]).map((g: any) => [g.id, g.name]));
           const lines = (ifaces as any[]).map((i: any) =>
@@ -9491,7 +9552,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             return { content: `Error: Failed to save transmittal "${title}" — transmittal:create returned null.` };
           }
           emitDataChanged({ type: 'transmittal', action: 'create', id: tx.id });
-          recordCreated('transmittal', tx.id, title);
+          recordCreatedTo('transmittal', tx.id, title);
           if (context?.aiSource) recordAiCreation('transmittal', tx.id, title, context.aiSource);
           const drawingCount = drawingsArr.length;
           return { content: `Created transmittal "${title}" (${refNo || 'no ref'}, ${status || 'draft'})${drawingCount > 0 ? ` with ${drawingCount} drawing(s)` : ''}.` };

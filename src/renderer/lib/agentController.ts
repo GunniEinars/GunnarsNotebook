@@ -5194,7 +5194,15 @@ User's original request: "${message}"`;
         protectConversationId: context.conversationId,
       });
     } catch (e) {
-      console.warn('[AgentController] Durable conversation retention failed:', e);
+      // Best-effort: the save above already succeeded, so a failed sweep is
+      // retried by the next save and never fails the user's turn. But a silent
+      // `console.warn` is an outcome nobody sees — route it through the app's
+      // canonical error diagnostic so a durable store that never gets bounded
+      // is visible in the log viewer.
+      appError(
+        '[AgentController] Durable conversation retention failed',
+        e instanceof Error ? e.message : String(e)
+      );
     }
   }
 

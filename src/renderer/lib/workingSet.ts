@@ -19,6 +19,12 @@
  * refuses anything it cannot match to exactly one row.
  *
  * Pure by design — no IPC, no store — so the budgeting rules are unit-testable.
+ *
+ * Stage 6 Phase 2 (D1) — the state is an OBJECT, not a pair of module globals
+ * swapped across an `await`. A non-chat executor (the autonomous loop, the
+ * Telegram/renderer bridge) gets its OWN `WorkingSetState` and discards it when
+ * the call returns; the chat's state is never swapped out, so two overlapping
+ * executions can never corrupt each other or the chat's recall set.
  */
 
 export type WorkingSetKind =
@@ -49,6 +55,30 @@ export interface WorkingSetEntry {
   projectId?: string;
 }
 
+/** A row a `list_*` tool returned. `projectId` is the row's OWN project, when known. */
+export interface WorkingSetRow {
+  id?: unknown;
+  label?: unknown;
+  projectId?: string | null;
+}
+
+/**
+ * One working set. The chat conversation owns exactly one instance
+ * (`chatWorkingSet`); a non-chat execution owns a private one for the duration
+ * of its call and never touches the chat's.
+ */
+export interface WorkingSetState {
+  listings: Map<WorkingSetKind, WorkingSetEntry[]>;
+  currentProjectId: string | undefined;
+}
+
+/** A fresh, empty set — optionally declaring the project it records for. */
+export function createWorkingSetState(
+  projectId?: string | null
+): WorkingSetState {
+  return { listings: new Map(), currentProjectId: normalizeProject(projectId) };
+}
+
 /** Plural heading per kind — "tasks", "RFIs". */
 const HEADING: Record<WorkingSetKind, string> = {
   task: 'Tasks',
@@ -69,21 +99,10 @@ const HEADING: Record<WorkingSetKind, string> = {
 };
 
 /**
- * Only the most recent listing per kind survives. Older ones are noise: if Atlas
- * re-listed, the newer set is the one it is reasoning about.
- *
- * `let` (not `const`) so a non-chat executor can run inside a throwaway set —
- * see `runIsolatedWorkingSet` — without ever touching the chat's set.
+ * The chat conversation's live set. Only the chat path records here; an
+ * isolated execution records into its own `WorkingSetState` and discards it.
  */
-let listings = new Map<WorkingSetKind, WorkingSetEntry[]>();
-
-/**
- * The effective project the module is currently recording for. Set explicitly
- * by the caller (`setWorkingSetProject`), never derived here. Records made
- * without an explicit project are stamped with this value; when it changes the
- * whole set is dropped, so a missed caller-side clear cannot leak ids.
- */
-let currentProjectId: string | undefined;
+const chatWorkingSet: WorkingSetState = createWorkingSetState();
 
 /** Normalise the several "no project" spellings to a single `undefined`. */
 function normalizeProject(projectId: string | null | undefined): string | undefined {
@@ -100,9 +119,9 @@ function normalizeProject(projectId: string | null | undefined): string | undefi
  */
 export function setWorkingSetProject(projectId: string | null | undefined): void {
   const next = normalizeProject(projectId);
-  if (next !== currentProjectId) {
-    listings.clear();
-    currentProjectId = next;
+  if (next !== chatWorkingSet.currentProjectId) {
+    chatWorkingSet.listings.clear();
+    chatWorkingSet.currentProjectId = next;
   }
 }
 
@@ -122,20 +141,25 @@ function truncate(label: string): string {
 }
 
 /**
- * Record what a `list_*` tool just returned. Rows without an id are dropped —
- * an entry with no id is exactly the thing this module exists to prevent.
+ * Record what a `list_*` tool just returned INTO `state`. Rows without an id are
+ * dropped — an entry with no id is exactly the thing this module exists to
+ * prevent.
  *
- * `projectId` is the effective project this listing belongs to. Omit it to use
- * the project declared via `setWorkingSetProject` (the normal production path);
- * pass it explicitly when the caller already knows it.
+ * Stage 6 Phase 2 (D2): an entry is stamped with the project the ROW ITSELF
+ * belongs to when the row carries one. A global/mixed listing (rows from more
+ * than one project, or `list_projects`) therefore stamps each entry with its own
+ * project rather than the ambient chat project, and the render guard fails the
+ * mixed set closed. Only rows with no ownership fall back to the execution's
+ * declared project (`projectId`, else `state.currentProjectId`).
  */
-export function recordListing(
+export function recordListingInto(
+  state: WorkingSetState,
   kind: WorkingSetKind,
-  rows: Array<{ id?: unknown; label?: unknown }>,
+  rows: WorkingSetRow[],
   projectId?: string | null
 ): void {
-  const effectiveProject = normalizeProject(
-    projectId === undefined ? currentProjectId : projectId
+  const fallback = normalizeProject(
+    projectId === undefined ? state.currentProjectId : projectId
   );
   const entries: WorkingSetEntry[] = [];
   for (const row of rows || []) {
@@ -143,18 +167,30 @@ export function recordListing(
     entries.push({
       id: row.id.trim(),
       label: truncate(String(row.label ?? '')),
-      projectId: effectiveProject,
+      projectId: normalizeProject(row.projectId) ?? fallback,
     });
   }
-  if (entries.length === 0) listings.delete(kind);
-  else listings.set(kind, entries);
+  if (entries.length === 0) state.listings.delete(kind);
+  else state.listings.set(kind, entries);
+}
+
+/**
+ * Record what a `list_*` tool returned into the CHAT set (the normal
+ * production path). See `recordListingInto` for the stamping rule.
+ */
+export function recordListing(
+  kind: WorkingSetKind,
+  rows: WorkingSetRow[],
+  projectId?: string | null
+): void {
+  recordListingInto(chatWorkingSet, kind, rows, projectId);
 }
 
 /** Hard cap on what one kind retains, so repeated creates cannot grow unbounded. */
 const MAX_CREATED_KEPT = 60;
 
 /**
- * Record a row Atlas just CREATED.
+ * Record a row Atlas just CREATED, INTO `state`.
  *
  * `recordListing` only covered `list_*`, so the id of a row Atlas had just made
  * existed nowhere the next turn could see: history keeps prose, not tool
@@ -167,7 +203,8 @@ const MAX_CREATED_KEPT = 60;
  * still reasoning about. Deduplicated by id so re-creating the same row cannot
  * push a real listing out.
  */
-export function recordCreated(
+export function recordCreatedInto(
+  state: WorkingSetState,
   kind: WorkingSetKind,
   id: unknown,
   label: unknown,
@@ -175,71 +212,52 @@ export function recordCreated(
 ): void {
   if (typeof id !== 'string' || !id.trim()) return;
   const effectiveProject = normalizeProject(
-    projectId === undefined ? currentProjectId : projectId
+    projectId === undefined ? state.currentProjectId : projectId
   );
   const cleanId = id.trim();
-  const existing = listings.get(kind) ?? [];
+  const existing = state.listings.get(kind) ?? [];
   const withoutDupe = existing.filter((e) => e.id !== cleanId);
   const next = [
     { id: cleanId, label: truncate(String(label ?? '')), projectId: effectiveProject },
     ...withoutDupe,
   ];
-  listings.set(kind, next.slice(0, MAX_CREATED_KEPT));
+  state.listings.set(kind, next.slice(0, MAX_CREATED_KEPT));
+}
+
+/** Record a just-created row into the CHAT set (the normal production path). */
+export function recordCreated(
+  kind: WorkingSetKind,
+  id: unknown,
+  label: unknown,
+  projectId?: string | null
+): void {
+  recordCreatedInto(chatWorkingSet, kind, id, label, projectId);
 }
 
 /** Drop everything — a new conversation must not inherit another one's ids. */
 export function clearWorkingSet(): void {
-  listings.clear();
-  currentProjectId = undefined;
+  chatWorkingSet.listings.clear();
+  chatWorkingSet.currentProjectId = undefined;
 }
 
 /** The project subsequent records are stamped with (test/diagnostic + the
  * `toolExecutor` boundary, which compares it to the execution's project). */
 export function getWorkingSetProject(): string | undefined {
-  return currentProjectId;
-}
-
-/**
- * Stage 6 Phase 2 (B2) — run ONE tool execution inside an isolated working set.
- *
- * `currentProjectId` is module-global and set by the CHAT context. A non-chat
- * executor (the autonomous loop, the Telegram/renderer bridge) may run a
- * Project-B tool call while that global still holds Project A, so an id it
- * records would be MISATTRIBUTED to A and then leak into A's next prompt. A
- * stamped entry is only a recall aid, but an explicit id is target resolution's
- * highest-priority signal, so a misattributed id is a write hazard.
- *
- * This swaps in a fresh set stamped with the EXECUTION's project for the
- * duration of the call, then discards everything recorded during it and restores
- * the caller's set. The isolation is complete — the executor's temporary state
- * can neither be shown under another project nor evict the chat's own ids.
- *
- * Await-aware by construction: the caller must `await` the returned promise, so
- * the restore runs after the async tool body, not when the promise is created.
- */
-export async function runIsolatedWorkingSet<T>(
-  projectId: string | null | undefined,
-  fn: () => Promise<T> | T
-): Promise<T> {
-  const outerListings = listings;
-  const outerProject = currentProjectId;
-  listings = new Map();
-  currentProjectId = normalizeProject(projectId);
-  try {
-    return await fn();
-  } finally {
-    listings = outerListings;
-    currentProjectId = outerProject;
-  }
+  return chatWorkingSet.currentProjectId;
 }
 
 /** Test/diagnostic access. */
 export function getWorkingSet(kind: WorkingSetKind): WorkingSetEntry[] {
-  return listings.get(kind) ?? [];
+  return chatWorkingSet.listings.get(kind) ?? [];
+}
+
+/** Entries recorded in a given (possibly execution-local) state for one kind. */
+export function getWorkingSetFrom(state: WorkingSetState, kind: WorkingSetKind): WorkingSetEntry[] {
+  return state.listings.get(kind) ?? [];
 }
 
 /**
- * Render for the live-context tail, or '' when there is nothing to say.
+ * Render `state` for the live-context tail, or '' when there is nothing to say.
  *
  * `cap` is per kind, so listing tasks then RFIs does not push the tasks out.
  * When a listing is truncated the text says so and names the tool to call —
@@ -260,19 +278,23 @@ export function getWorkingSet(kind: WorkingSetKind): WorkingSetEntry[] {
  * A mismatched render never mutates canonical data or target resolution — it
  * only drops the recall aid.
  */
-export function renderWorkingSet(cap: number, effectiveProjectId?: string | null): string {
-  if (listings.size === 0 || cap <= 0) return '';
+export function renderWorkingSetState(
+  state: WorkingSetState,
+  cap: number,
+  effectiveProjectId?: string | null
+): string {
+  if (state.listings.size === 0 || cap <= 0) return '';
 
   const effective = normalizeProject(effectiveProjectId);
   const projectAware = effective !== undefined;
 
   let matches: boolean;
   if (projectAware) {
-    matches = [...listings.values()].every((entries) =>
+    matches = [...state.listings.values()].every((entries) =>
       entries.every((e) => e.projectId === effective)
     );
   } else {
-    matches = [...listings.values()].every((entries) =>
+    matches = [...state.listings.values()].every((entries) =>
       entries.every((e) => e.projectId === undefined)
     );
   }
@@ -281,7 +303,7 @@ export function renderWorkingSet(cap: number, effectiveProjectId?: string | null
     // Fail closed: a foreign or unstamped id must never be offered as
     // "already looked up", because an explicit id is targetResolution's
     // highest-priority signal. Drop the whole set rather than render a subset.
-    const hadForeignStamp = [...listings.values()].some((entries) =>
+    const hadForeignStamp = [...state.listings.values()].some((entries) =>
       entries.some((e) => e.projectId !== effective)
     );
     const reason = projectAware
@@ -292,13 +314,13 @@ export function renderWorkingSet(cap: number, effectiveProjectId?: string | null
         `[WorkingSet] Dropping recall ids that ${reason}. Nothing was rendered.`
       );
     }
-    listings.clear();
-    currentProjectId = undefined;
+    state.listings.clear();
+    state.currentProjectId = undefined;
     return '';
   }
 
   const blocks: string[] = [];
-  for (const [kind, entries] of listings) {
+  for (const [kind, entries] of state.listings) {
     if (entries.length === 0) continue;
     const shown = entries.slice(0, cap);
     const lines = shown.map((e) => `- ${e.id}  ${e.label}`);
@@ -317,6 +339,13 @@ export function renderWorkingSet(cap: number, effectiveProjectId?: string | null
     '',
     blocks.join('\n\n'),
   ].join('\n');
+}
+
+/**
+ * Render the CHAT set for the live-context tail. See `renderWorkingSetState`.
+ */
+export function renderWorkingSet(cap: number, effectiveProjectId?: string | null): string {
+  return renderWorkingSetState(chatWorkingSet, cap, effectiveProjectId);
 }
 
 function kindSlug(kind: WorkingSetKind): string {
