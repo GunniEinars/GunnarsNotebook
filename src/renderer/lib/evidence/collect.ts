@@ -955,7 +955,9 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
           sectionTitle: chunk?.sectionTitle,
           // Phase 3.77: native text vs a visual transcription vs a visual
           // observation. The manifest locator aggregates this per source.
-          modality: chunk?.modality ?? 'native_text',
+          // STAGE 5 fail-closed: an ABSENT modality is `unknown`, never
+          // `native_text`. Only an explicit writer stamp earns native_text.
+          modality: chunk?.modality ?? 'unknown',
         },
       });
     }

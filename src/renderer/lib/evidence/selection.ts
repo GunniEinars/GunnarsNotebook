@@ -31,6 +31,7 @@ import {
   REPORTED_MARKER,
   USER_CONFIRMED_MARKER,
   defaultSourceClass,
+  modalityOrUnknown,
   renderSemanticTokens,
 } from './vocabulary';
 import { DEFAULT_SECTION_TITLES, profileOf } from './profiles';
@@ -311,8 +312,10 @@ function aggregateSources(candidates: RankedEvidence[]): EvidenceSource[] {
     const pages = existing?.pages ?? new Set<number>();
     const modalities = existing?.modalities ?? new Set<string>();
     if (typeof raw.pageNumber === 'number' && raw.pageNumber > 0) pages.add(Number(raw.pageNumber));
-    const modality = String(raw.modality ?? 'native_text');
-    modalities.add(modality === 'vision_transcription' || modality === 'visual_observation' ? modality : 'native_text');
+    // STAGE 5 fail-closed: an absent or unrecognised raw modality is `unknown`,
+    // never coerced to `native_text`. The aggregated locator may only claim a
+    // modality a writer actually stamped (or `mixed` when several are present).
+    modalities.add(modalityOrUnknown(raw.modality));
     if (existing) {
       existing.pages = pages;
       existing.modalities = modalities;
@@ -332,8 +335,16 @@ function aggregateSources(candidates: RankedEvidence[]): EvidenceSource[] {
   for (const [, agg] of byKey) {
     const entry = out[agg.index];
     if (!entry.attachment) continue;
-    const modality =
-      agg.modalities.size > 1 ? 'mixed' : agg.modalities.size === 1 ? [...agg.modalities][0] : undefined;
+    // STAGE 5 fail-closed: if ANY contributing chunk is `unknown`, the aggregate
+    // is `unknown` — a summary may not hide an unstamped source behind `mixed`.
+    // Otherwise `mixed` means several DISTINCT stampable modalities were read.
+    const modality = agg.modalities.has('unknown')
+      ? 'unknown'
+      : agg.modalities.size > 1
+        ? 'mixed'
+        : agg.modalities.size === 1
+          ? [...agg.modalities][0]
+          : undefined;
     entry.attachment = {
       ...entry.attachment,
       ...(agg.pages.size > 0 ? { pageNumbers: [...agg.pages].sort((a, b) => a - b) } : {}),

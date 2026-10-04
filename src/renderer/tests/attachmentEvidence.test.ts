@@ -78,6 +78,8 @@ describe('attachment evidence — provenance', () => {
     expect(entry!.label).toBe('Structural-note.pdf');
     // Phase 3.77 adds the aggregated LOCATOR fields: which pages contributed,
     // and how they were read. Both are app-derived from the selected chunks.
+    // STAGE 5 fail-closed: the chunk above carries NO writer-stamped modality,
+    // so the locator says `unknown` — never a silently inferred `native_text`.
     expect(entry!.attachment).toEqual({
       attachmentIndex: 0,
       fileName: 'Structural-note.pdf',
@@ -86,7 +88,7 @@ describe('attachment evidence — provenance', () => {
       contentSha256: 'a'.repeat(64),
       pages: 2,
       pageNumbers: [2],
-      modality: 'native_text',
+      modality: 'unknown',
     });
   });
 
@@ -220,5 +222,55 @@ describe('attachment evidence — the Phase 3C boundary and boundedness', () => 
     }));
     const bundle = await build({ attachments: [material({ chunks })], maxChars: 1200 });
     expect(bundle.text.length).toBeLessThan(2000);
+  });
+});
+
+describe('STAGE 5 — the manifest locator modality fails closed', () => {
+  const locatorModality = (bundle: any) =>
+    bundle.manifest.find((e: any) => e.sourceType === 'communication')?.attachment?.modality;
+
+  it('an unstamped attachment chunk does NOT become native_text', async () => {
+    const bundle = await build({
+      attachments: [material({ chunks: [{ index: 0, text: 'efni', pageNumber: 1 }] })],
+    });
+    expect(locatorModality(bundle)).toBe('unknown');
+    expect(locatorModality(bundle)).not.toBe('native_text');
+  });
+
+  it('every explicit modality is preserved in the locator', async () => {
+    for (const modality of ['native_text', 'vision_transcription', 'visual_observation'] as const) {
+      const bundle = await build({
+        attachments: [material({ chunks: [{ index: 0, text: 'efni', pageNumber: 1, modality }] })],
+      });
+      expect(locatorModality(bundle)).toBe(modality);
+    }
+  });
+
+  it('two distinct stamped modalities aggregate to mixed', async () => {
+    const bundle = await build({
+      attachments: [
+        material({
+          chunks: [
+            { index: 0, text: 'a', pageNumber: 1, modality: 'vision_transcription' },
+            { index: 1, text: 'b', pageNumber: 1, modality: 'visual_observation' },
+          ],
+        }),
+      ],
+    });
+    expect(locatorModality(bundle)).toBe('mixed');
+  });
+
+  it('an unknown among the contributing chunks wins the aggregate (never hidden behind mixed)', async () => {
+    const bundle = await build({
+      attachments: [
+        material({
+          chunks: [
+            { index: 0, text: 'a', pageNumber: 1, modality: 'native_text' },
+            { index: 1, text: 'b', pageNumber: 1 },
+          ],
+        }),
+      ],
+    });
+    expect(locatorModality(bundle)).toBe('unknown');
   });
 });

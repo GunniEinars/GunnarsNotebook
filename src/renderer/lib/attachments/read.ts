@@ -23,13 +23,15 @@
 import { ipc } from '../ipc';
 import { cloudAvailable } from '../aiRouting';
 import { encodeEvidenceValue } from '../evidence/serialize';
+import { modalityOrUnknown } from '../evidence/vocabulary';
+import type { EvidenceModality } from '../evidence/types';
 import { formatDate } from '../dateFormat';
 import { appWarn } from '../../store/useLogStore';
 import { registerAttachmentMaterial, attachmentMaterialId } from './materials';
 import type { AttachmentChunkWire, AttachmentMaterial } from './types';
 import { selectAttachmentExcerpt, MAX_EXCERPT_LINE_CHARS } from './excerpt';
 import { resolveAttachment, type AttachmentResolveCriteria } from './resolve';
-import type { PageAssessment, PageStatWire, VisualModality } from '../vision/types';
+import type { PageAssessment, PageStatWire } from '../vision/types';
 import type { VisualReadResult } from '../vision/types';
 import { assessPages, classifyPageStat } from '../vision/pageQuality';
 import { probeVisionBackend } from '../vision/backend';
@@ -219,7 +221,10 @@ export function mergeVisualChunks(
 ): { chunks: AttachmentChunkWire[]; replacedPages: number[]; supplementedPages: number[] } {
   const nativeChunks = (native ?? []).map((c) => ({
     ...c,
-    modality: c.modality ?? 'native_text',
+    // STAGE 5 fail-closed: a chunk with no recorded — or an unrecognised —
+    // modality is `unknown`, never silently `native_text`. The reader does not
+    // infer provenance from absence, and only a vocabulary value is preserved.
+    modality: modalityOrUnknown(c.modality),
   }));
   if (!visual || visual.chunks.length === 0) {
     return { chunks: reindex(nativeChunks), replacedPages: [], supplementedPages: [] };
@@ -244,17 +249,26 @@ export function mergeVisualChunks(
     pageNumber: c.pageNumber,
     modality: c.modality,
   }));
-  // Order by page: a read answer should follow the document (§274).
+  // Order by page: a read answer should follow the document (§274). Within one
+  // page, the file's OWN text (a stamped `native_text` OR an unstamped chunk,
+  // which is `unknown` and never promoted) precedes a derived visual reading.
   const combined = [...keptNative, ...visualChunks];
   combined.sort((a, b) => {
     const ap = a.pageNumber ?? Number.MAX_SAFE_INTEGER;
     const bp = b.pageNumber ?? Number.MAX_SAFE_INTEGER;
     if (ap !== bp) return ap - bp;
-    const am = a.modality === 'native_text' ? 0 : a.modality === 'vision_transcription' ? 1 : 2;
-    const bm = b.modality === 'native_text' ? 0 : b.modality === 'vision_transcription' ? 1 : 2;
-    return am - bm;
+    return visualRank(a.modality) - visualRank(b.modality);
   });
   return { chunks: reindex(combined), replacedPages: replaced, supplementedPages };
+}
+
+/**
+ * Ordering rank for a chunk on one page: the file's own text first, then a
+ * transcription, then a visual observation. `unknown` is NOT a modality claim —
+ * it simply is not a visual reading, so it ranks with the file's own text.
+ */
+function visualRank(m: string | undefined): number {
+  return m === 'vision_transcription' ? 1 : m === 'visual_observation' ? 2 : 0;
 }
 
 function reindex(chunks: AttachmentChunkWire[]): AttachmentChunkWire[] {
@@ -332,15 +346,15 @@ export function rangeList(pages: number[]): string {
   return out.join(', ');
 }
 
-function modalityOfChunk(chunk: AttachmentChunkWire): VisualModality {
-  const value = String(chunk.modality ?? '');
-  if (value === 'vision_transcription' || value === 'visual_observation') return value;
-  return 'native_text';
+function modalityOfChunk(chunk: AttachmentChunkWire): EvidenceModality {
+  // STAGE 5 fail-closed: only a stamped vocabulary value is returned; an absent
+  // or unrecognised chunk modality is `unknown`, never `native_text`.
+  return modalityOrUnknown(chunk.modality);
 }
 
 export function modalitySummary(chunks: AttachmentChunkWire[]): string {
   const modalities = new Set(chunks.map(modalityOfChunk));
-  if (modalities.size === 0) return 'native_text';
+  if (modalities.size === 0) return 'unknown';
   if (modalities.size === 1) return [...modalities][0];
   return 'mixed';
 }

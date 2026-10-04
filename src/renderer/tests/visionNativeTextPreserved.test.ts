@@ -69,8 +69,11 @@ describe('a recovered page that HAD native text keeps it (3.77.1)', () => {
 
     // The exact extraction survives — this is what 3.77.0 discarded.
     expect(chunks.map((c) => c.text)).toContain(SCHEDULE_ROW);
-    // …and the model can tell the two apart by modality.
-    expect(chunks.map((c) => c.modality)).toEqual(['native_text', 'vision_transcription']);
+    // …and the model can tell the two apart by modality. The native chunk below
+    // carries NO writer stamp, so STAGE 5 fail-closed gives it `unknown` — it is
+    // never silently promoted to `native_text`, and it still precedes the
+    // derived visual reading on the page.
+    expect(chunks.map((c) => c.modality)).toEqual(['unknown', 'vision_transcription']);
     expect(replacedPages).toEqual([]);
     expect(supplementedPages).toEqual([1]);
   });
@@ -99,7 +102,7 @@ describe('a recovered page that HAD native text keeps it (3.77.1)', () => {
     );
     const { chunks, replacedPages, supplementedPages } = mergeVisualChunks(native, visual);
     expect(chunks.map((c) => [c.pageNumber, c.modality])).toEqual([
-      [1, 'native_text'],
+      [1, 'unknown'],
       [1, 'vision_transcription'],
       [2, 'vision_transcription'],
     ]);
