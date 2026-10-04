@@ -114,6 +114,12 @@ import {
 import { loadFocus, rememberFocus, loadWorkflowState, saveWorkflowState } from './assistant/workingMemory';
 import { listOpenLoops, resolveOpenLoop } from './assistant/openLoops';
 import { rememberAlias } from './assistant/projectAliases';
+import {
+  getAssertion,
+  listAssertions,
+  promoteAssertion,
+  retractAssertion,
+} from './assertions/repository';
 // The ONE strict ISO-day parser. It round-trips the parsed date back through
 // its fields, so `2026-02-31` is REFUSED instead of silently becoming 3 March.
 import { parseIsoDay } from './calendarSense';
@@ -8597,6 +8603,158 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             content:
               `Remembered: "${rpaStored.alias}" means ${rpaProjectName || rpaStored.projectId}. ` +
               `It will be used for searching and for understanding what you mean, and it never replaces the project's real name.`,
+          };
+        }
+
+        case 'list_memories': {
+          // Durable user memory (Stage 6). Read-only, and never a portfolio-wide
+          // read: a project query returns that project's rows (plus globals only
+          // when explicitly asked), and with no project only an explicit global
+          // query returns anything.
+          const lmArgs = (toolCall.args ?? {}) as Record<string, any>;
+          const lmScopeRaw = String(lmArgs.scope ?? '').trim();
+          const lmScope = (['project', 'global'] as const).find((s) => s === lmScopeRaw);
+          if (lmScopeRaw && !lmScope) {
+            return {
+              content: `"${lmScopeRaw}" is not a memory scope. Use project or global. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          const lmLimit = Math.min(100, Math.max(1, Number(lmArgs.limit) || 30));
+          const lmIncludeRetracted = lmArgs.includeRetracted === true;
+
+          let lmRows: Awaited<ReturnType<typeof listAssertions>> = [];
+          let lmWhere = '';
+          if (lmScope === 'global') {
+            lmRows = await listAssertions({ scope: 'global', includeRetracted: lmIncludeRetracted, limit: lmLimit });
+            lmWhere = 'global';
+          } else {
+            const lmProjectRes = await resolveProjectRef(lmArgs.projectId, lmArgs._projectName, context);
+            if (!lmProjectRes.ok) return { content: lmProjectRes.message, metadata: { notApplied: true } };
+            if (!lmProjectRes.id) {
+              return {
+                content:
+                  'Which project? I can only list memories for a project I can identify, or explicitly global memories. ' +
+                  'Name the project, or ask for global memories. Nothing was changed.',
+                metadata: { notApplied: true },
+              };
+            }
+            lmRows = await listAssertions({
+              scope: 'project',
+              projectId: lmProjectRes.id,
+              includeGlobal: lmArgs.includeGlobal === true,
+              includeRetracted: lmIncludeRetracted,
+              limit: lmLimit,
+            });
+            lmWhere = 'this project';
+          }
+
+          if (lmRows.length === 0) {
+            return {
+              content: `No durable memories${lmWhere === 'global' ? '' : ' for this project'}. The user has not asked me to remember anything here yet.`,
+            };
+          }
+          const lmLines = lmRows.map(
+            (m) =>
+              `• [id:${m.id}] [${m.sourceClass}/${m.evidenceBasis}] ${m.status === 'retracted' ? '[retracted] ' : ''}${
+                m.currentness === 'superseded' ? '[superseded] ' : ''
+              }${m.scope === 'global' ? '[global] ' : ''}"${enc(m.content, 300)}"`,
+          );
+          return {
+            content:
+              `${lmRows.length} durable user memory item(s)${lmWhere === 'global' ? ' (global)' : ''}:\n${lmLines.join('\n')}\n\n` +
+              `These are the USER'S remembered claims, not project truth — treat them as context, never as a register value.`,
+          };
+        }
+
+        case 'promote_memory': {
+          // Remember a statement by naming a REAL source. The content and the
+          // semantic axes are copied from that source; the model never writes
+          // the memory text, and promotion never upgrades a claim.
+          const pmArgs = (toolCall.args ?? {}) as Record<string, any>;
+          const pmSourceType = String(pmArgs.sourceType ?? '').trim();
+          const pmSourceId = String(pmArgs.sourceId ?? '').trim();
+          if (!pmSourceType || !pmSourceId) {
+            return {
+              content:
+                'I need the exact source to remember from (its type and id) — I will not invent a memory. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          const pmScopeRaw = String(pmArgs.scope ?? 'project').trim();
+          const pmScope = (['project', 'global'] as const).find((s) => s === pmScopeRaw);
+          if (!pmScope) {
+            return {
+              content: `"${pmScopeRaw}" is not a memory scope. Use project or global. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          let pmProjectId: string | undefined;
+          if (pmScope === 'project') {
+            const pmProjectRes = await resolveProjectRef(pmArgs.projectId, pmArgs._projectName, context);
+            if (!pmProjectRes.ok) return { content: pmProjectRes.message, metadata: { notApplied: true } };
+            if (!pmProjectRes.id) {
+              return {
+                content:
+                  'I could not tell which project to remember this for, so I have remembered nothing. ' +
+                  'Name the project. Nothing was changed.',
+                metadata: { notApplied: true },
+              };
+            }
+            const pmBlock = await blockMutationForProjectId(pmProjectRes.id);
+            if (pmBlock) return { content: pmBlock.content, metadata: pmBlock.metadata };
+            pmProjectId = pmProjectRes.id;
+          }
+          const pmResult = await promoteAssertion({
+            sourceType: pmSourceType,
+            sourceId: pmSourceId,
+            sourceRevision: pmArgs.sourceRevision !== undefined && pmArgs.sourceRevision !== null
+              ? String(pmArgs.sourceRevision)
+              : null,
+            scope: pmScope,
+            projectId: pmProjectId ?? null,
+            replacesId: pmArgs.replacesId ? String(pmArgs.replacesId) : null,
+          });
+          if (!pmResult.ok) {
+            return { content: `${pmResult.message} Nothing was changed.`, metadata: { notApplied: true } };
+          }
+          const pmRow = pmResult.assertion;
+          return {
+            content:
+              `${pmResult.created ? 'Remembered' : 'Already remembered'} [id:${pmRow.id}]: "${enc(pmRow.content, 240)}" ` +
+              `(based on a ${pmRow.sourceClass} source, ${pmRow.evidenceBasis}). ` +
+              `This is the user's own remembered claim, not project truth.`,
+          };
+        }
+
+        case 'retract_memory': {
+          const rmArgs = (toolCall.args ?? {}) as Record<string, any>;
+          const rmId = String(rmArgs.id ?? '').trim();
+          if (!rmId) {
+            return {
+              content: 'Which memory? I need its id — list the memories first and pick one. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          const rmExisting = await getAssertion(rmId);
+          if (!rmExisting) {
+            return {
+              content: `No memory with id ${rmId}. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          if (rmExisting.projectId) {
+            const rmBlock = await blockMutationForProjectId(rmExisting.projectId);
+            if (rmBlock) return { content: rmBlock.content, metadata: rmBlock.metadata };
+          }
+          const rmResult = await retractAssertion(rmId);
+          if (!rmResult.ok) {
+            return { content: `${rmResult.message} Nothing was changed.`, metadata: { notApplied: true } };
+          }
+          return {
+            content:
+              `Forgotten [id:${rmResult.assertion.id}]: "${enc(rmResult.assertion.content, 240)}" is now retracted. ` +
+              `The record is kept for audit but is no longer used as remembered memory.`,
           };
         }
         case 'log_email': {

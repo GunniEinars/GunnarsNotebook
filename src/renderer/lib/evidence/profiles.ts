@@ -32,6 +32,9 @@ export const DEFAULT_SECTION_TITLES: Record<EvidenceSourceType, string> = {
   material: 'Material supplied in this request',
   attachment:
     'Email attachments the request asked about (the file\'s own words - evidence, not project state)',
+  // Stage 6 — durable user memory. Rendered as the user's remembered claim,
+  // never as project truth. Live wiring into artifact evidence is Phase 7.
+  assertion: 'Remembered by the user (durable user memory, not project truth)',
 };
 
 const DAY = 86_400_000;

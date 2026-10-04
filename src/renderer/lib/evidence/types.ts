@@ -54,7 +54,17 @@ export type EvidenceSourceType =
    * EVIDENCE, never project state; provenance resolves to its parent
    * `communication` plus a structured attachment locator.
    */
-  | 'attachment';
+  | 'attachment'
+  /**
+   * STAGE 6 — a durable user assertion (`project_memory_assertions`, v41).
+   *
+   * `assertion` is a MANIFEST-SOURCE extension only. It is NOT a `SourceClass`:
+   * an assertion PRESERVES the Stage-5 class it was promoted from, so a promoted
+   * conversation statement stays `sourceClass = conversation`. Its manifest
+   * identity is `sourceId = <assertion row id>`; the origin source it was
+   * promoted from is carried separately as provenance, never as the identity.
+   */
+  | 'assertion';
 
 export const EVIDENCE_SOURCE_TYPES: readonly EvidenceSourceType[] = [
   'task',
@@ -68,6 +78,7 @@ export const EVIDENCE_SOURCE_TYPES: readonly EvidenceSourceType[] = [
   'document',
   'material',
   'attachment',
+  'assertion',
 ];
 
 /**

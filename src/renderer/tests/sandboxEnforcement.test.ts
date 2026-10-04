@@ -193,6 +193,9 @@ describe('isWriteOperationName — the shared predicate both callers now use', (
       // conversation continuity with app-owned ids. The write it can enable
       // (`apply_workflow_proposals`) is the classified mutator.
       'propose_canonical_records',
+      // Stage 6: listing durable user memory reads; promoting and retracting one
+      // are writes classified in `writePredicate.ts`.
+      'list_memories',
     ]);
 
     const unclassified = gated.filter((n) => !isWriteOperationName(n) && !KNOWN_READS.has(n));

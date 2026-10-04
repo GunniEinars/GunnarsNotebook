@@ -38,6 +38,9 @@ const GROUP_LABELS: Record<string, string> = {
   note: 'Notes',
   folder: 'Project folder',
   autonomous: 'Autonomous goals',
+  memory: 'Durable memory',
+  promote_memory: 'Durable memory',
+  retract_memory: 'Durable memory',
   knowledge_base: 'Notebooks',
   notebook: 'Notebooks',
 };
@@ -66,6 +69,7 @@ const GROUP_ORDER = [
   'Notebooks',
   'Project folder',
   'Autonomous goals',
+  'Durable memory',
   UNGROUPED_LABEL,
 ];
 

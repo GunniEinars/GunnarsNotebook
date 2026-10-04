@@ -47,6 +47,12 @@ const PREFIXLESS_WRITES: ReadonlySet<string> = new Set([
   // while it created RFIs/tasks. The proposal SET itself
   // (`propose_canonical_records`) changes no project data and stays a read.
   'apply_workflow_proposals',
+  // Stage 6 — durable user memory is durable state. `promote_memory` inserts an
+  // assertion row and `retract_memory` changes its state, and neither carries a
+  // write prefix, so every gate would read them as reads. `list_memories` is a
+  // genuine read and is deliberately absent.
+  'promote_memory',
+  'retract_memory',
 ]);
 
 export function isWriteOperationName(name: string): boolean {

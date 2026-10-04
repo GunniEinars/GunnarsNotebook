@@ -59,7 +59,11 @@ export type RegisterId =
   // instead of riding on whichever register happened to classify.
   | 'openLoop'
   // 3.69.0: durable authored work products (`artifacts` + revisions).
-  | 'artifact';
+  | 'artifact'
+  // Stage 6: durable user memory (`project_memory_assertions`, v41). Its own
+  // register so "mundu þetta"/"remember this" keeps the memory tools in the
+  // turn's subset rather than riding on an unrelated register.
+  | 'memory';
 
 export type TurnVerb = 'read' | 'write' | 'analyze' | 'converse';
 
@@ -308,6 +312,25 @@ export const REGISTERS: RegisterSpec[] = [
       /óleyst/iu,
       /(?<!\p{L})vantar(?!\p{L})/iu,
       /\bunresolved\b/i,
+    ]
+  ),
+  // Stage 6 — durable user memory (`project_memory_assertions`, v41). Its own
+  // register so "mundu þetta"/"remember this" keeps the memory tools in the
+  // turn's subset. It never grants a write to the unattended loop: the memory
+  // tools are NOT in `AUTONOMOUS_TOOL_WHITELIST`.
+  R(
+    'memory',
+    ['memory', 'promote_memory', 'retract_memory'],
+    [
+      /(?<!\p{L})minni(?!\p{L})/iu,
+      /(?<!\p{L})minnist(?!\p{L})/iu,
+      /(?<!\p{L})muna(?!\p{L})/iu,
+      /(?<!\p{L})munað(?!\p{L})/iu,
+      /(?<!\p{L})muna\s+(?:þetta|það)(?!\p{L})/iu,
+      /(?<!\p{L})varðveit(?!\p{L})/iu,
+      /\bmemor(?:y|ies)\b/i,
+      /\bremember\b/i,
+      /\bdurable\s+memor(?:y|ies)\b/i,
     ]
   ),
   // Durable, authored work products (ATLAS_ARTIFACT_ARCHITECTURE.md, 3.69.0).

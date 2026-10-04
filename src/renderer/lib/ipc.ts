@@ -30,6 +30,7 @@
 import { tauriAdapter } from './tauriAdapter';
 import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal, AIModelPerformance, Communication, CommunicationUpsertResult, AssistantOpenLoop, AssistantAlias } from './bindings';
 import type { AttachmentReadWire } from './attachments/types';
+import type { ProjectMemoryAssertion } from './assertions/types';
 
 type Dict = Record<string, unknown>;
 
@@ -462,5 +463,39 @@ export const ipc = {
     upsert: <T = AssistantAlias>(data: Dict) => tauriAdapter.invoke<T>('assistant_alias_upsert', { data }),
     list: <T = AssistantAlias[]>(projectId?: string, limit?: number) =>
       tauriAdapter.invoke<T>('assistant_alias_list', { projectId, limit }),
+  },
+
+  /**
+   * Durable user assertions (Stage 6, schema v41) — the ONE explicit home for a
+   * durable user claim. Explicit wrappers: promotion resolves a REAL source and
+   * copies its semantics; the Rust command owns the schema and lineage rules.
+   */
+  assertion: {
+    create: <T = ProjectMemoryAssertion>(data: Dict) =>
+      tauriAdapter.invoke<T>('assertion_create', { data }),
+    get: <T = ProjectMemoryAssertion | null>(id: string) =>
+      tauriAdapter.invoke<T>('assertion_get', { id }),
+    getByDedupe: <T = ProjectMemoryAssertion | null>(dedupeKey: string) =>
+      tauriAdapter.invoke<T>('assertion_get_by_dedupe', { dedupeKey }),
+    list: <T = ProjectMemoryAssertion[]>(
+      criteria: {
+        scope?: string;
+        projectId?: string;
+        includeGlobal?: boolean;
+        includeRetracted?: boolean;
+        includeSuperseded?: boolean;
+        limit?: number;
+      } = {},
+    ) =>
+      tauriAdapter.invoke<T>('assertion_list', {
+        scope: criteria.scope,
+        projectId: criteria.projectId,
+        includeGlobal: criteria.includeGlobal,
+        includeRetracted: criteria.includeRetracted,
+        includeSuperseded: criteria.includeSuperseded,
+        limit: criteria.limit,
+      }),
+    retract: <T = ProjectMemoryAssertion>(id: string) =>
+      tauriAdapter.invoke<T>('assertion_retract', { id }),
   },
 };

@@ -41,6 +41,7 @@ import { INTERFACE_STATUSES, MILESTONE_STATUSES } from './coordination/types';
 import { PACKAGE_STATUSES, BIDDER_STATUSES } from './procurement/types';
 import { listSkills } from './skills';
 import { ARTIFACT_TYPES } from './artifacts/blocks';
+import { ASSERTION_SCOPES, ASSERTION_PROMOTION_SOURCE_TYPES } from './assertions/vocabulary';
 import { DOMAIN_EVENT_TYPES } from './autonomousAgent/domainEvents';
 import { MISSION_KINDS } from './autonomousAgent/missions';
 import { PROJECT_LIFECYCLE_STATES } from './projectLifecycle';
@@ -2236,6 +2237,64 @@ const CHAT_TOOLS: ToolSchema[] = [
         },
       },
     },
+    // ── Durable user memory (Stage 6, schema v41) ──────────────────────────
+    {
+      type: 'function',
+      function: {
+        name: 'list_memories',
+        description:
+          'What the user has deliberately remembered for THIS project (and the global memories that apply everywhere) — durable user claims, never model guesses. Use for "hvað mundi ég?", "what do you remember about this project?". Project scope never returns another project\'s memories; global memories appear only when asked. An empty result is honest: nothing has been remembered yet.',
+        parameters: {
+          type: 'object',
+          properties: {
+            projectId: { type: 'string', description: 'Only this project\'s memories (plus globals when includeGlobal).' },
+            scope: { type: 'string', enum: [...ASSERTION_SCOPES], description: 'project = this project only; global = global memories only. Default project.' },
+            includeGlobal: { type: 'boolean', description: 'With a projectId, also include global memories. Default false.' },
+            includeRetracted: { type: 'boolean', description: 'Include retracted memories (history). Default false.' },
+            limit: { type: 'number', description: 'Cap on rows. Default 30, max 100.' },
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'promote_memory',
+        description:
+          'Remember ONE statement the user explicitly asked to keep, by naming the REAL source it came from — never by the model writing the memory itself. The content and its classification are copied from that exact source; this NEVER invents text and NEVER upgrades a claim to confirmed/current. Use only when the user says "mundu þetta", "remember this", "geymdu þetta". For a conversation source give the message index; for a communication give its ledger id.',
+        parameters: {
+          type: 'object',
+          properties: {
+            sourceType: {
+              type: 'string',
+              enum: [...ASSERTION_PROMOTION_SOURCE_TYPES],
+              description: 'conversation = a user message in this conversation; communication = a message in the project ledger.',
+            },
+            sourceId: { type: 'string', description: 'The conversation id or the communication ledger id.' },
+            sourceRevision: { type: 'string', description: 'For a conversation source: the zero-based user-message index.' },
+            scope: { type: 'string', enum: [...ASSERTION_SCOPES], description: 'project = remember for this project; global = applies everywhere. Default project.' },
+            projectId: { type: 'string', description: 'The project to remember it for. Defaults to the current project.' },
+            replacesId: { type: 'string', description: 'Only to CORRECT an earlier memory: the id of the memory it replaces.' },
+          },
+          required: ['sourceType', 'sourceId'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'retract_memory',
+        description:
+          'Retract ONE remembered memory the user no longer wants used — "gleymdu þessu", "forget this". The memory is kept for audit but is no longer active durable memory. Requires the id from list_memories; never retract a memory the user did not name.',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', description: 'The memory id (the value after [id:…])' },
+          },
+          required: ['id'],
+        },
+      },
+    },
   {
     type: 'function',
     function: {
@@ -3099,6 +3158,14 @@ const LOCAL_TOOL_NAMES = new Set([
   'list_open_loops',
   'resolve_open_loop',
   'add_project_alias',
+  // Stage 6 durable user memory: READING what the user remembered is offline
+  // core. The two writes (`promote_memory` / `retract_memory`) are CLOUD-ONLY:
+  // their full schemas pushed the generated local directive past
+  // `LOCAL_DIRECTIVE_RESERVE_CHARS`, and the frozen Stage-6 contract is explicit
+  // that the local limits must NOT be raised to make room (§18.1). Reading the
+  // memory is a fallback; promoting/retracting is a deliberate act that can wait
+  // for the cloud model.
+  'list_memories',
   // The user-invoked review runs the SAME pipeline the loop does; it is cloud-
   // backed analysis with a visible cap, and on local it reports what remains
   // pending rather than pretending. `list_atlas_activity` is a ledger read.

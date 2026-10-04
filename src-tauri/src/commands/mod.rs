@@ -409,6 +409,7 @@ pub struct PerformanceMetric {
 mod activity;
 mod ai;
 mod artifacts;
+mod assertions;
 mod assistant_memory;
 mod attachment;
 mod communications;
@@ -425,6 +426,7 @@ mod telegram;
 pub use activity::*;
 pub use ai::*;
 pub use artifacts::*;
+pub use assertions::*;
 pub use assistant_memory::*;
 pub use attachment::*;
 pub use communications::*;

@@ -6156,6 +6156,11 @@ User's original request: "${message}"`;
       'list_open_loops',
       'resolve_open_loop',
       'add_project_alias',
+      // Stage 6 durable user memory. Advertised, implemented and gated
+      // together; the autonomous loop still cannot reach them.
+      'list_memories',
+      'promote_memory',
+      'retract_memory',
       'update_email',
       'fetch_inbox',
       'log_email',

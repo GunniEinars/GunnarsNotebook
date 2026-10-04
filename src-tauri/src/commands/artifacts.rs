@@ -131,6 +131,11 @@ pub const ARTIFACT_ENTITY_TYPES: &[&str] = &[
     "contact",
     "cost_estimate",
     "source",
+    // Stage 6 — a durable user assertion (`project_memory_assertions`, v41) may
+    // be cited by an artifact revision as `sourceType = 'assertion'`, with the
+    // assertion row id as the source id. Additive to `EvidenceSourceType`; it
+    // does NOT change `SourceClass`.
+    "assertion",
     // The project itself. `contextBuilder` records the project row in every
     // source manifest (the document is grounded in its project), and a link to
     // the project is meaningful in a brief. Its absence here made every

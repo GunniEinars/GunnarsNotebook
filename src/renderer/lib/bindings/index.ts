@@ -45,6 +45,7 @@ export type { ProcurementBidder } from './ProcurementBidder';
 export type { ProcurementPackage } from './ProcurementPackage';
 export type { Project } from './Project';
 export type { ProjectContact } from './ProjectContact';
+export type { ProjectMemoryAssertion } from './ProjectMemoryAssertion';
 export type { ProjectRisk } from './ProjectRisk';
 export type { ProjectSubmittal } from './ProjectSubmittal';
 export type { Rfi } from './Rfi';

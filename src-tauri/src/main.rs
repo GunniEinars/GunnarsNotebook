@@ -549,6 +549,14 @@ fn main() {
             commands::entity_link_delete,
             // Assistant memory (schema v39) — open loops and project aliases.
             commands::assistant_open_loop_upsert,
+            // Stage 6 — durable user assertions (schema v41). The ONE explicit
+            // home for a durable user claim; NO system/model origin, and
+            // promotion preserves semantics rather than upgrading them.
+            commands::assertion_create,
+            commands::assertion_get,
+            commands::assertion_get_by_dedupe,
+            commands::assertion_list,
+            commands::assertion_retract,
             commands::assistant_open_loop_get,
             commands::assistant_open_loop_list,
             commands::assistant_open_loop_update,

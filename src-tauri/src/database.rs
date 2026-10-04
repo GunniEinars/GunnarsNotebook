@@ -2609,6 +2609,147 @@ CREATE INDEX IF NOT EXISTS idx_communications_analysis ON communications(analysi
         }
     }
 
+    // Schema v41 (Stage 6 — durable user assertions):
+    // `project_memory_assertions` is the ONE explicit home for a durable user
+    // claim — something the user deliberately promoted from a real source, or
+    // typed directly. It is deliberately NOT a second project truth and NOT a
+    // generic memory table: every row preserves the ORIGINAL Stage-5 semantic
+    // axes (source_class / evidence_basis / epistemic / currentness) copied at
+    // promotion, so a promoted belief stays a user belief rather than being
+    // upgraded to project evidence merely because it became durable.
+    //
+    // Scope is PROJECT + GLOBAL only (no conversation scope): a project
+    // assertion belongs to exactly one project (`ON DELETE CASCADE`, so deleting
+    // the project removes its assertions) and a global assertion crosses the
+    // boundary only because it was explicitly created global. `replaces_id` is
+    // the structural correction lineage (`ON DELETE SET NULL`): a correction
+    // APPENDS a new row rather than mutating history, and the prior row keeps
+    // its own provenance for audit.
+    //
+    // The CHECK lists below are the source-text spelling of the frozen Stage-5
+    // vocabularies (evidence/types.ts). The columns are free TEXT; the
+    // TypeScript repository and the Rust command both parse against the one
+    // vocabulary module rather than a retyped list (the registerStatusParity
+    // lesson). SQLite cannot express the lineage rules (compatible scope, same
+    // project, no cycle) — the Rust command (`commands/assertions.rs`) owns
+    // them.
+    //
+    // No backfill: legacy `atlas_memory` and `project_briefs` rows are NOT
+    // auto-promoted (that would fabricate provenance). Backup coverage is
+    // derived from `sqlite_master`, so the new table is dumped automatically.
+    //
+    // Idempotent (`CREATE TABLE/INDEX IF NOT EXISTS`); the failure arm does not
+    // stamp the version and retries (`advance_or_retry`).
+    if schema_version < 41 {
+        let sql = "CREATE TABLE IF NOT EXISTS project_memory_assertions (
+            id TEXT PRIMARY KEY,
+
+            scope TEXT NOT NULL
+                CHECK(scope IN ('project', 'global')),
+
+            project_id TEXT
+                REFERENCES projects(id) ON DELETE CASCADE,
+
+            content TEXT NOT NULL,
+
+            origin TEXT NOT NULL
+                CHECK(origin IN ('user_promoted', 'user_manual')),
+
+            source_class TEXT NOT NULL
+                CHECK(source_class IN (
+                    'application_state',
+                    'project_evidence',
+                    'reference_material',
+                    'work_product',
+                    'conversation',
+                    'model_narrative',
+                    'unknown'
+                )),
+
+            evidence_basis TEXT NOT NULL
+                CHECK(evidence_basis IN (
+                    'canonical_application_state',
+                    'direct_visual_record',
+                    'direct_site_observation',
+                    'design_intent',
+                    'regulatory_requirement',
+                    'technical_reference',
+                    'reported_information',
+                    'user_confirmation',
+                    'authored_work_product',
+                    'model_interpretation',
+                    'historical_precedent',
+                    'unknown'
+                )),
+
+            epistemic TEXT NOT NULL
+                CHECK(epistemic IN (
+                    'confirmed',
+                    'observed',
+                    'inferred',
+                    'tentative',
+                    'unknown'
+                )),
+
+            currentness TEXT NOT NULL
+                CHECK(currentness IN ('current', 'superseded', 'unknown')),
+
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK(status IN ('active', 'retracted')),
+
+            replaces_id TEXT
+                REFERENCES project_memory_assertions(id)
+                ON DELETE SET NULL,
+
+            dedupe_key TEXT NOT NULL UNIQUE,
+
+            origin_source_type TEXT,
+            origin_source_id TEXT,
+            origin_source_revision TEXT,
+            origin_excerpt TEXT,
+
+            promoted_at INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+
+            CHECK ((scope = 'project') = (project_id IS NOT NULL)),
+
+            CHECK (NOT (
+                status = 'retracted'
+                AND currentness = 'current'
+            )),
+
+            CHECK (
+                replaces_id IS NULL
+                OR replaces_id <> id
+            ),
+
+            CHECK (
+                origin = 'user_manual'
+                OR (
+                    origin = 'user_promoted'
+                    AND origin_source_type IS NOT NULL
+                    AND origin_source_id IS NOT NULL
+                    AND origin_excerpt IS NOT NULL
+                )
+            )
+        );
+        CREATE INDEX IF NOT EXISTS idx_assertions_project ON project_memory_assertions(project_id);
+        CREATE INDEX IF NOT EXISTS idx_assertions_scope ON project_memory_assertions(scope);
+        CREATE INDEX IF NOT EXISTS idx_assertions_replaces ON project_memory_assertions(replaces_id);
+
+        PRAGMA user_version = 41;";
+        match conn.execute_batch(sql) {
+            Ok(_) => println!("[Database] Schema v41 migration complete (project_memory_assertions: durable user memory)"),
+            Err(e) => {
+                let s = e.to_string();
+                if !advance_or_retry(conn, 41, &s) {
+                    return Ok(());
+                }
+            }
+        }
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).
