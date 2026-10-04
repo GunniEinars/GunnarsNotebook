@@ -188,7 +188,6 @@ import {
 import { recordTtfMeasurement, getTtfEmaStats } from './ttfEma';
 import { compressContext } from './tokenJuice';
 import { fitMessagesToBudget } from './promptBudget';
-import { loadRelevantMemories, formatMemoriesForPrompt } from './atlasMemory';
 import { isOpenTask, isCompletedTask } from './taskStatus';
 
 // Local ToolCall interface for internal parsing
@@ -6332,18 +6331,6 @@ DO NOT respond in English or any other language under any circumstances.`;
     // TokenJuice: compress context before sending to LLM
     const { compressed: liveData } = compressContext(rawContext, isLocalMode ? 80 : 120);
 
-    // Load Atlas memories (top 5 relevant) — silent fail, never blocks prompt building
-    let memory = '';
-    try {
-      const memories = await loadRelevantMemories(activeProjectId ?? null, isLocalMode ? 3 : 5);
-      if (memories.length > 0) {
-        memory = formatMemoriesForPrompt(memories);
-        console.log(`[AgentController] Injecting ${memories.length} atlas memories into prompt`);
-      }
-    } catch {
-      // Non-fatal — never block the prompt
-    }
-
     // The app guide is 2.2 KB — free on cloud, real prefill time on CPU. Local
     // only pays for it when the question is actually about using the app.
     const includeAppGuide = isLocalMode
@@ -6429,7 +6416,6 @@ DO NOT respond in English or any other language under any circumstances.`;
         liveData,
         situation: situation || undefined,
         assistantContext: assistantContext || undefined,
-        memory,
         // Ids from this conversation's list_* calls. Tool results never reach
         // the message history, so this is the only way a follow-up turn knows
         // which row is which.

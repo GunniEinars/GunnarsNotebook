@@ -1,16 +1,22 @@
 ﻿/**
- * Memory Vault — Atlas's persistent knowledge base.
+ * Memory Vault — Atlas's memory, in TWO distinct kinds (Stage 6, Phase 4).
  *
- * Displays memories that Atlas has extracted from its own autonomous decisions,
- * plus manually added entries. Stored in the `atlas_memory` table (schema v20)
- * via the atlasMemory.ts service layer.
+ *   1. DURABLE USER MEMORY — `project_memory_assertions` (schema v41). The user's
+ *      own explicit claims, created through the ONE canonical repository
+ *      (`createManualAssertion`). Manual entries carry the frozen fail-closed
+ *      axes and origin `user_manual`. Editable state: active / retracted.
  *
- * Users can: view, edit, delete, and manually add memory entries.
+ *   2. LEGACY MEMORY — the retired `atlas_memory` (v20) table. It is READ-ONLY
+ *      here: no create, edit or delete. Legacy rows are kept for historical audit
+ *      and were deliberately NOT auto-migrated into assertions (they lack trusted
+ *      project scope, sourceClass, evidenceBasis, currentness and provenance).
+ *
+ * The two are NEVER presented as identical records.
  */
 
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Brain, Plus, Trash2, Edit2, Search, X, Bot, User } from 'lucide-react';
+import { Brain, Plus, Search, X, Bot, User, Lock, Archive } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
 import { Input } from '../components/ui/input';
@@ -31,70 +37,37 @@ import {
 import { useToast } from '../components/ui/toast';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { tauriAdapter } from '../lib/tauriAdapter';
-import {
-  listAllMemories,
-  saveManualMemory,
-  updateMemory,
-  deleteMemory,
-  type AtlasMemoryEntry,
-  type MemoryCategory,
-} from '../lib/atlasMemory';
+import { listAllMemories, type AtlasMemoryEntry } from '../lib/atlasMemory';
+import { listAssertions, retractAssertion } from '../lib/assertions/repository';
+import { createMemoryVaultEntry, type MemoryVaultDraft } from '../lib/assertions/memoryVault';
+import type { AssertionScope, ProjectMemoryAssertion } from '../lib/assertions/types';
 import { formatDate } from '../lib/dateFormat';
 
-// ============================================================================
-// Helpers
-// ============================================================================
-
-const CATEGORY_META: Record<MemoryCategory, { labelKey: string; color: string; bg: string }> = {
-  decision: { labelKey: 'misc:memoryVaultCategoryDecision', color: 'text-violet-400',  bg: 'bg-violet-500/15 border-violet-500/30' },
-  pattern:  { labelKey: 'misc:memoryVaultCategoryPattern',  color: 'text-sky-400',     bg: 'bg-sky-500/15 border-sky-500/30' },
-  insight:  { labelKey: 'misc:memoryVaultCategoryInsight',  color: 'text-emerald-400', bg: 'bg-emerald-500/15 border-emerald-500/30' },
-  fact:     { labelKey: 'misc:memoryVaultCategoryFact',     color: 'text-amber-400',   bg: 'bg-amber-500/15 border-amber-500/30' },
-};
-
-// Dates come from lib/dateFormat — see the import above.
-
-function ConfidenceBar({ value }: { value: number }) {
-  const pct = Math.round(value * 100);
-  const color = pct >= 90 ? 'bg-emerald-500' : pct >= 70 ? 'bg-sky-500' : 'bg-amber-500';
-  return (
-    <div className="flex items-center gap-1.5">
-      <div className="h-1.5 flex-1 rounded-full bg-white/10">
-        <div className={`h-1.5 rounded-full ${color}`} style={{ width: `${pct}%` }} />
-      </div>
-      <span className="text-[10px] text-muted-foreground">{pct}%</span>
-    </div>
-  );
+interface ProjectOption {
+  id: string;
+  name: string;
 }
 
 // ============================================================================
-// Form (add / edit)
+// Durable assertion form
 // ============================================================================
 
-interface MemoryFormProps {
-  initial?: Partial<AtlasMemoryEntry>;
-  projects: { id: string; name: string }[];
-  onSave: (data: { title: string; content: string; category: MemoryCategory; projectId?: string; projectName?: string }) => void;
+interface AssertionFormProps {
+  projects: ProjectOption[];
+  defaultScope: AssertionScope;
+  defaultProjectId: string;
+  onSave: (draft: MemoryVaultDraft) => void;
   onCancel: () => void;
 }
 
-function MemoryForm({ initial, projects, onSave, onCancel }: MemoryFormProps) {
+function AssertionForm({ projects, defaultScope, defaultProjectId, onSave, onCancel }: AssertionFormProps) {
   const { t } = useTranslation(['misc', 'common']);
-  const [title, setTitle] = useState(initial?.title ?? '');
-  const [content, setContent] = useState(initial?.content ?? '');
-  const [category, setCategory] = useState<MemoryCategory>(initial?.metadata?.category ?? 'insight');
-  const [projectId, setProjectId] = useState(initial?.metadata?.projectId ?? '');
-
-  const selectedProject = projects.find((p) => p.id === projectId);
+  const [content, setContent] = useState('');
+  const [scope, setScope] = useState<AssertionScope>(defaultScope);
+  const [projectId, setProjectId] = useState(defaultProjectId);
 
   return (
     <div className="space-y-4">
-      <Input
-        placeholder={t('misc:memoryVaultTitlePlaceholder')}
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        className="bg-white/5 border-white/10"
-      />
       <Textarea
         placeholder={t('misc:memoryVaultContentPlaceholder')}
         value={content}
@@ -103,34 +76,36 @@ function MemoryForm({ initial, projects, onSave, onCancel }: MemoryFormProps) {
         className="bg-white/5 border-white/10 resize-none text-sm"
       />
       <div className="grid grid-cols-2 gap-3">
-        <Select value={category} onValueChange={(v) => setCategory(v as MemoryCategory)}>
+        <Select value={scope} onValueChange={(v) => setScope(v as AssertionScope)}>
           <SelectTrigger className="bg-white/5 border-white/10">
-            <SelectValue placeholder={t('misc:memoryVaultCategoryPlaceholder')} />
+            <SelectValue placeholder={t('misc:memoryVaultScopeLabel')} />
           </SelectTrigger>
           <SelectContent>
-            {(Object.keys(CATEGORY_META) as MemoryCategory[]).map((c) => (
-              <SelectItem key={c} value={c}>{t(CATEGORY_META[c].labelKey)}</SelectItem>
-            ))}
+            <SelectItem value="global">{t('misc:memoryVaultScopeGlobal')}</SelectItem>
+            <SelectItem value="project">{t('misc:memoryVaultScopeProject')}</SelectItem>
           </SelectContent>
         </Select>
-        <Select value={projectId || '__global'} onValueChange={(v) => setProjectId(v === '__global' ? '' : v)}>
-          <SelectTrigger className="bg-white/5 border-white/10">
-            <SelectValue placeholder={t('misc:memoryVaultProjectPlaceholder')} />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="__global">{t('misc:memoryVaultGlobalOption')}</SelectItem>
-            {projects.map((p) => (
-              <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        {scope === 'project' && (
+          <Select value={projectId || '__none'} onValueChange={(v) => setProjectId(v === '__none' ? '' : v)}>
+            <SelectTrigger className="bg-white/5 border-white/10">
+              <SelectValue placeholder={t('misc:memoryVaultProjectPlaceholder')} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__none">{t('misc:memoryVaultProjectPlaceholder')}</SelectItem>
+              {projects.map((p) => (
+                <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
       </div>
+      <p className="text-[11px] text-muted-foreground">{t('misc:memoryVaultManualHonestyNote')}</p>
       <div className="flex justify-end gap-2 pt-2">
         <Button variant="outline" size="sm" onClick={onCancel}>{t('common:cancel')}</Button>
         <Button
           size="sm"
-          onClick={() => onSave({ title, content, category, projectId: projectId || undefined, projectName: selectedProject?.name })}
-          disabled={!title.trim() || !content.trim()}
+          onClick={() => onSave({ content, scope, projectId: projectId || null })}
+          disabled={!content.trim() || (scope === 'project' && !projectId)}
         >
           {t('misc:memoryVaultSaveMemory')}
         </Button>
@@ -140,70 +115,82 @@ function MemoryForm({ initial, projects, onSave, onCancel }: MemoryFormProps) {
 }
 
 // ============================================================================
-// Memory Card
+// Durable assertion card
 // ============================================================================
 
-interface MemoryCardProps {
-  memory: AtlasMemoryEntry;
-  projects: { id: string; name: string }[];
-  onEdit: (m: AtlasMemoryEntry) => void;
-  onDelete: (id: string) => void;
+function AssertionCard({
+  assertion,
+  projects,
+  onRetract,
+}: {
+  assertion: ProjectMemoryAssertion;
+  projects: ProjectOption[];
+  onRetract: (a: ProjectMemoryAssertion) => void;
+}) {
+  const { t } = useTranslation(['misc']);
+  const projectName = assertion.scope === 'project'
+    ? (projects.find((p) => p.id === assertion.projectId)?.name ?? t('misc:memoryVaultStatProjectSpecific'))
+    : t('misc:memoryVaultScopeGlobal');
+
+  return (
+    <div className="rounded-xl border p-4 space-y-3 bg-card/60 hover:bg-card/80 transition-colors border-sky-500/30">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-start gap-2 min-w-0">
+          {assertion.origin === 'user_promoted' ? (
+            <Bot className="h-3.5 w-3.5 text-sky-400 mt-0.5 shrink-0" />
+          ) : (
+            <User className="h-3.5 w-3.5 text-slate-400 mt-0.5 shrink-0" />
+          )}
+          <p className="text-sm leading-snug whitespace-pre-wrap">{assertion.content}</p>
+        </div>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-6 text-[11px] text-muted-foreground hover:text-destructive shrink-0"
+          onClick={() => onRetract(assertion)}
+        >
+          {t('misc:memoryVaultRetract')}
+        </Button>
+      </div>
+      <div className="flex items-center gap-2 flex-wrap">
+        <Badge variant="outline" className="text-[10px] h-4 px-1.5">
+          {assertion.origin === 'user_promoted'
+            ? t('misc:memoryVaultOriginPromoted')
+            : t('misc:memoryVaultOriginManual')}
+        </Badge>
+        <Badge variant="outline" className="text-[10px] h-4 px-1.5 text-slate-400">{projectName}</Badge>
+        <span className="text-[10px] text-muted-foreground">{formatDate(assertion.promotedAt)}</span>
+      </div>
+    </div>
+  );
 }
 
-function MemoryCard({ memory, projects, onEdit, onDelete }: MemoryCardProps) {
+// ============================================================================
+// Legacy (read-only) card
+// ============================================================================
+
+function LegacyCard({ memory }: { memory: AtlasMemoryEntry }) {
   const { t } = useTranslation(['misc']);
   const [expanded, setExpanded] = useState(false);
-  const cat = CATEGORY_META[memory.metadata.category] ?? CATEGORY_META.insight;
-  const projectName = memory.metadata.projectId
-    ? (projects.find((p) => p.id === memory.metadata.projectId)?.name ?? memory.metadata.tags?.[0] ?? t('misc:playbooksCategoryProject'))
-    : null;
-
   const preview = memory.content.length > 200 && !expanded
     ? memory.content.slice(0, 200).trimEnd() + '…'
     : memory.content;
 
   return (
-    <div className={`rounded-xl border p-4 space-y-3 bg-card/60 hover:bg-card/80 transition-colors ${cat.bg}`}>
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-start gap-2 min-w-0">
-          {memory.metadata.source === 'atlas' ? (
-            <Bot className="h-3.5 w-3.5 text-sky-400 mt-0.5 shrink-0" />
-          ) : (
-            <User className="h-3.5 w-3.5 text-slate-400 mt-0.5 shrink-0" />
-          )}
-          <h3 className="text-sm font-semibold leading-snug">{memory.title}</h3>
-        </div>
-        <div className="flex items-center gap-1 shrink-0">
-          <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => onEdit(memory)}>
-            <Edit2 className="h-3 w-3" />
-          </Button>
-          <Button size="icon" variant="ghost" className="h-6 w-6 text-destructive/70 hover:text-destructive" onClick={() => onDelete(memory.id)}>
-            <Trash2 className="h-3 w-3" />
-          </Button>
-        </div>
+    <div className="rounded-xl border border-amber-500/20 bg-card/50 p-4 space-y-2 opacity-90">
+      <div className="flex items-start gap-2 min-w-0">
+        <Lock className="h-3.5 w-3.5 text-amber-400/80 mt-0.5 shrink-0" />
+        <h3 className="text-sm font-medium leading-snug text-muted-foreground">{memory.title}</h3>
       </div>
-
       <div className="flex items-center gap-2 flex-wrap">
-        <Badge variant="outline" className={`text-[10px] h-4 px-1.5 ${cat.color} border-current/30`}>
-          {t(cat.labelKey)}
+        <Badge variant="outline" className="text-[10px] h-4 px-1.5 text-amber-400 border-amber-400/30">
+          {t('misc:memoryVaultLegacyReadOnly')}
         </Badge>
-        {projectName && (
-          <Badge variant="outline" className="text-[10px] h-4 px-1.5 text-slate-400">
-            {projectName}
-          </Badge>
-        )}
         <span className="text-[10px] text-muted-foreground">{formatDate(memory.createdAt)}</span>
-        <span className="text-[10px] text-muted-foreground">{t('misc:memoryVaultAccessedSuffix', { n: memory.metadata.accessCount ?? 0 })}</span>
       </div>
-
-      <ConfidenceBar value={memory.metadata.confidence ?? 0.7} />
-
       <p className="text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap">{preview}</p>
       {memory.content.length > 200 && (
-        <button
-          className="text-[11px] text-sky-400 hover:underline"
-          onClick={() => setExpanded(!expanded)}
-        >
+        <button className="text-[11px] text-sky-400 hover:underline" onClick={() => setExpanded(!expanded)}>
           {expanded ? t('misc:memoryVaultShowLess') : t('misc:memoryVaultShowMore')}
         </button>
       )}
@@ -218,95 +205,90 @@ function MemoryCard({ memory, projects, onEdit, onDelete }: MemoryCardProps) {
 export default function MemoryVault() {
   const { t } = useTranslation(['misc', 'common']);
   const { success, error: showError } = useToast();
-  const [memories, setMemories] = useState<AtlasMemoryEntry[]>([]);
-  const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
+
+  const [durable, setDurable] = useState<ProjectMemoryAssertion[]>([]);
+  const [legacy, setLegacy] = useState<AtlasMemoryEntry[]>([]);
+  const [projects, setProjects] = useState<ProjectOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<MemoryCategory | 'all'>('all');
-  const [projectFilter, setProjectFilter] = useState('all');
-  const [sortBy, setSortBy] = useState<'newest' | 'accessed' | 'confidence'>('newest');
 
-  const [showAddDialog, setShowAddDialog] = useState(false);
-  const [editing, setEditing] = useState<AtlasMemoryEntry | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [scope, setScope] = useState<AssertionScope>('global');
+  const [scopeProjectId, setScopeProjectId] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [mems, projs] = await Promise.all([
-        listAllMemories(),
-        tauriAdapter.invoke<any[]>('project:list', undefined).catch(() => [] as any[]),
-      ]);
-      setMemories(mems);
-      setProjects((projs ?? []).map((p: any) => ({ id: p.id, name: p.name })));
-    } catch (err) {
-      showError(t('misc:memoryVaultLoadFailed'));
-    } finally {
-      setLoading(false);
+  const [showAdd, setShowAdd] = useState(false);
+  const [retracting, setRetracting] = useState<ProjectMemoryAssertion | null>(null);
+
+  const loadLegacy = useCallback(async () => {
+    setLegacy(await listAllMemories());
+  }, []);
+
+  const loadDurable = useCallback(async () => {
+    if (scope === 'global') {
+      setDurable(await listAssertions({ scope: 'global' }));
+    } else if (scopeProjectId) {
+      setDurable(await listAssertions({ scope: 'project', projectId: scopeProjectId }));
+    } else {
+      setDurable([]);
     }
-  }, [t]);
+  }, [scope, scopeProjectId]);
 
-  useEffect(() => { void load(); }, [load]);
-
-  const handleSaveNew = async (data: { title: string; content: string; category: MemoryCategory; projectId?: string; projectName?: string }) => {
-    try {
-      await saveManualMemory(data.title, data.content, data.category, data.projectId, data.projectName);
-      success(t('misc:memoryVaultSaved'));
-      setShowAddDialog(false);
-      await load();
-    } catch {
-      showError(t('misc:memoryVaultSaveFailed'));
-    }
-  };
-
-  const handleSaveEdit = async (data: { title: string; content: string; category: MemoryCategory }) => {
-    if (!editing) return;
-    try {
-      await updateMemory(editing.id, { title: data.title, content: data.content, category: data.category });
-      success(t('misc:memoryVaultUpdated'));
-      setEditing(null);
-      await load();
-    } catch {
-      showError(t('misc:memoryVaultUpdateFailed'));
-    }
-  };
-
-  const handleDelete = async () => {
-    if (!deletingId) return;
-    try {
-      await deleteMemory(deletingId);
-      success(t('misc:memoryVaultDeleted'));
-      setDeletingId(null);
-      setMemories((prev) => prev.filter((m) => m.id !== deletingId));
-    } catch {
-      showError(t('misc:memoryVaultDeleteFailed'));
-    }
-  };
-
-  const filtered = memories
-    .filter((m) => {
-      if (categoryFilter !== 'all' && m.metadata.category !== categoryFilter) return false;
-      if (projectFilter === 'global' && m.metadata.projectId) return false;
-      if (projectFilter !== 'all' && projectFilter !== 'global' && m.metadata.projectId !== projectFilter) return false;
-      if (search) {
-        const q = search.toLowerCase();
-        return m.title.toLowerCase().includes(q) || m.content.toLowerCase().includes(q);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      try {
+        const [, projs] = await Promise.all([
+          loadLegacy(),
+          tauriAdapter.invoke<unknown[]>('project:list', undefined).catch(() => []),
+        ]);
+        const list = (projs ?? []).map((p) => {
+          const row = p as Record<string, unknown>;
+          return { id: String(row.id ?? ''), name: String(row.name ?? '') };
+        });
+        if (cancelled) return;
+        setProjects(list);
+        if (!scopeProjectId && list.length > 0) setScopeProjectId(list[0].id);
+      } catch {
+        if (!cancelled) showError(t('misc:memoryVaultLoadFailed'));
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      return true;
-    })
-    .sort((a, b) => {
-      if (sortBy === 'accessed') return (b.metadata.accessCount ?? 0) - (a.metadata.accessCount ?? 0);
-      if (sortBy === 'confidence') return (b.metadata.confidence ?? 0) - (a.metadata.confidence ?? 0);
-      return b.createdAt - a.createdAt;
-    });
+    })();
+    return () => { cancelled = true; };
+    // Run once: projects and the legacy listing do not depend on the durable scope.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  const stats = {
-    total: memories.length,
-    global: memories.filter((m) => !m.metadata.projectId).length,
-    project: memories.filter((m) => !!m.metadata.projectId).length,
-    atlas: memories.filter((m) => m.metadata.source === 'atlas').length,
-    lastExtracted: memories.filter((m) => m.metadata.source === 'atlas').sort((a, b) => b.createdAt - a.createdAt)[0]?.createdAt,
+  useEffect(() => { void loadDurable(); }, [loadDurable]);
+
+  const handleCreate = async (draft: MemoryVaultDraft) => {
+    const result = await createMemoryVaultEntry(draft);
+    if (result.ok) {
+      success(t('misc:memoryVaultSaved'));
+      setShowAdd(false);
+      await loadDurable();
+    } else {
+      showError(result.message);
+    }
   };
+
+  const handleRetract = async () => {
+    if (!retracting) return;
+    const result = await retractAssertion(retracting.id);
+    if (result.ok) {
+      success(t('misc:memoryVaultRetracted'));
+      setRetracting(null);
+      await loadDurable();
+    } else {
+      showError(result.message);
+    }
+  };
+
+  const q = search.trim().toLowerCase();
+  const filteredDurable = q ? durable.filter((a) => a.content.toLowerCase().includes(q)) : durable;
+  const filteredLegacy = q
+    ? legacy.filter((m) => m.title.toLowerCase().includes(q) || m.content.toLowerCase().includes(q))
+    : legacy;
 
   return (
     <div className="flex flex-col h-full">
@@ -319,34 +301,11 @@ export default function MemoryVault() {
             <p className="text-xs text-muted-foreground">{t('misc:memoryVaultSubtitle')}</p>
           </div>
         </div>
-        <Button size="sm" onClick={() => setShowAddDialog(true)}>
+        <Button size="sm" onClick={() => setShowAdd(true)}>
           <Plus className="h-4 w-4 mr-1.5" />
           {t('misc:memoryVaultAddMemory')}
         </Button>
       </div>
-
-      {/* Stats bar */}
-      <div className="grid grid-cols-4 gap-px border-b border-white/5 bg-white/5">
-        {[
-          { label: t('common:total'), value: stats.total },
-          { label: t('misc:memoryVaultStatByAtlas'), value: stats.atlas },
-          { label: t('misc:memoryVaultStatGlobal'), value: stats.global },
-          { label: t('misc:memoryVaultStatProjectSpecific'), value: stats.project },
-        ].map((s) => (
-          <div key={s.label} className="bg-background/80 px-5 py-3">
-            <div className="text-lg font-bold">{s.value}</div>
-            <div className="text-[11px] text-muted-foreground">{s.label}</div>
-          </div>
-        ))}
-      </div>
-
-      {/* Last extraction */}
-      {stats.lastExtracted && (
-        <div className="px-6 py-2 border-b border-white/5 text-[11px] text-muted-foreground flex items-center gap-1.5">
-          <Bot className="h-3 w-3 text-sky-400" />
-          {t('misc:memoryVaultLastExtracted', { date: formatDate(stats.lastExtracted) })}
-        </div>
-      )}
 
       {/* Filters */}
       <div className="flex items-center gap-2 px-6 py-3 border-b border-white/5 flex-wrap">
@@ -365,91 +324,84 @@ export default function MemoryVault() {
           )}
         </div>
 
-        <Select value={categoryFilter} onValueChange={(v) => setCategoryFilter(v as MemoryCategory | 'all')}>
-          <SelectTrigger className="h-8 text-xs bg-white/5 border-white/10 w-32">
-            <SelectValue placeholder={t('misc:memoryVaultCategoryPlaceholder')} />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t('misc:memoryVaultAllCategories')}</SelectItem>
-            {(Object.keys(CATEGORY_META) as MemoryCategory[]).map((c) => (
-              <SelectItem key={c} value={c}>{t(CATEGORY_META[c].labelKey)}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <Select value={projectFilter} onValueChange={setProjectFilter}>
+        <Select value={scope} onValueChange={(v) => setScope(v as AssertionScope)}>
           <SelectTrigger className="h-8 text-xs bg-white/5 border-white/10 w-36">
-            <SelectValue placeholder={t('misc:playbooksCategoryProject')} />
+            <SelectValue placeholder={t('misc:memoryVaultScopeLabel')} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">{t('misc:memoryVaultAllProjects')}</SelectItem>
-            <SelectItem value="global">{t('misc:memoryVaultGlobalOnly')}</SelectItem>
-            {projects.map((p) => (
-              <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
-            ))}
+            <SelectItem value="global">{t('misc:memoryVaultScopeGlobal')}</SelectItem>
+            <SelectItem value="project">{t('misc:memoryVaultScopeProject')}</SelectItem>
           </SelectContent>
         </Select>
 
-        <Select value={sortBy} onValueChange={(v) => setSortBy(v as typeof sortBy)}>
-          <SelectTrigger className="h-8 text-xs bg-white/5 border-white/10 w-36">
-            <SelectValue placeholder={t('misc:memoryVaultSortByPlaceholder')} />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="newest">{t('misc:memoryVaultSortNewest')}</SelectItem>
-            <SelectItem value="accessed">{t('misc:memoryVaultSortAccessed')}</SelectItem>
-            <SelectItem value="confidence">{t('misc:memoryVaultSortConfidence')}</SelectItem>
-          </SelectContent>
-        </Select>
-
-        <span className="text-xs text-muted-foreground ml-auto">
-          {filtered.length === 1
-            ? t('misc:memoryVaultCountOne', { n: filtered.length })
-            : t('misc:memoryVaultCountOther', { n: filtered.length })}
-        </span>
-      </div>
-
-      {/* Memory grid */}
-      <div className="flex-1 overflow-y-auto px-6 py-4">
-        {loading ? (
-          <div className="flex items-center justify-center h-40 text-muted-foreground text-sm">
-            {t('misc:memoryVaultLoading')}
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-60 text-center gap-3">
-            <Brain className="h-10 w-10 text-muted-foreground/30" />
-            <div>
-              <p className="text-sm font-medium text-muted-foreground">
-                {memories.length === 0 ? t('misc:memoryVaultEmptyNone') : t('misc:memoryVaultEmptyFiltered')}
-              </p>
-              <p className="text-xs text-muted-foreground/60 mt-1">
-                {memories.length === 0
-                  ? t('misc:memoryVaultEmptyNoneDesc')
-                  : t('misc:memoryVaultEmptyFilteredDesc')}
-              </p>
-            </div>
-            {memories.length === 0 && (
-              <Button size="sm" variant="outline" onClick={() => setShowAddDialog(true)}>
-                <Plus className="h-4 w-4 mr-1.5" /> {t('misc:memoryVaultAddFirst')}
-              </Button>
-            )}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-            {filtered.map((m) => (
-              <MemoryCard
-                key={m.id}
-                memory={m}
-                projects={projects}
-                onEdit={setEditing}
-                onDelete={setDeletingId}
-              />
-            ))}
-          </div>
+        {scope === 'project' && (
+          <Select value={scopeProjectId || '__none'} onValueChange={(v) => setScopeProjectId(v === '__none' ? '' : v)}>
+            <SelectTrigger className="h-8 text-xs bg-white/5 border-white/10 w-40">
+              <SelectValue placeholder={t('misc:memoryVaultProjectPlaceholder')} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__none">{t('misc:memoryVaultProjectPlaceholder')}</SelectItem>
+              {projects.map((p) => (
+                <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         )}
       </div>
 
+      <div className="flex-1 overflow-y-auto px-6 py-4 space-y-8">
+        {/* Durable user memory */}
+        <section className="space-y-3">
+          <div className="flex items-center gap-2">
+            <User className="h-4 w-4 text-sky-400" />
+            <h2 className="text-sm font-semibold">{t('misc:memoryVaultDurableSectionTitle')}</h2>
+            <span className="text-xs text-muted-foreground ml-auto">
+              {filteredDurable.length === 1
+                ? t('misc:memoryVaultCountOne', { n: filteredDurable.length })
+                : t('misc:memoryVaultCountOther', { n: filteredDurable.length })}
+            </span>
+          </div>
+          {loading ? (
+            <div className="flex items-center justify-center h-24 text-muted-foreground text-sm">
+              {t('misc:memoryVaultLoading')}
+            </div>
+          ) : filteredDurable.length === 0 ? (
+            <p className="text-xs text-muted-foreground">{t('misc:memoryVaultDurableEmpty')}</p>
+          ) : (
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+              {filteredDurable.map((a) => (
+                <AssertionCard key={a.id} assertion={a} projects={projects} onRetract={setRetracting} />
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Legacy memory (read-only) */}
+        <section className="space-y-3">
+          <div className="flex items-center gap-2">
+            <Archive className="h-4 w-4 text-amber-400/80" />
+            <h2 className="text-sm font-semibold">{t('misc:memoryVaultLegacySectionTitle')}</h2>
+            <span className="text-xs text-muted-foreground">
+              {t('misc:memoryVaultLegacyReadOnly')}
+            </span>
+          </div>
+          <p className="text-xs text-muted-foreground">{t('misc:memoryVaultLegacySubtitle')}</p>
+          {loading ? (
+            <div className="flex items-center justify-center h-24 text-muted-foreground text-sm">
+              {t('misc:memoryVaultLoading')}
+            </div>
+          ) : filteredLegacy.length === 0 ? (
+            <p className="text-xs text-muted-foreground">{t('misc:memoryVaultEmptyNone')}</p>
+          ) : (
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+              {filteredLegacy.map((m) => <LegacyCard key={m.id} memory={m} />)}
+            </div>
+          )}
+        </section>
+      </div>
+
       {/* Add dialog */}
-      <Dialog open={showAddDialog} onOpenChange={setShowAddDialog}>
+      <Dialog open={showAdd} onOpenChange={setShowAdd}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -457,37 +409,23 @@ export default function MemoryVault() {
               {t('misc:memoryVaultAddDialogTitle')}
             </DialogTitle>
           </DialogHeader>
-          <MemoryForm projects={projects} onSave={handleSaveNew} onCancel={() => setShowAddDialog(false)} />
+          <AssertionForm
+            projects={projects}
+            defaultScope={scope}
+            defaultProjectId={scopeProjectId}
+            onSave={handleCreate}
+            onCancel={() => setShowAdd(false)}
+          />
         </DialogContent>
       </Dialog>
 
-      {/* Edit dialog */}
-      <Dialog open={!!editing} onOpenChange={(o) => { if (!o) setEditing(null); }}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Edit2 className="h-4 w-4 text-primary" />
-              {t('misc:memoryVaultEditDialogTitle')}
-            </DialogTitle>
-          </DialogHeader>
-          {editing && (
-            <MemoryForm
-              initial={editing}
-              projects={projects}
-              onSave={(data) => void handleSaveEdit(data)}
-              onCancel={() => setEditing(null)}
-            />
-          )}
-        </DialogContent>
-      </Dialog>
-
-      {/* Delete confirm */}
+      {/* Retract confirm */}
       <ConfirmDialog
-        open={!!deletingId}
-        onOpenChange={(o) => { if (!o) setDeletingId(null); }}
-        title={t('misc:memoryVaultDeleteTitle')}
-        description={t('misc:memoryVaultDeleteDescription')}
-        onConfirm={handleDelete}
+        open={!!retracting}
+        onOpenChange={(o) => { if (!o) setRetracting(null); }}
+        title={t('misc:memoryVaultRetractTitle')}
+        description={t('misc:memoryVaultRetractDescription')}
+        onConfirm={handleRetract}
       />
     </div>
   );

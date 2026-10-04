@@ -30,7 +30,6 @@ const ctx = {
   nextDays: 'Wed 26, Thu 27, Fri 28',
   currentPage: 'projects',
   liveData: 'Projects: "Heiðarsel" (id:abc) [active]',
-  memory: 'Client prefers Friday site meetings.',
 };
 
 describe('directive files', () => {

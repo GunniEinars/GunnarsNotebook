@@ -1,11 +1,8 @@
 /**
  * The durable per-project profile (lib/projectProfile.ts) must actually reach
- * the planning prompt, and Minni must actually reach the LOOP's prompt too —
- * `loadRelevantMemories`/`formatMemoriesForPrompt` were only ever called from
- * the interactive-chat path (agentController.ts); the autonomous loop wrote
- * decisions via extractMemory() but never read them back. buildUserPrompt now
- * takes the pre-formatted memories string as a plain param (same pattern as
- * agentHistory/pendingIntents), so this test exercises it without any IPC.
+ * the planning prompt. Stage 6 Phase 4 retired Minni (the old `RECENT ATLAS
+ * DECISIONS` section) from the loop prompt, so the second block below now pins
+ * its ABSENCE rather than its rendering.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -71,16 +68,12 @@ describe('PROJECT PROFILE section', () => {
   });
 });
 
-describe('Minni (RECENT ATLAS DECISIONS) section in the loop prompt', () => {
-  it('is absent when there is nothing to recall', () => {
-    const prompt = buildUserPrompt(baseObservation(), GOALS, '', undefined, undefined, undefined, 1, '', '', '');
-    expect(prompt).not.toContain('RECENT ATLAS DECISIONS');
-  });
-
-  it('renders the pre-formatted memories block when supplied', () => {
+describe('Minni (RECENT ATLAS DECISIONS) is RETIRED from the loop prompt', () => {
+  it('does not render a Minni section even when something is supplied', () => {
     const memories = '1. [DECISION] Raised RFI-004 for steel connection detail: ...';
+    // The 10th argument is a legacy memories string; Phase 4 ignores it.
     const prompt = buildUserPrompt(baseObservation(), GOALS, '', undefined, undefined, undefined, 1, '', '', memories);
-    expect(prompt).toContain('RECENT ATLAS DECISIONS');
-    expect(prompt).toContain('Raised RFI-004 for steel connection detail');
+    expect(prompt).not.toContain('RECENT ATLAS DECISIONS');
+    expect(prompt).not.toContain('Raised RFI-004 for steel connection detail');
   });
 });

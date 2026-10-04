@@ -83,8 +83,6 @@ export interface AtlasLiveContext {
   currentObject?: string;
   /** Compressed workspace snapshot (projects, tasks, events). */
   liveData?: string;
-  /** Recalled Atlas memories, already formatted. */
-  memory?: string;
   /** Rolling summary of earlier turns in this conversation. */
   historySummary?: string;
   /**
@@ -150,18 +148,17 @@ function buildLiveSection(ctx: AtlasLiveContext): string {
   // must outrank the general workspace snapshot when the budget squeezes.
   if (ctx.currentObject?.trim()) parts.push('', ctx.currentObject.trim());
   if (ctx.liveData?.trim()) parts.push('', ctx.liveData.trim());
-  // Before workingSet and memory: what Atlas already KNOWS about the outside
-  // world decides whether a fresh read is needed at all, and a failed sense
-  // must outrank a recalled decision.
+  // Before the working set: what Atlas already KNOWS about the outside world
+  // decides whether a fresh read is needed at all, and a failed sense must
+  // outrank a recalled decision.
   if (ctx.situation?.trim()) parts.push('', ctx.situation.trim());
   // The memory bundle, before the working set: knowing WHO and WHAT is under
   // discussion is what lets a follow-up ("Þarf ég að svara henni?") avoid a
   // second search, and it carries the open loops a listing cannot.
   if (ctx.assistantContext?.trim()) parts.push('', ctx.assistantContext.trim());
-  // Before memory: an id the model is about to write with outranks a recalled
-  // decision when the budget squeezes the tail.
+  // An id the model is about to write with outranks the rolling summary when
+  // the budget squeezes the tail.
   if (ctx.workingSet?.trim()) parts.push('', ctx.workingSet.trim());
-  if (ctx.memory?.trim()) parts.push('', `## Atlas memory`, ctx.memory.trim());
   if (ctx.historySummary?.trim())
     parts.push('', `## Earlier in this conversation`, ctx.historySummary.trim());
   return parts.join('\n');

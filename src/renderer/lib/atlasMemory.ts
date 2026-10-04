@@ -1,46 +1,35 @@
 /**
- * Atlas Memory — Persistent knowledge extraction and recall.
+ * Atlas Memory — LEGACY, READ-ONLY (Stage 6, Phase 4).
  *
- * Atlas extracts memories from its own autonomous decisions and stores them in
- * the dedicated `atlas_memory` table (schema v20). These are then injected back
- * into future prompts so Atlas can recall patterns, decisions, and project facts
- * across sessions — giving it a persistent brain.
+ * `atlas_memory` (schema v20) held model-generated "Minni" rows that Atlas
+ * extracted from its own autonomous decisions and injected back into every chat
+ * and loop prompt. Stage 6 retired that mechanism:
  *
- * Storage: `atlas_memory` table via `ipc.atlasMemory.*` (Rust = source of truth).
- *   Pre-v20 memories were notes with metadata.type = 'atlas_memory'; they are
- *   backfilled into the table by the additive v20 boot migration (source notes
- *   are left in place, so the notes board still filters them out by type).
- * UI: MemoryVault.tsx page at /memory.
+ *   • the model writer (`extractMemory`) is GONE — no cycle creates a row;
+ *   • the ambient loaders (`loadRelevantMemories`, and every prompt injection)
+ *     are GONE — Mina is not chat or loop context;
+ *   • the manual writer/edit/delete helpers are GONE — MemoryVault no longer
+ *     mutates the legacy store;
+ *   • NEW user memory is a durable assertion (`project_memory_assertions`), via
+ *     `lib/assertions/repository.ts`.
  *
- * ── Spam prevention (multi-layer) ────────────────────────────────────────────
+ * WHAT REMAINS HERE IS READING ONLY: `listAllMemories` for explicit legacy
+ * inspection in MemoryVault, and `formatMemoriesForPrompt` for rendering legacy
+ * rows. The Rust `atlas_memory` table and its commands are deliberately kept for
+ * backup/restore compatibility and historical audit — never dropped, never
+ * backfilled into assertions (legacy rows lack trusted project scope,
+ * sourceClass, evidenceBasis, currentness and provenance, so an automatic
+ * conversion would invent trust).
  *
- * The original implementation created a new atlas_memory note on EVERY successful
- * Atlas action if the reasoning contained any of a broad set of keywords.
- * This caused the same overdue/urgent task to generate many near-identical notes
- * every cycle. Three guard layers now prevent this:
- *
- *   1. TOOL GATE: only write/create tools generate memories.
- *      update_task, list_*, whats_next etc. are excluded — they represent
- *      routine maintenance, not new decisions worth remembering.
- *
- *   2. KEYWORD GATE: reasoning must contain past-tense / completed-action
- *      keywords ("created", "submitted", "escalated" ...) rather than
- *      present-state observations ("has urgent priority", "is overdue").
- *
- *   3. DEDUP GATE (two tiers):
- *      a) Session cache — an in-memory Set of normalised title fingerprints
- *         seeded from SQLite on first extraction. Zero IPC cost for intra-
- *         session duplicates.
- *      b) Jaccard similarity — if any recently stored title shares ≥ 50 % of
- *         its meaningful words with the new title, the new entry is dropped.
- *
- *   4. DAILY CAP: at most MAX_EXTRACTIONS_PER_DAY new atlas_memory notes
- *      created in any 24-hour window (counted across all projects).
+ * Storage: `atlas_memory` table via `ipc.atlasMemory.list` (Rust = source of
+ * truth). Pre-v20 memories were notes with metadata.type = 'atlas_memory'; they
+ * are backfilled into the table by the additive v20 boot migration (source notes
+ * are left in place, so the notes board still filters them out by type).
+ * UI: MemoryVault.tsx page at /memory (legacy section + durable assertions).
  */
 
 import { ipc } from './ipc';
 import { encodeEvidenceValue } from './evidence/serialize';
-import type { AgentPlan } from './autonomousAgent/types';
 import type { AtlasMemory as AtlasMemoryWire, AtlasMemoryMeta as AtlasMemoryMetaWire } from './bindings';
 
 // ============================================================================
@@ -64,308 +53,7 @@ export interface AtlasMemoryEntry extends Omit<AtlasMemoryWire, 'metadata'> {
 }
 
 // ============================================================================
-// Spam-prevention constants
-// ============================================================================
-
-/**
- * Only these tools represent a genuinely NEW decision worth remembering.
- * update_* and list_* tools are excluded — they are routine maintenance and
- * will otherwise spam the same task observation on every cycle.
- */
-const MEMORY_WORTHY_TOOLS = new Set([
-  'create_rfi',
-  'create_risk',
-  'create_task',
-  'create_change_order',
-  'create_submittal',
-  'create_transmittal',
-  'send_telegram_message',
-]);
-
-/**
- * Reasoning must contain at least one past-tense completion keyword.
- * This replaces the old broad set that included situational words like
- * 'urgent', 'priority', 'overdue' — which are present in virtually every
- * Atlas reasoning string and were the main cause of note spam.
- */
-const COMPLETION_KEYWORDS = [
-  'created',
-  'submitted',
-  'logged',
-  'flagged',
-  'escalated',
-  'approved',
-  'rejected',
-  'scheduled',
-  'sent to',
-  'notified',
-  'informed',
-  'requested',
-  'decided',
-  'raised rfi',
-  'filed',
-  'recorded',
-  'reported',
-  'documented',
-];
-
-/** Maximum atlas_memory notes Atlas may create across all projects in one day. */
-const MAX_EXTRACTIONS_PER_DAY = 5;
-
-/** How far back to look when checking for near-duplicate titles. */
-const DEDUP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
-
-// ============================================================================
-// Session-level dedup cache
-// ============================================================================
-
-/**
- * Normalised title fingerprints of every atlas_memory note created or seen
- * during this app session. Seeded from SQLite on first extraction so it
- * covers notes from previous sessions as well (within DEDUP_WINDOW_MS).
- *
- * Using a fingerprint (sorted significant words joined) means two titles that
- * describe the same event with different phrasing still collide.
- */
-let _titleCache: Set<string> | null = null;
-
-/** How many atlas_memory notes have been extracted THIS session. */
-let _extractionsThisSession = 0;
-
-/** Timestamp of the start of the 24h window used by the daily cap. */
-let _dailyWindowStart = 0;
-let _dailyCount = 0;
-
-/** Seed the title cache from SQLite. Runs once per session. */
-async function _ensureCacheLoaded(): Promise<void> {
-  if (_titleCache !== null) return;
-
-  _titleCache = new Set<string>();
-  _dailyWindowStart = Date.now() - 24 * 60 * 60 * 1000;
-  _dailyCount = 0;
-
-  try {
-    const memories = await ipc.atlasMemory.list<AtlasMemoryEntry[]>().catch(() => [] as AtlasMemoryEntry[]);
-    const cutoff = Date.now() - DEDUP_WINDOW_MS;
-
-    for (const mem of memories || []) {
-      try {
-        if (mem.createdAt < cutoff) continue;
-
-        _titleCache.add(_fingerprint(mem.title || ''));
-
-        // Count memories in the last 24h for the daily cap
-        if (mem.createdAt >= _dailyWindowStart) {
-          _dailyCount++;
-        }
-      } catch { /* non-critical */ }
-    }
-  } catch {
-    // SQLite not ready — cache will remain empty, dedup best-effort
-  }
-}
-
-/**
- * Normalise a title to a stable fingerprint for similarity comparison.
- * Steps: lowercase → strip punctuation → split on whitespace →
- *        keep words ≥ 4 chars → sort → join.
- *
- * "Task 'Foo Bar' has an urgent priority a…"
- *   → { task, urgnt, priority, ... } → sorted & joined
- */
-function _fingerprint(title: string): string {
-  return title
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length >= 4)
-    .sort()
-    .join(' ');
-}
-
-/**
- * Jaccard similarity between two fingerprint strings.
- * Returns a value in [0, 1]; 1 = identical word sets.
- */
-function _jaccard(a: string, b: string): number {
-  const setA = new Set(a.split(' ').filter(Boolean));
-  const setB = new Set(b.split(' ').filter(Boolean));
-  if (setA.size === 0 && setB.size === 0) return 1;
-  const intersection = [...setA].filter((w) => setB.has(w)).length;
-  const union = new Set([...setA, ...setB]).size;
-  return union === 0 ? 0 : intersection / union;
-}
-
-// ============================================================================
-// Tool → category mapping
-// ============================================================================
-
-const TOOL_CATEGORY_MAP: Record<string, MemoryCategory> = {
-  create_risk:          'decision',
-  create_rfi:           'decision',
-  create_task:          'decision',
-  create_submittal:     'decision',
-  create_change_order:  'decision',
-  create_transmittal:   'decision',
-  send_telegram_message:'fact',
-};
-
-// ============================================================================
-// Extraction
-// ============================================================================
-
-/**
- * Extract and save a memory from an autonomous action.
- *
- * Multi-layer spam prevention prevents this from creating near-duplicate
- * notes for the same recurring situation (e.g., the same overdue task being
- * acted on every cycle).
- *
- * Always resolves without throwing — never blocks the agent loop.
- */
-export async function extractMemory(
-  plan: AgentPlan,
-  projectId: string,
-  projectName: string
-): Promise<void> {
-  try {
-    if (!plan.reasoning || plan.steps.length === 0) return;
-
-    const firstStep = plan.steps[0];
-    const toolName  = firstStep?.toolName ?? 'unknown';
-
-    // ── Gate 1: only create-type tools ──────────────────────────────────────
-    if (!MEMORY_WORTHY_TOOLS.has(toolName)) return;
-
-    // ── Gate 2: reasoning must describe a completed action ──────────────────
-    const reasoning = plan.reasoning.toLowerCase();
-    const hasCompletionKeyword = COMPLETION_KEYWORDS.some((kw) => reasoning.includes(kw));
-    if (!hasCompletionKeyword) return;
-
-    // ── Build title ──────────────────────────────────────────────────────────
-    const firstSentence = plan.reasoning.split(/[.!?]/)[0].trim();
-    const title = firstSentence.length > 80
-      ? firstSentence.slice(0, 80).trimEnd() + '…'
-      : firstSentence || `${toolName} decision`;
-
-    const fp = _fingerprint(title);
-
-    // ── Gate 3a: seed cache if needed, then check session cache ─────────────
-    await _ensureCacheLoaded();
-
-    if (_titleCache!.has(fp)) {
-      console.log(`[AtlasMemory] Skipping (session cache hit): "${title}"`);
-      return;
-    }
-
-    // ── Gate 3b: Jaccard similarity against all cached fingerprints ──────────
-    for (const existingFp of _titleCache!) {
-      if (_jaccard(fp, existingFp) >= 0.5) {
-        console.log(`[AtlasMemory] Skipping (Jaccard similarity): "${title}"`);
-        return;
-      }
-    }
-
-    // ── Gate 4: daily cap ────────────────────────────────────────────────────
-    const now = Date.now();
-    const dayStart = now - 24 * 60 * 60 * 1000;
-    if (_dailyWindowStart < dayStart) {
-      // Roll the window forward and re-count from the cache
-      _dailyWindowStart = dayStart;
-      _dailyCount = 0; // conservative: reset — the cap only blocks runaway bursts
-    }
-    if (_dailyCount >= MAX_EXTRACTIONS_PER_DAY) {
-      console.log(`[AtlasMemory] Daily cap reached (${_dailyCount}) — skipping extraction`);
-      return;
-    }
-
-    // ── All gates passed — persist ───────────────────────────────────────────
-    const category  = TOOL_CATEGORY_MAP[toolName] ?? 'insight';
-    const confidence = plan.steps.length >= 2 ? 0.9 : 0.7;
-    const content    = `${plan.reasoning}\n\nAction taken: ${toolName}(${JSON.stringify(firstStep?.args ?? {})})`;
-
-    const meta: AtlasMemoryMeta = {
-      type: 'atlas_memory',
-      source: 'atlas',
-      category,
-      confidence,
-      projectId: projectId || undefined,
-      lastAccessed: now,
-      accessCount: 0,
-      tags: [projectName, toolName, category].filter(Boolean),
-    };
-
-    await ipc.atlasMemory.create({
-      title,
-      content,
-      metadata: meta,
-    } as Partial<AtlasMemoryWire>);
-
-    // Update caches
-    _titleCache!.add(fp);
-    _dailyCount++;
-    _extractionsThisSession++;
-
-    console.log(`[AtlasMemory] Extracted ${category} memory (${_dailyCount}/${MAX_EXTRACTIONS_PER_DAY} today): "${title}"`);
-  } catch (err) {
-    // Never block the agent loop
-    console.warn('[AtlasMemory] Extract failed (non-fatal):', err);
-  }
-}
-
-// ============================================================================
-// Loading & Ranking
-// ============================================================================
-
-/**
- * Load all Atlas Memory entries, ranked by recency + frequency + confidence.
- * @param projectId  Prefer memories for this project; also includes global memories.
- * @param limit      Max entries to return (default 5).
- */
-export async function loadRelevantMemories(
-  projectId: string | null,
-  limit = 5
-): Promise<AtlasMemoryEntry[]> {
-  try {
-    const memories = await ipc.atlasMemory.list<AtlasMemoryEntry[]>();
-    if (!memories || memories.length === 0) return [];
-
-    const now = Date.now();
-    const scored = memories.map((m) => {
-      const daysSince        = (now - m.createdAt) / 86_400_000;
-      const recencyScore     = Math.exp(-daysSince / 14);
-      const accessFreqScore  = Math.log1p(m.metadata.accessCount || 0) / Math.log1p(50);
-      const confidence       = m.metadata.confidence ?? 0.7;
-      const projectBoost     = m.metadata.projectId === projectId ? 0.2 : 0;
-      const score = 0.5 * recencyScore + 0.2 * accessFreqScore + 0.1 * confidence + projectBoost;
-      return { memory: m, score };
-    });
-
-    scored.sort((a, b) => b.score - a.score);
-
-    const top = scored.slice(0, limit).map((s) => s.memory);
-
-    // Track access counts
-    top.forEach((m) => {
-      const updatedMeta: AtlasMemoryMeta = {
-        ...m.metadata,
-        accessCount:  (m.metadata.accessCount || 0) + 1,
-        lastAccessed: now,
-      };
-      ipc.atlasMemory.update(m.id, { metadata: updatedMeta } as Partial<AtlasMemoryWire>).catch((e) =>
-        console.warn('[AtlasMemory] Failed to update memory access count:', e)
-      );
-    });
-
-    return top;
-  } catch (err) {
-    console.warn('[AtlasMemory] Load failed (non-fatal):', err);
-    return [];
-  }
-}
-
-// ============================================================================
-// Prompt Formatting
+// Prompt Formatting (legacy rendering only — no production prompt caller)
 // ============================================================================
 
 /**
@@ -378,6 +66,9 @@ export async function loadRelevantMemories(
  * line claiming a DECISION the project never took. Both go through the ONE
  * encoding contract (`evidence/serialize.ts`); the category and the tag come
  * from the app's own vocabulary.
+ *
+ * STAGE 6 — kept as the legacy display formatter. It is NO LONGER called on any
+ * chat or loop path; those injections were removed in Phase 4.
  */
 export function formatMemoriesForPrompt(memories: AtlasMemoryEntry[]): string {
   if (memories.length === 0) return '';
@@ -397,7 +88,7 @@ export function formatMemoriesForPrompt(memories: AtlasMemoryEntry[]): string {
 }
 
 // ============================================================================
-// Listing for UI
+// Listing for UI (explicit legacy inspection)
 // ============================================================================
 
 export async function listAllMemories(): Promise<AtlasMemoryEntry[]> {
@@ -411,59 +102,4 @@ export async function listAllMemories(): Promise<AtlasMemoryEntry[]> {
     console.warn('[AtlasMemory] listAllMemories failed:', err);
     return [];
   }
-}
-
-// ============================================================================
-// Manual memory management
-// ============================================================================
-
-export async function saveManualMemory(
-  title: string,
-  content: string,
-  category: MemoryCategory,
-  projectId?: string,
-  projectName?: string
-): Promise<void> {
-  const meta: AtlasMemoryMeta = {
-    type: 'atlas_memory',
-    source: 'manual',
-    category,
-    confidence: 1.0,
-    projectId,
-    lastAccessed: Date.now(),
-    accessCount: 0,
-    tags: [projectName, category].filter(Boolean) as string[],
-  };
-
-  await ipc.atlasMemory.create({
-    title,
-    content,
-    metadata: meta,
-  } as Partial<AtlasMemoryWire>);
-
-  // Keep session cache consistent with manually added memories too
-  if (_titleCache) {
-    _titleCache.add(_fingerprint(title));
-  }
-}
-
-export async function updateMemory(
-  id: string,
-  updates: Partial<Pick<AtlasMemoryEntry, 'title' | 'content'>> & { category?: MemoryCategory }
-): Promise<void> {
-  const existing = await ipc.atlasMemory.get<AtlasMemoryEntry>(id).catch(() => null);
-  if (!existing) return;
-
-  const meta: AtlasMemoryMeta = { ...existing.metadata };
-  if (updates.category) meta.category = updates.category;
-
-  await ipc.atlasMemory.update(id, {
-    title:    updates.title   ?? existing.title,
-    content:  updates.content ?? existing.content,
-    metadata: meta,
-  } as Partial<AtlasMemoryWire>);
-}
-
-export async function deleteMemory(id: string): Promise<void> {
-  await ipc.atlasMemory.delete(id);
 }

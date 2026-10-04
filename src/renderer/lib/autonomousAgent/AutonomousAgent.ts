@@ -30,7 +30,6 @@ import { executePlan, resetSessionCount, canExecuteNow } from './executionLayer'
 import { reportResult, generateAgentDailyDigest, digestAlreadySentToday } from './reportingLayer';
 import { getAnsweredQuestions, markQuestionExecuted, saveQuestion } from './agentQuestionService';
 import { deliverAtlasMessage } from './atlasMessenger';
-import { extractMemory } from '../atlasMemory';
 import { eventBus } from '../eventBus';
 import { ollamaService } from '../ollamaService';
 import { DATA_CHANGED_EVENT } from '../toolExecutor';
@@ -866,10 +865,6 @@ class AutonomousAgent {
             // self-triggered reactive cycles (Atlas change → DATA_CHANGED_EVENT → re-plan).
             this.lastAtlasActionByProject.set(projectId, Date.now());
             appLog('[AutonomousAgent]', `Action ${actionsThisCycle}/${maxActionsThisCycle} complete (step ${uniqueSteps.indexOf(planStep) + 1}/${uniqueSteps.length})`);
-            // Extract memory from this decision (fire-and-forget, never blocks)
-            extractMemory(singleStepPlan, projectId, observation.projectName).catch((err) => {
-              console.warn('[AutonomousAgent] Memory extraction failed (non-critical):', err);
-            });
           }
         }
 

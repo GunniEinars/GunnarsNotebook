@@ -26,7 +26,6 @@ import { formatCurrency } from '../currencyFormat';
 import { renderStuckActionsForPrompt } from './repeatGuard';
 import { renderPendingIntentsForPrompt } from './intentRunner';
 import { getCurrentPresence } from './presenceTracking';
-import { loadRelevantMemories, formatMemoriesForPrompt } from '../atlasMemory';
 import { formatProjectProfileForPrompt } from '../projectProfile';
 
 // ── System prompts ─────────────────────────────────────────────────────────────
@@ -253,12 +252,7 @@ export async function generatePlan(
   const pendingIntents = await renderPendingIntentsForPrompt(observation.projectId).catch(() => '');
   const recentFeedback = await getRecentFeedback(20);
   const feedbackSection = formatFeedbackForPrompt(recentFeedback);
-  // Minni was extraction-only for the loop — it wrote decisions via extractMemory()
-  // but never read them back into its own planning prompt (only the chat surface did,
-  // via agentController.ts). This closes that loop.
-  const recentMemories = await loadRelevantMemories(observation.projectId, 3).catch(() => []);
-  const memoriesSection = formatMemoriesForPrompt(recentMemories);
-  const userPrompt = buildUserPrompt(observation, activeGoals, agentHistory, sessionOverride, feedbackSection, crossProjectContext, maxActions, pendingIntents, inboxBlock, memoriesSection);
+  const userPrompt = buildUserPrompt(observation, activeGoals, agentHistory, sessionOverride, feedbackSection, crossProjectContext, maxActions, pendingIntents, inboxBlock);
 
   try {
     let rawContent: string;
@@ -372,8 +366,7 @@ export function buildUserPrompt(
   crossProjectContext?: string | null,
   maxActions = 1,
   pendingIntents = '',
-  inboxBlock = '',
-  memoriesSection = ''
+  inboxBlock = ''
 ): string {
   const goalLines = goals.map((g) => `  • ${g.description}`).join('\n');
 
@@ -746,11 +739,6 @@ export function buildUserPrompt(
   // ── User feedback (learning loop) ────────────────────────────────────────
   if (feedbackSection) {
     sections.push(`\n${feedbackSection}`);
-  }
-
-  // ── Minni — Atlas's own past decisions on this project (top 3, recency-ranked) ──
-  if (memoriesSection) {
-    sections.push(`\nRECENT ATLAS DECISIONS (Minni — for continuity, do not just repeat):\n${memoriesSection}`);
   }
 
   // ── Agent history (advisory) ──────────────────────────────────────────────
