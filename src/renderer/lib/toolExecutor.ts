@@ -995,8 +995,8 @@ async function resolveArtifactAgainst(
  *                project the message named, then one created this turn, then
  *                the active route) and otherwise stays unscoped, because the
  *                artifact itself will carry the project;
- *   • `create` — as `write`, plus the only-project tier, and a project is
- *                required.
+ *   • `create` — as `write`, and a project is required (no "only project" tier;
+ *                see `resolveTargetProject`).
  */
 async function artifactProjectScope(
   args: Record<string, any>,
@@ -1777,7 +1777,7 @@ async function resolveEstimateTarget(args: Record<string, any>) {
  * between call sites the way project-NAME matching itself once did (F-1a).
  */
 type ProjectResolution =
-  | { kind: 'resolved'; id: string; source: 'explicit' | 'context' | 'only-project' }
+  | { kind: 'resolved'; id: string; source: 'explicit' | 'context' }
   | { kind: 'ambiguous'; candidates: Project[]; message: string }
   | { kind: 'name-not-found'; name: string }
   | {
@@ -2267,10 +2267,11 @@ async function resolveTargetProject(
     return { kind: 'resolved', id: trusted.id, source: 'context' };
   }
 
-  if (projects.length === 1) {
-    return { kind: 'resolved', id: projects[0].id, source: 'only-project' };
-  }
-
+  // P2-3 / C1 — there is deliberately NO "the workspace has exactly one project"
+  // tier. A project-less global-chat write must not silently land in the only
+  // project that happens to exist: an Active lifecycle is not USER SELECTION.
+  // The active project (context.projectId, the page the user is on) is already
+  // covered by `trustedProjectScope`, so this removes only the guess.
   return { kind: 'unresolved' };
 }
 
@@ -9346,11 +9347,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // resolve EXPLICITLY is a FAILED reference, not an absent one, and
           // must refuse. `resolveTargetProject`'s own `source` distinguishes
           // them: `'explicit'` means the call's id/name resolved, while
-          // `'context'`/`'only-project'` mean the call's reference did not and
-          // a fallback tier was used — including the documented F-1c case of a
-          // lone non-existent id, which would otherwise quietly become the
-          // active project. Only "the call gave NOTHING" may inherit the
-          // active route.
+          // `'context'` means the call's reference did not and a fallback tier
+          // was used — including the documented F-1c case of a lone non-existent
+          // id, which would otherwise quietly become the active project. Only
+          // "the call gave NOTHING" may inherit the active route.
           const rsRefFailed =
             rsProjectRes.kind === 'unresolved' ||
             (rsProjectRes.kind === 'resolved' && rsProjectRes.source !== 'explicit');

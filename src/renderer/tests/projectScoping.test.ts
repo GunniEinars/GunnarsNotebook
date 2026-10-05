@@ -143,14 +143,20 @@ describe('project scoping — create_task', () => {
     expect(res.metadata?.notApplied).toBe(true);
   });
 
-  it('a single project in the whole workspace is used without being asked', async () => {
+  it('a single project in the whole workspace is NOT used without being asked', async () => {
+    // P2-3 (3.79.20): the "only project in the workspace" silent default is gone.
+    // An Active lifecycle is not USER SELECTION — the project-less global write
+    // must refuse, not guess. (A write from the project's own page still works:
+    // context.projectId is the active-project tier.)
     projects = [{ id: OPEN, name: 'Only Project', updatedAt: 1 }];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    const res = await toolExecutor.execute(
       { id: 'x', name: 'create_task', args: { title: 'Verkfundur' } },
       { sessionId: 's' }
     );
-    expect(created[0].data.projectId).toBe(OPEN);
+    expect(created).toHaveLength(0);
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(res.content).toMatch(/Nothing was changed\.$/);
   });
 
   it('a named project that does not exist is reported, not silently redirected to the active one', async () => {
