@@ -500,7 +500,7 @@ const NOT_AN_ASSERTION: RegExp[] = [
  * another sentence pass unjudged — the dangerous direction.
  */
 const LISTING_INTRO =
-  /(?<!\p{L})(?:skráð|skrifað|talið\s+upp|listað)\s+(?:hér\s+)?(?:fyrir\s+)?neðan(?!\p{L})|\b(?:listed|shown|written|recorded)\s+below\b/i;
+  /(?<!\p{L})(?:skráð|skrifað|talið\s+upp|listað)\s+(?:hér\s+)?(?:fyrir\s+)?neðan(?!\p{L})|\b(?:listed|shown|written|recorded)\s+below\b/iu;
 
 /** Imminent intention — "I will now close the RFI …". */
 const IMMINENT: RegExp[] = [
