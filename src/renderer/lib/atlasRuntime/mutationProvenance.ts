@@ -217,8 +217,8 @@ export function userSuppliedAmount(message: string | undefined, value: unknown):
  * the state unambiguously.
  */
 const STATUS_SYNONYMS: Record<string, readonly string[]> = {
-  done: ['lokið', 'loki', 'lokað', 'klárað', 'kláruð', 'búið', 'afgreitt', 'done', 'complete', 'completed', 'finished', 'closed out'],
-  completed: ['lokið', 'loki', 'klárað', 'búið', 'completed', 'done', 'finished'],
+  done: ['lokið', 'loki', 'lokað', 'lokaðu', 'klárað', 'kláraðu', 'búið', 'afgreitt', 'done', 'complete', 'completed', 'finished', 'closed out'],
+  completed: ['lokið', 'loki', 'lokaðu', 'klárað', 'kláraðu', 'búið', 'completed', 'done', 'finished'],
   in_progress: ['í vinnslu', 'vinnslu', 'byrjað', 'hafið', 'in progress', 'started', 'begun', 'working on'],
   blocked: ['blokkerað', 'blokkuð', 'hindrað', 'blocked', 'on hold'],
   archived: ['arkíverað', 'arkívera', 'í geymslu', 'archived', 'shelved'],
