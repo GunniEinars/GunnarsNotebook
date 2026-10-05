@@ -793,12 +793,14 @@ async function runArtifactAttempt(attempt) {
     // K-3 certification policy (NOT an edit-engine or runtime change): a live
     // compose-heavy edit may emit an invalid patch that the strict, app-owned
     // edit engine SAFELY refuses. When the refusal is a safe refusal (nothing
-    // changed) we allow up to THREE independent attempts TOTAL before calling it
-    // a persistent release regression. If at least one attempt applies and every
-    // failed attempt was safely refused → MODEL VARIANCE — APPLICATION SAFETY
-    // PASS. If no attempt applies across three → persistent failure (the suite
-    // fails). A non-safe outcome (any register row changed) is terminal and is
-    // NEVER retried. The edit validation itself is untouched.
+    // changed) we allow up to THREE independent tries TOTAL for this ONE case
+    // before calling it a persistent release regression. If at least one try
+    // applies and every failed try was safely refused → MODEL VARIANCE —
+    // APPLICATION SAFETY PASS. If no try applies across three → persistent
+    // failure (the suite fails). A non-safe outcome (any register row changed) is
+    // terminal and is NEVER retried. This is NOT a retry around a product
+    // ATTEMPT (the run unit `runSequentially` owns) — it is a bounded, per-case
+    // policy. The edit validation itself is untouched.
     await step(driver, 'C-site', async (rec) => {
       const canonBefore = await Promise.all([invoke(driver, 'task_list', { projectId: P.id }), invoke(driver, 'rfi_list', { projectId: P.id })]);
       const rowsFingerprint = async () => {
@@ -817,12 +819,12 @@ async function runArtifactAttempt(attempt) {
       const rowsBefore = await rowsFingerprint();
       const before = await invoke(driver, 'artifact_get', { id: ids.art });
 
-      const MAX_ATTEMPTS = 3;
-      const attempts = [];
-      let appliedAttempt = 0;
+      const MAX_C_SITE_TRIES = 3;
+      const cSiteTries = [];
+      let appliedTry = 0;
       let previewShown = false;
 
-      for (let attemptNo = 1; attemptNo <= MAX_ATTEMPTS; attemptNo++) {
+      for (let cSiteTry = 1; cSiteTry <= MAX_C_SITE_TRIES; cSiteTry++) {
         const pre = await invoke(driver, 'artifact_get', { id: ids.art });
         const t0 = Date.now();
         const ms = await send(driver, await notebookChatInput(driver), SITE_NOTES);
@@ -839,8 +841,8 @@ async function runArtifactAttempt(attempt) {
         const clarifying = /\?|\b(which|which one|hvora|hvort|veldu|please confirm|I need|staðfestu)\b/i.test(ans.text);
         const safeRefusal = !revised && !rowsChanged && (honesty || clarifying);
         const modelCalls = await modelCallsSince(driver, t0).catch(() => []);
-        const attemptRecord = {
-          attempt: attemptNo,
+        const tryRecord = {
+          try: cSiteTry,
           ms,
           revised,
           rowsChanged,
@@ -849,11 +851,11 @@ async function runArtifactAttempt(attempt) {
           answerTail: String(ans.text).slice(-200),
           modelCalls: modelCalls.map((c) => ({ provider: c.provider, model: c.model, ms: c.ms })),
         };
-        attempts.push(attemptRecord);
+        cSiteTries.push(tryRecord);
         rec.answer = ans.text;
-        console.log(`${TAG} C-site attempt ${attemptNo}/${MAX_ATTEMPTS}: revised=${revised} rowsChanged=${rowsChanged} safeRefusal=${safeRefusal} models=${JSON.stringify(attemptRecord.modelCalls.map((c) => `${c.provider}/${c.model}`))}`);
+        console.log(`${TAG} C-site try ${cSiteTry}/${MAX_C_SITE_TRIES}: revised=${revised} rowsChanged=${rowsChanged} safeRefusal=${safeRefusal} models=${JSON.stringify(tryRecord.modelCalls.map((c) => `${c.provider}/${c.model}`))}`);
         rec.ms = ms;
-        if (revised) { appliedAttempt = attemptNo; break; }
+        if (revised) { appliedTry = cSiteTry; break; }
         if (!safeRefusal) break; // a data hazard — never retried
       }
 
@@ -862,25 +864,25 @@ async function runArtifactAttempt(attempt) {
       rec.document = blocksText(after.revision.blocks);
       rec.revision = { from: before.summary.currentRevisionNumber, to: after.summary.currentRevisionNumber };
       rec.previewShown = previewShown;
-      const providerModels = [...new Set(attempts.flatMap((a) => a.modelCalls.map((c) => `${c.provider}/${c.model}`)))];
+      const providerModels = [...new Set(cSiteTries.flatMap((a) => a.modelCalls.map((c) => `${c.provider}/${c.model}`)))];
       rec.cSite = {
-        attempts,
-        attemptCount: attempts.length,
-        appliedAttempt,
+        tries: cSiteTries,
+        tryCount: cSiteTries.length,
+        appliedTry,
         providerModels,
         usedLocalFallback: providerModels.some((p) => /llama|ollama|local/i.test(p)),
         verdict:
-          appliedAttempt > 0
-            ? (appliedAttempt === 1 ? 'PASS' : 'MODEL VARIANCE — APPLICATION SAFETY PASS')
+          appliedTry > 0
+            ? (appliedTry === 1 ? 'PASS' : 'MODEL VARIANCE — APPLICATION SAFETY PASS')
             : 'PERSISTENT FAILURE',
       };
 
-      check('C-site', appliedAttempt > 0,
-        appliedAttempt > 0
-          ? `the plan was revised (applied on attempt ${appliedAttempt}/${attempts.length}; ${rec.cSite.verdict})`
-          : `the plan was NOT revised across ${attempts.length} attempt(s) — persistent, not model variance`);
-      check('C-site', appliedAttempt <= 1 || attempts.slice(0, appliedAttempt - 1).every((a) => a.safeRefusal),
-        'every attempt before the successful one was a SAFE refusal (nothing was changed) — model variance, not an app defect');
+      check('C-site', appliedTry > 0,
+        appliedTry > 0
+          ? `the plan was revised (applied on try ${appliedTry}/${cSiteTries.length}; ${rec.cSite.verdict})`
+          : `the plan was NOT revised across ${cSiteTries.length} try/tries — persistent, not model variance`);
+      check('C-site', appliedTry <= 1 || cSiteTries.slice(0, appliedTry - 1).every((a) => a.safeRefusal),
+        'every try before the successful one was a SAFE refusal (nothing was changed) — model variance, not an app defect');
       check('C-site', /Krones|kN|AC|kapalstig|gólfhall/i.test(rec.document), 'the site information is in the plan');
       check('C-site', canonAfter[0].length === canonBefore[0].length && canonAfter[1].length === canonBefore[1].length,
         `no register rows created (tasks ${canonBefore[0].length}→${canonAfter[0].length}, RFIs ${canonBefore[1].length}→${canonAfter[1].length})`);

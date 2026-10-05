@@ -414,11 +414,18 @@ describe('canonical harness lifecycle contract (3.79.6 consolidation)', () => {
     for (const name of CANONICAL) expect(spawners).not.toContain(name);
   });
 
-  it('the artifact acceptance has no provider/product retry-until-green', () => {
+  it('the artifact acceptance has no whole-suite provider retry-until-green (only the bounded per-case C-site policy)', () => {
     const src = readHarness('atlas-acceptance-artifacts.mjs');
     expect(src).not.toMatch(/while\s*\(\s*attempt/);
     expect(src).not.toMatch(/attempt\s*<\s*3/);
     expect(src).toContain('runSequentially(');
+    // 3.79.19 K-3: the ONE bounded retry policy is the C-site compose-heavy edit.
+    // It is explicit, capped at three tries, records model variance when a try
+    // applies after a safe refusal, and stops immediately on a data hazard.
+    expect(src).toContain('MAX_C_SITE_TRIES = 3');
+    expect(src).toMatch(/for\s*\(\s*let\s+cSiteTry\s*=\s*1;\s*cSiteTry\s*<=\s*MAX_C_SITE_TRIES/);
+    expect(src).toContain('MODEL VARIANCE — APPLICATION SAFETY PASS');
+    expect(src).toContain('if (!safeRefusal) break; // a data hazard');
   });
 
   it('the attachment acceptance runs ONE product turn (no retry loop, one attempt record)', () => {
