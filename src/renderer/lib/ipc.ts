@@ -86,7 +86,20 @@ export const ipc = {
   },
   task: crud<Task>('task'),
   note: crud<Note>('note'),
-  rfi: crud<Rfi>('rfi'),
+  rfi: {
+    ...crud<Rfi>('rfi'),
+    /**
+     * Preview or apply application-owned numbers to a project's UNNUMBERED
+     * RFIs. Idempotent and preview-first: `apply = false` writes nothing. A
+     * non-blank number is never renumbered. Returns the proposed/applied
+     * `{ id, subject, rfiNo }` per row.
+     */
+    backfillNumbers: (projectId: string, apply: boolean) =>
+      tauriAdapter.invoke<Array<{ id: string; subject: string; rfiNo: string }>>(
+        'rfi_backfill_numbers',
+        { projectId, apply }
+      ),
+  },
   risk: crud<ProjectRisk>('risk'),
   co: crud<ChangeOrder>('co'),
   submittal: crud<ProjectSubmittal>('submittal'),

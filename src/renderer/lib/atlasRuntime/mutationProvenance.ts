@@ -258,12 +258,14 @@ const PRIORITY_SYNONYMS: Record<string, readonly string[]> = {
 
 /** The words that count as the user naming a given status value. */
 export function synonymsForStatus(value: unknown): readonly string[] {
-  return STATUS_SYNONYMS[fold(value)] ?? [];
+  const raw = String(value ?? '').trim().toLowerCase();
+  return STATUS_SYNONYMS[raw] ?? STATUS_SYNONYMS[fold(value)] ?? [];
 }
 
 /** The words that count as the user naming a given priority value. */
 export function synonymsForPriority(value: unknown): readonly string[] {
-  return PRIORITY_SYNONYMS[fold(value)] ?? [];
+  const raw = String(value ?? '').trim().toLowerCase();
+  return PRIORITY_SYNONYMS[raw] ?? PRIORITY_SYNONYMS[fold(value)] ?? [];
 }
 
 /**

@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { isOverdueRfi, isAwaitingResponse, RFI_STATUSES } from '../lib/rfiStatus';
 import { resolveWriteTarget } from '../lib/targetResolution';
 import { BulkActionBar } from '../components/registers/BulkActionBar';
+import { RfiNumberBackfillDialog } from '../components/registers/RfiNumberBackfillDialog';
 import { applyToSelection, describePartialFailure } from '../lib/bulkRegisterUpdate';
 import { printHtmlReport, esc, downloadCSV } from '../lib/exportUtils';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -28,6 +29,7 @@ import {
   Download,
   Printer,
   Upload,
+  Hash,
 } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -692,6 +694,7 @@ export function RfiLog() {
   const [csvImporting, setCsvImporting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [backfillOpen, setBackfillOpen] = useState(false);
 
   useEffect(() => {
     setSelectedIds(new Set());
@@ -1081,11 +1084,29 @@ export function RfiLog() {
             </Button>
             <input type="file" accept=".csv" className="hidden" onChange={handleCsvFile} />
           </label>
+          {projectFilter !== 'all' && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5 h-8 text-xs"
+              onClick={() => setBackfillOpen(true)}
+              title="Number unnumbered RFIs in this project (preview first)"
+            >
+              <Hash className="h-3.5 w-3.5" />Number RFIs
+            </Button>
+          )}
           <Button onClick={() => { setEditing(null); setFormOpen(true); }} size="sm" className="gap-1.5">
             <Plus className="h-4 w-4" />{t('registers:newRfi')}
           </Button>
         </div>
       </div>
+
+      <RfiNumberBackfillDialog
+        open={backfillOpen}
+        onOpenChange={setBackfillOpen}
+        projectId={projectFilter !== 'all' ? projectFilter : ''}
+        onApplied={load}
+      />
 
       {/* Status summary strip */}
       <div className="flex gap-3 px-6 py-3 border-b bg-muted/30 shrink-0 overflow-x-auto">
