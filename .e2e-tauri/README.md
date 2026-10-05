@@ -123,3 +123,32 @@ Stage-6 runtime (`0efe294eea180e35f25cfba39359be5386178904`) is unchanged.
   PASS`; if none applies it is a persistent release failure. A non-safe outcome
   (any register row changed) is terminal and is never retried. Edit validation is
   untouched.
+
+
+## v3.79.20 ? operator reliability native gates
+
+Three new native gates sit beside the existing harnesses. All three boot the
+REAL built binary with `GUNNARS_DATA_DIR` and a fresh ephemeral root; none touch
+production state.
+
+- `isolated-data-root.mjs` ? proves whole-data-root isolation. For a WebDriver
+  run it asserts the DB, library and logs land under the root and that PRODUCTION
+  data + profile are byte-identical afterwards; because tauri-driver supplies its
+  own WebView2 profile (WebView2 ignores WEBVIEW2_USER_DATA_FOLDER under a
+  driver), it also launches the binary DIRECTLY to prove the app's own profile
+  isolation. Run: `node .e2e-tauri/isolated-data-root.mjs`.
+- `graceful-quit.mjs` ? proves both shutdown paths (the `quit_application`
+  control and closing the only window): process exit within 30s, no orphan
+  llama-server, WAL checkpointed (`-wal`/`-shm` removed), and the DB reopens with
+  its latest data and `PRAGMA integrity_check = ok`. Run:
+  `node .e2e-tauri/graceful-quit.mjs`.
+- `atlas-operator-acceptance.mjs` ? drives the authenticated loopback operator
+  endpoint (`GUNNARS_OPERATOR_TOKEN`) with the deterministic fake model on the
+  LOCAL seam. Run: `node .e2e-tauri/atlas-operator-acceptance.mjs`.
+
+The operator surface lives on the EXISTING loopback server (127.0.0.1:9001):
+`GET /health`, `POST /atlas/turn`, `GET /atlas/turn/:id`. It is disabled unless
+`GUNNARS_OPERATOR_TOKEN` is set, requires `Authorization: Bearer <token>`, and
+routes every turn through `agentController.processMessageStream` ? the same
+pipeline as UI chat. It never calls a mutation command, SQL, a shell or an
+arbitrary tool.
