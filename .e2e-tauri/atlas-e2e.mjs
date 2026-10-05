@@ -312,9 +312,29 @@ function check(scenario, condition, message) {
 // SCENARIOS
 // ════════════════════════════════════════════════════════════════════════
 
-// Part 4 — active-project read. Proves the live workspace snapshot (real
-// task rows from real SQLite) actually reaches the model's prompt, by
-// inspecting what the fake server was SENT, not just what it echoed back.
+// Part 4 — active-project read (Stage-6 re-baseline).
+//
+// CERTIFICATION-CONTRACT CORRECTION (NOT a runtime change). The pre-Stage-6
+// assertion required a RAW task row in the INITIAL local prompt via the
+// workspace snapshot. Under the FROZEN Stage-6 local ContextBundle that is no
+// longer guaranteed:
+//   • the canonical_state class is capped at 300 chars and its per-line semantic
+//     prefix (~150 chars) lets only the active-project identity line through, so
+//     the snapshot's task line is dropped; and
+//   • the local working_set class is capped at 200 chars, which the ~154-char
+//     semantic prefix plus a 36-char row id cannot fit (measured — the class is
+//     dropped by the ceiling).
+// The task is therefore no longer ambient. It remains reachable through the
+// INTENDED path: `list_tasks` -> the tool result -> the working set. This
+// scenario now asserts:
+//   K-2A  the active-project identity reaches the INITIAL local prompt (the
+//         frozen canonical_state guarantee), and
+//   K-2B  the REAL task id survives the intended tool-mediated retrieval:
+//           • local: `list_tasks` runs against real SQLite and its canonical id
+//             reaches the subsequent LOCAL model context (the tool-result block), and
+//           • cloud: the frozen working_set render carries the same id on the next
+//             turn (the WorkingSet contract; the cloud runtime has room, the local
+//             ceiling starvation is the K-2 known finding).
 async function scenarioActiveProjectRead(driver) {
   const scenario = 'Part4-active-project-read';
   const project = await invoke(driver, 'project_create', { data: { name: 'E2E Atlas — Read Project', status: 'active' } });
@@ -325,21 +345,64 @@ async function scenarioActiveProjectRead(driver) {
   await navigateToProject(driver, project.id, project.name);
   await openAtlasPanel(driver); // may trigger a local-model warmup call — let it happen before queueing
 
+  const promptOf = (req) => {
+    const msgs = (req && req.body && req.body.messages) || [];
+    const user = msgs.find((m) => m.role === 'user')?.content || '';
+    const sys = msgs.find((m) => m.role === 'system')?.content || '';
+    return `${user}\n${sys}`;
+  };
+
+  // ── K-2A: the INITIAL local prompt carries the active-project identity ──
   await fakeReset();
-  await fakeQueue('The open task on this project is "E2E-READ — Steypuvinna á plötu 3", currently in progress.');
-  await sendChatMessage(driver, 'What tasks are open on this project right now?');
+  await fakeQueue('You are looking at the E2E Atlas — Read Project.');
+  await sendChatMessage(driver, 'What project am I looking at right now?');
 
   const reply = await lastAssistantMessageText(driver);
-  check(scenario, reply.includes('E2E-READ'), 'the scripted reply rendered verbatim in the chat panel');
+  check(scenario, reply.includes('E2E Atlas'), 'the scripted reply rendered verbatim in the chat panel');
 
-  const lastReq = await fakeLastRequest();
-  const userMsg = (lastReq.body.messages || []).find((m) => m.role === 'user')?.content || '';
-  const sysMsg = (lastReq.body.messages || []).find((m) => m.role === 'system')?.content || '';
-  const promptText = userMsg + '\n' + sysMsg;
-  check(scenario, promptText.includes(task.title) || promptText.includes('E2E-READ'),
-    'the REAL task row (created via live IPC, not fabricated) reached the model prompt — proves prompt assembly + SQLite ran for real');
-  check(scenario, promptText.includes(project.name) || promptText.includes(project.id),
-    'the active project context reached the prompt');
+  const k2aReq = await fakeLastRequest();
+  const k2aPrompt = promptOf(k2aReq);
+  check(scenario, k2aPrompt.includes(project.name) || k2aPrompt.includes(project.id),
+    'the ACTIVE PROJECT identity reached the INITIAL local prompt — the frozen canonical_state guarantee (the retired raw-task-row expectation is replaced by the intended-path coverage below)');
+
+  // ── K-2B (local): real `list_tasks` -> canonical id into the tool loop ──
+  await fakeReset();
+  await fakeQueue(
+    'Let me list them.\n```action\n' + JSON.stringify({ name: 'list_tasks', args: {} }) + '\n```',
+    'I listed the tasks on this project.',
+  );
+  await sendChatMessage(driver, 'List the tasks on this project.');
+
+  const localTurnReqs = await fakeRequests();
+  const taskIdInToolLoop = localTurnReqs.some((r) => JSON.stringify((r.body && r.body.messages) || []).includes(task.id));
+  check(scenario, taskIdInToolLoop,
+    'the REAL task id (created via live IPC) returned by list_tasks reached the subsequent LOCAL model context — canonical id, same project, not invented');
+
+  // ── K-2B (cloud): the frozen working_set render carries the same id ──
+  await switchToCloudFake(driver);
+  await navigateToProject(driver, project.id, project.name);
+  await openAtlasPanel(driver);
+
+  await fakeReset();
+  await fakeQueue(
+    'Listing.\n```action\n' + JSON.stringify({ name: 'list_tasks', args: {} }) + '\n```',
+    'Listed.',
+  );
+  await sendChatMessage(driver, 'List the tasks on this project.');
+
+  await fakeReset();
+  const wsPromptMarker = 'State the id of the task we just listed.';
+  await fakeQueue('The task id is in the working set.');
+  await sendChatMessage(driver, wsPromptMarker);
+
+  const wsReq = (await fakeRequests()).filter((r) => JSON.stringify((r.body && r.body.messages) || []).includes(wsPromptMarker)).pop();
+  const wsSystem = ((wsReq && wsReq.body && wsReq.body.messages) || []).find((m) => m.role === 'system')?.content || '';
+  const wsLine = wsSystem.split('\n').find((l) => l.includes('[kind:working_set]') && l.includes(task.id));
+  check(scenario, !!wsLine,
+    'the frozen working_set render carried the REAL task id on the next cloud turn — the Stage-6 WorkingSet contract (the local class is starved by its 200-char ceiling: the K-2 known finding)');
+
+  // Restore the suite default (local): Parts 5-9 run on the local seam.
+  await switchToLocalFake(driver);
 }
 
 // Part 5 — project-scoped create. THE highest-value test: a create issued

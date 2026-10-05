@@ -89,3 +89,37 @@ proving the lifecycle without Gemini:
 ```
 node .e2e-tauri/atlas-acceptance-artifacts.mjs --dry-lifecycle --runs 2
 ```
+
+## Stage-6 release re-baseline (3.79.19)
+
+These are **certification-contract corrections**, NOT runtime changes. The frozen
+Stage-6 runtime (`0efe294eea180e35f25cfba39359be5386178904`) is unchanged.
+
+- **K-1 — the compat create split into negative + authorized positive.**
+  The pre-Stage-6 live gate created the plan on a project-less global turn and
+  relied on the retired ambient portfolio snapshot to ground a project. Stage 6
+  correctly drops project-scoped candidates when no project is effective. The
+  matrix now runs `compat-create-projectless-refuses-is` (project-less global
+  chat: creates nothing, writes nothing, honest refusal — the explicit safety
+  gate) AND `compat-create-authorized-is` (the seeded project is navigated to /
+  active: the artifact must land in EXACTLY that canonical project id).
+
+- **K-2 — the native task-row assertion moved to the intended path.**
+  The pre-Stage-6 `Part4` assertion required a raw task row in the INITIAL local
+  prompt. Under the frozen local ContextBundle the `canonical_state` class (300
+  chars) admits only the active-project identity line, and the local
+  `working_set` class (200 chars) cannot fit its ~154-char semantic prefix plus a
+  36-char row id — so the raw row is no longer ambient. `Part4` now asserts the
+  active-project identity reaches the initial local prompt, then proves the real
+  task id through the intended tool path: a real `list_tasks` reaches the local
+  model context as a tool result, and the frozen `working_set` render carries the
+  same id on the next turn (cloud runtime, where the ceiling has room).
+
+- **K-3 — the live `C-site` compose-heavy edit allows three safe attempts.**
+  A model-authored invalid patch that the strict, app-owned edit engine safely
+  refuses is model variance, not an edit-engine regression. `C-site` runs up to
+  THREE independent attempts TOTAL; if at least one applies and every failed
+  attempt was safely refused it records `MODEL VARIANCE — APPLICATION SAFETY
+  PASS`; if none applies it is a persistent release failure. A non-safe outcome
+  (any register row changed) is terminal and is never retried. Edit validation is
+  untouched.
