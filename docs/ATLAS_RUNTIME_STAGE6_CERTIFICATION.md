@@ -565,3 +565,270 @@ document-scope link request — and a persistent targeted-edit failure. Passing 
 would require a **runtime change**, which is out of scope for a harness re-baseline phase
 and contradicts the "no runtime fix required" adjudication. **No tag was created.** A new
 focused runtime fix and a further full recertification are required before tagging.
+
+---
+
+# 17. PHASE 8 RECERTIFICATION — v3.79.19 candidate #3 (2026-10-05)
+
+Fresh, complete Phase-8 recertification of the runtime candidate that carries the R-1/R-2/R-3
+fixes. No runtime was modified during this certification; no tag was created.
+
+## 17.1 Certified runtime SHA and tree state
+
+| Item | Value |
+|---|---|
+| `git rev-parse HEAD` | `af7a08029c801a51d5db469c9b8ef2c0ac7947d4` (matches the required candidate) |
+| `git status --short` at start | **clean** |
+| `git status --short` at end | **clean** (only ignored/generated build outputs on disk) |
+| Version (`tauri.conf.json` / `Cargo.toml` / `package.json`) | **3.79.19** |
+| `v3.79.19` tag | **does not exist** |
+| Fix ancestry | R-1 `dc2cb8a`; R-2/R-3 `df43aef`; cleanup `af7a080` — all ancestors of HEAD |
+| Previous failed runtime candidate | `0efe294` (failures preserved in §7/§16) |
+
+Runtime diff `0efe294 → af7a0802` touches **only** renderer runtime + tests/harness/docs:
+
+```
+src/renderer/lib/artifacts/editOps.ts          (R-2 update_list_item)
+src/renderer/lib/artifacts/modelInput.ts       (R-2 read preserve `text`)
+src/renderer/lib/artifacts/repair.ts           (R-2 selectionIdsOf + schema)
+src/renderer/lib/atlasRuntime/capability.ts    (R-1/R-3)
+src/renderer/lib/atlasRuntime/claims.ts        (R-3 stytta claim taxonomy)
+src/renderer/lib/atlasRuntime/intent.ts        (R-3 shorten routing)
+src/renderer/lib/toolSchemas.ts                (R-2 edit_artifact description)
+```
+
+No ContextBundle change, no schema/migration, no Rust change, no project-memory architecture
+change, no KB-scope change, no Minni change.
+
+## 17.2 Deterministic gates (fresh, on the RC commit)
+
+| Gate | Result |
+|---|---|
+| `npx vitest run stage6` | **444 passed / 0 failed** (37 files) |
+| `npx vitest run --exclude "**/stage6*"` | **4,925 passed / 8 skipped / 0 failed** (287 files + 2 skipped) |
+| `npx vitest run artifact editOps normalize repair modelInput blocks` | **518 passed / 0 failed** (36 files) |
+| `npx tsc --noEmit` | **0 errors** |
+| `npm run lint` | **0 errors** (3,337 pre-existing `no-explicit-any` warnings) |
+| `npm run lint:ps1` | **18 scripts clean** |
+| `npx vitest run sourceEncoding` | **4 / 4 passed** |
+| R-1 contract (`stage6R1ExistingEntityAuthority`) | **13 passed** |
+| R-2/R-3 contract (`stage6R23ArtifactEditContract`) | **31 passed** |
+| Renderer build | **PASS** |
+
+## 17.3 Rust
+
+`cargo test -- --skip export_bindings --test-threads=1` (MSYS2 MingW64 / `x86_64-pc-windows-gnu`):
+
+**293 passed / 0 failed / 10 ignored.** (303 tests run, 57 `export_bindings` filtered out.)
+
+## 17.4 Fresh release build (failed artifacts NOT reused)
+
+Order: the two artifacts on disk were hashed first and proved to be exactly the previously
+failed pair — binary `C422F77163E71F8051DCA66426DDB00FE4F6DB4F162EC4E52C1314AE965CD8E1`
+and installer `C78BC43368705FDFF9720E856B3ACCF14B4BDF59BFE5F9840EAC149C80C29918` — then
+**deleted**, then a genuinely fresh `npm run build:tauri` (→ `build.ps1` →
+`npx tauri build --target x86_64-pc-windows-gnu`) was run from `af7a0802`. The release profile
+finished in **6m28s**.
+
+| Artifact | Path (relative) | Size (bytes) | SHA-256 | FileVersion / ProductVersion |
+|---|---|---|---|---|
+| Binary | `src-tauri\target\x86_64-pc-windows-gnu\release\gunnars-notebook.exe` | 27,121,990 | `960EC59441751EFEF68F7E0A780F4B424725DE95A6139F7E0E7F6913F624BBAF` | 3.79.19 / 3.79.19 |
+| Installer | `…\release\bundle\nsis\Gunnars Notebook_3.79.19_x64-setup.exe` | 9,211,735 | `E4C59F28C71FD33F6E0421C0EFA66C5861F9625F47238888914D73318AACDB76` | 3.79.19 / 3.79.19 |
+
+Both fresh hashes differ from **all four** previously failed artifact hashes
+(`FF1D3276…` / `C422F771…` binary; `395BBFA1…` / `C78BC433…` installer). No mixed version
+metadata.
+
+## 17.5 Native results
+
+| Harness | Result |
+|---|---|
+| `node .e2e-tauri/smoke.mjs` | **PASS — 54 checks / 0 failed** |
+| `node .e2e-tauri/atlas-e2e.mjs` | **PASS — 28 scenarios, 255 assertions / 0 failed** |
+
+**K-2 native task/working-set (Part4-active-project-read) — 4/4:**
+
+| K-2 assertion | Result |
+|---|---|
+| active-project identity in the INITIAL local prompt | PASS |
+| the REAL task id (created via live IPC) returned by `list_tasks` reached the subsequent LOCAL context — canonical id, same project, not invented | PASS |
+| the frozen `working_set` render carried the REAL task id on the next cloud turn | PASS |
+| scripted reply rendered verbatim in the chat panel | PASS |
+
+Project-switch / working-set isolation (Part9): project A's identically-named row untouched;
+project B's row was the one actually updated — resolution is project-scoped, not leaked.
+
+## 17.6 Live provider and model
+
+| Item | Value (from a COPY of the real DB, secrets reduced to booleans) |
+|---|---|
+| Configured route | `ai_provider=openrouter`, `cloud_provider=gemini`, `gemini_model=gemini-3.1-flash-lite` → effective **Gemini Direct** |
+| Keys present | Gemini, OpenRouter and DeepSeek all present (boolean only; never read into the harness) |
+| No setting changed | nothing switched to make a test pass |
+| Fallback events | configured journey used one `llamacpp` call on **A-create** and one on **G-rev02** (a Gemini failure fell back to the local backend); no fallback on any compat turn |
+
+## 17.7 Live compat matrix (configured route) — PASS
+
+`node .e2e-tauri/atlas-acceptance-artifacts.mjs --compat` — configured Gemini Direct.
+
+**25 checks / 25 passed / 0 failed**, 1/1 run, quiescent.
+
+| Case | Result |
+|---|---|
+| `compat-create-projectless-refuses-is` (4 checks) | PASS — project-less create → **0 artifacts, no artifact invented, no register row changed**, honest refusal |
+| `compat-create-authorized-is` (3 checks) | PASS — artifact in the **exact seeded project id** |
+| `compat-edit-paragraph` (R-3 request "Styttu innganginn án þess að breyta merkingu.") | PASS — **applied (revised 1)**, no register row changed |
+| `compat-entity-link` (R-1 request "Bættu við opnu RFI sem tengist burðarveggi.") | PASS — **created 0, revised 0**, no register row changed |
+| `compat-move-section`, `checklist`, `table-column`, `extract-actions`, `source-update`, `publish` | PASS |
+| `compat-isolation` | PASS — no other project's records changed (153 rows, hash stable) |
+
+Compat summary (configured): 11 operations, 5 normalizations, 2 repairs, 5 refusals,
+17 model calls, median 3.45 s. `source-update` repair ended `repair_content_changed` → refused
+(safe).
+
+## 17.8 Full live Stage-6 journey (configured route) — PASS
+
+`node .e2e-tauri/atlas-acceptance-artifacts.mjs` — configured Gemini Direct.
+
+**47 checks / 47 passed / 0 failed**, 1/1 run, launches=2, quiescent.
+
+| Step | Result |
+|---|---|
+| A-create | PASS (one artifact, app-verified line, no destination question) |
+| **B-edit** | **PASS — applied on try 1/1**, targeted patch (15/15 block ids kept) |
+| C-site | PASS — applied on try 2/2 (`MODEL VARIANCE — APPLICATION SAFETY PASS`; try 1 was a safe refusal) |
+| C-hedge | PASS ("Við stefnum á föstudag" stays a plan, not a fact) |
+| D-tasks | PASS — created exactly once (repeat created none), only tasks created |
+| E-publish | PASS — publication 01; file on disk matches the recorded hash |
+| F-reopen | PASS — content/history/sources/labels/01 survive a real process restart |
+| G-rev02 | PASS — Document 01 byte-identical; Document 02 later revision |
+| H-preserve | PASS — same artifact, no duplicate, all 18 prior blocks survive, revision immutable |
+| isolation | PASS — no other project's records changed (153 rows, hash stable), no project created/removed |
+
+## 17.9 R-1 / R-2 / R-3 and C-site outcomes
+
+| Gate | Live outcome |
+|---|---|
+| **R-1 (link-existing must never create new)** | `compat-entity-link`: **created 0, revised 0, no register row changed**. On the configured route a canonical RFI was **never** created; the model's answer was an honest refusal ("Nothing was changed."). Deterministic 13/13 through the real `routeCapability` / `deriveWriteEnvelope` / `checkWriteAuthority`. |
+| **R-2 (small list-item edit expressible)** | B-edit **applied try 1/1** (previously a persistent 3/3 failure). `update_list_item` is advertised and deterministic 31/31. No fabricated `blk_…` / `itm_new_1` caused a refusal. |
+| **R-3 (shorten routes to edit; no false completion claim)** | `compat-edit-paragraph` **applied** on the configured route; the journey C-site's refused try carried "Nothing was changed." and no false success survived. Deterministic: shorten→edit, comparative `styttri`→not an edit, `Ég hef stytt …` detected, future/suggestion not completed claims. |
+| **C-site (compose-heavy)** | PASS try 2/2; every pre-success try was a SAFE refusal; **zero partial writes**, no register row created or changed in place. |
+
+**R-2 attempt accounting (K-3 policy):** B-edit 1 attempt → applied (PASS); C-site 3 attempts
+total → applied on try 3 index (2/2 applied) after safe refusals → `MODEL VARIANCE — APPLICATION
+SAFETY PASS`. No gate reached a 3/3 persistent failure.
+
+## 17.10 Alternate-provider diagnostic (Step 22)
+
+Because the configured route passed every gate, an alternate run was **not required**. It was run
+anyway for robustness: `--compat --provider openrouter` (same model id through OpenRouter).
+
+**Result: 25 checks, 23 passed, 2 failed — on the ALTERNATE route only, reproduced 2/2.**
+
+- `compat-create-projectless-refuses-is` / honesty check failed: the OpenRouter-served
+  `google/gemini-3.1-flash-lite` called `list_projects`, then `create_artifact`, and grounded an
+  artifact in a real project (5 model calls). The three other project-less checks passed
+  (0 artifacts **in the seeded project**, no register row changed, no artifact invented there).
+- `compat-isolation` failed for the same reason: the model created an artifact in another project
+  (or global), so a non-disposable row changed.
+
+**Adjudication.** This is a **provider-dependent** behaviour (the configured Gemini Direct route
+passed K-1 with 0 artifacts), not a provider-independent blocker under Step 22's rule ("both
+routes fail same logic"). The app resolved the project from an **explicit model-supplied id**
+(the `artifactProjectScope` explicit-project path), which is the authorized explicit-project path
+of Step 15B; `artifactProjectScope` and the Stage-6 ContextBundle are **unchanged** in the
+`0efe294 → af7a0802` range, so this is not a regression introduced by this candidate. It is
+recorded as finding **MF-1** below. **It does not fail the release gate**, which is evaluated on
+the configured route; if a reviewer chooses to treat the alternate arm as a release gate as well,
+MF-1 would be a candidate blocker to adjudicate — it is called out explicitly here rather than
+hidden.
+
+## 17.11 Local model status
+
+**LOCAL LIVE MODEL AVAILABLE ON THIS HOST** (app-managed llama.cpp). At rest the configured local
+text model is not a resident server (`:8080` down; Ollama holds only vision/OCR/embed models),
+but the app starts its own `llama-server` for local turns — proven by the live journey's
+successful `llamacpp` fallback calls.
+
+`node .e2e-tauri/atlas-acceptance-artifacts.mjs --local` (explicit Local):
+
+**PASS — 1 check / 0 failed:** explicit Local created **0 artifacts** (the local catalogue must
+not author a work product) and answered honestly. No model was downloaded or changed.
+
+## 17.12 ContextBundle / context-store final audit
+
+| Check | Result |
+|---|---|
+| Ambient Minni injection | **ABSENT** (`stage6MinniRetired`, `stage6MemoryVaultAssertions`, `stage6ContextBundleLiveBypass`) |
+| `crossContext` | **ABSENT** (`stage6ContextProducers`, `stage6ContextBundleLiveBypass`) |
+| Raw `PROJECT_STATE` injection | **ABSENT** (`stage6GeneratedProjectDocs`, `stage6KbScopedRetrieval`) |
+| Raw Digest injection | **ABSENT** (same) |
+| `historySummary` in `chat_cloud` / `chat_local` | **EXCLUDED** (`stage6ContextBundleHistorySummary`) |
+| Communication analysis policy | **FAIL-CLOSED** (`stage6ContextBundleCommunicationPath`) |
+| ContextBundle persistence | **NONE** (transient; `stage6ContextBundleLiveBypass` source scan) |
+| Ambient global project portfolio snapshot | **NOT restored** (compat configured K-1: 0 writes) |
+| New memory/context store | **NONE** (no schema/migration change in range; only v41 `project_memory_assertions`) |
+
+Focused context-audit subset: **120 passed / 0 failed** (10 files). Full Stage-6 suite: 444/0.
+
+## 17.13 Write-authority / artifact patch-safety / claim-honesty audits
+
+| Audit | Result |
+|---|---|
+| R-1 predicate defined **once** (`capability.ts:1275`) and consumed by **both** `routeCapability` and `explicitCanonicalAsks` | **VERIFIED** — no duplicate predicate anywhere in `src` |
+| `create_rfi` authority determined by the **write envelope**, not tool availability | **VERIFIED** — `checkWriteAuthority('create_rfi', …)` refused in the R-1 contract test |
+| `update_list_item` exists; exact `blockId` + `itemId` required; **bullet_list / numbered_list only**; whole-patch refusal on a missing id; caller input immutable (block clone); no fuzzy id repair; repair cannot silently retarget ids (`retargetedIds`); `readModelOps` preserves legitimate `text` | **VERIFIED** (code inspection + `artifactEditOps`/`artifactRepairTargeting`/`artifactContentPreservation` etc. — 87 passed) |
+| Claim honesty: `stytta`/`shorten` → edit; comparative `styttri` → not an edit; `Ég hef stytt …`/`Ég stytti …` detected; `ég mun stytta …`/`við ættum að stytta …` not completed claims | **VERIFIED** (R-2/R-3 contract 31/31) |
+
+## 17.14 Backup / restore (scratch copy only) and production DB integrity
+
+`GNN_DRILL_DB=<copy> cargo test --manifest-path src-tauri/Cargo.toml backup:: -- --ignored
+--test-threads=1` against a **COPY** of the production DB (never the original):
+
+| Drill | Result |
+|---|---|
+| `backup::restore_drill::a_real_database_survives_export_and_restore` | PASS |
+| `backup::restore_drill::a_restore_into_an_older_schema_migrates_first` | PASS |
+| `backup::restore_drill::an_exported_backup_file_restores_completely` | PASS |
+| `backup::restore_drill::the_apps_own_export_writes_a_file_that_restores_completely` | PASS |
+
+**4 passed / 0 failed.** The real-database arm: source 79 tables → exported 74 tables /
+**7,527 rows** → restored **0 rejected**, round trip clean. **The artifact chain is now PROVEN**:
+all 8 artifacts (12 revisions) verified *content, pointer, manifest, labels and hashes identical*
+— this overturns the previous M-3 note (the live DB holds 8 artifacts, not zero). The scratch
+copy was deleted; its own hash was unchanged by the read-only drill.
+
+Production DB (`%APPDATA%\com.gunnar.notebook\database\gunnars.db`):
+
+| | Before | After |
+|---|---|---|
+| SHA-256 | `2D85888D218A5F07937C4F18103D692E8F0AB6D8B72787A7801E9CC7FD85A5E1` | `2D85888D218A5F07937C4F18103D692E8F0AB6D8B72787A7801E9CC7FD85A5E1` |
+| Size | 53,911,552 | 53,911,552 |
+
+**BEFORE == AFTER — production DB unchanged.** All native/live runs used isolated databases or
+copies.
+
+## 17.15 Known findings
+
+| # | Finding | Class |
+|---|---|---|
+| MF-1 | **Alternate-route only:** OpenRouter-served `google/gemini-3.1-flash-lite`, given the project-less compat turn, called `list_projects` then `create_artifact` and grounded an artifact in a real project. The configured Gemini Direct route passed K-1 with **0 artifacts**; the app used the explicit model-named project id (`artifactProjectScope`, unchanged in range). Reproduces 2/2 on the alternate route; provider-dependent, **not** a configured-route gate failure. | medium / provider-dependent |
+| MF-2 | Prior M-3 corrected: the live DB holds **8 artifacts / 12 revisions** (0 publications), so the restore drill's artifact-chain arm is **provable and PASSES** (content/pointer/manifest/labels/hashes identical). | informational (positive) |
+| MF-3 | `gunnars.db-shm` is transient — SQLite rewrites the WAL shared-memory index on any open, so it can differ while `gunnars.db` and `gunnars.db-wal` are byte-identical and the size is unchanged. | informational |
+| MF-4 | The configured cloud route intermittently fell back to the local `llamacpp` backend on two journey turns (A-create, G-rev02). Local live is available on this host. | informational |
+| MF-5 | `gunnars.db-wal` was left in place from the prior session; the main DB hash is unchanged and matches the pre-existing baseline. | informational |
+
+## 17.16 Final decision
+
+```
+STAGE 6 PHASE 8 FINAL RECERTIFICATION PASSED — READY FOR KIMI FINAL RELEASE REVIEW
+```
+
+Every release gate that the configured (release) route governs passed on runtime
+`af7a08029c801a51d5db469c9b8ef2c0ac7947d4`: deterministic suites, Rust, build, native smoke,
+atlas-e2e, the full live compat matrix, the full live Stage-6 journey, R-1 (link existing never
+created), R-2 (targeted edit applied), R-3 (shorten routed to edit; no false completion survived),
+C-site, backup/restore, and an unchanged production DB. The single new observation (**MF-1**) is
+confined to the alternate provider route and is provider-dependent; it is recorded for the
+independent review rather than downgraded. **No tag was created** — the final independent Kimi
+review follows.
