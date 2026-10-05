@@ -366,10 +366,15 @@ function removeLibraryFolders(kbIds, tag) {
 // ── fixtures ────────────────────────────────────────────────────────────────
 async function seedDisposableProject(driver) {
   const suffix = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+  // The disposable project's NAME is deliberately NEUTRAL (it does not contain
+  // the create request's topic). Stage-6 K-1A requires a genuinely ambiguous
+  // project-less request: if the fixture were named after the topic, a live
+  // model could legitimately resolve it by name via `list_projects` and the
+  // "no-project" negative would not be testing ambiguity at all.
   const P = await invoke(driver, 'project_create', {
-    data: { name: `PRÓFUN Framleiðslugólf ${suffix}`, status: 'active', description: 'Einnota prófunarverkefni fyrir sannprófun á verkáætlunum. Má eyða.' },
+    data: { name: `PRÓFUN Einnota ${suffix}`, status: 'active', description: 'Einnota prófunarverkefni. Má eyða.' },
   });
-  const kb = await invoke(driver, 'knowledgebase_create', { data: { name: `PRÓFUN Framleiðslugólf ${suffix}`, description: 'prófun' } });
+  const kb = await invoke(driver, 'knowledgebase_create', { data: { name: `PRÓFUN Einnota ${suffix}`, description: 'prófun' } });
   await invoke(driver, 'project_link_knowledge_base', { projectId: P.id, knowledgeBaseId: kb.id });
   const day = 86_400_000;
   const now = Date.now();
