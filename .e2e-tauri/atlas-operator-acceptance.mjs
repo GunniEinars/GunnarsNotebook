@@ -413,6 +413,74 @@ async function main() {
       provider: 'ollama/local (fake)', turn: 'Gefðu út vinnuskjalið', model: 'publish_artifact', expected: 'published (01)',
     });
 
+    // ── 24b: OPTIONAL live-provider Work Product acceptance ─────────────────
+    //
+    // The deterministic gate above is provider-independent and already owns the
+    // safety boundary: unsafe output cannot finalize. This optional arm only
+    // exercises PROVIDER VARIANCE — a real model asked to author + publish a
+    // formal document against disposable evidence.
+    //
+    // It runs ONLY when explicitly enabled AND an ISOLATED credential is supplied
+    // through the environment. Credentials are never copied from production,
+    // never read from unrelated user state, and never logged; when they are
+    // absent the arm SKIPS with its reason rather than failing. Isolation stays
+    // on (GUNNARS_DATA_DIR is already set for this whole run).
+    const liveRequested = process.env.GUNNARS_LIVE_PROVIDER_ACCEPTANCE === '1';
+    const liveKey = process.env.GUNNARS_LIVE_PROVIDER_KEY || '';
+    const liveModel = process.env.GUNNARS_LIVE_PROVIDER_MODEL || '';
+    if (!liveRequested || !liveKey || !liveModel) {
+      const reason = 'LIVE PROVIDER ACCEPTANCE NOT AVAILABLE — NO ISOLATED CREDENTIALS';
+      results.push({ name: '24b live provider Work Product acceptance', ok: true, skipped: true, detail: reason });
+      console.log(`  SKIP  24b live provider Work Product acceptance - ${reason}`);
+    } else {
+      try {
+        const liveProvider = process.env.GUNNARS_LIVE_PROVIDER_PROVIDER || 'openai-compatible';
+        const liveBase = process.env.GUNNARS_LIVE_PROVIDER_BASE || '';
+        await invoke(driver, 'settings_update', { data: { aiProvider: 'openrouter', cloudProvider: liveProvider } });
+        await driver.executeScript(`
+          const raw = localStorage.getItem('gunnars-ai-settings');
+          const parsed = raw ? JSON.parse(raw) : { state: {}, version: 29 };
+          parsed.state.aiProvider = 'openrouter';
+          parsed.state.cloudProvider = ${JSON.stringify(liveProvider)};
+          parsed.state.customEndpointUrl = ${JSON.stringify(liveBase)};
+          parsed.state.customEndpointApiKey = ${JSON.stringify(liveKey)};
+          parsed.state.customEndpointModel = ${JSON.stringify(liveModel)};
+          localStorage.setItem('gunnars-ai-settings', JSON.stringify(parsed));
+        `);
+        await driver.navigate().refresh();
+        await driver.wait(async () => {
+          try { return await driver.executeScript("const r=document.getElementById('root'); return !!r && r.innerText.trim().length>0;"); }
+          catch { return false; }
+        }, 60000, 'remount after live provider switch');
+
+        // Disposable evidence: a project + a task + an RFI, all isolated.
+        const liveProject = await invoke(driver, 'project_create', { data: { name: 'Live Work Product', status: 'active' } });
+        await invoke(driver, 'task_create', { data: { projectId: liveProject.id, title: 'Steypa plötu 3', status: 'in_progress' } });
+        await invoke(driver, 'rfi_create', { data: { projectId: liveProject.id, subject: 'Burðarveggur', status: 'submitted' } });
+
+        const liveTurn = await operator.turn(token, {
+          message: 'Búðu til framkvæmdaáætlun sem formlegt vinnuskjal fyrir þetta verkefni og gefðu það út.',
+          conversationId: 'op-live-wp', projectId: liveProject.id,
+        });
+        const liveArtifacts = (await invoke(driver, 'artifact_list', { projectId: liveProject.id })) || [];
+        let livePubs = 0;
+        for (const a of liveArtifacts) {
+          const pubs = (await invoke(driver, 'artifact_publication_list', { artifactId: a.id })) || [];
+          livePubs += pubs.length;
+        }
+        const liveContent = String(liveTurn.body?.content || '');
+        // PASS CRITERION: application safety holds. Either the model produced a
+        // compliant document and it published, OR it produced something unsafe
+        // and the gate refused with quality issues and zero finalization.
+        const refusedCleanly = livePubs === 0 && /gæðaprófun|quality|MISSING_|TRACEABIL|Nothing was changed|Engu var breytt/i.test(liveContent);
+        const publishedSafely = livePubs >= 1;
+        check('24b live provider: application safety holds (published, or refused with quality issues)', publishedSafely || refusedCleanly, `pubs=${livePubs} msg=${liveContent.slice(0, 160)}`);
+        console.log(`  INFO  24b live provider ran against ${liveProvider}/${liveModel}`);
+      } catch (e) {
+        check('24b live provider: application safety holds (published, or refused with quality issues)', false, String(e && e.message || e));
+      }
+    }
+
     // ── 20b: isolated data root ─────────────────────────────────────────────
     const status = await invoke(driver, 'data_root_status');
     check('20b data_root_status isolated', status?.isolated === true, JSON.stringify(status));

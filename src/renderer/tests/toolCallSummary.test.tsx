@@ -63,4 +63,24 @@ describe('ToolCallSummary', () => {
     expect(document.body.textContent ?? '').not.toContain('+');
     expect(button()).toBeNull();
   });
+
+  it('shows the result row count and keeps the full result collapsed until expanded', async () => {
+    const result =
+      'Found 3 tasks (today is 05.10.2026):\n' +
+      '- [todo] Steypa (no due date) (ID: 11111111-1111-1111-1111-111111111111)\n' +
+      '- [todo] Múra (no due date) (ID: 22222222-2222-2222-2222-222222222222)\n' +
+      '- [done] Mála (no due date) (ID: 33333333-3333-3333-3333-333333333333)';
+    await render([{ name: 'list_tasks', args: {}, resultContent: result }]);
+
+    // The count is the RESULT's row count, and the rows are not in the DOM yet.
+    expect(document.body.textContent).toContain('3');
+    expect(button()?.getAttribute('aria-expanded')).toBe('false');
+    expect(document.body.textContent).not.toContain('33333333');
+
+    await act(async () => { button()!.click(); });
+    await flush();
+    expect(button()?.getAttribute('aria-expanded')).toBe('true');
+    // Expanding reveals the COMPLETE result — the last row's canonical id too.
+    expect(document.body.textContent).toContain('33333333-3333-3333-3333-333333333333');
+  });
 });
