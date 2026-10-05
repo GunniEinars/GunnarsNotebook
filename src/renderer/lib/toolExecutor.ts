@@ -194,6 +194,7 @@ import { publishArtifact } from './artifacts/publish';
 import { validateModelReferences } from './artifacts/renderModel';
 import { stampVisualEvidence, type RecordedVisualEvidence } from './artifacts/visualEvidence';
 import { isPlaceholderArtifactReference, unwrapArtifactIdReference } from './atlasRuntime/artifactTurnChain';
+import { shouldPersistModelDate, provenanceForDateArgument } from './atlasRuntime/mutationProvenance';
 import { appLog, appWarn } from '../store/useLogStore';
 
 // Re-export for backward compatibility with existing imports
@@ -3564,6 +3565,17 @@ export class ToolExecutor {
           if (taskProjRes.kind !== 'resolved') return projectResolutionError(taskProjRes);
           taskData.projectId = taskProjRes.id;
 
+          // A model may not invent a canonical date. Keep a supplied date only
+          // when the user's OWN message carries a date expression — the model
+          // parses a date the user gave; it does not choose one (P2-2A/2B).
+          const taskMessage = context?.rawUserMessage;
+          if (taskData.dueDate && !shouldPersistModelDate(taskMessage, taskData.dueDate)) {
+            delete taskData.dueDate;
+          }
+          if (taskData.startDate && !shouldPersistModelDate(taskMessage, taskData.startDate)) {
+            delete taskData.startDate;
+          }
+
           // Normalize dates (using AI if needed)
           if (taskData.dueDate) taskData.dueDate = await parseNaturalLanguageDate(taskData.dueDate);
           if (taskData.startDate)
@@ -3960,6 +3972,20 @@ export class ToolExecutor {
             eventData.description = existing
               ? `${existing}\n\nAGENDA\n${String(agenda).trim()}`
               : `AGENDA\n${String(agenda).trim()}`;
+          }
+
+          // A model may not invent the date of a scheduled meeting (P2-2A/2B). A
+          // date supplied on a user turn that names no date is the model's
+          // choice, not the user's — ask instead of booking it.
+          if (
+            eventData.startDate &&
+            provenanceForDateArgument(context?.rawUserMessage, eventData.startDate) === 'MODEL_INFERRED'
+          ) {
+            return {
+              content:
+                'I need the date for that meeting before I can schedule it — tell me the day (e.g. "næsta mánudag" or "12. október") and I will book it.',
+              metadata: { notApplied: true },
+            };
           }
 
           // If startDate contains a time component (like "2026-03-30T16:00:00"), extract it to startTime
@@ -7483,6 +7509,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           );
           if (delProjRes.kind !== 'resolved') return projectResolutionError(delProjRes);
           const delProjectId = delProjRes.id;
+          // Deliverable dates the user did not give are not the model's to invent.
+          const delMsg = context?.rawUserMessage;
+          const plannedStartKept = da.plannedStart && shouldPersistModelDate(delMsg, da.plannedStart);
+          const plannedDueKept = da.plannedDue && shouldPersistModelDate(delMsg, da.plannedDue);
           const created = await tauriAdapter.invoke<any>('deliverable_create', {
             projectId: delProjectId,
             title: da.title,
@@ -7492,8 +7522,8 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             description: da.description || '',
             division: da.division || '',
             phase: da.phase || '',
-            plannedStart: da.plannedStart ? normalizeDate(da.plannedStart, false) : undefined,
-            plannedDue: da.plannedDue ? normalizeDate(da.plannedDue) : undefined,
+            plannedStart: plannedStartKept ? normalizeDate(da.plannedStart, false) : undefined,
+            plannedDue: plannedDueKept ? normalizeDate(da.plannedDue) : undefined,
           });
           if (!created) return { content: 'Error: could not create the deliverable.', metadata: { isError: true } };
           emitDataChanged({ type: 'deliverable', action: 'create', id: created.id, projectId: delProjectId });
@@ -7843,11 +7873,14 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const rfiProjRes = await resolveTargetProject(toolCall.args, context);
           if (rfiProjRes.kind !== 'resolved') return projectResolutionError(rfiProjRes);
           const resolvedRfiProjectId = rfiProjRes.id;
+          // The ÍST 35 response deadline is a contractual date; the model may
+          // not invent one (P2-2A/2B).
+          const rfiDueKept = responseDue && shouldPersistModelDate(context?.rawUserMessage, responseDue);
           const rfi = await tauriAdapter.invoke<any>('rfi:create', {
             rfiNo: rfiNo || '', subject, question: question || '',
             specRef: specRef || '', raisedBy: raisedBy || '', sentTo: rfiSentTo || '',
             dateRaised: Date.now(),
-            responseDue: responseDue ? new Date(responseDue).getTime() : null,
+            responseDue: rfiDueKept ? new Date(responseDue).getTime() : null,
             status: 'draft', priority: rfiPriority || 'medium',
             costImpact: costImpact || false, costNote: '', projectId: resolvedRfiProjectId,
           });
@@ -9745,11 +9778,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const cmProjRes = await resolveTargetProject(toolCall.args, context);
           if (cmProjRes.kind !== 'resolved') return projectResolutionError(cmProjRes);
           const resolvedCmProjId = cmProjRes.id;
+          // A gate date the user did not give is not the model's to invent (P2-2B).
+          const cmDateKept = cmDate && shouldPersistModelDate(context?.rawUserMessage, cmDate);
           const gate = await ipc.coordination.milestone.create({
             projectId: resolvedCmProjId,
             name: cmName,
             sequence: cmSeq != null ? Number(cmSeq) : 0,
-            targetDate: cmDate ? new Date(cmDate).getTime() : null,
+            targetDate: cmDateKept ? new Date(cmDate).getTime() : null,
             status: cmStatus || 'upcoming',
           });
           if (gate) emitDataChanged({ type: 'coordination', action: 'create', id: gate.id, projectId: resolvedCmProjId });
@@ -9765,13 +9800,14 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const ciProjRes = await resolveTargetProject(toolCall.args, context);
           if (ciProjRes.kind !== 'resolved') return projectResolutionError(ciProjRes);
           const resolvedCiProjId = ciProjRes.id;
+          const ciNeededKept = ciNeeded && shouldPersistModelDate(context?.rawUserMessage, ciNeeded);
           const iface = await ipc.coordination.interface.create({
             projectId: resolvedCiProjId,
             providerLabel, consumerLabel, title: ciTitle,
             milestoneId: ciMsId || null,
             status: ciStatus || 'not_started',
             criticality: ciCrit != null ? Number(ciCrit) : 3,
-            neededBy: ciNeeded ? new Date(ciNeeded).getTime() : null,
+            neededBy: ciNeededKept ? new Date(ciNeeded).getTime() : null,
             owner: ciOwner || '', notes: ciNotes || '',
           });
           if (iface) {
