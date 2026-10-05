@@ -4630,6 +4630,7 @@ User's original request: "${message}"`;
               query: cleanInput,
               maxResults: policy.mode === 'local' ? 1 : 2,
               maxChars: policy.ragBudgetChars,
+              projectId,
             });
             if (ragResult.success && ragResult.context?.contextText) {
               chatSystemPrompt += `\n\n## Relevant Documents\n${ragResult.context.contextText}`;
@@ -4712,6 +4713,7 @@ User's original request: "${message}"`;
               query: cleanInput,
               maxResults: ollamaPolicy.mode === 'local' ? 1 : 2,
               maxChars: ollamaPolicy.ragBudgetChars,
+              projectId,
             });
             if (ragResult.success && ragResult.context?.contextText) {
               chatSystemPrompt += `\n\n## Relevant Documents\n${ragResult.context.contextText}`;

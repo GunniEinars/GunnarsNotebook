@@ -35,7 +35,12 @@ const MEETING_PREP_PROMPT =
 import { agentController } from '../../lib/agentController';
 import { executeWithReasoningLoop } from '../../lib/reasoningLoop';
 import { getHelpByKeyword } from '../../lib/appHelp';
-import { digestService } from '../../lib/digestService';
+import {
+  classifyProjectDocument,
+  isTrustedGeneratedProjectDoc,
+  type GeneratedDocLineage,
+} from '../../lib/evidence/generatedProjectDocs';
+import { renderSemanticTokens } from '../../lib/evidence/vocabulary';
 import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import { ollamaService } from '../../lib/ollamaService';
 import { useNotebookResultStore } from '../../store/useNotebookResultStore';
@@ -64,6 +69,29 @@ import {
   renderAttachedImagesForPrompt,
   type ResolvedVisionImage,
 } from '../../lib/visionInput';
+
+/**
+ * STAGE 6 (Phase 6) — the header a selected document gets in the model prompt.
+ *
+ * A trusted generated document (Digest / PROJECT_STATE) is CLASSIFIED BEFORE
+ * rendering: it carries the Stage-5 semantic tokens plus `[model-generated]`, so
+ * the model can never mistake a projection for project evidence. Any other
+ * document keeps its plain `[DOCUMENT: name]` header unchanged.
+ */
+function renderClassifiedDocHeader(
+  doc: KnowledgeBaseDocument,
+  lineage: GeneratedDocLineage
+): string {
+  const classification = classifyProjectDocument(doc, lineage);
+  if (!classification.modelGenerated) return `[DOCUMENT: ${doc.name}]`;
+  const semantics = renderSemanticTokens({
+    sourceClass: classification.sourceClass,
+    epistemic: classification.epistemic,
+    evidenceBasis: classification.evidenceBasis,
+    currentness: classification.currentness,
+  });
+  return `[DOCUMENT: ${doc.name}]${semantics}[model-generated]`;
+}
 
 interface EnhancedChatPanelProps {
   knowledgeBaseId?: string;
@@ -635,6 +663,21 @@ export function EnhancedChatPanel({
     };
 
     const synthesis = isSynthesisQuery(_query);
+    // STAGE 6 (Phase 6): lineage for read-time currentness of a generated doc,
+    // built from the notebook's canonical source documents. Generated docs are
+    // excluded — a digest never counts itself as its own source.
+    const lineage: GeneratedDocLineage = {
+      sources: documents
+        .filter((d) => !isTrustedGeneratedProjectDoc(d))
+        .map((d) => {
+          const meta = (d.metadata ?? {}) as Record<string, unknown>;
+          return {
+            id: String(d.id),
+            revision: typeof meta.revision === 'string' ? meta.revision : null,
+            updatedAt: Number(d.updatedAt ?? 0) || null,
+          };
+        }),
+    };
     const parts: string[] = [];
     for (const doc of validDocs) {
       let raw = (doc.content || '').trim();
@@ -671,7 +714,7 @@ export function EnhancedChatPanel({
             ? raw.substring(0, PER_DOC_CHARS) + '\n...[content truncated — document continues]'
             : raw;
       }
-      parts.push(`[DOCUMENT: ${doc.name}]\n${excerpt}`);
+      parts.push(`${renderClassifiedDocHeader(doc, lineage)}\n${excerpt}`);
     }
     if (parts.length === 0) {
       return 'Documents are present but content could not be extracted (PDFs may need more time to process).';
@@ -1221,13 +1264,13 @@ User question: ${query.trim()}
 Produce a thorough, source-grounded analysis, then call show_result with the complete Markdown output.`;
           }
         } else {
-          // No documents selected — check for app help, then try RAG → PROJECT_STATE memory injection
+          // No documents selected — check for app help, then RAG-augmented context.
           const helpTopic = getHelpByKeyword(query.trim());
           if (helpTopic) {
             setThinkingStep(t('notebook:chatLookingUpAppHelp'));
             enhancedPrompt = `[APP HELP - reference for this answer]\n${helpTopic.title}\n${helpTopic.content}\n\nSteps: ${helpTopic.steps?.join(' | ') || 'N/A'}\n\nQuestion: ${query.trim()}`;
           } else {
-            // RAG-augmented context: try semantic search first, fall back to project state
+            // RAG-augmented context from the SCOPED knowledge base only.
             let ragContext = '';
             try {
               if (ragService.isRAGEnabled() || knowledgeBaseId) {
@@ -1250,13 +1293,13 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
             if (ragContext) {
               enhancedPrompt = `[RETRIEVED CONTEXT — relevant passages from your knowledge bases]\n${ragContext}\n\n---\n\nBased on the above context (if relevant) and your general knowledge, answer:\n\n${query.trim()}`;
             } else {
-              // Inject PROJECT_STATE as project memory when available — gives AI persistent context
-              const projectState = digestService.getProjectStateContent(documents);
-              if (projectState) {
-                enhancedPrompt = `[PROJECT MEMORY — auto-injected, do not reference as a "document"]\n${projectState}\n\n---\n\n${query.trim()}`;
-              } else {
-                enhancedPrompt = query.trim();
-              }
+              // STAGE 6 (Phase 6): NO raw ambient PROJECT_STATE injection. A
+              // generated PROJECT_STATE / Digest document is MODEL NARRATIVE; it
+              // is never spliced into the prompt merely because it exists in the
+              // notebook. It may only reach a model through a classified,
+              // explicitly-scoped retrieval path (a selected document or an
+              // explicitly scoped KB query).
+              enhancedPrompt = query.trim();
             }
           }
         }
@@ -1996,14 +2039,6 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
               >
                 <Loader2 className="h-2.5 w-2.5 animate-spin" />
                 {t('notebook:chatFastMode')}
-              </Badge>
-            )}
-            {selectedDocuments.length === 0 && digestService.getProjectStateContent(documents) && (
-              <Badge
-                variant="outline"
-                className="text-xs text-violet-600 border-violet-300 flex items-center gap-1"
-              >
-                {t('notebook:chatProjectMemoryActive')}
               </Badge>
             )}
             {selectedDocuments.length > 0 && (

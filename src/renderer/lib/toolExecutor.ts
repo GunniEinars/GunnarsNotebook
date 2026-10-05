@@ -3691,10 +3691,13 @@ export class ToolExecutor {
               maxResults: 20,
             });
           } else {
-            // General search across all documents
+            // General search across the CURRENT PROJECT's documents only. Stage 6
+            // (Phase 6): with no project in execution context this is no longer a
+            // cross-project search — the scope resolver fails closed.
             ragResult = await ragService.query({
               query: userQuery,
               maxResults: 15,
+              projectId: context?.projectId || undefined,
             });
           }
 
@@ -6319,6 +6322,7 @@ export class ToolExecutor {
           const searchResult = await ragService.query({
             query: ragQuery,
             maxResults: 5,
+            projectId: projectId || undefined,
           });
           if (searchResult.success && searchResult.context) {
             ragContext = `\nRelevant Documents:\n${searchResult.context.contextText}\n`;
@@ -6428,6 +6432,7 @@ Generate the intelligence report.`;
           const searchResult = await ragService.query({
             query,
             maxResults: 5, // Increased from 3
+            projectId,
           });
           if (searchResult.success && searchResult.context) {
             ragContext = `\nRelevant Documents:\n${searchResult.context.contextText}\n`;

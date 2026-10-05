@@ -5,9 +5,13 @@
  * Orchestrates backend (SQLite chunk_embeddings) and frontend (in-memory vectorStore) search.
  *
  * SEARCH PRIORITY (Phase 6A):
- *   1. Backend semantic search (chunk_embeddings via IPC) — when kbIds are available
- *   2. Auto-detect kbIds from project context (linked knowledge bases) when none provided
- *   3. Frontend vector store as fallback for offline/edge cases
+ *   0. Resolve the allowed KNOWLEDGE-BASE SCOPE structurally (Stage 6 / kbScope.ts)
+ *   1. Backend semantic search (chunk_embeddings via IPC) — for the resolved scope
+ *   2. Frontend vector store as a fallback — only for an explicitly scoped query
+ *
+ * Stage 6 adds the scope step in front of everything: a foreign project's
+ * knowledge base is never a candidate, because it is never in the resolved
+ * scope. See `kbScope.ts`.
  *
  * Backend is the single source of truth for semantic search because:
  *   - It persists across app restarts (no re-indexing needed)
@@ -20,6 +24,7 @@ import { documentIndexer, IndexedDocument } from './documentIndexer';
 import { tokenManager } from './tokenManager';
 import { ollamaService } from './ollamaService';
 import { tauriAdapter } from './tauriAdapter';
+import { resolveKbScope } from './kbScope';
 
 export interface RAGConfig {
   topK: number;
@@ -44,6 +49,13 @@ export interface RAGQuery {
   /** Cross-reference mode: returns chunks from ALL docs in project-linked KBs, not just one.
    *  Used by multiDocSynthesisService for cross-document analysis. */
   crossReference?: boolean;
+  /**
+   * STAGE 6 (Phase 6) — an EXPLICIT contract signal that the global/reference
+   * library may be searched. Absent (or false) is the default: a missing
+   * `projectId` NEVER implies global scope. Only a caller that genuinely wants
+   * cross-project reference material sets this.
+   */
+  allowGlobalReference?: boolean;
 }
 
 export interface RAGContext {
@@ -178,10 +190,22 @@ export class RAGService {
     const query = typeof queryOrOptions === 'string' ? { query: queryOrOptions } : queryOrOptions;
 
     try {
-      // ── Step 1: Resolve kbIds — auto-detect from project context if missing ──
-      let kbIds = query.kbIds || [];
-      if (kbIds.length === 0) {
-        kbIds = await this.autoDetectKbIds(query.projectId);
+      // ── Step 1: RESOLVE SCOPE STRUCTURALLY — before any retrieval/ranking ──
+      // No project + no explicit selection + no explicit global intent = no
+      // candidates at all. There is deliberately no "search everything" fallback.
+      const scope = await resolveKbScope({
+        projectId: query.projectId,
+        kbIds: query.kbIds,
+        allowGlobalReference: query.allowGlobalReference === true,
+      });
+      const kbIds = scope.kbIds;
+
+      if (scope.kind === 'none') {
+        return {
+          success: false,
+          context: null,
+          error: 'No scoped knowledge base available for this query',
+        };
       }
 
       const stats = documentIndexer.getStats();
@@ -230,9 +254,16 @@ export class RAGService {
       }
 
       // ── Step 3: FRONTEND FALLBACK — supplement only if backend returned insufficient results ──
-      // Run local search if: (a) no kbIds available, or (b) backend returned fewer than topK/2 results
+      // The in-memory vector store is a FLAT, shared index: an entry carries a
+      // source label but no project identity, so it cannot be structurally
+      // restricted to a project. It is therefore used ONLY for an explicitly
+      // scoped query — an explicit source selection (`sources`) or an explicit
+      // global/reference scope. Under a project scope with no explicit sources it
+      // is skipped, so an unscoped local chunk can never enter a project result.
+      const frontendScoped =
+        (query.sources?.length ?? 0) > 0 || scope.kind === 'explicit_global_reference';
       const backendInsufficient = results.length < Math.ceil(topK / 2);
-      if (hasLocalDocs && (!hasKbIds || backendInsufficient)) {
+      if (hasLocalDocs && frontendScoped && (!hasKbIds || backendInsufficient)) {
         try {
           const embedding = await this.generateQueryEmbedding(query.query);
           const localResults = await this.search(embedding, query);
@@ -293,45 +324,11 @@ export class RAGService {
     }
   }
 
-  /**
-   * Auto-detect knowledge base IDs from project context.
-   * When the user doesn't specify kbIds, we check the project's linked knowledge bases.
-   * This makes RAG "just work" without the caller needing to pass kbIds explicitly.
-   */
-  private async autoDetectKbIds(projectId?: string): Promise<string[]> {
-    const kbIds: string[] = [];
-
-    try {
-      // If a projectId is provided, get its linked knowledge bases
-      if (projectId) {
-        const linkedKbs = await tauriAdapter.invoke<any[]>(
-          'project:getLinkedKnowledgeBases',
-          projectId
-        );
-        if (linkedKbs && linkedKbs.length > 0) {
-          linkedKbs.forEach((kb: any) => {
-            if (kb.id && !kbIds.includes(kb.id)) kbIds.push(kb.id);
-          });
-          console.log(`[RAGService] Auto-detected ${kbIds.length} KBs from project ${projectId}`);
-          return kbIds;
-        }
-      }
-
-      // Fallback: get ALL knowledge bases — user may not have a project context
-      const allKbs = await tauriAdapter.invoke<any[]>('knowledgebase:list', undefined);
-      if (allKbs && allKbs.length > 0) {
-        allKbs.forEach((kb: any) => {
-          if (kb.id && !kbIds.includes(kb.id)) kbIds.push(kb.id);
-        });
-        console.log(`[RAGService] Auto-detected ${kbIds.length} KBs from all knowledge bases`);
-      }
-    } catch (e) {
-      console.warn('[RAGService] Auto-detect kbIds failed:', e);
-    }
-
-    return kbIds;
-  }
-
+  // NOTE (Stage 6, Phase 6): the previous `autoDetectKbIds` fell back to
+  // `knowledgebase:list` (EVERY knowledge base) whenever the caller had no
+  // project, which is the implicit cross-project search this phase removes.
+  // Scope resolution now lives in `kbScope.ts` and fails CLOSED: no project +
+  // no explicit selection = no candidates.
   private async backendSemanticSearch(
     kbId: string,
     query: string,

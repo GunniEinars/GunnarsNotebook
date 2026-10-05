@@ -32,7 +32,13 @@ import { isOpenDeliverable, isOverdueDeliverable } from '../registerStatus';
 import { isOpenLoop } from '../assistant/openLoops';
 import { encodeEvidenceValue } from './serialize';
 import { profileOf } from './profiles';
-import { classifyAttachmentModality, classifyDocument } from './documentClass';
+import { classifyAttachmentModality } from './documentClass';
+import {
+  classifyProjectDocument,
+  isTrustedGeneratedProjectDoc,
+  type GeneratedDocLineage,
+  type GeneratedDocSourceDoc,
+} from './generatedProjectDocs';
 import { extractUserConfirmation } from './userConfirmation';
 import type { AttachmentMaterial } from '../attachments/types';
 import type {
@@ -770,6 +776,23 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
         const haystack = `${input.requestText} ${anchorText}`.trim();
         const matcher = haystack ? buildTextMatcher(haystack) : null;
         const requestCodes = referenceCodesIn(haystack);
+        // STAGE 6 (Phase 6): read-time currentness for a generated Digest /
+        // PROJECT_STATE needs the canonical SOURCE documents of this knowledge
+        // base. Generated docs are excluded — a digest never counts itself as its
+        // own source. No IPC: the full list is already here.
+        const lineage: GeneratedDocLineage = {
+          sources: docs
+            .filter((d) => !isTrustedGeneratedProjectDoc(d))
+            .map((d): GeneratedDocSourceDoc => {
+              const meta = (d.metadata ?? {}) as Record<string, unknown>;
+              const revision = typeof meta.revision === 'string' ? meta.revision : null;
+              return {
+                id: String(d.id ?? ''),
+                revision,
+                updatedAt: Number(d.updatedAt ?? 0) || null,
+              };
+            }),
+        };
         let nameOnly = 0;
         for (const doc of docs.slice(0, COLLECT_CAPS.documents)) {
           // Same second lock, on the notebook side: a document of another
@@ -818,7 +841,7 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
           // never cite its own prior publication as supporting evidence. The
           // guard is on the artifact identity, not the title, so it cannot be
           // defeated by a rename.
-          const classification = classifyDocument(doc);
+          const classification = classifyProjectDocument(doc, lineage);
           if (input.excludeArtifactId && classification.artifactId === input.excludeArtifactId) continue;
           candidates.push({
             id: String(doc.id),

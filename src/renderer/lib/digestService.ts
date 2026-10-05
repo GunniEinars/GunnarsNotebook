@@ -20,6 +20,7 @@ import type { KnowledgeBaseDocument } from '@/shared/types';
 import { tauriAdapter } from './tauriAdapter';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { formatDate } from './dateFormat';
+import { computeSourceFingerprint, type GeneratedDocSourceDoc } from './evidence/generatedProjectDocs';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -167,6 +168,24 @@ ${actions}
 
 ## Risks
 ${risks}`.trim();
+}
+
+// ── Source lineage ────────────────────────────────────────────────────────────
+
+/**
+ * STAGE 6 (Phase 6) — the trusted lineage token a source document exposes. The
+ * fingerprint is a CHANGE detector for read-time currentness, never a timestamp
+ * ranking: NEWEST != CURRENT.
+ */
+function sourceRevisionToken(doc: KnowledgeBaseDocument): GeneratedDocSourceDoc {
+  const meta = (doc.metadata ?? {}) as Record<string, unknown>;
+  const revision =
+    typeof meta.revision === 'string' && meta.revision.trim() ? meta.revision.trim() : null;
+  return {
+    id: String(doc.id),
+    revision,
+    updatedAt: Number(doc.updatedAt ?? 0) || null,
+  };
 }
 
 // ── DigestService ─────────────────────────────────────────────────────────────
@@ -319,6 +338,12 @@ class DigestService {
     const dateStr = formatDate(Date.now());
     const titleStr = options.title || `${kbName} Digest — ${dateStr}`;
 
+    // Stage 6: record trusted source lineage so read-time currentness can be
+    // derived later — never a timestamp, an actual fingerprint of the sources.
+    const digestFingerprint = computeSourceFingerprint(
+      docs.filter((d) => docIds.includes(String(d.id))).map(sourceRevisionToken)
+    );
+
     const savedDoc = await tauriAdapter.invoke('knowledgebase:addDocument', {
       data: {
         knowledgeBaseId: kbId,
@@ -328,6 +353,7 @@ class DigestService {
         metadata: {
           isDigest: true,
           sourceDocIds: docIds,
+          sourceFingerprint: digestFingerprint,
           sourceCount: docTexts.length,
           generatedAt: Date.now(),
         },
@@ -338,7 +364,7 @@ class DigestService {
     onProgress?.('Updating project memory...', 93);
     let projectStateUpdated = false;
     try {
-      await this.updateProjectState(kbId, kbName, fullContent, docTexts.length, docs);
+      await this.updateProjectState(kbId, kbName, fullContent, docTexts.length, docs, docIds, digestFingerprint);
       projectStateUpdated = true;
     } catch (e) {
       console.warn('[DigestService] PROJECT_STATE update failed (non-fatal):', e);
@@ -354,7 +380,9 @@ class DigestService {
     kbName: string,
     digestContent: string,
     sourceCount: number,
-    existingDocs: KnowledgeBaseDocument[]
+    existingDocs: KnowledgeBaseDocument[],
+    sourceDocIds: string[] = [],
+    sourceFingerprint: string = ''
   ): Promise<void> {
     const isProjectState = (d: KnowledgeBaseDocument) =>
       !!(d.metadata as any)?.isProjectState || d.type === 'project_state';
@@ -362,12 +390,21 @@ class DigestService {
     const existing = existingDocs.find(isProjectState);
     const stateContent = buildProjectStateContent(kbName, digestContent, sourceCount, existing?.content);
 
+    // Stage 6: PROJECT_STATE is derived from the SAME digest, so it carries the
+    // digest's trusted lineage (source ids + fingerprint) rather than dropping
+    // it. This is the provenance read-time currentness needs; it is NOT a new
+    // store and NOT speculative.
+    const lineageMetadata = {
+      sourceDocIds,
+      sourceFingerprint,
+    };
+
     if (existing) {
       await tauriAdapter.invoke('knowledgebase:updateDocument', {
         id: existing.id,
         data: {
           content: stateContent,
-          metadata: { isProjectState: true, lastUpdated: Date.now() },
+          metadata: { isProjectState: true, lastUpdated: Date.now(), ...lineageMetadata },
         },
       });
     } else {
@@ -377,7 +414,7 @@ class DigestService {
           name: 'Project State',
           content: stateContent,
           type: 'project_state',
-          metadata: { isProjectState: true, lastUpdated: Date.now() },
+          metadata: { isProjectState: true, lastUpdated: Date.now(), ...lineageMetadata },
         },
       });
     }
@@ -414,7 +451,15 @@ class DigestService {
     });
   }
 
-  /** Extract PROJECT_STATE content from docs list (for chat context injection) */
+  /**
+   * Raw PROJECT_STATE text extractor (first 1200 chars), UNCLASSIFIED.
+   *
+   * STAGE 6 (Phase 6): this is NOT a prompt-injection helper. Raw PROJECT_STATE
+   * must never be injected as ambient context — it is model narrative, and only
+   * reaches a model through a classified, explicitly-scoped retrieval path. If a
+   * caller needs the text, it MUST classify it first (see
+   * `evidence/generatedProjectDocs.ts`) and label it model-generated.
+   */
   getProjectStateContent(docs: KnowledgeBaseDocument[]): string | null {
     const isProjectState = (d: KnowledgeBaseDocument) =>
       !!(d.metadata as any)?.isProjectState || d.type === 'project_state';
