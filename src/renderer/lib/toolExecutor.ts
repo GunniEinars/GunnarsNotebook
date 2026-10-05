@@ -194,7 +194,7 @@ import { publishArtifact } from './artifacts/publish';
 import { validateModelReferences } from './artifacts/renderModel';
 import { stampVisualEvidence, type RecordedVisualEvidence } from './artifacts/visualEvidence';
 import { isPlaceholderArtifactReference, unwrapArtifactIdReference } from './atlasRuntime/artifactTurnChain';
-import { shouldPersistModelDate, provenanceForDateArgument } from './atlasRuntime/mutationProvenance';
+import { shouldPersistModelDate, provenanceForDateArgument, shouldPersistMutationField, type MutationFieldKind } from './atlasRuntime/mutationProvenance';
 import { appLog, appWarn } from '../store/useLogStore';
 
 // Re-export for backward compatibility with existing imports
@@ -240,6 +240,42 @@ export function emitDataChanged(detail: DataChangedDetail, change?: DataChangedC
       if (event) console.log('[ToolExecutor] Semantic event:', event.type, event.eventId);
     }
   }
+}
+
+/**
+ * P2-2A/2B generalized — drop any canonical field the model supplied that the
+ * user's own words never supported (see `atlasRuntime/mutationProvenance`).
+ *
+ * Prose (`text`) is never dropped — it is content the user asked for. An
+ * off-chat write (autonomous loop, watchers, Telegram, import) carries no user
+ * message and is `DERIVED_FROM_CANONICAL_STATE`, so it is kept. Pass
+ * `applicationDefaults` on CREATE paths only: on UPDATE a default value is
+ * still a change the user did not ask for.
+ *
+ * Returns the names of the fields dropped, so a caller can explain itself.
+ */
+export function dropModelInferredFields(
+  payload: Record<string, unknown>,
+  fields: Record<string, MutationFieldKind>,
+  message: string | undefined,
+  applicationDefaults?: Record<string, readonly string[]>
+): string[] {
+  const dropped: string[] = [];
+  for (const [key, kind] of Object.entries(fields)) {
+    if (payload[key] === undefined) continue;
+    const defaults = applicationDefaults?.[key];
+    const keep = shouldPersistMutationField({
+      kind,
+      message,
+      value: payload[key],
+      ...(defaults ? { applicationDefaults: defaults } : {}),
+    });
+    if (!keep) {
+      delete payload[key];
+      dropped.push(key);
+    }
+  }
+  return dropped;
 }
 
 /**
@@ -3576,6 +3612,17 @@ export class ToolExecutor {
             delete taskData.startDate;
           }
 
+          // P2-2A/2B — the same rule for non-date canonical fields on CREATE.
+          // A supplied status/priority equal to the register's own default is
+          // owned by the application and kept; any other invented value, or an
+          // invented owner, is dropped so the register default applies.
+          dropModelInferredFields(
+            taskData,
+            { assignee: 'person', status: 'status', priority: 'priority' },
+            taskMessage,
+            { status: ['todo'], priority: ['medium'] }
+          );
+
           // Normalize dates (using AI if needed)
           if (taskData.dueDate) taskData.dueDate = await parseNaturalLanguageDate(taskData.dueDate);
           if (taskData.startDate)
@@ -4350,6 +4397,25 @@ export class ToolExecutor {
             titleBeforeWrite = (target.entity as any).title;
             console.log(
               `[ToolExecutor] update_task → "${(target.entity as any).title}" (${taskId}) via ${target.matchedOn}`
+            );
+          }
+
+          // P2-2A/2B (1B) — a model may not silently change a canonical field
+          // the user never named on an UPDATE turn. Dates, owner, status and
+          // priority are dropped when the user's own words do not support them,
+          // BEFORE any normalization, so a later default cannot resurrect them.
+          const taskUpdMsg = context?.rawUserMessage;
+          if (taskUpdMsg) {
+            dropModelInferredFields(
+              taskData,
+              {
+                dueDate: 'date',
+                startDate: 'date',
+                assignee: 'person',
+                status: 'status',
+                priority: 'priority',
+              },
+              taskUpdMsg
             );
           }
 
@@ -7513,12 +7579,21 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const delMsg = context?.rawUserMessage;
           const plannedStartKept = da.plannedStart && shouldPersistModelDate(delMsg, da.plannedStart);
           const plannedDueKept = da.plannedDue && shouldPersistModelDate(delMsg, da.plannedDue);
+          // P2-2A/2B — an invented status/priority is dropped; the register's
+          // own documented defaults apply.
+          const delCreateFields: Record<string, unknown> = { status: da.status, priority: da.priority };
+          dropModelInferredFields(
+            delCreateFields,
+            { status: 'status', priority: 'priority' },
+            delMsg,
+            { status: ['planned'], priority: ['medium'] }
+          );
           const created = await tauriAdapter.invoke<any>('deliverable_create', {
             projectId: delProjectId,
             title: da.title,
             type: da.type || 'other',
-            status: da.status || 'planned',
-            priority: da.priority || 'medium',
+            status: (delCreateFields.status as string) || 'planned',
+            priority: (delCreateFields.priority as string) || 'medium',
             description: da.description || '',
             division: da.division || '',
             phase: da.phase || '',
@@ -7560,6 +7635,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (ua.notes !== undefined) patch.notes = ua.notes;
           if (ua.plannedDue) patch.plannedDue = normalizeDate(ua.plannedDue);
           if (ua.plannedStart) patch.plannedStart = normalizeDate(ua.plannedStart, false);
+          // P2-2A/2B (1B) — an UPDATE the user did not ask to re-status,
+          // re-prioritise or re-date must not persist a model-invented value.
+          dropModelInferredFields(
+            patch,
+            { status: 'status', priority: 'priority', plannedDue: 'date', plannedStart: 'date' },
+            context?.rawUserMessage
+          );
           if (Object.keys(patch).length === 0)
             return { content: 'Nothing to change on that deliverable. Nothing was changed.', metadata: { notApplied: true } };
           const written = await tauriAdapter.invoke<any>('deliverable_update', { id: target.id, data: patch });
@@ -7726,6 +7808,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (ua.status !== undefined) patch.status = ua.status;
           if (ua.sequence !== undefined) patch.sequence = Number(ua.sequence);
           if (ua.targetDate) patch.targetDate = normalizeDate(ua.targetDate);
+          // P2-2A/2B (1B) — status and a gate date the user never named are not
+          // the model's to change on an update.
+          dropModelInferredFields(
+            patch,
+            { status: 'status', targetDate: 'date' },
+            context?.rawUserMessage
+          );
           if (Object.keys(patch).length === 0)
             return { content: 'Nothing to change on that gate. Nothing was changed.', metadata: { notApplied: true } };
           const written = await ipc.coordination.milestone.update(target.id, patch);
@@ -7876,12 +7965,27 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // The ÍST 35 response deadline is a contractual date; the model may
           // not invent one (P2-2A/2B).
           const rfiDueKept = responseDue && shouldPersistModelDate(context?.rawUserMessage, responseDue);
+          // P2-2A/2B — the same rule for the RFI's people and priority. An
+          // invented recipient or priority is dropped rather than stored as if
+          // the user had supplied it; the register's own `medium` default applies.
+          const rfiPersonFields: Record<string, unknown> = { raisedBy, sentTo: rfiSentTo };
+          dropModelInferredFields(rfiPersonFields, { raisedBy: 'person', sentTo: 'person' }, context?.rawUserMessage);
+          const rfiPriorityKept =
+            rfiPriority &&
+            shouldPersistMutationField({
+              kind: 'priority',
+              message: context?.rawUserMessage,
+              value: rfiPriority,
+              applicationDefaults: ['medium'],
+            })
+              ? rfiPriority
+              : 'medium';
           const rfi = await tauriAdapter.invoke<any>('rfi:create', {
             rfiNo: rfiNo || '', subject, question: question || '',
-            specRef: specRef || '', raisedBy: raisedBy || '', sentTo: rfiSentTo || '',
+            specRef: specRef || '', raisedBy: rfiPersonFields.raisedBy || '', sentTo: rfiPersonFields.sentTo || '',
             dateRaised: Date.now(),
             responseDue: rfiDueKept ? new Date(responseDue).getTime() : null,
-            status: 'draft', priority: rfiPriority || 'medium',
+            status: 'draft', priority: rfiPriorityKept,
             costImpact: costImpact || false, costNote: '', projectId: resolvedRfiProjectId,
           });
           if (rfi) {
@@ -7955,6 +8059,14 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             }
             updates.priority = resolvedPriority;
           }
+          // P2-2A/2B (1B) — an UPDATE the user did not ask to date, re-prioritise
+          // or re-status must not persist a value the model invented. Response
+          // text is content the user asked for and is never dropped.
+          dropModelInferredFields(
+            updates,
+            { status: 'status', priority: 'priority', responseDue: 'date' },
+            context?.rawUserMessage
+          );
           // An update that changes nothing is not an action — same rule as
           // update_task. The resolved row is already in hand, so this costs
           // nothing and stops a pointless write, a spurious data-changed event
@@ -8084,6 +8196,14 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (coUpdRest.notes) updates.notes = coUpdRest.notes;
           if (coUpdRest.linkedRfiId !== undefined) updates.linkedRfiId = coUpdRest.linkedRfiId;
           if (coUpdRest.linkedTransmittalId !== undefined) updates.linkedTransmittalId = coUpdRest.linkedTransmittalId;
+          // P2-2A/2B (1B) — status, a cost the user never stated, and an approval
+          // date the user never named are all canonical values the model may not
+          // invent on an update. Notes stay (content).
+          dropModelInferredFields(
+            updates,
+            { status: 'status', costImpact: 'money', dateApproved: 'date' },
+            context?.rawUserMessage
+          );
           // An update that changes nothing is not an action — same rule as
           // update_task. The resolved row is already in hand, so this costs
           // nothing and stops a pointless write, a spurious data-changed event
@@ -8110,6 +8230,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const resolvedRiskProjId = riskProjRes.id;
           const lh = Math.min(5, Math.max(1, Number(likelihood) || 2));
           const im = Math.min(5, Math.max(1, Number(impact) || 2));
+          // P2-2A/2B — an invented risk owner or status is dropped; the
+          // register's own `open` default applies. Likelihood/impact stay model
+          // ESTIMATES (the register asks for a judgement, not a user value).
+          const riskFields: Record<string, unknown> = { owner: riskOwner, status: riskStatus };
+          dropModelInferredFields(riskFields, { owner: 'person', status: 'status' }, context?.rawUserMessage, {
+            status: ['open'],
+          });
           const risk = await tauriAdapter.invoke<any>('risk:create', {
             data: {
               projectId: resolvedRiskProjId,
@@ -8117,16 +8244,16 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               description: riskDesc || '',
               category: riskCat || 'general',
               likelihood: lh, impact: im,
-              status: riskStatus || 'open',
+              status: (riskFields.status as string) || 'open',
               mitigation: mitigation || '',
-              owner: riskOwner || '',
+              owner: (riskFields.owner as string) || '',
             },
           });
             if (risk) {
               emitDataChanged({ type: 'risk', action: 'create', id: risk.id, projectId: risk?.projectId }, { origin: 'atlas' });
               recordCreatedTo('risk', risk.id, riskTitle);
             }
-          return { content: `Created risk "${riskTitle}" (score ${lh * im}/25, status: ${riskStatus || 'open'}).` };
+          return { content: `Created risk "${riskTitle}" (score ${lh * im}/25, status: ${(riskFields.status as string) || 'open'}).` };
         }
 
         case 'update_risk': {
@@ -8164,6 +8291,9 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (rMit !== undefined) updates.mitigation = rMit;
           if (rLh !== undefined) updates.likelihood = Number(rLh);
           if (rIm !== undefined) updates.impact = Number(rIm);
+          // P2-2A/2B (1B) — an UPDATE the user did not ask to re-status must not
+          // persist a status the model invented. Mitigation is content.
+          dropModelInferredFields(updates, { status: 'status' }, context?.rawUserMessage);
           // An update that changes nothing is not an action — same rule as
           // update_task. The resolved row is already in hand, so this costs
           // nothing and stops a pointless write, a spurious data-changed event
@@ -8204,6 +8334,20 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const subProjRes = await resolveTargetProject(toolCall.args, context);
           if (subProjRes.kind !== 'resolved') return projectResolutionError(subProjRes);
           const resolvedSubProjId = subProjRes.id;
+          // P2-2A/2B — an invented status, recipient or due date on a create is
+          // dropped; the register's own `draft` default applies.
+          const subFields: Record<string, unknown> = {
+            status: subStatus,
+            submittedBy,
+            submittedTo: subTo,
+            dueDate: subDue,
+          };
+          dropModelInferredFields(
+            subFields,
+            { status: 'status', submittedBy: 'person', submittedTo: 'person', dueDate: 'date' },
+            context?.rawUserMessage,
+            { status: ['draft'] }
+          );
           const sub = await tauriAdapter.invoke<any>('submittal:create', {
             data: {
               projectId: resolvedSubProjId,
@@ -8212,10 +8356,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               submittalNumber: submittalNumber || '',
               revision: revision || 'A',
               submittalType: submittalType || 'shop_drawing',
-              status: subStatus || 'draft',
-              submittedBy: submittedBy || '',
-              submittedTo: subTo || '',
-              dueDate: subDue ? new Date(subDue).getTime() : null,
+              status: (subFields.status as string) || 'draft',
+              submittedBy: (subFields.submittedBy as string) || '',
+              submittedTo: (subFields.submittedTo as string) || '',
+              dueDate: subFields.dueDate ? new Date(subFields.dueDate as string).getTime() : null,
               reviewComments: reviewComments || '',
             },
           });
@@ -9650,6 +9794,9 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           }
           if (upSubRc !== undefined) upSubData.reviewComments = upSubRc;
           if (upSubRev !== undefined) upSubData.revision = upSubRev;
+          // P2-2A/2B (1B) — status is canonical; the model may not invent an
+          // update to it. Comments and revision are content.
+          dropModelInferredFields(upSubData, { status: 'status' }, context?.rawUserMessage);
           // An update that changes nothing is not an action — same rule as
           // update_task. The resolved row is already in hand, so this costs
           // nothing and stops a pointless write, a spurious data-changed event
@@ -9780,12 +9927,16 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const resolvedCmProjId = cmProjRes.id;
           // A gate date the user did not give is not the model's to invent (P2-2B).
           const cmDateKept = cmDate && shouldPersistModelDate(context?.rawUserMessage, cmDate);
+          const cmStatusFields: Record<string, unknown> = { status: cmStatus };
+          dropModelInferredFields(cmStatusFields, { status: 'status' }, context?.rawUserMessage, {
+            status: ['upcoming'],
+          });
           const gate = await ipc.coordination.milestone.create({
             projectId: resolvedCmProjId,
             name: cmName,
             sequence: cmSeq != null ? Number(cmSeq) : 0,
             targetDate: cmDateKept ? new Date(cmDate).getTime() : null,
-            status: cmStatus || 'upcoming',
+            status: (cmStatusFields.status as string) || 'upcoming',
           });
           if (gate) emitDataChanged({ type: 'coordination', action: 'create', id: gate.id, projectId: resolvedCmProjId });
           return { content: `Created coordination gate "${cmName}".` };
@@ -9801,14 +9952,19 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (ciProjRes.kind !== 'resolved') return projectResolutionError(ciProjRes);
           const resolvedCiProjId = ciProjRes.id;
           const ciNeededKept = ciNeeded && shouldPersistModelDate(context?.rawUserMessage, ciNeeded);
+          // P2-2A/2B — an invented interface owner or status is dropped.
+          const ciFields: Record<string, unknown> = { owner: ciOwner, status: ciStatus };
+          dropModelInferredFields(ciFields, { owner: 'person', status: 'status' }, context?.rawUserMessage, {
+            status: ['not_started'],
+          });
           const iface = await ipc.coordination.interface.create({
             projectId: resolvedCiProjId,
             providerLabel, consumerLabel, title: ciTitle,
             milestoneId: ciMsId || null,
-            status: ciStatus || 'not_started',
+            status: (ciFields.status as string) || 'not_started',
             criticality: ciCrit != null ? Number(ciCrit) : 3,
             neededBy: ciNeededKept ? new Date(ciNeeded).getTime() : null,
-            owner: ciOwner || '', notes: ciNotes || '',
+            owner: (ciFields.owner as string) || '', notes: ciNotes || '',
           });
           if (iface) {
             emitDataChanged({ type: 'coordination', action: 'create', id: iface.id, projectId: resolvedCiProjId });
@@ -9844,6 +10000,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (uiMsId !== undefined) uiData.milestoneId = uiMsId || null;
           // A title used to FIND the row must not also be applied as a rename.
           if (uiTitle !== undefined && !ifTarget.usedTitleAsLookup) uiData.title = uiTitle;
+          // P2-2A/2B (1B) — status, owner and needed-by date are canonical; the
+          // model may not invent one on an update. Notes and title are content.
+          dropModelInferredFields(
+            uiData,
+            { status: 'status', owner: 'person', neededBy: 'date' },
+            context?.rawUserMessage
+          );
           const updatedIf = await ipc.coordination.interface.update(uiId, uiData);
           emitDataChanged({ type: 'coordination', action: 'update', id: uiId, projectId: updatedIf?.projectId });
           const ifName = updatedIf
@@ -10028,6 +10191,15 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (txProjRes.kind !== 'resolved') return projectResolutionError(txProjRes);
           const resolvedProjectId = txProjRes.id;
           const drawingsArr = Array.isArray(txDrawings) ? txDrawings : [];
+          // P2-2A/2B — an invented status, recipient or sent date on a create is
+          // dropped; the register's own `draft` default applies.
+          const txFields: Record<string, unknown> = { status, sentTo, sentDate };
+          dropModelInferredFields(
+            txFields,
+            { status: 'status', sentTo: 'person', sentDate: 'date' },
+            context?.rawUserMessage,
+            { status: ['draft'] }
+          );
           const tx = await tauriAdapter.invoke<any>('transmittal:create', {
             data: {
               title,
@@ -10036,9 +10208,9 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               refNo: refNo || '',
               revision: revision || 'Rev A',
               type: txType || 'other',
-              sentTo: sentTo || '',
-              sentDate: sentDate ? new Date(sentDate).getTime() : null,
-              status: status || 'draft',
+              sentTo: (txFields.sentTo as string) || '',
+              sentDate: txFields.sentDate ? new Date(txFields.sentDate as string).getTime() : null,
+              status: (txFields.status as string) || 'draft',
               drawings: JSON.stringify(drawingsArr),
               linkedRfiId: txLinkedRfi || null,
             },
@@ -10085,6 +10257,14 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (txRest.title && !txTarget.usedTitleAsLookup) updates.title = txRest.title;
           if (Array.isArray(txUpdDrawings)) updates.drawings = JSON.stringify(txUpdDrawings);
           if (txUpdRfi !== undefined) updates.linkedRfiId = txUpdRfi || null;
+          // P2-2A/2B (1B) — status, recipient and sent date are canonical; the
+          // model may not invent a change to one on an update. Title/revision are
+          // explicit renames the model was told to make.
+          dropModelInferredFields(
+            updates,
+            { status: 'status', sentTo: 'person', sentDate: 'date' },
+            context?.rawUserMessage
+          );
           // An update that changes nothing is not an action — same rule as
           // update_task. The resolved row is already in hand, so this costs
           // nothing and stops a pointless write, a spurious data-changed event

@@ -118,3 +118,201 @@ export function shouldPersistModelDate(
   if (provenance === 'MODEL_INFERRED') return hasApplicationDefault;
   return true; // nothing supplied, or derived off-chat — the caller's default logic applies
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// P2-2A/2B generalized to non-date canonical fields.
+//
+// The confirmed live case was a date, but the same principle applies to every
+// canonical value a register persists: a model PARSES and PROPOSES; it must not
+// become the SOURCE of a value the user never gave. This half covers owner /
+// assignee (person), status, priority, cost (money) and quantity. Descriptions,
+// mitigations and responses are CONTENT the user asked the model to write, so
+// they are deliberate `USER_EXPLICIT` (never dropped) — the guard is about
+// canonical identity/state fields, not prose.
+//
+// Determinism is the whole point: provenance is decided from the USER'S OWN
+// words with a fixed vocabulary, never from a model claim about what it did.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type MutationFieldKind =
+  | 'date'
+  | 'person'
+  | 'status'
+  | 'priority'
+  | 'money'
+  | 'quantity'
+  | 'text';
+
+export interface MutationFieldInput {
+  /** The user's raw message for this turn. `undefined`/empty is off-chat (loop/watcher/form). */
+  message: string | undefined;
+  /** The value the model supplied. */
+  value: unknown;
+  kind: MutationFieldKind;
+  /**
+   * Values the register itself owns as defaults. A supplied value equal to one
+   * of these is `APPLICATION_DEFAULT` and kept. Pass this on CREATE only:
+   * on UPDATE a default value is still a change the user did not ask for.
+   */
+  applicationDefaults?: readonly string[];
+  /** Extra words that count as the user naming THIS value (status/priority). */
+  synonyms?: readonly string[];
+}
+
+const FOLD_SEPARATORS = /[_-]+/g;
+
+function fold(s: unknown): string {
+  return String(s ?? '').trim().toLowerCase().replace(FOLD_SEPARATORS, ' ').replace(/\s+/g, ' ');
+}
+
+/**
+ * Unicode-aware whole-word containment. `\b` is ASCII-only and never fires
+ * beside á é í ó ú ý þ æ ö ð, so every Icelandic needle would silently miss.
+ */
+function containsWord(text: string, needle: string): boolean {
+  const n = String(needle ?? '').trim().toLowerCase();
+  if (!n) return false;
+  const escaped = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  try {
+    return new RegExp(`(?<!\\p{L})${escaped}(?!\\p{L})`, 'iu').test(text);
+  } catch {
+    return text.toLowerCase().includes(n);
+  }
+}
+
+/** Does the user's own message name this person? A distinctive token is enough. */
+export function userNamedPerson(message: string | undefined, value: unknown): boolean {
+  const text = String(message ?? '');
+  const v = fold(value);
+  if (!text.trim() || !v) return false;
+  if (containsWord(text, v)) return true;
+  const tokens = v.split(/\s+/).filter((t) => t.length >= 3);
+  return tokens.some((t) => containsWord(text, t));
+}
+
+/**
+ * Does the user's message carry this numeric amount (with optional thousand
+ * separators)? Raw equality is checked too, for textual values.
+ */
+export function userSuppliedAmount(message: string | undefined, value: unknown): boolean {
+  const text = String(message ?? '');
+  if (!text.trim()) return false;
+  const raw = String(value ?? '').trim();
+  if (!raw) return false;
+  if (containsWord(text, raw)) return true;
+  const negative = /^\s*-/.test(raw);
+  const digits = raw.replace(/[^\d]/g, '');
+  if (!digits) return false;
+  const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, '[.,\\s]?');
+  try {
+    return new RegExp(`(?<!\\d)${negative ? '-' : ''}${grouped}(?!\\d)`).test(text);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Status synonyms a PM actually types, keyed by the canonical vocabulary value.
+ * Deliberately bilingual and conservative: a word is listed only when it names
+ * the state unambiguously.
+ */
+const STATUS_SYNONYMS: Record<string, readonly string[]> = {
+  done: ['lokið', 'loki', 'lokað', 'klárað', 'kláruð', 'búið', 'afgreitt', 'done', 'complete', 'completed', 'finished', 'closed out'],
+  completed: ['lokið', 'loki', 'klárað', 'búið', 'completed', 'done', 'finished'],
+  in_progress: ['í vinnslu', 'vinnslu', 'byrjað', 'hafið', 'in progress', 'started', 'begun', 'working on'],
+  blocked: ['blokkerað', 'blokkuð', 'hindrað', 'blocked', 'on hold'],
+  archived: ['arkíverað', 'arkívera', 'í geymslu', 'archived', 'shelved'],
+  todo: ['að gera', 'óbyrjað', 'todo', 'to do', 'not started'],
+  submitted: ['sent', 'skilað', 'lagður fram', 'submitted', 'issued'],
+  under_review: ['í yfirferð', 'yfirferð', 'í skoðun', 'under review', 'in review'],
+  answered: ['svarað', 'svar', 'answered', 'replied'],
+  closed: ['lokað', 'lokaðu', 'loka', 'closed', 'close'],
+  rejected: ['hafnað', 'hafna', 'synjað', 'rejected', 'declined'],
+  cancelled: ['afboðað', 'afboða', 'kallað af', 'cancelled', 'canceled'],
+  withdrawn: ['dregið til baka', 'withdrawn'],
+  draft: ['drög', 'frumdrög', 'draft'],
+  open: ['opið', 'opinn', 'open'],
+  occurred: ['orðið', 'gerst', 'occurred', 'happened'],
+  mitigating: ['í mótvægisaðgerð', 'mótvægisaðgerð', 'mitigating'],
+  mitigated: ['mótvægisaðgerðir', 'búið að milda', 'mitigated'],
+  accepted: ['samþykkt', 'viðtekið', 'accepted'],
+  upcoming: ['framundan', 'næst', 'upcoming'],
+  active: ['í gangi', 'virkur', 'active'],
+  on_hold: ['í bið', 'bið', 'on hold'],
+  issued: ['útgefið', 'gefinn út', 'issued'],
+  revise_resubmit: ['endursenda', 'lagfæra og skila', 'revise and resubmit'],
+  sent: ['sent', 'skilað', 'sent'],
+  superseded: ['leyst af hólmi', 'superseded'],
+  not_started: ['ekki byrjað', 'not started', 'óbyrjað'],
+  delivered: ['afhent', 'afhent', 'delivered'],
+  approved: ['samþykkt', 'approved'],
+};
+
+/** Priority synonyms a PM actually types. */
+const PRIORITY_SYNONYMS: Record<string, readonly string[]> = {
+  high: ['há', 'hátt', 'hár', 'háan', 'háu', 'háum', 'háar', 'mikil', 'mikilvægt', 'forgangur', 'forgangs', 'brýnt', 'brýn', 'high', 'urgent', 'critical'],
+  urgent: ['há', 'háan', 'brýnt', 'brýn', 'mikilvægt', 'urgent', 'critical', 'asap', 'strax'],
+  medium: ['miðlungs', 'mið', 'venjulegt', 'medium', 'normal', 'standard'],
+  low: ['lág', 'lágt', 'lágan', 'lágri', 'minniháttar', 'low', 'minor'],
+};
+
+/** The words that count as the user naming a given status value. */
+export function synonymsForStatus(value: unknown): readonly string[] {
+  return STATUS_SYNONYMS[fold(value)] ?? [];
+}
+
+/** The words that count as the user naming a given priority value. */
+export function synonymsForPriority(value: unknown): readonly string[] {
+  return PRIORITY_SYNONYMS[fold(value)] ?? [];
+}
+
+/**
+ * Classify one model-supplied field against the user's own words.
+ *
+ * - nothing supplied → `APPLICATION_DEFAULT`
+ * - supplied, no user message (loop/watcher/form/Telegram) → `DERIVED_FROM_CANONICAL_STATE`
+ * - supplied, user's words support it → `USER_EXPLICIT`
+ * - supplied, user never named it → `MODEL_INFERRED`
+ */
+export function classifyMutationField(input: MutationFieldInput): FieldProvenance {
+  const { message, value, kind } = input;
+  if (value == null || value === '' || (Array.isArray(value) && value.length === 0)) {
+    return 'APPLICATION_DEFAULT';
+  }
+  const msg = String(message ?? '').trim();
+  if (!msg) return 'DERIVED_FROM_CANONICAL_STATE';
+
+  switch (kind) {
+    case 'date':
+      return userSuppliedDate(msg) ? 'USER_EXPLICIT' : 'MODEL_INFERRED';
+    case 'person':
+      return userNamedPerson(msg, value) ? 'USER_EXPLICIT' : 'MODEL_INFERRED';
+    case 'money':
+    case 'quantity':
+      return userSuppliedAmount(msg, value) ? 'USER_EXPLICIT' : 'MODEL_INFERRED';
+    case 'status':
+    case 'priority': {
+      const v = fold(value);
+      if (input.applicationDefaults?.some((d) => fold(d) === v)) return 'APPLICATION_DEFAULT';
+      const synonyms =
+        input.synonyms ??
+        (kind === 'status' ? synonymsForStatus(value) : synonymsForPriority(value));
+      if (containsWord(msg, v) || synonyms.some((s) => containsWord(msg, s))) return 'USER_EXPLICIT';
+      return 'MODEL_INFERRED';
+    }
+    case 'text':
+    default:
+      // Prose the user asked the model to write is content, not a canonical
+      // value. It is never a model invention to be suppressed.
+      return 'USER_EXPLICIT';
+  }
+}
+
+/**
+ * The one decision every register field makes: keep the model's value only when
+ * the user's words support it, it is an owned default, or it is derived
+ * off-chat. `MODEL_INFERRED` is dropped.
+ */
+export function shouldPersistMutationField(input: MutationFieldInput): boolean {
+  return classifyMutationField(input) !== 'MODEL_INFERRED';
+}
