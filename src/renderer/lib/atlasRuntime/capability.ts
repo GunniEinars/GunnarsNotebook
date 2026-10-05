@@ -321,12 +321,24 @@ const EDIT_WORK_PRODUCT_PATTERNS: RegExp[] = [
   // while its Icelandic twin ("bættu … við") worked. Same English-only blind spot
   // the classifier modules record elsewhere.
   /\b(?:add|append|change|move|rewrite|update|remove|delete|insert|reorder|edit|mark|check\s+off|fix|revise|amend|link|attach|save|persist)\b/i,
+  // R-3 (Stage 6 Phase 8) — the SHORTEN family. "Styttu innganginn án þess að
+  // breyta merkingu." (shorten the introduction without changing the meaning)
+  // carried no edit verb at all, so the turn routed to `answer_in_chat` with no
+  // document op and no block ids, and the model then narrated a change that
+  // never happened. The stem matches the Icelandic imperative and its inflections
+  // (styttu/stytt/stytti/styttum); the comparative "styttri" is a separate word
+  // handled by the claim layer, which must not read it as an executed change.
+  /(?<!\p{L})styt\p{L}*/iu,
+  /\bshorten(?:s|ed|ing)?\b/i,
 ];
 
 /** Editing language that names STRUCTURE — declined forms included ("töfluna", "kaflann"). */
 const EDIT_STRUCTURE_PATTERNS: RegExp[] = [
-  /(?<!\p{L})(?:hlut[ia]\p{L}*|kafl\p{L}*|málsgrein\p{L}*|töflu\p{L}*|tafl\p{L}*|atriði\p{L}*|lið(?:ur|inn|num|ar|ir|um)?|dálk\p{L}*|efnisyfirlit\p{L}*|fyrirsögn\p{L}*|undirkafl\p{L}*)(?!\p{L})/iu,
-  /\b(?:section|chapter|paragraph|table|column|item|row|heading|outline|checklist\s+item)s?\b/i,
+  // R-3 — "inngangur" (the introduction) is a section of a document, so it
+  // belongs with kafli/hlutur/málsgrein: naming it makes "Styttu innganginn"
+  // an edit even when no document is open.
+  /(?<!\p{L})(?:hlut[ia]\p{L}*|kafl\p{L}*|málsgrein\p{L}*|töflu\p{L}*|tafl\p{L}*|atriði\p{L}*|lið(?:ur|inn|num|ar|ir|um)?|dálk\p{L}*|efnisyfirlit\p{L}*|fyrirsögn\p{L}*|undirkafl\p{L}*|inngang\p{L}*)(?!\p{L})/iu,
+  /\b(?:section|chapter|paragraph|table|column|item|row|heading|outline|checklist\s+item|introductions?)s?\b/i,
 ];
 
 /** "append at the end" / "bættu … aftast" — add content, keep everything else. */
@@ -1408,7 +1420,7 @@ export function renderCapabilityForPrompt(
         // above (the open one, or the one the request named), it carries its
         // [block id]s — use them. Otherwise read it first; never guess an id.
         'If a document is shown above with its `[block id]`s, name those exact ids. If it is not, call `read_artifact` first to get them, then edit.',
-        'Patch operations: set_title; insert_blocks (afterId or sectionHeadingId); replace_block (same id); replace_section (headingId — replaces that heading\u2019s own section); move_block; delete_block; update_table (blockId, columns and/or rows); append_table_rows (blockId + rows matching the column count); update_checklist_item (blockId + itemId); link_entity.',
+        'Patch operations: set_title; insert_blocks (afterId or sectionHeadingId); replace_block (same id); replace_section (headingId — replaces that heading\u2019s own section); move_block; delete_block; update_table (blockId, columns and/or rows); append_table_rows (blockId + rows matching the column count); update_checklist_item (blockId + itemId); update_list_item (blockId + itemId + text — change ONE bullet/numbered item in place, never replace the whole list); link_entity.',
         'Change ONLY the blocks the request names: every block you do not target is preserved exactly, and the app appends a NEW revision — it never rewrites the old one.',
         // The explicit operation class decides the SAFE plan, so the model is not
         // left to choose a whole-document rewrite for a bounded request.

@@ -382,8 +382,10 @@ export const REGISTERS: RegisterSpec[] = [
       /\bagendas?\b/i,
       // Structural editing language: the same register, because "add a
       // responsibility column" is only actionable against an authored document.
-      /\b(?:section|paragraph|outline|heading)\b/i,
-      /(?<!\p{L})(?:hlut|kafl|málsgrein|efnisyfirlit)\p{L}*/iu,
+      // R-3 — "inngangur"/"introduction" is a document section (see
+      // `EDIT_STRUCTURE_PATTERNS`), so it belongs here too.
+      /\b(?:section|paragraph|outline|heading|introductions?)\b/i,
+      /(?<!\p{L})(?:hlut|kafl|málsgrein|efnisyfirlit|inngang)\p{L}*/iu,
       /(?<!\p{L})dálk\p{L}*/iu,
     ]
   ),
@@ -427,6 +429,12 @@ const WRITE_PATTERNS: RegExp[] = [
   // idiomatic English for update/remove that "push"/"take" alone would over-match.
   /\bpush\s+(?:the\s+|it\s+|that\s+)?\p{L}+(?:\s+\p{L}+){0,2}\s+(?:out|back)\b/iu,
   /\btake\s+(?:it|this|that)\s+off\b/i,
+  // R-3 (Stage 6 Phase 8) — the SHORTEN family. "Styttu innganginn án þess að
+  // breyta merkingu." is an EDIT, but it carried no write verb the classifier
+  // knew: the only change word ("breyta") is the negated qualifier, so the turn
+  // read as no-write and routed to `answer_in_chat`.
+  /(?<!\p{L})styt\p{L}*/iu,
+  /\bshorten(?:s|ed|ing)?\b/i,
 ];
 
 /**
@@ -642,11 +650,11 @@ const COMPOUND_WRITE_PATTERNS: RegExp[] = [
 
 /** The write actions a negation can govern — English, common inflections. */
 const WRITE_ACTION_EN =
-  'create|creates|creating|created|add|adds|adding|added|append|appends|appending|appended|make|makes|making|made|generate|generates|generating|generated|new|update|updates|updating|updated|change|changes|changing|changed|modify|modifies|modifying|modified|edit|edits|editing|edited|rewrite|rewrites|rewriting|rewrote|revise|revises|revising|revised|amend|amends|amending|amended|save|saves|saving|saved|persist|persists|persisting|persisted|set|sets|setting|close|closes|closing|closed|reopen|reopens|reopening|reopened|delete|deletes|deleting|deleted|remove|removes|removing|removed|assign|assigns|assigning|assigned|move|moves|moving|moved|mark|marks|marking|marked|log|logs|logging|logged|record|records|recording|recorded|schedule|schedules|scheduling|scheduled|reschedule|reschedules|rescheduling|rescheduled|re-?baseline|bump|bumps|bumping|bumped|tick|ticks|ticking|ticked|approve|approves|approving|approved|reject|rejects|rejecting|rejected|complete|completes|completing|completed|publish|publishes|publishing|published|issue|issues|issuing|issued|release|releases|releasing|released|write|writes|writing|written|wrote|build|builds|building|built|prepare|prepares|preparing|prepared|draft|drafts|drafting|drafted|compose|composes|composing|composed|insert|inserts|inserting|inserted|reorder|reorders|reordering|reordered|fix|fixes|fixing|fixed|attach|attaches|attaching|attached|link|links|linking|linked|send|sends|sending|sent';
+  'create|creates|creating|created|add|adds|adding|added|append|appends|appending|appended|make|makes|making|made|generate|generates|generating|generated|new|update|updates|updating|updated|change|changes|changing|changed|modify|modifies|modifying|modified|edit|edits|editing|edited|rewrite|rewrites|rewriting|rewrote|revise|revises|revising|revised|amend|amends|amending|amended|save|saves|saving|saved|persist|persists|persisting|persisted|set|sets|setting|close|closes|closing|closed|reopen|reopens|reopening|reopened|delete|deletes|deleting|deleted|remove|removes|removing|removed|assign|assigns|assigning|assigned|move|moves|moving|moved|mark|marks|marking|marked|log|logs|logging|logged|record|records|recording|recorded|schedule|schedules|scheduling|scheduled|reschedule|reschedules|rescheduling|rescheduled|re-?baseline|bump|bumps|bumping|bumped|tick|ticks|ticking|ticked|approve|approves|approving|approved|reject|rejects|rejecting|rejected|complete|completes|completing|completed|publish|publishes|publishing|published|issue|issues|issuing|issued|release|releases|releasing|released|write|writes|writing|written|wrote|build|builds|building|built|prepare|prepares|preparing|prepared|draft|drafts|drafting|drafted|compose|composes|composing|composed|insert|inserts|inserting|inserted|reorder|reorders|reordering|reordered|fix|fixes|fixing|fixed|attach|attaches|attaching|attached|link|links|linking|linked|send|sends|sending|sent|shorten|shortens|shortening|shortened';
 
 /** The same, Icelandic — explicit forms, never a stem (`skrá` must not match `skránni`). */
 const WRITE_ACTION_IS =
-  'búa|búðu|búið|stofna|stofnaðu|stofnar|skrá|skráðu|skrár|skráir|skrifa|skrifaðu|bæta|bættu|bætt|bætir|bætið|breyta|breyttu|breytt|breytir|uppfæra|uppfærðu|uppfærir|loka|lokaðu|lokar|eyða|eyddu|eyðir|setja|settu|setur|setjið|færa|færðu|færir|merkja|merktu|merkir|úthluta|úthlutaðu|tengja|tengdu|tengir|hækka|hækkaðu|lækka|lækkaðu|bóka|bókaðu|bókar|vista|vistaðu|vistar|geyma|geymdu|geymir|birta|birtu|birtir|semja|semdu|byggja|byggðu|útbúa|útbúðu|gera|gerðu|skráðu|gerir|senda|sendu|sendir|samþykkja|samþykktu|samþykkir|hafna|hafnaðu|klára|kláraðu|ljúka|lauk';
+  'búa|búðu|búið|stofna|stofnaðu|stofnar|skrá|skráðu|skrár|skráir|skrifa|skrifaðu|bæta|bættu|bætt|bætir|bætið|breyta|breyttu|breytt|breytir|uppfæra|uppfærðu|uppfærir|loka|lokaðu|lokar|eyða|eyddu|eyðir|setja|settu|setur|setjið|færa|færðu|færir|merkja|merktu|merkir|úthluta|úthlutaðu|tengja|tengdu|tengir|hækka|hækkaðu|lækka|lækkaðu|bóka|bókaðu|bókar|vista|vistaðu|vistar|geyma|geymdu|geymir|birta|birtu|birtir|semja|semdu|byggja|byggðu|útbúa|útbúðu|gera|gerðu|skráðu|gerir|senda|sendu|sendir|samþykkja|samþykktu|samþykkir|hafna|hafnaðu|klára|kláraðu|ljúka|lauk|stytta|styttu|stytt|styttir|styttum';
 
 const WRITE_VERB_RE = new RegExp(
   `\\b(?:${WRITE_ACTION_EN})\\b|(?<!\\p{L})(?:${WRITE_ACTION_IS})(?!\\p{L})`,

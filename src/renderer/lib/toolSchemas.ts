@@ -2910,7 +2910,7 @@ const CHAT_TOOLS: ToolSchema[] = [
     function: {
       name: 'edit_artifact',
       description:
-        "Change ONE existing artifact with a targeted structured patch — never by regenerating the whole document. Read it first (read_artifact) so every operation names real block ids. Operations: set_title; insert_blocks (afterId or sectionHeadingId); replace_block (same id); replace_section (headingId — replaces that heading's section); move_block (blockId + beforeId/afterId/sectionHeadingId; a heading moves with its section); delete_block; update_table (blockId, columns and/or rows); append_table_rows (blockId + rows whose cells match the column count); update_checklist_item (blockId + itemId); link_entity (entityType + entityId, optional afterId/sectionHeadingId). To append or add content, use ONE insert_blocks op carrying ONLY the new blocks — never repeat or re-send existing blocks, which the app preserves exactly. A patch that names a missing block is refused as a whole.",
+        "Change ONE existing artifact with a targeted structured patch — never by regenerating the whole document. Read it first (read_artifact) so every operation names real block ids. Operations: set_title; insert_blocks (afterId or sectionHeadingId); replace_block (same id); replace_section (headingId — replaces that heading's section); move_block (blockId + beforeId/afterId/sectionHeadingId; a heading moves with its section); delete_block; update_table (blockId, columns and/or rows); append_table_rows (blockId + rows whose cells match the column count); update_checklist_item (blockId + itemId, optional text/checked/owner/dueDate); update_list_item (blockId + itemId + text — change ONE bullet or numbered item in place); link_entity (entityType + entityId, optional afterId/sectionHeadingId). To change a single list item, use update_list_item — do NOT replace_block the whole list. If you must replace or re-send a list, every existing `(item …)` id from the document you were shown MUST be preserved, and never invent a block id (`blk_…`) or an item id (`itm_new_1`); an id that does not exist refuses the WHOLE patch. To append or add content, use ONE insert_blocks op carrying ONLY the new blocks — never repeat or re-send existing blocks, which the app preserves exactly. A patch that names a missing block is refused as a whole.",
       parameters: {
         type: 'object',
         properties: {
@@ -2920,7 +2920,8 @@ const CHAT_TOOLS: ToolSchema[] = [
           summary: { type: 'string', description: 'One short sentence describing the edit, stored as the revision summary.' },
           ops: {
             type: 'array',
-            description: 'The operations, in order.',
+            description:
+              'The operations, in order. Each names a REAL block id from the document you read: {op:"update_list_item",blockId,itemId,text} changes one bullet/numbered item in place; {op:"update_checklist_item",blockId,itemId,text?,checked?,owner?,dueDate?} changes one checklist item; the other ops are named in the tool description. Never invent an id — an unknown id refuses the whole patch.',
             items: { type: 'object' },
           },
         },

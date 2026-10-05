@@ -118,6 +118,7 @@ export const CANONICAL_PATCH_SCHEMA = `A JSON array of operation objects, each w
 - {"op":"update_table","blockId","columns"?,"rows"?}
 - {"op":"append_table_rows","blockId","rows":[{"cells":[…]}]}
 - {"op":"update_checklist_item","blockId","itemId","text"?,"checked"?,"owner"?,"dueDate"?}
+- {"op":"update_list_item","blockId","itemId","text"}
 - {"op":"link_entity","entityType","entityId","afterId"?}`;
 
 const REPAIR_SYSTEM =
@@ -211,6 +212,10 @@ function selectionIdsOf(ops: ArtifactEditOp[]): string[] {
         push(any.blockId);
         break;
       case 'update_checklist_item':
+        push(any.blockId);
+        push(any.itemId);
+        break;
+      case 'update_list_item':
         push(any.blockId);
         push(any.itemId);
         break;

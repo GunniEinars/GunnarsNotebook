@@ -55,6 +55,7 @@ export type ArtifactEditOp =
   | { op: 'update_table'; blockId: string; columns?: string[]; rows?: TableBlock['rows'] }
   | { op: 'append_table_rows'; blockId: string; rows: Array<{ cells: string[] }> }
   | { op: 'update_checklist_item'; blockId: string; itemId: string; text?: string; checked?: boolean; owner?: string; dueDate?: string }
+  | { op: 'update_list_item'; blockId: string; itemId: string; text: string }
   | { op: 'link_entity'; entityType: EntityType; entityId: string; label?: string; note?: string; afterId?: string | null; sectionHeadingId?: string };
 
 export interface ArtifactPatch {
@@ -425,6 +426,46 @@ function applyArtifactPatchUnchecked(document: ArtifactDocument, patch: Artifact
         blocks[at] = { ...(existing as ChecklistBlock), items: nextItems };
         changed.add(op.blockId);
         summaryParts.push('Updated a checklist item');
+        break;
+      }
+
+      case 'update_list_item': {
+        // R-2 (Stage 6 Phase 8) — the small edit of ONE item inside a
+        // bullet_list / numbered_list. Before this, the only way to change one
+        // bullet was `replace_block`, which forced the model to reproduce the
+        // entire list AND every other item's id; a live B-edit failed 3/3 that
+        // way (a fabricated block id and a placeholder `itm_new_1`). This op
+        // names the existing list and item exactly, and nothing else.
+        //
+        // List item fields are `{id, text}` ONLY (`blocks.ts` `ListItem`):
+        // `owner`/`dueDate` belong to checklist items and are deliberately not
+        // accepted — a checklist block fails the type check below and is told to
+        // use `update_checklist_item`.
+        if (!named(op.blockId)) return refuse(opIndex, 'update_list_item did not name a list.');
+        if (!named(op.itemId)) return refuse(opIndex, 'update_list_item did not name an item.');
+        const at = indexOf(op.blockId);
+        if (at === -1) return refuse(opIndex, `No list with id "${op.blockId}" exists.`);
+        const existing = blocks[at];
+        if (existing.type !== 'bullet_list' && existing.type !== 'numbered_list') {
+          return refuse(
+            opIndex,
+            `Block "${op.blockId}" is a ${existing.type}, not a bullet or numbered list — use the operation for that block type.`
+          );
+        }
+        const itemIndex = existing.items.findIndex((item) => item.id === op.itemId);
+        if (itemIndex === -1) {
+          return refuse(opIndex, `No list item with id "${op.itemId}" exists in "${op.blockId}".`);
+        }
+        if (typeof op.text !== 'string') {
+          return refuse(opIndex, 'update_list_item carried no text for the item.');
+        }
+        if (!op.text.trim()) {
+          return refuse(opIndex, 'A list item cannot be emptied.');
+        }
+        const nextItems = existing.items.map((item, idx) => (idx === itemIndex ? { ...item, text: op.text } : item));
+        blocks[at] = { ...existing, items: nextItems };
+        changed.add(op.blockId);
+        summaryParts.push('Updated a list item');
         break;
       }
 

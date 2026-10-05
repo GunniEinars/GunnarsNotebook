@@ -162,7 +162,7 @@ export interface DetectedClaim {
  * ("gerði" is the most overloaded verb in the language), `fara`, `koma`.
  */
 const IS_PAST_STEMS =
-  'loka|uppfær|breyt|skrá|stofn|vista|merkt|bæt|teng|fær|samþykk|klár|opn|hreins|innles|flytj|byrjað|hækk|lækk|endurrað|endurskrif';
+  'loka|uppfær|breyt|skrá|stofn|vista|merkt|bæt|teng|fær|samþykk|klár|opn|hreins|innles|flytj|byrjað|hækk|lækk|endurrað|endurskrif|styt';
 
 /**
  * Irregular Icelandic past forms. `i`-ending forms are the trap: "sendi" is
@@ -190,7 +190,7 @@ const IS_PAST = new RegExp(`(?<!\\p{L})(?:${IS_PAST_STEMS})(?:aði|ði|ti|di)(?!
  * asserts a completed action ("staðan hefur verið skráð").
  */
 const IS_PARTICIPLE =
-  /(?<!\p{L})(?:lokið|uppfært|breytt|skráð|stofnað|vistað|merkt|tengt|fært|sent|samþykkt|klárað|flutt|hreinsað|eytt|endurheimt|birt)(?!\p{L})/iu;
+  /(?<!\p{L})(?:lokið|uppfært|breytt|skráð|stofnað|vistað|merkt|tengt|fært|sent|samþykkt|klárað|flutt|hreinsað|eytt|endurheimt|birt|stytt)(?!\p{L})/iu;
 
 const IS_COPULA_STATE =
   /(?<!\p{L})(?:er|eru|var|voru|sé|séu|má|þarf\s+að\s+vera|skal)(?:\s+\p{L}+){0,3}\s*$/iu;
@@ -409,7 +409,7 @@ const CONCEPTS: ConceptRule[] = [
   // ── update ────────────────────────────────────────────────────────────────
   {
     pattern:
-      /(?<!\p{L})(?:uppfærði|uppfært|uppfæra|breytti|breytt|breyta|merkti|merkt|merkja|bætti|bætt|bæta|færði|fært|færa|lagfærði|lagfært|hreinsaði|hreinsað|hreinsa|hækkaði|lækkaði|endurskrifaði|flutt|flytja|tengt|tengja)(?!\p{L})/iu,
+      /(?<!\p{L})(?:uppfærði|uppfært|uppfæra|breytti|breytt|breyta|merkti|merkt|merkja|bætti|bætt|bæta|færði|fært|færa|lagfærði|lagfært|hreinsaði|hreinsað|hreinsa|hækkaði|lækkaði|endurskrifaði|flutt|flytja|tengt|tengja|stytti|stytt|stytta)(?!\p{L})/iu,
     action: 'updated',
   },
   { pattern: /(?<!\p{L})(?:setti)(?!\s+saman)(?!\p{L})/iu, action: 'changed' },

@@ -1013,6 +1013,7 @@ export const REAL_OPS: ReadonlySet<string> = new Set([
   'update_table',
   'append_table_rows',
   'update_checklist_item',
+  'update_list_item',
   'link_entity',
   'set_title',
 ]);
@@ -1152,6 +1153,7 @@ function canonicalOpBody(op: Record<string, any>): any {
     case 'update_table':
     case 'append_table_rows':
     case 'update_checklist_item':
+    case 'update_list_item':
       if (!op.blockId) {
         const table = pick(op.block_id, op.targetId, op.target_id, op.target);
         if (table) op.blockId = table;
@@ -1383,6 +1385,14 @@ export function resolveStructuralRefs(
         }
         break;
       }
+      case 'update_list_item': {
+        const failure = required('change', ['blockId', 'targetName', 'blockName', 'target']);
+        if (failure) return { ok: false, message: failure };
+        if (typeof op.itemId !== 'string' || !op.itemId.trim()) {
+          return { ok: false, message: 'The list change did not name which item to change. Nothing was changed.' };
+        }
+        break;
+      }
       case 'replace_section': {
         const res = resolveBlockRef(firstString('headingId', 'blockId', 'targetName', 'target'), existing);
         if (res.ok) op.headingId = res.id;
@@ -1493,7 +1503,14 @@ export function readModelOps(
       // inserts at the start.
       normalized.afterId = existing[existing.length - 1].id;
     }
-    for (const key of ['content', 'text', 'new_content', 'value']) delete normalized[key];
+    // `content`/`text`/`new_content`/`value` are the generic content aliases a
+    // replacement or insertion carries as free text — they are lifted into
+    // `block`/`blocks` above and must not leak onto the operation. `text` is a
+    // REAL field on `update_checklist_item` and `update_list_item` (the new
+    // wording of one item), so it is preserved for those two ops.
+    const contentAliasKeys = ['content', 'new_content', 'value'];
+    if (op.op !== 'update_checklist_item' && op.op !== 'update_list_item') contentAliasKeys.push('text');
+    for (const key of contentAliasKeys) delete normalized[key];
     if (Array.isArray(op.blocks)) {
       const coerced = normalizeModelBlocks(op.blocks, knownRows);
       if (!coerced.ok) return { ok: false, code: 'malformed_op', message: coerced.message + ' Nothing was changed.' };
