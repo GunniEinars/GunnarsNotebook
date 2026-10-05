@@ -1,20 +1,16 @@
 /**
- * ATLAS RUNTIME STAGE 6 — PHASE 0D: MINNI (model-generated memory) IS RETIRED.
+ * ATLAS RUNTIME STAGE 6 — PHASE 4: MINNI (model-generated memory) IS RETIRED.
  *
- * FROZEN FUTURE CONTRACT (architecture §11.1, §6 "F"):
+ * FROZEN PHASE-4 CONTRACT (architecture §11.1, §6 "F"):
  *   • No new model-generated Minni writes — the loop's `extractMemory` writer is
- *     stopped.
- *   • Legacy `atlas_memory` rows stay readable, but Minni is REMOVED from the
- *     chat memory section and from the loop's `RECENT ATLAS DECISIONS` section.
+ *     stopped, and no production module may reintroduce one.
+ *   • Legacy `atlas_memory` rows MAY remain available for explicit READ-ONLY
+ *     inspection (MemoryVault's "Legacy — read only" section), but they are
+ *     never ambient context: the chat surface never renders `## Atlas memory`
+ *     and the loop renders no `RECENT ATLAS DECISIONS` section.
  *   • Minni is not a bundle producer.
  *
- * CURRENT v3.79.18 BEHAVIOUR (the defect):
- *   `agentController` loads memories and injects them as `## Atlas memory`;
- *   `planningLayer.buildUserPrompt` renders `RECENT ATLAS DECISIONS`;
- *   `AutonomousAgent` still calls `extractMemory` every cycle.
- *
- * The assertions below encode the FUTURE contract, so they are RED today.
- * Expected green phase: Phase 4 (architecture §31).
+ * These assertions encode the FROZEN Phase-4 behaviour and are GREEN.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -98,7 +94,7 @@ const GOALS: AgentGoal[] = [
   },
 ];
 
-describe('chat surface — Minni is not ambient (RED — Phase 4)', () => {
+describe('chat surface — Minni is not ambient (Phase 4)', () => {
   it('buildAtlasChatPrompt renders no `## Atlas memory` section', () => {
     const prompt = buildAtlasChatPrompt({
       mode: 'cloud',
@@ -113,7 +109,7 @@ describe('chat surface — Minni is not ambient (RED — Phase 4)', () => {
   });
 });
 
-describe('loop surface — Minni is not ambient (RED — Phase 4)', () => {
+describe('loop surface — Minni is not ambient (Phase 4)', () => {
   it('buildUserPrompt renders no `RECENT ATLAS DECISIONS` section', () => {
     const prompt = buildUserPrompt(
       baseObservation(),
@@ -133,7 +129,7 @@ describe('loop surface — Minni is not ambient (RED — Phase 4)', () => {
   });
 });
 
-describe('the model-memory writer is stopped (RED — Phase 4)', () => {
+describe('the model-memory writer is stopped (Phase 4)', () => {
   it('AutonomousAgent has no dependency on the atlasMemory model-memory writer', () => {
     const src = readFileSync(AUTONOMOUS_AGENT, 'utf8');
 
@@ -146,12 +142,12 @@ describe('the model-memory writer is stopped (RED — Phase 4)', () => {
       ).not.toContain(writer);
     }
 
-    // The module import path. This file's ONLY atlasMemory dependency is the
-    // writer, so its reference must disappear with the writer. This probe is
-    // deliberately scoped to the autonomous writer in THIS file: legacy
-    // `atlas_memory` rows stay readable, so reads elsewhere (planningLayer's
-    // `loadRelevantMemories` / `formatMemoriesForPrompt`, agentController) are
-    // NOT forbidden here.
+    // The module import path. This file's ONLY atlasMemory dependency was the
+    // model writer, so its reference must disappear with the writer. Legacy
+    // `atlas_memory` rows remain available for explicit read-only inspection
+    // (MemoryVault), but no active surface reads them into context in Phase 4:
+    // the chat `## Atlas memory` section and the loop's RECENT ATLAS DECISIONS
+    // section are both retired.
     expect(
       src,
       'AutonomousAgent still imports from the atlasMemory model-memory module'

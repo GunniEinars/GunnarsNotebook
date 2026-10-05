@@ -69,11 +69,11 @@ describe('PROJECT PROFILE section', () => {
 });
 
 describe('Minni (RECENT ATLAS DECISIONS) is RETIRED from the loop prompt', () => {
-  it('does not render a Minni section even when something is supplied', () => {
-    const memories = '1. [DECISION] Raised RFI-004 for steel connection detail: ...';
-    // The 10th argument is a legacy memories string; Phase 4 ignores it.
-    const prompt = buildUserPrompt(baseObservation(), GOALS, '', undefined, undefined, undefined, 1, '', '', memories);
+  it('renders no Minni section — the loop prompt has no Minni input at all', () => {
+    // The current signature has no memory parameter, so a retired Minni string
+    // cannot be supplied. Mirror the production call shape exactly (9 args) and
+    // pin the absence of the section the loop used to render.
+    const prompt = buildUserPrompt(baseObservation(), GOALS, '', undefined, undefined, undefined, 1, '', '');
     expect(prompt).not.toContain('RECENT ATLAS DECISIONS');
-    expect(prompt).not.toContain('Raised RFI-004 for steel connection detail');
   });
 });
