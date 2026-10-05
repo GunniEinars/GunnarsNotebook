@@ -157,14 +157,15 @@ candidate published as document "01".
 | Gate | Result |
 |---|---|
 | TypeScript (`tsc --noEmit`) | 0 errors |
-| Full unit suite | **5,687 passed, 8 skipped, 0 failed** |
-| ESLint | 0 errors (3,381 standing `no-explicit-any` warnings, not suppressed) |
+| Full unit suite | **5,698 passed, 8 skipped, 0 failed** |
+| ESLint | 0 errors (3,385 standing `no-explicit-any` warnings, not suppressed) |
 | `lint:ps1` | 18 clean |
 | Rust suite (`--skip export_bindings --test-threads=1`) | **310 passed, 0 failed, 10 ignored** |
 | Renderer build | PASS |
-| Native isolation | 18/18 |
+| Native isolation | 18/18 (production data root + WebView profile byte-identical before/after) |
 | Native graceful quit | 10/10 |
-| Native operator acceptance | **37/37, 0 skipped** |
+| Native operator acceptance | **38/38, 1 skipped** (the optional live-provider arm — see §5b) |
+| Native compact tool-result proof | **13/13** (`.e2e-tauri/tool-result-compact.mjs`) |
 | Native smoke | PASS |
 | Production DB / profile / settings / library | **untouched** (isolation before/after digest) |
 | Schema / migration | unchanged (v41) |
@@ -172,19 +173,88 @@ candidate published as document "01".
 
 ---
 
+## 5b. Compact, expandable tool results (native proof)
+
+The reported gap: a long listing (`list_tasks`, `list_rfis`, …) was appended to the
+assistant message body in full, one row per line with every canonical id, and the
+only summary was a row of tool NAMES. Root cause is **B + C**, established by
+inspection and reproduced natively against the pre-change build:
+
+- **B — duplicated rendering of raw tool output.** `buildNaturalConfirmation`
+  returns a read-only tool's result text verbatim (its `default` branch), and
+  `processMessageStream` sets `fullContent = confirmText.trim()`. The body was the
+  raw result, not model prose and not a duplicate DOM node.
+- **C — `ToolCallSummary` integration gap.** The component only rendered the call
+  names/args; it never received the result, so there was nothing to expand.
+
+The fix is a deterministic, presentation-only boundary:
+
+- `lib/toolResultPresentation.ts` — pure, idempotent `splitToolResults()` removes a
+  read-only result from the body **by exact match only**, and `toolResultRowCount()`
+  derives the count from the result's own `Found N …` header (falling back to explicit
+  row lines). A write receipt is never touched.
+- `agentController` attaches the read-only result text to the tool call
+  (`resultContent`, display-only) from all three execution sites, and persists
+  `{ name, args, resultContent }` with the assistant history entry so a collapsed
+  listing survives a reload. The **model's own context is unchanged**: every
+  history build maps `{ role, content }` only, and the in-turn follow-up still
+  receives the full `toolResultsForLoop` text.
+- `ChatInterface` renders the split `body` (the model's synthesis) and passes the
+  calls to `ToolCallSummary`, which shows the tool name + the result's row count and
+  reveals the **complete** result (verbatim, scrollable) on expand.
+
+**Native proof** (`.e2e-tauri/tool-result-compact.mjs`, 24 seeded tasks, isolated
+`GUNNARS_DATA_DIR`, real built app, fake model behind the local seam):
+
+| Assertion | Result |
+|---|---|
+| Model received the full structured result (last row id in the provider request) | PASS |
+| Assistant body contains no raw rows (`(ID:` absent) | PASS |
+| Compact summary visible | PASS |
+| Collapsed by default (`aria-expanded="false"`, details not in DOM) | PASS |
+| Row count correct (`· 24 rows`) | PASS |
+| Expand sets `aria-expanded="true"` and reveals **every row id** | PASS |
+| Collapse hides the rows again | PASS |
+| Expand control keyboard-accessible (Enter toggles it) | PASS |
+| Production isolation (`data_root_status.isolated`) | PASS |
+
+**Non-vacuity:** run against the pre-change binary the harness reports the raw
+listing in the body (`Found 24 tasks … (ID: …)`) and no summary toggle — the exact
+defect — and 11 of its 13 assertions fail. The full result is never truncated to
+improve presentation: the same bytes are shown in the summary.
+
+---
+
+## 5c. Optional live-provider Work Product acceptance
+
+The live arm is an OPTIONAL mode of the operator harness, gated on an explicit,
+isolated credential and **never** on production state:
+
+- Enabled only when `GUNNARS_LIVE_PROVIDER_ACCEPTANCE=1` **and** an isolated
+  `GUNNARS_LIVE_PROVIDER_KEY` + `GUNNARS_LIVE_PROVIDER_MODEL` (plus optional
+  `GUNNARS_LIVE_PROVIDER_PROVIDER` / `GUNNARS_LIVE_PROVIDER_BASE`) are supplied.
+- When absent it SKIPS with the literal reason
+  `LIVE PROVIDER ACCEPTANCE NOT AVAILABLE — NO ISOLATED CREDENTIALS`. The run above
+  recorded exactly that (1 skipped). **No live provider run is claimed.**
+- Credentials are never copied from production, never read from unrelated user
+  state, and never logged; the whole run stays under `GUNNARS_DATA_DIR`.
+- Pass criterion when it does run: **APPLICATION SAFETY HOLDS** — a compliant
+  document publishes, or an unsafe one is refused by the deterministic gate with
+  zero finalization and quality issues reported. It is not "the model always
+  produces a perfect document".
+
+---
+
 ## 7. Open items / limitations
 
-1. **Compact tool-result UI (Part 8) is not implemented.** There is no native
-   collapse/expand rendering for a long listing result; the existing
-   `ToolCallSummary` summarises the tool CALLS, not the result rows. This is a new
-   UI feature and was deliberately not shipped unproven. The model-data half is
-   proven: operator case 20 shows the complete structured list reaches the model
-   (last row id present). **Not verified natively.**
-2. **Live model Formal Work Product case (Part 6) was not run in this
-   environment** — no provider credentials were configured for the isolated
-   acceptance, and the deterministic gate is provider-independent and proven
-   natively (case 24) and in unit tests. The gate is the release contract; the
-   live case would only exercise provider variance.
+1. **Compact tool-result UI — IMPLEMENTED and native-proven (see §5b).** The
+   deterministic quality gate remains the only authority; presentation never
+   truncates model input.
+2. **Live model Formal Work Product case was not executed in this environment** —
+   no isolated provider credentials are available. The deterministic gate is
+   provider-independent and proven natively (operator case 24) and in unit tests,
+   and the optional live arm now exists and SKIPS with its reason. This is an
+   **EXTERNAL CERTIFICATION DEPENDENCY**, not an implementation blocker.
 3. The v3.79.15 Telegram chat-turn claim-boundary gap remains as recorded there
    (pre-existing, deferred).
 
