@@ -626,7 +626,18 @@ mod delete_rows_affected_tests {
     use serde_json::json;
 
     fn boot(tag: &str) -> std::path::PathBuf {
-        let path_buf = std::env::temp_dir().join(format!("gn_del_rows_{}_{}.db", tag, std::process::id()));
+        // A per-invocation nonce: pid alone collides with a stale temp file left
+        // by a recycled pid, which surfaced as a one-off cross-run failure.
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path_buf = std::env::temp_dir().join(format!(
+            "gn_del_rows_{}_{}_{}.db",
+            tag,
+            std::process::id(),
+            nonce
+        ));
         let _ = std::fs::remove_file(&path_buf);
         database::init_database(path_buf.to_str().unwrap()).expect("init db");
         {
@@ -749,8 +760,18 @@ mod rfi_numbering_tests {
     use serde_json::json;
 
     fn boot(tag: &str) -> std::path::PathBuf {
-        let path_buf =
-            std::env::temp_dir().join(format!("gn_rfi_num_{}_{}.db", tag, std::process::id()));
+        // A per-invocation nonce: pid alone collides with a stale temp file left
+        // by a recycled pid, which surfaced as a one-off cross-run failure.
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path_buf = std::env::temp_dir().join(format!(
+            "gn_rfi_num_{}_{}_{}.db",
+            tag,
+            std::process::id(),
+            nonce
+        ));
         let _ = std::fs::remove_file(&path_buf);
         database::init_database(path_buf.to_str().unwrap()).expect("init db");
         {
@@ -832,8 +853,19 @@ mod rfi_numbering_tests {
 
         let applied = rfi_backfill_numbers("p1".to_string(), true).unwrap();
         assert_eq!(applied.len(), 2);
-        assert_eq!(rfi_get(b.id.clone()).unwrap().unwrap().rfi_number, "RFI-006");
-        assert_eq!(rfi_get(c.id.clone()).unwrap().unwrap().rfi_number, "RFI-007");
+        // The two blanks are numbered in (created_at, id) order. The three creates
+        // above can share a millisecond, so the tie-break is the row id and the
+        // assignment of 006 vs 007 to b vs c is not fixed — assert the deterministic
+        // INVARIANT: the set continues from the existing maximum, one each, and an
+        // existing number is never touched.
+        let numbers: std::collections::BTreeSet<String> = [b.id.clone(), c.id.clone()]
+            .iter()
+            .map(|id| rfi_get(id.clone()).unwrap().unwrap().rfi_number)
+            .collect();
+        let expected: std::collections::BTreeSet<String> =
+            ["RFI-006".to_string(), "RFI-007".to_string()].into_iter().collect();
+        assert_eq!(numbers, expected, "blanks continue from the existing maximum");
+        assert!(numbers.iter().all(|n| n != "RFI-005"));
         assert_eq!(
             rfi_get(a.id.clone()).unwrap().unwrap().rfi_number,
             "RFI-005",
