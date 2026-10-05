@@ -30,7 +30,7 @@
  * Pure: no IPC, no store, no model.
  */
 
-import { classifyTurn, isPastActionQuestion, type RegisterId, type TurnIntent } from './intent';
+import { classifyTurn, extractReferences, isPastActionQuestion, type RegisterId, type TurnIntent } from './intent';
 import type { ArtifactTypeId } from '../artifacts/blocks';
 import { renderVisualInclusionLine, visualInclusionPolicy, type VisualInclusionPolicy } from '../artifacts/visualInclusion';
 import type { EnvelopeCapabilityHint } from './writeEnvelope';
@@ -770,6 +770,13 @@ export function explicitCanonicalAsks(message: string): RegisterId[] {
     for (const clause of line.split(CLAUSE_BOUNDARY)) {
       if (!clause || !clause.trim()) continue;
       if (isProhibitedClause(clause)) continue;
+      // R-1 (Stage 6 Phase 8) — a clause that ATTACHES a row which ALREADY
+      // EXISTS ("bættu við opnu RFI sem tengist …", "tengdu RFI-031") is a LINK,
+      // not a canonical create. `routeCapability` has always routed it to
+      // `edit_artifact` through `isExistingEntityAttachRequest`; this is the SAME
+      // decision consumed by the envelope's ask reader, so the two can no longer
+      // disagree and authorise a `create_rfi` for a request that only links.
+      if (isExistingEntityAttachRequest(clause)) continue;
       if (any(DURABLE_NOUN_PATTERNS, clause) || any(EDIT_STRUCTURE_PATTERNS, clause) || detectedType(clause)) continue;
       const clauseIntent = classifyTurn(clause);
       if (clauseIntent.verb !== 'write') continue;
@@ -1104,12 +1111,12 @@ function routeCapabilityCore(
     //   2. the object already exists — the message names a row by its reference
     //      (RFI-031), or names it definitely ("the task", "verkefninu",
     //      "opnu RFI", "sem tengist …").
+    //
+    // R-1: both conditions live in `isExistingEntityAttachRequest`, which
+    // `explicitCanonicalAsks` consumes too — one decision, so the router and the
+    // write envelope cannot disagree about whether the turn is a LINK or a CREATE.
     const existingRowRequest =
-      hasOpenArtifact &&
-      namesCanonicalRegister &&
-      !any(CREATE_STRICT_PATTERNS, text) &&
-      any(ATTACH_VERB_PATTERNS, text) &&
-      (intent.references.length > 0 || any(EXISTING_ENTITY_PATTERNS, text) || any(DEFINITE_ROW_PATTERNS, text));
+      hasOpenArtifact && namesCanonicalRegister && isExistingEntityAttachRequest(text);
     if (looksCanonical && !existingRowRequest) {
       return decision(
         intent.writeKind === 'create' ? 'create_canonical_records' : 'update_canonical_records',
@@ -1221,6 +1228,42 @@ const DEFINITE_ROW_PATTERNS: RegExp[] = [
   /(?<!\p{L})(?:verkefn|verkþátt|verkþætt|áhætt|fyrirspurn|upplýsingabeiðn|beiðn|afurð|afhending|fundargerð|fundin|fylgibréf|efnissamþykkt|aukaverk|snertiflet|tengilið|áfang)\p{L}*(?:inn|ið|in|ina|inu|inni|unni|una|unum|anum|arnar|nar|nir)(?!\p{L})/iu,
   /\b(?:the)\s+(?:\w+\s+){0,2}?(?:task|rfi|risk|deliverable|submittal|transmittal|change\s+order|milestone|interface|contact|meeting\s+minutes?)\b/i,
 ];
+
+/**
+ * R-1 (Stage 6 Phase 8) — the ONE deterministic classification of
+ * "attach a row that ALREADY EXISTS to the open document".
+ *
+ * Reported live: with a plan open, the user asked "Bættu við opnu RFI sem tengist
+ * burðarveggi." — attach the EXISTING RFI. `routeCapability` correctly recognised
+ * the existing-row attach and routed to `edit_artifact`, but the write envelope's
+ * `explicitCanonicalAsks` re-read the same clause independently and returned
+ * `['rfi']`, so `deriveWriteEnvelope` scoped the turn to `{artifact, rfi}` and
+ * `checkWriteAuthority('create_rfi')` was ALLOWED — a model could invent a new
+ * RFI for a request that only links one that exists.
+ *
+ * Both consumers now read THIS function, so the two can never drift:
+ *
+ *   • the verb ATTACHES something (add / insert / link / bættu við / tengdu …),
+ *     never a state-changing verb (update / close / mark / uppfærðu / merktu);
+ *   • the object already exists — named by a reference (RFI-031), a definite
+ *     noun ("verkefninu", "opnu RFI", "sem tengist …"), or "the task"/"existing";
+ *   • there is NO explicit create ("búðu til", "create a new"), which vetoes the
+ *     reading — "Bættu við verkþætti um jarðvinnu" (an indefinite object) is a
+ *     canonical create and must stay one.
+ *
+ * The router additionally requires an open document and a canonical register;
+ * those are ROUTING conditions, not part of this classification. `message` may be
+ * a whole message or one clause (as `explicitCanonicalAsks` calls it).
+ */
+export function isExistingEntityAttachRequest(message: string): boolean {
+  const text = String(message ?? '');
+  return (
+    !any(CREATE_STRICT_PATTERNS, text) &&
+    any(ATTACH_VERB_PATTERNS, text) &&
+    (extractReferences(text).length > 0 || any(EXISTING_ENTITY_PATTERNS, text) || any(DEFINITE_ROW_PATTERNS, text))
+  );
+}
+
 
 /** "section 4", "kafli 3" — a section the message itself names. */
 export function sectionRefIn(text: string): string | undefined {
