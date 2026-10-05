@@ -106,12 +106,17 @@ function recordedFingerprint(meta: Record<string, unknown>): string | null {
  *
  *   • A recorded `sourceFingerprint` that matches the recomputed fingerprint of
  *     the recorded source ids → `current`.
- *   • A recorded id that no longer exists, or a fingerprint that no longer
- *     matches → `superseded`.
- *   • A recorded id set that is fully present (no fingerprint recorded) → the
- *     lineage proof the architecture allows → `current`.
+ *   • A recorded `sourceFingerprint` that no longer matches → `superseded`.
+ *   • A recorded id that no longer exists → `superseded`.
+ *   • Source ids recorded but NO trusted fingerprint/revision lineage → `unknown`.
+ *     Same ids do NOT imply the same revisions or content: a source document can
+ *     be edited in place between two digests, and only a fingerprint fixes the
+ *     exact revision state a projection was built from. This is the pre-Phase-6
+ *     corpus (ids recorded, no fingerprint); it must FAIL CLOSED, never be
+ *     treated as current.
  *   • No trustworthy lineage at all → `unknown`. A newer `generatedAt` never
- *     makes a document current: NEWEST != CURRENT.
+ *     makes a document current: NEWEST != CURRENT, and neither does a complete
+ *     id set.
  */
 export function deriveGeneratedDocCurrentness(
   doc: ClassifiableDocument,
@@ -132,11 +137,12 @@ export function deriveGeneratedDocCurrentness(
     resolved.push(source);
   }
 
+  // NO FINGERPRINT = UNKNOWN. An id set that is still fully present proves the
+  // sources EXIST, not that they are unchanged. Without a trusted fingerprint
+  // there is no read-time basis for `current`, so it fails closed.
   const fingerprint = recordedFingerprint(meta);
-  if (fingerprint) {
-    return fingerprint === computeSourceFingerprint(resolved) ? 'current' : 'superseded';
-  }
-  return 'current';
+  if (!fingerprint) return 'unknown';
+  return fingerprint === computeSourceFingerprint(resolved) ? 'current' : 'superseded';
 }
 
 /** The four semantic axes plus the read-time derived currentness. */

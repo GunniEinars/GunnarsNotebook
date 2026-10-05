@@ -64,6 +64,13 @@ import { runReadAttachment, modalitySummary } from './attachments/read';
 import { getProjectAttachmentMaterials } from './attachments/materials';
 import { encodeEvidenceValue } from './evidence/serialize';
 import { classifyStoredDocument } from './evidence/documentMetadata';
+import {
+  lineageFromDocuments,
+  renderRetrievedDocumentProvenance,
+  resolveRetrievedDocument,
+  UNRESOLVED_RETRIEVAL_PROVENANCE,
+  type RetrievedDocument,
+} from './evidence/retrievalProvenance';
 import { normalizeTaskStatus } from './taskStatus';
 import { RFI_STATUSES, RFI_STATUS_ALIASES, isOverdueRfi } from './rfiStatus';
 import { RISK_STATUSES, isOpenRisk, riskScoreOf } from './riskStatus';
@@ -5840,6 +5847,13 @@ export class ToolExecutor {
             if ((result as any).res && (result as any).res.results) {
               const matches = (result as any).res.results;
               if (matches.length > 0) {
+                // Tag each match with the KB it came from, so the classification
+                // step can resolve its owning document within that same scope.
+                for (const match of matches) {
+                  if (match && typeof match === 'object') {
+                    (match as Record<string, unknown>).__kbId = (result as any).id;
+                  }
+                }
                 allMatches = [...allMatches, ...matches];
                 totalFound += matches.length;
               }
@@ -5875,20 +5889,59 @@ export class ToolExecutor {
           }
 
           if (uniqueMatches.length > 0) {
-            const matchesText = uniqueMatches
-              .map((r: any) => {
-                // Build metadata line for chunk results
-                const metadata: string[] = [];
-                if (r.score !== undefined) metadata.push(`relevance: ${r.score.toFixed(2)}`);
-                if (r.pageNumber !== undefined && r.pageNumber !== null)
-                  metadata.push(`page ${r.pageNumber}`);
-                if (r.source === 'semantic_chunk') metadata.push('semantic search');
-                if (r.source === 'legacy_document') metadata.push('keyword search');
+            // CLASSIFY BEFORE RENDER (architecture §23). Each result's owning
+            // document is resolved within the KB it came from and classified
+            // before any of its text reaches the model. Document lists are read
+            // once per KB; an unresolvable result renders fail-closed `unknown`.
+            const kbDocsCache = new Map<string, RetrievedDocument[]>();
+            const kbLineageCache = new Map<string, ReturnType<typeof lineageFromDocuments>>();
+            const loadKbDocs = async (kbId: string): Promise<RetrievedDocument[]> => {
+              const cachedKb = kbDocsCache.get(kbId);
+              if (cachedKb) return cachedKb;
+              let docs: RetrievedDocument[] = [];
+              try {
+                const rows = await tauriAdapter.invoke<RetrievedDocument[]>(
+                  'knowledgebase:listDocuments',
+                  { id: kbId }
+                );
+                if (Array.isArray(rows)) docs = rows;
+              } catch {
+                docs = [];
+              }
+              kbDocsCache.set(kbId, docs);
+              kbLineageCache.set(kbId, lineageFromDocuments(docs));
+              return docs;
+            };
 
-                const metaLine = metadata.length > 0 ? ` (${metadata.join(', ')})` : '';
-                return `**${r.name}**${metaLine}\n${r.preview}`;
-              })
-              .join('\n\n');
+            const renderedLines: string[] = [];
+            for (const r of uniqueMatches as any[]) {
+              // Build metadata line for chunk results
+              const metadata: string[] = [];
+              if (r.score !== undefined) metadata.push(`relevance: ${r.score.toFixed(2)}`);
+              if (r.pageNumber !== undefined && r.pageNumber !== null)
+                metadata.push(`page ${r.pageNumber}`);
+              if (r.source === 'semantic_chunk') metadata.push('semantic search');
+              if (r.source === 'legacy_document') metadata.push('keyword search');
+
+              const metaLine = metadata.length > 0 ? ` (${metadata.join(', ')})` : '';
+
+              const kbId = typeof r.__kbId === 'string' ? r.__kbId : '';
+              let provenance = UNRESOLVED_RETRIEVAL_PROVENANCE;
+              if (kbId) {
+                const docs = await loadKbDocs(kbId);
+                const owning = resolveRetrievedDocument(docs, {
+                  documentId: r.source === 'legacy_document' ? r.id : undefined,
+                  assetId: typeof r.assetId === 'string' ? r.assetId : undefined,
+                });
+                provenance = renderRetrievedDocumentProvenance(
+                  owning,
+                  kbLineageCache.get(kbId) ?? null
+                );
+              }
+
+              renderedLines.push(`**${r.name}**${metaLine}\n${provenance}\n${r.preview}`);
+            }
+            const matchesText = renderedLines.join('\n\n');
 
             const searchMethod = uniqueMatches.some((r: any) => r.source === 'semantic_chunk')
               ? 'semantic chunk search'

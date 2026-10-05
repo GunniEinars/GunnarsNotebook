@@ -185,9 +185,29 @@ describe('currentness — read-time lineage, never a timestamp', () => {
     expect(deriveGeneratedDocCurrentness(doc, LINEAGE)).toBe('superseded');
   });
 
-  it('an id-only lineage that is fully present yields current', () => {
+  it('an id-only lineage that is fully present yields UNKNOWN — same ids ≠ same revisions', () => {
+    // The pre-Phase-6 corpus records source ids but no fingerprint. The ids
+    // still existing proves the sources EXIST, not that they are unchanged, so
+    // the read-time derivation must fail closed.
     const doc = { metadata: { isDigest: true, sourceDocIds: ['s1', 's2'] } };
-    expect(deriveGeneratedDocCurrentness(doc, LINEAGE)).toBe('current');
+    expect(deriveGeneratedDocCurrentness(doc, LINEAGE)).toBe('unknown');
+  });
+
+  it('same source ids with CHANGED revisions and no fingerprint yields UNKNOWN, never current', () => {
+    // A source edited in place keeps the same id but not the same revision. With
+    // no trusted fingerprint the change is invisible to an id-only check, so the
+    // only safe answer is `unknown`.
+    const changed: GeneratedDocLineage = {
+      sources: [
+        { id: 's1', revision: 'rev-9', updatedAt: NOW },
+        { id: 's2', revision: null, updatedAt: NOW },
+      ],
+    };
+    const doc = { metadata: { isDigest: true, sourceDocIds: ['s1', 's2'] } };
+    expect(deriveGeneratedDocCurrentness(doc, changed)).toBe('unknown');
+    // And the unchanged-revision variant is likewise unknown, because id-only
+    // lineage can never prove the recorded content is what is on disk now.
+    expect(deriveGeneratedDocCurrentness(doc, LINEAGE)).toBe('unknown');
   });
 
   it('no trustworthy lineage yields unknown (a timestamp cannot make it current)', () => {
@@ -239,6 +259,72 @@ describe('collector seam — classify BEFORE rendering, never a manifest source'
     for (const id of ['digest-current', 'digest-stale', 'project-state-stale']) {
       expect(bundle.manifest.some((m) => m.sourceId === id)).toBe(false);
     }
+  });
+
+  it('H-2: an UNKNOWN-class document with text is NOT a manifest source', async () => {
+    const bundle = await buildEvidenceBundle({
+      projectId: P,
+      profile: 'freeform_professional',
+      requestText: 'steypa vegg',
+      explicitTargets: [],
+      maxChars: 9000,
+      mode: 'cloud',
+      now: NOW,
+    });
+    // `legacy-named` is unstamped metadata (sourceClass unknown) and DOES render
+    // an excerpt — the exact shape the old `Boolean(text) && !modelGenerated`
+    // rule let into the manifest.
+    const legacy = bundle.text.split('\n').find((l) => l.includes('[id:legacy-named]')) ?? '';
+    expect(legacy).toContain('[class:unknown]');
+    expect(bundle.manifest.some((m) => m.sourceId === 'legacy-named')).toBe(false);
+    // The unstamped source documents s1/s2 are likewise unknown and excluded.
+    expect(bundle.manifest.some((m) => m.sourceId === 's1')).toBe(false);
+    expect(bundle.manifest.some((m) => m.sourceId === 's2')).toBe(false);
+  });
+
+  it('H-2: a trusted PROJECT_STATE is NOT a manifest source', async () => {
+    const bundle = await buildEvidenceBundle({
+      projectId: P,
+      profile: 'freeform_professional',
+      requestText: 'steypa vegg',
+      explicitTargets: [],
+      maxChars: 9000,
+      mode: 'cloud',
+      now: NOW,
+    });
+    expect(bundle.manifest.some((m) => m.sourceId === 'project-state-stale')).toBe(false);
+  });
+
+  it('H-2: an eligible project document REMAINS a manifest source', async () => {
+    // A dedicated corpus: one classified project_evidence document. Under the
+    // Stage-5 class rule it is manifest-eligible, so it must stay a source.
+    const c = corpus();
+    (c as { documents: unknown[] }).documents = [
+      {
+        id: 'doc-eligible',
+        knowledgeBaseId: 'kb-stage6',
+        name: 'Verkskrá steypa vegg',
+        content: 'Steypa vegg V02 skv. teikningu.',
+        docType: 'application/pdf',
+        metadata: { sourceClass: 'project_evidence', evidenceBasis: 'reported_information' },
+        createdAt: NOW - 4000,
+        updatedAt: NOW - 4000,
+      },
+    ];
+    transport.bind(c);
+
+    const bundle = await buildEvidenceBundle({
+      projectId: P,
+      profile: 'freeform_professional',
+      requestText: 'steypa vegg',
+      explicitTargets: [],
+      maxChars: 9000,
+      mode: 'cloud',
+      now: NOW,
+    });
+    const entry = bundle.manifest.find((m) => m.sourceId === 'doc-eligible');
+    expect(entry, 'a classified project_evidence document must stay in the manifest').toBeTruthy();
+    expect(entry?.sourceClass).toBe('project_evidence');
   });
 });
 

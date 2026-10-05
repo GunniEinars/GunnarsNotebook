@@ -25,6 +25,24 @@ import { tokenManager } from './tokenManager';
 import { ollamaService } from './ollamaService';
 import { tauriAdapter } from './tauriAdapter';
 import { resolveKbScope } from './kbScope';
+import {
+  lineageFromDocuments,
+  renderRetrievedDocumentProvenance,
+  resolveRetrievedDocument,
+  UNRESOLVED_RETRIEVAL_PROVENANCE,
+  type RetrievedDocument,
+} from './evidence/retrievalProvenance';
+
+/**
+ * A backend semantic result carries the trusted identity the classification
+ * step needs. `assetId` links a chunk to its owning document through the
+ * document's own `metadata.assetId`; the knowledge base id scopes the lookup.
+ * The in-memory vector-store shape has neither, so its provenance fails closed.
+ */
+interface BackendSearchResult extends SearchResult {
+  assetId?: string;
+  knowledgeBaseId?: string;
+}
 
 export interface RAGConfig {
   topK: number;
@@ -337,6 +355,7 @@ export class RAGService {
     try {
       const semanticResults: Array<{
         chunk_id: string;
+        asset_id?: string;
         score: number;
         text?: string;
         page_number?: number;
@@ -348,7 +367,7 @@ export class RAGService {
           limit: limit * 2,
         })) || [];
 
-      return semanticResults.map((r) => ({
+      return semanticResults.map((r): BackendSearchResult => ({
         id: r.chunk_id || '',
         score: typeof r.score === 'number' ? r.score : 0,
         metadata: {
@@ -357,6 +376,10 @@ export class RAGService {
           page: r.page_number ?? undefined,
           source: 'backend-semantic',
         },
+        // Trusted identity for CLASSIFY-BEFORE-RENDER: the chunk's owning asset
+        // and its knowledge base. Both come from the backend result.
+        assetId: typeof r.asset_id === 'string' ? r.asset_id : undefined,
+        knowledgeBaseId: kbId,
       }));
     } catch (error) {
       console.error(`[RAGService] Backend semantic search failed for kbId ${kbId}:`, error);
@@ -438,6 +461,30 @@ export class RAGService {
     const sources: string[] = [];
     const uniqueSources = new Set<string>();
 
+    // CLASSIFY BEFORE RENDER (architecture §23). A semantic result is a CHUNK,
+    // not a document, so the owning document is resolved inside the SAME scoped
+    // knowledge base and run through the canonical Phase-6 classifier. Document
+    // lists are read once per KB. An unresolvable result renders an explicit
+    // fail-closed `unknown` cluster — never unlabelled prose.
+    const kbDocsCache = new Map<string, RetrievedDocument[]>();
+    const lineageCache = new Map<string, ReturnType<typeof lineageFromDocuments>>();
+    const loadKbDocs = async (kbId: string): Promise<RetrievedDocument[]> => {
+      const cached = kbDocsCache.get(kbId);
+      if (cached) return cached;
+      let docs: RetrievedDocument[] = [];
+      try {
+        const rows = await tauriAdapter.invoke<RetrievedDocument[]>('knowledgebase:listDocuments', {
+          id: kbId,
+        });
+        if (Array.isArray(rows)) docs = rows;
+      } catch {
+        docs = [];
+      }
+      kbDocsCache.set(kbId, docs);
+      lineageCache.set(kbId, lineageFromDocuments(docs));
+      return docs;
+    };
+
     for (const result of results) {
       const entry = vectorStore.get(result.id);
       const backendMeta = (result as any).metadata as Record<string, any> | undefined;
@@ -462,6 +509,18 @@ export class RAGService {
         sources.push(source);
       }
 
+      // Provenance: classify the OWNING document before its text is rendered.
+      const backendResult = result as BackendSearchResult;
+      let provenance = UNRESOLVED_RETRIEVAL_PROVENANCE;
+      if (backendResult.knowledgeBaseId) {
+        const docs = await loadKbDocs(backendResult.knowledgeBaseId);
+        const owning = resolveRetrievedDocument(docs, { assetId: backendResult.assetId });
+        provenance = renderRetrievedDocumentProvenance(
+          owning,
+          lineageCache.get(backendResult.knowledgeBaseId) ?? null
+        );
+      }
+
       // Build context segment
       let segment = `[Source: ${source}`;
       if (title) segment += ` - ${title}`;
@@ -469,6 +528,7 @@ export class RAGService {
       if (page) segment += ` (Page ${page})`;
       segment += ']\n';
 
+      segment += `${provenance}\n`;
       segment += contentPreview;
       segment += '\n---\n';
 

@@ -33,12 +33,8 @@ import { isOpenLoop } from '../assistant/openLoops';
 import { encodeEvidenceValue } from './serialize';
 import { profileOf } from './profiles';
 import { classifyAttachmentModality } from './documentClass';
-import {
-  classifyProjectDocument,
-  isTrustedGeneratedProjectDoc,
-  type GeneratedDocLineage,
-  type GeneratedDocSourceDoc,
-} from './generatedProjectDocs';
+import { classifyProjectDocument } from './generatedProjectDocs';
+import { lineageFromDocuments } from './retrievalProvenance';
 import { extractUserConfirmation } from './userConfirmation';
 import type { AttachmentMaterial } from '../attachments/types';
 import type {
@@ -779,20 +775,9 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
         // STAGE 6 (Phase 6): read-time currentness for a generated Digest /
         // PROJECT_STATE needs the canonical SOURCE documents of this knowledge
         // base. Generated docs are excluded — a digest never counts itself as its
-        // own source. No IPC: the full list is already here.
-        const lineage: GeneratedDocLineage = {
-          sources: docs
-            .filter((d) => !isTrustedGeneratedProjectDoc(d))
-            .map((d): GeneratedDocSourceDoc => {
-              const meta = (d.metadata ?? {}) as Record<string, unknown>;
-              const revision = typeof meta.revision === 'string' ? meta.revision : null;
-              return {
-                id: String(d.id ?? ''),
-                revision,
-                updatedAt: Number(d.updatedAt ?? 0) || null,
-              };
-            }),
-        };
+        // own source. No IPC: the full list is already here. The lineage token is
+        // built by the ONE shared helper so the reader matches the digest writer.
+        const lineage = lineageFromDocuments(docs);
         let nameOnly = 0;
         for (const doc of docs.slice(0, COLLECT_CAPS.documents)) {
           // Same second lock, on the notebook side: a document of another
@@ -860,9 +845,13 @@ export async function collectProjectEvidence(input: CollectEvidenceInput): Promi
             modelGenerated: classification.modelGenerated,
             materiality: text ? 12 : 0,
             open: false,
-            // A model-narrative document (digest / PROJECT_STATE / caption) is
-            // rendered with its provenance but NEVER becomes a revision source.
-            manifestEligible: Boolean(text) && !classification.modelGenerated,
+            // A document is a revision source only when the CANONICAL classifier
+            // says so: `classification.manifestEligible` grants provenance to
+            // application_state / project_evidence / reference_material /
+            // work_product and denies it to model_narrative, conversation and
+            // UNKNOWN. It is not re-derived here — `Boolean(text)` only adds the
+            // "it must have rendered an excerpt" condition on top.
+            manifestEligible: Boolean(text) && classification.manifestEligible,
             raw: doc,
           });
         }

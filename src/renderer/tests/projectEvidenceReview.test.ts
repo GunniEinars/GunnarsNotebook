@@ -513,6 +513,9 @@ describe('9 — a drawing code is specific enough to stand alone', () => {
       name: 'Teikningaskrá 2026.pdf',
       content: 'Skrá yfir teikningar. Teikning A-402 sýnir járnbendingu við lyftugryfju. Útgáfa 3.',
       docType: 'spec',
+      // A classified project document — it must be a manifest source (H-2); an
+      // unstamped document would fail closed to unknown and be excluded.
+      metadata: { docRole: 'drawing', sourceClass: 'project_evidence', evidenceBasis: 'design_intent' },
       createdAt: CORPUS_NOW - 10 * DAY,
       updatedAt: CORPUS_NOW - 10 * DAY,
     } as never);

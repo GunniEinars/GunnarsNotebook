@@ -149,6 +149,13 @@ export interface CorpusDocument {
   name: string;
   content: string;
   docType: string;
+  /**
+   * STAGE 5/6 — trusted classification metadata. A normal project document is
+   * `project_evidence`; an unstamped document fails closed to `unknown` and is
+   * NOT a manifest source (H-2). Seeded here so the corpus represents classified
+   * project documents, exactly as the classification writer stamps them.
+   */
+  metadata?: Record<string, unknown>;
   createdAt: number;
   updatedAt: number;
 }
@@ -656,6 +663,7 @@ export const EVIDENCE_CORPUS: EvidenceCorpus = {
       content:
         'KRÖFUR FRÁ KRONES: vélin krefst 40 kN/m² gólfþols og 12 mm þolplötu. Snúningsálag robotarms er 8 kNm. Undirstöður skulu steyptar eftir teikningu K-201.',
       docType: 'spec',
+      metadata: { sourceClass: 'project_evidence', evidenceBasis: 'reported_information' },
       createdAt: daysAgo(20),
       updatedAt: daysAgo(20),
     },
@@ -665,6 +673,7 @@ export const EVIDENCE_CORPUS: EvidenceCorpus = {
       name: 'Gömlu eldhústeygningar.pdf',
       content: 'Teikningar af gamla eldhúsinu, frá 2019.',
       docType: 'drawing',
+      metadata: { docRole: 'drawing', sourceClass: 'project_evidence', evidenceBasis: 'design_intent' },
       createdAt: daysAgo(300),
       updatedAt: daysAgo(300),
     },
