@@ -82,13 +82,9 @@ fn state_set(key: &str, value: &str) {
 /// PARENT — the same directory the harness already writes its temp db into,
 /// so backups/library/photos land next to it rather than in `%APPDATA%`.
 pub fn resolve_data_dir(tauri_app_data: &Path) -> PathBuf {
-    match std::env::var("GUNNARS_DB_PATH") {
-        Ok(p) if !p.trim().is_empty() => Path::new(p.trim())
-            .parent()
-            .map(|d| d.to_path_buf())
-            .unwrap_or_else(|| tauri_app_data.to_path_buf()),
-        _ => tauri_app_data.to_path_buf(),
-    }
+    // One resolver for the whole app — see `crate::paths`. GUNNARS_DATA_DIR is
+    // preferred; GUNNARS_DB_PATH's parent is the legacy single-file override.
+    crate::paths::resolve_data_dir(tauri_app_data)
 }
 
 /// Where automatic backups go: the configured folder, or `backups/` under the

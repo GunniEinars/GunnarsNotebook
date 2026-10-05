@@ -125,6 +125,20 @@ export const ipc = {
       tauriAdapter.invoke<AIModelPerformance[]>('ai:performanceList', { hoursBack }),
   },
 
+  /**
+   * The active data root and whether this instance runs against an alternate
+   * one (GUNNARS_DATA_DIR / GUNNARS_DB_PATH). Drives the visible ISOLATED / TEST
+   * DATA indicator, so an operator cannot mistake a test instance for
+   * production. Read-only.
+   */
+  system: {
+    dataRootStatus: () =>
+      tauriAdapter.invoke<{ root: string; isolated: boolean; label: string }>(
+        'data_root_status',
+        undefined
+      ),
+  },
+
   // Procurement (tendering) register (schema v22). Packages use the standard CRUD
   // (list by projectId); bidders filter by packageId (or projectId) so they get a
   // bespoke `list` instead of the generic project-scoped one.

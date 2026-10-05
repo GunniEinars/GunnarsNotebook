@@ -17,6 +17,7 @@ mod llama_client;
 mod llama_server_manager;
 mod ollama_client;
 mod openrouter_client;
+mod paths;
 mod reminders;
 mod renderer_bridge;
 mod scheduled_backup;
@@ -83,9 +84,22 @@ fn get_app_identifier() -> &'static str {
 fn get_data_dir() -> PathBuf {
     let app_id = get_app_identifier();
     let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
-    let data_dir = PathBuf::from(app_data).join(app_id);
+    let base = PathBuf::from(app_data).join(app_id);
 
-    if cfg!(debug_assertions) {
+    // One resolver for every mutable path. GUNNARS_DATA_DIR (preferred) or
+    // GUNNARS_DB_PATH redirect the WHOLE data root — database, library, photos,
+    // caches, backups — not just the database file, so a test launch cannot
+    // touch production state. With neither set this is byte-identical to the
+    // production default.
+    let data_dir = paths::resolve_data_dir(&base);
+
+    if paths::is_isolated() {
+        log_msg(&format!(
+            "[Tauri] ISOLATED INSTANCE — {} → {:?}",
+            paths::isolation_label(),
+            data_dir
+        ));
+    } else if cfg!(debug_assertions) {
         log_msg("[Tauri] Running in DEV mode - using dev data directory");
         log_msg(&format!("[Tauri] Dev app ID: {}", app_id));
     } else {
@@ -101,6 +115,17 @@ fn main() {
     log_msg(&format!("Version: {}", env!("CARGO_PKG_VERSION")));
     log_msg(&format!("App identifier: {}", get_app_identifier()));
     log_msg(&format!("Data directory: {:?}", get_data_dir()));
+
+    // Isolate the WebView2 profile — and therefore localStorage and every other
+    // browser-stored value — when an alternate root is configured. This must be
+    // set before the webview is created; WebView2 reads it once at environment
+    // creation. Never overrides an explicit user setting.
+    if paths::is_isolated() && std::env::var("WEBVIEW2_USER_DATA_FOLDER").is_err() {
+        let wv = paths::webview_data_dir(&get_data_dir());
+        std::fs::create_dir_all(&wv).ok();
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &wv);
+        log_msg(&format!("[Tauri] WebView2 profile isolated to {:?}", wv));
+    }
     
     // Set up panic hook for better crash diagnostics
     std::panic::set_hook(Box::new(|panic_info| {
@@ -163,13 +188,10 @@ fn main() {
             
             std::fs::create_dir_all(&data_dir).ok();
 
-            // Initialize database. GUNNARS_DB_PATH overrides the default location — used
-            // for isolated testing (and by power users). The reconnect path already honors
-            // this env var; honor it at boot too so the two paths agree.
-            let db_path = match std::env::var("GUNNARS_DB_PATH") {
-                Ok(p) if !p.trim().is_empty() => std::path::PathBuf::from(p),
-                _ => data_dir.join("database").join("gunnars.db"),
-            };
+            // Initialize database. The path comes from the ONE resolver, so
+            // GUNNARS_DATA_DIR/GUNNARS_DB_PATH isolate the whole root (this is
+            // the same resolver every other mutable path uses).
+            let db_path = paths::resolve_db_path(&data_dir);
             std::fs::create_dir_all(db_path.parent().unwrap()).ok();
 
             database::init_database(&db_path.to_string_lossy())
@@ -562,6 +584,8 @@ fn main() {
             commands::assistant_open_loop_update,
             commands::assistant_alias_upsert,
             commands::assistant_alias_list,
+            // The active data root + isolation state, for the visible indicator.
+            commands::data_root_status,
             commands::outlook_fetch_inbox,
             commands::outlook_fetch_calendar,
             // Phase 4 — read ONE attachment of ONE project email. The app

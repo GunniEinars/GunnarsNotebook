@@ -1107,7 +1107,8 @@ pub async fn knowledgebase_upload_file(
         let app_data = app
             .path()
             .app_data_dir()
-            .map_err(|e| format!("Failed to resolve app data dir: {}", e))?;
+            .map_err(|e| format!("Failed to resolve app data dir: {}", e))
+            .map(|d| crate::paths::resolve_data_dir(&d))?;
         let managed =
             write_managed_source_copy(&source_assets_root(&app_data), &asset_id, &sha256, &extension, bytes)?;
         managed.to_string_lossy().to_string()
@@ -4118,10 +4119,11 @@ pub fn knowledgebase_write_library_file(
         .decode(&base64_content)
         .map_err(|e| format!("Invalid base64 content: {}", e))?;
 
-    let dir = app
+    let app_data = app
         .path()
         .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data dir: {}", e))?
+        .map_err(|e| format!("Failed to resolve app data dir: {}", e))?;
+    let dir = crate::paths::resolve_data_dir(&app_data)
         .join("library")
         .join(sanitize_library_file_name(&knowledge_base_id));
 
@@ -4147,10 +4149,11 @@ pub fn knowledgebase_list_library_files(
     app: tauri::AppHandle,
     knowledge_base_id: String,
 ) -> Result<serde_json::Value, String> {
-    let dir = app
+    let app_data = app
         .path()
         .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data dir: {}", e))?
+        .map_err(|e| format!("Failed to resolve app data dir: {}", e))?;
+    let dir = crate::paths::resolve_data_dir(&app_data)
         .join("library")
         .join(sanitize_library_file_name(&knowledge_base_id));
 
@@ -4727,7 +4730,8 @@ pub async fn knowledgebase_resolve_visual_source(
     let app_data = app
         .path()
         .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data dir: {}", e))?;
+        .map_err(|e| format!("Failed to resolve app data dir: {}", e))
+        .map(|d| crate::paths::resolve_data_dir(&d))?;
     tauri::async_runtime::spawn_blocking(move || {
         resolve_visual_source_in(&app_data, &source_id, &project_id, include_presentation.unwrap_or(true))
     })

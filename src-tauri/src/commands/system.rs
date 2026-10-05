@@ -755,7 +755,7 @@ pub async fn export_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
             // the JSON, so neither writing nor reading a backup has to hold the
             // whole of it in memory.
             let files = match app.path().app_data_dir() {
-                Ok(dir) => crate::backup::export_files(&dir, &path_str),
+                Ok(dir) => crate::backup::export_files(&crate::paths::resolve_data_dir(&dir), &path_str),
                 Err(e) => {
                     let mut f = crate::backup::FileCopySummary::default();
                     f.errors.push(format!("could not locate the app data directory: {}", e));
@@ -903,7 +903,7 @@ pub async fn import_backup(app: tauri::AppHandle) -> Result<serde_json::Value, S
     // is reported rather than passed over — a restore that silently recovers
     // half the project is the failure this whole path exists to prevent.
     let files = match app.path().app_data_dir() {
-        Ok(dir) => crate::backup::import_files(&dir, &path_str),
+        Ok(dir) => crate::backup::import_files(&crate::paths::resolve_data_dir(&dir), &path_str),
         Err(e) => {
             let mut f = crate::backup::FileCopySummary::default();
             f.errors.push(format!("could not locate the app data directory: {}", e));
@@ -2015,4 +2015,20 @@ pub fn outlook_fetch_calendar(
 
     serde_json::from_str::<serde_json::Value>(trimmed)
         .map_err(|e| format!("Could not parse the Outlook calendar reader's output ({}): {}", e, trimmed.chars().take(300).collect::<String>()))
+}
+
+/// The active data root and whether this instance is isolated.
+///
+/// The renderer shows a visible ISOLATED / TEST DATA indicator from this, so an
+/// operator can never mistake a test instance for production. Read-only.
+#[command]
+pub fn data_root_status(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    use tauri::Manager;
+    let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let root = crate::paths::resolve_data_dir(&base);
+    Ok(serde_json::json!({
+        "root": root.to_string_lossy(),
+        "isolated": crate::paths::is_isolated(),
+        "label": crate::paths::isolation_label(),
+    }))
 }

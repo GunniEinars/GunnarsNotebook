@@ -39,11 +39,13 @@ pub async fn telegram_test_token(token: String) -> Result<serde_json::Value, Str
 pub async fn telegram_start(app: tauri::AppHandle, token: String) -> Result<String, String> {
     // Persist the token in user_preferences so it survives restarts
     save_telegram_token_to_prefs(&token)?;
-    // Resolve data directory for file storage
+    // Resolve data directory for file storage (through the ONE resolver, so an
+    // isolated root keeps Telegram downloads out of production too).
     let data_dir = app
         .path()
         .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data dir: {}", e))?;
+        .map_err(|e| format!("Failed to resolve app data dir: {}", e))
+        .map(|d| crate::paths::resolve_data_dir(&d))?;
     // Start (validates token again internally, creates telegram_downloads dir)
     crate::telegram_bot::start(token, data_dir).await
 }

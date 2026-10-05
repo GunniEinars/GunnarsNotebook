@@ -2,6 +2,7 @@ import { ReactNode, useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Header } from './Header';
+import { IsolatedInstanceBanner } from './IsolatedInstanceBanner';
 import { X, Bot, Menu } from 'lucide-react';
 import { ChatInterface } from '../ai/ChatInterface';
 import { Button } from '../ui/button';
@@ -115,6 +116,7 @@ export function Layout({ children }: LayoutProps) {
           isChatOpen && !isMobile ? 'mr-[400px]' : 'mr-0'
         }`}
       >
+        <IsolatedInstanceBanner />
         <Header onToggleChat={() => setIsChatOpen(!isChatOpen)} isChatOpen={isChatOpen} />
         <main
           className={`flex-1 ${isNotebookPage ? 'overflow-hidden' : 'overflow-y-auto p-4 md:p-6'}`}

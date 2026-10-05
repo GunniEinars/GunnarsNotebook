@@ -1414,11 +1414,11 @@ pub fn artifact_publish_commit(
     data: serde_json::Value,
 ) -> Result<ArtifactPublishCommit, String> {
     use tauri::Manager;
-    let root = app
+    let app_data = app
         .path()
         .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data dir: {}. Nothing was published.", e))?
-        .join("library");
+        .map_err(|e| format!("Failed to resolve app data dir: {}. Nothing was published.", e))?;
+    let root = crate::paths::resolve_data_dir(&app_data).join("library");
     publish_commit_in(&root, &data)
 }
 
@@ -1469,11 +1469,11 @@ pub fn artifact_publication_export(
 
     let publication = load_publication(&publication_id)?;
 
-    let root = app
+    let app_data = app
         .path()
         .app_data_dir()
-        .map_err(|e| format!("Failed to resolve app data dir: {}", e))?
-        .join("library");
+        .map_err(|e| format!("Failed to resolve app data dir: {}", e))?;
+    let root = crate::paths::resolve_data_dir(&app_data).join("library");
     let canonical_path = canonicalize_within_library(&publication.library_path, &root)?;
 
     let bytes = std::fs::read(&canonical_path)
