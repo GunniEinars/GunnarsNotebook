@@ -5264,6 +5264,18 @@ User's original request: "${message}"`;
    * Build a human-readable description of a proposed action for confirmation UX.
    */
   private buildProposalDescription(action: string, parameters: any): string {
+    const p = parameters ?? {};
+    // The target the user/agent named, across every register's field naming. A
+    // destructive confirmation must say WHAT is being deleted — "should I delete
+    // rfi?" names nothing, and the user cannot tell which row is at stake.
+    const named =
+      p.targetName || p.title || p.subject || p.rfiNo || p.rfiNumber ||
+      p.coNumber || p.coNo || p.refNo || p.submittalNumber || p.packageNo ||
+      p.name || p.id || 'item';
+    // The project, when the call names one — so a delete confirmation is never
+    // ambiguous about WHICH project's row it will remove.
+    const project = p._projectName || p.projectName || '';
+    const projectSuffix = project ? ` from project "${project}"` : '';
     switch (action) {
       case 'CREATE_TASK':
         return `create task "${parameters.title || 'Untitled'}"${parameters.dueDate ? ` due ${parameters.dueDate}` : ''}`;
@@ -5279,11 +5291,26 @@ User's original request: "${message}"`;
         return `update project "${parameters.name || parameters.projectId || 'current project'}"`;
       case 'UPDATE_EVENT':
         return `update event "${parameters.title || parameters.eventId || 'recent event'}"`;
+      // Every destructive action names its target. The pending proposal stores
+      // the exact arguments it will execute; "yes" re-runs THOSE, never a new
+      // model target selection, and the executor re-resolves and verifies the
+      // row at execution time — so the confirmation cannot be redirected.
       case 'DELETE_TASK':
-      case 'DELETE_PROJECT':
-      case 'DELETE_EVENT':
       case 'DELETE_NOTE':
-        return `delete ${action.split('_')[1].toLowerCase()} "${parameters.title || parameters.name || parameters.id || 'item'}"`;
+      case 'DELETE_EVENT':
+      case 'DELETE_PROJECT':
+      case 'DELETE_RFI':
+      case 'DELETE_RISK':
+      case 'DELETE_SUBMITTAL':
+      case 'DELETE_CHANGE_ORDER':
+      case 'DELETE_DELIVERABLE':
+      case 'DELETE_FINANCE_ROW':
+      case 'DELETE_TIME_ENTRY':
+      case 'DELETE_NOTEBOOK':
+      case 'DELETE_COST_ESTIMATE': {
+        const entity = action.replace(/^DELETE_/, '').toLowerCase().replace(/_/g, ' ');
+        return `delete ${entity} "${named}"${projectSuffix}`;
+      }
       case 'ANALYZE_AND_CREATE_TASKS':
         return `analyze project and create up to ${parameters.maxTasks || 5} suggested tasks`;
       default:

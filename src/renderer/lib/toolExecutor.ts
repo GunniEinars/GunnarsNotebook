@@ -1335,12 +1335,17 @@ async function resolveRegisterTarget(opts: {
   context?: ExecutionContext;
   /** Which groundable kind this register is, for the "this" fallback. */
   kind?: TurnEntityKind;
+  /**
+   * Extra fixed arguments for the LIST call (e.g. an event window, which the
+   * `event:list` command requires). Merged under an explicit `projectId` so the
+   * caller cannot accidentally override project scoping.
+   */
+  listArgs?: Record<string, any>;
 }): Promise<
   | { ok: true; id: string; row: any; usedTitleAsLookup: boolean; resolution: RegisterTargetResolution }
   | { ok: false; message: string; resolution: RegisterTargetResolution }
 > {
-  const { channel, entityLabel, args, lookupKeys = [], labelOf, context, kind } = opts;
-
+  const { channel, entityLabel, args, lookupKeys = [], labelOf, context, kind, listArgs } = opts;
   // `title` is the subtle one: with an id it is a rename, without one it is how
   // the caller named the row. pickUpdateReference flags that so the caller drops
   // it from the payload — applying a lookup title as a rename is what corrupted
@@ -1383,7 +1388,10 @@ async function resolveRegisterTarget(opts: {
 
   const projectRef = (args.projectId as string | undefined) || undefined;
   const rows =
-    (await tauriAdapter.invoke<any[]>(channel, projectRef ? { projectId: projectRef } : {})) || [];
+    (await tauriAdapter.invoke<any[]>(channel, {
+      ...(listArgs ?? {}),
+      ...(projectRef ? { projectId: projectRef } : {}),
+    })) || [];
 
   let target = resolveWriteTarget(rows, reference, labelOf, entityLabel);
 
@@ -1553,6 +1561,180 @@ async function resolveRegisterTarget(opts: {
       id: target.entity.id,
       projectId: target.entity.projectId,
       resolutionSource,
+    },
+  };
+}
+
+/** One delete tool's binding to the shared positive-delete contract. */
+interface RegisterDeleteSpec {
+  /** List channel, e.g. `rfi:list`. */
+  channel: string;
+  /** Delete channel, e.g. `rfi:delete`. */
+  deleteChannel: string;
+  /** Get channel for the post-delete read-back, e.g. `rfi:get`. */
+  getChannel?: string;
+  /** Word used in messages, e.g. `RFI`. */
+  entityLabel: string;
+  /** Raw tool args — read for id / targetName / title / name. */
+  args: Record<string, any>;
+  /** Extra arg keys that name the row, e.g. ['subject'] or ['coNumber']. */
+  lookupKeys?: string[];
+  /** Extra fixed arguments for the LIST call (e.g. an event window). */
+  listArgs?: Record<string, any>;
+  /** How to render a row for matching and the candidate list. */
+  labelOf: (row: any) => string;
+  context?: ExecutionContext;
+  kind?: TurnEntityKind;
+  /** Register identity for `emitDataChanged`. */
+  dataType: DataChangedDetail['type'];
+  /**
+   * How to pass the resolved id to the delete command. Defaults to the bare id,
+   * which the adapter wraps into `{ id }` for any `*delete*` channel. Commands
+   * whose parameter is not a bare `id` pass an explicit payload.
+   */
+  deletePayload?: (id: string) => any;
+  /** How to pass the id to the read-back get command. Defaults to the bare id. */
+  getPayload?: (id: string) => any;
+  /**
+   * Capture the row's previous state BEFORE deletion, for the AI-undo log.
+   * Passed the resolved id and row; returns the snapshot stored on the result.
+   */
+  previousStateOf?: (id: string, row: any) => Promise<Record<string, any> | undefined>;
+  /**
+   * An extra pre-delete guard on the RESOLVED row. Used by `delete_project`,
+   * whose row carries no `projectId` for `blockMutationForRow` to check. Returns
+   * a refusal ToolResult, or null to proceed.
+   */
+  beforeDelete?: (id: string, row: any) => Promise<ToolResult | null>;
+  /**
+   * When true, a list-based resolution that cannot run (e.g. `finance_row_list`
+   * requires a project) may fall back to an explicit canonical UUID `args.id`.
+   * The delete's own rows-affected count still refuses a non-existent id, so a
+   * fabricated id can never be reported as deleted.
+   */
+  fallbackToExplicitId?: boolean;
+}
+
+/**
+ * Delete ONE canonical row — positively resolved, then read back absent.
+ *
+ * This is the safe-delete contract every user-facing canonical delete shares:
+ *
+ *   1. RESOLVE. The request id is never trusted. The target is found against
+ *      the live rows exactly as every register update is, so a fabricated id, an
+ *      unknown name or an ambiguous title refuses (via `resolveWriteTarget`'s
+ *      message, which ends with the `wasApplied()` sentence) and the lifecycle
+ *      gate on the row's own project applies. `id` is a reference, not truth.
+ *   2. DELETE. Rows affected is read from the command. 0 rows affected is a
+ *      refusal, never a verified delete: "already gone" is not "deleted".
+ *   3. VERIFY. When the register has a get channel the row must be provably
+ *      ABSENT before the delete may read as success. A delete that reported a
+ *      count while the row survives is refused, not narrated.
+ *
+ * Only then is `emitDataChanged` fired and a truthful result returned. The
+ * verified confirmation line is built from this result (`buildVerifiedConfirmation`
+ * reads `wasApplied()`), so a refusal can never become a green "✓ … deleted".
+ */
+async function deleteRegisterTarget(spec: RegisterDeleteSpec): Promise<ToolResult> {
+  const {
+    channel, deleteChannel, getChannel, entityLabel, args,
+    lookupKeys, listArgs, labelOf, context, kind, dataType, deletePayload, getPayload, previousStateOf, beforeDelete,
+    fallbackToExplicitId,
+  } = spec;
+
+  const target = await resolveRegisterTarget({
+    channel,
+    entityLabel,
+    // A delete carries no payload, so a supplied title is unambiguously the NAME
+    // of the row to remove — never a rename. `resolveRegisterTarget` still holds
+    // it to the same id-exists / unique-name / ambiguous-refusal rules.
+    args,
+    lookupKeys,
+    listArgs,
+    labelOf,
+    context,
+    kind,
+  }).catch((e) => ({
+    ok: false as const,
+    message: `Could not look up the ${entityLabel} to delete: ${
+      e instanceof Error ? e.message : String(e)
+    }. Nothing was changed.`,
+    resolution: { status: 'not_found' as const, kind, resolutionSource: 'explicit' as const },
+  }));
+
+  let id: string;
+  let row: any;
+  let resolution: RegisterTargetResolution;
+  if (target.ok) {
+    id = target.id;
+    row = target.row;
+    resolution = target.resolution;
+  } else if (fallbackToExplicitId && typeof args.id === 'string' && looksLikeUuid(args.id)) {
+    // Some entities have no list channel that works without a project (finance
+    // rows, deliverables). A caller that supplied an explicit canonical id is
+    // still held to the contract by the delete's own rows-affected count below:
+    // an id that does not exist affects 0 rows and is refused.
+    id = args.id;
+    row = { id };
+    resolution = { status: 'resolved', kind, id, resolutionSource: 'explicit' };
+  } else {
+    return {
+      content: target.message,
+      metadata: { notApplied: true, ...targetResolutionMeta(target.resolution) },
+    };
+  }
+
+  const label = labelOf(row);
+  const projectId = row?.projectId;
+
+  if (beforeDelete) {
+    const guard = await beforeDelete(id, row);
+    if (guard) return guard;
+  }
+
+  const previousState = previousStateOf ? await previousStateOf(id, row) : undefined;
+
+  let rowsAffected: number | null = null;
+  try {
+    const raw = await tauriAdapter.invoke<any>(
+      deleteChannel,
+      deletePayload ? deletePayload(id) : id
+    );
+    rowsAffected = typeof raw === 'number' ? raw : null;
+  } catch (e) {
+    return {
+      content: `Could not delete ${entityLabel} "${label}": ${
+        e instanceof Error ? e.message : String(e)
+      }. Nothing was changed.`,
+      metadata: { notApplied: true, ...targetResolutionMeta(resolution) },
+    };
+  }
+
+  if (rowsAffected === 0) {
+    return {
+      content: `"${label}" was already gone. Nothing was changed.`,
+      metadata: { notApplied: true, ...targetResolutionMeta(resolution) },
+    };
+  }
+
+  if (getChannel) {
+    const after = await tauriAdapter.invoke<any>(getChannel, getPayload ? getPayload(id) : id);
+    if (after) {
+      return {
+        content: `Error: "${label}" still exists after the delete — it was not removed. Nothing was changed.`,
+        metadata: { notApplied: true, ...targetResolutionMeta(resolution) },
+      };
+    }
+  }
+
+  emitDataChanged({ type: dataType, action: 'delete', id, projectId });
+  return {
+    content: `Deleted ${entityLabel} "${label}"${projectId ? ` from project ${projectId}` : ''} (ID: ${id}).`,
+    ...(previousState ? { previousState } : {}),
+    metadata: {
+      deleted: true,
+      ...(projectId ? { projectId } : {}),
+      ...targetResolutionMeta(resolution),
     },
   };
 }
@@ -4211,60 +4393,26 @@ export class ToolExecutor {
           };
         }
 
-        case 'delete_project': {
-          // Confirmation is handled upstream by agentController pendingProposal — execute directly.
-          let projId = toolCall.args.id as string | undefined;
-          const projName = toolCall.args.name as string | undefined;
-          if (projId) {
-            const found = (await tauriAdapter.invoke<any>('project:get', projId)) as any;
-            if (!found) projId = undefined;
-          }
-          if (!projId && projName) {
-            const all = (await tauriAdapter.invoke<any>('project:list', {})) as any[];
-            const match = all?.find(
-              (p: any) => p.name?.toLowerCase().trim() === projName.toLowerCase().trim()
-            );
-            if (!match) {
-              return {
-                content: `Could not find project "${projName}" to delete. Nothing was changed.`,
-                metadata: { notApplied: true },
-              };
-            }
-            projId = match.id;
-          }
-          if (!projId) {
-            return {
-              content: 'Could not identify which project to delete. Nothing was changed.',
-              metadata: { notApplied: true },
-            };
-          }
-          // Lifecycle authority on the RESOLVED project — a frozen, closed or
-          // unknown project may not be deleted any more than it may be renamed.
-          {
-            const lifecycleBlock = await blockMutationForProjectId(projId);
-            if (lifecycleBlock) {
-              return { content: lifecycleBlock.content, metadata: lifecycleBlock.metadata };
-            }
-          }
-          // Capture previous state for undo (recreate) support
-          const prevProjState = await this.fetchPreviousState('project', projId);
-          // Stage 2C: project:delete returns the real rows-affected count
-          // (Stage 1I's Undo-correctness fix) — read it rather than
-          // assuming the call succeeded, matching every other delete
-          // handler's wasApplied() contract.
-          const rowsDeleted = (await tauriAdapter.invoke<number>('project:delete', projId)) ?? 0;
-          if (rowsDeleted === 0) {
-            return {
-              content: `No project matching "${projName || projId}" was deleted. Nothing was changed.`,
-              metadata: { notApplied: true },
-            };
-          }
-          emitDataChanged({ type: 'project', action: 'delete', id: projId });
-          return {
-            content: `Successfully deleted project: ${projName || projId}`,
-            previousState: prevProjState,
-          };
-        }
+        case 'delete_project':
+          return deleteRegisterTarget({
+            channel: 'project:list',
+            deleteChannel: 'project:delete',
+            getChannel: 'project:get',
+            entityLabel: 'project',
+            args: toolCall.args,
+            labelOf: (p) => (typeof p.name === 'string' && p.name.trim() ? p.name : '(unnamed)'),
+            // Lifecycle authority on the RESOLVED project — a frozen, closed or
+            // unknown project may not be deleted any more than it may be renamed.
+            // A project row carries no projectId for `blockMutationForRow`.
+            beforeDelete: async (id) => {
+              const lifecycleBlock = await blockMutationForProjectId(id);
+              return lifecycleBlock
+                ? { content: lifecycleBlock.content, metadata: lifecycleBlock.metadata }
+                : null;
+            },
+            previousStateOf: (id) => this.fetchPreviousState('project', id),
+            dataType: 'project',
+          });
 
         /**
          * Re-baseline COMPUTED from dependencies rather than chosen by the model.
@@ -4560,106 +4708,33 @@ export class ToolExecutor {
             : { content: summary };
         }
 
-        case 'delete_task': {
-          // Confirmation is handled upstream by agentController pendingProposal — execute directly.
-          // Resolve actual ID: model often lacks valid UUIDs — verify then fall back to title lookup.
-          let taskId = toolCall.args.id as string | undefined;
-          const taskTitle = toolCall.args.title as string | undefined;
-          if (taskId) {
-            const found = (await tauriAdapter.invoke<any>('task:get', taskId)) as any;
-            if (!found) taskId = undefined; // ID invalid — try title lookup
-          }
-          if (!taskId && taskTitle) {
-            const all = (await tauriAdapter.invoke<any>('task:list', {})) as any[];
-            const match = all?.find(
-              (t: any) => t.title?.toLowerCase().trim() === taskTitle.toLowerCase().trim()
-            );
-            if (match) {
-              taskId = match.id;
-            } else {
-              // Cross-type fallback: model may have called delete_task for an event/meeting.
-              // Check by original ID arg first, then by title (space-normalized).
-              const argId = toolCall.args.id as string | undefined;
-              const events = (await tauriAdapter.invoke<any>('event:list', {})) as any[];
-              const evMatch = events?.find(
-                (e: any) =>
-                  (argId && e.id === argId) ||
-                  e.title?.toLowerCase().replace(/\s+/g, '') ===
-                    taskTitle.toLowerCase().replace(/\s+/g, '')
-              );
-              if (evMatch) {
-                // Capture previous state for the event before deleting
-                const prevEvState = await this.fetchPreviousState('event', evMatch.id);
-                const evRowsDeleted = (await tauriAdapter.invoke<number>('event_delete', evMatch.id)) ?? 0;
-                if (evRowsDeleted === 0) {
-                  return { content: `"${evMatch.title}" was already gone. Nothing was changed.`, metadata: { notApplied: true } };
-                }
-                emitDataChanged({ type: 'event', action: 'delete', id: evMatch.id });
-                return {
-                  content: `Successfully deleted event: ${evMatch.title}`,
-                  previousState: prevEvState,
-                };
-              }
-              return { content: `Could not find task or event "${taskTitle}" to delete.` };
-            }
-          }
-          if (!taskId) return { content: 'Could not identify which task to delete.' };
-          // Capture previous state for undo (recreate) support
-          const prevDelTaskState = await this.fetchPreviousState('task', taskId);
-          // Stage 2G: task:delete has returned the real rows-affected count
-          // since Stage 1's Undo-correctness fix, but this case discarded it
-          // — a delete racing with another delete of the same row (or a
-          // stale id surviving the earlier existence check) reported
-          // "Successfully deleted" while affecting nothing. Same contract
-          // delete_project already follows (Stage 2C).
-          const rowsDeleted = (await tauriAdapter.invoke<number>('task:delete', taskId)) ?? 0;
-          if (rowsDeleted === 0) {
-            return {
-              content: `"${taskTitle || taskId}" was already gone. Nothing was changed.`,
-              metadata: { notApplied: true },
-            };
-          }
-          emitDataChanged({ type: 'task', action: 'delete', id: taskId });
-          return {
-            content: `Successfully deleted task: ${taskTitle || taskId}`,
-            previousState: prevDelTaskState,
-          };
-        }
+        case 'delete_task':
+          return deleteRegisterTarget({
+            channel: 'task:list',
+            deleteChannel: 'task:delete',
+            getChannel: 'task:get',
+            entityLabel: 'task',
+            args: toolCall.args,
+            labelOf: (t) => (typeof t.title === 'string' && t.title.trim() ? t.title : '(untitled)'),
+            context,
+            kind: 'task',
+            dataType: 'task',
+            previousStateOf: (id) => this.fetchPreviousState('task', id),
+          });
 
-        case 'delete_note': {
-          // Confirmation is handled upstream by agentController pendingProposal — execute directly.
-          let noteId = toolCall.args.id as string | undefined;
-          const noteTitle = toolCall.args.title as string | undefined;
-          if (noteId) {
-            const found = (await tauriAdapter.invoke<any>('note:get', noteId)) as any;
-            if (!found) noteId = undefined;
-          }
-          if (!noteId && noteTitle) {
-            const all = (await tauriAdapter.invoke<any>('note:list', {})) as any[];
-            const match = all?.find(
-              (n: any) => n.title?.toLowerCase().trim() === noteTitle.toLowerCase().trim()
-            );
-            if (!match) return { content: `Could not find note "${noteTitle}" to delete.` };
-            noteId = match.id;
-          }
-          if (!noteId) return { content: 'Could not identify which note to delete.' };
-          // Capture previous state for undo (recreate) support
-          const prevNoteState = await this.fetchPreviousState('note', noteId);
-          // Stage 2G: same fix as delete_task — note:delete has returned the
-          // real rows-affected count since Stage 1, this case just never read it.
-          const rowsDeleted = (await tauriAdapter.invoke<number>('note:delete', noteId)) ?? 0;
-          if (rowsDeleted === 0) {
-            return {
-              content: `"${noteTitle || noteId}" was already gone. Nothing was changed.`,
-              metadata: { notApplied: true },
-            };
-          }
-          emitDataChanged({ type: 'note', action: 'delete', id: noteId });
-          return {
-            content: `Successfully deleted note: ${noteTitle || noteId}`,
-            previousState: prevNoteState,
-          };
-        }
+        case 'delete_note':
+          return deleteRegisterTarget({
+            channel: 'note:list',
+            deleteChannel: 'note:delete',
+            getChannel: 'note:get',
+            entityLabel: 'note',
+            args: toolCall.args,
+            labelOf: (n) => (typeof n.title === 'string' && n.title.trim() ? n.title : '(untitled)'),
+            context,
+            kind: 'note',
+            dataType: 'note',
+            previousStateOf: (id) => this.fetchPreviousState('note', id),
+          });
 
         // ── Cost Estimate Tools ───────────────────────────────────────────────
         case 'save_cost_estimate': {
@@ -5341,13 +5416,17 @@ export class ToolExecutor {
           };
         }
 
-        case 'delete_cost_estimate': {
-          const ceId = toolCall.args.id as string;
-          if (!ceId) return { content: 'Error: Cost estimate ID is required.' };
-          await tauriAdapter.invoke<any>('costEstimate:delete', ceId);
-          emitDataChanged({ type: 'all', action: 'delete', id: ceId });
-          return { content: `Deleted cost estimate: ${ceId}` };
-        }
+        case 'delete_cost_estimate':
+          return deleteRegisterTarget({
+            channel: 'costEstimate:list',
+            deleteChannel: 'costEstimate:delete',
+            getChannel: 'costEstimate:get',
+            entityLabel: 'cost estimate',
+            args: toolCall.args,
+            lookupKeys: ['estimateName'],
+            labelOf: (e) => `${e.title ?? 'Untitled'}${e.version ? ` (v${e.version})` : ''}`,
+            dataType: 'all',
+          });
 
         case 'summarize_cost_estimate': {
           // Resolves by id OR title — a PM says "the verkfræðifaga one", never a
@@ -6090,72 +6169,21 @@ export class ToolExecutor {
         }
 
         case 'delete_event': {
-          // Confirmation is handled upstream by agentController pendingProposal — execute directly.
-          let eventId = toolCall.args.id as string | undefined;
-          const eventTitle = toolCall.args.title as string | undefined;
-          if (eventId) {
-            const found = (await tauriAdapter.invoke<any>('event_get', eventId)) as any;
-            if (!found) eventId = undefined;
-          }
-          if (!eventId && eventTitle) {
-            // `event_list` names its window bounds `startDate`/`endDate` — Tauri
-            // maps camelCase to the Rust `start_date`/`end_date` params and
-            // IGNORES any other key, so the previous `{ from, to }` silently
-            // listed the entire event table instead of the intended window.
-            const now = new Date();
-            const from = new Date(now.getFullYear() - 2, 0, 1).getTime();
-            const to = new Date(now.getFullYear() + 2, 11, 31).getTime();
-            const all = (await tauriAdapter.invoke<any>('event:list', {
-              startDate: from,
-              endDate: to,
-            })) as any[];
-            // Space-normalized title match to handle model concatenation (e.g. "Testingtheapp")
-            const match = all?.find(
-              (e: any) =>
-                e.title?.toLowerCase().trim() === eventTitle.toLowerCase().trim() ||
-                e.title?.toLowerCase().replace(/\s+/g, '') ===
-                  eventTitle.toLowerCase().replace(/\s+/g, '')
-            );
-            if (match) {
-              eventId = match.id;
-            } else {
-              // Cross-type fallback: model may have called delete_event for a task.
-              const argId = toolCall.args.id as string | undefined;
-              const tasks = (await tauriAdapter.invoke<Task[]>('task:list', {})) as any[];
-              const taskMatch = tasks?.find(
-                (t: any) =>
-                  (argId && t.id === argId) ||
-                  t.title?.toLowerCase().replace(/\s+/g, '') ===
-                    eventTitle.toLowerCase().replace(/\s+/g, '')
-              );
-              if (taskMatch) {
-                const taskRowsDeleted = (await tauriAdapter.invoke<number>('task:delete', taskMatch.id)) ?? 0;
-                if (taskRowsDeleted === 0) {
-                  return { content: `"${taskMatch.title}" was already gone. Nothing was changed.`, metadata: { notApplied: true } };
-                }
-                emitDataChanged({ type: 'task', action: 'delete', id: taskMatch.id });
-                return { content: `Successfully deleted task: ${taskMatch.title}` };
-              }
-              return { content: `Could not find event or task "${eventTitle}" to delete.` };
-            }
-          }
-          if (!eventId) return { content: 'Could not identify which event to delete.' };
-          // Capture previous state for undo (recreate) support
-          const prevDelEventState = await this.fetchPreviousState('event', eventId);
-          // Stage 2G: event_delete has returned the real rows-affected count
-          // since Stage 1, this case just never read it (same fix as delete_task/delete_note).
-          const eventRowsDeleted = (await tauriAdapter.invoke<number>('event_delete', eventId)) ?? 0;
-          if (eventRowsDeleted === 0) {
-            return {
-              content: `"${eventTitle || eventId}" was already gone. Nothing was changed.`,
-              metadata: { notApplied: true },
-            };
-          }
-          emitDataChanged({ type: 'event', action: 'delete', id: eventId });
-          return {
-            content: `Successfully deleted event: ${eventTitle || eventId}`,
-            previousState: prevDelEventState,
-          };
+          // `event:list` requires a window — an unbounded call returns nothing.
+          const now = new Date();
+          const from = new Date(now.getFullYear() - 2, 0, 1).getTime();
+          const to = new Date(now.getFullYear() + 2, 11, 31).getTime();
+          return deleteRegisterTarget({
+            channel: 'event:list',
+            listArgs: { startDate: from, endDate: to },
+            deleteChannel: 'event_delete',
+            getChannel: 'event_get',
+            entityLabel: 'event',
+            args: toolCall.args,
+            labelOf: (e) => (typeof e.title === 'string' && e.title.trim() ? e.title : '(untitled)'),
+            previousStateOf: (id) => this.fetchPreviousState('event', id),
+            dataType: 'event',
+          });
         }
 
         case 'global_search':
@@ -6246,8 +6274,16 @@ export class ToolExecutor {
           return { content: `Finance row "${result?.name || toolCall.args.id}" updated.` };
 
         case 'delete_finance_row':
-          await tauriAdapter.invoke<any>('finance_row_delete', { id: toolCall.args.id });
-          return { content: `Finance row deleted.` };
+          return deleteRegisterTarget({
+            channel: 'finance_row_list',
+            deleteChannel: 'finance_row_delete',
+            entityLabel: 'finance row',
+            args: toolCall.args,
+            labelOf: (r) => (typeof r.name === 'string' && r.name.trim() ? r.name : (r.id ?? 'finance row')),
+            context,
+            dataType: 'all',
+            fallbackToExplicitId: true,
+          });
 
         // Deliverable tools
         case 'get_deliverable_summary':
@@ -6261,8 +6297,18 @@ export class ToolExecutor {
           };
 
         case 'delete_deliverable':
-          await tauriAdapter.invoke<any>('deliverable_delete', { id: toolCall.args.id });
-          return { content: `Deleted deliverable` };
+          return deleteRegisterTarget({
+            channel: 'deliverable_list',
+            deleteChannel: 'deliverable_delete',
+            entityLabel: 'deliverable',
+            args: toolCall.args,
+            lookupKeys: ['code'],
+            labelOf: (d) => registerLabel(d.code, d.title),
+            context,
+            kind: 'deliverable',
+            dataType: 'deliverable',
+            fallbackToExplicitId: true,
+          });
 
         case 'link_knowledge_base_to_project':
           await tauriAdapter.invoke<any>('project:linkKnowledgeBase', {
@@ -7074,14 +7120,16 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           };
         }
 
-        case 'delete_notebook': {
-          // Confirmation handled upstream by agentController pendingProposal
-          const { id: delKbId } = toolCall.args;
-          if (!delKbId) return { content: 'Error: Notebook ID is required.' };
-          await tauriAdapter.invoke<any>('knowledgebase:delete', delKbId);
-          emitDataChanged({ type: 'all', action: 'delete', id: delKbId });
-          return { content: `Successfully deleted notebook (ID: ${delKbId})` };
-        }
+        case 'delete_notebook':
+          return deleteRegisterTarget({
+            channel: 'knowledgebase:list',
+            deleteChannel: 'knowledgebase:delete',
+            entityLabel: 'notebook',
+            args: toolCall.args,
+            labelOf: (kb) => (typeof kb.name === 'string' && kb.name.trim() ? kb.name : (kb.id ?? 'notebook')),
+            dataType: 'all',
+            fallbackToExplicitId: true,
+          });
 
         case 'list_notebook_documents': {
           const { knowledgeBaseId } = toolCall.args;
@@ -7717,13 +7765,19 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           };
         }
 
-        case 'delete_rfi': {
-          const { id: delRfiId } = toolCall.args;
-          if (!delRfiId) return { content: 'Error: RFI ID is required.' };
-          await tauriAdapter.invoke<any>('rfi:delete', delRfiId);
-          emitDataChanged({ type: 'rfi', action: 'delete', id: delRfiId });
-          return { content: `Successfully deleted RFI (ID: ${delRfiId})` };
-        }
+        case 'delete_rfi':
+          return deleteRegisterTarget({
+            channel: 'rfi:list',
+            deleteChannel: 'rfi:delete',
+            getChannel: 'rfi:get',
+            entityLabel: 'RFI',
+            args: toolCall.args,
+            lookupKeys: ['rfiNo', 'rfiNumber', 'subject'],
+            labelOf: (r) => registerLabel(r.rfiNo ?? r.rfiNumber, r.subject),
+            context,
+            kind: 'rfi',
+            dataType: 'rfi',
+          });
 
         // ── CHANGE ORDER TOOLS ─────────────────────────────────────────────────
         case 'list_change_orders': {
@@ -7926,21 +7980,31 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           };
         }
 
-        case 'delete_risk': {
-          const { id: delRiskId } = toolCall.args;
-          if (!delRiskId) return { content: 'Error: id is required.' };
-          await tauriAdapter.invoke<any>('risk:delete', { id: delRiskId });
-          emitDataChanged({ type: 'risk', action: 'delete', id: delRiskId });
-          return { content: `Deleted risk ${delRiskId}.` };
-        }
+        case 'delete_risk':
+          return deleteRegisterTarget({
+            channel: 'risk:list',
+            deleteChannel: 'risk:delete',
+            entityLabel: 'risk',
+            args: toolCall.args,
+            labelOf: (r) => (typeof r.title === 'string' && r.title.trim() ? r.title : '(untitled)'),
+            context,
+            kind: 'risk',
+            dataType: 'risk',
+          });
 
-        case 'delete_change_order': {
-          const { id: delCoId } = toolCall.args;
-          if (!delCoId) return { content: 'Error: id is required.' };
-          await tauriAdapter.invoke<any>('co:delete', { id: delCoId });
-          emitDataChanged({ type: 'change_order', action: 'delete', id: delCoId });
-          return { content: `Deleted change order ${delCoId}.` };
-        }
+        case 'delete_change_order':
+          return deleteRegisterTarget({
+            channel: 'co:list',
+            deleteChannel: 'co:delete',
+            getChannel: 'co:get',
+            entityLabel: 'change order',
+            args: toolCall.args,
+            lookupKeys: ['coNumber', 'coNo'],
+            labelOf: (c) => registerLabel(c.coNumber ?? c.coNo, c.title),
+            context,
+            kind: 'changeOrder',
+            dataType: 'change_order',
+          });
 
         // ── SUBMITTAL TOOLS ────────────────────────────────────────────────────
         case 'create_submittal': {
@@ -9413,13 +9477,18 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           };
         }
 
-        case 'delete_submittal': {
-          const { id: delSubId } = toolCall.args;
-          if (!delSubId) return { content: 'Error: id is required.' };
-          await tauriAdapter.invoke<any>('submittal:delete', { id: delSubId });
-          emitDataChanged({ type: 'submittal', action: 'delete', id: delSubId });
-          return { content: `Deleted submittal ${delSubId}.` };
-        }
+        case 'delete_submittal':
+          return deleteRegisterTarget({
+            channel: 'submittal:list',
+            deleteChannel: 'submittal:delete',
+            entityLabel: 'submittal',
+            args: toolCall.args,
+            lookupKeys: ['submittalNumber'],
+            labelOf: (s) => registerLabel(s.submittalNumber, s.title),
+            context,
+            kind: 'submittal',
+            dataType: 'submittal',
+          });
 
         // ── PROCUREMENT (TENDERING) TOOLS ───────────────────────────────────────
         case 'create_procurement_package': {
@@ -9676,14 +9745,16 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           return { content: `Successfully updated time entry (ID: ${teId})` };
         }
 
-        case 'delete_time_entry': {
-          // Confirmation handled upstream by agentController pendingProposal
-          const { id: delTeId } = toolCall.args;
-          if (!delTeId) return { content: 'Error: Time entry ID is required.' };
-          await tauriAdapter.invoke<any>('time_entry:delete', delTeId);
-          emitDataChanged({ type: 'all', action: 'delete', id: delTeId });
-          return { content: `Successfully deleted time entry (ID: ${delTeId})` };
-        }
+        case 'delete_time_entry':
+          return deleteRegisterTarget({
+            channel: 'time_entry:list',
+            deleteChannel: 'time_entry:delete',
+            entityLabel: 'time entry',
+            args: toolCall.args,
+            labelOf: (t) => (typeof t.description === 'string' && t.description.trim() ? t.description : (t.id ?? 'time entry')),
+            dataType: 'all',
+            fallbackToExplicitId: true,
+          });
 
         // ── WHATS NEXT / DAILY PLAN ─────────────────────────────────────────────
         case 'whats_next': {

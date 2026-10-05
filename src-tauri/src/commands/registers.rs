@@ -143,12 +143,14 @@ pub fn risk_update(id: String, data: serde_json::Value) -> Result<ProjectRisk, S
 }
 
 #[command]
-pub fn risk_delete(id: String) -> Result<(), String> {
+pub fn risk_delete(id: String) -> Result<usize, String> {
+    // Rows affected, not an unconditional Ok(()): deleting an id that does not
+    // exist must not read as success (0 rows affected != success). `id` is the
+    // primary key, so the only expected counts are 0 and 1.
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
     conn.execute("DELETE FROM project_risks WHERE id = ?1", rusqlite::params![id])
-        .map_err(|e| e.to_string())?;
-    Ok(())
+        .map_err(|e| e.to_string())
 }
 
 
@@ -293,12 +295,12 @@ pub fn submittal_update(id: String, data: serde_json::Value) -> Result<ProjectSu
 }
 
 #[command]
-pub fn submittal_delete(id: String) -> Result<(), String> {
+pub fn submittal_delete(id: String) -> Result<usize, String> {
+    // Rows affected (see risk_delete): 0 rows affected != success.
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
     conn.execute("DELETE FROM project_submittals WHERE id = ?1", rusqlite::params![id])
-        .map_err(|e| e.to_string())?;
-    Ok(())
+        .map_err(|e| e.to_string())
 }
 
 
@@ -604,6 +606,76 @@ mod rfi_create_tests {
             .expect("rfi_create succeeds");
         assert_eq!(created.response, "");
         assert!(created.answered_at.is_none());
+    }
+}
+
+#[cfg(test)]
+mod delete_rows_affected_tests {
+    //! A delete must report how many rows it changed.
+    //!
+    //! `rfi_delete` / `risk_delete` / `submittal_delete` / `co_delete` returned
+    //! `Ok(())` unconditionally, so deleting a fabricated or already-gone id
+    //! reported success — and the chat rendered a VERIFIED "Successfully deleted
+    //! RFI (ID: …)" for a row that never existed (P1-1). Rows affected is now
+    //! returned: 0 means nothing was deleted and the caller must refuse.
+    //!
+    //! Run serially (shared global connection):
+    //!   cargo test delete_rows_affected_tests -- --test-threads=1
+    use super::*;
+    use crate::database;
+    use serde_json::json;
+
+    fn boot(tag: &str) -> std::path::PathBuf {
+        let path_buf = std::env::temp_dir().join(format!("gn_del_rows_{}_{}.db", tag, std::process::id()));
+        let _ = std::fs::remove_file(&path_buf);
+        database::init_database(path_buf.to_str().unwrap()).expect("init db");
+        {
+            let guard = database::get_connection();
+            let conn = guard.as_ref().unwrap();
+            conn.execute(
+                "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at) VALUES ('p1','Menningarhús','active',0,0)",
+                [],
+            )
+            .unwrap();
+        }
+        path_buf
+    }
+
+    #[test]
+    fn an_existing_row_deletes_one_and_a_missing_row_deletes_none() {
+        let path = boot("rfi_risk_sub");
+        let _ = &path;
+
+        // RFI
+        let rfi = rfi_create(json!({ "projectId": "p1", "rfiNo": "RFI-001", "subject": "Próf" }))
+            .expect("rfi_create");
+        assert_eq!(rfi_delete(rfi.id.clone()).unwrap(), 1, "existing RFI deletes one row");
+        assert_eq!(
+            rfi_delete(rfi.id.clone()).unwrap(),
+            0,
+            "a fabricated or already-deleted id deletes nothing"
+        );
+
+        // Risk
+        let risk = risk_create(json!({ "projectId": "p1", "title": "Próf", "likelihood": 2, "impact": 2 }))
+            .expect("risk_create");
+        assert_eq!(risk_delete(risk.id.clone()).unwrap(), 1, "existing risk deletes one row");
+        assert_eq!(risk_delete("00000000-0000-4000-8000-000000000000".to_string()).unwrap(), 0);
+
+        // Submittal
+        let sub = submittal_create(json!({ "projectId": "p1", "title": "Próf" })).expect("submittal_create");
+        assert_eq!(submittal_delete(sub.id.clone()).unwrap(), 1, "existing submittal deletes one row");
+        assert_eq!(submittal_delete(sub.id.clone()).unwrap(), 0, "already-deleted submittal deletes none");
+    }
+
+    #[test]
+    fn deleting_a_missing_change_order_reports_zero() {
+        let _path = boot("co");
+        assert_eq!(
+            co_delete("00000000-0000-4000-8000-000000000000".to_string()).unwrap(),
+            0,
+            "a nonexistent change order must not report a successful delete"
+        );
     }
 }
 
@@ -929,9 +1001,11 @@ pub fn rfi_update(id: String, data: serde_json::Value) -> Result<Rfi, String> {
 }
 
 #[command]
-pub fn rfi_delete(id: String) -> Result<(), String> {
-    database::execute("DELETE FROM rfis WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
-    Ok(())
+pub fn rfi_delete(id: String) -> Result<usize, String> {
+    // Rows affected, never an unconditional Ok(()): `delete_rfi` with an id
+    // that does not exist used to return success and the chat rendered
+    // "Successfully deleted RFI (ID: …)". 0 rows affected != success.
+    database::execute("DELETE FROM rfis WHERE id = ?1", &[&id]).map_err(|e| e.to_string())
 }
 
 
@@ -1306,9 +1380,9 @@ pub fn co_update(id: String, data: ChangeOrderUpdate) -> Result<ChangeOrder, Str
 }
 
 #[command]
-pub fn co_delete(id: String) -> Result<(), String> {
-    database::execute("DELETE FROM change_orders WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
-    Ok(())
+pub fn co_delete(id: String) -> Result<usize, String> {
+    // Rows affected (see rfi_delete): 0 rows affected != success.
+    database::execute("DELETE FROM change_orders WHERE id = ?1", &[&id]).map_err(|e| e.to_string())
 }
 
 // ============================================================================

@@ -16,15 +16,24 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+const PROJ = '11111111-1111-4111-8111-111111111111';
 let projects: Array<{ id: string; name: string }>;
 let deleteReturnValue: number;
 const deleteCalls: string[] = [];
 
 const invoke = vi.fn(async (channel: string, args: any) => {
   if (channel === 'project:list') return [...projects];
-  if (channel === 'project:get') return projects.find((p) => p.id === args) ?? null;
+  if (channel === 'project:get') {
+    const id = typeof args === 'string' ? args : args?.id;
+    return projects.find((p) => p.id === id) ?? null;
+  }
   if (channel === 'project:delete') {
-    deleteCalls.push(args);
+    deleteCalls.push(typeof args === 'string' ? args : args?.id);
+    // A real delete removes the row; the handler now reads it back absent.
+    if (deleteReturnValue > 0) {
+      const id = typeof args === 'string' ? args : args?.id;
+      projects = projects.filter((p) => p.id !== id);
+    }
     return deleteReturnValue;
   }
   return null;
@@ -35,7 +44,7 @@ vi.mock('../lib/tauriAdapter', () => ({
 }));
 
 beforeEach(() => {
-  projects = [{ id: 'proj-real', name: 'Menningarhúsið' }];
+  projects = [{ id: PROJ, name: 'Menningarhúsið' }];
   deleteCalls.length = 0;
   invoke.mockClear();
 });
@@ -47,9 +56,9 @@ describe('delete_project consults the real rows-affected count, not just "did it
     const res = await toolExecutor.execute({
       id: 'x',
       name: 'delete_project',
-      args: { id: 'proj-real' },
+      args: { id: PROJ },
     });
-    expect(deleteCalls).toEqual(['proj-real']); // the call really happened
+    expect(deleteCalls).toEqual([PROJ]); // the call really happened
     expect(res.content).not.toMatch(/Successfully deleted/);
     expect(res.content).toMatch(/Nothing was changed\.$/);
     expect(res.metadata?.notApplied).toBe(true);
@@ -61,10 +70,14 @@ describe('delete_project consults the real rows-affected count, not just "did it
     const res = await toolExecutor.execute({
       id: 'x',
       name: 'delete_project',
-      args: { id: 'proj-real' },
+      args: { id: PROJ },
     });
-    expect(res.content).toMatch(/Successfully deleted project/);
+    // The verified wording is the safe-delete contract: it names the row and
+    // only reads as deleted after a read-back proves it is gone.
+    expect(res.content).toMatch(/^Deleted project /);
     expect(res.metadata?.notApplied).toBeUndefined();
+    expect(res.metadata?.deleted).toBe(true);
+    expect(projects.some((p) => p.id === PROJ)).toBe(false);
   });
 
   it('refuses with notApplied when the named project cannot be found — no delete attempted', async () => {

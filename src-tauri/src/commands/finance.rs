@@ -276,12 +276,11 @@ pub fn time_entry_update(id: String, data: serde_json::Value) -> Result<TimeEntr
     Ok(entry)
 }
 
-/// Delete a time entry
+/// Delete a time entry. Returns the rows affected — 0 != success.
 #[command]
-pub fn time_entry_delete(id: String) -> Result<bool, String> {
+pub fn time_entry_delete(id: String) -> Result<usize, String> {
     database::execute("DELETE FROM time_entries WHERE id = ?1", &[&id])
-        .map_err(|e| e.to_string())?;
-    Ok(true)
+        .map_err(|e| e.to_string())
 }
 
 /// Get time summary for a project
@@ -811,7 +810,8 @@ pub fn finance_row_update(id: String, data: serde_json::Value) -> Result<Finance
 }
 
 #[command]
-pub fn finance_row_delete(id: String) -> Result<(), String> {
+pub fn finance_row_delete(id: String) -> Result<usize, String> {
+    // Rows affected — 0 rows affected != success.
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
 
@@ -819,9 +819,7 @@ pub fn finance_row_delete(id: String) -> Result<(), String> {
         "DELETE FROM project_finance_rows WHERE id = ?1",
         params![id],
     )
-    .map_err(|e| e.to_string())?;
-
-    Ok(())
+    .map_err(|e| e.to_string())
 }
 
 #[command]
@@ -1346,7 +1344,8 @@ pub fn deliverable_update(id: String, data: serde_json::Value) -> Result<Deliver
 }
 
 #[command]
-pub fn deliverable_delete(id: String) -> Result<(), String> {
+pub fn deliverable_delete(id: String) -> Result<usize, String> {
+    // Rows affected — 0 rows affected != success.
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
 
@@ -1354,9 +1353,7 @@ pub fn deliverable_delete(id: String) -> Result<(), String> {
         "DELETE FROM project_deliverables WHERE id = ?1",
         params![id],
     )
-    .map_err(|e| e.to_string())?;
-
-    Ok(())
+    .map_err(|e| e.to_string())
 }
 
 #[command]
@@ -1698,15 +1695,15 @@ pub fn cost_estimate_update(id: String, data: serde_json::Value) -> Result<CostE
 }
 
 #[command]
-pub fn cost_estimate_delete(id: String) -> Result<(), String> {
+pub fn cost_estimate_delete(id: String) -> Result<usize, String> {
+    // Rows affected — 0 rows affected != success.
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
     conn.execute(
         "DELETE FROM cost_estimates WHERE id = ?1",
         rusqlite::params![&id],
     )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    .map_err(|e| e.to_string())
 }
 
 

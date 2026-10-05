@@ -1214,10 +1214,10 @@ pub async fn knowledgebase_upload_file(
 }
 
 #[command]
-pub fn knowledgebase_delete(id: String) -> Result<bool, String> {
+pub fn knowledgebase_delete(id: String) -> Result<usize, String> {
+    // Rows affected — 0 rows affected != success.
     database::execute("DELETE FROM knowledge_bases WHERE id = ?1", &[&id])
-        .map_err(|e| e.to_string())?;
-    Ok(true)
+        .map_err(|e| e.to_string())
 }
 
 #[command]
