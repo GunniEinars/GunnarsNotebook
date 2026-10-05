@@ -131,7 +131,18 @@ import {
   setCachedCloudProvider,
   initCloudServicesFromDB,
 } from './cloudProviderFactory';
-import { toolExecutor, isWriteOperationName, renderBlocksForModel } from './toolExecutor';
+import {
+  toolExecutor,
+  isWriteOperationName,
+  renderBlocksForModel,
+  resolveDeleteTargetForConfirmation,
+} from './toolExecutor';
+import {
+  confirmedExecutionArgs,
+  type ConfirmationTarget,
+  type PendingDestructiveProposal,
+} from './atlasRuntime/confirmationTarget';
+import type { ExecutionContext } from './toolExecutor';
 import {
   balanceJsonBrackets,
   hasActionFence,
@@ -713,16 +724,10 @@ export class AgentController {
   // Guards against concurrent history compression on the same conversation
   private readonly _compressionInProgress = new Set<string>();
 
-  // Pending proposal state — stores last proposed action per conversation for confirmation
-  private pendingProposal: Map<
-    string,
-    {
-      action: string;
-      parameters: any;
-      proposedAt: number;
-      description: string;
-    }
-  > = new Map();
+  // Pending proposal state — stores last proposed action per conversation for confirmation.
+  // A destructive proposal carries a resolved canonical target snapshot, so
+  // "yes" executes EXACTLY the row the user was shown (see confirmationTarget.ts).
+  private pendingProposal: Map<string, PendingDestructiveProposal> = new Map();
   private readonly PROPOSAL_TTL_MS = 5 * 60 * 1000; // 5 minutes
   private readonly PROPOSAL_CLEANUP_INTERVAL_MS = 60 * 1000; // 1 minute
   private proposalCleanupInterval: ReturnType<typeof setInterval> | null = null;
@@ -1453,9 +1458,12 @@ export class AgentController {
         console.log('[AgentController] Executing confirmed proposal:', proposal.action);
         this.pendingProposal.delete(convId);
         const context = await this.getContext(conversationId, projectId);
+        // The stored canonical target is authority to execute EXACTLY that
+        // mutation. The model's original arguments, and anything the "yes" turn
+        // carries, are ignored for target selection — see confirmationTarget.ts.
         const response = await this.executeAction(
           proposal.action,
-          proposal.parameters,
+          confirmedExecutionArgs(proposal),
           context,
           message,
           signal,
@@ -3153,19 +3161,17 @@ export class AgentController {
         const { aiTrustLevel } = useAiSettingsStore.getState();
         const isDestructiveOp = toolNameLower.startsWith('delete_') || toolNameLower === 'folder_delete';
         if (isDestructiveOp && aiTrustLevel !== 'autonomous') {
-          const actionKey = toolCall.name.toUpperCase().replace(/-/g, '_');
-          const description = this.buildProposalDescription(actionKey, toolCall.args);
-          this.pendingProposal.set(convId, {
-            action: actionKey,
-            parameters: toolCall.args,
-            proposedAt: Date.now(),
-            description,
+          const proposalLine = await this.proposeDestructiveDelete(convId, toolCall, {
+            projectId: context.projectId,
+            namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
+            namedProjectName: namedProject.kind === 'trusted' ? namedProject.projectName : undefined,
+            projectScope: namedProject,
+            groundedObjects: groundedObjectList,
+            namedTargets,
           });
-          confirmParts.push(
-            `Just to confirm — should I ${description.toLowerCase()}? Say yes to proceed.`
-          );
+          confirmParts.push(proposalLine);
           console.log(
-            `[AgentController] DELETE action "${actionKey}" intercepted — proposing instead of executing.`
+            `[AgentController] DELETE action "${toolCall.name}" intercepted — proposing instead of executing.`
           );
           continue;
         }
@@ -3461,17 +3467,15 @@ User's original request: "${message}"`;
 
             // DELETE safety gate
             if (toolNameLower.startsWith('delete_')) {
-              const actionKey = toolCall.name.toUpperCase().replace(/-/g, '_');
-              const description = this.buildProposalDescription(actionKey, toolCall.args);
-              this.pendingProposal.set(convId, {
-                action: actionKey,
-                parameters: toolCall.args,
-                proposedAt: Date.now(),
-                description,
+              const proposalLine = await this.proposeDestructiveDelete(convId, toolCall, {
+                projectId: context.projectId,
+                namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
+                namedProjectName: namedProject.kind === 'trusted' ? namedProject.projectName : undefined,
+                projectScope: namedProject,
+                groundedObjects: groundedObjectList,
+                namedTargets,
               });
-              followUpConfirmParts.push(
-                `Just to confirm — should I ${description.toLowerCase()}? Say yes to proceed.`
-              );
+              followUpConfirmParts.push(proposalLine);
               continue;
             }
 
@@ -5263,6 +5267,63 @@ User's original request: "${message}"`;
   /**
    * Build a human-readable description of a proposed action for confirmation UX.
    */
+  /**
+   * Resolve a destructive request to its canonical target BEFORE it is offered
+   * for confirmation, and store that exact target. The confirmation line is
+   * built from the snapshot, so it names the row that will actually be removed,
+   * and a "yes" executes that id — never a re-resolved one.
+   *
+   * A target that cannot be resolved produces a refusal, not a proposal: a
+   * confirmation that cannot name the exact row must never be offered.
+   * `folder_delete` has no canonical row and keeps the legacy proposal path.
+   */
+  private async proposeDestructiveDelete(
+    convId: string,
+    toolCall: { name?: string; args: Record<string, any> },
+    context: ExecutionContext
+  ): Promise<string> {
+    const toolName = toolCall.name ?? '';
+    const actionKey = toolName.toUpperCase().replace(/-/g, '_');
+    const resolved = await resolveDeleteTargetForConfirmation(
+      toolName,
+      toolCall.args,
+      context
+    );
+
+    if (!resolved.ok) {
+      if (!resolved.unknownTool) {
+        // The target is unresolved (fabricated id, unknown or ambiguous name):
+        // say so now rather than storing a confirmation that cannot bind a row.
+        return resolved.message;
+      }
+      const description = this.buildProposalDescription(actionKey, toolCall.args);
+      this.pendingProposal.set(convId, {
+        action: actionKey,
+        parameters: toolCall.args,
+        proposedAt: Date.now(),
+        description,
+      });
+      return `Just to confirm — should I ${description.toLowerCase()}? Say yes to proceed.`;
+    }
+
+    const target: ConfirmationTarget = {
+      tool: resolved.target.tool,
+      id: resolved.target.id,
+      projectId: resolved.target.projectId,
+      label: resolved.target.label,
+      resolvedAt: Date.now(),
+    };
+    const description = `delete ${target.label}`;
+    this.pendingProposal.set(convId, {
+      action: actionKey,
+      parameters: toolCall.args,
+      proposedAt: Date.now(),
+      description,
+      resolvedTarget: target,
+    });
+    return `Just to confirm — should I delete "${target.label}"? Say yes to proceed.`;
+  }
+
   private buildProposalDescription(action: string, parameters: any): string {
     const p = parameters ?? {};
     // The target the user/agent named, across every register's field naming. A

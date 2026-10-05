@@ -1635,11 +1635,218 @@ interface RegisterDeleteSpec {
  * verified confirmation line is built from this result (`buildVerifiedConfirmation`
  * reads `wasApplied()`), so a refusal can never become a green "✓ … deleted".
  */
-async function deleteRegisterTarget(spec: RegisterDeleteSpec): Promise<ToolResult> {
+/**
+ * The ONE registry of destructive tools. Both the delete itself and the chat's
+ * confirmation flow build their spec here, so a confirmation binds the exact row
+ * the delete would have chosen — never a re-resolved one.
+ *
+ * `fetchPrev` is the executor's previous-state capture, passed in rather than
+ * reached for, because the registry is also used for a read-only preview (where
+ * no previous state exists).
+ */
+export function buildDeleteSpec(
+  toolName: string,
+  args: Record<string, any>,
+  context: ExecutionContext | undefined,
+  fetchPrev: (kind: string, id: string) => Promise<Record<string, any> | undefined>
+): RegisterDeleteSpec | null {
+  switch (toolName) {
+    case 'delete_project':
+      return {
+        channel: 'project:list',
+        deleteChannel: 'project:delete',
+        getChannel: 'project:get',
+        entityLabel: 'project',
+        args,
+        labelOf: (p) => (typeof p.name === 'string' && p.name.trim() ? p.name : '(unnamed)'),
+        // Lifecycle authority on the RESOLVED project — a frozen, closed or
+        // unknown project may not be deleted any more than it may be renamed.
+        // A project row carries no projectId for `blockMutationForRow`.
+        beforeDelete: async (id) => {
+          const lifecycleBlock = await blockMutationForProjectId(id);
+          return lifecycleBlock
+            ? { content: lifecycleBlock.content, metadata: lifecycleBlock.metadata }
+            : null;
+        },
+        previousStateOf: (id) => fetchPrev('project', id),
+        dataType: 'project',
+      };
+
+    case 'delete_task':
+      return {
+        channel: 'task:list',
+        deleteChannel: 'task:delete',
+        getChannel: 'task:get',
+        entityLabel: 'task',
+        args,
+        labelOf: (t) => (typeof t.title === 'string' && t.title.trim() ? t.title : '(untitled)'),
+        context,
+        kind: 'task',
+        dataType: 'task',
+        previousStateOf: (id) => fetchPrev('task', id),
+      };
+
+    case 'delete_note':
+      return {
+        channel: 'note:list',
+        deleteChannel: 'note:delete',
+        getChannel: 'note:get',
+        entityLabel: 'note',
+        args,
+        labelOf: (n) => (typeof n.title === 'string' && n.title.trim() ? n.title : '(untitled)'),
+        context,
+        kind: 'note',
+        dataType: 'note',
+        previousStateOf: (id) => fetchPrev('note', id),
+      };
+
+    case 'delete_cost_estimate':
+      return {
+        channel: 'costEstimate:list',
+        deleteChannel: 'costEstimate:delete',
+        getChannel: 'costEstimate:get',
+        entityLabel: 'cost estimate',
+        args,
+        lookupKeys: ['estimateName'],
+        labelOf: (e) => `${e.title ?? 'Untitled'}${e.version ? ` (v${e.version})` : ''}`,
+        dataType: 'all',
+      };
+
+    case 'delete_event': {
+      // `event:list` requires a window — an unbounded call returns nothing.
+      const now = new Date();
+      const from = new Date(now.getFullYear() - 2, 0, 1).getTime();
+      const to = new Date(now.getFullYear() + 2, 11, 31).getTime();
+      return {
+        channel: 'event:list',
+        listArgs: { startDate: from, endDate: to },
+        deleteChannel: 'event_delete',
+        getChannel: 'event_get',
+        entityLabel: 'event',
+        args,
+        labelOf: (e) => (typeof e.title === 'string' && e.title.trim() ? e.title : '(untitled)'),
+        previousStateOf: (id) => fetchPrev('event', id),
+        dataType: 'event',
+      };
+    }
+
+    case 'delete_finance_row':
+      return {
+        channel: 'finance_row_list',
+        deleteChannel: 'finance_row_delete',
+        entityLabel: 'finance row',
+        args,
+        labelOf: (r) => (typeof r.name === 'string' && r.name.trim() ? r.name : (r.id ?? 'finance row')),
+        context,
+        dataType: 'all',
+        fallbackToExplicitId: true,
+      };
+
+    case 'delete_deliverable':
+      return {
+        channel: 'deliverable_list',
+        deleteChannel: 'deliverable_delete',
+        entityLabel: 'deliverable',
+        args,
+        lookupKeys: ['code'],
+        labelOf: (d) => registerLabel(d.code, d.title),
+        context,
+        kind: 'deliverable',
+        dataType: 'deliverable',
+        fallbackToExplicitId: true,
+      };
+
+    case 'delete_notebook':
+      return {
+        channel: 'knowledgebase:list',
+        deleteChannel: 'knowledgebase:delete',
+        entityLabel: 'notebook',
+        args,
+        labelOf: (kb) => (typeof kb.name === 'string' && kb.name.trim() ? kb.name : (kb.id ?? 'notebook')),
+        dataType: 'all',
+        fallbackToExplicitId: true,
+      };
+
+    case 'delete_rfi':
+      return {
+        channel: 'rfi:list',
+        deleteChannel: 'rfi:delete',
+        getChannel: 'rfi:get',
+        entityLabel: 'RFI',
+        args,
+        lookupKeys: ['rfiNo', 'rfiNumber', 'subject'],
+        labelOf: (r) => registerLabel(r.rfiNo ?? r.rfiNumber, r.subject),
+        context,
+        kind: 'rfi',
+        dataType: 'rfi',
+      };
+
+    case 'delete_risk':
+      return {
+        channel: 'risk:list',
+        deleteChannel: 'risk:delete',
+        entityLabel: 'risk',
+        args,
+        labelOf: (r) => (typeof r.title === 'string' && r.title.trim() ? r.title : '(untitled)'),
+        context,
+        kind: 'risk',
+        dataType: 'risk',
+      };
+
+    case 'delete_change_order':
+      return {
+        channel: 'co:list',
+        deleteChannel: 'co:delete',
+        getChannel: 'co:get',
+        entityLabel: 'change order',
+        args,
+        lookupKeys: ['coNumber', 'coNo'],
+        labelOf: (c) => registerLabel(c.coNumber ?? c.coNo, c.title),
+        context,
+        kind: 'changeOrder',
+        dataType: 'change_order',
+      };
+
+    case 'delete_submittal':
+      return {
+        channel: 'submittal:list',
+        deleteChannel: 'submittal:delete',
+        entityLabel: 'submittal',
+        args,
+        lookupKeys: ['submittalNumber'],
+        labelOf: (s) => registerLabel(s.submittalNumber, s.title),
+        context,
+        kind: 'submittal',
+        dataType: 'submittal',
+      };
+
+    case 'delete_time_entry':
+      return {
+        channel: 'time_entry:list',
+        deleteChannel: 'time_entry:delete',
+        entityLabel: 'time entry',
+        args,
+        labelOf: (t) => (typeof t.description === 'string' && t.description.trim() ? t.description : (t.id ?? 'time entry')),
+        dataType: 'all',
+        fallbackToExplicitId: true,
+      };
+
+    default:
+      return null;
+  }
+}
+
+/**
+ * The RESOLVE phase of the delete contract, shared by the delete and the chat
+ * confirmation preview. Never trusts `args.id`; a fabricated id, an unknown name
+ * or an ambiguous title refuses here.
+ */
+async function resolveDeleteRow(spec: RegisterDeleteSpec): Promise<
+  | { ok: true; id: string; row: any; resolution: RegisterTargetResolution }
+  | { ok: false; message: string; resolution: RegisterTargetResolution }
+> {
   const {
-    channel, deleteChannel, getChannel, entityLabel, args,
-    lookupKeys, listArgs, labelOf, context, kind, dataType, deletePayload, getPayload, previousStateOf, beforeDelete,
-    fallbackToExplicitId,
+    channel, entityLabel, args, lookupKeys, listArgs, labelOf, context, kind, fallbackToExplicitId,
   } = spec;
 
   const target = await resolveRegisterTarget({
@@ -1662,27 +1869,76 @@ async function deleteRegisterTarget(spec: RegisterDeleteSpec): Promise<ToolResul
     resolution: { status: 'not_found' as const, kind, resolutionSource: 'explicit' as const },
   }));
 
-  let id: string;
-  let row: any;
-  let resolution: RegisterTargetResolution;
   if (target.ok) {
-    id = target.id;
-    row = target.row;
-    resolution = target.resolution;
-  } else if (fallbackToExplicitId && typeof args.id === 'string' && looksLikeUuid(args.id)) {
+    return { ok: true, id: target.id, row: target.row, resolution: target.resolution };
+  }
+  if (fallbackToExplicitId && typeof args.id === 'string' && looksLikeUuid(args.id)) {
     // Some entities have no list channel that works without a project (finance
     // rows, deliverables). A caller that supplied an explicit canonical id is
     // still held to the contract by the delete's own rows-affected count below:
     // an id that does not exist affects 0 rows and is refused.
-    id = args.id;
-    row = { id };
-    resolution = { status: 'resolved', kind, id, resolutionSource: 'explicit' };
-  } else {
     return {
-      content: target.message,
-      metadata: { notApplied: true, ...targetResolutionMeta(target.resolution) },
+      ok: true,
+      id: args.id,
+      row: { id: args.id },
+      resolution: { status: 'resolved', kind, id: args.id, resolutionSource: 'explicit' },
     };
   }
+  return { ok: false, message: target.message, resolution: target.resolution };
+}
+
+/**
+ * Resolve a destructive request to its canonical target WITHOUT deleting it —
+ * what the interactive chat stores in a pending confirmation, so "yes" executes
+ * exactly the row the user was shown and nothing re-selects it.
+ *
+ * Uses the same registry and the same `resolveDeleteRow` the delete itself uses,
+ * so the preview can never name a different row than the delete would remove.
+ * The lifecycle gate is NOT applied here: it is re-read at execution time, so a
+ * project frozen between the proposal and the "yes" still refuses.
+ */
+export async function resolveDeleteTargetForConfirmation(
+  toolName: string,
+  args: Record<string, any>,
+  context?: ExecutionContext
+): Promise<
+  | { ok: true; target: { tool: string; id: string; projectId?: string; label: string } }
+  | { ok: false; message: string; unknownTool?: boolean }
+> {
+  const spec = buildDeleteSpec(toolName, args, context, async () => undefined);
+  if (!spec) {
+    return {
+      ok: false,
+      unknownTool: true,
+      message: `"${toolName}" has no canonical row to bind. Nothing was changed.`,
+    };
+  }
+  const resolved = await resolveDeleteRow(spec);
+  if (!resolved.ok) return { ok: false, message: resolved.message };
+  return {
+    ok: true,
+    target: {
+      tool: toolName,
+      id: resolved.id,
+      projectId: resolved.row?.projectId,
+      label: spec.labelOf(resolved.row),
+    },
+  };
+}
+
+async function deleteRegisterTarget(spec: RegisterDeleteSpec): Promise<ToolResult> {
+  const {
+    deleteChannel, getChannel, entityLabel, dataType, deletePayload, getPayload, previousStateOf, beforeDelete, labelOf,
+  } = spec;
+
+  const resolved = await resolveDeleteRow(spec);
+  if (!resolved.ok) {
+    return {
+      content: resolved.message,
+      metadata: { notApplied: true, ...targetResolutionMeta(resolved.resolution) },
+    };
+  }
+  const { id, row, resolution } = resolved;
 
   const label = labelOf(row);
   const projectId = row?.projectId;
@@ -2858,6 +3114,28 @@ export class ToolExecutor {
       );
       return undefined;
     }
+  }
+
+  /**
+   * Run ONE destructive tool through the shared registry + delete contract.
+   * Every `delete_*` case delegates here, so no case can drift from the
+   * resolution / rows-affected / read-back verification the contract requires.
+   */
+  private runDelete(
+    toolName: string,
+    args: Record<string, any>,
+    context?: ExecutionContext
+  ): Promise<ToolResult> {
+    const spec = buildDeleteSpec(toolName, args, context, (kind, id) =>
+      this.fetchPreviousState(kind, id)
+    );
+    if (!spec) {
+      return Promise.resolve({
+        content: `Unknown destructive tool "${toolName}". Nothing was changed.`,
+        metadata: { notApplied: true },
+      });
+    }
+    return deleteRegisterTarget(spec);
   }
 
   /**
@@ -4395,25 +4673,7 @@ export class ToolExecutor {
         }
 
         case 'delete_project':
-          return deleteRegisterTarget({
-            channel: 'project:list',
-            deleteChannel: 'project:delete',
-            getChannel: 'project:get',
-            entityLabel: 'project',
-            args: toolCall.args,
-            labelOf: (p) => (typeof p.name === 'string' && p.name.trim() ? p.name : '(unnamed)'),
-            // Lifecycle authority on the RESOLVED project — a frozen, closed or
-            // unknown project may not be deleted any more than it may be renamed.
-            // A project row carries no projectId for `blockMutationForRow`.
-            beforeDelete: async (id) => {
-              const lifecycleBlock = await blockMutationForProjectId(id);
-              return lifecycleBlock
-                ? { content: lifecycleBlock.content, metadata: lifecycleBlock.metadata }
-                : null;
-            },
-            previousStateOf: (id) => this.fetchPreviousState('project', id),
-            dataType: 'project',
-          });
+          return this.runDelete(toolCall.name, toolCall.args, context);
 
         /**
          * Re-baseline COMPUTED from dependencies rather than chosen by the model.
@@ -4710,32 +4970,10 @@ export class ToolExecutor {
         }
 
         case 'delete_task':
-          return deleteRegisterTarget({
-            channel: 'task:list',
-            deleteChannel: 'task:delete',
-            getChannel: 'task:get',
-            entityLabel: 'task',
-            args: toolCall.args,
-            labelOf: (t) => (typeof t.title === 'string' && t.title.trim() ? t.title : '(untitled)'),
-            context,
-            kind: 'task',
-            dataType: 'task',
-            previousStateOf: (id) => this.fetchPreviousState('task', id),
-          });
+          return this.runDelete(toolCall.name, toolCall.args, context);
 
         case 'delete_note':
-          return deleteRegisterTarget({
-            channel: 'note:list',
-            deleteChannel: 'note:delete',
-            getChannel: 'note:get',
-            entityLabel: 'note',
-            args: toolCall.args,
-            labelOf: (n) => (typeof n.title === 'string' && n.title.trim() ? n.title : '(untitled)'),
-            context,
-            kind: 'note',
-            dataType: 'note',
-            previousStateOf: (id) => this.fetchPreviousState('note', id),
-          });
+          return this.runDelete(toolCall.name, toolCall.args, context);
 
         // ── Cost Estimate Tools ───────────────────────────────────────────────
         case 'save_cost_estimate': {
@@ -5418,16 +5656,7 @@ export class ToolExecutor {
         }
 
         case 'delete_cost_estimate':
-          return deleteRegisterTarget({
-            channel: 'costEstimate:list',
-            deleteChannel: 'costEstimate:delete',
-            getChannel: 'costEstimate:get',
-            entityLabel: 'cost estimate',
-            args: toolCall.args,
-            lookupKeys: ['estimateName'],
-            labelOf: (e) => `${e.title ?? 'Untitled'}${e.version ? ` (v${e.version})` : ''}`,
-            dataType: 'all',
-          });
+          return this.runDelete(toolCall.name, toolCall.args, context);
 
         case 'summarize_cost_estimate': {
           // Resolves by id OR title — a PM says "the verkfræðifaga one", never a
@@ -6169,23 +6398,8 @@ export class ToolExecutor {
           };
         }
 
-        case 'delete_event': {
-          // `event:list` requires a window — an unbounded call returns nothing.
-          const now = new Date();
-          const from = new Date(now.getFullYear() - 2, 0, 1).getTime();
-          const to = new Date(now.getFullYear() + 2, 11, 31).getTime();
-          return deleteRegisterTarget({
-            channel: 'event:list',
-            listArgs: { startDate: from, endDate: to },
-            deleteChannel: 'event_delete',
-            getChannel: 'event_get',
-            entityLabel: 'event',
-            args: toolCall.args,
-            labelOf: (e) => (typeof e.title === 'string' && e.title.trim() ? e.title : '(untitled)'),
-            previousStateOf: (id) => this.fetchPreviousState('event', id),
-            dataType: 'event',
-          });
-        }
+        case 'delete_event':
+          return this.runDelete(toolCall.name, toolCall.args, context);
 
         case 'global_search':
           result = await tauriAdapter.invoke<any>('search:global', toolCall.args.query);
@@ -6275,16 +6489,7 @@ export class ToolExecutor {
           return { content: `Finance row "${result?.name || toolCall.args.id}" updated.` };
 
         case 'delete_finance_row':
-          return deleteRegisterTarget({
-            channel: 'finance_row_list',
-            deleteChannel: 'finance_row_delete',
-            entityLabel: 'finance row',
-            args: toolCall.args,
-            labelOf: (r) => (typeof r.name === 'string' && r.name.trim() ? r.name : (r.id ?? 'finance row')),
-            context,
-            dataType: 'all',
-            fallbackToExplicitId: true,
-          });
+          return this.runDelete(toolCall.name, toolCall.args, context);
 
         // Deliverable tools
         case 'get_deliverable_summary':
@@ -6298,18 +6503,7 @@ export class ToolExecutor {
           };
 
         case 'delete_deliverable':
-          return deleteRegisterTarget({
-            channel: 'deliverable_list',
-            deleteChannel: 'deliverable_delete',
-            entityLabel: 'deliverable',
-            args: toolCall.args,
-            lookupKeys: ['code'],
-            labelOf: (d) => registerLabel(d.code, d.title),
-            context,
-            kind: 'deliverable',
-            dataType: 'deliverable',
-            fallbackToExplicitId: true,
-          });
+          return this.runDelete(toolCall.name, toolCall.args, context);
 
         case 'link_knowledge_base_to_project':
           await tauriAdapter.invoke<any>('project:linkKnowledgeBase', {
@@ -7122,15 +7316,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         }
 
         case 'delete_notebook':
-          return deleteRegisterTarget({
-            channel: 'knowledgebase:list',
-            deleteChannel: 'knowledgebase:delete',
-            entityLabel: 'notebook',
-            args: toolCall.args,
-            labelOf: (kb) => (typeof kb.name === 'string' && kb.name.trim() ? kb.name : (kb.id ?? 'notebook')),
-            dataType: 'all',
-            fallbackToExplicitId: true,
-          });
+          return this.runDelete(toolCall.name, toolCall.args, context);
 
         case 'list_notebook_documents': {
           const { knowledgeBaseId } = toolCall.args;
@@ -7767,18 +7953,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         }
 
         case 'delete_rfi':
-          return deleteRegisterTarget({
-            channel: 'rfi:list',
-            deleteChannel: 'rfi:delete',
-            getChannel: 'rfi:get',
-            entityLabel: 'RFI',
-            args: toolCall.args,
-            lookupKeys: ['rfiNo', 'rfiNumber', 'subject'],
-            labelOf: (r) => registerLabel(r.rfiNo ?? r.rfiNumber, r.subject),
-            context,
-            kind: 'rfi',
-            dataType: 'rfi',
-          });
+          return this.runDelete(toolCall.name, toolCall.args, context);
 
         // ── CHANGE ORDER TOOLS ─────────────────────────────────────────────────
         case 'list_change_orders': {
@@ -7982,30 +8157,10 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         }
 
         case 'delete_risk':
-          return deleteRegisterTarget({
-            channel: 'risk:list',
-            deleteChannel: 'risk:delete',
-            entityLabel: 'risk',
-            args: toolCall.args,
-            labelOf: (r) => (typeof r.title === 'string' && r.title.trim() ? r.title : '(untitled)'),
-            context,
-            kind: 'risk',
-            dataType: 'risk',
-          });
+          return this.runDelete(toolCall.name, toolCall.args, context);
 
         case 'delete_change_order':
-          return deleteRegisterTarget({
-            channel: 'co:list',
-            deleteChannel: 'co:delete',
-            getChannel: 'co:get',
-            entityLabel: 'change order',
-            args: toolCall.args,
-            lookupKeys: ['coNumber', 'coNo'],
-            labelOf: (c) => registerLabel(c.coNumber ?? c.coNo, c.title),
-            context,
-            kind: 'changeOrder',
-            dataType: 'change_order',
-          });
+          return this.runDelete(toolCall.name, toolCall.args, context);
 
         // ── SUBMITTAL TOOLS ────────────────────────────────────────────────────
         case 'create_submittal': {
@@ -9478,17 +9633,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         }
 
         case 'delete_submittal':
-          return deleteRegisterTarget({
-            channel: 'submittal:list',
-            deleteChannel: 'submittal:delete',
-            entityLabel: 'submittal',
-            args: toolCall.args,
-            lookupKeys: ['submittalNumber'],
-            labelOf: (s) => registerLabel(s.submittalNumber, s.title),
-            context,
-            kind: 'submittal',
-            dataType: 'submittal',
-          });
+          return this.runDelete(toolCall.name, toolCall.args, context);
 
         // ── PROCUREMENT (TENDERING) TOOLS ───────────────────────────────────────
         case 'create_procurement_package': {
@@ -9746,15 +9891,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         }
 
         case 'delete_time_entry':
-          return deleteRegisterTarget({
-            channel: 'time_entry:list',
-            deleteChannel: 'time_entry:delete',
-            entityLabel: 'time entry',
-            args: toolCall.args,
-            labelOf: (t) => (typeof t.description === 'string' && t.description.trim() ? t.description : (t.id ?? 'time entry')),
-            dataType: 'all',
-            fallbackToExplicitId: true,
-          });
+          return this.runDelete(toolCall.name, toolCall.args, context);
 
         // ── WHATS NEXT / DAILY PLAN ─────────────────────────────────────────────
         case 'whats_next': {

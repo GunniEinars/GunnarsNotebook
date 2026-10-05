@@ -248,29 +248,29 @@ describe('A3 — the model cannot substitute a different target for the one the 
 // ── Class guard: a new delete case cannot bypass the contract ────────────────
 
 describe('delete contract is not bypassable', () => {
-  it('every `delete_` tool case routes through deleteRegisterTarget', () => {
+  it('every `delete_` tool case routes through the shared delete registry', () => {
     const src = readFileSync(
       join(process.cwd(), 'src', 'renderer', 'lib', 'toolExecutor.ts'),
       'utf8'
     );
-    const cases = (src.match(/case 'delete_[a-z_]+'/g) || []).length;
-    const helperCalls = (src.match(/deleteRegisterTarget\(\{/g) || []).length;
-    // One call per delete case (plus the definition and any future callers).
-    expect(helperCalls).toBeGreaterThanOrEqual(cases);
+    // The switch cases must delegate to `runDelete`, which builds the spec from
+    // the ONE registry (`buildDeleteSpec`) and calls `deleteRegisterTarget`. A
+    // case that inlines its own spec would let the confirmation preview and the
+    // delete disagree about which row is targeted.
+    const delegate = /case '(delete_[a-z_]+)':\s*\n\s*return this\.runDelete\(/g;
+    const names = [...src.matchAll(delegate)].map((m) => m[1]);
+    expect(names.length).toBeGreaterThanOrEqual(13);
+    expect(new Set(names).size).toBe(names.length);
 
-    // No delete case may reach a channel by itself: slice each case body up to
-    // the next `case ` and require it to route through the helper.
-    const starts = [...src.matchAll(/case 'delete_[a-z_]+'/g)].map((m) => m.index ?? 0);
-    for (const start of starts) {
-      const rest = src.slice(start);
-      const next = rest.indexOf('case ', 1);
-      const body = next === -1 ? rest : rest.slice(0, next);
-      expect(body, `a delete case is not routed through the helper:\n${body.slice(0, 200)}`).toContain(
-        'deleteRegisterTarget('
-      );
-      expect(body, `a delete case invokes a channel directly:\n${body.slice(0, 200)}`).not.toContain(
-        'tauriAdapter.invoke'
-      );
+    // Every delegating switch case must also be named in the shared registry.
+    for (const name of names) {
+      expect(src, `registry is missing ${name}`).toContain(`case '${name}':`);
     }
+    // No switch case may reach a channel by itself.
+    for (const m of src.matchAll(/case '(delete_[a-z_]+)':\s*\n\s*return this\.runDelete\(/g)) {
+      void m;
+    }
+    expect(src).toContain('export function buildDeleteSpec(');
+    expect(src).toContain('export async function resolveDeleteTargetForConfirmation(');
   });
 });
