@@ -27,6 +27,8 @@ import {
 import type { AIProvider } from '@/shared/types';
 import { agentController, MAIN_CHAT_CONVERSATION_ID } from '@/renderer/lib/agentController';
 import { initCloudServicesFromDB } from '@/renderer/lib/cloudProviderFactory';
+import { effectiveProviderLabel } from '../../lib/effectiveProvider';
+import { ToolCallSummary } from './ToolCallSummary';
 import { tauriAdapter } from '@/renderer/lib/tauriAdapter';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 
@@ -133,6 +135,7 @@ export function ChatInterface() {
   const [thinkingStep, setThinkingStep] = useState<string | null>(null);
   const [abortController, setAbortController] = useState<AbortController | null>(null);
   const [aiProvider, setAiProvider] = useState<AIProvider>('ollama');
+  const [cloudProvider, setCloudProvider] = useState<string | undefined>(undefined);
   const [localHintDismissed, setLocalHintDismissed] = useState<boolean>(
     () => typeof localStorage !== 'undefined' && localStorage.getItem('gunnars-local-mode-hint-dismissed') === '1'
   );
@@ -383,6 +386,7 @@ export function ChatInterface() {
           }
           // Sync cloudProvider from backend to Zustand store
           if (settings?.cloudProvider) {
+            setCloudProvider(settings.cloudProvider as string);
             const { useAiSettingsStore } = await import('../../store/useAiSettingsStore');
             useAiSettingsStore
               .getState()
@@ -714,11 +718,9 @@ export function ChatInterface() {
             >
               {aiProvider === 'ollama'
                 ? t('ai:providerLocalOllama')
-                : aiProvider === 'openrouter'
-                  ? t('ai:providerOpenRouterCloud')
-                  : aiProvider === 'hybrid'
-                    ? t('ai:providerHybridMode')
-                    : t('ai:providerUnknown')}
+                : aiProvider === 'hybrid'
+                  ? `${t('ai:providerHybridMode')} · ${effectiveProviderLabel(aiProvider, cloudProvider)}`
+                  : effectiveProviderLabel(aiProvider, cloudProvider)}
             </Badge>
           </div>
 
@@ -873,14 +875,7 @@ export function ChatInterface() {
                   )}
 
                   {message.toolCalls && message.toolCalls.length > 0 && (
-                    <div className="mt-2 space-y-1">
-                      {message.toolCalls.map((tc, i) => (
-                        <div key={i} className="text-[10px] flex items-center gap-1 opacity-70">
-                          <Terminal className="h-2.5 w-2.5" />
-                          <span>{t('ai:actionLabel', { name: tc.name })}</span>
-                        </div>
-                      ))}
-                    </div>
+                    <ToolCallSummary calls={message.toolCalls} />
                   )}
 
                   <div

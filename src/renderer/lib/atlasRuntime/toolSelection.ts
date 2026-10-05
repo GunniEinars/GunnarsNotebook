@@ -137,6 +137,49 @@ export function applyWriteKindConstraint(
 }
 
 /**
+ * When a turn explicitly asks to CHANGE exactly one register, do not offer that
+ * change for any OTHER register.
+ *
+ * "Lokaðu RFI-004" must not be offered `delete_risk` or `update_task`; the write
+ * is provably about one register. READ/discovery tools stay broad on purpose — a
+ * write still has to resolve its target, and that means listing rows. The
+ * executor remains the final authority; this only stops the turn being OFFERED a
+ * mutation it cannot use, which is what turns "the model picked the wrong tool"
+ * into "the model picked the right one".
+ *
+ * A multi-register request (two registers named in one sentence) is left alone:
+ * it genuinely needs both. Same asymmetry as `applyWriteKindConstraint`.
+ *
+ * Applied to CLOUD as well — a correctness constraint, not a budget one.
+ */
+export function applySingleRegisterMutationConstraint(
+  tools: ToolSchema[],
+  intent: TurnIntent
+): { tools: ToolSchema[]; removed: string[] } {
+  if (!intent || intent.verb !== 'write') return { tools, removed: [] };
+  if (!intent.registers || intent.registers.size !== 1) return { tools, removed: [] };
+
+  const wanted = groupKeysFor(intent.registers);
+  const floor = new Set(FLOOR_TOOLS);
+  const removed: string[] = [];
+  const kept = tools.filter((t) => {
+    const name = t.function.name;
+    // The floor is a deliberate escape hatch — never narrowed here.
+    if (floor.has(name)) return true;
+    // Reads stay broad so the target can be resolved.
+    if (!isWriteOperationName(name)) return true;
+    const key = toolGroupKey(name);
+    // A tool belonging to no register we know is undroppable (see the coverage
+    // guard in the tests) — losing one is the failure this module must avoid.
+    if (!CLAIMED.has(key)) return true;
+    if (wanted.has(key)) return true;
+    removed.push(name);
+    return false;
+  });
+  return { tools: kept, removed };
+}
+
+/**
  * Remove project-scoped writes from a turn that did not ask for a change.
  *
  * Same reasoning as the write-kind constraint above: a review request is
@@ -204,9 +247,11 @@ export function selectTools(opts: SelectionOptions): ToolSelection {
   // full-catalogue fallbacks above cannot quietly re-offer a tool this turn
   // must not use.
   const writeKind = applyWriteKindConstraint(chosen.tools, opts.intent.writeKind);
-  const projectWrite = applyProjectWriteConstraint(writeKind.tools, opts.mutationPolicy);
+  const singleRegister = applySingleRegisterMutationConstraint(writeKind.tools, opts.intent);
+  const projectWrite = applyProjectWriteConstraint(singleRegister.tools, opts.mutationPolicy);
   const noWrite = applyNoWriteConstraint(projectWrite.tools, opts.intent);
-  const removed = writeKind.removed.length + projectWrite.removed.length + noWrite.removed.length;
+  const removed =
+    writeKind.removed.length + singleRegister.removed.length + projectWrite.removed.length + noWrite.removed.length;
   if (removed === 0) return chosen;
 
   const reasons: string[] = [];
@@ -214,6 +259,9 @@ export function selectTools(opts: SelectionOptions): ToolSelection {
     reasons.push(
       `${writeKind.removed.length} ${opts.intent.writeKind === 'update' ? 'create_*' : 'update_*'} tool(s) the turn cannot need`
     );
+  }
+  if (singleRegister.removed.length > 0) {
+    reasons.push(`${singleRegister.removed.length} other-register mutation(s) on a single-register write`);
   }
   if (projectWrite.removed.length > 0) {
     reasons.push(`${projectWrite.removed.length} project-write tool(s) on a review-only turn`);
