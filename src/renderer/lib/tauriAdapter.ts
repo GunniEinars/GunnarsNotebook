@@ -334,6 +334,8 @@ const channelMap: Record<string, string> = {
   'bridge:setToolCatalog': 'set_tool_catalog',
   // Stage 4 — the renderer's reply to one claim-verification request.
   'bridge:claimVerifyResult': 'renderer_claim_verify_result',
+  // v3.79.20 — the renderer's reply to one headless operator Atlas turn.
+  'bridge:turnResult': 'renderer_turn_result',
 
   // Backup/Export
   'export:backup': 'export_backup',

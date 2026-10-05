@@ -16,7 +16,7 @@
  * returns the conversational text.
  */
 use axum::{
-    extract::Json,
+    extract::{Json, Path},
     http::{Method, StatusCode},
     response::IntoResponse,
     routing::{get, post},
@@ -25,6 +25,7 @@ use axum::{
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
 use uuid::Uuid;
 
 // ── OpenAI-compatible request/response types ─────────────────────────────────
@@ -1879,17 +1880,7 @@ async fn api_auth_middleware(
     // one, so a request without it is a programmatic client (the test harness,
     // or a script on this machine, which needs no rebinding to reach loopback).
     // A PRESENT Host must be loopback.
-    let host = request
-        .headers()
-        .get("host")
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or("");
-    let host_is_loopback = || {
-        let host_name = host.split(':').next().unwrap_or(host).trim();
-        matches!(host_name, "localhost" | "127.0.0.1" | "[::1]" | "::1")
-            || host_name.ends_with(".localhost")
-    };
-    if !host.is_empty() && !host_is_loopback() {
+    if !host_is_loopback_or_absent(&request) {
         return Response::builder()
             .status(StatusCode::FORBIDDEN)
             .body(Body::from(
@@ -2363,6 +2354,184 @@ fn is_local_origin(origin: &str) -> bool {
         || host.ends_with(".localhost")
 }
 
+// ── Local operator control (v3.79.20) ───────────────────────────────────────
+//
+// A narrow, authenticated surface on the EXISTING loopback server. It is
+// disabled unless `GUNNARS_OPERATOR_TOKEN` is set; every request must carry
+// `Authorization: Bearer <token>`. A turn runs through the renderer's ONE chat
+// flow (see `renderer_bridge::run_turn_via_renderer`) — the endpoint never calls
+// a mutation command, executes SQL, a shell, or an arbitrary tool.
+
+/// The configured operator token, or `None` when the surface is disabled.
+fn operator_token() -> Option<String> {
+    std::env::var("GUNNARS_OPERATOR_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Constant-time comparison so a bad token leaks no length/prefix information.
+fn token_matches(provided: &str, expected: &str) -> bool {
+    let a = provided.as_bytes();
+    let b = expected.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for i in 0..a.len() {
+        diff |= a[i] ^ b[i];
+    }
+    diff == 0
+}
+
+/// Bounded, in-memory registry of completed turns so `GET /atlas/turn/:id` can
+/// return the same result. Never persisted; the last 50 are retained.
+const OPERATOR_TURN_LIMIT: usize = 50;
+static OPERATOR_TURNS: Lazy<Mutex<(Vec<String>, HashMap<String, serde_json::Value>)>> =
+    Lazy::new(|| Mutex::new((Vec::new(), HashMap::new())));
+
+fn remember_turn(id: &str, value: serde_json::Value) {
+    if let Ok(mut guard) = OPERATOR_TURNS.lock() {
+        let (order, map) = &mut *guard;
+        order.push(id.to_string());
+        map.insert(id.to_string(), value);
+        while order.len() > OPERATOR_TURN_LIMIT {
+            let old = order.remove(0);
+            map.remove(&old);
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct OperatorTurnBody {
+    message: String,
+    #[serde(rename = "conversationId")]
+    conversation_id: Option<String>,
+    #[serde(rename = "projectId")]
+    project_id: Option<String>,
+}
+
+/// POST /atlas/turn — run one Atlas turn through the app's own chat pipeline.
+async fn handle_operator_atlas_turn(
+    body: axum::body::Bytes,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    let parsed: OperatorTurnBody = serde_json::from_slice(&body).map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": format!("Invalid JSON body: {}", e) })),
+        )
+    })?;
+    if parsed.message.trim().is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "message is required" })),
+        ));
+    }
+
+    let id = Uuid::new_v4().to_string();
+    let result = crate::renderer_bridge::run_turn_via_renderer(
+        &parsed.message,
+        parsed.conversation_id.clone(),
+        parsed.project_id.clone(),
+        "operator",
+    )
+    .await
+    .map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "error": e })),
+        )
+    })?;
+
+    let mut response = serde_json::json!({
+        "id": id,
+        "message": parsed.message,
+        "conversationId": parsed.conversation_id,
+        "projectId": parsed.project_id,
+    });
+    if let Some(obj) = response.as_object_mut() {
+        if let Some(inner) = result.as_object() {
+            for (k, v) in inner {
+                obj.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    remember_turn(&id, response.clone());
+    Ok((StatusCode::OK, Json(response)))
+}
+
+/// GET /atlas/turn/:id — the stored result of a completed turn.
+async fn handle_operator_turn_status(
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    let found = OPERATOR_TURNS
+        .lock()
+        .ok()
+        .and_then(|guard| guard.1.get(&id).cloned());
+    match found {
+        Some(value) => Ok((StatusCode::OK, Json(value))),
+        None => Err((
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "No such turn on this instance." })),
+        )),
+    }
+}
+
+/// True when the request's Host is absent or names loopback — the ONE
+/// DNS-rebinding defence, shared by the notebook and operator auth layers.
+fn host_is_loopback_or_absent(request: &Request<Body>) -> bool {
+    let host = request
+        .headers()
+        .get("host")
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
+    if host.is_empty() {
+        return true;
+    }
+    let host_name = host.split(':').next().unwrap_or(host).trim();
+    matches!(host_name, "localhost" | "127.0.0.1" | "[::1]" | "::1")
+        || host_name.ends_with(".localhost")
+}
+
+/// Authentication for the operator surface.
+///
+/// Disabled (no token configured) answers 404 so the surface is invisible by
+/// default. Otherwise a missing/incorrect Bearer token answers 401 and the
+/// request never reaches a handler. The token is never echoed or logged.
+async fn operator_auth_middleware(request: Request<Body>, next: Next) -> Response {
+    if !host_is_loopback_or_absent(&request) {
+        return Response::builder()
+            .status(StatusCode::FORBIDDEN)
+            .body(Body::from(
+                r#"{"error": "This endpoint is loopback-only. Address it as http://127.0.0.1:9001."}"#,
+            ))
+            .unwrap();
+    }
+    let expected = match operator_token() {
+        Some(t) => t,
+        None => {
+            return Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .body(Body::from(r#"{"error": "Not found"}"#))
+                .unwrap();
+        }
+    };
+    let provided = request
+        .headers()
+        .get("authorization")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.strip_prefix("Bearer "));
+    match provided {
+        Some(token) if token_matches(token, &expected) => next.run(request).await,
+        _ => Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .body(Body::from(
+                r#"{"error": "Missing or invalid operator token."}"#,
+            ))
+            .unwrap(),
+    }
+}
+
 /// Build the router. Extracted from `start()` so tests can drive the real
 /// middleware stack (`tower::ServiceExt::oneshot`) without binding a socket.
 ///
@@ -2399,7 +2568,16 @@ fn build_router() -> Router {
         .layer(axum::middleware::from_fn(api_auth_middleware))
         .layer(axum::middleware::from_fn(require_json_content_type));
 
-    let app = public_routes.merge(write_routes);
+    // v3.79.20 — local operator control. Disabled by default (the middleware
+    // answers 404 until `GUNNARS_OPERATOR_TOKEN` is set) and token-gated when
+    // enabled. Routed through the renderer's ONE chat flow.
+    let operator_routes = Router::new()
+        .route("/atlas/turn", post(handle_operator_atlas_turn))
+        .route("/atlas/turn/:id", get(handle_operator_turn_status))
+        .layer(axum::middleware::from_fn(require_json_content_type))
+        .layer(axum::middleware::from_fn(operator_auth_middleware));
+
+    let app = public_routes.merge(write_routes).merge(operator_routes);
 
     // CORS: allow ONLY local origins — the Tauri WebView (http://tauri.localhost),
     // the dev server (http://localhost:*), and anything served from localhost/127.0.0.1.
@@ -3090,5 +3268,98 @@ mod claim_verification_fallback_tests {
         let is = claim_verification_unavailable_reply(true, 0, 0, &[]);
         assert!(is.contains("Engin breyting er staðfest."));
         assert!(!is.contains("No change"));
+    }
+}
+
+#[cfg(test)]
+mod operator_security_tests {
+    //! v3.79.20 — the local operator surface through the REAL router.
+    //!
+    //! `GUNNARS_OPERATOR_TOKEN` is a process-global env var, so (like
+    //! `security_tests`) this module requires `--test-threads=1`. Every test
+    //! clears the var so it cannot leak.
+    use super::*;
+    use axum::http::{header, Request};
+    use tower::ServiceExt;
+
+    fn req(method: &str, uri: &str, token: Option<&str>, host: Option<&str>) -> Request<Body> {
+        let mut b = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(h) = host {
+            b = b.header(header::HOST, h);
+        }
+        if let Some(t) = token {
+            b = b.header(header::AUTHORIZATION, format!("Bearer {}", t));
+        }
+        b.body(Body::empty()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn operator_is_disabled_by_default() {
+        std::env::remove_var("GUNNARS_OPERATOR_TOKEN");
+        let resp = build_router()
+            .oneshot(req("POST", "/atlas/turn", None, Some("127.0.0.1:9001")))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        std::env::remove_var("GUNNARS_OPERATOR_TOKEN");
+    }
+
+    #[tokio::test]
+    async fn operator_requires_a_token() {
+        std::env::set_var("GUNNARS_OPERATOR_TOKEN", "op-secret");
+        let missing = build_router()
+            .oneshot(req("POST", "/atlas/turn", None, Some("127.0.0.1:9001")))
+            .await
+            .unwrap();
+        assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+        let bad = build_router()
+            .oneshot(req("POST", "/atlas/turn", Some("wrong"), Some("127.0.0.1:9001")))
+            .await
+            .unwrap();
+        assert_eq!(bad.status(), StatusCode::UNAUTHORIZED);
+        std::env::remove_var("GUNNARS_OPERATOR_TOKEN");
+    }
+
+    #[tokio::test]
+    async fn operator_rejects_a_non_loopback_host() {
+        std::env::set_var("GUNNARS_OPERATOR_TOKEN", "op-secret");
+        let resp = build_router()
+            .oneshot(req("POST", "/atlas/turn", Some("op-secret"), Some("evil.example")))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        std::env::remove_var("GUNNARS_OPERATOR_TOKEN");
+    }
+
+    #[tokio::test]
+    async fn a_valid_token_reaches_the_turn_handler() {
+        std::env::set_var("GUNNARS_OPERATOR_TOKEN", "op-secret");
+        // No app handle exists in a unit test, so the bridge itself fails — but
+        // AUTH passed, which is the property under test: not 401/403/404.
+        let resp = build_router()
+            .oneshot(req("POST", "/atlas/turn", Some("op-secret"), Some("127.0.0.1:9001")))
+            .await
+            .unwrap();
+        assert!(
+            resp.status() != StatusCode::UNAUTHORIZED
+                && resp.status() != StatusCode::FORBIDDEN
+                && resp.status() != StatusCode::NOT_FOUND,
+            "auth should have passed, got {}",
+            resp.status()
+        );
+        std::env::remove_var("GUNNARS_OPERATOR_TOKEN");
+    }
+
+    #[tokio::test]
+    async fn health_stays_public() {
+        std::env::remove_var("GUNNARS_OPERATOR_TOKEN");
+        let resp = build_router()
+            .oneshot(req("GET", "/health", None, Some("127.0.0.1:9001")))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
     }
 }

@@ -28,6 +28,8 @@ import { tauriAdapter } from './tauriAdapter';
 import { toolExecutor } from './toolExecutor';
 import { renderToolCatalog } from './toolCatalog';
 import { routedChat } from './routedChat';
+import { agentController } from './agentController';
+import type { AgentResponse } from '../types/agent';
 import { appError, appWarn } from '../store/useLogStore';
 import { outcomeFromToolResult, type ExecutionOutcome } from './atlasRuntime/executionOutcome';
 import { claimCorrection } from './atlasRuntime/claimVerification';
@@ -98,6 +100,7 @@ interface ClaimExecutionWire {
 let unlisten: (() => void) | null = null;
 let unlistenChat: (() => void) | null = null;
 let unlistenClaim: (() => void) | null = null;
+let unlistenTurn: (() => void) | null = null;
 
 /**
  * Reply to one request. Any failure to execute still gets a reply — a silent
@@ -286,6 +289,73 @@ interface ChatRequest {
 }
 
 /**
+ * One headless Atlas TURN from a non-renderer surface (v3.79.20 operator
+ * control).
+ *
+ * The turn enters the SAME application flow as the in-app chat: it is handed to
+ * `agentController.processMessageStream`, so classification (`classifyTurn`),
+ * capability routing (`routeCapability`), context construction, the write
+ * envelope, target resolution, the pending-confirmation mechanism, the ONE
+ * executor, the claim check and verification are all the production ones. This
+ * bridge exists precisely so the endpoint does NOT reach for a mutation command
+ * of its own.
+ */
+interface TurnRequest {
+  requestId: string;
+  message: string;
+  conversationId?: string;
+  projectId?: string;
+  source?: string;
+}
+
+/**
+ * Run one headless Atlas turn through the real chat pipeline and return its
+ * final `AgentResponse` verbatim.
+ *
+ * The generator is driven MANUALLY: `for await` sees yielded values only and
+ * would discard the `AgentResponse` returned at the end — the exact trap that
+ * once meant a model-driven write's verified confirmation never reached the
+ * live chat.
+ */
+async function handleTurnRequest(req: TurnRequest): Promise<void> {
+  if (!req?.requestId) return;
+  const conversationId = req.conversationId || `operator:${req.requestId}`;
+  try {
+    const iterator = agentController.processMessageStream(String(req.message ?? ''), {
+      conversationId,
+      projectId: req.projectId,
+      source: req.source || 'operator',
+    });
+    let step = await iterator.next();
+    while (!step.done) step = await iterator.next();
+    const final = step.value as AgentResponse | undefined;
+    await replyTurn(req.requestId, {
+      content: final?.content ?? '',
+      agentName: final?.agentName ?? 'Atlas',
+      toolCalls: final?.toolCalls ?? [],
+      sources: final?.sources ?? [],
+      metadata: final?.metadata ?? {},
+      // Reported from the app's own pending-proposal state, never inferred from
+      // the prose. A "yes" on the same conversation re-enters this same flow.
+      confirmationRequired: agentController.hasPendingProposal(conversationId),
+    });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    appError('[ToolBridge]', 'Operator turn failed', { error: message });
+    await replyTurn(req.requestId, { error: message, content: '', confirmationRequired: false });
+  }
+}
+
+/** Reply to one `atlas:turn-request`. */
+async function replyTurn(requestId: string, result: Record<string, unknown>) {
+  try {
+    await tauriAdapter.invoke('bridge:turnResult', { requestId, result });
+  } catch (e) {
+    appError('[ToolBridge]', `Could not return the operator turn result for ${requestId}`, { error: String(e) });
+  }
+}
+
+/**
  * Run one chat turn with the user's configured provider.
  *
  * **DORMANT since v3.79.15.** This listener is fed by the `atlas:chat-request`
@@ -358,6 +428,12 @@ export async function initRendererToolBridge(): Promise<void> {
         void handleClaimVerify(event.payload);
       }
     );
+    unlistenTurn = await tauriAdapter.listen<TurnRequest>(
+      'atlas:turn-request',
+      (event) => {
+        void handleTurnRequest(event.payload);
+      }
+    );
     await publishCatalog();
     console.log('[ToolBridge] Listening — Telegram now runs through the one executor');
   } catch (e) {
@@ -370,12 +446,14 @@ export function shutdownRendererToolBridge(): void {
     unlisten?.();
     unlistenChat?.();
     unlistenClaim?.();
+    unlistenTurn?.();
   } finally {
     unlisten = null;
     unlistenChat = null;
     unlistenClaim = null;
+    unlistenTurn = null;
   }
 }
 
 /** Exposed for the guard test. */
-export const __testing = { handleRequest, handleChatRequest, handleClaimVerify, publishCatalog };
+export const __testing = { handleRequest, handleChatRequest, handleClaimVerify, handleTurnRequest, publishCatalog };

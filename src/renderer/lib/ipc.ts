@@ -137,6 +137,11 @@ export const ipc = {
         'data_root_status',
         undefined
       ),
+    /** A supported, clean application quit (v3.79.20). */
+    quit: () => tauriAdapter.invoke<void>('quit_application', undefined),
+    /** Read-only `PRAGMA integrity_check` diagnostic (v3.79.20). */
+    integrityCheck: () =>
+      tauriAdapter.invoke<{ result: string }>('db_integrity_check', undefined),
   },
 
   // Procurement (tendering) register (schema v22). Packages use the standard CRUD

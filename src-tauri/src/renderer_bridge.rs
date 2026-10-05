@@ -533,6 +533,89 @@ pub fn is_ready() -> bool {
     crate::api_server::get_app_handle().is_some()
 }
 
+// ── Headless operator control (v3.79.20) ────────────────────────────────────
+//
+// The authenticated loopback endpoint (`/atlas/turn`) asks the renderer to run
+// one Atlas TURN — not a tool call. The renderer hands the message to
+// `agentController.processMessageStream`, so the turn enters the SAME
+// application flow as in-app chat: `classifyTurn`, `routeCapability`, context
+// construction, the write envelope, target resolution, the pending-confirmation
+// mechanism, the ONE executor, the claim check and verification. The endpoint
+// therefore never reaches for a mutation command of its own.
+
+/// One headless Atlas turn the renderer should run through the real chat flow.
+#[derive(Serialize, Clone)]
+struct TurnRequest {
+    #[serde(rename = "requestId")]
+    request_id: String,
+    message: String,
+    #[serde(rename = "conversationId", skip_serializing_if = "Option::is_none")]
+    conversation_id: Option<String>,
+    #[serde(rename = "projectId", skip_serializing_if = "Option::is_none")]
+    project_id: Option<String>,
+    source: String,
+}
+
+/// A turn can legitimately involve a model call; bounded like the chat bridge.
+const TURN_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Run one Atlas turn through the renderer's ONE chat flow and return its result.
+pub async fn run_turn_via_renderer(
+    message: &str,
+    conversation_id: Option<String>,
+    project_id: Option<String>,
+    source: &str,
+) -> Result<serde_json::Value, String> {
+    let app = crate::api_server::get_app_handle()
+        .ok_or_else(|| "The app is still starting up — try again in a moment.".to_string())?;
+
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let (tx, rx) = oneshot::channel();
+    PENDING
+        .lock()
+        .map_err(|_| "turn bridge is unavailable".to_string())?
+        .insert(request_id.clone(), tx);
+
+    let payload = TurnRequest {
+        request_id: request_id.clone(),
+        message: message.to_string(),
+        conversation_id,
+        project_id,
+        source: source.to_string(),
+    };
+
+    if let Err(e) = app.emit("atlas:turn-request", payload) {
+        PENDING.lock().ok().and_then(|mut p| p.remove(&request_id));
+        return Err(format!("Could not reach the app window: {}", e));
+    }
+
+    match tokio::time::timeout(TURN_TIMEOUT, rx).await {
+        Ok(Ok(value)) => {
+            if let Some(err) = value.get("error").and_then(|v| v.as_str()) {
+                return Err(err.to_string());
+            }
+            Ok(value)
+        }
+        Ok(Err(_)) => {
+            PENDING.lock().ok().and_then(|mut p| p.remove(&request_id));
+            Err("The app window did not answer the turn request.".to_string())
+        }
+        Err(_) => {
+            PENDING.lock().ok().and_then(|mut p| p.remove(&request_id));
+            Err(format!(
+                "The turn did not complete within {}s.",
+                TURN_TIMEOUT.as_secs()
+            ))
+        }
+    }
+}
+
+/// The renderer's reply to one `atlas:turn-request`.
+#[command]
+pub fn renderer_turn_result(request_id: String, result: serde_json::Value) -> Result<(), String> {
+    resolve_pending(request_id, result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

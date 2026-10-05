@@ -738,6 +738,21 @@ export class AgentController {
   }
 
   /**
+   * Headless operator control (v3.79.20): is a destructive proposal awaiting
+   * confirmation for this conversation?
+   *
+   * The operator endpoint uses this only to REPORT `confirmationRequired`. It
+   * never inspects proposal internals and never executes anything itself — a
+   * subsequent "yes" re-enters `processMessageStream` on the same conversation
+   * exactly as the UI does, so the stored canonical target remains the only
+   * authority for what is deleted (see `confirmationTarget.ts`).
+   */
+  hasPendingProposal(conversationId: string): boolean {
+    const proposal = this.pendingProposal.get(conversationId || 'default');
+    return Boolean(proposal && Date.now() - proposal.proposedAt < this.PROPOSAL_TTL_MS);
+  }
+
+  /**
    * Log a tool operation to the AI operations log for undo tracking.
    * Fire-and-forget — never blocks the response flow.
    */
