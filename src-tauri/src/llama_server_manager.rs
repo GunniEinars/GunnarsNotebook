@@ -342,10 +342,9 @@ impl LlamaServerManager {
         let mut command = build_server_command(&exe_path, &model_path.display().to_string());
 
         // Redirect stdout/stderr to log files (NOT piped — piped without reading deadlocks on Windows)
-        let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
-        let log_dir = std::path::PathBuf::from(app_data)
-            .join("com.gunnar.notebook")
-            .join("logs");
+        let app_id = if cfg!(debug_assertions) { "com.gunnar.notebook-dev" } else { "com.gunnar.notebook" };
+        let app_base = std::path::PathBuf::from(std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string())).join(app_id);
+        let log_dir = crate::paths::resolve_data_dir(&app_base).join("logs");
         std::fs::create_dir_all(&log_dir).ok();
         let stdout_path = log_dir.join("llama-server-stdout.log");
         let stderr_path = log_dir.join("llama-server-stderr.log");
@@ -466,10 +465,9 @@ impl LlamaServerManager {
                 let mut command = build_server_command(&exe_path, &stored_path);
 
                 // Redirect to log files (NOT piped — piped without reading deadlocks on Windows)
-                let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
-                let log_dir = std::path::PathBuf::from(app_data)
-                    .join("com.gunnar.notebook")
-                    .join("logs");
+                let app_id = if cfg!(debug_assertions) { "com.gunnar.notebook-dev" } else { "com.gunnar.notebook" };
+                let app_base = std::path::PathBuf::from(std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string())).join(app_id);
+                let log_dir = crate::paths::resolve_data_dir(&app_base).join("logs");
                 std::fs::create_dir_all(&log_dir).ok();
                 let stdout_path = log_dir.join("llama-server-stdout-restart.log");
                 let stderr_path = log_dir.join("llama-server-stderr-restart.log");

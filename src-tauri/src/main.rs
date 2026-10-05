@@ -36,12 +36,27 @@ use tauri::{Emitter, Manager};
 /// Get the log file content
 #[tauri::command]
 fn get_log_content() -> Result<String, String> {
-    let app_id = get_app_identifier();
-    let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
-    let log_file = PathBuf::from(app_data).join(app_id).join("logs").join("app.log");
-    
+    let log_file = logs_dir().join("app.log");
+
     std::fs::read_to_string(&log_file)
         .map_err(|e| format!("Could not read log file: {}", e))
+}
+
+/// `%APPDATA%/{identifier}` — the base every mutable path resolves from.
+fn base_app_dir() -> PathBuf {
+    let app_id = get_app_identifier();
+    let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(app_data).join(app_id)
+}
+
+/// The log directory under the RESOLVED data root.
+///
+/// Logs are mutable app state: an isolated launch (`GUNNARS_DATA_DIR` /
+/// `GUNNARS_DB_PATH`) must write them under the isolated root, exactly like the
+/// database and the library. Writing them to production `%APPDATA%` was the one
+/// whole-data-root isolation leak the native gate caught.
+fn logs_dir() -> PathBuf {
+    crate::paths::resolve_data_dir(&base_app_dir()).join("logs")
 }
 
 /// Write a log message - to console in dev, to file in production
@@ -51,10 +66,8 @@ fn log_msg(message: &str) {
         println!("{}", message);
     }
     
-    // Always write to log file
-    let app_id = get_app_identifier();
-    let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
-    let log_dir = PathBuf::from(app_data).join(app_id).join("logs");
+    // Always write to log file (under the resolved data root — see `logs_dir`)
+    let log_dir = logs_dir();
     std::fs::create_dir_all(&log_dir).ok();
     
     let log_file = log_dir.join("app.log");
@@ -66,6 +79,22 @@ fn log_msg(message: &str) {
         let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
         writeln!(file, "[{}] {}", timestamp, message).ok();
     }
+}
+
+/// A supported, clean application shutdown (v3.79.20).
+///
+/// Stops the app-managed llama.cpp child and closes the database cleanly before
+/// asking the app to exit. `RunEvent::Exit` performs the same steps
+/// idempotently for the window-close path, so both a real Quit control and
+/// closing the only window terminate cleanly. Renderer-side watchers, the
+/// autonomous loop and polling end with the WebView/process; no Rust-side
+/// resource outlives this call.
+#[tauri::command]
+fn quit_application(app: tauri::AppHandle) {
+    log_msg("[Tauri] Quit requested — shutting down cleanly");
+    llama_server_manager::shutdown_llama_server();
+    database::close_connections();
+    app.exit(0);
 }
 
 /// Get the app identifier based on build mode
@@ -389,6 +418,8 @@ fn main() {
             // Stage 4 — the ONE claim verifier, called by the Telegram/Notebook
             // API surface so a model reply cannot present an unverified change.
             renderer_bridge::renderer_claim_verify_result,
+            // v3.79.20 — the renderer's reply to one headless operator turn.
+            renderer_bridge::renderer_turn_result,
             // Site photos — records moved out of localStorage in v27 so they
             // are in the backup and visible outside the renderer.
             commands::site_photo_sync,
@@ -586,6 +617,8 @@ fn main() {
             commands::assistant_alias_list,
             // The active data root + isolation state, for the visible indicator.
             commands::data_root_status,
+            // v3.79.20 — read-only integrity diagnostic for the native quit gate.
+            commands::db_integrity_check,
             commands::outlook_fetch_inbox,
             commands::outlook_fetch_calendar,
             // Phase 4 — read ONE attachment of ONE project email. The app
@@ -708,6 +741,8 @@ fn main() {
             commands::system_fs_exists,
             // Log viewer command
             get_log_content,
+            // v3.79.20 — a supported, clean quit control.
+            quit_application,
             // AI Operations Log commands (Phase 1)
             commands::ai_op_log_append,
             commands::ai_op_log_list,
@@ -795,7 +830,11 @@ fn main() {
                 log_msg("[Tauri] Application exiting...");
                 // Shutdown llama-server if running (sync-safe)
                 llama_server_manager::shutdown_llama_server();
-                // Database connection will be closed automatically
+                // Close SQLite through its own clean-close path so the WAL is
+                // checkpointed and `-wal`/`-shm` are removed by the normal
+                // mechanism, rather than left to process teardown. Idempotent
+                // with `quit_application`.
+                database::close_connections();
                 // Ollama runs as external service, no cleanup needed
                 // API server stops when app process exits
             }

@@ -149,11 +149,28 @@ fn get_or_create_pbkdf2_salt() -> Vec<u8> {
     salt
 }
 
-/// Get the path for the PBKDF2 salt file (next to the database)
+/// Get the path for the PBKDF2 salt file.
+///
+/// Production keeps its HISTORICAL path byte-identically — moving it would
+/// orphan every stored, encrypted API key. An isolated launch
+/// (`GUNNARS_DATA_DIR` / `GUNNARS_DB_PATH`) uses a salt under its own root so a
+/// test can neither read nor create the machine's production salt file.
 fn get_salt_file_path() -> String {
     let app_data = std::env::var("APPDATA")
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_else(|_| ".".to_string());
+    if crate::paths::is_isolated() {
+        let app_id = if cfg!(debug_assertions) {
+            "com.gunnar.notebook-dev"
+        } else {
+            "com.gunnar.notebook"
+        };
+        let base = std::path::PathBuf::from(&app_data).join(app_id);
+        return crate::paths::resolve_data_dir(&base)
+            .join(".encryption_salt")
+            .to_string_lossy()
+            .to_string();
+    }
     format!("{}\\gunnars-notebook\\.encryption_salt", app_data)
 }
 

@@ -2107,8 +2107,7 @@ pub fn task_store_attachments(
     } else {
         "com.gunnar.notebook"
     };
-    let dest_dir = PathBuf::from(&app_data)
-        .join(app_id)
+    let dest_dir = crate::paths::resolve_data_dir(&PathBuf::from(&app_data).join(app_id))
         .join("task_attachments")
         // The id is a path COMPONENT, so it must not be able to climb: a task
         // row restored from a hand-edited backup could carry `..\..\Startup`,
@@ -2264,7 +2263,7 @@ fn attachments_root() -> Result<PathBuf, String> {
     } else {
         "com.gunnar.notebook"
     };
-    Ok(PathBuf::from(&app_data).join(app_id).join("task_attachments"))
+    Ok(crate::paths::resolve_data_dir(&PathBuf::from(&app_data).join(app_id)).join("task_attachments"))
 }
 
 #[command]

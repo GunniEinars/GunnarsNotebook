@@ -152,7 +152,9 @@ fn get_app_identifier() -> &'static str {
 fn get_base_data_dir() -> std::path::PathBuf {
     let app_id = get_app_identifier();
     let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
-    std::path::PathBuf::from(app_data).join(app_id)
+    // Route through the ONE resolver: an isolated launch must resolve relative
+    // app paths under the isolated root, never production `%APPDATA%`.
+    crate::paths::resolve_data_dir(&std::path::PathBuf::from(app_data).join(app_id))
 }
 
 /// Resolve a relative path to an absolute path in the app data directory.
@@ -2015,6 +2017,20 @@ pub fn outlook_fetch_calendar(
 
     serde_json::from_str::<serde_json::Value>(trimmed)
         .map_err(|e| format!("Could not parse the Outlook calendar reader's output ({}): {}", e, trimmed.chars().take(300).collect::<String>()))
+}
+
+/// Read-only diagnostic: `PRAGMA integrity_check` on the open database. Used by
+/// the native graceful-quit gate to prove the database is intact after a clean
+/// close. Never mutates.
+#[command]
+pub fn db_integrity_check() -> Result<serde_json::Value, String> {
+    use crate::database;
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+    let result: String = conn
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "result": result }))
 }
 
 /// The active data root and whether this instance is isolated.

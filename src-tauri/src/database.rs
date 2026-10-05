@@ -2833,6 +2833,24 @@ pub fn try_get_connection() -> Option<std::sync::MutexGuard<'static, Option<Conn
     DB.try_lock().ok()
 }
 
+/// Close every pooled connection — the clean-close half of a real quit.
+///
+/// Dropping the last `Connection` lets SQLite perform its own clean shutdown:
+/// it checkpoints the WAL and removes `-wal`/`-shm` through the normal path. We
+/// deliberately do NOT issue a manual `wal_checkpoint` — SQLite's close
+/// semantics are the correct mechanism, and a forced checkpoint here would be a
+/// second opinion about durability. Idempotent: taking an already-`None`
+/// connection is a no-op, so it is safe to call from both `quit_application`
+/// and `RunEvent::Exit`.
+pub fn close_connections() {
+    if let Ok(mut db) = DB.lock() {
+        let _ = db.take();
+    }
+    if let Ok(mut read) = DB_READ.lock() {
+        let _ = read.take();
+    }
+}
+
 /// Check database health - returns true if database is accessible
 pub fn health_check() -> bool {
     if let Some(guard) = try_get_connection() {
