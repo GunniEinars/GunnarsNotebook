@@ -158,7 +158,7 @@ candidate published as document "01".
 |---|---|
 | TypeScript (`tsc --noEmit`) | 0 errors |
 | Full unit suite | **5,687 passed, 8 skipped, 0 failed** |
-| ESLint | see §7 (0 errors) |
+| ESLint | 0 errors (3,381 standing `no-explicit-any` warnings, not suppressed) |
 | `lint:ps1` | 18 clean |
 | Rust suite (`--skip export_bindings --test-threads=1`) | **310 passed, 0 failed, 10 ignored** |
 | Renderer build | PASS |
