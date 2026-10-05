@@ -515,6 +515,18 @@ function withoutQuotedNames(text: string): string {
   );
 }
 
+/**
+ * Every quoted span blanked, whether or not it carries a verb.
+ *
+ * A structural word INSIDE a quoted name ("… hlutinn …" in a task title) is the
+ * row's own word, never the user's instruction — the P1-2 failure. `structure`
+ * reads this, so a quoted title can never claim the turn for the artifact
+ * register.
+ */
+function withoutQuotedContent(text: string): string {
+  return replaceQuotedSpans(String(text ?? ''), () => ' ');
+}
+
 /** Review/intake language: messy material that must be understood first. */
 const REVIEW_PATTERNS: RegExp[] = [
   /(?<!\p{L})(?:farðu\s+yfir|yfirferð|greindu|taktu\s+saman\s+úr|hvað\s+skiptir\s+máli)(?!\p{L})/iu,
@@ -935,14 +947,23 @@ function routeCapabilityCore(
   const durableNoun = artifactType !== undefined || any(DURABLE_NOUN_PATTERNS, authorityText);
   // A durable noun that survives ONLY inside a quoted NAME (a row title, not the
   // object of the verb) is not a document request — see `withoutQuotedNames`.
+  //
+  // P1-2: read the RAW text, not `authorityText`. `positiveRequestText` splits on
+  // clause boundaries, and a title like "01.02 Úttekt" is split at the "." — so
+  // the quoted span is broken, `withoutQuotedNames` can no longer blank it, and
+  // "Úttekt" (a durable noun) counted as the request's own word. The raw text
+  // keeps the span intact.
   const durableNounOutsideNames =
     detectedType(withoutQuotedNames(text)) !== undefined ||
-    any(DURABLE_NOUN_PATTERNS, withoutQuotedNames(authorityText));
+    any(DURABLE_NOUN_PATTERNS, withoutQuotedNames(text));
   const hasOpenArtifact = typeof surface.artifactId === 'string' && surface.artifactId.length > 0;
   const publish = isPublishRequest(text, hasOpenArtifact);
   const createVerb = any(CREATE_WORK_PRODUCT_PATTERNS, authorityText);
   const editVerb = any(EDIT_WORK_PRODUCT_PATTERNS, authorityText);
-  const structure = any(EDIT_STRUCTURE_PATTERNS, authorityText);
+  // Structural words inside a quoted NAME are the row's own words (P1-2). Read
+  // the RAW text so a clause boundary (the "." in a title like "01.02 Úttekt")
+  // cannot break the span before `withoutQuotedContent` blanks it.
+  const structure = any(EDIT_STRUCTURE_PATTERNS, withoutQuotedContent(text));
   const review = any(REVIEW_PATTERNS, text);
   const namedArtifact = any(NAMED_ARTIFACT_PATTERNS, text) ? text : undefined;
 
@@ -1109,7 +1130,13 @@ function routeCapabilityCore(
   // through to a chat answer.
   if (editVerb) {
     const namesCanonicalRegister = [...intent.registers].some((r) => r !== 'notebook' && r !== 'artifact');
-    const looksCanonical = intent.verb === 'write' && !structure && namesCanonicalRegister;
+    // P1-2 — an explicit canonical register noun wins even when structural words
+    // appear, because those words are often part of the ROW'S OWN TITLE (a task
+    // called "… hlutinn …"). The artifact route must be EARNED by a real document
+    // signal: a durable document noun, a named artifact, or an open document.
+    const documentSignal = durableNoun || namedArtifact !== undefined || hasOpenArtifact;
+    const looksCanonical =
+      intent.verb === 'write' && namesCanonicalRegister && (!structure || !documentSignal);
     // …unless the message names a row that ALREADY EXISTS. With a document open,
     // "bættu við opnu RFI …" attaches that row (a link), and the create/update
     // classifier cannot see the difference — it reads "bættu við" as CREATE

@@ -78,8 +78,12 @@ export function findQuotedSpans(text: string): QuotedSpan[] {
     let end = -1;
     for (let j = i + 1; j < limit; j += 1) {
       if (source[j] === '\n' || source[j] === '\r') break; // spans are single-line
-      // An apostrophe inside a word is content, never the closing delimiter.
-      if (pair.apostrophe && isWordChar(source[j - 1])) continue;
+      // An apostrophe INSIDE a word ("don't", "Jón's") is content, never a
+      // delimiter — but only when a word char is on BOTH sides. A `'` preceded
+      // by a letter and followed by a space is a CLOSING quote: `'01.02 Úttekt'`
+      // ends in a letter, and the old guard (preceded-by-word only) refused to
+      // close it, so a quoted row TITLE was read as the user's own words.
+      if (pair.apostrophe && isWordChar(source[j - 1]) && isWordChar(source[j + 1])) continue;
       if (pair.close.includes(source[j])) {
         if (pair.apostrophe && isWordChar(source[j + 1])) continue;
         end = j + 1;
