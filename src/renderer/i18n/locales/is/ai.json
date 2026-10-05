@@ -108,6 +108,8 @@
   "chatInputPlaceholder": "Spurðu mig að hverju sem er, eða límdu/festu mynd til greiningar... (Shift+Enter fyrir nýja línu)",
   "chatInputHint": "Ýttu á Enter til að senda, Shift+Enter fyrir nýja línu · límdu eða festu myndir til greiningar (ekki vistað)",
   "actionLabel": "Aðgerð: {{name}}",
+  "toolResultRowCountOne": "{{n}} færsla",
+  "toolResultRowCountOther": "{{n}} færslur",
   "overdueTasks": "Verkefni í vanskilum",
   "upcomingDeadlines": "Yfirvofandi skiladagar",
   "staleProjects": "Verkefni án hreyfingar",

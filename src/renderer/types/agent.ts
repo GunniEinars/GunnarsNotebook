@@ -78,6 +78,14 @@ export interface AgentContext {
     agentName?: string;
     sources?: string[];
     metadata?: Record<string, any>;
+    /**
+     * Presentation-only: the read-only tool results this turn carried, so the
+     * chat can render a long listing collapsed and still expand it to the full
+     * text AFTER a reload. Never replayed to the model — every history build
+     * maps `{ role, content }` only (see `historyForModel` callers) — and never
+     * set for a write.
+     */
+    toolCalls?: Array<{ name: string; args: Record<string, any>; resultContent?: string }>;
   }>;
   /**
    * STAGE 6 (B2) — the stable id of THIS turn's user message, set where that

@@ -2367,7 +2367,7 @@ export class AgentController {
     // or status line), so the no-tool branch does not then treat that message
     // as the model's own words.
     let contentReplacedByApp = false;
-    const executedToolCalls: Array<{ name: string; args: any; resultMetadata?: any }> = [];
+    const executedToolCalls: Array<{ name: string; args: any; resultMetadata?: any; resultContent?: string }> = [];
     // Tools whose result passed `wasApplied()` — i.e. something really changed.
     // `executedToolCalls` includes refusals, so it cannot answer that question,
     // and the fabrication guard below needs the difference.
@@ -3063,7 +3063,14 @@ export class AgentController {
             namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
             namedProjectName: namedProject.kind === 'trusted' ? namedProject.projectName : undefined,
           });
-          executedToolCalls.push({ name: toolName, args: toolArgs, resultMetadata: toolResult.metadata });
+          executedToolCalls.push({
+            name: toolName,
+            args: toolArgs,
+            resultMetadata: toolResult.metadata,
+            // Presentation-only, read-only only: the result stays available to
+            // the model exactly as before; this lets the chat collapse it.
+            ...(isWriteOperationName(toolName) ? {} : { resultContent: toolResult.content }),
+          });
 
           // Format the fallback result
           const fallbackContent = toolResult.content || 'No results found.';
@@ -3249,6 +3256,9 @@ export class AgentController {
             name: toolCall.name,
             args: toolCall.args,
             resultMetadata: toolResult.metadata,
+            // A READ-ONLY result is shown collapsed in the chat (full text still
+            // in the summary). A write's receipt stays in the body untouched.
+            ...(isWriteOperationName(toolCall.name) ? {} : { resultContent: toolResult.content }),
           });
           recordArtifactChain(toolCall, toolResult.content || '', toolResult.metadata);
           this.recordAppliedOutcome(toolCall.name, toolCall.args, toolResult.content || '', toolResult.metadata, {
@@ -3531,6 +3541,8 @@ User's original request: "${message}"`;
                 name: toolCall.name,
                 args: toolCall.args,
                 resultMetadata: toolResult.metadata,
+                // Same read-only display rule as the main dispatch.
+                ...(isWriteOperationName(toolCall.name) ? {} : { resultContent: toolResult.content }),
               });
               recordArtifactChain(toolCall, toolResult.content || '', toolResult.metadata);
               // The main path records `appliedTools` from `wasApplied()`; this
@@ -3828,6 +3840,10 @@ User's original request: "${message}"`;
         name: tc.name,
         args: tc.args,
         resultMetadata: tc.resultMetadata,
+        // Read-only result text, so the chat can present a long listing as a
+        // compact, expandable summary rather than a wall of rows. The model's
+        // own context and the persisted body are unchanged by this.
+        ...(tc.resultContent ? { resultContent: tc.resultContent } : {}),
       })),
       metadata: {
         model: chatModel,
@@ -5027,6 +5043,19 @@ User's original request: "${message}"`;
         agentName: response.agentName,
         sources: response.sources,
         metadata,
+        // Read-only results only, and presentation only: the model sees
+        // `{ role, content }`, while the chat needs the raw text to expand a
+        // collapsed listing after a reload. Not written for writes.
+        ...(() => {
+          const withResults = (response.toolCalls ?? [])
+            .filter((tc) => (tc as any).resultContent)
+            .map((tc) => ({
+              name: tc.name,
+              args: tc.args,
+              resultContent: (tc as any).resultContent as string,
+            }));
+          return withResults.length ? { toolCalls: withResults } : {};
+        })(),
       });
     } else {
       appWarn('[Atlas]', 'Empty answer not written to history', {

@@ -29,6 +29,7 @@ import { agentController, MAIN_CHAT_CONVERSATION_ID } from '@/renderer/lib/agent
 import { initCloudServicesFromDB } from '@/renderer/lib/cloudProviderFactory';
 import { effectiveProviderLabel } from '../../lib/effectiveProvider';
 import { ToolCallSummary } from './ToolCallSummary';
+import { splitToolResults } from '../../lib/toolResultPresentation';
 import { tauriAdapter } from '@/renderer/lib/tauriAdapter';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 
@@ -301,6 +302,9 @@ export function ChatInterface() {
               agentName: m.agentName,
               model: (m as any).model,
               sources: m.sources || [],
+              // Read-only tool results persist with the entry so a collapsed
+              // listing survives a reload; the raw text is never lost.
+              toolCalls: (m as any).toolCalls,
               metadata: m.metadata,
             }));
           setMessages(formattedMessages);
@@ -597,6 +601,10 @@ export function ChatInterface() {
             toolCalls: finalResponse.toolCalls?.map((tc: any) => ({
               name: tc.name,
               args: tc.args,
+              // Carried so the compact result survives a remount/reload: the
+              // body keeps the raw text, and this is what lets the collapsed
+              // summary still expand to it after the in-memory message is gone.
+              ...(tc.resultContent ? { resultContent: tc.resultContent } : {}),
             })),
             sources: finalResponse.sources,
           });
@@ -758,7 +766,12 @@ export function ChatInterface() {
       )}
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {messages.map((message, index) => (
+        {messages.map((message, index) => {
+          // A read-only tool's result is real data the model already received;
+          // the bubble shows the synthesis and keeps the full result one click
+          // away in ToolCallSummary. Presentation only — nothing is truncated.
+          const presented = splitToolResults(message.content, message.toolCalls);
+          return (
           <div
             key={index}
             className={`flex gap-3 ${
@@ -795,7 +808,7 @@ export function ChatInterface() {
                   {message.kind === 'claim_correction' ? (
                     <ClaimCorrection content={message.content} />
                   ) : (
-                    <p className="text-sm whitespace-pre-wrap">{message.content}</p>
+                    <p className="text-sm whitespace-pre-wrap">{presented.body}</p>
                   )}
 
                   {/* The provenance half of an answer: an id the answer cites
@@ -803,7 +816,7 @@ export function ChatInterface() {
                       straight into the SAME evidence dialog the proposal cards
                       and the communications panel use. Renders nothing when
                       there is no source to show. */}
-                  {message.role === 'assistant' && <AtlasSourceLinks content={message.content} />}
+                  {message.role === 'assistant' && <AtlasSourceLinks content={presented.body} />}
 
                   {/* App-generated verified confirmations. `data-verified`
                       exists ONLY here, and only from response metadata — model
@@ -918,7 +931,7 @@ export function ChatInterface() {
               </div>
             )}
           </div>
-        ))}
+        )})}
 
         {loading && (
           <div className="flex gap-3 justify-start">

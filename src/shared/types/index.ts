@@ -137,6 +137,16 @@ export interface ToolCall {
    * message produced two projects).
    */
   resultMetadata?: Record<string, any>;
+  /**
+   * The tool's own result text, for a READ-ONLY call only. Presentation-only:
+   * the model already received this text inside the turn (and persists through
+   * the same channels it always did), and this field changes none of that. It
+   * exists so the chat can render a long listing as a compact, expandable
+   * summary (`ToolCallSummary`) instead of dumping every row into the assistant
+   * message body — see `lib/toolResultPresentation.ts`. Never set for a write:
+   * a write's receipt is the confirmation, and there is nothing to collapse.
+   */
+  resultContent?: string;
 }
 
 export interface SearchResult {

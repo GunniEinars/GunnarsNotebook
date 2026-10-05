@@ -108,6 +108,8 @@
   "chatInputPlaceholder": "Ask me anything, or paste/attach an image to analyze... (Shift+Enter for new line)",
   "chatInputHint": "Press Enter to send, Shift+Enter for new line · paste or attach images to analyze (not stored)",
   "actionLabel": "Action: {{name}}",
+  "toolResultRowCountOne": "{{n}} row",
+  "toolResultRowCountOther": "{{n}} rows",
   "overdueTasks": "Overdue tasks",
   "upcomingDeadlines": "Upcoming deadlines",
   "staleProjects": "Stale projects",

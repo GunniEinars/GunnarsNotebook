@@ -27,7 +27,7 @@ export interface SharedMessage {
   content: string;
   timestamp: number;
   model?: string;
-  toolCalls?: Array<{ name: string; args: Record<string, any> }>;
+  toolCalls?: Array<{ name: string; args: Record<string, any>; resultContent?: string }>;
   sources?: string[];
 }
 
