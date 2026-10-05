@@ -1452,7 +1452,7 @@ const CHAT_TOOLS: ToolSchema[] = [
         properties: {
           subject: { type: 'string', description: 'RFI subject / title — the question in brief' },
           question: { type: 'string', description: 'Full question text' },
-          rfiNo: { type: 'string', description: 'RFI number (e.g. "RFI-012")' },
+          rfiNo: { type: 'string', description: 'RFI number (e.g. "RFI-012"). Omit it and the application assigns the next free number for the project — never invent one.' },
           specRef: { type: 'string', description: 'Specification section or drawing reference' },
           raisedBy: { type: 'string', description: 'Person raising the RFI' },
           sentTo: { type: 'string', description: 'Recipient (architect, engineer, client)' },

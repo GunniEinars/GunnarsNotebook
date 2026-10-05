@@ -680,6 +680,120 @@ mod delete_rows_affected_tests {
 }
 
 #[cfg(test)]
+mod rfi_numbering_tests {
+    //! Application-owned, per-project, collision-safe RFI numbering (P2-4/D3).
+    //!
+    //! New RFIs used to be created with whatever number the model supplied —
+    //! usually none, so a new row had no usable reference. `rfi_create` now
+    //! assigns the next free per-project number when none is supplied, and
+    //! `rfi_backfill_numbers` repairs historic blanks without renumbering a
+    //! single existing value. Run serially (shared global connection):
+    //!   cargo test rfi_numbering_tests -- --test-threads=1
+    use super::*;
+    use crate::database;
+    use serde_json::json;
+
+    fn boot(tag: &str) -> std::path::PathBuf {
+        let path_buf =
+            std::env::temp_dir().join(format!("gn_rfi_num_{}_{}.db", tag, std::process::id()));
+        let _ = std::fs::remove_file(&path_buf);
+        database::init_database(path_buf.to_str().unwrap()).expect("init db");
+        {
+            let guard = database::get_connection();
+            let conn = guard.as_ref().unwrap();
+            conn.execute(
+                "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at) VALUES ('p1','Menningarhús','active',0,0)",
+                [],
+            ).unwrap();
+            conn.execute(
+                "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at) VALUES ('p2','Ölgerðin','active',0,0)",
+                [],
+            ).unwrap();
+        }
+        path_buf
+    }
+
+    #[test]
+    fn new_rfis_get_application_owned_sequential_numbers() {
+        let _path = boot("seq");
+        let a = rfi_create(json!({ "projectId": "p1", "subject": "A" })).unwrap();
+        let b = rfi_create(json!({ "projectId": "p1", "subject": "B" })).unwrap();
+        assert_eq!(a.rfi_number, "RFI-001");
+        assert_eq!(b.rfi_number, "RFI-002");
+    }
+
+    #[test]
+    fn numbering_continues_from_the_highest_existing_and_never_renumbers() {
+        let _path = boot("cont");
+        let a = rfi_create(json!({ "projectId": "p1", "subject": "A" })).unwrap();
+        // A real register number that was imported/entered out of band.
+        database::execute(
+            "UPDATE rfis SET rfi_number = 'RFI-007' WHERE id = ?1",
+            &[&a.id],
+        )
+        .unwrap();
+
+        let c = rfi_create(json!({ "projectId": "p1", "subject": "C" })).unwrap();
+        assert_eq!(c.rfi_number, "RFI-008", "continues past the highest existing number");
+
+        let list = rfi_list(Some("p1".to_string())).unwrap();
+        assert!(list.iter().any(|r| r.rfi_number == "RFI-007"), "the existing number is untouched");
+    }
+
+    #[test]
+    fn a_supplied_number_is_preserved() {
+        let _path = boot("supplied");
+        let r = rfi_create(json!({ "projectId": "p1", "rfiNo": "RFI-XYZ", "subject": "X" })).unwrap();
+        assert_eq!(r.rfi_number, "RFI-XYZ");
+    }
+
+    #[test]
+    fn projects_number_independently() {
+        let _path = boot("proj");
+        let a = rfi_create(json!({ "projectId": "p1", "subject": "A" })).unwrap();
+        let b = rfi_create(json!({ "projectId": "p2", "subject": "B" })).unwrap();
+        assert_eq!(a.rfi_number, "RFI-001");
+        assert_eq!(b.rfi_number, "RFI-001");
+    }
+
+    #[test]
+    fn backfill_previews_then_applies_without_renumbering() {
+        let _path = boot("backfill");
+        let a = rfi_create(json!({ "projectId": "p1", "subject": "A" })).unwrap();
+        let b = rfi_create(json!({ "projectId": "p1", "subject": "B" })).unwrap();
+        let c = rfi_create(json!({ "projectId": "p1", "subject": "C" })).unwrap();
+        // One real number, two historic blanks.
+        database::execute("UPDATE rfis SET rfi_number = 'RFI-005' WHERE id = ?1", &[&a.id]).unwrap();
+        database::execute("UPDATE rfis SET rfi_number = '' WHERE id = ?1", &[&b.id]).unwrap();
+        database::execute("UPDATE rfis SET rfi_number = '' WHERE id = ?1", &[&c.id]).unwrap();
+
+        let preview = rfi_backfill_numbers("p1".to_string(), false).unwrap();
+        assert_eq!(preview.len(), 2, "two blanks to number");
+        assert_eq!(
+            rfi_get(b.id.clone()).unwrap().unwrap().rfi_number,
+            "",
+            "preview writes nothing"
+        );
+
+        let applied = rfi_backfill_numbers("p1".to_string(), true).unwrap();
+        assert_eq!(applied.len(), 2);
+        assert_eq!(rfi_get(b.id.clone()).unwrap().unwrap().rfi_number, "RFI-006");
+        assert_eq!(rfi_get(c.id.clone()).unwrap().unwrap().rfi_number, "RFI-007");
+        assert_eq!(
+            rfi_get(a.id.clone()).unwrap().unwrap().rfi_number,
+            "RFI-005",
+            "an existing number is never renumbered"
+        );
+
+        assert_eq!(
+            rfi_backfill_numbers("p1".to_string(), true).unwrap().len(),
+            0,
+            "idempotent: nothing left to number"
+        );
+    }
+}
+
+#[cfg(test)]
 mod contact_extraction_tests {
     use super::*;
     use crate::database;
@@ -829,6 +943,45 @@ fn map_rfi_row(row: &rusqlite::Row) -> rusqlite::Result<Rfi> {
     })
 }
 
+/// The next application-owned per-project RFI number ("RFI-001", "RFI-002", …).
+///
+/// Numbering is the APPLICATION's, never the model's: a new RFI with no number
+/// supplied gets the next free one for its project, so a new row can never be
+/// created without a usable reference. Existing numbers are read, never
+/// renumbered — the highest trailing integer wins, so a project holding
+/// "RFI-004" and "RFI-007" continues at "RFI-008". Reads and the insert that
+/// follows share one connection guard (the app's single global mutex), so the
+/// computation cannot race another create.
+fn next_rfi_number(conn: &rusqlite::Connection, project_id: &str) -> Result<String, String> {
+    Ok(format!("RFI-{:03}", max_rfi_number(conn, project_id)? + 1))
+}
+
+/// The highest trailing integer among a project's existing RFI numbers (0 when
+/// none). "RFI-004" and "4" both count; a number with no trailing digits
+/// ("A-1a") contributes nothing rather than guessing.
+fn max_rfi_number(conn: &rusqlite::Connection, project_id: &str) -> Result<i64, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT rfi_number FROM rfis WHERE project_id = ?1 AND rfi_number IS NOT NULL AND rfi_number <> ''",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut max = 0i64;
+    let rows = stmt
+        .query_map([project_id], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+    for row in rows {
+        let s = row.map_err(|e| e.to_string())?;
+        let digits: String = s.chars().rev().take_while(|c| c.is_ascii_digit()).collect();
+        if !digits.is_empty() {
+            let n: i64 = digits.chars().rev().collect::<String>().parse().unwrap_or(0);
+            if n > max {
+                max = n;
+            }
+        }
+    }
+    Ok(max)
+}
+
 #[command]
 pub fn rfi_create(data: serde_json::Value) -> Result<Rfi, String> {
     let now = chrono::Utc::now().timestamp_millis();
@@ -841,7 +994,7 @@ pub fn rfi_create(data: serde_json::Value) -> Result<Rfi, String> {
     // timestamp is stamped under the same rule `rfi_update` uses.
     let response = data.get("response").and_then(|v| v.as_str()).unwrap_or("").to_string();
 
-    let rfi = Rfi {
+    let mut rfi = Rfi {
         id: id.clone(),
         project_id: data.get("projectId").and_then(|v| v.as_str()).map(|s| s.to_string()),
         rfi_number: data.get("rfiNo").and_then(|v| v.as_str()).unwrap_or("").to_string(),
@@ -867,32 +1020,46 @@ pub fn rfi_create(data: serde_json::Value) -> Result<Rfi, String> {
 
     let cost_impact_int: i64 = if rfi.cost_impact { 1 } else { 0 };
 
-    database::execute(
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    // Application-owned numbering: a blank number is filled with the next free
+    // per-project number. A supplied number (a CSV import, a real register
+    // reference) is preserved verbatim.
+    if rfi.rfi_number.trim().is_empty() {
+        if let Some(pid) = rfi.project_id.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+            rfi.rfi_number = next_rfi_number(conn, pid)?;
+        }
+    }
+
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    tx.execute(
         "INSERT INTO rfis (id, project_id, rfi_number, subject, description, spec_ref, category, status, priority, raised_by, sent_to, assigned_to, date_raised, due_date, answered_at, answer, cost_impact, cost_note, tags, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
-        &[
-            &rfi.id,
-            &rfi.project_id,
-            &rfi.rfi_number,
-            &rfi.subject,
-            &rfi.question,
-            &rfi.spec_ref,
-            &rfi.category,
-            &rfi.status,
-            &rfi.priority,
-            &rfi.raised_by,
-            &rfi.sent_to,
-            &rfi.assigned_to,
-            &rfi.date_raised,
-            &rfi.due_date,
-            &rfi.answered_at,
-            &response,
-            &cost_impact_int,
-            &rfi.cost_note,
-            &"[]",
-            &rfi.created_at,
-            &rfi.updated_at,
-        ]
+        rusqlite::params![
+            rfi.id,
+            rfi.project_id,
+            rfi.rfi_number,
+            rfi.subject,
+            rfi.question,
+            rfi.spec_ref,
+            rfi.category,
+            rfi.status,
+            rfi.priority,
+            rfi.raised_by,
+            rfi.sent_to,
+            rfi.assigned_to,
+            rfi.date_raised,
+            rfi.due_date,
+            rfi.answered_at,
+            response,
+            cost_impact_int,
+            rfi.cost_note,
+            "[]",
+            rfi.created_at,
+            rfi.updated_at,
+        ],
     ).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
 
     Ok(rfi)
 }
@@ -1006,6 +1173,68 @@ pub fn rfi_delete(id: String) -> Result<usize, String> {
     // that does not exist used to return success and the chat rendered
     // "Successfully deleted RFI (ID: …)". 0 rows affected != success.
     database::execute("DELETE FROM rfis WHERE id = ?1", &[&id]).map_err(|e| e.to_string())
+}
+
+/// Preview or apply application-owned numbers to a project's UNNUMBERED RFIs.
+///
+/// New RFIs are numbered at creation (`rfi_create`); this is the explicit,
+/// idempotent repair for rows that were created before that, or imported blank.
+/// Blanks are numbered in deterministic order (created_at, then id), continuing
+/// from the project's highest existing number. A non-blank number is NEVER
+/// renumbered. `apply = false` returns the proposed changes and writes nothing.
+///
+/// Returns `[{ id, subject, rfiNo }]` — the proposed/applied number per row.
+#[command]
+pub fn rfi_backfill_numbers(
+    project_id: String,
+    apply: bool,
+) -> Result<Vec<serde_json::Value>, String> {
+    let guard = database::get_connection();
+    let conn = guard.as_ref().ok_or("Database not initialized")?;
+
+    let blanks: Vec<(String, String)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, subject FROM rfis WHERE project_id = ?1 AND (rfi_number IS NULL OR rfi_number = '') ORDER BY created_at, id",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([&project_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        let collected = rows
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        collected
+    };
+
+    let mut next = max_rfi_number(conn, &project_id)? + 1;
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut changes: Vec<serde_json::Value> = Vec::new();
+
+    if apply {
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        for (id, subject) in blanks {
+            let number = format!("RFI-{:03}", next);
+            tx.execute(
+                "UPDATE rfis SET rfi_number = ?1, updated_at = ?2 WHERE id = ?3",
+                rusqlite::params![number, now, id],
+            )
+            .map_err(|e| e.to_string())?;
+            changes.push(serde_json::json!({ "id": id, "subject": subject, "rfiNo": number }));
+            next += 1;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+    } else {
+        for (id, subject) in blanks {
+            let number = format!("RFI-{:03}", next);
+            changes.push(serde_json::json!({ "id": id, "subject": subject, "rfiNo": number }));
+            next += 1;
+        }
+    }
+
+    Ok(changes)
 }
 
 

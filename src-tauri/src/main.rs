@@ -603,6 +603,7 @@ fn main() {
             commands::rfi_get,
             commands::rfi_update,
             commands::rfi_delete,
+            commands::rfi_backfill_numbers,
             // Transmittal Register commands (schema v18 — proper table)
             commands::transmittal_create,
             commands::transmittal_list,
