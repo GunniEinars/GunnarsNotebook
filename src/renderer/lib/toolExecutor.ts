@@ -7,7 +7,7 @@ import { refTreeService } from './refTreeService';
 import { tauriAdapter } from './tauriAdapter';
 import { ipc } from './ipc';
 import { processMeetingNoteWithAI } from './aiIntegration';
-import { updateBriefWithMeeting, getProjectBrief } from './livingProjectBrief';
+import { updateBriefWithMeeting, getProjectBrief, isLegacyBriefNarrative } from './livingProjectBrief';
 import { eventBus } from './eventBus';
 import { useNotebookResultStore } from '../store/useNotebookResultStore';
 import { searchService } from './searchService';
@@ -6329,7 +6329,10 @@ export class ToolExecutor {
           if (projectId) {
             const brief = getProjectBrief(projectId);
             if (brief) {
-              briefContext = `\nProject Brief (${brief.currentStatus}):\n${brief.overview}\nGoals: ${brief.goals.join(', ')}\n`;
+              const briefLabel = isLegacyBriefNarrative(brief)
+                ? 'Legacy project brief (historical, non-canonical)'
+                : 'Project Brief';
+              briefContext = `\n${briefLabel} (${brief.currentStatus}):\n${brief.overview}\nGoals: ${brief.goals.join(', ')}\n`;
             }
           }
 
@@ -6434,7 +6437,10 @@ Generate the intelligence report.`;
           let briefContext = '';
           const brief = getProjectBrief(projectId);
           if (brief) {
-            briefContext = `\nLIVING PROJECT BRIEF:\nOverview: ${brief.overview}\nStatus: ${brief.currentStatus}\nGoals: ${brief.goals.join(', ')}\nMilestones: ${brief.milestones.map((m) => `${m.title} (${m.status})`).join(', ')}\n`;
+            const briefLabel = isLegacyBriefNarrative(brief)
+              ? 'LEGACY LIVING PROJECT BRIEF (historical, non-canonical)'
+              : 'LIVING PROJECT BRIEF';
+            briefContext = `\n${briefLabel}:\nOverview: ${brief.overview}\nStatus: ${brief.currentStatus}\nGoals: ${brief.goals.join(', ')}\nMilestones: ${brief.milestones.map((m) => `${m.title} (${m.status})`).join(', ')}\n`;
           }
 
           // 3. Build Prompt

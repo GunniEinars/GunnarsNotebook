@@ -11,7 +11,7 @@
 
 import { ollamaService } from './ollamaService';
 import { getActions, getDecisions, getActionReminders } from './decisionActionTracker';
-import { getProjectBrief } from './livingProjectBrief';
+import { getProjectBrief, isLegacyBriefNarrative } from './livingProjectBrief';
 import { formatDateTime } from './dateFormat';
 
 export interface MeetingPack {
@@ -95,10 +95,15 @@ class MeetingPackGenerator {
         // Get brief context
         const brief = getProjectBrief(projectId);
         const context = brief?.overview || 'Engin yfirlit til staðar.';
+        // Legacy prose is historical and non-canonical: say so in the heading so
+        // the model cannot read it as current project state (Phase 5, M2).
+        const legacyNote = isLegacyBriefNarrative(brief)
+            ? ' (eldri, söguleg lýsing — ekki canonísk)'
+            : '';
 
         const prompt = `Búðu til dagskrá fyrir næsta fund á íslensku.
 
-VERKEFNISAMHENGI:
+VERKEFNISAMHENGI${legacyNote}:
 ${context}
 
 BRÝN ATRIÐI (mæta fyrst):
@@ -231,7 +236,9 @@ SAMANTEKT ÚR FUNDI:`;
     private async getProjectStatusSection(projectId: string): Promise<string> {
         const brief = getProjectBrief(projectId);
 
-        let section = `## Staða verkefnis\n\n`;
+        // Legacy prose is historical and non-canonical — qualify the heading so
+        // it is never read as current project status (Phase 5, M2).
+        let section = `## Staða verkefnis${isLegacyBriefNarrative(brief) ? ' (eldri, söguleg — ekki canonísk)' : ''}\n\n`;
 
         if (!brief) {
             section += `Verkefnalýsing ekki tiltæk.\n`;

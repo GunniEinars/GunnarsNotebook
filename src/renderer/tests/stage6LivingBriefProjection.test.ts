@@ -301,6 +301,191 @@ describe('living brief — narrative classification (Phase 5)', () => {
   });
 });
 
+describe('living brief — provenance follows the actual prose source (Phase 5)', () => {
+  it('11. an unusable model response does not relabel retained legacy prose as generated', async () => {
+    // Empty, whitespace and unparseable responses are all "no prose applied".
+    for (const content of ['', '   ', 'I cannot produce that.']) {
+      vi.resetModules();
+      mockDbRow = legacyRow({ overview: 'Legacy overview', currentStatus: 'legacy status' });
+      executeChatRequest.mockResolvedValue({ content });
+
+      const { LivingProjectBrief } = await import('../lib/livingProjectBrief');
+      const brief = LivingProjectBrief.getInstance();
+
+      const res = await brief.refreshFromCurrentData(
+        PROJECT,
+        [{ title: 'A', status: 'todo' }],
+        []
+      );
+
+      // The legacy prose is retained AND keeps its fail-closed classification.
+      expect(res!.overview).toBe('Legacy overview');
+      expect(res!.narrativeProvenance!.origin).toBe('legacy_persisted');
+      expect(res!.narrativeProvenance!.sourceClass).toBe('unknown');
+      expect(res!.narrativeProvenance!.epistemic).toBe('unknown');
+      expect(res!.legacyPersisted).toBe(true);
+      // Canonical counts still recompute on the same refresh.
+      expect(res!.totalTasks).toBe(1);
+    }
+  });
+
+  it('12. template prose is not stamped model narrative when no generation is applied', async () => {
+    mockDbRow = null;
+    executeChatRequest.mockResolvedValue({ content: '   ' });
+    const { LivingProjectBrief } = await freshService();
+    const brief = LivingProjectBrief.getInstance();
+
+    const template = await brief.initializeBrief(PROJECT, 'Menningarhúsið');
+    const templateOverview = template.overview;
+    // A fresh app-authored template carries no narrative provenance.
+    expect(template.narrativeProvenance).toBeNull();
+
+    const res = await brief.refreshFromCurrentData(
+      PROJECT,
+      [{ title: 'A', status: 'todo' }],
+      []
+    );
+
+    // The template prose is retained and MUST NOT become model narrative.
+    expect(res!.overview).toBe(templateOverview);
+    expect(res!.narrativeProvenance).toBeNull();
+    expect(res!.legacyPersisted).toBe(false);
+  });
+
+  it('13. usable generated prose is still stamped model narrative', async () => {
+    mockDbRow = null;
+    executeChatRequest.mockResolvedValue({
+      content: 'OVERVIEW: generated overview\nSTATUS: generated status',
+    });
+    const { LivingProjectBrief } = await freshService();
+    const brief = LivingProjectBrief.getInstance();
+
+    const res = await brief.refreshFromCurrentData(
+      PROJECT,
+      [{ title: 'A', status: 'todo' }],
+      []
+    );
+
+    expect(res!.overview).toBe('generated overview');
+    expect(res!.currentStatus).toBe('generated status');
+    expect(res!.narrativeProvenance!.origin).toBe('generated');
+    expect(res!.narrativeProvenance!.modelGenerated).toBe(true);
+    expect(res!.narrativeProvenance!.sourceClass).toBe('model_narrative');
+  });
+
+  it('14. canonical counts recompute on every refresh — the cache is not truth', async () => {
+    const { LivingProjectBrief } = await freshService();
+    const brief = LivingProjectBrief.getInstance();
+
+    const one = await brief.refreshFromCurrentData(
+      PROJECT,
+      [{ title: 'A', status: 'todo' }],
+      []
+    );
+    expect(one!.totalTasks).toBe(1);
+
+    const five = await brief.refreshFromCurrentData(
+      PROJECT,
+      [
+        { title: 't1', status: 'todo' },
+        { title: 't2', status: 'todo' },
+        { title: 't3', status: 'todo' },
+        { title: 't4', status: 'todo' },
+        { title: 't5', status: 'todo' },
+      ],
+      []
+    );
+    expect(five!.totalTasks).toBe(5);
+    expect(five!.completedTasks).toBe(0);
+
+    // A zero transition must not leave the cached 5 behind.
+    const zero = await brief.refreshFromCurrentData(PROJECT, [], []);
+    expect(zero!.totalTasks).toBe(0);
+    expect(zero!.completedTasks).toBe(0);
+    expect(zero!.overdueTasks).toBe(0);
+  });
+
+  it('15. updateWithMeeting keeps legacy provenance when the model returns nothing', async () => {
+    mockDbRow = legacyRow({ overview: 'Legacy overview', currentStatus: 'legacy status' });
+    executeChatRequest.mockResolvedValue({ content: '' });
+    const { LivingProjectBrief } = await freshService();
+    const brief = LivingProjectBrief.getInstance();
+
+    const loaded = await brief.loadBriefForProject(PROJECT);
+    expect(loaded!.narrativeProvenance!.origin).toBe('legacy_persisted');
+
+    await brief.updateWithMeeting(PROJECT, {
+      summary: 'Fundur',
+      decisions: [],
+      actions: [],
+      risks: [],
+    } as any);
+
+    const res = brief.getBrief(PROJECT)!;
+    expect(res.overview).toBe('Legacy overview');
+    expect(res.narrativeProvenance!.origin).toBe('legacy_persisted');
+    expect(res.legacyPersisted).toBe(true);
+  });
+
+  it('16. updateWithMeeting stamps generated when the model produces prose', async () => {
+    mockDbRow = null;
+    executeChatRequest.mockResolvedValue({ content: 'Nýtt yfirlit úr fundi' });
+    const { LivingProjectBrief } = await freshService();
+    const brief = LivingProjectBrief.getInstance();
+    await brief.initializeBrief(PROJECT, 'Menningarhúsið');
+
+    await brief.updateWithMeeting(PROJECT, {
+      summary: 's',
+      decisions: [],
+      actions: [],
+      risks: [],
+    } as any);
+
+    const res = brief.getBrief(PROJECT)!;
+    expect(res.overview).toBe('Nýtt yfirlit úr fundi');
+    expect(res.narrativeProvenance!.origin).toBe('generated');
+    expect(res.narrativeProvenance!.modelGenerated).toBe(true);
+  });
+
+  it('17. addDecision keeps legacy provenance when the model returns nothing', async () => {
+    mockDbRow = legacyRow({ overview: 'Legacy overview', currentStatus: 'legacy status' });
+    executeChatRequest.mockResolvedValue({ content: '   ' });
+    const { LivingProjectBrief } = await freshService();
+    const brief = LivingProjectBrief.getInstance();
+    await brief.loadBriefForProject(PROJECT);
+
+    await brief.addDecision(PROJECT, 'Ákvörðun');
+
+    const res = brief.getBrief(PROJECT)!;
+    expect(res.overview).toBe('Legacy overview');
+    expect(res.narrativeProvenance!.origin).toBe('legacy_persisted');
+  });
+
+  it('18. an application-composed fallback is not labelled model narrative', async () => {
+    mockDbRow = legacyRow({ overview: 'Legacy overview', currentStatus: 'legacy status' });
+    executeChatRequest.mockRejectedValue(new Error('offline — no model'));
+    const { LivingProjectBrief } = await freshService();
+    const brief = LivingProjectBrief.getInstance();
+    await brief.loadBriefForProject(PROJECT);
+
+    await brief.updateWithMeeting(PROJECT, {
+      summary: 'Samantekt fundar',
+      decisions: [],
+      actions: [],
+      risks: [],
+    } as any);
+
+    const res = brief.getBrief(PROJECT)!;
+    // The deterministic fallback appends the summary to the existing prose…
+    expect(res.overview).toContain('Legacy overview');
+    expect(res.overview).toContain('Samantekt fundar');
+    // …but it is application-composed, so it must NOT be relabelled model narrative.
+    expect(res.narrativeProvenance!.origin).toBe('legacy_persisted');
+    expect(res.narrativeProvenance!.sourceClass).toBe('unknown');
+    expect(res.narrativeProvenance!.modelGenerated).toBe(false);
+  });
+});
+
 describe('living brief — source guards (Phase 5)', () => {
   const ROOT = process.cwd();
   const LIVING_BRIEF = join(ROOT, 'src', 'renderer', 'lib', 'livingProjectBrief.ts');
@@ -325,5 +510,32 @@ describe('living brief — source guards (Phase 5)', () => {
     // The legacy read may record existence, but may not set the phase from the
     // row's persisted `currentStatus` prose.
     expect(src).not.toContain('parsedBrief?.currentStatus');
+  });
+
+  it('isLegacyBriefNarrative flags only legacy provenance (M2)', async () => {
+    const { isLegacyBriefNarrative } = await freshService();
+    expect(isLegacyBriefNarrative(null)).toBe(false);
+    expect(isLegacyBriefNarrative(undefined)).toBe(false);
+    expect(isLegacyBriefNarrative({ legacyPersisted: true } as any)).toBe(true);
+    expect(
+      isLegacyBriefNarrative({ narrativeProvenance: { origin: 'legacy_persisted' } } as any)
+    ).toBe(true);
+    expect(
+      isLegacyBriefNarrative({
+        legacyPersisted: false,
+        narrativeProvenance: { origin: 'generated' },
+      } as any)
+    ).toBe(false);
+    expect(
+      isLegacyBriefNarrative({ legacyPersisted: false, narrativeProvenance: null } as any)
+    ).toBe(false);
+  });
+
+  it('model-context consumers qualify legacy brief prose (M2)', () => {
+    const TOOL_EXECUTOR = join(ROOT, 'src', 'renderer', 'lib', 'toolExecutor.ts');
+    const MEETING_PACK = join(ROOT, 'src', 'renderer', 'lib', 'meetingPackGenerator.ts');
+    // Both prompt consumers must mark legacy prose as historical, not current.
+    expect(readFileSync(TOOL_EXECUTOR, 'utf8')).toContain('isLegacyBriefNarrative');
+    expect(readFileSync(MEETING_PACK, 'utf8')).toContain('isLegacyBriefNarrative');
   });
 });

@@ -175,6 +175,18 @@ export const LEGACY_BRIEF_NARRATIVE: BriefNarrativeProvenance = {
   manifestEligible: false,
 };
 
+/**
+ * True when a brief's narrative came from a legacy `project_briefs` row and is
+ * therefore historical / NON-CANONICAL. Consumers that render the prose into a
+ * model prompt use this to qualify the heading, so legacy text cannot be
+ * mistaken for current project truth. A fresh template (`null` provenance) or a
+ * generated brief is NOT legacy.
+ */
+export function isLegacyBriefNarrative(brief: ProjectBrief | null | undefined): boolean {
+  if (!brief) return false;
+  return brief.legacyPersisted === true || brief.narrativeProvenance?.origin === 'legacy_persisted';
+}
+
 // ── Language-aware templates ──────────────────────────────────────────────────
 
 function getStatusTemplate(lang: string): { initialStatus: string; initialOverview: string } {
@@ -366,9 +378,13 @@ export class LivingProjectBrief {
     const updatedContent = await this.generateBriefUpdate(brief, analysis);
     brief.overview = updatedContent.overview;
     brief.currentStatus = updatedContent.status;
-    // Phase 5: model-written prose is transient model narrative, never persisted.
-    brief.narrativeProvenance = GENERATED_BRIEF_NARRATIVE;
-    brief.legacyPersisted = false;
+    // Phase 5: provenance follows the ACTUAL prose source. Only stamp generated
+    // when the model produced usable prose this session; a retained or
+    // application-composed fallback keeps its existing (fail-closed) provenance.
+    if (updatedContent.generated) {
+      brief.narrativeProvenance = GENERATED_BRIEF_NARRATIVE;
+      brief.legacyPersisted = false;
+    }
 
     if (analysis.decisions.length > 0) {
       brief.goals = this.extractGoals(analysis.decisions);
@@ -532,9 +548,14 @@ export class LivingProjectBrief {
       ? `Ný ákvörðun tekin: ${decisionText}${reason ? `\nÁstæða: ${reason}` : ''}`
       : `New decision: ${decisionText}${reason ? `\nReason: ${reason}` : ''}`;
 
-    brief.overview = await this.generateContextUpdate(brief.overview, decisionContext);
-    brief.narrativeProvenance = GENERATED_BRIEF_NARRATIVE;
-    brief.legacyPersisted = false;
+    const contextUpdate = await this.generateContextUpdate(brief.overview, decisionContext);
+    brief.overview = contextUpdate.text;
+    // Phase 5: only a model-produced update is model narrative. A composed
+    // fallback retains the prior provenance rather than being relabelled.
+    if (contextUpdate.generated) {
+      brief.narrativeProvenance = GENERATED_BRIEF_NARRATIVE;
+      brief.legacyPersisted = false;
+    }
     brief.lastUpdated = new Date().toISOString();
     brief.version++;
 
@@ -712,7 +733,7 @@ export class LivingProjectBrief {
   private async generateBriefUpdate(
     brief: ProjectBrief,
     analysis: MeetingAnalysis
-  ): Promise<{ overview: string; status: string }> {
+  ): Promise<{ overview: string; status: string; generated: boolean }> {
     const lang = brief.language || 'en';
     const isIcelandic = lang === 'is';
 
@@ -744,22 +765,36 @@ UPDATED OVERVIEW:`;
 
     try {
       const response = await ollamaService.executeChatRequest(prompt);
+      const content = (response.content || '').trim();
+      if (!content) {
+        // The model produced no usable prose: retain the existing narrative and
+        // report that nothing generated was applied.
+        return { overview: brief.overview, status: brief.currentStatus, generated: false };
+      }
       return {
-        overview: response.content,
+        overview: content,
         status: isIcelandic
           ? `Síðast uppfært eftir fund ${brief.totalMeetings}`
           : `Updated after meeting ${brief.totalMeetings}`,
+        generated: true,
       };
     } catch (error) {
       console.error('[LivingBrief] Failed to generate AI update:', error);
+      // Deterministic application-composed fallback (existing prose + the
+      // meeting summary). No model produced this text, so it is NOT stamped as
+      // model narrative; the caller retains the prior provenance (fail closed).
       return {
         overview: `${brief.overview}\n\n${isIcelandic ? 'Nýjustu upplýsingar' : 'Latest info'}: ${analysis.summary}`,
         status: isIcelandic ? 'Uppfært handvirkt' : 'Manual update',
+        generated: false,
       };
     }
   }
 
-  private async generateContextUpdate(currentOverview: string, newContext: string): Promise<string> {
+  private async generateContextUpdate(
+    currentOverview: string,
+    newContext: string
+  ): Promise<{ text: string; generated: boolean }> {
     const prompt = `Add the following to the project overview:
 
 NEW CONTENT:
@@ -772,10 +807,17 @@ UPDATED OVERVIEW:`;
 
     try {
       const response = await ollamaService.executeChatRequest(prompt);
-      return response.content;
+      const content = (response.content || '').trim();
+      if (!content) {
+        // No usable model prose: keep the existing overview untouched.
+        return { text: currentOverview, generated: false };
+      }
+      return { text: content, generated: true };
     } catch (error) {
       console.error('[LivingBrief] Failed to generate context update:', error);
-      return `${currentOverview}\n\n${newContext}`;
+      // Application-composed fallback — not model narrative, so the caller
+      // retains the prior provenance rather than relabelling it generated.
+      return { text: `${currentOverview}\n\n${newContext}`, generated: false };
     }
   }
 
@@ -976,18 +1018,26 @@ STATUS:`;
       const response = await ollamaService.executeChatRequest(prompt);
       const raw = (response.content || '').trim();
 
-      // Parse OVERVIEW and STATUS sections from response
+      // Parse OVERVIEW and STATUS sections from response. A response that does
+      // not carry an OVERVIEW/YFIRLIT section is UNUSABLE: the model produced no
+      // applied prose, so existing prose keeps its own provenance rather than
+      // being relabelled model-generated.
       const overviewMatch = raw.match(/(?:OVERVIEW|YFIRLIT)[:\s]*([\s\S]*?)(?:(?:STATUS|STAÐA)[:\s]|$)/i);
       const statusMatch = raw.match(/(?:STATUS|STAÐA)[:\s]*([\s\S]*?)$/i);
 
-      const newOverview = overviewMatch ? overviewMatch[1].trim() : raw;
-      const newStatus = statusMatch ? statusMatch[1].trim() : (isIcelandic ? 'Uppfært' : 'Updated');
+      const newOverview = overviewMatch ? overviewMatch[1].trim() : '';
+      const newStatus = statusMatch ? statusMatch[1].trim() : '';
+      const generatedApplied = newOverview.length > 0;
 
-      brief.overview = newOverview || brief.overview;
-      brief.currentStatus = newStatus || brief.currentStatus;
-      // Generated this session → transient model narrative, never persisted.
-      brief.narrativeProvenance = GENERATED_BRIEF_NARRATIVE;
-      brief.legacyPersisted = false;
+      if (generatedApplied) {
+        brief.overview = newOverview;
+        if (newStatus.length > 0) {
+          brief.currentStatus = newStatus;
+        }
+        // Generated this session → transient model narrative, never persisted.
+        brief.narrativeProvenance = GENERATED_BRIEF_NARRATIVE;
+        brief.legacyPersisted = false;
+      }
       brief.totalTasks = totalTasks;
       brief.completedTasks = doneTasks;
       brief.overdueTasks = overdue.length;
