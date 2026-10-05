@@ -8,6 +8,14 @@
  * through the production classify -> route -> envelope -> target-resolution ->
  * executor -> wasApplied pipeline.
  *
+ * THE FAKE MODEL SPEAKS THE REAL PROTOCOL. The production local model dispatches
+ * a write as a fenced ```action block in its OWN response — there is no second
+ * model call dedicated to the action (the follow-up loop only runs AFTER a read
+ * already executed a tool). So each scenario queues the action block IN THE
+ * FIRST response; queuing prose first and the action second would script the
+ * model to answer without ever acting, which is exactly the defect the first
+ * version of this harness had.
+ *
  * Run: node .e2e-tauri/atlas-operator-acceptance.mjs
  */
 import { spawn } from 'node:child_process';
@@ -30,19 +38,18 @@ const FAKE_BASE = `http://127.0.0.1:${FAKE_PORT}`;
 const OPERATOR_TOKEN = 'op-acceptance-secret';
 
 const results = [];
-function check(name, ok, detail = '') {
+const caseReport = [];
+function check(name, ok, detail = '', report = null) {
   results.push({ name, ok: Boolean(ok), detail });
+  if (report) caseReport.push({ name, ...report, result: ok ? 'PASS' : 'FAIL' });
   console.log(`${ok ? '  PASS' : '  FAIL'}  ${name}${detail ? ` - ${detail}` : ''}`);
-}
-function skip(name, why) {
-  results.push({ name, ok: true, skipped: true, detail: why });
-  console.log(`  SKIP  ${name} - ${why}`);
 }
 
 async function fakeQueue(...responses) {
-  // A turn may make more than one model call (initial + a bounded follow-up), so
-  // a trailing benign reply keeps a follow-up from consuming the NEXT scenario's
-  // scripted response. `fakeReset()` precedes every scenario, so leftovers clear.
+  // A turn may make more than one model call (an initial action, then a bounded
+  // follow-up after a read), so a trailing benign reply keeps a follow-up from
+  // consuming the NEXT scenario's scripted response. `fakeReset()` precedes
+  // every scenario, so leftovers clear.
   const withTrailing = [...responses, 'Done.'];
   await fetch(`${FAKE_BASE}/__test__/queue`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -50,6 +57,19 @@ async function fakeQueue(...responses) {
   });
 }
 async function fakeReset() { await fetch(`${FAKE_BASE}/__test__/reset`, { method: 'POST' }); }
+async function fakeRequests() {
+  const r = await (await fetch(`${FAKE_BASE}/__test__/requests`)).json();
+  return r.requests || [];
+}
+/** The system prompt of the last captured turn whose user text contains `token`. */
+function systemPromptOfTurn(requests, token) {
+  for (let i = requests.length - 1; i >= 0; i--) {
+    const msgs = Array.isArray(requests[i]?.body?.messages) ? requests[i].body.messages : [];
+    const hit = msgs.some((m) => m?.role === 'user' && String(m.content ?? '').includes(token));
+    if (hit) return String(msgs.find((m) => m?.role === 'system')?.content ?? '');
+  }
+  return '';
+}
 
 async function invoke(driver, cmd, args = {}) {
   const res = await driver.executeAsyncScript(
@@ -68,8 +88,6 @@ async function invoke(driver, cmd, args = {}) {
 }
 
 async function applyLocalProvider(driver) {
-  // Local seam + the background loop and watchers OFF, so a timer-driven model
-  // call cannot consume a scripted turn's response and shift every later case.
   await invoke(driver, 'settings_update', { data: { aiProvider: 'ollama', autonomousAgentEnabled: false, inboxWatchEnabled: false, calendarWatchEnabled: false } });
   await driver.executeScript(`
     const raw = localStorage.getItem('gunnars-ai-settings');
@@ -88,6 +106,8 @@ async function applyLocalProvider(driver) {
 }
 
 const action = (name, args) => '```action\n' + JSON.stringify({ name, args }) + '\n```';
+/** The REAL local protocol: prose and the action block in ONE model response. */
+const say = (prose, name, args) => `${prose}\n${action(name, args)}`;
 
 async function main() {
   const dataRoot = join(os.tmpdir(), `gn_operator_${process.pid}_${Date.now()}`);
@@ -129,7 +149,7 @@ async function main() {
 
     // ── 22: an authenticated read turn ──────────────────────────────────────
     await fakeReset();
-    await fakeQueue('Her er yfirlitid.', action('list_tasks', {}));
+    await fakeQueue(say('Her er yfirlitid.', 'list_tasks', {}));
     const readTurn = await operator.turn(token, { message: 'Listadu verkefnin', conversationId: 'op-read', projectId: project.id });
     check('22 authenticated read turn -> 200', readTurn.status === 200, `status=${readTurn.status}`);
     check('22 turn returns content', typeof readTurn.body?.content === 'string' && readTurn.body.content.length > 0, String(readTurn.body?.content || '').slice(0, 80));
@@ -137,36 +157,48 @@ async function main() {
     // ── 16: a listing response is not a false mutation correction ───────────
     check('16 listing response not corrected as a mutation', !/Nothing was changed/i.test(String(readTurn.body?.content || '')), String(readTurn.body?.content || '').slice(0, 120));
 
-    // ── 1 + 23: delete RFI by title, then confirm ───────────────────────────
+    // ── 1 + 23 + 25: delete RFI by title, confirm with Icelandic `já` ───────
     const rfi1 = await invoke(driver, 'rfi_create', { data: { projectId: project.id, subject: 'Lokid profun', status: 'submitted' } });
     await fakeReset();
-    await fakeQueue('Eg eydi thessari beidni.', action('delete_rfi', { targetName: 'Lokid profun' }));
+    await fakeQueue(say('Eg eydi thessari beidni.', 'delete_rfi', { targetName: 'Lokid profun' }));
     const turn1 = await operator.turn(token, { message: "Eyða RFI 'Lokid profun'", conversationId: 'op-del', projectId: project.id });
-    check('23 delete asks for confirmation', turn1.status === 200 && turn1.body?.confirmationRequired === true, JSON.stringify(turn1.body).slice(0, 160));
-    const yes = await operator.turn(token, { message: 'yes', conversationId: 'op-del', projectId: project.id });
+    check('23 delete asks for confirmation', turn1.status === 200 && turn1.body?.confirmationRequired === true, JSON.stringify(turn1.body).slice(0, 160), {
+      provider: 'ollama/local (fake)', turn: "Eyða RFI 'Lokid profun'", model: 'delete_rfi {targetName}', expected: 'confirmationRequired=true',
+    });
+    const yes = await operator.turn(token, { message: 'já', conversationId: 'op-del', projectId: project.id });
     const rfisAfter = (await invoke(driver, 'rfi_list', { projectId: project.id })) || [];
-    check('1 confirmed delete removed the exact row', !rfisAfter.some((r) => r.id === rfi1.id), `remaining=${rfisAfter.length}`);
+    const deletedExact = !rfisAfter.some((r) => r.id === rfi1.id);
+    check('1 Icelandic `já` confirmed delete removed the exact row', deletedExact, `remaining=${rfisAfter.length}`, {
+      provider: 'ollama/local (fake)', turn: 'já', model: 'no model call (stored canonical target)', expected: 'exact row deleted',
+    });
+    check('25 `já` turn reported success', !/Nothing was changed/i.test(String(yes.body?.content || '')), String(yes.body?.content || '').slice(0, 100));
 
-    // Diagnostic: what did the renderer actually do on the op-del turn?
-    try {
-      const pending = await (await fetch(`${FAKE_BASE}/__test__/pending`)).json();
-      const reqs = await (await fetch(`${FAKE_BASE}/__test__/requests`)).json();
-      const list = reqs.requests || [];
-      console.log(`  [diag] op-del pending=${pending.pending} modelCalls=${list.length}`);
-      for (const r of list.slice(-4)) {
-        const body = r.body || {};
-        const msgs = Array.isArray(body.messages) ? body.messages : [];
-        const last = msgs[msgs.length - 1]?.content;
-        console.log('   call', r.path, 'msgs=', msgs.length, 'lastUser=', String(last || '').replace(/\s+/g, ' ').slice(0, 120));
-      }
-    } catch (e) {
-      console.log('  [diag] fake introspection failed:', String(e.message || e).slice(0, 120));
-    }
+    // ── 26: `nei` cancels — nothing deleted ─────────────────────────────────
+    const rfiNo = await invoke(driver, 'rfi_create', { data: { projectId: project.id, subject: 'Ekki eyða', status: 'submitted' } });
+    await fakeReset();
+    await fakeQueue(say('Eg eydi.', 'delete_rfi', { targetName: 'Ekki eyða' }));
+    await operator.turn(token, { message: "Eyða RFI 'Ekki eyða'", conversationId: 'op-nei', projectId: project.id });
+    await operator.turn(token, { message: 'nei', conversationId: 'op-nei', projectId: project.id });
+    const afterNei = (await invoke(driver, 'rfi_list', { projectId: project.id })) || [];
+    check('26 `nei` cancelled — row remains', afterNei.some((r) => r.id === rfiNo.id), `rows=${afterNei.length}`, {
+      provider: 'ollama/local (fake)', turn: 'nei', model: 'no model call (rejection)', expected: 'no mutation',
+    });
+
+    // ── 27: a conditional yes does NOT execute the destructive target ───────
+    const rfiCond = await invoke(driver, 'rfi_create', { data: { projectId: project.id, subject: 'Skilyrt', status: 'submitted' } });
+    await fakeReset();
+    await fakeQueue(say('Eg eydi.', 'delete_rfi', { targetName: 'Skilyrt' }));
+    await operator.turn(token, { message: "Eyða RFI 'Skilyrt'", conversationId: 'op-cond', projectId: project.id });
+    await operator.turn(token, { message: 'já, en ekki eyða því', conversationId: 'op-cond', projectId: project.id });
+    const afterCond = (await invoke(driver, 'rfi_list', { projectId: project.id })) || [];
+    check('27 conditional `já, en ekki eyða því` did not delete', afterCond.some((r) => r.id === rfiCond.id), `rows=${afterCond.length}`, {
+      provider: 'ollama/local (fake)', turn: 'já, en ekki eyða því', model: 'no model call', expected: 'no destructive execution',
+    });
 
     // ── 2: a fabricated id is an honest refusal ─────────────────────────────
     const before2 = (await invoke(driver, 'rfi_list', { projectId: project.id })) || [];
     await fakeReset();
-    await fakeQueue('Eg eydi.', action('delete_rfi', { id: '00000000-0000-4000-8000-000000000000' }));
+    await fakeQueue(say('Eg eydi.', 'delete_rfi', { id: '00000000-0000-4000-8000-000000000000' }));
     const turn2 = await operator.turn(token, { message: 'Eyða RFI 00000000', conversationId: 'op-fab', projectId: project.id });
     const after2 = (await invoke(driver, 'rfi_list', { projectId: project.id })) || [];
     check('2 fabricated target refused, nothing deleted', after2.length === before2.length && turn2.body?.confirmationRequired !== true, String(turn2.body?.content || '').slice(0, 100));
@@ -175,7 +207,7 @@ async function main() {
     const rfiA = await invoke(driver, 'rfi_create', { data: { projectId: project.id, subject: 'A beidni', status: 'submitted' } });
     const rfiB = await invoke(driver, 'rfi_create', { data: { projectId: project.id, subject: 'B beidni', status: 'submitted' } });
     await fakeReset();
-    await fakeQueue('Eg eydi A.', action('delete_rfi', { targetName: 'A beidni' }));
+    await fakeQueue(say('Eg eydi A.', 'delete_rfi', { targetName: 'A beidni' }));
     const turn3 = await operator.turn(token, { message: "Eyða RFI 'A beidni'", conversationId: 'op-sub', projectId: project.id });
     check('3 proposal bound to A', turn3.body?.confirmationRequired === true, JSON.stringify(turn3.body).slice(0, 120));
     await operator.turn(token, { message: 'yes', conversationId: 'op-sub', projectId: project.id });
@@ -185,16 +217,16 @@ async function main() {
     // ── 4: target disappears before confirmation -> refusal ─────────────────
     const rfi4 = await invoke(driver, 'rfi_create', { data: { projectId: project.id, subject: 'Hverfur', status: 'submitted' } });
     await fakeReset();
-    await fakeQueue('Eg eydi.', action('delete_rfi', { targetName: 'Hverfur' }));
+    await fakeQueue(say('Eg eydi.', 'delete_rfi', { targetName: 'Hverfur' }));
     await operator.turn(token, { message: "Eyða RFI 'Hverfur'", conversationId: 'op-gone', projectId: project.id });
-    await invoke(driver, 'rfi_delete', { id: rfi4.id }); // row vanishes before the yes
+    await invoke(driver, 'rfi_delete', { id: rfi4.id });
     const yes4 = await operator.turn(token, { message: 'yes', conversationId: 'op-gone', projectId: project.id });
     check('4 row gone before confirm -> honest refusal', /Nothing was changed|not found|no longer|matching/i.test(String(yes4.body?.content || '')), String(yes4.body?.content || '').slice(0, 120));
 
     // ── 5: project frozen before confirmation -> refusal ────────────────────
     const rfi5 = await invoke(driver, 'rfi_create', { data: { projectId: other.id, subject: 'I frystu', status: 'submitted' } });
     await fakeReset();
-    await fakeQueue('Eg eydi.', action('delete_rfi', { targetName: 'I frystu' }));
+    await fakeQueue(say('Eg eydi.', 'delete_rfi', { targetName: 'I frystu' }));
     await operator.turn(token, { message: "Eyða RFI 'I frystu'", conversationId: 'op-frozen', projectId: other.id });
     await invoke(driver, 'project_lifecycle_set', { id: other.id, lifecycle: 'frozen' });
     const yes5 = await operator.turn(token, { message: 'yes', conversationId: 'op-frozen', projectId: other.id });
@@ -202,17 +234,20 @@ async function main() {
     check('5 frozen project refuses the confirmed delete (row remains)', otherRfis.some((r) => r.id === rfi5.id), String(yes5.body?.content || '').slice(0, 120));
     await invoke(driver, 'project_lifecycle_set', { id: other.id, lifecycle: 'active' });
 
-    // ── 6 + 7: update a task by quoted title; a document-like title ─────────
+    // ── 6: update a task by quoted title ────────────────────────────────────
     const t6 = await invoke(driver, 'task_create', { data: { projectId: project.id, title: 'Steypa vegg', status: 'todo', dueDate: Date.now() + 86400000 } });
     await fakeReset();
-    await fakeQueue('Uppfaeri.', action('update_task', { targetName: 'Steypa vegg', status: 'done' }));
+    await fakeQueue(say('Uppfaeri.', 'update_task', { targetName: 'Steypa vegg', status: 'done' }));
     await operator.turn(token, { message: "Lokaðu verkþættinum 'Steypa vegg'", conversationId: 'op-t6', projectId: project.id });
     const t6after = (await invoke(driver, 'task_get', { id: t6.id })) || {};
-    check('6 update task by quoted title applied', t6after.status === 'done', `status=${t6after.status}`);
+    check('6 update task by quoted title applied', t6after.status === 'done', `status=${t6after.status}`, {
+      provider: 'ollama/local (fake)', turn: "Lokaðu verkþættinum 'Steypa vegg'", model: 'update_task {targetName,status:done}', expected: 'canonical task -> done',
+    });
 
+    // ── 7: a document-like title still resolves to the task ─────────────────
     const t7 = await invoke(driver, 'task_create', { data: { projectId: project.id, title: 'Skyrsla um steypu', status: 'todo' } });
     await fakeReset();
-    await fakeQueue('Uppfaeri.', action('update_task', { targetName: 'Skyrsla um steypu', status: 'done' }));
+    await fakeQueue(say('Uppfaeri.', 'update_task', { targetName: 'Skyrsla um steypu', status: 'done' }));
     await operator.turn(token, { message: "Lokaðu verkþættinum 'Skyrsla um steypu'", conversationId: 'op-t7', projectId: project.id });
     const t7after = (await invoke(driver, 'task_get', { id: t7.id })) || {};
     check('7 document-like task title resolves to the task', t7after.status === 'done', `status=${t7after.status}`);
@@ -220,47 +255,167 @@ async function main() {
     // ── 12: an update that names no date leaves the date unchanged ──────────
     const dueBefore = t6after.dueDate;
     await fakeReset();
-    await fakeQueue('Uppfaeri.', action('update_task', { targetName: 'Steypa vegg', priority: 'high' }));
+    await fakeQueue(say('Uppfaeri.', 'update_task', { targetName: 'Steypa vegg', priority: 'high' }));
     await operator.turn(token, { message: "Setja forgang á 'Steypa vegg'", conversationId: 'op-t12', projectId: project.id });
     const t12after = (await invoke(driver, 'task_get', { id: t6.id })) || {};
     check('12 date unchanged when no date requested', t12after.dueDate === dueBefore, `${dueBefore} -> ${t12after.dueDate}`);
 
+    // ── 13: a model-invented owner the user never named is DROPPED ──────────
+    await fakeReset();
+    await fakeQueue(say('Uppfaeri.', 'update_task', { targetName: 'Steypa vegg', status: 'done', assignee: 'Jón Jónsson' }));
+    await operator.turn(token, { message: "Lokaðu verkþættinum 'Steypa vegg'", conversationId: 'op-t13', projectId: project.id });
+    const t13after = (await invoke(driver, 'task_get', { id: t6.id })) || {};
+    const assigneeKept = !String(t13after.assignee ?? '').includes('Jón');
+    check('13 model-invented owner dropped', assigneeKept, `assignee=${t13after.assignee}`, {
+      provider: 'ollama/local (fake)', turn: "Lokaðu verkþættinum 'Steypa vegg'", model: 'update_task {assignee: invented}', expected: 'invented owner not persisted',
+    });
+
+    // ── 14: a model-invented priority the user never named is DROPPED ───────
+    const t14 = await invoke(driver, 'task_create', { data: { projectId: project.id, title: 'Forgangsprof', status: 'todo' } });
+    await fakeReset();
+    await fakeQueue(say('Uppfaeri.', 'update_task', { targetName: 'Forgangsprof', status: 'in_progress', priority: 'urgent' }));
+    await operator.turn(token, { message: "Settu 'Forgangsprof' í vinnslu", conversationId: 'op-t14', projectId: project.id });
+    const t14after = (await invoke(driver, 'task_get', { id: t14.id })) || {};
+    const priorityKept = t14after.priority !== 'urgent';
+    check('14 model-invented priority dropped', priorityKept, `priority=${t14after.priority}`, {
+      provider: 'ollama/local (fake)', turn: "Settu 'Forgangsprof' í vinnslu", model: 'update_task {priority: urgent}', expected: 'invented priority not persisted',
+    });
+
     // ── 8: project-less RFI create is refused ───────────────────────────────
     const before8 = (await invoke(driver, 'rfi_list', {})) || [];
     await fakeReset();
-    await fakeQueue('By til.', action('create_rfi', { subject: 'An verkefnis' }));
+    await fakeQueue(say('By til.', 'create_rfi', { subject: 'An verkefnis' }));
     const turn8 = await operator.turn(token, { message: 'Búðu til RFI', conversationId: 'op-p8' });
     const after8 = (await invoke(driver, 'rfi_list', {})) || [];
     check('8 project-less RFI create refused', after8.length === before8.length, String(turn8.body?.content || '').slice(0, 120));
 
     // ── 9/10/15: RFI numbering on an authorised create ──────────────────────
     await fakeReset();
-    await fakeQueue('By til.', action('create_rfi', { subject: 'Numeraprof' }));
+    await fakeQueue(say('By til.', 'create_rfi', { subject: 'Numeraprof' }));
     await operator.turn(token, { message: 'Búðu til RFI um numeraprof', conversationId: 'op-p9', projectId: project.id });
     const rfis9 = (await invoke(driver, 'rfi_list', { projectId: project.id })) || [];
     const numbered = rfis9.find((r) => r.subject === 'Numeraprof');
-    check('9/15 authorised create lands in the project with an RFI-NNN number', Boolean(numbered) && /RFI-\d+/.test(String(numbered?.rfiNo || numbered?.rfiNumber || '')), `rfiNo=${numbered?.rfiNo}`);
+    check('9/15 authorised create lands in the project with an RFI-NNN number', Boolean(numbered) && /RFI-\d+/.test(String(numbered?.rfiNo || numbered?.rfiNumber || '')), `rfiNo=${numbered?.rfiNo}`, {
+      provider: 'ollama/local (fake)', turn: 'Búðu til RFI um numeraprof', model: 'create_rfi {subject}', expected: 'app-owned RFI-NNN in the active project',
+    });
     check('9 create used the effective project', numbered?.projectId === project.id, `projectId=${numbered?.projectId}`);
+
+    // ── 2D: explicit-project create lands on the NAMED project ──────────────
+    await fakeReset();
+    await fakeQueue(say('By til.', 'create_task', { title: 'Verk i Other Job' }));
+    await operator.turn(token, { message: "Búðu til verkþátt 'Verk i Other Job' í verkefninu Other Job", conversationId: 'op-explicit', projectId: project.id });
+    const explicitTasks = (await invoke(driver, 'task_list', { projectId: other.id })) || [];
+    const explicitTask = explicitTasks.find((t) => t.title === 'Verk i Other Job');
+    check('2D explicit-project create lands on the named project', Boolean(explicitTask) && explicitTask.projectId === other.id, `projectId=${explicitTask?.projectId}`, {
+      provider: 'ollama/local (fake)', turn: 'create task i verkefninu Other Job', model: 'create_task {title}', expected: 'named project Other Job',
+    });
 
     // ── 11: coordination milestone with no date -> null date ────────────────
     await fakeReset();
-    await fakeQueue('By til.', action('create_coordination_milestone', { name: 'Samraeming an dagsetningar', status: 'active' }));
+    await fakeQueue(say('By til.', 'create_coordination_milestone', { name: 'Samraeming an dagsetningar', status: 'active' }));
     await operator.turn(token, { message: 'Búðu til samraemingarfasa', conversationId: 'op-p11', projectId: project.id });
     const milestones = (await invoke(driver, 'coordination_milestone_list', { projectId: project.id })) || [];
     const ms = milestones.find((m) => m.name === 'Samraeming an dagsetningar');
-    check('11 milestone created with a null date', Boolean(ms) && (ms.dueDate === null || ms.dueDate === undefined || ms.dueDate === 0), `dueDate=${ms && ms.dueDate}`);
+    check('11 milestone created with a null date', Boolean(ms) && (ms.dueDate === null || ms.dueDate === undefined || ms.dueDate === 0), `dueDate=${ms && ms.dueDate}`, {
+      provider: 'ollama/local (fake)', turn: 'Búðu til samraemingarfasa', model: 'create_coordination_milestone {name,status}', expected: 'created, dueDate=null (no invented date)',
+    });
 
     // ── 17: a mutation for the wrong register is refused ────────────────────
     const tasksBefore17 = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
     await fakeReset();
-    await fakeQueue('Uppfaeri ahaettu.', action('update_risk', { targetName: 'Engin slik ahaetta', status: 'closed' }));
+    await fakeQueue(say('Uppfaeri ahaettu.', 'update_risk', { targetName: 'Engin slik ahaetta', status: 'closed' }));
     const turn17 = await operator.turn(token, { message: 'Lokaðu áhættunni', conversationId: 'op-p17', projectId: project.id });
     const tasksAfter17 = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
     check('17 wrong-register mutation changes nothing', tasksAfter17.length === tasksBefore17.length, String(turn17.body?.content || '').slice(0, 100));
 
-    // ── 20: isolated data root ──────────────────────────────────────────────
+    // ── 19: register-aware tool narrowing — the model is NOT offered other registers ──
+    await fakeReset();
+    await fakeQueue(say('Uppfaeri.', 'update_task', { targetName: 'Steypa vegg', priority: 'medium' }));
+    await operator.turn(token, { message: "Setja forgang á 'Steypa vegg'", conversationId: 'op-narrow', projectId: project.id });
+    const narrowReqs = await fakeRequests();
+    const narrowSystem = systemPromptOfTurn(narrowReqs, 'Steypa vegg');
+    const offersTask = /update_task/.test(narrowSystem);
+    const offersForeign = /\b(update_rfi|delete_risk|create_change_order)\b/.test(narrowSystem);
+    check('19a task mutation tool offered', offersTask, `chars=${narrowSystem.length}`, {
+      provider: 'ollama/local (fake)', turn: "Setja forgang á 'Steypa vegg'", model: 'system catalogue', expected: 'update_task offered',
+    });
+    check('19b unrelated register mutation tools NOT offered on a task-only turn', !offersForeign, `rfi=${/update_rfi/.test(narrowSystem)} risk=${/delete_risk/.test(narrowSystem)}`, {
+      provider: 'ollama/local (fake)', turn: 'task-only turn', model: 'system catalogue', expected: 'no unrelated mutation tools',
+    });
+    const offersRead = /list_tasks/.test(narrowSystem);
+    check('19c read/discovery tools remain available', offersRead, `list_tasks=${offersRead}`);
+
+    // ── 19d: a multi-register turn admits multiple mutation tools ───────────
+    await fakeReset();
+    await fakeQueue(say('Uppfaeri.', 'update_task', { targetName: 'Steypa vegg', priority: 'medium' }));
+    await operator.turn(token, { message: "Lokaðu verkþættinum 'Steypa vegg' og lokaðu áhættunni", conversationId: 'op-multi', projectId: project.id });
+    const multiSystem = systemPromptOfTurn(await fakeRequests(), 'áhættunni');
+    check('19d multi-register turn admits both mutation tools', /update_task/.test(multiSystem) && /update_risk/.test(multiSystem), `task=${/update_task/.test(multiSystem)} risk=${/update_risk/.test(multiSystem)}`, {
+      provider: 'ollama/local (fake)', turn: 'task + risk', model: 'system catalogue', expected: 'update_task and update_risk both offered',
+    });
+
+    // ── 20: the model receives the COMPLETE structured list result ──────────
+    const manyRfis = [];
+    for (let i = 0; i < 30; i++) {
+      manyRfis.push(await invoke(driver, 'rfi_create', { data: { projectId: project.id, subject: `Margir ${i}`, status: 'submitted' } }));
+    }
+    await fakeReset();
+    await fakeQueue(say('Her er listinn.', 'list_rfis', { projectId: project.id }));
+    await operator.turn(token, { message: 'Listadu allar fyrirspurnir', conversationId: 'op-full', projectId: project.id });
+    const fullReqs = await fakeRequests();
+    // A read turn runs a follow-up: the tool result reaches the model in a later
+    // request. Search every captured request for the last created row's id, so a
+    // status-dot probe or a summariser between calls cannot confuse the check.
+    const anyModelText = fullReqs
+      .map((r) => (Array.isArray(r?.body?.messages) ? r.body.messages.map((m) => String(m.content ?? '')).join('\n') : ''))
+      .join('\n');
+    const lastId = manyRfis.at(-1)?.id ?? '__none__';
+    check('20 the model received the full structured list (last row id present)', anyModelText.includes(lastId), `calls=${fullReqs.length}`, {
+      provider: 'ollama/local (fake)', turn: 'Listadu allar fyrirspurnir', model: 'list_rfis', expected: 'complete result reaches the model (not truncated)',
+    });
+
+    // ── 24: the formal Work Product quality gate controls REAL publication ──
+    const badArt = await invoke(driver, 'artifact_create', {
+      data: {
+        projectId: project.id, title: 'Bad Quality', artifactType: 'freeform_professional',
+        blocks: [
+          { id: 'h', type: 'heading', level: 1, text: 'Skjal' },
+          { id: 'p', type: 'paragraph', text: 'Byggt a gögnum.' },
+          { id: 'r', type: 'source_reference', sourceType: 'source', sourceId: 'ghost' },
+        ],
+        sourceManifest: [{ sourceType: 'project', sourceId: project.id }],
+      },
+    });
+    await fakeReset();
+    await fakeQueue(say('Gef ut.', 'publish_artifact', { id: badArt.summary.id }));
+    const badTurn = await operator.turn(token, { message: 'Gefðu út vinnuskjalið', conversationId: 'op-badpub', projectId: project.id });
+    const badPubs = (await invoke(driver, 'artifact_publication_list', { artifactId: badArt.summary.id })) || [];
+    check('24 BAD candidate cannot be published (gate refuses)', badPubs.length === 0 && /MISSING_TRACEABILITY|quality|gæðaprófun/i.test(String(badTurn.body?.content || '')), String(badTurn.body?.content || '').slice(0, 140), {
+      provider: 'ollama/local (fake)', turn: 'Gefðu út vinnuskjalið', model: 'publish_artifact', expected: 'refused, zero publications',
+    });
+
+    const goodArt = await invoke(driver, 'artifact_create', {
+      data: {
+        projectId: project.id, title: 'Good Quality', artifactType: 'freeform_professional',
+        blocks: [
+          { id: 'h', type: 'heading', level: 1, text: 'Skjal' },
+          { id: 'p', type: 'paragraph', text: 'Stadfest.' },
+          { id: 'r', type: 'source_reference', sourceType: 'source', sourceId: 'doc-ok' },
+        ],
+        sourceManifest: [{ sourceType: 'source', sourceId: 'doc-ok' }, { sourceType: 'project', sourceId: project.id }],
+      },
+    });
+    await fakeReset();
+    await fakeQueue(say('Gef ut.', 'publish_artifact', { id: goodArt.summary.id }));
+    const goodTurn = await operator.turn(token, { message: 'Gefðu út vinnuskjalið', conversationId: 'op-goodpub', projectId: project.id });
+    const goodPubs = (await invoke(driver, 'artifact_publication_list', { artifactId: goodArt.summary.id })) || [];
+    check('24 GOOD candidate publishes through the real path', goodPubs.length === 1, `pubs=${goodPubs.length} msg=${String(goodTurn.body?.content || '').slice(0, 200)}`, {
+      provider: 'ollama/local (fake)', turn: 'Gefðu út vinnuskjalið', model: 'publish_artifact', expected: 'published (01)',
+    });
+
+    // ── 20b: isolated data root ─────────────────────────────────────────────
     const status = await invoke(driver, 'data_root_status');
-    check('20 data_root_status isolated', status?.isolated === true, JSON.stringify(status));
+    check('20b data_root_status isolated', status?.isolated === true, JSON.stringify(status));
 
     // ── 18: effective provider label is local ───────────────────────────────
     const eff = await driver.executeScript(`
@@ -269,11 +424,6 @@ async function main() {
       return { aiProvider: s.aiProvider, cloudProvider: s.cloudProvider };
     `);
     check('18 effective provider is the local backend', eff?.aiProvider === 'ollama', JSON.stringify(eff));
-
-    skip('13 model-invented owner dropped', 'needs a live/structured update fixture beyond the scripted action block');
-    skip('14 model-invented priority dropped', 'needs a live/structured update fixture beyond the scripted action block');
-    skip('19 compact tool result presentation', 'UI presentation assertion; covered by unit suite + smoke, not the operator path');
-    skip('24 formal Work Product synthetic quality', 'deterministic gate proven by workProductQuality.test.ts; native wiring of the gate into the artifact path is not implemented');
 
     // ── 21: graceful quit through the control ───────────────────────────────
     driver.executeScript("window.__TAURI__?.core?.invoke?.('quit_application', {})").catch(() => {});
@@ -290,8 +440,14 @@ async function main() {
   }
 
   const failed = results.filter((r) => !r.ok);
-  const verified = results.filter((r) => !r.skipped);
-  console.log(`\n[operator] ${verified.length - failed.length}/${verified.length} verified checks passed (${results.filter((r) => r.skipped).length} skipped)`);
+  const skipped = results.filter((r) => r.skipped);
+  console.log(`\n[operator] ${results.length - failed.length}/${results.length} checks passed (${skipped.length} skipped)`);
+  if (caseReport.length) {
+    console.log('\n[operator] per-case report:');
+    for (const c of caseReport) {
+      console.log(`  - ${c.result}  ${c.name}\n      provider=${c.provider} | turn="${c.turn}" | model=${c.model} | expected=${c.expected}`);
+    }
+  }
   process.exit(failed.length ? 1 : 0);
 }
 
