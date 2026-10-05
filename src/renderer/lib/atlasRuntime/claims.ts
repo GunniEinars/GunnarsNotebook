@@ -488,6 +488,20 @@ const NOT_AN_ASSERTION: RegExp[] = [
   /(?<!\p{L})að\s+þinni\s+ósk(?!\p{L})/iu,
 ];
 
+/**
+ * A sentence that INTRODUCES A LIST is a report, not a change claim (P8-8B).
+ *
+ * `skráð` is the passive of both "logged a new row" and "wrote a value below",
+ * and the listing reading is ordinary: "Ég hef skráð hér fyrir neðan það sem ég
+ * fann." The concept match sees only the participle token, so the neutraliser
+ * lives here where the sentence is available. Deliberately separate from
+ * `NOT_AN_ASSERTION`: that list also feeds `hasOfferOrQuestion`, and exempting a
+ * whole answer because ONE sentence is a listing would let a real claim in
+ * another sentence pass unjudged — the dangerous direction.
+ */
+const LISTING_INTRO =
+  /(?<!\p{L})(?:skráð|skrifað|talið\s+upp|listað)\s+(?:hér\s+)?(?:fyrir\s+)?neðan(?!\p{L})|\b(?:listed|shown|written|recorded)\s+below\b/i;
+
 /** Imminent intention — "I will now close the RFI …". */
 const IMMINENT: RegExp[] = [
   /\bI(?:'ll| will| am going to)\s+now\b/i,
@@ -649,6 +663,8 @@ export function detectChangeClaims(text: string): DetectedClaim[] {
 
   for (const sentence of splitSentences(text)) {
     if (isNotAnAssertion(sentence)) continue;
+    // A listing introducer is a report, not a change claim (P8-8B).
+    if (LISTING_INTRO.test(sentence)) continue;
     // Match on the sentence with its quoted NAMES neutralised; record the
     // original, so a reference inside a quoted title still anchors the claim.
     const scan = neutraliseQuotedNames(sentence);
