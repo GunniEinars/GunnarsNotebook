@@ -145,6 +145,13 @@ export interface QualityInput {
    * UNUSED_MANIFEST_SOURCE.
    */
   requiredLineage?: QualityManifestRef[];
+  /**
+   * Source ids a non-finding block references — a `visual_evidence` image names
+   * its source directly, with no prose citation. They count as referenced so a
+   * document that embeds a source is never told the manifest lists it unused.
+   * Additive and app-owned; the citation-based checks are unchanged.
+   */
+  additionalReferencedSourceIds?: string[];
 }
 
 /**
@@ -186,6 +193,20 @@ export function isAdmissibleSource(source: QualitySource): boolean {
   return source.manifestEligible && ADMISSIBLE_SOURCE_TYPES.has(source.sourceType);
 }
 
+/**
+ * The weakest certainty among the given states. The artifact projection uses it
+ * so a formal claim can never be declared more certain than the evidence it
+ * cites — the conservative direction, and the same ordering `evaluate` uses.
+ */
+export function weakestEpistemic(values: readonly EvidenceEpistemic[]): EvidenceEpistemic {
+  let weakest: EvidenceEpistemic | null = null;
+  for (const v of values) {
+    if (!(v in EPISTEMIC_RANK)) return 'unknown';
+    if (weakest === null || EPISTEMIC_RANK[v] < EPISTEMIC_RANK[weakest]) weakest = v;
+  }
+  return weakest ?? 'unknown';
+}
+
 const isEvidenceBearing = (f: QualityFinding): boolean => f.evidenceBearing !== false;
 
 const validEpistemic = (v: unknown): v is EvidenceEpistemic =>
@@ -202,7 +223,7 @@ export function evaluateWorkProductQuality(input: QualityInput): QualityReport {
 
   const lineageIds = new Set((input.requiredLineage ?? []).map((l) => l.sourceId));
   const manifestIds = new Set(input.manifest.map((m) => m.sourceId));
-  const referencedEligible = new Set<string>();
+  const referencedEligible = new Set<string>(input.additionalReferencedSourceIds ?? []);
 
   for (const finding of input.findings) {
     const base = { blockId: finding.blockId, statementId: finding.statementId };

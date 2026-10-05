@@ -56,6 +56,11 @@ import {
   type RenderSection,
 } from './renderModel';
 import { visualPresentationDataUrl } from './visualEvidence';
+import {
+  formatQualityIssues,
+  runArtifactQualityGate,
+  type ArtifactQualityDeclaration,
+} from './qualityGate';
 
 const NAVY = '2E4F6E';
 const GREY = '64748B';
@@ -68,6 +73,15 @@ export interface PublishInput {
   format?: 'docx';
   language?: 'is' | 'en';
   createdBy?: string;
+  /**
+   * The formal work product's structured declaration, when the caller holds it
+   * (per-finding certainty, evidence basis and citations). Omitted in ordinary
+   * publishing, where the quality gate projects the document's own citation
+   * blocks and manifest — see `qualityGate.ts`. It can only ever TIGHTEN the
+   * gate, never bypass it: a populated declaration replaces the projection and
+   * is validated whole.
+   */
+  quality?: ArtifactQualityDeclaration;
 }
 
 export interface PublishOutcome {
@@ -650,6 +664,21 @@ export async function publishArtifact(input: PublishInput): Promise<PublishOutco
     return { ok: false, message: `No artifact with id "${input.artifactId}" exists. Nothing was changed.` };
   }
   const { detail, document } = source;
+
+  // ── Formal Work Product quality gate (v3.79.20) ───────────────────────────
+  // The canonical finalization boundary: a formal document becomes published
+  // here. The deterministic validator runs BEFORE anything is rendered or
+  // committed, so a candidate that upgrades uncertainty, cites untraceable
+  // evidence or carries an unused manifest is refused as a published formal work
+  // product. A draft/working revision is unaffected — only formal publication is
+  // gated — and the failure writes nothing.
+  const quality = runArtifactQualityGate(
+    { blocks: document.blocks, sourceManifest: detail.revision.sourceManifest },
+    input.quality
+  );
+  if (!quality.passed) {
+    return { ok: false, message: formatQualityIssues(quality, is) };
+  }
 
   const project = await tauriAdapter
     .invoke<any>('project_get', { id: detail.summary.projectId })
