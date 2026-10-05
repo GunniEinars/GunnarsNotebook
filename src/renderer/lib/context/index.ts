@@ -14,3 +14,7 @@ export * from './dedupe';
 export * from './budget';
 export * from './render';
 export * from './assemble';
+// Phase 7 — the live production seam (producers + assembly). The async
+// gatherers live in `./liveGather`, imported only by the live wiring so this
+// barrel stays free of IPC.
+export * from './live';

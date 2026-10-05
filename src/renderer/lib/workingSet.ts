@@ -251,6 +251,23 @@ export function getWorkingSet(kind: WorkingSetKind): WorkingSetEntry[] {
   return chatWorkingSet.listings.get(kind) ?? [];
 }
 
+/**
+ * STAGE 6 PHASE 7 — a read-only snapshot of the chat working set, so the live
+ * ContextBundle can carry the ids as `working_set` candidates instead of a raw
+ * appended block. Returns copies; the caller must not mutate the live set.
+ */
+export function snapshotChatWorkingSet(): Array<{ kind: WorkingSetKind; entries: WorkingSetEntry[] }> {
+  return [...chatWorkingSet.listings.entries()].map(([kind, entries]) => ({
+    kind,
+    entries: entries.map((e) => ({ ...e })),
+  }));
+}
+
+/** The project the chat set is currently stamped for (render-guard input). */
+export function chatWorkingSetProject(): string | undefined {
+  return chatWorkingSet.currentProjectId;
+}
+
 /** Entries recorded in a given (possibly execution-local) state for one kind. */
 export function getWorkingSetFrom(state: WorkingSetState, kind: WorkingSetKind): WorkingSetEntry[] {
   return state.listings.get(kind) ?? [];

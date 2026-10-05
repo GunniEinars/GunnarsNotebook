@@ -27,6 +27,11 @@ import { renderStuckActionsForPrompt } from './repeatGuard';
 import { renderPendingIntentsForPrompt } from './intentRunner';
 import { getCurrentPresence } from './presenceTracking';
 import { formatProjectProfileForPrompt } from '../projectProfile';
+// STAGE 6 PHASE 7 — the loop's recalled context is built through the ONE
+// ContextBundle, profile `loop`. It carries canonical state, open loops and the
+// working set and NEVER durable user memory or conversation continuity.
+import { buildLiveContextBundle, renderLiveContextBlock } from '../context';
+import { listOpenLoops, activeLoops } from '../assistant/openLoops';
 
 // ── System prompts ─────────────────────────────────────────────────────────────
 
@@ -219,6 +224,42 @@ export function autonomousUsesCloudForUrgency(urgencyScore: number): boolean {
 // ── Public API ─────────────────────────────────────────────────────────────────
 
 /**
+ * STAGE 6 PHASE 7 — the loop's ContextBundle block.
+ *
+ * One producer call, one profile, one renderer. The `loop` profile admits only
+ * canonical_state / open_loop / current_object / working_set; a failure returns
+ * '' (no candidates) — never a cross-project read and never Minni.
+ */
+export async function buildLoopRecalledContext(projectId: string): Promise<string> {
+  try {
+    const loops = await listOpenLoops({ projectId, limit: 20 });
+    const openLoops = activeLoops(loops).map((l) => ({
+      id: l.id,
+      sourceId: l.id,
+      projectId: l.projectId ?? null,
+      body: [
+        `[${l.kind}]`,
+        String(l.summary ?? ''),
+        l.ownerName ? `owner ${l.ownerName}` : '',
+        l.waitingOnName ? `waiting on ${l.waitingOnName}` : '',
+        l.dueAt ? `due ${new Date(Number(l.dueAt)).toISOString().slice(0, 10)}` : '',
+        l.canonicalEntityId ? `about ${l.canonicalEntityType}:${l.canonicalEntityId}` : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
+    }));
+    const bundle = buildLiveContextBundle({
+      profile: 'loop',
+      projectId,
+      sources: { openLoops },
+    });
+    return renderLiveContextBlock(bundle);
+  } catch {
+    return '';
+  }
+}
+
+/**
  * Generate a plan from observations and goals.
  * Returns null if no action is needed.
  *
@@ -252,7 +293,13 @@ export async function generatePlan(
   const pendingIntents = await renderPendingIntentsForPrompt(observation.projectId).catch(() => '');
   const recentFeedback = await getRecentFeedback(20);
   const feedbackSection = formatFeedbackForPrompt(recentFeedback);
-  const userPrompt = buildUserPrompt(observation, activeGoals, agentHistory, sessionOverride, feedbackSection, crossProjectContext, maxActions, pendingIntents, inboxBlock);
+  // STAGE 6 PHASE 7 — the loop's ONE bounded recalled-context block. Profile
+  // `loop` admits ONLY canonical_state / open_loop / current_object /
+  // working_set; durable user memory and conversation continuity are excluded
+  // by the profile itself, and a producer failure yields nothing rather than a
+  // cross-project fallback.
+  const recalledContext = await buildLoopRecalledContext(observation.projectId);
+  const userPrompt = buildUserPrompt(observation, activeGoals, agentHistory, sessionOverride, feedbackSection, crossProjectContext, maxActions, pendingIntents, inboxBlock, { recalledContext });
 
   try {
     let rawContent: string;
@@ -366,7 +413,14 @@ export function buildUserPrompt(
   crossProjectContext?: string | null,
   maxActions = 1,
   pendingIntents = '',
-  inboxBlock = ''
+  inboxBlock = '',
+  /**
+   * STAGE 6 PHASE 7 — the rendered `loop`-profile ContextBundle block. An
+   * OPTIONS OBJECT, deliberately not another trailing positional: callers (and
+   * guards) have historically passed stray trailing strings to prove they are
+   * ignored, and a positional here would silently consume one.
+   */
+  options: { recalledContext?: string } = {}
 ): string {
   const goalLines = goals.map((g) => `  • ${g.description}`).join('\n');
 
@@ -406,6 +460,16 @@ export function buildUserPrompt(
 
   const profileBlock = formatProjectProfileForPrompt(obs.projectProfile);
   if (profileBlock) sections.push(profileBlock);
+
+  // STAGE 6 PHASE 7 — recalled context from the ONE ContextBundle (profile
+  // `loop`): open loops with their canonical refs. Durable user memory and
+  // conversation continuity are excluded by the profile, so the unattended loop
+  // can never act on a user's remembered claim as if it were a project
+  // instruction. Empty when there is nothing to recall.
+  const recalledContext = options.recalledContext ?? '';
+  if (recalledContext.trim()) {
+    sections.push(`RECALLED CONTEXT (application-owned; ${recalledContext.trim()})`);
+  }
 
   // ── Overdue tasks ─────────────────────────────────────────────────────────
   if (obs.overdueTasks.length > 0) {

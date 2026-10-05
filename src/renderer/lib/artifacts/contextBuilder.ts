@@ -33,6 +33,12 @@ import { encodeEvidenceValue } from '../evidence/serialize';
 import type { EvidenceDiagnostics, EvidenceTarget } from '../evidence/types';
 import type { Currentness, EvidenceBasis, EvidenceModality, SourceClass } from '../evidence/types';
 import type { AttachmentMaterial, AttachmentSourceLocator } from '../attachments/types';
+// STAGE 6 PHASE 7 — durable user memory enters the artifact through the ONE
+// ContextBundle (profile `artifact`). Manifest eligibility stays Phase-3-owned
+// (origin-based) and is decided INDEPENDENTLY of bundle selection (Step 43).
+import { listAssertions } from '../assertions/repository';
+import { assertionManifestEligible, assertionToArtifactSource } from '../assertions/artifactSource';
+import { buildLiveContextBundle, renderLiveContextBlock } from '../context';
 import type { SourceManifestEntry } from './service';
 
 export interface ArtifactContextSection {
@@ -233,7 +239,49 @@ export async function buildArtifactContext(input: ArtifactContextInput): Promise
   }
   for (const entry of evidence.manifest) addSource(entry);
 
-  const text = [preamble ? [`## ${preamble.title}`, ...preamble.lines].join('\n') : '', evidence.text]
+  // STAGE 6 PHASE 7 — durable user memory through the `artifact` profile.
+  //
+  // ELIGIBILITY IS INDEPENDENT OF SELECTION. `assertionManifestEligible` (Phase
+  // 3: active + user_promoted) decides what the manifest may cite, computed from
+  // the ROW before the bundle ever runs; the bundle cannot grant eligibility and
+  // its budget cannot revoke it. A `user_manual` row is durable user context but
+  // never artifact evidence, so it is not offered to the bundle at all.
+  let recalledMemory = '';
+  try {
+    const rows = await listAssertions({ projectId: input.projectId, includeGlobal: true, limit: 100 });
+    const eligible = rows
+      .filter((a) => assertionManifestEligible(a))
+      .filter((a) => a.currentness !== 'superseded');
+    if (eligible.length > 0) {
+      const memoryBundle = buildLiveContextBundle({
+        profile: 'artifact',
+        projectId: input.projectId,
+        sources: { assertions: eligible },
+      });
+      recalledMemory = renderLiveContextBlock(memoryBundle);
+      // The manifest is written from the SAME eligible set, not from the bundle's
+      // survivors (Step 43: these are separate concerns).
+      for (const assertion of eligible) {
+        const src = assertionToArtifactSource(assertion);
+        addSource({
+          sourceType: src.sourceType,
+          sourceId: src.sourceId,
+          sourceClass: src.sourceClass,
+          evidenceBasis: src.evidenceBasis,
+          currentness: src.currentness,
+          at: Date.now(),
+        });
+      }
+    }
+  } catch {
+    /* an unreadable assertion store omits the class — never a cross-project read */
+  }
+
+  const text = [
+    preamble ? [`## ${preamble.title}`, ...preamble.lines].join('\n') : '',
+    evidence.text,
+    recalledMemory ? `## Recalled memory\n${recalledMemory}` : '',
+  ]
     .filter((part) => part && part.trim())
     .join('\n\n');
 

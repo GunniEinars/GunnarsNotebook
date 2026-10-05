@@ -106,8 +106,21 @@ export interface AtlasLiveContext {
    * loops and pointers to recent correspondence. Canonical ids and labels —
    * never message bodies. Sits immediately after `situation` so the model reads
    * "what is known" and "what is unresolved" before it decides to search.
+   *
+   * @deprecated STAGE 6 PHASE 7 — production chat no longer passes this; the
+   * same material is decomposed into typed candidates and rendered through
+   * `contextBundle`. Retained as a rendering seam for direct prompt tests.
    */
   assistantContext?: string;
+  /**
+   * STAGE 6 PHASE 7 — the ONE bounded, model-visible ContextBundle block,
+   * produced by `lib/context` (`buildLiveContextBundle` → frozen renderer). It
+   * is the single production-owned path for scope/profile/dedupe/priority/
+   * budget/render of Atlas's recalled context. Production passes this INSTEAD
+   * of the legacy direct blocks above; the two must never both carry the same
+   * material.
+   */
+  contextBundle?: string;
 }
 
 export interface AtlasPromptOptions {
@@ -132,17 +145,73 @@ export interface AtlasPromptOptions {
   context: AtlasLiveContext;
 }
 
+/** The frozen outside-bundle live material ceiling (§18.1). */
+export const OUTSIDE_BUNDLE_CAP = 350;
+
+export interface OutsideBundleHeadInput {
+  /** The date/time line — always present. */
+  dateLine: string;
+  /** Optional 7-day preview. Dropped first under budget pressure. */
+  nextDays?: string;
+  /** Optional current-page line. Dropped second under pressure. */
+  currentPage?: string;
+  /** The capability routing block. Truncated LAST, never dropped silently. */
+  capability?: string;
+}
+
+/**
+ * STAGE 6 PHASE 7 — the ONLY Stage-6 contextual material allowed outside the
+ * ContextBundle: the date header (≤ ~100) and the capability block (≤ ~250),
+ * capped at 350 together. Optional preview/page lines are shed first so the
+ * routing instruction survives; this never returns more than `OUTSIDE_BUNDLE_CAP`.
+ *
+ * Everything else the model needs (canonical state, evidence, durable memory,
+ * open loops, continuity, work-product refs, current object, working set) enters
+ * through `contextBundle` — there is no second context policy.
+ */
+export function buildOutsideBundleHead(input: OutsideBundleHeadInput): string {
+  const dateLine = String(input.dateLine ?? '').trim();
+  if (!dateLine) return '';
+  const nextDays = String(input.nextDays ?? '').trim();
+  const currentPage = String(input.currentPage ?? '').trim();
+  const capability = String(input.capability ?? '').trim();
+
+  const assemble = (opts: string[], cap: string): string =>
+    [dateLine, ...opts, ...(cap ? ['', cap] : [])].join('\n');
+
+  const full = assemble(
+    [nextDays ? `Next 7 days: ${nextDays}` : '', currentPage ? `Gunnar is on: ${currentPage}` : ''].filter(
+      Boolean
+    ),
+    capability
+  );
+  if (full.length <= OUTSIDE_BUNDLE_CAP) return full;
+
+  const withoutPage = assemble([nextDays ? `Next 7 days: ${nextDays}` : ''].filter(Boolean), capability);
+  if (withoutPage.length <= OUTSIDE_BUNDLE_CAP) return withoutPage;
+  const withoutOptional = assemble([], capability);
+  if (withoutOptional.length <= OUTSIDE_BUNDLE_CAP) return withoutOptional;
+
+  const room = OUTSIDE_BUNDLE_CAP - (dateLine.length + (capability ? 1 : 0));
+  const cut = room > 1 ? `${capability.slice(0, Math.max(0, room - 1))}…` : '';
+  return assemble([], cut);
+}
+
 /** The volatile tail. Kept last so the static prefix above it stays cacheable. */
 function buildLiveSection(ctx: AtlasLiveContext): string {
   const parts: string[] = ['# Live context'];
-  parts.push(
-    `Today: ${ctx.today} (${ctx.dayOfWeek}) | Tomorrow: ${ctx.tomorrow} | Time: ${ctx.time}`
-  );
-  if (ctx.nextDays) parts.push(`Next 7 days: ${ctx.nextDays}`);
-  if (ctx.currentPage) parts.push(`Gunnar is on: ${ctx.currentPage}`);
-  // The router's decision, before the data: WHAT this turn is for outranks what
-  // is known, because it decides which part of the known world to use.
-  if (ctx.capability?.trim()) parts.push('', ctx.capability.trim());
+  const head = buildOutsideBundleHead({
+    dateLine: `Today: ${ctx.today} (${ctx.dayOfWeek}) | Tomorrow: ${ctx.tomorrow} | Time: ${ctx.time}`,
+    nextDays: ctx.nextDays,
+    currentPage: ctx.currentPage,
+    capability: ctx.capability,
+  });
+  if (head) parts.push(head);
+  // STAGE 6 PHASE 7 — the ONE ContextBundle block. When present it is the ONLY
+  // recalled-context carrier: the legacy direct blocks below render only for
+  // callers that predate the cutover (direct prompt tests), never in production
+  // alongside it.
+  if (ctx.contextBundle?.trim()) parts.push('', ctx.contextBundle.trim());
   // The grounded current object sits immediately after the capability decision:
   // both answer "what is this turn about", and an id the model is about to use
   // must outrank the general workspace snapshot when the budget squeezes.

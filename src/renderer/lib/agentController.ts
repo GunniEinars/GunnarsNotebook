@@ -26,7 +26,7 @@ import { NAVIGATE_EVENT } from './constants';
 import { wasApplied } from './toolOutcome';
 import { explainCloudFailure } from './cloudErrors';
 import { appError } from '../store/useLogStore';
-import { renderWorkingSet, clearWorkingSet, setWorkingSetProject, WORKING_SET_CAP } from './workingSet';
+import { clearWorkingSet, setWorkingSetProject } from './workingSet';
 import { trimConversationMessages } from './conversationRetention';
 import {
   sweepDurableConversations,
@@ -35,19 +35,20 @@ import {
 import { newConversationMessageId, stampMessageIds } from './conversationMessage';
 import { clearAttachmentMaterials, getProjectAttachmentMaterials } from './attachments/materials';
 import { attachmentPreflightHint } from './attachments/read';
-import {
-  buildAtlasSituation,
-  commitDeliveredBriefing,
-  isBriefingRequest,
-  SITUATION_BUDGET_CLOUD,
-  SITUATION_BUDGET_LOCAL,
-} from './assistantSituation';
-import {
-  buildAssistantContext,
-  CONTEXT_BUDGET_CLOUD as ASSISTANT_CONTEXT_BUDGET_CLOUD,
-  CONTEXT_BUDGET_LOCAL as ASSISTANT_CONTEXT_BUDGET_LOCAL,
-} from './assistant/contextEngine';
+// STAGE 6 PHASE 7 — the situation and assistant-context READERS are consumed by
+// `context/liveGather.ts` through their exported structured loaders; the prompt
+// builder no longer renders their pre-joined text blocks.
+import { commitDeliveredBriefing, isBriefingRequest } from './assistantSituation';
 import { appLog, appWarn } from '../store/useLogStore';
+// STAGE 6 PHASE 7 — the ONE production context path. Producers produce
+// candidates; the bundle owns scope/profile/dedupe/priority/budget/render.
+import {
+  buildLiveContextBundle,
+  renderLiveContextBlock,
+  describeLiveContextBundle,
+  turnContextSources,
+} from './context';
+import { gatherChatLiveContext } from './context/liveGather';
 import { buildArtifactContext, CLOUD_CONTEXT_CHARS, LOCAL_CONTEXT_CHARS } from './artifacts/contextBuilder';
 import { isBareArtifactDocument } from './artifacts/modelInput';
 import { stripVisualEvidenceDiscipline } from './vision/evidenceDiscipline';
@@ -101,7 +102,6 @@ import {
   // resolver. CONTEXT, never authority.
   buildTurnContext,
   groundedObjects,
-  renderTurnContextForPrompt,
   describeTurnContext,
   kindForRegisters,
   REGISTER_KINDS,
@@ -1684,6 +1684,9 @@ export class AgentController {
       // Stage 2 — the grounded current object, rendered into the live-context
       // tail so "this"/"þetta" has a canonical referent the model can use.
       turnContext,
+      // STAGE 6 PHASE 7 — the rolling summary enters as conversation_continuity
+      // inside the ContextBundle, never as a post-hoc system-message append.
+      historySummary: context.historySummary,
     });
 
     // Optionally add RAG context for document queries
@@ -2245,14 +2248,12 @@ export class AgentController {
     // openRouterToolInstructions: legacy action block fallback — no longer used since native
     // tool calling handles all function dispatch. Kept as comment for reference only.
 
-    // Inject rolling summary into the system prompt (not as a separate system message).
-    // OpenRouter/Gemini models reject multiple system messages with finish_reason=error.
-    const systemContent = context.historySummary
-      ? `${finalSystemPrompt}\n\n[Earlier conversation summary: ${context.historySummary}]`
-      : finalSystemPrompt;
-
+    // STAGE 6 PHASE 7 — the rolling summary is a `conversation_continuity`
+    // candidate inside the ContextBundle (`intelligentSystemPrompt`), never a
+    // separate system-message append. Multiple system messages cause
+    // OpenRouter/Gemini `finish_reason=error`, which is why this stayed inline.
     const chatMessages: Array<{ role: string; content: string }> = [
-      { role: 'system', content: systemContent },
+      { role: 'system', content: finalSystemPrompt },
     ];
 
     // ── Stream source selection (must come before context assembly) ─────────────────
@@ -4092,7 +4093,9 @@ User's original request: "${message}"`;
       const routingCtx = await this.getRoutingContext(context.projectId);
       const { aiProvider } = useAiSettingsStore.getState();
       const policy = getModePolicy(aiProvider, false);
-      const systemPrompt = await this.buildAssistantPrompt(routingCtx, policy);
+      const systemPrompt = await this.buildAssistantPrompt(routingCtx, policy, {
+        historySummary: context.historySummary,
+      });
       const response = await ollamaService.executeChatRequest(userInput, systemPrompt, signal);
       await this.updateContext(context, userInput, response);
       return response;
@@ -4620,7 +4623,11 @@ User's original request: "${message}"`;
         let chatSystemPrompt = await this.buildAssistantPrompt(
           await this.getRoutingContext(projectId),
           policy,
-          { documentMode: hasInlineDocCtxCheck, userMessage: cleanInput }
+          {
+            documentMode: hasInlineDocCtxCheck,
+            userMessage: cleanInput,
+            historySummary: context.historySummary,
+          }
         );
 
         // Append RAG context for non-doc queries
@@ -4641,12 +4648,9 @@ User's original request: "${message}"`;
         }
 
         const historyLimit = hasInlineDocCtxCheck ? 2 : 4;
-        // Merge summary into system prompt — multiple system messages cause errors on Gemini/OpenRouter
-        const systemContentCloud = context.historySummary
-          ? `${chatSystemPrompt}\n\n[Earlier conversation summary: ${context.historySummary}]`
-          : chatSystemPrompt;
+        // STAGE 6 PHASE 7 — summary rides the ContextBundle; no post-hoc append.
         const chatMessages: Array<{ role: string; content: string }> = [
-          { role: 'system', content: systemContentCloud },
+          { role: 'system', content: chatSystemPrompt },
         ];
         historyForModel(context.history)
           .slice(-historyLimit)
@@ -4703,6 +4707,7 @@ User's original request: "${message}"`;
         let chatSystemPrompt = await this.buildAssistantPrompt(routingCtxForChat, ollamaPolicy, {
           documentMode: hasInlineDocCtxCheck,
           userMessage: cleanInput,
+          historySummary: context.historySummary,
         });
 
         // Append RAG context for non-doc queries (doc queries carry their own context)
@@ -4726,12 +4731,9 @@ User's original request: "${message}"`;
         // Build full messages array with conversation history so the model
         // can reference prior turns — executeChatRequest() loses this.
         const historyLimit = hasInlineDocCtxCheck ? 2 : 4;
-        // Merge summary into system prompt (single system message required by Gemini/OpenRouter)
-        const systemContentOllama = context.historySummary
-          ? `${chatSystemPrompt}\n\n[Earlier conversation summary: ${context.historySummary}]`
-          : chatSystemPrompt;
+        // STAGE 6 PHASE 7 — summary rides the ContextBundle; no post-hoc append.
         const chatMessages: Array<{ role: string; content: string }> = [
-          { role: 'system', content: systemContentOllama },
+          { role: 'system', content: chatSystemPrompt },
         ];
         historyForModel(context.history)
           .slice(-historyLimit)
@@ -6315,6 +6317,13 @@ DO NOT respond in English or any other language under any circumstances.`;
        * authority.
        */
       turnContext?: TurnContext;
+      /**
+       * STAGE 6 PHASE 7 — the visible rolling summary of earlier turns. It used
+       * to be appended to the system message AFTER this prompt was built (three
+       * separate sites); it is now a `conversation_continuity` candidate so the
+       * bundle owns its budget.
+       */
+      historySummary?: string;
     }
   ): Promise<string> {
     const { date, time, tomorrow, dayOfWeek, nextDays } = getCurrentDateTime();
@@ -6376,26 +6385,38 @@ DO NOT respond in English or any other language under any circumstances.`;
       }
     }
 
-    // Deterministic assistant state: freshness of each sense, what awaits
-    // analysis or approval, ambiguity, today's Dagatal entries, recorded
-    // Activity. Built from application state (never inferred) and bounded;
-    // empty on any failure, because a prompt is more important than its tail.
-    const situation = await buildAtlasSituation({
-      projectId: activeProjectId,
-      budgetChars: isLocalMode ? SITUATION_BUDGET_LOCAL : SITUATION_BUDGET_CLOUD,
-    });
-
-    // The assistant MEMORY bundle (v3.67.0): the conversation's working focus,
-    // the project's people and aliases, its open loops and pointers to recent
-    // correspondence — assembled deterministically from canonical rows, never
-    // dumped. This is what makes a follow-up ("Þarf ég að svara henni?") work
-    // without re-running the search, and what tells the model what is still
-    // UNRESOLVED before it decides anything.
-    const assistantContext = await buildAssistantContext({
+    // STAGE 6 PHASE 7 — CUTOVER. Every Stage-6-owned contextual block that used
+    // to be appended here (liveData, situation, assistantContext, currentObject,
+    // workingSet, historySummary) is now a typed ContextCandidate, and the ONE
+    // bundle decides scope/profile/dedupe/priority/budget/render. The profile is
+    // the capability: notebook document turns, else local/cloud chat.
+    const profile = opts?.documentMode ? 'notebook' : isLocalMode ? 'chat_local' : 'chat_cloud';
+    const gathered = await gatherChatLiveContext({
       projectId: activeProjectId,
       conversationId: opts?.conversationId,
-      budgetChars: isLocalMode ? ASSISTANT_CONTEXT_BUDGET_LOCAL : ASSISTANT_CONTEXT_BUDGET_CLOUD,
+      liveData,
+      historySummary: opts?.historySummary,
     });
+    const turnSources = turnContextSources(opts?.turnContext, activeProjectId ?? null);
+    const bundle = buildLiveContextBundle({
+      profile,
+      projectId: activeProjectId ?? null,
+      conversationId: opts?.conversationId ?? null,
+      runtime: isLocalMode ? 'local' : 'cloud',
+      sources: {
+        canonical: gathered.canonical,
+        evidence: [...(gathered.evidence ?? []), ...(turnSources.evidence ?? [])],
+        assertions: gathered.assertions,
+        openLoops: gathered.openLoops,
+        continuity: gathered.continuity,
+        workProducts: gathered.workProducts,
+        currentObject: turnSources.currentObject,
+        workingSet: gathered.workingSet,
+      },
+    });
+    // Content-free: profile, caps, counts. Never a candidate body.
+    appLog('[ContextBundle]', describeLiveContextBundle(bundle));
+    const contextBundle = renderLiveContextBlock(bundle) || undefined;
 
     return buildAtlasChatPrompt({
       mode,
@@ -6411,20 +6432,9 @@ DO NOT respond in English or any other language under any circumstances.`;
         nextDays,
         currentPage: routingContext.currentPage || undefined,
         capability: opts?.capability,
-        // Stage 2 — what "this"/"þetta" means, resolved from application state.
-        currentObject: opts?.turnContext
-          ? renderTurnContextForPrompt(opts.turnContext) || undefined
-          : undefined,
-        liveData,
-        situation: situation || undefined,
-        assistantContext: assistantContext || undefined,
-        // Ids from this conversation's list_* calls. Tool results never reach
-        // the message history, so this is the only way a follow-up turn knows
-        // which row is which.
-        workingSet: renderWorkingSet(
-          isLocalMode ? WORKING_SET_CAP.local : WORKING_SET_CAP.cloud,
-          activeProjectId
-        ),
+        // The ONE recalled-context block. The legacy direct fields are
+        // deliberately NOT passed — there is no second context policy.
+        contextBundle,
       },
     });
   }

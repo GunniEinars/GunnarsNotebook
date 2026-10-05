@@ -207,7 +207,13 @@ export interface BuildAssistantContextOptions {
   loadInputs?: (projectId: string | undefined, conversationId: string | undefined) => Promise<AssistantContextInputs>;
 }
 
-async function defaultLoadInputs(
+/**
+ * STAGE 6 PHASE 7 — the structured assistant-context inputs, exported so the
+ * live ContextBundle gatherer can DECOMPOSE them into typed candidates
+ * (continuity / canonical_state / open_loop / project_evidence) instead of
+ * injecting the rendered block. One read, one owner.
+ */
+export async function loadAssistantContextInputs(
   projectId: string | undefined,
   conversationId: string | undefined,
 ): Promise<AssistantContextInputs> {
@@ -301,7 +307,7 @@ export async function buildAssistantContext(options: BuildAssistantContextOption
     return cache.text;
   }
   try {
-    const inputs = await (options.loadInputs ?? defaultLoadInputs)(
+    const inputs = await (options.loadInputs ?? loadAssistantContextInputs)(
       options.projectId,
       options.conversationId,
     );

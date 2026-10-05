@@ -23,6 +23,7 @@ import { z } from 'zod';
 import { getCloudServiceWithFallback } from '../cloudProviderFactory';
 import { cloudAvailable } from '../aiRouting';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
+import { buildLiveContextBundle } from '../context';
 import { appWarn } from '../../store/useLogStore';
 import { extractJsonObject } from '../modelJson';
 import { formatDate } from '../dateFormat';
@@ -296,6 +297,46 @@ export function buildAnalysisPrompt(packet: AnalysisPacket): { system: string; u
 }
 
 /**
+ * STAGE 6 PHASE 7 — the `communication_analysis` profile.
+ *
+ * The canonical candidate records the model may name are selected through the
+ * ONE ContextBundle: scope (this project) → profile membership (canonical_state
+ * only, never durable assertions / continuity / open loops / work products) →
+ * deterministic dedupe → budget. The packet SHAPE is unchanged — the surviving
+ * ids are re-read from the input, so downstream validation and the model
+ * contract are untouched.
+ *
+ * Fail-open to the caller's list: if the bundle cannot be built (or admits
+ * nothing) the original candidates are offered, because an analysis with no
+ * candidates is worse than one with a few extra rows.
+ */
+export function selectAnalysisCandidates(input: AnalysisInput): AnalysisInput {
+  if (input.candidates.length === 0 || !input.projectId) return input;
+  try {
+    const bundle = buildLiveContextBundle({
+      profile: 'communication_analysis',
+      projectId: input.projectId,
+      sources: {
+        canonical: input.candidates.map((c) => ({
+          id: c.id,
+          body: `${c.entityType} ${c.label} (${c.status})`,
+          sourceId: c.id,
+          projectId: input.projectId,
+        })),
+      },
+    });
+    if (bundle.candidates.length === 0) return input;
+    const byId = new Map(input.candidates.map((c) => [c.id, c]));
+    const ordered = bundle.candidates
+      .map((c) => byId.get(c.id))
+      .filter((c): c is AnalysisInput['candidates'][number] => Boolean(c));
+    return ordered.length > 0 ? { ...input, candidates: ordered } : input;
+  } catch {
+    return input;
+  }
+}
+
+/**
  * Run the bounded analysis for ONE communication. Never throws; a failure is a
  * value, because "the provider is down" must leave the message queued rather than
  * produce a finding (§46).
@@ -308,7 +349,9 @@ export async function analyzeCommunication(input: AnalysisInput): Promise<Analys
     return { ok: false, error: 'no cloud provider is configured', retryable: true };
   }
 
-  const packet = buildAnalysisPacket(input);
+  // STAGE 6 PHASE 7 — candidate admission through the `communication_analysis`
+  // ContextBundle (scope/profile/dedupe/budget), then the unchanged renderer.
+  const packet = buildAnalysisPacket(selectAnalysisCandidates(input));
   const { system, user } = buildAnalysisPrompt(packet);
 
   const call = async (prompt: string): Promise<CommunicationAnalysis> => {

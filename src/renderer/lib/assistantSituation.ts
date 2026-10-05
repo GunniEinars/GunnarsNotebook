@@ -265,7 +265,17 @@ export interface BuildSituationOptions {
   loadInputs?: (projectId: string | undefined, now: number) => Promise<SituationInputs>;
 }
 
-async function defaultLoadInputs(projectId: string | undefined, now: number): Promise<SituationInputs> {
+/**
+ * STAGE 6 PHASE 7 — the structured situation inputs, exported so the live
+ * ContextBundle gatherer can DECOMPOSE them into `canonical_state` candidates
+ * instead of wrapping the rendered block. This is the same read and the same
+ * side effect (`lastShownBriefing`, which `commitDeliveredBriefing` commits),
+ * so there is exactly ONE situation read on a turn.
+ */
+export async function loadSituationInputs(
+  projectId: string | undefined,
+  now: number
+): Promise<SituationInputs> {
   const sync = await loadSyncState();
 
   let pendingAnalysis = 0;
@@ -427,7 +437,7 @@ export async function buildAtlasSituation(options: BuildSituationOptions = {}): 
     return cache.text;
   }
   try {
-    const inputs = await (options.loadInputs ?? defaultLoadInputs)(options.projectId, now);
+    const inputs = await (options.loadInputs ?? loadSituationInputs)(options.projectId, now);
     const text = capText(summarizeSituation(inputs), options.budgetChars ?? SITUATION_BUDGET_CLOUD);
     cache = { at: Date.now(), projectId, text };
     return text;
