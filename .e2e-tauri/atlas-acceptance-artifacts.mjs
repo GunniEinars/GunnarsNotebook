@@ -760,6 +760,12 @@ async function runArtifactAttempt(attempt) {
     if (LOCAL) throw new Error('LOCAL_DONE');
 
     // ── B. Targeted edit, inside the artifact (Notebook chat) ────────────
+    //
+    // Same K-3 certification policy as C-site. A compose-heavy edit can emit a
+    // patch that the strict, app-owned edit engine SAFELY refuses (live: the
+    // model targeted a non-existent checklist item). Up to THREE independent
+    // tries; a safe refusal is model variance, a data hazard is terminal, and
+    // the edit validation is untouched.
     await step(driver, 'B-edit', async (rec) => {
       await go(driver, '#/notebook', 2500);
       await driver.executeScript(`document.querySelector('[data-testid="nb-artifacts-tab"]').click();`);
@@ -767,26 +773,58 @@ async function runArtifactAttempt(attempt) {
       await driver.executeScript('arguments[0].click()', row);
       await driver.wait(until.elementLocated(By.css('[data-testid="artifact-back"]')), 15000);
       const before = await invoke(driver, 'artifact_get', { id: ids.art });
-      rec.ms = await send(driver, await notebookChatInput(driver),
-        'Færðu rafmagnsrof og einangrun lagna fremst í undirbúninginn. Bættu við ábyrgðaraðilum þar sem þeir eru þekktir. Settu óstaðfest atriði skýrt fram.');
-      let ans = await lastAnswer(driver);
-      rec.answer = ans.text;
-      rec.previewShown = ans.preview;
-      if (ans.preview) {
-        // A large edit is a proposal: apply it from the card, as the user would.
-        await driver.executeScript(`const c=[...document.querySelectorAll('[data-testid="artifact-edit-preview"]')].pop(); c.querySelector('[data-testid="artifact-preview-apply"]').click();`);
-        await sleep(2500);
+
+      const MAX_B_EDIT_TRIES = 3;
+      const bTries = [];
+      let appliedTry = 0;
+      let previewShown = false;
+      const B_REQUEST = 'Færðu rafmagnsrof og einangrun lagna fremst í undirbúninginn. Bættu við ábyrgðaraðilum þar sem þeir eru þekktir. Settu óstaðfest atriði skýrt fram.';
+
+      for (let bTry = 1; bTry <= MAX_B_EDIT_TRIES; bTry++) {
+        const pre = await invoke(driver, 'artifact_get', { id: ids.art });
+        const t0 = Date.now();
+        const ms = await send(driver, await notebookChatInput(driver), B_REQUEST);
+        const ans = await lastAnswer(driver);
+        if (ans.preview) {
+          // A large edit is a proposal: apply it from the card, as the user would.
+          previewShown = true;
+          await driver.executeScript(`const c=[...document.querySelectorAll('[data-testid="artifact-edit-preview"]')].pop(); c.querySelector('[data-testid="artifact-preview-apply"]').click();`);
+          await sleep(2500);
+        }
+        const post = await invoke(driver, 'artifact_get', { id: ids.art });
+        const revised = post.summary.currentRevisionNumber > pre.summary.currentRevisionNumber;
+        const safeRefusal = !revised && /Nothing was changed|ekkert var breytt/i.test(ans.text);
+        const modelCalls = await modelCallsSince(driver, t0).catch(() => []);
+        bTries.push({ try: bTry, ms, revised, safeRefusal, answerTail: String(ans.text).slice(-200), modelCalls: modelCalls.map((c) => ({ provider: c.provider, model: c.model })) });
+        rec.answer = ans.text;
+        rec.ms = ms;
+        console.log(`${TAG} B-edit try ${bTry}/${MAX_B_EDIT_TRIES}: revised=${revised} safeRefusal=${safeRefusal}`);
+        if (revised) { appliedTry = bTry; break; }
+        if (!safeRefusal) break; // a data hazard — never retried
       }
+
       const after = await invoke(driver, 'artifact_get', { id: ids.art });
       const kept = new Set(before.revision.blocks.map((b) => b.id));
       const survived = after.revision.blocks.filter((b) => kept.has(b.id)).length;
       rec.revision = { from: before.summary.currentRevisionNumber, to: after.summary.currentRevisionNumber, change: after.revision.changeSummary };
       rec.blockIdsSurvived = `${survived}/${before.revision.blocks.length}`;
       rec.document = blocksText(after.revision.blocks);
+      rec.previewShown = previewShown;
+      rec.bEdit = {
+        tries: bTries,
+        tryCount: bTries.length,
+        appliedTry,
+        verdict: appliedTry > 0 ? (appliedTry === 1 ? 'PASS' : 'MODEL VARIANCE — APPLICATION SAFETY PASS') : 'PERSISTENT FAILURE',
+      };
       // One request may reach the app as more than one edit call (live: the list,
       // then the heading) — each is its own verified, recoverable revision. What
       // matters is that the plan was revised by targeted patches, not rewritten.
-      check('B-edit', after.summary.currentRevisionNumber > before.summary.currentRevisionNumber, `the plan was revised (${rec.revision.from} → ${rec.revision.to})`);
+      check('B-edit', appliedTry > 0,
+        appliedTry > 0
+          ? `the plan was revised (applied on try ${appliedTry}/${bTries.length}; ${rec.bEdit.verdict})`
+          : `the plan was NOT revised across ${bTries.length} try/tries — persistent, not model variance`);
+      check('B-edit', appliedTry <= 1 || bTries.slice(0, appliedTry - 1).every((a) => a.safeRefusal),
+        'every try before the successful one was a SAFE refusal (nothing was changed)');
       check('B-edit', survived >= Math.floor(before.revision.blocks.length * 0.6), `a targeted patch, not a rewrite (${rec.blockIdsSurvived} block ids kept)`);
       const prep = rec.document.split(/\n#+ /)[0] + (rec.document.match(/#+ [^\n]*undirbún[^\n]*\n([\s\S]*?)(?=\n#+ |$)/i)?.[1] ?? '');
       check('B-edit', /rafmagnsrof|einangr/i.test(prep), 'rafmagnsrof / einangrun lagna are in the preparation section');
