@@ -1,5 +1,9 @@
 # GunnarsNotebook - Current State Analysis
 
+> **HISTORICAL / SUPERSEDED (2026-02-19).** This is a pre-Atlas snapshot (Ollama-era). It does
+> **not** describe the current runtime and is not maintained. For how Atlas works now see
+> [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md). Kept for history.
+
 **Analysis Date:** 2026-02-19
 **Analyst:** AI Assistant (following MINIMAX.md guidelines)
 

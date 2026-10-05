@@ -1,5 +1,12 @@
 # ATLAS RUNTIME — AS-IS AUDIT (Stage A)
 
+> **HISTORICAL — FROZEN STAGE-A AUDIT (baseline v3.79.9).** This records the as-is state the
+> Stage-A programme audited; it is not the current runtime description. For current state see
+> [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md); for the frozen Stage-6
+> specification see
+> [`ATLAS_RUNTIME_STAGE6_TARGET_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_TARGET_ARCHITECTURE.md).
+> Kept for history.
+
 **Programme:** Post-v3.79.9 Atlas naturalness / persistence / multimodal architecture programme
 **Stage:** A — audit only. **No production code was changed.**
 **Audited commit:** `8f93b78` (`fix: restore native vision for notebook images`)

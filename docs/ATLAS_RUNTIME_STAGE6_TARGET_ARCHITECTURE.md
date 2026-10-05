@@ -2,6 +2,14 @@
 # MEMORY & CONTEXT CONSOLIDATION
 ## Canonical Target Architecture (Normative Implementation Specification)
 
+> **RELEASED-STATE COMPANION — this document stays FROZEN and is not rewritten.**
+> [`ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md)
+> records what **actually shipped** in **v3.79.19** (certified runtime
+> `af7a08029c801a51d5db469c9b8ef2c0ac7947d4`) and marks each item as TARGET vs RELEASED vs
+> ADJUDICATED. Read this file for the frozen specification and the companion for the released
+> implementation. Practical overview:
+> [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md).
+
 - **Status:** FROZEN — normative. Supersedes all exploratory Stage-6 audit/review outputs.
 - **Baseline frozen runtime:** **v3.79.18**
 - **Certified runtime commit:** `6cce9c4756ce96f7002efc2c150f70d21680b6fa`

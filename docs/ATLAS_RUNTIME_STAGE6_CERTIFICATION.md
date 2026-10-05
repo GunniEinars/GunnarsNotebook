@@ -1,5 +1,14 @@
 # ATLAS RUNTIME STAGE 6 — PHASE 8 CERTIFICATION (v3.79.19 RELEASE CANDIDATE)
 
+> ⚠️ **THIS FILE NOW ENDS WITH THE FINAL RELEASED STATE — see §18.**
+> **FINAL OUTCOME: v3.79.19 was RELEASED AND FROZEN (STAGE 6 CLOSED).**
+> Sections §0–§17 below are the **historical, per-candidate** certification records and are
+> preserved **verbatim**. Their "DO NOT TAG" markers describe the state at the time each
+> candidate was run and are **not** the current release status. The authoritative final
+> status is §18, plus
+> [`ATLAS_RUNTIME_STAGE6_FREEZE_RECORD.md`](ATLAS_RUNTIME_STAGE6_FREEZE_RECORD.md) and
+> [`ATLAS_3.79.19_KIMI_K2.6_FINAL_RELEASE_REVIEW.md`](ATLAS_3.79.19_KIMI_K2.6_FINAL_RELEASE_REVIEW.md).
+
 > Certification performed: 2026-10-05
 >
 > **STATUS: CERTIFICATION FAILED — DO NOT TAG — AWAITING INDEPENDENT KIMI RELEASE REVIEW**
@@ -832,3 +841,89 @@ C-site, backup/restore, and an unchanged production DB. The single new observati
 confined to the alternate provider route and is provider-dependent; it is recorded for the
 independent review rather than downgraded. **No tag was created** — the final independent Kimi
 review follows.
+
+---
+
+# 18. FINAL RELEASED STATUS — v3.79.19 (RELEASED AND FROZEN)
+
+> **STATUS: RELEASED AND FROZEN — STAGE 6 CLOSED.**
+>
+> The independent final release review (Kimi K2.6) returned
+> **STAGE 6 v3.79.19 FINAL RELEASE REVIEW PASSED WITH NON-BLOCKING FINDINGS — APPROVED TO TAG**
+> ([record](ATLAS_3.79.19_KIMI_K2.6_FINAL_RELEASE_REVIEW.md)). The immutable annotated tag
+> `v3.79.19` was then created **pointing explicitly at the certified runtime commit** (not the
+> docs commit) and pushed. Sections §0–§17 above are preserved unchanged as the failed-candidate
+> and recertification history.
+
+## 18.1 Release identity
+
+| Item | Value |
+|---|---|
+| Release | **Atlas Runtime Stage 6 — v3.79.19** |
+| Certified runtime SHA | `af7a08029c801a51d5db469c9b8ef2c0ac7947d4` |
+| Certification docs SHA | `ac90e1b` |
+| Tag name | `v3.79.19` |
+| Tag object SHA | `a4f6805a8f91061f2cb16c20dca2197eb4ad2e06` |
+| Tag peeled target | `af7a08029c801a51d5db469c9b8ef2c0ac7947d4` |
+| Binary SHA-256 | `960EC59441751EFEF68F7E0A780F4B424725DE95A6139F7E0E7F6913F624BBAF` |
+| Installer SHA-256 | `E4C59F28C71FD33F6E0421C0EFA66C5861F9625F47238888914D73318AACDB76` |
+| Production DB hash | `2D85888D218A5F07937C4F18103D692E8F0AB6D8B72787A7801E9CC7FD85A5E1` |
+| Configured live provider | Gemini Direct |
+| Configured model | `gemini-3.1-flash-lite` |
+| Version surfaces | `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` = `3.79.19` |
+
+## 18.2 Final release gates
+
+| Gate | Result |
+|---|---|
+| Stage-6 deterministic | 444/444 |
+| Pre-existing deterministic | 4,925 passed / 8 skipped |
+| Artifact reliability | 518/518 |
+| Rust | 293 passed / 0 failed / 10 ignored |
+| Native WebView2 smoke | 54/54 |
+| Native atlas-e2e | 255/255 |
+| Live compat matrix (configured route) | 25/25 |
+| Live Stage-6 journey (configured route) | 47/47 |
+| Backup / restore drills (scratch copy) | 4/4 |
+| Production DB | unchanged |
+| Local live smoke | PASS |
+
+## 18.3 Failed candidate history — PRESERVED
+
+All prior candidates remain recorded as FAILED and their artifact hashes are never reused:
+
+| Candidate | Runtime | Binary SHA-256 | Installer SHA-256 | Status |
+|---|---|---|---|---|
+| #1 | `0efe294eea180e35f25cfba39359be5386178904` | `FF1D32765AF88C9F84E2FBC03EEDE7E5D66B46B39361DBC8BC8C029568FB33BF` | `395BBFA1F698E66782619AEBB056B87EB5B3087502D3099E14EF8C466B59EC83` | **FAILED** (§0–§15) |
+| #2 (re-baselined, same runtime) | `0efe294eea180e35f25cfba39359be5386178904` | `C422F77163E71F8051DCA66426DDB00FE4F6DB4F162EC4E52C1314AE965CD8E1` | `C78BC43368705FDFF9720E856B3ACCF14B4BDF59BFE5F9840EAC149C80C29918` | **FAILED** (§16) |
+| #3 | `af7a08029c801a51d5db469c9b8ef2c0ac7947d4` | `960EC59441751EFEF68F7E0A780F4B424725DE95A6139F7E0E7F6913F624BBAF` | `E4C59F28C71FD33F6E0421C0EFA66C5861F9625F47238888914D73318AACDB76` | **CERTIFIED** (§17, §18) |
+
+Nothing above is deleted or relabelled.
+
+## 18.4 Carry-forward
+
+- **MF-1 — NOT FIXED.** On the alternate OpenRouter/fallback route, an ambiguous project-less
+  artifact request can cause the model to `list_projects`, choose a real canonical project,
+  explicitly name it, and create the artifact there. Current behaviour is canonical/lifecycle-safe
+  and was accepted for v3.79.19. Preferred future policy: such a write should require a
+  user-specified project, an active project, or explicit user confirmation after project
+  resolution. **MF-1 must not be described as fixed in v3.79.19.**
+- MF-3 / MF-4 / MF-5 and K-5: informational minors, carried forward unchanged.
+
+## 18.5 Freeze record
+
+The authoritative closure record is
+[`ATLAS_RUNTIME_STAGE6_FREEZE_RECORD.md`](ATLAS_RUNTIME_STAGE6_FREEZE_RECORD.md).
+
+```
+STAGE 6 v3.79.19 RELEASED AND FROZEN — STAGE 6 CLOSED
+```
+
+## 18.6 Navigate
+
+[Current state](ATLAS_RUNTIME_CURRENT_STATE.md) ·
+[Released architecture](ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md) ·
+[Frozen target](ATLAS_RUNTIME_STAGE6_TARGET_ARCHITECTURE.md) ·
+[Final review](ATLAS_3.79.19_KIMI_K2.6_FINAL_RELEASE_REVIEW.md) ·
+[Freeze record](ATLAS_RUNTIME_STAGE6_FREEZE_RECORD.md) ·
+[Release process](ATLAS_RELEASE_PROCESS.md)

@@ -1,5 +1,10 @@
 # Build Status — Gunnars Notebook
 
+> **SUPERSEDED AS CURRENT STATUS (3.70.1).** This is a historical build changelog and lags the
+> code. The current release is **Atlas Runtime Stage 6 v3.79.19** (certified runtime
+> `af7a0802`, tag `v3.79.19`) — see
+> [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md).
+
 **Build Date:** 2026-09-26
 **Version:** 3.70.1
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)

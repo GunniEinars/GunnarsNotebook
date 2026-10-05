@@ -1,6 +1,13 @@
 # ATLAS RUNTIME — TARGET ARCHITECTURE & IMPLEMENTATION PLAN (Stage A, Phases 21–22)
 
 **Companion to:** `docs/ATLAS_RUNTIME_AS_IS_AUDIT.md`
+> **HISTORICAL — FROZEN STAGE-A PLAN (baseline v3.79.9).** This is the Stage-A plan; it is not the
+> current runtime description. For current state see
+> [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md); for the frozen Stage-6
+> specification see
+> [`ATLAS_RUNTIME_STAGE6_TARGET_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_TARGET_ARCHITECTURE.md).
+> Kept for history.
+
 **Status:** plan only. **No production code is proposed to change in Stage A.**
 **Audited baseline:** v3.79.9, commit `8f93b78` (tree clean).
 

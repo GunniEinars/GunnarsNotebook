@@ -393,3 +393,68 @@ payload and every deterministic step that acted on it. It is **off by default**
 (`__GN_ARTIFACT_DIAG__`), writes no disk or DB state, holds no secrets, and is enabled
 only by the acceptance harness. Production behaviour is byte-for-byte unchanged when the
 flag is absent. It is an acceptance/debug facility, not a user-facing logging feature.
+
+---
+
+## 9. AS CERTIFIED (3.79.19)
+
+> Runtime `af7a08029c801a51d5db469c9b8ef2c0ac7947d4`, tag `v3.79.19`. This section records the
+> **released** artifact-edit contract, including the R-2 fix. It extends §8 (AS CERTIFIED
+> 3.79.6); it does not replace it.
+
+### 9.1 Identity is canonical; a patch is refused whole
+
+- **Strict canonical block/item ids.** Every targeted operation names blocks by id; list edits
+  name both `blockId` and `itemId`.
+- **Whole-patch atomic refusal.** A patch that names a missing block or item is refused **as a
+  whole** — there is no partial application and no silent drop of the bad operation.
+- **No fuzzy / nearest-id repair, no fabricated placeholder ids.** The engine never guesses a
+  nearby id and never invents a placeholder (`itm_new_1`, a fabricated `blk_…`) to make a patch
+  apply. A model-authored invalid patch is a safe refusal ending
+  `Nothing was changed.`
+
+### 9.2 `update_list_item` (released, R-2)
+
+Before R-2 the only way to change one list item was to replace the whole block, which the model
+handled poorly. `update_list_item` now edits a single item:
+
+| Field | Required | Meaning |
+|---|---|---|
+| `blockId` | yes | the list block being edited |
+| `itemId` | yes | the item within that block |
+| `text` | yes | the new item text |
+
+- **Supported block types: `bullet_list`, `numbered_list` only.** Any other block type is
+  refused.
+- **`ListItem` currently contains `id` and `text` only.** It does **not** carry `owner` or
+  `dueDate` — those belong to checklist semantics and are deliberately not part of
+  `update_list_item`.
+
+### 9.3 `update_checklist_item` (documented separately)
+
+Checklist item semantics are distinct from list-item semantics and are edited with
+`update_checklist_item`. Checklist items are the ones that carry completion state (and, where a
+checklist block defines them, ownership/dates). Do not conflate the two: `update_list_item`
+edits list text; `update_checklist_item` edits a checklist entry (including its checked state).
+
+### 9.4 Repair may normalize shape, never identity
+
+Repair may normalize a **deterministic structural shape** so a model's variant can be read
+(§8.4, §8.5). It may **not**:
+
+- invent or retarget a canonical id — every id an operation uses to **select** existing content
+  must be one the model's own structure named (`retargetedIds`);
+- change meaning — the result must pass the **order-sensitive** content fingerprint (§8.6); a
+  comparison that exceeds its bounds is itself a refusal (`walkExceedsBounds`);
+- re-aim a repaired patch at a different paragraph, checklist item or linked record.
+
+An insertion **anchor** is exempt from the retargeting rule: it removes nothing, and the reader
+supplies a default when the model gives none.
+
+### 9.5 Authority unchanged
+
+Artifact edits remain ordinary `toolExecutor` writes: the write-envelope authority, the sandbox,
+the review-turn veto and the project lifecycle gate (Frozen/Closed/unreadable) all apply. A
+canonical register write is never implied by a document-scope edit. See
+[`ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md)
+§19 (R-1) and §20 (R-2).

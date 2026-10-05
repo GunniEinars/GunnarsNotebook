@@ -90,16 +90,23 @@ npm run build:tauri
 
 ## Where to start (Atlas)
 
-Atlas is the assistant, and its architecture is **closed and frozen** at *Atlas Agentic Foundation
-v1* (app `3.58.5`, certified 2026-09-21). Read in this order:
+Atlas is the assistant. The current released runtime is **Atlas Runtime Stage 6 — v3.79.19**
+(certified runtime `af7a0802`, tag `v3.79.19`); Stage 6 is **closed and frozen**. Read in this
+order:
 
-1. [`ATLAS_FOUNDATION_V1.md`](ATLAS_FOUNDATION_V1.md) — one page: what is certified, the model and
-   provider configuration, and the safety invariants.
-2. [`CLAUDE.md`](CLAUDE.md) §0 — the invariants a change must not accidentally undo.
-3. [`ATLAS_EVOLUTION_PLAN.md`](ATLAS_EVOLUTION_PLAN.md) — delivery history (closed).
-4. [`POST_READY_BACKLOG.md`](POST_READY_BACKLOG.md) — the only live backlog.
+1. [`docs/ATLAS_RUNTIME_CURRENT_STATE.md`](docs/ATLAS_RUNTIME_CURRENT_STATE.md) — how Atlas works
+   right now: architecture, memory, context, project isolation, write safety, local/cloud.
+2. [`docs/ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](docs/ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md)
+   — the released Stage-6 architecture (v3.79.19), TARGET vs RELEASED.
+3. [`docs/ATLAS_RELEASE_PROCESS.md`](docs/ATLAS_RELEASE_PROCESS.md) — how a stage is built,
+   independently reviewed, certified and frozen (reuse for Stage 7+).
+4. [`CLAUDE.md`](CLAUDE.md) §0 — the invariants a change must not accidentally undo.
+5. [`ATLAS_FOUNDATION_V1.md`](ATLAS_FOUNDATION_V1.md) — the certified foundation (app `3.58.5`).
+6. [`POST_READY_BACKLOG.md`](POST_READY_BACKLOG.md) — the live backlog.
 
-The next phase is **PM workflow / product work**, not architecture.
+The current release carries one non-blocking carry-forward: **MF-1** — project-less artifact
+authority hardening on the alternate provider route (see the current-state doc §12). The next
+step is **Stage 7 or a separately approved maintenance patch**, not further Stage-6 work.
 
 ## Project Structure
 
