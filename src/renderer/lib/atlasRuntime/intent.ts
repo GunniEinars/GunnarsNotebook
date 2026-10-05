@@ -433,7 +433,14 @@ const WRITE_PATTERNS: RegExp[] = [
   // breyta merkingu." is an EDIT, but it carried no write verb the classifier
   // knew: the only change word ("breyta") is the negated qualifier, so the turn
   // read as no-write and routed to `answer_in_chat`.
-  /(?<!\p{L})styt\p{L}*/iu,
+  //
+  // The edit forms — imperative/infinitive/past/participle (styttu, stytta,
+  // stytti, stytt, styttum, styttir) — never continue with `-r`; the comparative
+  // of `stuttur` is exactly the `styttr-` family (styttri, styttra). Excluding
+  // that one surface prefix keeps every edit form while a descriptive
+  // "Inngangurinn er styttri." stays a non-write statement — settled on the
+  // morphology, not on a phrase list that one new sentence would defeat.
+  /(?<!\p{L})styt(?!t?r)\p{L}*/iu,
   /\bshorten(?:s|ed|ing)?\b/i,
 ];
 

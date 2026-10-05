@@ -90,7 +90,11 @@ describe('R-2: update_list_item changes ONE item of a bullet/numbered list', () 
 
 describe('R-2: an unusable update_list_item refuses the WHOLE patch', () => {
   it('an unknown block id is refused, and a preceding valid op does not apply', () => {
-    const res = applyArtifactPatch(doc(), {
+    // The caller-owned input: a refused patch must leave it byte-for-byte as it
+    // was — op 1 applied only to the app's internal clone, never to this object.
+    const input = doc();
+    const snapshot = JSON.parse(JSON.stringify(input)) as ArtifactDocument;
+    const res = applyArtifactPatch(input, {
       ops: [
         { op: 'update_list_item', blockId: 'b1', itemId: 'bi1', text: 'changed' },
         { op: 'update_list_item', blockId: 'nope', itemId: 'bi1', text: 'x' },
@@ -100,6 +104,24 @@ describe('R-2: an unusable update_list_item refuses the WHOLE patch', () => {
     if (res.ok) return;
     expect(res.error).toMatch(/No list with id "nope"/);
     expect(res.error).toContain('Nothing was changed.');
+    // Atomicity AND immutability: a whole-patch refusal escapes NO mutation into
+    // the caller's document — neither the valid op 1 nor the invalid op 2.
+    expect(input).toEqual(snapshot);
+    expect(input.blocks.find((b) => b.id === 'b1')).toEqual(snapshot.blocks.find((b) => b.id === 'b1'));
+  });
+
+  it('a fabricated item id refuses the patch and does not mutate the input', () => {
+    const input = doc();
+    const snapshot = JSON.parse(JSON.stringify(input)) as ArtifactDocument;
+    const res = applyArtifactPatch(input, {
+      ops: [
+        { op: 'update_list_item', blockId: 'b1', itemId: 'bi2', text: 'valid change' },
+        { op: 'update_list_item', blockId: 'b1', itemId: 'itm_new_1', text: 'x' },
+      ],
+    });
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(input).toEqual(snapshot);
   });
 
   it('a fabricated / placeholder item id is refused — no nearest-id repair', () => {
@@ -217,6 +239,39 @@ describe('R-3: "styttu"/"shorten" is an EDIT, not an answer', () => {
     expect(classifyTurn(message).verb).toBe('write');
     expect(routeCapability(message, classifyTurn(message), {}).target).toBe('edit_artifact');
   });
+
+  it('bare English "Shorten the introduction." routes to edit_artifact', () => {
+    const message = 'Shorten the introduction.';
+    expect(classifyTurn(message).verb).toBe('write');
+    expect(routeCapability(message, classifyTurn(message), {}).target).toBe('edit_artifact');
+  });
+
+  it('"Ég vil stytta innganginn." is an edit intent (desire, not a description)', () => {
+    const message = 'Ég vil stytta innganginn.';
+    expect(classifyTurn(message).verb).toBe('write');
+    expect(route(message).target).toBe('edit_artifact');
+    expect(routeCapability(message, classifyTurn(message), {}).target).toBe('edit_artifact');
+  });
+
+  it('a descriptive comparative is NOT an edit, even with the document open', () => {
+    for (const message of ['Inngangurinn er styttri.', 'Styttri útgáfa er betri.']) {
+      const intent = classifyTurn(message);
+      // The comparative of `stuttur` is a description, not an instruction.
+      expect(intent.verb, message).not.toBe('write');
+      expect(route(message).target, message).not.toBe('edit_artifact');
+      expect(routeCapability(message, intent, {}).target, message).not.toBe('edit_artifact');
+      expect(route(message).target, message).toBe('answer_in_chat');
+    }
+  });
+
+  it('the negated "Ekki styttu innganginn." is a no-write, non-edit turn', () => {
+    const message = 'Ekki styttu innganginn.';
+    const intent = classifyTurn(message);
+    expect(intent.noWrite).toBe(true);
+    expect(intent.verb).not.toBe('write');
+    expect(route(message).target).not.toBe('edit_artifact');
+    expect(routeCapability(message, intent, {}).target).not.toBe('edit_artifact');
+  });
 });
 
 // ── R-3: the claim taxonomy + honesty layer ─────────────────────────────────
@@ -251,6 +306,39 @@ describe('R-3: an unbacked "Ég hef stytt …" is caught; the comparative is not
     });
     expect(verdict.fabricated).toBe(false);
     expect(verdict.claims).toEqual([]);
+  });
+});
+
+// ── R-3: suggestion / future / comparative text is not a completed claim ─────
+//
+// Stage-6 cleanup, pinned against the Phase-8 review's probe: only the
+// imperative/infinitive/past/participle SHORTEN forms are an edit. A comparative
+// ("styttri útgáfa er betri"), a suggestion ("við ættum að stytta …") and a
+// future intention ("ég mun stytta …") are NOT completed-execution claims, so a
+// truthful answer that only describes, proposes or defers must not be corrected.
+
+describe('R-3: suggestion / future / comparative text raises no completed change claim', () => {
+  const NON_CLAIMS = ['styttri útgáfa er betri', 'við ættum að stytta innganginn', 'ég mun stytta innganginn'];
+
+  for (const modelText of NON_CLAIMS) {
+    it(`"${modelText}" is not a change claim`, () => {
+      expect(detectChangeClaims(modelText)).toEqual([]);
+      const message = 'Styttu innganginn.';
+      const verdict = checkTurnClaim({
+        intent: classifyTurn(message),
+        userMessage: message,
+        modelText,
+        appliedTools: [],
+        executedTools: [],
+      });
+      expect(verdict.fabricated).toBe(false);
+      expect(verdict.claims).toEqual([]);
+    });
+  }
+
+  it('still detects the completed claims it must never lose', () => {
+    expect(detectChangeClaims('Ég hef stytt innganginn.').map((c) => c.action)).toContain('updated');
+    expect(detectChangeClaims('Ég stytti innganginn.').map((c) => c.action)).toContain('updated');
   });
 });
 

@@ -326,9 +326,14 @@ const EDIT_WORK_PRODUCT_PATTERNS: RegExp[] = [
   // carried no edit verb at all, so the turn routed to `answer_in_chat` with no
   // document op and no block ids, and the model then narrated a change that
   // never happened. The stem matches the Icelandic imperative and its inflections
-  // (styttu/stytt/stytti/styttum); the comparative "styttri" is a separate word
-  // handled by the claim layer, which must not read it as an executed change.
-  /(?<!\p{L})styt\p{L}*/iu,
+  // (styttu/stytt/stytti/styttum) and the past/participle edit forms.
+  //
+  // The comparative of `stuttur` is the `styttr-` family (styttri/styttra): the
+  // edit forms never continue with `-r`, so this one surface exclusion keeps
+  // every edit while a descriptive "Inngangurinn er styttri." (with a document
+  // open) no longer routes to `edit_artifact`. The claim layer still owns the
+  // completed-action grammar and is untouched here.
+  /(?<!\p{L})styt(?!t?r)\p{L}*/iu,
   /\bshorten(?:s|ed|ing)?\b/i,
 ];
 

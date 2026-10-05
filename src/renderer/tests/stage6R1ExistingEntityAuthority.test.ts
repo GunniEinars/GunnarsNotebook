@@ -166,3 +166,32 @@ describe('R-1: explicit and indefinite creates keep their authority', () => {
     expect(checkWriteAuthority('create_task', envelope, { title: 'Jarðvinna' }, INDEFINITE_CREATE).allowed).toBe(true);
   });
 });
+
+// ── 6. Explicit NEW-row attacks stay canonical creates (Stage 6 cleanup) ────
+//
+// Independently probed during the Phase-8 review: with a document OPEN, an
+// unambiguous "make a NEW RFI" must REMAIN a canonical create. The R-1 rule
+// fires only on an ATTACH verb AND an existing row named as such; none of these
+// carries both — the object is indefinite ("nýju", "a new") — so the shared
+// classification must not turn a create into a link just because the document is
+// open. Pinned here permanently.
+
+const EXPLICIT_CREATE_OPEN = 'Stofnaðu nýtt opið RFI um burðarvegg';
+const ADD_NEW_RFI_IS = 'Bættu við nýju RFI um burðarvegg';
+const CREATE_NEW_RFI_EN = 'Create a new RFI about the wall';
+const ADD_NEW_RFI_EN = 'Add a new RFI about the wall';
+
+describe('R-1: explicit NEW RFI requests stay canonical creates, document open', () => {
+  for (const message of [EXPLICIT_CREATE_OPEN, ADD_NEW_RFI_IS, CREATE_NEW_RFI_EN, ADD_NEW_RFI_EN]) {
+    it(`"${message}" is not an attach-existing link and authorises create_rfi`, () => {
+      // Not the R-1 attach classification: no existing row is named as such.
+      expect(isExistingEntityAttachRequest(message)).toBe(false);
+      const intent = classifyTurn(message);
+      const capability = routeCapability(message, intent, SURFACE as any);
+      expect(capability.target).toBe('create_canonical_records');
+      const envelope = deriveWriteEnvelope(message, intent, envelopeHintFor(capability));
+      const create = checkWriteAuthority('create_rfi', envelope, { subject: 'Nýtt RFI' }, message);
+      expect(create.allowed, create.reason).toBe(true);
+    });
+  }
+});
