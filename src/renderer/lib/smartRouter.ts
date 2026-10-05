@@ -385,39 +385,100 @@ export function checkDirectTool(
 // ============================================================================
 
 /**
- * Check if user is confirming a previously proposed action.
- * Returns true for affirmative phrases like "yes", "go ahead", "do it".
+ * Normalise a confirmation/rejection candidate once, so the two predicates
+ * below cannot drift in how they read the same user turn. Lowercases, collapses
+ * whitespace, converts a curly apostrophe, and strips a trailing run of
+ * sentence punctuation. Deliberately does NOT strip embedded punctuation: a
+ * comma is what separates "já, en ekki eyða því" from a bare "já".
  */
-export function checkConfirmation(input: string): boolean {
-  const clean = cleanConversationalPrefix(extractInterfaceContext(input).cleanInput)
+function normaliseConfirmationInput(input: string): string {
+  return cleanConversationalPrefix(extractInterfaceContext(input ?? '').cleanInput)
     .toLowerCase()
+    .replace(/[’‘`]/g, "'")
+    .replace(/\s+/g, ' ')
+    .replace(/[.!?,;:]+$/, '')
     .trim();
-
-  const confirmPatterns = [
-    /^(yes|yeah|yep|yup|sure|ok|okay)(\s|$|[.!])/,
-    /^(go ahead|do it|proceed|confirm|approved|execute|run it)(\s|$|[.!])/,
-    /^(sounds good|that works|let's do it|let's go|do that)(\s|$|[.!])/,
-    /^(please proceed|yes please|yes do it|go for it)(\s|$|[.!])/,
-  ];
-
-  return confirmPatterns.some((p) => p.test(clean));
 }
 
 /**
+ * A yes that carries a condition, a doubt or a prohibition is not an
+ * unconditional confirmation. This is the guard that makes the Icelandic form
+ * safe: "já, en ekki eyða því", "já kannski", "já ef …" all name a caveat, and a
+ * destructive action must never be taken on those. English gets the same guard
+ * — "yes, but do not delete it" was previously confirmed.
+ *
+ * Matched on whole words (`\b`), so "then"/"note"/"often" do not trip it.
+ */
+const CONDITIONAL_OR_NEGATED_YES = new RegExp(
+  String.raw`\b(en|ef|ekki|kannski|bíddu|nema|heldur|samt|þegar|seinna|síðar|hvort|but|if|unless|maybe|wait|except|however|instead|don't|do\s+not|not)\b`,
+  'i'
+);
+
+/**
+ * Deliberate, standalone affirmative confirmations.
+ *
+ * Icelandic is a first-class confirmation language here — "já" is how the user
+ * answers "á ég að eyða þessu?". The list is intentionally closed: an exact
+ * phrase match is what makes "já kannski" (rejected by the guard above) safe
+ * and prevents an unrelated sentence that merely starts with "já" from
+ * authorising a write.
+ */
+const CONFIRM_PATTERNS: RegExp[] = [
+  // English — the original vocabulary, now anchored end-to-end.
+  /^(yes|yeah|yep|yup|sure|ok|okay)$/,
+  /^(yes|yeah|yep|yup|ok|okay)\s+(please|thanks|takk)$/,
+  /^(yes\s+)?(please\s+)?(do\s+it|go\s+ahead|proceed|run\s+it|execute|go\s+for\s+it)$/,
+  /^(sounds\s+good|that\s+works|do\s+that|let's\s+(do\s+it|go))$/,
+  /^(confirm|confirmed|approved)$/,
+  /^(yes\s+)?please\s+proceed$/,
+  // Icelandic — deliberate standalone confirmations.
+  /^(já|ja|jájá)$/,
+  /^já\s+já$/,
+  /^já\s+takk$/,
+  /^já\s+gerðu\s+það$/,
+  /^(gerðu|gera)\s+það$/,
+  /^staðfest(i)?(\s+það)?$/,
+  /^já\s+staðfesti(\s+það)?$/,
+];
+
+/**
+ * Check if user is confirming a previously proposed action.
+ * Returns true for deliberate affirmative phrases like "yes", "já", "gerðu það".
+ */
+export function checkConfirmation(input: string): boolean {
+  const clean = normaliseConfirmationInput(input);
+  if (!clean) return false;
+  // A conditional/negated yes is never an unconditional confirmation.
+  if (CONDITIONAL_OR_NEGATED_YES.test(clean)) return false;
+  return CONFIRM_PATTERNS.some((p) => p.test(clean));
+}
+
+/**
+ * Cancellations, with Icelandic as a first-class language: the destructive
+ * gate in `agentController` reads this to cancel a pending proposal, and a PM
+ * typing "nei" or "hætta við" must be able to stop a delete as reliably as one
+ * typing "no".
+ */
+const REJECT_PATTERNS: RegExp[] = [
+  /^(no|nope|nah|cancel|stop|abort)(\s|$|[.!])/,
+  /^(no|nope|nah)\s+(thanks|thank\s+you|takk)/,
+  /^(don't|do\s+not|never\s*mind)(\s|$|[.!])/,
+  /^(not\s+now|skip\s+it|forget\s+it|don't\s+do\s+it|do\s+not\s+do\s+it|hold\s+off)(\s|$|[.!])/,
+  // Icelandic
+  /^(nei|neibb)(\s|$|[.!])/,
+  /^(ekki)(\s|$|[.!])/,
+  /^(hætta|hættu)(\s|$|[.!])/,
+  /^stopp(\s|$|[.!])/,
+];
+
+/**
  * Check if user is rejecting a previously proposed action.
- * Returns true for negative phrases like "no", "cancel", "nevermind".
+ * Returns true for negative phrases like "no", "nei", "cancel", "hætta við".
  */
 export function checkRejection(input: string): boolean {
-  const clean = cleanConversationalPrefix(extractInterfaceContext(input).cleanInput)
-    .toLowerCase()
-    .trim();
-
-  const rejectPatterns = [
-    /^(no|nope|nah|cancel|stop|don't|never\s*mind|abort)(\s|$|[.!])/,
-    /^(not now|skip it|forget it|don't do it|hold off)(\s|$|[.!])/,
-  ];
-
-  return rejectPatterns.some((p) => p.test(clean));
+  const clean = normaliseConfirmationInput(input);
+  if (!clean) return false;
+  return REJECT_PATTERNS.some((p) => p.test(clean));
 }
 
 // ============================================================================
