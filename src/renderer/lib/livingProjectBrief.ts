@@ -27,6 +27,7 @@ import { eventBus } from './eventBus';
 import { buildAtlasAgentPrompt } from './atlasPrompt';
 import { isOpenTask, isCompletedTask } from './taskStatus';
 import { formatDate } from './dateFormat';
+import type { SourceClass, EvidenceBasis, EvidenceEpistemic, Currentness } from './evidence/types';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -109,7 +110,70 @@ export interface ProjectBrief {
   completedActions: number;
 
   recentUpdates: Update[];
+
+  /**
+   * Phase 5 provenance metadata. `legacyPersisted` is true only for an object
+   * hydrated from a legacy `project_briefs` row. `narrativeProvenance` classifies
+   * `overview` / `currentStatus`; it is `null` for a fresh app-authored template
+   * (no model prose, no legacy row).
+   */
+  legacyPersisted?: boolean;
+  narrativeProvenance?: BriefNarrativeProvenance | null;
 }
+
+/**
+ * Stage 6 Phase 5 — provenance of the brief's narrative prose.
+ *
+ * A living brief is a PROJECTION, not a store. Its `overview` / `currentStatus`
+ * prose is model narrative or legacy persisted text, never canonical project
+ * truth. Canonical counts / phase / status derive at READ TIME from application
+ * state (registers, `projectStateManager`), never from this prose.
+ *
+ * `origin`:
+ *   • `generated`        — produced this session from a model call. Classification
+ *                          `model_narrative` / `model_interpretation` / `inferred`.
+ *   • `legacy_persisted`  — read back from a legacy `project_briefs` row. Author
+ *                          is unverifiable, so it fails CLOSED to `unknown`; it is
+ *                          never promoted to current/confirmed truth.
+ *
+ * Either way `manifestEligible` is FALSE: generated brief prose is not project
+ * evidence and cannot enter an Artifact source manifest.
+ */
+export interface BriefNarrativeProvenance {
+  origin: 'generated' | 'legacy_persisted';
+  sourceClass: SourceClass;
+  evidenceBasis: EvidenceBasis;
+  epistemic: EvidenceEpistemic;
+  currentness: Currentness;
+  modelGenerated: boolean;
+  manifestEligible: false;
+}
+
+export const GENERATED_BRIEF_NARRATIVE: BriefNarrativeProvenance = {
+  origin: 'generated',
+  sourceClass: 'model_narrative',
+  evidenceBasis: 'model_interpretation',
+  epistemic: 'inferred',
+  currentness: 'unknown',
+  modelGenerated: true,
+  manifestEligible: false,
+};
+
+/**
+ * A legacy `project_briefs` row cannot be proven either user-authored or
+ * model-generated, so its prose fails CLOSED to `unknown` (architecture §20/§26:
+ * "fail closed for legacy"). It is readable for historical compatibility and
+ * never authoritative.
+ */
+export const LEGACY_BRIEF_NARRATIVE: BriefNarrativeProvenance = {
+  origin: 'legacy_persisted',
+  sourceClass: 'unknown',
+  evidenceBasis: 'unknown',
+  epistemic: 'unknown',
+  currentness: 'unknown',
+  modelGenerated: false,
+  manifestEligible: false,
+};
 
 // ── Language-aware templates ──────────────────────────────────────────────────
 
@@ -138,6 +202,50 @@ function getStatusTemplate(lang: string): { initialStatus: string; initialOvervi
   }
 }
 
+// ── Read-time phase derivation ────────────────────────────────────────────────
+
+/**
+ * Pure, deterministic derivation of phase progress from canonical task tags
+ * (`phase:X`). No persistence, no model, no IPC — this is a PROJECTION computed
+ * at request time. Shared by `updatePhaseProgress` and by prompt/UI consumers so
+ * the rule has exactly one owner and cannot drift.
+ */
+export function derivePhaseProgressFromTasks(
+  tasks: Array<{ tags?: string[]; status: string }>
+): PhaseProgress[] {
+  const phaseTaskCounts = new Map<string, { total: number; completed: number }>();
+  for (const task of tasks) {
+    for (const tag of task.tags ?? []) {
+      if (tag.startsWith('phase:')) {
+        const phaseName = tag.replace('phase:', '');
+        const counts = phaseTaskCounts.get(phaseName) || { total: 0, completed: 0 };
+        counts.total++;
+        if (isCompletedTask(task) || task.status === 'completed') {
+          counts.completed++;
+        }
+        phaseTaskCounts.set(phaseName, counts);
+      }
+    }
+  }
+
+  const phases: PhaseProgress[] = [];
+  for (const [phaseName, counts] of phaseTaskCounts) {
+    const progressPercent = counts.total > 0 ? Math.round((counts.completed / counts.total) * 100) : 0;
+    const status: PhaseProgress['status'] =
+      progressPercent >= 100 ? 'complete' :
+      progressPercent > 0 ? 'in_progress' : 'not_started';
+    phases.push({
+      name: phaseName,
+      tagValue: phaseName,
+      status,
+      progressPercent,
+      taskCount: counts.total,
+      completedTaskCount: counts.completed,
+    });
+  }
+  return phases;
+}
+
 // ── Service Class ─────────────────────────────────────────────────────────────
 
 export class LivingProjectBrief {
@@ -145,7 +253,12 @@ export class LivingProjectBrief {
   private briefs: Map<string, ProjectBrief> = new Map();
 
   private constructor() {
-    this.loadFromStorage();
+    // Phase 5: NO hydration from localStorage. The previous hydration step read
+    // the persisted localStorage brief map into the in-memory `briefs` map, so a
+    // persisted generated brief survived restarts and presented stale prose and
+    // counts as current project state. The brief is now a transient, on-demand
+    // projection built from canonical application state; legacy `project_briefs`
+    // rows stay readable via `loadBriefForProject()` only.
   }
 
   static getInstance(): LivingProjectBrief {
@@ -190,10 +303,13 @@ export class LivingProjectBrief {
         type: 'milestone',
         summary: lang === 'is' ? 'Verkefni stofnað' : 'Project created',
       }],
+      legacyPersisted: false,
+      // App-authored template copy — no model prose and no legacy row, so there
+      // is nothing narrative to classify.
+      narrativeProvenance: null,
     };
 
     this.briefs.set(projectId, brief);
-    this.saveToStorage();
     eventBus.emit('brief:updated', { projectId });
 
     return brief;
@@ -250,6 +366,9 @@ export class LivingProjectBrief {
     const updatedContent = await this.generateBriefUpdate(brief, analysis);
     brief.overview = updatedContent.overview;
     brief.currentStatus = updatedContent.status;
+    // Phase 5: model-written prose is transient model narrative, never persisted.
+    brief.narrativeProvenance = GENERATED_BRIEF_NARRATIVE;
+    brief.legacyPersisted = false;
 
     if (analysis.decisions.length > 0) {
       brief.goals = this.extractGoals(analysis.decisions);
@@ -258,7 +377,6 @@ export class LivingProjectBrief {
     brief.lastUpdated = new Date().toISOString();
     brief.version++;
 
-    this.saveToStorage();
     eventBus.emit('brief:updated', { projectId });
 
     return brief;
@@ -332,7 +450,6 @@ export class LivingProjectBrief {
     brief.lastUpdated = new Date().toISOString();
     brief.version++;
 
-    this.saveToStorage();
     eventBus.emit('brief:updated', { projectId });
 
     return brief;
@@ -349,45 +466,18 @@ export class LivingProjectBrief {
     const brief = this.briefs.get(projectId);
     if (!brief) return null;
 
-    // Count tasks per phase
-    const phaseTaskCounts = new Map<string, { total: number; completed: number }>();
-
-    for (const task of tasks) {
-      for (const tag of task.tags) {
-        if (tag.startsWith('phase:')) {
-          const phaseName = tag.replace('phase:', '');
-          const existing = phaseTaskCounts.get(phaseName) || { total: 0, completed: 0 };
-          existing.total++;
-          if (isCompletedTask(task) || task.status === 'completed') {
-            existing.completed++;
-          }
-          phaseTaskCounts.set(phaseName, existing);
-        }
-      }
-    }
-
-    // Update phase progress in brief
-    for (const [phaseName, counts] of phaseTaskCounts) {
-      const existingPhase = brief.phases.find((p) => p.tagValue === phaseName);
-      const progressPercent = counts.total > 0 ? Math.round((counts.completed / counts.total) * 100) : 0;
-      const status: PhaseProgress['status'] =
-        progressPercent >= 100 ? 'complete' :
-        progressPercent > 0 ? 'in_progress' : 'not_started';
-
+    // Derive phase progress from canonical task tags (one shared rule), then
+    // merge into the projection: scaffold-only phases with no tagged tasks are
+    // preserved; tagged phases are updated or added.
+    for (const derived of derivePhaseProgressFromTasks(tasks)) {
+      const existingPhase = brief.phases.find((p) => p.tagValue === derived.tagValue);
       if (existingPhase) {
-        existingPhase.taskCount = counts.total;
-        existingPhase.completedTaskCount = counts.completed;
-        existingPhase.progressPercent = progressPercent;
-        existingPhase.status = status;
+        existingPhase.taskCount = derived.taskCount;
+        existingPhase.completedTaskCount = derived.completedTaskCount;
+        existingPhase.progressPercent = derived.progressPercent;
+        existingPhase.status = derived.status;
       } else {
-        brief.phases.push({
-          name: phaseName,
-          tagValue: phaseName,
-          status,
-          progressPercent,
-          taskCount: counts.total,
-          completedTaskCount: counts.completed,
-        });
+        brief.phases.push(derived);
       }
     }
 
@@ -404,7 +494,6 @@ export class LivingProjectBrief {
     }).length;
 
     brief.lastUpdated = new Date().toISOString();
-    this.saveToStorage();
     eventBus.emit('brief:updated', { projectId });
 
     return brief;
@@ -444,10 +533,11 @@ export class LivingProjectBrief {
       : `New decision: ${decisionText}${reason ? `\nReason: ${reason}` : ''}`;
 
     brief.overview = await this.generateContextUpdate(brief.overview, decisionContext);
+    brief.narrativeProvenance = GENERATED_BRIEF_NARRATIVE;
+    brief.legacyPersisted = false;
     brief.lastUpdated = new Date().toISOString();
     brief.version++;
 
-    this.saveToStorage();
     eventBus.emit('brief:updated', { projectId });
 
     return brief;
@@ -486,7 +576,6 @@ export class LivingProjectBrief {
     brief.lastUpdated = new Date().toISOString();
     brief.version++;
 
-    this.saveToStorage();
     return brief;
   }
 
@@ -516,7 +605,6 @@ export class LivingProjectBrief {
     brief.lastUpdated = new Date().toISOString();
     brief.version++;
 
-    this.saveToStorage();
     return brief;
   }
 
@@ -709,35 +797,56 @@ UPDATED OVERVIEW:`;
     return goals.slice(0, 5);
   }
 
-  private saveToStorage(): void {
-    try {
-      // Save to localStorage (fallback)
-      const data = Array.from(this.briefs.entries());
-      localStorage.setItem('gunnars_notebook_briefs', JSON.stringify(data));
-
-      // Also save each brief to SQLite for persistence
-      for (const [projectId, brief] of this.briefs) {
-        this.saveBriefToDb(projectId, brief).catch((err) =>
-          console.warn(`[LivingBrief] Failed to save brief to DB for ${projectId}:`, err)
-        );
-      }
-    } catch (error) {
-      console.error('[LivingBrief] Error saving to storage:', error);
-    }
+  /**
+   * Build a fresh, transient projection with no persistence and no legacy row.
+   * This is what makes the brief work for a project that has never had a
+   * `project_briefs` row (architecture §19: the current brief must not require
+   * a legacy row).
+   */
+  private createTransientBrief(projectId: string): ProjectBrief {
+    const project = getProject(projectId);
+    const lang = project
+      ? detectLanguage(project.name + ' ' + (project.description || ''))
+      : 'en';
+    const templates = getStatusTemplate(lang);
+    return {
+      projectId,
+      lastUpdated: new Date().toISOString(),
+      version: 1,
+      language: lang,
+      overview: `${templates.initialOverview}`,
+      goals: [],
+      currentStatus: templates.initialStatus,
+      phases: [],
+      keyStakeholders: [],
+      keyDecisions: [],
+      risks: [],
+      milestones: [],
+      nextDeadlines: [],
+      totalTasks: 0,
+      completedTasks: 0,
+      overdueTasks: 0,
+      totalMeetings: 0,
+      totalDecisions: 0,
+      totalActions: 0,
+      completedActions: 0,
+      recentUpdates: [],
+      legacyPersisted: false,
+      narrativeProvenance: null,
+    };
   }
 
-  private async saveBriefToDb(projectId: string, brief: ProjectBrief): Promise<void> {
-    try {
-      await tauriAdapter.invoke('project_brief_save', {
-        data: {
-          projectId,
-          briefData: JSON.stringify(brief),
-          language: brief.language || 'en',
-        },
-      });
-    } catch (error) {
-      console.debug(`[LivingBrief] DB save skipped for ${projectId}:`, error);
-    }
+  /**
+   * Mark a hydrated `project_briefs` row as legacy. Its prose is readable for
+   * historical compatibility but classified non-canonical and non-manifest, and
+   * its persisted counts are never treated as current truth.
+   */
+  private asLegacy(brief: ProjectBrief): ProjectBrief {
+    return {
+      ...brief,
+      legacyPersisted: true,
+      narrativeProvenance: LEGACY_BRIEF_NARRATIVE,
+    };
   }
 
   private async loadBriefFromDb(projectId: string): Promise<ProjectBrief | null> {
@@ -754,48 +863,39 @@ UPDATED OVERVIEW:`;
     }
   }
 
-  private loadFromStorage(): void {
-    try {
-      const data = localStorage.getItem('gunnars_notebook_briefs');
-      if (data) {
-        const parsed = JSON.parse(data);
-        this.briefs = new Map(parsed);
-        console.log(`[LivingBrief] Loaded ${this.briefs.size} briefs from localStorage`);
-      }
-    } catch (error) {
-      console.error('[LivingBrief] Error loading from localStorage:', error);
-    }
-  }
-
   /**
-   * Load brief from database (async, for use when project is opened)
+   * Load a LEGACY brief from the database (async). This is the only route that
+   * reads `project_briefs`; the result is explicitly marked legacy and its prose
+   * is classified non-canonical. No generated write-back ever targets this table.
    */
   async loadBriefForProject(projectId: string): Promise<ProjectBrief | null> {
-    // First check in-memory cache
+    // First check the transient in-memory projection
     const cached = this.briefs.get(projectId);
     if (cached) return cached;
 
-    // Try to load from database
+    // Otherwise hydrate the legacy row read-only
     const dbBrief = await this.loadBriefFromDb(projectId);
     if (dbBrief) {
-      this.briefs.set(projectId, dbBrief);
-      console.log(`[LivingBrief] Loaded brief from DB for project ${projectId}`);
-      return dbBrief;
+      const legacy = this.asLegacy(dbBrief);
+      this.briefs.set(projectId, legacy);
+      console.log(`[LivingBrief] Loaded legacy brief from DB for project ${projectId}`);
+      return legacy;
     }
 
     return null;
   }
 
   /**
-   * Force-reload brief from DB, bypassing in-memory cache, then refresh phase progress from tasks.
+   * Force-reload the LEGACY brief from DB, bypassing the transient cache, then
+   * derive phase progress from current tasks. The legacy row is narrative input
+   * only — canonical counts still come from the task list passed in.
    */
   async forceReload(projectId: string, tasks: Array<{ tags: string[]; status: string }>): Promise<ProjectBrief | null> {
     const dbBrief = await this.loadBriefFromDb(projectId);
     if (dbBrief) {
-      // SQLite has a saved brief — use it as the authoritative source
-      this.briefs.set(projectId, dbBrief);
+      this.briefs.set(projectId, this.asLegacy(dbBrief));
     }
-    // Whether from DB or existing cache, update phase progress from current tasks
+    // Whether from DB or existing projection, derive phase progress at read time
     if (this.briefs.has(projectId)) {
       this.updatePhaseProgress(projectId, tasks);
       return this.briefs.get(projectId) || null;
@@ -812,10 +912,13 @@ UPDATED OVERVIEW:`;
     tasks: Array<{ title: string; status: string; priority?: string; dueDate?: string }>,
     notes: Array<{ title: string; content?: string }>,
   ): Promise<ProjectBrief | null> {
+    // Resolve a base projection: transient cache → legacy row → fresh transient.
+    // A legacy row may seed the narrative, but it is NEVER required: a project
+    // with no `project_briefs` row still yields a current brief (§19).
     let brief: ProjectBrief | null | undefined = this.briefs.get(projectId);
     if (!brief) {
-      brief = await this.loadBriefFromDb(projectId);
-      if (!brief) return null;
+      const legacy = await this.loadBriefFromDb(projectId);
+      brief = legacy ? this.asLegacy(legacy) : this.createTransientBrief(projectId);
       this.briefs.set(projectId, brief);
     }
 
@@ -823,7 +926,11 @@ UPDATED OVERVIEW:`;
     const isIcelandic = brief.language === 'is';
     const now = new Date();
 
-    // Build context summary from live data
+    // Phase 5: canonical counters derive at READ TIME from canonical application
+    // state. A persisted/legacy snapshot must never win over this. `totalTasks`
+    // and friends come from the live task list; the meeting/decision/action
+    // counters come from the application-owned project state, not from the
+    // legacy brief row.
     const totalTasks = tasks.length;
     const doneTasks = tasks.filter(t => isCompletedTask(t)).length;
     const inProgress = tasks.filter(t => t.status === 'in-progress').length;
@@ -878,9 +985,15 @@ STATUS:`;
 
       brief.overview = newOverview || brief.overview;
       brief.currentStatus = newStatus || brief.currentStatus;
+      // Generated this session → transient model narrative, never persisted.
+      brief.narrativeProvenance = GENERATED_BRIEF_NARRATIVE;
+      brief.legacyPersisted = false;
       brief.totalTasks = totalTasks;
       brief.completedTasks = doneTasks;
       brief.overdueTasks = overdue.length;
+      brief.totalMeetings = project?.meetingCount ?? 0;
+      brief.totalDecisions = project?.decisionCount ?? 0;
+      brief.totalActions = project?.actionItemCount ?? 0;
       brief.lastUpdated = now.toISOString();
       brief.version++;
 
@@ -893,23 +1006,26 @@ STATUS:`;
       });
       brief.recentUpdates = brief.recentUpdates.slice(0, 10);
 
-      // Update phase progress from task tags
+      // Update phase progress from task tags (read-time derivation)
       this.updatePhaseProgress(projectId, tasks as any);
 
-      this.saveToStorage();
       eventBus.emit('brief:updated', { projectId });
 
       return brief;
     } catch (error) {
       console.error('[LivingBrief] AI refresh failed:', error);
-      // Still update counters even if AI failed
+      // The deterministic projection is still correct without the model. Update
+      // canonical counts; any legacy prose keeps its LEGACY classification (it
+      // is NOT silently promoted to current truth by a failed regeneration).
       brief.totalTasks = totalTasks;
       brief.completedTasks = doneTasks;
       brief.overdueTasks = overdue.length;
+      brief.totalMeetings = project?.meetingCount ?? 0;
+      brief.totalDecisions = project?.decisionCount ?? 0;
+      brief.totalActions = project?.actionItemCount ?? 0;
       brief.lastUpdated = now.toISOString();
       brief.version++;
       this.updatePhaseProgress(projectId, tasks as any);
-      this.saveToStorage();
       eventBus.emit('brief:updated', { projectId });
       return brief;
     }

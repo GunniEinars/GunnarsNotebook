@@ -24,7 +24,7 @@ import { AlertTriangle, Clock, Ban, CalendarDays, CheckCircle2, HelpCircle, Send
 import { DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { isOverdueRfi } from '../../lib/rfiStatus';
-import { getProjectBrief } from '../../lib/livingProjectBrief';
+import { derivePhaseProgressFromTasks } from '../../lib/livingProjectBrief';
 import type { Task } from '@/shared/types';
 import { isOpenTask } from '../../lib/taskStatus';
 import { isCriticalOpenRisk } from '../../lib/riskStatus';
@@ -131,25 +131,29 @@ async function fetchBriefingData(showParked: boolean): Promise<BriefingData> {
     }
   }
 
-  // ── Phase progress from Living Brief ──────────────────────────────────
+  // ── Phase progress derived at read time from canonical task tags ──────
+  // Stage 6 Phase 5: the living brief is a transient projection, not a source
+  // of truth. Phases are computed from the tasks in view so this widget can
+  // never present a stale persisted brief snapshot as current.
   const phaseAlerts: BriefingData['phaseAlerts'] = [];
+  const tasksByProject = new Map<string, any[]>();
+  for (const task of tasksInView) {
+    const pid = (task as any).projectId;
+    if (!pid) continue;
+    const existing = tasksByProject.get(pid);
+    if (existing) existing.push(task);
+    else tasksByProject.set(pid, [task]);
+  }
   for (const project of projectsInView) {
-    try {
-      const brief = getProjectBrief(project.id);
-      if (brief) {
-        for (const phase of brief.phases) {
-          if (phase.status === 'in_progress' && phase.progressPercent < 20 && phase.taskCount > 0) {
-            phaseAlerts.push({
-              projectId: project.id,
-              projectName: project.name,
-              phaseName: phase.name,
-              status: `${Math.round(phase.progressPercent)}%`,
-            });
-          }
-        }
+    for (const phase of derivePhaseProgressFromTasks(tasksByProject.get(project.id) ?? [])) {
+      if (phase.status === 'in_progress' && phase.progressPercent < 20 && phase.taskCount > 0) {
+        phaseAlerts.push({
+          projectId: project.id,
+          projectName: project.name,
+          phaseName: phase.name,
+          status: `${Math.round(phase.progressPercent)}%`,
+        });
       }
-    } catch {
-      // Brief not available for this project
     }
   }
 

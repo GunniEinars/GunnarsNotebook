@@ -51,8 +51,10 @@ const UI_PREFERENCES = [
 
 /**
  * Derived data, rebuildable from something that IS backed up, or dev-only.
- * `user_preferences` and `gunnars_notebook_briefs` also write to their own
- * SQLite tables, so the localStorage copy is a cache.
+ * `user_preferences` writes to its own SQLite table, so the localStorage copy
+ * is a cache. The living brief is NOT here any more (Stage 6 Phase 5): it is a
+ * transient projection and must never write to localStorage — a reintroduced
+ * `gunnars_notebook_briefs` write now fails this test as unclassified.
  */
 const CACHES = [
   'vector_store_index',
@@ -60,7 +62,6 @@ const CACHES = [
   'token_limits',
   'gunnars_mock_data',
   'user_preferences',
-  'gunnars_notebook_briefs',
 ];
 
 describe('no user record lives only in the browser', () => {

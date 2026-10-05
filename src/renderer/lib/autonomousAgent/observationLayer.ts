@@ -32,7 +32,6 @@ function calculateHealthScore(obs: AgentObservation): number {
   score -= Math.min((obs.submittalSummary?.overdueCount ?? 0) * 4, 16);
   score -= Math.min((obs.changeOrderSummary?.stalePendingCount ?? 0) * 2, 8);
   if (obs.financeHealth?.overrun) score -= 10;
-  if (!obs.briefSummary.hasBrief) score -= 5;
   const total = obs.taskSummary.total;
   if (total > 0 && obs.taskSummary.done / total > 0.7) score += 5;
   return Math.max(0, Math.min(100, Math.round(score)));
@@ -121,6 +120,10 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
     if (project) {
       observation.projectName = project.name || 'Unknown';
       observation.projectDescription = project.description || undefined;
+      // Phase 5: project status/phase is CANONICAL application state, never the
+      // living brief's persisted prose. A stale legacy `project_briefs` row must
+      // not present its `currentStatus` as the project's phase.
+      observation.briefSummary.phase = project.status || project.lifecycle || 'unknown';
       observation.docSummary.folderAttached = !!(
         project.metadata?.attachedFolder || project.attachedFolder
       );
@@ -297,20 +300,17 @@ export async function observeProject(projectId: string): Promise<AgentObservatio
     appWarn('[ObservationLayer]', 'Failed to get transmittals', { error: String(err) });
   }
 
-  // ── Brief status ────────────────────────────────────────────────────────────
+  // ── Brief status (legacy existence only; NOT authoritative context) ────────
+  //
+  // Phase 5: the living brief is a transient projection, not project truth. A
+  // legacy `project_briefs` row is recorded as existing (informational) so the
+  // brief stays inspectable, but its persisted prose is NEVER used as the
+  // project's phase — that comes from canonical project state above.
   try {
     const briefData = await ipc.projectBrief.load<any>(projectId).catch(() => null);
     if (briefData) {
-      observation.briefSummary.hasBrief     = true;
-      // briefData.briefData is a JSON string holding the full ProjectBrief
-      let parsedBrief: any = null;
-      try {
-        parsedBrief = typeof briefData.briefData === 'string'
-          ? JSON.parse(briefData.briefData)
-          : briefData.briefData;
-      } catch { /* malformed brief JSON — keep defaults */ }
-      observation.briefSummary.phase        = parsedBrief?.currentStatus || briefData.phase || 'active';
-      observation.briefSummary.lastUpdated  = briefData.updatedAt || briefData.lastUpdated || null;
+      observation.briefSummary.hasBrief = true;
+      observation.briefSummary.lastUpdated = briefData.updatedAt || briefData.lastUpdated || null;
     }
   } catch {
     // Brief may not exist yet — not an error
