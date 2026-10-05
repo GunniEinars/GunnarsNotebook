@@ -35,14 +35,15 @@ vi.mock('../lib/aiRouting', async (importOriginal) => ({
   cloudAvailable: () => cloud.available,
 }));
 
+import * as contextModule from '../lib/context';
 import {
   analyzeCommunication,
   buildAnalysisPacket,
   selectAnalysisCandidates,
+  type AnalysisCandidate,
   type AnalysisInput,
 } from '../lib/communications/analysis';
 import { buildLiveContextBundle } from '../lib/context';
-import type { EntityCandidate } from '../lib/communications/entityCandidates';
 
 const P = 'aaaaaaaa-1111-4111-8111-111111111111';
 
@@ -51,11 +52,11 @@ function uid(n: number): string {
   return `00000000-0000-4000-8000-00000000000${n}`;
 }
 
-function candidate(over: Partial<EntityCandidate> & { id: string }): EntityCandidate {
+function candidate(over: Partial<AnalysisCandidate> & { id: string }): AnalysisCandidate {
   return { entityType: 'rfi', label: `RFI-${over.id.slice(-2)}`, status: 'submitted', ...over };
 }
 
-function input(candidates: EntityCandidate[]): AnalysisInput {
+function input(candidates: AnalysisCandidate[]): AnalysisInput {
   return {
     kind: 'email',
     subject: 'RE: Kjallari',
@@ -141,6 +142,20 @@ describe('Stage-6 Phase 7 — Integration B: candidate admission through the rea
     const packet = JSON.parse(cloud.prompts[0]);
     expect(packet.candidates).toEqual([]);
   });
+
+  it('FAIL CLOSED on policy failure: a selection exception offers ZERO candidates, never the original list', () => {
+    // CONTEXT POLICY FAILURE != BYPASS POLICY. Force the policy engine to throw
+    // and prove the caught path empties the candidate set rather than returning
+    // the original candidates (the pre-fix `catch { return input }` bypass).
+    const spy = vi.spyOn(contextModule, 'buildLiveContextBundle').mockImplementationOnce(() => {
+      throw new Error('policy engine unavailable');
+    });
+    const selected = selectAnalysisCandidates(input([candidate({ id: uid(1), label: 'RFI-001' })]));
+    spy.mockRestore();
+    expect(selected.candidates).toEqual([]);
+    // …and the packet the model would receive offers no id at all.
+    expect(buildAnalysisPacket(selected).candidates).toEqual([]);
+  });
 });
 
 describe('Stage-6 Phase 7 — Integration B: the communication_analysis profile refuses generated narrative', () => {
@@ -177,5 +192,36 @@ describe('Stage-6 Phase 7 — Integration B: the communication_analysis profile 
       input([candidate({ id: uid(1), label: 'RFI-001' })])
     );
     expect(JSON.stringify(packet)).not.toContain('model_narrative');
+  });
+
+  it('PRODUCTION PATH: a mis-stamped candidate (modelGenerated=false, sourceClass=model_narrative) is excluded', async () => {
+    // The M-1 backstop must reach this path, not only the profile helper. A
+    // candidate whose `modelGenerated` stamp is absent/false but whose SEMANTIC
+    // sourceClass is model narrative is still generated narrative.
+    const misStamped: AnalysisCandidate = {
+      id: uid(9),
+      entityType: 'rfi',
+      label: 'RFI-009 NARRATIVE-CONTENT',
+      status: 'submitted',
+      modelGenerated: false,
+      provenance: {
+        sourceClass: 'model_narrative',
+        evidenceBasis: 'model_interpretation',
+        epistemic: 'inferred',
+        currentness: 'unknown',
+      },
+    };
+    const canonical = candidate({ id: uid(1), label: 'RFI-001 CANONICAL-CONTENT' });
+
+    // The real chain: analyzeCommunication → selectAnalysisCandidates → buildAnalysisPacket.
+    const selected = selectAnalysisCandidates(input([canonical, misStamped]));
+    expect(selected.candidates.map((c) => c.id)).toEqual([uid(1)]);
+
+    await analyzeCommunication(input([canonical, misStamped]));
+    const packet = JSON.parse(cloud.prompts[0]);
+    expect(packet.candidates.map((c: { id: string }) => c.id)).toEqual([uid(1)]);
+    // No candidate id and no candidate content from the mis-stamped row.
+    expect(JSON.stringify(packet)).not.toContain(uid(9));
+    expect(JSON.stringify(packet)).not.toContain('NARRATIVE-CONTENT');
   });
 });

@@ -24,6 +24,7 @@ import { getCloudServiceWithFallback } from '../cloudProviderFactory';
 import { cloudAvailable } from '../aiRouting';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
 import { buildLiveContextBundle } from '../context';
+import type { CanonicalStatePart, ContextProvenance, ProjectEvidencePart } from '../context';
 import { appWarn } from '../../store/useLogStore';
 import { extractJsonObject } from '../modelJson';
 import { formatDate } from '../dateFormat';
@@ -59,6 +60,22 @@ export interface AnalysisPacket {
   today: string;
 }
 
+/**
+ * A candidate row as the analysis seam sees it. An ordinary register row
+ * (`EntityCandidate`) carries no provenance and is canonical state. A producer
+ * that already knows a candidate is generated narrative may stamp it — the
+ * explicit `modelGenerated` flag and/or the Stage-5 `provenance` it owns — and
+ * the `communication_analysis` profile then refuses it. This is the signal the
+ * M-1 backstop reads; without it the profile rule would be unreachable through
+ * this production path.
+ */
+export interface AnalysisCandidate extends EntityCandidate {
+  /** True when the candidate IS model-generated narrative (gated by profile). */
+  modelGenerated?: boolean;
+  /** The candidate's Stage-5 provenance, when the producer already owns it. */
+  provenance?: ContextProvenance;
+}
+
 export interface AnalysisInput {
   kind: CommunicationKind;
   subject: string;
@@ -70,7 +87,7 @@ export interface AnalysisInput {
   projectId: string;
   projectName: string;
   projectNr: string;
-  candidates: EntityCandidate[];
+  candidates: AnalysisCandidate[];
   thread: Array<{ timestamp: number; sender: string; body: string }>;
 }
 
@@ -301,33 +318,53 @@ export function buildAnalysisPrompt(packet: AnalysisPacket): { system: string; u
  *
  * The canonical candidate records the model may name are selected through the
  * ONE ContextBundle: scope (this project) → profile membership (canonical_state
- * only, never durable assertions / continuity / open loops / work products) →
- * deterministic dedupe → budget. The packet SHAPE is unchanged — the surviving
- * ids are re-read from the input, so downstream validation and the model
- * contract are untouched.
+ * for ordinary rows, project_evidence only for a producer-stamped generated row
+ * so its provenance reaches the profile gate; never durable assertions /
+ * continuity / open loops / work products) → deterministic dedupe → budget. The
+ * packet SHAPE is unchanged — the surviving ids are re-read from the input, so
+ * downstream validation and the model contract are untouched.
  *
  * FAIL CLOSED. When the bundle builds but admits NOTHING, the selected set is
  * EMPTY. It must never fall back to the original list: that would re-offer
  * candidates the bundle refused (out of scope, wrong profile, over budget) to a
  * model whose entire contract is "name only an id from this list". The original
  * list is returned only when there is nothing to select at all (no candidates,
- * no project to scope against) or when the bundle cannot be built — never to
- * reverse a decision the bundle actually made.
+ * no project to scope against) — never to reverse a decision the bundle actually
+ * made, and never after a policy-engine failure.
+ *
+ * A POLICY FAILURE IS ALSO EMPTY. If the bundle cannot be built (the policy
+ * engine throws), the safe set is zero candidates: a model that cannot be told
+ * which ids are permitted must not be told "here are all of them". The previous
+ * `catch { return input }` re-offered the original list, which is a bypass of
+ * the very policy that failed.
  */
 export function selectAnalysisCandidates(input: AnalysisInput): AnalysisInput {
   if (input.candidates.length === 0 || !input.projectId) return input;
   try {
+    // A candidate the producer stamped as generated narrative is routed through
+    // `project_evidence` so its provenance reaches the profile gate; an ordinary
+    // row stays `canonical_state`, exactly as Phase 7 decided.
+    const canonical: CanonicalStatePart[] = [];
+    const evidence: ProjectEvidencePart[] = [];
+    for (const c of input.candidates) {
+      const body = `${c.entityType} ${c.label} (${c.status})`;
+      if (c.provenance || c.modelGenerated !== undefined) {
+        evidence.push({
+          id: c.id,
+          body,
+          sourceId: c.id,
+          projectId: input.projectId,
+          ...(c.provenance ? { provenance: c.provenance } : {}),
+          ...(c.modelGenerated !== undefined ? { modelGenerated: c.modelGenerated } : {}),
+        });
+      } else {
+        canonical.push({ id: c.id, body, sourceId: c.id, projectId: input.projectId });
+      }
+    }
     const bundle = buildLiveContextBundle({
       profile: 'communication_analysis',
       projectId: input.projectId,
-      sources: {
-        canonical: input.candidates.map((c) => ({
-          id: c.id,
-          body: `${c.entityType} ${c.label} (${c.status})`,
-          sourceId: c.id,
-          projectId: input.projectId,
-        })),
-      },
+      sources: { canonical, evidence },
     });
     const byId = new Map(input.candidates.map((c) => [c.id, c]));
     const ordered = bundle.candidates
@@ -336,7 +373,10 @@ export function selectAnalysisCandidates(input: AnalysisInput): AnalysisInput {
     // `ordered` may be empty — that is the bundle's decision, and it is kept.
     return { ...input, candidates: ordered };
   } catch {
-    return input;
+    // CONTEXT POLICY FAILURE != BYPASS POLICY. Offer zero candidates: a model
+    // whose contract is "name only an id from this list" must be handed an
+    // empty list, never the original one, when selection could not complete.
+    return { ...input, candidates: [] };
   }
 }
 
