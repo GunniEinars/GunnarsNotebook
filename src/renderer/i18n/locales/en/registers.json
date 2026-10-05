@@ -29,6 +29,7 @@
   "submittalUpdatedToast": "Submittal updated",
   "submittalDeletedToast": "Submittal deleted",
   "submittalFailedToast": "Failed: {{error}}",
+  "deleteNothingChangedToast": "Nothing was changed — the row was already gone.",
   "submittalNoColumn": "No.",
   "revColumn": "Rev",
   "dueDateColumn": "Due Date",

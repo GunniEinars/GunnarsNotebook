@@ -509,7 +509,12 @@ export default function Playbooks() {
 
   const handleDeleteRule = useCallback(async (id: string) => {
     try {
-      await ipc.rule.delete(id);
+      const removed = await ipc.rule.delete(id);
+      if (!removed) {
+        error(t('misc:playbooksRuleDeleteFailed', { error: 'Nothing was changed.' }));
+        void loadRules();
+        return;
+      }
       success(t('misc:playbooksRuleDeleted'));
       void loadRules();
     } catch (err) {

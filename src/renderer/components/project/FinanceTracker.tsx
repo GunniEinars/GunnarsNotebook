@@ -813,7 +813,8 @@ export function FinanceTracker({ projectId, projectName }: FinanceTrackerProps) 
   const deleteDisc = async () => {
     if (!deletingDisc) return;
     try {
-      await tauriAdapter.invoke('discipline:delete', deletingDisc.id);
+      const removed = await tauriAdapter.invoke<number>('discipline:delete', deletingDisc.id);
+      if (!removed) { toast.error('Nothing was changed.'); setDeletingDisc(null); load(); return; }
       toast.success('Deleted');
       setDeletingDisc(null);
       load();

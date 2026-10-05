@@ -501,9 +501,11 @@ export function Notebook() {
 
     showConfirm(t('notebook:nbDeleteDocTitle'), t('notebook:nbDeleteDocDescription'), async () => {
       try {
-        await tauriAdapter.invoke('knowledgebase:deleteDocument', docId);
+        const removed = await tauriAdapter.invoke<number>('knowledgebase:deleteDocument', docId);
         await loadKbDocuments(selectedKb.id);
-        toast.success(t('notebook:nbDocDeleted'));
+        // Rows affected: a document already gone must not read as deleted.
+        if (!removed) toast.error(t('notebook:nbDocDeleteFailed'));
+        else toast.success(t('notebook:nbDocDeleted'));
       } catch (error) {
         console.error('Failed to delete document:', error);
         toast.error(t('notebook:nbDocDeleteFailed'));

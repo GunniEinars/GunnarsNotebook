@@ -455,7 +455,13 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
     if (!editingNoteId) return;
     setDeleting(true);
     try {
-      await ipc.meetingMinutes.delete(editingNoteId);
+      const removed = await ipc.meetingMinutes.delete(editingNoteId);
+      if (!removed) {
+        toast.error(lang === 'is' ? 'Engu var breytt — fundargerðin var þegar farin.' : 'Nothing was changed — it was already gone.');
+        onOpenChange(false);
+        onDeleted?.();
+        return;
+      }
       emitDataChanged({ type: 'meeting_minutes', action: 'delete', id: editingNoteId, projectId });
       toast.success(lang === 'is' ? 'Fundargerð eytt' : 'Meeting minutes deleted');
       onOpenChange(false);

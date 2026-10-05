@@ -224,10 +224,17 @@ export function EmailRegister({ lockedProjectId }: EmailRegisterProps) {
     if (selectedIds.size === 0) return;
     setBulkDeleting(true);
     try {
-      await Promise.all([...selectedIds].map((id) => ipc.emailIntel.delete(id)));
-      toast.success(selectedIds.size === 1
-        ? t('registers:deletedEmailsToastOne', { n: selectedIds.size })
-        : t('registers:deletedEmailsToastOther', { n: selectedIds.size }));
+      // Rows affected per row: a selection that was already gone must not read
+      // as a completed deletion. Report what ACTUALLY changed.
+      const results = await Promise.all([...selectedIds].map((id) => ipc.emailIntel.delete(id)));
+      const removed = results.filter((n) => n > 0).length;
+      if (removed === 0) {
+        toast.error(t('registers:deleteNothingChangedToast'));
+      } else {
+        toast.success(removed === 1
+          ? t('registers:deletedEmailsToastOne', { n: removed })
+          : t('registers:deletedEmailsToastOther', { n: removed }));
+      }
       setSelectedIds(new Set());
       loadData();
     } catch {

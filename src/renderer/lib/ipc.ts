@@ -39,7 +39,13 @@ const create = <T = any>(channel: string, data: Dict) => tauriAdapter.invoke<T>(
 const update = <T = any>(channel: string, id: string, data: Dict) =>
   tauriAdapter.invoke<T>(channel, { id, data });
 const getOne = <T = any>(channel: string, id: string) => tauriAdapter.invoke<T>(channel, { id });
-const remove = (channel: string, id: string) => tauriAdapter.invoke<void>(channel, { id });
+/**
+ * Delete returns the ROWS AFFECTED for every canonical register. 0 means the row
+ * was already gone — not a success. Callers that toast on delete must check it
+ * (`deleteIntegrityAudit.test.ts` guards the shape), otherwise a delete of a
+ * fabricated or already-removed id reads as a completed removal.
+ */
+const remove = (channel: string, id: string) => tauriAdapter.invoke<number>(channel, { id });
 const list = <T = any>(channel: string, projectId?: string) =>
   tauriAdapter.invoke<T>(channel, projectId ? { projectId } : {});
 
@@ -258,7 +264,7 @@ export const ipc = {
     // runner's own outcome recording, which stays resolve()/reschedule()'s job.
     setStatus: <T = ScheduledIntent>(id: string, status: 'pending' | 'paused' | 'cancelled') =>
       tauriAdapter.invoke<T>('scheduled_intent_set_status', { id, status }),
-    delete: (id: string) => tauriAdapter.invoke<boolean>('scheduled_intent_delete', { id }),
+    delete: (id: string) => tauriAdapter.invoke<number>('scheduled_intent_delete', { id }),
   },
   // Delivery 7 — the Atlas Activity ledger. `list` with `onlyAttention` IS the
   // Inbox: one source of truth, no copied table.
@@ -430,7 +436,7 @@ export const ipc = {
     create: <T = EntityLink>(data: Dict) => tauriAdapter.invoke<T>('entity_link_create', { data }),
     list: <T = EntityLink[]>(entityType?: string, entityId?: string, projectId?: string) =>
       tauriAdapter.invoke<T>('entity_link_list', { entityType, entityId, projectId }),
-    delete: (id: string) => tauriAdapter.invoke<boolean>('entity_link_delete', { id }),
+    delete: (id: string) => tauriAdapter.invoke<number>('entity_link_delete', { id }),
   },
 
   /**

@@ -283,9 +283,10 @@ export const artifactService = {
   },
 
   async remove(id: string): Promise<boolean> {
-    const ok = await tauriAdapter.invoke<boolean>('artifact_delete', { id });
-    emitArtifactChanged('delete', id);
-    return ok;
+    // Rows affected: a delete of an id that does not exist is 0, not success.
+    const removed = await tauriAdapter.invoke<number>('artifact_delete', { id });
+    if (removed > 0) emitArtifactChanged('delete', id);
+    return removed > 0;
   },
 };
 

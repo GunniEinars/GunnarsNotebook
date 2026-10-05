@@ -1539,10 +1539,11 @@ pub fn artifact_set_status(data: serde_json::Value) -> Result<ArtifactDetail, St
 /// Atlas — no reading of a user request needs the assistant to erase a durable
 /// work product, and the cost of being wrong is total.
 #[command]
-pub fn artifact_delete(id: String) -> Result<bool, String> {
+pub fn artifact_delete(id: String) -> Result<usize, String> {
+    // `load_summary` is the positive existence check (a fabricated id errors
+    // here); rows affected makes the removal provable. 0 rows != success.
     load_summary(&id)?;
-    database::execute("DELETE FROM artifacts WHERE id = ?1", &[&id])?;
-    Ok(true)
+    database::execute("DELETE FROM artifacts WHERE id = ?1", &[&id])
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────

@@ -414,9 +414,10 @@ const handlers: Record<string, (input: any) => any> = {
       }
 
       persistMockData();
-      return true;
+      // Mirrors `knowledgebase_delete_document` exactly: rows affected.
+      return 1;
     }
-    return false;
+    return 0;
   },
   'knowledgebase:get': (id: string) => {
     console.log('[Mock IPC] knowledgebase:get', id);

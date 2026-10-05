@@ -537,10 +537,10 @@ pub fn scheduled_intent_set_status(id: String, status: String) -> Result<Schedul
 }
 
 #[command]
-pub fn scheduled_intent_delete(id: String) -> Result<bool, String> {
+pub fn scheduled_intent_delete(id: String) -> Result<usize, String> {
+    // Rows affected: 0 rows != success.
     database::execute("DELETE FROM scheduled_intents WHERE id = ?1", &[&id])
-        .map_err(|e| e.to_string())?;
-    Ok(true)
+        .map_err(|e| e.to_string())
 }
 
 // ── Entity links ─────────────────────────────────────────────────────────────
@@ -650,10 +650,10 @@ pub fn entity_link_list(
 }
 
 #[command]
-pub fn entity_link_delete(id: String) -> Result<bool, String> {
+pub fn entity_link_delete(id: String) -> Result<usize, String> {
+    // Rows affected: 0 rows != success.
     database::execute("DELETE FROM entity_links WHERE id = ?1", &[&id])
-        .map_err(|e| e.to_string())?;
-    Ok(true)
+        .map_err(|e| e.to_string())
 }
 
 // ── Site photos (schema v27) ─────────────────────────────────────────────────

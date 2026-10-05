@@ -1256,10 +1256,11 @@ pub fn knowledgebase_update(id: String, data: serde_json::Value) -> Result<bool,
 }
 
 #[command]
-pub fn knowledgebase_delete_document(id: String) -> Result<bool, String> {
+pub fn knowledgebase_delete_document(id: String) -> Result<usize, String> {
+    // Rows affected: removing a document that is already gone must not read as
+    // success. The Notebook UI reads this and reports honestly.
     database::execute("DELETE FROM knowledge_base_documents WHERE id = ?1", &[&id])
-        .map_err(|e| e.to_string())?;
-    Ok(true)
+        .map_err(|e| e.to_string())
 }
 
 #[command]
@@ -3616,12 +3617,12 @@ pub fn rule_update(rule: WorkflowRuleInput) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn rule_delete(id: String) -> Result<(), String> {
+pub fn rule_delete(id: String) -> Result<usize, String> {
+    // Rows affected: 0 rows != success.
     let conn = crate::database::get_connection();
     let conn = conn.as_ref().ok_or("DB not initialized")?;
     conn.execute("DELETE FROM workflow_rules WHERE id = ?1", rusqlite::params![id])
-        .map_err(|e| e.to_string())?;
-    Ok(())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -3826,12 +3827,12 @@ pub fn discipline_update(id: String, data: serde_json::Value) -> Result<serde_js
 }
 
 #[tauri::command]
-pub fn discipline_delete(id: String) -> Result<(), String> {
+pub fn discipline_delete(id: String) -> Result<usize, String> {
+    // Rows affected: 0 rows != success.
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("DB not initialized")?;
     conn.execute("DELETE FROM project_disciplines WHERE id = ?1", rusqlite::params![id])
-        .map_err(|e| e.to_string())?;
-    Ok(())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -3914,12 +3915,12 @@ pub fn discipline_monthly_actuals_upsert(data: serde_json::Value) -> Result<serd
 }
 
 #[tauri::command]
-pub fn discipline_monthly_actuals_delete(id: String) -> Result<(), String> {
+pub fn discipline_monthly_actuals_delete(id: String) -> Result<usize, String> {
+    // Rows affected: 0 rows != success.
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("DB not initialized")?;
     conn.execute("DELETE FROM discipline_monthly_actuals WHERE id = ?1", rusqlite::params![id])
-        .map_err(|e| e.to_string())?;
-    Ok(())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

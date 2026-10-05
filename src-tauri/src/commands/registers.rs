@@ -677,6 +677,61 @@ mod delete_rows_affected_tests {
             "a nonexistent change order must not report a successful delete"
         );
     }
+
+    /// The UI-only canonical deletes. These are called from the register pages
+    /// (Email, Meeting minutes, Procurement, Coordination, Contacts) with no chat
+    /// executor in front, so the rows-affected contract is the ONLY thing stopping
+    /// a delete of an already-gone row from reading as a completed removal.
+    #[test]
+    fn every_ui_only_canonical_delete_reports_rows_affected() {
+        let _path = boot("ui_only");
+
+        // Email intelligence (v19) — the Email register's bulk delete.
+        let em = email_intel_create(json!({ "projectId": "p1", "subject": "Próf" })).unwrap();
+        assert_eq!(email_intel_delete(em.id.clone()).unwrap(), 1, "existing email deletes one row");
+        assert_eq!(email_intel_delete(em.id.clone()).unwrap(), 0, "already-deleted email deletes none");
+
+        // Meeting minutes (v21).
+        let mm = meeting_minutes_create(json!({ "projectId": "p1", "title": "Fundur" })).unwrap();
+        assert_eq!(meeting_minutes_delete(mm.id.clone()).unwrap(), 1);
+        assert_eq!(meeting_minutes_delete(mm.id.clone()).unwrap(), 0);
+
+        // Atlas memory (v20).
+        let mem = atlas_memory_create(json!({ "title": "Minni" })).unwrap();
+        assert_eq!(atlas_memory_delete(mem.id.clone()).unwrap(), 1);
+        assert_eq!(atlas_memory_delete(mem.id.clone()).unwrap(), 0);
+
+        // Procurement package + bidder (v22). The bidder is deleted before the
+        // package so the FK does not cascade it away first.
+        let pkg = procurement_package_create(
+            json!({ "projectId": "p1", "packageNo": "P-1", "name": "Pakki" }),
+        )
+        .unwrap();
+        let bid = procurement_bidder_create(
+            json!({ "packageId": pkg.id, "projectId": "p1", "companyName": "Ehf" }),
+        )
+        .unwrap();
+        assert_eq!(procurement_bidder_delete(bid.id.clone()).unwrap(), 1);
+        assert_eq!(procurement_bidder_delete(bid.id.clone()).unwrap(), 0);
+        assert_eq!(procurement_package_delete(pkg.id.clone()).unwrap(), 1);
+        assert_eq!(procurement_package_delete(pkg.id.clone()).unwrap(), 0);
+
+        // Coordination milestone + interface (v23).
+        let gate = coordination_milestone_create(
+            json!({ "projectId": "p1", "name": "Hlið", "sequence": 1 }),
+        )
+        .unwrap();
+        let iface = coordination_interface_create(json!({ "projectId": "p1", "title": "Tenging" })).unwrap();
+        assert_eq!(coordination_interface_delete(iface.id.clone()).unwrap(), 1);
+        assert_eq!(coordination_interface_delete(iface.id.clone()).unwrap(), 0);
+        assert_eq!(coordination_milestone_delete(gate.id.clone()).unwrap(), 1);
+        assert_eq!(coordination_milestone_delete(gate.id.clone()).unwrap(), 0);
+
+        // Contact (v17/v29).
+        let c = contact_create(json!({ "name": "Próf" })).unwrap();
+        assert_eq!(contact_delete(c.id.clone()).unwrap(), 1);
+        assert_eq!(contact_delete(c.id.clone()).unwrap(), 0);
+    }
 }
 
 #[cfg(test)]
@@ -1782,9 +1837,10 @@ pub fn email_intel_update(id: String, data: serde_json::Value) -> Result<EmailIn
 }
 
 #[command]
-pub fn email_intel_delete(id: String) -> Result<(), String> {
-    database::execute("DELETE FROM email_intel WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
-    Ok(())
+pub fn email_intel_delete(id: String) -> Result<usize, String> {
+    // Rows affected (see rfi_delete): a delete of an id that does not exist is
+    // 0 rows, not a success. The UI delete path reads this and refuses.
+    database::execute("DELETE FROM email_intel WHERE id = ?1", &[&id]).map_err(|e| e.to_string())
 }
 
 // ============================================================================
@@ -1929,9 +1985,9 @@ pub fn atlas_memory_update(id: String, data: serde_json::Value) -> Result<AtlasM
 }
 
 #[command]
-pub fn atlas_memory_delete(id: String) -> Result<(), String> {
-    database::execute("DELETE FROM atlas_memory WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
-    Ok(())
+pub fn atlas_memory_delete(id: String) -> Result<usize, String> {
+    // Rows affected (see rfi_delete): 0 rows != success.
+    database::execute("DELETE FROM atlas_memory WHERE id = ?1", &[&id]).map_err(|e| e.to_string())
 }
 
 // ============================================================================
@@ -2073,9 +2129,9 @@ pub fn meeting_minutes_update(id: String, data: serde_json::Value) -> Result<Mee
 }
 
 #[command]
-pub fn meeting_minutes_delete(id: String) -> Result<(), String> {
-    database::execute("DELETE FROM meeting_minutes WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
-    Ok(())
+pub fn meeting_minutes_delete(id: String) -> Result<usize, String> {
+    // Rows affected (see rfi_delete): 0 rows != success.
+    database::execute("DELETE FROM meeting_minutes WHERE id = ?1", &[&id]).map_err(|e| e.to_string())
 }
 
 // ============================================================================
@@ -2262,10 +2318,10 @@ pub fn procurement_package_update(id: String, data: serde_json::Value) -> Result
 }
 
 #[command]
-pub fn procurement_package_delete(id: String) -> Result<(), String> {
-    // ON DELETE CASCADE removes the package's bidders too.
-    database::execute("DELETE FROM procurement_packages WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
-    Ok(())
+pub fn procurement_package_delete(id: String) -> Result<usize, String> {
+    // ON DELETE CASCADE removes the package's bidders too. Rows affected is the
+    // PACKAGE count (see rfi_delete): 0 rows != success.
+    database::execute("DELETE FROM procurement_packages WHERE id = ?1", &[&id]).map_err(|e| e.to_string())
 }
 
 // -- Bidders -------------------------------------------------------------------
@@ -2422,9 +2478,9 @@ pub fn procurement_bidder_update(id: String, data: serde_json::Value) -> Result<
 }
 
 #[command]
-pub fn procurement_bidder_delete(id: String) -> Result<(), String> {
-    database::execute("DELETE FROM procurement_bidders WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
-    Ok(())
+pub fn procurement_bidder_delete(id: String) -> Result<usize, String> {
+    // Rows affected (see rfi_delete): 0 rows != success.
+    database::execute("DELETE FROM procurement_bidders WHERE id = ?1", &[&id]).map_err(|e| e.to_string())
 }
 
 // ============================================================================
@@ -2555,10 +2611,10 @@ pub fn coordination_milestone_update(id: String, data: serde_json::Value) -> Res
 }
 
 #[command]
-pub fn coordination_milestone_delete(id: String) -> Result<(), String> {
+pub fn coordination_milestone_delete(id: String) -> Result<usize, String> {
     // ON DELETE SET NULL detaches interfaces (they survive as unassigned handoffs).
-    database::execute("DELETE FROM coordination_milestones WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
-    Ok(())
+    // Rows affected is the milestone count (see rfi_delete): 0 rows != success.
+    database::execute("DELETE FROM coordination_milestones WHERE id = ?1", &[&id]).map_err(|e| e.to_string())
 }
 
 // -- Interfaces (cross-discipline handoffs) ------------------------------------
@@ -2718,9 +2774,9 @@ pub fn coordination_interface_update(id: String, data: serde_json::Value) -> Res
 }
 
 #[command]
-pub fn coordination_interface_delete(id: String) -> Result<(), String> {
-    database::execute("DELETE FROM coordination_interfaces WHERE id = ?1", &[&id]).map_err(|e| e.to_string())?;
-    Ok(())
+pub fn coordination_interface_delete(id: String) -> Result<usize, String> {
+    // Rows affected (see rfi_delete): 0 rows != success.
+    database::execute("DELETE FROM coordination_interfaces WHERE id = ?1", &[&id]).map_err(|e| e.to_string())
 }
 
 // -- Readiness (per-discipline per-gate self-report, schema v24) ----------------

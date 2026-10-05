@@ -445,7 +445,9 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
   const deletePackage = async () => {
     if (!deletingPkg) return;
     try {
-      await ipc.procurement.package.delete(deletingPkg.id);
+      const removed = await ipc.procurement.package.delete(deletingPkg.id);
+      // Rows affected: 0 means the row was already gone. Never toast success.
+      if (!removed) { toast.error(t('registers:deleteNothingChangedToast')); setDeletingPkg(null); loadData(); return; }
       emitDataChanged({ type: 'procurement', action: 'delete', id: deletingPkg.id, projectId: deletingPkg.projectId });
       toast.success(t('registers:packageDeletedToast'));
       setDeletingPkg(null);
@@ -478,7 +480,8 @@ export function ProcurementRegister({ projectId: fixedProjectId }: Props = {}) {
   const deleteBidder = async () => {
     if (!deletingBidder) return;
     try {
-      await ipc.procurement.bidder.delete(deletingBidder.id);
+      const removed = await ipc.procurement.bidder.delete(deletingBidder.id);
+      if (!removed) { toast.error(t('registers:deleteNothingChangedToast')); setDeletingBidder(null); loadData(); return; }
       emitDataChanged({ type: 'procurement', action: 'delete', id: deletingBidder.id, projectId: deletingBidder.projectId });
       toast.success(t('registers:bidderRemovedToast'));
       setDeletingBidder(null);

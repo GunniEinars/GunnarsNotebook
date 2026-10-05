@@ -29,6 +29,7 @@
   "submittalUpdatedToast": "Innsending uppfærð",
   "submittalDeletedToast": "Innsendingu eytt",
   "submittalFailedToast": "Mistókst: {{error}}",
+  "deleteNothingChangedToast": "Engu var breytt — línan var þegar farin.",
   "submittalNoColumn": "Nr.",
   "revColumn": "Útg.",
   "dueDateColumn": "Skiladagur",
