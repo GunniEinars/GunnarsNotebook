@@ -196,10 +196,19 @@ export function buildContextBundle(input: BuildContextBundleInput): ContextBundl
     else bump(droppedByKind, entry.candidate.kind);
   }
 
-  // 2. Profile — kind permission and the zero-generated-narrative rule.
+  // 2. Profile — kind permission and the zero-generated-narrative rule. The
+  //    rule gets BOTH independent signals (the `modelGenerated` stamp and the
+  //    semantic sourceClass) so a mis-stamped candidate still fails closed.
   const profileKept: ContextCandidate[] = [];
   for (const candidate of scopedVisible) {
-    if (profileAllowsCandidate(profile, candidate.kind, candidate.modelGenerated)) {
+    if (
+      profileAllowsCandidate(
+        profile,
+        candidate.kind,
+        candidate.modelGenerated,
+        candidate.provenance.sourceClass
+      )
+    ) {
       profileKept.push(candidate);
     } else {
       bump(droppedByKind, candidate.kind);

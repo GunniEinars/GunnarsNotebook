@@ -66,6 +66,23 @@ const CONTINUITY_PROVENANCE: ContextProvenance = {
   currentness: 'unknown',
 };
 
+/**
+ * The ROLLING CONVERSATION SUMMARY (`historySummary`) is produced by an LLM
+ * summariser, so its SEMANTICS are model narrative even though its FUNCTIONAL
+ * role is continuity. Kind and source provenance are separate axes
+ * (Correction 1): it stays `conversation_continuity`, but it is classified as
+ * what it is. `manifestEligible` is false — generated summary prose is never
+ * project evidence — and `modelGenerated` gates it out of every profile that
+ * forbids generated narrative (chat cloud/local, loop, artifact,
+ * communication analysis). Only the notebook profile admits it.
+ */
+export const HISTORY_SUMMARY_PROVENANCE: ContextProvenance = {
+  sourceClass: 'model_narrative',
+  evidenceBasis: 'model_interpretation',
+  epistemic: 'inferred',
+  currentness: 'unknown',
+};
+
 const WORK_PRODUCT_PROVENANCE: ContextProvenance = {
   sourceClass: 'work_product',
   evidenceBasis: 'authored_work_product',
@@ -118,6 +135,10 @@ export interface ContinuityPart {
   sourceId?: string | null;
   priority?: number;
   provenance?: ContextProvenance;
+  /** True when this continuity material IS model-generated (e.g. the rolling summary). */
+  modelGenerated?: boolean;
+  /** Whether this continuity material may become a provenance entry elsewhere. */
+  manifestEligible?: boolean;
 }
 
 export interface WorkProductPart {
@@ -244,6 +265,8 @@ export function conversationContinuityCandidates(parts: readonly ContinuityPart[
         scope: 'conversation',
         conversationId: p.conversationId,
         projectId: p.projectId ?? null,
+        modelGenerated: p.modelGenerated,
+        manifestEligible: p.manifestEligible,
       })
     );
 }

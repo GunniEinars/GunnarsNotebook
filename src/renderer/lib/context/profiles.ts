@@ -20,6 +20,7 @@ import {
   type ContextProfileId,
   type ContextRuntime,
 } from './types';
+import type { SourceClass } from '../evidence/types';
 
 /**
  * The relative protection of each kind, used for deterministic ordering and for
@@ -152,15 +153,29 @@ export function profileAllowsKind(profile: ContextProfile, kind: ContextCandidat
 
 /**
  * Does this profile permit the candidate — kind permitted AND, for a
- * model-generated candidate, generated narrative permitted? The second half is
- * the "zero generated narrative" rule made structural.
+ * model-generated candidate, generated narrative permitted?
+ *
+ * The generated-narrative rule FAILS CLOSED on TWO independent signals, so a
+ * mis-stamped candidate cannot slip through:
+ *
+ *   1. the explicit `modelGenerated` stamp; OR
+ *   2. the semantic `sourceClass === 'model_narrative'`.
+ *
+ * Either one is sufficient to exclude it from a profile whose
+ * `allowsGeneratedNarrative` is false. A candidate that is model narrative but
+ * was never stamped `modelGenerated` is still generated narrative, and "the
+ * stamp is missing" is not evidence that the words are trustworthy.
  */
 export function profileAllowsCandidate(
   profile: ContextProfile,
   kind: ContextCandidateKind,
-  modelGenerated: boolean | undefined
+  modelGenerated: boolean | undefined,
+  sourceClass?: SourceClass
 ): boolean {
   if (!profileAllowsKind(profile, kind)) return false;
-  if (modelGenerated && !profile.allowsGeneratedNarrative) return false;
+  if (!profile.allowsGeneratedNarrative) {
+    if (modelGenerated) return false;
+    if (sourceClass === 'model_narrative') return false;
+  }
   return true;
 }

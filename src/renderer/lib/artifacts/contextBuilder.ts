@@ -241,37 +241,41 @@ export async function buildArtifactContext(input: ArtifactContextInput): Promise
 
   // STAGE 6 PHASE 7 — durable user memory through the `artifact` profile.
   //
-  // ELIGIBILITY IS INDEPENDENT OF SELECTION. `assertionManifestEligible` (Phase
-  // 3: active + user_promoted) decides what the manifest may cite, computed from
-  // the ROW before the bundle ever runs; the bundle cannot grant eligibility and
-  // its budget cannot revoke it. A `user_manual` row is durable user context but
-  // never artifact evidence, so it is not offered to the bundle at all.
+  // RECALL AND CITATION ARE SEPARATE CONCERNS.
+  //
+  //   • RECALLED MEMORY offers EVERY durable assertion the user holds (a
+  //     `user_manual` memory is durable user context and belongs in front of the
+  //     model). The bundle's `artifact` profile decides membership and its
+  //     producer drops retracted / superseded rows.
+  //   • The MANIFEST may cite only an ACTIVE, USER_PROMOTED assertion
+  //     (`assertionManifestEligible`), decided from the ROW before the bundle
+  //     runs. A `user_manual` row is recalled but never artifact evidence, and
+  //     an eligible row stays citable even when the bundle budget drops it — the
+  //     bundle can neither grant eligibility nor revoke it (Step 43).
   let recalledMemory = '';
   try {
     const rows = await listAssertions({ projectId: input.projectId, includeGlobal: true, limit: 100 });
-    const eligible = rows
-      .filter((a) => assertionManifestEligible(a))
-      .filter((a) => a.currentness !== 'superseded');
-    if (eligible.length > 0) {
+    if (rows.length > 0) {
       const memoryBundle = buildLiveContextBundle({
         profile: 'artifact',
         projectId: input.projectId,
-        sources: { assertions: eligible },
+        sources: { assertions: rows },
       });
       recalledMemory = renderLiveContextBlock(memoryBundle);
-      // The manifest is written from the SAME eligible set, not from the bundle's
-      // survivors (Step 43: these are separate concerns).
-      for (const assertion of eligible) {
-        const src = assertionToArtifactSource(assertion);
-        addSource({
-          sourceType: src.sourceType,
-          sourceId: src.sourceId,
-          sourceClass: src.sourceClass,
-          evidenceBasis: src.evidenceBasis,
-          currentness: src.currentness,
-          at: Date.now(),
-        });
-      }
+    }
+    const eligible = rows.filter(
+      (a) => assertionManifestEligible(a) && a.currentness !== 'superseded'
+    );
+    for (const assertion of eligible) {
+      const src = assertionToArtifactSource(assertion);
+      addSource({
+        sourceType: src.sourceType,
+        sourceId: src.sourceId,
+        sourceClass: src.sourceClass,
+        evidenceBasis: src.evidenceBasis,
+        currentness: src.currentness,
+        at: Date.now(),
+      });
     }
   } catch {
     /* an unreadable assertion store omits the class — never a cross-project read */

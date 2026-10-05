@@ -306,9 +306,13 @@ export function buildAnalysisPrompt(packet: AnalysisPacket): { system: string; u
  * ids are re-read from the input, so downstream validation and the model
  * contract are untouched.
  *
- * Fail-open to the caller's list: if the bundle cannot be built (or admits
- * nothing) the original candidates are offered, because an analysis with no
- * candidates is worse than one with a few extra rows.
+ * FAIL CLOSED. When the bundle builds but admits NOTHING, the selected set is
+ * EMPTY. It must never fall back to the original list: that would re-offer
+ * candidates the bundle refused (out of scope, wrong profile, over budget) to a
+ * model whose entire contract is "name only an id from this list". The original
+ * list is returned only when there is nothing to select at all (no candidates,
+ * no project to scope against) or when the bundle cannot be built — never to
+ * reverse a decision the bundle actually made.
  */
 export function selectAnalysisCandidates(input: AnalysisInput): AnalysisInput {
   if (input.candidates.length === 0 || !input.projectId) return input;
@@ -325,12 +329,12 @@ export function selectAnalysisCandidates(input: AnalysisInput): AnalysisInput {
         })),
       },
     });
-    if (bundle.candidates.length === 0) return input;
     const byId = new Map(input.candidates.map((c) => [c.id, c]));
     const ordered = bundle.candidates
       .map((c) => byId.get(c.id))
       .filter((c): c is AnalysisInput['candidates'][number] => Boolean(c));
-    return ordered.length > 0 ? { ...input, candidates: ordered } : input;
+    // `ordered` may be empty — that is the bundle's decision, and it is kept.
+    return { ...input, candidates: ordered };
   } catch {
     return input;
   }

@@ -26,7 +26,7 @@ import {
 import { loadFocus, type AssistantFocus } from '../assistant/workingMemory';
 import { loadSituationInputs, summarizeSituation, type SituationInputs } from '../assistantSituation';
 import { snapshotChatWorkingSet, type WorkingSetKind } from '../workingSet';
-import { chunkCanonicalSnapshot, type LiveContextSources } from './live';
+import { chunkCanonicalSnapshot, HISTORY_SUMMARY_PROVENANCE, type LiveContextSources } from './live';
 
 /** Injected seams so the gatherers are testable without IPC. */
 export interface LiveGatherSeams {
@@ -274,6 +274,11 @@ export async function gatherChatLiveContext(input: GatherChatLiveContextInput): 
   if (input.historySummary?.trim() && conversationId) {
     const body = flat(input.historySummary);
     if (body) {
+      // The rolling summary is MODEL-GENERATED prose. It keeps the
+      // `conversation_continuity` KIND (its functional role is continuity) but
+      // carries model-narrative SEMANTICS and `modelGenerated`, so every
+      // profile that forbids generated narrative drops it. Only notebook
+      // admits it — and even there it is never manifest-eligible.
       sources.continuity = [
         ...(sources.continuity ?? []),
         {
@@ -282,6 +287,9 @@ export async function gatherChatLiveContext(input: GatherChatLiveContextInput): 
           conversationId,
           projectId: projectId ?? undefined,
           priority: 20,
+          provenance: HISTORY_SUMMARY_PROVENANCE,
+          modelGenerated: true,
+          manifestEligible: false,
         },
       ];
     }
