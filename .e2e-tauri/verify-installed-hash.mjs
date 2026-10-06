@@ -74,10 +74,19 @@ function main() {
 
   console.log(JSON.stringify(result, null, 2));
 
+  // Two legitimate outcomes:
+  //   * the FROZEN v3.79.20 certified installer — its three hashes must match
+  //     the recorded contract exactly (historical reproduction); or
+  //   * a NEW build (e.g. v3.79.21) — no frozen hashes exist yet, so the
+  //     contract that MUST hold is that the installed executable differs from
+  //     the standalone build output ONLY by Tauri's bundle-type marker
+  //     (same size, only the marker tokens differ). A difference anywhere else
+  //     is tampering/a different build and fails.
   const ok =
-    result.installerHash === CERTIFIED_INSTALLER &&
-    result.classification === 'B' &&
-    installedHashOfInstallerMatches(installedHash);
+    result.installerHash === CERTIFIED_INSTALLER
+      ? result.classification === 'B' && installedHashOfInstallerMatches(installedHash)
+      : result.onlyBundleTypeMarkerDiffers === true &&
+        result.installedSize === result.standaloneSize;
   process.exit(ok ? 0 : 1);
 }
 

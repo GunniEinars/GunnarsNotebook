@@ -209,6 +209,93 @@ Presentation limits (60 MiB source, 80 MP source, 1600 px long edge, 1024 px fal
 derivative) are untouched. No vision re-ingest UI, no `asset_vision` redesign, no crop/region
 workflow is added.
 
+## I. Provider-credential persistence and integrity (addendum B)
+
+**Audit result: every persisted provider credential already round-trips, and no
+provider save touches another provider's ciphertext.** The audited fields are
+`open_router_api_key`, `anthropic_api_key`, `gemini_api_key`, `openai_api_key` (the
+custom OpenAI-compatible endpoint) and `deepseek_api_key` — all `enc:v2:`-encrypted in
+the `settings` row, decrypted only by `settings_get()`.
+
+- **Ciphertext-safe save (the F6 rule).** `settings_update` reads the RAW row
+  (`settings_get_raw`, never the decrypting `settings_get`) to fall back to the existing
+  ciphertext for any key field the caller did not change. A `__DECRYPTION_FAILED__:`
+  sentinel the frontend echoes back is treated as "unchanged" and never re-encrypted —
+  proven by `secret_recovery_tests` in `commands/settings.rs`.
+- **Cross-provider save isolation (B4).** New regression
+  `saving_one_provider_never_touches_another_providers_ciphertext` saves four provider
+  keys, then saves OpenRouter alone and Gemini alone, asserting the untouched
+  providers' ciphertext is byte-for-byte unchanged and every saved value decrypts to
+  exactly what was written.
+- **Copied-DB decrypt failure (B9) is a LOCAL classification, never a 401.**
+  `lib/credentialState.ts` classifies `unset | usable | decrypt_failed | encrypt_failed`
+  and `credentialStateOf` refuses a marker; `initCloudServicesFromDB()` records
+  `CREDENTIAL_DECRYPT_FAILED` and does NOT install the marker. The Rust twin
+  (`encryption::is_encryption_sentinel`) is used by `select_cloud_vision`'s
+  `usable_credential`, so a marker can never travel as a network key.
+- **No secret crosses the boundary.** Only a boolean (`has_key`), a provider name, a
+  classified code and a redacted reason ever leave the credential modules; the
+  test-provider override is memory-only (`test_provider.rs`), applied after DB
+  hydration, and never written to the database (`testProviderOverride.test.ts` G/H).
+- **Provider state is not conflated with provider validity (B6).**
+  `lib/cloudHealth.ts` is credential-scoped by provider; `AiStatusDots` renders
+  `Credential rejected (gemini)` / `Credential could not be decrypted` /
+  `Responding`, distinct from "stored".
+- **Production Gemini current classification (B2/B3).** The production ciphertext
+  decrypts cleanly under the production salt but Google rejects the plaintext and it
+  does not match the expected `AIza…` shape ⇒ **STORED BUT INVALID / REJECTED**.
+  Provenance of the bad value **cannot be established from the repository** ⇒
+  **HISTORICAL ORIGIN UNKNOWN — CURRENT STORED VALUE INVALID**. (No plaintext is
+  recorded anywhere.)
+
+## J. Vision re-analysis (addendum A6/A7)
+
+There was no supported way to re-run vision on an existing image, and no way to find
+the images that needed it, without hand-written SQL. Two commands now provide both
+(`commands/knowledge.rs`), reusing the upload path's `IMAGE_PREPROCESS` job:
+
+- **`vision_reanalysis_candidates(project_id?, limit?)`** — read-only. Lists image
+  assets with their current model/provider and flags the ones that need re-analysis:
+  analysed by the local model, a legacy row with no recorded attribution, a failed
+  analysis, or no analysis at all. It queries `assets`/`asset_vision` directly — Atlas
+  never issues SQL.
+- **`vision_reanalyze(asset_id, project_id?)`** — write. Verifies the asset is an
+  image, enforces an exact `project_id` match (project isolation), refuses a missing
+  original file, refuses to queue a second job while one is queued/running, and
+  enqueues the ORIGINAL asset (never a derivative, never a duplicate row). It reports
+  the attribution it is replacing. The worker records the model that actually runs.
+- **Atlas tools** `list_vision_assets` (read) and `reanalyze_image` (write) expose the
+  same path; `reanalyze_image` is classified as a write (`writePredicate` `reanalyze_`)
+  and honours the Frozen/Closed project authority gate before queueing.
+- **Architectural limit, stated honestly:** `asset_vision` keeps ONE current row per
+  asset (INSERT OR REPLACE); it has no revision history, so re-analysis replaces the
+  prior analysis rather than adding a revision. The previous model is reported in the
+  response and the app log, not retained as a durable historical row. Adding revision
+  history is a schema change and is deliberately NOT done here.
+- Guards: `vision_reanalysis_tests` (Rust, real on-disk DB), plus
+  `list_vision_assets`/`reanalyze_image` wired through `toolInvariant`,
+  `sandboxEnforcement` and `atlasRuntime` (advertised ⊆ gate ⊆ implemented, and both
+  classified).
+
+## K. Addendum status: adaptive drawing detail is NOT yet implemented
+
+The addendum asks for an overview + high-resolution tile/region strategy so a vision
+model can read small annotations on a construction drawing that the single 1600 px
+presentation derivative blurs. That is a genuine new subsystem:
+
+- the resolver (`resolve_visual_source_in`, `build_presentation`) yields ONE bounded
+  derivative and has no notion of a tile, a region or its coordinates;
+- both the chat/native vision path (`describeImagesForChat`) and ingest
+  (`process_image`) attach exactly one image;
+- every result would need source-region coordinates added to its provenance.
+
+This is a major architectural expansion (new tile generation, region identity, multi-
+image model payloads, provenance fields, and a photo-vs-drawing decision). Per the
+release discipline, it is **recorded as an OPEN BLOCKER, not half-implemented**. The
+deterministic photo-vs-drawing decision (A5) and the tile generation/region
+traceability (A4/A11) remain to be built; the live drawing-detail acceptance (A11)
+therefore cannot pass yet.
+
 ## Tests added
 
 | Area | Test |
