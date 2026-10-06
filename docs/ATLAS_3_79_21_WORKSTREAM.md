@@ -143,7 +143,71 @@ identical size because **Tauri patches one 3-byte bundle-type marker** before bu
 [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md) §18 for the contract and the
 three recorded hashes.
 
----
+## H. Cloud vision provider routing — the selected provider must be the one that runs
+
+**Root cause: the ingest path branched on `ai_provider`, which cannot name a cloud provider.**
+
+`ingest_worker::resolve_cloud_vision()` matched on `settings.ai_provider`, whose renderer union is
+`'ollama' | 'openrouter' | 'hybrid'` — it has no `gemini`/`deepseek`/`openai-compatible` value. A
+user configured for **cloud + `cloudProvider = gemini`** therefore fell into the
+`"openrouter" | "hybrid"` arm: their image was ingested by **OpenRouter** when an OpenRouter key was
+also present, or by the **local CPU vision model** when it was not. The gemini arm of the match was
+dead. The chat/native-vision path (`visionInput.ts`) already honoured `cloudProvider`; ingest did
+not, so the two disagreed.
+
+### The contract (one provider selection, four surfaces)
+
+| Surface | Route | Effective provider |
+|---|---|---|
+| Chat text | `agentController` → `cloudProviderFactory` | `cloudProvider` (via `getCloudService()`) |
+| Notebook/native image | `EnhancedChatPanel` → `resolveDocumentsForVision` → `describeImagesForChat` | `cloudProvider` |
+| Pasted chat image | `describeImagesForChat` | `cloudProvider` |
+| Image ingest | `ingest_worker::process_image` → `resolve_cloud_vision` | **`cloudProvider`** (fixed) |
+
+`ai_provider` decides only **cloud vs local** (`providerUsesCloud`), exactly as the renderer does.
+Only `gemini` and `openrouter` accept image parts; `deepseek` / `openai-compatible` / an
+unrecognised or empty value stay **local**, matching `cloudNativeVisionAvailable()`. A `gemini`
+selection with no Gemini credential falls to **local**, never to OpenRouter — it never pretends to
+be a provider the user did not select.
+
+### The fix
+
+- **`select_cloud_vision(settings, test_override)`** is a PURE selection function (no IO, no
+  globals), so the routing rules are unit-tested exactly as they run; `resolve_cloud_vision()` is a
+  thin IO wrapper. It mirrors `providerUsesCloud()` (`openrouter`/`hybrid` only) and rejects an
+  encryption/decryption marker as a credential (`usable_credential`, the Rust twin of
+  `credentialStateOf`) — a marker is non-empty and would otherwise travel to the provider as the
+  key, producing a 401/403 whose true cause is local.
+- **The isolated test-provider override wins for vision too.** `select_cloud_vision` consults
+  `test_provider::active()` first, so `GUNNARS_TEST_PROVIDER=gemini` resolves cloud **vision** to
+  Gemini Direct with the operator's in-memory credential (never persisted, never logged). The
+  renderer vision path now does the same via `getTestProviderName()`: the override supersedes the
+  stored `cloudProvider` for the image-capability gate, and `cloudEnabled()` counts an active
+  override as cloud intent so a fresh isolated root (defaulting to the local stack) can exercise it.
+
+### No silent cloud → local vision downgrade (chat)
+
+A configured cloud provider that fails (401/403, empty reply, transport) used to fall back to the
+local `qwen3-vl` model with only an `appWarn` the user never opens — the answer silently read as a
+cloud result. `describeImagesForChat` now takes an optional `onCloudFallback` callback and raises a
+`VisionCloudFallbackNotice` (attempted provider, **classified** non-secret reason, `usedProvider:
+'local'`, local model). `ChatInterface` turns it into a visible toast
+(`ai:visionFallbackTitle` / `ai:visionFallbackMessage`). The reason is `classifyCloudFailure`'s
+already-redacted text, so no key material can ride out.
+
+### Truthful ingest attribution
+
+The background ingest has no immediate chat surface, so the fallback is surfaced two ways: the job
+step reads `Vision analysis (local — Gemini vision failed)`, and `asset_vision` records the model
+that **actually ran** (`vision_model`) plus the canonical **`visionProvider`** in `details_json`
+(`"local"` / `"gemini"` / `"openrouter"`). A local fallback can never read as a cloud result in an
+artifact's formal provenance.
+
+### Deliberately unchanged
+
+Presentation limits (60 MiB source, 80 MP source, 1600 px long edge, 1024 px fallback, 8 MiB
+derivative) are untouched. No vision re-ingest UI, no `asset_vision` redesign, no crop/region
+workflow is added.
 
 ## Tests added
 
@@ -157,6 +221,9 @@ three recorded hashes.
 | Installer → installed hash helpers + contract | `installedHashProvenance.test.ts` |
 | Test-provider override (install / no-persist / no-log / gating) | `testProviderOverride.test.ts` |
 | Rust override predicate + refusal + side-effect suppression | `src-tauri/src/test_provider.rs` |
+| Ingest vision provider selection (A/B/C/D/G) | `src-tauri/src/ingest_worker.rs` `cloud_vision_selection_tests` |
+| Ingest attribution = actual model + provider | `src-tauri/src/ingest_worker.rs` `vision_attribution_tests` |
+| Chat/native vision routing + visible fallback notice | `visionProviderRouting37921.test.ts` |
 
 ## Gates
 

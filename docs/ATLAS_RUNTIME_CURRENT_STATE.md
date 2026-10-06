@@ -718,3 +718,37 @@ OVERRIDE STORED FALSE`. The autonomy start decision
 (`lib/autonomousAgent/startDecision.ts`, `decideAutonomyStart`) refuses when hydration failed or
 the store could not be read, or when the store reads disabled — and never starts on the `true`
 default alone while hydration is unresolved. Full detail: [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md) §F.
+
+---
+
+## 20. Cloud vision provider routing (v3.79.21)
+
+**One provider selection across every vision surface.** The selected cloud provider
+(`cloudProvider`) is the provider that runs, everywhere:
+
+- **chat/native image** (`visionInput.describeImagesForChat`, `cloudNativeVisionAvailable`) —
+  already honoured `cloudProvider`;
+- **image ingest** (`ingest_worker::process_image` → `resolve_cloud_vision`) — now honours
+  `cloudProvider` through the pure `select_cloud_vision(settings, test_override)`.
+
+`ai_provider` decides only **cloud vs local** (`providerUsesCloud`: `openrouter`/`hybrid`), never
+*which* cloud provider. Only `gemini` and `openrouter` accept image parts; `deepseek`,
+`openai-compatible`, an empty or an unrecognised `cloudProvider` stay **local**. A `gemini`
+selection with no Gemini credential falls to **local** — never silently to OpenRouter, and never
+pretending a key the user did not select. An encryption/decryption credential marker is refused
+(`usable_credential`), so it can never be sent as a key.
+
+**The isolated test-provider override applies to vision.** `GUNNARS_TEST_PROVIDER=gemini` on an
+isolated root resolves cloud vision (ingest and chat/native) to Gemini Direct with the in-memory
+operator credential; the credential is never persisted or logged, and `cloudEnabled()` counts an
+active override as cloud intent.
+
+**A cloud→local vision downgrade is never silent.** On a configured cloud provider failing,
+`describeImagesForChat` raises a `VisionCloudFallbackNotice` (attempted provider + classified,
+secret-free reason), which `ChatInterface` shows as a toast. Ingest records the **actual** model
+(`vision_model`) and provider (`details_json.visionProvider`) on `asset_vision`, and the job step
+names the fallback.
+
+Presentation limits are unchanged: 60 MiB source, 80 MP source, 1600 px long edge, 1024 px
+fallback, 8 MiB derivative. No vision re-ingest UI is added. Full detail:
+[`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md) §H.
