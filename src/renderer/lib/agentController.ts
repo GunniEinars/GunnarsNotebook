@@ -911,6 +911,16 @@ export class AgentController {
       // so Gemini/OpenRouter work in Notebook even if ChatInterface was never mounted.
       await initCloudServicesFromDB();
 
+      // A11 (v3.79.21): an isolated test instance may carry an in-memory provider
+      // credential override (served by Rust only on an isolated root). Apply it
+      // after DB hydration so an undecryptable stored key cannot shadow it.
+      try {
+        const { initTestProviderOverride } = await import('./testProviderOverride');
+        await initTestProviderOverride();
+      } catch {
+        /* no override in this build/instance */
+      }
+
       // Check Ollama health
       const health = await ollamaService.checkHealth();
       if (health.healthy) {

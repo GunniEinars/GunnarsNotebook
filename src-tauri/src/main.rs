@@ -22,6 +22,7 @@ mod reminders;
 mod renderer_bridge;
 mod scheduled_backup;
 mod telegram_bot;
+mod test_provider;
 mod text;
 
 use crate::encryption::initialize as init_encryption;
@@ -266,7 +267,15 @@ fn main() {
             // nothing to do with whether the user's data gets backed up, and on an
             // `AI_BACKEND=ollama` install the scheduled backup never ran at all —
             // while Settings showed a schedule and a last-run time.
-            scheduled_backup::start();
+            //
+            // A11 (v3.79.21): suppressed entirely under the isolated test-provider
+            // mode — a copied production database can carry a backup_location
+            // pointing at a real folder, and a test must not write there.
+            if test_provider::suppresses_external_side_effects() {
+                log_msg("[Tauri] Test-provider mode active — scheduled backup suppressed");
+            } else {
+                scheduled_backup::start();
+            }
 
             // Start llama-server if AI_BACKEND is "llamacpp"
             if crate::constants::AI_BACKEND == "llamacpp" {
@@ -326,12 +335,22 @@ fn main() {
             });
             log_msg("[Tauri] Ingest worker started for background processing");
 
-            // Start Telegram bot if a token is stored in user_preferences
-            let data_dir_for_telegram = data_dir.clone();
-            tauri::async_runtime::spawn(async move {
-                telegram_bot::auto_start_if_configured(data_dir_for_telegram).await;
-            });
-            log_msg("[Tauri] Telegram bot checking for stored configuration...");
+            // Start Telegram bot if a token is stored in user_preferences.
+            //
+            // A11 (v3.79.21): NOT under the isolated test-provider mode. A copied
+            // production database carries the real bot token, chat id and
+            // allowlist, so a test instance would poll the REAL bot and could push
+            // to the user's phone. The override is the supported test path; when it
+            // is active, outbound integrations are off by default.
+            if test_provider::suppresses_external_side_effects() {
+                log_msg("[Tauri] Test-provider mode active — Telegram auto-start suppressed");
+            } else {
+                let data_dir_for_telegram = data_dir.clone();
+                tauri::async_runtime::spawn(async move {
+                    telegram_bot::auto_start_if_configured(data_dir_for_telegram).await;
+                });
+                log_msg("[Tauri] Telegram bot checking for stored configuration...");
+            }
 
             Ok(())
         })
@@ -617,6 +636,9 @@ fn main() {
             commands::assistant_alias_list,
             // The active data root + isolation state, for the visible indicator.
             commands::data_root_status,
+            // A11 (v3.79.21) isolated test-provider override (refused on prod root)
+            test_provider::system_test_provider_config,
+            test_provider::system_test_provider_status,
             // v3.79.20 — read-only integrity diagnostic for the native quit gate.
             commands::db_integrity_check,
             commands::outlook_fetch_inbox,

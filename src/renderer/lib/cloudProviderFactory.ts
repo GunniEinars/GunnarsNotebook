@@ -39,6 +39,8 @@ import {
 } from './aiPerformanceTracker';
 import { isRetryableCloudFailure } from './cloudErrors';
 import { prewarmReasoningProfile } from './cloudModelCatalog';
+import { credentialStateOf, credentialStateLabel } from './credentialState';
+import { recordProviderHealth, clearProviderHealth } from './cloudHealth';
 import { openAiStyleChat, openAiStyleStream, type OpenAiStyleProfile } from './openAiStyleCore';
 import type { TaskProfile } from './atlasRuntime/taskProfile';
 
@@ -76,7 +78,10 @@ export function getCachedCloudTestResult(): 'ok' | 'fail' | null {
  * Returns null when no cloud provider is configured. Cached for CLOUD_TEST_CACHE_TTL.
  */
 export async function runCloudModelTest(): Promise<'ok' | 'fail' | null> {
-  const svc = getCloudServiceSync();
+  // The CONFIGURED provider (store), not the sync cache: a probe of a different
+  // provider than the one real turns use is how the header chip could disagree
+  // with the chat. `getCloudService()` reads `cloudProvider` via getState().
+  const svc = getCloudService();
   if (!svc?.isConfigured?.()) return null;
   try {
     const reply = await svc.chat('Say OK', undefined, { maxTokens: 10 });
@@ -84,6 +89,8 @@ export async function runCloudModelTest(): Promise<'ok' | 'fail' | null> {
     setCachedCloudTestResult(result);
     return result;
   } catch {
+    // `trackAiPerformance` has already recorded the classified failure against
+    // this provider's health; the chip reads that, so the reason survives.
     setCachedCloudTestResult('fail');
     return 'fail';
   }
@@ -202,6 +209,58 @@ export interface CloudResponse {
  * Select without saving first (the request went to the OLD provider with the
  * NEW provider's key and model id).
  */
+// ── Isolated test-provider override (A11) ────────────────────────────────────
+//
+// A supported test instance can drive the REAL app against a real credential
+// without touching the database or settings. Rust serves the credential only on
+// an isolated root (see src-tauri/src/test_provider.rs); this holds it IN MEMORY
+// for the process lifetime — never persisted, never logged, never in the store.
+
+let testProviderOverride: { provider: CloudProvider; key: string; model?: string } | null = null;
+
+/** Install an in-memory test-provider override. Never called on production. */
+export function applyTestProviderOverride(o: {
+  provider: string;
+  key: string;
+  model?: string;
+}): void {
+  testProviderOverride = {
+    provider: o.provider as CloudProvider,
+    key: o.key,
+    model: o.model,
+  };
+  installTestProviderOverride();
+}
+
+function installTestProviderOverride(): void {
+  const o = testProviderOverride;
+  if (!o) return;
+  if (o.provider === 'gemini') {
+    geminiService.setApiKey(o.key);
+    if (o.model) geminiService.setModel(o.model);
+  } else if (o.provider === 'openrouter') {
+    openRouterService.setApiKey(o.key);
+    if (o.model) openRouterService.setModel(o.model);
+  } else if (o.provider === 'deepseek') {
+    setDeepSeekCredentials(o.key, o.model);
+  }
+  // A new credential supersedes any prior verdict; the next request decides.
+  clearProviderHealth(o.provider);
+  console.log('[CloudProviderFactory] Test-provider override applied for', o.provider);
+}
+
+export function isTestProviderOverrideActive(): boolean {
+  return testProviderOverride !== null;
+}
+
+export function getTestProviderName(): CloudProvider | null {
+  return testProviderOverride?.provider ?? null;
+}
+
+export function clearTestProviderOverride(): void {
+  testProviderOverride = null;
+}
+
 export function createCloudServiceFor(provider: CloudProvider): CloudService {
   if (provider === 'gemini') return new GeminiAdapter();
   if (provider === 'deepseek') return new DeepSeekAdapter();
@@ -258,6 +317,10 @@ export async function probeProviderToolCalling(
  * Default is 'openrouter' for backward compatibility.
  */
 export function getCloudService(): CloudService {
+  // Isolated test-provider override wins over the configured provider: a
+  // supported test instance routes to the override's adapter without editing
+  // settings (see testProviderOverride.ts). Never active on a production root.
+  if (testProviderOverride) return createCloudServiceFor(testProviderOverride.provider);
   const { cloudProvider } = useAiSettingsStore.getState();
   return createCloudServiceFor(cloudProvider);
 }
@@ -570,7 +633,14 @@ let deepSeekModel = DEEPSEEK_DEFAULT_MODEL;
 
 /** In-memory credentials, hydrated from the encrypted DB row at boot. */
 export function setDeepSeekCredentials(key?: string, model?: string): void {
-  if (typeof key === 'string') deepSeekApiKey = key;
+  if (typeof key === 'string') {
+    // A decrypt/encrypt failure marker is non-empty and would pass
+    // `isConfigured()`; never install it as a live key (see credentialState.ts).
+    deepSeekApiKey = credentialStateOf(key) === 'usable' ? key : '';
+    if (key && deepSeekApiKey === '') {
+      console.warn('[DeepSeek] Refused to install a non-usable credential (decrypt/encrypt marker)');
+    }
+  }
   if (typeof model === 'string' && model.trim()) deepSeekModel = model.trim();
 }
 
@@ -640,7 +710,7 @@ class DeepSeekAdapter implements CloudService {
   }
 
   isConfigured(): boolean {
-    return !!deepSeekApiKey;
+    return credentialStateOf(deepSeekApiKey) === 'usable';
   }
 
   getModel(): string {
@@ -869,15 +939,40 @@ class GeminiAdapter implements CloudService {
  *   1. In agentController._doInitialize()  — covers every page load
  *   2. In ChatInterface.tsx useEffect      — redundant but harmless, keeps in sync
  */
+/**
+ * Install a hydrated credential only when it is USABLE, and record the distinct
+ * "stored but could not be decrypted" state otherwise.
+ *
+ * A `__DECRYPTION_FAILED__:` marker is not "no key configured" and must never be
+ * installed as a live key: it is non-empty, so `isConfigured()` would report
+ * true and the marker would travel to the provider as the API key — turning a
+ * local salt mismatch into a misleading 401/403. The distinct state is recorded
+ * so the status chip can say so (see credentialState.ts / cloudHealth.ts).
+ */
+function hydrateProviderCredential(
+  provider: string,
+  raw: unknown,
+  install: (key: string) => void,
+): void {
+  if (typeof raw !== 'string' || raw.length === 0) return;
+  const state = credentialStateOf(raw);
+  if (state === 'usable') {
+    install(raw);
+    return;
+  }
+  recordProviderHealth(provider, 'CREDENTIAL_DECRYPT_FAILED', credentialStateLabel(state));
+  console.warn(
+    `[CloudProviderFactory] ${provider}: stored credential ${credentialStateLabel(state)} — not installing`,
+  );
+}
+
 export async function initCloudServicesFromDB(): Promise<void> {
   try {
     const settings = await tauriAdapter.invoke<any>('settings:get', undefined);
     if (!settings) return;
 
     // --- OpenRouter ---
-    if (settings.openRouterApiKey) {
-      openRouterService.setApiKey(settings.openRouterApiKey);
-    }
+    hydrateProviderCredential('openrouter', settings.openRouterApiKey, (k) => openRouterService.setApiKey(k));
     if (settings.openRouterModel) {
       const OR_DEFAULT = 'google/gemini-3.1-flash-lite';
       const correctedORModel = (settings.openRouterModel as string)
@@ -900,9 +995,7 @@ export async function initCloudServicesFromDB(): Promise<void> {
     }
 
     // --- Gemini Direct ---
-    if (settings.geminiApiKey) {
-      geminiService.setApiKey(settings.geminiApiKey);
-    }
+    hydrateProviderCredential('gemini', settings.geminiApiKey, (k) => geminiService.setApiKey(k));
     if (settings.geminiModel) {
       // Current free-tier-friendly default. Google retired/superseded the 2.x/1.5
       // preview line with Gemini 3.x; migrate any saved old id up to the current
@@ -927,9 +1020,7 @@ export async function initCloudServicesFromDB(): Promise<void> {
     // --- DeepSeek Direct (schema v37) ---
     // Durable home: the encrypted `deepseek_api_key` column. In-memory only in
     // the renderer — never localStorage, never logs.
-    if (settings.deepseekApiKey) {
-      setDeepSeekCredentials(String(settings.deepseekApiKey));
-    }
+    hydrateProviderCredential('deepseek', settings.deepseekApiKey, (k) => setDeepSeekCredentials(String(k)));
     setDeepSeekCredentials(undefined, String(settings.deepseekModel || DEEPSEEK_DEFAULT_MODEL));
 
     // --- Custom OpenAI-compatible endpoint key ---
@@ -950,6 +1041,10 @@ export async function initCloudServicesFromDB(): Promise<void> {
       '[CloudProviderFactory] Cloud services initialized from DB. Provider:',
       settings.cloudProvider || 'openrouter'
     );
+
+    // Hydration may have installed the stored (possibly undecryptable) credential
+    // for the override's provider; re-assert the in-memory test override last.
+    if (testProviderOverride) installTestProviderOverride();
   } catch (e) {
     // Non-fatal — app continues with in-memory defaults
     console.warn('[CloudProviderFactory] initCloudServicesFromDB failed:', e);
@@ -960,6 +1055,9 @@ export async function initCloudServicesFromDB(): Promise<void> {
  * Helper to check if any cloud provider is configured
  */
 export function isAnyCloudConfigured(): boolean {
+  if (testProviderOverride) {
+    return createCloudServiceFor(testProviderOverride.provider).isConfigured();
+  }
   const { cloudProvider } = useAiSettingsStore.getState();
   if (cloudProvider === 'openai-compatible') return new OpenAICompatibleAdapter().isConfigured();
   if (cloudProvider === 'deepseek') return new DeepSeekAdapter().isConfigured();
