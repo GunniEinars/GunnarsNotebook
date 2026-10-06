@@ -594,6 +594,7 @@ async fn process_image(app_handle: &AppHandle, job: &IngestJob) -> Result<(), St
                 &image_data,
                 format_label,
                 Some(&asset.name),
+                true,
             )
             .ok()
         }

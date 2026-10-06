@@ -5127,6 +5127,7 @@ pub fn resolve_visual_source_in(
         &bytes,
         format_label,
         Some(&source.doc_name),
+        include_presentation,
     ) {
         Ok(d) => d,
         Err((code, reason)) => return Ok(visual_unavailable(code, &reason)),

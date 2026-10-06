@@ -257,6 +257,7 @@ pub fn build_adapted_derivatives(
     bytes: &[u8],
     format_label: &str,
     name_hint: Option<&str>,
+    build_tiles: bool,
 ) -> Result<AdaptedDerivatives, (&'static str, String)> {
     use image::{ImageDecoder, ImageReader};
 
@@ -299,7 +300,7 @@ pub fn build_adapted_derivatives(
 
     let class = classify_visual_source(width, height, format_label, name_hint);
     let mut tiles: Vec<AdaptedTile> = Vec::new();
-    if class.needs_tiles() && (width > OVERVIEW_MAX_DIM || height > OVERVIEW_MAX_DIM) {
+    if build_tiles && class.needs_tiles() && (width > OVERVIEW_MAX_DIM || height > OVERVIEW_MAX_DIM) {
         for rect in plan_tiles(width, height) {
             let crop = img.crop_imm(rect.x, rect.y, rect.width, rect.height);
             let (tbytes, tformat, tw, th) = encode_bounded_tile(&crop, has_alpha, lossless)?;
@@ -534,7 +535,7 @@ mod tests {
         // keeps the exact source pixels containing it.
         let img = synthetic_drawing();
         let bytes = encode_png(&img);
-        let derived = build_adapted_derivatives(&bytes, "png", Some("A-101 plan.png")).unwrap();
+        let derived = build_adapted_derivatives(&bytes, "png", Some("A-101 plan.png"), true).unwrap();
         assert!(derived.tiled(), "the synthetic drawing must be tiled");
         assert_eq!(derived.class, VisualKind::Drawing);
 
@@ -592,7 +593,7 @@ mod tests {
         // ensure the whole 60×60 marker is inside at least one tile.
         let img = synthetic_drawing();
         let bytes = encode_png(&img);
-        let derived = build_adapted_derivatives(&bytes, "png", Some("A-101 plan.png")).unwrap();
+        let derived = build_adapted_derivatives(&bytes, "png", Some("A-101 plan.png"), true).unwrap();
         let contained = derived.tiles.iter().any(|t| {
             t.rect.x <= 1333
                 && 1333 + 60 <= t.rect.x + t.rect.width
@@ -611,7 +612,7 @@ mod tests {
             img.write_to(&mut std::io::Cursor::new(&mut buf), ImageFormat::Jpeg).unwrap();
             buf
         };
-        let derived = build_adapted_derivatives(&bytes, "jpeg", Some("IMG_0001.jpg")).unwrap();
+        let derived = build_adapted_derivatives(&bytes, "jpeg", Some("IMG_0001.jpg"), true).unwrap();
         assert_eq!(derived.class, VisualKind::Photograph);
         assert!(!derived.tiled(), "a photo is analysed as a whole, not tiled");
         assert!(derived.overview.width <= OVERVIEW_MAX_DIM, "the overview never upscales");
