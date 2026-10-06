@@ -498,6 +498,11 @@ describe('canonical harness lifecycle contract (3.79.6 consolidation)', () => {
     'atlas-acceptance-mailbox.mjs',
     'atlas-acceptance-semantics.mjs',
     'atlas-acceptance-visual.mjs',
+    // 3.79.21 — the live chat-image and controlled cloud→local fallback
+    // acceptances drive the GLOBAL chat (the paperclip/file-input path), so they
+    // use the durable readiness wait too.
+    'atlas-acceptance-chat-image-live.mjs',
+    'atlas-acceptance-chat-image-fallback.mjs',
     'day-in-the-life.mjs',
     'lifecycle-ui.mjs',
   ];
