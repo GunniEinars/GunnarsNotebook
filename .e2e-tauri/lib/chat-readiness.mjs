@@ -46,3 +46,50 @@ export async function waitForChatStart(
     await new Promise((r) => setTimeout(r, pollMs));
   }
 }
+
+const ASSISTANT_BODY = 'div.justify-start p.whitespace-pre-wrap';
+const CHAT_INPUT =
+  'textarea[aria-label="Innsláttarreitur spjallskilaboða"], textarea[aria-label="Chat message input"], textarea';
+
+/**
+ * Read the assistant answer ONCE the turn is genuinely terminal AND the answer
+ * is visible — bounded, state-driven, and re-querying the DOM on every poll.
+ *
+ * Why this exists (reported live, chat-image acceptance, v3.79.21):
+ * a single-shot `nodes[nodes.length - 1].innerText` taken after a `disabled ===
+ * null` poll returned **0 chars** for a turn that does answer. A chat turn that
+ * attaches an image runs a NON-STREAMING vision pre-pass first, and only then
+ * appends the assistant placeholder (empty) and starts a LOCAL CPU answer that
+ * routinely takes minutes. A completion signal that clears before that answer
+ * commits therefore reads an empty placeholder and reports "no response" for a
+ * turn the product completed. This waits for the two facts that actually mean
+ * "the answer is on screen": the assistant body carries text, and the input is
+ * no longer loading. It returns the last body text either way, so a turn that
+ * TRULY produces no answer still fails the caller's assertion (this cannot
+ * launder an empty product answer into a pass).
+ *
+ * The DOM is queried fresh inside the poll; no element handle is reused across
+ * polls, so a re-render cannot leave a stale reference.
+ */
+export async function waitForAssistantAnswer(driver, { timeoutMs = 300000, pollMs = 250 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  let text = '';
+  for (;;) {
+    const state = await driver
+      .executeScript(`
+        const nodes = [...document.querySelectorAll(${JSON.stringify(ASSISTANT_BODY)})];
+        const ta = document.querySelector(${JSON.stringify(CHAT_INPUT)});
+        return {
+          text: nodes.length ? nodes[nodes.length - 1].innerText : '',
+          loading: ta ? !!ta.disabled : false,
+        };`)
+      .catch(() => null);
+    if (state) {
+      text = typeof state.text === 'string' ? state.text : '';
+      // Terminal AND visible: the turn has finished and the answer is on screen.
+      if (text.trim().length > 0 && !state.loading) return text;
+    }
+    if (Date.now() >= deadline) return text;
+    await new Promise((r) => setTimeout(r, pollMs));
+  }
+}

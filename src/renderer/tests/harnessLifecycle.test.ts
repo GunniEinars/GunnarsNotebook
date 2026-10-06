@@ -672,3 +672,59 @@ describe('live chat-image acceptance scopes no-local to the vision transport (3.
   });
 });
 
+/**
+ * v3.79.21 — the chat-image LIVE readback race.
+ *
+ * The image turn runs a NON-STREAMING vision pre-pass and only then appends an
+ * EMPTY assistant placeholder and starts a LOCAL CPU answer (minutes). A
+ * completion wait on `textarea.disabled === null` plus a SINGLE-SHOT DOM read
+ * can therefore land on the empty placeholder and report "0 chars" for a turn
+ * the product completes — the "real visual response returned = 0 chars" failure
+ * that failed the live run while a user-visible answer existed. The readback is
+ * a bounded, state-driven wait: assistant body non-empty AND input not loading,
+ * with the DOM re-queried on every poll.
+ */
+describe('live chat-image readback waits for a visible terminal answer (3.79.21)', () => {
+  const image = fs.readFileSync(join(process.cwd(), '.e2e-tauri', 'atlas-acceptance-chat-image-live.mjs'), 'utf8');
+  const readiness = fs.readFileSync(join(process.cwd(), '.e2e-tauri', 'lib', 'chat-readiness.mjs'), 'utf8');
+
+  it('exports a bounded answer wait that requires text + a terminal turn', () => {
+    expect(readiness).toContain('export async function waitForAssistantAnswer');
+    // Terminal AND visible: it does not return on `loading` alone.
+    expect(readiness).toMatch(/text\.trim\(\)\.length > 0 && !state\.loading/);
+    // Bounded — never an unbounded loop.
+    expect(readiness).toMatch(/Date\.now\(\) >= deadline/);
+  });
+
+  it('re-queries the DOM inside the poll (no reused element handle)', () => {
+    // The assistant selector and the input lookup both live INSIDE the
+    // executeScript, so a re-render cannot leave a stale reference.
+    expect(readiness).toContain("querySelectorAll(${JSON.stringify(ASSISTANT_BODY)})");
+    expect(readiness).toContain("document.querySelector(${JSON.stringify(CHAT_INPUT)})");
+    // It takes a driver, never a caller-held element.
+    expect(readiness).toMatch(/waitForAssistantAnswer\(driver,/);
+  });
+
+  it('the live harness uses the wait and no longer does a bare single-shot read', () => {
+    expect(image).toContain('waitForAssistantAnswer(driver');
+    // The single-shot selector read that raced the empty placeholder is GONE.
+    expect(image).not.toContain("document.querySelectorAll('div.justify-start p.whitespace-pre-wrap')");
+    // And the completion proxy it depended on is gone from the readback path.
+    expect(image).not.toMatch(/getAttribute\('disabled'\)\) === null, 300_000/);
+  });
+
+  it('records the model response for canonical attribution (evidence, not masking)', () => {
+    // The next run must be attributable from the model's own line, so a future
+    // 0-char result is decidable rather than inferred.
+    expect(image).toContain('Full response from model');
+    expect(image).toContain('report.modelResponse');
+  });
+
+  it('still fails a genuinely empty answer — the assertion is unchanged', () => {
+    // The wait returns the OBSERVED text (`text`), never a constant or a padded
+    // value, so a turn that truly produces nothing still fails `> 20`.
+    expect(image).toMatch(/check\('7-real-response', report\.answer\.trim\(\)\.length > 20/);
+    expect(readiness).toMatch(/if \(Date\.now\(\) >= deadline\) return text;/);
+  });
+});
+

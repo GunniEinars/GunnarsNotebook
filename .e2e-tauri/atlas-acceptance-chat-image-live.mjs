@@ -43,7 +43,7 @@ import os from 'node:os';
 import zlib from 'node:zlib';
 import seleniumPkg from 'selenium-webdriver';
 import { openTauriSession, sleep } from './lib/tauri-session.mjs';
-import { waitForChatStart } from './lib/chat-readiness.mjs';
+import { waitForChatStart, waitForAssistantAnswer } from './lib/chat-readiness.mjs';
 
 const { By, until, Key } = seleniumPkg;
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -129,7 +129,11 @@ async function main() {
         window.__gnChatImageLiveLogs = [];
         const keep = (args) => {
           const s = args.map((x) => typeof x === 'string' ? x : (() => { try { return JSON.stringify(x); } catch { return String(x); } })()).join(' ');
-          if (/VisionInput|Cloud vision|Cloud-native|CloudProviderFactory|TestProvider/i.test(s)) { if (window.__gnChatImageLiveLogs.length < 4000) window.__gnChatImageLiveLogs.push(s); }
+          // Broad enough to record WHY a turn produced (or failed to produce) an
+          // answer — the model's own response line and the local backend lines —
+          // not just the vision lines. Nothing here carries the image bytes or
+          // the key, so check 8-no-bytes stays meaningful.
+          if (/VisionInput|Cloud vision|Cloud-native|CloudProviderFactory|TestProvider|AgentController|OllamaService|OllamaMetrics|\[Atlas\]/i.test(s)) { if (window.__gnChatImageLiveLogs.length < 4000) window.__gnChatImageLiveLogs.push(s); }
         };
         const ol = console.log.bind(console), ow = console.warn.bind(console), oe = console.error.bind(console);
         console.log = (...a) => { keep(a); ol(...a); };
@@ -156,12 +160,24 @@ async function main() {
     const t0 = Date.now();
     await ta.sendKeys(Key.ENTER);
     await waitForChatStart(driver, ta, { timeoutMs: 15000, message: 'the turn did not start' });
-    await driver.wait(async () => (await ta.getAttribute('disabled')) === null, 300_000, 'the turn did not finish');
-    await sleep(1500);
+
+    // Read the VISIBLE answer only once the turn is terminal AND the assistant
+    // body carries text. The previous flow polled `disabled === null` and then
+    // read the last assistant bubble ONCE: on an image turn the assistant
+    // placeholder is appended only AFTER the (non-streaming) vision pre-pass, so
+    // a completion signal that clears early reads an empty placeholder and
+    // reports "0 chars" for a turn whose local CPU answer is still generating
+    // (a real answer here takes ~2 minutes). State-driven, bounded, DOM
+    // re-queried every poll — and it still FAILS a turn that truly never answers.
+    report.answer = await waitForAssistantAnswer(driver, { timeoutMs: 300_000 });
 
     const logs = await driver.executeScript('return (window.__gnChatImageLiveLogs || []);');
     report.logs = logs;
     const all = logs.join('\n');
+    // The model's own final line, so the next run can be attributed from
+    // canonical evidence rather than from the DOM alone (a truncated preview of
+    // the raw response, never the full body).
+    report.modelResponse = (all.match(/\[AgentController\] Full response from model: (.*)/) || [])[1] ?? null;
     check('2-cloud-vision-attempted', /Cloud-native vision via gemini/i.test(all), 'the chat image reached the provider (cloud-native vision via gemini)');
     check('3-no-fallback', !/Cloud vision failed|Cloud vision returned empty/i.test(all), 'no cloud→local fallback occurred');
 
@@ -195,9 +211,9 @@ async function main() {
       `(local vision-model calls: ${localVisionCalls.length}; configured local text ` +
       `answer(s), allowed: ${localCalls.map((c) => `${c.provider}/${c.model}/${c.type}`).join(', ') || 'none'})`);
 
-    report.answer = await driver.executeScript(`
-      const nodes = [...document.querySelectorAll('div.justify-start p.whitespace-pre-wrap')];
-      return nodes.length ? nodes[nodes.length - 1].innerText : '';`);
+    // `report.answer` was already read above via `waitForAssistantAnswer`, which
+    // returns only once the assistant body is non-empty AND the turn is terminal
+    // — so this asserts a REAL user-visible visual response, never telemetry.
     check('7-real-response', report.answer.trim().length > 20, `a real visual response was returned (${report.answer.trim().length} chars)`);
 
     check('8-no-bytes', !/data:image\//.test(all) && !all.includes(KEY), 'no raw image data-URL or key material appears in the captured logs');
