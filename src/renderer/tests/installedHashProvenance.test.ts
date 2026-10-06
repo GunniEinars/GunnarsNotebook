@@ -168,8 +168,19 @@ describe('explicit verification target (no silent default)', () => {
     expect(resolveVerificationTarget({ installerPath: '/x/evil-setup.exe' }).ok).toBe(false);
   });
 
-  it('documents exactly the two certified versions', () => {
-    expect([...KNOWN_VERIFICATION_VERSIONS].sort()).toEqual(['3.79.20', '3.79.21']);
+  it('resolves --version 3.79.22 to the deterministic installer path and all three pinned hashes', () => {
+    const r = resolveVerificationTarget({ version: '3.79.22' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.version).toBe('3.79.22');
+    expect(r.installerPath).toContain('Gunnars Notebook_3.79.22_x64-setup.exe');
+    expect(r.spec.installerHash).toBe('E562F035B92ECF173F6FC2293E51C766333614377D0F64D59FBB2F73E4035041');
+    expect(r.spec.standaloneHash).toBe('9EF31D37C711F3923738BA21C1E579BB034C3BA09F2FDBF4B8B357A432067586');
+    expect(r.spec.installedHash).toBe('F278B0CD6CDD7960E8DA5A299BDCD21686922B3507634D575C64DAB1626DB411');
+  });
+
+  it('documents exactly the three certified versions', () => {
+    expect([...KNOWN_VERIFICATION_VERSIONS].sort()).toEqual(['3.79.20', '3.79.21', '3.79.22']);
   });
 });
 

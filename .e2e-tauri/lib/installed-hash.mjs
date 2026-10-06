@@ -113,6 +113,17 @@ export const VERIFICATION_TARGETS = Object.freeze({
     standaloneHash: '91A7A982CA5A8DC573148252A714EB43A545DD8654B2FF9D1C9B460979A66D4D',
     installedHash: 'C7E78BA97274C01D828A57B2E521F2817A4EFE1FF721AB4BD4EDBAE51D6306B7',
   }),
+  // v3.79.22 — the Atlas compatibility-parity release. Standalone and installer
+  // hashed from the fresh GNU release build; the installed hash measured by
+  // installing that installer into a disposable temp dir (Tauri's bundle-type
+  // marker is the only byte difference; same size).
+  '3.79.22': Object.freeze({
+    installerPath:
+      'src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.22_x64-setup.exe',
+    installerHash: 'E562F035B92ECF173F6FC2293E51C766333614377D0F64D59FBB2F73E4035041',
+    standaloneHash: '9EF31D37C711F3923738BA21C1E579BB034C3BA09F2FDBF4B8B357A432067586',
+    installedHash: 'F278B0CD6CDD7960E8DA5A299BDCD21686922B3507634D575C64DAB1626DB411',
+  }),
 });
 
 export const KNOWN_VERIFICATION_VERSIONS = Object.freeze(Object.keys(VERIFICATION_TARGETS));
