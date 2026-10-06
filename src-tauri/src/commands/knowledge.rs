@@ -2039,6 +2039,364 @@ pub fn ingest_job_cancel(id: String) -> Result<bool, String> {
 
 
 // ============================================================================
+// VISION RE-ANALYSIS (v3.79.21)
+// ============================================================================
+//
+// Image assets were analysed ONCE, by whatever provider/model was configured at
+// ingest time. There was no supported way to re-run the analysis with the
+// CURRENT provider — so an image ingested by the local CPU model (or by a
+// provider the user has since changed, or with a legacy row that never recorded
+// its model) stayed that way for ever, and there was no way to even find such
+// assets without hand-written SQL.
+//
+// These two commands are that path. They reuse the ORIGINAL asset (never a
+// derivative, never a duplicate), enqueue the SAME `IMAGE_PREPROCESS` job the
+// upload path uses, and enforce project isolation. The re-analysis records the
+// model that actually runs (see `ingest_worker::store_vision_results`).
+
+/// One image asset and what is known about its current vision analysis.
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct VisionAssetView {
+    #[serde(rename = "assetId")]
+    pub asset_id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: Option<String>,
+    pub name: String,
+    pub mime: String,
+    pub status: String,
+    #[serde(rename = "visionModel")]
+    pub vision_model: Option<String>,
+    #[serde(rename = "visionProvider")]
+    pub vision_provider: Option<String>,
+    /// True when `asset_vision.details_json` states the model is a recorded fact
+    /// (3.79.1+). A legacy row's model is a fact about the analysis but not a
+    /// trustworthy statement of which model ran.
+    #[serde(rename = "attributionRecorded")]
+    pub attribution_recorded: bool,
+    #[serde(rename = "analysisAt")]
+    pub analysis_at: Option<i64>,
+    #[serde(rename = "needsReanalysis")]
+    pub needs_reanalysis: bool,
+    #[serde(rename = "reanalysisReason")]
+    pub reanalysis_reason: Option<String>,
+}
+
+/// The model id the local Ollama vision backend runs — an analysis attributed to
+/// it is exactly the case a cloud-configured user wants to re-run.
+const LOCAL_VISION_MODEL_LABEL: &str = "qwen3-vl:4b-instruct";
+
+fn vision_needs_reanalysis(status: &str, vision_model: Option<&str>, recorded: bool) -> Option<String> {
+    if status == "failed" {
+        return Some("the last analysis failed".into());
+    }
+    match vision_model {
+        None => Some("no vision analysis has been recorded".into()),
+        Some(m) if m == LOCAL_VISION_MODEL_LABEL => {
+            Some("analyzed by the local vision model".into())
+        }
+        Some(_) if !recorded => {
+            Some("legacy analysis with no recorded model attribution".into())
+        }
+        Some(_) => None,
+    }
+}
+
+/// List image assets and flag the ones that would benefit from re-analysis,
+/// optionally scoped to one project. Read-only; no direct SQL is required of the
+/// caller.
+#[command]
+pub fn vision_reanalysis_candidates(
+    project_id: Option<String>,
+    limit: Option<i32>,
+) -> Result<Vec<VisionAssetView>, String> {
+    let rows = database::query(
+        r#"SELECT a.id, a.project_id, a.name, a.mime, a.status,
+                  v.vision_model, v.details_json, v.updated_at
+           FROM assets a
+           LEFT JOIN asset_vision v ON v.asset_id = a.id
+           WHERE a.type = 'image'
+             AND (?1 IS NULL OR a.project_id = ?1)
+           ORDER BY a.updated_at DESC
+           LIMIT ?2"#,
+        &[&project_id, &limit.unwrap_or(200)],
+                |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<i64>>(7)?,
+            ))
+        },
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok(rows
+        .into_iter()
+        .map(
+            |(asset_id, project_id, name, mime, status, vision_model, details_json, analysis_at)| {
+                let recorded = details_json
+                    .as_deref()
+                    .map(|d| d.contains("\"visionAttribution\":\"recorded\""))
+                    .unwrap_or(false);
+                let provider = details_json.as_deref().and_then(|d| {
+                    serde_json::from_str::<serde_json::Value>(d)
+                        .ok()
+                        .and_then(|v| v.get("visionProvider").and_then(|p| p.as_str()).map(String::from))
+                        .filter(|p| !p.is_empty())
+                });
+                let reason = vision_needs_reanalysis(&status, vision_model.as_deref(), recorded);
+                VisionAssetView {
+                    asset_id,
+                    project_id,
+                    name,
+                    mime,
+                    status,
+                    vision_model,
+                    vision_provider: provider,
+                    attribution_recorded: recorded,
+                    analysis_at,
+                    needs_reanalysis: reason.is_some(),
+                    reanalysis_reason: reason,
+                }
+            },
+        )
+        .collect())
+}
+
+/// Re-run vision analysis on an EXISTING image asset with the current provider.
+///
+/// The original asset is reused (no derivative, no duplicate row). Project
+/// isolation is enforced by an exact `project_id` match; a mismatched or foreign
+/// asset is refused, and a job is never queued twice for the same asset.
+#[command]
+pub fn vision_reanalyze(
+    asset_id: String,
+    project_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    use crate::ingest_worker::{create_job, JobType};
+
+    // Read + verify under one short-lived guard (the global connection is
+    // non-reentrant — never call database::execute while holding it).
+    let (asset_project, asset_type, name, path) = {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().ok_or("Database not initialized")?;
+        conn.query_row(
+            "SELECT project_id, type, name, path FROM assets WHERE id = ?1",
+            rusqlite::params![asset_id],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .map_err(|e| format!("Image asset not found ({}): {}", asset_id, e))?
+    };
+
+    if asset_type != "image" {
+        return Err(format!(
+            "Asset {} is not an image (type {}). Nothing was changed.",
+            asset_id, asset_type
+        ));
+    }
+    if asset_project != project_id {
+        return Err(
+            "The image asset belongs to a different project. Nothing was changed.".to_string(),
+        );
+    }
+    if !std::path::Path::new(&path).exists() {
+        return Err(format!(
+            "The original image file is missing on disk ({}). Nothing was changed.",
+            path
+        ));
+    }
+
+    // A job already queued or running for this asset is not queued again.
+    let active: i64 = database::query(
+        "SELECT COUNT(*) FROM ingest_jobs WHERE asset_id = ?1 AND status IN ('queued','running')",
+        &[&asset_id],
+        |row| row.get(0),
+    )
+    .map_err(|e| e.to_string())?
+    .into_iter()
+    .next()
+    .unwrap_or(0);
+    if active > 0 {
+        return Err(format!(
+            "A vision job is already queued or running for this asset ({}). Nothing was changed.",
+            asset_id
+        ));
+    }
+
+    // The attribution that will be replaced — reported, never a secret.
+    let previous_model = database::query(
+        "SELECT vision_model FROM asset_vision WHERE asset_id = ?1",
+        &[&asset_id],
+        |row| row.get::<_, String>(0),
+    )
+    .map_err(|e| e.to_string())?
+    .into_iter()
+    .next();
+
+    let job_id = create_job(&asset_id, JobType::ImagePreprocess)?;
+
+    println!(
+        "[VisionReanalysis] Queued re-analysis for asset {} (job {}); previous model {:?}",
+        asset_id, job_id, previous_model
+    );
+
+    Ok(serde_json::json!({
+        "status": "queued",
+        "assetId": asset_id,
+        "projectId": asset_project,
+        "name": name,
+        "jobId": job_id,
+        "previousVisionModel": previous_model,
+    }))
+}
+
+
+#[cfg(test)]
+mod vision_reanalysis_tests {
+    //! v3.79.21 — re-analysis discovery and the queueing path, against a real
+    //! on-disk SQLite DB through the REAL commands.
+    use super::{vision_reanalysis_candidates, vision_reanalyze};
+    use crate::database;
+
+    fn init_test_db(name: &str) {
+        let path_buf =
+            std::env::temp_dir().join(format!("gn_vision_reanalysis_{}_{}.db", name, std::process::id()));
+        let path = path_buf.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        database::init_database(path).expect("init db");
+    }
+
+    fn make_file(tag: &str) -> String {
+        let p = std::env::temp_dir().join(format!("gn_vis_file_{}_{}.png", tag, std::process::id()));
+        std::fs::write(&p, b"not-a-real-png").unwrap();
+        p.to_string_lossy().to_string()
+    }
+
+    fn seed_asset(id: &str, project: Option<&str>, kind: &str, path: &str, status: &str) {
+        database::execute(
+            "INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, 'img', ?4, 'image/png', 'ab', 1, 'upload', ?5, 1, 1)",
+            &[&id, &project, &kind, &path, &status],
+        )
+        .unwrap();
+    }
+
+    fn seed_vision(asset: &str, model: &str, details: &str) {
+        database::execute(
+            "INSERT INTO asset_vision (asset_id, caption, observations, safety_risks, visible_text, suggested_tasks, confidence, details_json, vision_model, created_at, updated_at) \
+             VALUES (?1, 'c', '[]', '[]', '', '[]', 0.5, ?2, ?3, 1, 1)",
+            &[&asset, &details, &model],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn candidates_flag_local_legacy_and_unanalysed_images() {
+        init_test_db("candidates");
+        let f = make_file("candidates");
+        seed_asset("local", None, "image", &f, "searchable");
+        seed_vision("local", "qwen3-vl:4b-instruct", "{\"visionAttribution\":\"recorded\"}");
+        seed_asset("legacy", None, "image", &f, "searchable");
+        seed_vision("legacy", "qwen3-vl:4b-instruct", "{}");
+        seed_asset("fresh", None, "image", &f, "searchable");
+        seed_vision("fresh", "gemini-3.1-flash-lite", "{\"visionAttribution\":\"recorded\",\"visionProvider\":\"gemini\"}");
+        seed_asset("none", None, "image", &f, "pending");
+        // A PDF must never appear in an image listing.
+        seed_asset("pdf", None, "pdf", &f, "searchable");
+
+        let rows = vision_reanalysis_candidates(None, None).unwrap();
+        let by_id = |id: &str| rows.iter().find(|r| r.asset_id == id).cloned();
+
+        assert!(by_id("local").unwrap().needs_reanalysis, "a local analysis needs re-analysis");
+        assert_eq!(by_id("local").unwrap().reanalysis_reason.as_deref(), Some("analyzed by the local vision model"));
+        assert!(by_id("legacy").unwrap().needs_reanalysis, "a legacy row with no attribution needs re-analysis");
+        assert!(!by_id("fresh").unwrap().needs_reanalysis, "a recorded cloud analysis does not");
+        assert_eq!(by_id("fresh").unwrap().vision_provider.as_deref(), Some("gemini"));
+        assert!(by_id("none").unwrap().needs_reanalysis, "an asset with no analysis needs one");
+        assert!(by_id("pdf").is_none(), "a PDF is not an image asset");
+    }
+
+    #[test]
+    fn reanalyze_reuses_the_original_file_and_queues_exactly_one_job() {
+        init_test_db("reanalyze");
+        let f = make_file("reanalyze");
+        seed_asset("img1", None, "image", &f, "searchable");
+        seed_vision("img1", "qwen3-vl:4b-instruct", "{\"visionAttribution\":\"recorded\"}");
+
+        let res = vision_reanalyze("img1".into(), None).unwrap();
+        assert_eq!(res["status"], "queued");
+        assert_eq!(res["previousVisionModel"], "qwen3-vl:4b-instruct");
+        assert!(!res["jobId"].as_str().unwrap().is_empty());
+
+        // The original asset row is untouched (same path), and one job is queued.
+        let (path, jobs): (String, i64) = {
+            let guard = database::get_connection();
+            let conn = guard.as_ref().unwrap();
+            let path = conn
+                .query_row("SELECT path FROM assets WHERE id = 'img1'", [], |r| r.get(0))
+                .unwrap();
+            let jobs = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM ingest_jobs WHERE asset_id = 'img1' AND status = 'queued'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            (path, jobs)
+        };
+        assert_eq!(path, f, "the ORIGINAL file must be reused, never replaced");
+        assert_eq!(jobs, 1);
+
+        // A second call while that job is queued is refused — idempotent.
+        let second = vision_reanalyze("img1".into(), None);
+        assert!(second.is_err(), "a queued job must not be duplicated");
+        assert!(second.unwrap_err().contains("Nothing was changed."));
+    }
+
+    #[test]
+    fn reanalyze_refuses_a_cross_project_or_non_image_asset() {
+        init_test_db("refusals");
+        let f = make_file("refusals");
+        seed_asset("img2", None, "image", &f, "searchable");
+
+        // The asset is global (project_id NULL); asking with a project is a mismatch.
+        let cross = vision_reanalyze("img2".into(), Some("p-other".into()));
+        assert!(cross.is_err());
+        assert!(cross.unwrap_err().contains("different project"));
+
+        seed_asset("pdf2", None, "pdf", &f, "searchable");
+        let not_image = vision_reanalyze("pdf2".into(), None);
+        assert!(not_image.is_err());
+        assert!(not_image.unwrap_err().contains("not an image"));
+
+        let missing = vision_reanalyze("does-not-exist".into(), None);
+        assert!(missing.is_err());
+    }
+
+    #[test]
+    fn reanalyze_refuses_when_the_source_file_is_missing() {
+        init_test_db("missing_file");
+        seed_asset("img3", None, "image", "C:/definitely/not/here.png", "searchable");
+        let res = vision_reanalyze("img3".into(), None);
+        assert!(res.is_err());
+        assert!(res.unwrap_err().contains("missing on disk"));
+    }
+}
+
+
+// ============================================================================
 // CHUNK SEARCH (RAG)
 // ============================================================================
 

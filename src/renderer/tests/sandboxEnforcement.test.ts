@@ -196,6 +196,9 @@ describe('isWriteOperationName — the shared predicate both callers now use', (
       // Stage 6: listing durable user memory reads; promoting and retracting one
       // are writes classified in `writePredicate.ts`.
       'list_memories',
+      // v3.79.21: listing image assets and their vision attribution reads only;
+      // `reanalyze_image` is the write (writePredicate.ts `reanalyze_`).
+      'list_vision_assets',
     ]);
 
     const unclassified = gated.filter((n) => !isWriteOperationName(n) && !KNOWN_READS.has(n));

@@ -504,6 +504,10 @@ fn main() {
             commands::ingest_job_list,
             commands::ingest_job_cancel,
             commands::get_job_diagnostics,
+            // 3.79.21 — image re-analysis: discover assets that would benefit and
+            // re-run vision on the ORIGINAL asset with the current provider.
+            commands::vision_reanalysis_candidates,
+            commands::vision_reanalyze,
             // Doc notes (Notebook memory)
             commands::doc_notes_get,
             commands::doc_notes_save,

@@ -1297,6 +1297,45 @@ const CHAT_TOOLS: ToolSchema[] = [
   {
     type: 'function',
     function: {
+      name: 'list_vision_assets',
+      description:
+        'List the images (site photos, drawings, scanned pages) held in the Notebook and which vision model/provider analysed each one, flagging the assets that would benefit from re-analysis (analysed by the local model, a legacy analysis with no recorded model, or a failed analysis). Use it before reanalyze_image and to answer "which images did the local model read?".',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: {
+            type: 'string',
+            description: 'Project ID or name. Defaults to the active project.',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'reanalyze_image',
+      description:
+        "Re-run vision analysis on ONE existing image asset using the CURRENTLY selected vision provider and model — the way to upgrade an image the local model analysed, or that a legacy analysis never attributed. The ORIGINAL image is reused (no re-upload, no duplicate); the old analysis stays available until the new one lands; the result records the model that actually ran. The work happens in the background — report that it was queued, never that it is finished.",
+      parameters: {
+        type: 'object',
+        properties: {
+          assetId: {
+            type: 'string',
+            description: 'The asset id of the image (from list_vision_assets).',
+          },
+          projectId: {
+            type: 'string',
+            description: 'Project ID or name the image belongs to. Defaults to the active project.',
+          },
+        },
+        required: ['assetId'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'show_result',
       description:
         'Display formatted markdown output in the Results panel (for analyses, reports, structured documents)',

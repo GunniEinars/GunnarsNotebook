@@ -97,6 +97,10 @@ export function isWriteOperationName(name: string): boolean {
     // `sync_calendar` creates Dagatal events from Outlook — a write like any
     // other, and one sandbox mode must block with the rest.
     n.startsWith('sync_') ||
+    // `reanalyze_image` (v3.79.21) queues a background job that WILL rewrite
+    // `asset_vision` for the asset — a write the sandbox, review-turn veto and
+    // lifecycle gate must all see as one.
+    n.startsWith('reanalyze_') ||
     n === 'folder_write_file' ||
     n === 'folder_create_directory' ||
     n === 'folder_delete'

@@ -620,6 +620,11 @@ describe('tool selection — coverage, so nothing goes silently unreachable', ()
     // Stage 5 — classification is a property of a notebook SOURCE document,
     // which belongs to whichever register (or none) its content is about.
     'update_document_classification',
+    // v3.79.21 — image assets live in the Notebook, not in a register, and a
+    // re-analysis may touch whichever image the user named. Both belong to no
+    // register; being unclaimed keeps them undroppable in `selectTools`.
+    'list_vision_assets',
+    'reanalyze_image',
   ];
 
   it('every advertised tool is claimed by a register, in the floor, or knowingly cross-cutting', () => {

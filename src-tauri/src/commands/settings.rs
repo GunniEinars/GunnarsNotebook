@@ -2128,6 +2128,64 @@ mod secret_recovery_tests {
         assert_eq!(settings_get().unwrap().gemini_api_key.as_deref(), Some("sk-stable-secret"));
         assert_eq!(settings_get().unwrap().theme, "dark");
     }
+
+    // B4 (v3.79.21) — saving ONE provider's credential must never touch another
+    // provider's stored ciphertext, in either direction.
+    fn raw_field(column: &str) -> String {
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.query_row(
+            &format!("SELECT {} FROM settings WHERE id = 1", column),
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn saving_one_provider_never_touches_another_providers_ciphertext() {
+        init_test_db("provider_isolation");
+        set_key_for_test("PC-A", "alice", r"C:\Users\alice", SALT);
+
+        settings_update(serde_json::json!({
+            "geminiApiKey": "AIza-gemini-original",
+            "openRouterApiKey": "sk-or-original",
+            "deepseekApiKey": "sk-deepseek-original",
+            "openaiApiKey": "sk-openai-original",
+        }))
+        .unwrap();
+
+        let gem = raw_field("gemini_api_key");
+        let or = raw_field("open_router_api_key");
+        let ds = raw_field("deepseek_api_key");
+        let oa = raw_field("openai_api_key");
+        for (name, v) in [("gemini", &gem), ("openrouter", &or), ("deepseek", &ds), ("openai", &oa)] {
+            assert!(v.starts_with("enc:v2:"), "{name} must be stored encrypted, got {v}");
+        }
+
+        // Save a NEW OpenRouter key; the other three ciphertexts must be
+        // byte-for-byte unchanged.
+        settings_update(serde_json::json!({ "openRouterApiKey": "sk-or-replaced" })).unwrap();
+        assert_ne!(raw_field("open_router_api_key"), or, "the saved provider must change");
+        assert_eq!(raw_field("gemini_api_key"), gem, "saving OpenRouter must not touch Gemini");
+        assert_eq!(raw_field("deepseek_api_key"), ds, "saving OpenRouter must not touch DeepSeek");
+        assert_eq!(raw_field("openai_api_key"), oa, "saving OpenRouter must not touch the custom endpoint");
+
+        // …and the reverse direction: save a new Gemini key, other providers stay put.
+        let or_after = raw_field("open_router_api_key");
+        settings_update(serde_json::json!({ "geminiApiKey": "AIza-gemini-replaced" })).unwrap();
+        assert_ne!(raw_field("gemini_api_key"), gem, "the saved provider must change");
+        assert_eq!(raw_field("open_router_api_key"), or_after, "saving Gemini must not touch OpenRouter");
+        assert_eq!(raw_field("deepseek_api_key"), ds);
+        assert_eq!(raw_field("openai_api_key"), oa);
+
+        // And each newly saved value decrypts correctly under the live context.
+        let loaded = settings_get().unwrap();
+        assert_eq!(loaded.gemini_api_key.as_deref(), Some("AIza-gemini-replaced"));
+        assert_eq!(loaded.open_router_api_key.as_deref(), Some("sk-or-replaced"));
+        assert_eq!(loaded.deepseek_api_key.as_deref(), Some("sk-deepseek-original"));
+        assert_eq!(loaded.openai_api_key.as_deref(), Some("sk-openai-original"));
+    }
 }
 
 #[cfg(test)]

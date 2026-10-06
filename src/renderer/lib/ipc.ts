@@ -28,7 +28,7 @@
  */
 
 import { tauriAdapter } from './tauriAdapter';
-import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal, AIModelPerformance, Communication, CommunicationUpsertResult, AssistantOpenLoop, AssistantAlias } from './bindings';
+import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal, AIModelPerformance, Communication, CommunicationUpsertResult, AssistantOpenLoop, AssistantAlias, VisionAssetView } from './bindings';
 import type { AttachmentReadWire } from './attachments/types';
 import type { ProjectMemoryAssertion } from './assertions/types';
 
@@ -218,6 +218,25 @@ export const ipc = {
       tauriAdapter.invoke<
         Array<{ name: string; path: string; bytes: number; modifiedAt: number }>
       >('knowledgebase:listLibraryFiles', { knowledgeBaseId }),
+  },
+
+  // Image re-analysis (v3.79.21) — re-run vision on an EXISTING asset with the
+  // current provider, reusing the original image.
+  visionAssets: {
+    reanalysisCandidates: <T = VisionAssetView[]>(projectId?: string | null, limit?: number) =>
+      tauriAdapter.invoke<T>('vision_reanalysis_candidates', { projectId: projectId ?? null, limit }),
+    reanalyze: (
+      assetId: string,
+      projectId?: string | null
+    ) =>
+      tauriAdapter.invoke<{
+        status: string;
+        assetId: string;
+        projectId?: string | null;
+        name: string;
+        jobId: string;
+        previousVisionModel?: string | null;
+      }>('vision_reanalyze', { assetId, projectId: projectId ?? null }),
   },
 
   // Workflow rules — Rust `rule_create(rule)` / `rule_update(rule)` take a `rule`

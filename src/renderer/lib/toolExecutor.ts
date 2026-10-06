@@ -6609,6 +6609,73 @@ export class ToolExecutor {
           };
         }
 
+        case 'list_vision_assets': {
+          const projectId = toolCall.args.projectId || context?.projectId || null;
+          const rows =
+            (await tauriAdapter.invoke<any[]>('vision_reanalysis_candidates', {
+              projectId,
+              limit: 100,
+            })) || [];
+          if (rows.length === 0) {
+            return { content: 'No image assets found for this project.' };
+          }
+          const needs = rows.filter((r: any) => r.needsReanalysis);
+          const lines = rows.map((r: any) => {
+            const bits = [
+              r.needsReanalysis ? '[RE-ANALYSIS]' : '[ok]',
+              `${r.name} (asset ${r.assetId})`,
+              r.visionModel ? `model: ${r.visionModel}` : 'no analysis recorded',
+              r.visionProvider ? `provider: ${r.visionProvider}` : null,
+              r.needsReanalysis && r.reanalysisReason ? `— ${r.reanalysisReason}` : null,
+            ];
+            return '- ' + bits.filter(Boolean).join(' ');
+          });
+          return {
+            content:
+              `Image assets (${rows.length}); ${needs.length} need re-analysis:\n` +
+              lines.join('\n'),
+          };
+        }
+
+        case 'reanalyze_image': {
+          const assetId = toolCall.args.assetId || toolCall.args.id;
+          if (!assetId) {
+            return {
+              content: 'Error: reanalyze_image needs an assetId (from list_vision_assets). Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          const projectId = toolCall.args.projectId || context?.projectId;
+          // A project-bound write: honour the Frozen/Closed authority boundary
+          // on the RESOLVED project before anything is queued.
+          if (projectId) {
+            const lifecycleBlock = await blockMutationForProjectId(projectId);
+            if (lifecycleBlock) {
+              return { content: lifecycleBlock.content, metadata: lifecycleBlock.metadata };
+            }
+          }
+          try {
+            const res = await tauriAdapter.invoke<any>('vision_reanalyze', {
+              assetId,
+              projectId: projectId ?? null,
+            });
+            return {
+              content:
+                `Queued re-analysis of "${res.name}" with the current vision provider ` +
+                `(job ${res.jobId}); the previous model was ${res.previousVisionModel || 'not recorded'}. ` +
+                `The analysis runs in the background and the Notebook will update when it finishes — this is queued, not finished.`,
+              metadata: { applied: true, assetId: res.assetId, jobId: res.jobId },
+            };
+          } catch (e) {
+            // The Rust refusal already ends with the `wasApplied` contract
+            // sentence; the `Error:` prefix is the backstop for an IPC failure.
+            return {
+              content: `Error: ${e instanceof Error ? e.message : String(e)}`,
+              metadata: { notApplied: true },
+            };
+          }
+        }
+
         case 'update_event': {
           // `eventId` is reassigned below once the row is resolved; see the
           // `update_project` note — `prefer-const` reports per variable and a

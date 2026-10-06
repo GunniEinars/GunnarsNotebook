@@ -836,6 +836,7 @@ const EXEMPT_WRITE_GROUPS: Record<string, string> = {
   project_from_document: 'scaffolding is covered by scaffoldEntryPoints.test.ts',
   link_notebook_to_project: 'a notebook-to-project link is covered by scaffoldEntryPoints.test.ts',
   knowledge_base: 'a knowledge base is not a project register row',
+  reanalyze_image: 're-analysis queues the existing IMAGE_PREPROCESS job on an existing asset (no register row); covered by vision_reanalysis_tests in commands/knowledge.rs',
   // Computed / derived.
   photo: 'photo records are a renderer-side store; there is no row create/update tool',
   check_schedule: 'the schedule is computed from task dependencies; reschedule_project refuses a cycle and is covered by scheduling/rescheduleProject tests',

@@ -6240,6 +6240,10 @@ User's original request: "${message}"`;
       'list_knowledge_bases',
       'get_knowledge_base',
       'search_knowledge_base',
+      // Image re-analysis (v3.79.21) — re-run vision on an existing image asset
+      // with the CURRENT provider, and discover assets that need it.
+      'list_vision_assets',
+      'reanalyze_image',
       // Generation / creative studio
       'generate_mind_map',
       'generate_executive_summary',

@@ -56,3 +56,4 @@ export type { TelemetryStats } from './TelemetryStats';
 export type { TimeEntry } from './TimeEntry';
 export type { TraceEvent } from './TraceEvent';
 export type { Transmittal } from './Transmittal';
+export type { VisionAssetView } from './VisionAssetView';
