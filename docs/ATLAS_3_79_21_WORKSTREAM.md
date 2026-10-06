@@ -342,20 +342,20 @@ Deterministic gates (run on the `fix/v3.79.21-operator-retest-reliability` branc
 - `sourceEncoding.test.ts` → **4 passed**.
 - Renderer build (`npm run build`) → **exit 0**.
 
-### Fresh v3.79.21 RC (built from runtime commit `d14fef8`)
+### Fresh v3.79.21 RC (built from runtime commit `9019cd3`)
 
 | Artifact | SHA-256 | Size |
 |---|---|---|
-| Standalone build output (`release/gunnars-notebook.exe`, pre-bundle, `UNK`) | `B430E0E735E4D4E9465EC3E658C210582428C54EE4DACF64C6B297011A9AFBE8` | 27,372,391 |
-| Installer (`Gunnars Notebook_3.79.21_x64-setup.exe`) | `9C1CA94C8EFFF6A93F7504ED3347A301F5675D65897ED44C2F69065F1EC59392` | 9,292,458 |
-| Installed executable (what the installer produces) | `E92F7C70FC93BC21284A7C31EAF5B2B167258A83DBF9D2E55C68D7F8E76A02B7` | 27,372,391 |
+| Standalone build output (`release/gunnars-notebook.exe`, pre-bundle, `UNK`) | `91A7A982CA5A8DC573148252A714EB43A545DD8654B2FF9D1C9B460979A66D4D` | 27,372,903 |
+| Installer (`Gunnars Notebook_3.79.21_x64-setup.exe`) | `011FD1716853D06539B5C9D0B1CF854D220D69ED110EB271181A55567945623E` | 9,294,166 |
+| Installed executable (what the installer produces) | `C7E78BA97274C01D828A57B2E521F2817A4EFE1FF721AB4BD4EDBAE51D6306B7` | 27,372,903 |
 
 `verify-installed-hash.mjs` against this installer: `onlyBundleTypeMarkerDiffers: true`, same
 size, **exit 0** — the installed executable differs from the standalone ONLY by Tauri's bundle-type
 marker. FileVersion / ProductVersion = `3.79.21`.
 
-> The earlier `7CB25820…` / `1C82975D…` / `1CD3A7BD…` RC is **superseded** (runtime changed). Do
-> not reuse it.
+> Superseded RCs — do **not** reuse: `7CB25820…`/`1C82975D…`/`1CD3A7BD…` (built from `1964779`)
+> and `B430E0E7…`/`9C1CA94C…`/`E92F7C70…` (built from `d14fef8`, before the tile-gating fix).
 
 ### Native acceptance on the fresh RC
 

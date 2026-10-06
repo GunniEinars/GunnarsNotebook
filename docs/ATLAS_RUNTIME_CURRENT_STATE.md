@@ -772,8 +772,9 @@ the prior analysis recoverable — see §22.
 yields a LOCAL `CREDENTIAL_DECRYPT_FAILED` (never a network key). Production Gemini is classified
 **STORED BUT INVALID / REJECTED**; its bad-value origin is **UNKNOWN** from the repository.
 
-**RC (superseded).** An earlier v3.79.21 build: standalone `7CB25820…`, installer `1C82975D…`,
-installed `1CD3A7BD…`. Superseded by the fresh RC in §22 because runtime changed. Full record:
+**RC (superseded).** Earlier v3.79.21 builds: standalone `7CB25820…`, installer `1C82975D…`,
+installed `1CD3A7BD…` (then `B430E0E7…`/`9C1CA94C…`/`E92F7C70…`). Superseded by the fresh RC built
+from runtime commit `9019cd3` — hashes in
 [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md).
 
 ---
