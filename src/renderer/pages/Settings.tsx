@@ -834,6 +834,19 @@ export function Settings() {
         setCachedCloudProvider(cloudProvider);
       }
 
+      // Validate the credential we just saved against the real provider. Saving
+      // a rejected key used to leave the status tile showing "healthy" until the
+      // next mount; the probe records credential-scoped health (see cloudHealth)
+      // so a 401/403 is reflected immediately. Plain probe only — no second
+      // tool-calling request on every Save.
+      if (
+        (cloudProvider === 'gemini' && geminiApiKey) ||
+        (cloudProvider === 'openrouter' && openRouterApiKey) ||
+        (cloudProvider === 'deepseek' && deepseekApiKey)
+      ) {
+        void testCloudModel(false);
+      }
+
       toast.success(t('settings:settingsSavedTitle'), t('settings:allPreferencesUpdatedDetail'));
     } catch (error) {
       console.error('Failed to save settings:', error);

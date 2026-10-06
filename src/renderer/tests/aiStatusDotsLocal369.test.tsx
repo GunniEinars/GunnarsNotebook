@@ -13,9 +13,15 @@ import { MemoryRouter } from 'react-router-dom';
 
 const runCloudModelTest = vi.fn(async () => 'ok' as const);
 vi.mock('../lib/cloudProviderFactory', () => ({
+  getCloudService: () => ({ isConfigured: () => true, getProviderName: () => 'openrouter' }),
   getCloudServiceSync: () => ({ isConfigured: () => true, getProviderName: () => 'openrouter' }),
   getCachedCloudTestResult: () => null,
+  isTestProviderOverrideActive: () => false,
+  getTestProviderName: () => null,
   runCloudModelTest: () => runCloudModelTest(),
+}));
+vi.mock('../lib/cloudHealth', () => ({
+  getProviderHealth: () => ({ state: 'unknown', code: 'UNKNOWN', at: 0 }),
 }));
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: { invoke: async () => ({ healthy: true }), listen: async () => () => {} },

@@ -18,6 +18,7 @@
  */
 
 import { ToolCall } from '@/shared/types';
+import { isUsableCredential } from './credentialState';
 import { MODELS } from './models';
 import { reasoningEffortForRequest } from './cloudModelCatalog';
 import { applyTaskProfile, type TaskProfile } from './atlasRuntime/taskProfile';
@@ -99,6 +100,18 @@ class OpenRouterService {
   private baseUrl = 'https://openrouter.ai/api/v1';
 
   setApiKey(key: string) {
+    // Refuse a decrypt/encrypt failure marker: it is non-empty, so it would
+    // pass `isConfigured()` and be sent as the bearer token, turning a local
+    // decryption failure into a misleading provider 401/403 (see
+    // credentialState.ts). The key is cleared so the failure reads as
+    // "not configured" before any network use.
+    if (!isUsableCredential(key)) {
+      this.apiKey = null;
+      if (key && key.length > 0) {
+        console.warn('[OpenRouterService] Refused to install a non-usable credential (decrypt/encrypt marker)');
+      }
+      return;
+    }
     this.apiKey = key;
     // Never log the key, not even a prefix: a key fragment is still a key
     // fragment, and it ends up in the in-app log viewer, console captures and
@@ -116,7 +129,7 @@ class OpenRouterService {
   }
 
   isConfigured(): boolean {
-    return !!this.apiKey && this.apiKey.length > 0;
+    return isUsableCredential(this.apiKey);
   }
 
   /**

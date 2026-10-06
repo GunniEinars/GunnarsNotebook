@@ -10,7 +10,17 @@
  *   const result = await trackAiPerformance('openrouter', 'gpt-4', 'chat', async () => {
  *     return await makeApiCall();
  *   });
+ *
+ * A11 (v3.79.21) — this is also the transport chokepoint that feeds the
+ * credential-scoped cloud health used by the header status chip. A real 401/403
+ * on an ordinary turn must flip the chip to "Credential rejected" within that
+ * call, not wait for a later periodic probe (see cloudHealth.ts).
  */
+
+import { recordProviderSuccess, recordProviderFailure } from './cloudHealth';
+
+/** Provider names whose health the status chip reads. */
+const CLOUD_PROVIDERS = new Set(['openrouter', 'gemini', 'deepseek', 'openai-compatible']);
 
 export interface AiPerformanceData {
     model_name: string;
@@ -97,6 +107,10 @@ export async function trackAiPerformance<T>(
             request_type: requestType
         });
 
+        // A successful real turn clears a prior credential rejection for this
+        // provider — the chip may only stay red until a real request succeeds.
+        if (CLOUD_PROVIDERS.has(provider)) recordProviderSuccess(provider);
+
         return result;
 
     } catch (error) {
@@ -111,6 +125,10 @@ export async function trackAiPerformance<T>(
             error_message: error instanceof Error ? error.message : String(error),
             request_type: requestType
         });
+
+        // A 401/403 (or any classified failure) on an ordinary turn must update
+        // the credential-scoped health immediately, not wait for a probe.
+        if (CLOUD_PROVIDERS.has(provider)) recordProviderFailure(provider, error, model);
 
         throw error;
     }
@@ -142,6 +160,7 @@ export async function recordStreamPerformance(input: {
     error?: unknown;
 }): Promise<void> {
     if (input.error) {
+        if (CLOUD_PROVIDERS.has(input.provider)) recordProviderFailure(input.provider, input.error, input.model);
         await recordPerformance({
             model_name: input.model,
             provider: input.provider,
@@ -176,6 +195,10 @@ export async function recordStreamPerformance(input: {
         success: true,
         request_type: 'stream_chat',
     });
+    // A streamed turn that produced output clears a prior rejection for this
+    // provider. (A provider that answered with nothing at all is recorded as a
+    // failure by the callers, so it never reaches here as a success.)
+    if (CLOUD_PROVIDERS.has(input.provider)) recordProviderSuccess(input.provider);
 }
 
 /**

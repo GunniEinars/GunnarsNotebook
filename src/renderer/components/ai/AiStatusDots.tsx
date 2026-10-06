@@ -2,13 +2,22 @@
  * AiStatusDots — Compact three-dot AI connection status in the header.
  * Shows Local (llama-server) · Cloud · Embeddings (Ollama) health.
  * Polls every 60s; clicking navigates to Settings > Infrastructure.
+ *
+ * A11 (v3.79.21) — the Cloud dot reads `cloudHealth.ts`, which is scoped BY
+ * PROVIDER and written by real requests as well as this probe. It used to read
+ * a single un-scoped test cache, so a prior success (any provider) could show
+ * "Responding" while real calls were being rejected, and a 401/403 on an actual
+ * turn never touched the dot at all.
  */
 
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { tauriAdapter } from '../../lib/tauriAdapter';
-import { getCloudServiceSync, getCachedCloudTestResult, runCloudModelTest } from '../../lib/cloudProviderFactory';
+import { getCloudService, runCloudModelTest, getTestProviderName, isTestProviderOverrideActive } from '../../lib/cloudProviderFactory';
+import { getProviderHealth } from '../../lib/cloudHealth';
+import type { CloudFailureCode } from '../../lib/cloudErrors';
+import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import { cloudEnabled } from '../../lib/aiRouting';
 
 type DotState = 'ok' | 'error' | 'checking' | 'off';
@@ -19,6 +28,8 @@ interface AiStatus {
   embeddings: DotState;
   localModel?: string;
   cloudProvider?: string;
+  /** Why the cloud dot is red — credential rejected, undecryptable, etc. */
+  cloudCode?: CloudFailureCode;
 }
 
 const DOT_STYLES: Record<DotState, string> = {
@@ -47,9 +58,11 @@ export function AiStatusDots() {
     // check. It used to send a real generation to the cloud provider every five
     // minutes whenever a key was stored, whatever provider the user had chosen.
     const cloudInUse = cloudEnabled();
-    const svc = getCloudServiceSync();
+    const cloudProvider = isTestProviderOverrideActive()
+      ? (getTestProviderName() ?? useAiSettingsStore.getState().cloudProvider)
+      : useAiSettingsStore.getState().cloudProvider;
+    const svc = getCloudService();
     const cloudConfigured = cloudInUse && (svc?.isConfigured() ?? false);
-    const cloudProvider = cloudConfigured ? svc.getProviderName() : undefined;
 
     const [localResult, ollamaResult] = await Promise.allSettled([
       tauriAdapter.invoke<any>('ai:llamacppHealth'),
@@ -61,15 +74,21 @@ export function AiStatusDots() {
     // ollama_health_check has no .healthy — a fulfilled call means Ollama is reachable
     const embeddingsOk = ollamaResult.status === 'fulfilled';
 
-    // Cloud: use the SAME authoritative real-model test as the Settings Connection Status
-    // panel (a dead/renamed model id passes a key-only ping but must show RED here).
-    // Prefer the fresh shared cache; only run a real test when it's stale/absent. With the
-    // 5-min cache that's at most one tiny generation per 5 min when cloud is configured.
-    let cloudResult: 'ok' | 'fail' | null = cloudConfigured ? getCachedCloudTestResult() : null;
-    if (cloudConfigured && cloudResult === null) {
-      cloudResult = await runCloudModelTest();
+    // Cloud: credential-scoped health, fed by real requests (trackAiPerformance /
+    // recordStreamPerformance) AND by this probe. Only probe when we have a
+    // configured provider and no verdict yet.
+    let health = getProviderHealth(cloudProvider);
+    if (cloudInUse && cloudConfigured && health.state === 'unknown') {
+      await runCloudModelTest();
+      health = getProviderHealth(cloudProvider);
     }
-    const cloudOk = cloudResult === 'ok';
+
+    const cloudOk = health.state === 'ok';
+    const cloudCode: CloudFailureCode | undefined = !cloudInUse
+      ? undefined
+      : !cloudConfigured && health.code !== 'CREDENTIAL_DECRYPT_FAILED'
+        ? 'CREDENTIAL_NOT_CONFIGURED'
+        : health.code;
 
     setStatus({
       local: localOk ? 'ok' : 'error',
@@ -77,6 +96,7 @@ export function AiStatusDots() {
       embeddings: embeddingsOk ? 'ok' : 'error',
       localModel,
       cloudProvider,
+      cloudCode,
     });
   }, []);
 
@@ -90,18 +110,31 @@ export function AiStatusDots() {
   const anyChecking =
     status.local === 'checking' || status.cloud === 'checking' || status.embeddings === 'checking';
 
+  // The cloud line must name the ACTUAL cause: a rejected credential is not the
+  // same as one that could not be decrypted, and neither is "no key stored".
+  const provider = status.cloudProvider;
+  const cloudStatusText =
+    status.cloud === 'checking'
+      ? t('ai:statusChecking')
+      : status.cloud === 'off'
+        ? t('ai:statusCloudOffLocal')
+        : status.cloudCode === 'CREDENTIAL_REJECTED_BY_PROVIDER'
+          ? `${t('ai:statusCredentialRejected')}${provider ? ` (${provider})` : ''}`
+          : status.cloudCode === 'CREDENTIAL_DECRYPT_FAILED'
+            ? `${t('ai:statusCredentialDecryptFailed')}${provider ? ` (${provider})` : ''}`
+            : status.cloudCode === 'CREDENTIAL_NOT_CONFIGURED'
+              ? t('ai:statusNotConfigured')
+              : status.cloudCode === 'MODEL_UNAVAILABLE'
+                ? `${t('ai:statusModelUnavailable')}${provider ? ` (${provider})` : ''}`
+                : status.cloudCode === 'PROVIDER_UNREACHABLE'
+                  ? `${t('ai:statusUnreachable')}${provider ? ` (${provider})` : ''}`
+                  : provider
+                    ? `${status.cloud === 'ok' ? t('ai:statusResponding') : t('ai:statusNotResponding')} (${provider})`
+                    : t('ai:statusNotConfigured');
+
   const tooltip = [
     t('ai:statusTooltipLocal', { status: `${status.local === 'ok' ? t('ai:statusOnline') : status.local === 'checking' ? t('ai:statusChecking') : t('ai:statusOffline')}${status.localModel ? ` (${status.localModel})` : ''}` }),
-    t('ai:statusTooltipCloud', {
-      status:
-        status.cloud === 'checking'
-          ? t('ai:statusChecking')
-          : status.cloud === 'off'
-            ? t('ai:statusCloudOffLocal')
-          : status.cloudProvider
-            ? `${status.cloud === 'ok' ? t('ai:statusResponding') : t('ai:statusNotResponding')} (${status.cloudProvider})`
-            : t('ai:statusNotConfigured'),
-    }),
+    t('ai:statusTooltipCloud', { status: cloudStatusText }),
     t('ai:statusTooltipEmbeddings', { status: status.embeddings === 'ok' ? t('ai:statusOnline') : status.embeddings === 'checking' ? t('ai:statusChecking') : t('ai:statusOffline') }),
     '',
     t('ai:clickToOpenSettings'),

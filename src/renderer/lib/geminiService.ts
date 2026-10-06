@@ -16,6 +16,7 @@
 import { ToolCall } from '@/shared/types';
 import { MODELS } from './models';
 import { applyTaskProfile, type TaskProfile } from './atlasRuntime/taskProfile';
+import { isUsableCredential } from './credentialState';
 
 export interface GeminiResponse {
   response: string;
@@ -109,6 +110,18 @@ class GeminiService {
   private baseUrl = 'https://generativelanguage.googleapis.com/v1beta';
 
   setApiKey(key: string) {
+    // A decrypt/encrypt failure marker (`__DECRYPTION_FAILED__:…`) is non-empty
+    // and would pass `isConfigured()`, then be sent to Google as the API key —
+    // a 401/403 whose real cause (a salt mismatch on this data root) is local.
+    // Refuse it here so the failure is reported as "not configured" before any
+    // network use, never as a provider rejection.
+    if (!isUsableCredential(key)) {
+      this.apiKey = null;
+      if (key && key.length > 0) {
+        console.warn('[GeminiService] Refused to install a non-usable credential (decrypt/encrypt marker)');
+      }
+      return;
+    }
     this.apiKey = key;
     console.log('[GeminiService] API key set');
   }
@@ -123,7 +136,7 @@ class GeminiService {
   }
 
   isConfigured(): boolean {
-    return !!this.apiKey && this.apiKey.length > 0;
+    return isUsableCredential(this.apiKey);
   }
 
   /**
