@@ -76,6 +76,8 @@
   "clearChatHistoryDescription": "Are you sure you want to clear the chat history? This action cannot be undone.",
   "clear": "Clear",
   "analyzingImage": "Analyzing image…",
+  "visionFallbackTitle": "Cloud vision unavailable",
+  "visionFallbackMessage": "The {{provider}} vision provider could not analyze this image ({{reason}}). It was analyzed with the local vision model instead.",
   "processingWithAgents": "Processing with Agents...",
   "loadingDocumentContent": "Loading document content...",
   "lookingUpAppHelp": "Looking up app help...",

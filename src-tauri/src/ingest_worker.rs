@@ -7,7 +7,9 @@
 //! - Yield to foreground chat (never block user interactions)
 //! - Emit progress events for UI updates
 
+use crate::commands::AppSettings;
 use crate::database;
+use crate::test_provider::TestProviderOverride;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{Mutex, Semaphore};
@@ -585,20 +587,38 @@ async fn process_image(app_handle: &AppHandle, job: &IngestJob) -> Result<(), St
     let vision_result = if let Some(ref backend) = cloud {
         update_job_step(app_handle, job, 30, &format!("Vision analysis ({})", backend.label()))?;
         match backend.analyse(&image_base64).await {
-            Ok(result) => (result, backend.model_id().to_string()),
+            Ok(result) => (
+                result,
+                backend.model_id().to_string(),
+                backend.provider_name().to_string(),
+            ),
             Err(cloud_err) => {
+                // A configured cloud backend failed. The reason is logged, the
+                // job step says so in plain words, and the ATTRIBUTION below
+                // records the local model that actually ran — never the cloud
+                // model the user configured but did not get.
                 println!(
-                    "[IngestWorker] Cloud vision failed ({}), falling back to local...",
+                    "[IngestWorker] Cloud vision ({}) failed ({}), falling back to local...",
+                    backend.provider_name(),
                     cloud_err
                 );
-                update_job_step(app_handle, job, 35, "Vision analysis (local)")?;
+                update_job_step(
+                    app_handle,
+                    job,
+                    35,
+                    &format!("Vision analysis (local — {} vision failed)", backend.label()),
+                )?;
                 let result = call_ollama_vision(&image_base64).await.map_err(|local_err| {
                     format!(
                         "Both cloud and local vision failed. Cloud: {}; local: {}",
                         cloud_err, local_err
                     )
                 })?;
-                (result, LOCAL_VISION_MODEL.to_string())
+                (
+                    result,
+                    LOCAL_VISION_MODEL.to_string(),
+                    LOCAL_VISION_PROVIDER.to_string(),
+                )
             }
         }
     } else {
@@ -609,14 +629,18 @@ async fn process_image(app_handle: &AppHandle, job: &IngestJob) -> Result<(), St
                 local_err
             )
         })?;
-        (result, LOCAL_VISION_MODEL.to_string())
+        (
+            result,
+            LOCAL_VISION_MODEL.to_string(),
+            LOCAL_VISION_PROVIDER.to_string(),
+        )
     };
 
     // Step 3: Store vision results — attributed to the model that actually ran.
     update_job_step(app_handle, job, 60, "Storing results")?;
 
-    let (vision_result, vision_model) = vision_result;
-    store_vision_results(&job.asset_id, &vision_result, &vision_model)?;
+    let (vision_result, vision_model, vision_provider) = vision_result;
+    store_vision_results(&job.asset_id, &vision_result, &vision_model, &vision_provider)?;
 
     // Combine caption and visible text for chunking
     let combined_text = format!(
@@ -886,6 +910,15 @@ impl CloudVision {
         }
     }
 
+    /// The canonical provider id — persisted beside the model so a formal
+    /// provenance consumer can name the provider without parsing a model id.
+    fn provider_name(&self) -> &'static str {
+        match self {
+            CloudVision::OpenRouter { .. } => "openrouter",
+            CloudVision::Gemini { .. } => "gemini",
+        }
+    }
+
     async fn analyse(&self, image_base64: &str) -> Result<crate::openrouter_client::VisionResult, String> {
         match self {
             CloudVision::OpenRouter { key, model } => {
@@ -906,34 +939,113 @@ impl CloudVision {
 /// and every uploaded image went to the local CPU vision model no matter which
 /// provider they had chosen. Gemini users had no cloud vision path at all.
 ///
-/// Routing follows the same rule as the rest of the app: the provider setting
-/// decides, not the mere presence of a key.
+/// The selection itself is PURE and lives in `select_cloud_vision` below, so the
+/// routing rules are unit-testable exactly as they run. This wrapper only reads
+/// settings and the isolated test-provider override.
 async fn resolve_cloud_vision() -> Option<CloudVision> {
     let settings = tokio::task::spawn_blocking(crate::commands::settings_get)
         .await
         .ok()?
         .ok()?;
+    let test_override = crate::test_provider::active();
+    select_cloud_vision(&settings, test_override.as_ref())
+}
 
-    match settings.ai_provider.as_str() {
-        "openrouter" | "hybrid" => {
-            let key = settings.open_router_api_key.filter(|k| !k.is_empty())?;
-            // The configured text model is vision-capable on OpenRouter; the
-            // qwen VL model is the fallback when nothing is set.
-            let model = settings
-                .open_router_model
-                .filter(|m| !m.is_empty())
-                .unwrap_or_else(|| "qwen/qwen2.5-vl-72b-instruct".to_string());
-            Some(CloudVision::OpenRouter { key, model })
-        }
-        "gemini" => {
-            let key = settings.gemini_api_key.filter(|k| !k.is_empty())?;
-            let model = settings
-                .gemini_model
-                .filter(|m| !m.is_empty())
-                .unwrap_or_else(|| "gemini-3.1-flash-lite".to_string());
-            Some(CloudVision::Gemini { key, model })
-        }
-        // 'ollama' (fully local) and anything unrecognised stay local.
+/// Default cloud vision model id when the user has not saved one.
+const DEFAULT_GEMINI_VISION_MODEL: &str = "gemini-3.1-flash-lite";
+/// The OpenRouter fallback vision model when no text model is configured.
+const DEFAULT_OPENROUTER_VISION_MODEL: &str = "qwen/qwen2.5-vl-72b-instruct";
+
+/// Does this `aiProvider` value route work to the cloud at all?
+///
+/// Mirrors `providerUsesCloud()` in `lib/aiRouting.ts` EXACTLY — the renderer's
+/// `aiProvider` union is `'ollama' | 'openrouter' | 'hybrid'`, so `ollama` is the
+/// only local value and anything unrecognised stays local (fail safe).
+fn provider_uses_cloud(ai_provider: &str) -> bool {
+    matches!(ai_provider, "openrouter" | "hybrid")
+}
+
+/// A credential is usable only when present, non-empty and NOT an
+/// encryption/decryption failure marker.
+///
+/// A marker is non-empty, so a bare `!k.is_empty()` check would send
+/// `__DECRYPTION_FAILED__:…` to the provider as the API key — a 401/403 whose
+/// real cause is a local salt mismatch (see `credentialState.ts`). The Rust
+/// sentinel check is the byte-identical twin of `credentialStateOf`.
+fn usable_credential(key: Option<&String>) -> Option<String> {
+    key.map(|k| k.trim())
+        .filter(|k| !k.is_empty())
+        .filter(|k| !crate::encryption::is_encryption_sentinel(k))
+        .map(|k| k.to_string())
+}
+
+/// Pick the cloud vision backend from settings plus an optional isolated
+/// test-provider override. PURE — no IO, no globals.
+///
+/// THE CONTRACT (v3.79.21): the SELECTED cloud provider (`cloud_provider`)
+/// decides, never `ai_provider` (which cannot name a cloud provider) and never
+/// the mere presence of some key. A user configured for Gemini Direct therefore
+/// gets Gemini, and is NEVER silently re-pointed at OpenRouter just because an
+/// OpenRouter key also exists. DeepSeek and a custom OpenAI-compatible endpoint
+/// are not assumed to accept image parts — the renderer's native-vision path
+/// (`cloudNativeVisionAvailable`) excludes them identically, so local remains the
+/// backend for both.
+fn select_cloud_vision(
+    settings: &AppSettings,
+    test_override: Option<&TestProviderOverride>,
+) -> Option<CloudVision> {
+    // The isolated test-provider override is the exact credential an operator
+    // supplied for THIS run; it wins over stored settings and is only ever
+    // active on an isolated root (see test_provider.rs).
+    if let Some(o) = test_override {
+        return match o.provider.as_str() {
+            "gemini" => Some(CloudVision::Gemini {
+                key: o.key.clone(),
+                model: o
+                    .model
+                    .clone()
+                    .unwrap_or_else(|| DEFAULT_GEMINI_VISION_MODEL.to_string()),
+            }),
+            "openrouter" => Some(CloudVision::OpenRouter {
+                key: o.key.clone(),
+                model: o
+                    .model
+                    .clone()
+                    .unwrap_or_else(|| DEFAULT_OPENROUTER_VISION_MODEL.to_string()),
+            }),
+            // deepseek / openai-compatible are not assumed vision-capable.
+            _ => None,
+        };
+    }
+
+    // The fully-local stack never uses cloud vision.
+    if !provider_uses_cloud(&settings.ai_provider) {
+        return None;
+    }
+
+    // Only Gemini Direct and OpenRouter accept image parts. Every other value —
+    // including an empty/legacy/corrupt one — stays local rather than guessing.
+    match settings.cloud_provider.as_str() {
+        "gemini" => usable_credential(settings.gemini_api_key.as_ref()).map(|key| {
+            CloudVision::Gemini {
+                key,
+                model: settings
+                    .gemini_model
+                    .clone()
+                    .filter(|m| !m.trim().is_empty())
+                    .unwrap_or_else(|| DEFAULT_GEMINI_VISION_MODEL.to_string()),
+            }
+        }),
+        "openrouter" => usable_credential(settings.open_router_api_key.as_ref()).map(|key| {
+            CloudVision::OpenRouter {
+                key,
+                model: settings
+                    .open_router_model
+                    .clone()
+                    .filter(|m| !m.trim().is_empty())
+                    .unwrap_or_else(|| DEFAULT_OPENROUTER_VISION_MODEL.to_string()),
+            }
+        }),
         _ => None,
     }
 }
@@ -1477,22 +1589,35 @@ fn store_asset_text(
 /// The local vision model that `call_ollama_vision` actually asks for.
 const LOCAL_VISION_MODEL: &str = "qwen3-vl:4b-instruct";
 
-/// Persist one vision analysis — with the model that ACTUALLY ran.
+/// The canonical provider id for the local (Ollama) vision backend.
+const LOCAL_VISION_PROVIDER: &str = "local";
+
+/// Persist one vision analysis — with the model and provider that ACTUALLY ran.
 ///
 /// 3.79.1: this used to hard-code 'qwen3-vl:4b-instruct' even when the cloud
 /// backend answered (`process_image` prefers cloud when a provider is
 /// configured), so the persisted attribution was wrong for every cloud ingest —
 /// and 3.79.0 stamps exactly this field into the artifact's formal provenance.
-/// The marker in `details_json` records that the row states the real model, so
-/// the resolver can tell a truthful row from a legacy one it must not repeat as
-/// a fact.
-fn store_vision_results(asset_id: &str, result: &VisionResult, vision_model: &str) -> Result<(), String> {
+/// 3.79.21 also records the canonical PROVIDER, so a fallback that ran the local
+/// model can never read as a cloud result. The marker in `details_json` records
+/// that the row states the real model, so the resolver can tell a truthful row
+/// from a legacy one it must not repeat as a fact.
+fn store_vision_results(
+    asset_id: &str,
+    result: &VisionResult,
+    vision_model: &str,
+    vision_provider: &str,
+) -> Result<(), String> {
     let now = chrono::Utc::now().timestamp_millis();
 
     let observations_json = serde_json::to_string(&result.observations).unwrap_or_default();
     let safety_risks_json = serde_json::to_string(&result.safety_risks).unwrap_or_default();
     let suggested_tasks_json = serde_json::to_string(&result.suggested_tasks).unwrap_or_default();
-    let details_json = serde_json::json!({ "visionAttribution": "recorded" }).to_string();
+    let details_json = serde_json::json!({
+        "visionAttribution": "recorded",
+        "visionProvider": vision_provider,
+    })
+    .to_string();
 
     database::execute(
         r#"INSERT OR REPLACE INTO asset_vision 
@@ -2046,7 +2171,7 @@ mod document_sync_tests {
 /// legacy row is a fact about the ANALYSIS but not about the model.
 #[cfg(test)]
 mod vision_attribution_tests {
-    use super::{store_vision_results, LOCAL_VISION_MODEL};
+    use super::{store_vision_results, LOCAL_VISION_MODEL, LOCAL_VISION_PROVIDER};
     use crate::database;
     use crate::openrouter_client::VisionResult;
 
@@ -2096,10 +2221,17 @@ mod vision_attribution_tests {
         with_db("cloud", || {
             seed_asset("a1");
             // What `process_image` passes when the CLOUD backend answered.
-            store_vision_results("a1", &sample_result(), "google/gemini-3.1-flash-lite").unwrap();
+            store_vision_results(
+                "a1",
+                &sample_result(),
+                "google/gemini-3.1-flash-lite",
+                "openrouter",
+            )
+            .unwrap();
             let (model, details) = stored_attribution("a1");
             assert_eq!(model, "google/gemini-3.1-flash-lite", "the cloud model must be persisted, not the local label");
             assert!(details.contains("\"visionAttribution\":\"recorded\""), "the row must state that its model is a recorded fact: {}", details);
+            assert!(details.contains("\"visionProvider\":\"openrouter\""), "the provider that answered must be persisted: {}", details);
         });
     }
 
@@ -2107,10 +2239,11 @@ mod vision_attribution_tests {
     fn the_local_path_stores_the_local_model_and_marks_it_too() {
         with_db("local", || {
             seed_asset("a2");
-            store_vision_results("a2", &sample_result(), LOCAL_VISION_MODEL).unwrap();
+            store_vision_results("a2", &sample_result(), LOCAL_VISION_MODEL, LOCAL_VISION_PROVIDER).unwrap();
             let (model, details) = stored_attribution("a2");
             assert_eq!(model, LOCAL_VISION_MODEL);
             assert!(details.contains("recorded"));
+            assert!(details.contains("\"visionProvider\":\"local\""), "a local fallback must not read as a cloud result: {}", details);
         });
     }
 
@@ -2129,5 +2262,209 @@ mod vision_attribution_tests {
             assert_eq!(model, "qwen3-vl:4b-instruct", "the legacy row keeps whatever it stored…");
             assert!(!details.contains("recorded"), "…but it carries no marker claiming the model is a fact");
         });
+    }
+}
+
+/// v3.79.21 — the ingest path MUST honour the SELECTED cloud provider.
+///
+/// The live defect this pins: `resolve_cloud_vision` branched on `ai_provider`,
+/// whose union cannot name a cloud provider, so a user configured for Gemini
+/// Direct could still have every image ingested by OpenRouter (or by the local
+/// CPU model when OpenRouter had no key). The selection is now a pure function,
+/// tested here exactly as it runs.
+#[cfg(test)]
+mod cloud_vision_selection_tests {
+    use super::{
+        select_cloud_vision, CloudVision, DEFAULT_GEMINI_VISION_MODEL,
+        DEFAULT_OPENROUTER_VISION_MODEL,
+    };
+    use crate::commands::AppSettings;
+    use crate::test_provider::TestProviderOverride;
+
+    fn base_settings() -> AppSettings {
+        AppSettings {
+            theme: "dark".into(),
+            ai_provider: "hybrid".into(),
+            cloud_provider: "openrouter".into(),
+            open_router_api_key: None,
+            open_router_model: None,
+            anthropic_api_key: None,
+            gemini_api_key: None,
+            gemini_model: None,
+            ollama_cloud_model: None,
+            foreground_model: None,
+            openai_api_key: None,
+            deepseek_api_key: None,
+            deepseek_model: None,
+            llama_server_binary: None,
+            gguf_model_folder: None,
+            auto_save: true,
+            auto_save_interval: 30,
+            default_project_type: "construction".into(),
+            date_format: "iso".into(),
+            time_format: "24h".into(),
+            language: "is".into(),
+            strict_local_mode: false,
+            backup_enabled: false,
+            backup_frequency: "weekly".into(),
+            backup_location: None,
+        }
+    }
+
+    fn gemini_model_of(v: &Option<CloudVision>) -> Option<(String, String)> {
+        match v {
+            Some(CloudVision::Gemini { key, model }) => Some((key.clone(), model.clone())),
+            _ => None,
+        }
+    }
+
+    fn openrouter_model_of(v: &Option<CloudVision>) -> Option<(String, String)> {
+        match v {
+            Some(CloudVision::OpenRouter { key, model }) => Some((key.clone(), model.clone())),
+            _ => None,
+        }
+    }
+
+    // A — cloudProvider=gemini + Gemini configured → Gemini Direct.
+    #[test]
+    fn a_gemini_provider_selects_gemini_direct() {
+        let mut s = base_settings();
+        s.cloud_provider = "gemini".into();
+        s.gemini_api_key = Some("AIza-test-key".into());
+        s.gemini_model = Some("gemini-3.1-flash-lite".into());
+        // A stray OpenRouter key must NOT change the answer.
+        s.open_router_api_key = Some("sk-should-be-ignored".into());
+
+        let picked = select_cloud_vision(&s, None);
+        let (key, model) = gemini_model_of(&picked).expect("Gemini must be selected, never OpenRouter");
+        assert_eq!(key, "AIza-test-key");
+        assert_eq!(model, "gemini-3.1-flash-lite");
+    }
+
+    // B — cloudProvider=openrouter + OpenRouter configured → OpenRouter.
+    #[test]
+    fn b_openrouter_provider_selects_openrouter() {
+        let mut s = base_settings();
+        s.ai_provider = "openrouter".into();
+        s.cloud_provider = "openrouter".into();
+        s.open_router_api_key = Some("sk-or-test".into());
+        s.open_router_model = Some("google/gemini-3.1-flash-lite".into());
+
+        let picked = select_cloud_vision(&s, None);
+        let (key, model) = openrouter_model_of(&picked).expect("OpenRouter must be selected");
+        assert_eq!(key, "sk-or-test");
+        assert_eq!(model, "google/gemini-3.1-flash-lite");
+    }
+
+    // C — cloudProvider=gemini + only OpenRouter configured → NEVER pretend.
+    #[test]
+    fn c_gemini_provider_without_a_gemini_key_does_not_borrow_openrouter() {
+        let mut s = base_settings();
+        s.cloud_provider = "gemini".into();
+        s.gemini_api_key = None;
+        s.open_router_api_key = Some("sk-or-present".into());
+
+        assert!(
+            select_cloud_vision(&s, None).is_none(),
+            "a Gemini selection with no Gemini key must fall to local, never to OpenRouter"
+        );
+    }
+
+    // The fully-local stack never reaches the cloud, however many keys exist.
+    #[test]
+    fn local_only_ai_provider_never_selects_cloud() {
+        let mut s = base_settings();
+        s.ai_provider = "ollama".into();
+        s.cloud_provider = "gemini".into();
+        s.gemini_api_key = Some("AIza-test-key".into());
+        assert!(select_cloud_vision(&s, None).is_none());
+    }
+
+    // DeepSeek / custom endpoints are not assumed vision-capable (matches the
+    // renderer's `cloudNativeVisionAvailable`).
+    #[test]
+    fn non_vision_capable_cloud_providers_stay_local() {
+        for provider in ["deepseek", "openai-compatible", "", "something-unknown"] {
+            let mut s = base_settings();
+            s.cloud_provider = provider.into();
+            s.open_router_api_key = Some("sk-or-present".into());
+            s.gemini_api_key = Some("AIza-present".into());
+            assert!(
+                select_cloud_vision(&s, None).is_none(),
+                "cloud_provider={provider:?} must stay local"
+            );
+        }
+    }
+
+    // D — a decryption-failure marker is not a credential.
+    #[test]
+    fn a_decryption_marker_is_never_sent_as_a_key() {
+        let mut s = base_settings();
+        s.cloud_provider = "gemini".into();
+        s.gemini_api_key = Some("__DECRYPTION_FAILED__:no salt".into());
+        assert!(select_cloud_vision(&s, None).is_none(), "a marker must not be treated as a usable key");
+
+        let mut s2 = base_settings();
+        s2.cloud_provider = "openrouter".into();
+        s2.open_router_api_key = Some("__ENCRYPTION_FAILED__:x".into());
+        assert!(select_cloud_vision(&s2, None).is_none());
+    }
+
+    // Default models are applied when none is saved.
+    #[test]
+    fn default_vision_models_are_used_when_none_is_saved() {
+        let mut s = base_settings();
+        s.cloud_provider = "gemini".into();
+        s.gemini_api_key = Some("AIza-test".into());
+        assert_eq!(gemini_model_of(&select_cloud_vision(&s, None)).unwrap().1, DEFAULT_GEMINI_VISION_MODEL);
+
+        let mut s2 = base_settings();
+        s2.cloud_provider = "openrouter".into();
+        s2.open_router_api_key = Some("sk-test".into());
+        assert_eq!(
+            openrouter_model_of(&select_cloud_vision(&s2, None)).unwrap().1,
+            DEFAULT_OPENROUTER_VISION_MODEL
+        );
+    }
+
+    // G — the isolated test-provider override wins, with its own key and model.
+    #[test]
+    fn g_test_provider_override_selects_the_override_provider() {
+        let mut s = base_settings();
+        // Stored settings would go local; the override must win anyway.
+        s.ai_provider = "ollama".into();
+        s.cloud_provider = "openrouter".into();
+
+        let gem = TestProviderOverride {
+            provider: "gemini".into(),
+            key: "AIza-override".into(),
+            model: Some("gemini-3.1-flash-lite".into()),
+        };
+        let (key, model) = gemini_model_of(&select_cloud_vision(&s, Some(&gem)))
+            .expect("the override must select Gemini");
+        assert_eq!(key, "AIza-override");
+        assert_eq!(model, "gemini-3.1-flash-lite");
+
+        let or = TestProviderOverride {
+            provider: "openrouter".into(),
+            key: "sk-override".into(),
+            model: None,
+        };
+        let (key, model) = openrouter_model_of(&select_cloud_vision(&s, Some(&or)))
+            .expect("the override must select OpenRouter");
+        assert_eq!(key, "sk-override");
+        assert_eq!(model, DEFAULT_OPENROUTER_VISION_MODEL);
+    }
+
+    // A test override naming a provider with no vision route stays local.
+    #[test]
+    fn test_provider_override_without_a_vision_route_stays_local() {
+        let s = base_settings();
+        let ds = TestProviderOverride {
+            provider: "deepseek".into(),
+            key: "sk-deepseek".into(),
+            model: None,
+        };
+        assert!(select_cloud_vision(&s, Some(&ds)).is_none());
     }
 }

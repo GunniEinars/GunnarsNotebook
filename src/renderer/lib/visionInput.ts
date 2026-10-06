@@ -21,10 +21,11 @@
 
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { providerUsesCloud } from './aiRouting';
-import { getCloudService } from './cloudProviderFactory';
+import { getCloudService, getTestProviderName } from './cloudProviderFactory';
 import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
 import { appLog, appWarn } from '../store/useLogStore';
+import { classifyCloudFailure } from './cloudErrors';
 import { resolveVisualSource, visualPresentationDataUrl } from './artifacts/visualEvidence';
 
 const DESCRIBE_PROMPT =
@@ -52,8 +53,12 @@ export function cloudNativeVisionAvailable(): boolean {
     aiProvider: string;
     cloudProvider: string;
   };
-  if (!providerUsesCloud(aiProvider)) return false;
-  if (cloudProvider !== 'gemini' && cloudProvider !== 'openrouter') return false;
+  // The isolated test-provider override is an explicit operator intent and names
+  // the provider that will actually answer; it supersedes the stored selection.
+  const overrideProvider = getTestProviderName();
+  if (!overrideProvider && !providerUsesCloud(aiProvider)) return false;
+  const effectiveProvider = overrideProvider ?? cloudProvider;
+  if (effectiveProvider !== 'gemini' && effectiveProvider !== 'openrouter') return false;
   try {
     return getCloudService().isConfigured();
   } catch {
@@ -185,10 +190,39 @@ export function renderAttachedImagesForPrompt(images: ResolvedVisionImage[]): st
 }
 
 /**
+ * A non-secret notice that a configured cloud vision provider failed and the
+ * description was produced by the LOCAL model instead.
+ *
+ * A silent cloud→local downgrade is a lie by omission: the user configured a
+ * cloud provider, paid for it, and got the CPU model's reading of their drawing
+ * with nothing saying so. The listener (the chat surface) turns this into a
+ * visible warning; the module never persists or logs the reason's secret-free
+ * text through a channel the user cannot see.
+ */
+export interface VisionCloudFallbackNotice {
+  /** The cloud provider that was configured and attempted. */
+  provider: string;
+  /** Classified, non-secret reason the cloud attempt failed. */
+  reason: string;
+  /** Always `'local'` — the backend that actually produced the description. */
+  usedProvider: 'local';
+  /** The local vision model that produced the description. */
+  usedModel: string;
+}
+
+/**
  * Produce a combined text description of one or more images using the best vision
  * model available for the current AI mode/provider. Never throws — returns '' on total failure.
+ *
+ * When a CONFIGURED cloud vision provider fails and the local model covers for
+ * it, `onCloudFallback` is invoked once with a non-secret notice, so the caller
+ * can tell the user which model actually read the image. Local-mode and
+ * non-image-capable-cloud routing is the documented path and does not notify.
  */
-export async function describeImagesForChat(dataUrls: string[]): Promise<string> {
+export async function describeImagesForChat(
+  dataUrls: string[],
+  onCloudFallback?: (notice: VisionCloudFallbackNotice) => void
+): Promise<string> {
   if (!dataUrls || dataUrls.length === 0) return '';
 
   const { aiProvider, cloudProvider } = useAiSettingsStore.getState() as {
@@ -196,22 +230,46 @@ export async function describeImagesForChat(dataUrls: string[]): Promise<string>
     cloudProvider: string;
   };
 
-  let cloudConfigured = false;
+  let cloudService: ReturnType<typeof getCloudService> | null = null;
   try {
-    cloudConfigured = getCloudService().isConfigured();
+    cloudService = getCloudService();
   } catch {
-    cloudConfigured = false;
+    cloudService = null;
   }
+  const cloudConfigured = !!cloudService?.isConfigured?.();
 
-  const useCloud = providerUsesCloud(aiProvider) && cloudConfigured;
+  // The isolated test-provider override names the provider that will actually
+  // answer, so it supersedes the stored selection for image-capability too.
+  const overrideProvider = getTestProviderName();
+  const effectiveCloudProvider = overrideProvider ?? cloudProvider;
+
+  const useCloud =
+    (providerUsesCloud(aiProvider) || !!overrideProvider) && cloudConfigured;
   // Only Gemini and OpenRouter accept images natively; openai-compatible + ollama-cloud do not.
-  const cloudSupportsImages = cloudProvider === 'gemini' || cloudProvider === 'openrouter';
+  const cloudSupportsImages =
+    effectiveCloudProvider === 'gemini' || effectiveCloudProvider === 'openrouter';
+
+  // The ACTUAL provider the service will hit — under the isolated test-provider
+  // override this is the override's provider, not the stored `cloudProvider`, and
+  // the notice must name the provider that was attempted, not the one configured.
+  const attemptedProvider = cloudService?.getProviderName?.() ?? effectiveCloudProvider;
+
+  const notifyCloudFallback = (err: unknown): void => {
+    if (!onCloudFallback) return;
+    const classified = classifyCloudFailure(err);
+    onCloudFallback({
+      provider: attemptedProvider,
+      reason: classified.reason,
+      usedProvider: 'local',
+      usedModel: MODELS.vision,
+    });
+  };
 
   // ── Cloud-native vision (preferred in cloud mode for Gemini / OpenRouter) ──
-  if (useCloud && cloudSupportsImages) {
+  if (useCloud && cloudSupportsImages && cloudService) {
     try {
-      appLog('[VisionInput]', `Cloud-native vision via ${cloudProvider} for ${dataUrls.length} image(s)`);
-      const svc = getCloudService();
+      appLog('[VisionInput]', `Cloud-native vision via ${attemptedProvider} for ${dataUrls.length} image(s)`);
+      const svc = cloudService;
       const res = await svc.chat(DESCRIBE_PROMPT, undefined, {
         images: dataUrls,
         maxTokens: 1200,
@@ -219,8 +277,10 @@ export async function describeImagesForChat(dataUrls: string[]): Promise<string>
       const text = res?.response?.trim();
       if (text) return text;
       appWarn('[VisionInput]', 'Cloud vision returned empty — falling back to local qwen3-vl');
+      notifyCloudFallback(new Error('The cloud vision provider returned an empty response.'));
     } catch (e) {
       appWarn('[VisionInput]', 'Cloud vision failed — falling back to local qwen3-vl', { error: String(e) });
+      notifyCloudFallback(e);
     }
   }
 

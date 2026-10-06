@@ -34,7 +34,7 @@
 
 import { MODELS } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
-import { isAnyCloudConfigured } from './cloudProviderFactory';
+import { isAnyCloudConfigured, isTestProviderOverrideActive } from './cloudProviderFactory';
 
 /** The two local inference servers. Mirrors AI_BACKEND / BackendRouter in Rust. */
 export type LocalBackend = 'llamacpp' | 'ollama';
@@ -81,8 +81,22 @@ export function providerUsesCloud(provider: string | undefined): boolean {
  *
  * `'hybrid'` counts: it is cloud-capable and escalates per task. This is the CONFIGURED
  * intent — it does not check that keys exist. Use cloudAvailable() before actually routing.
+ *
+ * The isolated test-provider override (v3.79.21) is an EXPLICIT operator intent to run
+ * cloud on this isolated instance and counts as cloud-capable regardless of the stored
+ * `aiProvider`; a fresh isolated root otherwise defaults to the local stack and the
+ * override could never be exercised.
  */
 export function cloudEnabled(): boolean {
+  let overrideActive = false;
+  try {
+    overrideActive = isTestProviderOverrideActive();
+  } catch {
+    // A partial module mock in tests may not provide the helper; production
+    // always does. A missing helper must not change the ordinary decision.
+    overrideActive = false;
+  }
+  if (overrideActive) return true;
   return providerUsesCloud(useAiSettingsStore.getState()?.aiProvider);
 }
 

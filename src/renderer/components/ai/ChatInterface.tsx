@@ -32,6 +32,7 @@ import { ToolCallSummary } from './ToolCallSummary';
 import { splitToolResults } from '../../lib/toolResultPresentation';
 import { tauriAdapter } from '@/renderer/lib/tauriAdapter';
 import { ConfirmDialog } from '../ui/confirm-dialog';
+import { useToast } from '../ui/toast';
 
 import type { ToolCall } from '@/shared/types';
 
@@ -120,6 +121,7 @@ export function ChatInterface() {
   const location = useLocation();
   const params: { id?: string } = matchPath('/projects/:id', location.pathname)?.params ?? {};
   const { t } = useTranslation(['ai', 'common']);
+  const toast = useToast();
   const [messages, setMessages] = useState<Message[]>([
     {
       role: 'assistant',
@@ -503,7 +505,18 @@ export function ChatInterface() {
         setThinkingStep(t('ai:analyzingImage'));
         try {
           const { describeImagesForChat } = await import('../../lib/visionInput');
-          const description = await describeImagesForChat(imagesToSend);
+          const description = await describeImagesForChat(imagesToSend, (notice) => {
+            // A configured cloud provider failed and the LOCAL model read the
+            // image. Say so — a silent downgrade the user cannot see is the
+            // defect this warns against. The reason is already secret-free.
+            toast.warning(
+              t('ai:visionFallbackTitle'),
+              t('ai:visionFallbackMessage', {
+                provider: notice.provider,
+                reason: notice.reason,
+              })
+            );
+          });
           if (description) {
             currentInput = `${effectiveQuery}\n\n[Attached image content — extracted by vision model:\n${description}\n]`;
           } else {

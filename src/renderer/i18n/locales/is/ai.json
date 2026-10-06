@@ -76,6 +76,8 @@
   "clearChatHistoryDescription": "Ertu viss um að þú viljir hreinsa spjallsöguna? Þessa aðgerð er ekki hægt að afturkalla.",
   "clear": "Hreinsa",
   "analyzingImage": "Greini mynd…",
+  "visionFallbackTitle": "Skýjasjón ekki tiltæk",
+  "visionFallbackMessage": "Ekki tókst að greina myndina með {{provider}} ({{reason}}). Hún var greind með staðbundnu sjónlíkani í staðinn.",
   "processingWithAgents": "Vinn úr með umboðsmönnum...",
   "loadingDocumentContent": "Hleð efni skjals...",
   "lookingUpAppHelp": "Fletti upp hjálp fyrir forritið...",
