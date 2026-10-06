@@ -2750,6 +2750,98 @@ CREATE INDEX IF NOT EXISTS idx_communications_analysis ON communications(analysi
         }
     }
 
+    // Schema v42 (vision analysis revision history):
+    // `asset_vision` keeps ONE current row per asset (INSERT OR REPLACE), which
+    // made re-analysis DESTROY the previous interpretation — unacceptable for an
+    // evidence/Work-Product app. `asset_vision_revisions` is append-only: every
+    // analysis (ingest, re-analysis, manual) writes a revision row, and
+    // `asset_vision.latest_revision_id` points at the CURRENT one. The original
+    // source asset is untouched throughout; a revision is analysis provenance,
+    // never a copy of the pixels.
+    //
+    // A legacy `asset_vision` row (pre-v42) is backfilled as revision 1 with a
+    // deterministic id, so its meaning stays recoverable after the first
+    // re-analysis overwrites the current row.
+    //
+    // Idempotent: CREATE ... IF NOT EXISTS, a tolerant ALTER (duplicate column is
+    // success), an INSERT OR IGNORE backfill, and an UPDATE guarded on the empty
+    // default — all safe to run twice after a partial failure. The failure arm
+    // does not stamp the version and retries (`advance_or_retry`).
+    if schema_version < 42 {
+        let create = conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS asset_vision_revisions (
+                id TEXT PRIMARY KEY,
+                asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+                revision_seq INTEGER NOT NULL,
+                caption TEXT NOT NULL DEFAULT '',
+                observations TEXT NOT NULL DEFAULT '[]',
+                safety_risks TEXT NOT NULL DEFAULT '[]',
+                visible_text TEXT NOT NULL DEFAULT '',
+                suggested_tasks TEXT NOT NULL DEFAULT '[]',
+                confidence REAL NOT NULL DEFAULT 0.0,
+                details_json TEXT NOT NULL DEFAULT '{}',
+                vision_model TEXT NOT NULL DEFAULT '',
+                vision_provider TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                UNIQUE(asset_id, revision_seq)
+            );
+            CREATE INDEX IF NOT EXISTS idx_asset_vision_revisions_asset
+                ON asset_vision_revisions(asset_id, revision_seq DESC);",
+        );
+        if let Err(e) = create {
+            let s = e.to_string();
+            if !advance_or_retry(conn, 42, &s) {
+                return Ok(());
+            }
+        }
+        let add_col = |sql: &str| -> Result<(), String> {
+            match conn.execute_batch(sql) {
+                Ok(_) => Ok(()),
+                Err(e) => {
+                    let msg = e.to_string().to_lowercase();
+                    if msg.contains("duplicate column") { Ok(()) } else { Err(e.to_string()) }
+                }
+            }
+        };
+        // Same class as v15/v29/v30/v31/v32: a genuine ALTER failure must NOT
+        // stamp the version — `store_vision_results` writes this column on every
+        // analysis, so a half-applied migration would break image ingest
+        // permanently on that install with no retry.
+        if let Err(e) = add_col(
+            "ALTER TABLE asset_vision ADD COLUMN latest_revision_id TEXT NOT NULL DEFAULT ''",
+        ) {
+            eprintln!(
+                "[Database] Schema v42 FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                e
+            );
+            return Ok(());
+        }
+        // Backfill every existing current row as its first revision. Deterministic
+        // ids make the operation idempotent; the column update is guarded on the
+        // empty default so a second run never re-points an existing pointer.
+        let backfill = conn.execute_batch(
+            "INSERT OR IGNORE INTO asset_vision_revisions
+                (id, asset_id, revision_seq, caption, observations, safety_risks, visible_text,
+                 suggested_tasks, confidence, details_json, vision_model, vision_provider, created_at)
+             SELECT 'avr-legacy-' || asset_id, asset_id, 1, caption, observations, safety_risks,
+                    visible_text, suggested_tasks, confidence, details_json, vision_model,
+                    COALESCE(json_extract(details_json, '$.visionProvider'), ''), created_at
+               FROM asset_vision;
+             UPDATE asset_vision
+                SET latest_revision_id = 'avr-legacy-' || asset_id
+              WHERE latest_revision_id = '';",
+        );
+        if let Err(e) = backfill {
+            eprintln!(
+                "[Database] Schema v42 backfill FAILED and was NOT marked applied - it will be retried on next launch: {}",
+                e
+            );
+            return Ok(());
+        }
+        let _ = conn.execute_batch("PRAGMA user_version = 42;");
+        println!("[Database] Schema v42 migration complete (asset_vision_revisions: append-only vision analysis history)");
+    }
+
     // One-time data normalisation: projects saved via the UI edit dialog used
     // 'on-hold' (hyphen) while tool schemas used 'on_hold' (underscore).
     // Normalize all existing records to underscore form (idempotent).
@@ -3153,6 +3245,61 @@ mod migration_versioning_tests {
 
         assert_eq!(first, second);
         assert!(first >= 25, "expected schema v25 or later, got v{}", first);
+    }
+
+    /// v42 backfills a legacy `asset_vision` row as its first revision, so the
+    /// interpretation that existed before the migration stays recoverable after
+    /// the first re-analysis overwrites the current row.
+    #[test]
+    fn v42_backfills_a_legacy_analysis_as_revision_one() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        // The PRE-v42 asset_vision shape (no latest_revision_id), minimal assets.
+        conn.execute_batch(
+            "CREATE TABLE assets (id TEXT PRIMARY KEY);
+             CREATE TABLE asset_vision (
+                asset_id TEXT PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
+                caption TEXT NOT NULL DEFAULT '',
+                observations TEXT NOT NULL DEFAULT '[]',
+                safety_risks TEXT NOT NULL DEFAULT '[]',
+                visible_text TEXT NOT NULL DEFAULT '',
+                suggested_tasks TEXT NOT NULL DEFAULT '[]',
+                confidence REAL NOT NULL DEFAULT 0.0,
+                details_json TEXT NOT NULL DEFAULT '{}',
+                vision_model TEXT NOT NULL DEFAULT 'qwen3-vl:4b-instruct',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+             );",
+        )
+        .unwrap();
+        conn.execute("INSERT INTO assets (id) VALUES ('a1')", []).unwrap();
+        conn.execute(
+            "INSERT INTO asset_vision (asset_id, caption, observations, safety_risks, visible_text, suggested_tasks, confidence, details_json, vision_model, created_at, updated_at) \
+             VALUES ('a1','gamalt','[]','[]','','[]',0.4,'{\"visionProvider\":\"gemini\"}','gemini-3.1-flash-lite',42,42)",
+            [],
+        )
+        .unwrap();
+        conn.execute_batch("PRAGMA user_version = 41;").unwrap();
+
+        run_migrations(&conn).expect("migrate");
+
+        let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, 42, "v42 must advance after a successful backfill");
+        let (id, model, provider, seq): (String, String, String, i64) = conn
+            .query_row(
+                "SELECT id, vision_model, vision_provider, revision_seq FROM asset_vision_revisions WHERE asset_id='a1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(id, "avr-legacy-a1");
+        assert_eq!(model, "gemini-3.1-flash-lite");
+        assert_eq!(provider, "gemini");
+        assert_eq!(seq, 1);
+        let current: String = conn
+            .query_row("SELECT latest_revision_id FROM asset_vision WHERE asset_id='a1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(current, "avr-legacy-a1", "the legacy analysis is current until re-analysed");
     }
 
     /// A half-applied v25 must complete on the next run rather than being

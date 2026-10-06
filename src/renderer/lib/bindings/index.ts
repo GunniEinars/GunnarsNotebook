@@ -57,3 +57,4 @@ export type { TimeEntry } from './TimeEntry';
 export type { TraceEvent } from './TraceEvent';
 export type { Transmittal } from './Transmittal';
 export type { VisionAssetView } from './VisionAssetView';
+export type { VisionRevisionView } from './VisionRevisionView';

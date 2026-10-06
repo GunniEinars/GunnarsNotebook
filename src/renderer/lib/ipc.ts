@@ -28,7 +28,7 @@
  */
 
 import { tauriAdapter } from './tauriAdapter';
-import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal, AIModelPerformance, Communication, CommunicationUpsertResult, AssistantOpenLoop, AssistantAlias, VisionAssetView } from './bindings';
+import type { Project, Task, Note, Rfi, ProjectRisk, ChangeOrder, ProjectSubmittal, Transmittal, ProjectContact, KnowledgeBase, EmailIntel, AtlasMemory, MeetingMinutes, ProcurementPackage, ProcurementBidder, CoordinationMilestone, CoordinationInterface, CoordinationReadiness, ScheduledIntent, EntityLink, AtlasActivity, AtlasActionProposal, AIModelPerformance, Communication, CommunicationUpsertResult, AssistantOpenLoop, AssistantAlias, VisionAssetView, VisionRevisionView } from './bindings';
 import type { AttachmentReadWire } from './attachments/types';
 import type { ProjectMemoryAssertion } from './assertions/types';
 
@@ -236,7 +236,18 @@ export const ipc = {
         name: string;
         jobId: string;
         previousVisionModel?: string | null;
+        previousRevisionId?: string | null;
       }>('vision_reanalyze', { assetId, projectId: projectId ?? null }),
+    // Blocker 2: the complete, durable analysis history of one asset. The
+    // current revision is flagged; every prior interpretation is recoverable.
+    history: <T = {
+      assetId: string;
+      projectId?: string | null;
+      currentRevisionId: string;
+      revisionCount: number;
+      revisions: VisionRevisionView[];
+    }>(assetId: string, projectId?: string | null) =>
+      tauriAdapter.invoke<T>('vision_analysis_history', { assetId, projectId: projectId ?? null }),
   },
 
   // Workflow rules — Rust `rule_create(rule)` / `rule_update(rule)` take a `rule`

@@ -93,6 +93,13 @@ export interface VisualManifestRecord {
   height?: number;
   analysis: 'ingest_vision' | 'none_recorded';
   visionModel?: string;
+  /**
+   * The `asset_vision_revisions.id` that was current when this revision was
+   * authored (v3.79.21). The raw image is pinned by `contentSha256`; this pins
+   * the ANALYSIS state, so a later re-analysis cannot change what a published
+   * Work Product was built from.
+   */
+  analysisRevisionId?: string;
 }
 
 export interface CreateArtifactInput {

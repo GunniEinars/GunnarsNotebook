@@ -415,7 +415,7 @@ mod attachment;
 mod communications;
 mod entities;
 mod finance;
-mod knowledge;
+pub(crate) mod knowledge;
 mod operator;
 mod proposals;
 mod registers;

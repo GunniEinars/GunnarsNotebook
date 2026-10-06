@@ -40,6 +40,27 @@ export interface VisualPresentation {
   bytes: number;
 }
 
+/**
+ * One high-resolution region of a drawing (v3.79.21, Blocker 1). Coordinates are
+ * in the ORIGINAL source pixel grid, so a region observation is traceable.
+ */
+export interface VisualTile {
+  index: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  cols: number;
+  rows: number;
+  sourceWidth: number;
+  sourceHeight: number;
+  encodedWidth: number;
+  encodedHeight: number;
+  format: 'png' | 'jpeg';
+  bytes: number;
+  base64: string;
+}
+
 export interface VisualSourceOk {
   status: 'ok';
   sourceId: string;
@@ -49,10 +70,18 @@ export interface VisualSourceOk {
   format: string;
   width: number;
   height: number;
+  /** The ORIENTED analysis grid the tile coordinates live in (EXIF applied). */
+  analysisWidth?: number;
+  analysisHeight?: number;
   bytes: number;
   sha256: string;
   ingestedVision: boolean;
   visionModel?: string | null;
+  /** The `asset_vision_revisions.id` that was current when this resolved. */
+  visionRevisionId?: string | null;
+  visualClass?: string;
+  tileCount?: number;
+  tiles?: VisualTile[];
   presentation?: VisualPresentation;
 }
 
@@ -104,6 +133,11 @@ export function visualPresentationDataUrl(resolution: VisualSourceOk): string | 
   const presentation = resolution.presentation;
   if (!presentation?.base64) return null;
   return `data:image/${presentation.format};base64,${presentation.base64}`;
+}
+
+/** One region's data URL, with its source coordinates preserved by the caller. */
+export function visualTileDataUrl(tile: VisualTile): string {
+  return `data:image/${tile.format};base64,${tile.base64}`;
 }
 
 /**
@@ -234,6 +268,10 @@ export async function stampVisualEvidence(
       ...(resolution.height > 0 ? { height: resolution.height } : {}),
       analysis: resolution.ingestedVision ? 'ingest_vision' : 'none_recorded',
       ...(resolution.visionModel ? { visionModel: resolution.visionModel } : {}),
+      // The exact analysis revision this revision was authored against. A later
+      // re-analysis appends a NEW revision and cannot change this record — so a
+      // published Work Product keeps its historical meaning (Blocker 2D).
+      ...(resolution.visionRevisionId ? { analysisRevisionId: resolution.visionRevisionId } : {}),
     });
   }
   return { ok: true, blocks: blocks.map((b) => stamped.get(b.id) ?? b), records };

@@ -2235,15 +2235,20 @@ pub fn vision_reanalyze(
         ));
     }
 
-    // The attribution that will be replaced — reported, never a secret.
-    let previous_model = database::query(
-        "SELECT vision_model FROM asset_vision WHERE asset_id = ?1",
+    // The attribution that will be replaced — reported, never a secret. The
+    // previous REVISION id is reported too, so the caller can name exactly what
+    // the new revision supersedes; it is NOT deleted (Blocker 2).
+    let previous = database::query(
+        "SELECT vision_model, latest_revision_id FROM asset_vision WHERE asset_id = ?1",
         &[&asset_id],
-        |row| row.get::<_, String>(0),
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
     )
     .map_err(|e| e.to_string())?
     .into_iter()
     .next();
+    let previous_model = previous.as_ref().map(|(m, _)| m.clone());
+    let previous_revision_id =
+        previous.and_then(|(_, r)| if r.is_empty() { None } else { Some(r) });
 
     let job_id = create_job(&asset_id, JobType::ImagePreprocess)?;
 
@@ -2259,6 +2264,116 @@ pub fn vision_reanalyze(
         "name": name,
         "jobId": job_id,
         "previousVisionModel": previous_model,
+        "previousRevisionId": previous_revision_id,
+    }))
+}
+
+
+/// One immutable vision analysis revision (v3.79.21, Blocker 2).
+#[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../src/renderer/lib/bindings/")]
+pub struct VisionRevisionView {
+    pub id: String,
+    #[serde(rename = "assetId")]
+    pub asset_id: String,
+    /// The asset's own monotonic sequence — orderable without relying on a
+    /// timestamp (two analyses in one millisecond still distinct).
+    #[serde(rename = "revisionSeq")]
+    pub revision_seq: i64,
+    pub caption: String,
+    pub observations: String,
+    #[serde(rename = "safetyRisks")]
+    pub safety_risks: String,
+    #[serde(rename = "visibleText")]
+    pub visible_text: String,
+    #[serde(rename = "suggestedTasks")]
+    pub suggested_tasks: String,
+    pub confidence: f64,
+    #[serde(rename = "visionModel")]
+    pub vision_model: String,
+    #[serde(rename = "visionProvider")]
+    pub vision_provider: String,
+    #[serde(rename = "createdAt")]
+    pub created_at: i64,
+    /// True for exactly the revision `asset_vision.latest_revision_id` names.
+    #[serde(rename = "isCurrent")]
+    pub is_current: bool,
+}
+
+/// The complete, durable vision analysis history of one asset.
+///
+/// Read-only. Every analysis that ever ran on the asset is recoverable, the
+/// current one is identified, and the previous interpretations survive a
+/// re-analysis. `project_id`, when supplied, is enforced as an exact match so a
+/// caller cannot read another project's analysis by guessing an asset id.
+#[command]
+pub fn vision_analysis_history(
+    asset_id: String,
+    project_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    if asset_id.trim().is_empty() {
+        return Err("An asset id is required. Nothing was changed.".to_string());
+    }
+    let rows = database::query(
+        "SELECT a.project_id, v.latest_revision_id \
+           FROM assets a LEFT JOIN asset_vision v ON v.asset_id = a.id \
+          WHERE a.id = ?1",
+        &[&asset_id],
+        |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?)),
+    )
+    .map_err(|e| e.to_string())?;
+    let Some((asset_project, current_revision_id)) = rows.into_iter().next() else {
+        return Err(format!("No image asset with id {} exists.", asset_id));
+    };
+    if project_id.is_some() && project_id != asset_project {
+        return Err(
+            "The image asset belongs to a different project. Nothing was changed.".to_string(),
+        );
+    }
+    let current_revision_id = current_revision_id.unwrap_or_default();
+
+    let revisions = database::query(
+        "SELECT id, revision_seq, caption, observations, safety_risks, visible_text, \
+                suggested_tasks, confidence, vision_model, vision_provider, created_at \
+           FROM asset_vision_revisions \
+          WHERE asset_id = ?1 \
+          ORDER BY revision_seq DESC",
+        &[&asset_id],
+        |row| {
+            Ok(VisionRevisionView {
+                id: row.get(0)?,
+                asset_id: String::new(),
+                revision_seq: row.get(1)?,
+                caption: row.get(2)?,
+                observations: row.get(3)?,
+                safety_risks: row.get(4)?,
+                visible_text: row.get(5)?,
+                suggested_tasks: row.get(6)?,
+                confidence: row.get(7)?,
+                vision_model: row.get(8)?,
+                vision_provider: row.get(9)?,
+                created_at: row.get(10)?,
+                is_current: false,
+            })
+        },
+    )
+    .map_err(|e| e.to_string())?;
+
+    let revisions: Vec<VisionRevisionView> = revisions
+        .into_iter()
+        .map(|mut r| {
+            r.is_current = !current_revision_id.is_empty() && r.id == current_revision_id;
+            r.asset_id = asset_id.clone();
+            r
+        })
+        .collect();
+
+    Ok(serde_json::json!({
+        "assetId": asset_id,
+        "projectId": asset_project,
+        "currentRevisionId": current_revision_id,
+        "revisionCount": revisions.len(),
+        "revisions": revisions,
     }))
 }
 
@@ -2392,6 +2507,56 @@ mod vision_reanalysis_tests {
         let res = vision_reanalyze("img3".into(), None);
         assert!(res.is_err());
         assert!(res.unwrap_err().contains("missing on disk"));
+    }
+
+    /// Blocker 2: the history read returns every analysis, flags the current one,
+    /// and enforces project isolation.
+    #[test]
+    fn history_lists_every_revision_and_flags_the_current_one() {
+        init_test_db("history");
+        let f = make_file("history");
+        database::execute(
+            "INSERT INTO projects (id, name, description, type, status, color, created_at, updated_at, project_nr) \
+             VALUES ('p1','Menningarhús','','construction','active','#000',1,1,'25150001')",
+            &[],
+        )
+        .unwrap();
+        seed_asset("hist1", Some("p1"), "image", &f, "searchable");
+        // Two revisions; the second is current.
+        database::execute(
+            "INSERT INTO asset_vision_revisions (id, asset_id, revision_seq, caption, vision_model, vision_provider, created_at) \
+             VALUES ('r1','hist1',1,'fyrsta','qwen3-vl:4b-instruct','local',100)",
+            &[],
+        )
+        .unwrap();
+        database::execute(
+            "INSERT INTO asset_vision_revisions (id, asset_id, revision_seq, caption, vision_model, vision_provider, created_at) \
+             VALUES ('r2','hist1',2,'onnur','gemini-3.1-flash-lite','gemini',200)",
+            &[],
+        )
+        .unwrap();
+        database::execute(
+            "INSERT INTO asset_vision (asset_id, caption, observations, safety_risks, visible_text, suggested_tasks, confidence, details_json, vision_model, created_at, updated_at, latest_revision_id) \
+             VALUES ('hist1','onnur','[]','[]','','[]',0.9,'{}','gemini-3.1-flash-lite',200,200,'r2')",
+            &[],
+        )
+        .unwrap();
+
+        let v = super::vision_analysis_history("hist1".into(), Some("p1".into())).unwrap();
+        assert_eq!(v["currentRevisionId"], "r2");
+        assert_eq!(v["revisionCount"], 2);
+        let revs = v["revisions"].as_array().unwrap();
+        assert_eq!(revs.len(), 2);
+        assert_eq!(revs[0]["id"], "r2");
+        assert_eq!(revs[0]["isCurrent"], true);
+        assert_eq!(revs[1]["id"], "r1");
+        assert_eq!(revs[1]["isCurrent"], false);
+        assert_eq!(revs[1]["caption"], "fyrsta", "the prior analysis is preserved");
+
+        // A different project may not read this asset's analysis.
+        let cross = super::vision_analysis_history("hist1".into(), Some("p-other".into()));
+        assert!(cross.is_err());
+        assert!(cross.unwrap_err().contains("different project"));
     }
 }
 
@@ -4614,7 +4779,7 @@ pub fn detect_visual_format(bytes: &[u8]) -> Option<&'static str> {
 
 /// Format labels this build can DECODE (tiff detection exists so the refusal
 /// can say `unsupported_format` truthfully rather than "not an image").
-fn decodable_image_format(label: &str) -> Option<image::ImageFormat> {
+pub(crate) fn decodable_image_format(label: &str) -> Option<image::ImageFormat> {
     match label {
         "png" => Some(image::ImageFormat::Png),
         "jpeg" => Some(image::ImageFormat::Jpeg),
@@ -4697,14 +4862,20 @@ fn load_asset_row(asset_id: &str) -> Result<Option<(String, String, String)>, St
 ///     (`process_image` prefers the cloud backend), so which model ran it is not
 ///     knowable from the row. The analysis itself is real; the attribution is
 ///     not, and provenance must say so instead of repeating a guess.
-fn vision_provenance_for(asset_id: &str) -> Result<Option<(String, bool)>, String> {
+fn vision_provenance_for(asset_id: &str) -> Result<Option<(String, bool, String)>, String> {
     let rows = database::query(
-        "SELECT vision_model, details_json FROM asset_vision WHERE asset_id = ?1",
+        "SELECT vision_model, details_json, latest_revision_id FROM asset_vision WHERE asset_id = ?1",
         &[&asset_id],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        },
     )
     .map_err(|e| e.to_string())?;
-    Ok(rows.into_iter().next().map(|(model, details)| {
+    Ok(rows.into_iter().next().map(|(model, details, revision)| {
         let recorded = serde_json::from_str::<serde_json::Value>(&details)
             .ok()
             .and_then(|v| {
@@ -4713,7 +4884,7 @@ fn vision_provenance_for(asset_id: &str) -> Result<Option<(String, bool)>, Strin
                     .map(|s| s == "recorded")
             })
             .unwrap_or(false);
-        (model, recorded)
+        (model, recorded, revision)
     }))
 }
 
@@ -4828,22 +4999,22 @@ fn read_verified_canonical(
     Ok(bytes)
 }
 
-struct Presentation {
-    bytes: Vec<u8>,
-    format: &'static str,
-    width: u32,
-    height: u32,
+pub(crate) struct Presentation {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) format: &'static str,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
 }
 
 /// The presentation format rule: keep LOSSLESS sources lossless (a drawing or
 /// screenshot exported as PNG must not acquire JPEG artefacts on its way into a
 /// construction document), and compress the photographic formats. PNG also
 /// carries alpha, which JPEG cannot.
-fn presentation_is_png(format_label: &str, has_alpha: bool) -> bool {
+pub(crate) fn presentation_is_png(format_label: &str, has_alpha: bool) -> bool {
     has_alpha || matches!(format_label, "png" | "gif" | "bmp")
 }
 
-fn encode_presentation(
+pub(crate) fn encode_presentation(
     img: &image::DynamicImage,
     has_alpha: bool,
     lossless: bool,
@@ -4879,74 +5050,10 @@ fn encode_presentation(
 /// A bounded presentation derivative of the verified original. Never mutates
 /// the original; never upscales; preserves the aspect ratio; honours EXIF
 /// orientation where the decoder supports it.
-fn build_presentation(bytes: &[u8], format_label: &str) -> std::result::Result<Presentation, (&'static str, String)> {
-    use image::{ImageDecoder, ImageReader};
-    let fmt = decodable_image_format(format_label).ok_or_else(|| {
-        (
-            "unsupported_format",
-            format!(
-                "This build cannot decode {} images, so the source cannot be embedded as visual evidence.",
-                format_label
-            ),
-        )
-    })?;
-    // The pixel bound is checked from the HEADER, before any decode allocates —
-    // a decompression bomb is refused, not decoded and then refused.
-    let (declared_w, declared_h) = ImageReader::with_format(std::io::Cursor::new(bytes), fmt)
-        .into_dimensions()
-        .map_err(|e| ("malformed_image", format!("The image could not be read: {}", e)))?;
-    if (declared_w as u64) * (declared_h as u64) > VISUAL_SOURCE_MAX_PIXELS {
-        return Err((
-            "too_large",
-            format!(
-                "The image declares {}×{} pixels — larger than this app embeds as evidence.",
-                declared_w, declared_h
-            ),
-        ));
-    }
-    let mut decoder = ImageReader::with_format(std::io::Cursor::new(bytes), fmt)
-        .into_decoder()
-        .map_err(|e| ("malformed_image", format!("The image could not be decoded: {}", e)))?;
-    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
-    let mut img = image::DynamicImage::from_decoder(decoder)
-        .map_err(|e| ("malformed_image", format!("The image could not be decoded: {}", e)))?;
-    img.apply_orientation(orientation);
-
-    let has_alpha = img.color().has_alpha();
-    let lossless = presentation_is_png(format_label, has_alpha);
-    let (w, h) = (img.width(), img.height());
-
-    let bounded = if w > VISUAL_PRESENTATION_MAX_DIM || h > VISUAL_PRESENTATION_MAX_DIM {
-        img.resize(
-            VISUAL_PRESENTATION_MAX_DIM,
-            VISUAL_PRESENTATION_MAX_DIM,
-            image::imageops::FilterType::Lanczos3,
-        )
-    } else {
-        img
-    };
-    let presentation = encode_presentation(&bounded, has_alpha, lossless, 85)
-        .map_err(|e| ("malformed_image", format!("The presentation image could not be encoded: {}", e)))?;
-    if presentation.bytes.len() <= VISUAL_PRESENTATION_MAX_BYTES {
-        return Ok(presentation);
-    }
-    // A pathological PNG (noise at full resolution) can still exceed the bound:
-    // one bounded retry at a smaller dimension, then an honest refusal.
-    let fallback = bounded.resize(
-        VISUAL_PRESENTATION_FALLBACK_DIM,
-        VISUAL_PRESENTATION_FALLBACK_DIM,
-        image::imageops::FilterType::Lanczos3,
-    );
-    let presentation = encode_presentation(&fallback, has_alpha, lossless, 80)
-        .map_err(|e| ("malformed_image", format!("The presentation image could not be encoded: {}", e)))?;
-    if presentation.bytes.len() > VISUAL_PRESENTATION_MAX_BYTES {
-        return Err((
-            "too_large",
-            "The image cannot be reduced below the size this app embeds as evidence.".to_string(),
-        ));
-    }
-    Ok(presentation)
-}
+///
+/// The derivative work now lives in [`crate::vision_pipeline`], which builds the
+/// SAME overview plus (for a drawing) the high-resolution tiles in one decode,
+/// so the resolver and the ingest worker cannot disagree about the overview.
 
 /// The resolver core — no `AppHandle`, so it is unit-testable against a real
 /// database and a temp `app_data` directory (`publish_commit_in`'s pattern).
@@ -5012,10 +5119,19 @@ pub fn resolve_visual_source_in(
         ));
     }
     let format_label = detect_visual_format(&bytes).unwrap_or("");
-    let presentation = match build_presentation(&bytes, format_label) {
-        Ok(p) => p,
+    // The deterministic adaptive pipeline: ONE decode builds the overview and,
+    // for a drawing/document large enough that the overview would blur detail,
+    // a bounded set of native-resolution tiles with source coordinates
+    // (Blocker 1). A photograph is untouched — no tiles, overview only.
+    let derived = match crate::vision_pipeline::build_adapted_derivatives(
+        &bytes,
+        format_label,
+        Some(&source.doc_name),
+    ) {
+        Ok(d) => d,
         Err((code, reason)) => return Ok(visual_unavailable(code, &reason)),
     };
+    let presentation = derived.overview;
 
     // Vision provenance, honestly: the analysis happened iff a row exists, but
     // the MODEL is only reported when the row records the model that actually
@@ -5023,9 +5139,18 @@ pub fn resolve_visual_source_in(
     // presented as a fact it cannot support.
     let vision = vision_provenance_for(&source.asset_id)?;
     let ingested_vision = vision.is_some();
-    let vision_model = vision.and_then(|(model, recorded)| if recorded { Some(model) } else { None });
-    // The ORIGINAL dimensions come from the header (no decode needed twice).
-    let original_dims = {
+    let (vision_model, vision_revision_id) = match vision {
+        Some((model, recorded, revision)) => (
+            if recorded { Some(model) } else { None },
+            if revision.is_empty() { None } else { Some(revision) },
+        ),
+        None => (None, None),
+    };
+
+    // The STORED (header) dimensions — the contract the resolver has always
+    // reported, un-oriented. The pipeline's `original_*` are the ORIENTED
+    // analysis grid (EXIF applied), which the tiles' coordinates live in.
+    let header_dims = {
         use image::ImageReader;
         match decodable_image_format(format_label) {
             Some(fmt) => ImageReader::with_format(std::io::Cursor::new(&bytes), fmt)
@@ -5042,12 +5167,17 @@ pub fn resolve_visual_source_in(
         "knowledgeBaseId": source.kb_id,
         "name": source.doc_name,
         "format": format_label,
-        "width": original_dims.map(|d| d.0).unwrap_or(presentation.width),
-        "height": original_dims.map(|d| d.1).unwrap_or(presentation.height),
+        "width": header_dims.map(|d| d.0).unwrap_or(derived.original_width),
+        "height": header_dims.map(|d| d.1).unwrap_or(derived.original_height),
+        "analysisWidth": derived.original_width,
+        "analysisHeight": derived.original_height,
         "bytes": bytes.len(),
         "sha256": stored_sha,
         "ingestedVision": ingested_vision,
         "visionModel": vision_model,
+        "visionRevisionId": vision_revision_id,
+        "visualClass": derived.class.as_str(),
+        "tileCount": derived.tiles.len(),
     });
     if include_presentation {
         let b64 = base64::engine::general_purpose::STANDARD.encode(&presentation.bytes);
@@ -5062,6 +5192,33 @@ pub fn resolve_visual_source_in(
                     "bytes": presentation.bytes.len(),
                 }),
             );
+            // Each tile carries its coordinates back into the ORIGINAL source,
+            // so a region observation is traceable to what the model actually saw.
+            if !derived.tiles.is_empty() {
+                let tiles: Vec<serde_json::Value> = derived
+                    .tiles
+                    .iter()
+                    .map(|t| {
+                        serde_json::json!({
+                            "index": t.rect.index,
+                            "x": t.rect.x,
+                            "y": t.rect.y,
+                            "width": t.rect.width,
+                            "height": t.rect.height,
+                            "cols": t.rect.cols,
+                            "rows": t.rect.rows,
+                            "sourceWidth": t.source_width,
+                            "sourceHeight": t.source_height,
+                            "encodedWidth": t.encoded_width,
+                            "encodedHeight": t.encoded_height,
+                            "format": t.format,
+                            "bytes": t.bytes.len(),
+                            "base64": base64::engine::general_purpose::STANDARD.encode(&t.bytes),
+                        })
+                    })
+                    .collect();
+                obj.insert("tiles".to_string(), serde_json::Value::Array(tiles));
+            }
         }
     }
     Ok(result)

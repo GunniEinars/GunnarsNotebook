@@ -24,6 +24,7 @@ mod scheduled_backup;
 mod telegram_bot;
 mod test_provider;
 mod text;
+mod vision_pipeline;
 
 use crate::encryption::initialize as init_encryption;
 use crate::health_monitor::start_health_monitor;
@@ -508,6 +509,7 @@ fn main() {
             // re-run vision on the ORIGINAL asset with the current provider.
             commands::vision_reanalysis_candidates,
             commands::vision_reanalyze,
+            commands::vision_analysis_history,
             // Doc notes (Notebook memory)
             commands::doc_notes_get,
             commands::doc_notes_save,

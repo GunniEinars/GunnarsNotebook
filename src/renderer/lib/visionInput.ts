@@ -26,7 +26,7 @@ import { ollamaService } from './ollamaService';
 import { MODELS } from './models';
 import { appLog, appWarn } from '../store/useLogStore';
 import { classifyCloudFailure } from './cloudErrors';
-import { resolveVisualSource, visualPresentationDataUrl } from './artifacts/visualEvidence';
+import { resolveVisualSource, visualPresentationDataUrl, visualTileDataUrl } from './artifacts/visualEvidence';
 
 const DESCRIBE_PROMPT =
   'You are assisting a construction project manager. Describe this image in full detail. ' +
@@ -102,6 +102,26 @@ export interface ResolvedVisionImage {
   sha256?: string;
   /** Byte length of the bounded presentation derivative actually attached. */
   presentationBytes?: number;
+  /**
+   * The role this attachment plays for its source (v3.79.21, Blocker 1):
+   * `whole` for a photograph / small image, `overview` for the whole-source
+   * view of a drawing, `region` for one high-resolution tile.
+   */
+  role?: 'whole' | 'overview' | 'region';
+  /** For a region: its rectangle in the ORIGINAL source pixel grid. */
+  region?: {
+    index: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    cols: number;
+    rows: number;
+    sourceWidth: number;
+    sourceHeight: number;
+  };
+  /** The deterministic class the resolver assigned (`photograph` / `drawing` / `document`). */
+  visualClass?: string;
 }
 
 /**
@@ -132,18 +152,49 @@ export async function resolveDocumentsForVision(
         const mime = resolution.presentation
           ? `image/${resolution.presentation.format}`
           : 'image/png';
-        images.push({
+        const visualClass = resolution.visualClass;
+        const tiles = Array.isArray(resolution.tiles) ? resolution.tiles : [];
+        const base = {
           sourceId: doc.id,
           name: doc.name,
-          mime,
-          dataUrl,
           format: resolution.format,
           width: resolution.width,
           height: resolution.height,
           bytes: resolution.bytes,
           sha256: resolution.sha256,
+          visualClass,
+        };
+        // The whole-source view. For a drawing this is the OVERVIEW that the
+        // regions below refine; for a photograph it is the whole image.
+        images.push({
+          ...base,
+          mime,
+          dataUrl,
+          role: tiles.length > 0 ? 'overview' : 'whole',
           presentationBytes: resolution.presentation?.bytes,
         });
+        // Then the high-resolution regions of the SAME source, in grid order,
+        // each carrying its coordinates back into the original.
+        for (const tile of tiles) {
+          images.push({
+            ...base,
+            mime: `image/${tile.format}`,
+            dataUrl: visualTileDataUrl(tile),
+            role: 'region',
+            presentationBytes: tile.bytes,
+            region: {
+              index: tile.index,
+              x: tile.x,
+              y: tile.y,
+              width: tile.width,
+              height: tile.height,
+              cols: tile.cols,
+              rows: tile.rows,
+              sourceWidth: tile.sourceWidth,
+              sourceHeight: tile.sourceHeight,
+            },
+          });
+        }
         // Bounded, content-free diagnostic: identity and shape only, never bytes.
         appLog('[VisionInput]', 'Native vision image resolved', {
           sourceId: doc.id,
@@ -153,6 +204,8 @@ export async function resolveDocumentsForVision(
           width: resolution.width,
           height: resolution.height,
           bytes: resolution.bytes,
+          visualClass,
+          attachments: tiles.length + 1,
           presentationBytes: resolution.presentation?.bytes ?? 0,
           sha256: resolution.sha256,
         });
@@ -178,13 +231,29 @@ export async function resolveDocumentsForVision(
  */
 export function renderAttachedImagesForPrompt(images: ResolvedVisionImage[]): string {
   if (images.length === 0) return '';
-  const lines = images.map(
-    (img, i) => `- image ${i + 1}: ${img.name} — sourceId: ${img.sourceId}`
-  );
+  const lines = images.map((img, i) => {
+    const role =
+      img.role === 'overview'
+        ? ' — OVERVIEW of the whole source'
+        : img.role === 'region' && img.region
+          ? ` — HIGH-RESOLUTION REGION x=${img.region.x} y=${img.region.y} ` +
+            `${img.region.width}×${img.region.height} of ${img.region.sourceWidth}×${img.region.sourceHeight} ` +
+            `(region ${img.region.index + 1} of ${img.region.cols * img.region.rows})`
+          : '';
+    return `- image ${i + 1}: ${img.name}${role} — sourceId: ${img.sourceId}`;
+  });
+  const hasRegions = images.some((img) => img.role === 'region');
+  const guidance = hasRegions
+    ? ' Several images may belong to the SAME source: its OVERVIEW and its high-resolution ' +
+      'REGIONS. Combine them into one interpretation of that source, read small text from the ' +
+      'regions, and say which region a region-only finding came from.'
+    : '';
   return (
     '\n\nNATIVE IMAGES ATTACHED THIS TURN (the actual image pixels are attached, in this order; ' +
     'base your visual observations on what you SEE, and cite the file name and sourceId exactly as ' +
-    'shown — never invent a file name or source id):\n' +
+    'shown — never invent a file name or source id):' +
+    guidance +
+    '\n' +
     lines.join('\n')
   );
 }

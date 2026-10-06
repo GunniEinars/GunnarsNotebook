@@ -1491,7 +1491,13 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
         // Native image payloads for this turn (cloud native vision only). Undefined
         // on every text turn; the adapters are byte-for-byte unchanged without it.
         images: visionImages.length > 0 ? visionImages.map((v) => v.dataUrl) : undefined,
-        imageSources: visionImages.map((v) => ({ sourceId: v.sourceId, name: v.name, mime: v.mime })),
+        // One provenance entry per SOURCE, even though a drawing source attaches
+        // an overview plus several regions.
+        imageSources: Array.from(
+          new Map(
+            visionImages.map((v) => [v.sourceId, { sourceId: v.sourceId, name: v.name, mime: v.mime }])
+          ).values()
+        ),
         signal: abortControllerRef.current.signal,
         // Single-brain: forceForeground is a no-op (one model handles everything).
         // Kept here for call-site compatibility; ignored in agentController.

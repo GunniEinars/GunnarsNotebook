@@ -310,6 +310,163 @@ pub async fn call_gemini_vision(
     parse_vision_json(&content)
 }
 
+/// One image part for a multi-image vision call, with the provenance label the
+/// model sees (overview vs a region with source coordinates).
+#[derive(Debug, Clone)]
+pub struct VisionImagePart {
+    pub base64: String,
+    pub mime: String,
+    /// Shown to the model immediately before the image — "Overview (whole
+    /// source 4000×3000)" or "Region x=1333 y=1500 1334×1500 of 4000×3000".
+    pub label: Option<String>,
+}
+
+/// The instruction for an adaptive (overview + regions) drawing analysis.
+pub const ADAPTIVE_VISION_PROMPT: &str = "You are analysing one large construction drawing. You are given an OVERVIEW of the whole source, followed by HIGH-RESOLUTION REGIONS of the SAME drawing, each labelled with its coordinates in the original. Combine them into ONE source-level interpretation: use the overview for overall context and the regions for small annotation text, dimensions and callouts. Attribute a region-only finding to its region. Do NOT repeat an observation the overview and a region both show. Output JSON only.";
+
+fn openrouter_content_parts(parts: &[VisionImagePart]) -> Vec<serde_json::Value> {
+    let mut content: Vec<serde_json::Value> = Vec::new();
+    for part in parts {
+        if let Some(label) = &part.label {
+            content.push(serde_json::json!({ "type": "text", "text": label }));
+        }
+        content.push(serde_json::json!({
+            "type": "image_url",
+            "image_url": { "url": format!("data:{};base64,{}", part.mime, part.base64) }
+        }));
+    }
+    content
+}
+
+fn gemini_parts(parts: &[VisionImagePart]) -> Vec<serde_json::Value> {
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    for part in parts {
+        if let Some(label) = &part.label {
+            out.push(serde_json::json!({ "text": label }));
+        }
+        out.push(serde_json::json!({
+            "inline_data": { "mime_type": part.mime, "data": part.base64 }
+        }));
+    }
+    out
+}
+
+/// Analyse SEVERAL images in ONE OpenRouter call — overview plus high-resolution
+/// regions of the same drawing. The model sees all parts and returns one
+/// source-level interpretation.
+pub async fn call_openrouter_vision_multi(
+    parts: &[VisionImagePart],
+    user_prompt: &str,
+    api_key: &str,
+    model: &str,
+) -> Result<VisionResult, String> {
+    if api_key.is_empty() {
+        return Err("OpenRouter API key not configured".to_string());
+    }
+    if parts.is_empty() {
+        return Err("No image parts were supplied for analysis".to_string());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut content = vec![serde_json::json!({ "type": "text", "text": user_prompt })];
+    content.extend(openrouter_content_parts(parts));
+
+    let messages = vec![
+        serde_json::json!({ "role": "system", "content": VISION_SYSTEM_PROMPT }),
+        serde_json::json!({ "role": "user", "content": content }),
+    ];
+    let request_body = OpenRouterRequest {
+        model: model.to_string(),
+        messages,
+        temperature: 0.3,
+        max_tokens: 1200,
+    };
+    let response = client
+        .post(format!("{}/chat/completions", OPENROUTER_API_URL))
+        .header("Authorization", format!("Bearer {}", api_key))
+        .header("Content-Type", "application/json")
+        .json(&request_body)
+        .send()
+        .await
+        .map_err(|e| format!("OpenRouter vision request failed: {}", e))?;
+    if !response.status().is_success() {
+        let status = response.status();
+        let error_text = response
+            .text()
+            .await
+            .unwrap_or_else(|_| "Unknown error".to_string());
+        return Err(format!("OpenRouter API error ({}): {}", status, error_text));
+    }
+    let response_json: OpenRouterResponse = response
+        .json()
+        .await
+        .map_err(|e| format!("Failed to parse OpenRouter response: {}", e))?;
+    let content = response_json
+        .choices
+        .get(0)
+        .map(|c| c.message.content.clone())
+        .ok_or("Empty response from OpenRouter")?;
+    parse_vision_json(&content)
+}
+
+/// Analyse SEVERAL images in ONE Gemini call (overview + regions).
+pub async fn call_gemini_vision_multi(
+    parts: &[VisionImagePart],
+    user_prompt: &str,
+    api_key: &str,
+    model: &str,
+) -> Result<VisionResult, String> {
+    if api_key.is_empty() {
+        return Err("Gemini API key not configured".to_string());
+    }
+    if parts.is_empty() {
+        return Err("No image parts were supplied for analysis".to_string());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut gemini_content = vec![serde_json::json!({ "text": user_prompt })];
+    gemini_content.extend(gemini_parts(parts));
+
+    let body = serde_json::json!({
+        "system_instruction": { "parts": [{ "text": VISION_SYSTEM_PROMPT }] },
+        "contents": [{ "role": "user", "parts": gemini_content }],
+        "generationConfig": { "temperature": 0.3, "maxOutputTokens": 1400 }
+    });
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
+        model, api_key
+    );
+    let response = client
+        .post(&url)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Gemini vision request failed: {}", e))?;
+    if !response.status().is_success() {
+        let status = response.status();
+        let error_text = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
+        return Err(format!("Gemini API error ({}): {}", status, error_text));
+    }
+    let json: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("Failed to parse Gemini response: {}", e))?;
+    let content = json["candidates"][0]["content"]["parts"][0]["text"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    if content.trim().is_empty() {
+        return Err("Gemini returned an empty vision response".to_string());
+    }
+    parse_vision_json(&content)
+}
+
 // NOTE: the env-var-only `is_configured()` / `get_api_key()` helpers were removed.
 // They read OPENROUTER_API_KEY from the environment, while real keys live in
 // SQLite (Settings), so callers silently got None and fell back to local models.

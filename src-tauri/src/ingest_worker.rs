@@ -573,10 +573,34 @@ async fn process_image(app_handle: &AppHandle, job: &IngestJob) -> Result<(), St
         .await
         .map_err(|e| format!("Failed to read image: {}", e))?;
 
-    let image_base64 =
-        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &image_data);
+    // Deterministic adaptive pipeline (Blocker 1). A large drawing/document is
+    // analysed as an OVERVIEW plus native-resolution REGIONS; a photograph is
+    // analysed as one whole image exactly as before. The ORIGINAL bytes remain
+    // canonical — a derivative is only ever a view of them. Classification is
+    // header-only, so a photograph is never decoded just to be classified.
+    let format_label =
+        crate::commands::knowledge::detect_visual_format(&image_data).unwrap_or("jpeg");
+    let derived = match crate::vision_pipeline::classify_from_bytes(
+        &image_data,
+        format_label,
+        Some(&asset.name),
+    ) {
+        Some((w, h, kind))
+            if kind.needs_tiles()
+                && (w > crate::vision_pipeline::OVERVIEW_MAX_DIM
+                    || h > crate::vision_pipeline::OVERVIEW_MAX_DIM) =>
+        {
+            crate::vision_pipeline::build_adapted_derivatives(
+                &image_data,
+                format_label,
+                Some(&asset.name),
+            )
+            .ok()
+        }
+        _ => None,
+    };
 
-    // Step 2: Vision analysis with qwen3-vl (local) or OpenRouter (cloud fallback)
+    // Step 2: Vision analysis with qwen3-vl (local) or a cloud provider.
     update_job_step(app_handle, job, 30, "Vision analysis")?;
 
     // Cloud first when the user runs a cloud provider — a GPU model answers in
@@ -584,13 +608,15 @@ async fn process_image(app_handle: &AppHandle, job: &IngestJob) -> Result<(), St
     // the fallback, and stays FIRST for anyone on the fully-local stack.
     let cloud = resolve_cloud_vision().await;
 
-    let vision_result = if let Some(ref backend) = cloud {
+    let (vision_result, vision_model, vision_provider, extra_details) = if let Some(ref backend) = cloud
+    {
         update_job_step(app_handle, job, 30, &format!("Vision analysis ({})", backend.label()))?;
-        match backend.analyse(&image_base64).await {
-            Ok(result) => (
+        match analyse_with_cloud(backend, &image_data, derived.as_ref()).await {
+            Ok((result, extra)) => (
                 result,
                 backend.model_id().to_string(),
                 backend.provider_name().to_string(),
+                extra,
             ),
             Err(cloud_err) => {
                 // A configured cloud backend failed. The reason is logged, the
@@ -608,39 +634,54 @@ async fn process_image(app_handle: &AppHandle, job: &IngestJob) -> Result<(), St
                     35,
                     &format!("Vision analysis (local — {} vision failed)", backend.label()),
                 )?;
-                let result = call_ollama_vision(&image_base64).await.map_err(|local_err| {
-                    format!(
-                        "Both cloud and local vision failed. Cloud: {}; local: {}",
-                        cloud_err, local_err
-                    )
-                })?;
+                let (result, extra) = analyse_locally(&image_data, derived.as_ref()).await.map_err(
+                    |local_err| {
+                        format!(
+                            "Both cloud and local vision failed. Cloud: {}; local: {}",
+                            cloud_err, local_err
+                        )
+                    },
+                )?;
                 (
                     result,
                     LOCAL_VISION_MODEL.to_string(),
                     LOCAL_VISION_PROVIDER.to_string(),
+                    extra,
                 )
             }
         }
     } else {
         update_job_step(app_handle, job, 30, "Vision analysis (local)")?;
-        let result = call_ollama_vision(&image_base64).await.map_err(|local_err| {
-            format!(
-                "Local vision failed and no cloud provider is configured: {}",
-                local_err
-            )
-        })?;
+        let (result, extra) = analyse_locally(&image_data, derived.as_ref())
+            .await
+            .map_err(|local_err| {
+                format!(
+                    "Local vision failed and no cloud provider is configured: {}",
+                    local_err
+                )
+            })?;
         (
             result,
             LOCAL_VISION_MODEL.to_string(),
             LOCAL_VISION_PROVIDER.to_string(),
+            extra,
         )
     };
 
     // Step 3: Store vision results — attributed to the model that actually ran.
     update_job_step(app_handle, job, 60, "Storing results")?;
 
-    let (vision_result, vision_model, vision_provider) = vision_result;
-    store_vision_results(&job.asset_id, &vision_result, &vision_model, &vision_provider)?;
+    if extra_details.is_some() {
+        store_vision_results_with_details(
+            &job.asset_id,
+            &vision_result,
+            &vision_model,
+            &vision_provider,
+            extra_details.as_ref(),
+        )?;
+    } else {
+        store_vision_results(&job.asset_id, &vision_result, &vision_model, &vision_provider)?;
+    }
 
     // Combine caption and visible text for chunking
     let combined_text = format!(
@@ -702,6 +743,232 @@ async fn process_image(app_handle: &AppHandle, job: &IngestJob) -> Result<(), St
 
 // LIVE_IMAGE_ANALYSIS is now an alias for IMAGE_PREPROCESS — both process images.
 // process_live_image was removed as it was identical to process_image.
+
+// ============================================================================
+// Adaptive drawing analysis (v3.79.21, Blocker 1)
+// ============================================================================
+
+/// MIME type for a derivative format, so the provider receives correct bytes.
+fn vision_mime(format: &str) -> &'static str {
+    match format {
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        _ => "image/jpeg",
+    }
+}
+
+/// A bound on the total base64 payload of one adaptive call. Reaching it drops
+/// trailing regions and RECORDS that it did (never silently) — the overview
+/// always survives.
+const ADAPTIVE_MAX_TOTAL_BASE64: usize = 20 * 1024 * 1024;
+
+/// The local CPU vision model gets at most overview + a few regions; a dozen+
+/// per-region CPU calls would take many minutes for no practical gain.
+const LOCAL_VISION_MAX_PARTS: usize = 5;
+
+/// The durable region provenance recorded beside the analysis (Blocker 1,
+/// traceability): what the model was actually shown, with source coordinates.
+fn build_region_manifest(derived: &crate::vision_pipeline::AdaptedDerivatives) -> serde_json::Value {
+    let tiles: Vec<serde_json::Value> = derived
+        .tiles
+        .iter()
+        .map(|t| {
+            serde_json::json!({
+                "index": t.rect.index,
+                "x": t.rect.x,
+                "y": t.rect.y,
+                "width": t.rect.width,
+                "height": t.rect.height,
+                "cols": t.rect.cols,
+                "rows": t.rect.rows,
+                "sourceWidth": t.source_width,
+                "sourceHeight": t.source_height,
+                "encodedWidth": t.encoded_width,
+                "encodedHeight": t.encoded_height,
+                "bytes": t.bytes.len(),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "pipeline": "adaptive_overview_tiles",
+        "visualClass": derived.class.as_str(),
+        "sourceWidth": derived.original_width,
+        "sourceHeight": derived.original_height,
+        "overview": {
+            "width": derived.overview.width,
+            "height": derived.overview.height,
+            "bytes": derived.overview.bytes.len(),
+        },
+        "tileCount": derived.tiles.len(),
+        "tiles": tiles,
+    })
+}
+
+/// Overview + region parts, labelled for the model and bounded in total size.
+/// Returns `(parts, truncated)`.
+fn adaptive_parts(
+    derived: &crate::vision_pipeline::AdaptedDerivatives,
+) -> (Vec<crate::openrouter_client::VisionImagePart>, bool) {
+    use base64::Engine;
+    let overview_b64 =
+        base64::engine::general_purpose::STANDARD.encode(&derived.overview.bytes);
+    let mut total = overview_b64.len();
+    let mut parts = vec![crate::openrouter_client::VisionImagePart {
+        base64: overview_b64,
+        mime: vision_mime(derived.overview.format).to_string(),
+        label: Some(format!(
+            "Overview (whole source {}×{})",
+            derived.original_width, derived.original_height
+        )),
+    }];
+    let mut truncated = false;
+    for t in &derived.tiles {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&t.bytes);
+        if total + b64.len() > ADAPTIVE_MAX_TOTAL_BASE64 {
+            truncated = true;
+            break;
+        }
+        total += b64.len();
+        parts.push(crate::openrouter_client::VisionImagePart {
+            base64: b64,
+            mime: vision_mime(t.format).to_string(),
+            label: Some(format!(
+                "Region x={} y={} {}×{} of {}×{}",
+                t.rect.x, t.rect.y, t.rect.width, t.rect.height, t.source_width, t.source_height
+            )),
+        });
+    }
+    (parts, truncated)
+}
+
+/// Analyse with the cloud backend — one whole image for a photograph, or one
+/// multi-image call (overview + regions) for a drawing. Returns the result plus
+/// region provenance when an adaptive call was used.
+async fn analyse_with_cloud(
+    backend: &CloudVision,
+    image_data: &[u8],
+    derived: Option<&crate::vision_pipeline::AdaptedDerivatives>,
+) -> Result<(crate::openrouter_client::VisionResult, Option<serde_json::Value>), String> {
+    use base64::Engine;
+    if let Some(d) = derived {
+        if d.tiled() {
+            let (parts, truncated) = adaptive_parts(d);
+            let result = backend.analyse_multi(&parts).await?;
+            let mut manifest = build_region_manifest(d);
+            if truncated {
+                if let Some(obj) = manifest.as_object_mut() {
+                    obj.insert("regionsTruncatedBySize".into(), serde_json::Value::Bool(true));
+                }
+            }
+            return Ok((result, Some(manifest)));
+        }
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(image_data);
+    let result = backend.analyse(&b64).await?;
+    Ok((result, None))
+}
+
+/// Analyse with the local backend. For a drawing, the overview and up to
+/// [`LOCAL_VISION_MAX_PARTS`] regions are analysed separately and combined in
+/// the application, with region-tagged observations so the split stays visible.
+async fn analyse_locally(
+    image_data: &[u8],
+    derived: Option<&crate::vision_pipeline::AdaptedDerivatives>,
+) -> Result<(crate::openrouter_client::VisionResult, Option<serde_json::Value>), String> {
+    use base64::Engine;
+    if let Some(d) = derived {
+        if d.tiled() {
+            let (parts, _truncated) = adaptive_parts(d);
+            let take = parts.len().min(LOCAL_VISION_MAX_PARTS);
+            let mut results: Vec<crate::openrouter_client::VisionResult> = Vec::new();
+            for part in &parts[..take] {
+                if let Ok(r) = call_ollama_vision(&part.base64).await {
+                    results.push(r);
+                }
+            }
+            if results.is_empty() {
+                return Err("Local vision returned nothing for any region".to_string());
+            }
+            let combined = combine_vision_results(&results, true);
+            return Ok((combined, Some(build_region_manifest(d))));
+        }
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(image_data);
+    let r = call_ollama_vision(&b64).await?;
+    Ok((r, None))
+}
+
+/// Combine per-region results into ONE source-level interpretation, removing
+/// duplicate observations. Region findings (index > 0) are tagged so a
+/// whole-source observation and a region-only one are distinguishable.
+fn combine_vision_results(
+    results: &[crate::openrouter_client::VisionResult],
+    tag_regions: bool,
+) -> crate::openrouter_client::VisionResult {
+    use std::collections::HashSet;
+    let caption = results
+        .iter()
+        .map(|r| r.caption.trim())
+        .find(|c| !c.is_empty())
+        .unwrap_or("")
+        .to_string();
+    let mut observations: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for (i, r) in results.iter().enumerate() {
+        for o in &r.observations {
+            let t = o.trim();
+            if t.is_empty() || !seen.insert(t.to_lowercase()) {
+                continue;
+            }
+            observations.push(if tag_regions && i > 0 {
+                format!("[region {}] {}", i, t)
+            } else {
+                t.to_string()
+            });
+        }
+    }
+    let mut safety_risks: Vec<serde_json::Value> = Vec::new();
+    let mut risk_seen: HashSet<String> = HashSet::new();
+    let mut suggested_tasks: Vec<serde_json::Value> = Vec::new();
+    let mut task_seen: HashSet<String> = HashSet::new();
+    for r in results {
+        for v in &r.safety_risks {
+            if risk_seen.insert(v.to_string()) {
+                safety_risks.push(v.clone());
+            }
+        }
+        for v in &r.suggested_tasks {
+            if task_seen.insert(v.to_string()) {
+                suggested_tasks.push(v.clone());
+            }
+        }
+    }
+    let mut text_lines: Vec<String> = Vec::new();
+    let mut text_seen: HashSet<String> = HashSet::new();
+    for r in results {
+        for line in r.visible_text.lines() {
+            let t = line.trim();
+            if !t.is_empty() && text_seen.insert(t.to_lowercase()) {
+                text_lines.push(t.to_string());
+            }
+        }
+    }
+    let confidence = if results.is_empty() {
+        0.0
+    } else {
+        results.iter().map(|r| r.confidence).sum::<f64>() / results.len() as f64
+    };
+    crate::openrouter_client::VisionResult {
+        caption,
+        observations,
+        safety_risks,
+        visible_text: text_lines.join("\n"),
+        suggested_tasks,
+        confidence,
+    }
+}
 
 // ============================================================================
 // Helpers
@@ -926,6 +1193,24 @@ impl CloudVision {
             }
             CloudVision::Gemini { key, model } => {
                 crate::openrouter_client::call_gemini_vision(image_base64, key, model).await
+            }
+        }
+    }
+
+    /// Analyse an overview plus high-resolution regions of ONE drawing in a
+    /// single call, so the model combines whole-source context with region
+    /// detail into one interpretation (Blocker 1).
+    async fn analyse_multi(
+        &self,
+        parts: &[crate::openrouter_client::VisionImagePart],
+    ) -> Result<crate::openrouter_client::VisionResult, String> {
+        let prompt = crate::openrouter_client::ADAPTIVE_VISION_PROMPT;
+        match self {
+            CloudVision::OpenRouter { key, model } => {
+                crate::openrouter_client::call_openrouter_vision_multi(parts, prompt, key, model).await
+            }
+            CloudVision::Gemini { key, model } => {
+                crate::openrouter_client::call_gemini_vision_multi(parts, prompt, key, model).await
             }
         }
     }
@@ -1608,21 +1893,58 @@ fn store_vision_results(
     vision_model: &str,
     vision_provider: &str,
 ) -> Result<(), String> {
+    store_vision_results_with_details(asset_id, result, vision_model, vision_provider, None)
+}
+
+/// As [`store_vision_results`], but merges adaptive-pipeline provenance
+/// (`analysisRegions`) into the durable `details_json` on both the current row
+/// and the appended revision.
+fn store_vision_results_with_details(
+    asset_id: &str,
+    result: &VisionResult,
+    vision_model: &str,
+    vision_provider: &str,
+    extra_details: Option<&serde_json::Value>,
+) -> Result<(), String> {
     let now = chrono::Utc::now().timestamp_millis();
 
     let observations_json = serde_json::to_string(&result.observations).unwrap_or_default();
     let safety_risks_json = serde_json::to_string(&result.safety_risks).unwrap_or_default();
     let suggested_tasks_json = serde_json::to_string(&result.suggested_tasks).unwrap_or_default();
-    let details_json = serde_json::json!({
+    let mut details = serde_json::json!({
         "visionAttribution": "recorded",
         "visionProvider": vision_provider,
-    })
-    .to_string();
+    });
+    if let (Some(extra), Some(dst)) = (extra_details, details.as_object_mut()) {
+        if let Some(extra_obj) = extra.as_object() {
+            for (k, v) in extra_obj {
+                dst.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    let details_json = details.to_string();
+
+    // v3.79.21 (Blocker 2): an analysis is APPEND-ONLY. The previous
+    // interpretation stays recoverable in `asset_vision_revisions` even though
+    // `asset_vision` keeps only the current one. `latest_revision_id` is how the
+    // current analysis is identified. A re-analysis therefore rewrites the
+    // current row but can never destroy the prior analysis.
+    let revision_id = store_vision_revision(
+        asset_id,
+        result,
+        &observations_json,
+        &safety_risks_json,
+        &suggested_tasks_json,
+        &details_json,
+        vision_model,
+        vision_provider,
+        now,
+    )?;
 
     database::execute(
         r#"INSERT OR REPLACE INTO asset_vision 
-           (asset_id, caption, observations, safety_risks, visible_text, suggested_tasks, confidence, details_json, vision_model, created_at, updated_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)"#,
+           (asset_id, caption, observations, safety_risks, visible_text, suggested_tasks, confidence, details_json, vision_model, created_at, updated_at, latest_revision_id)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11)"#,
         &[
             &asset_id,
             &result.caption,
@@ -1634,10 +1956,65 @@ fn store_vision_results(
             &details_json,
             &vision_model,
             &now,
+            &revision_id,
         ]
     ).map_err(|e| format!("Failed to store vision results: {}", e))?;
 
     Ok(())
+}
+
+/// Append one immutable revision of an analysis and return its id.
+///
+/// `revision_seq` is the asset's own monotonic sequence (1, 2, 3 …), so the
+/// order of analyses is durable and does not rely on `created_at` (two analyses
+/// in one millisecond must still be orderable — the tie-break-by-id rule this
+/// codebase applies to every timeline).
+#[allow(clippy::too_many_arguments)]
+fn store_vision_revision(
+    asset_id: &str,
+    result: &VisionResult,
+    observations_json: &str,
+    safety_risks_json: &str,
+    suggested_tasks_json: &str,
+    details_json: &str,
+    vision_model: &str,
+    vision_provider: &str,
+    now: i64,
+) -> Result<String, String> {
+    let next_seq: i64 = database::query(
+        "SELECT COALESCE(MAX(revision_seq), 0) + 1 FROM asset_vision_revisions WHERE asset_id = ?1",
+        &[&asset_id],
+        |row| row.get(0),
+    )
+    .map_err(|e| format!("Failed to read the vision revision sequence: {}", e))?
+    .into_iter()
+    .next()
+    .unwrap_or(1);
+
+    let revision_id = uuid::Uuid::new_v4().to_string();
+    database::execute(
+        r#"INSERT INTO asset_vision_revisions
+           (id, asset_id, revision_seq, caption, observations, safety_risks, visible_text,
+            suggested_tasks, confidence, details_json, vision_model, vision_provider, created_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"#,
+        &[
+            &revision_id,
+            &asset_id,
+            &next_seq,
+            &result.caption,
+            &observations_json,
+            &safety_risks_json,
+            &result.visible_text,
+            &suggested_tasks_json,
+            &result.confidence,
+            &details_json,
+            &vision_model,
+            &vision_provider,
+            &now,
+        ],
+    )
+    .map_err(|e| format!("Failed to store the vision analysis revision: {}", e))?;
+    Ok(revision_id)
 }
 
 fn store_chunks(asset_id: &str, chunks: &[String]) -> Result<(), String> {
@@ -2261,6 +2638,128 @@ mod vision_attribution_tests {
             let (model, details) = stored_attribution("a3");
             assert_eq!(model, "qwen3-vl:4b-instruct", "the legacy row keeps whatever it stored…");
             assert!(!details.contains("recorded"), "…but it carries no marker claiming the model is a fact");
+        });
+    }
+}
+
+/// v3.79.21 (Blocker 2) — re-analysis must never destroy the previous analysis.
+///
+/// `asset_vision` keeps ONE current row per asset; before this, `INSERT OR
+/// REPLACE` made the prior interpretation unrecoverable. Every analysis now
+/// APPENDS a revision and `latest_revision_id` names the current one, so the
+/// history survives a re-analysis.
+#[cfg(test)]
+mod vision_revision_tests {
+    use super::{store_vision_results, LOCAL_VISION_MODEL, LOCAL_VISION_PROVIDER};
+    use crate::database;
+    use crate::openrouter_client::VisionResult;
+
+    fn with_db<T>(name: &str, f: impl FnOnce() -> T) -> T {
+        let db_path = std::env::temp_dir().join(format!("gn_visrev_{}_{}.db", name, std::process::id()));
+        let _ = std::fs::remove_file(&db_path);
+        database::init_database(db_path.to_str().unwrap()).expect("init");
+        let result = f();
+        let _ = std::fs::remove_file(&db_path);
+        result
+    }
+
+    fn seed_asset(asset: &str) {
+        database::execute(
+            "INSERT INTO assets (id, project_id, type, name, path, mime, sha256, size_bytes, source, status, created_at, updated_at) \
+             VALUES (?1, NULL, 'image', 'site.png', 'C:/x/site.png', 'image/png', 'ab', 1, 'upload', 'searchable', 1, 1)",
+            &[&asset],
+        )
+        .unwrap();
+    }
+
+    fn result_with(caption: &str) -> VisionResult {
+        VisionResult {
+            caption: caption.to_string(),
+            observations: vec!["obs".to_string()],
+            safety_risks: vec![],
+            visible_text: "TEXT".to_string(),
+            suggested_tasks: vec![],
+            confidence: 0.8,
+        }
+    }
+
+    fn current_model(asset: &str) -> String {
+        database::query(
+            "SELECT vision_model FROM asset_vision WHERE asset_id = ?1",
+            &[&asset],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("a current vision row")
+    }
+
+    fn current_revision_id(asset: &str) -> String {
+        database::query(
+            "SELECT latest_revision_id FROM asset_vision WHERE asset_id = ?1",
+            &[&asset],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("a current vision row")
+    }
+
+    fn revision_ids(asset: &str) -> Vec<String> {
+        database::query(
+            "SELECT id FROM asset_vision_revisions WHERE asset_id = ?1 ORDER BY revision_seq",
+            &[&asset],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn reanalysis_appends_and_preserves_the_previous_analysis() {
+        with_db("append", || {
+            seed_asset("a1");
+            store_vision_results("a1", &result_with("fyrsta"), LOCAL_VISION_MODEL, LOCAL_VISION_PROVIDER)
+                .unwrap();
+            let first_rev = current_revision_id("a1");
+            store_vision_results("a1", &result_with("önnur"), "gemini-3.1-flash-lite", "gemini")
+                .unwrap();
+            let second_rev = current_revision_id("a1");
+
+            assert_ne!(first_rev, second_rev, "the second analysis is a NEW revision");
+
+            let ids = revision_ids("a1");
+            assert_eq!(ids.len(), 2, "both analyses are recoverable");
+            assert_eq!(ids[0], first_rev, "the original revision is preserved unchanged");
+            assert_eq!(ids[1], second_rev, "the new revision is the current one");
+
+            // The current row carries the NEW analysis and names the new revision…
+            assert_eq!(current_model("a1"), "gemini-3.1-flash-lite");
+            // …while the PREVIOUS analysis is still readable in the history.
+            let (caption, model): (String, String) = database::query(
+                "SELECT caption, vision_model FROM asset_vision_revisions WHERE id = ?1",
+                &[&first_rev],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+            assert_eq!(caption, "fyrsta", "the prior interpretation survives");
+            assert_eq!(model, LOCAL_VISION_MODEL);
+        });
+    }
+
+    #[test]
+    fn a_single_analysis_is_revision_one_and_current() {
+        with_db("single", || {
+            seed_asset("a2");
+            store_vision_results("a2", &result_with("eina"), LOCAL_VISION_MODEL, LOCAL_VISION_PROVIDER)
+                .unwrap();
+            let ids = revision_ids("a2");
+            assert_eq!(ids.len(), 1);
+            assert_eq!(current_revision_id("a2"), ids[0]);
         });
     }
 }
