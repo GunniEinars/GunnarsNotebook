@@ -21,6 +21,10 @@
  *     · assert the answer is a genuine visual reading (half-can Pepsi display;
  *       cylindrical ventilation ducts upper-right), not an OCR paraphrase
  *     · assert NO raw image bytes were logged
+ *     · assert the ACTUAL provider/model from canonical `ai_model_performance`
+ *       evidence (provider=gemini, model=gemini-3.1-flash-lite), NOT the
+ *       configured `cloudProvider`, and that no OpenRouter or local fallback
+ *       stream_chat call occurred (v3.79.21 PART 1).
  *
  *   PART 2 — the Artifact workflow (a scratch Work Product)
  *     · create a scratch artifact from the photograph through chat
@@ -229,7 +233,16 @@ async function resultText(driver) {
 async function modelCallsSince(driver, sinceMs) {
   const rows = (await invoke(driver, 'ai_performance_list', { hoursBack: 3 }).catch(() => [])) ?? [];
   return rows.filter((r) => Number(r.timestamp) >= sinceMs).map((r) => ({
-    provider: String(r.provider ?? ''), model: String(r.model ?? ''), ms: Number(r.response_time_ms ?? r.responseTimeMs ?? 0), ok: !!r.success,
+    // Canonical `ai_model_performance` columns are snake_case. Reading `r.model`
+    // silently yielded '' and hid the actual model — the attribution this harness
+    // exists to prove. `request_type` distinguishes the vision chat turn
+    // (`stream_chat`) from mount warmup/health probes.
+    provider: String(r.provider ?? ''),
+    model: String(r.model_name ?? r.model ?? ''),
+    requestType: String(r.request_type ?? ''),
+    ms: Number(r.response_time_ms ?? r.responseTimeMs ?? 0),
+    ok: !!r.success,
+    error: String(r.error_message ?? ''),
   }));
 }
 function blocksText(blocks) {
@@ -356,6 +369,29 @@ async function main() {
     report.answers.push({ q: Q2, ms: turn2, answer: answer2.slice(0, 4000), result: result2.slice(0, 8000) });
     report.modelCalls = await modelCallsSince(driver, t0 - 60_000);
     report.visionLogs = await readVisionLogs(driver);
+
+    // ── ACTUAL PROVIDER/MODEL ATTRIBUTION (canonical runtime evidence) ───────
+    // `cloudProvider=gemini` in settings is a CONFIGURATION claim. The canonical
+    // evidence of what ACTUALLY answered is `ai_model_performance`, written by the
+    // transport chokepoints (`trackAiPerformance`/`recordStreamPerformance`). The
+    // vision chat turn is recorded as request_type `stream_chat`; mount warmup and
+    // health probes are not. Assert the ACTUAL provider/model and the ABSENCE of an
+    // OpenRouter or local fallback for the turn — never inferred from settings.
+    const runCalls = await modelCallsSince(driver, t0);
+    report.actualCalls = runCalls;
+    const streamCalls = runCalls.filter((c) => c.requestType === 'stream_chat');
+    const expectedModel = String(report.provider?.geminiModel || 'gemini-3.1-flash-lite');
+    const actual = streamCalls.find((c) => /gemini/i.test(c.provider)) || null;
+    report.actualProvider = actual?.provider ?? null;
+    report.actualModel = actual?.model ?? null;
+    check('7-actual-provider', !!actual && actual.provider === 'gemini' && !/openrouter/i.test(actual.provider),
+      `the vision turn was answered by provider="${actual?.provider ?? 'none'}" (model="${actual?.model ?? 'none'}")`);
+    check('7-actual-model', !!actual && actual.model.length > 0 && actual.model.includes(expectedModel),
+      `the recorded model is the configured Gemini model (recorded="${actual?.model ?? 'none'}" expected~"${expectedModel}")`);
+    check('7-no-openrouter', !streamCalls.some((c) => /openrouter/i.test(c.provider)),
+      'no OpenRouter stream_chat call was recorded during the run');
+    check('7-no-local-fallback', !streamCalls.some((c) => /ollama|llamacpp|local/i.test(c.provider)),
+      'no local (ollama/llamacpp) stream_chat call was recorded during the run — no silent local fallback');
 
     const allLogs = report.visionLogs.join('\n');
 

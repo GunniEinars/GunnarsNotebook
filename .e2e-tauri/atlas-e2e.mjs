@@ -188,6 +188,37 @@ async function lastAssistantMessageText(driver) {
   return await nodes[nodes.length - 1].getText();
 }
 
+/**
+ * The FULL text of the LAST assistant turn, INCLUDING any read-only tool result
+ * the chat collapsed into `ToolCallSummary` (v3.79.20 compact tool results).
+ *
+ * Under that presentation the assistant body is the model's synthesis (or a
+ * result's first line when there is none) and the COMPLETE result — a Skill's
+ * rendered review, or its truthful failure — is one expand away. A scenario
+ * asserting on a tool's rendered output must read the whole turn the way a user
+ * who expands it sees it, never the collapsed body alone. This reader expands
+ * every collapsed summary in the last turn and returns its full text; it makes
+ * no assertion itself, so it can only reveal MORE than the body reader.
+ */
+async function lastAssistantTurnText(driver) {
+  // The chat MESSAGE ROW itself (`flex gap-3 justify-start`) — not any nested
+  // element that merely carries `justify-start`.
+  const turns = await driver.findElements(By.xpath(
+    "//div[contains(concat(' ', normalize-space(@class), ' '), ' justify-start ') " +
+    "and contains(concat(' ', normalize-space(@class), ' '), ' gap-3 ')]",
+  ));
+  if (turns.length === 0) return '';
+  const last = turns[turns.length - 1];
+  const collapsed = await last.findElements(
+    By.css('[data-testid="tool-call-summary-toggle"][aria-expanded="false"]'),
+  );
+  for (const t of collapsed) {
+    try { await driver.executeScript('arguments[0].click();', t); } catch { /* best effort */ }
+  }
+  if (collapsed.length) await sleep(150);
+  return await last.getText();
+}
+
 // Point the OpenAI-compatible cloud adapter at the fake server by writing
 // straight into the persisted Zustand store (localStorage key
 // 'gunnars-ai-settings') and reloading — the same effect as saving it through
@@ -1160,7 +1191,11 @@ async function scenarioRunSkillDeadlineReview(driver) {
   );
   await sendChatMessage(driver, 'Run deadline review for this project');
 
-  const reply = await lastAssistantMessageText(driver);
+  // The Skill's rendered review is a read-only tool result, collapsed into the
+  // chat's ToolCallSummary under v3.79.20's compact presentation. Read the WHOLE
+  // turn (expanding the summary) so this asserts the review the user can reveal,
+  // not merely the collapsed body.
+  const reply = await lastAssistantTurnText(driver);
   check(scenario, reply.includes('Overdue'), 'the rendered deadline review lists the overdue task');
   check(scenario, reply.includes('E2E-SKILL — Yfirfara skýrslu'), 'the overdue task label appears verbatim in the rendered output');
   check(scenario, reply.includes('Due soon'), 'the rendered deadline review lists the upcoming task');
@@ -1256,11 +1291,15 @@ async function scenarioRunSkillRfiImpactReview(driver) {
     }),
   );
   await sendChatMessage(driver, 'Review the RFIs on this project for schedule impact');
-  let reply = await lastAssistantMessageText(driver);
+  let reply = await lastAssistantTurnText(driver);
   check(scenario, /may materially affect/i.test(reply), 'a COMPLETE model reply was accepted and rendered as a material finding');
   check(scenario, reply.includes('RFI-9001 — Steypa í varðveisluhúsi'), 'the derived human label (ref — subject) is rendered');
   check(scenario, !reply.includes(r1.id), 'no raw RFI UUID leaked into the rendered review');
 
+  // The bounded-inference Skill makes ONE retry on an invalid reply, so the
+  // second attempt must be scripted too; otherwise the retry consumes the empty
+  // queue marker and the Skill fails for the wrong reason (an unparseable reply
+  // rather than the coverage gap this case exists to prove).
   // (2) INCOMPLETE model output — one finding for two RFIs must fail.
   await fakeReset();
   await fakeQueue(
@@ -1268,9 +1307,10 @@ async function scenarioRunSkillRfiImpactReview(driver) {
       JSON.stringify({ name: 'run_skill', args: { skillId: 'rfi_impact_review', lookaheadDays: 14 } }) +
       '\n```',
     JSON.stringify({ findings: [{ rfiId: r1.id, impact: 'none', reasons: [], affectedTaskIds: [] }] }),
+    JSON.stringify({ findings: [{ rfiId: r1.id, impact: 'none', reasons: [], affectedTaskIds: [] }] }),
   );
   await sendChatMessage(driver, 'Review the RFIs once more for schedule impact');
-  reply = await lastAssistantMessageText(driver);
+  reply = await lastAssistantTurnText(driver);
   check(scenario, /could not run/i.test(reply), 'an INCOMPLETE model reply FAILED the Skill instead of rendering');
   check(scenario, /reviewed 1 of 2/i.test(reply), 'the failure names the real coverage gap (1 of 2)');
   check(scenario, !/may materially affect/i.test(reply), 'an incomplete reply was NOT rendered as a review');
@@ -1444,6 +1484,12 @@ async function scenarioMissionLifecycle(driver) {
   check(scenario, !!m && m.missionTargetId === rfi.id, 'stores the CANONICAL RFI id it resolved, not the name');
   check(scenario, !!m && m.missionStatus === 'active', 'created in the Monitoring state');
 
+  //    The user must NAME the field the model writes: a bare status statement
+  //    ("RFI-777 er enn í vinnslu") carries no authority for `status`, so the
+  //    app's own `dropModelInferredFields` guard drops a model-invented status
+  //    and the write is a no-op (product behaviour, not a defect). Naming the
+  //    status ("í drög") authorises exactly this update while still leaving the
+  //    RFI unresolved.
   // 2. A change that does NOT resolve it must not complete the Mission.
   await fakeReset();
   await fakeQueue(
@@ -1451,11 +1497,18 @@ async function scenarioMissionLifecycle(driver) {
       JSON.stringify({ name: 'update_rfi', args: { rfiNo: 'RFI-777', projectId: project.id, status: 'draft' } }) +
       '\n```',
   );
-  await sendChatMessage(driver, 'RFI-777 er enn í vinnslu');
+  await sendChatMessage(driver, 'Settu RFI-777 í drög (uppfærðu stöðuna)');
   await sleep(4000);
+  const rfiRowAfterEdit = ((await invoke(driver, 'rfi_list', { projectId: project.id })) || []).find(
+    (r) => r.id === rfi.id,
+  );
   const afterEdit = await findMission();
   check(scenario, !!afterEdit && afterEdit.missionStatus === 'active', 'an unresolved change left the Mission Monitoring (no false completion)');
-  check(scenario, !!afterEdit && afterEdit.missionLastStatus === 'draft', 'the observed target status was recorded from structured state');
+  check(
+    scenario,
+    !!afterEdit && afterEdit.missionLastStatus === 'draft',
+    `the observed target status was recorded from structured state (missionLastStatus="${afterEdit?.missionLastStatus}", rfiStatus="${rfiRowAfterEdit?.status}")`,
+  );
 
   // 3. Resolve it → deterministic completion, one notification.
   await fakeReset();
@@ -1728,14 +1781,18 @@ async function scenarioDeliverableMission(driver) {
     `the reason names the deliverable and its deadline (got "${item?.summary}")`);
   check(scenario, !!item && item.entityId === target.id, 'carries the canonical deliverable id');
 
-  // 3. Completion from the CANONICAL status, through a real mutation.
+  // 3. Completion from the CANONICAL status, through a real mutation. The user
+  //    must NAME the `delivered` state the model writes ("afhent"): phrasing it
+  //    as "gefin út" (issued) names a status this register does not have, so the
+  //    app's `dropModelInferredFields` guard would drop the model's `delivered`
+  //    and the write would be a no-op (product behaviour, not a defect).
   await fakeReset();
   await fakeQueue(
-    'Marking it issued.\n```action\n' +
+    'Marking it delivered.\n```action\n' +
       JSON.stringify({ name: 'update_deliverable', args: { title: 'Burðarþolshönnun', projectId: project.id, status: 'delivered' } }) +
       '\n```',
   );
-  await sendChatMessage(driver, 'AF-102 hefur verið gefin út');
+  await sendChatMessage(driver, 'AF-102 hefur verið afhent');
 
   let completed = false;
   let resolved = false;
@@ -1886,16 +1943,19 @@ async function scenarioMissionActionProposal(driver) {
   const tasksAfterRetry = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
   check(scenario, tasksAfterRetry.length === tasksAfterApproval.length, 'a retried approval created no second task');
 
-  // 5. The real outcome still has to happen: issue the deliverable.
+  // 5. The real outcome still has to happen: deliver the deliverable. The user
+  //    must name the `delivered` state ("afhent") the model writes; "gefin út"
+  //    (issued) names no status this register has, so the app would drop the
+  //    model's `delivered` and the write would be a no-op.
   await navigateToProject(driver, project.id, project.name);
   await openAtlasPanel(driver);
   await fakeReset();
   await fakeQueue(
-    'Marking it issued.\n```action\n' +
+    'Marking it delivered.\n```action\n' +
       JSON.stringify({ name: 'update_deliverable', args: { title: 'Burðarþolshönnun', projectId: project.id, status: 'delivered' } }) +
       '\n```',
   );
-  await sendChatMessage(driver, 'AF-202 hefur verið gefin út');
+  await sendChatMessage(driver, 'AF-202 hefur verið afhent');
 
   let completed = false;
   for (let i = 0; i < 40 && !completed; i++) {
@@ -2019,14 +2079,17 @@ async function scenarioApprovalScopeAuthority(driver) {
   check(scenario, stale.length === 1, `a second pending proposal exists for AF-304 (got ${stale.length})`);
   const staleProposal = stale[0] || {};
 
-  // The deliverable reaches its outcome BEFORE the user approves.
+  // The deliverable reaches its outcome BEFORE the user approves. The user must
+  // name the `delivered` state ("afhent") the model writes; "gefin út" (issued)
+  // names no status this register has, so the app would drop the model's
+  // `delivered` and the deliverable would never reach its outcome.
   await fakeReset();
   await fakeQueue(
-    'Marking it issued.\n```action\n' +
+    'Marking it delivered.\n```action\n' +
       JSON.stringify({ name: 'update_deliverable', args: { title: 'Lagnateikningar', projectId: projectA.id, status: 'delivered' } }) +
       '\n```',
   );
-  await sendChatMessage(driver, 'AF-304 hefur verið gefin út');
+  await sendChatMessage(driver, 'AF-304 hefur verið afhent');
   await sleep(4000);
 
   const tasksBeforeStaleApproval = (await invoke(driver, 'task_list', { projectId: projectA.id })) || [];
@@ -2755,6 +2818,43 @@ async function main() {
       } catch { return false; }
     }, 60000, 'app UI did not mount within 60s');
     console.log('[atlas-e2e] UI mounted \u2713\n');
+    // Boot-time diagnostic capture: the autonomous agent initializes ~12 s after
+    // mount and owns both the periodic sweep and the semantic-event triggers.
+    // Installed BEFORE any scenario so its own startup lines are captured.
+    await driver.executeScript(`
+      if (!window.__gnBootDiag) {
+        window.__gnBootDiag = [];
+        const keep = (a) => {
+          const s = a.map((x) => typeof x === 'string' ? x : (() => { try { return JSON.stringify(x); } catch { return String(x); } })()).join(' ');
+          if (s.includes('[AutonomousAgent]') || s.includes('[EventTriggers]') || s.includes('[Mission]')) {
+            window.__gnBootDiag.push(Date.now() + ' ' + s);
+          }
+        };
+        const ol = console.log.bind(console);
+        console.log = (...a) => { keep(a); ol(...a); };
+      }
+      window.__gnBootDiag.length = 0;`);
+
+    // The autonomous agent — which OWNS the semantic-event triggers and the
+    // periodic Mission sweep — initializes ~12 s after mount. A scenario that
+    // proves an EVENT TRIGGER fires (Part 18) or a Mission is re-evaluated from a
+    // mutation (Part 19) must not mutate before the listener exists: the event is
+    // then dispatched to nobody. Waiting for the app's own "Semantic event
+    // triggers started" line makes an isolated `GNN_E2E_ONLY` run as reliable as
+    // the full suite, where earlier scenarios have already elapsed the delay. It
+    // is a readiness gate only — it asserts nothing, and a timeout continues.
+    const triggersLive = await driver
+      .wait(async () => {
+        try {
+          const lines = await driver.executeScript('return window.__gnBootDiag || [];');
+          return lines.some((l) => l.includes('Semantic event triggers started'));
+        } catch {
+          return false;
+        }
+      }, 25000, 'event triggers did not start')
+      .then(() => true)
+      .catch(() => false);
+    console.log(`[atlas-e2e] event triggers ${triggersLive ? 'live \u2713' : 'NOT confirmed live (continuing)'}\n`);
 
     // ════════════════════════════════════════════════════════════════════════
 // Part 28 — the artifact workspace (3.69.0). The whole journey through the REAL

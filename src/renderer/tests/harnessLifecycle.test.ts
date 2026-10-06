@@ -569,3 +569,53 @@ describe('deterministic chat-start readiness (lib/chat-readiness.mjs)', () => {
   });
 });
 
+/**
+ * 3.79.21 — the vision drawing live acceptance failed during re-analysis
+ * sequencing: it treated the mere EXISTENCE of an analysis revision as "the job
+ * finished". The worker persists the revision at ~60% ("Storing results") and
+ * only later marks the job `completed`, so a re-analysis queued in that window is
+ * correctly refused by the duplicate-job guard. The harness now waits for the
+ * JOB's terminal state (bounded poll) before re-analysing.
+ */
+describe('vision drawing live acceptance waits for the job terminal state (3.79.21)', () => {
+  const src = fs.readFileSync(join(process.cwd(), '.e2e-tauri', 'atlas-acceptance-vision-drawing-live.mjs'), 'utf8');
+
+  it('polls the ingest job to a terminal state — a revision alone is not completion', () => {
+    expect(src).toContain('ingest_job_get');
+    expect(src).toContain('waitForVisionJob(');
+    // The actual JobStatus vocabulary (ingest_worker.rs), never an invented name.
+    expect(src).toContain("const TERMINAL_JOB_STATES = ['completed', 'failed']");
+    // The re-analysis (`const second =`) must be gated behind the wait; the FIRST
+    // vision_reanalyze is the initial queue, so ordering is proven against `second`.
+    const firstWait = src.indexOf('waitForVisionJob(');
+    expect(firstWait).toBeGreaterThan(-1);
+    expect(firstWait).toBeLessThan(src.indexOf('const second ='));
+  });
+
+  it('never gates completion on an arbitrary fixed sleep', () => {
+    // The old harness slept 1500ms then re-queued, racing the still-running job…
+    expect(src).not.toContain('await sleep(1500)');
+    // …and polled only for a revision's existence for up to 90 ticks.
+    expect(src).not.toMatch(/for\s*\(\s*let\s+i\s*=\s*0;\s*i\s*<\s*90/);
+    // The bounded poller is the shared, tested one — not a local loop.
+    expect(src).toContain("from './lib/process-lifecycle.mjs'");
+    expect(src).toContain('waitFor(');
+  });
+
+  it('a timeout names job status, revision, provider and model — without key metadata', () => {
+    expect(src).toContain('status=');
+    expect(src).toContain('revision=');
+    expect(src).toContain('provider=');
+    expect(src).toContain('model=');
+    // PART 6: no secret metadata is printed — the key length is gone.
+    expect(src).not.toMatch(/KEY\.length/);
+    expect(src).toContain('key=<set>');
+  });
+
+  it('proves the re-analysis contract: prior preserved, new current, source untouched', () => {
+    expect(src).toContain('the prior analysis revision is preserved and unchanged');
+    expect(src).toContain('a NEW revision was created and is current');
+    expect(src).toContain('the source asset file is unchanged on disk');
+  });
+});
+

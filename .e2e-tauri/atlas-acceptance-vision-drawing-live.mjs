@@ -29,7 +29,7 @@
  *   node .e2e-tauri/atlas-acceptance-vision-drawing-live.mjs --plumbing   (no provider needed)
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -37,6 +37,7 @@ import os from 'node:os';
 import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { openTauriSession, sleep } from './lib/tauri-session.mjs';
+import { waitFor } from './lib/process-lifecycle.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
@@ -52,6 +53,19 @@ const MODEL = process.env.GUNNARS_TEST_PROVIDER_MODEL || 'gemini-3.1-flash-lite'
 const ROOT = join(os.tmpdir(), `gn_vision_live_${process.pid}_${Date.now()}`);
 const DB = join(ROOT, 'database', 'gunnars.db');
 const PNG = join(ROOT, 'A-101 plan.png');
+const ASSET_ID = 'lva1';
+
+// The completion contract: a vision job's TERMINAL state — not the mere existence
+// of an analysis revision — is what a caller must wait for. The worker persists the
+// revision at ~60% ("Storing results") and only later marks the job `completed`,
+// after chunking, embeddings and synthetic question generation. Re-analysis queued
+// inside that window is correctly refused by the duplicate-job guard, so a harness
+// that treats "revision exists" as "job finished" races the worker. Terminal
+// vocabulary is `JobStatus` in `ingest_worker.rs` (queued/running/paused/completed/
+// failed); only completed/failed are terminal for this path.
+const TERMINAL_JOB_STATES = ['completed', 'failed'];
+const JOB_WAIT_TIMEOUT_MS = Number(process.env.GNN_VISION_JOB_TIMEOUT_MS || 300000);
+const JOB_POLL_MS = 2000;
 
 const results = [];
 function check(name, ok, detail = '') {
@@ -107,6 +121,30 @@ async function invoke(driver, cmd, args) {
   return res.ok;
 }
 
+/**
+ * Wait — deterministically and bounded — for one vision job to reach a terminal
+ * state (`completed`/`failed`). This is the correct completion contract; the
+ * revision appears earlier, mid-job. No arbitrary fixed sleep decides completion.
+ * On timeout it prints job status/step/progress plus the revision id, provider and
+ * model so a real stall is diagnosable without secrets.
+ */
+async function waitForVisionJob(driver, jobId, { assetId, projectId, label }) {
+  let job = null;
+  const settled = await waitFor(async () => {
+    job = (await invoke(driver, 'ingest_job_get', { id: jobId })) || job;
+    return !!job && TERMINAL_JOB_STATES.includes(job.status);
+  }, { timeoutMs: JOB_WAIT_TIMEOUT_MS, pollMs: JOB_POLL_MS });
+  if (settled) return job;
+
+  const history = await invoke(driver, 'vision_analysis_history', { assetId, projectId }).catch(() => null);
+  const rev = (history?.revisions || [])[0] || null;
+  throw new Error(
+    `${label} ${jobId} did not reach a terminal state within ${Math.round(JOB_WAIT_TIMEOUT_MS / 1000)}s: ` +
+    `status=${job?.status ?? 'unknown'} step=${job?.current_step ?? 'none'} progress=${job?.progress ?? '?'} ` +
+    `revision=${rev?.id ?? 'none'} provider=${rev?.visionProvider ?? 'none'} model=${rev?.visionModel ?? 'none'}`,
+  );
+}
+
 function preflight() {
   const missing = [];
   if (!existsSync(MSEDGEDRIVER)) missing.push(`msedgedriver: ${MSEDGEDRIVER}`);
@@ -116,7 +154,7 @@ function preflight() {
   if (!PLUMBING_ONLY) {
     if (PROVIDER !== 'gemini') { console.error('[live-drawing] GUNNARS_TEST_PROVIDER must be "gemini" (got "' + PROVIDER + '")'); process.exit(2); }
     if (!KEY) { console.error('[live-drawing] GUNNARS_TEST_PROVIDER_KEY is required (never logged)'); process.exit(2); }
-    console.log(`[live-drawing] provider=gemini model=${MODEL} key=<set, ${KEY.length} chars>`);
+    console.log(`[live-drawing] provider=gemini model=${MODEL} key=<set>`);
   } else {
     console.log('[live-drawing] --plumbing: validating boot/seed/queue only (no provider needed)');
   }
@@ -180,32 +218,62 @@ async function main() {
     // Boot #2 — queue the real ingest and wait for the real analysis.
     session = await openSession('vision-live-2');
     const driver = session.driver;
-    const queued = await invoke(driver, 'vision_reanalyze', { assetId: 'lva1', projectId: project.id });
+    const queued = await invoke(driver, 'vision_reanalyze', { assetId: ASSET_ID, projectId: project.id });
     check('ingest job queued for the drawing', queued?.status === 'queued' && !!queued?.jobId);
 
     if (PLUMBING_ONLY) {
       check('plumbing-only run reached the queue', true);
     } else {
-      let revision = null;
-      for (let i = 0; i < 90 && !revision; i++) {
-        await sleep(2000);
-        const h = await invoke(driver, 'vision_analysis_history', { assetId: 'lva1', projectId: project.id });
-        revision = (h?.revisions || [])[0] || null;
+      // PART 2/4 — the completion contract is the JOB's terminal state, not the
+      // mere existence of a revision (which is written mid-job, at "Storing
+      // results"). Wait deterministically, then read the analysis it produced.
+      const firstJob = await waitForVisionJob(driver, queued.jobId, { assetId: ASSET_ID, projectId: project.id, label: 'initial vision job' });
+      check('initial vision job reached a terminal state', TERMINAL_JOB_STATES.includes(firstJob?.status), `status=${firstJob?.status}`);
+      if (firstJob?.status !== 'completed') {
+        throw new Error(`initial vision job did not complete: ${firstJob?.status} — ${firstJob?.error || 'no error recorded'}`);
       }
-      if (!revision) throw new Error('no analysis revision appeared within the timeout');
+
+      const history = await invoke(driver, 'vision_analysis_history', { assetId: ASSET_ID, projectId: project.id });
+      const revision = (history?.revisions || [])[0] || null;
+      if (!revision) throw new Error('the initial vision job completed but recorded no analysis revision');
       check('a real analysis revision was recorded', !!revision?.id);
       check('attributed to the REAL provider gemini (no fake/local)', revision?.visionProvider === 'gemini', `provider=${revision?.visionProvider}`);
       check('attributed to the configured Gemini model', String(revision?.visionModel || '').includes('gemini'), `model=${revision?.visionModel}`);
       check('usable observations/text were returned', (revision?.caption || '').length > 0 || (revision?.visibleText || '').length > 0);
 
-      // Re-analysis appends and preserves.
-      const firstId = revision.id;
-      if (!queued?.previousRevisionId && revision) {
-        // A fresh asset had no prior analysis; run a second pass to prove append.
-        await sleep(1500);
-        const second = await invoke(driver, 'vision_reanalyze', { assetId: 'lva1', projectId: project.id });
+      // PART 5 — re-analysis, now genuinely after the first job is terminal. The
+      // prior revision must survive, the new one must become current, and the
+      // source asset on disk must be untouched. No fixed sleep gates this.
+      if (!queued?.previousRevisionId) {
+        const firstId = revision.id;
+        const firstCaption = revision.caption;
+        const firstModel = revision.visionModel;
+
+        const second = await invoke(driver, 'vision_reanalyze', { assetId: ASSET_ID, projectId: project.id });
         check('a second re-analysis queues (prior exists)', second?.status === 'queued' && second?.previousRevisionId === firstId,
           `previous=${second?.previousRevisionId}`);
+
+        const secondJob = await waitForVisionJob(driver, second.jobId, { assetId: ASSET_ID, projectId: project.id, label: 're-analysis job' });
+        check('re-analysis job reached a terminal state', TERMINAL_JOB_STATES.includes(secondJob?.status), `status=${secondJob?.status}`);
+        if (secondJob?.status !== 'completed') {
+          throw new Error(`re-analysis job did not complete: ${secondJob?.status} — ${secondJob?.error || 'no error recorded'}`);
+        }
+
+        const after = await invoke(driver, 'vision_analysis_history', { assetId: ASSET_ID, projectId: project.id });
+        const revs = after?.revisions || [];
+        const current = revs.find((r) => r.isCurrent) || null;
+        const prior = revs.find((r) => r.id === firstId) || null;
+
+        check('the prior analysis revision is preserved and unchanged',
+          !!prior && prior.caption === firstCaption && prior.visionModel === firstModel, `prior=${prior?.id}`);
+        check('a NEW revision was created and is current',
+          !!current && current.id !== firstId && after?.currentRevisionId === current.id, `current=${current?.id}`);
+        check('the new revision is attributed to the REAL provider gemini (no fake/local)',
+          current?.visionProvider === 'gemini', `provider=${current?.visionProvider}`);
+        check('the new revision uses the configured Gemini model',
+          String(current?.visionModel || '').includes('gemini'), `model=${current?.visionModel}`);
+        check('the source asset file is unchanged on disk',
+          createHash('sha256').update(readFileSync(PNG)).digest('hex') === sha);
       }
     }
 
