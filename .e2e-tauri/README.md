@@ -152,3 +152,29 @@ The operator surface lives on the EXISTING loopback server (127.0.0.1:9001):
 routes every turn through `agentController.processMessageStream` ? the same
 pipeline as UI chat. It never calls a mutation command, SQL, a shell or an
 arbitrary tool.
+
+## v3.79.21 - live chat acceptance split (image vs ordinary text)
+
+Two live harnesses cover the two distinct provider routes an Atlas chat turn can
+take. They are deliberately separate sessions: on a fresh isolated root the chat
+provider is the default LOCAL-ONLY stack, so an image turn makes TWO calls and
+only one of them is the vision transport.
+
+- `atlas-acceptance-chat-image-live.mjs` - a REAL image attached through the
+  global chat file input, answered by the REAL Gemini vision pre-pass. Proves the
+  image reached the provider, the ACTUAL provider/model came from
+  `ai_model_performance`, there was no OpenRouter call and no cloud->local VISION
+  fallback, a real visual response came back, and no raw bytes/key material was
+  logged. Its `6-no-local` contract is scoped to the IMAGE-ANALYSIS transport: a
+  local VISION-model call (provider `ollama`, `qwen3-vl...`) fails it, while the
+  configured local TEXT answer (provider `llamacpp`, `qwen3.5:4b`) that a
+  local-only instance legitimately produces is allowed and reported verbatim.
+- `atlas-acceptance-ordinary-chat-live.mjs` - one ordinary TEXT turn on a
+  CLOUD-configured isolated instance, typed with REAL keystrokes (a synthetic
+  value-set desyncs React's controlled input). Proves the app routed the turn to
+  CLOUD, the ACTUAL provider/model was gemini + the configured model, there was
+  no OpenRouter and no local call, and a real response was returned.
+
+Both require `GUNNARS_TEST_PROVIDER=gemini`, `GUNNARS_TEST_PROVIDER_KEY`, and
+(default) `GUNNARS_TEST_PROVIDER_MODEL=gemini-3.1-flash-lite`. Run one harness at
+a time - they share the WebView2 profile lock.

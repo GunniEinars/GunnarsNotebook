@@ -624,3 +624,51 @@ describe('vision drawing live acceptance waits for the job terminal state (3.79.
   });
 });
 
+/**
+ * 3.79.21 — the chat-image LIVE acceptance flagged a LOCAL call as a vision
+ * fallback. On a fresh isolated root the app's chat provider is the default
+ * local-only stack (`aiProvider='ollama'`), so an image turn legitimately makes
+ * a LOCAL TEXT call — the ordinary chat ANSWER (`routeTurn`: "provider is
+ * local-only") — beside the gemini vision pre-pass. `6-no-local` must therefore
+ * be scoped to the IMAGE-ANALYSIS transport (a local VISION-model call), not to
+ * "any local call". The ordinary CLOUD chat turn is a separate concern and a
+ * separate harness; it is never coupled into the image session.
+ */
+describe('live chat-image acceptance scopes no-local to the vision transport (3.79.21)', () => {
+  const image = fs.readFileSync(join(process.cwd(), '.e2e-tauri', 'atlas-acceptance-chat-image-live.mjs'), 'utf8');
+  const ordinary = fs.readFileSync(join(process.cwd(), '.e2e-tauri', 'atlas-acceptance-ordinary-chat-live.mjs'), 'utf8');
+
+  it('6-no-local is about the image-analysis transport, not any local provider', () => {
+    // Scoped: a local VISION-model call fails it ...
+    expect(image).toMatch(/localVisionCalls/);
+    expect(image).toMatch(/qwen\.\*vl|llava|vision/);
+    // ... and the blanket "no local provider anywhere" predicate is GONE.
+    expect(image).not.toContain('!report.calls.some((c) => /ollama|llamacpp/i.test(c.provider))');
+  });
+
+  it('the allowed local call is attributed verbatim in the report', () => {
+    expect(image).toContain('report.localCalls = localCalls');
+    expect(image).toContain('report.localVisionCalls = localVisionCalls');
+  });
+
+  it('the ordinary cloud chat turn is NOT coupled into the image session', () => {
+    expect(image).not.toContain("check('9-text-actual-provider'");
+    expect(image).not.toContain('PART 4');
+  });
+
+  it('the ordinary-chat harness configures CLOUD chat and sends with real keystrokes', () => {
+    // A fresh isolated root is local-only, so ordinary cloud chat needs a
+    // cloud-configured instance (the same two owners the Settings UI writes).
+    expect(ordinary).toContain("aiProvider: 'openrouter'");
+    expect(ordinary).toContain("cloudProvider: 'gemini'");
+    expect(ordinary).toContain("settings_update");
+    // Real keystrokes, never a synthetic value-set (which desyncs React's
+    // controlled input and silently drops the send).
+    expect(ordinary).toContain("await ta.sendKeys(Key.chord(Key.CONTROL, 'a'))");
+    expect(ordinary).toContain('await ta.sendKeys(ASK)');
+    expect(ordinary).not.toContain('Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement');
+    // The ACTUAL provider is proven from telemetry, never inferred from settings.
+    expect(ordinary).toContain('ai_performance_list');
+  });
+});
+
