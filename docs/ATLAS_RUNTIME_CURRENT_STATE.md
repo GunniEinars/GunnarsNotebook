@@ -27,7 +27,7 @@
 | Release date | 2026-10-06 |
 | Binary SHA-256 | `3C2B349AE680E0C2006B50B6254F32ADEC7DEBA108038A34F7C95013EFF6D9BC` (27,235,863 bytes) |
 | Installer SHA-256 | `8DC2DA8BA3D3B8140859323467743F9F036B047768793448BA561D2AEF1E688A` (9,250,270 bytes) |
-| Schema | **v42** (v41 in v3.79.20; v42 adds append-only vision analysis history) |
+| Schema | **v41** (released v3.79.20; the unreleased v3.79.21 candidate adds v42 — see the candidate block below) |
 | Production DB hash | `2D85888D218A5F07937C4F18103D692E8F0AB6D8B72787A7801E9CC7FD85A5E1` (untouched) |
 | Configured live provider / model | **Gemini Direct** / `gemini-3.1-flash-lite` |
 | Final adversarial review | **PASSED — GLM 5.3 Flash** |
@@ -41,6 +41,26 @@ runtime commit** `71e1b77`, from which the executable and installer were built. 
 is a **docs-only descendant** (the certification closure `06155e4` and the release-handoff docs
 commits). The binary was **not** rebuilt from the docs-only head; do not read the docs head as the
 build source.
+
+### Unreleased candidate — v3.79.21 (NOT yet released)
+
+v3.79.20 above remains the released, frozen release. A **v3.79.21 RC** is fully certified but
+**NOT released and NOT tagged**:
+
+| Item | Value |
+|---|---|
+| Candidate | **v3.79.21 (Operator Reliability / vision reliability)** |
+| Runtime candidate commit | `9019cd3` |
+| Harness / test head | `ff7c81f47785bfb6379e4d23a93ab2784631bc65` |
+| Status | **RC CERTIFICATION EVIDENCE COMPLETE — AWAITING FINAL INDEPENDENT GLM 5.3 FLASH REVIEW** |
+| Tag | **NOT CREATED** (`v3.79.21` does not exist) |
+| Schema | **v42** (adds append-only vision analysis history; the released v3.79.20 is v41) |
+| Evidence | §18–§23 below and [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md) |
+
+All deterministic, native and required live gates PASS (see §23). The **only** remaining gate is
+the independent GLM 5.3 Flash adversarial release review; after it APPROVES, and only then, the
+operator may create the annotated `v3.79.21` tag on runtime commit `9019cd3`. Do **not** read this
+candidate as a release.
 
 ---
 
@@ -656,6 +676,7 @@ deleted.
 |---|---|
 | How does Atlas work right now? | **this file** |
 | What did v3.79.20 change and how was it certified? | [`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md), [`ATLAS_3_79_20_OPERATOR_RELIABILITY.md`](ATLAS_3_79_20_OPERATOR_RELIABILITY.md) |
+| What is the **v3.79.21 candidate**'s certification status? | [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md), §23 below — RC evidence complete, **tag pending independent GLM review** |
 | What did Stage 6 release vs target? | [`ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md) |
 | What was the frozen Stage-6 spec? | [`ATLAS_RUNTIME_STAGE6_TARGET_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_TARGET_ARCHITECTURE.md) (frozen) |
 | How was the previous release (v3.79.19) certified? | [`ATLAS_RUNTIME_STAGE6_CERTIFICATION.md`](ATLAS_RUNTIME_STAGE6_CERTIFICATION.md) |
@@ -830,6 +851,81 @@ preserve + current); `vision_reanalysis_tests` (history list, current flag, proj
 `visionDrawingTiles37921.test.ts` and `visionRevisionTraceability37921.test.ts` (renderer);
 `.e2e-tauri/vision-pipeline-native.mjs` (native, 16/16).
 
-**Remaining blocker.** Live provider acceptance (addendum A10) requires an operator-supplied
-isolated Gemini credential; it was not run, so no live Gemini chat/vision result exists. This blocks
-RC certification. Detail: [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md).
+**Live acceptance — COMPLETE (see §23).** The isolated test-provider credential was available and
+every required live gate PASSED on the RC: chat-image **16/16**, ordinary Gemini chat **9/9**,
+Notebook/photo/artifact **30/30**, drawing/re-analysis **13/13**, controlled cloud→local fallback
+**8/8**, test-provider credential integrity **5/5**. Detail and harness commits:
+[`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md).
+
+---
+
+## 23. v3.79.21 RC — certification evidence summary (unreleased)
+
+This section is the canonical, chat-history-independent summary of the v3.79.21 RC evidence. It
+records what was proven; it changes no behaviour. Full detail:
+[`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md).
+
+| # | Item | Value |
+|---|---|---|
+| 1 | Runtime commit | `9019cd3` (`fix(vision): build high-resolution tiles only when pixels were requested`) |
+| 2 | Harness / test head | `ff7c81f47785bfb6379e4d23a93ab2784631bc65` |
+| 3 | Standalone build output SHA-256 | `91A7A982CA5A8DC573148252A714EB43A545DD8654B2FF9D1C9B460979A66D4D` (27,372,903) |
+| 4 | Installed executable SHA-256 | `C7E78BA97274C01D828A57B2E521F2817A4EFE1FF721AB4BD4EDBAE51D6306B7` (27,372,903) |
+| 5 | Installer SHA-256 | `011FD1716853D06539B5C9D0B1CF854D220D69ED110EB271181A55567945623E` (9,294,166) |
+| 6 | Installed vs build output | differs only by Tauri's 3-byte bundle-type marker (`verify-installed-hash.mjs`, exit 0) |
+| 7 | Version surfaces | `3.79.21` (`package.json`, `Cargo.toml`, `tauri.conf.json`) |
+
+**Deterministic / native gates — all PASS.**
+
+| Gate | Result |
+|---|---|
+| `npx tsc --noEmit` | 0 errors |
+| Unit suite | 5,891 passed / 8 skipped / 0 failed (362 files) |
+| Rust suite (`--test-threads=1 --skip export_bindings`) | 341 passed / 0 failed / 10 ignored |
+| ESLint | 0 errors |
+| `lint:ps1` | 18 scripts clean |
+| `sourceEncoding.test.ts` | 4 passed |
+| Renderer build (`npm run build`) | exit 0 |
+| Native smoke (`npm run test:e2e:tauri`) | PASS |
+| Isolation (`isolated-data-root.mjs`) | 18/18 (production DB + WebView2 profile untouched) |
+| Graceful quit (`graceful-quit.mjs`) | 10/10 |
+| Operator acceptance (`atlas-operator-acceptance.mjs`) | 47/47 |
+| Compact tool results (`tool-result-compact.mjs`) | 13/13 |
+| Cloud seam (`cloud-seam-regression.mjs`) | PASS |
+| Vision pipeline + history (`vision-pipeline-native.mjs`) | 16/16 |
+| atlas-e2e (`atlas-e2e.mjs`) | 28 scenarios / 255 assertions / 0 failures |
+
+**Required live gates — all PASS.**
+
+| Live gate | Command | Result |
+|---|---|---|
+| Chat image (cloud-configured, isolated) | `atlas-acceptance-chat-image-live.mjs` | **16/16 — ALL PASSED** |
+| Ordinary Gemini chat | `atlas-acceptance-ordinary-chat-live.mjs` | **9/9 PASS** |
+| Notebook / site photo / artifact | `atlas-acceptance-vision-image-type.mjs` | **30/30 PASS** |
+| Drawing + re-analysis | `atlas-acceptance-vision-drawing-live.mjs` | **13/13 PASS** |
+| Controlled cloud → local chat-image fallback | `atlas-acceptance-chat-image-fallback.mjs` | **8/8 PASS** |
+| Test-provider / credential integrity | `atlas-acceptance-test-provider-integrity.mjs` | **5/5 PASS** |
+
+The final chat-image turn is proven end-to-end: real image → Gemini Direct vision pre-pass → the
+app's own CLOUD routing → Gemini final streamed answer → a visible non-empty response (483 chars),
+with **no local model call** (`ollama/llamacpp = none`) and **no OpenRouter transport**. The isolated
+instance is configured `aiProvider=openrouter` / `cloudProvider=gemini` before submit; actual
+provider `gemini`, actual model `gemini-3.1-flash-lite`. The exact proof lines and the operator-local
+report path are recorded in the workstream doc.
+
+**State facts.**
+
+- **Production database:** untouched — every live gate uses an isolated data root or a COPY; the
+  test-provider override is memory-only (never persisted, never logged).
+- **v3.79.20:** unchanged — tag object `a132207ba5f89f00305491071072e25ff698ad7d`, peeled
+  `71e1b77ea159f89bcb4e5fa73a8a40b6b756a31a`.
+- **Production Gemini credential:** **STORED BUT INVALID / REJECTED** (decrypts cleanly ⇒ not a
+  decrypt failure; Google rejects the plaintext; historical origin UNKNOWN). Post-release operator
+  action is to enter a new valid production Gemini key through Settings; do not replace unrelated
+  healthy provider credentials.
+- **v3.79.21 tag:** **NOT CREATED.**
+- **Remaining release blocker:** the FINAL INDEPENDENT GLM 5.3 FLASH ADVERSARIAL RELEASE REVIEW.
+  Until it APPROVES, v3.79.21 is not released and the annotated tag must not be created.
+
+**Harness/test corrections** (no runtime change, no product fix): `fa35ee6`, `9acf9d6`, `21df155`,
+`ff7c81f` — see the workstream doc's "Harness/test history" table.

@@ -1,7 +1,11 @@
 # ATLAS v3.79.21 — Operator Reliability Workstream
 
-> Status: **candidate** (implementation done; version NOT bumped; v3.79.20 tag untouched).
-> Source of truth for current behaviour: [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md).
+> Status: **RC CERTIFICATION EVIDENCE COMPLETE — AWAITING FINAL INDEPENDENT GLM 5.3 FLASH ADVERSARIAL RELEASE REVIEW.**
+> Runtime candidate `9019cd3`; harness/test head `ff7c81f`; version surfaces `3.79.21` (built into the RC).
+> Every deterministic, native and required live gate PASSES. The `v3.79.21` tag is **NOT created**,
+> the `v3.79.20` release is untouched, and `v3.79.21` is **not released**.
+> Source of truth for current behaviour: [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md)
+> (see §0 candidate block and §23 for the canonical evidence summary).
 > v3.79.20 release evidence is **not** rewritten by this document.
 
 This workstream closes the reliability questions raised by an attempt to re-run the
@@ -381,9 +385,12 @@ marker. FileVersion / ProductVersion = `3.79.21`.
   preserved unchanged, a new current revision created with the same attribution, source asset
   unchanged.
 - **live site photo / notebook image** (`.e2e-tauri/atlas-acceptance-vision-image-type.mjs`) →
-  **26/26** (source 4000×3000 photograph discovered, bounded presentation, ONE native image
-  attached, real visual reading, one canonical Artifact grounded in the photograph, revisions
-  appended, `data-verified`).
+  **30/30** (source 4000×3000 production-style photograph discovered through a project-linked
+  Notebook/KB source, original dimensions and original SHA logged, bounded presentation derivative,
+  exactly ONE native image attached, no raw image bytes in logs, real visible observations, one
+  canonical Artifact created on the correct project grounded in the photograph, source provenance
+  retained, a revision appended, artifact read-back real, `data-verified=true`). The earlier,
+  pre-strengthening run recorded **26/26**; the strengthened harness is the final result.
 - **controlled cloud → local chat image fallback**
   (`.e2e-tauri/atlas-acceptance-chat-image-fallback.mjs`) → **8/8**: an isolated INVALID Gemini
   credential is written into a COPY of the real database; a synthetic image is attached through the
@@ -413,26 +420,103 @@ Commits: `fa35ee6` (atlas-e2e + image-type actual-provider assertion + the drawi
 and `ed0ae6d` (the two new chat-image harnesses + the test-provider integrity harness). Both are
 harness/test-only.
 
-### Blockers to RC certification (honest, current)
+### Final live certification (v3.79.21 RC) — ALL REQUIRED GATES PASS
 
-1. **26/26 actual provider** — the canonical evidence proves the vision turn was answered by
-   Gemini Direct, not OpenRouter or local:
-   `ai_model_performance` recorded `provider=gemini`, `model_name=gemini-3.1-flash-lite`,
-   `request_type=stream_chat`, and `[GeminiService] Streaming request to model:
-   gemini-3.1-flash-lite` is present (the `[AgentController] … provider=openrouter` line names the
-   configured provider, not the transport). The harness now ASSERTS this from
-   `ai_model_performance` (`model_name` / `provider` / `request_type`) instead of reading the
-   configured `cloudProvider`. **A re-run of the strengthened 26/26 harness is required to emit the
-   new assertions.**
-2. **Live pasted/attached chat image and live ordinary Gemini chat (Parts 2/4)** were **not
-   performed**: no operator-supplied isolated provider credential was available in this
-   environment. The purpose-built harness
-   (`.e2e-tauri/atlas-acceptance-chat-image-live.mjs`, which also covers the ordinary text turn)
-   is written and validated end-to-end against a bogus key (the provider checks fail exactly as
-   they should); the operator runs it with the real key.
-3. **The production Gemini credential is INVALID** (§A/§I): the stored ciphertext decrypts cleanly
-   but Google rejects the plaintext. Operator action: re-enter a valid key. This does not affect
-   the isolated test-provider runs.
+Runtime candidate `9019cd3`; harness/test head `ff7c81f47785bfb6379e4d23a93ab2784631bc65`.
+No runtime source changed after `9019cd3` (`git diff --name-only 9019cd3 HEAD -- src-tauri/src
+src/renderer/lib src/renderer/components src/renderer/pages src/renderer/store` is empty); every
+post-`9019cd3` commit is harness/test or docs.
 
+| Live gate | Command | Result |
+|---|---|---|
+| Chat image (CLOUD-configured, isolated) | `node .e2e-tauri/atlas-acceptance-chat-image-live.mjs` | **16/16 — ALL PASSED** |
+| Ordinary Gemini chat | `node .e2e-tauri/atlas-acceptance-ordinary-chat-live.mjs` | **9/9 PASS** |
+| Notebook / site photo / artifact | `node .e2e-tauri/atlas-acceptance-vision-image-type.mjs` | **30/30 PASS** |
+| Drawing + re-analysis | `node .e2e-tauri/atlas-acceptance-vision-drawing-live.mjs` | **13/13 PASS** |
+| Controlled cloud → local chat-image fallback | `node .e2e-tauri/atlas-acceptance-chat-image-fallback.mjs` | **8/8 PASS** |
+| Test-provider / credential integrity | `node .e2e-tauri/atlas-acceptance-test-provider-integrity.mjs` | **5/5 PASS** |
 
-See the final report for the current verdict.
+**Chat-image live — the final result (16 checks, 0 failures).** The whole turn is proven:
+real image → Gemini Direct vision pre-pass → the app's OWN CLOUD routing → Gemini final streamed
+answer → a visible non-empty response, with **no local model dependency and no OpenRouter
+transport**. The isolated instance was configured CLOUD before submit
+(`aiProvider=openrouter`, `cloudProvider=gemini`); the harness's `7-no-local` check requires
+`ollama/llamacpp calls = none` — a local call during the cloud-configured image turn is a
+**FAILURE**, not a permitted answer. Explicit proof lines: `0-isolated` (isolated data root =
+true), `0-override` (isolated test-provider override ACTIVE; provider=gemini; hasKey=true),
+`0-cloud-config`, `1-attached` (real image via the global chat file input),
+`2-cloud-vision-attempted` (cloud-native vision via gemini), `3-routed-cloud` (the app routed the
+turn to CLOUD), `4-no-fallback` (no cloud→local vision fallback),
+`5-actual-provider=gemini`, `5-actual-model=gemini-3.1-flash-lite`, `6-no-openrouter` (no
+OpenRouter transport call), `7-no-local`, `8-cloud-vision-telemetry` (Gemini vision pre-pass;
+`request_type=chat`, 1 row), `9-cloud-answer-telemetry` (Gemini final answer;
+`request_type=stream_chat`, 1 row), `10-no-consent` (no local timeout / cloud-consent recovery
+dialog), `11-real-response` (483 chars), `12-no-bytes` (no raw image data-url, no key material).
+Operator-local canonical report: `%TEMP%\gn_chat_image_live_out_16448\report.json` (not committed).
+
+**Ordinary Gemini chat — 9/9 PASS.** Isolated root; isolated test-provider override active;
+cloud-configured instance; the app routed CLOUD; actual provider = gemini; actual model =
+`gemini-3.1-flash-lite`; no OpenRouter; no local model; real response (31 chars).
+
+**Notebook / site photo / artifact — 30/30 PASS.** A real production-style 4000×3000 photograph
+through a project-linked Notebook/KB source; original dimensions and original SHA logged; a single
+bounded presentation derivative; exactly ONE image attached; no raw image bytes in logs; real
+visible observations; one canonical Artifact created on the correct project; source provenance
+retained; a revision appended; artifact read-back real and grounded in the photograph;
+`data-verified=true`.
+
+**Drawing + re-analysis — 13/13 PASS.** Real Gemini analysis; actual provider = gemini; actual
+model = `gemini-3.1-flash-lite`; initial job terminal = completed; usable analysis returned;
+re-analysis queued and completed; prior revision preserved; new revision created and current;
+original source unchanged.
+
+**Controlled cloud → local chat-image fallback — 8/8 PASS** and **test-provider credential
+integrity — 5/5 PASS** (both described in full above).
+
+**Production database — untouched.** Every live gate runs against an isolated data root or a COPY
+of the database, and the test-provider override is memory-only (never written to the DB, never
+logged). No run wrote to the production database.
+
+**Production Gemini credential.** Classified **STORED BUT INVALID / REJECTED** — the stored
+ciphertext decrypts cleanly under the production salt, so it is NOT a decrypt failure; Google
+rejects the plaintext and it does not match the expected `AIza…` shape. Historical origin is
+**UNKNOWN**. This does not affect the isolated test-provider runs. Post-release operator action:
+enter a new valid production Gemini key through Settings. Do **not** replace unrelated healthy
+provider credentials.
+
+**v3.79.20 — unchanged.** Tag object `a132207ba5f89f00305491071072e25ff698ad7d` → peeled
+`71e1b77ea159f89bcb4e5fa73a8a40b6b756a31a`. No `v3.79.21` tag exists.
+
+**Harness/test history (corrections only — NO runtime defect / no product fix).** All
+post-`9019cd3` commits are harness/test or docs; none changed runtime source:
+
+| Commit | What it corrected (harness/test only) |
+|---|---|
+| `fa35ee6` | The 15 atlas-e2e failures (stale compact-tool-result reads, test-data preconditions, the semantic-trigger readiness wait) plus the drawing re-analysis lifecycle race; asserts the ACTUAL vision provider. |
+| `9acf9d6` | Attributes a local TEXT answer separately from a vision fallback; splits the ordinary-chat live concern into its own harness. |
+| `21df1555ba92748a96bbaf48d453a71e26d8abec` | Lifecycle-safe assistant-response read-back: bounded state polling replaces an arbitrary answer read-back sleep. |
+| `ff7c81f47785bfb6379e4d23a93ab2784631bc65` | Runs the final chat-image turn on a CLOUD-configured isolated instance; separates the Gemini vision telemetry from the Gemini final-answer telemetry; requires no local calls and no consent/recovery path. |
+
+These are **acceptance/certification harness corrections, not product fixes**.
+
+### Historical blockers (RESOLVED — preserved as history)
+
+The blockers below were true when first recorded and are now closed by the final live runs above.
+They are kept so the progression is not erased.
+
+1. **"26/26 actual provider" — CLOSED.** The evidence proved Gemini Direct answered the vision
+   turn; the harness now ASSERTS provider / `model_name` / `request_type` from
+   `ai_model_performance` instead of the configured `cloudProvider`. The strengthened harness ran
+   to **30/30 PASS**.
+2. **"Live pasted chat image and live ordinary Gemini chat not performed" — CLOSED.** Both ran on
+   a cloud-configured isolated instance with the operator's isolated test-provider credential:
+   chat-image **16/16**, ordinary chat **9/9**.
+3. **"Production Gemini credential INVALID" — CURRENT, not a blocker of the isolated runs.**
+   Classification unchanged: **STORED BUT INVALID / REJECTED**; operator action is to re-enter a
+   valid key. It does not affect the isolated test-provider certification.
+
+### Remaining release blocker
+
+**FINAL INDEPENDENT GLM 5.3 FLASH ADVERSARIAL RELEASE REVIEW.** Until that review APPROVES,
+`v3.79.21` is **not released** and the annotated tag must **not** be created. After approval, and
+only then, the operator may create the annotated `v3.79.21` tag on runtime commit `9019cd3`.
