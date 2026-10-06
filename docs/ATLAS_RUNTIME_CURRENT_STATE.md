@@ -664,3 +664,57 @@ deleted.
 | How to build/review/certify the next release | [`ATLAS_RELEASE_PROCESS.md`](ATLAS_RELEASE_PROCESS.md) |
 | Artifact editing contract | [`ATLAS_ARTIFACT_ARCHITECTURE.md`](ATLAS_ARTIFACT_ARCHITECTURE.md) |
 | Developer instructions | [`../AGENTS.md`](../AGENTS.md), [`../CLAUDE.md`](../CLAUDE.md) |
+
+---
+
+## 18. Certified installer → installed executable hash contract (v3.79.21)
+
+Certification must record **both** hashes, because they legitimately differ.
+Tauri's CLI patches one 3-byte compile-time marker in the binary before bundling
+(`tauri-utils`' `static mut __TAURI_BUNDLE_TYPE`):
+
+- the **standalone build output**
+  (`target/<triple>/release/gunnars-notebook.exe`, the pre-bundle artifact)
+  contains `__TAURI_BUNDLE_TYPE_VAR_UNK`;
+- the copy the **NSIS installer embeds** contains `__TAURI_BUNDLE_TYPE_VAR_NSS`.
+
+Same size, one in-place patch (three bytes, in `.rdata`); nothing else differs. So
+the installed executable is a *different* hash from the standalone build output by
+design — not tampering, and not a different build.
+
+**v3.79.20 contract** (measured; reproduced by
+`.e2e-tauri/verify-installed-hash.mjs`):
+
+| Artifact | SHA-256 |
+|---|---|
+| Certified standalone build output (`release/gunnars-notebook.exe`, pre-bundle, `UNK`) | `3C2B349AE680E0C2006B50B6254F32ADEC7DEBA108038A34F7C95013EFF6D9BC` |
+| Certified installer (`Gunnars Notebook_3.79.20_x64-setup.exe`) | `8DC2DA8BA3D3B8140859323467743F9F036B047768793448BA561D2AEF1E688A` |
+| **Expected installed executable** (what the certified installer produces) | `9244B9C2E96DAE3C03F41CC0E2415B1DD25E567DA70D03F40934E26CA0ADB001` |
+
+> Installing certified installer `8DC2DA8B…` produces installed executable
+> `9244B9C2…`. The standalone `3C2B349A…` is the pre-bundle build output and is
+> **not** what the installer installs. Record both in future certifications.
+
+Reproduce: `node .e2e-tauri/verify-installed-hash.mjs` (installs into a temp dir,
+hashes, diffs against the standalone, removes the temp dir; exits non-zero if the
+contract does not hold).
+
+---
+
+## 19. Settings intent, autonomy defaults and fail-closed start (v3.79.21)
+
+The autonomous loop and both Outlook watchers default **ON** (`autonomousAgentEnabled`,
+`inboxWatchEnabled`, `calendarWatchEnabled` — v3.38.0). These are renderer-localStorage
+settings; the DB `settings` row carries none of them. The rule:
+
+- **a MISSING key** on a genuine fresh install → the intended default (`true`) applies;
+- **an EXPLICIT persisted value** (`true` *or* `false`) → preserved as the user's intent;
+- **an unreadable/corrupt store** → fail closed (autonomy does not start);
+- **isolated test-provider mode** → external side effects suppressed (autonomy does not start).
+
+The v27 migration used to rewrite a persisted `false` to `true` for all three toggles. That was a
+default overriding user intent and is **removed** (v3.79.21): `DEFAULT VALUE != PERMISSION TO
+OVERRIDE STORED FALSE`. The autonomy start decision
+(`lib/autonomousAgent/startDecision.ts`, `decideAutonomyStart`) refuses when hydration failed or
+the store could not be read, or when the store reads disabled — and never starts on the `true`
+default alone while hydration is unresolved. Full detail: [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md) §F.
