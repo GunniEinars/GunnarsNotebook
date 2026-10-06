@@ -2,7 +2,7 @@
 
 Branch: `fix/v3.79.20-operator-reliability`
 Version: **3.79.19** (unchanged; no tag)
-Status: **ADVERSARIAL FINDINGS REMEDIATED — READY FOR KIMI FOLLOW-UP REVIEW**
+Status: **KIMI FOLLOW-UP PASSED — NON-BLOCKING FINDINGS CLOSED (PRE-RC CLEANUP)**
 
 This document records what was implemented, what was proven natively, and what
 remains. It does not replace the v3.79.19 certification history and does not
@@ -410,4 +410,116 @@ claimed.
 TARGET. Its `args.projectId` narrowing IS authority-checked (9.1). A row named
 by the user is already protected by `namedTargets`. The HIGH-1 boundary applies
 to project-target resolution across every write path listed in 9.1.
+
+---
+
+## 10. Kimi follow-up remediation (pre-RC cleanup)
+
+The v3.79.20 implementation was put to an independent FOLLOW-UP adversarial
+review, which returned:
+
+> **v3.79.20 FOLLOW-UP ADVERSARIAL REVIEW PASSED WITH NON-BLOCKING FINDINGS —
+> READY TO PREPARE RC**
+
+Two non-blocking findings from that review were closed in this pass. This is a
+bounded pre-RC cleanup: no other scope, no version bump, no tag, no release
+artifact. The v3.79.19 build and the `v3.79.19` tag are unchanged.
+
+### 10.1 `link_notebook_to_project` was the last HIGH-1 caller missed
+
+The §9.1 project write-authority boundary was applied to `resolveTargetProject`,
+`scopeTasksToNamedProject`, `resolveProjectRef`, `resolveRegisterTarget` and the
+`update_project` container writes — but `link_notebook_to_project` resolves
+identity through `matchProjectIdentity` directly and did **not** apply
+`projectAuthorityRefusal`. On a project-less turn a project the model put in its
+OWN tool arguments (`_projectName`, a name in `projectId`, or a real UUID
+borrowed from `list_projects`/context) could therefore create a new empty
+notebook and link it to a project the user never authorised.
+
+- **Fix:** the handler now applies the SAME shared
+  `projectAuthorityRefusal(context, id, projects)` as every other project-scoped
+  write, immediately after `identity.kind === 'resolved'`. No notebook-specific
+  authority rule was introduced.
+- A project-less turn + a model-only reference REFUSES with the shared
+  `no-project-authority` / `unauthorized-project` message ending
+  `Nothing was changed.` — **no notebook created, no link made**.
+- Explicitly user-named project → **allowed**. Active/open project → **allowed**.
+- **Guard:** `projectWriteAuthority.test.ts` — two refusal cases (model-supplied
+  NAME, model-supplied real UUID) each asserting no `knowledgebase:create` call
+  and no `project:linkKnowledgeBase` call, plus two positive controls (user-named
+  project, open project). **Verified non-vacuous:** the two refusal cases fail
+  against the pre-fix handler.
+
+### 10.2 `scheduleImpactDays` provenance (create/update symmetry)
+
+`scheduleImpactDays` is quantitative contractual project data (a schedule
+impact), the same class as `costImpact` — it is NOT prose. It was the one
+canonical change-order field without provenance: `update_change_order` never
+guarded it, and `create_change_order` persisted a model-invented number outright.
+
+- Both now route it through the shared classifier
+  (`atlasRuntime/mutationProvenance`, kind `quantity`) via
+  `dropModelInferredFields`. **No parallel classifier was added.**
+- User did NOT mention a schedule impact, model supplies 14 → dropped.
+- User says "frestun verður 14 dagar" / "schedule impact is 14 days" → 14
+  persists. The amount classifier is numeric and language-independent, so both
+  phrasings work.
+- `update_change_order` also gained the empty-patch refusal that
+  `update_time_entry` / `update_finance_row` already had: a patch emptied by
+  provenance suppression is `notApplied`, so an update carrying only an invented
+  value no longer reports `Updated change order …` while writing nothing.
+- **Guard:** `crudAcceptanceMatrix.test.ts` Phase 2b — create invented/explicit
+  and update invented/explicit. **Verified non-vacuous:** both invented cases
+  fail against the pre-fix handler.
+
+### 10.3 Native operator proof (after the fix)
+
+`atlas-operator-acceptance.mjs` gained three cases, each driven through the REAL
+operator turn (the production classify → route → envelope → target-resolution →
+ONE executor → `wasApplied` pipeline) on the release binary built from this
+branch, against an isolated `GUNNARS_DATA_DIR`:
+
+- **25G** project-less turn (user message `Hvaða skjöl eru í verkefninu?` names
+  no project), model supplies a real project to `link_notebook_to_project`.
+  The refusal is the **handler-level authority message** (`no project is open and
+  this request names no project …`) — i.e. the request reached the executor and
+  the shared boundary refused it. No notebook was created and no link was made.
+- **25H** model-invented `scheduleImpactDays` on `create_change_order` → not
+  persisted (`scheduleImpactDays=0`).
+- **25I** user-stated schedule impact (`…frestun verður 14 dagar`) → persisted
+  (`scheduleImpactDays=14`).
+
+### 10.4 Cleanup gates (this pass)
+
+| Gate | Result |
+|---|---|
+| `tsc --noEmit` | **0 errors** |
+| Targeted suites (`projectWriteAuthority`, `crudAcceptanceMatrix`) | **200 passed** (17 + 183) |
+| Full unit suite | **5,798 passed, 8 skipped, 0 failed** |
+| ESLint | **0 errors** (3,400 standing `no-explicit-any` warnings, not suppressed) |
+| `lint:ps1` | **18 clean** |
+| Renderer build | **PASS** |
+| Release build (Tauri, 3.79.19) | **PASS** |
+| Native operator acceptance (incl. 25G–25I) | **47/47, 1 skipped** (the optional live-provider arm) |
+| Native smoke (`test:e2e:tauri`) | **PASS** |
+| Rust | **NO Rust change** (no Rust source modified; `cargo test` not required) |
+| Production DB / profile / settings / library | **untouched** — the operator run used an isolated `GUNNARS_DATA_DIR` |
+| Schema / migration | unchanged (v41) |
+| Version / tag | **3.79.19 / v3.79.19 unchanged** |
+
+### 10.5 Live-provider Work Product acceptance is still mandatory during RC certification
+
+The optional live-provider arm (§5c) was **NOT run** in this environment — no
+isolated provider credentials are available, so it SKIPs with the literal reason
+`LIVE PROVIDER ACCEPTANCE NOT AVAILABLE — NO ISOLATED CREDENTIALS`. **No live
+provider run is claimed here.** A live-provider Work Product acceptance against a
+configured, isolated credential remains a **mandatory step during RC
+certification**, not an implementation blocker.
+
+### 10.6 Residual findings in this review scope
+
+None. Both non-blocking findings from the Kimi follow-up review — the
+`link_notebook_to_project` authority bypass and the `scheduleImpactDays`
+provenance gap — are closed, unit-guarded, non-vacuously proven, and
+native-proven on the built binary.
 
