@@ -195,6 +195,7 @@ import { validateModelReferences } from './artifacts/renderModel';
 import { stampVisualEvidence, type RecordedVisualEvidence } from './artifacts/visualEvidence';
 import { isPlaceholderArtifactReference, unwrapArtifactIdReference } from './atlasRuntime/artifactTurnChain';
 import { shouldPersistModelDate, provenanceForDateArgument, shouldPersistMutationField, type MutationFieldKind } from './atlasRuntime/mutationProvenance';
+import { projectWriteAuthorityOf, verdictForProjectTarget } from './atlasRuntime/projectWriteAuthority';
 import { appLog, appWarn } from '../store/useLogStore';
 
 // Re-export for backward compatibility with existing imports
@@ -1424,6 +1425,29 @@ async function resolveRegisterTarget(opts: {
   }
 
   const projectRef = (args.projectId as string | undefined) || undefined;
+  // v3.79.20 HIGH-1: `args.projectId` is model output. On a user turn it may
+  // only narrow the row search to a project the USER established — a model
+  // may not pick the project a write lands in.
+  if (projectRef && isUserTurnContext(context)) {
+    const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+    const refProject =
+      projects.find((p: any) => p.id === projectRef) ??
+      projects.find((p: any) => p.name === projectRef);
+    if (refProject) {
+      const authority = projectAuthorityFor(context);
+      if (verdictForProjectTarget(authority, refProject.id) !== 'authorized') {
+        return {
+          ok: false,
+          message: projectResolutionError({
+            kind: 'unauthorized-project',
+            resolvedLabel: refProject.name,
+            authorityDescription: authority.describe(),
+          }).content,
+          resolution: { status: 'not_found', kind, resolutionSource },
+        };
+      }
+    }
+  }
   const rows =
     (await tauriAdapter.invoke<any[]>(channel, {
       ...(listArgs ?? {}),
@@ -2084,6 +2108,19 @@ type ProjectResolution =
     }
   | { kind: 'unresolved' }
   /**
+   * v3.79.20 HIGH-1 — the identity RESOLVED (the call named a real project),
+   * but the user's OWN authority does not cover it: nothing was open, and the
+   * request named no project, so a project supplied only by the model cannot
+   * authorise a write. See `atlasRuntime/projectWriteAuthority.ts`.
+   */
+  | { kind: 'no-project-authority' }
+  /**
+   * v3.79.20 HIGH-1 — a project WAS established (open or named) and the
+   * resolved target is a DIFFERENT one the request did not name. A project id
+   * cannot redirect a write.
+   */
+  | { kind: 'unauthorized-project'; resolvedLabel: string; authorityDescription: string }
+  /**
    * POST_READY_BACKLOG.md R-1 — the turn's own message-derived scope is
    * AMBIGUOUS or EXPLICIT_UNRESOLVED. Distinct from every kind above: those
    * are all about whether THIS CALL's own id/name resolve; these two fire
@@ -2157,6 +2194,66 @@ function trustedProjectScope(context?: ExecutionContext): { id: string; name: st
     return { id: context.projectId, name: 'the active project' };
   }
   return undefined;
+}
+
+/**
+ * v3.79.20 HIGH-1 — is this execution an interactive USER turn, whose project
+ * authority must be derived from the user's own message/selection?
+ *
+ * The non-chat executors (the autonomous loop, playbooks, the Telegram/renderer
+ * bridge) build their own contexts and carry their own authority for a project
+ * the model never chose — refusing them would break "one assistant" for no
+ * security gain, exactly as `mutationPolicy`/`writeEnvelope` are deliberately
+ * absent there. Every interactive chat/operator turn sets `rawUserMessage` and
+ * `projectScope`, so the boundary is always on where user authority exists.
+ */
+function isUserTurnContext(context?: ExecutionContext): boolean {
+  return !!(
+    (context?.rawUserMessage && context.rawUserMessage.trim()) ||
+    context?.projectScope ||
+    context?.writeEnvelope ||
+    context?.mutationPolicy
+  );
+}
+
+/** The authority ids and their human description for THIS execution. */
+function projectAuthorityFor(context?: ExecutionContext) {
+  const scope = resolveProjectScope(context);
+  return projectWriteAuthorityOf({
+    scope,
+    activeProjectId: context?.projectId,
+    namedProjectId: context?.namedProjectId,
+    lastCreatedProjectId: context?.lastCreatedProjectId,
+    executionProjectId: context?.executionProjectId,
+    createdProjectThisTurnId: context?.createdProjectThisTurnId,
+  });
+}
+
+/**
+ * v3.79.20 HIGH-1 — the ONE project write-authority decision, shared by every
+ * project-scoped write path.
+ *
+ * PROJECT RESOLUTION IS NOT PROJECT AUTHORIZATION. A resolved id that the
+ * application cannot attribute to the USER (or to a trusted executor) is
+ * refused rather than written to. Returns `null` when the write may proceed.
+ */
+function projectAuthorityRefusal(
+  context: ExecutionContext | undefined,
+  resolvedId: string,
+  projects: Project[]
+): Extract<ProjectResolution, { kind: 'no-project-authority' | 'unauthorized-project' }> | null {
+  if (!isUserTurnContext(context)) return null;
+  const authority = projectAuthorityFor(context);
+  const verdict = verdictForProjectTarget(authority, resolvedId);
+  if (verdict === 'authorized') return null;
+  const resolvedName =
+    projects.find((p: any) => p.id === resolvedId)?.name ?? resolvedId;
+  if (verdict === 'no-authority') return { kind: 'no-project-authority' };
+  return {
+    kind: 'unauthorized-project',
+    resolvedLabel: resolvedName,
+    authorityDescription: authority.describe(),
+  };
 }
 
 /**
@@ -2306,9 +2403,28 @@ function matchProjectIdentity(
 function projectResolutionError(
   res: Extract<
     ProjectResolution,
-    { kind: 'ambiguous' | 'name-not-found' | 'unresolved' | 'conflict' | 'scope-ambiguous' | 'scope-unresolved' }
+    { kind: 'ambiguous' | 'name-not-found' | 'unresolved' | 'conflict' | 'scope-ambiguous' | 'scope-unresolved' | 'no-project-authority' | 'unauthorized-project' }
   >
 ): ToolResult {
+  if (res.kind === 'no-project-authority') {
+    // v3.79.20 HIGH-1: no project was open and the request named none — a
+    // project the MODEL supplied in its own arguments is not user authority.
+    return {
+      content:
+        'Error: no project is open and this request names no project, so I cannot choose one to write ' +
+        'to. Name the project (for example "… in Project X") or open it first. Nothing was changed.',
+      metadata: { notApplied: true },
+    };
+  }
+  if (res.kind === 'unauthorized-project') {
+    return {
+      content:
+        `Error: "${res.resolvedLabel}" is not the project this request is about ` +
+        `(${res.authorityDescription}). A project id cannot redirect a write to a project the request ` +
+        `did not name. Nothing was changed.`,
+      metadata: { notApplied: true },
+    };
+  }
   if (res.kind === 'scope-ambiguous') {
     // POST_READY_BACKLOG.md R-1: this fires before the call's own id/name
     // are even considered — the request itself could mean more than one
@@ -2457,7 +2573,19 @@ async function resolveProjectRef(
   const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
   const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg, resolveProjectScope(trustedContext));
 
-  if (identity.kind === 'resolved') return { ok: true, id: identity.id };
+  if (identity.kind === 'resolved') {
+    // v3.79.20 HIGH-1: the three WRITE callers pass `trustedContext`. A
+    // project the model named but the user did not establish is not authority
+    // — degrade to unscoped rather than filing to it (the same safe outcome
+    // this function already gives every uncertainty).
+    if (trustedContext && isUserTurnContext(trustedContext)) {
+      const authority = projectAuthorityFor(trustedContext);
+      if (verdictForProjectTarget(authority, identity.id) !== 'authorized') {
+        return { ok: true, id: undefined };
+      }
+    }
+    return { ok: true, id: identity.id };
+  }
   if (identity.kind === 'conflict') {
     return { ok: false, message: projectResolutionError(identity).content };
   }
@@ -2549,6 +2677,14 @@ async function resolveTargetProject(
   const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
 
   const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg, resolveProjectScope(context));
+  if (identity.kind === 'resolved') {
+    // v3.79.20 HIGH-1: identity resolution is not write authority. A project
+    // the model named — or borrowed from `list_projects`/context — must be
+    // covered by the USER's own authority before a write may land there.
+    const refused = projectAuthorityRefusal(context, identity.id, projects);
+    if (refused) return refused;
+    return identity;
+  }
   if (identity.kind !== 'unresolved') return identity;
 
   // The call gave nothing tier 1 could resolve or conflict with. Here, and
@@ -2606,7 +2742,19 @@ async function scopeTasksToNamedProject(
   const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg, resolveProjectScope(context));
 
   if (identity.kind === 'resolved') {
-    return { ok: true, tasks: allTasks.filter((t: any) => t.projectId === identity.id) };
+    // v3.79.20 HIGH-1: a project the model named for a row scope must be one
+    // the USER's authority covers. When it is not, never scope to it — scope
+    // to the user's own project when there is one (the documented active-
+    // project tie-break), and refuse outright when there is none.
+    const refused = projectAuthorityRefusal(context, identity.id, projects);
+    if (!refused) {
+      return { ok: true, tasks: allTasks.filter((t: any) => t.projectId === identity.id) };
+    }
+    const authority = projectAuthorityFor(context);
+    if (authority.ids.size === 0) {
+      return { ok: false, message: projectResolutionError(refused).content };
+    }
+    return { ok: true, tasks: allTasks.filter((t: any) => authority.ids.has(t.projectId)) };
   }
   if (identity.kind === 'unresolved') {
     // Only reachable when a UUID-shaped id was given ALONE and does not
@@ -2795,6 +2943,15 @@ export interface ToolResult {
  */
 export interface ExecutionContext {
   lastCreatedProjectId?: string;
+  /**
+   * v3.79.20 (LOW-2) — the canonical id of a project CREATED in this very
+   * execution, recorded by the `create_project` handler. Used ONLY to resolve
+   * the `USE_CREATED_PROJECT` sentinel: that placeholder is valid only when a
+   * project was actually created in this same turn. `lastCreatedProjectId` is
+   * deliberately NOT reused for this — the autonomous loop and a playbook set
+   * it to the project they MANAGE, which is authority but is not a create.
+   */
+  createdProjectThisTurnId?: string;
   lastCreatedTaskId?: string;
   lastCreatedEventId?: string;
   lastCreatedNoteId?: string;
@@ -3346,25 +3503,27 @@ export class ToolExecutor {
     }
 
     try {
-      // Resolve USE_CREATED_PROJECT placeholder
+      // Resolve USE_CREATED_PROJECT placeholder.
+      //
+      // v3.79.20 (LOW-2): this sentinel means "the project THIS request just
+      // created". It is valid ONLY when a project was actually created in this
+      // same turn and its canonical id recorded. The old fallback picked the
+      // MOST RECENTLY CREATED project in the whole workspace — a historical
+      // guess, the exact "most recent row as default" pattern banned everywhere
+      // else. A sentinel with no same-turn create now REFUSES rather than
+      // redirecting the write to some earlier project.
       if (toolCall.args?.projectId === 'USE_CREATED_PROJECT') {
-        if (context?.lastCreatedProjectId) {
-          toolCall.args.projectId = context.lastCreatedProjectId;
-          console.log(
-            `[ToolExecutor] Resolved USE_CREATED_PROJECT to ${context.lastCreatedProjectId}`
-          );
+        if (context?.createdProjectThisTurnId) {
+          toolCall.args.projectId = context.createdProjectThisTurnId;
+          console.log(`[ToolExecutor] Resolved USE_CREATED_PROJECT to ${context.createdProjectThisTurnId}`);
         } else {
-          // Fallback: get most recently created project
-          const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
-          if (projects && projects.length > 0) {
-            const sorted = [...projects].sort(
-              (a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-            );
-            toolCall.args.projectId = sorted[0].id;
-            console.log(
-              `[ToolExecutor] USE_CREATED_PROJECT fallback to most recent: ${sorted[0].name}`
-            );
-          }
+          console.log('[ToolExecutor] REFUSED USE_CREATED_PROJECT: no project was created this turn');
+          return {
+            content:
+              'Error: this refers to "the project just created", but no project was created in this ' +
+              'request. Name the project explicitly. Nothing was changed.',
+            metadata: { notApplied: true },
+          };
         }
       }
 
@@ -3488,6 +3647,13 @@ export class ToolExecutor {
           const { createNotebook: shouldCreateNotebook, ...projectData } = toolCall.args;
           result = await tauriAdapter.invoke<any>('project:create', projectData);
           if (!result) return { content: 'Error: Failed to create project.' };
+          // v3.79.20 (LOW-2): record the canonical id of a project actually
+          // created in THIS execution, so `USE_CREATED_PROJECT` can only ever
+          // mean the project this request just created.
+          if (context) {
+            context.lastCreatedProjectId = result.id;
+            context.createdProjectThisTurnId = result.id;
+          }
           emitDataChanged({ type: 'project', action: 'create', id: result.id });
           recordCreatedTo('project', result.id, result.name);
           eventBus.emit('project:created', { project: result }, result.id);
@@ -4581,6 +4747,11 @@ export class ToolExecutor {
             console.log(
               `[ToolExecutor] update_project → "${(target.entity as any).name}" (${projectId}) via ${target.matchedOn}`
             );
+            // v3.79.20 HIGH-1: the resolved container must be covered by the
+            // user's own project authority — a model-named project on a
+            // project-less turn may not redirect the write.
+            const authRefused = projectAuthorityRefusal(context, projectId, projects);
+            if (authRefused) return projectResolutionError(authRefused);
           }
 
           // Lifecycle authority on the RESOLVED project — the container is not
@@ -4676,6 +4847,12 @@ export class ToolExecutor {
             return { content: target.message, metadata: { notApplied: true } };
           }
           const projectId = target.entity.id;
+
+          // v3.79.20 HIGH-1: same authority rule as update_project.
+          {
+            const authRefused = projectAuthorityRefusal(context, projectId, projects);
+            if (authRefused) return projectResolutionError(authRefused);
+          }
 
           // Lifecycle authority on the RESOLVED project (see update_project).
           {
@@ -6558,27 +6735,96 @@ export class ToolExecutor {
           // other register.
           const frProjRes = await resolveTargetProject(toolCall.args, context);
           if (frProjRes.kind !== 'resolved') return projectResolutionError(frProjRes);
+          // P2-2A/2B (v3.79.20 HIGH-2) — budget/actual hours and progress are
+          // canonical quantities. A model may not invent them on a create.
+          const frCreateFields: Record<string, unknown> = {
+            budgetHours: toolCall.args.budgetHours,
+            actualHours: toolCall.args.actualHours,
+            progressPercent: toolCall.args.progressPercent,
+          };
+          dropModelInferredFields(
+            frCreateFields,
+            { budgetHours: 'quantity', actualHours: 'quantity', progressPercent: 'quantity' },
+            context?.rawUserMessage
+          );
           result = await tauriAdapter.invoke<any>('finance_row_create', {
             projectId: frProjRes.id,
             name: toolCall.args.name,
-            budgetHours: toolCall.args.budgetHours || 0,
-            actualHours: toolCall.args.actualHours || 0,
-            progressPercent: toolCall.args.progressPercent || 0,
+            budgetHours: frCreateFields.budgetHours ?? 0,
+            actualHours: frCreateFields.actualHours ?? 0,
+            progressPercent: frCreateFields.progressPercent ?? 0,
           });
-          return { content: `Finance row "${result?.name || 'new row'}" added${toolCall.args.budgetHours ? ` (budget: ${toolCall.args.budgetHours}h)` : ''}.` };
+          return { content: `Finance row "${result?.name || 'new row'}" added${frCreateFields.budgetHours ? ` (budget: ${frCreateFields.budgetHours}h)` : ''}.` };
         }
 
-        case 'update_finance_row':
-          result = await tauriAdapter.invoke<any>('finance_row_update', {
-            id: toolCall.args.id,
-            data: {
-              name: toolCall.args.name,
-              budgetHours: toolCall.args.budgetHours,
-              actualHours: toolCall.args.actualHours,
-              progressPercent: toolCall.args.progressPercent,
-            },
+        case 'update_finance_row': {
+          // v3.79.20 (MEDIUM-1): this handler used to pass `args.id` straight
+          // through and trust whatever came back. A fabricated id made the Rust
+          // command's UPDATE affect zero rows, and the executor still reported
+          // success. The row is now resolved positively (exactly one, or a
+          // refusal), the update's own result is checked, and the stored row is
+          // read back before any success is composed.
+          const frUpdProj = await resolveTargetProject(toolCall.args, context);
+          if (frUpdProj.kind !== 'resolved') return projectResolutionError(frUpdProj);
+          const frUpdTarget = await resolveRegisterTarget({
+            channel: 'finance_row_list',
+            entityLabel: 'finance row',
+            args: { ...(toolCall.args as Record<string, any>), projectId: frUpdProj.id },
+            lookupKeys: ['name', 'code'],
+            labelOf: (r) => (typeof r.name === 'string' && r.name.trim() ? r.name : (r.code || '(unnamed row)')),
+            context,
           });
-          return { content: `Finance row "${result?.name || toolCall.args.id}" updated.` };
+          if (!frUpdTarget.ok) {
+            return {
+              content: frUpdTarget.message,
+              metadata: { notApplied: true, ...targetResolutionMeta(frUpdTarget.resolution) },
+            };
+          }
+          const frUpdRow = frUpdTarget.row as Record<string, any>;
+          const frUpdData: Record<string, any> = {};
+          const usedNameAsLookup = !toolCall.args.id && typeof toolCall.args.name === 'string' && toolCall.args.name.trim() !== '';
+          if (typeof toolCall.args.name === 'string' && !usedNameAsLookup) frUpdData.name = toolCall.args.name;
+          if (toolCall.args.budgetHours !== undefined) frUpdData.budgetHours = toolCall.args.budgetHours;
+          if (toolCall.args.actualHours !== undefined) frUpdData.actualHours = toolCall.args.actualHours;
+          if (toolCall.args.progressPercent !== undefined) frUpdData.progressPercent = toolCall.args.progressPercent;
+          // P2-2A/2B (v3.79.20 HIGH-2) — CREATE/UPDATE symmetry for the hours.
+          dropModelInferredFields(
+            frUpdData,
+            { budgetHours: 'quantity', actualHours: 'quantity', progressPercent: 'quantity' },
+            context?.rawUserMessage
+          );
+          if (Object.keys(frUpdData).length === 0) {
+            return {
+              content: `Nothing to change on finance row "${frUpdRow?.name ?? frUpdTarget.id}". Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          const frNoop = diffUpdate(frUpdRow, frUpdData, String(frUpdRow?.name ?? 'finance row'));
+          if (frNoop.isNoOp) return { content: frNoop.message, metadata: { notApplied: true } };
+          result = await tauriAdapter.invoke<any>('finance_row_update', {
+            id: frUpdTarget.id,
+            data: frUpdData,
+          });
+          if (!result) {
+            return {
+              content: `Error: finance row "${frUpdRow?.name ?? frUpdTarget.id}" was not updated — the row no longer exists. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          // Read back the STORED row; report it, never the request.
+          const frReadBack = await tauriAdapter.invoke<any>('finance_row_get', frUpdTarget.id);
+          if (!frReadBack) {
+            return {
+              content: `Error: finance row "${frUpdRow?.name ?? frUpdTarget.id}" could not be read back after the update. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          emitDataChanged({ type: 'all', action: 'update', id: frUpdTarget.id });
+          return {
+            content: `Finance row "${frReadBack.name || frUpdRow?.name || frUpdTarget.id}" updated.`,
+            metadata: targetResolutionMeta(frUpdTarget.resolution),
+          };
+        }
 
         case 'delete_finance_row':
           return this.runDelete(toolCall.name, toolCall.args, context);
@@ -7519,9 +7765,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           )
             return projectResolutionError(meetProjRes);
           const meetProjectId = meetProjRes.kind === 'resolved' ? meetProjRes.id : undefined;
+          // P2-2A/2B (v3.79.20 HIGH-2) — a meeting date the user never gave is
+          // not the model's to invent; the app's own "now" is the default.
+          const meetDateSupported = ma.meetingDate && shouldPersistModelDate(context?.rawUserMessage, ma.meetingDate);
+          const meetDate = meetDateSupported ? normalizeDate(ma.meetingDate, false) : undefined;
           // FS-013-05 fields live in the `data` JSON blob (schema v21).
           const minutesData = {
-            meetingDate: ma.meetingDate ? normalizeDate(ma.meetingDate, false) : Date.now(),
+            meetingDate: meetDate ?? Date.now(),
             attendees: Array.isArray(ma.attendees) ? ma.attendees : [],
             decisions: Array.isArray(ma.decisions) ? ma.decisions : [],
             actionItems: (Array.isArray(ma.actionItems) ? ma.actionItems : []).map((t: any) => ({
@@ -7784,6 +8034,19 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (ua.estimatedValue !== undefined) patch.estimatedValue = Number(ua.estimatedValue);
           if (ua.bidInvitationDate) patch.bidInvitationDate = normalizeDate(ua.bidInvitationDate, false);
           if (ua.bidCloseDate) patch.bidCloseDate = normalizeDate(ua.bidCloseDate);
+          // P2-2A/2B (v3.79.20 HIGH-2) — CREATE/UPDATE symmetry: status, lead,
+          // estimated value and the two dates are canonical on an update too.
+          dropModelInferredFields(
+            patch,
+            {
+              status: 'status',
+              respLead: 'person',
+              estimatedValue: 'money',
+              bidInvitationDate: 'date',
+              bidCloseDate: 'date',
+            },
+            context?.rawUserMessage
+          );
           if (Object.keys(patch).length === 0)
             return { content: 'Nothing to change on that package. Nothing was changed.', metadata: { notApplied: true } };
           const written = await tauriAdapter.invoke<any>('procurementPackage:update', { id: target.id, data: patch });
@@ -8145,14 +8408,45 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const coProjRes = await resolveTargetProject(toolCall.args, context);
           if (coProjRes.kind !== 'resolved') return projectResolutionError(coProjRes);
           const resolvedCoProjId = coProjRes.id;
+          // P2-2A/2B (v3.79.20 HIGH-2) — CREATE/UPDATE symmetry: the update
+          // path already dropped a model-invented status/cost/approval date,
+          // but CREATE persisted every one of them. A model may not invent a
+          // change order's money, dates, people or status the user never gave.
+          const coFields: Record<string, unknown> = {
+            status: coStatus,
+            costImpact: coCostImpact,
+            dateRaised,
+            dateRequired,
+            raisedBy: coRaisedBy,
+            submittedTo,
+          };
+          dropModelInferredFields(
+            coFields,
+            {
+              status: 'status',
+              costImpact: 'money',
+              dateRaised: 'date',
+              dateRequired: 'date',
+              raisedBy: 'person',
+              submittedTo: 'person',
+            },
+            context?.rawUserMessage,
+            { status: ['draft'] }
+          );
+          const coCost =
+            typeof coFields.costImpact === 'number'
+              ? coFields.costImpact
+              : coFields.costImpact != null
+                ? parseFloat(String(coFields.costImpact)) || 0
+                : 0;
           const co = await tauriAdapter.invoke<any>('co:create', {
             projectId: resolvedCoProjId, coNumber: coNumber || '', title,
             description: description || '', coType: coType || 'addition',
-            status: coStatus || 'draft', raisedBy: coRaisedBy || '',
-            submittedTo: submittedTo || '',
-            dateRaised: dateRaised ? new Date(dateRaised).getTime() : null,
-            dateRequired: dateRequired ? new Date(dateRequired).getTime() : null,
-            costImpact: typeof coCostImpact === 'number' ? coCostImpact : (parseFloat(String(coCostImpact ?? '')) || 0),
+            status: (coFields.status as string) || 'draft', raisedBy: (coFields.raisedBy as string) || '',
+            submittedTo: (coFields.submittedTo as string) || '',
+            dateRaised: coFields.dateRaised ? new Date(coFields.dateRaised as string).getTime() : null,
+            dateRequired: coFields.dateRequired ? new Date(coFields.dateRequired as string).getTime() : null,
+            costImpact: coCost,
             scheduleImpactDays: typeof scheduleImpactDays === 'number' ? scheduleImpactDays : (parseInt(String(scheduleImpactDays ?? ''), 10) || 0),
             contractRef: contractRef || '', linkedRfiId: coLinkedRfi || '',
             linkedTransmittalId: coLinkedTx || '', notes: coNotes || '',
@@ -8162,7 +8456,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             recordCreatedTo('change order', co.id, title);
             if (context?.aiSource) recordAiCreation('note', co.id, title, context.aiSource);
           }
-          return { content: `Created change order "${title}"${coNumber ? ` (${coNumber})` : ''}${coCostImpact ? ` — cost impact: ${coCostImpact}` : ''}.` };
+          return { content: `Created change order "${title}"${coNumber ? ` (${coNumber})` : ''}${coCost ? ` — cost impact: ${coCost}` : ''}.` };
         }
 
         case 'update_change_order': {
@@ -9824,19 +10118,41 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           const pkgProjRes = await resolveTargetProject(toolCall.args, context);
           if (pkgProjRes.kind !== 'resolved') return projectResolutionError(pkgProjRes);
           const resolvedPkgProjId = pkgProjRes.id;
+          // P2-2A/2B (v3.79.20 HIGH-2) — a tender package's status, lead,
+          // estimated value and invitation/close dates are canonical. A model
+          // may not invent any the user never gave.
+          const pkgFields: Record<string, unknown> = {
+            status: pkgStatus,
+            respLead,
+            estimatedValue,
+            bidInvitationDate,
+            bidCloseDate,
+          };
+          dropModelInferredFields(
+            pkgFields,
+            {
+              status: 'status',
+              respLead: 'person',
+              estimatedValue: 'money',
+              bidInvitationDate: 'date',
+              bidCloseDate: 'date',
+            },
+            context?.rawUserMessage,
+            { status: ['Planning'] }
+          );
           const pkg = await tauriAdapter.invoke<any>('procurementPackage:create', {
             data: {
               projectId: resolvedPkgProjId,
               name: pkgName,
               packageNo: packageNo || '',
               category: pkgCat || 'general',
-              respLead: respLead || '',
-              status: pkgStatus || 'Planning',
-              estimatedValue: estimatedValue != null ? Number(estimatedValue) : null,
+              respLead: (pkgFields.respLead as string) || '',
+              status: (pkgFields.status as string) || 'Planning',
+              estimatedValue: pkgFields.estimatedValue != null ? Number(pkgFields.estimatedValue) : null,
               currency: pkgCcy || 'ISK',
               description: pkgDesc || '',
-              bidInvitationDate: bidInvitationDate ? new Date(bidInvitationDate).getTime() : null,
-              bidCloseDate: bidCloseDate ? new Date(bidCloseDate).getTime() : null,
+              bidInvitationDate: pkgFields.bidInvitationDate ? new Date(pkgFields.bidInvitationDate as string).getTime() : null,
+              bidCloseDate: pkgFields.bidCloseDate ? new Date(pkgFields.bidCloseDate as string).getTime() : null,
             },
           });
           if (pkg) emitDataChanged({ type: 'procurement', action: 'create', id: pkg.id, projectId: resolvedPkgProjId });
@@ -9850,19 +10166,43 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (!companyName) return { content: 'Error: companyName is required.' };
           const pkg = await tauriAdapter.invoke<any>('procurementPackage:get', { id: bidPkgId });
           if (!pkg) return { content: 'Error: package not found. Provide a valid packageId.' };
+          // P2-2A/2B (v3.79.20 HIGH-2) — a bidder's commercial data (amount,
+          // submitted date, bid validity), its contact person and its status are
+          // canonical. A model may not invent them from a request that named
+          // none. `companyName` is the required identifier of the row itself,
+          // so it is not dropped here.
+          const bidFields: Record<string, unknown> = {
+            status: bidStatus,
+            bidAmount,
+            bidSubmittedDate,
+            originalBidValidity,
+            contactPerson,
+          };
+          dropModelInferredFields(
+            bidFields,
+            {
+              status: 'status',
+              bidAmount: 'money',
+              bidSubmittedDate: 'date',
+              originalBidValidity: 'date',
+              contactPerson: 'person',
+            },
+            context?.rawUserMessage,
+            { status: ['Invited'] }
+          );
           const bidder = await tauriAdapter.invoke<any>('procurementBidder:create', {
             data: {
               packageId: bidPkgId,
               projectId: pkg.projectId,
               companyName,
-              contactPerson: contactPerson || '',
+              contactPerson: (bidFields.contactPerson as string) || '',
               email: bidEmail || '',
               phone: bidPhone || '',
-              status: bidStatus || 'Invited',
-              bidAmount: bidAmount != null ? Number(bidAmount) : null,
+              status: (bidFields.status as string) || 'Invited',
+              bidAmount: bidFields.bidAmount != null ? Number(bidFields.bidAmount) : null,
               currency: bidCcy || 'ISK',
-              bidSubmittedDate: bidSubmittedDate ? new Date(bidSubmittedDate).getTime() : null,
-              originalBidValidity: originalBidValidity ? new Date(originalBidValidity).getTime() : null,
+              bidSubmittedDate: bidFields.bidSubmittedDate ? new Date(bidFields.bidSubmittedDate as string).getTime() : null,
+              originalBidValidity: bidFields.originalBidValidity ? new Date(bidFields.originalBidValidity as string).getTime() : null,
               notes: bidNotes || '',
             },
           });
@@ -9889,6 +10229,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (upBidSub !== undefined) upBidData.bidSubmittedDate = upBidSub ? new Date(upBidSub).getTime() : null;
           if (upBidVal !== undefined) upBidData.originalBidValidity = upBidVal ? new Date(upBidVal).getTime() : null;
           if (upBidNotes !== undefined) upBidData.notes = upBidNotes;
+          // P2-2A/2B (v3.79.20 HIGH-2) — CREATE/UPDATE symmetry: status, amount
+          // and the two bid dates are canonical on an update too; notes stay.
+          dropModelInferredFields(
+            upBidData,
+            { status: 'status', bidAmount: 'money', bidSubmittedDate: 'date', originalBidValidity: 'date' },
+            context?.rawUserMessage
+          );
           // An update that changes nothing is not an action — same rule as
           // update_task. The resolved row is already in hand, so this costs
           // nothing and stops a pointless write, a spurious data-changed event
@@ -10056,18 +10403,31 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // user was on the project's own page.
           const teProjRes = await resolveTargetProject(toolCall.args, context);
           if (teProjRes.kind !== 'resolved') return projectResolutionError(teProjRes);
-          const entryData: any = { projectId: teProjRes.id, hours: Number(hours) };
+          const teMessage = context?.rawUserMessage;
+          // P2-2A/2B (v3.79.20 HIGH-2) — hours are canonical quantitative data.
+          // A model may not fabricate them from a request that stated none.
+          const teQty: Record<string, unknown> = { hours };
+          dropModelInferredFields(teQty, { hours: 'quantity' }, teMessage);
+          if (teQty.hours == null) {
+            return {
+              content: 'Error: how many hours? I will not invent them. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          const entryData: any = { projectId: teProjRes.id, hours: Number(teQty.hours) };
           if (teDesc) entryData.description = teDesc;
           if (taskId) entryData.taskId = taskId;
           if (billable !== undefined) entryData.billable = billable;
-          // Parse the date
-          const parsedDate = await parseNaturalLanguageDate(date, false);
-          if (parsedDate) entryData.date = parsedDate;
+          // Parse the date. A date the user did not give falls back to the
+          // application's own "now", never the model's invented past/future date.
+          const dateKept = shouldPersistModelDate(teMessage, date);
+          const parsedDate = dateKept ? await parseNaturalLanguageDate(date, false) : undefined;
+          entryData.date = parsedDate ?? Date.now();
           const entry = await tauriAdapter.invoke<any>('time_entry:create', entryData);
           if (!entry) return { content: 'Error: Failed to create time entry.' };
           emitDataChanged({ type: 'all', action: 'create', id: entry.id });
           return {
-            content: `Successfully logged ${hours}h${teDesc ? ` for "${teDesc}"` : ''} (ID: ${entry.id})`,
+            content: `Successfully logged ${teQty.hours}h${teDesc ? ` for "${teDesc}"` : ''} (ID: ${entry.id})`,
           };
         }
 
@@ -10083,8 +10443,13 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (teUpdateDesc) updateData.description = teUpdateDesc;
           if (teUpdateHours) updateData.hours = Number(teUpdateHours);
           if (teUpdateBillable !== undefined) updateData.billable = teUpdateBillable;
+          // P2-2A/2B (v3.79.20 HIGH-2) — CREATE/UPDATE symmetry for hours.
+          dropModelInferredFields(updateData, { hours: 'quantity' }, context?.rawUserMessage);
+          if (Object.keys(updateData).length === 0) {
+            return { content: 'Nothing to change on that time entry. Nothing was changed.', metadata: { notApplied: true } };
+          }
           const updated = await ipc.timeEntry.update(teId, updateData);
-          if (!updated) return { content: `Error: Time entry with ID ${teId} not found.` };
+          if (!updated) return { content: `Error: Time entry with ID ${teId} not found.`, metadata: { notApplied: true } };
           emitDataChanged({ type: 'all', action: 'update', id: teId });
           return { content: `Successfully updated time entry (ID: ${teId})` };
         }
@@ -10877,6 +11242,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
         const match = result.content.match(/ID:\s*([a-zA-Z0-9-]+)/);
         if (match && match[1]) {
           context.lastCreatedProjectId = match[1];
+          context.createdProjectThisTurnId = match[1];
           console.log(`[ToolExecutor] Chain: Captured project ID ${match[1]}`);
         }
       }

@@ -193,7 +193,9 @@ describe('negation and lifecycle authority combine', () => {
   it('FROZEN project + "Update this project." → lifecycle refusal, no write', async () => {
     current().lifecycle = 'frozen';
     const { context } = turnContext('Update this project.');
-    const res = await run('update_project', { id: 'Menningarhúsið', status: 'on_hold' }, context);
+    // "this project" is the OPEN one: the real turn carries the active project
+    // as user authority, which v3.79.20 requires before any project-scoped write.
+    const res = await run('update_project', { id: 'Menningarhúsið', status: 'on_hold' }, { ...context, projectId: PROJECT });
     expect(res.metadata?.notApplied).toBe(true);
     expect(res.content).toMatch(/frozen/i);
     expect(current().status).toBe('active');
@@ -222,7 +224,7 @@ describe('negation and lifecycle authority combine', () => {
 
   it('ACTIVE project + "Update this project." → normal write path', async () => {
     const { context } = turnContext('Update this project.');
-    const res = await run('update_project', { id: 'Menningarhúsið', status: 'on_hold' }, context);
+    const res = await run('update_project', { id: 'Menningarhúsið', status: 'on_hold' }, { ...context, projectId: PROJECT });
     expect(res.metadata?.notApplied).toBeUndefined();
     expect(current().status).toBe('on_hold');
   });
@@ -233,6 +235,11 @@ describe('negation and lifecycle authority combine', () => {
     const { context } = turnContext('Update Menningarhúsið.');
     const res = await run('update_project', { id: 'Menningarhúsið', status: 'on_hold' }, {
       ...context,
+      // The message NAMES Menningarhúsið: the real preflight resolves it into
+      // the turn's scope, which is the user authority v3.79.20 requires.
+      projectScope: { kind: 'trusted', projectId: PROJECT, projectName: 'Menningarhúsið' },
+      namedProjectId: PROJECT,
+      namedProjectName: 'Menningarhúsið',
       projectId: projects[1].id,
     });
     expect(res.metadata?.notApplied).toBeUndefined();

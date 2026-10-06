@@ -70,8 +70,8 @@ export function userSuppliedDate(message: string | undefined): boolean {
   if (weekday.test(text)) return true;
 
   // 6. Relative day words.
-  if (/(?<!\p{L})(á morgun|í dag|í kvöld|í nótt|hinn daginn|fyrir morgundaginn)(?!\p{L})/iu.test(text)) return true;
-  if (/\b(tomorrow|today|tonight|day after tomorrow)\b/i.test(text)) return true;
+  if (/(?<!\p{L})(á morgun|í dag|í kvöld|í nótt|í gær|í fyrradag|hinn daginn|fyrir morgundaginn)(?!\p{L})/iu.test(text)) return true;
+  if (/\b(tomorrow|today|tonight|yesterday|last night|day after tomorrow)\b/i.test(text)) return true;
 
   // 7. Relative spans — "eftir viku", "eftir 3 daga", "in 2 weeks", "next week".
   if (/(?<!\p{L})eftir\s+(?:\d+\s+)?(?:dag|daga|viku|vikur|mánuð|mánuði|mánaðar|ár)(?!\p{L})/iu.test(text)) return true;
