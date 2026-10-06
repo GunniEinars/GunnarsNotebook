@@ -625,35 +625,76 @@ describe('vision drawing live acceptance waits for the job terminal state (3.79.
 });
 
 /**
- * 3.79.21 — the chat-image LIVE acceptance flagged a LOCAL call as a vision
- * fallback. On a fresh isolated root the app's chat provider is the default
- * local-only stack (`aiProvider='ollama'`), so an image turn legitimately makes
- * a LOCAL TEXT call — the ordinary chat ANSWER (`routeTurn`: "provider is
- * local-only") — beside the gemini vision pre-pass. `6-no-local` must therefore
- * be scoped to the IMAGE-ANALYSIS transport (a local VISION-model call), not to
- * "any local call". The ordinary CLOUD chat turn is a separate concern and a
- * separate harness; it is never coupled into the image session.
+ * 3.79.21 — the chat-image LIVE acceptance must run the WHOLE turn on a
+ * cloud-configured isolated instance.
+ *
+ * The prior version let an image turn on a fresh local-only root make TWO calls:
+ * gemini for the image PRE-PASS (the test-provider override forces it) and the
+ * LOCAL CPU model for the ordinary chat ANSWER (`routeTurn`: "provider is
+ * local-only"). The acceptance then depended on local model latency, and after a
+ * local timeout the product presented a recovery choice (Dismiss / Use Cloud)
+ * that the operator had to resolve by hand — nothing progressed automatically.
+ * That is not the acceptance contract for GEMINI image capability.
+ *
+ * The harness now CLOUD-configures the instance first (the same proven mechanism
+ * as `atlas-acceptance-ordinary-chat-live.mjs`), proves the app routed the turn
+ * CLOUD, and fails on ANY local call during the turn — with no special allowance
+ * for a local text answer, and no dependency on the timeout/recovery dialog.
  */
-describe('live chat-image acceptance scopes no-local to the vision transport (3.79.21)', () => {
+describe('live chat-image acceptance runs the whole turn CLOUD-configured (3.79.21)', () => {
   const image = fs.readFileSync(join(process.cwd(), '.e2e-tauri', 'atlas-acceptance-chat-image-live.mjs'), 'utf8');
   const ordinary = fs.readFileSync(join(process.cwd(), '.e2e-tauri', 'atlas-acceptance-ordinary-chat-live.mjs'), 'utf8');
 
-  it('6-no-local is about the image-analysis transport, not any local provider', () => {
-    // Scoped: a local VISION-model call fails it ...
-    expect(image).toMatch(/localVisionCalls/);
-    expect(image).toMatch(/qwen\.\*vl|llava|vision/);
-    // ... and the blanket "no local provider anywhere" predicate is GONE.
-    expect(image).not.toContain('!report.calls.some((c) => /ollama|llamacpp/i.test(c.provider))');
+  it('cloud-configures the isolated instance BEFORE the image is submitted', () => {
+    // The same two owners the Settings UI writes: the SQLite settings row and the
+    // renderer store, then a remount.
+    expect(image).toContain("aiProvider: 'openrouter'");
+    expect(image).toContain("cloudProvider: 'gemini'");
+    expect(image).toContain("settings_update");
+    expect(image).toContain("localStorage.getItem('gunnars-ai-settings')");
+    expect(image).toContain('navigate().refresh()');
+    // The configuration must precede the submit, or the turn boots local again.
+    expect(image.indexOf('settings_update')).toBeGreaterThan(-1);
+    expect(image.indexOf('settings_update')).toBeLessThan(image.indexOf('sendKeys(Key.ENTER)'));
   });
 
-  it('the allowed local call is attributed verbatim in the report', () => {
-    expect(image).toContain('report.localCalls = localCalls');
-    expect(image).toContain('report.localVisionCalls = localVisionCalls');
+  it('verifies routed-cloud and forbids ANY local model call during the turn', () => {
+    // The app's own cloud-routing decision is asserted, not inferred.
+    expect(image).toContain('Turn routed to CLOUD');
+    // The blanket "no local provider anywhere" predicate is REQUIRED now — the
+    // instance is intentionally cloud-configured, so a local call is a failure.
+    expect(image).toContain('/ollama|llamacpp/i.test(c.provider)');
+    // The old vision-scoped special allowance for a local text answer is GONE.
+    expect(image).not.toContain('localVisionCalls');
+    expect(image).not.toContain('configured local text');
   });
 
-  it('the ordinary cloud chat turn is NOT coupled into the image session', () => {
-    expect(image).not.toContain("check('9-text-actual-provider'");
-    expect(image).not.toContain('PART 4');
+  it('correlates the vision pre-pass and the final answer to the submit window', () => {
+    // Both logical cloud operations are proven from telemetry, so one Gemini row
+    // cannot falsely stand for the whole turn: `chat` is the vision pre-pass,
+    // `stream_chat` is the final streamed answer.
+    expect(image).toContain('ai_performance_list');
+    expect(image).toContain('report.submitAt');
+    expect(image).toContain('visionCalls');
+    expect(image).toContain('answerCalls');
+    expect(image).toContain("=== 'stream_chat'");
+  });
+
+  it('detects a local-timeout recovery dialog and FAILS — it never clicks one', () => {
+    // Both the DOM bar (EN + IS) and the controller sentinel are checked.
+    expect(image).toContain('__CLOUD_CONSENT_REQUIRED__');
+    expect(image).toMatch(/Local model timed out|Staðbundið líkan svaraði ekki í tæka tíð/);
+    // Never waits for, dismisses, or selects "Use Cloud": the harness carries no
+    // reference to the consent state or the recovery controls.
+    expect(image).not.toMatch(/\buseCloud\b|cloudConsentQuery|notaSky/);
+    expect(image).not.toContain('setCloudConsentQuery');
+  });
+
+  it('keeps the test provider key memory-only', () => {
+    expect(image).toContain('GUNNARS_TEST_PROVIDER_KEY');
+    expect(image).toContain('key=<set>');
+    // Never print the key or its length.
+    expect(image).not.toMatch(/KEY\.length/);
   });
 
   it('the ordinary-chat harness configures CLOUD chat and sends with real keystrokes', () => {
@@ -723,8 +764,18 @@ describe('live chat-image readback waits for a visible terminal answer (3.79.21)
   it('still fails a genuinely empty answer — the assertion is unchanged', () => {
     // The wait returns the OBSERVED text (`text`), never a constant or a padded
     // value, so a turn that truly produces nothing still fails `> 20`.
-    expect(image).toMatch(/check\('7-real-response', report\.answer\.trim\(\)\.length > 20/);
+    expect(image).toMatch(/check\('11-real-response', report\.answer\.trim\(\)\.length > 20/);
     expect(readiness).toMatch(/if \(Date\.now\(\) >= deadline\) return text;/);
+  });
+
+  it('bounds the cloud turn and never restores an arbitrary answer sleep', () => {
+    // A cloud image turn is a Gemini vision pre-pass plus a streamed answer; the
+    // bound is explicit and is NOT the old 300s local-CPU allowance.
+    expect(image).toContain('CLOUD_TURN_TIMEOUT_MS');
+    expect(image).not.toContain('300_000');
+    expect(image).not.toContain('await sleep(1500)');
+    // The answer is gated by the polled wait, never by a fixed sleep.
+    expect(image).toContain('waitForAssistantAnswer(driver');
   });
 });
 

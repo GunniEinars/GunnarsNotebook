@@ -1,10 +1,22 @@
 /**
- * v3.79.21 — LIVE PASTED / ATTACHED CHAT-IMAGE ACCEPTANCE.
+ * v3.79.21 — LIVE PASTED / ATTACHED CHAT-IMAGE ACCEPTANCE (CLOUD-CONFIGURED).
  *
  * The final live-matrix gap: a REAL image attached to the GLOBAL Atlas chat (the
  * paperclip / paste path a user actually uses), answered by the REAL configured
  * Gemini, with the ACTUAL provider/model proven from canonical runtime evidence —
  * never inferred from the configured `cloudProvider`.
+ *
+ * The WHOLE image turn runs on a CLOUD-configured isolated instance. A fresh
+ * isolated root boots the DEFAULT chat provider (`aiProvider='ollama'`), so
+ * `routeTurn` would answer the turn's TEXT on the LOCAL CPU model while only the
+ * image pre-pass reached gemini — the harness then depended on the local model's
+ * latency and, after a local timeout, the product presented a recovery choice
+ * (Dismiss / Use Cloud) that had to be resolved by hand. That is not the
+ * acceptance contract this harness exists to prove. Before the image is
+ * submitted the instance is configured for CLOUD through the SAME proven
+ * mechanism `atlas-acceptance-ordinary-chat-live.mjs` uses (the SQLite `settings`
+ * row via `settings_update` plus the renderer store via localStorage, then a
+ * remount), so routeTurn sends the turn CLOUD.
  *
  * Env (required — operator supplied, never committed, never logged):
  *   GUNNARS_TEST_PROVIDER=gemini
@@ -16,23 +28,22 @@
  * under a fresh isolated GUNNARS_DATA_DIR.
  *
  * Proves:
- *   1. the chat image reaches the provider (the app logs the attempted provider);
- *   2. the ACTUAL provider is gemini and the ACTUAL model is the configured one,
+ *   1. the run is on the isolated data root and the test-provider override is ACTIVE;
+ *   2. the instance is CLOUD-configured before the image is submitted;
+ *   3. a REAL image was attached through the global chat file input;
+ *   4. the chat image reached the provider (cloud-native vision via gemini);
+ *   5. the app routed the turn CLOUD (its own decision log);
+ *   6. no cloud->local VISION fallback occurred;
+ *   7. the ACTUAL provider is gemini and the ACTUAL model is the configured one,
  *      from `ai_model_performance` (provider + model_name + request_type);
- *   3. no OpenRouter call and no cloud->local VISION fallback occurred (no
- *      fallback log, no local vision-model call);
- *   4. a real visual response was returned;
- *   5. no raw image bytes or key material appear in the captured logs.
- *
- * The ordinary (non-image) Gemini chat turn is deliberately NOT part of this
- * harness. On a fresh isolated root the app's chat provider is the default
- * local-only stack (`aiProvider='ollama'`), so `routeTurn` answers the turn's
- * TEXT on the local model ("provider is local-only", atlasRuntime/routing.ts)
- * while the image pre-pass still goes to gemini through the test-provider
- * override. An isolated root therefore makes TWO calls for an image turn and the
- * local one is the ordinary chat ANSWER, not the vision transport. Proving an
- * ordinary CLOUD chat needs a cloud-configured instance, which is its own
- * acceptance concern: `atlas-acceptance-ordinary-chat-live.mjs`.
+ *   8. no OpenRouter call and NO LOCAL MODEL CALL AT ALL occurred for the turn;
+ *   9. the image pre-pass AND the final answer are both Gemini cloud operations,
+ *      correlated to the submit window by request_type (`chat` = the vision
+ *      pre-pass, `stream_chat` = the final streamed answer);
+ *  10. no local-timeout recovery/consent dialog appeared (its presence is a
+ *      routing/product failure, never a dialog to click);
+ *  11. a real, non-empty visual response was returned;
+ *  12. no raw image bytes or key material appear in the captured logs.
  *
  * Usage: node .e2e-tauri/atlas-acceptance-chat-image-live.mjs
  */
@@ -59,6 +70,18 @@ const IMG = join(ROOT, 'synthetic-chat-image.png');
 const PROVIDER = process.env.GUNNARS_TEST_PROVIDER || '';
 const KEY = process.env.GUNNARS_TEST_PROVIDER_KEY || '';
 const MODEL = process.env.GUNNARS_TEST_PROVIDER_MODEL || 'gemini-3.1-flash-lite';
+
+// The cloud-configured instance: the same two owners the Settings UI writes.
+const CLOUD = { aiProvider: 'openrouter', cloudProvider: 'gemini', geminiModel: MODEL };
+
+// The image turn is entirely cloud now, so this bounds a Gemini vision pre-pass
+// plus a Gemini streamed answer — never a multi-minute local CPU generation.
+const CLOUD_TURN_TIMEOUT_MS = 120_000;
+
+// The product's local-timeout recovery bar (ChatInterface) and the sentinel the
+// controller yields on a strictly-local stall. Their presence means the turn did
+// NOT run cloud, so it is a FAILURE to report — never a dialog to click.
+const CONSENT_RE = /Local model timed out|Staðbundið líkan svaraði ekki í tæka tíð|__CLOUD_CONSENT_REQUIRED__/i;
 
 const report = { startedAt: new Date().toISOString(), checks: [], logs: [], calls: [], answer: '' };
 const failures = [];
@@ -93,6 +116,12 @@ function makeScenePng(w, h) {
 }
 
 const CHAT_INPUT = 'textarea[aria-label="Innsláttarreitur spjallskilaboða"], textarea[aria-label="Chat message input"], textarea';
+const ASK = 'Hvað sést á myndinni? Lýstu litum og lögun.';
+const isMounted = "const r=document.getElementById('root'); return !!r && r.innerText.trim().length>0;";
+
+async function waitMount(driver, what) {
+  await driver.wait(async () => { try { return await driver.executeScript(isMounted); } catch { return false; } }, 90000, what);
+}
 
 async function main() {
   if (!existsSync(APP_EXE)) { console.error(`${TAG} missing built app`); process.exit(2); }
@@ -118,22 +147,48 @@ async function main() {
       label: 'chat-image-live', mountTimeoutMs: 90000,
     });
     const driver = session.driver;
-    await driver.wait(async () => { try { return await driver.executeScript("const r=document.getElementById('root');return !!r && r.innerText.trim().length>0;"); } catch { return false; } }, 90000, 'app UI did not mount');
+    await waitMount(driver, 'app UI did not mount');
 
-    // The isolated override must be active and production must be untouched.
+    // ── The run must be isolated, and the memory-only override must be active.
     const rootStatus = await invoke(driver, 'data_root_status', {}).catch(() => null);
     check('0-isolated', rootStatus?.isolated === true, `the run is on the isolated data root (${rootStatus?.isolated})`);
 
+    const override = await invoke(driver, 'system_test_provider_status', {}).catch(() => null);
+    check('0-override', override?.active === true && override?.provider === 'gemini' && override?.hasKey === true,
+      `the isolated test-provider override is ACTIVE (provider=${override?.provider}, hasKey=${override?.hasKey})`);
+
+    // ── Cloud-configure the isolated instance BEFORE the image turn, through the
+    // SAME two owners the Settings UI writes, then remount so the running app
+    // adopts it. This is the exact mechanism `atlas-acceptance-ordinary-chat-live`
+    // proved; it is why routeTurn now sends the whole turn CLOUD.
+    await invoke(driver, 'settings_update', { data: CLOUD });
+    await driver.executeScript(`
+      const raw = localStorage.getItem('gunnars-ai-settings');
+      const parsed = raw ? JSON.parse(raw) : { state: {}, version: 29 };
+      Object.assign(parsed.state, ${JSON.stringify(CLOUD)});
+      localStorage.setItem('gunnars-ai-settings', JSON.stringify(parsed));`);
+    await driver.navigate().refresh();
+    await waitMount(driver, 'app UI did not remount after the cloud switch');
+
+    const effective = await driver.executeScript(`
+      const raw = localStorage.getItem('gunnars-ai-settings');
+      const s = raw ? (JSON.parse(raw).state || {}) : {};
+      return { aiProvider: s.aiProvider, cloudProvider: s.cloudProvider };`);
+    check('0-cloud-config', effective.aiProvider === 'openrouter' && effective.cloudProvider === 'gemini',
+      `the instance is configured for CLOUD chat before submit (aiProvider=${effective.aiProvider}, cloudProvider=${effective.cloudProvider})`);
+
+    // Capture the app's own routing/vision/answer lines for independent evidence.
+    // Nothing here carries the image bytes or the key, so `12-no-bytes` stays
+    // meaningful. Installed AFTER the remount so the wrapper survives.
     await driver.executeScript(`
       if (!window.__gnChatImageLiveLogs) {
         window.__gnChatImageLiveLogs = [];
         const keep = (args) => {
           const s = args.map((x) => typeof x === 'string' ? x : (() => { try { return JSON.stringify(x); } catch { return String(x); } })()).join(' ');
-          // Broad enough to record WHY a turn produced (or failed to produce) an
-          // answer — the model's own response line and the local backend lines —
-          // not just the vision lines. Nothing here carries the image bytes or
-          // the key, so check 8-no-bytes stays meaningful.
-          if (/VisionInput|Cloud vision|Cloud-native|CloudProviderFactory|TestProvider|AgentController|OllamaService|OllamaMetrics|\[Atlas\]/i.test(s)) { if (window.__gnChatImageLiveLogs.length < 4000) window.__gnChatImageLiveLogs.push(s); }
+          // Record WHY a turn produced (or failed to produce) an answer — the
+          // routing decision, the vision line, the model's own response line and
+          // any local-backend line — not just the vision lines.
+          if (/VisionInput|Cloud vision|Cloud-native|CloudProviderFactory|TestProvider|AgentController|OllamaService|OllamaMetrics|Turn routed|\\[Atlas\\]/i.test(s)) { if (window.__gnChatImageLiveLogs.length < 4000) window.__gnChatImageLiveLogs.push(s); }
         };
         const ol = console.log.bind(console), ow = console.warn.bind(console), oe = console.error.bind(console);
         console.log = (...a) => { keep(a); ol(...a); };
@@ -153,23 +208,28 @@ async function main() {
     await driver.wait(async () => { try { return await driver.executeScript('return !!document.querySelector(\'img[alt="attachment"]\')'); } catch { return false; } }, 15000, 'the attached image thumbnail never appeared');
     check('1-attached', true, 'a real image was attached through the global chat file input');
 
+    // Send ONE turn with REAL keystrokes and a freshly located textarea. React's
+    // controlled input is value-tracked: a synthetic value-set can desync the
+    // underlying React state, so this uses the proven scroll/focus/Ctrl+A/Delete/
+    // type/Enter pattern the codebase's multi-turn harnesses rely on.
     const ta = await driver.wait(until.elementLocated(By.css(CHAT_INPUT)), 15000, 'chat input missing');
-    await driver.executeScript('arguments[0].scrollIntoView({block:"center"}); arguments[0].focus();', ta);
-    await driver.executeScript(`const t = arguments[0]; const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set; setter.call(t, arguments[1]); t.dispatchEvent(new Event('input', { bubbles: true }));`, ta, 'Hvað sést á myndinni? Lýstu litum og lögun.');
-    await sleep(300);
+    await driver.wait(until.elementIsVisible(ta), 10000, 'chat input is not visible');
+    await driver.executeScript('arguments[0].scrollIntoView({block:"center"});', ta);
+    await sleep(200);
+    await driver.executeScript('arguments[0].focus(); arguments[0].click();', ta);
+    await ta.sendKeys(Key.chord(Key.CONTROL, 'a'));
+    await ta.sendKeys(Key.DELETE);
+    await ta.sendKeys(ASK);
     const t0 = Date.now();
+    report.submitAt = t0;
     await ta.sendKeys(Key.ENTER);
     await waitForChatStart(driver, ta, { timeoutMs: 15000, message: 'the turn did not start' });
 
     // Read the VISIBLE answer only once the turn is terminal AND the assistant
-    // body carries text. The previous flow polled `disabled === null` and then
-    // read the last assistant bubble ONCE: on an image turn the assistant
-    // placeholder is appended only AFTER the (non-streaming) vision pre-pass, so
-    // a completion signal that clears early reads an empty placeholder and
-    // reports "0 chars" for a turn whose local CPU answer is still generating
-    // (a real answer here takes ~2 minutes). State-driven, bounded, DOM
-    // re-queried every poll — and it still FAILS a turn that truly never answers.
-    report.answer = await waitForAssistantAnswer(driver, { timeoutMs: 300_000 });
+    // body carries text — bounded, DOM re-queried every poll (the vision pre-pass
+    // appends the answer placeholder). The whole turn is cloud now, so the bound
+    // is a Gemini vision pre-pass + streamed answer, not a local CPU generation.
+    report.answer = await waitForAssistantAnswer(driver, { timeoutMs: CLOUD_TURN_TIMEOUT_MS });
 
     const logs = await driver.executeScript('return (window.__gnChatImageLiveLogs || []);');
     report.logs = logs;
@@ -178,52 +238,68 @@ async function main() {
     // canonical evidence rather than from the DOM alone (a truncated preview of
     // the raw response, never the full body).
     report.modelResponse = (all.match(/\[AgentController\] Full response from model: (.*)/) || [])[1] ?? null;
-    check('2-cloud-vision-attempted', /Cloud-native vision via gemini/i.test(all), 'the chat image reached the provider (cloud-native vision via gemini)');
-    check('3-no-fallback', !/Cloud vision failed|Cloud vision returned empty/i.test(all), 'no cloud→local fallback occurred');
 
+    check('2-cloud-vision-attempted', /Cloud-native vision via gemini/i.test(all), 'the chat image reached the provider (cloud-native vision via gemini)');
+    check('3-routed-cloud', /Turn routed to CLOUD/i.test(all), 'the app routed the turn to CLOUD (its own decision log)');
+    check('4-no-fallback', !/Cloud vision failed|Cloud vision returned empty/i.test(all), 'no cloud→local vision fallback occurred');
+
+    // ── Telemetry, correlated to the submit window (t0). The image turn carries
+    // TWO logical Gemini operations: the non-streaming VISION pre-pass
+    // (`request_type='chat'`) and the streamed FINAL ANSWER
+    // (`request_type='stream_chat'`). Both must be present and cloud-attributed,
+    // and neither may be a local provider.
     const calls = (await invoke(driver, 'ai_performance_list', { hoursBack: 1 }).catch(() => [])) ?? [];
     report.calls = calls.map((r) => ({ provider: String(r.provider ?? ''), model: String(r.model_name ?? ''), type: String(r.request_type ?? ''), ok: !!r.success, at: Number(r.timestamp ?? 0) })).filter((c) => c.at >= t0);
-    const actual = report.calls.find((c) => /gemini/i.test(c.provider) && /gemini/i.test(c.model));
+    const geminiCalls = report.calls.filter((c) => /gemini/i.test(c.provider) && /gemini/i.test(c.model));
+    const actual = geminiCalls[0];
     report.actualProvider = actual?.provider ?? null;
     report.actualModel = actual?.model ?? null;
-    check('4-actual-provider', !!actual && actual.provider === 'gemini', `the ACTUAL provider is gemini ("${actual?.provider ?? 'none'}")`);
-    check('4-actual-model', !!actual && actual.model.includes(MODEL), `the ACTUAL model is the configured one ("${actual?.model ?? 'none'}" ~ "${MODEL}")`);
-    check('5-no-openrouter', !report.calls.some((c) => /openrouter/i.test(c.provider)), 'no OpenRouter call occurred');
+    const visionCalls = geminiCalls.filter((c) => c.type === 'chat');
+    const answerCalls = geminiCalls.filter((c) => c.type === 'stream_chat');
+    report.visionCalls = visionCalls;
+    report.answerCalls = answerCalls;
 
-    // ── The no-local contract is about the IMAGE-ANALYSIS transport, not about
-    // "any local call". On a fresh isolated root the app's chat provider is the
-    // default local-only stack (`aiProvider='ollama'`), so an image turn makes
-    // TWO calls: gemini for the image PRE-PASS (forced by the test-provider
-    // override) and the LOCAL TEXT model for the ordinary chat ANSWER
-    // (`routeTurn`: "provider is local-only"). A local image-analysis/fallback
-    // call would be provider `ollama` running the VISION model (`qwen3-vl...`);
-    // the legitimate local chat answer is provider `llamacpp` running the TEXT
-    // model (`qwen3.5:4b`). Asserting "no local call anywhere" would flag that
-    // configured local answer as if it were a vision fallback - which is exactly
-    // the mis-attribution this refinement removes. The vision transport is
-    // already proven cloud by `2-cloud-vision-attempted` + `3-no-fallback`.
+    check('5-actual-provider', !!actual && actual.provider === 'gemini', `the ACTUAL provider is gemini ("${actual?.provider ?? 'none'}")`);
+    check('5-actual-model', !!actual && actual.model.includes(MODEL), `the ACTUAL model is the configured one ("${actual?.model ?? 'none'}" ~ "${MODEL}")`);
+    check('6-no-openrouter', !report.calls.some((c) => /openrouter/i.test(c.provider)), 'no OpenRouter call occurred');
+
+    // ── NO LOCAL MODEL CALL AT ALL. The root is intentionally CLOUD-configured,
+    // so ANY ollama/llamacpp row during the turn means the routing did not hold
+    // (or the product fell back locally) — a FAILURE, not a permitted answer.
     const localCalls = report.calls.filter((c) => /ollama|llamacpp/i.test(c.provider));
-    const localVisionCalls = localCalls.filter((c) => /qwen.*vl|llava|vision/i.test(c.model));
     report.localCalls = localCalls;
-    report.localVisionCalls = localVisionCalls;
-    check('6-no-local', localVisionCalls.length === 0,
-      'no LOCAL call acted as the image-analysis/fallback transport ' +
-      `(local vision-model calls: ${localVisionCalls.length}; configured local text ` +
-      `answer(s), allowed: ${localCalls.map((c) => `${c.provider}/${c.model}/${c.type}`).join(', ') || 'none'})`);
+    check('7-no-local', localCalls.length === 0,
+      `no local model call occurred during the cloud-configured image turn ` +
+      `(local calls: ${localCalls.map((c) => `${c.provider}/${c.model}/${c.type}`).join(', ') || 'none'})`);
 
-    // `report.answer` was already read above via `waitForAssistantAnswer`, which
-    // returns only once the assistant body is non-empty AND the turn is terminal
-    // — so this asserts a REAL user-visible visual response, never telemetry.
-    check('7-real-response', report.answer.trim().length > 20, `a real visual response was returned (${report.answer.trim().length} chars)`);
+    // ── The vision pre-pass and the final answer are BOTH separate cloud ops.
+    // `2-cloud-vision-attempted` proves the image reached gemini; the telemetry
+    // proves a Gemini non-streaming `chat` row (the pre-pass) AND a Gemini
+    // `stream_chat` row (the final answer) landed in the submit window, so one
+    // row cannot falsely stand for the whole turn.
+    check('8-cloud-vision-telemetry', visionCalls.length >= 1,
+      `the Gemini vision pre-pass is present in telemetry (request_type=chat rows: ${visionCalls.length})`);
+    check('9-cloud-answer-telemetry', answerCalls.length >= 1,
+      `the Gemini final answer is present in telemetry (request_type=stream_chat rows: ${answerCalls.length})`);
 
-    check('8-no-bytes', !/data:image\//.test(all) && !all.includes(KEY), 'no raw image data-URL or key material appears in the captured logs');
+    // ── The local-timeout recovery bar must NOT appear. Its presence is evidence
+    // the turn did not stay cloud; the harness reports it and FAILS — it never
+    // waits for it, dismisses it, or selects "Use Cloud" by hand.
+    const consentVisible = await driver.executeScript(`
+      const body = document.body ? document.body.innerText : '';
+      return /Local model timed out|Staðbundið líkan svaraði ekki í tæka tíð/i.test(body);`);
+    report.consentVisible = !!consentVisible;
+    check('10-no-consent', !consentVisible && !CONSENT_RE.test(all),
+      'no local-timeout recovery/consent dialog appeared (cloud routing held; no manual recovery needed)');
 
-    // The ordinary (non-image) cloud chat turn is proven separately, on a
-    // CLOUD-configured isolated instance, by
-    // `atlas-acceptance-ordinary-chat-live.mjs`. It is deliberately not run in
-    // this session: on a fresh isolated root the chat provider is local-only, so
-    // it would exercise the local answer path, not the cloud text path this
-    // harness does not claim.
+    // `report.answer` was read by `waitForAssistantAnswer`, which returns only
+    // once the assistant body is non-empty AND the turn is terminal — a REAL
+    // user-visible response, never telemetry. A consent marker in the body is not
+    // a response and is excluded here as well as by `10-no-consent`.
+    check('11-real-response', report.answer.trim().length > 20 && !CONSENT_RE.test(report.answer),
+      `a real visual response was returned (${report.answer.trim().length} chars)`);
+
+    check('12-no-bytes', !/data:image\//.test(all) && !all.includes(KEY), 'no raw image data-url or key material appears in the captured logs');
   } catch (err) {
     failures.push(`[fatal] ${err && err.stack ? err.stack : err}`);
     console.error(`${TAG} fatal: ${err && err.stack ? err.stack : err}`);
