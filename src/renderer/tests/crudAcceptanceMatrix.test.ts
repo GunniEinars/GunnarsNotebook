@@ -751,6 +751,20 @@ describe('Phase 2c — the shared resolver refuses ambiguity and wrong targets',
     expect(res.metadata?.notApplied).toBe(true);
     expect(db.risk[0].status).toBe('open');
   });
+
+  it('a finance row in ANOTHER project refuses (wrong-project target)', async () => {
+    tally(1);
+    // The row exists, and the user's number is real — the ONLY reason to refuse
+    // is that it belongs to a project this turn is not writing to.
+    db.finance = [{ id: uuid(87), projectId: P2, name: 'Annar', budgetHours: 10 }];
+    const res = await run(
+      'update_finance_row',
+      { id: uuid(87), budgetHours: 99 },
+      { projectId: P1, rawUserMessage: 'uppfærðu í 99 klukkustundir' }
+    );
+    expect(res.metadata?.notApplied, res.content).toBe(true);
+    expect(db.finance[0].budgetHours).toBe(10);
+  });
 });
 
 // ── Inventory enforcement (MEDIUM-2, 4B) ─────────────────────────────────────
