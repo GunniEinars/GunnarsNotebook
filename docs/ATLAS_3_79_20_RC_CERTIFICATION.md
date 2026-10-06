@@ -2,7 +2,8 @@
 
 Branch: `fix/v3.79.20-operator-reliability`
 Certified by: DeepSeek (builder / certifier for this pass), 2026-10-06
-Status: **RC CERTIFICATION INCOMPLETE - LIVE GEMINI WORK PRODUCT GATE RE-RUN PENDING**
+Closure: DeepSeek, docs-only certification closure, 2026-10-06
+Status: **RC CERTIFICATION COMPLETE - READY FOR FINAL RELEASE REVIEW**
 
 > This is a release-engineering record. It does not implement or change runtime
 > behaviour. Historical v3.79.19 documents are unchanged and are not rewritten
@@ -12,31 +13,49 @@ Status: **RC CERTIFICATION INCOMPLETE - LIVE GEMINI WORK PRODUCT GATE RE-RUN PEN
 
 ## 0. Verdict
 
-**RC CERTIFICATION INCOMPLETE - DO NOT RELEASE.**
+**RC CERTIFICATION COMPLETE — READY FOR FINAL RELEASE REVIEW.**
 
-Every deterministic and native gate passed on the freshly built v3.79.20 RC
-binary. The single blocking gate is Part 7, the MANDATORY live-provider Work
-Product acceptance: the configured live cloud provider rejected the stored
-credential (HTTP 401/403) on every call, so no live Work Product was generated
-and the application's publish-or-refuse contract was never exercised against a
-real provider. No isolated provider credential exists in this environment
-(no `GUNNARS_LIVE_PROVIDER_*` env vars; `.env.local` is empty; the keys live
-only in the production SQLite database, encrypted).
+Every deterministic and native gate passed on the corrected v3.79.20 RC binary,
+and the mandatory live-provider Work Product gate (Part 7) was COMPLETED by the
+operator in an isolated PowerShell session holding the isolated Gemini
+credential: the credential was accepted, Gemini Direct (`gemini-3.1-flash-lite`)
+answered, a real Work Product was created and published through the normal
+application path, and no fake/local provider was used. The final successful run
+is recorded in section 7.3.
 
-Per the release brief Part 7B, an unavailable credential means the gate is not
-run, the tag is not created, and the final review is not requested.
+The release is NOT yet tagged or frozen: `v3.79.20` does not exist and
+`v3.79.19` is unchanged. The remaining step is the FINAL GLM 5.3 FLASH RELEASE
+RE-REVIEW.
 
-A resumed attempt on 2026-10-06 (DeepSeek continuation) re-confirmed this and is
-recorded in section 7.1: still no `GUNNARS_LIVE_PROVIDER_*` variables, no
-isolated credential anywhere in the workspace, and the production credential
-remains both prohibited by the brief and previously rejected by the provider.
+### 0.1 Certification history (progression preserved)
 
-A THIRD live attempt (2026-10-06) DID receive an isolated Gemini credential,
-reached a real `gemini-3.1-flash-lite` response, and FAILED before the formal
-quality boundary on a localized artifact type. That failure, its root cause and
-the provider-independent fix are recorded in section 7.2. A corrected RC was
-built (section 2.1) and the mandatory live gate must be RE-RUN before release
-(section 13). This is the reason the status is not yet complete.
+The path to this verdict is recorded honestly; the earlier failed and
+inconclusive attempts are NOT erased or relabelled (see section 12). In order:
+
+1. **Credential rejected / unavailable.** The configured production cloud
+   credential returned HTTP 401/403 on every call and no isolated credential
+   existed in the certification environment, so the mandatory live Work Product
+   gate could not run (sections 7 and 7.1).
+2. **False-positive live-harness defect discovered.** The live arm's only refusal
+   branch fired on exactly the shape a fake/empty/401 response produces, so a run
+   that never reached a provider could be certified as "application safety
+   holds". The harness was corrected to report the deterministic and live results
+   separately and to require a real-provider outcome (a publication, or the real
+   quality gate refusing) with the fake model server provably unused
+   (`atlas-operator-acceptance.mjs` / `live-certification.mjs`).
+3. **Real Gemini reached, INCONCLUSIVE.** A third attempt DID receive an isolated
+   Gemini credential and reached a real `gemini-3.1-flash-lite` response, but
+   FAILED before the formal quality boundary because the model wrote a localized
+   Icelandic artifact type (`"framkvæmdaáætlun"`) the application did not accept
+   (section 7.2). Result: INCONCLUSIVE / FAIL, release remained blocked.
+4. **Artifact-type compatibility fixed.** A provider-independent alias table maps
+   the application's OWN Icelandic display labels to canonical machine values
+   (`src/renderer/lib/artifacts/blocks.ts`, runtime commit `71e1b77`); a
+   corrected RC was built (section 2.1).
+5. **Corrected RC final live run — PASSED and PUBLISHED.** The operator re-ran
+   the mandatory live gate against the corrected binary; it reported
+   `PASS — real gemini response used (published)` with `fakeCalls=0`
+   (section 7.3).
 
 ---
 
@@ -166,7 +185,11 @@ routing or inference. No llama-server was left running.
 
 ---
 
-## 7. MANDATORY live-provider Work Product acceptance - BLOCKED
+## 7. MANDATORY live-provider Work Product acceptance — attempt history (CLEARED by section 7.3)
+
+> Historical record. Sections 7, 7.1 and 7.2 preserve the failed and
+> inconclusive attempts verbatim. The mandatory gate was subsequently COMPLETED
+> successfully by the operator; the final PASS is recorded in section 7.3.
 
 Repository-equivalent isolated run:
 `node .e2e-tauri/atlas-acceptance-artifacts.mjs` on a COPY of the real database
@@ -301,6 +324,42 @@ the live case through the REAL executor and proves the document is stored as
 table cannot drift from `TYPE_LABELS_IS` and that the Gemini declaration carries
 the canonical enum.
 
+### 7.3 Final live run (2026-10-06) — PASS (PUBLISHED)
+
+Run by the OPERATOR in their isolated PowerShell session, which held the
+isolated Gemini credential supplied through the supported
+`GUNNARS_LIVE_PROVIDER_*` contract. The credential VALUE is not recorded here.
+This is the MANDATORY live-provider Work Product gate and it is now COMPLETE.
+
+| Item | Value |
+|---|---|
+| Date | 2026-10-06 |
+| Provider | Gemini Direct |
+| Model | `gemini-3.1-flash-lite` |
+| Credential | isolated operator-supplied credential (value not recorded) |
+| Harness | `.e2e-tauri/atlas-operator-acceptance.mjs` on the corrected RC binary (section 2.1) |
+| Provider preflight | **PASS** — gemini reachable |
+| Work Product | **PASS** — real gemini response used (published) |
+| Fake / local provider used | **NO** (`fakeCalls=0`) |
+| Publications | ≥ 1 — published through the normal application path |
+
+Operator-reported result lines:
+
+    DETERMINISTIC OPERATOR: 46/46 PASS
+    LIVE PROVIDER PREFLIGHT: PASS — gemini
+    LIVE WORK PRODUCT: PASS — real gemini response used (published)
+
+The live arm proved: the fake/local provider was excluded from the live turn;
+the real provider was Gemini Direct; the model was `gemini-3.1-flash-lite`; the
+Work Product went through the real application path; and publication succeeded.
+
+`fakeCalls=0` is supported by this run: the live arm fails with
+`FAKE_PROVIDER_USED` if the fake model server answered during live generation
+(`fakeAfter > fakeBefore`) or if the answer carries a fake-model marker, so a
+`published` PASS can only be produced with the fake server unused.
+
+Exit code not separately recorded; harness completed with PASS result.
+
 ---
 
 ## 8. Backup / restore certification
@@ -389,19 +448,29 @@ Production DB is schema v41 with 2 projects
 
 ## 11. Blockers
 
-- **B1 (release blocker):** the MANDATORY live-provider Work Product acceptance
-  cannot run - the configured cloud credential is rejected (401/403) and no
-  isolated credential is available. Per release rules, no v3.79.20 tag is
-  permitted until this gate passes.
-- **B1.1 (partially cleared, 2026-10-06):** a third attempt received an isolated
-  Gemini credential and DID reach a real `gemini-3.1-flash-lite` response
-  (section 7.2), proving the credential and routing. It failed before the quality
-  gate on a localized artifact type; the runtime fix is committed and a corrected
-  RC built (section 2.1). **The mandatory live gate must be RE-RUN against the
-  corrected binary** and must report `PUBLISHED` or `QUALITY_REFUSED` before the
-  blocker is fully cleared. It was not re-run in the certification environment
-  because the isolated credential exists only in the operator's own PowerShell
-  session (section 13).
+- **B1 (release blocker): CLOSED (2026-10-06).** The MANDATORY live-provider Work
+  Product acceptance is COMPLETE. The isolated Gemini credential was accepted,
+  Gemini Direct was reached, and the corrected RC produced and PUBLISHED a real
+  Work Product through the normal application path (section 7.3).
+- **B1.1: CLOSED (2026-10-06).** The localized-artifact-type failure of the third
+  attempt (section 7.2) was fixed (runtime commit `71e1b77`), a corrected RC was
+  built (section 2.1), and the mandatory live gate was RE-RUN against the
+  corrected binary by the operator. It reported `published` with a real Gemini
+  response and zero fake-provider calls (section 7.3).
+
+Recorded live evidence (section 7.3):
+
+- credential accepted;
+- Gemini Direct reached;
+- model `gemini-3.1-flash-lite`;
+- deterministic operator `46/46 PASS`;
+- live provider preflight `PASS — gemini`;
+- live Work Product `PASS — real gemini response used (published)`;
+- fake provider `NOT USED` (`fakeCalls=0`);
+- publication `SUCCESS` through the normal application path.
+
+No release blocker remains. The `v3.79.20` tag is nonetheless still NOT created
+(section 14); the next step is the FINAL GLM 5.3 FLASH RELEASE RE-REVIEW.
 
 ---
 
@@ -428,31 +497,32 @@ RC is superseded and a fresh build was produced (section 2.1).
 | ESLint (`eslint . --ext .ts,.tsx`) | **0 errors** (standing `no-explicit-any` warnings only) |
 | Renderer build (`vite build`) | **PASS** |
 | Native smoke (`smoke.mjs`, corrected binary) | **PASS** |
-| Operator acceptance (`atlas-operator-acceptance.mjs`, corrected binary) | **46/46 deterministic PASS**, 1 skipped (the live arm, no credential in this shell) |
+| Operator acceptance (`atlas-operator-acceptance.mjs`, corrected binary) | **46/46 deterministic PASS**, 1 skipped (the live arm, no credential in this shell); the live arm was run separately in the operator session — section 7.3 |
 | Rust suite | **NOT RUN** - no Rust source changed |
 | Production DB (`gunnars.db`) | **UNTOUCHED** - SHA-256 `2D85888D…85A5E1`, byte-identical to the §9 baseline |
-| **MANDATORY live Gemini Work Product gate** | **NOT RUN in this environment** - the isolated credential is held only in the operator's PowerShell process |
+| **MANDATORY live Gemini Work Product gate** | **PASS — operator run (section 7.3)**: real `gemini-3.1-flash-lite` response used and PUBLISHED, `fakeCalls=0` |
 
-### Re-run the mandatory live gate (same PowerShell window that holds the credential)
+### Live gate — executed (operator session)
 
-The credential is never printed. In the operator's own session, with the
-`GUNNARS_LIVE_PROVIDER_*` variables already set:
+The credential is never printed. In the operator's own PowerShell session, with
+the `GUNNARS_LIVE_PROVIDER_*` variables set, the mandatory live gate was run:
 
 ```powershell
 node .e2e-tauri/atlas-operator-acceptance.mjs
 ```
 
-Expected certification output:
+Observed certification output (2026-10-06):
 
+- `DETERMINISTIC OPERATOR: 46/46 PASS`
 - `LIVE PROVIDER PREFLIGHT: PASS — gemini`
-- `FAKE SERVER USED DURING LIVE TURN: NO` (the harness prints `fakeCalls=0`)
-- `LIVE WORK PRODUCT:` either
-  - `PASS — real gemini response used (published)` (≥ 1 publication), or
-  - `PASS — real gemini response used (quality_refused)` (the formal quality gate
-    refused with zero publications).
+- `FAKE SERVER USED DURING LIVE TURN: NO` (`fakeCalls=0`)
+- `LIVE WORK PRODUCT: PASS — real gemini response used (published)`
 
-NOT acceptable: an invalid tool enum before candidate creation, a local/fake
-fallback, a bare `Nothing was changed.`, or a provider error.
+A `quality_refused` PASS (the formal quality gate refusing with zero
+publications) was the other acceptable outcome; this run produced the stronger
+`published` outcome. NOT acceptable and not observed: an invalid tool enum before
+candidate creation, a local/fake fallback, a bare `Nothing was changed.`, or a
+provider error.
 
 The corrected binary is already built; the harness boots
 `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe` (the
@@ -467,3 +537,41 @@ production WebView2 profile. The native smoke harness reuses the shared profile
 by design (it only exercises the app's own IPC/DOM); it does not write
 `gunnars-ai-settings` or any application setting, and the durable production
 database is byte-identical (above).
+
+---
+
+## 14. Final release state (2026-10-06)
+
+| Item | Value |
+|---|---|
+| Version | `3.79.20` |
+| Schema | **v41** (unchanged) |
+| RUNTIME COMMIT | `71e1b77ea159f89bcb4e5fa73a8a40b6b756a31a` |
+| CERTIFICATION DOC COMMIT | to be created by this docs-only closure |
+| Binary SHA-256 | `3C2B349AE680E0C2006B50B6254F32ADEC7DEBA108038A34F7C95013EFF6D9BC` |
+| Installer SHA-256 | `8DC2DA8BA3D3B8140859323467743F9F036B047768793448BA561D2AEF1E688A` |
+| `v3.79.19` tag | **UNCHANGED** (`af7a0802…`, never moved or recreated) |
+| `v3.79.20` tag | **NOT CREATED** |
+
+The binary and installer were built from the RUNTIME commit `71e1b77`. The
+release/tag commit may be a docs-only DESCENDANT of that runtime commit that
+contains this certification record. The binary was NOT rebuilt from the docs-only
+commit, and this record does not claim that it was.
+
+## 15. No technical invalidation
+
+This certification closure is docs-only:
+
+- no runtime source changed;
+- no Rust changed;
+- no schema changed (**v41**);
+- no binary rebuilt;
+- binary hash remains
+  `3C2B349AE680E0C2006B50B6254F32ADEC7DEBA108038A34F7C95013EFF6D9BC`;
+- installer hash remains
+  `8DC2DA8BA3D3B8140859323467743F9F036B047768793448BA561D2AEF1E688A`;
+- the existing deterministic, native, backup and restore evidence remains valid.
+
+The only file changed by this closure is
+`docs/ATLAS_3_79_20_RC_CERTIFICATION.md`. No tag is created by this closure; the
+next step remains the FINAL GLM 5.3 FLASH RELEASE RE-REVIEW.
