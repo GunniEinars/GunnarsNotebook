@@ -277,24 +277,42 @@ the images that needed it, without hand-written SQL. Two commands now provide bo
   `sandboxEnforcement` and `atlasRuntime` (advertised ⊆ gate ⊆ implemented, and both
   classified).
 
-## K. Addendum status: adaptive drawing detail is NOT yet implemented
+## K. Adaptive drawing detail — IMPLEMENTED (Blocker 1)
 
-The addendum asks for an overview + high-resolution tile/region strategy so a vision
-model can read small annotations on a construction drawing that the single 1600 px
-presentation derivative blurs. That is a genuine new subsystem:
+The addendum asks for an overview + high-resolution tile/region strategy so a vision model can read
+small annotations on a construction drawing that the single 1600 px presentation derivative blurs.
+This is now built in `src-tauri/src/vision_pipeline.rs` as a deterministic, pure pipeline (see
+[`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md) §22 for the full contract):
 
-- the resolver (`resolve_visual_source_in`, `build_presentation`) yields ONE bounded
-  derivative and has no notion of a tile, a region or its coordinates;
-- both the chat/native vision path (`describeImagesForChat`) and ingest
-  (`process_image`) attach exactly one image;
-- every result would need source-region coordinates added to its provenance.
+- **Classification** is deterministic — dimensions, lossless-format signal and file-name tokens; no
+  LLM decides whether tiling is needed. `photograph` / `drawing` / `document` / `overview_only`.
+- **Overview** keeps the existing bounded presentation contract (1600 px / 1024 fallback / 8 MiB).
+- **Tiles** are native-resolution crops, grid capped at 4×4 = 16 with 64 px overlap, each recording
+  its coordinates back into the original.
+- **Combined analysis**: ingest sends overview + labelled regions in ONE provider call (new
+  `call_gemini_vision_multi` / `call_openrouter_vision_multi`); the local fallback analyses up to
+  five parts and combines them in the app with region tags and de-duplication.
+- **Traceability**: every tile carries its source coordinates, and the analysis records the region
+  manifest in `asset_vision.details_json.analysisRegions`.
 
-This is a major architectural expansion (new tile generation, region identity, multi-
-image model payloads, provenance fields, and a photo-vs-drawing decision). Per the
-release discipline, it is **recorded as an OPEN BLOCKER, not half-implemented**. The
-deterministic photo-vs-drawing decision (A5) and the tile generation/region
-traceability (A4/A11) remain to be built; the live drawing-detail acceptance (A11)
-therefore cannot pass yet.
+**Synthetic drawing regression (red-first, pipeline resolution — not OCR).** A 4000×3000 synthetic
+drawing carries a 1-px checkerboard whose detail is exactly measurable. The overview (1600 px)
+collapses its contrast below a third of the tile's; the native tile is **byte-identical** to the
+source crop; a marker placed on the first interior tile boundary is **fully inside one tile** via the
+overlap; a photograph is not tiled and is never upscaled. Proven in `vision_pipeline::tests` and,
+natively through the real IPC, in `.e2e-tauri/vision-pipeline-native.mjs` (16/16).
+
+## K2. Vision analysis history — IMPLEMENTED (Blocker 2)
+
+`asset_vision` kept ONE current row (`INSERT OR REPLACE`), so re-analysis destroyed the previous
+interpretation. Schema **v42** adds `asset_vision_revisions` (append-only) and
+`asset_vision.latest_revision_id` (current). `store_vision_results` appends a revision then updates
+the current row; `vision_analysis_history` returns the whole history with the current one flagged;
+legacy rows are backfilled as revision 1; an artifact's visual manifest pins `analysisRevisionId`
+alongside `contentSha256`. Re-analysis reuses the ORIGINAL asset and never deletes the prior
+analysis. Guards: `vision_revision_tests`, `vision_reanalysis_tests`,
+`v42_backfills_a_legacy_analysis_as_revision_one`, `visionRevisionTraceability37921.test.ts`, and the
+native `vision-pipeline-native.mjs`.
 
 ## Tests added
 
@@ -314,50 +332,59 @@ therefore cannot pass yet.
 
 ## Gates
 
-Deterministic gates (run on the `fix/v3.79.21-operator-retest-reliability` branch, version bumped
-to **3.79.21**):
+Deterministic gates (run on the `fix/v3.79.21-operator-retest-reliability` branch, version **3.79.21**):
 
 - `npx tsc --noEmit` → **0 errors**.
-- Unit suite → **5,887 passed / 8 skipped / 0 failed** (360 files: 358 passed, 2 skipped).
-- Rust suite → **332 passed / 0 failed / 10 ignored** (`--test-threads=1`, `--skip export_bindings`;
-  the test profile compiles as `gunnars-notebook v3.79.21`).
-- ESLint → **0 errors** (3,422 standing `no-explicit-any` warnings; not suppressed).
+- Unit suite → **5,891 passed / 8 skipped / 0 failed** (362 files: 360 passed, 2 skipped).
+- Rust suite → **341 passed / 0 failed / 10 ignored** (`--test-threads=1`, `--skip export_bindings`).
+- ESLint → **0 errors** (3,427 standing `no-explicit-any` warnings; not suppressed).
 - `lint:ps1` → **18 scripts clean**.
 - `sourceEncoding.test.ts` → **4 passed**.
-- Renderer build (`npm run build`) → **exit 0**; the Tauri release build's pre-bundle renderer step
-  also succeeded.
+- Renderer build (`npm run build`) → **exit 0**.
 
-### Fresh v3.79.21 RC (built from commit `1964779`)
+### Fresh v3.79.21 RC (built from runtime commit `d14fef8`)
 
 | Artifact | SHA-256 | Size |
 |---|---|---|
-| Standalone build output (`release/gunnars-notebook.exe`, pre-bundle, `UNK`) | `7CB258203295B8CDA1E18F331373EFE2B1B7256C32C59B4E4EEAF27A6717190A` | 27,276,940 |
-| Installer (`Gunnars Notebook_3.79.21_x64-setup.exe`) | `1C82975D2ED78D4F3AFE327987D6482EBD13D521341A5B23F9504DBE5E3BB882` | 9,264,788 |
-| Installed executable (what the installer produces) | `1CD3A7BD0789A7C277F9B6C734D21F676513D7ACFB8660D4505214B974BE8887` | 27,276,940 |
+| Standalone build output (`release/gunnars-notebook.exe`, pre-bundle, `UNK`) | `B430E0E735E4D4E9465EC3E658C210582428C54EE4DACF64C6B297011A9AFBE8` | 27,372,391 |
+| Installer (`Gunnars Notebook_3.79.21_x64-setup.exe`) | `9C1CA94C8EFFF6A93F7504ED3347A301F5675D65897ED44C2F69065F1EC59392` | 9,292,458 |
+| Installed executable (what the installer produces) | `E92F7C70FC93BC21284A7C31EAF5B2B167258A83DBF9D2E55C68D7F8E76A02B7` | 27,372,391 |
 
 `verify-installed-hash.mjs` against this installer: `onlyBundleTypeMarkerDiffers: true`, same
 size, **exit 0** — the installed executable differs from the standalone ONLY by Tauri's bundle-type
 marker. FileVersion / ProductVersion = `3.79.21`.
 
+> The earlier `7CB25820…` / `1C82975D…` / `1CD3A7BD…` RC is **superseded** (runtime changed). Do
+> not reuse it.
+
 ### Native acceptance on the fresh RC
 
-- **smoke** (`npm run test:e2e:tauri`) → **PASSED** (native boot → IPC → SQLite → DOM).
+- **smoke** (`npm run test:e2e:tauri`) → **PASSED** (native boot → IPC → SQLite → DOM, register
+  vocabularies, multi-project isolation, lifecycle).
 - **isolation** (`.e2e-tauri/isolated-data-root.mjs`) → **18/18**, production DB and WebView
   profile untouched.
 - **graceful quit** (`.e2e-tauri/graceful-quit.mjs`) → **10/10** (both quit paths; WAL checkpointed,
   no orphan `llama-server`).
+- **operator acceptance** (`.e2e-tauri/atlas-operator-acceptance.mjs`) → **47/47** deterministic
+  (delete integrity, invented-field protection, project-less create, RFI numbering, IS confirmations,
+  update-by-title, task/tool selection, artifact quality gate).
+- **compact tool results** (`.e2e-tauri/tool-result-compact.mjs`) → **13/13**.
+- **cloud seam** (`.e2e-tauri/cloud-seam-regression.mjs`) → **PASSED**.
+- **vision pipeline + history** (`.e2e-tauri/vision-pipeline-native.mjs`) → **16/16** (drawing
+  classification, overview + covering regions with coordinates, durable analysis history with the
+  current revision flagged and the prior preserved, re-analysis reusing the original).
 
 ### Blockers to RC certification (honest)
 
-- **Adaptive drawing overview + high-resolution tile strategy (addendum A4/A5/A11)** is designed
-  but NOT implemented — see §K. Without it the live drawing-detail acceptance cannot pass, and the
-  addendum's drawing-detail requirement is uncovered.
-- **Live provider acceptance (addendum A10, Parts 15/16)** was not performed: no
+- **Live provider acceptance (addendum A10, Parts 15/16 / §3E–3L)** was not performed: no
   operator-supplied isolated provider credential was available in this environment, so no live
-  Gemini chat or vision result exists. The test-provider override path is unit/Rust-proven, not
-  live-proven.
-- Native operator-acceptance / cloud-health / autonomy-migration / update-by-title / credential
-  diagnostics acceptance have unit and (where applicable) Rust coverage, but were not all re-run
-  natively on this RC in this session.
+  Gemini chat or vision result exists. The test-provider override and routing paths are
+  unit/Rust/native-proven, not live-proven.
+- **`atlas-e2e.mjs` reports 15 assertion failures** in skill/mission/approval scenarios
+  (Parts 16, 16c, 19, 21, 22, 23). These are **not** in the v3.79.20-certified native gate set
+  (smoke, operator acceptance, isolation, graceful quit) and are **not caused by Blockers 1–2**
+  (the vision patch touches no skill/mission/approval code). Part of the cause is the v3.79.21
+  compact-tool-results UI change, which moved `run_skill` output out of the assistant bubble the
+  harness reads; the mission scenarios need separate investigation. Recorded, not hidden.
 
 See the final report for the current verdict.

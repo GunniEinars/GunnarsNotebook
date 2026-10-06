@@ -27,7 +27,7 @@
 | Release date | 2026-10-06 |
 | Binary SHA-256 | `3C2B349AE680E0C2006B50B6254F32ADEC7DEBA108038A34F7C95013EFF6D9BC` (27,235,863 bytes) |
 | Installer SHA-256 | `8DC2DA8BA3D3B8140859323467743F9F036B047768793448BA561D2AEF1E688A` (9,250,270 bytes) |
-| Schema | **v41** (unchanged by v3.79.20) |
+| Schema | **v42** (v41 in v3.79.20; v42 adds append-only vision analysis history) |
 | Production DB hash | `2D85888D218A5F07937C4F18103D692E8F0AB6D8B72787A7801E9CC7FD85A5E1` (untouched) |
 | Configured live provider / model | **Gemini Direct** / `gemini-3.1-flash-lite` |
 | Final adversarial review | **PASSED — GLM 5.3 Flash** |
@@ -762,8 +762,8 @@ assets with their current model/provider and flags local/legacy/failed/unanalyse
 `vision_reanalyze(asset_id, project_id?)` re-runs vision on the ORIGINAL asset (never a derivative
 or duplicate) through the existing `IMAGE_PREPROCESS` job, enforcing an exact project match and
 refusing a missing source file or a duplicate in-flight job. Atlas tools `list_vision_assets`
-(read) and `reanalyze_image` (write) expose the same path. `asset_vision` keeps one current row
-per asset (no revision history) — stated as a limit, not hidden.
+(read) and `reanalyze_image` (write) expose the same path. Re-analysis APPENDS a revision and leaves
+the prior analysis recoverable — see §22.
 
 **Provider credential integrity.** Every persisted provider key (`open_router_api_key`,
 `anthropic_api_key`, `gemini_api_key`, `openai_api_key`, `deepseek_api_key`) round-trips
@@ -772,10 +772,63 @@ per asset (no revision history) — stated as a limit, not hidden.
 yields a LOCAL `CREDENTIAL_DECRYPT_FAILED` (never a network key). Production Gemini is classified
 **STORED BUT INVALID / REJECTED**; its bad-value origin is **UNKNOWN** from the repository.
 
-**RC.** Standalone `7CB25820…`, installer `1C82975D…`, installed `1CD3A7BD…`; installed differs
-from standalone only by the bundle marker. Native smoke PASSED; isolation 18/18; graceful quit
-10/10. Full record: [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md) §Gates.
+**RC (superseded).** An earlier v3.79.21 build: standalone `7CB25820…`, installer `1C82975D…`,
+installed `1CD3A7BD…`. Superseded by the fresh RC in §22 because runtime changed. Full record:
+[`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md).
 
-**Open blocker.** The adaptive drawing overview + high-resolution tile strategy (so a vision model
-can read annotations the 1600 px derivative blurs) is designed but NOT implemented; live
-provider acceptance was not run (no isolated operator key). These block RC certification.
+---
+
+## 22. Adaptive drawing pipeline and vision analysis history (v3.79.21, Blockers 1–2)
+
+The single 1600 px presentation derivative blurs small annotation text, dimensions and callouts on a
+large construction drawing. The vision path is now adaptive and deterministic, and an analysis is
+durable history rather than a single mutable row.
+
+**Adaptive pipeline** (`src-tauri/src/vision_pipeline.rs`): ORIGINAL → OVERVIEW → HIGH-RESOLUTION
+TILES → COMBINED RESULT → TRACEABLE SOURCE REFERENCES.
+
+- **Classification is deterministic, never a model call.** Long edge ≤ **2000** → `overview_only`
+  (nothing to gain). Name tokens → `document` (scan/skjal/blað/page/…) or `drawing`
+  (teikn/plan/drawing/section/detail/…). A large **lossless** source (png/gif/bmp/webp/tiff) →
+  `drawing` (site photos are JPEG; plans and exports are lossless). Otherwise `photograph`. A
+  photograph is analysed as one whole image, exactly as before.
+- **Overview** is the existing bounded presentation contract: 1600 px long edge (1024 fallback),
+  ≤ 8 MiB, never upscaled, EXIF orientation applied.
+- **Tiles** are native-resolution crops: grid `ceil(long / 1536)` clamped to **4×4 = 16 max**, with
+  **64 px** overlap on interior edges (clamped to ¼ cell). The union covers every source pixel. Each
+  tile records `(index, x, y, width, height, cols, rows, sourceWidth, sourceHeight, encodedWidth,
+  encodedHeight)` back into the original. A pathological tile over 8 MiB is downscaled once, then
+  refused honestly. The ingest adaptive payload is bounded at 20 MB base64 and records
+  `regionsTruncatedBySize` rather than dropping regions silently.
+- **Combined analysis.** Ingest sends the overview and every region in ONE labelled multi-image call
+  (new `call_gemini_vision_multi` / `call_openrouter_vision_multi`); the model combines whole-source
+  context with region detail into one interpretation. Local fallback analyses the overview and up to
+  four regions and combines them in the application, tagging region-only observations `[region N]`
+  and de-duplicating. Region provenance is persisted on `asset_vision.details_json.analysisRegions`.
+  Chat/native vision attaches the overview then the regions (same `sourceId`) and labels them.
+- **Provenance.** The original file is canonical; every derivative is a view of it. `width`/`height`
+  are the stored (header) dimensions; `analysisWidth`/`analysisHeight` are the oriented grid the
+  tile coordinates live in.
+
+**Vision analysis history (Blocker 2).** Schema **v42** adds `asset_vision_revisions` (append-only,
+one row per analysis, `UNIQUE(asset_id, revision_seq)`) and `asset_vision.latest_revision_id` (the
+CURRENT analysis). `store_vision_results` appends a revision then updates the current row, so a
+re-analysis can never destroy the prior interpretation. `vision_analysis_history(asset_id,
+project_id?)` returns every revision ordered newest-first with `isCurrent` on exactly the current
+one, enforcing project isolation. A pre-v42 `asset_vision` row is backfilled as revision 1
+(`avr-legacy-<asset_id>`) so its meaning stays recoverable. An artifact's visual manifest now pins
+`analysisRevisionId` beside `contentSha256`, so a published Work Product keeps its historical
+analysis meaning across a later re-analysis. Backup coverage is derived from `sqlite_master`, so the
+new table is dumped/restored automatically.
+
+**Guard tests.** `vision_pipeline::tests` (classification, bounded covering tile plan, the synthetic
+drawing red-first: overview blurs / native tile byte-identical / boundary annotation fully inside a
+tile via overlap / a photo is not tiled and never upscaled); `vision_revision_tests` (append +
+preserve + current); `vision_reanalysis_tests` (history list, current flag, project isolation);
+`database::migration_versioning_tests::v42_backfills_a_legacy_analysis_as_revision_one`;
+`visionDrawingTiles37921.test.ts` and `visionRevisionTraceability37921.test.ts` (renderer);
+`.e2e-tauri/vision-pipeline-native.mjs` (native, 16/16).
+
+**Remaining blocker.** Live provider acceptance (addendum A10) requires an operator-supplied
+isolated Gemini credential; it was not run, so no live Gemini chat/vision result exists. This blocks
+RC certification. Detail: [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md).
