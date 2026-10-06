@@ -756,57 +756,48 @@ pub fn finance_row_update(id: String, data: serde_json::Value) -> Result<Finance
     );
 
     let params_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
-    conn.execute(&query, params_refs.as_slice())
+    let affected = conn
+        .execute(&query, params_refs.as_slice())
         .map_err(|e| e.to_string())?;
-    println!("[Finance] UPDATE EXECUTED SUCCESS");
 
-    // Return response directly - don't call finance_row_get as it causes deadlock (mutex already held)
-    // Frontend will refresh via loadData() anyway
-    Ok(FinanceRow {
-        id: id.clone(),
-        project_id: String::new(), // Will be refreshed by frontend
-        code: data
-            .get("code")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string()),
-        name: data
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string(),
-        division: data
-            .get("division")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string()),
-        phase: data
-            .get("phase")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string()),
-        sort_order: data.get("sortOrder").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
-        budget_hours: data
-            .get("budgetHours")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0),
-        actual_hours: data
-            .get("actualHours")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0),
-        progress_percent: data
-            .get("progressPercent")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0),
-        owner_user_id: data
-            .get("ownerUserId")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string()),
-        target_date: data.get("targetDate").and_then(|v| v.as_i64()),
-        notes: data
-            .get("notes")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string()),
-        created_at: now,
-        updated_at: now,
-    })
+    // 0 rows affected != success — the same rule every delete and `task_update`
+    // already enforce. A fabricated/nonexistent id used to leave the row
+    // untouched while the executor still reported "Finance row updated."
+    if affected == 0 {
+        return Err(format!("Finance row {} not found", id));
+    }
+
+    // Read the STORED row back with the SAME connection: `finance_row_get` would
+    // deadlock on the non-reentrant connection guard, and returning the request
+    // payload (as this used to) fabricated a row for a write that may not have
+    // matched. The caller is handed what is actually on disk.
+    conn.query_row(
+        "SELECT id, project_id, code, name, division, phase, sort_order,
+                budget_hours, actual_hours, progress_percent, owner_user_id,
+                target_date, notes, created_at, updated_at
+         FROM project_finance_rows WHERE id = ?1",
+        params![id],
+        |row| {
+            Ok(FinanceRow {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                code: row.get(2)?,
+                name: row.get(3)?,
+                division: row.get(4)?,
+                phase: row.get(5)?,
+                sort_order: row.get(6)?,
+                budget_hours: row.get(7)?,
+                actual_hours: row.get(8)?,
+                progress_percent: row.get(9)?,
+                owner_user_id: row.get(10)?,
+                target_date: row.get(11)?,
+                notes: row.get(12)?,
+                created_at: row.get(13)?,
+                updated_at: row.get(14)?,
+            })
+        },
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[command]
@@ -2188,3 +2179,72 @@ pub fn performance_metric_health_check() -> Result<serde_json::Value, String> {
         "timestamp": chrono::Utc::now().timestamp_millis()
     }))
 }
+
+#[cfg(test)]
+mod finance_row_update_tests {
+    //! v3.79.20 MEDIUM-1 — `finance_row_update` used to discard its affected-row
+    //! count and fabricate a `FinanceRow` from the REQUEST payload, so a
+    //! nonexistent/fabricated id reported success while nothing was written.
+    //! These drive the real command against a real on-disk SQLite.
+    use super::*;
+    use crate::database;
+
+    fn init_test_db(name: &str) -> String {
+        let path_buf =
+            std::env::temp_dir().join(format!("gn_finance_update_{}_{}.db", name, std::process::id()));
+        let path = path_buf.to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+        database::init_database(&path).expect("init db");
+        // `project_finance_rows.project_id` is a real foreign key.
+        let guard = database::get_connection();
+        let conn = guard.as_ref().unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at) VALUES ('proj-1','Test','active',0,0)",
+            [],
+        )
+        .unwrap();
+        drop(guard);
+        path
+    }
+
+    #[test]
+    fn update_affects_a_real_row_and_reads_it_back() {
+        let _path = init_test_db("real");
+        let created = finance_row_create(serde_json::json!({
+            "projectId": "proj-1",
+            "name": "Honnun",
+            "budgetHours": 100.0,
+            "actualHours": 10.0
+        }))
+        .expect("create");
+
+        let updated = finance_row_update(
+            created.id.clone(),
+            serde_json::json!({ "name": "Honnun 2", "budgetHours": 42.0 }),
+        )
+        .expect("update");
+
+        assert_eq!(updated.id, created.id);
+        assert_eq!(updated.project_id, "proj-1");
+        assert_eq!(updated.name, "Honnun 2");
+        assert_eq!(updated.budget_hours, 42.0);
+        // The STORED row comes back, not the request payload: `actualHours` was
+        // not in the update and must survive.
+        assert_eq!(updated.actual_hours, 10.0);
+    }
+
+    #[test]
+    fn update_of_a_fabricated_id_is_an_error_not_a_success() {
+        let _path = init_test_db("ghost");
+        let result = finance_row_update(
+            "00000000-0000-4000-8000-000000000000".to_string(),
+            serde_json::json!({ "name": "Ghost" }),
+        );
+        assert!(
+            result.is_err(),
+            "0 rows affected must be an error, not a fabricated success"
+        );
+        assert!(result.unwrap_err().contains("not found"));
+    }
+}
+
