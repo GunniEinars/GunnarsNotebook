@@ -373,18 +373,66 @@ marker. FileVersion / ProductVersion = `3.79.21`.
 - **vision pipeline + history** (`.e2e-tauri/vision-pipeline-native.mjs`) → **16/16** (drawing
   classification, overview + covering regions with coordinates, durable analysis history with the
   current revision flagged and the prior preserved, re-analysis reusing the original).
+- **atlas-e2e** (`.e2e-tauri/atlas-e2e.mjs`) → **28 scenarios / 255 assertions / 0 failures**
+  (was 15 failures; see the triage below).
+- **live drawing / re-analysis** (`.e2e-tauri/atlas-acceptance-vision-drawing-live.mjs`, REAL
+  Gemini) → **13/13**: initial job completed, a real analysis revision created, attributed to
+  `provider=gemini` / `model=gemini-3.1-flash-lite`, re-analysis completed with the prior revision
+  preserved unchanged, a new current revision created with the same attribution, source asset
+  unchanged.
+- **live site photo / notebook image** (`.e2e-tauri/atlas-acceptance-vision-image-type.mjs`) →
+  **26/26** (source 4000×3000 photograph discovered, bounded presentation, ONE native image
+  attached, real visual reading, one canonical Artifact grounded in the photograph, revisions
+  appended, `data-verified`).
+- **controlled cloud → local chat image fallback**
+  (`.e2e-tauri/atlas-acceptance-chat-image-fallback.mjs`) → **8/8**: an isolated INVALID Gemini
+  credential is written into a COPY of the real database; a synthetic image is attached through the
+  REAL global chat file input; the cloud attempt is made and fails; the failure is classified; the
+  LOCAL `qwen3-vl` reads the image instead; a VISIBLE warning names the attempted provider
+  (`gemini`); the cloud health chip reads `Cloud AI: Not responding — check model/key (gemini)`,
+  never `Responding (gemini)`.
+- **test-provider credential integrity**
+  (`.e2e-tauri/atlas-acceptance-test-provider-integrity.mjs`) → **5/5**: with
+  `GUNNARS_TEST_PROVIDER_KEY` provably ACTIVE, every persisted credential ciphertext
+  (`open_router_api_key`, `gemini_api_key`, `anthropic_api_key`, `openai_api_key`,
+  `deepseek_api_key`) is byte-identical before/after, the override key plaintext is absent from the
+  database bytes, and the PRODUCTION database file is unchanged.
 
-### Blockers to RC certification (honest)
+### atlas-e2e — the 15 failures triaged to zero (harness/test only)
 
-- **Live provider acceptance (addendum A10, Parts 15/16 / §3E–3L)** was not performed: no
-  operator-supplied isolated provider credential was available in this environment, so no live
-  Gemini chat or vision result exists. The test-provider override and routing paths are
-  unit/Rust/native-proven, not live-proven.
-- **`atlas-e2e.mjs` reports 15 assertion failures** in skill/mission/approval scenarios
-  (Parts 16, 16c, 19, 21, 22, 23). These are **not** in the v3.79.20-certified native gate set
-  (smoke, operator acceptance, isolation, graceful quit) and are **not caused by Blockers 1–2**
-  (the vision patch touches no skill/mission/approval code). Part of the cause is the v3.79.21
-  compact-tool-results UI change, which moved `run_skill` output out of the assistant bubble the
-  harness reads; the mission scenarios need separate investigation. Recorded, not hidden.
+All 15 were harness/test defects; **no product defect** was found and no runtime source changed
+(`git diff 9019cd3 HEAD -- src-tauri/src src/renderer/lib src/renderer/components` is empty).
+
+| Group | Count | Classification | Cause |
+|---|---|---|---|
+| Parts 16 / 16c | 7 | HARNESS STALE | v3.79.20's compact tool results collapse a read-only `run_skill` result into `ToolCallSummary`; the harness read only the assistant body. It now reads the WHOLE rendered turn (expanding the summary). The Skill's single retry is now scripted so the incomplete case fails for the coverage gap, not an empty queue. |
+| Parts 19 / 21 / 22 / 23 | 8 | TEST DATA / PRECONDITION | The user message must NAME the status the model writes. A bare statement ("RFI-777 er enn í vinnslu"; "AF-102 hefur verið gefin út" while the model writes `delivered`) carries no authority for `status`, so the app's own `dropModelInferredFields` guard correctly drops the model-invented value and the write is a no-op. The messages now name the state ("í drög" / "afhent"); product behaviour is unchanged. |
+| Readiness (affects 18/19 in isolation) | — | HARNESS STALE | The autonomous agent owns the semantic-event triggers and initializes ~12 s after mount; an isolated `GNN_E2E_ONLY` run could mutate before the listener existed. The suite now waits for the app's own "Semantic event triggers started" line. |
+
+Commits: `fa35ee6` (atlas-e2e + image-type actual-provider assertion + the drawing lifecycle wait)
+and `ed0ae6d` (the two new chat-image harnesses + the test-provider integrity harness). Both are
+harness/test-only.
+
+### Blockers to RC certification (honest, current)
+
+1. **26/26 actual provider** — the canonical evidence proves the vision turn was answered by
+   Gemini Direct, not OpenRouter or local:
+   `ai_model_performance` recorded `provider=gemini`, `model_name=gemini-3.1-flash-lite`,
+   `request_type=stream_chat`, and `[GeminiService] Streaming request to model:
+   gemini-3.1-flash-lite` is present (the `[AgentController] … provider=openrouter` line names the
+   configured provider, not the transport). The harness now ASSERTS this from
+   `ai_model_performance` (`model_name` / `provider` / `request_type`) instead of reading the
+   configured `cloudProvider`. **A re-run of the strengthened 26/26 harness is required to emit the
+   new assertions.**
+2. **Live pasted/attached chat image and live ordinary Gemini chat (Parts 2/4)** were **not
+   performed**: no operator-supplied isolated provider credential was available in this
+   environment. The purpose-built harness
+   (`.e2e-tauri/atlas-acceptance-chat-image-live.mjs`, which also covers the ordinary text turn)
+   is written and validated end-to-end against a bogus key (the provider checks fail exactly as
+   they should); the operator runs it with the real key.
+3. **The production Gemini credential is INVALID** (§A/§I): the stored ciphertext decrypts cleanly
+   but Google rejects the plaintext. Operator action: re-enter a valid key. This does not affect
+   the isolated test-provider runs.
+
 
 See the final report for the current verdict.
