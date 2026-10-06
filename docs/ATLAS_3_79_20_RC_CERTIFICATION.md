@@ -2,7 +2,7 @@
 
 Branch: `fix/v3.79.20-operator-reliability`
 Certified by: DeepSeek (builder / certifier for this pass), 2026-10-06
-Status: **RC CERTIFICATION INCOMPLETE - DO NOT RELEASE**
+Status: **RC CERTIFICATION INCOMPLETE - LIVE GEMINI WORK PRODUCT GATE RE-RUN PENDING**
 
 > This is a release-engineering record. It does not implement or change runtime
 > behaviour. Historical v3.79.19 documents are unchanged and are not rewritten
@@ -25,6 +25,18 @@ only in the production SQLite database, encrypted).
 
 Per the release brief Part 7B, an unavailable credential means the gate is not
 run, the tag is not created, and the final review is not requested.
+
+A resumed attempt on 2026-10-06 (DeepSeek continuation) re-confirmed this and is
+recorded in section 7.1: still no `GUNNARS_LIVE_PROVIDER_*` variables, no
+isolated credential anywhere in the workspace, and the production credential
+remains both prohibited by the brief and previously rejected by the provider.
+
+A THIRD live attempt (2026-10-06) DID receive an isolated Gemini credential,
+reached a real `gemini-3.1-flash-lite` response, and FAILED before the formal
+quality boundary on a localized artifact type. That failure, its root cause and
+the provider-independent fix are recorded in section 7.2. A corrected RC was
+built (section 2.1) and the mandatory live gate must be RE-RUN before release
+(section 13). This is the reason the status is not yet complete.
 
 ---
 
@@ -64,6 +76,21 @@ Built with `build.ps1` (Tauri, `x86_64-pc-windows-gnu`), 2026-10-06 08:21:57.
 | Installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.20_x64-setup.exe` | 9,250,876 | `244882F1506E461AB1995C6C5074224E2A9E36B95D1574408C2B5B2D95C49C5C` | 3.79.20 / 3.79.20 |
 
 Neither hash matches the retired pre-RC pair.
+
+### 2.1 Corrected RC (2026-10-06, after the live-compatibility fix)
+
+The live Work Product gate reached a real Gemini response and exposed a
+localized-artifact-type defect (section 7.2). The runtime source changed, so the
+section 2 pair is **SUPERSEDED for release** and a fresh build was produced from
+the same version `3.79.20` with `build.ps1`.
+
+| Artifact | Path | Size | SHA-256 | FileVersion |
+|---|---|---|---|---|
+| Binary | `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe` | 27,235,863 | `3C2B349AE680E0C2006B50B6254F32ADEC7DEBA108038A34F7C95013EFF6D9BC` | 3.79.20 |
+| Installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.20_x64-setup.exe` | 9,250,270 | `8DC2DA8BA3D3B8140859323467743F9F036B047768793448BA561D2AEF1E688A` | 3.79.20 |
+
+Neither hash equals the superseded section 2 pair, so the corrected artifacts
+cannot be confused with the pre-fix ones.
 
 ---
 
@@ -183,6 +210,97 @@ mutation/tool calling and claim honesty were exercised deterministically
 exercised for the same 401/403 reason. The cloud SEAM itself (cloud vs local
 routing authority) passed `cloud-seam-regression.mjs`.
 
+### 7.1 Second live attempt (2026-10-06) - STILL BLOCKED
+
+Resumed specifically for the mandatory live-provider Work Product acceptance.
+The brief's supported isolated-credential contract is
+`GUNNARS_LIVE_PROVIDER_ACCEPTANCE=1` / `GUNNARS_LIVE_PROVIDER_KEY` /
+`GUNNARS_LIVE_PROVIDER_MODEL` (with optional `GUNNARS_LIVE_PROVIDER_PROVIDER` /
+`GUNNARS_LIVE_PROVIDER_BASE`), consumed by the live Work Product arm `24b` of
+`atlas-operator-acceptance.mjs` (lines 428-482).
+
+Environment findings (read-only; no secret value was read, stored or printed):
+
+- none of the `GUNNARS_LIVE_PROVIDER_*` variables is set (113 env vars total);
+- `.env.local` is present and 0 bytes;
+- a full workspace scan found no key material (no `AIza...`, `sk-or-v1-...`,
+  `sk-...` shapes) and no recently created credential file;
+- the only credential-bearing variable is the retired, unrelated
+  `ZEROCLAW_API_KEY`.
+
+The production SQLite credential is prohibited by this brief ("do not copy
+encrypted production secrets from the app database") and was already rejected
+(401/403) by the provider in section 7. With no isolated credential supplied
+there is nothing to authenticate with: the Part 2 provider preflight cannot run
+and the Work Product case cannot execute.
+
+Result: **LIVE PROVIDER CERTIFICATION BLOCKED - no isolated credential supplied.**
+Nothing was generated, nothing was published, no tag, no runtime change, no
+production write. This is an operator/infrastructure condition, not an
+implementation defect: supply a valid isolated credential via
+`GUNNARS_LIVE_PROVIDER_ACCEPTANCE=1`, `GUNNARS_LIVE_PROVIDER_KEY`,
+`GUNNARS_LIVE_PROVIDER_MODEL=gemini-3.1-flash-lite` (and
+`GUNNARS_LIVE_PROVIDER_PROVIDER=gemini` for Gemini Direct) and re-run the live
+gate. `atlas-acceptance-artifacts.mjs` remains the repository-equivalent Work
+Product harness, but it reads the production DB credential path and is therefore
+not usable under the Part 1 prohibition.
+
+### 7.2 Third live attempt (2026-10-06) - REAL GEMINI REACHED, FAILED BEFORE THE QUALITY GATE (now fixed)
+
+An isolated Gemini credential WAS supplied to arm 24b through the supported
+`GUNNARS_LIVE_PROVIDER_*` contract. This attempt is materially different from
+sections 7 and 7.1: the credential was **accepted** and a real Gemini response
+was used.
+
+Observed (honest record; the failed attempt is NOT relabelled):
+
+| Step | Result |
+|---|---|
+| Live provider preflight | **PASS** - gemini reachable |
+| Effective provider / model | `gemini` / `gemini-3.1-flash-lite` |
+| Fake model server calls during the live turn | **0** |
+| Model tool call | `create_artifact` |
+| `artifactType` the model wrote | `"framkvæmdaáætlun"` (an Icelandic display label) |
+| Application response | `"framkvæmdaáætlun" is not an artifact type. Valid values: … Nothing was changed.` |
+| Publications | 0 |
+| Quality-gate refusal | none - the flow stopped BEFORE the gate |
+
+The application failed SAFE (nothing created, nothing published, no register
+touched), but the requirement is stronger: the real Work Product flow must reach
+the formal quality boundary. Result: **INCONCLUSIVE / FAIL - release remained
+blocked.**
+
+**Root cause (reproduced, not guessed).** The request ends "… og gefðu það út."
+(publish it), so `routeCapability` sends the turn to `publish_artifact`;
+`agentController` threads `turnArtifactType` only for a `create_artifact`
+target, so the executor had NO app-decided type to fall back on. The Gemini
+function declaration DOES carry the canonical enum - `create_artifact`'s
+`artifactType.enum` is `["execution_plan", …, "freeform_professional"]` and
+`toGeminiFunctionDeclarations` passes it verbatim, proven by
+`artifactTypeCanonicalization37920.test.ts` - but a JSON-schema enum is ADVICE
+to the model, not an enforced constraint, and the tool DESCRIPTION names the
+Icelandic label ("an execution plan (framkvæmdaáætlun)"). The model used the
+label, and `resolveArtifactType` had no entry for the application's own display
+labels.
+
+**Fix (runtime source; provider-independent).** `lib/artifacts/blocks.ts`
+gained a bounded `LOCALIZED_TYPE_ALIASES` table mapping the application's OWN
+Icelandic display labels (`TYPE_LABELS_IS`: Framkvæmdaáætlun, Fundarboð /
+dagskrá, Fundargerð, Verkefnalýsing, Áhættugreining, Samantekt ákvarðana,
+Gátlisti, Vikuskýrsla, Yfirferð fyrirspurna, Skjal) to the canonical machine
+values, plus the genitive spelling `framkvæmdaráætlun` used by the live request.
+`resolveArtifactType` consults it AFTER the canonical names and BEFORE the
+freeform aliases. The canonical enum is unchanged; an unknown value is still
+refused. This is the ONE shared boundary - every provider reaches it, with no
+Gemini-specific special case.
+
+**Regression (RED first).** `artifactTypeCanonicalization37920.test.ts` replays
+the live case through the REAL executor and proves the document is stored as
+`execution_plan`; before the fix 5 of its 12 cases failed, including the exact
+`"framkvæmdaáætlun" is not an artifact type` refusal. It also asserts the label
+table cannot drift from `TYPE_LABELS_IS` and that the Gemini declaration carries
+the canonical enum.
+
 ---
 
 ## 8. Backup / restore certification
@@ -241,6 +359,16 @@ attaches to a WAL-mode database (including a read-only inspection). The
 `.db` and `-wal` are byte-identical, which proves no transaction was committed
 to production. File count 746 -> 746.
 
+Post-certification note (2026-10-06): a brief launch of the INSTALLED
+`v3.79.19` production app (app.log `08:49:56`, exit `08:50:10`, i.e. BEFORE this
+resumed session and NOT using the RC binary) regenerated the transient
+`database/gunnars.db-shm`, `database/gunnars.db-wal` and
+`%LOCALAPPDATA%\com.gunnar.notebook\EBWebView`. The durable `gunnars.db` hash is
+unchanged from the baseline above (`2D85888D...85A5E1`, mtime 2026-10-04), so no
+production transaction was committed; only SQLite WAL/shm and the WebView cache
+changed. This was neither caused by the certification nor by the RC binary, and
+it does not affect the deterministic gates.
+
 Production DB is schema v41 with 2 projects
 (`lifecycle`: 1 active, 1 frozen), 94 tasks, 36 RFIs.
 
@@ -265,6 +393,15 @@ Production DB is schema v41 with 2 projects
   cannot run - the configured cloud credential is rejected (401/403) and no
   isolated credential is available. Per release rules, no v3.79.20 tag is
   permitted until this gate passes.
+- **B1.1 (partially cleared, 2026-10-06):** a third attempt received an isolated
+  Gemini credential and DID reach a real `gemini-3.1-flash-lite` response
+  (section 7.2), proving the credential and routing. It failed before the quality
+  gate on a localized artifact type; the runtime fix is committed and a corrected
+  RC built (section 2.1). **The mandatory live gate must be RE-RUN against the
+  corrected binary** and must report `PUBLISHED` or `QUALITY_REFUSED` before the
+  blocker is fully cleared. It was not re-run in the certification environment
+  because the isolated credential exists only in the operator's own PowerShell
+  session (section 13).
 
 ---
 
@@ -274,3 +411,59 @@ Production DB is schema v41 with 2 projects
 - No `v3.79.20` tag exists.
 - The failed live-artifacts run remains recorded as FAILED; nothing was
   relabelled.
+
+---
+
+## 13. Live-compatibility fix - corrected RC gates (2026-10-06)
+
+Runtime source changed (`src/renderer/lib/artifacts/blocks.ts`), so the section 2
+RC is superseded and a fresh build was produced (section 2.1).
+
+| Gate | Result |
+|---|---|
+| Targeted artifact-type canonicalization (`artifactTypeCanonicalization37920`) | **12/12 passed** (5 failed before the fix - the exact live refusal among them) |
+| Gemini function-declaration enum (`artifactTypeCanonicalization37920`) | **PASS** - `create_artifact.artifactType.enum` equals `ARTIFACT_TYPES` |
+| Full unit suite (`vitest run`) | **5,824 passed / 8 skipped / 0 failed** (350 files passed, 2 skipped) |
+| `npx tsc --noEmit` | **0 errors** |
+| ESLint (`eslint . --ext .ts,.tsx`) | **0 errors** (standing `no-explicit-any` warnings only) |
+| Renderer build (`vite build`) | **PASS** |
+| Native smoke (`smoke.mjs`, corrected binary) | **PASS** |
+| Operator acceptance (`atlas-operator-acceptance.mjs`, corrected binary) | **46/46 deterministic PASS**, 1 skipped (the live arm, no credential in this shell) |
+| Rust suite | **NOT RUN** - no Rust source changed |
+| Production DB (`gunnars.db`) | **UNTOUCHED** - SHA-256 `2D85888D…85A5E1`, byte-identical to the §9 baseline |
+| **MANDATORY live Gemini Work Product gate** | **NOT RUN in this environment** - the isolated credential is held only in the operator's PowerShell process |
+
+### Re-run the mandatory live gate (same PowerShell window that holds the credential)
+
+The credential is never printed. In the operator's own session, with the
+`GUNNARS_LIVE_PROVIDER_*` variables already set:
+
+```powershell
+node .e2e-tauri/atlas-operator-acceptance.mjs
+```
+
+Expected certification output:
+
+- `LIVE PROVIDER PREFLIGHT: PASS — gemini`
+- `FAKE SERVER USED DURING LIVE TURN: NO` (the harness prints `fakeCalls=0`)
+- `LIVE WORK PRODUCT:` either
+  - `PASS — real gemini response used (published)` (≥ 1 publication), or
+  - `PASS — real gemini response used (quality_refused)` (the formal quality gate
+    refused with zero publications).
+
+NOT acceptable: an invalid tool enum before candidate creation, a local/fake
+fallback, a bare `Nothing was changed.`, or a provider error.
+
+The corrected binary is already built; the harness boots
+`src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe` (the
+section 2.1 hash) against a COPY of the real database in an isolated data root
+and an isolated WebView2 profile.
+
+### Production-profile note
+
+The operator harness sets `WEBVIEW2_USER_DATA_FOLDER` under its isolated data
+root, so the live gate (and the whole operator run) does not touch the
+production WebView2 profile. The native smoke harness reuses the shared profile
+by design (it only exercises the app's own IPC/DOM); it does not write
+`gunnars-ai-settings` or any application setting, and the durable production
+database is byte-identical (above).

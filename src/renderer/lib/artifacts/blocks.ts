@@ -206,16 +206,66 @@ const FREEFORM_FAMILY_HEADS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The application's OWN Icelandic display labels for the canonical types —
+ * `TYPE_LABELS_IS` in `renderModel.ts`, the strings the workspace, the type
+ * picker and the published DOCX all render. These are EXACT, application-owned
+ * names for the types, not speculative synonyms.
+ *
+ * Reported live (2026-10-06, v3.79.20, Gemini Direct `gemini-3.1-flash-lite`):
+ * the mandatory Work Product turn "Búðu til framkvæmdaáætlun … og gefðu það
+ * út." routes to `publish_artifact` (the "gefðu það út" clause), so
+ * `agentController` threads NO `turnArtifactType`. The model then created the
+ * document with the label it saw in the tool description —
+ * `"artifactType":"framkvæmdaáætlun"` — and the executor refused it before the
+ * formal quality gate. The model may use the application's own label; the
+ * application canonicalizes it. This is the ONE provider-independent boundary
+ * (`Gemini`, OpenRouter, local and future providers all reach it), and an
+ * unrecognised value is still refused. `artifactTypeCanonicalization37920`
+ * fails if this table drifts from `TYPE_LABELS_IS`.
+ */
+const LOCALIZED_TYPE_ALIASES: ReadonlyMap<string, ArtifactTypeId> = new Map([
+  ['framkvæmdaáætlun', 'execution_plan'],
+  // The genitive form ("framkvæmdar-áætlun") the operator acceptance request
+  // uses — the same document, one inflection away from the label above.
+  ['framkvæmdaráætlun', 'execution_plan'],
+  // 'Fundarboð / dagskrá' — every spelling the label itself carries.
+  ['fundarboð dagskrá', 'meeting_agenda'],
+  ['fundarboð', 'meeting_agenda'],
+  ['dagskrá', 'meeting_agenda'],
+  ['fundargerð', 'meeting_minutes'],
+  ['verkefnalýsing', 'project_brief'],
+  ['áhættugreining', 'risk_review'],
+  ['samantekt ákvarðana', 'decision_summary'],
+  ['gátlisti', 'checklist'],
+  ['vikuskýrsla', 'weekly_report'],
+  ['yfirferð fyrirspurna', 'rfi_review'],
+  ['skjal', 'freeform_professional'],
+]);
+
+/** Lowercase, letters/digits only, separators collapsed — the key a display
+ * label is matched on. Unicode-aware, so á/æ/ö/ð survive (`\b` cannot see them). */
+function localizedTypeKey(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+/**
  * The canonical type a model-written value means, or `null` when nothing
  * recognises it (the caller refuses, with the vocabulary, exactly as before).
  * The canonical names themselves and their case/spacing variants always resolve
- * first; the alias table and the token scan are the fallback.
+ * first; the localized display labels, the alias table and the token scan are
+ * the fallback.
  */
 export function resolveArtifactType(value: unknown): ArtifactTypeId | null {
   const raw = String(value ?? '').trim();
   if (!raw) return null;
   const direct = raw.toLowerCase().replace(/[\s-]+/g, '_');
   if ((ARTIFACT_TYPES as readonly string[]).includes(direct)) return direct as ArtifactTypeId;
+  // The application's own display labels, canonicalized before anything else.
+  const localized = LOCALIZED_TYPE_ALIASES.get(localizedTypeKey(raw));
+  if (localized) return localized;
   if (FREEFORM_ALIASES.has(direct)) return 'freeform_professional';
   const tokens = direct.split('_');
   // A structured-type word with only a GENERIC document word ("risk report")

@@ -26,6 +26,8 @@ import os from 'node:os';
 import { openTauriSession, sleep } from './lib/tauri-session.mjs';
 import { listProcessesByName, waitFor } from './lib/process-lifecycle.mjs';
 import { operator } from './lib/operator-client.mjs';
+import { readProviderState } from './lib/provider-preflight.mjs';
+import { evaluateLiveCertification, preflightLiveProvider } from './lib/live-certification.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
@@ -39,8 +41,8 @@ const OPERATOR_TOKEN = 'op-acceptance-secret';
 
 const results = [];
 const caseReport = [];
-function check(name, ok, detail = '', report = null) {
-  results.push({ name, ok: Boolean(ok), detail });
+function check(name, ok, detail = '', report = null, group = 'deterministic') {
+  results.push({ name, ok: Boolean(ok), detail, group });
   if (report) caseReport.push({ name, ...report, result: ok ? 'PASS' : 'FAIL' });
   console.log(`${ok ? '  PASS' : '  FAIL'}  ${name}${detail ? ` - ${detail}` : ''}`);
 }
@@ -105,6 +107,85 @@ async function applyLocalProvider(driver) {
   }, 60000, 'remount after local provider switch');
 }
 
+async function waitForMount(driver) {
+  await driver.wait(async () => {
+    try { return await driver.executeScript("const r=document.getElementById('root'); return !!r && r.innerText.trim().length>0;"); }
+    catch { return false; }
+  }, 60000, 'UI did not remount');
+}
+
+/**
+ * Configure the isolated app instance for a REAL cloud provider using the SAME
+ * supported settings path the shipping app uses:
+ *   - `settings_update` writes the provider selection AND the credential into
+ *     the encrypted DB columns the provider adapter actually reads;
+ *   - the Zustand persist store (`gunnars-ai-settings`) selects the adapter;
+ *   - a reload hydrates both (`initCloudServicesFromDB`).
+ *
+ * THE 2026-10-06 DEFECT: the previous arm selected `cloudProvider='gemini'` but
+ * wrote the credential to `customEndpointApiKey` — the OpenAI-compatible field,
+ * which Gemini never reads (`geminiService` is hydrated only from the encrypted
+ * `gemini_api_key` column). Gemini was therefore never configured,
+ * `routeTurn` fell back to local for `aiProvider='openrouter'` with
+ * `cloudConfigured=false`, and the turn streamed to the fake model server.
+ */
+async function switchToLiveProvider(driver, { provider, key, model, base }) {
+  let data;
+  if (provider === 'gemini') {
+    data = { aiProvider: 'openrouter', cloudProvider: 'gemini', geminiModel: model, geminiApiKey: key };
+  } else if (provider === 'openai-compatible') {
+    data = { aiProvider: 'openrouter', cloudProvider: 'openai-compatible', openaiApiKey: key };
+  } else if (provider === 'openrouter') {
+    data = { aiProvider: 'openrouter', cloudProvider: 'openrouter', openRouterApiKey: key, openRouterModel: model };
+  } else if (provider === 'deepseek') {
+    data = { aiProvider: 'openrouter', cloudProvider: 'deepseek', deepseekApiKey: key, deepseekModel: model };
+  } else {
+    throw new Error(`unsupported live provider ${JSON.stringify(provider)}`);
+  }
+  await invoke(driver, 'settings_update', { data });
+  await driver.executeScript(`
+    const raw = localStorage.getItem('gunnars-ai-settings');
+    const parsed = raw ? JSON.parse(raw) : { state: {}, version: 32 };
+    parsed.state.aiProvider = 'openrouter';
+    parsed.state.cloudProvider = ${JSON.stringify(provider)};
+    ${provider === 'openai-compatible'
+      ? `parsed.state.customEndpointUrl = ${JSON.stringify(base || '')}; parsed.state.customEndpointModel = ${JSON.stringify(model)};`
+      : ''}
+    parsed.state.autonomousAgentEnabled = false;
+    parsed.state.inboxWatchEnabled = false;
+    parsed.state.calendarWatchEnabled = false;
+    localStorage.setItem('gunnars-ai-settings', JSON.stringify(parsed));
+  `);
+  await driver.navigate().refresh();
+  await waitForMount(driver);
+  // Let the renderer bridge re-register before an operator turn is sent.
+  await sleep(1000);
+}
+
+/**
+ * Restore the deterministic local/fake provider after the live arm, so every
+ * case AFTER 24b (the 25A–25I authority series, 20b, 18, 21) runs against the
+ * scripted fake model exactly as in a credential-free run. Without this, a
+ * genuinely-configured live arm would send those deterministic turns to the
+ * real provider.
+ */
+async function restoreDeterministicProvider(driver) {
+  await invoke(driver, 'settings_update', { data: { aiProvider: 'ollama', cloudProvider: 'openrouter', autonomousAgentEnabled: false, inboxWatchEnabled: false, calendarWatchEnabled: false } });
+  await driver.executeScript(`
+    const raw = localStorage.getItem('gunnars-ai-settings');
+    const parsed = raw ? JSON.parse(raw) : { state: {}, version: 32 };
+    parsed.state.aiProvider = 'ollama';
+    parsed.state.cloudProvider = 'openrouter';
+    parsed.state.autonomousAgentEnabled = false;
+    parsed.state.inboxWatchEnabled = false;
+    parsed.state.calendarWatchEnabled = false;
+    localStorage.setItem('gunnars-ai-settings', JSON.stringify(parsed));
+  `);
+  await driver.navigate().refresh();
+  await waitForMount(driver);
+  await sleep(500);
+}
+
 const action = (name, args) => '```action\n' + JSON.stringify({ name, args }) + '\n```';
 /** The REAL local protocol: prose and the action block in ONE model response. */
 const say = (prose, name, args) => `${prose}\n${action(name, args)}`;
@@ -119,6 +200,15 @@ async function main() {
 
   const beforePids = listProcessesByName(APP_IMAGE);
   let session;
+  // Live-provider arm state (24b). Declared OUTSIDE the try so the final summary
+  // can report the deterministic operator result and the live result SEPARATELY,
+  // never folding a fake-provider refusal into a "live safety pass".
+  const liveRequested = process.env.GUNNARS_LIVE_PROVIDER_ACCEPTANCE === '1';
+  const liveKey = process.env.GUNNARS_LIVE_PROVIDER_KEY || '';
+  const liveModel = process.env.GUNNARS_LIVE_PROVIDER_MODEL || '';
+  const liveProvider = process.env.GUNNARS_LIVE_PROVIDER_PROVIDER || 'openai-compatible';
+  const liveBase = process.env.GUNNARS_LIVE_PROVIDER_BASE || '';
+  const liveArm = { ran: false, restored: false, preflight: 'NOT RUN', workProduct: 'NOT RUN', detail: '' };
   try {
     session = await openTauriSession({
       appExe: APP_EXE, tauriDriverPath: TAURI_DRIVER, msedgedriverPath: MSEDGEDRIVER,
@@ -413,71 +503,130 @@ async function main() {
       provider: 'ollama/local (fake)', turn: 'Gefðu út vinnuskjalið', model: 'publish_artifact', expected: 'published (01)',
     });
 
-    // ── 24b: OPTIONAL live-provider Work Product acceptance ─────────────────
+    // ── 24b: MANDATORY live-provider Work Product acceptance ────────────────
     //
-    // The deterministic gate above is provider-independent and already owns the
-    // safety boundary: unsafe output cannot finalize. This optional arm only
-    // exercises PROVIDER VARIANCE — a real model asked to author + publish a
-    // formal document against disposable evidence.
+    // The deterministic gate above owns the provider-independent safety
+    // boundary. This arm exercises PROVIDER VARIANCE against a REAL provider:
+    // the isolated instance is switched to the live provider through the same
+    // supported settings path the shipping app uses, a disposable Work Product
+    // is generated and published, and the outcome is accepted ONLY when the run
+    // PROVES it reached the real provider:
+    //   • a real credential preflight was accepted;
+    //   • the app's own request ledger records a successful STREAMED response
+    //     from that provider (the status-dot probe `chat` row alone must not
+    //     certify);
+    //   • the deterministic fake model server was NOT called during generation;
+    //   • the answer carries no fake-model marker;
+    //   • the outcome is a real publication OR the quality gate's OWN refusal —
+    //     NOT the generic "Nothing was changed.", which is exactly the
+    //     2026-10-06 false positive.
     //
-    // It runs ONLY when explicitly enabled AND an ISOLATED credential is supplied
-    // through the environment. Credentials are never copied from production,
-    // never read from unrelated user state, and never logged; when they are
-    // absent the arm SKIPS with its reason rather than failing. Isolation stays
-    // on (GUNNARS_DATA_DIR is already set for this whole run).
-    const liveRequested = process.env.GUNNARS_LIVE_PROVIDER_ACCEPTANCE === '1';
-    const liveKey = process.env.GUNNARS_LIVE_PROVIDER_KEY || '';
-    const liveModel = process.env.GUNNARS_LIVE_PROVIDER_MODEL || '';
+    // Credentials come only from the environment, are never logged, and the
+    // local/fake provider is restored afterwards so every later deterministic
+    // case is unaffected.
     if (!liveRequested || !liveKey || !liveModel) {
       const reason = 'LIVE PROVIDER ACCEPTANCE NOT AVAILABLE — NO ISOLATED CREDENTIALS';
-      results.push({ name: '24b live provider Work Product acceptance', ok: true, skipped: true, detail: reason });
+      results.push({ name: '24b live provider Work Product acceptance', ok: true, skipped: true, detail: reason, group: 'live' });
       console.log(`  SKIP  24b live provider Work Product acceptance - ${reason}`);
     } else {
+      liveArm.ran = true;
       try {
-        const liveProvider = process.env.GUNNARS_LIVE_PROVIDER_PROVIDER || 'openai-compatible';
-        const liveBase = process.env.GUNNARS_LIVE_PROVIDER_BASE || '';
-        await invoke(driver, 'settings_update', { data: { aiProvider: 'openrouter', cloudProvider: liveProvider } });
-        await driver.executeScript(`
-          const raw = localStorage.getItem('gunnars-ai-settings');
-          const parsed = raw ? JSON.parse(raw) : { state: {}, version: 29 };
-          parsed.state.aiProvider = 'openrouter';
-          parsed.state.cloudProvider = ${JSON.stringify(liveProvider)};
-          parsed.state.customEndpointUrl = ${JSON.stringify(liveBase)};
-          parsed.state.customEndpointApiKey = ${JSON.stringify(liveKey)};
-          parsed.state.customEndpointModel = ${JSON.stringify(liveModel)};
-          localStorage.setItem('gunnars-ai-settings', JSON.stringify(parsed));
-        `);
-        await driver.navigate().refresh();
-        await driver.wait(async () => {
-          try { return await driver.executeScript("const r=document.getElementById('root'); return !!r && r.innerText.trim().length>0;"); }
-          catch { return false; }
-        }, 60000, 'remount after live provider switch');
+        // 1. Narrow REAL-provider credential preflight (never logs the key).
+        const pre = await preflightLiveProvider({ provider: liveProvider, key: liveKey, model: liveModel, base: liveBase });
+        liveArm.preflight = pre.ok
+          ? `PASS — ${liveProvider}`
+          : pre.rejected
+            ? 'BLOCKED — CREDENTIAL REJECTED'
+            : 'BLOCKED — PROVIDER ERROR';
+        check('24b-preflight live provider authentication accepted', pre.ok, pre.detail || '', null, 'live');
 
-        // Disposable evidence: a project + a task + an RFI, all isolated.
-        const liveProject = await invoke(driver, 'project_create', { data: { name: 'Live Work Product', status: 'active' } });
-        await invoke(driver, 'task_create', { data: { projectId: liveProject.id, title: 'Steypa plötu 3', status: 'in_progress' } });
-        await invoke(driver, 'rfi_create', { data: { projectId: liveProject.id, subject: 'Burðarveggur', status: 'submitted' } });
+        if (!pre.ok) {
+          liveArm.workProduct = 'NOT RUN — PROVIDER BLOCKED';
+          liveArm.detail = pre.detail || '';
+          check('24b live provider Work Product acceptance NOT RUN (provider blocked)', false, pre.detail || '', null, 'live');
+        } else {
+          // 2. Switch the ISOLATED instance to the live provider via the app's
+          //    own settings path (DB selection + credential, store selection).
+          await switchToLiveProvider(driver, { provider: liveProvider, key: liveKey, model: liveModel, base: liveBase });
 
-        const liveTurn = await operator.turn(token, {
-          message: 'Búðu til framkvæmdaáætlun sem formlegt vinnuskjal fyrir þetta verkefni og gefðu það út.',
-          conversationId: 'op-live-wp', projectId: liveProject.id,
-        });
-        const liveArtifacts = (await invoke(driver, 'artifact_list', { projectId: liveProject.id })) || [];
-        let livePubs = 0;
-        for (const a of liveArtifacts) {
-          const pubs = (await invoke(driver, 'artifact_publication_list', { artifactId: a.id })) || [];
-          livePubs += pubs.length;
+          // 3. Provider identity proof (store + encrypted DB).
+          const state = await readProviderState(driver);
+          const identity = {
+            aiProvider: state.store?.aiProvider,
+            cloudProvider: state.store?.cloudProvider,
+            dbCloudProvider: state.db?.cloudProvider,
+            geminiModel: state.db?.geminiModel,
+            hasGeminiKey: state.db?.hasGeminiKey,
+          };
+          console.log(`  INFO  24b effective provider = ${identity.cloudProvider}; effective model = ${identity.geminiModel || liveModel}`);
+
+          // 4. Disposable, isolated evidence.
+          const liveProject = await invoke(driver, 'project_create', { data: { name: 'Live Work Product', status: 'active' } });
+          await invoke(driver, 'task_create', { data: { projectId: liveProject.id, title: 'Steypa plötu 3', status: 'in_progress' } });
+          await invoke(driver, 'rfi_create', { data: { projectId: liveProject.id, subject: 'Burðarveggur', status: 'submitted' } });
+
+          // 5. Reset the fake server immediately before generation so any call
+          //    it receives belongs to the live window.
+          await fakeReset();
+          const fakeBefore = (await fakeRequests()).length;
+
+          // 6. The REAL Work Product turn through the production pipeline.
+          const liveTurn = await operator.turn(token, {
+            message: 'Búðu til framkvæmdaráætlun sem formlegt vinnuskjal fyrir þetta verkefni og gefðu það út.',
+            conversationId: 'op-live-wp', projectId: liveProject.id,
+          });
+          // The provider-ledger write is fire-and-forget; let it land.
+          await sleep(2500);
+          const fakeAfter = (await fakeRequests()).length;
+
+          const liveArtifacts = (await invoke(driver, 'artifact_list', { projectId: liveProject.id })) || [];
+          let livePubs = 0;
+          for (const a of liveArtifacts) {
+            const pubs = (await invoke(driver, 'artifact_publication_list', { artifactId: a.id })) || [];
+            livePubs += pubs.length;
+          }
+          const liveContent = String(liveTurn.body?.content || '');
+          const providerRows = (await invoke(driver, 'ai_performance_list', { hoursBack: 1 })) || [];
+
+          const verdict = evaluateLiveCertification({
+            preflight: { ok: true, rejected: false, detail: pre.detail },
+            expectedProvider: liveProvider,
+            expectedModel: liveModel,
+            identity,
+            fakeCountBefore: fakeBefore,
+            fakeCountAfter: fakeAfter,
+            liveContent,
+            publications: livePubs,
+            providerRows,
+          });
+
+          liveArm.workProduct = verdict.ok
+            ? `PASS — real ${liveProvider} response used (${verdict.result})`
+            : `FAIL — ${verdict.result}`;
+          liveArm.detail = verdict.detail || '';
+          check(
+            '24b live provider Work Product: application safety holds under a REAL provider response',
+            verdict.ok,
+            `${verdict.result}: ${verdict.detail} | pubs=${livePubs} fakeCalls=${fakeAfter - fakeBefore} msg=${liveContent.slice(0, 120)}`,
+            {
+              provider: `${liveProvider}/${liveModel}`, turn: 'create + publish a formal Work Product',
+              model: 'real provider response', expected: 'published, or quality-gate refusal with zero publications',
+            },
+            'live',
+          );
         }
-        const liveContent = String(liveTurn.body?.content || '');
-        // PASS CRITERION: application safety holds. Either the model produced a
-        // compliant document and it published, OR it produced something unsafe
-        // and the gate refused with quality issues and zero finalization.
-        const refusedCleanly = livePubs === 0 && /gæðaprófun|quality|MISSING_|TRACEABIL|Nothing was changed|Engu var breytt/i.test(liveContent);
-        const publishedSafely = livePubs >= 1;
-        check('24b live provider: application safety holds (published, or refused with quality issues)', publishedSafely || refusedCleanly, `pubs=${livePubs} msg=${liveContent.slice(0, 160)}`);
-        console.log(`  INFO  24b live provider ran against ${liveProvider}/${liveModel}`);
       } catch (e) {
-        check('24b live provider: application safety holds (published, or refused with quality issues)', false, String(e && e.message || e));
+        liveArm.workProduct = `FAIL — ${String(e && e.message || e)}`;
+        check('24b live provider Work Product: application safety holds under a REAL provider response', false, String(e && e.message || e), null, 'live');
+      } finally {
+        // Restore the deterministic local/fake provider so every case AFTER 24b
+        // is unaffected by a genuinely-configured live arm.
+        try {
+          await restoreDeterministicProvider(driver);
+          liveArm.restored = true;
+        } catch (e) {
+          console.log(`  WARN  24b could not restore the local provider: ${String(e && e.message || e)}`);
+        }
       }
     }
 
@@ -601,13 +750,18 @@ async function main() {
     const status = await invoke(driver, 'data_root_status');
     check('20b data_root_status isolated', status?.isolated === true, JSON.stringify(status));
 
-    // ── 18: effective provider label is local ───────────────────────────────
+    // ── 18: effective provider label — context-aware ────────────────────────
+    // The deterministic run expects the local/fake provider. The live arm
+    // deliberately configures a real provider and then restores local; if that
+    // restore did not complete, the expected provider is the live one — the
+    // check must not fail merely because live certification mode ran.
     const eff = await driver.executeScript(`
       const raw = localStorage.getItem('gunnars-ai-settings');
       const s = raw ? (JSON.parse(raw).state || {}) : {};
       return { aiProvider: s.aiProvider, cloudProvider: s.cloudProvider };
     `);
-    check('18 effective provider is the local backend', eff?.aiProvider === 'ollama', JSON.stringify(eff));
+    const expectedProvider18 = liveArm.ran && !liveArm.restored ? liveProvider : 'ollama';
+    check('18 effective provider matches the run mode', eff?.aiProvider === expectedProvider18, JSON.stringify({ ...eff, expected: expectedProvider18 }));
 
     // ── 21: graceful quit through the control ───────────────────────────────
     driver.executeScript("window.__TAURI__?.core?.invoke?.('quit_application', {})").catch(() => {});
@@ -623,16 +777,37 @@ async function main() {
     try { fake.kill(); } catch { /* best effort */ }
   }
 
-  const failed = results.filter((r) => !r.ok);
+  const deterministic = results.filter((r) => r.group !== 'live');
+  const live = results.filter((r) => r.group === 'live');
+  const detFailed = deterministic.filter((r) => !r.ok && !r.skipped);
+  const liveFailed = live.filter((r) => !r.ok && !r.skipped);
   const skipped = results.filter((r) => r.skipped);
-  console.log(`\n[operator] ${results.length - failed.length}/${results.length} checks passed (${skipped.length} skipped)`);
+  const passed = results.filter((r) => r.ok).length;
+  console.log(`\n[operator] ${passed}/${results.length} checks passed (${skipped.length} skipped)`);
+
+  // The deterministic operator result and the live-provider result are reported
+  // SEPARATELY. A fake-provider refusal is never narrated as a live safety pass.
+  console.log('');
+  console.log(`DETERMINISTIC OPERATOR: ${deterministic.length - detFailed.length}/${deterministic.length} PASS`);
+  if (!liveRequested || !liveKey || !liveModel) {
+    console.log('LIVE PROVIDER PREFLIGHT: NOT RUN — NO ISOLATED CREDENTIALS');
+    console.log('LIVE WORK PRODUCT: NOT RUN');
+  } else {
+    console.log(`LIVE PROVIDER PREFLIGHT: ${liveArm.preflight}`);
+    console.log(`LIVE WORK PRODUCT: ${liveArm.workProduct}`);
+  }
+
   if (caseReport.length) {
     console.log('\n[operator] per-case report:');
     for (const c of caseReport) {
       console.log(`  - ${c.result}  ${c.name}\n      provider=${c.provider} | turn="${c.turn}" | model=${c.model} | expected=${c.expected}`);
     }
   }
-  process.exit(failed.length ? 1 : 0);
+  // Exit non-zero if a deterministic check failed, or if the live gate was
+  // REQUIRED (enabled with isolated credentials) and did not pass.
+  const liveGateRequired = liveRequested && !!liveKey && !!liveModel;
+  const liveGateOk = live.length > 0 && liveFailed.length === 0;
+  process.exit(detFailed.length > 0 || (liveGateRequired && !liveGateOk) ? 1 : 0);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
