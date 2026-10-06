@@ -191,6 +191,13 @@ export interface AiSettings {
   userPresence: 'auto' | 'atDesk' | 'away';
 }
 
+/**
+ * Set when the persisted `gunnars-ai-settings` value could not be read this
+ * session. The autonomy start site treats it as a refusal (fail closed) — see
+ * `hasAiSettingsHydrationFailed`.
+ */
+let _aiSettingsHydrationFailed = false;
+
 export const AI_SETTINGS_DEFAULTS: AiSettings = {
   aiProvider: 'ollama',
   cloudProvider: 'openrouter', // Default to OpenRouter for backward compatibility
@@ -458,32 +465,24 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
           }
         }
 
-        // v27: Atlas moves from opt-in to on-by-default — the autonomous loop
-        // and both Outlook watchers now start live rather than sitting behind
-        // a switch nobody found. This is a one-time nudge for an install that
-        // never touched these toggles (still sitting at the old `false`
-        // default); a value already saved as anything else, including an
-        // explicit `false` a user chose deliberately, is left exactly as is —
-        // there is no way to tell "never touched" from "chose off" once both
-        // read `false`, and this migration accepts that ambiguity ONLY on the
-        // one-time upgrade path, not as an ongoing enforcement.
-        if (version < 27) {
-          if (persistedState?.autonomousAgentEnabled === undefined) {
-            // Never persisted at all (fresh key) — the spread above already
-            // picked up the new default; nothing to do.
-          } else if (persistedState.autonomousAgentEnabled === false) {
-            state.autonomousAgentEnabled = true;
-            console.log('[AiSettings] Migrated to v27: autonomousAgentEnabled → true (Atlas runs live by default)');
-          }
-          if (persistedState?.inboxWatchEnabled === false) {
-            state.inboxWatchEnabled = true;
-            console.log('[AiSettings] Migrated to v27: inboxWatchEnabled → true');
-          }
-          if (persistedState?.calendarWatchEnabled === false) {
-            state.calendarWatchEnabled = true;
-            console.log('[AiSettings] Migrated to v27: calendarWatchEnabled → true');
-          }
-        }
+        // v27: Atlas (and both Outlook watchers) moved from opt-in to
+        // on-by-default. This migration is intentionally a NO-OP now (v3.79.21):
+        //
+        //   * A MISSING key is initialized by the spread at the top of `migrate`
+        //     to the current `true` default — correct for a genuine fresh install,
+        //     which is the only case where "absent" is unambiguous.
+        //   * An EXPLICIT persisted value is the user's intent and is preserved
+        //     verbatim — including an explicit `false`.
+        //
+        // The original v27 migration rewrote a stored `false` to `true` for the
+        // three toggles, on the argument that a pre-v27 `false` might have been the
+        // old (never-touched) default rather than a deliberate choice. That is not
+        // knowable, and an autonomous, side-effect-capable feature must never
+        // silently override a persisted off: DEFAULT VALUE != PERMISSION TO
+        // OVERRIDE STORED FALSE. The rewrite is removed; a stored `false` stays
+        // `false`. (v3.79.21 — see docs/ATLAS_3_79_21_WORKSTREAM.md §F.)
+        // No `if (version < 27)` rewrite exists on purpose; the defaults cover
+        // the absent case and the persisted value covers every other case.
 
         // v28: user presence (At Desk / Away / Auto) — the delivery ladder that decides
         // whether Atlas talks in-app, via an OS toast, or over Telegram.
@@ -549,6 +548,35 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
 
         return state;
       },
+      /**
+       * Fail CLOSED when the persisted settings cannot be read.
+       *
+       * The defaults below are intentionally `true` for the autonomous loop and
+       * both watchers (v3.38.0 product decision), so they must apply to a FRESH
+       * install. But an unreadable/corrupt localStorage value must NOT be
+       * indistinguishable from "the user turned it on": this app's side effects
+       * (register writes, Outlook reads, Telegram) deserve an explicit on.
+       * On a hydration error we record it and the autonomy start site refuses
+       * to run (see hasAiSettingsHydrationFailed()).
+       */
+      onRehydrateStorage: () => (_state, error) => {
+        if (error) {
+          _aiSettingsHydrationFailed = true;
+          console.error(
+            '[AiSettings] Persisted settings could not be read — failing closed (autonomy OFF)',
+            error
+          );
+        }
+      },
     }
   )
 );
+
+/**
+ * True when the persisted `gunnars-ai-settings` value could not be read this
+ * session (malformed JSON, storage error). Callers that would otherwise start
+ * autonomous work must treat this as a refusal, not as "use the defaults".
+ */
+export function hasAiSettingsHydrationFailed(): boolean {
+  return _aiSettingsHydrationFailed;
+}

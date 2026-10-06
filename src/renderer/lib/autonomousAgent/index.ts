@@ -7,6 +7,7 @@
 
 export { autonomousAgent } from './AutonomousAgent';
 import { autonomousAgent } from './AutonomousAgent';
+import { decideAutonomyStart } from './startDecision';
 export { observeProject, observeAllProjects } from './observationLayer';
 export { generatePlan } from './planningLayer';
 export {
@@ -54,13 +55,34 @@ export {
  * Only starts if the agent is enabled in settings.
  */
 export function initializeAutonomousAgent(): void {
-  // Inline import to avoid increasing bundle entrypoint size
-  void import('../../store/useAiSettingsStore').then(({ useAiSettingsStore }) => {
-    if (!useAiSettingsStore.getState().autonomousAgentEnabled) {
-      console.log('[AutonomousAgent] Disabled in settings — not starting');
+  // Inline import to avoid increasing bundle entrypoint size. The test-provider
+  // override is resolved FIRST so an isolated test instance is held back before
+  // any autonomous work starts.
+  void Promise.all([
+    import('../../store/useAiSettingsStore'),
+    import('../testProviderOverride'),
+  ]).then(async ([storeMod, tp]) => {
+    await tp.initTestProviderOverride();
+    const decision = decideAutonomyStart(
+      storeMod.useAiSettingsStore.getState().autonomousAgentEnabled,
+      storeMod.hasAiSettingsHydrationFailed(),
+      tp.isTestProviderActive(),
+    );
+    if (!decision.start) {
+      if (decision.reason === 'hydration_failed') {
+        console.error(
+          '[AutonomousAgent] Persisted settings unreadable — refusing to start (fail closed)'
+        );
+      } else if (decision.reason === 'external_suppressed') {
+        console.log('[AutonomousAgent] Test-provider mode active — autonomous loop held back');
+      } else {
+        console.log('[AutonomousAgent] Disabled in settings — not starting');
+      }
       return;
     }
     console.log('[AutonomousAgent] Initializing…');
     autonomousAgent.start();
+  }).catch((e) => {
+    console.error('[AutonomousAgent] initialization failed', e);
   });
 }
