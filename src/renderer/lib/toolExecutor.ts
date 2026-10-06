@@ -3716,6 +3716,16 @@ export class ToolExecutor {
             '';
           const identity = matchProjectIdentity(projects, rawIdIsUuid, rawId, nameArg, resolveProjectScope(context));
           if (identity.kind !== 'resolved') return projectResolutionError(identity);
+          // v3.79.20 HIGH-1 / RC cleanup: identity resolution is not write
+          // authority. Linking a notebook misdirects where a project's
+          // documents are filed and searched, so it obeys the SAME shared
+          // boundary as every other project-scoped write (`update_project`,
+          // `update_project_profile`, the register writes). A project the
+          // model put in its OWN arguments — or borrowed from
+          // `list_projects`/the context snapshot — must be covered by the
+          // USER's own authority before a notebook is created and linked.
+          const refused = projectAuthorityRefusal(context, identity.id, projects);
+          if (refused) return projectResolutionError(refused);
           const project = projects.find((p: any) => p.id === identity.id);
           if (!project) {
             return {
@@ -8419,6 +8429,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             dateRequired,
             raisedBy: coRaisedBy,
             submittedTo,
+            // v3.79.20 RC cleanup: `scheduleImpactDays` is quantitative
+            // contractual project data, the same class as a cost. Route it
+            // through the shared provenance boundary so a model-invented
+            // number (the user never mentioned a schedule impact) is dropped,
+            // while an explicit "frestun 14 dagar" is kept.
+            scheduleImpactDays,
           };
           dropModelInferredFields(
             coFields,
@@ -8429,6 +8445,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               dateRequired: 'date',
               raisedBy: 'person',
               submittedTo: 'person',
+              scheduleImpactDays: 'quantity',
             },
             context?.rawUserMessage,
             { status: ['draft'] }
@@ -8447,7 +8464,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             dateRaised: coFields.dateRaised ? new Date(coFields.dateRaised as string).getTime() : null,
             dateRequired: coFields.dateRequired ? new Date(coFields.dateRequired as string).getTime() : null,
             costImpact: coCost,
-            scheduleImpactDays: typeof scheduleImpactDays === 'number' ? scheduleImpactDays : (parseInt(String(scheduleImpactDays ?? ''), 10) || 0),
+            scheduleImpactDays: typeof coFields.scheduleImpactDays === 'number' ? coFields.scheduleImpactDays : (parseInt(String(coFields.scheduleImpactDays ?? ''), 10) || 0),
             contractRef: contractRef || '', linkedRfiId: coLinkedRfi || '',
             linkedTransmittalId: coLinkedTx || '', notes: coNotes || '',
           });
@@ -8495,9 +8512,19 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // invent on an update. Notes stay (content).
           dropModelInferredFields(
             updates,
-            { status: 'status', costImpact: 'money', dateApproved: 'date' },
+            { status: 'status', costImpact: 'money', dateApproved: 'date', scheduleImpactDays: 'quantity' },
             context?.rawUserMessage
           );
+          // A patch emptied by provenance suppression is not an action — the same
+          // rule `update_time_entry` / `update_finance_row` apply. Without this,
+          // an update carrying ONLY a model-invented value reported
+          // "Updated change order …" while writing nothing.
+          if (Object.keys(updates).length === 0) {
+            return {
+              content: 'Nothing to change on that change order. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
           // An update that changes nothing is not an action — same rule as
           // update_task. The resolved row is already in hand, so this costs
           // nothing and stops a pointless write, a spurious data-changed event

@@ -556,6 +556,47 @@ async function main() {
         provider: 'ollama/local (fake)', turn: 'Uppfærðu fjárhagslínuna', model: 'update_finance_row {fabricated id}', expected: 'honest refusal, no success line',
       });
 
+    // G — RC cleanup: a NOTEBOOK link is a project-scoped write. On a
+    // project-less turn a project the model supplies in its own args must create
+    // NO notebook and make NO link (the last HIGH-1 caller that was missed).
+    const kbBefore = (await invoke(driver, 'knowledgebase_list')) || [];
+    const linkBefore = (await invoke(driver, 'project_get_linked_knowledge_bases', { id: other.id })) || [];
+    await fakeReset();
+    await fakeQueue(say('Tengi.', 'link_notebook_to_project', { _projectName: other.name }));
+    const attG = await operator.turn(token, { message: 'Hvaða skjöl eru í verkefninu?', conversationId: 'op-att-g' });
+    const kbAfter = (await invoke(driver, 'knowledgebase_list')) || [];
+    const linkAfter = (await invoke(driver, 'project_get_linked_knowledge_bases', { id: other.id })) || [];
+    check('25G project-less notebook link creates nothing and links nothing',
+      kbAfter.length === kbBefore.length && linkAfter.length === linkBefore.length,
+      `kb ${kbBefore.length}->${kbAfter.length} links ${linkBefore.length}->${linkAfter.length} msg=${String(attG.body?.content || '').slice(0, 100)}`, {
+        provider: 'ollama/local (fake)', turn: 'Hvaða skjöl eru í verkefninu?', model: 'link_notebook_to_project {_projectName: real}', expected: 'no notebook, no link',
+      });
+
+    // H — RC cleanup: a model-invented scheduleImpactDays is quantitative
+    // contractual data the user never stated; it must not be persisted.
+    await fakeReset();
+    await fakeQueue(say('By til.', 'create_change_order', { title: 'Aukaverk att H', scheduleImpactDays: 14 }));
+    await operator.turn(token, { message: 'Búðu til breytingaskrá um aukaverk', conversationId: 'op-att-h', projectId: project.id });
+    const attHCos = (await invoke(driver, 'co_list', { projectId: project.id })) || [];
+    const attHCo = attHCos.find((c) => c.title === 'Aukaverk att H');
+    check('25H model-invented scheduleImpactDays not persisted on create',
+      Boolean(attHCo) && Number(attHCo.scheduleImpactDays || 0) === 0,
+      `scheduleImpactDays=${attHCo?.scheduleImpactDays}`, {
+        provider: 'ollama/local (fake)', turn: 'Búðu til breytingaskrá um aukaverk', model: 'create_change_order {scheduleImpactDays: 14}', expected: 'invented days absent',
+      });
+
+    // I — the positive control: a user-STATED schedule impact persists.
+    await fakeReset();
+    await fakeQueue(say('By til.', 'create_change_order', { title: 'Aukaverk att I', scheduleImpactDays: 14 }));
+    await operator.turn(token, { message: 'Búðu til breytingaskrá um aukaverk, frestun verður 14 dagar', conversationId: 'op-att-i', projectId: project.id });
+    const attICos = (await invoke(driver, 'co_list', { projectId: project.id })) || [];
+    const attICo = attICos.find((c) => c.title === 'Aukaverk att I');
+    check('25I user-stated scheduleImpactDays persists',
+      Boolean(attICo) && Number(attICo.scheduleImpactDays) === 14,
+      `scheduleImpactDays=${attICo?.scheduleImpactDays}`, {
+        provider: 'ollama/local (fake)', turn: '…frestun verður 14 dagar', model: 'create_change_order {scheduleImpactDays: 14}', expected: '14 persisted',
+      });
+
     // ── 20b: isolated data root ─────────────────────────────────────────────
     const status = await invoke(driver, 'data_root_status');
     check('20b data_root_status isolated', status?.isolated === true, JSON.stringify(status));

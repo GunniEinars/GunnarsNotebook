@@ -225,3 +225,77 @@ describe('projectWriteAuthorityOf — the shared decision', () => {
     expect(verdictForProjectTarget(a, P1)).toBe('authorized');
   });
 });
+
+// ── RC cleanup — link_notebook_to_project was the last HIGH-1 caller missed ──
+//
+// The v3.79.20 boundary was applied to `resolveTargetProject` /
+// `scopeTasksToNamedProject` / `resolveProjectRef` / `resolveRegisterTarget` and
+// the `update_project` container writes — but `link_notebook_to_project`
+// resolves identity through `matchProjectIdentity` directly and did not apply
+// `projectAuthorityRefusal`. On a project-less turn the model could therefore
+// create and link a notebook to a project the user never named. These drive the
+// REAL handler and assert the notebook was never created and no link was made.
+describe('RC cleanup — link_notebook_to_project obeys the shared project write authority', () => {
+  const linkedCalls = () => invoke.mock.calls.filter(([c]) => c === 'project:linkKnowledgeBase');
+  const kbCreateCalls = () => invoke.mock.calls.filter(([c]) => c === 'knowledgebase:create');
+
+  it('REFUSES a model-supplied project NAME on a project-less turn — no notebook, no link', async () => {
+    const res = await run(
+      'link_notebook_to_project',
+      { knowledgeBaseId: 'kb-1', _projectName: 'Ölgerðin' },
+      projectLessTurn('Tengdu skýrslu við verkefnið')
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(res.content).toMatch(/Nothing was changed\.$/);
+    expect(db.knowledgebase ?? []).toHaveLength(0);
+    expect(kbCreateCalls()).toHaveLength(0);
+    expect(linkedCalls()).toHaveLength(0);
+  });
+
+  it('REFUSES a model-supplied REAL UUID on a project-less turn', async () => {
+    const res = await run(
+      'link_notebook_to_project',
+      { knowledgeBaseId: 'kb-1', projectId: P2 },
+      projectLessTurn('Tengdu skýrslu við verkefnið')
+    );
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(kbCreateCalls()).toHaveLength(0);
+    expect(linkedCalls()).toHaveLength(0);
+  });
+
+  it('ALLOWS the link when the USER names the project in the request', async () => {
+    const res = await run(
+      'link_notebook_to_project',
+      { knowledgeBaseId: 'kb-1', _projectName: 'Ölgerðin' },
+      {
+        sessionId: 's',
+        projectId: P1,
+        rawUserMessage: 'Tengdu skýrslu við Ölgerðin',
+        projectScope: { kind: 'trusted' as const, projectId: P2, projectName: 'Ölgerðin' },
+        namedProjectId: P2,
+        namedProjectName: 'Ölgerðin',
+      }
+    );
+    expect(res.metadata?.notApplied, res.content).toBeUndefined();
+    expect(kbCreateCalls()).toHaveLength(1);
+    const link = linkedCalls()[0];
+    expect(link?.[1]?.projectId).toBe(P2);
+  });
+
+  it('ALLOWS the link when the resolved target is the OPEN project', async () => {
+    const res = await run(
+      'link_notebook_to_project',
+      { knowledgeBaseId: 'kb-1', projectId: P1 },
+      {
+        sessionId: 's',
+        projectId: P1,
+        rawUserMessage: 'Tengdu skýrslu við verkefnið',
+        projectScope: { kind: 'none' as const },
+      }
+    );
+    expect(res.metadata?.notApplied, res.content).toBeUndefined();
+    expect(kbCreateCalls()).toHaveLength(1);
+    const link = linkedCalls()[0];
+    expect(link?.[1]?.projectId).toBe(P1);
+  });
+});

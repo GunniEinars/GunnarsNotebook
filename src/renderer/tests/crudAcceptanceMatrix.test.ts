@@ -602,6 +602,47 @@ describe('Phase 2b — model-invented canonical values are not stored', () => {
     expect(row.status).toBe('approved');
   });
 
+  // RC cleanup — `scheduleImpactDays` is quantitative contractual data, the same
+  // class as a cost, and was the one canonical change-order field without
+  // provenance: an update dropped an invented value but CREATE persisted it, and
+  // the update path itself never guarded it. Both now route through the shared
+  // classifier (`quantity`), so a number the user never stated is dropped on
+  // create AND update, and an explicit statement is kept.
+  it('create_change_order: invented scheduleImpactDays is dropped', async () => {
+    tally(1);
+    await run(
+      'create_change_order',
+      { title: 'Aukaverk', scheduleImpactDays: 14 },
+      msg('búðu til breytingaskrá um aukaverk')
+    );
+    expect(Number(db.co[0].scheduleImpactDays || 0)).toBe(0);
+  });
+
+  it('create_change_order: a user-stated scheduleImpactDays persists', async () => {
+    tally(1);
+    await run(
+      'create_change_order',
+      { title: 'Aukaverk', scheduleImpactDays: 14 },
+      msg('búðu til breytingaskrá um aukaverk, frestun verður 14 dagar')
+    );
+    expect(Number(db.co[0].scheduleImpactDays)).toBe(14);
+  });
+
+  it('update_change_order: invented scheduleImpactDays is dropped', async () => {
+    tally(1);
+    db.co = [{ id: uuid(90), projectId: P1, coNumber: 'CO-090', title: 'Aukaverk', status: 'draft', scheduleImpactDays: 0 }];
+    const res = await run('update_change_order', { id: uuid(90), scheduleImpactDays: 14 }, msg('uppfærðu breytingaskrána'));
+    expect(Number(db.co[0].scheduleImpactDays || 0)).toBe(0);
+    expect(res.metadata?.notApplied).toBe(true);
+  });
+
+  it('update_change_order: a user-stated scheduleImpactDays persists', async () => {
+    tally(1);
+    db.co = [{ id: uuid(91), projectId: P1, coNumber: 'CO-091', title: 'Aukaverk', status: 'draft', scheduleImpactDays: 0 }];
+    await run('update_change_order', { id: uuid(91), scheduleImpactDays: 21 }, msg('frestun á framkvæmdaáætlun verður 21 dagur'));
+    expect(Number(db.co[0].scheduleImpactDays)).toBe(21);
+  });
+
   it('create_procurement_package: invented value, lead and dates are dropped', async () => {
     tally(1);
     await run(
