@@ -354,7 +354,7 @@ Deterministic gates (run on the `fix/v3.79.21-operator-retest-reliability` branc
 | Installer (`Gunnars Notebook_3.79.21_x64-setup.exe`) | `011FD1716853D06539B5C9D0B1CF854D220D69ED110EB271181A55567945623E` | 9,294,166 |
 | Installed executable (what the installer produces) | `C7E78BA97274C01D828A57B2E521F2817A4EFE1FF721AB4BD4EDBAE51D6306B7` | 27,372,903 |
 
-`verify-installed-hash.mjs` against this installer: `onlyBundleTypeMarkerDiffers: true`, same
+`verify-installed-hash.mjs --version 3.79.21` against this installer: `onlyBundleTypeMarkerDiffers: true`, same
 size, **exit 0** — the installed executable differs from the standalone ONLY by Tauri's bundle-type
 marker. FileVersion / ProductVersion = `3.79.21`.
 

@@ -18,6 +18,10 @@ import {
   diffOffsets,
   onlyBundleTypeMarkerDiffers,
   classifyInstalledHash,
+  VERIFICATION_TARGETS,
+  KNOWN_VERIFICATION_VERSIONS,
+  resolveVerificationTarget,
+  evaluateVerification,
 } from '../../../.e2e-tauri/lib/installed-hash.mjs';
 
 const MARKER = '__TAURI_BUNDLE_TYPE_VAR_';
@@ -122,5 +126,117 @@ describe.runIf(
   it('carries the UNK bundle-type marker (pre-bundle), not NSS', () => {
     const markers = findBundleTypeMarkers(buf);
     expect(markers.at(-1)?.token).toBe('UNK');
+  });
+});
+
+/**
+ * Regression for the 2026-10-06 pre-tag incident. The runner used to DEFAULT to
+ * the v3.79.20 installer while the tree built v3.79.21, so a bare run compared
+ * the frozen v3.79.20 installer/installed pair against the v3.79.21 build output
+ * and still exited 0.
+ */
+describe('explicit verification target (no silent default)', () => {
+  it('refuses a bare invocation instead of defaulting to a frozen version', () => {
+    const r = resolveVerificationTarget({});
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/no verification target/i);
+  });
+
+  it('resolves --version 3.79.21 to the deterministic installer path and all three pinned hashes', () => {
+    const r = resolveVerificationTarget({ version: '3.79.21' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.version).toBe('3.79.21');
+    expect(r.installerPath).toContain('Gunnars Notebook_3.79.21_x64-setup.exe');
+    expect(r.spec.installerHash).toBe('011FD1716853D06539B5C9D0B1CF854D220D69ED110EB271181A55567945623E');
+    expect(r.spec.standaloneHash).toBe('91A7A982CA5A8DC573148252A714EB43A545DD8654B2FF9D1C9B460979A66D4D');
+    expect(r.spec.installedHash).toBe('C7E78BA97274C01D828A57B2E521F2817A4EFE1FF721AB4BD4EDBAE51D6306B7');
+  });
+
+  it('derives the version from an explicit installer path and still pins its hashes', () => {
+    const r = resolveVerificationTarget({
+      installerPath: '/somewhere/nsis/Gunnars Notebook_3.79.21_x64-setup.exe',
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.version).toBe('3.79.21');
+    expect(r.spec.installedHash).toBe(VERIFICATION_TARGETS['3.79.21'].installedHash);
+  });
+
+  it('refuses an unknown version and an unpinned installer path', () => {
+    expect(resolveVerificationTarget({ version: '9.99.99' }).ok).toBe(false);
+    expect(resolveVerificationTarget({ installerPath: '/x/evil-setup.exe' }).ok).toBe(false);
+  });
+
+  it('documents exactly the two certified versions', () => {
+    expect([...KNOWN_VERIFICATION_VERSIONS].sort()).toEqual(['3.79.20', '3.79.21']);
+  });
+});
+
+describe('a cross-version run cannot pass', () => {
+  const target = VERIFICATION_TARGETS['3.79.21'];
+  // The operator's EXACT 2026-10-06 output: v3.79.20 installer + v3.79.20
+  // installed artifact, diffed against the v3.79.21 standalone build output.
+  const operatorRun = {
+    expected: target,
+    installerHash: '8DC2DA8BA3D3B8140859323467743F9F036B047768793448BA561D2AEF1E688A',
+    installedHash: '9244B9C2E96DAE3C03F41CC0E2415B1DD25E567DA70D03F40934E26CA0ADB001',
+    installedSize: 27235863,
+    standaloneHash: '91A7A982CA5A8DC573148252A714EB43A545DD8654B2FF9D1C9B460979A66D4D',
+    standaloneSize: 27372903,
+    markerOnlyDiffers: false,
+  };
+
+  // The OLD runner's shipped decision, verbatim — included to prove the new
+  // regression is non-vacuous: this returned true (exit 0) on the incident run.
+  function oldRunnerDecision(r: typeof operatorRun): boolean {
+    return r.installerHash === CERTIFIED_INSTALLER
+      ? classifyInstalledHash({
+          installedHash: r.installedHash,
+          certifiedStandaloneHash: CERTIFIED_STANDALONE,
+          expectedInstalledHash: EXPECTED_INSTALLED,
+        }) === 'B' && r.installedHash === EXPECTED_INSTALLED
+      : r.markerOnlyDiffers === true && r.installedSize === r.standaloneSize;
+  }
+
+  it('the OLD logic PASSED the cross-version run (non-vacuity anchor)', () => {
+    expect(oldRunnerDecision(operatorRun)).toBe(true);
+  });
+
+  it('the pinned evaluator FAILS the same cross-version run', () => {
+    const v = evaluateVerification(operatorRun);
+    expect(v.ok).toBe(false);
+    expect(v.checks.find((c) => c.name === 'installer-hash')?.pass).toBe(false);
+    expect(v.checks.find((c) => c.name === 'installed-hash')?.pass).toBe(false);
+    // The standalone IS the v3.79.21 build output — only the v3.79.20 half is wrong.
+    expect(v.checks.find((c) => c.name === 'standalone-hash')?.pass).toBe(true);
+    expect(v.checks.find((c) => c.name === 'marker-only-differs')?.pass).toBe(false);
+  });
+
+  it('a correct v3.79.21 run passes', () => {
+    const v = evaluateVerification({
+      expected: target,
+      installerHash: '011FD1716853D06539B5C9D0B1CF854D220D69ED110EB271181A55567945623E',
+      installedHash: 'C7E78BA97274C01D828A57B2E521F2817A4EFE1FF721AB4BD4EDBAE51D6306B7',
+      installedSize: 27372903,
+      standaloneHash: '91A7A982CA5A8DC573148252A714EB43A545DD8654B2FF9D1C9B460979A66D4D',
+      standaloneSize: 27372903,
+      markerOnlyDiffers: true,
+    });
+    expect(v.ok).toBe(true);
+    expect(v.checks.every((c) => c.pass)).toBe(true);
+  });
+
+  it('a correct v3.79.20 run still passes (historical target preserved)', () => {
+    const v = evaluateVerification({
+      expected: VERIFICATION_TARGETS['3.79.20'],
+      installerHash: '8DC2DA8BA3D3B8140859323467743F9F036B047768793448BA561D2AEF1E688A',
+      installedHash: '9244B9C2E96DAE3C03F41CC0E2415B1DD25E567DA70D03F40934E26CA0ADB001',
+      installedSize: 27235863,
+      standaloneHash: '3C2B349AE680E0C2006B50B6254F32ADEC7DEBA108038A34F7C95013EFF6D9BC',
+      standaloneSize: 27235863,
+      markerOnlyDiffers: true,
+    });
+    expect(v.ok).toBe(true);
   });
 });

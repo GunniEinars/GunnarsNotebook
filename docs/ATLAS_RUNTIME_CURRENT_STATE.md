@@ -716,9 +716,12 @@ design — not tampering, and not a different build.
 > `9244B9C2…`. The standalone `3C2B349A…` is the pre-bundle build output and is
 > **not** what the installer installs. Record both in future certifications.
 
-Reproduce: `node .e2e-tauri/verify-installed-hash.mjs` (installs into a temp dir,
-hashes, diffs against the standalone, removes the temp dir; exits non-zero if the
-contract does not hold).
+Reproduce: `node .e2e-tauri/verify-installed-hash.mjs --version 3.79.20` (installs
+into a temp dir, hashes, diffs against the standalone, removes the temp dir; exits
+non-zero if the contract does not hold). Since the 2026-10-06 pre-tag incident the
+runner has **no default target** — the certified version must be named explicitly
+(`--version <v>` or an explicit installer path naming a known version), so a bare
+invocation cannot silently verify a different release.
 
 ---
 
