@@ -25,6 +25,7 @@ use axum::{
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 use uuid::Uuid;
 
@@ -2371,12 +2372,16 @@ fn operator_token() -> Option<String> {
 }
 
 /// Constant-time comparison so a bad token leaks no length/prefix information.
+///
+/// Both sides are hashed to a fixed 32-byte SHA-256 digest first: the previous
+/// implementation returned early on a length mismatch, which leaks the expected
+/// token's length, and its byte loop only ran over equal-length inputs. Two
+/// digests are always the same length, so the comparison below is over a fixed
+/// representation and never branches on the input. Uses the crate's existing
+/// `sha2` dependency — no hand-rolled primitive.
 fn token_matches(provided: &str, expected: &str) -> bool {
-    let a = provided.as_bytes();
-    let b = expected.as_bytes();
-    if a.len() != b.len() {
-        return false;
-    }
+    let a = Sha256::digest(provided.as_bytes());
+    let b = Sha256::digest(expected.as_bytes());
     let mut diff = 0u8;
     for i in 0..a.len() {
         diff |= a[i] ^ b[i];
@@ -2687,6 +2692,24 @@ mod security_tests {
 
     fn task_json_body() -> String {
         serde_json::json!({"project_id": PROJECT_ID, "title": "from the security drill"}).to_string()
+    }
+
+    /// v3.79.20 LOW-1 — the operator token comparison is constant-time over a
+    /// fixed representation. The old byte loop returned early on a length
+    /// mismatch (leaking the token length); hashing both sides to a fixed
+    /// 32-byte digest removes that branch. Behaviour is otherwise identical.
+    #[test]
+    fn token_comparison_is_exact_and_length_independent() {
+        assert!(token_matches("correct-horse", "correct-horse"));
+        assert!(!token_matches("wrong-token", "correct-horse"));
+        // A correct PREFIX of a different length must not match.
+        assert!(!token_matches("correct", "correct-horse"));
+        // A longer string that shares a prefix must not match.
+        assert!(!token_matches("correct-horse-battery", "correct-horse"));
+        // Empty against a real token never matches.
+        assert!(!token_matches("", "correct-horse"));
+        // Icelandic/multi-byte input is compared byte-exact.
+        assert!(token_matches("lykilorð-á-íslensku", "lykilorð-á-íslensku"));
     }
 
     /// Case 1b - a DNS-rebinding request is refused by the Host check.
