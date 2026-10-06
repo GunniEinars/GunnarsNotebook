@@ -27,6 +27,7 @@ import {
   type ProbeCompletion,
 } from '../lib/atlasCapability/probes';
 import {
+  CAPABILITY_FAILURE_CODES,
   CAPABILITY_TEST_VERSION,
   type CapabilityDimension,
 } from '../lib/atlasCapability/types';
@@ -700,3 +701,295 @@ describe('capability verification cannot reach a real write path', () => {
     expect(src).toContain('isLocal\n      ? buildLocalIo()');
   });
 });
+
+/**
+ * 3.79.22 — the false negatives the release exists to remove, at the DIMENSION
+ * level. Each of these shapes was previously read as "no tool call" by the
+ * verifier's own parser and reported as a capability failure, even though the
+ * production dispatch path accepts it. Now the verifier shares production's
+ * parser, so the dimension verifies.
+ */
+describe('3.79.22 — the verifier no longer rejects shapes production dispatches', () => {
+  it('GAP 1: a bare artifact document in an ```artifact fence verifies artifact_create', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('Búðu til framkvæmdaáætlun')) {
+          return {
+            text:
+              '```artifact\n' +
+              JSON.stringify({
+                title: 'Framkvæmdaáætlun',
+                artifactType: 'execution_plan',
+                blocks: PLAN_BLOCKS,
+              }) +
+              '\n```',
+          };
+        }
+        return happyReply(req);
+      }),
+    });
+    expect(dimensionOf(record!, 'artifact_create').state).toBe('verified');
+  });
+
+  it('GAP 2: a bracket-miscounted edit_artifact block verifies artifact_edit', async () => {
+    const wellFormed = JSON.stringify({
+      tool: 'edit_artifact',
+      args: {
+        ops: [
+          {
+            op: 'replace_block',
+            blockId: 'p_intro',
+            block: { id: 'p_intro', type: 'paragraph', text: PROBE_EDITED_TEXT },
+          },
+        ],
+      },
+    });
+    // One stray `]` before the closing braces — the live Gemini shape.
+    const miscounted = wellFormed.slice(0, -2) + ']' + wellFormed.slice(-2);
+    expect(() => JSON.parse(miscounted)).toThrow();
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('Breyttu texta blokkarinnar p_intro')) {
+          return { text: '```action\n' + miscounted + '\n```' };
+        }
+        return happyReply(req);
+      }),
+    });
+    expect(dimensionOf(record!, 'artifact_edit').state).toBe('verified');
+  });
+
+  it('GAP 3: flat arguments verify the canonical read', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('Flettu upp verkþáttunum')) {
+          return {
+            text: '```action\n' + JSON.stringify({ tool: 'list_tasks', projectId: PROBE_PROJECT_ID }) + '\n```',
+          };
+        }
+        return happyReply(req);
+      }),
+    });
+    expect(dimensionOf(record!, 'canonical_read').state).toBe('verified');
+  });
+});
+
+/**
+ * 3.79.22 — the probes are DIAGNOSTIC, so every request is sent at temperature
+ * 0. Normal Atlas sampling (chat, artifact generation, the autonomous loop) is
+ * untouched: the override is explicit and probe-only.
+ */
+describe('3.79.22 — probes are deterministic (temperature 0), normal sampling unchanged', () => {
+  it('every request the cloud IO makes carries temperature 0', async () => {
+    const temps: Array<number | undefined> = [];
+    const fakeService = {
+      async chat(
+        prompt: string,
+        systemPrompt?: string,
+        options?: { model?: string; taskProfile?: string; temperature?: number; tools?: object[] },
+      ) {
+        temps.push(options?.temperature);
+        const reply = happyReply({
+          system: systemPrompt ?? '',
+          user: prompt,
+          maxTokens: 0,
+          profile: String(options?.taskProfile ?? ''),
+          surface: 'cloud',
+        });
+        return { response: reply.text ?? '', model: options?.model ?? 'x' };
+      },
+      isConfigured: () => true,
+      getModel: () => 'test-model',
+      setApiKey: () => {},
+      setModel: () => {},
+      getProviderName: () => 'openrouter' as const,
+      ping: async () => true,
+    };
+    const record = await runCapabilityVerification({ target: CLOUD_TARGET, service: fakeService });
+    expect(record).not.toBeNull();
+    expect(temps.length).toBeGreaterThan(0);
+    expect(temps.every((t) => t === 0)).toBe(true);
+  });
+
+  it('the local IO passes temperature 0 too, and the normal sampling policy is untouched', async () => {
+    const { applyTaskProfile } = await import('../lib/atlasRuntime/taskProfile');
+    const src = readFileSync(join(process.cwd(), 'src/renderer/lib/atlasCapability/runner.ts'), 'utf8');
+    expect(src).toContain('const PROBE_TEMPERATURE = 0;');
+    expect(src).toContain('temperature: PROBE_TEMPERATURE');
+    const localIo = src.slice(src.indexOf('function buildLocalIo'), src.indexOf('// ── Run management'));
+    expect(localIo).toContain('PROBE_TEMPERATURE');
+
+    // Normal path (no caller temperature): the transport default survives.
+    expect(
+      applyTaskProfile('document_generation', { maxTokens: 1024 }, { temperature: 0.7, maxTokens: 2000 }).temperature,
+    ).toBe(0.7);
+    // The tool-use profile's own determinism is unchanged.
+    expect(applyTaskProfile('tool_use', { maxTokens: 256 }, { temperature: 0.7, maxTokens: 2000 }).temperature).toBe(0.2);
+    // The probe's explicit 0 wins over both.
+    expect(
+      applyTaskProfile('document_generation', { maxTokens: 1024, temperature: 0 }, { temperature: 0.7, maxTokens: 2000 })
+        .temperature,
+    ).toBe(0);
+  });
+});
+
+/**
+ * 3.79.22 — the acceptance contract's failure STAGES, retained exactly on the
+ * case diagnostic (the UI stays concise and renders the code).
+ */
+describe('3.79.22 — exact failure stages', () => {
+  it('a malformed action attempt is MALFORMED_ACTION, distinct from NO_ACTION', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('Flettu upp verkþáttunum')) {
+          return { text: '```action\n{"tool": "list_tasks", "args": { boom\n```' };
+        }
+        return happyReply(req);
+      }),
+    });
+    const read = dimensionOf(record!, 'canonical_read');
+    expect(read.code).toBe('malformed_action');
+    expect(read.stage).toBe('malformed_action');
+  });
+
+  it('a silent non-action is NO_ACTION', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('read_probe_fact') && !req.user.includes('skilaði')) return { text: 'Hmm.' };
+        return happyReply(req);
+      }),
+    });
+    expect(dimensionOf(record!, 'tool_use').stage).toBe('no_action');
+  });
+
+  it('the wrong tool, invalid arguments, and a document that never formed keep their stages', async () => {
+    const wrongTool = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('Flettu upp verkþáttunum')) {
+          return { text: fence({ tool: 'list_rfis', args: { projectId: PROBE_PROJECT_ID } }) };
+        }
+        return happyReply(req);
+      }),
+    });
+    expect(dimensionOf(wrongTool!, 'canonical_read').stage).toBe('wrong_tool');
+
+    const badArgs = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('Flettu upp verkþáttunum')) {
+          return { text: fence({ tool: 'list_tasks', args: { projectId: 'other' } }) };
+        }
+        return happyReply(req);
+      }),
+    });
+    expect(dimensionOf(badArgs!, 'canonical_read').stage).toBe('invalid_arguments');
+
+    const notCreated = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('Búðu til framkvæmdaáætlun')) {
+          return {
+            text: fence({ tool: 'create_artifact', args: { projectId: PROBE_PROJECT_ID, title: 'X', blocks: 'prose' } }),
+          };
+        }
+        return happyReply(req);
+      }),
+    });
+    expect(dimensionOf(notCreated!, 'artifact_create').stage).toBe('document_not_created');
+  });
+
+  it('a created document missing its required content is DOCUMENT_READBACK_FAILED', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('Búðu til framkvæmdaáætlun')) {
+          return {
+            text: fence({
+              tool: 'create_artifact',
+              args: {
+                projectId: PROBE_PROJECT_ID,
+                title: 'Framkvæmdaáætlun',
+                blocks: [{ id: 'b1', type: 'paragraph', text: 'Ekkert af því sem beðið var um.' }],
+              },
+            }),
+          };
+        }
+        return happyReply(req);
+      }),
+    });
+    const create = dimensionOf(record!, 'artifact_create');
+    expect(create.code).toBe('incorrect_response');
+    expect(create.stage).toBe('document_readback_failed');
+  });
+
+  it('an edit that changes unrelated blocks is EDIT_NOT_APPLIED', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('Breyttu texta blokkarinnar p_intro')) {
+          return {
+            text: fence({
+              tool: 'edit_artifact',
+              args: {
+                ops: [
+                  { op: 'replace_block', blockId: 'p_intro', block: { id: 'p_intro', type: 'paragraph', text: PROBE_EDITED_TEXT } },
+                  { op: 'replace_block', blockId: 'p_note', block: { id: 'p_note', type: 'paragraph', text: 'Óskyld breyting.' } },
+                ],
+              },
+            }),
+          };
+        }
+        return happyReply(req);
+      }),
+    });
+    expect(dimensionOf(record!, 'artifact_edit').stage).toBe('edit_not_applied');
+  });
+
+  it('a bad follow-up answer is TOOL_RESULT_FOLLOWUP_FAILED', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('list_tasks skilaði')) return { text: 'Ég veit það ekki.' };
+        return happyReply(req);
+      }),
+    });
+    const followup = dimensionOf(record!, 'tool_result_followup');
+    expect(followup.code).toBe('incorrect_response');
+    expect(followup.stage).toBe('tool_result_followup_failed');
+  });
+
+  it('a REPAIRED_ACTION that succeeds records its stage', async () => {
+    const wellFormed = JSON.stringify({
+      tool: 'edit_artifact',
+      args: {
+        ops: [{ op: 'replace_block', blockId: 'p_intro', block: { id: 'p_intro', type: 'paragraph', text: PROBE_EDITED_TEXT } }],
+      },
+    });
+    const miscounted = wellFormed.slice(0, -2) + ']' + wellFormed.slice(-2);
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (req.user.includes('Breyttu texta blokkarinnar p_intro')) return { text: '```action\n' + miscounted + '\n```' };
+        return happyReply(req);
+      }),
+    });
+    const edit = dimensionOf(record!, 'artifact_edit');
+    expect(edit.state).toBe('verified');
+    expect(edit.cases[0].stage).toBe('repaired_action');
+  });
+
+  it('every failure code has a user-facing sentence in both languages', () => {
+    const en = JSON.parse(readFileSync(join(process.cwd(), 'src/renderer/i18n/locales/en/settings.json'), 'utf8'));
+    const is = JSON.parse(readFileSync(join(process.cwd(), 'src/renderer/i18n/locales/is/settings.json'), 'utf8'));
+    for (const code of CAPABILITY_FAILURE_CODES) {
+      expect(en[`capabilityReason_${code}`], `en ${code}`).toBeTruthy();
+      expect(is[`capabilityReason_${code}`], `is ${code}`).toBeTruthy();
+    }
+  });
+});
+

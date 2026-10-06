@@ -191,6 +191,7 @@ async function readRows(driver) {
       dimension: r.getAttribute('data-dimension'),
       state: r.getAttribute('data-state'),
       code: r.getAttribute('data-code') || '',
+      stage: r.getAttribute('data-stage') || '',
       text: r.innerText.replace(/\\n/g, ' | '),
     }));`);
 }
@@ -468,7 +469,7 @@ async function partC() {
         provider: arm?.provider ?? 'configured',
         model: arm?.model ?? null,
         onScreen: onScreen.trim(),
-        dimensions: Object.fromEntries(rows.map((r) => [r.dimension, { state: r.state, code: r.code || null }])),
+        dimensions: Object.fromEntries(rows.map((r) => [r.dimension, { state: r.state, code: r.code || null, stage: r.stage || null }])),
         elapsedMs,
       };
       report.arms.push(armResult);

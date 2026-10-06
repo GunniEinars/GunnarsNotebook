@@ -50,7 +50,6 @@ import {
 } from './context';
 import { gatherChatLiveContext } from './context/liveGather';
 import { buildArtifactContext, CLOUD_CONTEXT_CHARS, LOCAL_CONTEXT_CHARS } from './artifacts/contextBuilder';
-import { isBareArtifactDocument } from './artifacts/modelInput';
 import { stripVisualEvidenceDiscipline } from './vision/evidenceDiscipline';
 import { artifactService, settleNamedArtifactForTurn, type SourceManifestEntry } from './artifacts/service';
 import type { ArtifactBlock } from './artifacts/blocks';
@@ -144,13 +143,12 @@ import {
 } from './atlasRuntime/confirmationTarget';
 import type { ExecutionContext } from './toolExecutor';
 import {
-  balanceJsonBrackets,
   hasActionFence,
   indexOfActionFence,
-  maskForeignNamedFences,
   parseActionFences,
   splitAtActionFence,
 } from './atlasRuntime/actionFence';
+import { parseActionBlockToolCalls } from './atlasRuntime/actionBlockParser';
 import {
   claimWriteFamilyFor,
   isDocumentWriteCapability,
@@ -5948,249 +5946,39 @@ User's original request: "${message}"`;
   }
 
   /**
-   * The arguments of ONE parsed tool object, accepting both shapes the model
-   * actually writes.
-   *
-   * The canonical action block nests them — `{"tool":"create_rfi","args":{…}}`
-   * (surface_cloud.md / surface_local.md show exactly that), and that shape is
-   * read first and unchanged.
-   *
-   * **Found live on the 3.79.1 visual-survey failure (Gemini 3.1 Flash-Lite):**
-   * the model wrote the FLAT form instead —
-   * `{"tool":"create_artifact","projectId":"…","title":"…","blocks":[…]}` — and
-   * the parser read `parsed.args` only, so the call executed with `{}`: a
-   * complete document was silently reduced to "The artifact needs a title.
-   * Nothing was changed.", and the follow-up call to the same row read as
-   * "Which artifact do you mean?". Every argument the model wrote was dropped
-   * at the door. The flat keys ARE the arguments; `tool`/`name`/`args` are the
-   * envelope, everything else is the payload.
-   *
-   * An explicit `args` object (or a JSON string, as some models serialise it)
-   * always wins; the flat read is only the fallback, so the canonical contract
-   * is byte-for-byte unchanged.
-   */
-  private toolArgsOf(parsed: Record<string, any>): Record<string, any> {
-    const nested = parsed.args;
-    if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
-      return nested as Record<string, any>;
-    }
-    if (typeof nested === 'string' && nested.trim()) {
-      try {
-        const decoded = JSON.parse(nested);
-        if (decoded && typeof decoded === 'object' && !Array.isArray(decoded)) {
-          return decoded as Record<string, any>;
-        }
-      } catch {
-        // A string that is not JSON is not arguments; fall through to the flat read.
-      }
-    }
-    const flat: Record<string, any> = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (key === 'tool' || key === 'name' || key === 'args') continue;
-      flat[key] = value;
-    }
-    return flat;
-  }
-
-  /**
    * Parse ALL ```action ... ``` blocks from a model response.
    * Used when the model outputs multiple tool calls (e.g. CatchUp creates tasks + events + notes).
+   *
+   * The strategies live in ONE place — `atlasRuntime/actionBlockParser.ts` — so
+   * production dispatch and the Atlas compatibility verifier cannot drift apart.
+   * This method owns only the production-specific concerns: the tool-name gate,
+   * the call id, and the logging.
    */
   private parseToolCalls(content: string): ToolCall[] {
-    // The JSON fallbacks read the text OUTSIDE every named code fence that is
-    // not an action fence. A tool-named JSON object has always dispatched bare
-    // (a 4B writes its action that way), and a recognised fence is read by the
-    // fence parser — but a JSON example inside ```sql/```typescript/```banana is
-    // documentation, and a model must not gain execution by renaming its fence
-    // (3.79.4).
-    const outsideForeignFences = maskForeignNamedFences(content);
-    const strategies: Array<{ name: string; run: () => ToolCall[] }> = [
-      { name: 'parseJsonArrayTools', run: () => this.parseJsonArrayTools(outsideForeignFences) },
-      { name: 'parseJsonObjectTools', run: () => this.parseJsonObjectTools(outsideForeignFences) },
-      { name: 'parseMarkdownBlockTools', run: () => this.parseMarkdownBlockTools(content) },
-      { name: 'parseInlineToolFormat', run: () => this.parseInlineToolFormat(outsideForeignFences) },
-    ];
+    const { strategy, calls } = parseActionBlockToolCalls(content, {
+      isValidToolName: (name) => this.isValidToolName(name),
+      bareArtifactTool: 'create_artifact',
+      onStrategyError: (name, error) => {
+        console.warn(`[AgentController] Tool parsing strategy ${name} failed:`, error);
+      },
+      onRepair: () => {
+        appWarn('[Atlas]', 'An action block had unbalanced brackets; the structure was repaired before dispatch.');
+      },
+    });
 
-    for (const strategy of strategies) {
-      try {
-        const tools = strategy.run();
-        if (tools.length > 0) {
-          console.log(
-            `[AgentController] Tool parsing succeeded with ${strategy.name}, found ${tools.length} tools`
-          );
-          return tools;
-        }
-      } catch (e) {
-        console.warn(`[AgentController] Tool parsing strategy ${strategy.name} failed:`, e);
-      }
+    if (calls.length > 0) {
+      console.log(
+        `[AgentController] Tool parsing succeeded with ${strategy}, found ${calls.length} tools`
+      );
+      return calls.map((call) => ({
+        id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        name: call.name,
+        args: call.args,
+      }));
     }
 
     console.log('[AgentController] No tool parsing strategy succeeded, returning empty');
     return [];
-  }
-
-  private parseJsonArrayTools(content: string): ToolCall[] {
-    const arrayMatch = content.match(/\[\s*\{[\s\S]*?\}\s*\]/);
-    if (!arrayMatch) return [];
-
-    const tools: ToolCall[] = JSON.parse(arrayMatch[0]);
-    return tools
-      .filter((t) => {
-        const toolName = t.name || t.tool;
-        return typeof toolName === 'string' && toolName.length > 0 && this.isValidToolName(toolName);
-      })
-      .map((t) => ({
-        id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        name: t.name || t.tool,
-        args: this.toolArgsOf(t),
-      }));
-  }
-
-  private parseJsonObjectTools(content: string): ToolCall[] {
-    // Match either "name" or "tool" key
-    const objMatch = content.match(/\{[\s\S]*?"(?:name|tool)"\s*:\s*"[^"]+"[\s\S]*?\}/);
-    if (!objMatch) return [];
-
-    try {
-      const tool = JSON.parse(objMatch[0]);
-      const toolName = tool.name || tool.tool;
-      if (toolName && this.isValidToolName(toolName)) {
-        return [
-          {
-            id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            name: toolName,
-            args: this.toolArgsOf(tool),
-          },
-        ];
-      }
-    } catch (e) {
-      // Invalid JSON
-    }
-
-    return [];
-  }
-
-  private parseMarkdownBlockTools(content: string): ToolCall[] {
-    // Every recognised ```action/json/tool/artifact … ``` block (can be
-    // multiple). The recognised family lives in ONE place — actionFence.ts —
-    // because retyping it here, in the capability probe and in routedChat is
-    // how the real `artifact` fence came to be parsed by nobody.
-    const blocks = parseActionFences(content);
-    if (blocks.length === 0) return [];
-
-    const tools: ToolCall[] = [];
-
-    for (const block of blocks) {
-      const blockContent = block.body.trim();
-
-      // Try direct JSON.parse first — avoids regex truncating nested objects like {"args":{"key":"val"}}
-      let parsedDirectly = false;
-      try {
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(blockContent);
-        } catch (parseError) {
-          // A model that miscounts its closing brackets is the common failure
-          // (live: `…"ops":[{…}]}]}}`). Repair the STRUCTURE only; a block
-          // that still does not parse falls through to the regex strategies.
-          const repaired = balanceJsonBrackets(blockContent);
-          if (repaired === null) throw parseError;
-          parsed = JSON.parse(repaired);
-          appWarn('[Atlas]', 'An action block had unbalanced brackets; the structure was repaired before dispatch.');
-        }
-        if (Array.isArray(parsed)) {
-          for (const item of parsed) {
-            const toolName = item.name || item.tool;
-            if (toolName && this.isValidToolName(toolName)) {
-              tools.push({
-                id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-                name: toolName,
-                args: this.toolArgsOf(item),
-              });
-            }
-          }
-          parsedDirectly = true;
-        } else if (parsed && typeof parsed === 'object') {
-          const toolName = (parsed as any).name || (parsed as any).tool;
-          // Mark as parsed regardless of whether tool name is valid — avoids
-          // redundant regex fallback on well-formed JSON with unknown tool names.
-          parsedDirectly = true;
-          if (toolName && this.isValidToolName(toolName)) {
-            tools.push({
-              id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-              name: toolName,
-              args: this.toolArgsOf(parsed as Record<string, any>),
-            });
-          } else if (!toolName && block.name === 'artifact' && isBareArtifactDocument(parsed)) {
-            // 3.79.4 — the provider named the fence after what it is dispatching
-            // and wrote the ARGUMENTS as the body (captured live, twice of three
-            // Icelandic acceptance runs): a complete artifact document with no
-            // `{"tool","args"}` wrapper. Read as the call the fence names.
-            //
-            // This is a TOOL selection, not authority: the write envelope still
-            // decides whether this turn asked for a create (`checkWriteAuthority`
-            // refuses it on a prohibition or an edit-only turn), and the
-            // executor's type resolution, project/lifecycle scope, source
-            // stamping and `validateBlocks` are all unchanged downstream.
-            tools.push({
-              id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-              name: 'create_artifact',
-              args: parsed as Record<string, any>,
-            });
-          }
-        }
-      } catch {
-        // Fall through to regex strategies
-      }
-
-      if (!parsedDirectly) {
-        // Regex fallback for malformed JSON
-        let parsedTools = this.parseJsonArrayTools(blockContent);
-        if (parsedTools.length === 0) {
-          parsedTools = this.parseJsonObjectTools(blockContent);
-        }
-        tools.push(...parsedTools);
-      }
-    }
-
-    return tools;
-  }
-
-  private parseInlineToolFormat(content: string): ToolCall[] {
-    const inlineMatch = content.match(/(\w+)\s*\(\s*([^)]+)\s*\)/g);
-    if (!inlineMatch) return [];
-
-    const tools: ToolCall[] = [];
-
-    for (const match of inlineMatch) {
-      const nameMatch = match.match(/^(\w+)\s*\(/);
-      if (!nameMatch) continue;
-
-      const name = nameMatch[1];
-      if (!this.isValidToolName(name)) continue;
-
-      const argsMatch = match.match(/\(([^)]+)\)/);
-      if (!argsMatch) continue;
-
-      const args: Record<string, string> = {};
-      const argsStr = argsMatch[1];
-
-      const pairs = argsStr.split(',');
-      for (const pair of pairs) {
-        const [key, value] = pair.split('=').map((s) => s.trim());
-        if (key && value) {
-          args[key] = value.replace(/^["']|["']$/g, '');
-        }
-      }
-
-      tools.push({
-        id: `tool_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        name: name,
-        args,
-      });
-    }
-
-    return tools;
   }
 
   private isValidToolName(name: string): boolean {

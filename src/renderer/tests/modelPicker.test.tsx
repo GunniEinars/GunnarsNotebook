@@ -17,6 +17,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 // React 18.3 exposes the act() helper from react; the DOM test-utils copy is
 // deprecated, and the flag below tells React this is an act() test so component
@@ -344,6 +346,40 @@ describe('ModelPicker — the typed interaction that failed in the built app', (
     // state, and it must say so rather than blaming the provider.
     const missing = placeholderModel('openrouter', 'vendor/not-loaded-yet');
     expect(missing.metadataSource).toBe('selected');
+  });
+
+  it('an UNPUBLISHED tool capability is UNKNOWN — never rendered as unsupported', async () => {
+    // Google's model-list response publishes no `supported_parameters`, so the
+    // model maps to `toolCalling: null`. That is "the catalogue did not say",
+    // which is a different claim from "the provider says it cannot call tools".
+    const en = JSON.parse(readFileSync(join(process.cwd(), 'src/renderer/i18n/locales/en/settings.json'), 'utf8'));
+    const models = parseOpenRouterCatalog({
+      data: [
+        { id: 'vendor/unknown-tools', name: 'Vendor Unknown Tools', pricing: { prompt: '0.000001', completion: '0.000002' } },
+      ],
+    });
+    expect(models[0].toolCalling).toBeNull();
+
+    await act(async () => {
+      root.render(
+        createElement(ModelPicker, {
+          provider: 'openrouter',
+          models,
+          value: 'vendor/unknown-tools',
+          apiKey: 'sk-or-v1-test-key',
+          onChange: () => {},
+          onRefresh: () => {},
+          refreshing: false,
+          onModelsDiscovered: () => {},
+        }),
+      );
+    });
+    const text = textOf(document.querySelector('[data-testid="model-picker-detail"]'));
+    // The UNKNOWN wording is shown; the UNSUPPORTED wording is not.
+    expect(text).toContain(en.modelToolsUnknown);
+    expect(text).not.toContain(en.modelToolsNotSupported);
+    // The two concepts are distinct strings, so they can never be confused.
+    expect(en.modelToolsUnknown).not.toBe(en.modelToolsNotSupported);
   });
 
   it('browse reaches past the render window with "Show more"', async () => {

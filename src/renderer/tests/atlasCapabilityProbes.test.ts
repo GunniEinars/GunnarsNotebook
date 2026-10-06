@@ -36,12 +36,16 @@ describe('parseActionBlocks — the production dispatch shapes', () => {
   it('reads the name/args alias and a fenced array of blocks', () => {
     const alias = '```json\n{"name":"list_rfis","args":{"projectId":"p"}}\n```';
     expect(parseActionBlocks(alias)).toEqual([{ name: 'list_rfis', args: { projectId: 'p' } }]);
-    const array = '```action\n[{"tool":"a","args":{}},{"tool":"b","args":{"x":1}}]\n```';
-    expect(parseActionBlocks(array).map((c) => c.name)).toEqual(['a', 'b']);
+    const array =
+      '```action\n[{"tool":"list_tasks","args":{"projectId":"p"}},{"tool":"list_rfis","args":{"projectId":"p"}}]\n```';
+    expect(parseActionBlocks(array).map((c) => c.name)).toEqual(['list_tasks', 'list_rfis']);
   });
 
-  it('reads a bare object with no fence', () => {
-    expect(parseActionBlocks('{"tool":"list_tasks","args":{}}').map((c) => c.name)).toEqual(['list_tasks']);
+  it('does NOT read a bare, unfenced nested object production never dispatches', () => {
+    // 3.79.22 parity: production's lazy object regex stops at the first inner
+    // `}` and JSON.parse fails, so this shape is NO action. The verifier's old
+    // string-aware fallback credited it — a false positive now removed.
+    expect(parseActionBlocks('{"tool":"list_tasks","args":{}}')).toEqual([]);
   });
 
   it('a malformed block is NO call — never a guessed one', () => {

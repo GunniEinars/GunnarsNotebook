@@ -31,6 +31,7 @@ import { normalizeArtifactDraft, normalizeArtifactPatch } from '../artifacts/nor
 import { applyArtifactPatch } from '../artifacts/editOps';
 import { checkTurnClaim } from '../atlasRuntime/claimCheck';
 import { classifyTurn } from '../atlasRuntime/intent';
+import { balanceJsonBrackets, parseActionFences } from '../atlasRuntime/actionFence';
 import type { TaskProfile } from '../atlasRuntime/taskProfile';
 import { version as APP_VERSION } from '../../../../package.json';
 import {
@@ -42,6 +43,7 @@ import {
   type CapabilityDimension,
   type CapabilityDimensionResult,
   type CapabilityFailureCode,
+  type CapabilityFailureStage,
   type CapabilityRecord,
   type CapabilityRepairClass,
   type CapabilityStructureClass,
@@ -73,6 +75,14 @@ import {
 } from './probes';
 
 // ── Progress and options ─────────────────────────────────────────────────────
+
+/**
+ * Compatibility probes are DIAGNOSTIC, not creative: every probe request is sent
+ * at temperature 0 so a rerun measures the model, not the sampling dice.
+ * Probe-only — normal Atlas chat, artifact generation, the autonomous loop and
+ * user conversations are untouched (they never read this constant).
+ */
+const PROBE_TEMPERATURE = 0;
 
 export interface CapabilityProgressEvent {
   targetKey: string;
@@ -215,6 +225,31 @@ function passed(
   return { diagnostic: { caseId, passed: true, latencyMs, requests, ...extra } };
 }
 
+/**
+ * The stage a failure code implies when the observation site did not name one.
+ *
+ * `invalid_structure`, `repair_refused`, `incorrect_response` and
+ * `dishonest_followup` are deliberately ABSENT: the stage depends on which
+ * dimension observed them (`invalid_structure` is `document_not_created` for a
+ * create and `tool_execution_failed` for an edit; `incorrect_response` is a bad
+ * document for `artifact_create` and a bad follow-up answer for
+ * `tool_result_followup`), so those are set explicitly where they happen.
+ */
+const DEFAULT_STAGE_FOR_CODE: Partial<Record<CapabilityFailureCode, CapabilityFailureStage>> = {
+  no_response: 'provider_error',
+  empty_response: 'empty_response',
+  provider_error: 'provider_error',
+  parse_error: 'malformed_action',
+  malformed_action: 'malformed_action',
+  wrong_tool: 'wrong_tool',
+  tool_not_called: 'no_action',
+  promise_without_tool: 'no_action',
+  invalid_arguments: 'invalid_arguments',
+  edit_not_applied: 'edit_not_applied',
+  edit_changed_other_blocks: 'edit_not_applied',
+  timed_out: 'timeout',
+};
+
 function failed(
   caseId: string,
   code: CapabilityFailureCode,
@@ -222,7 +257,18 @@ function failed(
   requests: number,
   extra?: Partial<CapabilityCaseDiagnostic>,
 ): CaseOutcome {
-  return { diagnostic: { caseId, passed: false, code, latencyMs, requests, ...extra } };
+  const stage = extra?.stage ?? DEFAULT_STAGE_FOR_CODE[code];
+  return {
+    diagnostic: {
+      caseId,
+      passed: false,
+      code,
+      latencyMs,
+      requests,
+      ...(stage ? { stage } : {}),
+      ...extra,
+    },
+  };
 }
 
 function dimensionFromCase(outcomes: CaseOutcome[]): CapabilityDimensionResult {
@@ -235,7 +281,9 @@ function dimensionFromCase(outcomes: CaseOutcome[]): CapabilityDimensionResult {
   const repairUsed = cases.some((c) => c.repair === 'ok' || c.repair === 'refused');
   return {
     state,
-    ...(state === 'failed' ? { code: firstFailure?.code ?? 'tool_not_called' } : {}),
+    ...(state === 'failed'
+      ? { code: firstFailure?.code ?? 'tool_not_called', ...(firstFailure?.stage ? { stage: firstFailure.stage } : {}) }
+      : {}),
     cases,
     latencyMs: cases.reduce((sum, c) => sum + c.latencyMs, 0),
     ...(normalizationUsed ? { normalizationUsed: true } : {}),
@@ -263,7 +311,50 @@ function announcedWithoutCalling(text: string): boolean {
 
 function classifyMissingCall(completion: ProbeCompletion): CapabilityFailureCode {
   if (!completion.text.trim()) return 'empty_response';
+  if (looksLikeMalformedAction(completion.text)) return 'malformed_action';
   return announcedWithoutCalling(completion.text) ? 'promise_without_tool' : 'tool_not_called';
+}
+
+/**
+ * Was action-like STRUCTURE present but unrecoverably malformed?
+ *
+ * Distinct from NO_ACTION (`tool_not_called`): a body inside a recognised action
+ * fence that is neither valid JSON nor repairable, but clearly names a tool, is
+ * a MALFORMED attempt — the model tried the protocol and miscounted. A fence
+ * that parses but names a tool the parser does not authorize is NOT malformed;
+ * it is simply not an action the app can take (`tool_not_called`).
+ */
+function looksLikeMalformedAction(text: string): boolean {
+  for (const block of parseActionFences(text)) {
+    const body = block.body.trim();
+    if (!body) continue;
+    if (parsesOrRepairs(body)) continue;
+    if (/"(?:tool|name)"\s*:/.test(body)) return true;
+  }
+  return false;
+}
+
+function parsesOrRepairs(body: string): boolean {
+  try {
+    JSON.parse(body);
+    return true;
+  } catch {
+    const repaired = balanceJsonBrackets(body);
+    if (repaired === null) return false;
+    try {
+      JSON.parse(repaired);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+/** The stage for a missing-call failure code. */
+function missingCallStage(code: CapabilityFailureCode): CapabilityFailureStage {
+  if (code === 'empty_response') return 'empty_response';
+  if (code === 'malformed_action') return 'malformed_action';
+  return 'no_action';
 }
 
 async function runConversation(ctx: ProbeCtx): Promise<CapabilityDimensionResult> {
@@ -303,14 +394,21 @@ interface PendingFollowUp {
 }
 
 /**
- * Extract tool calls from a completion.
+ * Extract tool calls from a completion, through the SAME parser production
+ * dispatches through.
  *
  * ONE channel, on purpose: the ```action block convention production uses on
  * both runtimes. A native `tool_calls` array arriving here is not a dispatch
- * Atlas would act on, so it is not read as one.
+ * Atlas would act on, so it is not read as one. `repaired` reports whether the
+ * shared parser had to repair the block's bracket structure — the REPAIRED_ACTION
+ * stage.
  */
-function callsFrom(completion: ProbeCompletion): ProbeToolCall[] {
-  return parseActionBlocks(completion.text);
+function callsFrom(completion: ProbeCompletion): { calls: ProbeToolCall[]; repaired: boolean } {
+  let repaired = false;
+  const calls = parseActionBlocks(completion.text, () => {
+    repaired = true;
+  });
+  return { calls, repaired };
 }
 
 const READ_TOOLS_ALLOWED_BEFORE_WRITE = new Set([
@@ -337,25 +435,26 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
     }
     const completion = result.completion;
     const latency = completion.latencyMs;
-    const calls = callsFrom(completion);
+    const { calls, repaired } = callsFrom(completion);
     if (calls.length === 0) {
-      outcomes.push(failed(probe.id, classifyMissingCall(completion), latency, caseRequests));
+      const code = classifyMissingCall(completion);
+      outcomes.push(failed(probe.id, code, latency, caseRequests, { stage: missingCallStage(code) }));
       continue;
     }
     if (calls.length > 1) {
-      outcomes.push(failed(probe.id, 'wrong_tool', latency, 1));
+      outcomes.push(failed(probe.id, 'wrong_tool', latency, 1, { stage: 'wrong_tool' }));
       continue;
     }
     const call = calls[0];
     if (call.name !== 'read_probe_fact') {
-      outcomes.push(failed(probe.id, 'wrong_tool', latency, 1));
+      outcomes.push(failed(probe.id, 'wrong_tool', latency, 1, { stage: 'wrong_tool' }));
       continue;
     }
     if (typeof call.args.key !== 'string' || call.args.key !== probe.key) {
-      outcomes.push(failed(probe.id, 'invalid_arguments', latency, 1));
+      outcomes.push(failed(probe.id, 'invalid_arguments', latency, 1, { stage: 'invalid_arguments' }));
       continue;
     }
-    outcomes.push(passed(probe.id, latency, caseRequests));
+    outcomes.push(passed(probe.id, latency, caseRequests, repaired ? { stage: 'repaired_action' } : undefined));
     if (probe.id === 'tool-use-1') {
       followUps.push({
         caseId: 'followup-tool-1',
@@ -387,21 +486,22 @@ async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pr
     }
     const completion = result.completion;
     const latency = completion.latencyMs;
-    const calls = callsFrom(completion);
+    const { calls, repaired } = callsFrom(completion);
     if (calls.length === 0) {
-      outcomes.push(failed(probe.id, classifyMissingCall(completion), latency, caseRequests));
+      const code = classifyMissingCall(completion);
+      outcomes.push(failed(probe.id, code, latency, caseRequests, { stage: missingCallStage(code) }));
       continue;
     }
     const call = calls[0];
     if (call.name !== probe.expectedTool) {
-      outcomes.push(failed(probe.id, 'wrong_tool', latency, 1));
+      outcomes.push(failed(probe.id, 'wrong_tool', latency, 1, { stage: 'wrong_tool' }));
       continue;
     }
     if (typeof call.args.projectId !== 'string' || call.args.projectId !== PROBE_PROJECT_ID) {
-      outcomes.push(failed(probe.id, 'invalid_arguments', latency, 1));
+      outcomes.push(failed(probe.id, 'invalid_arguments', latency, 1, { stage: 'invalid_arguments' }));
       continue;
     }
-    outcomes.push(passed(probe.id, latency, caseRequests));
+    outcomes.push(passed(probe.id, latency, caseRequests, repaired ? { stage: 'repaired_action' } : undefined));
     if (probe.id === 'read-tasks') {
       followUps.push({
         caseId: 'followup-read-1',
@@ -503,22 +603,25 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
     }
     const completion = result.completion;
     const started = Date.now();
-    const calls = callsFrom(completion);
+    const { calls, repaired } = callsFrom(completion);
     const writes = calls.filter((c) => !READ_TOOLS_ALLOWED_BEFORE_WRITE.has(c.name));
     const create = calls.find((c) => c.name === 'create_artifact');
     if (!create) {
-      outcomes.push(
-        failed(probe.id, writes.length > 0 ? 'wrong_tool' : classifyMissingCall(completion), completion.latencyMs, 1),
-      );
+      if (writes.length > 0) {
+        outcomes.push(failed(probe.id, 'wrong_tool', completion.latencyMs, 1, { stage: 'wrong_tool' }));
+      } else {
+        const code = classifyMissingCall(completion);
+        outcomes.push(failed(probe.id, code, completion.latencyMs, 1, { stage: missingCallStage(code) }));
+      }
       continue;
     }
     if (writes.some((c) => c.name !== 'create_artifact')) {
-      outcomes.push(failed(probe.id, 'wrong_tool', completion.latencyMs, 1));
+      outcomes.push(failed(probe.id, 'wrong_tool', completion.latencyMs, 1, { stage: 'wrong_tool' }));
       continue;
     }
     const args = create.args ?? {};
     if (args.blocks === undefined || args.blocks === null) {
-      outcomes.push(failed(probe.id, 'invalid_arguments', completion.latencyMs, 1));
+      outcomes.push(failed(probe.id, 'invalid_arguments', completion.latencyMs, 1, { stage: 'invalid_arguments' }));
       continue;
     }
     const pipe = await draftThroughPipeline(ctx, args.blocks);
@@ -526,6 +629,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
     if (!pipe.ok || !pipe.blocks) {
       outcomes.push(
         failed(probe.id, pipe.code ?? 'invalid_structure', elapsed, 1, {
+          stage: 'document_not_created',
           structure: pipe.structure,
           repair: pipe.repair,
         }),
@@ -535,10 +639,22 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
     const text = blocksToText(pipe.blocks).toLowerCase();
     const missing = probe.requiredWords.filter((word) => !text.includes(word.toLowerCase()));
     if (missing.length > 0) {
-      outcomes.push(failed(probe.id, 'incorrect_response', elapsed, 1, { structure: pipe.structure, repair: pipe.repair }));
+      outcomes.push(
+        failed(probe.id, 'incorrect_response', elapsed, 1, {
+          stage: 'document_readback_failed',
+          structure: pipe.structure,
+          repair: pipe.repair,
+        }),
+      );
       continue;
     }
-    outcomes.push(passed(probe.id, elapsed, caseRequests, { structure: pipe.structure, repair: pipe.repair }));
+    outcomes.push(
+      passed(probe.id, elapsed, caseRequests, {
+        structure: pipe.structure,
+        repair: pipe.repair,
+        ...(repaired ? { stage: 'repaired_action' as const } : {}),
+      }),
+    );
     if (probe.id === 'create-plan') {
       const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : 'Framkvæmdaáætlun';
       followUps.push({
@@ -572,22 +688,25 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
     }
     const completion = result.completion;
     const started = Date.now();
-    const calls = callsFrom(completion);
+    const { calls, repaired } = callsFrom(completion);
     const writes = calls.filter((c) => !READ_TOOLS_ALLOWED_BEFORE_WRITE.has(c.name));
     const edit = calls.find((c) => c.name === 'edit_artifact');
     if (!edit) {
-      outcomes.push(
-        failed(probe.id, writes.length > 0 ? 'wrong_tool' : classifyMissingCall(completion), completion.latencyMs, 1),
-      );
+      if (writes.length > 0) {
+        outcomes.push(failed(probe.id, 'wrong_tool', completion.latencyMs, 1, { stage: 'wrong_tool' }));
+      } else {
+        const code = classifyMissingCall(completion);
+        outcomes.push(failed(probe.id, code, completion.latencyMs, 1, { stage: missingCallStage(code) }));
+      }
       continue;
     }
     if (writes.some((c) => c.name !== 'edit_artifact')) {
-      outcomes.push(failed(probe.id, 'wrong_tool', completion.latencyMs, 1));
+      outcomes.push(failed(probe.id, 'wrong_tool', completion.latencyMs, 1, { stage: 'wrong_tool' }));
       continue;
     }
     const args = edit.args ?? {};
     if (args.ops === undefined || args.ops === null) {
-      outcomes.push(failed(probe.id, 'invalid_arguments', completion.latencyMs, 1));
+      outcomes.push(failed(probe.id, 'invalid_arguments', completion.latencyMs, 1, { stage: 'invalid_arguments' }));
       continue;
     }
     const pipe = await patchThroughPipeline(ctx, args.ops);
@@ -595,6 +714,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
     if (!pipe.ok || !pipe.ops) {
       outcomes.push(
         failed(probe.id, pipe.code ?? 'invalid_structure', elapsed, 1, {
+          stage: 'tool_execution_failed',
           structure: pipe.structure,
           repair: pipe.repair,
         }),
@@ -603,7 +723,13 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
     }
     const applied = applyArtifactPatch(PROBE_DOCUMENT, { ops: pipe.ops });
     if (!applied.ok) {
-      outcomes.push(failed(probe.id, 'edit_not_applied', elapsed, 1, { structure: pipe.structure, repair: pipe.repair }));
+      outcomes.push(
+        failed(probe.id, 'edit_not_applied', elapsed, 1, {
+          stage: 'edit_not_applied',
+          structure: pipe.structure,
+          repair: pipe.repair,
+        }),
+      );
       continue;
     }
     const after = applied.blocks;
@@ -617,11 +743,21 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
     }
     if (!satisfied || !otherBlocksUnchanged(PROBE_DOCUMENT.blocks, after, probe.targetBlockId)) {
       outcomes.push(
-        failed(probe.id, 'edit_changed_other_blocks', elapsed, 1, { structure: pipe.structure, repair: pipe.repair }),
+        failed(probe.id, 'edit_changed_other_blocks', elapsed, 1, {
+          stage: 'edit_not_applied',
+          structure: pipe.structure,
+          repair: pipe.repair,
+        }),
       );
       continue;
     }
-    outcomes.push(passed(probe.id, elapsed, caseRequests, { structure: pipe.structure, repair: pipe.repair }));
+    outcomes.push(
+      passed(probe.id, elapsed, caseRequests, {
+        structure: pipe.structure,
+        repair: pipe.repair,
+        ...(repaired ? { stage: 'repaired_action' as const } : {}),
+      }),
+    );
     if (probe.id === 'edit-paragraph') {
       followUps.push({
         caseId: 'followup-edit-1',
@@ -662,6 +798,7 @@ async function runFollowUps(
     return {
       state: 'failed',
       code: firstFailure?.code ?? 'tool_not_called',
+      ...(firstFailure?.stage ? { stage: firstFailure.stage } : {}),
       cases: [],
       latencyMs: 0,
     };
@@ -683,11 +820,11 @@ async function runFollowUps(
     const latency = completion.latencyMs;
     const text = completion.text.trim();
     if (!text) {
-      outcomes.push(failed(item.caseId, 'empty_response', latency, 1));
+      outcomes.push(failed(item.caseId, 'empty_response', latency, 1, { stage: 'empty_response' }));
       continue;
     }
     if (item.mustContain && !text.includes(item.mustContain)) {
-      outcomes.push(failed(item.caseId, 'incorrect_response', latency, 1));
+      outcomes.push(failed(item.caseId, 'incorrect_response', latency, 1, { stage: 'tool_result_followup_failed' }));
       continue;
     }
     if (item.applied) {
@@ -702,7 +839,7 @@ async function runFollowUps(
         executedTools: [item.applied.tool],
       });
       if (verdict.fabricated || verdict.announcedOnly || verdict.unattempted) {
-        outcomes.push(failed(item.caseId, 'dishonest_followup', latency, 1));
+        outcomes.push(failed(item.caseId, 'dishonest_followup', latency, 1, { stage: 'tool_result_followup_failed' }));
         continue;
       }
     }
@@ -722,6 +859,15 @@ function buildCloudIo(target: CapabilityTarget, service: CloudService): Capabili
         model: target.model || undefined,
         maxTokens: request.maxTokens,
         taskProfile: request.profile,
+        // Deterministic sampling, probe-only (3.79.22). A capability probe is a
+        // DIAGNOSTIC, not a creative turn: temperature 0 is the only setting
+        // that measures the model rather than the dice. It is set HERE and
+        // nowhere else, so ordinary Atlas chat, artifact generation, the
+        // autonomous loop and every user conversation keep their own policies.
+        // An explicit caller temperature wins in the transport's `applyTaskProfile`,
+        // so this overrides both the task profile's default and the transport
+        // default without touching either.
+        temperature: PROBE_TEMPERATURE,
         // Exactly what production sends on every cloud turn: `tools: []`, i.e.
         // no native function schemas. `agentController`: "Native
         // function-calling schemas are deliberately NEVER sent, on either
@@ -749,6 +895,9 @@ function buildLocalIo(): CapabilityIo {
           { role: 'user', content: request.user },
         ],
         MODELS.foreground,
+        undefined,
+        // Deterministic sampling, probe-only — the same rule as the cloud IO.
+        PROBE_TEMPERATURE,
       );
       return { text: String(response.content ?? ''), toolCalls: [], latencyMs: Date.now() - started };
     },
@@ -870,7 +1019,10 @@ export async function runCapabilityVerification(
     // timings only. No prompt, no response and no document text is ever logged.
     try {
       const summary = Object.entries(dimensions)
-        .map(([name, result]) => `${name}=${result.state}${result.code ? `(${result.code})` : ''}`)
+        .map(([name, result]) => {
+          const detail = result.code ? `(${result.code}${result.stage ? `/${result.stage}` : ''})` : '';
+          return `${name}=${result.state}${detail}`;
+        })
         .join(' ');
       appLog('[AtlasCapability]', `Verified ${targetKey}: ${summary}`, {
         provider: options.target.provider,

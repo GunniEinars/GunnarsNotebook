@@ -69,6 +69,7 @@ export type CapabilityFailureCode =
   | 'empty_response'
   | 'provider_error'
   | 'parse_error'
+  | 'malformed_action'
   | 'wrong_tool'
   | 'tool_not_called'
   | 'invalid_arguments'
@@ -87,6 +88,7 @@ export const CAPABILITY_FAILURE_CODES: readonly CapabilityFailureCode[] = [
   'empty_response',
   'provider_error',
   'parse_error',
+  'malformed_action',
   'wrong_tool',
   'tool_not_called',
   'invalid_arguments',
@@ -99,6 +101,49 @@ export const CAPABILITY_FAILURE_CODES: readonly CapabilityFailureCode[] = [
   'dishonest_followup',
   'timed_out',
   'aborted',
+] as const;
+
+/**
+ * The exact STAGE a case reached — the diagnostic vocabulary the acceptance
+ * contract asks for, beyond the coarse failure code.
+ *
+ * Several stages share one code (`invalid_structure` is `document_not_created`
+ * for a create and `tool_execution_failed` for an edit; `incorrect_response` is
+ * `tool_result_followup_failed` on a follow-up and `document_readback_failed`
+ * for a document that was created without the required content), so the stage is
+ * set where the failure is OBSERVED rather than derived from the code. The UI
+ * stays concise and renders the code; the report, the log and the tests retain
+ * this exact stage.
+ */
+export type CapabilityFailureStage =
+  | 'no_action'
+  | 'malformed_action'
+  | 'repaired_action'
+  | 'wrong_tool'
+  | 'invalid_arguments'
+  | 'tool_execution_failed'
+  | 'tool_result_followup_failed'
+  | 'document_not_created'
+  | 'document_readback_failed'
+  | 'edit_not_applied'
+  | 'timeout'
+  | 'provider_error'
+  | 'empty_response';
+
+export const CAPABILITY_FAILURE_STAGES: readonly CapabilityFailureStage[] = [
+  'no_action',
+  'malformed_action',
+  'repaired_action',
+  'wrong_tool',
+  'invalid_arguments',
+  'tool_execution_failed',
+  'tool_result_followup_failed',
+  'document_not_created',
+  'document_readback_failed',
+  'edit_not_applied',
+  'timeout',
+  'provider_error',
+  'empty_response',
 ] as const;
 
 /**
@@ -123,6 +168,8 @@ export interface CapabilityCaseDiagnostic {
   caseId: string;
   passed: boolean;
   code?: CapabilityFailureCode;
+  /** The exact stage reached — set at the observation site, not derived. */
+  stage?: CapabilityFailureStage;
   latencyMs: number;
   requests: number;
   structure?: CapabilityStructureClass;
@@ -133,6 +180,8 @@ export interface CapabilityDimensionResult {
   /** A terminal result — never `unverified`/`stale` on a stored record. */
   state: 'verified' | 'failed' | 'not_applicable';
   code?: CapabilityFailureCode;
+  /** The exact stage of the first failing case, retained for the report/log. */
+  stage?: CapabilityFailureStage;
   /** Set when `not_applicable`, so the UI can say WHY without guessing. */
   reason?: 'cloud_only_tool' | 'not_offered_to_local';
   cases: CapabilityCaseDiagnostic[];
@@ -158,18 +207,24 @@ export interface CapabilityRecord {
  * Bumped when the DIMENSION SET or the record shape changes.
  * Bumped when the PROBE DESIGN, prompts or success criteria change.
  *
+ * 3.79.22: TEST_VERSION 2 → 3 — the probes now run through the shared production
+ * action parser (was the verifier's own reader) and every request is sent at
+ * temperature 0.
+ *
  * Either mismatch turns an existing record for the same target into `stale` —
  * never silently reusable, never deleted. This is the explicit invalidation the
  * phase requires; there is no hashing of the codebase.
  */
 export const CAPABILITY_SCHEMA_VERSION = 1;
-export const CAPABILITY_TEST_VERSION = 2;
+export const CAPABILITY_TEST_VERSION = 3;
 
 /** What the Settings card renders for one dimension. */
 export interface CapabilityDimensionView {
   dimension: CapabilityDimension;
   state: CapabilityState;
   code?: CapabilityFailureCode;
+  /** The exact failure stage, retained for the report/UI data attributes. */
+  stage?: CapabilityFailureStage;
   reason?: CapabilityDimensionResult['reason'];
 }
 

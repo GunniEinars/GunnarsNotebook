@@ -96,7 +96,14 @@ export class TextAiService {
   async executeChatMessages(
     messages: Array<{ role: string; content: string }>,
     model: string = MODELS.default,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    /**
+     * Optional explicit temperature. When omitted, the chat default applies —
+     * every existing caller is byte-for-byte unchanged. The Atlas capability
+     * verifier passes 0 (a diagnostic probe is not a creative turn); normal
+     * chat, background jobs and the autonomous loop never set it.
+     */
+    temperature?: number
   ): Promise<AgentResponse> {
     markUserRequest();
 
@@ -110,7 +117,7 @@ export class TextAiService {
           preparedMessages,
           model,
           CHAT_NUM_PREDICT(),
-          MODELS.LIMITS.chat.temperature,
+          temperature ?? MODELS.LIMITS.chat.temperature,
           signal
         );
         const totalDuration = Date.now() - startTime;

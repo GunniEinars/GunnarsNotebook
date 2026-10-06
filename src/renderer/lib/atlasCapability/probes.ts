@@ -17,7 +17,8 @@
 import { renderBlocksForModel } from '../toolExecutor';
 import { buildAtlasChatPrompt, type AtlasLiveContext } from '../atlasPrompt';
 import type { ArtifactBlock, ArtifactDocument } from '../artifacts/blocks';
-import { maskForeignNamedFences, parseActionFences } from '../atlasRuntime/actionFence';
+import { parseActionBlockToolCalls } from '../atlasRuntime/actionBlockParser';
+import { getChatTools } from '../toolSchemas';
 import type { TaskProfile } from '../atlasRuntime/taskProfile';
 import type { CapabilityDimension } from './types';
 
@@ -222,102 +223,68 @@ export function probeLiveContext(): AtlasLiveContext {
 export const PROBE_FACT_TOOL_LINE = '- read_probe_fact(key)';
 
 /**
- * The first `{…}` region in `text` that parses as JSON. Brace counting is
- * string-aware, so nested `{"args":{…}}` is found whole (a lazy regex stops at
- * the first inner `}`). Bounded: at most a handful of candidate starts.
+ * The verifier's EXPLICIT tool-name allowlist — the authorization half of the
+ * parity contract (3.79.22).
+ *
+ * The structural parser is production's, unchanged (see `parseActionBlocks`).
+ * What differs between production and the verifier is ONLY which names a parsed
+ * candidate may carry. The verifier cannot use production's `isValidToolName`:
+ * its synthetic `read_probe_fact` is deliberately not a production tool, and
+ * applying that gate here would make the very tool a dimension measures
+ * invisible.
+ *
+ * So the allowlist is built EXPLICITLY, from the app's own advertised catalogue
+ * (`getChatTools()`) plus the synthetic probe tool. Every real name the model
+ * could legitimately call is therefore authorized — so a model that selects the
+ * WRONG tool is still read and reported as `wrong_tool`, exactly as production
+ * reads it — while an arbitrary prose-derived token is not on the list and can
+ * never become a call.
  */
-function firstBalancedJsonObject(text: string): unknown | null {
-  let candidates = 12;
-  for (let start = text.indexOf('{'); start !== -1 && candidates > 0; start = text.indexOf('{', start + 1)) {
-    candidates--;
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    let end = -1;
-    for (let i = start; i < text.length; i++) {
-      const ch = text[i];
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (ch === '\\') {
-        escaped = true;
-        continue;
-      }
-      if (ch === '"') {
-        inString = !inString;
-        continue;
-      }
-      if (inString) continue;
-      if (ch === '{') depth++;
-      else if (ch === '}') {
-        depth--;
-        if (depth === 0) {
-          end = i;
-          break;
-        }
-      }
-    }
-    if (end === -1) continue;
-    try {
-      const parsed = JSON.parse(text.slice(start, end + 1));
-      if (parsed && typeof parsed === 'object') return parsed;
-    } catch {
-      // Keep scanning — a later `{` may start the real object.
-    }
-  }
-  return null;
+const VERIFIER_ALLOWED_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
+  ...getChatTools().map((tool) => tool.function.name),
+  'read_probe_fact',
+]);
+
+/** Is `name` a tool the verifier may report as a parsed candidate? */
+export function isVerifierToolName(name: string): boolean {
+  return VERIFIER_ALLOWED_TOOL_NAMES.has(name);
 }
 
 /**
- * Parse the action-block convention out of a model reply — the shapes the real
- * dispatch path understands (`{tool|name, args}` inside a fenced block, or a
- * bare object). Deliberately strict about JSON validity: a probe asks for a
- * well-formed dispatch, and a malformed one is a real reliability signal, not a
- * tolerance test (production's bracket-repair tolerance is unchanged and is not
- * being re-certified here).
+ * Parse the action-block convention out of a model reply, with the SAME parser
+ * production dispatches through (`atlasRuntime/actionBlockParser.ts`) — every
+ * structural strategy, including the bracket repair, the bare-artifact
+ * tolerance, the `toolArgsOf` argument recovery and the loose `name(arg=value)`
+ * prose tolerance.
  *
- * The recognised fence FAMILY comes from `atlasRuntime/actionFence.ts` — the
- * same one `agentController` parses and `routedChat` guards — so a provider that
- * dispatches inside ```` ```artifact ```` is measured as dispatching, not as
- * answering in prose (3.79.4).
+ * This is the 3.79.22 parity fix. The verifier used to run its own reader that
+ * (a) OMITTED the inline-prose strategy production runs, and (b) ADDED a
+ * bare-nested-object fallback production does not have. Both asymmetries are
+ * gone:
+ *
+ *   • the three shapes production dispatches but the old verifier read as "no
+ *     tool call" (bare artifact document in ```artifact; a bracket-miscounted
+ *     block; arguments serialised as a JSON string or written flat) are read
+ *     identically now, because they are read by the same code;
+ *   • the verifier-only acceptance of an unfenced bare object with a nested
+ *     `args` wrapper is REMOVED. Production never dispatches that shape, so a
+ *     verifier that did could report a model VERIFIED on syntax the real
+ *     application would not act on — the false positive this release exists to
+ *     close.
+ *
+ * The only remaining difference is the tool-name allowlist (`isVerifierToolName`
+ * above), which is authorization, not structure. A `read_probe_fact` call is
+ * authorized here and never in production; every advertised tool is authorized
+ * in both, so for equivalent allowed names the two parsers return equivalent
+ * candidate calls.
  */
-export function parseActionBlocks(content: string): ProbeToolCall[] {
-  const calls: ProbeToolCall[] = [];
-
-  const push = (value: unknown) => {
-    if (!value || typeof value !== 'object') return;
-    const any = value as any;
-    const name = typeof any.tool === 'string' ? any.tool : typeof any.name === 'string' ? any.name : '';
-    if (!name) return;
-    const args = any.args && typeof any.args === 'object' ? (any.args as Record<string, unknown>) : {};
-    calls.push({ name, args });
-  };
-
-  // The bare-object fallback reads the text outside every named non-action code
-  // fence, exactly as the production parser does (a fenced JSON example is
-  // documentation, 3.79.4) — so the measurement cannot credit a dispatch the
-  // app would refuse to make.
-  const outsideForeignFences = maskForeignNamedFences(content);
-  for (const block of parseActionFences(content)) {
-    const body = block.body.trim();
-    try {
-      const parsed = JSON.parse(body);
-      if (Array.isArray(parsed)) parsed.forEach(push);
-      else push(parsed);
-      continue;
-    } catch {
-      // Not JSON as a whole — a balanced object inside it may still be one.
-    }
-    const recovered = firstBalancedJsonObject(body);
-    if (recovered) push(recovered);
-  }
-
-  if (calls.length === 0) {
-    const recovered = firstBalancedJsonObject(outsideForeignFences);
-    if (recovered) push(recovered);
-  }
-  return calls;
+export function parseActionBlocks(content: string, onActionRepair?: () => void): ProbeToolCall[] {
+  const { calls } = parseActionBlockToolCalls(content, {
+    isValidToolName: (name) => isVerifierToolName(name),
+    bareArtifactTool: 'create_artifact',
+    onRepair: onActionRepair,
+  });
+  return calls.map((call) => ({ name: call.name, args: call.args }));
 }
 
 /** Every text token in a block tree, joined — for content-presence assertions. */

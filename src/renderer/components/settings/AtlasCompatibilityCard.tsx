@@ -240,6 +240,7 @@ export function AtlasCompatibilityCard(props: AtlasCompatibilityCardProps) {
                 data-dimension={dimension}
                 data-state={view.state}
                 data-code={view.code ?? ''}
+                data-stage={view.stage ?? ''}
               >
                 <span className="w-4 h-4 shrink-0 flex items-center justify-center mt-[1px]">
                   {isRunningRow ? (

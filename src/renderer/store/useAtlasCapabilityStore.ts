@@ -153,6 +153,7 @@ export function capabilitySnapshotFor(
       dimension,
       state: stored.state,
       ...(stored.code ? { code: stored.code } : {}),
+      ...(stored.stage ? { stage: stored.stage } : {}),
       ...(stored.reason ? { reason: stored.reason } : {}),
     };
   }

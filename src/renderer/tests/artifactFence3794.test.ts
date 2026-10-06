@@ -589,8 +589,13 @@ describe('3.79.4 — the consumers share ONE fence contract', () => {
     // ```artifact measured as an answer-in-prose (3.79.3: []).
     expect(parseActionBlocks('```artifact\n' + body + '\n```')).toEqual(expected);
     expect(parseActionBlocks('```action\n' + body + '\n```')).toEqual(expected);
-    // A fence whose body carries no tool name is not a dispatch, whatever the fence.
-    expect(parseActionBlocks('```artifact\n{"title":"x","blocks":[{"type":"paragraph","text":"y"}]}\n```')).toEqual([]);
+    // A fence whose body carries no tool name is not a dispatch, UNLESS the
+    // fence is `artifact` and the body is a bare artifact document — which
+    // production reads as create_artifact (3.79.22 parity).
+    const bareDoc = '```artifact\n{"title":"x","blocks":[{"type":"paragraph","text":"y"}]}\n```';
+    expect(parseActionBlocks(bareDoc)).toEqual(parseCalls(bareDoc).map((c) => ({ name: c.name, args: c.args })));
+    expect(parseActionBlocks(bareDoc)[0]?.name).toBe('create_artifact');
+    expect(parseActionBlocks('```action\n{"title":"x","blocks":[{"type":"paragraph","text":"y"}]}\n```')).toEqual([]);
     expect(parseActionBlocks('```sql\n{"columns":[1],"rows":[]}\n```')).toEqual([]);
   });
 
@@ -614,13 +619,25 @@ describe('3.79.4 — the consumers share ONE fence contract', () => {
     const agent = read('lib/agentController.ts');
     const routed = read('lib/routedChat.ts');
     const probes = read('lib/atlasCapability/probes.ts');
+    const parser = read('lib/atlasRuntime/actionBlockParser.ts');
     // The recogniser owns the names; a second copy is the drift this release fixed.
     expect(agent).toContain("from './atlasRuntime/actionFence'");
     expect(agent).toContain('parseActionFences(');
     expect(agent).toContain('hasActionFence(');
     expect(routed).toContain('hasActionFence(');
-    expect(probes).toContain('parseActionFences(');
-    for (const [name, src] of [['agentController', agent], ['routedChat', routed], ['probes', probes]] as const) {
+    // 3.79.22: production and the verifier share ONE parser; the family still
+    // lives in actionFence.ts, which the shared parser is the only strategy
+    // owner of.
+    expect(probes).toContain('parseActionBlockToolCalls(');
+    expect(agent).toContain('parseActionBlockToolCalls(');
+    expect(parser).toContain('parseActionFences(');
+    expect(parser).toContain('maskForeignNamedFences(');
+    for (const [name, src] of [
+      ['agentController', agent],
+      ['routedChat', routed],
+      ['probes', probes],
+      ['actionBlockParser', parser],
+    ] as const) {
       expect(src, name).not.toMatch(/```\(\?:json\|tool\|action/);
       expect(src, name).not.toMatch(/```\(\?:action\|ac\)/);
     }
