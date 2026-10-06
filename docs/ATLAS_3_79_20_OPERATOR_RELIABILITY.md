@@ -1,7 +1,17 @@
 # Atlas v3.79.20 — Operator Reliability Hardening
 
+> **IMPLEMENTATION / REMEDIATION RECORD — HISTORICAL FOR THE RELEASE PREPARATION.**
+> **v3.79.20 is now RELEASED AND FROZEN** (tag `v3.79.20`, certified runtime
+> `71e1b77ea159f89bcb4e5fa73a8a40b6b756a31a`). For current state read
+> [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md); for the release
+> certification and live evidence read
+> [`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md).
+> The version/tag lines below ("3.79.19, tag unchanged") describe the branch state at the
+> time of each implementation pass, BEFORE the RC version bump; they are kept as history and
+> are NOT the final release state.
+
 Branch: `fix/v3.79.20-operator-reliability`
-Version: **3.79.19** (unchanged; no tag)
+Version at the time of this pass: **3.79.19** (unchanged; no tag yet)
 Status: **KIMI FOLLOW-UP PASSED — NON-BLOCKING FINDINGS CLOSED (PRE-RC CLEANUP)**
 
 This document records what was implemented, what was proven natively, and what

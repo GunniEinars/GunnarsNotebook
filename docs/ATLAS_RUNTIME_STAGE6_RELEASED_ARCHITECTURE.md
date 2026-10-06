@@ -2,6 +2,12 @@
 
 > **Released-state companion to the frozen Stage-6 target architecture.**
 >
+> **Current release note (v3.79.20).** This document records what Stage 6 shipped in
+> v3.79.19. The current release is the v3.79.20 maintenance patch
+> (`71e1b77ea159f89bcb4e5fa73a8a40b6b756a31a`, tag `v3.79.20`) built ON this frozen runtime;
+> the Stage-6 architecture described here is unchanged by it. For current state read
+> [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md).
+>
 > The normative target is
 > [`ATLAS_RUNTIME_STAGE6_TARGET_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_TARGET_ARCHITECTURE.md)
 > (**frozen; do not rewrite**). That document describes what Stage 6 was *specified* to

@@ -4,9 +4,9 @@
 **Status:** RELEASED AND FROZEN
 
 > **PREDECESSOR RELEASE (v3.79.17).** Accurate for its release and still the frozen Stage-5
-> baseline. The current release is **Stage 6 v3.79.19** — see
+> baseline. The current release is **Gunnars Notebook / Atlas v3.79.20** — see
 > [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md) and
-> [`ATLAS_RUNTIME_STAGE6_CERTIFICATION.md`](ATLAS_RUNTIME_STAGE6_CERTIFICATION.md).
+> [`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md).
 **Date:** 2026-10-04
 
 | Field | Value |

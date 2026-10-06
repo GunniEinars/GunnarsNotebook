@@ -15,10 +15,11 @@
 > [`CLAUDE.md`](../CLAUDE.md) §0 (invariants), [STACK in `AGENTS.md`](../AGENTS.md) (model/provider
 > configuration), [LOCAL_MODE_GUIDE.md](LOCAL_MODE_GUIDE.md) (offline mode).
 >
-> **Current release:** Atlas Runtime Stage 6 v3.79.19 —
+> **Current release:** Gunnars Notebook / Atlas v3.79.20 (Operator Reliability Hardening;
+> certified runtime `71e1b77`, schema v41, tag `v3.79.20`) —
 > [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md) (how Atlas works now) and
 > [`ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md)
-> (released Stage-6 architecture).
+> (the frozen Stage-6 architecture v3.79.20 is built on).
 
 ## Table of Contents
 1. [Notebook Sources: Chunking & RAG](#notebook-sources-chunking--rag)

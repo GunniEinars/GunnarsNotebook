@@ -157,7 +157,24 @@ user-facing `README.md` deliberately does **not** carry this history.
 
 ---
 
-## 5. Release-artifact identity (worked example — v3.79.19)
+## 5. Release-artifact identity (worked examples)
+
+### 5.1 v3.79.20 — current release (Operator Reliability Hardening)
+
+| Artifact | Value |
+|---|---|
+| Certified runtime | `71e1b77ea159f89bcb4e5fa73a8a40b6b756a31a` |
+| Certification docs closure | `06155e403c33757dddf4cc642aa3a278016eae26` |
+| Schema | **v41** |
+| Binary SHA-256 | `3C2B349AE680E0C2006B50B6254F32ADEC7DEBA108038A34F7C95013EFF6D9BC` (27,235,863 bytes) |
+| Installer SHA-256 | `8DC2DA8BA3D3B8140859323467743F9F036B047768793448BA561D2AEF1E688A` (9,250,270 bytes) |
+| Production DB hash | `2D85888D218A5F07937C4F18103D692E8F0AB6D8B72787A7801E9CC7FD85A5E1` (unchanged) |
+| Tag | `v3.79.20` (annotated) |
+| Tag object | *recorded by the post-tag docs freeze commit* |
+| Tag target | `71e1b77ea159f89bcb4e5fa73a8a40b6b756a31a` |
+| Final adversarial review | **PASSED — GLM 5.3 Flash** |
+
+### 5.2 v3.79.19 — previous release (Stage 6)
 
 | Artifact | Value |
 |---|---|
@@ -168,8 +185,8 @@ user-facing `README.md` deliberately does **not** carry this history.
 | Tag object | `a4f6805a8f91061f2cb16c20dca2197eb4ad2e06` |
 | Tag target | `af7a08029c801a51d5db469c9b8ef2c0ac7947d4` |
 
-The tag annotation explicitly states the certified runtime and the certification docs
-commit, and points at the runtime — never at the docs commit.
+In both cases the tag annotation explicitly states the certified runtime and the certification
+docs commit, and points at the runtime — never at the docs commit.
 
 ---
 

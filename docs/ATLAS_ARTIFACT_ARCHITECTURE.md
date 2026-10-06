@@ -396,11 +396,12 @@ flag is absent. It is an acceptance/debug facility, not a user-facing logging fe
 
 ---
 
-## 9. AS CERTIFIED (3.79.19)
+## 9. AS CERTIFIED (3.79.19, extended 3.79.20)
 
-> Runtime `af7a08029c801a51d5db469c9b8ef2c0ac7947d4`, tag `v3.79.19`. This section records the
-> **released** artifact-edit contract, including the R-2 fix. It extends §8 (AS CERTIFIED
-> 3.79.6); it does not replace it.
+> Runtime `af7a08029c801a51d5db469c9b8ef2c0ac7947d4`, tag `v3.79.19`; extended by v3.79.20
+> (runtime `71e1b77ea159f89bcb4e5fa73a8a40b6b756a31a`, tag `v3.79.20` — see §9.6). This section
+> records the **released** artifact-edit contract, including the R-2 fix. It extends §8 (AS
+> CERTIFIED 3.79.6); it does not replace it.
 
 ### 9.1 Identity is canonical; a patch is refused whole
 
@@ -458,3 +459,22 @@ the review-turn veto and the project lifecycle gate (Frozen/Closed/unreadable) a
 canonical register write is never implied by a document-scope edit. See
 [`ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md)
 §19 (R-1) and §20 (R-2).
+
+### 9.6 v3.79.20 extensions
+
+- **Localized artifact types canonicalize at ONE shared boundary.** `resolveArtifactType`
+  (`lib/artifacts/blocks.ts`) maps the application's OWN Icelandic display labels
+  (`TYPE_LABELS_IS`: Framkvæmdaáætlun, Fundarboð / dagskrá, Fundargerð, Verkefnalýsing,
+  Áhættugreining, Samantekt ákvarðana, Gátlisti, Vikuskýrsla, Yfirferð fyrirspurna, Skjal)
+  plus the genitive spelling `framkvæmdaráætlun` to the canonical machine values, before the
+  freeform aliases. Canonical state stays machine-valued; an unknown string still fails
+  closed; there is no provider-specific branch and the Gemini schema still advertises the
+  canonical enum. (This was the live defect behind the failed third live attempt.)
+- **Formal publication runs a deterministic quality gate first.** `lib/artifacts/quality.ts`
+  (pure validator) + `lib/artifacts/qualityGate.ts` (app-owned bridge) run at the canonical
+  finalization boundary inside `publishArtifact`, before anything is rendered or committed:
+  unknown cannot silently become confirmed, inferred cannot silently become observed, an open
+  decision cannot silently become a decided action, and traceability/source integrity is
+  required. A refusal returns before rendering (no file, no document row, no publication
+  record, no status). Draft/working copy is unaffected. See
+  [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md) §13.

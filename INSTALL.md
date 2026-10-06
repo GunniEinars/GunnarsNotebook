@@ -1,6 +1,13 @@
 ﻿# Installation Guide
 
-**Current version: 3.2.0**
+> **SUPERSEDED / HISTORICAL (pre-Atlas, ~v3.2.0).** This guide describes an Ollama-era build and
+> its version, schema and paths are out of date. It is kept for history and is not maintained.
+> For the current release see [`README.md`](README.md) and
+> [`docs/ATLAS_RUNTIME_CURRENT_STATE.md`](docs/ATLAS_RUNTIME_CURRENT_STATE.md) (Gunnars Notebook /
+> Atlas **v3.79.20**, certified runtime `71e1b77`, schema v41, tag `v3.79.20`). Do not treat the
+> version, DB filename, schema level or model names below as current.
+
+**Version at the time of writing: 3.2.0**
 
 ---
 

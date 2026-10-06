@@ -1,5 +1,10 @@
 ﻿# PROJECT CONTEXT
 
+> **HISTORICAL / SUPERSEDED (last updated 2026-05-20, pre-Atlas / Ollama era).** This snapshot
+> predates Atlas and does **not** describe the current runtime. For the current release see
+> [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md) (Gunnars Notebook / Atlas
+> **v3.79.20**, certified runtime `71e1b77`, schema v41, tag `v3.79.20`). Kept for history.
+
 This document contains factual, up-to-date information about the project.
 It is the shared memory for all contributors and AI agents.
 

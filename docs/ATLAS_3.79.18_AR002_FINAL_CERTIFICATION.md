@@ -1,7 +1,8 @@
 # ATLAS v3.79.18 AR-002 Final Patch Certification
 
 > **PREDECESSOR RELEASE (v3.79.18).** Accurate for its release. The current release is
-> **Atlas Runtime Stage 6 v3.79.19** (certified runtime `af7a0802`, tag `v3.79.19`) — see
+> **Gunnars Notebook / Atlas v3.79.20** (certified runtime `71e1b77`, schema v41, tag
+> `v3.79.20`) — see
 > [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md).
 
 > Certification performed: 2026-10-04  

@@ -90,23 +90,30 @@ npm run build:tauri
 
 ## Where to start (Atlas)
 
-Atlas is the assistant. The current released runtime is **Atlas Runtime Stage 6 — v3.79.19**
-(certified runtime `af7a0802`, tag `v3.79.19`); Stage 6 is **closed and frozen**. Read in this
-order:
+Atlas is the assistant. The current released runtime is **Gunnars Notebook / Atlas — v3.79.20**
+(Operator Reliability Hardening; certified runtime `71e1b77`, schema v41, tag `v3.79.20`), a
+**maintenance release on the frozen Stage-6 runtime** — Stage 6 itself is **closed and frozen**.
+Read in this order:
 
 1. [`docs/ATLAS_RUNTIME_CURRENT_STATE.md`](docs/ATLAS_RUNTIME_CURRENT_STATE.md) — how Atlas works
-   right now: architecture, memory, context, project isolation, write safety, local/cloud.
-2. [`docs/ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](docs/ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md)
-   — the released Stage-6 architecture (v3.79.19), TARGET vs RELEASED.
-3. [`docs/ATLAS_RELEASE_PROCESS.md`](docs/ATLAS_RELEASE_PROCESS.md) — how a stage is built,
-   independently reviewed, certified and frozen (reuse for Stage 7+).
-4. [`CLAUDE.md`](CLAUDE.md) §0 — the invariants a change must not accidentally undo.
-5. [`ATLAS_FOUNDATION_V1.md`](ATLAS_FOUNDATION_V1.md) — the certified foundation (app `3.58.5`).
-6. [`POST_READY_BACKLOG.md`](POST_READY_BACKLOG.md) — the live backlog.
+   right now: architecture, memory, context, project isolation, delete integrity, project write
+   authority, mutation provenance, write safety, operator control, formal work product quality,
+   local/cloud.
+2. [`docs/ATLAS_3_79_20_RC_CERTIFICATION.md`](docs/ATLAS_3_79_20_RC_CERTIFICATION.md) — the
+   v3.79.20 release-engineering record and its certification evidence.
+3. [`docs/ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](docs/ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md)
+   — the frozen Stage-6 architecture (v3.79.19), TARGET vs RELEASED.
+4. [`docs/ATLAS_RELEASE_PROCESS.md`](docs/ATLAS_RELEASE_PROCESS.md) — how a release is built,
+   independently reviewed, certified and frozen.
+5. [`CLAUDE.md`](CLAUDE.md) §0 — the invariants a change must not accidentally undo.
+6. [`ATLAS_FOUNDATION_V1.md`](ATLAS_FOUNDATION_V1.md) — the certified foundation (app `3.58.5`).
+7. [`POST_READY_BACKLOG.md`](POST_READY_BACKLOG.md) — the live backlog.
 
-The current release carries one non-blocking carry-forward: **MF-1** — project-less artifact
-authority hardening on the alternate provider route (see the current-state doc §12). The next
-step is **Stage 7 or a separately approved maintenance patch**, not further Stage-6 work.
+v3.79.20 carries non-blocking, documented boundaries only (Telegram chat-turn claim boundary,
+`USE_CREATED_PROJECT` fail-closed across execute-call boundaries, local 4B tool selection,
+and an informational empty-`project_memory_assertions` restore note) — see the current-state doc
+§16.4. None are release blockers. The next step is **Stage 7 or a separately approved
+maintenance patch**.
 
 ## Project Structure
 

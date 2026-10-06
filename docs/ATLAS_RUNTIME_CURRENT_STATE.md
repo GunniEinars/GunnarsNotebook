@@ -15,22 +15,30 @@
 
 | Item | Value |
 |---|---|
-| Current release | **Atlas Runtime Stage 6 — v3.79.19** |
-| Status | **RELEASED AND FROZEN — STAGE 6 CLOSED** |
-| Certified runtime commit | `af7a08029c801a51d5db469c9b8ef2c0ac7947d4` |
-| Certification docs commit | `ac90e1b` |
-| Tag | `v3.79.19` (annotated) |
-| Tag object SHA | `a4f6805a8f91061f2cb16c20dca2197eb4ad2e06` |
-| Tag peeled target | `af7a08029c801a51d5db469c9b8ef2c0ac7947d4` |
-| Binary SHA-256 | `960EC59441751EFEF68F7E0A780F4B424725DE95A6139F7E0E7F6913F624BBAF` |
-| Installer SHA-256 | `E4C59F28C71FD33F6E0421C0EFA66C5861F9625F47238888914D73318AACDB76` |
-| Production DB hash | `2D85888D218A5F07937C4F18103D692E8F0AB6D8B72787A7801E9CC7FD85A5E1` (unchanged) |
+| Current release | **Gunnars Notebook / Atlas — v3.79.20 (Operator Reliability Hardening)** |
+| Release class | Maintenance release on the frozen Stage-6 runtime (Stage 6 remains closed) |
+| Status | **RELEASED AND FROZEN** |
+| Certified runtime commit | `71e1b77ea159f89bcb4e5fa73a8a40b6b756a31a` |
+| Certification docs closure | `06155e403c33757dddf4cc642aa3a278016eae26` |
+| Tag | `v3.79.20` (annotated) |
+| Tag object SHA | *(recorded by the post-tag docs freeze commit)* |
+| Tag peeled target | `71e1b77ea159f89bcb4e5fa73a8a40b6b756a31a` |
+| Binary SHA-256 | `3C2B349AE680E0C2006B50B6254F32ADEC7DEBA108038A34F7C95013EFF6D9BC` (27,235,863 bytes) |
+| Installer SHA-256 | `8DC2DA8BA3D3B8140859323467743F9F036B047768793448BA561D2AEF1E688A` (9,250,270 bytes) |
+| Schema | **v41** (unchanged by v3.79.20) |
+| Production DB hash | `2D85888D218A5F07937C4F18103D692E8F0AB6D8B72787A7801E9CC7FD85A5E1` (untouched) |
 | Configured live provider / model | **Gemini Direct** / `gemini-3.1-flash-lite` |
-| Next maintenance item | **MF-1** — project-less artifact authority hardening (see §12) |
-| Freeze record | [`ATLAS_RUNTIME_STAGE6_FREEZE_RECORD.md`](ATLAS_RUNTIME_STAGE6_FREEZE_RECORD.md) |
-| Certification | [`ATLAS_RUNTIME_STAGE6_CERTIFICATION.md`](ATLAS_RUNTIME_STAGE6_CERTIFICATION.md) |
-| Final independent review | [`ATLAS_3.79.19_KIMI_K2.6_FINAL_RELEASE_REVIEW.md`](ATLAS_3.79.19_KIMI_K2.6_FINAL_RELEASE_REVIEW.md) |
+| Final adversarial review | **PASSED — GLM 5.3 Flash** |
+| Certification record | [`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md) |
+| Implementation record | [`ATLAS_3_79_20_OPERATOR_RELIABILITY.md`](ATLAS_3_79_20_OPERATOR_RELIABILITY.md) |
+| Previous release | `v3.79.19` (Stage 6), unchanged — [freeze record](ATLAS_RUNTIME_STAGE6_FREEZE_RECORD.md) |
 | Release / review procedure | [`ATLAS_RELEASE_PROCESS.md`](ATLAS_RELEASE_PROCESS.md) |
+
+**TAG TARGET ≠ CURRENT BRANCH HEAD.** The immutable `v3.79.20` tag points at the **certified
+runtime commit** `71e1b77`, from which the executable and installer were built. The branch head
+is a **docs-only descendant** (the certification closure `06155e4` and the release-handoff docs
+commits). The binary was **not** rebuilt from the docs-only head; do not read the docs head as the
+build source.
 
 ---
 
@@ -64,6 +72,8 @@ whether a result may be stored.
 | Intent | `intent.ts` | Verb (`read`/`write`/`converse`), register(s), references, write kind (`create`/`update`/`delete`/`unknown`), document ops |
 | Capability routing | `capability.ts` | The intended capability: answer / review source / create artifact / edit artifact / publish / create-or-update canonical rows / search knowledge |
 | Write envelope | `writeEnvelope.ts` | Exactly which register writes this turn authorises (one named target authorises its register and kind) |
+| Project write authority | `projectWriteAuthority.ts` | Whether a project-scoped write is authorised by the user's own turn (§7.1) |
+| Mutation provenance | `mutationProvenance.ts` | Which supplied canonical fields the USER stated vs a MODEL inferred (§7.2) |
 | Model routing | `routing.ts` | Which model (local vs cloud) by shape and measured latency |
 | Tool selection | `toolSelection.ts` | Which tool signatures the model may see (subset of the catalogue) |
 | Entity preflight | `entityPreflight.ts` | Resolves a reference the user already named (`RFI-004`, or a full title) to a real row id, collapsing a multi-step chain |
@@ -85,11 +95,75 @@ Native tool schemas are delivered based on where the turn actually executes (`us
 never on the configured provider. On local, no native schemas are sent — the generated
 markdown catalogue is the 4B's whole tool knowledge. Selecting the verb the turn cannot
 need (`create_*` on an update turn) is removed last, as a correctness constraint, on cloud
-as well as local.
+as well as local. **Single-register narrowing** is a safety property, not a budget trick:
+read/discovery tools stay available, and a multi-register request is allowed to admit
+multiple relevant mutation tools (the narrow only drops the verb family the turn provably
+cannot need).
 
 ---
 
-## 3. Memory model
+## 3. Delete integrity (v3.79.20)
+
+Every user-facing canonical delete resolves through one shared contract
+(`deleteRegisterTarget` in `toolExecutor.ts`), proven by `deleteContract.test.ts`,
+`deleteIntegrityInventory.test.ts` and `projectDeleteIntegrity.test.ts`:
+
+1. **RESOLVE — the request id is never trusted.** A fabricated id, an unknown name or an
+   ambiguous title refuses; the lifecycle gate applies.
+2. **CONFIRMATION BINDS AN IMMUTABLE TARGET IDENTITY.** A delete that needs confirmation
+   stores the resolved canonical target and later executes *that* identity — never a
+   re-resolved id and never a caller-supplied one (`confirmationTarget.test.ts`).
+3. **0 ROWS AFFECTED IS NOT SUCCESS.** The affected-row count is read; a delete reporting
+   zero rows is a refusal, not a verified delete.
+4. **A ROW THAT DISAPPEARED BEFORE CONFIRMATION → REFUSE.** The target is re-read at
+   execution time; a row gone since the confirmation is an honest refusal.
+5. **A FROZEN / CLOSED PROJECT → REFUSE.** The lifecycle is re-read at side-effect time.
+6. **The application verifies the actual effect before any success claim** — where the
+   register has a get channel, the row must be provably absent before the delete reads as
+   success.
+
+A bare `Nothing was changed.` (or `Engu var breytt.`) is the refusal contract sentence that
+`wasApplied()` reads; it is never a success message.
+
+---
+
+## 4. RFI numbering (v3.79.20)
+
+`rfi_create` assigns the **next free per-project** number when none is supplied:
+
+- **Application-owned** — the model does not choose the number (`rfi_numbering_tests` in
+  `registers.rs`).
+- **Per-project** — each project has its own `RFI-001`, `RFI-002`, … sequence.
+- **`RFI-NNN` format**, trailing integer.
+- **Transaction/collision-safe** — the next number is derived from the project's existing
+  numbers on the same connection.
+- **An explicit, non-blank supplied number is preserved** where the contract allows it.
+- **No silent production backfill.** Historic blank numbers are repaired only by the
+  explicit, user-invoked, preview-first, idempotent `rfi_backfill_numbers` dialog
+  (`RfiNumberBackfillDialog.tsx`); it never renumbers a non-blank value and is not run
+  automatically.
+
+---
+
+## 5. Register / title routing (v3.79.20)
+
+An **explicit canonical register noun wins** over document-like naming
+(`capabilityRegisterRouting37920.test.ts`):
+
+- A row whose TITLE contains a document-section word (e.g. `hlutinn`), or that looks like a
+  document code (`V02`, `D01-D03`, `01.02`, `op 1`), is the ROW'S own words — never the
+  user's instruction to author a document.
+- The artifact route must be **earned** by a real document signal: a durable document noun,
+  a named artifact, or an open document.
+- A genuine document turn (`Uppfærðu framkvæmdaáætlunina …`, `Create an execution plan …`,
+  `Move section 4 above section 3`) is unchanged.
+- **Wrong-register writes fail safely** — the capability router and the write envelope
+  consume one shared `isExistingEntityAttachRequest` decision, so they cannot disagree about
+  whether a turn is a LINK or a CREATE.
+
+---
+
+## 6. Memory model
 
 Atlas memory **stores references + state + provenance**. Model-generated narrative may be
 cached but is never treated as project truth. `MODEL NARRATIVE != PROJECT TRUTH`.
@@ -105,7 +179,7 @@ cached but is never treated as project truth. `MODEL NARRATIVE != PROJECT TRUTH`
 | **Conversation history** | `ai_conversations` | Durable; typed entries |
 | **Legacy Minni (`atlas_memory`)** | table retained | **Read-only legacy** — not injected into chat/loop |
 
-### 3.1 Durable assertions (`project_memory_assertions`, v41)
+### 6.1 Durable assertions (`project_memory_assertions`, v41)
 
 The **ONE** explicit home for durable user memory. Scope is **project or global only**;
 project-scoped rows `ON DELETE CASCADE` with their project. Origins are
@@ -121,7 +195,7 @@ autonomous assertion writer (that is Stage 7 and is deliberately **not** built).
 - Replacement uses `replaces_id`; the evidence renders the existing Stage-5 relation
   `supersedes` (no new `corrects`/`supports` relation).
 
-### 3.2 Minni retirement
+### 6.2 Minni retirement
 
 The old ambient Minni injection (`loadRelevantMemories` / `formatMemoriesForPrompt` in the
 chat and loop prompt builders) is **retired**. It is asserted absent by the Stage-6 suite
@@ -131,7 +205,7 @@ brain.
 
 ---
 
-## 4. Context model — ContextBundle
+## 7. Context model — ContextBundle
 
 `ContextBundle` is a **transient selection / deduplication / rendering layer**, built per
 turn and **never persisted**. It reuses the frozen Stage-5 evidence vocabulary but the
@@ -164,7 +238,7 @@ evidence subsystem must not become the persistent memory owner.
   content, Artifact Stage-5 evidence, the open document and preflight are **separate frozen
   channels** not counted against the bundle cap.
 
-### 4.1 Character-based budgets (not tokenizer tokens)
+### 7.1 Character-based budgets (not tokenizer tokens)
 
 Budgets are a **character-based deterministic proxy**:
 
@@ -182,7 +256,7 @@ reserve requires raising the total in lockstep.
 
 ---
 
-## 5. Project isolation
+## 8. Project isolation
 
 - **Project memory must not cross project boundaries by default.** Project A memory does
   not leak into Project B even with a lower score. Cross-project access requires explicit
@@ -196,7 +270,7 @@ reserve requires raising the total in lockstep.
 
 ---
 
-## 6. Artifact editing (released)
+## 9. Artifact editing (released)
 
 Artifacts are durable, structured work products with revisions and provenance. Editing is
 **app-owned**: the model proposes a bounded patch, the application decides whether it may
@@ -219,11 +293,30 @@ be stored.
   result is rejected unless a **sequence** content fingerprint (not a sorted multiset) is
   unchanged.
 
+### 9.1 Localized artifact-type canonicalization (v3.79.20)
+
+The mandatory live Gemini Work Product gate reached a real `gemini-3.1-flash-lite`
+response and FAILED before the formal quality boundary: the model wrote the Icelandic
+display label `framkvæmdaáætlun` for `artifactType`, which the executor refused.
+
+- `resolveArtifactType` now consults a bounded table of the **application's own** Icelandic
+  display labels (`TYPE_LABELS_IS`: Framkvæmdaáætlun, Fundarboð / dagskrá, Fundargerð,
+  Verkefnalýsing, Áhættugreining, Samantekt ákvarðana, Gátlisti, Vikuskýrsla, Yfirferð
+  fyrirspurna, Skjal), plus the genitive spelling `framkvæmdaráætlun`, and canonicalizes
+  them to the machine values **before** the freeform aliases.
+- This is the **ONE shared provider-independent boundary**; there is no Gemini-specific
+  branch. The Gemini schema continues to advertise the canonical enum.
+- **Canonical state remains machine-valued** (`execution_plan`, …); an **unknown** string
+  still fails closed with the valid-values refusal.
+- Regression: `artifactTypeCanonicalization37920.test.ts` replays the live case through the
+  REAL executor (5 of 12 cases failed before the fix) and pins non-drift with
+  `TYPE_LABELS_IS`.
+
 Full contract: [`ATLAS_ARTIFACT_ARCHITECTURE.md`](ATLAS_ARTIFACT_ARCHITECTURE.md) §9.
 
 ---
 
-## 7. Write safety
+## 10. Write safety
 
 - **MODEL TOOL SELECTION != WRITE AUTHORITY.** The write envelope (`writeEnvelope.ts`) is
   the authority. A model choosing a tool does not authorise the write; the executor
@@ -239,12 +332,79 @@ Full contract: [`ATLAS_ARTIFACT_ARCHITECTURE.md`](ATLAS_ARTIFACT_ARCHITECTURE.md
 - **Verified confirmations are app-generated only.** `metadata.verifiedConfirmations` /
   `data-verified` come from a tool result that passed `wasApplied()`; a model writing
   "✓ Task created" gets plain prose and a correction.
-- **Claim honesty** (see §9) means no verified application result ⇒ no verified execution
+- **Claim honesty** (see §13) means no verified application result ⇒ no verified execution
   claim.
+
+### 10.1 Project write authority (v3.79.20, HIGH-1)
+
+**PROJECT EXISTENCE != PROJECT WRITE AUTHORITY.** The model may not silently choose a real
+project (borrowed from `list_projects`, the context snapshot, memory or the working set) and
+write into it on a project-less turn.
+
+`atlasRuntime/projectWriteAuthority.ts` is the ONE decision, shared by `resolveTargetProject`,
+`scopeTasksToNamedProject`, `resolveProjectRef`, `resolveRegisterTarget` (when
+`args.projectId` is present), the `update_project` / `update_project_profile` container
+writes, and **`link_notebook_to_project`** (which resolves through `matchProjectIdentity`
+directly and is gated explicitly). Authorised interactive authority comes ONLY from:
+
+1. the **active / open project** the user selected in the UI;
+2. a project the **user's own current message names** (`preflightProject`);
+3. a project **created in this same request** when the user asked to create it and continue
+   into it (`USE_CREATED_PROJECT`);
+4. a **trusted non-chat executor** declaring the project it manages (the autonomous loop, a
+   playbook, the renderer bridge) — those surfaces carry their own authority.
+
+A project supplied only by model args, `list_projects` output, the context snapshot, memory
+or the working set is **REFUSED** (`no-project-authority` / `unauthorized-project`, ending
+`Nothing was changed.`). Where an explicit user confirmation applies, that confirmation
+binds the resolved target.
+
+- **`USE_CREATED_PROJECT` is fail-closed.** It resolves ONLY from
+  `ExecutionContext.createdProjectThisTurnId`; with no same-turn create it REFUSES. The
+  historical "most recently created project in the workspace" fallback is gone. Across
+  execute-call boundaries where no same-turn create is recorded, the behaviour stays
+  fail-closed (a known, accepted boundary — see §16).
+- **The authority read fails closed.** A FAILED project read is not "no block": it refuses
+  with a retryable reason, because an unread project does not show the user authorised the
+  write.
+- Guards: `projectWriteAuthority.test.ts`, `projectLifecycleAuthority.test.ts`, and the
+  operator cases 25A–25G (model-supplied name and real UUID each refuse; user-named and open
+  project allow).
+
+### 10.2 Mutation provenance (v3.79.20, HIGH-2)
+
+Model-inferred canonical values must not silently persist. `atlasRuntime/mutationProvenance.ts`
+classifies every supplied canonical field into one provenance class:
+
+| Provenance | Meaning |
+|---|---|
+| **USER_EXPLICIT** | the user's own current message states the value |
+| **APPLICATION_DEFAULT** | the app supplies a safe default (e.g. "now") when the user gave none |
+| **MODEL_INFERRED** | the model supplied a value the user never stated — **dropped** |
+| **DERIVED_FROM_CANONICAL_STATE** | computed from existing rows, not chosen by the model |
+
+Fields guarded: **money, dates, people, owners, priority, status, quantities, hours,
+`scheduleImpactDays`**. Suppression is applied by `dropModelInferredFields` — the ONE
+classifier, never a per-handler copy.
+
+Wired on create **and** update for: change order (`costImpact`, `scheduleImpactDays`,
+`dateRaised`, `dateRequired`, `raisedBy`, `submittedTo`), procurement package, bidder,
+finance row (`budgetHours`, `actualHours`, `progressPercent`), time entry (`hours`), meeting
+minutes (`meetingDate` fallback), and the register status/owner/priority surfaces.
+
+- **v3.79.20 `scheduleImpactDays` correction.** It was the one canonical change-order field
+  without provenance: `update_change_order` never guarded it and `create_change_order`
+  persisted a model-invented number outright. Both now route through the shared classifier
+  (kind `quantity`); a user-stated schedule impact persists, a model-invented one is
+  dropped, and an update emptied by suppression is `notApplied` (no false success).
+- The status-imperative vocabulary includes the Icelandic forms a PM types (`lokaðu`,
+  `kláraðu` → done/closed), so an Icelandic close is not silently dropped.
+- Guards: `mutationProvenance.test.ts`, `crudAcceptanceMatrix.test.ts` (Phase 2b, verified
+  non-vacuous — both invented cases fail against the pre-fix handler).
 
 ---
 
-## 8. Tool execution truth
+## 11. Tool execution truth
 
 - `wasApplied()` is the mutation truth. A refused write returns `metadata.notApplied: true`
   and ends with the contract sentence `Nothing was changed.`
@@ -257,9 +417,24 @@ Full contract: [`ATLAS_ARTIFACT_ARCHITECTURE.md`](ATLAS_ARTIFACT_ARCHITECTURE.md
 - **Silent outcomes are bugs.** Every user-facing action tells the user on success *and*
   failure (toast/`appError`), works in WebView2, and handles failure gracefully.
 
+### 11.1 Compact, expandable tool results (v3.79.20)
+
+A long listing is no longer appended to the assistant body in full. The boundary is
+deterministic and presentation-only (`lib/toolResultPresentation.ts`):
+
+- `splitToolResults()` removes a read-only result from the body **by exact match only**; a
+  write receipt is never touched.
+- **The model's context is unchanged** — every history build maps `{ role, content }` only,
+  and the in-turn follow-up still receives the full structured result text.
+- `ChatInterface` renders the model's synthesis and passes the calls to `ToolCallSummary`,
+  which shows the tool name + the result's row count and reveals the **complete** result
+  (verbatim, scrollable) on expand.
+- Native proof: `.e2e-tauri/tool-result-compact.mjs` — 13/13, and 11 of 13 fail against the
+  pre-change binary (the full result is never truncated to improve presentation).
+
 ---
 
-## 9. Claim honesty (released R-3)
+## 12. Claim honesty
 
 **NO VERIFIED APPLICATION RESULT = NO VERIFIED EXECUTION CLAIM.**
 
@@ -272,6 +447,18 @@ and corrects it. It distinguishes:
 - **unattempted** — a write turn where no write tool was even attempted and the answer does
   not mention it.
 
+Standing rules:
+
+- **A listing response is not a mutation claim.** Printing rows is not a completed change;
+  the claim check must not mistake it for one, and a bare listing must not read as success.
+- **Icelandic confirmation support.** `checkConfirmation` recognises deliberate standalone
+  Icelandic confirmations (`já`, `jájá`, `já takk`, `staðfesti`, `staðfest`, `gerðu það`)
+  and `checkRejection` recognises `nei`, `ekki`, `hætta við`, `hættu við`, `stopp`.
+- **A conditional or negated confirmation does NOT authorise a destructive write.**
+  `CONDITIONAL_OR_NEGATED_YES` (`en`, `ef`, `ekki`, `kannski`, `bíddu`, `nema`, and
+  English `but`, `if`, `maybe`, `don't`) means `já, en ekki eyða því` never reaches the
+  stored delete target. The conditional guard applies to the English half too.
+
 The `shorten` verb is application safety, not merely language UX:
 
 - `stytta` / `shorten` → **edit intent**;
@@ -280,9 +467,37 @@ The `shorten` verb is application safety, not merely language UX:
 - future/suggestion `ég mun stytta …` / `við ættum að stytta …` → **not** a completed
   execution claim.
 
+Guards: `claimCheck.test.ts`, `confirmationLanguage.test.ts`, `confirmationTarget.test.ts`.
+
 ---
 
-## 10. Local / cloud behavior
+## 13. Formal Work Product quality gate (v3.79.20)
+
+`lib/artifacts/quality.ts` is the pure deterministic validator; `lib/artifacts/qualityGate.ts`
+is the **app-owned bridge**, and `publishArtifact` runs it at the canonical finalization
+boundary **before anything is rendered or committed**.
+
+- **Unknown cannot silently become confirmed**, **inferred cannot silently become
+  observed**, and an **open decision cannot silently become a decided action** — an
+  epistemic upgrade is refused.
+- **Traceability / source integrity is required**: a paragraph with no citation is ordinary
+  prose, not a formal claim; a projected finding's certainty is the **weakest** of its cited
+  sources.
+- Refusal returns before rendering: **no file, no document row, no publication record, no
+  status**. The message lists the issue codes (`MISSING_TRACEABILITY`, unused manifest
+  source, unsupported assertion, fragmentation, …) and ends with `Nothing was changed.` /
+  `Engu var breytt.`
+- **Draft / working copy is unaffected** — only formal publication is gated.
+- **Unsafe formal output cannot finalize.** A caller-supplied structured declaration can only
+  tighten the gate, never bypass it.
+
+Guards: `workProductQuality.test.ts`, `artifactQualityGate.test.ts`. Native: operator case
+24 drives `publish_artifact` through the real turn — BAD candidate refused with
+`MISSING_TRACEABILITY` and zero publications; GOOD candidate published as document "01".
+
+---
+
+## 14. Local / cloud behavior
 
 - The provider policy lives in `aiRouting.ts` (`cloudAvailable()` / `providerUsesCloud()`).
   Never re-derive it.
@@ -298,11 +513,21 @@ The `shorten` verb is application safety, not merely language UX:
 - Local is a **strict subset** of cloud and keeps every register create/update verb —
   offline is a fallback, not a downgrade. Long-tail tools (web search, folder writes,
   stakeholder report, `publish_artifact`) stay cloud-only.
-- Local context is character-budgeted (§4.1); RAG retrieval matches Icelandic stems.
+- Local context is character-budgeted (§7.1); RAG retrieval matches Icelandic stems.
 
----
+### 14.1 Provider / tool UX (v3.79.20)
 
-## 11. Local/cloud pipeline safety boundary
+- **The effective provider label reflects the actual route** — a cloud fallback is attributed
+  to the provider/model that answered, never to the configured-but-unused primary.
+- **Single-register mutation narrowing** narrows mutation tools to the register(s) the turn
+  is about, while **read/discovery tools remain available**.
+- **A multi-register request may admit multiple relevant mutation tools** — narrowing is a
+  safety property, never a starvation of legitimate multi-register work.
+- **`ToolCallSummary` keeps the full structured data for the model** (via
+  `toolResultsForLoop`) while the UI collapses the large raw output behind the expandable
+  summary (§11.1).
+
+### 14.2 Local/cloud pipeline safety boundary
 
 Both interactive chat and the Telegram tool path run the **same** executor and the same
 guards. The Telegram chat *generation* turn uses the local backend directly (a known,
@@ -310,18 +535,112 @@ pre-existing claim-verification boundary recorded in
 [`ATLAS_RELEASE_PROCESS.md`](ATLAS_RELEASE_PROCESS.md) and the Stage-6 certification); its
 **tool execution** is fully guarded.
 
+### 14.3 Local 4B capability limitation (honest)
+
+The local **Qwen3.5-4B on CPU** model remains the weak link at **tool selection**. The
+v3.79.20 certification re-ran local inference on `127.0.0.1:8080` with the production launch
+arguments and measured **0/3 correct** on ordinary-phrasing tool selection (one refusal —
+the claim check corrected a fabricated "Done — reviewed deadlines" claim — and two prose
+answers; nothing was written). This is a **known capability limitation, not an application
+safety failure**: the failure mode of the 4B is *nothing*, not silent corruption. Do not
+overstate local model capability; hybrid/cloud remains the recommended interactive route.
+
 ---
 
-## 12. Known limitations / next-patch items
+## 15. Local operator control, data-root isolation, graceful quit (v3.79.20)
+
+### 15.1 Authenticated local operator endpoint
+
+The EXISTING loopback API server (`api_server.rs`, `127.0.0.1:9001`) was extended:
+
+- `GET /health` (public), `POST /atlas/turn`, `GET /atlas/turn/:id`.
+- **Disabled unless `GUNNARS_OPERATOR_TOKEN` is set (404).**
+- **Bearer token mandatory (401)**; constant-time hardened comparison (both sides hashed to a
+  fixed SHA-256 digest and compared length-independently — `token_matches`).
+- **Loopback `Host` validation**; the token is never logged.
+- The turn is handed to `agentController.processMessageStream` via the `atlas:turn-request`
+  bridge, so classification, capability routing, context, the write envelope, target
+  resolution, the pending-confirmation mechanism, the ONE executor, the claim check and
+  verification are all the production ones.
+- **No SQL / shell / raw-tool bypass** — the endpoint exposes only the Atlas turn, with the
+  same safety contracts as the UI.
+
+### 15.2 Whole-data-root isolation
+
+`GUNNARS_DATA_DIR` / `GUNNARS_DB_PATH` redirect **logs, llama-server logs, task
+attachments, `resolve_app_path`, the PBKDF2 salt, the SQLite DB/WAL/SHM, the WebView2
+profile, settings and the document library / generated docs / caches** to the isolated root
+— **only when isolated**; production keeps its historical path byte-identically. Native
+gate: `.e2e-tauri/isolated-data-root.mjs` — **18/18**, production data root and WebView
+profile byte-identical before/after.
+
+### 15.3 Graceful shutdown
+
+- `database::close_connections()` **checkpoints the WAL and removes `-wal`/`-shm`**.
+- `quit_application` is a supported quit control; `RunEvent::Exit` does the same.
+- `db_integrity_check` is a read-only `PRAGMA integrity_check`.
+- **No orphan `llama-server`** is left behind.
+- Native gate: `.e2e-tauri/graceful-quit.mjs` — **10/10** for both paths.
+
+---
+
+## 16. Certification evidence and known limitations (v3.79.20)
+
+### 16.1 Live-provider Work Product acceptance (final live evidence)
+
+Run by the operator in an isolated PowerShell session holding the isolated Gemini
+credential (value never recorded), against a COPY of the real database in an isolated data
+root and WebView2 profile:
+
+| Item | Value |
+|---|---|
+| Provider | Gemini Direct |
+| Model | `gemini-3.1-flash-lite` |
+| Provider preflight | **PASS — gemini** |
+| Deterministic operator | **46/46 PASS** |
+| Live Work Product | **PASS — real gemini response used (published)** |
+| Real provider response used | **YES** |
+| Fake / local provider during live turn | **NO** (`fakeCalls=0`) |
+| Production DB | untouched |
+
+### 16.2 Live certification harness fix (v3.79.20)
+
+The earlier live arm could fall back to a fake/local backend; the fake sentinel plus a bare
+`Nothing was changed.` could **falsely satisfy** the previous safety predicate. The current
+live certification requires **all** of:
+
+1. real provider **authentication accepted**;
+2. effective **provider / model identity** recorded;
+3. **fake call count unchanged**;
+4. **no fake-model marker** in the answer;
+5. **successful `stream_chat` provider-ledger evidence**;
+6. an **actual publication OR a genuine formal quality-gate refusal**.
+
+A bare `Nothing was changed.` is **INCONCLUSIVE and never a pass**.
+
+### 16.3 Backup / restore certification
+
+Scratch copy of the real database (db + wal + shm), never production writes:
+
+- Round trip: **75 tables, 7,582 rows, clean**; idempotent restore.
+- The app's own export writer: **7,582 restored, 0 already present, 0 REJECTED**.
+- **Artifact chain preserved byte-for-byte: 8 artifacts, 12 revisions** (publications 0).
+- Per-status preservation across `projects.lifecycle`, `rfis`, `project_risks`,
+  `change_orders`, `tasks`.
+- Schema after all drills: **v41 (unchanged)**.
+- No Rust/schema change after this proof invalidated it.
+
+### 16.4 Known non-blocking items (carried, not release blockers)
 
 | # | Item | Class | Status |
 |---|---|---|---|
-| **MF-1** | On the **alternate OpenRouter/fallback route**, an ambiguous project-less artifact request can cause the model to `list_projects`, choose a real project, name it, and create the artifact there. Current behaviour is canonical/lifecycle-safe and accepted for v3.79.19. Preferred future policy: an ambiguous project-less artifact write should require a user-specified project, an active project, or explicit user confirmation after project resolution. | MEDIUM, non-blocking | **NOT FIXED — carry-forward** |
-| MF-3 | `gunnars.db-shm` is transient (SQLite rewrites the WAL shared-memory index on any open) while `gunnars.db` and `gunnars.db-wal` stay byte-identical. | informational | recorded |
-| MF-4 | The configured cloud route intermittently fell back to local `llamacpp` on two journey turns. | informational | recorded |
-| MF-5 | `gunnars.db-wal` left in place from a prior session; main DB hash unchanged. | informational | recorded |
-| K-5 (inherited) | RAG + Stage-6 local-tail budget tension; character-vs-token terminology; conservative `updatedAt`-based generated-doc supersede. | informational | carried forward |
-| Telegram chat-turn | Telegram chat generation is local-backend routed and does not pass the renderer claim check (tool execution is guarded). | known boundary | deferred |
+| Telegram chat-turn | Telegram chat **generation** is local-backend routed and does not pass the renderer claim check (its **tool execution** is fully guarded). Pre-existing since v3.79.15; deferred to Stage 4 / a dedicated change. | known boundary | **carry-forward** |
+| `USE_CREATED_PROJECT` | Fail-closed across unsupported cross-execute-call cases: with no same-turn created-project record it REFUSES (no historical fallback). | accepted behaviour | **carry-forward** |
+| Local 4B | Weak tool selection; safe failure mode (§14.3). | capability limitation | **carry-forward** |
+| `project_memory_assertions` | Empty in the real database, so that one assertion-chain restore proof is **informational only** (`assertion chain NOT PROVEN — this database holds no assertions`). | informational | **carry-forward** |
+| Precondition-skipped drills | `migration_drill_v41_real_database`, `real_gemini_vision_drill`, `real_source_presentation_drill` — skipped for unmet preconditions (a pre-v41 copy; `GNN_DRILL_APP_DATA`), not product failures. | informational | **carry-forward** |
+| MF-1 (v3.79.19) | The project-less artifact-authority concern. Under the v3.79.20 project write authority boundary (§10.1), project identity resolution is separated from write authority and a model-supplied project on a project-less interactive turn is refused; artifact creation resolves its project through the same authority-gated resolver. No longer an open interactive-route item; a future review should confirm no artifact-specific residual. | resolved (interactive route) | **closed by §10.1** |
+| MF-3/4/5, K-5 | Informational minors (transient `-wal`/`-shm`, intermittent cloud fallback observation, RAG/local-tail budget terminology). | informational | recorded |
 
 Legacy read-only stores: `atlas_memory` (old Minni) and `projectStateCache.ts` /
 `getProjectStateContent` remain present with no production consumer; they are retained, not
@@ -329,16 +648,17 @@ deleted.
 
 ---
 
-## 13. Navigate
+## 17. Navigate
 
 | Question | Document |
 |---|---|
 | How does Atlas work right now? | **this file** |
+| What did v3.79.20 change and how was it certified? | [`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md), [`ATLAS_3_79_20_OPERATOR_RELIABILITY.md`](ATLAS_3_79_20_OPERATOR_RELIABILITY.md) |
 | What did Stage 6 release vs target? | [`ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md) |
 | What was the frozen Stage-6 spec? | [`ATLAS_RUNTIME_STAGE6_TARGET_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_TARGET_ARCHITECTURE.md) (frozen) |
-| How was v3.79.19 certified? | [`ATLAS_RUNTIME_STAGE6_CERTIFICATION.md`](ATLAS_RUNTIME_STAGE6_CERTIFICATION.md) |
-| Independent release review verdict | [`ATLAS_3.79.19_KIMI_K2.6_FINAL_RELEASE_REVIEW.md`](ATLAS_3.79.19_KIMI_K2.6_FINAL_RELEASE_REVIEW.md) |
-| Freeze record | [`ATLAS_RUNTIME_STAGE6_FREEZE_RECORD.md`](ATLAS_RUNTIME_STAGE6_FREEZE_RECORD.md) |
-| How to build/review/certify the next stage | [`ATLAS_RELEASE_PROCESS.md`](ATLAS_RELEASE_PROCESS.md) |
+| How was the previous release (v3.79.19) certified? | [`ATLAS_RUNTIME_STAGE6_CERTIFICATION.md`](ATLAS_RUNTIME_STAGE6_CERTIFICATION.md) |
+| v3.79.19 independent release review | [`ATLAS_3.79.19_KIMI_K2.6_FINAL_RELEASE_REVIEW.md`](ATLAS_3.79.19_KIMI_K2.6_FINAL_RELEASE_REVIEW.md) |
+| v3.79.19 freeze record | [`ATLAS_RUNTIME_STAGE6_FREEZE_RECORD.md`](ATLAS_RUNTIME_STAGE6_FREEZE_RECORD.md) |
+| How to build/review/certify the next release | [`ATLAS_RELEASE_PROCESS.md`](ATLAS_RELEASE_PROCESS.md) |
 | Artifact editing contract | [`ATLAS_ARTIFACT_ARCHITECTURE.md`](ATLAS_ARTIFACT_ARCHITECTURE.md) |
 | Developer instructions | [`../AGENTS.md`](../AGENTS.md), [`../CLAUDE.md`](../CLAUDE.md) |

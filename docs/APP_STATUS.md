@@ -1,8 +1,10 @@
 # App Status — Gunnars Notebook
 
 > **SUPERSEDED AS CURRENT STATUS (3.70.0).** This feature matrix lags the code. The current
-> release is **Atlas Runtime Stage 6 v3.79.19** (certified runtime `af7a0802`, tag `v3.79.19`) —
-> see [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md).
+> release is **Gunnars Notebook / Atlas v3.79.20** (Operator Reliability Hardening; certified
+> runtime `71e1b77`, schema v41, tag `v3.79.20`) — see
+> [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md) and
+> [`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md).
 
 **Version:** 3.70.0
 **Last Updated:** 2026-09-25
