@@ -385,7 +385,7 @@ Rust test pins exactness and length independence.
 | Gate | Result |
 |---|---|
 | `tsc --noEmit` | 0 errors |
-| Full unit suite | **5,785 passed, 8 skipped, 0 failed** |
+| Full unit suite | **5,790 passed, 8 skipped, 0 failed** |
 | Rust suite (`--skip export_bindings --test-threads=1`) | **313 passed, 0 failed, 10 ignored** |
 | ESLint | 0 errors (standing `no-explicit-any` warnings only) |
 | `lint:ps1` | 18 clean |
