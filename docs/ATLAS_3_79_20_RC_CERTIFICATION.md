@@ -548,6 +548,9 @@ database is byte-identical (above).
 
 ## 14. Final release state (2026-10-06)
 
+> **Pre-tag snapshot.** The tag did not yet exist when this section was written; the FINAL
+> released state (tag created, pushed and verified) is **§16**.
+
 | Item | Value |
 |---|---|
 | Version | `3.79.20` |
