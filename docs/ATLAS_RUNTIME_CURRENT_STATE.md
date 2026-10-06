@@ -752,3 +752,30 @@ names the fallback.
 Presentation limits are unchanged: 60 MiB source, 80 MP source, 1600 px long edge, 1024 px
 fallback, 8 MiB derivative. No vision re-ingest UI is added. Full detail:
 [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md) §H.
+
+---
+
+## 21. Vision re-analysis, credential integrity and the v3.79.21 RC (v3.79.21)
+
+**Image re-analysis (A6/A7).** `vision_reanalysis_candidates(project_id?, limit?)` lists image
+assets with their current model/provider and flags local/legacy/failed/unanalysed ones;
+`vision_reanalyze(asset_id, project_id?)` re-runs vision on the ORIGINAL asset (never a derivative
+or duplicate) through the existing `IMAGE_PREPROCESS` job, enforcing an exact project match and
+refusing a missing source file or a duplicate in-flight job. Atlas tools `list_vision_assets`
+(read) and `reanalyze_image` (write) expose the same path. `asset_vision` keeps one current row
+per asset (no revision history) — stated as a limit, not hidden.
+
+**Provider credential integrity.** Every persisted provider key (`open_router_api_key`,
+`anthropic_api_key`, `gemini_api_key`, `openai_api_key`, `deepseek_api_key`) round-trips
+(`enc:v2:`); a save touches only the provider named in the payload, proven by
+`saving_one_provider_never_touches_another_providers_ciphertext`. A copied DB without its salt
+yields a LOCAL `CREDENTIAL_DECRYPT_FAILED` (never a network key). Production Gemini is classified
+**STORED BUT INVALID / REJECTED**; its bad-value origin is **UNKNOWN** from the repository.
+
+**RC.** Standalone `7CB25820…`, installer `1C82975D…`, installed `1CD3A7BD…`; installed differs
+from standalone only by the bundle marker. Native smoke PASSED; isolation 18/18; graceful quit
+10/10. Full record: [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md) §Gates.
+
+**Open blocker.** The adaptive drawing overview + high-resolution tile strategy (so a vision model
+can read annotations the 1600 px derivative blurs) is designed but NOT implemented; live
+provider acceptance was not run (no isolated operator key). These block RC certification.

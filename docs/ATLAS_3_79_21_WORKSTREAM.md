@@ -318,15 +318,46 @@ Deterministic gates (run on the `fix/v3.79.21-operator-retest-reliability` branc
 to **3.79.21**):
 
 - `npx tsc --noEmit` → **0 errors**.
-- Unit suite → **5,879 passed / 8 skipped / 0 failed** (359 files, 2 skipped).
-- Rust suite → **318 passed / 0 failed / 10 ignored** (`--test-threads=1`; the test profile
-  compiled as `gunnars-notebook v3.79.21`, confirming the version bump).
-- ESLint → **0 errors** (3,413 standing `no-explicit-any` warnings; not suppressed).
+- Unit suite → **5,887 passed / 8 skipped / 0 failed** (360 files: 358 passed, 2 skipped).
+- Rust suite → **332 passed / 0 failed / 10 ignored** (`--test-threads=1`, `--skip export_bindings`;
+  the test profile compiles as `gunnars-notebook v3.79.21`).
+- ESLint → **0 errors** (3,422 standing `no-explicit-any` warnings; not suppressed).
 - `lint:ps1` → **18 scripts clean**.
 - `sourceEncoding.test.ts` → **4 passed**.
-- Renderer build (`npm run build`) → **exit 0**.
+- Renderer build (`npm run build`) → **exit 0**; the Tauri release build's pre-bundle renderer step
+  also succeeded.
 
-**Not yet run (blockers to RC certification):** no v3.79.21 native build, native acceptance,
-installed-hash provenance against the v3.79.21 installer, or live real-provider acceptance has
-been performed. `verify-installed-hash.mjs` has only been exercised against the v3.79.20
-installer; the v3.79.21 installer does not exist yet. See the final report for the current verdict.
+### Fresh v3.79.21 RC (built from commit `1964779`)
+
+| Artifact | SHA-256 | Size |
+|---|---|---|
+| Standalone build output (`release/gunnars-notebook.exe`, pre-bundle, `UNK`) | `7CB258203295B8CDA1E18F331373EFE2B1B7256C32C59B4E4EEAF27A6717190A` | 27,276,940 |
+| Installer (`Gunnars Notebook_3.79.21_x64-setup.exe`) | `1C82975D2ED78D4F3AFE327987D6482EBD13D521341A5B23F9504DBE5E3BB882` | 9,264,788 |
+| Installed executable (what the installer produces) | `1CD3A7BD0789A7C277F9B6C734D21F676513D7ACFB8660D4505214B974BE8887` | 27,276,940 |
+
+`verify-installed-hash.mjs` against this installer: `onlyBundleTypeMarkerDiffers: true`, same
+size, **exit 0** — the installed executable differs from the standalone ONLY by Tauri's bundle-type
+marker. FileVersion / ProductVersion = `3.79.21`.
+
+### Native acceptance on the fresh RC
+
+- **smoke** (`npm run test:e2e:tauri`) → **PASSED** (native boot → IPC → SQLite → DOM).
+- **isolation** (`.e2e-tauri/isolated-data-root.mjs`) → **18/18**, production DB and WebView
+  profile untouched.
+- **graceful quit** (`.e2e-tauri/graceful-quit.mjs`) → **10/10** (both quit paths; WAL checkpointed,
+  no orphan `llama-server`).
+
+### Blockers to RC certification (honest)
+
+- **Adaptive drawing overview + high-resolution tile strategy (addendum A4/A5/A11)** is designed
+  but NOT implemented — see §K. Without it the live drawing-detail acceptance cannot pass, and the
+  addendum's drawing-detail requirement is uncovered.
+- **Live provider acceptance (addendum A10, Parts 15/16)** was not performed: no
+  operator-supplied isolated provider credential was available in this environment, so no live
+  Gemini chat or vision result exists. The test-provider override path is unit/Rust-proven, not
+  live-proven.
+- Native operator-acceptance / cloud-health / autonomy-migration / update-by-title / credential
+  diagnostics acceptance have unit and (where applicable) Rust coverage, but were not all re-run
+  natively on this RC in this session.
+
+See the final report for the current verdict.
