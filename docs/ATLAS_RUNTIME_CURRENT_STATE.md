@@ -20,9 +20,11 @@
 | Status | **RELEASED AND FROZEN** |
 | Certified runtime commit | `71e1b77ea159f89bcb4e5fa73a8a40b6b756a31a` |
 | Certification docs closure | `06155e403c33757dddf4cc642aa3a278016eae26` |
+| Pre-tag current-state docs commit | `94650fd610bdd8f1977647a4775bb41bd582129b` |
 | Tag | `v3.79.20` (annotated) |
-| Tag object SHA | *(recorded by the post-tag docs freeze commit)* |
+| Tag object SHA | `a132207ba5f89f00305491071072e25ff698ad7d` |
 | Tag peeled target | `71e1b77ea159f89bcb4e5fa73a8a40b6b756a31a` |
+| Release date | 2026-10-06 |
 | Binary SHA-256 | `3C2B349AE680E0C2006B50B6254F32ADEC7DEBA108038A34F7C95013EFF6D9BC` (27,235,863 bytes) |
 | Installer SHA-256 | `8DC2DA8BA3D3B8140859323467743F9F036B047768793448BA561D2AEF1E688A` (9,250,270 bytes) |
 | Schema | **v41** (unchanged by v3.79.20) |

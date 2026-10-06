@@ -3,7 +3,13 @@
 Branch: `fix/v3.79.20-operator-reliability`
 Certified by: DeepSeek (builder / certifier for this pass), 2026-10-06
 Closure: DeepSeek, docs-only certification closure, 2026-10-06
-Status: **RC CERTIFICATION COMPLETE - READY FOR FINAL RELEASE REVIEW**
+Status: **RC CERTIFICATION COMPLETE - READY FOR FINAL RELEASE REVIEW** → **RELEASED AND FROZEN** (post-tag; see §16)
+
+> **POST-TAG ADDENDUM.** v3.79.20 is **RELEASED AND FROZEN**. The final GLM 5.3 Flash adversarial
+> release review PASSED, the immutable annotated tag `v3.79.20` was created on the certified
+> **runtime** commit `71e1b77ea159f89bcb4e5fa73a8a40b6b756a31a`, and the remote tag was verified.
+> **§16 is the final released state.** The sections ABOVE §16 record the certification-time state
+> and are preserved as history (they say "not yet tagged", which was true when they were written).
 
 > This is a release-engineering record. It does not implement or change runtime
 > behaviour. Historical v3.79.19 documents are unchanged and are not rewritten
@@ -575,3 +581,56 @@ This certification closure is docs-only:
 The only file changed by this closure is
 `docs/ATLAS_3_79_20_RC_CERTIFICATION.md`. No tag is created by this closure; the
 next step remains the FINAL GLM 5.3 FLASH RELEASE RE-REVIEW.
+
+---
+
+## 16. FINAL RELEASED STATE — v3.79.20 (RELEASED AND FROZEN)
+
+The FINAL GLM 5.3 FLASH RELEASE REVIEW returned:
+
+> **v3.79.20 FINAL RELEASE REVIEW PASSED — APPROVED FOR TAG AND FREEZE**
+
+There are no remaining release blockers. The immutable annotated tag was created on the
+certified runtime commit (not on the docs-only head) and pushed.
+
+| Item | Value |
+|---|---|
+| Release | **Gunnars Notebook / Atlas — v3.79.20 (Operator Reliability Hardening)** |
+| Status | **RELEASED AND FROZEN** |
+| Release date | 2026-10-06 |
+| Version surfaces | `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` = `3.79.20` |
+| Schema | **v41** (unchanged) |
+| Certified runtime commit | `71e1b77ea159f89bcb4e5fa73a8a40b6b756a31a` |
+| Certification docs closure | `06155e403c33757dddf4cc642aa3a278016eae26` |
+| Pre-tag current-state docs commit | `94650fd610bdd8f1977647a4775bb41bd582129b` |
+| Tag name | `v3.79.20` |
+| Tag type | **annotated** |
+| Tag object SHA | `a132207ba5f89f00305491071072e25ff698ad7d` |
+| Tag peeled target | `71e1b77ea159f89bcb4e5fa73a8a40b6b756a31a` |
+| Binary SHA-256 | `3C2B349AE680E0C2006B50B6254F32ADEC7DEBA108038A34F7C95013EFF6D9BC` (27,235,863 bytes) |
+| Installer SHA-256 | `8DC2DA8BA3D3B8140859323467743F9F036B047768793448BA561D2AEF1E688A` (9,250,270 bytes) |
+| Production DB hash | `2D85888D218A5F07937C4F18103D692E8F0AB6D8B72787A7801E9CC7FD85A5E1` (untouched) |
+| Final adversarial review | **PASSED — GLM 5.3 Flash** |
+| Live provider / model | Gemini Direct / `gemini-3.1-flash-lite` |
+| Live Work Product | **PASS — published through the real application path** (`fakeCalls=0`) |
+| `v3.79.19` tag | **UNCHANGED** (object `a4f6805a8f91061f2cb16c20dca2197eb4ad2e06` → `af7a08029c801a51d5db469c9b8ef2c0ac7947d4`) |
+
+### 16.1 Tag target rule (explicit)
+
+**TAG TARGET = the certified runtime commit `71e1b77`.** **CURRENT BRANCH HEAD = a later
+docs-only release-handoff commit** (the post-tag docs freeze commit, then any later
+documentation-only commits). The executable and installer were built from `71e1b77`; the
+binary was **not** rebuilt from the docs-only head, and this record does not claim that it was.
+
+### 16.2 Post-tag no-change attestation
+
+The tag creation and the documentation synchronization changed **no runtime source**: no Rust,
+no schema, no `src/` runtime, no version surface. The binary and installer hashes are
+byte-identical to the §2.1 corrected RC pair. The worktree is clean, `v3.79.19` is untouched,
+`v3.79.20` exists as a verified annotated tag whose peeled target is the certified runtime
+commit, and the production database is untouched.
+
+### 16.3 Freeze
+
+The runtime release is **FROZEN**. `v3.79.20` is immutable — it is never moved or recreated.
+Any future runtime change requires a new version.

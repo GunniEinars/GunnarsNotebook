@@ -170,9 +170,10 @@ user-facing `README.md` deliberately does **not** carry this history.
 | Installer SHA-256 | `8DC2DA8BA3D3B8140859323467743F9F036B047768793448BA561D2AEF1E688A` (9,250,270 bytes) |
 | Production DB hash | `2D85888D218A5F07937C4F18103D692E8F0AB6D8B72787A7801E9CC7FD85A5E1` (unchanged) |
 | Tag | `v3.79.20` (annotated) |
-| Tag object | *recorded by the post-tag docs freeze commit* |
+| Tag object | `a132207ba5f89f00305491071072e25ff698ad7d` |
 | Tag target | `71e1b77ea159f89bcb4e5fa73a8a40b6b756a31a` |
 | Final adversarial review | **PASSED — GLM 5.3 Flash** |
+| Release date | 2026-10-06 |
 
 ### 5.2 v3.79.19 — previous release (Stage 6)
 
