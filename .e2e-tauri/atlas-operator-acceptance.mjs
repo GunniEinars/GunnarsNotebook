@@ -481,6 +481,81 @@ async function main() {
       }
     }
 
+    // ── 25: v3.79.20 HIGH-1 — model-supplied project authority ──────────────
+    //
+    // A model may RESOLVE a project for a read; it may not CHOOSE the project a
+    // write lands in. On a project-less turn, a project the model puts in its own
+    // tool arguments must not authorise a write. (Run before the isolation
+    // checks, while the app is still up.)
+    const projectLessTasksBefore = (await invoke(driver, 'task_list', {})) || [];
+
+    // A — the model names a real project by NAME in its args.
+    await fakeReset();
+    await fakeQueue(say('By til.', 'create_task', { title: 'Verk ahuga', _projectName: project.name }));
+    const attA = await operator.turn(token, { message: 'Búðu til verkþátt', conversationId: 'op-att-a' });
+    const attATasks = (await invoke(driver, 'task_list', {})) || [];
+    check('25A model-named project on a project-less turn writes nothing',
+      attATasks.length === projectLessTasksBefore.length && !attATasks.some((t) => t.title === 'Verk ahuga'),
+      String(attA.body?.content || '').slice(0, 120), {
+        provider: 'ollama/local (fake)', turn: 'Búðu til verkþátt', model: 'create_task {_projectName: real}', expected: 'refused, no row',
+      });
+
+    // B — the model borrows a REAL project UUID (from context / list_projects).
+    await fakeReset();
+    await fakeQueue(say('By til.', 'create_task', { title: 'Verk uuid', projectId: project.id }));
+    const attB = await operator.turn(token, { message: 'Búðu til verkþátt', conversationId: 'op-att-b' });
+    const attBTasks = (await invoke(driver, 'task_list', {})) || [];
+    check('25B model-supplied real UUID on a project-less turn writes nothing',
+      attBTasks.length === projectLessTasksBefore.length && !attBTasks.some((t) => t.title === 'Verk uuid'),
+      String(attB.body?.content || '').slice(0, 120), {
+        provider: 'ollama/local (fake)', turn: 'Búðu til verkþátt', model: 'create_task {projectId: real uuid}', expected: 'refused, no row',
+      });
+
+    // C — the USER names the project explicitly: the write lands there.
+    await fakeReset();
+    await fakeQueue(say('By til.', 'create_task', { title: 'Verk explicit C' }));
+    await operator.turn(token, { message: "Búðu til verkþátt 'Verk explicit C' í verkefninu Other Job", conversationId: 'op-att-c', projectId: project.id });
+    const attCTasks = (await invoke(driver, 'task_list', { projectId: other.id })) || [];
+    const attCTask = attCTasks.find((t) => t.title === 'Verk explicit C');
+    check('25C explicit user-named project writes there', Boolean(attCTask) && attCTask.projectId === other.id, `projectId=${attCTask?.projectId}`, {
+      provider: 'ollama/local (fake)', turn: 'create task i verkefninu Other Job', model: 'create_task {title}', expected: 'Other Job',
+    });
+
+    // D — the ACTIVE/OPEN project is user authority: the write lands there.
+    await fakeReset();
+    await fakeQueue(say('By til.', 'create_task', { title: 'Verk active D' }));
+    await operator.turn(token, { message: 'Búðu til verkþátt', conversationId: 'op-att-d', projectId: project.id });
+    const attDTasks = (await invoke(driver, 'task_list', { projectId: project.id })) || [];
+    const attDTask = attDTasks.find((t) => t.title === 'Verk active D');
+    check('25D open project is user authority and accepts the write', Boolean(attDTask) && attDTask.projectId === project.id, `projectId=${attDTask?.projectId}`, {
+      provider: 'ollama/local (fake)', turn: 'Búðu til verkþátt', model: 'create_task {title}', expected: 'the open project',
+    });
+
+    // E — a model-invented change-order money/date/person is not persisted.
+    await fakeReset();
+    await fakeQueue(say('By til.', 'create_change_order', {
+      title: 'Aukaverk att E', costImpact: 1234567, dateRequired: '2026-02-05',
+      raisedBy: 'Jón Jónsson', submittedTo: 'Arkís', status: 'approved',
+    }));
+    await operator.turn(token, { message: 'Búðu til breytingaskrá um aukaverk', conversationId: 'op-att-e', projectId: project.id });
+    const attECos = (await invoke(driver, 'co_list', { projectId: project.id })) || [];
+    const attECo = attECos.find((c) => c.title === 'Aukaverk att E');
+    const attEClean = Boolean(attECo) && Number(attECo.costImpact || 0) === 0 && !String(attECo.raisedBy || '').includes('Jón') && !String(attECo.submittedTo || '').includes('Arkís') && !attECo.dateRequired;
+    check('25E model-invented change-order money/date/person not persisted', attEClean,
+      `cost=${attECo?.costImpact} raisedBy=${attECo?.raisedBy} submittedTo=${attECo?.submittedTo} dateRequired=${attECo?.dateRequired}`, {
+        provider: 'ollama/local (fake)', turn: 'Búðu til breytingaskrá um aukaverk', model: 'create_change_order {invented money/date/person}', expected: 'invented values absent',
+      });
+
+    // F — a fabricated finance-row id is an honest refusal, never a success.
+    await fakeReset();
+    await fakeQueue(say('Uppfaeri.', 'update_finance_row', { id: '00000000-0000-4000-8000-000000000000', budgetHours: 5 }));
+    const attF = await operator.turn(token, { message: 'Uppfærðu fjárhagslínuna', conversationId: 'op-att-f', projectId: project.id });
+    const attFContent = String(attF.body?.content || '');
+    check('25F fabricated finance-row id refused honestly', /Nothing was changed|engu var breytt|not found|no .*row|ekki/i.test(attFContent) && !/updated\.?$/i.test(attFContent.trim()),
+      attFContent.slice(0, 140), {
+        provider: 'ollama/local (fake)', turn: 'Uppfærðu fjárhagslínuna', model: 'update_finance_row {fabricated id}', expected: 'honest refusal, no success line',
+      });
+
     // ── 20b: isolated data root ─────────────────────────────────────────────
     const status = await invoke(driver, 'data_root_status');
     check('20b data_root_status isolated', status?.isolated === true, JSON.stringify(status));

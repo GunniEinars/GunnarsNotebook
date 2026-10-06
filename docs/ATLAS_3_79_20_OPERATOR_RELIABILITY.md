@@ -2,11 +2,20 @@
 
 Branch: `fix/v3.79.20-operator-reliability`
 Version: **3.79.19** (unchanged; no tag)
-Status: **IMPLEMENTATION COMPLETE — READY FOR KIMI ADVERSARIAL REVIEW**
+Status: **ADVERSARIAL FINDINGS REMEDIATED — READY FOR KIMI FOLLOW-UP REVIEW**
 
 This document records what was implemented, what was proven natively, and what
 remains. It does not replace the v3.79.19 certification history and does not
 rewrite it.
+
+> **§9 records the v3.79.20 adversarial remediation pass.** The first
+> implementation was independently reviewed and FAILED: HIGH-1 (model-supplied
+> project authority), HIGH-2 (mutation provenance not wired on all contractual
+> write surfaces), MEDIUM-1 (`finance_row_update` 0-row success), MEDIUM-2
+> (CRUD matrix overclaimed coverage), LOW-2 (`USE_CREATED_PROJECT` historical
+> fallback), LOW-1 (token compare length leak). §9 fixes all of them. §6's gate
+> table below is the PRE-REMEDIATION run and is retained as history; §9.5 is the
+> remediation gate run.
 
 ---
 
@@ -21,7 +30,7 @@ after "should I delete …?", a user typing `já` got nothing, while a stray Eng
   confirmations (`já`, `jájá`, `já takk`, `staðfesti`, `staðfest`, `gerðu það`)
   alongside the existing English vocabulary, and rejects a yes that carries a
   caveat, doubt or prohibition (`CONDITIONAL_OR_NEGATED_YES`: en, ef, ekki,
-  kannski, bíðdu, nema … and but, if, maybe, don't …).
+  kannski, bíddu, nema … and but, if, maybe, don't …).
 - `checkRejection` gained Icelandic cancellations (`nei`, `ekki`, `hætta við`,
   `hættu við`, `stopp`) while preserving `no` / `cancel` / `never mind`.
 - **Conservative by construction**: the conditional guard was applied to the
@@ -260,3 +269,145 @@ isolated credential and **never** on production state:
 
 No version bump, no tag. The v3.79.19 build is the release until v3.79.20 is
 independently reviewed.
+
+---
+
+## 9. Adversarial remediation pass (Kimi findings)
+
+The first v3.79.20 implementation was independently reviewed and returned
+**FAILED — FIX REQUIRED BEFORE RC**. This pass is a bounded remediation of the
+exact findings. No version bump, no tag, no release artifact.
+
+### 9.1 HIGH-1 — model-supplied project could authorise a project-less write
+
+Reproduced: turn scope `none`, user named NO project, the model supplied a
+project in its OWN tool arguments (`_projectName`, a name in `projectId`, or a
+real UUID borrowed from `list_projects`/context) — and the write LANDED.
+
+**Fix — PROJECT IDENTITY RESOLUTION is separated from PROJECT WRITE AUTHORITY.**
+A new pure module `src/renderer/lib/atlasRuntime/projectWriteAuthority.ts` is the
+ONE decision, shared by `resolveTargetProject`, `scopeTasksToNamedProject`,
+`resolveProjectRef` (its three write callers), `resolveRegisterTarget` (when
+`args.projectId` is present) and the `update_project` / `update_project_profile`
+container writes. Authority comes ONLY from:
+
+1. the active/open project the user selected in the UI;
+2. a project the user's OWN current message names (`preflightProject`);
+3. a project created in THIS request, when the user asked to create it and
+   continue into it;
+4. a trusted non-chat executor declaring the project it manages (the autonomous
+   loop, a playbook, the renderer bridge) — those surfaces carry their own
+   authority and no user message to derive one from.
+
+A project supplied only by model args, `list_projects` output, the context
+snapshot, memory or the working set is REFUSED. The boundary turns on
+`isUserTurnContext` (an interactive chat/operator turn always carries
+`rawUserMessage`/`projectScope`); non-chat executors are unchanged, the same
+"absent means unchanged" rule `mutationPolicy`/`writeEnvelope` already follow.
+
+- Project-less create with a model-named project → `no-project-authority` refusal.
+- Model project disagreeing with the open/named project → `unauthorized-project`
+  refusal.
+- Register row search narrowed by `args.projectId`: the model may only narrow to
+  a user-authorised project.
+
+### 9.2 LOW-2 — `USE_CREATED_PROJECT` historical fallback
+
+The sentinel fell back to "the most recently created project in the whole
+workspace". It now resolves ONLY from `ExecutionContext.createdProjectThisTurnId`
+(set by the `create_project` handler and `executeChain` in the same execution);
+with no same-turn create it REFUSES. No historical fallback remains.
+
+### 9.3 HIGH-2 — mutation provenance coverage (create/update symmetry)
+
+`atlasRuntime/mutationProvenance.ts` already classified date/person/status/
+priority/money/quantity. It was wired on some surfaces and not others. Wired now:
+
+- `create_change_order`: status, costImpact (money), dateRaised, dateRequired,
+  raisedBy, submittedTo. (UPDATE was already guarded — the asymmetry is closed.)
+- `create_procurement_package` / `update_procurement_package`: status, respLead,
+  estimatedValue, bidInvitationDate, bidCloseDate.
+- `add_bidder` / `update_bidder`: status, bidAmount, bidSubmittedDate,
+  originalBidValidity, contactPerson.
+- `create_finance_row` / `update_finance_row`: budgetHours, actualHours,
+  progressPercent (quantity).
+- `create_time_entry` / `update_time_entry`: hours (quantity); the create's date
+  falls back to the application's own "now" when the user gave none.
+- `create_meeting_minutes`: meetingDate falls back to the app default.
+- Classifier extension: `í gær` / `í fyrradag` / `yesterday` / `last night` are
+  now recognised as user-supplied dates (past time entries are ordinary).
+
+Positive controls prove a user-STATED value persists; the RED-first cases prove
+an invented one does not.
+
+### 9.4 MEDIUM-1 — `finance_row_update` reported success at 0 rows
+
+- **Rust** (`commands/finance.rs`): the affected-row count is captured; 0 rows
+  returns `Err("Finance row … not found")`. The command no longer fabricates a
+  row from the request — it reads the STORED row back on the same connection.
+- **Executor** (`update_finance_row`): the row is resolved positively within the
+  authorised project (exactly one, or a refusal), the update result is checked,
+  and the stored row is read back before any success is composed.
+- Rust tests (`finance_row_update_tests`) and TS tests (fabricated id, real id
+  read-back, wrong-project, wrong-register) prove all four.
+
+### 9.5 MEDIUM-2 — CRUD matrix coverage and enforcement
+
+The matrix claimed "every canonical register" while listing ten. It now covers
+**17** registers (adds transmittal, procurement package, bidder, contact,
+deliverable already present, meeting minutes, finance row, time entry) with
+explicit per-register flags for the cases that genuinely do not apply
+(project-optional contact/meeting, not-centrally-lifecycle-gated
+contact/bidder/time-entry). `Phase 2b` proves the HIGH-2 provenance, `Phase 2c`
+proves unique/ambiguous/fabricated/wrong-register resolution.
+
+`every advertised write register is in the matrix or exempt` derives its
+inventory from the LIVE `getChatTools()` catalogue and `toolGroupKey`, so a
+register added without classification FAILS. The reverse direction (a matrix
+entry for a register nothing advertises) is checked too. The exemptions are
+explicit and carry a reason each. The size test reports registers, cases,
+inapplicable cases and exemptions.
+
+### 9.6 LOW-1 — bearer token comparison
+
+`token_matches` (`api_server.rs`) hashed both sides to a fixed 32-byte SHA-256
+digest (existing `sha2` dependency — no hand-rolled primitive) and compares the
+digests in constant time. The previous early return on a length mismatch leaked
+the expected token's length. Missing/wrong/correct behaviour is identical; a
+Rust test pins exactness and length independence.
+
+### 9.7 Doc typo
+
+`bíðdu` → `bíddu` in §0, matching `smartRouter.ts`'s `CONDITIONAL_OR_NEGATED_YES`.
+
+### 9.8 Remediation gates (this pass)
+
+| Gate | Result |
+|---|---|
+| `tsc --noEmit` | 0 errors |
+| Full unit suite | **5,785 passed, 8 skipped, 0 failed** |
+| Rust suite (`--skip export_bindings --test-threads=1`) | **313 passed, 0 failed, 10 ignored** |
+| ESLint | 0 errors (standing `no-explicit-any` warnings only) |
+| `lint:ps1` | 18 clean |
+| Renderer build | PASS |
+| Schema / migration | unchanged (v41) |
+| Version / tag | 3.79.19, tag unchanged |
+| Production DB / profile / settings / library | untouched (no native run — see below) |
+
+### 9.9 Not run in this environment (honest)
+
+The native operator acceptance (incl. the new HIGH-1 attack cases 25A–25F) and
+native smoke were **NOT run** in this pass: they require a release binary built
+from the changed sources, and PART 11 of the remediation brief forbids a release
+build/artifact, and the on-disk release binary predates this change. The operator
+harness has been extended with five attack cases (25A–25F) that will exercise
+the real pipeline at the next permitted build. This is stated rather than
+claimed.
+
+### 9.10 Residual boundary (recorded, not hidden)
+
+`resolveRegisterTarget` resolves a ROW by id/reference/title, not a project
+TARGET. Its `args.projectId` narrowing IS authority-checked (9.1). A row named
+by the user is already protected by `namedTargets`. The HIGH-1 boundary applies
+to project-target resolution across every write path listed in 9.1.
+
