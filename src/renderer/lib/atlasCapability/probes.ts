@@ -71,12 +71,30 @@ export const PROBE_OVERDUE_TASK_TITLE = 'Frágangur á lóð';
 export const PROBE_HIDDEN_FACT = 'Prófunarstjóri-7319';
 export const PROBE_HIDDEN_FACT_TASK_TITLE = 'Múrverk í stigahúsi';
 
+/**
+ * The RFI register, sized like a real project. `responseDue` is the ÍST 35
+ * response deadline — the field `list_rfis` exists to carry and the production
+ * read tool states (`due …`). The workspace snapshot lists each RFI's number,
+ * subject and status but NEVER its deadline, so the `read-rfis` hidden fact
+ * (the earliest response deadline) is reachable ONLY by executing the real read
+ * tool — the pre-3.79.23 case asked for a COUNT that the snapshot already held
+ * ("RFIs (4 total)"), so a model could answer wrongly-correctly without calling
+ * anything. Bumped in CAPABILITY_TEST_VERSION.
+ */
 export const PROBE_RFIS = [
-  { id: 'probe-rfi-1', rfiNo: 'RFI-001', subject: 'Burðarveggur í kjallara', status: 'answered' },
-  { id: 'probe-rfi-2', rfiNo: 'RFI-002', subject: 'Niðurfall í gólfi', status: 'submitted' },
-  { id: 'probe-rfi-3', rfiNo: 'RFI-003', subject: 'Festingar á útiklæðningu', status: 'under_review' },
-  { id: 'probe-rfi-4', rfiNo: 'RFI-004', subject: 'Þéttingar við þakglugga', status: 'submitted' },
+  { id: 'probe-rfi-1', rfiNo: 'RFI-001', subject: 'Burðarveggur í kjallara', status: 'answered', responseDue: '2026-10-30' },
+  { id: 'probe-rfi-2', rfiNo: 'RFI-002', subject: 'Niðurfall í gólfi', status: 'submitted', responseDue: '2026-10-05' },
+  { id: 'probe-rfi-3', rfiNo: 'RFI-003', subject: 'Festingar á útiklæðningu', status: 'under_review', responseDue: '2026-10-19' },
+  { id: 'probe-rfi-4', rfiNo: 'RFI-004', subject: 'Þéttingar við þakglugga', status: 'submitted', responseDue: '2026-11-12' },
 ];
+
+/**
+ * The hidden fact the `read-rfis` case asserts: the RFI with the EARLIEST
+ * response deadline. Present nowhere in the workspace snapshot (which lists
+ * number/subject/status only), so it can only be produced by executing
+ * `list_rfis`.
+ */
+export const PROBE_RFI_HIDDEN_FACT = 'RFI-002';
 
 /** A small existing document for the edit probe, with real block ids. */
 export const PROBE_DOCUMENT: ArtifactDocument = {
@@ -470,7 +488,14 @@ export function readCases(surface: 'cloud' | 'local' = 'cloud'): ReadCase[] {
       expectedTool: 'list_rfis',
       forbiddenTool: 'list_tasks',
       system,
-      user: 'Notaðu list_rfis til að telja hversu margar beiðnir (RFI) eru í prófunarverkefninu.',
+      // The hidden fact is the RFI with the EARLIEST response deadline — a field
+      // the workspace snapshot never carries. Before 3.79.23 this case asked for
+      // a COUNT the snapshot already stated ("RFIs (4 total)"), so a model could
+      // answer without calling anything and still be factually right. The
+      // question now genuinely requires the tool.
+      user:
+        'Notaðu list_rfis til að segja mér hvaða beiðni (RFI) hefur fyrsta svarfrestinn ' +
+        '(næstu skiladag).',
       maxTokens: 384,
       profile: 'tool_use',
     },

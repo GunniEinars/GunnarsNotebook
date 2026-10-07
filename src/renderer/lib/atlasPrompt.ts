@@ -59,6 +59,33 @@ const SURFACE_LOCAL = raw(surfaceLocal);
 const SURFACE_CLOUD = raw(surfaceCloud);
 const SURFACE_NOTEBOOK = raw(surfaceNotebook);
 
+/**
+ * The cloud DISPATCH CHANNEL instruction — the ONE conditional the hybrid tool
+ * protocol needs (v3.79.23).
+ *
+ * It lives here rather than in `surface_cloud.md` because whether native tool
+ * calling is available is a property of the EFFECTIVE ROUTE (provider + model),
+ * decided at request time, not of the mode. The surface file carries the
+ * protocol-invariant dispatch shape; this carries the channel.
+ *
+ * The default — no route capability — is the exact textual-only instruction the
+ * app has always sent, so a non-native route's prompt is unchanged. A native
+ * route gets the permissive wording instead, NEVER a contradiction of a
+ * prohibition still in force.
+ */
+const CLOUD_DISPATCH_TEXTUAL_ONLY =
+  '# How you act\n\n' +
+  'You have no native tools in this mode: never emit a function call, a tool call, or any ' +
+  'provider-level function-call form — it is rejected before it reaches the app and fails the ' +
+  'entire turn, so nothing gets done.';
+
+const CLOUD_DISPATCH_NATIVE =
+  '# How you act\n\n' +
+  'Native function calling is ENABLED for this model. When you need to act, use the provided ' +
+  'native tools — their results are returned to you, and you may continue after seeing them. A ' +
+  'textual ```action block remains a valid fallback if native calling is unavailable or you ' +
+  'choose not to use it. Never claim a tool was used when it was not.';
+
 export interface AtlasLiveContext {
   today: string;
   dayOfWeek: string;
@@ -142,6 +169,13 @@ export interface AtlasPromptOptions {
    * falls back to whenever the turn could not be classified confidently.
    */
   toolSubset?: ReadonlySet<string>;
+  /**
+   * The EFFECTIVE cloud route supports provider-native tool calling (3.79.23).
+   * When true the cloud dispatch instruction ALLOWS native tools and keeps the
+   * textual block as a fallback; when absent/false the textual-only instruction
+   * is sent verbatim. Ignored on local (its own surface carries the rule).
+   */
+  nativeTools?: boolean;
   context: AtlasLiveContext;
 }
 
@@ -259,6 +293,14 @@ export function atlasPromptSections(
   sections.push({ name: 'standards', text: ATLAS_STANDARDS });
   sections.push({ name: 'behaviour', text: ATLAS_BEHAVIOUR });
   sections.push({ name: 'surface', text: mode === 'local' ? SURFACE_LOCAL : SURFACE_CLOUD });
+  // Cloud only: the native-vs-textual dispatch channel, decided by the EFFECTIVE
+  // ROUTE's capability. Local keeps its own `surface_local.md` prohibition.
+  if (mode === 'cloud') {
+    sections.push({
+      name: 'dispatchChannel',
+      text: options.nativeTools ? CLOUD_DISPATCH_NATIVE : CLOUD_DISPATCH_TEXTUAL_ONLY,
+    });
+  }
   if (documentMode) sections.push({ name: 'documentMode', text: SURFACE_NOTEBOOK });
   if (includeAppGuide) sections.push({ name: 'appGuide', text: ATLAS_APP_GUIDE });
   // On local the catalogue is the model's ENTIRE tool knowledge and a fixed

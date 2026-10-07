@@ -257,20 +257,22 @@ describe('active-project grounding in the assembled live context', () => {
     expect(activeProjectLine([{ id: 'A', name: 'X' }], 'ZZ')).toContain('ZZ');
   });
 
-  it('the surface directive forbids native function calling on both action-block surfaces', () => {
-    // The live `MALFORMED_FUNCTION_CALL` failures: the chat path passes
-    // `tools: []` on purpose (action blocks, not native tools), but the tool
-    // catalogue in the prompt still primed the model to attempt a function
-    // call — which then failed the whole turn. The directive is where the
-    // convention lives, so the prohibition lives there too.
+  it('forbids native function calling on the DEFAULT cloud dispatch channel, and local', () => {
+    // The live `MALFORMED_FUNCTION_CALL` failures: the chat path passes no native
+    // schemas on a non-capable route, but the tool catalogue in the prompt primed
+    // the model to attempt a function call — which then failed the whole turn.
+    // The textual-only prohibition now lives in `atlasPrompt.ts` as the DEFAULT
+    // cloud dispatch channel (3.79.23 moved it out of the surface file so a
+    // native-capable route gets the permissive wording WITHOUT a contradiction).
     const dir = (f: string) =>
       readFileSync(join(__dirname, '..', 'directives', f), 'utf8');
-    expect(dir('surface_cloud.md')).toMatch(/no native tools/i);
-    expect(dir('surface_cloud.md')).toMatch(/never emit a function call/i);
     expect(dir('surface_local.md')).toMatch(/Do not emit a function call/i);
+    // The surface file no longer hard-forbids native calling — that is the whole
+    // reason the conditional exists.
+    expect(dir('surface_cloud.md')).not.toMatch(/no native tools/i);
   });
 
-  it('the assembled cloud prompt actually carries that prohibition', async () => {
+  it('the assembled DEFAULT cloud prompt carries the textual-only prohibition', async () => {
     const { buildAtlasChatPrompt } = await import('../lib/atlasPrompt');
     const prompt = buildAtlasChatPrompt({
       mode: 'cloud',
@@ -283,6 +285,25 @@ describe('active-project grounding in the assembled live context', () => {
       },
     } as any);
     expect(prompt).toMatch(/no native tools/i);
+  });
+
+  it('a NATIVE-capable cloud prompt allows native tools and keeps textual as fallback', async () => {
+    const { buildAtlasChatPrompt } = await import('../lib/atlasPrompt');
+    const prompt = buildAtlasChatPrompt({
+      mode: 'cloud',
+      nativeTools: true,
+      context: {
+        today: '2026-09-21',
+        dayOfWeek: 'Monday',
+        tomorrow: '2026-09-22',
+        time: '09:00',
+        nextDays: '',
+      },
+    } as any);
+    expect(prompt).toMatch(/Native function calling is ENABLED/i);
+    expect(prompt).not.toMatch(/no native tools/i);
+    // The textual block is never forbidden on a native route — it is the fallback.
+    expect(prompt).toMatch(/action block remains a valid fallback/i);
   });
 
   it('the cloud builder is given the active project and both builders mark it', () => {

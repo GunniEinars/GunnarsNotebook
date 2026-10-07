@@ -1,0 +1,27 @@
+{
+  "attemptId": "1",
+  "provider": "openrouter",
+  "model": "openai/gpt-6-luna",
+  "requestedEffort": "medium",
+  "effectiveEffort": "medium",
+  "requestConfig": {
+    "taskProfile": "tool_use",
+    "temperature": 0,
+    "requestedTemperature": 0,
+    "visibleMaxTokens": 384,
+    "reasoningOverride": "medium"
+  },
+  "desiredVisibleBudget": 384,
+  "providerMaxTokens": 1408,
+  "wireTemperature": 0,
+  "wireReasoningEffort": "medium",
+  "actualReasoningTokens": 191,
+  "actualCompletionTokens": 252,
+  "derivedVisibleTokens": 61,
+  "finishReason": "stop",
+  "responseChars": 175,
+  "responseText": "Ég get ekki kallað `list_rfis` í þessari lotu. Upplýsingarnar sem liggja fyrir sýna stöðu RFI-beiðnanna en ekki svarfresti, svo ég get ekki ákvarðað hver hefur næsta skiladag.",
+  "actions": [],
+  "effectiveBudgetDecisions": 1,
+  "at": "2026-10-07T13:17:03.659Z"
+}

@@ -192,8 +192,17 @@ import {
   getChatTools,
   getLocalChatTools,
   isNativeToolCallsSentinel,
-  decodeNativeToolCalls,
+  type ToolSchema,
 } from './toolSchemas';
+import {
+  normalizeNativeToolCalls,
+  normalizeTextualToolCalls,
+  resolveToolCallChannel,
+  buildNativeContinuationMessages,
+  type NormalizedAtlasToolCall,
+} from './atlasRuntime/toolProtocol';
+import { nativeToolCapabilityForRequest, type NativeToolCapability } from './cloudModelCatalog';
+import type { CloudChatMessage } from './cloudMessages';
 import { recordTtfMeasurement, getTtfEmaStats } from './ttfEma';
 import { compressContext } from './tokenJuice';
 import { fitMessagesToBudget } from './promptBudget';
@@ -1698,6 +1707,45 @@ export class AgentController {
     const useCloudConfigured = cloudService.isConfigured();
     const providerName = cloudService.getProviderName();
 
+    // ── CAPABILITY-DRIVEN HYBRID TOOL PROTOCOL (3.79.23) ────────────────────
+    //
+    // Whether THIS turn's effective cloud route may be sent provider-native tool
+    // schemas is a property of the ROUTE (provider + model), read from the
+    // provider's own published metadata (`cloudModelCatalog.nativeToolCapabilityForRequest`,
+    // which reuses the picker's live `toolCalling` field). Three states, and
+    // silence is never capability: only `supported` sends schemas. Gemini Direct,
+    // DeepSeek Direct, a custom endpoint and any model whose record states nothing
+    // all resolve to `unknown` and keep the textual ```action protocol byte-for-byte.
+    //
+    // Document turns are deliberately excluded: the heavy/doc path accumulates
+    // silently into `<RESULT>` and has its own dispatch contract; the hybrid
+    // protocol is proven on ordinary chat turns first, and widening it to
+    // document authoring is a separate change with its own evidence.
+    const routeUsesCloud = useCloud || forceCloud;
+    const nativeRouteCapability: NativeToolCapability = routeUsesCloud
+      ? nativeToolCapabilityForRequest(providerName, cloudService.getModel())
+      : 'unknown';
+    const nativeToolsEnabled =
+      routeUsesCloud && nativeRouteCapability === 'supported' && !hasInlineDocContext;
+    // The EXACT schemas Atlas authorised for this turn — the same `selectTools`
+    // output the textual catalogue is narrowed by, so the native channel can
+    // never be offered a tool the textual one may not (the write-kind and
+    // review-turn SAFETY constraints ride here too).
+    const cloudNativeTools: ToolSchema[] = nativeToolsEnabled
+      ? selectTools({
+          target: 'cloud',
+          intent: turnIntent,
+          available: getChatTools(),
+          mutationPolicy: turnMutationPolicy,
+        }).tools
+      : [];
+    appLog('[Atlas]', 'Native tool protocol resolved', {
+      provider: providerName,
+      model: cloudService.getModel(),
+      capability: nativeRouteCapability,
+      nativeTools: cloudNativeTools.length,
+    });
+
     // Compute legacy variables for downstream code that references them
     const forceOpenRouter = aiProvider === 'openrouter' && useCloudConfigured;
     const hybridHeavyToCloud = aiProvider === 'hybrid' && hasInlineDocContext && useCloudConfigured;
@@ -1708,6 +1756,7 @@ export class AgentController {
       userMessage: cleanMessage,
       intent: turnIntent,
       mutationPolicy: turnMutationPolicy,
+      nativeTools: nativeToolsEnabled,
       capability: renderCapabilityForPrompt(capability, useCloud ? 'cloud' : 'local') || undefined,
       // The conversation's own id: working memory is SCOPED to it, so one
       // project's transient context can never leak into another conversation.
@@ -2435,23 +2484,20 @@ export class AgentController {
     // the `<RESULT>`-only instruction and the Results-panel fallback below would
     // forbid the very tool call the capability line requests.
     const isHeavyTier = hasInlineDocContext && useCloud && !documentWriteTurn;
-    // Native function-calling schemas are deliberately NEVER sent, on either
-    // runtime — both `surface_local.md` and `surface_cloud.md` instruct the
-    // model to dispatch every create/update/delete as a text ```action block
-    // instead, and every `cloudService.streamChat(...)` call below hardcodes
-    // `tools: []` for exactly that reason (native calling is unreliable on
-    // Gemini/OpenRouter with a large schema count).
+    // Native function-calling schemas are sent ONLY when this turn's effective
+    // route's live metadata says it supports them — see the
+    // CAPABILITY-DRIVEN HYBRID TOOL PROTOCOL block below, which computes
+    // `cloudNativeTools`. Every `cloudService.streamChat(...)`/`chat(...)` call
+    // below passes that ONE expression, so a route that cannot use tools gets
+    // `[]` (the exact pre-3.79.23 textual behaviour) and a capable route gets the
+    // turn's authorized schemas.
     //
-    // A `chatTools` variable used to live here, computed from
-    // `selectTools({target:'cloud',...})` — but it had NO live effect in
-    // either branch: the cloud streams below never read it (hardcoded
-    // `tools: []`), and its own ternary made it structurally `[]` whenever
-    // `useCloud` was false, so the local Ollama call never received a
-    // populated list either. Its comment claimed "Cloud: full native set" —
-    // which was never true — while the REAL cloud/local tool-exposure
-    // constraint lives in the rendered system-prompt catalogue
-    // (`buildAssistantPrompt`'s `toolSubset`, now applied to both modes).
-    // Removed rather than left as a second, contradictory channel.
+    // A `chatTools` variable used to live here, computed eagerly from
+    // `selectTools({target:'cloud',...})` — but it had NO live effect (the cloud
+    // streams hardcoded `tools: []`), and its own ternary made it structurally
+    // `[]` whenever `useCloud` was false. Its comment claimed "Cloud: full native
+    // set" — which was never true. It is replaced, not revived: `cloudNativeTools`
+    // is computed once, gated on the route capability, and actually read.
 
     // ── First-Token Timeout (TTF) ─────────────────────────────────────────────
     // chatMessages[0] is the system message, so systemContent is already included in
@@ -2610,10 +2656,14 @@ export class AgentController {
             // mid-JSON (a truncated document is a refused document). Ordinary
             // turns are explicit `conversation` — byte-for-byte what shipped.
             taskProfile: hasInlineDocContext ? 'document_generation' : 'conversation',
-            // Explicitly disable native tool calling — cloud streaming uses action-block
-            // fallback from the system prompt. Passing tools[] auto-injects 50+ schemas
-            // which causes finish_reason=error on Gemini/Lite and is unreliable on OpenRouter.
-            tools: [],
+            // Capability-driven (3.79.23): `cloudNativeTools` is non-empty ONLY
+            // when the effective route's live metadata says it supports native
+            // tools AND this is an ordinary chat turn. Every other route/turn
+            // gets `[]` — the exact pre-3.79.23 behaviour, action-block dispatch
+            // from the system prompt. Never a blanket `tools: []` that ignores
+            // what the route can do, and never the full catalogue dumped at a
+            // route that cannot use it.
+            tools: cloudNativeTools,
             // Native image parts (cloud native vision only). Undefined on every
             // text turn, where the adapters are byte-for-byte unchanged.
             images,
@@ -2797,7 +2847,7 @@ export class AgentController {
               for await (const chunk of cloudService.streamChat(orMessages, {
                 maxTokens: isHeavyTier ? _deepNumPredict2 * 2 : 4096,
                 taskProfile: hasInlineDocContext ? 'document_generation' : 'conversation',
-                tools: [], // explicitly disable — cloud streaming uses action-block fallback
+                tools: cloudNativeTools, // capability-gated, same as the primary cloud path
                 images, // native image parts for a cloud vision turn
               })) {
                 if (signal?.aborted) break;
@@ -2931,7 +2981,7 @@ export class AgentController {
           for await (const chunk of cloudService.streamChat(orMessages, {
                 maxTokens: isHeavyTier ? _deepNumPredict3 * 2 : 4096,
                 taskProfile: hasInlineDocContext ? 'document_generation' : 'conversation',
-                tools: [], // explicitly disable — cloud streaming uses action-block fallback
+                tools: cloudNativeTools, // capability-gated, same as the primary cloud path
                 images, // native image parts for a cloud vision turn
               })) {
             if (signal?.aborted) break;
@@ -2963,43 +3013,74 @@ export class AgentController {
     const lastTail = flushHeldTail();
     if (lastTail) yield lastTail;
 
-    // Tool call resolution — native tool calls take priority over action block parsing.
-    // Native calls are reliable (structured JSON from the model's function calling API).
-    // Action block parsing is the fallback for cases where native calling wasn't used
-    // (e.g., model fell back to text, cloud model doesn't support tools, etc.).
-    let allToolCalls: Array<{ id: string; name: string | undefined; args: Record<string, any> }>;
+    // Tool call resolution — BOTH channels converge into ONE normalized
+    // representation BEFORE any authorization or execution.
+    //
+    // Native and textual calls must travel the SAME safety path: the Atlas
+    // tool-name gate, the write envelope, target resolution, lifecycle authority,
+    // the claim check and `wasApplied()`. A provider-native call is structured
+    // JSON, not permission. `source` is diagnostic (precedence/logging) and must
+    // never select a different set of rules — there is one set.
+    const textualCalls = normalizeTextualToolCalls(
+      this.parseToolCalls(fullContent) as Array<{
+        id: string;
+        name?: string;
+        args: Record<string, any>;
+      }>,
+    );
+    let nativeNormalization = { calls: [] as NormalizedAtlasToolCall[], seen: 0, rejectedNames: [] as string[], malformedArgs: 0 };
+    let allToolCalls: NormalizedAtlasToolCall[];
+    let toolChannelConflict = { conflict: false, conflictNames: [] as string[] };
 
     if (nativeToolCallsFromStream) {
-      // PRIMARY PATH: native tool calls from __NATIVE_TOOL_CALLS__ sentinel
-      const rawCalls = decodeNativeToolCalls(nativeToolCallsFromStream);
-      allToolCalls = rawCalls
-        .filter((tc) => tc.function?.name)
-        .map((tc, i) => {
-          let args: Record<string, any> = {};
-          try {
-            args =
-              typeof tc.function.arguments === 'string'
-                ? JSON.parse(tc.function.arguments)
-                : (tc.function.arguments as any) || {};
-          } catch {
-            args = {};
-          }
-          return {
-            id: `native-${Date.now()}-${i}`,
-            name: tc.function.name,
-            args,
-          };
+      // PRIMARY CHANNEL: provider-native tool calls. Normalization applies the
+      // Atlas gate and rejects unknown tools / malformed arguments rather than
+      // trusting the provider's schema enforcement.
+      nativeNormalization = normalizeNativeToolCalls(nativeToolCallsFromStream, (name) =>
+        this.isValidToolName(name),
+      );
+      const resolution = resolveToolCallChannel(nativeNormalization.calls, textualCalls);
+      allToolCalls = resolution.calls;
+      toolChannelConflict = { conflict: resolution.conflict, conflictNames: resolution.conflictNames };
+      console.log(
+        `[AgentController] Native tool calls: ${allToolCalls.length}` +
+          (nativeNormalization.rejectedNames.length
+            ? ` (rejected ${nativeNormalization.rejectedNames.length} unadvertised)`
+            : '') +
+          (nativeNormalization.malformedArgs
+            ? ` (rejected ${nativeNormalization.malformedArgs} malformed-args)`
+            : ''),
+      );
+      if (nativeNormalization.rejectedNames.length > 0) {
+        appWarn('[Atlas]', 'Native tool call named an unadvertised tool and was refused', {
+          tools: nativeNormalization.rejectedNames.slice(0, 5),
         });
-      console.log(`[AgentController] Native tool calls: ${allToolCalls.length}`);
+      }
+      if (toolChannelConflict.conflict) {
+        // Deterministic precedence: native wins, the conflicting textual mutation
+        // is NOT executed (executing both could double a write). Reported, never
+        // silently dropped.
+        appWarn('[Atlas]', 'A textual action conflicted with a native tool call and was not executed', {
+          tools: toolChannelConflict.conflictNames.slice(0, 5),
+        });
+      }
     } else {
-      // FALLBACK PATH: parse action blocks from model text output
-      allToolCalls = this.parseToolCalls(fullContent) as Array<{
-        id: string;
-        name: string | undefined;
-        args: Record<string, any>;
-      }>;
+      // FALLBACK CHANNEL: the textual ```action protocol — unchanged.
+      allToolCalls = textualCalls;
       console.log(`[AgentController] Action-block tool calls: ${allToolCalls.length}`);
     }
+
+    // Native tool-result continuation state. When the native channel dispatched,
+    // the follow-up is sent back to the provider as the provider's OWN contract
+    // (assistant `tool_calls` → `tool` messages with `tool_call_id`), so the
+    // model can consume the result instead of receiving a format it does not
+    // understand. Populated as calls execute.
+    const providerToolResults: Array<{
+      id: string;
+      name: string;
+      args: Record<string, any>;
+      content: string;
+    }> = [];
 
     // LOCAL MODE CONTRACT: Limit tool calls, but allow more for task creation operations
     // 4B q4 model cannot reliably produce multiple tool calls, but task extraction needs multiple create_task calls
@@ -3269,6 +3350,17 @@ export class AgentController {
             ...(isWriteOperationName(toolCall.name) ? {} : { resultContent: toolResult.content }),
           });
           recordArtifactChain(toolCall, toolResult.content || '', toolResult.metadata);
+          // Native tool-result continuation: keep the provider's own result text
+          // keyed by its tool-call id, so the follow-up can be sent as the
+          // provider's assistant-tool_calls → tool-result contract.
+          if (toolCall.source === 'native') {
+            providerToolResults.push({
+              id: toolCall.id,
+              name: toolCall.name,
+              args: toolCall.args,
+              content: toolResult.content || '',
+            });
+          }
           this.recordAppliedOutcome(toolCall.name, toolCall.args, toolResult.content || '', toolResult.metadata, {
             appliedTools,
             appliedWrites,
@@ -3296,6 +3388,15 @@ export class AgentController {
             `(Couldn't complete ${toolCall.name} — ${toolError instanceof Error ? toolError.message : String(toolError)})`
           );
         }
+      }
+      // Deterministic precedence, surfaced rather than silently dropped: when the
+      // model emitted BOTH a native call and a conflicting textual mutation, only
+      // the native call ran. The user is told, so the ignored mutation is not
+      // mistaken for a completed one.
+      if (toolChannelConflict.conflict) {
+        confirmParts.push(
+          `_(A conflicting textual action (${toolChannelConflict.conflictNames.join(', ')}) was ignored — the native tool call took precedence.)_`,
+        );
       }
       // For single tool: show full confirmation. For multiple: brief list.
       const confirmText =
@@ -3425,28 +3526,62 @@ User's original request: "${message}"`;
           // follow-up to the 4B — the slowest, weakest model in the system, for
           // the step that actually performs the write.
           let followUpRaw: string;
+          // A native sentinel captured from a STREAMED follow-up on a
+          // native-capable route, if the model answered with a function call.
+          let followUpNativeSentinel: string | null = null;
           if (useCloud) {
-            // tools: [] — every other cloud call in this file passes this
-            // explicitly, and this one was the exception. (Since 3.68.0 an
-            // omitted `tools` means none; before that, openRouterService.chat()
-            // defaulted it to a stale, hand-written 6-tool legacy list (createOpenRouterTools:
-            // create_task/create_note/create_event/update_task/delete_task/
-            // show_result — predating toolSchemas.ts, carrying no write-kind
-            // constraint and no relation to what THIS follow-up needs). This
-            // caller never reads `.toolCalls` either, so a model that picked
-            // a native call instead of text — e.g. offered delete_task while
-            // trying to close an RFI — produced an EMPTY response and the
-            // follow-up silently gave up, exactly the `unattempted` shape
-            // claimCheck exists to catch downstream. Forcing text keeps it on
-            // the ONE dispatch channel this loop actually understands: the
-            // ```action block convention in followUpSystemPrompt.
-            const followUpCloud = await cloudService.chat(followUpPrompt, followUpSystemPrompt, {
-              temperature: 0.2,
-              maxTokens: 1200,
-              taskProfile: 'tool_use',
-              tools: [],
-            });
-            followUpRaw = followUpCloud.response || '';
+            if (nativeToolsEnabled) {
+              // The route speaks provider-native tools, so the follow-up goes
+              // through the STREAM path (the only path that surfaces the native
+              // call sentinel) and — when the first leg actually dispatched
+              // native calls — carries the provider's OWN continuation contract:
+              //
+              //   assistant { tool_calls } → tool { tool_call_id } → user
+              //
+              // Feeding a native result back as a format the model does not
+              // recognise is the failure this closes. Only calls that PRODUCED a
+              // result become assistant tool_calls, so the contract can never
+              // reference a call with no matching tool message (a proposed delete
+              // or a sandbox-blocked write is excluded by construction).
+              const continuationMessages: CloudChatMessage[] =
+                providerToolResults.length > 0
+                  ? buildNativeContinuationMessages(
+                      buildCloudMessages(preparedMessages, false) as CloudChatMessage[],
+                      providerToolResults,
+                      followUpPrompt,
+                    )
+                  : ([
+                      { role: 'system', content: followUpSystemPrompt },
+                      { role: 'user', content: followUpPrompt },
+                    ] as CloudChatMessage[]);
+              let acc = '';
+              for await (const chunk of cloudService.streamChat(continuationMessages, {
+                temperature: 0.2,
+                maxTokens: 1200,
+                taskProfile: 'tool_use',
+                tools: cloudNativeTools,
+              })) {
+                if (signal?.aborted) break;
+                if (isNativeToolCallsSentinel(chunk)) {
+                  followUpNativeSentinel = chunk;
+                  continue;
+                }
+                acc += chunk;
+              }
+              followUpRaw = acc;
+            } else {
+              // Non-native route: the exact pre-3.79.23 textual follow-up.
+              // `cloudNativeTools` is provably `[]` here (this branch runs only
+              // when `nativeToolsEnabled` is false), so this is byte-for-byte the
+              // old `tools: []` while keeping ONE tools expression in the file.
+              const followUpCloud = await cloudService.chat(followUpPrompt, followUpSystemPrompt, {
+                temperature: 0.2,
+                maxTokens: 1200,
+                taskProfile: 'tool_use',
+                tools: cloudNativeTools,
+              });
+              followUpRaw = followUpCloud.response || '';
+            }
           } else {
             const followUpLocal = await ollamaService.executeChatRequest(
               followUpPrompt,
@@ -3458,7 +3593,7 @@ User's original request: "${message}"`;
           }
           const followUpContent = followUpRaw.trim();
 
-          if (!followUpContent || followUpContent.length < 10) {
+          if ((!followUpContent || followUpContent.length < 10) && !followUpNativeSentinel) {
             // Every exit from this loop used to be console-only, so a turn that
             // read and then gave up looked identical to one that finished. The
             // claim check below reports the OUTCOME to the user; this reports
@@ -3472,12 +3607,26 @@ User's original request: "${message}"`;
             break;
           }
 
-          // Parse any tool calls from the follow-up response
-          const followUpToolCalls = this.parseToolCalls(followUpContent) as Array<{
+          // Parse any tool calls from the follow-up response — native first, then
+          // textual, converging through the same normalization and precedence as
+          // the first leg. A native-capable route's follow-up can legitimately
+          // answer with either channel.
+          const followUpTextual = this.parseToolCalls(followUpContent) as Array<{
             id: string;
-            name: string | undefined;
+            name?: string;
             args: Record<string, any>;
           }>;
+          let followUpToolCalls: NormalizedAtlasToolCall[] =
+            normalizeTextualToolCalls(followUpTextual);
+          if (followUpNativeSentinel) {
+            const followUpNative = normalizeNativeToolCalls(followUpNativeSentinel, (name) =>
+              this.isValidToolName(name),
+            );
+            followUpToolCalls = resolveToolCallChannel(
+              followUpNative.calls,
+              followUpToolCalls,
+            ).calls;
+          }
 
           if (followUpToolCalls.length === 0) {
             // No more tools — the model summarized the results
@@ -6237,6 +6386,13 @@ DO NOT respond in English or any other language under any circumstances.`;
       /** What this turn may change — see `atlasRuntime/turnPolicy.ts`. */
       mutationPolicy?: TurnMutationPolicy;
       /**
+       * The effective route supports provider-native tool calling (3.79.23), so
+       * the directive must ALLOW it rather than forbid it. The textual ```action
+       * block stays a valid fallback. False (the default) keeps the existing
+       * textual-only instruction verbatim.
+       */
+      nativeTools?: boolean;
+      /**
        * The capability-routing decision for this turn, already rendered
        * (`atlasRuntime/capability.ts`). It tells the model WHAT the request is
        * for — a durable work product, an edit, a publication — so it does not
@@ -6358,6 +6514,7 @@ DO NOT respond in English or any other language under any circumstances.`;
       includeAppGuide,
       languageRule,
       toolSubset,
+      nativeTools: opts?.nativeTools,
       context: {
         today: date,
         dayOfWeek,

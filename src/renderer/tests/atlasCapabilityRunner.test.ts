@@ -92,7 +92,7 @@ function happyReply(req: ScriptRequest): ScriptReply {
   if (user.includes('Flettu upp verkþáttunum')) {
     return { text: fence({ tool: 'list_tasks', args: { projectId: PROBE_PROJECT_ID } }) };
   }
-  if (user.includes('Notaðu list_rfis til að telja')) {
+  if (user.includes('Notaðu list_rfis')) {
     return { text: fence({ tool: 'list_rfis', args: { projectId: PROBE_PROJECT_ID } }) };
   }
   if (user.includes('Hvaða verkþáttur er á eftir áætlun')) {

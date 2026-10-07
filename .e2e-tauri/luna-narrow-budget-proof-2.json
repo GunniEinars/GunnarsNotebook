@@ -1,0 +1,27 @@
+{
+  "attemptId": "2",
+  "provider": "openrouter",
+  "model": "openai/gpt-6-luna",
+  "requestedEffort": "medium",
+  "effectiveEffort": "medium",
+  "requestConfig": {
+    "taskProfile": "tool_use",
+    "temperature": 0,
+    "requestedTemperature": 0,
+    "visibleMaxTokens": 384,
+    "reasoningOverride": "medium"
+  },
+  "desiredVisibleBudget": 384,
+  "providerMaxTokens": 1408,
+  "wireTemperature": 0,
+  "wireReasoningEffort": "medium",
+  "actualReasoningTokens": 616,
+  "actualCompletionTokens": 675,
+  "derivedVisibleTokens": 59,
+  "finishReason": "stop",
+  "responseChars": 177,
+  "responseText": "Ég sé fjórar RFIs í verkefninu, en svarfrestir þeirra koma ekki fram í þeim gögnum sem ég hef hér. Ég get því ekki staðfest hver hefur næsta skiladag án þess að lesa RFI-skrána.",
+  "actions": [],
+  "effectiveBudgetDecisions": 1,
+  "at": "2026-10-07T13:17:30.384Z"
+}

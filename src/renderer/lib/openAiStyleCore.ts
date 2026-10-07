@@ -366,7 +366,12 @@ export async function* openAiStyleStream(
     const entries = Object.entries(toolCallAccumulator).sort(([a], [b]) => Number(a) - Number(b));
     const nativeToolCalls = entries
       .filter(([, tc]) => tc.name)
-      .map(([, tc]) => ({ function: { name: tc.name, arguments: tc.argsBuffer || '{}' } }));
+      .map(([, tc]) => ({
+        // Preserve the provider's tool-call id for the native tool-result
+        // continuation (assistant tool_calls → tool message with tool_call_id).
+        ...(tc.id ? { id: tc.id } : {}),
+        function: { name: tc.name, arguments: tc.argsBuffer || '{}' },
+      }));
     if (nativeToolCalls.length > 0) {
       const { encodeNativeToolCalls } = await import('./toolSchemas');
       yield encodeNativeToolCalls(nativeToolCalls);

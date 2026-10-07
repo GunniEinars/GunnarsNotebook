@@ -70,7 +70,11 @@ describe('probe system prompts carry the REAL production directive and catalogue
     // The real layers, in the assembler's own order — identity first, then the
     // surface dispatch convention, then the generated catalogue.
     expect(cloud).toContain('Atlas');
-    expect(cloud).toContain('action block is the ONLY way you act');
+    // The default (non-native) cloud dispatch convention: textual-only, action
+    // block. 3.79.23 moved the prohibition out of the surface file into the
+    // capability-conditional dispatch section, so the phrase is asserted here.
+    expect(cloud).toContain('action block');
+    expect(cloud).toMatch(/no native tools/i);
     expect(cloud).toContain('create_artifact');
     expect(cloud).toContain('list_tasks');
     const local = productionSystemPrompt('local');
@@ -210,14 +214,16 @@ describe('probe system prompts carry the REAL production directive and catalogue
     for (const probe of [cloud, local]) {
       expect(probe.system).toContain('list_tasks');
       expect(probe.system).not.toContain('read_probe_fact');
-      // The real directive, not a toy prompt. Each surface says it in its own
-      // words — cloud "the ONLY way you act", local "the only way you act".
+      // The real directive, not a toy prompt. The probe runs with NO native
+      // schemas, so each surface carries its own textual-only dispatch rule:
+      // cloud "no native tools in this mode", local "Do not emit a function call".
       expect(probe.system.length).toBeGreaterThan(5000);
-      expect(probe.system.toLowerCase()).toContain('only way you act');
       expect(probe.system).toContain('```action');
       // No native schema is offered on either surface.
       expect(probe as unknown as { tools?: unknown }).not.toHaveProperty('tools');
     }
+    expect(cloud.system).toMatch(/no native tools/i);
+    expect(local.system).toMatch(/Do not emit a function call/i);
     // The cloud and local cases differ only in which catalogue the directive
     // rendered — never in the dispatch channel.
     expect(cloud.system).not.toBe(local.system);

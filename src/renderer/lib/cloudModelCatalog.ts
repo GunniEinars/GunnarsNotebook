@@ -929,6 +929,42 @@ export function modelMaxOutputTokens(provider: string, model: string): number | 
   return record?.maxOutputTokens ?? null;
 }
 
+// ── Native tool capability at request time (v3.79.23) ────────────────────────
+
+/**
+ * Whether the EFFECTIVE ROUTE (provider + model) can be sent provider-native
+ * tool schemas, from the provider's OWN published metadata.
+ *
+ * This is deliberately NOT a second capability system: it reads the SAME live
+ * catalogue record the model picker and the reasoning profile read, and the SAME
+ * `toolCalling` field those already derive from OpenRouter's
+ * `supported_parameters` (`tools`). Three states, and silence is never a
+ * capability:
+ *
+ *   • `supported`   — the provider says this model accepts tools. Send schemas.
+ *   • `unsupported` — the provider says it does not. Never send schemas.
+ *   • `unknown`     — no record, no stated parameter, or a route this app does
+ *                     not read a tools declaration for (Gemini Direct, DeepSeek
+ *                     Direct, a custom endpoint). Do NOT fabricate support;
+ *                     retain the textual action protocol.
+ *
+ * READS the cache only — never starts a fetch, exactly like
+ * `reasoningProfileForRequest`. A miss is `unknown`, which keeps the existing
+ * textual behaviour byte-for-byte.
+ */
+export type NativeToolCapability = 'supported' | 'unsupported' | 'unknown';
+
+export function nativeToolCapabilityForRequest(provider: string, model: string): NativeToolCapability {
+  if (String(provider ?? '') !== 'openrouter') return 'unknown';
+  const id = String(model ?? '').trim();
+  if (!id) return 'unknown';
+  const record = providerRecordFor(id);
+  if (!record) return 'unknown';
+  if (record.toolCalling === true) return 'supported';
+  if (record.toolCalling === false) return 'unsupported';
+  return 'unknown';
+}
+
 async function fetchCatalogInternal(
   provider: CatalogProvider,
   options: { key?: string; fetcher?: typeof fetch; force?: boolean; query: string },

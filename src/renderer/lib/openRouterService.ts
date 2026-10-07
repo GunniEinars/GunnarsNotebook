@@ -25,6 +25,7 @@ import type { ReasoningRequestSignals } from './atlasReasoning/bands';
 import { completionBudgetForRequest } from './atlasReasoning/budget';
 import { applyTaskProfile, type TaskProfile } from './atlasRuntime/taskProfile';
 import { attachImagesToLastUser } from './openAiStyleCore';
+import type { CloudChatMessage } from './cloudMessages';
 
 /**
  * Ask the ONE Atlas reasoning policy what effort this route should carry, put it
@@ -354,7 +355,7 @@ class OpenRouterService {
    * Yields text chunks as they arrive, same interface as ollamaService.streamChatResponse.
    */
   async *streamChat(
-    messages: Array<{ role: string; content: string }>,
+    messages: CloudChatMessage[],
     options?: ChatOptions
   ): AsyncGenerator<string, void, unknown> {
     if (!this.apiKey) {
@@ -545,10 +546,14 @@ class OpenRouterService {
     );
     if (hasToolCalls) {
       const entries = Object.entries(toolCallAccumulator).sort(([a], [b]) => Number(a) - Number(b));
-      const nativeToolCalls: Array<{ function: { name: string; arguments: string } }> = [];
+      const nativeToolCalls: Array<{ id?: string; function: { name: string; arguments: string } }> = [];
       for (const [, tc] of entries) {
         if (tc.name) {
           nativeToolCalls.push({
+            // The provider's own tool-call id, preserved so the native
+            // tool-result continuation can reference it. A transport that never
+            // emitted one leaves it undefined and the continuation generates one.
+            ...(tc.id ? { id: tc.id } : {}),
             function: {
               name: tc.name,
               arguments: tc.argsBuffer || '{}',

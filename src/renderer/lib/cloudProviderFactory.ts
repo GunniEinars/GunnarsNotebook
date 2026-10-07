@@ -44,6 +44,7 @@ import { recordProviderHealth, clearProviderHealth } from './cloudHealth';
 import { openAiStyleChat, openAiStyleStream, type OpenAiStyleProfile } from './openAiStyleCore';
 import type { TaskProfile } from './atlasRuntime/taskProfile';
 import type { ReasoningRequestSignals } from './atlasReasoning/bands';
+import type { CloudChatMessage } from './cloudMessages';
 
 /** The four selectable cloud providers. One union, imported everywhere. */
 export type CloudProvider = 'openrouter' | 'gemini' | 'deepseek' | 'openai-compatible';
@@ -117,7 +118,7 @@ export interface CloudService {
    * Stream chat response
    */
   streamChat(
-    messages: Array<{ role: string; content: string }>,
+    messages: CloudChatMessage[],
     options?: CloudChatOptions
   ): AsyncGenerator<string, void, unknown>;
 
@@ -467,7 +468,7 @@ class FallbackCloudService implements CloudService {
   }
 
   async *streamChat(
-    messages: Array<{ role: string; content: string }>,
+    messages: CloudChatMessage[],
     options?: CloudChatOptions
   ): AsyncGenerator<string, void, unknown> {
     let lastError: unknown;
@@ -565,7 +566,7 @@ class OpenAICompatibleAdapter implements CloudService {
   }
 
   async *streamChat(
-    messages: Array<{ role: string; content: string }>,
+    messages: CloudChatMessage[],
     options?: CloudChatOptions
   ): AsyncGenerator<string, void, unknown> {
     const model = options?.model || this.profile().model();
@@ -707,7 +708,7 @@ class DeepSeekAdapter implements CloudService {
   }
 
   async *streamChat(
-    messages: Array<{ role: string; content: string }>,
+    messages: CloudChatMessage[],
     options?: CloudChatOptions
   ): AsyncGenerator<string, void, unknown> {
     const model = options?.model || deepSeekModel;
@@ -792,7 +793,7 @@ class OpenRouterAdapter implements CloudService {
   }
 
   async *streamChat(
-    messages: Array<{ role: string; content: string }>,
+    messages: CloudChatMessage[],
     options?: CloudChatOptions
   ): AsyncGenerator<string, void, unknown> {
     const model = options?.model || openRouterService.getModel();
@@ -886,7 +887,7 @@ class GeminiAdapter implements CloudService {
   }
 
   async *streamChat(
-    messages: Array<{ role: string; content: string }>,
+    messages: CloudChatMessage[],
     options?: CloudChatOptions
   ): AsyncGenerator<string, void, unknown> {
     const model = options?.model || geminiService.getModel();

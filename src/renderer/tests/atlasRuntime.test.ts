@@ -720,18 +720,28 @@ describe('agentController wires the runtime, and gates tools on the EXECUTION ta
     expect(src).not.toContain("aiProvider !== 'ollama' ? getChatTools()");
   });
 
-  it('never sends native tool schemas to the cloud provider — every streamChat/chat call opts out', () => {
-    // Both surfaces dispatch via text ```action blocks (surface_local.md,
-    // surface_cloud.md); native function calling is deliberately off for
-    // BOTH, not routed by useCloud. A `chatTools` variable used to live here
-    // and LOOKED load-bearing (its comment claimed "Cloud: full native set")
-    // but had no live effect in either branch — removed rather than kept as
-    // a second, contradictory, dead channel next to the real fix below.
+  it('sends native tool schemas ONLY when the effective route capability says so', () => {
+    // 3.79.23 replaced the old "never send native schemas" rule with a
+    // CAPABILITY-DRIVEN one: a route whose live metadata says it accepts tools is
+    // sent the turn's authorized schemas; every other route gets `[]`. Both
+    // surfaces still dispatch via textual ```action blocks, which remain the
+    // fallback and the whole protocol when native is unsupported/unknown.
+    //
+    // A `chatTools` variable used to live here and LOOKED load-bearing but had no
+    // live effect; it must not come back.
     expect(src).not.toContain('const chatTools');
+    expect(src).toContain('nativeToolCapabilityForRequest(');
+    expect(src).toContain('const cloudNativeTools: ToolSchema[]');
+    // ONE tools expression for every cloud call — never a hardcoded `[]` that
+    // ignores what the route can do, and never the full catalogue dumped at a
+    // route that cannot use it.
     const toolsUsages = [...src.matchAll(/cloudService\.(?:streamChat|chat)\([^)]*\{([^}]*)\}/gs)];
     expect(toolsUsages.length).toBeGreaterThan(0);
     for (const m of toolsUsages) {
-      expect(m[1], `a cloudService call is missing tools: []:\n${m[0]}`).toMatch(/tools:\s*\[\]/);
+      expect(
+        m[1],
+        `a cloudService call ignores the route capability gate:\n${m[0]}`,
+      ).toMatch(/tools:\s*cloudNativeTools/);
     }
   });
 

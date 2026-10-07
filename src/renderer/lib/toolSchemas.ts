@@ -88,13 +88,18 @@ export function isNativeToolCallsSentinel(token: string): boolean {
 /**
  * Decode Ollama-style tool_calls from a sentinel token.
  * Returns empty array on parse error.
+ *
+ * `id` is the provider's own tool-call id, when the transport preserved it. It is
+ * required for the NATIVE tool-result continuation (assistant `tool_calls` →
+ * `tool` message with `tool_call_id`), so the decode must not drop it. A missing
+ * id is normal on transports that never emitted one.
  */
 export function decodeNativeToolCalls(
   token: string
-): Array<{ function: { name: string; arguments: string } }> {
+): Array<{ id?: string; function: { name: string; arguments: string } }> {
   try {
     const json = token.slice(NATIVE_TOOL_CALLS_SENTINEL.length);
-    return JSON.parse(json) as Array<{ function: { name: string; arguments: string } }>;
+    return JSON.parse(json) as Array<{ id?: string; function: { name: string; arguments: string } }>;
   } catch {
     console.warn('[toolSchemas] Failed to decode native tool calls sentinel');
     return [];

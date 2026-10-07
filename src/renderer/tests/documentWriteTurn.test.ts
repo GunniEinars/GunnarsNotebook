@@ -237,9 +237,11 @@ describe('agentController wires the decisions, and gates the read-only road', ()
     expect(gate).toContain('&& !documentWriteTurn');
   });
 
-  it('all four provider calls receive the prepared messages', () => {
+  it('every provider call receives the prepared messages', () => {
     expect(src).not.toMatch(/buildCloudMessages\(chatMessages/);
-    expect(src.match(/buildCloudMessages\(preparedMessages/g)?.length).toBe(3);
+    // 3.79.23: three stream/fallback calls plus the NATIVE tool-result
+    // continuation, which also builds from `preparedMessages` (never chatMessages).
+    expect(src.match(/buildCloudMessages\(preparedMessages/g)?.length).toBe(4);
     expect(src).toContain('streamChatResponse(\n          preparedMessages');
     // 3.78.1 review: the instruction is chosen from THIS turn's capability.
     expect(src).toContain('rewriteReadOnlyDocumentInstruction(chatMessages, useCloud ? \'cloud\' : \'local\', capability)');

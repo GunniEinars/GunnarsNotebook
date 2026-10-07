@@ -250,12 +250,17 @@ export interface CapabilityRecord {
  * production tool (`list_risks`) that the probe executes in its synthetic world,
  * which changes both the probe design and its success criteria.
  *
+ * 3.79.23: TEST_VERSION 4 → 5 — the `read-rfis` case no longer asks for a count
+ * the workspace snapshot already states ("RFIs (4 total)"); it asks for the
+ * EARLIEST RESPONSE DEADLINE, a field only the executed `list_rfis` result
+ * carries. The probe design and its success criterion both changed.
+ *
  * Either mismatch turns an existing record for the same target into `stale` —
  * never silently reusable, never deleted. This is the explicit invalidation the
  * phase requires; there is no hashing of the codebase.
  */
 export const CAPABILITY_SCHEMA_VERSION = 1;
-export const CAPABILITY_TEST_VERSION = 4;
+export const CAPABILITY_TEST_VERSION = 5;
 
 /** What the Settings card renders for one dimension. */
 export interface CapabilityDimensionView {
