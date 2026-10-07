@@ -20,31 +20,41 @@
 import { ToolCall } from '@/shared/types';
 import { isUsableCredential } from './credentialState';
 import { MODELS } from './models';
-import { reasoningEffortForRequest } from './cloudModelCatalog';
+import { resolveReasoningForRequest } from './atlasReasoning/policy';
+import type { ReasoningRequestSignals } from './atlasReasoning/bands';
 import { applyTaskProfile, type TaskProfile } from './atlasRuntime/taskProfile';
 import { attachImagesToLastUser } from './openAiStyleCore';
-import { appLog } from '../store/useLogStore';
-
-const reasoningBoundLogged = new Set<string>();
 
 /**
- * Bound a reasoning model to its lowest published effort — see
- * `boundedReasoningEffort`. Leaves the body untouched for a model that does not
- * reason by default, is already at its floor, or whose profile is unknown.
+ * Ask the ONE Atlas reasoning policy what effort this route should carry, and
+ * put it on the body. The policy owns capability, the ceiling and the task
+ * class; this transport only maps the returned provider effort to OpenRouter's
+ * `reasoning: { effort }` field. `null` means "send nothing" — a model the
+ * policy cannot classify, or a task for which no effort is warranted.
  */
-async function applyReasoningBound(requestBody: Record<string, unknown>, model: string): Promise<void> {
-  const effort = await reasoningEffortForRequest(model);
-  if (!effort) return;
-  requestBody.reasoning = { effort };
-  if (!reasoningBoundLogged.has(model)) {
-    reasoningBoundLogged.add(model);
-    appLog('[OpenRouterService]', `Reasoning bounded to "${effort}" for ${model} (its default reasons more)`);
-  }
+async function applyReasoning(
+  requestBody: Record<string, unknown>,
+  model: string,
+  options?: ChatOptions,
+): Promise<string | null> {
+  const resolution = await resolveReasoningForRequest({
+    provider: 'openrouter',
+    model,
+    signals: {
+      ...(options?.reasoning ?? {}),
+      taskProfile: options?.taskProfile,
+      override: options?.reasoning?.override ?? null,
+    },
+  });
+  if (resolution.effort) requestBody.reasoning = { effort: resolution.effort };
+  return resolution.effort;
 }
 
 export interface OpenRouterResponse {
   response: string;
   model: string;
+  /** The reasoning effort actually sent (`null` when none was), for diagnostics. */
+  reasoningEffort?: string | null;
   toolCalls?: ToolCall[];
   usage?: {
     prompt_tokens: number;
@@ -64,6 +74,11 @@ export interface ChatOptions {
    * caller's values go out exactly as before.
    */
   taskProfile?: TaskProfile;
+  /**
+   * Adaptive-reasoning signals (see `atlasReasoning/`). The ONE policy decides
+   * the effort; this transport maps it to OpenRouter's `reasoning` field.
+   */
+  reasoning?: ReasoningRequestSignals;
   tools?: OpenRouterTool[];
   /**
    * The provider's OWN token usage, as soon as the transport reports it.
@@ -193,7 +208,7 @@ class OpenRouterService {
       requestBody.tools = tools;
       requestBody.tool_choice = 'auto';
     }
-    await applyReasoningBound(requestBody, model);
+    const reasoningEffort = await applyReasoning(requestBody, model, options);
 
     console.log('[OpenRouterService] Sending request to model:', model);
 
@@ -240,6 +255,7 @@ class OpenRouterService {
       return {
         response: content,
         model: data.model || model,
+        reasoningEffort,
         toolCalls,
         usage: data.usage,
       };
@@ -316,7 +332,7 @@ class OpenRouterService {
       requestBody.tools = options.tools;
       requestBody.tool_choice = 'auto';
     }
-    await applyReasoningBound(requestBody, model);
+    await applyReasoning(requestBody, model, options);
 
     console.log('[OpenRouterService] Streaming request to model:', model);
     // Presence and length only — never a key prefix (see setApiKey).

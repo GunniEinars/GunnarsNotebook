@@ -28,6 +28,7 @@
 
 import type { CloudChatOptions, CloudResponse } from './cloudProviderFactory';
 import { applyTaskProfile } from './atlasRuntime/taskProfile';
+import { resolveReasoningForRequest } from './atlasReasoning/policy';
 
 export interface OpenAiStyleProfile {
   /** Provider id for logs/telemetry: 'deepseek' | 'openai-compatible'. */
@@ -69,6 +70,30 @@ function buildMessages(
 
 function errorText(status: number, body: string): string {
   return `HTTP ${status}${body ? ` — ${body.slice(0, 400)}` : ''}`;
+}
+
+/**
+ * Ask the ONE reasoning policy what effort this route should carry, and put it
+ * on the body. For DeepSeek Direct (unsupported) and a custom endpoint (unknown)
+ * the policy returns `null`, so no field is invented — the request is unchanged.
+ */
+async function applyReasoning(
+  body: Record<string, unknown>,
+  provider: string,
+  model: string,
+  options?: CloudChatOptions,
+): Promise<string | null> {
+  const resolution = await resolveReasoningForRequest({
+    provider,
+    model,
+    signals: {
+      ...(options?.reasoning ?? {}),
+      taskProfile: options?.taskProfile,
+      override: options?.reasoning?.override ?? null,
+    },
+  });
+  if (resolution.effort) body.reasoning = { effort: resolution.effort };
+  return resolution.effort;
 }
 
 /**
@@ -121,8 +146,9 @@ export async function openAiStyleChat(
     { temperature: options?.temperature, maxTokens: options?.maxTokens },
     { temperature: 0.4, maxTokens: 2000 },
   );
+  const model = options?.model || profile.model();
   const body: Record<string, unknown> = {
-    model: options?.model || profile.model(),
+    model,
     messages: buildMessages(prompt, systemPrompt, (options as any)?.images),
     temperature: resolved.temperature,
     max_tokens: resolved.maxTokens,
@@ -132,6 +158,7 @@ export async function openAiStyleChat(
     body.tools = options.tools;
     body.tool_choice = 'auto';
   }
+  const reasoningEffort = await applyReasoning(body, profile.provider, model, options);
 
   const res = await fetch(`${profile.baseUrl()}/chat/completions`, {
     method: 'POST',
@@ -179,6 +206,7 @@ export async function openAiStyleChat(
   return {
     response: message?.content ?? '',
     model: data.model || options?.model || profile.model(),
+    reasoningEffort,
     ...(toolCalls.length ? { toolCalls } : {}),
     usage: data.usage,
   };
@@ -216,6 +244,7 @@ export async function* openAiStyleStream(
     requestBody.tools = options.tools;
     requestBody.tool_choice = 'auto';
   }
+  await applyReasoning(requestBody, profile.provider, model, options);
 
   const res = await fetch(`${profile.baseUrl()}/chat/completions`, {
     method: 'POST',

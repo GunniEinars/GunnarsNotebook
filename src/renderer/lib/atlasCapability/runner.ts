@@ -107,6 +107,12 @@ export interface CapabilityRunOptions {
   /** The whole-run abort (a new run aborts the previous; a caller may too). */
   signal?: AbortSignal;
   /**
+   * Pin a FIXED reasoning effort for the whole run (3.79.23). Model
+   * qualification must not let Auto bounce between levels while the question is
+   * whether the MODEL is reliable; the effort is fixed and reported.
+   */
+  reasoning?: { effort: string };
+  /**
    * Test seam: run against a scripted transport instead of a real provider.
    * Never set by production callers — the runner builds its own IO from the
    * target otherwise.
@@ -135,6 +141,12 @@ export interface CapabilityIo {
      * runtimes, so there is only one channel to test.
      */
     surface: 'cloud' | 'local';
+    /**
+     * A FIXED reasoning effort to pin for this probe (3.79.23), or `null` for the
+     * route's own default. Model qualification and auto-reasoning qualification
+     * are separate: a model is qualified at a FIXED level, never left to Auto.
+     */
+    reasoning?: string | null;
   }): Promise<ProbeCompletion>;
   repair(input: StructuralRepairInput): Promise<StructuralRepairOutcome>;
   offersArtifactTools: boolean;
@@ -146,6 +158,8 @@ interface ProbeCtx {
   signal?: AbortSignal;
   /** Which runtime's directive this run's probes are built from. */
   surface: 'cloud' | 'local';
+  /** The fixed reasoning effort pinned for this run, if any. */
+  reasoningEffort?: string | null;
 }
 
 /**
@@ -166,7 +180,9 @@ async function attempt(
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const completion = await Promise.race([
-      ctx.io.complete(request),
+      // The pinned reasoning effort is injected HERE, once, so every case in the
+      // run is sent at the same fixed level without touching each case builder.
+      ctx.io.complete({ ...request, reasoning: ctx.reasoningEffort ?? null }),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('capability probe timed out')), ctx.timeoutMs);
       }),
@@ -1078,6 +1094,10 @@ function buildCloudIo(target: CapabilityTarget, service: CloudService): Capabili
         model: target.model || undefined,
         maxTokens: request.maxTokens,
         taskProfile: request.profile,
+        // A FIXED level for the whole run, when the caller pinned one: the ONE
+        // policy validates it against the model (so an unsupported pin cannot be
+        // transmitted) and never persists it.
+        ...(request.reasoning ? { reasoning: { override: request.reasoning } } : {}),
         // Deterministic sampling, probe-only (3.79.22). A capability probe is a
         // DIAGNOSTIC, not a creative turn: temperature 0 is the only setting
         // that measures the model rather than the dice. It is set HERE and
@@ -1104,6 +1124,7 @@ function buildCloudIo(target: CapabilityTarget, service: CloudService): Capabili
         text: String(response.response ?? ''),
         toolCalls: [],
         latencyMs: Date.now() - started,
+        effectiveReasoning: response.reasoningEffort ?? null,
         ...(response.diagnostic ? { diagnostic: response.diagnostic } : {}),
         ...(response.finishReason ? { finishReason: response.finishReason } : {}),
         ...(response.blockReason ? { blockReason: response.blockReason } : {}),
@@ -1178,16 +1199,29 @@ export async function runCapabilityVerification(
   const isLocal = provider === 'local';
   /** Which runtime's directive the probes are built from — not a dispatch protocol. */
   const surfaceOfTarget: 'cloud' | 'local' = isLocal ? 'local' : 'cloud';
-  const io: CapabilityIo =
+  const baseIo: CapabilityIo =
     options.__ioOverride ??
     (isLocal
       ? buildLocalIo()
       : buildCloudIo(options.target, options.service ?? createCloudServiceFor(provider as CloudProvider)));
+  // Observe the effort the transport ACTUALLY sent, per completion, so the record
+  // reports EFFECTIVE reasoning rather than echoing the request.
+  const observedEfforts: Array<string | null> = [];
+  const io: CapabilityIo = {
+    ...baseIo,
+    async complete(request) {
+      const completion = await baseIo.complete(request);
+      observedEfforts.push(completion.effectiveReasoning ?? null);
+      return completion;
+    },
+  };
+  const pinnedEffort = options.reasoning?.effort ?? null;
   const ctx: ProbeCtx = {
     io,
     timeoutMs: options.timeoutMs ?? (isLocal ? 300_000 : 90_000),
     signal,
     surface: surfaceOfTarget,
+    reasoningEffort: pinnedEffort,
   };
 
   const report = (
@@ -1274,6 +1308,10 @@ export async function runCapabilityVerification(
       schemaVersion: CAPABILITY_SCHEMA_VERSION,
       appVersion: APP_VERSION,
       verifiedAt: Date.now(),
+      reasoning: {
+        requested: pinnedEffort,
+        effective: observedEfforts.find((e) => e !== null && e !== undefined) ?? null,
+      },
       dimensions,
     };
   } catch (error) {

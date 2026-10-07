@@ -121,6 +121,11 @@ export interface ProbeCompletion {
   finishReason?: string;
   blockReason?: string;
   candidateCount?: number;
+  /**
+   * The reasoning effort the transport ACTUALLY sent for this completion (3.79.23),
+   * or `null` when it sent none. Diagnostic only — never a prompt or a reply.
+   */
+  effectiveReasoning?: string | null;
 }
 
 /**

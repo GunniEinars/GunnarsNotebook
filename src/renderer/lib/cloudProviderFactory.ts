@@ -43,6 +43,7 @@ import { credentialStateOf, credentialStateLabel } from './credentialState';
 import { recordProviderHealth, clearProviderHealth } from './cloudHealth';
 import { openAiStyleChat, openAiStyleStream, type OpenAiStyleProfile } from './openAiStyleCore';
 import type { TaskProfile } from './atlasRuntime/taskProfile';
+import type { ReasoningRequestSignals } from './atlasReasoning/bands';
 
 /** The four selectable cloud providers. One union, imported everywhere. */
 export type CloudProvider = 'openrouter' | 'gemini' | 'deepseek' | 'openai-compatible';
@@ -163,6 +164,13 @@ export interface CloudChatOptions {
    * branches on model names. Omitted ⇒ the caller's values go out untouched.
    */
   taskProfile?: TaskProfile;
+  /**
+   * Adaptive-reasoning signals DECLARED by the caller. The transport asks the
+   * ONE reasoning policy (`atlasReasoning/policy.ts`) what effort the route
+   * should carry; feature code never branches on a model name. Omitted ⇒ the
+   * policy still runs with the task profile alone.
+   */
+  reasoning?: ReasoningRequestSignals;
   /** Native tool schemas (OpenAI format) for function calling */
   tools?: object[];
   /**
@@ -181,6 +189,12 @@ export interface CloudChatOptions {
 export interface CloudResponse {
   response: string;
   model: string;
+  /**
+   * The reasoning effort actually SENT for this request (a provider effort word),
+   * or `null` when none was sent. Diagnostic only — it lets the qualification
+   * harness report the EFFECTIVE effort, not merely the requested one.
+   */
+  reasoningEffort?: string | null;
   toolCalls?: Array<{
     id?: string;
     name: string;

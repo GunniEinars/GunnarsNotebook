@@ -96,6 +96,33 @@ export interface AiSettings {
    */
   localThinking: boolean;
 
+  // ── Cloud adaptive reasoning (v3.79.23) ─────────────────────────────────────
+  //
+  // The user chooses the MODEL, the MODE and (under Auto) a maximum CEILING;
+  // Atlas chooses the actual effort for each call and never exceeds the ceiling.
+  // Capability is a property of the effective route (provider + model): the
+  // Settings controls render only what the selected model actually publishes,
+  // and a value that no longer fits a newly selected model is normalised safely
+  // at request time rather than sent blindly. Values are provider effort words
+  // (e.g. "low", "medium", "max") because the policy maps the model's OWN
+  // vocabulary; a normalized band is internal to the policy.
+  /**
+   * `auto`   — Atlas picks the effort per call, never above `reasoningAutoCeiling`.
+   * `manual` — every eligible call is pinned to `reasoningManualEffort`.
+   *
+   * Default `auto` with no ceiling preserves the pre-3.79.23 behaviour: a
+   * reasoning model is asked for its LOWEST published effort and nothing else
+   * changes, so an upgrade does not silently alter existing requests.
+   */
+  reasoningMode: 'auto' | 'manual';
+  /**
+   * The Auto ceiling: the highest effort Atlas may choose on its own. `null`
+   * means "not configured" (the safe floor). Stored as a provider effort word.
+   */
+  reasoningAutoCeiling: string | null;
+  /** The pinned effort under Manual. A provider effort word, or `null`. */
+  reasoningManualEffort: string | null;
+
   // ── Context Configuration ────────────────────────────────────────────────────
   /** Local mode context budget in characters (for the local main model). Default: 8000 */
   localContextChars: number;
@@ -212,6 +239,10 @@ export const AI_SETTINGS_DEFAULTS: AiSettings = {
   compressionThreshold: 8,
   keepRecentMessages: 4,
   localThinking: false, // local `<think>` block off by default — see AiSettings.localThinking
+  // v3.79.23: Auto with no ceiling = the pre-3.79.23 safe floor. See AiSettings.reasoningMode.
+  reasoningMode: 'auto' as const,
+  reasoningAutoCeiling: null,
+  reasoningManualEffort: null,
   localContextChars: DEFAULT_LOCAL_CONTEXT_CHARS, // must hold the Atlas directive + the user's message
   aiTrustLevel: 'supervised' as const, // Default: AI can create/update, deletes need confirmation
   morningBriefEnabled: true, // Phase 8C: Show morning brief on Dashboard by default
@@ -286,7 +317,7 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
     }),
     {
       name: 'gunnars-ai-settings',
-      version: 32, // v32 (3.67.0): raise a stale localContextChars for the grown directive
+      version: 33, // v33 (3.79.23): adaptive reasoning fields (mode + ceiling + manual effort)
       migrate: (persistedState: any, version: number) => {
         const state = { ...AI_SETTINGS_DEFAULTS, ...persistedState };
 
@@ -544,6 +575,19 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
               `[AiSettings] Migrated to v32: localContextChars ${prev} → ${DEFAULT_LOCAL_CONTEXT_CHARS}`
             );
           }
+        }
+
+        // v33 (3.79.23): adaptive reasoning. The default is Auto with NO ceiling,
+        // which reproduces the pre-3.79.23 bound exactly (the model's lowest
+        // published effort), so an upgrade changes no request until the user
+        // deliberately sets a ceiling or pins a level. Absent fields take the
+        // default; an explicit stored value is preserved.
+        if (version < 33) {
+          if (state.reasoningMode !== 'auto' && state.reasoningMode !== 'manual') {
+            state.reasoningMode = 'auto';
+          }
+          if (state.reasoningAutoCeiling === undefined) state.reasoningAutoCeiling = null;
+          if (state.reasoningManualEffort === undefined) state.reasoningManualEffort = null;
         }
 
         return state;

@@ -858,15 +858,38 @@ export function prewarmReasoningProfile(model: string, options: { fetcher?: type
  *
  * Every miss degrades to `null`: the request goes out exactly as it did before
  * this existed. A slow catalogue must never hold a chat turn hostage.
+ *
+ * 3.79.23: this remains the LEGACY bound (the model's lowest published effort).
+ * The adaptive policy reads the profile itself via `reasoningProfileForRequest`
+ * and decides; this function is retained so the pre-3.79.23 behaviour can be
+ * reproduced exactly as the Auto-with-no-ceiling safe floor.
  */
 export async function reasoningEffortForRequest(
   model: string,
   options: { waitMs?: number } = {},
 ): Promise<string | null> {
+  const profile = await reasoningProfileForRequest('openrouter', model, options);
+  return boundedReasoningEffort(profile);
+}
+
+/**
+ * The LIVE reasoning profile for an effective route, from the catalogue cache.
+ *
+ * A property of the ROUTE: OpenRouter is the only cloud route this app parses a
+ * `reasoning` block for, so any other provider resolves to `null` (which the
+ * capability layer renders as UNSUPPORTED or UNKNOWN — never as "no reasoning").
+ * Never starts a fetch; waits at most `waitMs` for a prewarm already in flight.
+ */
+export async function reasoningProfileForRequest(
+  provider: string,
+  model: string,
+  options: { waitMs?: number } = {},
+): Promise<ReasoningProfile | null> {
+  if (provider !== 'openrouter') return null;
   const id = String(model ?? '').trim();
   if (!id) return null;
   const cached = providerRecordFor(id);
-  if (cached) return boundedReasoningEffort(cached.reasoning);
+  if (cached) return cached.reasoning ?? null;
   const pending = reasoningLookups.get(id);
   if (!pending) return null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -878,7 +901,7 @@ export async function reasoningEffortForRequest(
   ]);
   if (timer !== undefined) clearTimeout(timer);
   const hydrated = providerRecordFor(id);
-  return hydrated ? boundedReasoningEffort(hydrated.reasoning) : null;
+  return hydrated ? hydrated.reasoning ?? null : null;
 }
 
 async function fetchCatalogInternal(

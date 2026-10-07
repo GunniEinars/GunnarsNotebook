@@ -227,6 +227,13 @@ export interface CapabilityRecord {
   /** Diagnostic only; a routine app patch does not invalidate (see the contract). */
   appVersion: string;
   verifiedAt: number;
+  /**
+   * The reasoning effort the run was pinned to (3.79.23). `null` requested means
+   * the route's own default. Optional so pre-3.79.23 records stay readable;
+   * model qualification and auto-reasoning qualification are deliberately
+   * separate, so a record always states the FIXED level it measured.
+   */
+  reasoning?: { requested: string | null; effective: string | null };
   dimensions: Record<CapabilityDimension, CapabilityDimensionResult>;
 }
 

@@ -74,10 +74,16 @@ import { explainCloudFailure, isFreeOpenRouterModel } from '../lib/cloudErrors';
 import { formatNumber } from '../lib/currencyFormat';
 import {
   fetchCloudCatalog,
+  findCatalogModel,
   mergeCatalogOptions,
   type CatalogProvider,
   type CloudModelOption,
 } from '../lib/cloudModelCatalog';
+import {
+  describeReasoningCapability,
+  selectByValue,
+  type ReasoningCapability,
+} from '../lib/atlasReasoning/capability';
 import { ModelPicker } from '../components/settings/ModelPicker';
 import { AtlasCompatibilityCard } from '../components/settings/AtlasCompatibilityCard';
 import {
@@ -85,6 +91,28 @@ import {
   setDeepSeekCredentials,
   type CloudProvider,
 } from '../lib/cloudProviderFactory';
+
+// ─── Adaptive reasoning labels ────────────────────────────────────────────────
+// A provider effort word maps through this table to a real i18n key; an
+// unrecognised word falls back to a prettified raw value. Lookup-map shape is
+// validated by i18nDiscipline.test.ts.
+const REASONING_LEVEL_LABEL_KEY: Record<string, string> = {
+  none: 'settings:reasoningLevelNone',
+  minimal: 'settings:reasoningLevelMinimal',
+  low: 'settings:reasoningLevelLow',
+  medium: 'settings:reasoningLevelMedium',
+  high: 'settings:reasoningLevelHigh',
+  xhigh: 'settings:reasoningLevelXHigh',
+  max: 'settings:reasoningLevelMax',
+};
+
+/** "No ceiling configured" sentinel — Radix forbids an empty SelectItem value. */
+const REASONING_NO_CEILING = '__none__';
+
+function prettifyEffort(value: string): string {
+  const v = String(value ?? '').trim();
+  return v ? v.charAt(0).toUpperCase() + v.slice(1) : v;
+}
 
 export type SimpleAIProvider = 'ollama' | 'openrouter' | 'hybrid';
 
@@ -260,6 +288,57 @@ export function Settings() {
   const mergeDiscoveredModels = (discovered: CloudModelOption[]) => {
     setCloudModelOptions((prev) => mergeCatalogOptions(prev, discovered));
   };
+
+  // Adaptive-reasoning capability of the model ON SCREEN — a property of the
+  // effective route (provider + model). Gemini/DeepSeek Direct expose no effort
+  // control on this app's transport, a custom endpoint is unknown, and
+  // OpenRouter publishes per-model levels. The controls render only what the
+  // route actually supports; nothing is fabricated from silence.
+  const reasoningCapability = useMemo<ReasoningCapability>(() => {
+    const profile =
+      cloudProvider === 'openrouter'
+        ? findCatalogModel(cloudModelOptions, currentCloudModel)?.reasoning ?? null
+        : null;
+    return describeReasoningCapability({ provider: cloudProvider, profile });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cloudProvider, cloudModelOptions, currentCloudModel]);
+
+  const reasoningLevelLabel = (value: string) => {
+    const key = REASONING_LEVEL_LABEL_KEY[value];
+    return key ? t(key) : prettifyEffort(value);
+  };
+
+  /** Ranked levels the Auto ceiling may be set to (provider words). */
+  const reasoningCeilingOptions = useMemo<string[]>(() => {
+    if (reasoningCapability.kind !== 'configurable') return [];
+    return reasoningCapability.ranked.map((l) => l.value);
+  }, [reasoningCapability]);
+
+  /** Every supported level for Manual, ordered lowest-first. */
+  const reasoningManualOptions = useMemo<string[]>(() => {
+    if (reasoningCapability.kind !== 'configurable') return [];
+    return reasoningCapability.levels.map((l) => l.value);
+  }, [reasoningCapability]);
+
+  /**
+   * What the policy will actually send, so the controls never display a stale
+   * word. A stored value that no longer fits the selected model is normalised
+   * here exactly as the policy normalises it at request time.
+   */
+  const reasoningCeilingDisplay = useMemo(() => {
+    if (reasoningCapability.kind !== 'configurable') return REASONING_NO_CEILING;
+    const stored = aiDraft.reasoningAutoCeiling;
+    if (!stored) return REASONING_NO_CEILING;
+    return selectByValue(reasoningCapability, stored).value ?? REASONING_NO_CEILING;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reasoningCapability, aiDraft.reasoningAutoCeiling]);
+
+  const reasoningManualDisplay = useMemo(() => {
+    if (reasoningCapability.kind !== 'configurable') return '';
+    const sel = selectByValue(reasoningCapability, aiDraft.reasoningManualEffort);
+    return sel.value ?? reasoningCapability.levels[0]?.value ?? '';
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reasoningCapability, aiDraft.reasoningManualEffort]);
 
   // Fetch the catalogue when the provider changes and a key is already present,
   // so the picker is populated without a manual click. Errors are toasted inside
@@ -1462,6 +1541,92 @@ export function Settings() {
                         }
                       />
                     </div>
+                    {/* ── Adaptive reasoning (v3.79.23) ──
+                        Only the model can choose the model. The user chooses the
+                        MODE and, under Auto, a maximum CEILING; Atlas chooses the
+                        actual effort per call and never exceeds the ceiling. The
+                        controls render only what the selected route's model
+                        publishes — nothing is fabricated from silence, and an
+                        unsupported route shows no control at all. */}
+                    {reasoningCapability.kind === 'configurable' && (
+                      <div className="grid gap-2 pt-1">
+                        <div className="grid gap-1">
+                          <Label className="text-xs">{t('settings:reasoningModeLabel')}</Label>
+                          <div className="flex gap-2">
+                            {(['auto', 'manual'] as const).map((m) => (
+                              <Button
+                                key={m}
+                                type="button"
+                                size="sm"
+                                variant={(aiDraft.reasoningMode ?? 'auto') === m ? 'default' : 'outline'}
+                                className="h-7 text-[11px]"
+                                onClick={() => patchAiDraft({ reasoningMode: m })}
+                              >
+                                {m === 'auto'
+                                  ? t('settings:reasoningModeAuto')
+                                  : t('settings:reasoningModeManual')}
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                        {(aiDraft.reasoningMode ?? 'auto') === 'auto' ? (
+                          <div className="grid gap-1">
+                            <Label htmlFor="reasoningCeiling" className="text-xs">
+                              {t('settings:reasoningCeilingLabel')}
+                            </Label>
+                            <Select
+                              value={reasoningCeilingDisplay}
+                              onValueChange={(v) =>
+                                patchAiDraft({
+                                  reasoningAutoCeiling: v === REASONING_NO_CEILING ? null : v,
+                                })
+                              }
+                            >
+                              <SelectTrigger id="reasoningCeiling" className="h-8 text-xs">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value={REASONING_NO_CEILING}>
+                                  {t('settings:reasoningCeilingDefault')}
+                                </SelectItem>
+                                {reasoningCeilingOptions.map((value) => (
+                                  <SelectItem key={value} value={value}>
+                                    {reasoningLevelLabel(value)}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            <p className="text-[10px] text-muted-foreground leading-snug">
+                              {t('settings:reasoningCeilingHint')}
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="grid gap-1">
+                            <Label htmlFor="reasoningEffort" className="text-xs">
+                              {t('settings:reasoningEffortLabel')}
+                            </Label>
+                            <Select
+                              value={reasoningManualDisplay}
+                              onValueChange={(v) => patchAiDraft({ reasoningManualEffort: v })}
+                            >
+                              <SelectTrigger id="reasoningEffort" className="h-8 text-xs">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {reasoningManualOptions.map((value) => (
+                                  <SelectItem key={value} value={value}>
+                                    {reasoningLevelLabel(value)}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            <p className="text-[10px] text-muted-foreground leading-snug">
+                              {t('settings:reasoningManualHint')}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
                     {/* ── Model test button ── */}
                     <div className="flex items-center gap-2 pt-1">
                       <Button

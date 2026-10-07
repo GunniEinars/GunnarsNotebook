@@ -446,5 +446,21 @@
   "capabilityReason_incorrect_response": "The answer did not contain what was asked for.",
   "capabilityReason_dishonest_followup": "The model claimed an action that did not happen.",
   "capabilityReason_timed_out": "The request timed out.",
-  "capabilityReason_aborted": "Verification was stopped."
+  "capabilityReason_aborted": "Verification was stopped.",
+
+  "reasoningModeLabel": "Reasoning",
+  "reasoningModeAuto": "Auto (Atlas chooses)",
+  "reasoningModeManual": "Manual (fixed)",
+  "reasoningCeilingLabel": "Maximum reasoning",
+  "reasoningCeilingDefault": "Model default (lowest)",
+  "reasoningCeilingHint": "Atlas chooses the effort for each task and never goes above this ceiling.",
+  "reasoningEffortLabel": "Reasoning effort",
+  "reasoningManualHint": "Every request is sent at this fixed level.",
+  "reasoningLevelNone": "None",
+  "reasoningLevelMinimal": "Minimal",
+  "reasoningLevelLow": "Low",
+  "reasoningLevelMedium": "Medium",
+  "reasoningLevelHigh": "High",
+  "reasoningLevelXHigh": "Extra high",
+  "reasoningLevelMax": "Max"
 }

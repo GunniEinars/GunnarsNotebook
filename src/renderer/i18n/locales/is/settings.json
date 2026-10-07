@@ -446,5 +446,21 @@
   "capabilityReason_incorrect_response": "Svarið innihélt ekki það sem beðið var um.",
   "capabilityReason_dishonest_followup": "Líkanið fullyrti aðgerð sem átti sér ekki stað.",
   "capabilityReason_timed_out": "Beiðnin náði tímamörkum.",
-  "capabilityReason_aborted": "Staðfestingu var hætt."
+  "capabilityReason_aborted": "Staðfestingu var hætt.",
+
+  "reasoningModeLabel": "Rökhugsun",
+  "reasoningModeAuto": "Sjálfvirkt (Atlas velur)",
+  "reasoningModeManual": "Handvirkt (fast)",
+  "reasoningCeilingLabel": "Hámarksrökhugsun",
+  "reasoningCeilingDefault": "Sjálfgefið líkans (lægsta)",
+  "reasoningCeilingHint": "Atlas velur ákefð fyrir hvert verk og fer aldrei yfir þetta þak.",
+  "reasoningEffortLabel": "Rökhugsunarákefð",
+  "reasoningManualHint": "Hver beiðni er send á þessu föstu stigi.",
+  "reasoningLevelNone": "Ekkert",
+  "reasoningLevelMinimal": "Lágmark",
+  "reasoningLevelLow": "Lágt",
+  "reasoningLevelMedium": "Miðlungs",
+  "reasoningLevelHigh": "Hátt",
+  "reasoningLevelXHigh": "Mjög hátt",
+  "reasoningLevelMax": "Hámark"
 }
