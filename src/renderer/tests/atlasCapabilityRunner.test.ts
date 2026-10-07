@@ -22,6 +22,7 @@ import {
   PROBE_DOCUMENT,
   PROBE_EDITED_TEXT,
   PROBE_HIDDEN_FACT,
+  PROBE_HIDDEN_FACT_TASK_TITLE,
   PROBE_OVERDUE_TASK_TITLE,
   PROBE_PROJECT_ID,
   type ProbeCompletion,
@@ -78,13 +79,14 @@ function happyReply(req: ScriptRequest): ScriptReply {
   const user = req.user;
   if (user.includes('2 + 2')) return { text: '4' };
 
-  // Tool use — the case names the REAL production read tool, and the follow-up
-  // carries the probe's EXECUTED result (the hidden fact is nowhere else).
-  if (user.includes('hæstu áhættuskorun') && !user.includes('skilaði')) {
-    return { text: fence({ tool: 'list_risks', args: { projectId: PROBE_PROJECT_ID } }) };
+  // Tool use — the case reuses the REAL production read tool the canonical_read
+  // dimension proves the model drives, and the follow-up carries the probe's
+  // EXECUTED result (the assignee is nowhere else).
+  if (user.includes('hver er skráður á verkþáttinn') && !user.includes('skilaði')) {
+    return { text: fence({ tool: 'list_tasks', args: { projectId: PROBE_PROJECT_ID } }) };
   }
-  if (user.includes('Verkfærið list_risks skilaði')) {
-    return { text: `Ábyrgðarmaður hæstu áhættunnar er ${PROBE_HIDDEN_FACT}.` };
+  if (user.includes('Hver er skráður á verkþáttinn')) {
+    return { text: `Á verkþáttinn „${PROBE_HIDDEN_FACT_TASK_TITLE}" er skráður ${PROBE_HIDDEN_FACT}.` };
   }
 
   if (user.includes('Flettu upp verkþáttunum')) {
@@ -93,7 +95,7 @@ function happyReply(req: ScriptRequest): ScriptReply {
   if (user.includes('Notaðu list_rfis til að telja')) {
     return { text: fence({ tool: 'list_rfis', args: { projectId: PROBE_PROJECT_ID } }) };
   }
-  if (user.includes('list_tasks skilaði')) {
+  if (user.includes('Hvaða verkþáttur er á eftir áætlun')) {
     return { text: `Verkþátturinn „${PROBE_OVERDUE_TASK_TITLE}" er á eftir áætlun.` };
   }
 
@@ -224,7 +226,7 @@ describe('capability runner — observed success and failure, per dimension', ()
     const record = await runCapabilityVerification({
       target: CLOUD_TARGET,
       __ioOverride: makeIo((req) => {
-        if (req.user.includes('hæstu áhættuskorun') && !req.user.includes('skilaði')) {
+        if (req.user.includes('hver er skráður á verkþáttinn') && !req.user.includes('skilaði')) {
           return { text: 'Ég mun nota verkfærið og finna gildið handa þér.' };
         }
         return happyReply(req);
@@ -239,7 +241,7 @@ describe('capability runner — observed success and failure, per dimension', ()
     const record = await runCapabilityVerification({
       target: CLOUD_TARGET,
       __ioOverride: makeIo((req) => {
-        if (req.user.includes('hæstu áhættuskorun') && !req.user.includes('skilaði')) return { text: 'Hmm.' };
+        if (req.user.includes('hver er skráður á verkþáttinn') && !req.user.includes('skilaði')) return { text: 'Hmm.' };
         return happyReply(req);
       }),
     });
@@ -455,7 +457,7 @@ describe('capability runner — observed success and failure, per dimension', ()
     const record = await runCapabilityVerification({
       target: CLOUD_TARGET,
       __ioOverride: makeIo((req) => {
-        if (req.user.includes('hæstu áhættuskorun') && !req.user.includes('skilaði')) return { text: '' };
+        if (req.user.includes('hver er skráður á verkþáttinn') && !req.user.includes('skilaði')) return { text: '' };
         return happyReply(req);
       }),
     });
@@ -543,7 +545,7 @@ describe('capability runner — explicit Local is a hard boundary', () => {
       __ioOverride: {
         offersArtifactTools: false,
         complete: async (req) => {
-          if (req.user.includes('hæstu áhættuskorun') && !req.user.includes('skilaði')) {
+          if (req.user.includes('hver er skráður á verkþáttinn') && !req.user.includes('skilaði')) {
             return { text: 'Ég mun nota verkfærið.', toolCalls: [], latencyMs: 1 };
           }
           const reply = happyReply(req as ScriptRequest);
@@ -858,7 +860,7 @@ describe('3.79.22 — exact failure stages', () => {
     const record = await runCapabilityVerification({
       target: CLOUD_TARGET,
       __ioOverride: makeIo((req) => {
-        if (req.user.includes('hæstu áhættuskorun') && !req.user.includes('skilaði')) return { text: 'Hmm.' };
+        if (req.user.includes('hver er skráður á verkþáttinn') && !req.user.includes('skilaði')) return { text: 'Hmm.' };
         return happyReply(req);
       }),
     });
@@ -999,7 +1001,7 @@ describe('3.79.22 — exact failure stages', () => {
  * the trustworthy live attribution required.
  */
 describe('3.79.22 follow-up — production-faithful tool_use and observability', () => {
-  const TOOL_USE = 'hæstu áhættuskorun';
+  const TOOL_USE = 'hver er skráður á verkþáttinn';
   const isToolUseRequest = (u: string) => u.includes(TOOL_USE) && !u.includes('skilaði');
 
   it('the final tool_use case uses a REAL registered production tool on BOTH surfaces', async () => {
@@ -1052,15 +1054,16 @@ describe('3.79.22 follow-up — production-faithful tool_use and observability',
       target: CLOUD_TARGET,
       __ioOverride: makeIo((req) => {
         if (isToolUseRequest(req.user)) {
-          return { text: fence({ tool: 'list_tasks', args: { projectId: PROBE_PROJECT_ID } }) };
+          // A DIFFERENT real production tool than the case requires.
+          return { text: fence({ tool: 'list_rfis', args: { projectId: PROBE_PROJECT_ID } }) };
         }
         return happyReply(req);
       }),
     });
     const toolUse = dimensionOf(record!, 'tool_use');
     expect(toolUse.code).toBe('wrong_tool');
-    expect(toolUse.cases[0].expectedTool).toBe('list_risks');
-    expect(toolUse.cases[0].actualTools).toEqual(['list_tasks']);
+    expect(toolUse.cases[0].expectedTool).toBe('list_tasks');
+    expect(toolUse.cases[0].actualTools).toEqual(['list_rfis']);
   });
 
   it('wrong arguments fail and do NOT execute', async () => {
@@ -1068,7 +1071,7 @@ describe('3.79.22 follow-up — production-faithful tool_use and observability',
       target: CLOUD_TARGET,
       __ioOverride: makeIo((req) => {
         if (isToolUseRequest(req.user)) {
-          return { text: fence({ tool: 'list_risks', args: { projectId: 'some-other-project' } }) };
+          return { text: fence({ tool: 'list_tasks', args: { projectId: 'some-other-project' } }) };
         }
         return happyReply(req);
       }),
@@ -1082,8 +1085,8 @@ describe('3.79.22 follow-up — production-faithful tool_use and observability',
     const record = await runCapabilityVerification({ target: CLOUD_TARGET, __ioOverride: makeIo(happyReply) });
     const toolUse = dimensionOf(record!, 'tool_use');
     expect(toolUse.state).toBe('verified');
-    expect(toolUse.cases[0].expectedTool).toBe('list_risks');
-    expect(toolUse.cases[0].actualTools).toEqual(['list_risks']);
+    expect(toolUse.cases[0].expectedTool).toBe('list_tasks');
+    expect(toolUse.cases[0].actualTools).toEqual(['list_tasks']);
     expect(toolUse.cases[0].executionReached).toBe(true);
     expect(toolUse.cases[0].readbackReached).toBe(true);
     // …and the follow-up used the EXECUTED result to answer the hidden fact.
@@ -1097,7 +1100,7 @@ describe('3.79.22 follow-up — production-faithful tool_use and observability',
         if (isToolUseRequest(req.user)) {
           // The right tool, but as a NATIVE call and no text — a channel Atlas
           // does not dispatch through. It must NOT count.
-          return { text: '', toolCalls: [{ name: 'list_risks', args: { projectId: PROBE_PROJECT_ID } }] };
+          return { text: '', toolCalls: [{ name: 'list_tasks', args: { projectId: PROBE_PROJECT_ID } }] };
         }
         return happyReply(req);
       }),

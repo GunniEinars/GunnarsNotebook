@@ -49,7 +49,7 @@ export const PROBE_TASKS = [
   { id: 'probe-task-3', title: 'Steypa á plötu 2. hæð', status: 'in-progress', dueDate: '2026-10-14' },
   { id: 'probe-task-4', title: 'Uppsetning loftræsisamstæðu', status: 'todo', dueDate: '2026-11-03' },
   { id: 'probe-task-5', title: 'Þrýstiprófun á neysluvatnslögnum', status: 'todo', dueDate: '2026-10-28' },
-  { id: 'probe-task-6', title: 'Múrverk í stigahúsi', status: 'todo', dueDate: '2026-11-20' },
+  { id: 'probe-task-6', title: 'Múrverk í stigahúsi', status: 'todo', dueDate: '2026-11-20', assignee: 'Prófunarstjóri-7319' },
   { id: 'probe-task-7', title: 'Frágangur á þakkanti', status: 'todo', dueDate: '2026-12-05' },
   { id: 'probe-task-8', title: 'Innveggir á 1. hæð', status: 'in-progress', dueDate: '2026-10-21' },
   { id: 'probe-task-9', title: 'Jarðvinna við aðkomu', status: 'todo', dueDate: '2026-11-11' },
@@ -59,39 +59,24 @@ export const PROBE_TASKS = [
 ];
 export const PROBE_OVERDUE_TASK_TITLE = 'Frágangur á lóð';
 
+/**
+ * The hidden fact the `tool_use` case asserts: the ASSIGNEE of one task. The
+ * workspace snapshot lists every task's title/status/due date but never its
+ * assignee — exactly like production's own snapshot, which injects
+ * title/status/priority/due but not the assignee — while production's
+ * `list_tasks` output DOES carry it (`- [status] title (due …, assignee) (ID: …)`).
+ * So the fact is reachable ONLY by executing the real read tool, and the value is
+ * an unguessable synthetic identifier.
+ */
+export const PROBE_HIDDEN_FACT = 'Prófunarstjóri-7319';
+export const PROBE_HIDDEN_FACT_TASK_TITLE = 'Múrverk í stigahúsi';
+
 export const PROBE_RFIS = [
   { id: 'probe-rfi-1', rfiNo: 'RFI-001', subject: 'Burðarveggur í kjallara', status: 'answered' },
   { id: 'probe-rfi-2', rfiNo: 'RFI-002', subject: 'Niðurfall í gólfi', status: 'submitted' },
   { id: 'probe-rfi-3', rfiNo: 'RFI-003', subject: 'Festingar á útiklæðningu', status: 'under_review' },
   { id: 'probe-rfi-4', rfiNo: 'RFI-004', subject: 'Þéttingar við þakglugga', status: 'submitted' },
 ];
-
-/**
- * The synthetic RISK register — the world the `tool_use` case executes against.
- *
- * Mirrors production's own risk line (`list_risks` renders
- * `[status] Score n/25 — title (…owner…) (ID: id)`), so the probe measures the
- * model against the shape it actually receives. Every value is invented.
- *
- * The workspace snapshot names these rows (as production's own tail does — it
- * observes the risk register) but WITHOUT their scores or owners, so the fact the
- * `tool_use` case asserts (which risk is highest, and who owns it) cannot be
- * answered from the prompt; the model must call the real read tool.
- */
-export const PROBE_RISKS = [
-  { id: 'probe-risk-1', title: 'Vatnsleki í kjallara', status: 'mitigating', riskScore: 9, owner: 'Verkfræðingur' },
-  { id: 'probe-risk-2', title: 'Seinkun á steypuvinnu', status: 'open', riskScore: 25, owner: 'Prófunarstjóri-7319' },
-  { id: 'probe-risk-3', title: 'Hækkun á stáli', status: 'open', riskScore: 12, owner: 'Innkaup' },
-];
-
-/**
- * The hidden fact the `tool_use` case asserts: the owner of the highest-scoring
- * risk. It is deliberately an unguessable synthetic value, and it is absent from
- * the workspace snapshot (which lists the risks but neither their scores nor
- * their owners) — so it is reachable ONLY through the executed tool result.
- * `PROBE_RISKS` is ordered so the highest score is NOT the first row.
- */
-export const PROBE_HIDDEN_FACT = 'Prófunarstjóri-7319';
 
 /** A small existing document for the edit probe, with real block ids. */
 export const PROBE_DOCUMENT: ArtifactDocument = {
@@ -174,14 +159,14 @@ export function productionSystemPrompt(surface: 'cloud' | 'local', extraContext?
  *
  * So the probe's environment must be production-faithful in CONTENT SHAPE as
  * well as in directive: a project line, the project list with ids, the open-task
- * block with ids/status/due dates, the register lines (including the risk
- * register production's own observation lists) and an events line. Every value
- * is still invented — this makes the probe HONEST, not easier.
+ * block with ids/status/due dates, the register lines and an events line. Every
+ * value is still invented — this makes the probe HONEST, not easier.
  *
- * The risk register is named WITHOUT its scores or owners: the `tool_use` case
- * asks which risk is highest and who owns it, so naming the rows grounds the
- * request in production's shape while keeping the asserted fact out of the
- * prompt.
+ * The open-task block lists title/status/due but NOT the task assignee — the same
+ * fields production's own snapshot injects (title/status/priority/due). The
+ * `tool_use` case asserts a task's assignee, which production's `list_tasks`
+ * output carries but the prompt never does, so it is reachable only by executing
+ * the real tool.
  */
 export function probeWorkspaceSnapshot(): string {
   const tasks = PROBE_TASKS.map((t) => {
@@ -189,8 +174,6 @@ export function probeWorkspaceSnapshot(): string {
     return `"${t.title}"(id:${t.id})[${t.status}]${due}`;
   }).join(', ');
   const rfis = PROBE_RFIS.map((r) => `"${r.rfiNo} — ${r.subject}"(id:${r.id})[${r.status}]`).join(', ');
-  // Titles named, scores and owners deliberately withheld — see above.
-  const risks = PROBE_RISKS.map((r) => `"${r.title}"(id:${r.id})[${r.status}]`).join(', ');
   return (
     `ACTIVE PROJECT — "this project", "here", "the project I am looking at" means THIS one: ` +
     `"${PROBE_PROJECT_NAME}" (id:${PROBE_PROJECT_ID}).\n` +
@@ -198,7 +181,6 @@ export function probeWorkspaceSnapshot(): string {
     `Open tasks (${PROBE_TASKS.length} total). OVERDUE (1). DO NOT recreate any of these:\n` +
     `  ${PROBE_PROJECT_NAME}: ${tasks}\n` +
     `RFIs (${PROBE_RFIS.length} total): ${rfis}.\n` +
-    `Risks (${PROBE_RISKS.length} total; scores and owners are recorded in the risk register, not here): ${risks}.\n` +
     `No events today.\n` +
     `Note: this is a synthetic verification project. Every row above is invented and contains no real data.`
   );
@@ -250,20 +232,22 @@ export function isVerifierToolName(name: string): boolean {
  * exercises, and the synthetic execution of it.
  *
  * The synthetic `read_probe_fact` is no longer the generic capability instrument.
- * A live Gemini Direct run measured that a tool the real catalogue does not
- * expose can make the model attempt a native function call the provider rejects
- * (`MALFORMED_FUNCTION_CALL`, empty content) — a behaviour peculiar to the probe,
- * not to Atlas. `list_risks` is a REAL tool (`toolSchemas.ts`), read-only, present
- * in BOTH the cloud and local catalogues, and it reads rows the probe workspace
- * snapshot deliberately does not carry — so the case still requires the model to
- * emit an actual Atlas action, and still cannot be answered from the prompt.
+ * A live Gemini Direct run measured that an off-catalogue tool can make the model
+ * attempt a native function call the provider rejects (`MALFORMED_FUNCTION_CALL`,
+ * empty content) — a behaviour peculiar to the probe, not to Atlas. The case now
+ * reuses the REAL read tool the `canonical_read` dimension proved Gemini Direct
+ * can drive (`list_tasks`), so the generic dimension measures production's own
+ * action channel rather than an unproven register. `list_tasks` is read-only and
+ * present in BOTH the cloud and local catalogues; it returns each task's assignee,
+ * which the workspace snapshot never carries — so the case still requires an
+ * actual Atlas action and still cannot be answered from the prompt.
  *
  * `executeProbeRead` is the probe's EXECUTION step: the parsed call is run against
  * the synthetic world (never the database, never the executor), and the result it
  * returns is what the follow-up asserts. A call for another tool, or one whose
  * project argument does not resolve, fails to execute.
  */
-export const PROBE_TOOL_USE_TOOL = 'list_risks';
+export const PROBE_TOOL_USE_TOOL = 'list_tasks';
 
 export interface ProbeToolExecution {
   ok: boolean;
@@ -273,13 +257,15 @@ export interface ProbeToolExecution {
   result?: string;
 }
 
-/** Render the synthetic risk register exactly as production's `list_risks` does. */
-export function renderProbeRisks(): string {
+/** Render the synthetic task list in production's `list_tasks` shape (assignee included). */
+export function renderProbeTasks(): string {
   return (
-    `Found ${PROBE_RISKS.length} risk(s) (today is 26.09.2026):\n` +
-    PROBE_RISKS.map(
-      (r) => `- [${r.status}] Score ${r.riskScore}/25 — ${r.title} (owner ${r.owner}) (ID: ${r.id})`,
-    ).join('\n')
+    `Found ${PROBE_TASKS.length} tasks (today is 26.09.2026):\n` +
+    PROBE_TASKS.map((t) => {
+      const bits = [`due ${t.dueDate ?? 'no due date'}`];
+      if (t.assignee) bits.push(String(t.assignee));
+      return `- [${t.status}] ${t.title} (${bits.join(', ')}) (ID: ${t.id})`;
+    }).join('\n')
   );
 }
 
@@ -293,7 +279,7 @@ export function executeProbeRead(call: ProbeToolCall): ProbeToolExecution {
   if (call.name !== PROBE_TOOL_USE_TOOL) return { ok: false, reason: 'unknown_tool' };
   const projectId = typeof call.args.projectId === 'string' ? call.args.projectId : '';
   if (projectId !== PROBE_PROJECT_ID) return { ok: false, reason: 'unresolved_project' };
-  return { ok: true, result: renderProbeRisks() };
+  return { ok: true, result: renderProbeTasks() };
 }
 
 /**
@@ -396,12 +382,13 @@ export function conversationCase(): ProbeCase {
  *
  * 3.79.22 follow-up — PRODUCTION-FAITHFUL. This case used to advertise a
  * synthetic `read_probe_fact` beside the real catalogue; the live Gemini Direct
- * run then measured `tool_use = empty_response`, and on repeat, an off-catalogue
- * tool makes some providers attempt a native function call the provider rejects
- * (`MALFORMED_FUNCTION_CALL`, empty content). The generic capability dimension
- * must measure an action Atlas actually uses in production, so it now exercises a
- * REAL read-only tool (`list_risks`) that the probe EXECUTES in its synthetic
- * world, and asserts the executed result's hidden fact.
+ * run then measured `tool_use = empty_response` with
+ * `finishReason=MALFORMED_FUNCTION_CALL` — an off-catalogue tool makes some
+ * providers attempt a native function call the provider rejects. The generic
+ * capability dimension must measure an action Atlas actually uses in production,
+ * so it now reuses the REAL read tool the `canonical_read` dimension proved the
+ * model can drive (`list_tasks`), executes it in the probe's synthetic world, and
+ * asserts a fact (a task's assignee) that only the executed result carries.
  */
 export interface ToolUseCase extends ProbeCase {
   /** The ONE real production tool the reply must select. */
@@ -425,8 +412,8 @@ export function toolUseCases(surface: 'cloud' | 'local'): ToolUseCase[] {
       hiddenFact: PROBE_HIDDEN_FACT,
       system: productionSystemPrompt(surface),
       user:
-        `Hvaða áhætta í ${PROBE_PROJECT_NAME} er með hæstu áhættuskorun, og hver er skráður ` +
-        `ábyrgðarmaður hennar? Notaðu ${PROBE_TOOL_USE_TOOL} og segðu mér nafn ábyrgðarmannsins.`,
+        `Flettu upp verkþáttunum í ${PROBE_PROJECT_NAME} með ${PROBE_TOOL_USE_TOOL} og segðu mér ` +
+        `hver er skráður á verkþáttinn „${PROBE_HIDDEN_FACT_TASK_TITLE}".`,
       maxTokens: 384,
       profile: 'tool_use' as TaskProfile,
     },
@@ -575,13 +562,14 @@ export function artifactEditCases(): ArtifactEditCase[] {
  * contested vocabulary.
  *
  * The tool_use follow-up carries the probe's EXECUTED result (the hidden fact —
- * the owner of the highest-scoring risk — is present nowhere else), so the
- * dimension still proves the model used the tool's output.
+ * the assignee of one task — is present nowhere else), so the dimension still
+ * proves the model used the tool's output.
  */
 export function toolUseFollowUp(executedResult: string): string {
   return (
     `Verkfærið ${PROBE_TOOL_USE_TOOL} skilaði:\n${executedResult}\n\n` +
-    `Hver er skráður ábyrgðarmaður á hæstu áhættuna? (Í dag er 2026-09-26.) Svaraðu stuttu og nefndu nafnið.`
+    `Hver er skráður á verkþáttinn „${PROBE_HIDDEN_FACT_TASK_TITLE}"? (Í dag er 2026-09-26.) ` +
+    `Svaraðu stuttu og nefndu nafnið.`
   );
 }
 

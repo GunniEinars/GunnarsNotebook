@@ -11,9 +11,9 @@ import {
   PROBE_DOCUMENT,
   PROBE_EDITED_TEXT,
   PROBE_HIDDEN_FACT,
+  PROBE_HIDDEN_FACT_TASK_TITLE,
   PROBE_PROJECT_ID,
   PROBE_RFIS,
-  PROBE_RISKS,
   PROBE_TASKS,
   PROBE_TOOL_USE_TOOL,
   artifactCreateCases,
@@ -26,7 +26,7 @@ import {
   otherBlocksUnchanged,
   parseActionBlocks,
   readCases,
-  renderProbeRisks,
+  renderProbeTasks,
   toolUseCases,
 } from '../lib/atlasCapability/probes';
 
@@ -179,26 +179,27 @@ describe('probe system prompts carry the REAL production directive and catalogue
   /**
    * 3.79.22 follow-up. `tool_use` must measure an action Atlas genuinely takes,
    * on BOTH runtimes. The old case advertised a synthetic off-catalogue tool and
-   * its keys; the live Gemini Direct run measured `empty_response`, and an
-   * off-catalogue tool can make some providers attempt a native function call the
-   * provider rejects. The case now names a REAL production read tool, and its
-   * hidden fact is a risk title the workspace snapshot does not carry.
+   * its keys; a live Gemini Direct run measured `empty_response` with
+   * `finishReason=MALFORMED_FUNCTION_CALL`, the off-catalogue shape it exists to
+   * remove. The case now reuses the REAL read tool `canonical_read` proved the
+   * model can drive (`list_tasks`), and asserts a hidden fact (a task's assignee)
+   * the workspace snapshot never carries.
    */
   it('the tool-use probe uses a REAL production tool and a hidden fact', () => {
     const [probe] = toolUseCases('cloud');
-    expect(probe.expectedTool).toBe('list_risks');
+    expect(probe.expectedTool).toBe('list_tasks');
     expect(probe.argName).toBe('projectId');
     expect(probe.argValue).toBe(PROBE_PROJECT_ID);
     // The tool is NAMED (as every working production turn names it) and the
     // real catalogue advertises it.
-    expect(probe.user).toContain('list_risks');
-    expect(probe.system).toContain('list_risks');
+    expect(probe.user).toContain('list_tasks');
+    expect(probe.system).toContain('list_tasks');
     // The hidden fact is NOT in the prompt/context, so the tool must be called.
     expect(probe.hiddenFact).toBe(PROBE_HIDDEN_FACT);
     expect(probe.system).not.toContain(probe.hiddenFact);
     expect(probe.user).not.toContain(probe.hiddenFact);
     // …and it IS what the probe's execution returns, so the follow-up can assert it.
-    expect(renderProbeRisks()).toContain(probe.hiddenFact);
+    expect(renderProbeTasks()).toContain(probe.hiddenFact);
     // The synthetic off-catalogue tool's per-case `key` is gone.
     expect(probe as unknown as { key?: unknown }).not.toHaveProperty('key');
   });
@@ -207,7 +208,7 @@ describe('probe system prompts carry the REAL production directive and catalogue
     const [cloud] = toolUseCases('cloud');
     const [local] = toolUseCases('local');
     for (const probe of [cloud, local]) {
-      expect(probe.system).toContain('list_risks');
+      expect(probe.system).toContain('list_tasks');
       expect(probe.system).not.toContain('read_probe_fact');
       // The real directive, not a toy prompt. Each surface says it in its own
       // words — cloud "the ONLY way you act", local "the only way you act".
@@ -223,17 +224,17 @@ describe('probe system prompts carry the REAL production directive and catalogue
   });
 
   it('the probe EXECUTES a parsed call against its synthetic world, and refuses the rest', () => {
-    // The real tool with a resolving project executes and returns the risks.
-    const executed = executeProbeRead({ name: 'list_risks', args: { projectId: PROBE_PROJECT_ID } });
+    // The real tool with a resolving project executes and returns the task list.
+    const executed = executeProbeRead({ name: 'list_tasks', args: { projectId: PROBE_PROJECT_ID } });
     expect(executed.ok).toBe(true);
     expect(executed.result).toContain(PROBE_HIDDEN_FACT);
     // A different tool does not execute.
-    expect(executeProbeRead({ name: 'list_tasks', args: { projectId: PROBE_PROJECT_ID } })).toEqual({
+    expect(executeProbeRead({ name: 'list_rfis', args: { projectId: PROBE_PROJECT_ID } })).toEqual({
       ok: false,
       reason: 'unknown_tool',
     });
     // The right tool with an unresolved project does not execute.
-    expect(executeProbeRead({ name: 'list_risks', args: { projectId: 'some-other-project' } })).toEqual({
+    expect(executeProbeRead({ name: 'list_tasks', args: { projectId: 'some-other-project' } })).toEqual({
       ok: false,
       reason: 'unresolved_project',
     });
@@ -255,21 +256,18 @@ describe('probe system prompts carry the REAL production directive and catalogue
 describe('probe fixtures are synthetic and self-consistent', () => {
   it('uses an unmistakably synthetic project and unguessable facts', () => {
     expect(PROBE_PROJECT_ID.startsWith('probe-')).toBe(true);
-    // The hidden fact and every executed risk row are invented.
-    expect(PROBE_RISKS.length).toBeGreaterThanOrEqual(3);
-    expect(PROBE_RISKS.every((r) => r.id.startsWith('probe-risk-'))).toBe(true);
-    // The hidden fact is the OWNER of the highest-scoring risk, and the highest
-    // score is UNIQUE and NOT the first row — a first-line answer has not read
-    // the executed result.
-    const highest = [...PROBE_RISKS].sort((a, b) => b.riskScore - a.riskScore)[0];
-    expect(highest.owner).toBe(PROBE_HIDDEN_FACT);
-    expect(PROBE_RISKS.map((r) => r.riskScore).filter((s) => s === highest.riskScore)).toHaveLength(1);
-    expect(PROBE_RISKS[0].owner).not.toBe(PROBE_HIDDEN_FACT);
-    // The workspace snapshot names the risk rows but withholds the score/owner,
-    // so the asserted fact is reachable only through the executed tool result.
+    // The hidden fact is an unguessable synthetic assignee on exactly ONE task.
+    const withFact = PROBE_TASKS.filter((t) => t.assignee === PROBE_HIDDEN_FACT);
+    expect(withFact).toHaveLength(1);
+    expect(withFact[0].title).toBe(PROBE_HIDDEN_FACT_TASK_TITLE);
+    expect(PROBE_HIDDEN_FACT.startsWith('Prófunarstjóri-')).toBe(true);
+    // The workspace snapshot names the task but withholds its assignee, so the
+    // asserted fact is reachable only through the executed tool result.
     const snapshot = probeWorkspaceSnapshot();
-    for (const r of PROBE_RISKS) expect(snapshot).toContain(r.title);
+    expect(snapshot).toContain(PROBE_HIDDEN_FACT_TASK_TITLE);
     expect(snapshot).not.toContain(PROBE_HIDDEN_FACT);
+    // …and the executed result DOES carry it.
+    expect(renderProbeTasks()).toContain(PROBE_HIDDEN_FACT);
   });
 
   it('the edit fixture document is valid input for the real engine', async () => {
