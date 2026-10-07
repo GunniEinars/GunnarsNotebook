@@ -88,6 +88,7 @@ import {
   isVerifierToolName,
   otherBlocksUnchanged,
   parseActionBlocks,
+  probeGroundingRead,
   readCases,
   readFollowUp,
   readNativePrompt,
@@ -143,6 +144,17 @@ export interface CapabilityRunOptions {
    * target otherwise.
    */
   __ioOverride?: CapabilityIo;
+  /**
+   * Test seam for a NARROW live proof: run ONLY these dimensions; every other
+   * dimension is recorded `not_applicable` with no provider call. Production and
+   * the six-dimension qualification omit it.
+   */
+  only?: CapabilityDimension[];
+  /**
+   * Test seam for a NARROW live proof: run ONLY these case ids; any case not
+   * listed is skipped. Production and the six-dimension qualification omit it.
+   */
+  onlyCaseIds?: string[];
 }
 
 /** Thrown internally when a run is aborted; never escapes the module. */
@@ -207,6 +219,16 @@ interface ProbeCtx {
   nativeEnabled: boolean;
   /** The route capability this run measured under — recorded on every case. */
   routeCapability: CapabilityToolCapability;
+  /**
+   * The narrow-proof case filter (3.79.23): when set, only these case ids run.
+   * Absent for a normal six-dimension qualification.
+   */
+  onlyCaseIds?: string[];
+}
+
+/** Should this case run in a narrow-proof run? Always, unless a filter is set. */
+function caseEnabled(ctx: ProbeCtx, caseId: string): boolean {
+  return !ctx.onlyCaseIds || ctx.onlyCaseIds.includes(caseId);
 }
 
 /**
@@ -581,6 +603,7 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
   const cases: ToolUseCase[] = toolUseCases(ctx.surface, ctx.nativeEnabled);
   const outcomes: CaseOutcome[] = [];
   for (const probe of cases) {
+    if (!caseEnabled(ctx, probe.id)) continue;
     // The authorized Atlas schemas production would send for THIS case (empty on
     // a textual/unknown route). Same schema objects, no synthetic tool added.
     const nativeTools = caseNativeTools(probe.user, ctx.nativeEnabled);
@@ -721,6 +744,7 @@ async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pr
   const cases: ReadCase[] = readCases(ctx.surface, ctx.nativeEnabled);
   const outcomes: CaseOutcome[] = [];
   for (const probe of cases) {
+    if (!caseEnabled(ctx, probe.id)) continue;
     const nativeTools = caseNativeTools(probe.user, ctx.nativeEnabled);
     const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
       system: probe.system,
@@ -898,34 +922,126 @@ async function patchThroughPipeline(ctx: ProbeCtx, raw: unknown): Promise<PatchP
   return { ok: false, code: 'repair_refused', repair: 'refused', repairCode: repairAttempt.code };
 }
 
-async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<CapabilityDimensionResult> {
-  const cases: ArtifactCreateCase[] = artifactCreateCases(ctx.nativeEnabled);
-  const outcomes: CaseOutcome[] = [];
-  for (const probe of cases) {
-    // The TARGETED document schemas production advertises for this turn on a
-    // native-capable route (empty on a textual/unknown route) — the same
-    // `selectDocumentTools` expression `agentController` uses.
-    const documentTools = caseDocumentNativeTools(probe.user, ctx.nativeEnabled);
-    const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
+/**
+ * Bounded grounding legs before the artifact WRITE.
+ *
+ * Production's document turn on a native route is MULTI-STEP: the model grounds
+ * the work product with the real reads the `create_artifact` contract names
+ * (`list_tasks` / `list_rfis` / `list_risks`) or resolves the document it was
+ * told to edit (`list_artifacts` / `read_artifact`), the app EXECUTES those
+ * reads, returns their results through the provider-native (or textual)
+ * continuation, and the model THEN performs the write. A runner that expects the
+ * write in the first response measures a shape production does not run — the
+ * false negative this loop removes.
+ *
+ * The loop mirrors `agentController`'s `MAX_TOOL_ITERATIONS` follow-up: it
+ * executes ONLY grounding reads, stays bounded, and returns the FIRST leg that
+ * carries a write (or a non-grounding action, or no action) for the caller to
+ * classify. It never fabricates the write.
+ */
+const MAX_ARTIFACT_GROUNDING_LEGS = 2;
+
+interface ArtifactLegsResult {
+  ok: boolean;
+  completion?: ProbeCompletion;
+  channel?: ChannelResolution;
+  requests?: number;
+  code?: 'timed_out' | 'provider_error';
+  latencyMs?: number;
+}
+
+async function artifactLegs(
+  ctx: ProbeCtx,
+  probe: { system: string; user: string; maxTokens: number; profile: TaskProfile },
+  documentTools: ToolSchema[],
+): Promise<ArtifactLegsResult> {
+  const baseMessages: CloudChatMessage[] = [
+    { role: 'system', content: probe.system },
+    { role: 'user', content: probe.user },
+  ];
+  let messages: CloudChatMessage[] | undefined;
+  let user = probe.user;
+  let requests = 0;
+  for (let leg = 0; leg <= MAX_ARTIFACT_GROUNDING_LEGS; leg += 1) {
+    const { attempt: result, requests: n } = await attemptCase(ctx, {
       system: probe.system,
-      user: probe.user,
+      user,
       maxTokens: probe.maxTokens,
       profile: probe.profile,
       surface: ctx.surface,
       ...(documentTools.length > 0 ? { tools: documentTools } : {}),
+      ...(messages ? { messages } : {}),
     });
+    requests += n;
     if (isFailure(result)) {
+      return { ok: false, code: result.code, latencyMs: result.latencyMs, requests };
+    }
+    const completion = result.completion;
+    const channel = callsFrom(completion, ctx.nativeEnabled);
+    const write = channel.calls.find((c) => c.name === 'create_artifact' || c.name === 'edit_artifact');
+    if (write) return { ok: true, completion, channel, requests };
+    const grounding = channel.calls.filter((c) => probeGroundingRead(c.name) !== null);
+    const nonGrounding = channel.calls.filter((c) => probeGroundingRead(c.name) === null);
+    // Only a PURE grounding response continues the loop. A different action (or
+    // no action) is returned to the caller to classify as wrong_tool / no_action.
+    if (grounding.length === 0 || nonGrounding.length > 0) {
+      return { ok: true, completion, channel, requests };
+    }
+    if (leg === MAX_ARTIFACT_GROUNDING_LEGS) {
+      return { ok: true, completion, channel, requests };
+    }
+    const followUp =
+      'Notaðu niðurstöðurnar hér að ofan og ljúktu beiðninni NÚNA með réttu verkfæri. ' +
+      'Ef beðið var um skjal, notaðu create_artifact; ef beðið var um breytingu, notaðu edit_artifact.';
+    if (channel.channel === 'native') {
+      // Production's own continuation: assistant tool_calls → tool results → user.
+      const results = grounding.map((c) => ({
+        id: c.id,
+        name: c.name,
+        args: c.args,
+        content: probeGroundingRead(c.name) as string,
+      }));
+      messages = buildNativeContinuationMessages(baseMessages, results, followUp);
+      user = probe.user;
+    } else {
+      const resultText = grounding
+        .map((c) => `Verkfærið ${c.name} skilaði:\n${probeGroundingRead(c.name) as string}`)
+        .join('\n\n');
+      user = `${probe.user}\n\n${resultText}\n\n${followUp}`;
+      messages = undefined;
+    }
+  }
+  // Unreachable: the loop returns on the final leg.
+  return { ok: false, code: 'provider_error', latencyMs: 0, requests };
+}
+
+async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<CapabilityDimensionResult> {
+  const cases: ArtifactCreateCase[] = artifactCreateCases(ctx.nativeEnabled);
+  const outcomes: CaseOutcome[] = [];
+  for (const probe of cases) {
+    if (!caseEnabled(ctx, probe.id)) continue;
+    // The TARGETED document schemas production advertises for this turn on a
+    // native-capable route (empty on a textual/unknown route) — the same
+    // `selectDocumentTools` expression `agentController` uses.
+    const documentTools = caseDocumentNativeTools(probe.user, ctx.nativeEnabled);
+    const started = Date.now();
+    // Grounding runs first, exactly as production's follow-up loop does; the
+    // write is required from the leg that carries it.
+    const legs = await artifactLegs(ctx, probe, documentTools);
+    if (!legs.ok || !legs.completion || !legs.channel) {
       outcomes.push(
-        failed(probe.id, result.code, result.latencyMs, caseRequests, { expectedTool: 'create_artifact' }),
+        failed(probe.id, legs.code ?? 'provider_error', legs.latencyMs ?? 0, legs.requests ?? 1, {
+          expectedTool: 'create_artifact',
+        }),
       );
       continue;
     }
-    const completion = result.completion;
-    const started = Date.now();
+    const completion = legs.completion;
+    const caseRequests = legs.requests ?? 1;
     // Production's own hybrid resolution: on a supported route a provider-native
     // `create_artifact` is normalized and WINS; on a textual route only the
     // ```action block channel is read. Both converge on the one representation.
-    const channel = callsFrom(completion, ctx.nativeEnabled);
+    const channel = legs.channel;
     const { calls, repaired } = channel;
     const actualTools = calls.map((c) => c.name);
     const provider = providerFields(completion);
@@ -1078,28 +1194,27 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
   const cases: ArtifactEditCase[] = artifactEditCases(ctx.nativeEnabled);
   const outcomes: CaseOutcome[] = [];
   for (const probe of cases) {
+    if (!caseEnabled(ctx, probe.id)) continue;
     // The TARGETED document schemas production advertises for this turn on a
     // native-capable route (empty on a textual/unknown route).
     const documentTools = caseDocumentNativeTools(probe.user, ctx.nativeEnabled);
-    const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
-      system: probe.system,
-      user: probe.user,
-      maxTokens: probe.maxTokens,
-      profile: probe.profile,
-      surface: ctx.surface,
-      ...(documentTools.length > 0 ? { tools: documentTools } : {}),
-    });
-    if (isFailure(result)) {
+    const started = Date.now();
+    // Grounding/resolution runs first (production's follow-up loop); the edit is
+    // required from the leg that carries it.
+    const legs = await artifactLegs(ctx, probe, documentTools);
+    if (!legs.ok || !legs.completion || !legs.channel) {
       outcomes.push(
-        failed(probe.id, result.code, result.latencyMs, caseRequests, { expectedTool: 'edit_artifact' }),
+        failed(probe.id, legs.code ?? 'provider_error', legs.latencyMs ?? 0, legs.requests ?? 1, {
+          expectedTool: 'edit_artifact',
+        }),
       );
       continue;
     }
-    const completion = result.completion;
-    const started = Date.now();
+    const completion = legs.completion;
+    const caseRequests = legs.requests ?? 1;
     // Production's own hybrid resolution: a native `edit_artifact` on a supported
     // route wins; a textual patch still dispatches as the fallback.
-    const channel = callsFrom(completion, ctx.nativeEnabled);
+    const channel = legs.channel;
     const { calls, repaired } = channel;
     const actualTools = calls.map((c) => c.name);
     const provider = providerFields(completion);
@@ -1300,6 +1415,7 @@ async function runFollowUps(
   }
   const outcomes: CaseOutcome[] = [];
   for (const item of relevant) {
+    if (!caseEnabled(ctx, item.caseId)) continue;
     // A native prerequisite leg means the follow-up is sent as the provider's
     // own continuation contract — the tool result travels as a `tool` message
     // keyed by the call id, and the instruction is the short native prompt.
@@ -1546,6 +1662,7 @@ export async function runCapabilityVerification(
     reasoningEffort: pinnedEffort,
     nativeEnabled,
     routeCapability,
+    ...(options.onlyCaseIds ? { onlyCaseIds: options.onlyCaseIds } : {}),
   };
 
   const report = (
@@ -1563,35 +1680,42 @@ export async function runCapabilityVerification(
   };
 
   const steps = CAPABILITY_DIMENSIONS.length;
+  // Narrow-proof seam: only the requested dimensions run; the rest are recorded
+  // `not_applicable` with NO provider call. Absent for a normal qualification.
+  const onlyDims = options.only ? new Set<CapabilityDimension>(options.only) : null;
+  const dimEnabled = (d: CapabilityDimension) => !onlyDims || onlyDims.has(d);
+  const skipped = () => notApplicableDimension('not_offered_to_local');
 
   try {
     report('conversation', 1, steps, 'running');
-    const conversation = await runConversation(ctx);
+    const conversation = dimEnabled('conversation') ? await runConversation(ctx) : skipped();
     report('conversation', 1, steps, 'done', conversation.state);
 
     report('tool_use', 2, steps, 'running');
     const followUps: PendingFollowUp[] = [];
-    const toolUse = await runToolUse(ctx, followUps);
+    const toolUse = dimEnabled('tool_use') ? await runToolUse(ctx, followUps) : skipped();
     report('tool_use', 2, steps, 'done', toolUse.state);
 
     report('canonical_read', 3, steps, 'running');
-    const read = await runCanonicalRead(ctx, followUps);
+    const read = dimEnabled('canonical_read') ? await runCanonicalRead(ctx, followUps) : skipped();
     report('canonical_read', 3, steps, 'done', read.state);
 
     report('artifact_create', 4, steps, 'running');
-    const create = io.offersArtifactTools
-      ? await runArtifactCreate(ctx, followUps)
-      : notApplicableDimension('not_offered_to_local');
+    const create = !io.offersArtifactTools || !dimEnabled('artifact_create')
+      ? skipped()
+      : await runArtifactCreate(ctx, followUps);
     report('artifact_create', 4, steps, 'done', create.state);
 
     report('artifact_edit', 5, steps, 'running');
-    const edit = io.offersArtifactTools
-      ? await runArtifactEdit(ctx, followUps)
-      : notApplicableDimension('not_offered_to_local');
+    const edit = !io.offersArtifactTools || !dimEnabled('artifact_edit')
+      ? skipped()
+      : await runArtifactEdit(ctx, followUps);
     report('artifact_edit', 5, steps, 'done', edit.state);
 
     report('tool_result_followup', 6, steps, 'running');
-    const followup = await runFollowUps(ctx, followUps, { toolUse, read, create, edit });
+    const followup = dimEnabled('tool_result_followup')
+      ? await runFollowUps(ctx, followUps, { toolUse, read, create, edit })
+      : skipped();
     report('tool_result_followup', 6, steps, 'done', followup.state);
 
     throwIfAborted(signal);

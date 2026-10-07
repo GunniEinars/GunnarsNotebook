@@ -355,6 +355,45 @@ export function renderProbeTasks(): string {
 }
 
 /**
+ * The synthetic result a GROUNDING read returns in the artifact probes.
+ *
+ * Production's document turn is multi-step on a native route: the model grounds
+ * the work product with the real reads the `create_artifact` contract names
+ * (`list_tasks` / `list_rfis` / `list_risks`) or resolves the document it was
+ * told to edit (`list_artifacts` / `read_artifact`), the app EXECUTES those
+ * reads, returns their results natively, and the model then performs the write.
+ * The runner models that loop, so a case must be able to answer such a read
+ * without the database. Returns `null` for a name that is not a grounding read.
+ */
+export function probeGroundingRead(name: string): string | null {
+  switch (name) {
+    case 'list_tasks':
+      return renderProbeTasks();
+    case 'list_rfis':
+      return (
+        `Found ${PROBE_RFIS.length} RFIs (today is 26.09.2026):\n` +
+        PROBE_RFIS.map((r) => `- [${r.status}] ${r.rfiNo} — ${r.subject} (due ${r.responseDue}) (ID: ${r.id})`).join('\n')
+      );
+    case 'list_projects':
+      return `Found 1 project: "${PROBE_PROJECT_NAME}" (ID: ${PROBE_PROJECT_ID}) [active]`;
+    case 'list_risks':
+      return `Found 0 risks for "${PROBE_PROJECT_NAME}".`;
+    case 'list_artifacts':
+      return (
+        `Found 1 document: "${PROBE_DOCUMENT.title}" ` +
+        `(ID: probe-doc-7319, revision 1, type ${PROBE_DOCUMENT.artifactType}, status draft)`
+      );
+    case 'read_artifact':
+      return (
+        `"${PROBE_DOCUMENT.title}" (id: probe-doc-7319, revision 1)\n` +
+        renderBlocksForModel(PROBE_DOCUMENT.blocks as never)
+      );
+    default:
+      return null;
+  }
+}
+
+/**
  * Execute a parsed Atlas read call against the probe's synthetic world. This is
  * the tool_use dimension's EXECUTION requirement: an action that names the real
  * tool with a resolving project is run and returns a result; anything else does
