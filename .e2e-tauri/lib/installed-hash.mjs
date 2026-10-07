@@ -119,15 +119,15 @@ export const VERIFICATION_TARGETS = Object.freeze({
   // marker is the only byte difference; same size).
   //
   // Re-pinned for the follow-up instrument fix (the generic tool_use probe now
-  // exercises a real production tool, grounded in production's own context).
-  // Rebuild commit b04aafb; measured 2026-10-07 by
+  // reuses the proven canonical_read tool, list_tasks).
+  // Rebuild commit 620324b; measured 2026-10-07 by
   // `verify-installed-hash.mjs --version 3.79.22`.
   '3.79.22': Object.freeze({
     installerPath:
       'src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.22_x64-setup.exe',
-    installerHash: 'C13D73DAC9CC67EAC0316ED234EF54E4DA13AB4B1FFE74DB241A8C6EEC752DA3',
-    standaloneHash: 'D93438E286987C9BBF72D917FB459F91BA5317A996B6186BA9A31D15968A657C',
-    installedHash: 'B18881A9432DF51A5BAE1509890F21CA09FF635415F9550998E6E434063D083E',
+    installerHash: '2F8A26DD93CE6809CAFBB0AAFDB1D7171C00E20C5E566BA55491FF7CC34FB84C',
+    standaloneHash: 'E32DBE89DC5905958CB657840699926920996CF2C75C6E1BA3584332C09CF701',
+    installedHash: 'B158B85F6AFC87F1CFF16D757E0F881EBF82CED58D9C4BEFFB47D58FAA8B6FF5',
   }),
 });
 
