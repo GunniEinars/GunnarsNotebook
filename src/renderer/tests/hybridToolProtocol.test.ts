@@ -35,6 +35,8 @@ import { encodeNativeToolCalls, decodeNativeToolCalls } from '../lib/toolSchemas
 import { isWriteOperationName } from '../lib/writePredicate';
 import { openRouterService } from '../lib/openRouterService';
 import { __resetReasoningDeps } from '../lib/atlasReasoning/policy';
+import { buildAtlasChatPrompt } from '../lib/atlasPrompt';
+import { classifyTurn, routeCapability, renderCapabilityForPrompt } from '../lib/atlasRuntime';
 
 const LIB = join(__dirname, '..', 'lib');
 const read = (f: string) => readFileSync(join(LIB, f), 'utf8');
@@ -415,6 +417,114 @@ describe('native calls share the ONE authorization/execution path', () => {
     expect(src).toContain('nativeToolCapabilityForRequest(');
     expect(src).toContain("const nativeRouteCapability: NativeToolCapability");
     expect(src).toContain('const cloudNativeTools: ToolSchema[]');
+  });
+});
+
+// ── WRITE CHANNEL (v3.79.23) ─────────────────────────────────────────────────
+
+/**
+ * The confirmed ambiguity this release removes: on a native-capable route the
+ * assembled prompt used to carry BOTH "native tools are available" and the
+ * unconditional "every write is dispatched with an action block", and the live
+ * edit proof elected the textual fallback. The write contract now follows the
+ * EFFECTIVE ROUTE's capability — generic, no model name.
+ */
+describe('the write channel is unambiguous on a native-capable route', () => {
+  const ctx = {
+    today: '2026-09-26',
+    dayOfWeek: 'laugardagur',
+    tomorrow: '2026-09-27',
+    time: '09:00',
+    nextDays: '',
+  };
+  const OPEN = { artifactId: 'a1', artifactType: 'execution_plan' as const };
+  const editDecision = () =>
+    routeCapability('Uppfærðu kafla 2 í áætluninni.', classifyTurn('Uppfærðu kafla 2 í áætluninni.'), OPEN);
+
+  it('1/5/20. a native cloud prompt never presents the action block as the write contract', () => {
+    const prompt = buildAtlasChatPrompt({ mode: 'cloud', nativeTools: true, context: ctx });
+    expect(prompt).toMatch(/Native function calling is ENABLED/i);
+    // The unconditional surface statement is gone for native routes…
+    expect(prompt).not.toMatch(/Every create, update or delete is dispatched with an action block/i);
+    // …and the block survives ONLY as the explicitly-labelled fallback.
+    expect(prompt).toMatch(/textual ```action block remains a valid fallback/i);
+    // The native write instruction is explicit about CALLING the tool.
+    expect(prompt).toMatch(/CALL the relevant native tool/i);
+  });
+
+  it('2/3. an unsupported/unknown cloud route keeps the textual write contract', () => {
+    const prompt = buildAtlasChatPrompt({ mode: 'cloud', nativeTools: false, context: ctx });
+    expect(prompt).toMatch(/Every create, update or delete is dispatched with an action block/i);
+    expect(prompt).toMatch(/no native tools/i);
+    // The native-first write sentence is never sent on a textual route.
+    expect(prompt).not.toMatch(/CALL the relevant native tool/i);
+  });
+
+  it('4/5. the live-context capability line is route-aware for an artifact edit', () => {
+    const decision = editDecision();
+    expect(decision.target).toBe('edit_artifact');
+    const textual = renderCapabilityForPrompt(decision, 'cloud', false);
+    expect(textual).toMatch(/action block/i);
+    const native = renderCapabilityForPrompt(decision, 'cloud', true);
+    expect(native).toContain('`edit_artifact`');
+    expect(native).not.toMatch(/action block/i);
+  });
+
+  it('6. a read turn is unaffected — the write contract is unchanged for reads', () => {
+    const read = routeCapability('Hvað er klukkan?', classifyTurn('Hvað er klukkan?'), {});
+    expect(renderCapabilityForPrompt(read, 'cloud', true)).toBe('');
+    expect(renderCapabilityForPrompt(read, 'cloud', false)).toBe('');
+  });
+
+  it('7. tool_choice is never forced — auto everywhere, never required or a named tool', () => {
+    for (const f of ['openRouterService.ts', 'openAiStyleCore.ts']) {
+      const src = read(f);
+      expect(src).not.toMatch(/tool_choice\s*[:=]\s*['"`]required/);
+      expect(src).not.toMatch(/tool_choice\s*[:=]\s*['"`]create_artifact/);
+      expect(src).not.toMatch(/tool_choice\s*[:=]\s*['"`]edit_artifact/);
+    }
+    expect(read('openAiStyleCore.ts')).toContain("body.tool_choice = 'auto';");
+  });
+
+  it('8/9. the textual parser/executor and the fallback remain wired', () => {
+    const src = read('agentController.ts');
+    expect(src).toContain('normalizeTextualToolCalls(');
+    expect(src).toContain('resolveToolCallChannel(');
+    expect(src).toContain('parseActionBlockToolCalls(');
+  });
+
+  it('10/11/12. native wins, an equivalent duplicate executes once, a conflict fails safely', () => {
+    const artifactGate = (name: string) => ['create_artifact', 'edit_artifact'].includes(name);
+    const native = normalizeNativeToolCalls(
+      encodeNativeToolCalls([{ id: 'c1', function: { name: 'edit_artifact', arguments: '{"ops":[]}' } }]),
+      artifactGate,
+    ).calls;
+    const equivalent = normalizeTextualToolCalls([
+      { id: 't1', name: 'edit_artifact', args: { ops: [] } },
+    ]);
+    const dup = resolveToolCallChannel(native, equivalent);
+    expect(dup.calls).toHaveLength(1);
+    expect(dup.calls[0].source).toBe('native');
+    expect(dup.conflict).toBe(false);
+    const conflicting = normalizeTextualToolCalls([
+      { id: 't2', name: 'create_artifact', args: { title: 'x' } },
+    ]);
+    const conf = resolveToolCallChannel(native, conflicting);
+    expect(conf.calls).toHaveLength(1);
+    expect(conf.calls[0].name).toBe('edit_artifact');
+    expect(conf.conflict).toBe(true);
+  });
+
+  it('15. no model-specific logic in the write-channel modules', () => {
+    for (const f of [
+      'atlasPrompt.ts',
+      'atlasRuntime/capability.ts',
+      'atlasRuntime/documentWriteTurn.ts',
+    ]) {
+      const src = read(f);
+      expect(src).not.toContain('gpt-6-luna');
+      expect(src).not.toMatch(/model\s*===\s*['"`]/);
+    }
   });
 });
 

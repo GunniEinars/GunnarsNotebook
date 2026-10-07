@@ -368,6 +368,10 @@ describe('route capability drives the tool protocol', () => {
     expect(toolUse!.tools).toBeGreaterThan(0);
     // The prompt carries the native dispatch instruction, not the prohibition.
     expect(toolUse!.system).toMatch(/Native function calling is ENABLED/);
+    // …and it never tells the model to prefer a textual write on a native route
+    // (3.79.23 write-channel clarification, proven through the runner's own
+    // production prompt).
+    expect(toolUse!.system).not.toMatch(/Every create, update or delete is dispatched with an action block/i);
     // The document cases are sent the TARGETED document schemas — never the whole
     // catalogue, and never zero (the native artifact path, 3.79.23).
     const createCase = sent.find((s) => s.user.includes('Búðu til framkvæmdaáætlun'))!;
@@ -399,6 +403,10 @@ describe('route capability drives the tool protocol', () => {
     expect(record!.routeCapability).toBe('unknown');
     expect(sent.every((s) => s.tools === 0)).toBe(true);
     expect(sent.find((s) => s.user.includes('hver er skráður'))!.system).toMatch(/no native tools/i);
+    // A textual route keeps the established write contract.
+    expect(sent.find((s) => s.user.includes('hver er skráður'))!.system).toMatch(
+      /Every create, update or delete is dispatched with an action block/i,
+    );
   });
 
   it('4. capability is a property of the effective ROUTE (provider + model)', async () => {

@@ -68,23 +68,39 @@ const SURFACE_NOTEBOOK = raw(surfaceNotebook);
  * decided at request time, not of the mode. The surface file carries the
  * protocol-invariant dispatch shape; this carries the channel.
  *
+ * The write mechanism is part of the CHANNEL, not the surface: an unconditional
+ * "every write is dispatched with an action block" in the surface file told a
+ * native-capable route to prefer textual writes — the whole turn then carried
+ * both protocols, and the model elected the fallback. So the textual protocol
+ * (and its example) lives ONLY here, in the textual-only block; a native route
+ * is told to CALL the tool for a write, with the action block framed explicitly
+ * as a fallback.
+ *
  * The default — no route capability — is the exact textual-only instruction the
  * app has always sent, so a non-native route's prompt is unchanged. A native
- * route gets the permissive wording instead, NEVER a contradiction of a
+ * route gets the native-first wording instead, NEVER a contradiction of a
  * prohibition still in force.
  */
 const CLOUD_DISPATCH_TEXTUAL_ONLY =
   '# How you act\n\n' +
   'You have no native tools in this mode: never emit a function call, a tool call, or any ' +
   'provider-level function-call form — it is rejected before it reaches the app and fails the ' +
-  'entire turn, so nothing gets done.';
+  'entire turn, so nothing gets done.\n\n' +
+  'Every create, update or delete is dispatched with an action block. One block per record: a ' +
+  'block of text describing three change orders, four RFIs or five risks produces one block per ' +
+  'item.\n\n' +
+  '```action\n' +
+  '{"tool":"create_transmittal","args":{"title":"Structural Drawings Package Rev A","refNo":"TX-007","revision":"A","sentTo":"Ragnar Ómarsson (Arkís ehf.)","sentDate":"2026-05-16","status":"sent","_projectName":"Heiðarsel"}}\n' +
+  '```';
 
 const CLOUD_DISPATCH_NATIVE =
   '# How you act\n\n' +
-  'Native function calling is ENABLED for this model. When you need to act, use the provided ' +
-  'native tools — their results are returned to you, and you may continue after seeing them. A ' +
-  'textual ```action block remains a valid fallback if native calling is unavailable or you ' +
-  'choose not to use it. Never claim a tool was used when it was not.';
+  'Native function calling is ENABLED for this model. Use the provided native Atlas tools for ' +
+  'reads and writes alike — their results are returned to you, and you may continue after seeing ' +
+  'them. When a write is required, CALL the relevant native tool; do not emit a textual action ' +
+  'block merely because the operation is a write. A textual ```action block remains a valid ' +
+  'fallback if native calling is unavailable or you choose not to use it. Never claim a tool was ' +
+  'used when it was not.';
 
 export interface AtlasLiveContext {
   today: string;

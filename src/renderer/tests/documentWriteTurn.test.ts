@@ -179,6 +179,54 @@ describe('the read-only instruction is replaced, never supplemented', () => {
   });
 });
 
+/**
+ * 3.79.23 — the write channel follows the EFFECTIVE ROUTE, not the mode. On a
+ * route whose live metadata says provider-native tool calling is supported, the
+ * document-write instruction must name the TOOL; the textual action block is the
+ * fallback for every other route and must not be presented as preferred where
+ * native calling is enabled. These are what failed the ambiguity live.
+ */
+describe('the write mechanism follows the EFFECTIVE ROUTE (3.79.23)', () => {
+  it('a native-capable route is told to CALL the tool — never to prefer the action block', () => {
+    for (const target of ['create_artifact', 'edit_artifact', 'publish_artifact'] as const) {
+      const native = documentWriteInstruction({ target }, 'cloud', true);
+      expect(native).toContain(`\`${target}\``);
+      expect(native).not.toMatch(/action block/i);
+      const textual = documentWriteInstruction({ target }, 'cloud', false);
+      expect(textual).toMatch(/action block/i);
+    }
+  });
+
+  it('the tasks-from-document instruction is route-aware too', () => {
+    const tasks = { target: 'create_canonical_records', tasksFromDocument: true };
+    expect(documentWriteInstruction(tasks, 'cloud', true)).toContain('`create_artifact_tasks`');
+    expect(documentWriteInstruction(tasks, 'cloud', true)).not.toMatch(/action block/i);
+    expect(documentWriteInstruction(tasks, 'cloud', false)).toMatch(/action block/i);
+  });
+
+  it('the textual default is unchanged — the exported cloud constant leads it', () => {
+    expect(documentWriteInstruction({ target: 'create_artifact' }, 'cloud')).toContain(
+      DOCUMENT_WRITE_INSTRUCTION_CLOUD.trim().slice(0, 40)
+    );
+  });
+
+  it('the local route is untouched on either route capability (honest limitation)', () => {
+    expect(documentWriteInstruction({ target: 'edit_artifact' }, 'local', false)).toBe(DOCUMENT_WRITE_INSTRUCTION_LOCAL);
+    expect(documentWriteInstruction({ target: 'edit_artifact' }, 'local', true)).toBe(DOCUMENT_WRITE_INSTRUCTION_LOCAL);
+  });
+
+  it('rewriteReadOnlyDocumentInstruction carries the route into the rewritten turn', () => {
+    const messages = [
+      { role: 'user', content: 'Do NOT use action blocks or tool calls. Use ONLY the <RESULT> XML tags above.' },
+    ];
+    const native = rewriteReadOnlyDocumentInstruction(messages, 'cloud', { target: 'edit_artifact' }, true);
+    expect(native[0].content).toContain('`edit_artifact`');
+    expect(native[0].content).not.toMatch(/action block/i);
+    const textual = rewriteReadOnlyDocumentInstruction(messages, 'cloud', { target: 'edit_artifact' }, false);
+    expect(textual[0].content).toMatch(/action block/i);
+  });
+});
+
 describe('notebook sources become provenance, not authority', () => {
   it('maps the documents really shown, deduped, with labels', () => {
     const entries = notebookSourceManifestEntries([
@@ -244,7 +292,9 @@ describe('agentController wires the decisions, and gates the read-only road', ()
     expect(src.match(/buildCloudMessages\(preparedMessages/g)?.length).toBe(4);
     expect(src).toContain('streamChatResponse(\n          preparedMessages');
     // 3.78.1 review: the instruction is chosen from THIS turn's capability.
-    expect(src).toContain('rewriteReadOnlyDocumentInstruction(chatMessages, useCloud ? \'cloud\' : \'local\', capability)');
+    // 3.79.23: the write MECHANISM is also chosen from the effective route —
+    // native-capable gets the tool, textual keeps the action block.
+    expect(src).toContain('rewriteReadOnlyDocumentInstruction(chatMessages, useCloud ? \'cloud\' : \'local\', capability, nativeToolsEnabled)');
   });
 
   it('the capability line already told the model to create — and now the turn can', () => {

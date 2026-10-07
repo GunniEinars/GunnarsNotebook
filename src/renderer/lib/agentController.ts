@@ -1781,7 +1781,7 @@ export class AgentController {
       intent: turnIntent,
       mutationPolicy: turnMutationPolicy,
       nativeTools: nativeToolsEnabled,
-      capability: renderCapabilityForPrompt(capability, useCloud ? 'cloud' : 'local') || undefined,
+      capability: renderCapabilityForPrompt(capability, useCloud ? 'cloud' : 'local', nativeToolsEnabled) || undefined,
       // The conversation's own id: working memory is SCOPED to it, so one
       // project's transient context can never leak into another conversation.
       conversationId: convId,
@@ -2430,7 +2430,7 @@ export class AgentController {
     // instruction and its prohibition at the same time. History is untouched;
     // only the last user message is rewritten.
     const preparedMessages = documentWriteTurn
-      ? rewriteReadOnlyDocumentInstruction(chatMessages, useCloud ? 'cloud' : 'local', capability)
+      ? rewriteReadOnlyDocumentInstruction(chatMessages, useCloud ? 'cloud' : 'local', capability, nativeToolsEnabled)
       : chatMessages;
     // ── Claim-verification ownership segments (3.76.0) ─────────────────────
     // The claim check inspects MODEL-authored text only; application-authored

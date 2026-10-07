@@ -84,6 +84,22 @@ export const DOCUMENT_WRITE_INSTRUCTION_CLOUD =
   'invented fact.';
 
 /**
+ * 3.79.23 — the SAME instruction when the effective route supports provider-native
+ * tool calling. The only difference is the write MECHANISM: the model CALLS the
+ * tool instead of emitting a textual action block. The action-block wording must
+ * not be the preferred contract on a native route — telling the model both is
+ * what made it elect the fallback on the live edit proof.
+ */
+export const DOCUMENT_WRITE_INSTRUCTION_CLOUD_NATIVE =
+  '\n\nTHIS REQUEST ALSO ASKS FOR A DURABLE WORK PRODUCT. Use the document content above as the ' +
+  'evidence base and create it NOW by calling the `create_artifact` tool ' +
+  '(title, artifactType, and complete `blocks`). The COMPLETE document goes in this one call — do ' +
+  'not create it empty or partial and edit it afterwards, and do not follow it with a publish. ' +
+  'Do not answer with the analysis alone and do not leave the work product only in a results panel. ' +
+  'Anything the sources do not establish belongs in the document as an explicit unknown, never as an ' +
+  'invented fact.';
+
+/**
  * 3.79.2 — the create instruction carries the artifact TYPE the router decided.
  *
  * Live on the 3.79.1 survey: the router had settled `freeform_professional` for
@@ -110,14 +126,34 @@ export const DOCUMENT_WRITE_INSTRUCTION_EDIT_CLOUD =
   'the document and do not answer with the analysis alone. If the target is ambiguous, ask; never ' +
   'edit a different document.';
 
+/** 3.79.23 — the edit instruction when native tool calling is enabled. */
+export const DOCUMENT_WRITE_INSTRUCTION_EDIT_CLOUD_NATIVE =
+  '\n\nTHIS REQUEST EDITS AN EXISTING WORK PRODUCT. Call the `edit_artifact` tool ' +
+  'with a bounded patch for exactly the section, blocks or items the user named — do not recreate ' +
+  'the document and do not answer with the analysis alone. If the target is ambiguous, ask; never ' +
+  'edit a different document.';
+
 export const DOCUMENT_WRITE_INSTRUCTION_PUBLISH_CLOUD =
   '\n\nTHIS REQUEST PUBLISHES A WORK PRODUCT. Emit one action block that calls `publish_artifact`; ' +
+  'the application renders and files the formal document. Do not create a second document and do ' +
+  'not answer with the analysis alone.';
+
+/** 3.79.23 — the publish instruction when native tool calling is enabled. */
+export const DOCUMENT_WRITE_INSTRUCTION_PUBLISH_CLOUD_NATIVE =
+  '\n\nTHIS REQUEST PUBLISHES A WORK PRODUCT. Call the `publish_artifact` tool; ' +
   'the application renders and files the formal document. Do not create a second document and do ' +
   'not answer with the analysis alone.';
 
 export const DOCUMENT_WRITE_INSTRUCTION_TASKS =
   '\n\nTHIS REQUEST ASKS FOR PROJECT TASKS DRAWN FROM THE DOCUMENT. Use the document content above ' +
   'as the source and create them NOW by emitting one action block that calls `create_artifact_tasks` ' +
+  'with the items the user named (or every action item). Do not create a project, do not create a ' +
+  'note or a separate document instead, and do not answer with the analysis alone.';
+
+/** 3.79.23 — the tasks-from-document instruction when native tool calling is enabled. */
+export const DOCUMENT_WRITE_INSTRUCTION_TASKS_NATIVE =
+  '\n\nTHIS REQUEST ASKS FOR PROJECT TASKS DRAWN FROM THE DOCUMENT. Use the document content above ' +
+  'as the source and create them NOW by calling the `create_artifact_tasks` tool ' +
   'with the items the user named (or every action item). Do not create a project, do not create a ' +
   'note or a separate document instead, and do not answer with the analysis alone.';
 
@@ -155,23 +191,38 @@ export const VISUAL_EXCLUDE_CLAUSE =
 /** The instruction for THIS turn's capability and runtime. One decision, one owner. */
 export function documentWriteInstruction(
   capability: DocumentWriteCapabilityLike | null | undefined,
-  runtime: 'cloud' | 'local'
+  runtime: 'cloud' | 'local',
+  /**
+   * 3.79.23 — the effective route supports provider-native tool calling, so the
+   * instruction names the TOOL: on such a route the action block is only the
+   * fallback, and presenting it as the preferred write contract is the ambiguity
+   * this release removes. Textual (the default) is unchanged.
+   */
+  nativeTools = false
 ): string {
   // Tasks from a document are canonical task writes the LOCAL model can do
   // (`create_artifact_tasks` is in the local catalogue), so this is the one
   // document-write target that stays executable on an explicit Local stack.
-  if (capability?.tasksFromDocument === true) return DOCUMENT_WRITE_INSTRUCTION_TASKS;
+  if (capability?.tasksFromDocument === true)
+    return nativeTools ? DOCUMENT_WRITE_INSTRUCTION_TASKS_NATIVE : DOCUMENT_WRITE_INSTRUCTION_TASKS;
   if (runtime === 'local') return DOCUMENT_WRITE_INSTRUCTION_LOCAL;
   const target = capability?.target;
-  const base =
-    target === 'edit_artifact'
-      ? DOCUMENT_WRITE_INSTRUCTION_EDIT_CLOUD
-      : target === 'publish_artifact'
-        ? DOCUMENT_WRITE_INSTRUCTION_PUBLISH_CLOUD
-        : DOCUMENT_WRITE_INSTRUCTION_CLOUD +
-          (target === 'create_artifact'
-            ? DOCUMENT_WRITE_TYPE_NOTE(capability?.artifact?.type ?? 'freeform_professional')
-            : '');
+  let base: string;
+  if (target === 'edit_artifact') {
+    base = nativeTools
+      ? DOCUMENT_WRITE_INSTRUCTION_EDIT_CLOUD_NATIVE
+      : DOCUMENT_WRITE_INSTRUCTION_EDIT_CLOUD;
+  } else if (target === 'publish_artifact') {
+    base = nativeTools
+      ? DOCUMENT_WRITE_INSTRUCTION_PUBLISH_CLOUD_NATIVE
+      : DOCUMENT_WRITE_INSTRUCTION_PUBLISH_CLOUD;
+  } else {
+    base =
+      (nativeTools ? DOCUMENT_WRITE_INSTRUCTION_CLOUD_NATIVE : DOCUMENT_WRITE_INSTRUCTION_CLOUD) +
+      (target === 'create_artifact'
+        ? DOCUMENT_WRITE_TYPE_NOTE(capability?.artifact?.type ?? 'freeform_professional')
+        : '');
+  }
   // 3.79.0 — the image decision rides the instruction the model actually acts
   // on. A negative narrows; an explicit request names the block shape.
   if (capability?.visualInclusion === 'explicit_include') return base + VISUAL_INCLUDE_CLAUSE;
@@ -281,9 +332,11 @@ const READ_ONLY_INSTRUCTION_PATTERNS: RegExp[] = [
 export function rewriteReadOnlyDocumentInstruction<T extends { role: string; content: string }>(
   messages: T[],
   runtime: 'cloud' | 'local',
-  capability: DocumentWriteCapabilityLike | null | undefined
+  capability: DocumentWriteCapabilityLike | null | undefined,
+  /** 3.79.23 — native-capable route: the instruction names the tool, not the block. */
+  nativeTools = false
 ): T[] {
-  const instruction = documentWriteInstruction(capability, runtime);
+  const instruction = documentWriteInstruction(capability, runtime, nativeTools);
   let lastUser = -1;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     if (messages[i].role === 'user') {
