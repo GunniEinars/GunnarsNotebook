@@ -1,0 +1,227 @@
+{
+  "provider": "openrouter",
+  "model": "openai/gpt-6-luna",
+  "attemptId": "run0",
+  "live": true,
+  "authPreflight": "OK",
+  "requestedReasoning": "medium",
+  "effectiveReasoning": "medium",
+  "routeCapability": "supported",
+  "nativeSchemasSent": 103,
+  "testVersion": 6,
+  "overall": "6/6",
+  "dimensions": {
+    "conversation": {
+      "state": "verified",
+      "code": null,
+      "stage": null
+    },
+    "tool_use": {
+      "state": "verified",
+      "code": null,
+      "stage": null
+    },
+    "tool_result_followup": {
+      "state": "verified",
+      "code": null,
+      "stage": null
+    },
+    "canonical_read": {
+      "state": "verified",
+      "code": null,
+      "stage": null
+    },
+    "artifact_create": {
+      "state": "verified",
+      "code": null,
+      "stage": null
+    },
+    "artifact_edit": {
+      "state": "verified",
+      "code": null,
+      "stage": null
+    }
+  },
+  "cases": {
+    "conversation": [
+      {
+        "caseId": "conversation-basic",
+        "passed": true,
+        "requests": 1
+      }
+    ],
+    "tool_use": [
+      {
+        "caseId": "tool-use-1",
+        "passed": true,
+        "expectedTool": "list_tasks",
+        "actualTools": [
+          "list_tasks"
+        ],
+        "toolChannel": "native",
+        "routeCapability": "supported",
+        "nativeSchemasSent": 103,
+        "nativeToolCallsSeen": 1,
+        "toolCallId": "call_icazS2STxeCwtqbakUL8pxj2",
+        "executionReached": true,
+        "readbackReached": true,
+        "responseChars": 0,
+        "finishReason": "tool_calls",
+        "requests": 1
+      }
+    ],
+    "tool_result_followup": [
+      {
+        "caseId": "followup-tool-1",
+        "passed": true,
+        "toolChannel": "native",
+        "routeCapability": "supported",
+        "nativeSchemasSent": 103,
+        "toolCallId": "call_icazS2STxeCwtqbakUL8pxj2",
+        "toolResultConsumed": true,
+        "requests": 1
+      },
+      {
+        "caseId": "followup-read-1",
+        "passed": true,
+        "toolChannel": "native",
+        "routeCapability": "supported",
+        "nativeSchemasSent": 78,
+        "toolCallId": "call_BRa991xDyzPHRIYVVjdDYQP1",
+        "toolResultConsumed": true,
+        "requests": 1
+      },
+      {
+        "caseId": "followup-create-1",
+        "passed": true,
+        "toolChannel": "textual",
+        "routeCapability": "supported",
+        "toolResultConsumed": true,
+        "requests": 1
+      },
+      {
+        "caseId": "followup-edit-1",
+        "passed": true,
+        "toolChannel": "textual",
+        "routeCapability": "supported",
+        "toolResultConsumed": true,
+        "requests": 1
+      }
+    ],
+    "canonical_read": [
+      {
+        "caseId": "read-tasks",
+        "passed": true,
+        "expectedTool": "list_tasks",
+        "actualTools": [
+          "list_tasks"
+        ],
+        "toolChannel": "native",
+        "routeCapability": "supported",
+        "nativeSchemasSent": 78,
+        "nativeToolCallsSeen": 1,
+        "toolCallId": "call_BRa991xDyzPHRIYVVjdDYQP1",
+        "executionReached": true,
+        "responseChars": 0,
+        "finishReason": "tool_calls",
+        "requests": 1
+      },
+      {
+        "caseId": "read-rfis",
+        "passed": true,
+        "expectedTool": "list_rfis",
+        "actualTools": [
+          "list_rfis"
+        ],
+        "toolChannel": "native",
+        "routeCapability": "supported",
+        "nativeSchemasSent": 78,
+        "nativeToolCallsSeen": 1,
+        "toolCallId": "call_wOLcNTAwKhoW1SVraMfOCfna",
+        "executionReached": true,
+        "responseChars": 0,
+        "finishReason": "tool_calls",
+        "requests": 1
+      }
+    ],
+    "artifact_create": [
+      {
+        "caseId": "create-plan",
+        "passed": true,
+        "expectedTool": "create_artifact",
+        "actualTools": [
+          "create_artifact"
+        ],
+        "executionReached": true,
+        "readbackReached": true,
+        "responseChars": 2307,
+        "finishReason": "stop",
+        "requests": 1
+      },
+      {
+        "caseId": "create-checklist",
+        "passed": true,
+        "expectedTool": "create_artifact",
+        "actualTools": [
+          "create_artifact"
+        ],
+        "executionReached": true,
+        "readbackReached": true,
+        "responseChars": 578,
+        "finishReason": "stop",
+        "requests": 1
+      }
+    ],
+    "artifact_edit": [
+      {
+        "caseId": "edit-paragraph",
+        "passed": true,
+        "expectedTool": "edit_artifact",
+        "actualTools": [
+          "edit_artifact"
+        ],
+        "executionReached": true,
+        "readbackReached": true,
+        "responseChars": 283,
+        "finishReason": "stop",
+        "requests": 1
+      },
+      {
+        "caseId": "edit-checklist",
+        "passed": true,
+        "expectedTool": "edit_artifact",
+        "actualTools": [
+          "edit_artifact"
+        ],
+        "executionReached": true,
+        "readbackReached": true,
+        "responseChars": 289,
+        "finishReason": "stop",
+        "requests": 1
+      }
+    ]
+  },
+  "duplicateExecution": false,
+  "toolUse": {
+    "channel": "native",
+    "expectedTool": "list_tasks",
+    "actualTools": [
+      "list_tasks"
+    ],
+    "nativeToolCallsSeen": 1,
+    "toolCallId": "call_icazS2STxeCwtqbakUL8pxj2",
+    "executionReached": true,
+    "readbackReached": true
+  },
+  "canonicalRead": {
+    "channel": "native",
+    "expectedTool": "list_rfis",
+    "actualTools": [
+      "list_rfis"
+    ],
+    "toolCallId": "call_wOLcNTAwKhoW1SVraMfOCfna",
+    "executionReached": true,
+    "resultConsumed": null
+  },
+  "at": "2026-10-07T14:45:17.950Z"
+}

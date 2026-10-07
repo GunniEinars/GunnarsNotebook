@@ -1,0 +1,279 @@
+{
+  "provider": "openrouter",
+  "model": "openai/gpt-6-luna",
+  "requestedEffort": "medium",
+  "live": true,
+  "authPreflight": "OK",
+  "startedAt": "2026-10-07T13:49:34.808Z",
+  "runs": [
+    {
+      "run": 0,
+      "effort": "medium",
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "tool_use": {
+          "state": "failed",
+          "code": "tool_not_called",
+          "stage": "no_action"
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "canonical_read": {
+          "state": "failed",
+          "code": "tool_not_called",
+          "stage": "no_action"
+        },
+        "artifact_create": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "code": null,
+          "stage": null
+        }
+      },
+      "cases": {
+        "conversation": [
+          {
+            "caseId": "conversation-basic",
+            "passed": true,
+            "latencyMs": 1226,
+            "requests": 1
+          }
+        ],
+        "tool_use": [
+          {
+            "caseId": "tool-use-1",
+            "passed": false,
+            "code": "tool_not_called",
+            "latencyMs": 4107,
+            "requests": 1,
+            "stage": "no_action",
+            "expectedTool": "list_tasks",
+            "actualTools": [],
+            "executionReached": false,
+            "responseChars": 183,
+            "finishReason": "stop"
+          }
+        ],
+        "tool_result_followup": [
+          {
+            "caseId": "followup-create-1",
+            "passed": true,
+            "latencyMs": 2100,
+            "requests": 1
+          },
+          {
+            "caseId": "followup-edit-1",
+            "passed": true,
+            "latencyMs": 2127,
+            "requests": 1
+          }
+        ],
+        "canonical_read": [
+          {
+            "caseId": "read-tasks",
+            "passed": false,
+            "code": "tool_not_called",
+            "latencyMs": 4502,
+            "requests": 1,
+            "stage": "no_action",
+            "expectedTool": "list_tasks",
+            "actualTools": [],
+            "responseChars": 194,
+            "finishReason": "stop"
+          },
+          {
+            "caseId": "read-rfis",
+            "passed": false,
+            "code": "tool_not_called",
+            "latencyMs": 6416,
+            "requests": 1,
+            "stage": "no_action",
+            "expectedTool": "list_rfis",
+            "actualTools": [],
+            "responseChars": 225,
+            "finishReason": "stop"
+          }
+        ],
+        "artifact_create": [
+          {
+            "caseId": "create-plan",
+            "passed": true,
+            "latencyMs": 22897,
+            "requests": 1,
+            "structure": "normalized",
+            "repair": "not_needed",
+            "expectedTool": "create_artifact",
+            "actualTools": [
+              "create_artifact"
+            ],
+            "executionReached": true,
+            "readbackReached": true,
+            "responseChars": 5193,
+            "finishReason": "stop"
+          },
+          {
+            "caseId": "create-checklist",
+            "passed": true,
+            "latencyMs": 13303,
+            "requests": 1,
+            "structure": "normalized",
+            "repair": "not_needed",
+            "expectedTool": "create_artifact",
+            "actualTools": [
+              "create_artifact"
+            ],
+            "executionReached": true,
+            "readbackReached": true,
+            "responseChars": 828,
+            "finishReason": "stop"
+          }
+        ],
+        "artifact_edit": [
+          {
+            "caseId": "edit-paragraph",
+            "passed": true,
+            "latencyMs": 5062,
+            "requests": 1,
+            "structure": "canonical",
+            "repair": "not_needed",
+            "expectedTool": "edit_artifact",
+            "actualTools": [
+              "edit_artifact"
+            ],
+            "executionReached": true,
+            "readbackReached": true,
+            "responseChars": 378,
+            "finishReason": "stop"
+          },
+          {
+            "caseId": "edit-checklist",
+            "passed": true,
+            "latencyMs": 3048,
+            "requests": 1,
+            "structure": "canonical",
+            "repair": "not_needed",
+            "expectedTool": "edit_artifact",
+            "actualTools": [
+              "edit_artifact"
+            ],
+            "executionReached": true,
+            "readbackReached": true,
+            "responseChars": 280,
+            "finishReason": "stop"
+          }
+        ]
+      },
+      "verified": 4,
+      "failed": 2,
+      "reasoning": {
+        "requested": "medium",
+        "effective": "medium"
+      },
+      "calls": [
+        {
+          "latencyMs": 1226,
+          "inputTokens": 43,
+          "outputTokens": 5,
+          "reasoningEffort": "medium",
+          "ok": true
+        },
+        {
+          "latencyMs": 4107,
+          "inputTokens": 9289,
+          "outputTokens": 268,
+          "reasoningEffort": "medium",
+          "ok": true
+        },
+        {
+          "latencyMs": 4502,
+          "inputTokens": 9284,
+          "outputTokens": 328,
+          "reasoningEffort": "medium",
+          "ok": true
+        },
+        {
+          "latencyMs": 6416,
+          "inputTokens": 9278,
+          "outputTokens": 518,
+          "reasoningEffort": "medium",
+          "ok": true
+        },
+        {
+          "latencyMs": 22893,
+          "inputTokens": 9299,
+          "outputTokens": 2163,
+          "reasoningEffort": "medium",
+          "ok": true
+        },
+        {
+          "latencyMs": 13303,
+          "inputTokens": 9298,
+          "outputTokens": 382,
+          "reasoningEffort": "medium",
+          "ok": true
+        },
+        {
+          "latencyMs": 5060,
+          "inputTokens": 9423,
+          "outputTokens": 331,
+          "reasoningEffort": "medium",
+          "ok": true
+        },
+        {
+          "latencyMs": 3048,
+          "inputTokens": 9417,
+          "outputTokens": 215,
+          "reasoningEffort": "medium",
+          "ok": true
+        },
+        {
+          "latencyMs": 2100,
+          "inputTokens": 9314,
+          "outputTokens": 34,
+          "reasoningEffort": "medium",
+          "ok": true
+        },
+        {
+          "latencyMs": 2127,
+          "inputTokens": 9444,
+          "outputTokens": 67,
+          "reasoningEffort": "medium",
+          "ok": true
+        }
+      ]
+    }
+  ],
+  "usage": {
+    "totalCalls": 10,
+    "okCalls": 10,
+    "inputTokens": 84089,
+    "outputTokens": 4311,
+    "latenciesMs": [
+      1226,
+      2100,
+      2127,
+      3048,
+      4107,
+      4502,
+      5060,
+      6416,
+      13303,
+      22893
+    ],
+    "reasoningEfforts": [
+      "medium"
+    ],
+    "medianLatencyMs": 4502
+  }
+}

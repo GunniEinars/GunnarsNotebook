@@ -129,6 +129,20 @@ export const VERIFICATION_TARGETS = Object.freeze({
     standaloneHash: 'E32DBE89DC5905958CB657840699926920996CF2C75C6E1BA3584332C09CF701',
     installedHash: 'B158B85F6AFC87F1CFF16D757E0F881EBF82CED58D9C4BEFFB47D58FAA8B6FF5',
   }),
+  // v3.79.23 — the hybrid capability-runner release. Standalone and installer
+  // hashed from the fresh GNU release build (runtime commit bc6a46f); the
+  // installed hash measured by installing that installer into a disposable temp
+  // dir. Tauri's bundle-type marker is the ONLY byte difference: same size
+  // (27,379,842), exactly three bytes differ in `__TAURI_BUNDLE_TYPE_VAR_UNK`
+  // → `_NSS` at offset 19,413,253. Measured 2026-10-07 by
+  // `verify-installed-hash.mjs --version 3.79.23`.
+  '3.79.23': Object.freeze({
+    installerPath:
+      'src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.23_x64-setup.exe',
+    installerHash: '65FFAC3F7820364D35676C2022D419EA25A889FF5599BA46D8D64441F0D48ACC',
+    standaloneHash: '7D46E9188B98C48C6CB930006C88E2F94705B3DE553C70B7C6348C4FF13F2950',
+    installedHash: '50703B87FC6EC3CA106340D44C9E44A8A650558B4F88EFED727DDD938F286C28',
+  }),
 });
 
 export const KNOWN_VERIFICATION_VERSIONS = Object.freeze(Object.keys(VERIFICATION_TARGETS));

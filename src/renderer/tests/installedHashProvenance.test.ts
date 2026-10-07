@@ -180,7 +180,7 @@ describe('explicit verification target (no silent default)', () => {
   });
 
   it('documents exactly the three certified versions', () => {
-    expect([...KNOWN_VERIFICATION_VERSIONS].sort()).toEqual(['3.79.20', '3.79.21', '3.79.22']);
+    expect([...KNOWN_VERIFICATION_VERSIONS].sort()).toEqual(['3.79.20', '3.79.21', '3.79.22', '3.79.23']);
   });
 });
 
