@@ -113,6 +113,10 @@ describe.runIf(LIVE)(`narrow live budget proof — ${MODEL} read-rfis @ ${EFFORT
       derivedVisibleTokens: visibleTokens,
       finishReason: response.finishReason ?? null,
       responseChars: String(response.response ?? '').length,
+      // The SYNTHETIC probe reply, bounded. This proves what the model actually
+      // said; it is not user or document content and is never persisted to
+      // telemetry.
+      responseText: String(response.response ?? '').slice(0, 400),
       actions: calls.map((c) => c.name),
       effectiveBudgetDecisions: getReasoningBudgetDecisions().length,
       at: new Date().toISOString(),

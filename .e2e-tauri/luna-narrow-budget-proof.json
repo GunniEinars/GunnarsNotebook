@@ -1,0 +1,20 @@
+{
+  "provider": "openrouter",
+  "model": "openai/gpt-6-luna",
+  "requestedEffort": "medium",
+  "effectiveEffort": "medium",
+  "desiredVisibleBudget": 384,
+  "providerMaxTokens": 1408,
+  "wireReasoningEffort": "medium",
+  "actualReasoningTokens": 118,
+  "actualCompletionTokens": 147,
+  "derivedVisibleTokens": 29,
+  "finishReason": "stop",
+  "responseChars": 76,
+  "responseText": "```action\n{\"tool\":\"list_rfis\",\"args\":{\"projectId\":\"probe-project-7319\"}}\n```",
+  "actions": [
+    "list_rfis"
+  ],
+  "effectiveBudgetDecisions": 1,
+  "at": "2026-10-07T12:49:54.956Z"
+}
