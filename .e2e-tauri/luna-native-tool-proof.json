@@ -1,0 +1,29 @@
+{
+  "provider": "openrouter",
+  "model": "openai/gpt-6-luna",
+  "requestedEffort": "medium",
+  "effectiveEffort": "medium",
+  "routeCapability": "supported",
+  "nativeToolSchemaSent": true,
+  "toolChoice": "auto",
+  "wireReasoningEffort": "medium",
+  "wireTemperature": 0,
+  "nativeSentinelPresent": true,
+  "nativeCallsSeen": 1,
+  "rejectedNames": [],
+  "malformedArgs": 0,
+  "normalizedToolName": "list_rfis",
+  "normalizedArgs": {
+    "projectId": "probe-project-7319",
+    "status": "submitted"
+  },
+  "executionOk": true,
+  "continuationSent": true,
+  "followUpNativeSentinel": false,
+  "finalTextConsumedHiddenFact": true,
+  "noTextualDuplicate": true,
+  "finalTextChars": 8,
+  "firstVisibleText": "",
+  "finalText": "RFI-002.",
+  "at": "2026-10-07T13:29:36.817Z"
+}
