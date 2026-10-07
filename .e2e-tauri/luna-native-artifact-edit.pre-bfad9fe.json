@@ -1,0 +1,40 @@
+{
+  "kind": "artifact_edit",
+  "provider": "openrouter",
+  "model": "openai/gpt-6-luna",
+  "reasoning": {
+    "requested": "medium",
+    "effective": "medium"
+  },
+  "routeCapability": "supported",
+  "edit": {
+    "caseId": "edit-paragraph",
+    "passed": true,
+    "expectedTool": "edit_artifact",
+    "actualTools": [
+      "edit_artifact"
+    ],
+    "toolChannel": "textual",
+    "artifactChannel": "textual",
+    "routeCapability": "supported",
+    "nativeSchemasSent": 9,
+    "executionReached": true,
+    "readbackReached": true,
+    "structure": "normalized",
+    "repair": "not_needed",
+    "responseChars": 283,
+    "requests": 2
+  },
+  "editState": "verified",
+  "editCode": null,
+  "followup": {
+    "caseId": "followup-edit-1",
+    "passed": true,
+    "toolChannel": "textual",
+    "routeCapability": "supported",
+    "toolResultConsumed": true,
+    "requests": 1
+  },
+  "followupState": "verified",
+  "at": "2026-10-07T18:25:44.784Z"
+}

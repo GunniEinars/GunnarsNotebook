@@ -132,21 +132,22 @@ export const VERIFICATION_TARGETS = Object.freeze({
   // v3.79.23 — the native artifact/document tool-path release. Standalone and
   // installer hashed from the fresh GNU release build; the installed hash measured
   // by installing that installer into a disposable temp dir. Tauri's bundle-type
-  // marker is the ONLY byte difference: same size (27,381,378), exactly three
-  // bytes differ in `__TAURI_BUNDLE_TYPE_VAR_UNK` → `_NSS` at offset 19,414,765.
+  // marker is the ONLY byte difference: same size (27,383,426), exactly three
+  // bytes differ in `__TAURI_BUNDLE_TYPE_VAR_UNK` → `_NSS` at offset 19,416,901.
   // Measured 2026-10-07 by `verify-installed-hash.mjs --version 3.79.23`.
   //
-  // Re-pinned for the native-continuation runner fix (runtime commit 34fbffb:
-  // the capability runner now captures a provider-native tool call returned on a
-  // streamed continuation leg). The renderer assets are embedded in the binary,
-  // so the fix changes the executable. Supersedes the earlier v3.79.23 candidates
-  // (bc6a46f, 9b4d0a9 and e74c35f).
+  // Re-pinned for the WRITE-CHANNEL clarification (runtime commit bfad9fe:
+  // `surface_cloud.md` no longer tells a native-capable route to prefer a textual
+  // write; the textual protocol lives only in the textual-only dispatch block and
+  // the document/capability instructions are route-aware). The renderer assets are
+  // embedded in the binary, so the fix changes the executable. Supersedes the
+  // earlier v3.79.23 candidates (bc6a46f, 9b4d0a9, e74c35f and 34fbffb).
   '3.79.23': Object.freeze({
     installerPath:
       'src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.23_x64-setup.exe',
-    installerHash: 'A406EDB325B4085ED86E7FF0B66FD44A0673478A28C4E4288F195BA3D0339F94',
-    standaloneHash: '6EE275B710467D73EF46FF7858BA8B48DFBBE73BFD3470194DAEBAF50D053841',
-    installedHash: '2984B83F833B855117DE3990A0DDCDCDFA563FFA13FF9A7F9729D998A231D980',
+    installerHash: '8BCC4667D71ADBA492C5CD4C04F96DEFB2DB3B541B24923279E079D9BD6E4604',
+    standaloneHash: 'CAA32EB442822208EC37110547DB512012EBAD8396A23A2927DD4474E9F64128',
+    installedHash: '4DE2B800F711D6BD9B2FC649830711F08BF911A45497B450261C1385ABF3B77E',
   }),
 });
 
