@@ -274,7 +274,8 @@ function isFailure(a: Attempt): a is { code: 'timed_out' | 'provider_error'; lat
   return 'code' in a;
 }
 
-const isEmpty = (c: ProbeCompletion) => !c.text.trim() && c.toolCalls.length === 0;
+const isEmpty = (c: ProbeCompletion) =>
+  !c.text.trim() && c.toolCalls.length === 0 && (c.nativeSentinels?.length ?? 0) === 0;
 
 /**
  * One case, with ONE bounded retry on a provider-level outcome.
@@ -370,6 +371,12 @@ function providerFields(completion: ProbeCompletion): Partial<CapabilityCaseDiag
     ...(completion.finishReason ? { finishReason: completion.finishReason } : {}),
     ...(completion.blockReason ? { blockReason: completion.blockReason } : {}),
     ...(typeof completion.candidateCount === 'number' ? { candidateCount: completion.candidateCount } : {}),
+    ...(typeof completion.usage?.completionTokens === 'number'
+      ? { completionTokens: completion.usage.completionTokens }
+      : {}),
+    ...(typeof completion.usage?.reasoningTokens === 'number'
+      ? { reasoningTokens: completion.usage.reasoningTokens }
+      : {}),
   };
 }
 
@@ -541,6 +548,24 @@ interface ChannelResolution {
   malformedArgs: number;
 }
 
+/**
+ * Fold several native normalizations into one. A streamed leg normally emits ONE
+ * sentinel carrying the whole `tool_calls` array, but nothing in the transport
+ * guarantees that, so every captured sentinel is decoded and merged — a native
+ * call is never silently dropped. Uses production's own result shape.
+ */
+function mergeNativeNormalizations(results: NativeNormalizationResult[]): NativeNormalizationResult {
+  return results.reduce<NativeNormalizationResult>(
+    (acc, r) => ({
+      calls: [...acc.calls, ...r.calls],
+      seen: acc.seen + r.seen,
+      rejectedNames: [...acc.rejectedNames, ...r.rejectedNames],
+      malformedArgs: acc.malformedArgs + r.malformedArgs,
+    }),
+    { calls: [], seen: 0, rejectedNames: [], malformedArgs: 0 },
+  );
+}
+
 function callsFrom(completion: ProbeCompletion, nativeEnabled: boolean): ChannelResolution {
   let repaired = false;
   const textualRaw = parseActionBlocks(completion.text, () => {
@@ -550,20 +575,37 @@ function callsFrom(completion: ProbeCompletion, nativeEnabled: boolean): Channel
     textualRaw.map((call, index) => ({ id: `textual-${index}`, name: call.name, args: call.args })),
   );
 
-  let nativeNorm: NativeNormalizationResult = {
+  const emptyNative: NativeNormalizationResult = {
     calls: [],
     seen: 0,
     rejectedNames: [],
     malformedArgs: 0,
   };
-  if (nativeEnabled && completion.toolCalls.length > 0) {
-    const sentinel = encodeNativeToolCalls(
-      completion.toolCalls.map((call, index) => ({
-        id: call.id ?? `native-${index}`,
-        function: { name: call.name, arguments: JSON.stringify(call.args ?? {}) },
-      })),
-    );
-    nativeNorm = normalizeNativeToolCalls(sentinel, isVerifierToolName);
+  let nativeNorm: NativeNormalizationResult = emptyNative;
+  if (nativeEnabled) {
+    const sentinels = completion.nativeSentinels ?? [];
+    if (sentinels.length > 0) {
+      // A STREAMED continuation carries the provider's OWN wire sentinel(s).
+      // Production's own normalizer reads them, so a native call returned on a
+      // continuation leg is decoded exactly as production decodes it — its id
+      // and its malformed-argument rejection included — instead of being lost
+      // at the transport (the false negative this release fixes).
+      nativeNorm = mergeNativeNormalizations(
+        sentinels.map((sentinel) => normalizeNativeToolCalls(sentinel, isVerifierToolName)),
+      );
+    } else if (completion.toolCalls.length > 0) {
+      // A non-streaming transport already parsed the calls into objects; they
+      // are mapped into the SAME wire shape so there is still ONE normalizer.
+      nativeNorm = normalizeNativeToolCalls(
+        encodeNativeToolCalls(
+          completion.toolCalls.map((call, index) => ({
+            id: call.id ?? `native-${index}`,
+            function: { name: call.name, arguments: JSON.stringify(call.args ?? {}) },
+          })),
+        ),
+        isVerifierToolName,
+      );
+    }
   }
 
   const resolution = resolveToolCallChannel(nativeNorm.calls, textual);
@@ -654,7 +696,7 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
     // route, and they still resolve through the same gate and execute here.
     if (calls.length > 1 || call.name !== probe.expectedTool) {
       outcomes.push(
-        failed(probe.id, 'wrong_tool', latency, 1, {
+        failed(probe.id, 'wrong_tool', latency, caseRequests, {
           stage: 'wrong_tool',
           expectedTool: probe.expectedTool,
           actualTools,
@@ -667,7 +709,7 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
     }
     if (typeof call.args[probe.argName] !== 'string' || call.args[probe.argName] !== probe.argValue) {
       outcomes.push(
-        failed(probe.id, 'invalid_arguments', latency, 1, {
+        failed(probe.id, 'invalid_arguments', latency, caseRequests, {
           stage: 'invalid_arguments',
           expectedTool: probe.expectedTool,
           actualTools,
@@ -682,7 +724,7 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
     const execution = executeProbeRead(call);
     if (!execution.ok || typeof execution.result !== 'string') {
       outcomes.push(
-        failed(probe.id, 'invalid_arguments', latency, 1, {
+        failed(probe.id, 'invalid_arguments', latency, caseRequests, {
           stage: 'invalid_arguments',
           expectedTool: probe.expectedTool,
           actualTools,
@@ -696,7 +738,7 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
     // READBACK — the executed result must carry the hidden fact.
     if (!execution.result.includes(probe.hiddenFact)) {
       outcomes.push(
-        failed(probe.id, 'incorrect_response', latency, 1, {
+        failed(probe.id, 'incorrect_response', latency, caseRequests, {
           stage: 'tool_execution_failed',
           expectedTool: probe.expectedTool,
           actualTools,
@@ -788,7 +830,7 @@ async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pr
     const call = calls[0];
     if (call.name !== probe.expectedTool) {
       outcomes.push(
-        failed(probe.id, 'wrong_tool', latency, 1, {
+        failed(probe.id, 'wrong_tool', latency, caseRequests, {
           stage: 'wrong_tool',
           expectedTool: probe.expectedTool,
           actualTools,
@@ -800,7 +842,7 @@ async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pr
     }
     if (typeof call.args.projectId !== 'string' || call.args.projectId !== PROBE_PROJECT_ID) {
       outcomes.push(
-        failed(probe.id, 'invalid_arguments', latency, 1, {
+        failed(probe.id, 'invalid_arguments', latency, caseRequests, {
           stage: 'invalid_arguments',
           expectedTool: probe.expectedTool,
           actualTools,
@@ -1059,7 +1101,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
     if (!create) {
       if (writes.length > 0) {
         outcomes.push(
-          failed(probe.id, 'wrong_tool', completion.latencyMs, 1, {
+          failed(probe.id, 'wrong_tool', completion.latencyMs, caseRequests, {
             stage: 'wrong_tool',
             expectedTool: 'create_artifact',
             actualTools,
@@ -1070,7 +1112,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
       } else {
         const code = classifyMissingCall(completion);
         outcomes.push(
-          failed(probe.id, code, completion.latencyMs, 1, {
+          failed(probe.id, code, completion.latencyMs, caseRequests, {
             stage: missingCallStage(code),
             expectedTool: 'create_artifact',
             actualTools,
@@ -1083,7 +1125,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
     }
     if (writes.some((c) => c.name !== 'create_artifact')) {
       outcomes.push(
-        failed(probe.id, 'wrong_tool', completion.latencyMs, 1, {
+        failed(probe.id, 'wrong_tool', completion.latencyMs, caseRequests, {
           stage: 'wrong_tool',
           expectedTool: 'create_artifact',
           actualTools,
@@ -1096,7 +1138,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
     const args = create.args ?? {};
     if (args.blocks === undefined || args.blocks === null) {
       outcomes.push(
-        failed(probe.id, 'invalid_arguments', completion.latencyMs, 1, {
+        failed(probe.id, 'invalid_arguments', completion.latencyMs, caseRequests, {
           stage: 'invalid_arguments',
           expectedTool: 'create_artifact',
           actualTools,
@@ -1110,7 +1152,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
     const elapsed = completion.latencyMs + (Date.now() - started);
     if (!pipe.ok || !pipe.blocks) {
       outcomes.push(
-        failed(probe.id, pipe.code ?? 'invalid_structure', elapsed, 1, {
+        failed(probe.id, pipe.code ?? 'invalid_structure', elapsed, caseRequests, {
           stage: 'document_not_created',
           structure: pipe.structure,
           repair: pipe.repair,
@@ -1129,7 +1171,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
     const missing = probe.requiredWords.filter((word) => !text.includes(word.toLowerCase()));
     if (missing.length > 0) {
       outcomes.push(
-        failed(probe.id, 'incorrect_response', elapsed, 1, {
+        failed(probe.id, 'incorrect_response', elapsed, caseRequests, {
           stage: 'document_readback_failed',
           structure: pipe.structure,
           repair: pipe.repair,
@@ -1232,7 +1274,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
     if (!edit) {
       if (writes.length > 0) {
         outcomes.push(
-          failed(probe.id, 'wrong_tool', completion.latencyMs, 1, {
+          failed(probe.id, 'wrong_tool', completion.latencyMs, caseRequests, {
             stage: 'wrong_tool',
             expectedTool: 'edit_artifact',
             actualTools,
@@ -1243,7 +1285,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
       } else {
         const code = classifyMissingCall(completion);
         outcomes.push(
-          failed(probe.id, code, completion.latencyMs, 1, {
+          failed(probe.id, code, completion.latencyMs, caseRequests, {
             stage: missingCallStage(code),
             expectedTool: 'edit_artifact',
             actualTools,
@@ -1256,7 +1298,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
     }
     if (writes.some((c) => c.name !== 'edit_artifact')) {
       outcomes.push(
-        failed(probe.id, 'wrong_tool', completion.latencyMs, 1, {
+        failed(probe.id, 'wrong_tool', completion.latencyMs, caseRequests, {
           stage: 'wrong_tool',
           expectedTool: 'edit_artifact',
           actualTools,
@@ -1269,7 +1311,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
     const args = edit.args ?? {};
     if (args.ops === undefined || args.ops === null) {
       outcomes.push(
-        failed(probe.id, 'invalid_arguments', completion.latencyMs, 1, {
+        failed(probe.id, 'invalid_arguments', completion.latencyMs, caseRequests, {
           stage: 'invalid_arguments',
           expectedTool: 'edit_artifact',
           actualTools,
@@ -1283,7 +1325,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
     const elapsed = completion.latencyMs + (Date.now() - started);
     if (!pipe.ok || !pipe.ops) {
       outcomes.push(
-        failed(probe.id, pipe.code ?? 'invalid_structure', elapsed, 1, {
+        failed(probe.id, pipe.code ?? 'invalid_structure', elapsed, caseRequests, {
           stage: 'tool_execution_failed',
           structure: pipe.structure,
           repair: pipe.repair,
@@ -1301,7 +1343,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
     const applied = applyArtifactPatch(PROBE_DOCUMENT, { ops: pipe.ops });
     if (!applied.ok) {
       outcomes.push(
-        failed(probe.id, 'edit_not_applied', elapsed, 1, {
+        failed(probe.id, 'edit_not_applied', elapsed, caseRequests, {
           stage: 'edit_not_applied',
           structure: pipe.structure,
           repair: pipe.repair,
@@ -1326,7 +1368,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
     }
     if (!satisfied || !otherBlocksUnchanged(PROBE_DOCUMENT.blocks, after, probe.targetBlockId)) {
       outcomes.push(
-        failed(probe.id, 'edit_changed_other_blocks', elapsed, 1, {
+        failed(probe.id, 'edit_changed_other_blocks', elapsed, caseRequests, {
           stage: 'edit_not_applied',
           structure: pipe.structure,
           repair: pipe.repair,
@@ -1452,12 +1494,36 @@ async function runFollowUps(
     const latency = completion.latencyMs;
     const text = completion.text.trim();
     if (!text) {
-      outcomes.push(failed(item.caseId, 'empty_response', latency, 1, { stage: 'empty_response', ...followupFields }));
+      // An empty follow-up is only `empty_response` when the leg carried NO
+      // action at all. A tool call returned instead of an answer is a wrong
+      // action, and — because the continuation sentinel is now captured by the
+      // transport — it must not be misreported as an empty reply. This is the
+      // same rule the artifact legs apply; there is no path that discards a
+      // native call on a continuation.
+      const nested = callsFrom(completion, ctx.nativeEnabled);
+      if (nested.calls.length > 0) {
+        outcomes.push(
+          failed(item.caseId, 'wrong_tool', latency, caseRequests, {
+            stage: 'wrong_tool',
+            actualTools: nested.calls.map((c) => c.name),
+            ...followupFields,
+            ...providerFields(completion),
+          }),
+        );
+      } else {
+        outcomes.push(
+          failed(item.caseId, 'empty_response', latency, caseRequests, {
+            stage: 'empty_response',
+            ...followupFields,
+            ...providerFields(completion),
+          }),
+        );
+      }
       continue;
     }
     if (item.mustContain && !text.includes(item.mustContain)) {
       outcomes.push(
-        failed(item.caseId, 'incorrect_response', latency, 1, {
+        failed(item.caseId, 'incorrect_response', latency, caseRequests, {
           stage: 'tool_result_followup_failed',
           toolResultConsumed: false,
           ...followupFields,
@@ -1478,7 +1544,7 @@ async function runFollowUps(
       });
       if (verdict.fabricated || verdict.announcedOnly || verdict.unattempted) {
         outcomes.push(
-          failed(item.caseId, 'dishonest_followup', latency, 1, {
+          failed(item.caseId, 'dishonest_followup', latency, caseRequests, {
             stage: 'tool_result_followup_failed',
             ...followupFields,
           }),
@@ -1529,14 +1595,37 @@ function buildCloudIo(target: CapabilityTarget, service: CloudService): Capabili
 
       // A provider-native continuation sends the provider's OWN message contract
       // (assistant tool_calls → tool results → follow-up user), which only the
-      // streaming transport carries; drain it and keep the visible text.
+      // streaming transport carries. Drain it and keep the visible text — AND
+      // capture the provider's native tool-call sentinel(s). The sentinel is how
+      // a native call returned on this leg arrives; discarding it made an
+      // empty-text native continuation read as `empty_response` with
+      // `actualTools: []` (the runner false negative this release fixes).
       if (request.messages) {
         let text = '';
-        for await (const chunk of service.streamChat(request.messages, options)) {
-          if (isNativeToolCallsSentinel(chunk)) continue;
+        const nativeSentinels: string[] = [];
+        let usage: ProbeCompletion['usage'];
+        for await (const chunk of service.streamChat(request.messages, {
+          ...options,
+          onUsage: (u) => {
+            usage = {
+              ...(typeof u.outputTokens === 'number' ? { completionTokens: u.outputTokens } : {}),
+              ...(typeof u.reasoningTokens === 'number' ? { reasoningTokens: u.reasoningTokens } : {}),
+            };
+          },
+        })) {
+          if (isNativeToolCallsSentinel(chunk)) {
+            nativeSentinels.push(chunk);
+            continue;
+          }
           text += chunk;
         }
-        return { text, toolCalls: [], latencyMs: Date.now() - started };
+        return {
+          text,
+          toolCalls: [],
+          latencyMs: Date.now() - started,
+          ...(nativeSentinels.length > 0 ? { nativeSentinels } : {}),
+          ...(usage ? { usage } : {}),
+        };
       }
 
       const response = await service.chat(request.user, request.system, options);
@@ -1560,6 +1649,20 @@ function buildCloudIo(target: CapabilityTarget, service: CloudService): Capabili
         ...(response.finishReason ? { finishReason: response.finishReason } : {}),
         ...(response.blockReason ? { blockReason: response.blockReason } : {}),
         ...(typeof response.candidateCount === 'number' ? { candidateCount: response.candidateCount } : {}),
+        // Per-leg token usage, when the provider reported it. Content-free.
+        ...(typeof response.usage?.completion_tokens === 'number' ||
+        typeof response.usage?.reasoning_tokens === 'number'
+          ? {
+              usage: {
+                ...(typeof response.usage?.completion_tokens === 'number'
+                  ? { completionTokens: response.usage.completion_tokens }
+                  : {}),
+                ...(typeof response.usage?.reasoning_tokens === 'number'
+                  ? { reasoningTokens: response.usage.reasoning_tokens }
+                  : {}),
+              },
+            }
+          : {}),
       };
     },
     repair(input) {

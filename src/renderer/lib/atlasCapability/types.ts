@@ -195,6 +195,14 @@ export interface CapabilityCaseDiagnostic {
   actualTools?: string[];
   /** Length in characters of the model's reply text — never the text itself. */
   responseChars?: number;
+  /**
+   * Provider-reported completion tokens for the leg that produced this case,
+   * when the transport surfaced them (3.79.23). Diagnostic only — never a prompt
+   * or a reply body.
+   */
+  completionTokens?: number;
+  /** Provider-reported reasoning tokens inside `completionTokens`, when surfaced. */
+  reasoningTokens?: number;
   /** The exact `RepairCode` the ONE bounded structural repair returned, if it ran. */
   repairCode?: RepairCode;
   /** Did the probe EXECUTE the parsed action against its synthetic world? */

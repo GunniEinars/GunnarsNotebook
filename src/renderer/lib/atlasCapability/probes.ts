@@ -142,8 +142,21 @@ export interface ProbeNativeToolCall {
 
 export interface ProbeCompletion {
   text: string;
-  /** Native tool calls, when the transport's protocol is `native`. */
+  /** Native tool calls, when the non-streaming transport surfaces them structured. */
   toolCalls: ProbeNativeToolCall[];
+  /**
+   * The RAW provider-native tool-call sentinel(s) captured from a STREAMED
+   * continuation leg (3.79.23 continuation-capture fix). A continuation leg can
+   * only be sent through `streamChat` (the path that surfaces the provider's own
+   * `__NATIVE_TOOL_CALLS__` token), so a native call returned on it arrives as
+   * wire text, never as structured `toolCalls`. Production's own
+   * `normalizeNativeToolCalls` consumes this text directly — malformed-argument
+   * rejection included — so no second native parser exists. Absent on the
+   * non-streaming transport, which surfaces structured `toolCalls` instead.
+   */
+  nativeSentinels?: string[];
+  /** Provider-reported usage from a streamed leg, when the transport surfaced it. */
+  usage?: { completionTokens?: number; reasoningTokens?: number };
   latencyMs: number;
   /**
    * Bounded, CONTENT-FREE provider diagnostics (3.79.22 observability): the
