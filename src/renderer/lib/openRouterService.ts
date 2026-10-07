@@ -22,15 +22,21 @@ import { isUsableCredential } from './credentialState';
 import { MODELS } from './models';
 import { resolveReasoningForRequest } from './atlasReasoning/policy';
 import type { ReasoningRequestSignals } from './atlasReasoning/bands';
+import { completionBudgetForRequest } from './atlasReasoning/budget';
 import { applyTaskProfile, type TaskProfile } from './atlasRuntime/taskProfile';
 import { attachImagesToLastUser } from './openAiStyleCore';
 
 /**
- * Ask the ONE Atlas reasoning policy what effort this route should carry, and
- * put it on the body. The policy owns capability, the ceiling and the task
- * class; this transport only maps the returned provider effort to OpenRouter's
- * `reasoning: { effort }` field. `null` means "send nothing" — a model the
- * policy cannot classify, or a task for which no effort is warranted.
+ * Ask the ONE Atlas reasoning policy what effort this route should carry, put it
+ * on the body, then give the body its reasoning-aware TOTAL completion budget.
+ *
+ * The policy owns capability, the ceiling and the task class; `budget.ts` owns
+ * the arithmetic that reasoning tokens share the completion allowance on this
+ * route. This transport only maps the result to OpenRouter's own fields —
+ * `reasoning: { effort }` and `max_tokens`. The body's existing `max_tokens` is
+ * the desired VISIBLE budget; `completionBudgetForRequest` returns the provider
+ * total (`visible + reserve`, clamped to the model maximum). `null` effort means
+ * "send nothing" and contributes no reserve.
  */
 async function applyReasoning(
   requestBody: Record<string, unknown>,
@@ -47,7 +53,24 @@ async function applyReasoning(
     },
   });
   if (resolution.effort) requestBody.reasoning = { effort: resolution.effort };
+  applyCompletionBudget(requestBody, model, resolution.effort);
   return resolution.effort;
+}
+
+/**
+ * Grow the body's `max_tokens` from the desired VISIBLE budget to the provider
+ * TOTAL. Only when a bound is actually sent — with no `max_tokens` the provider
+ * applies its own maximum and reasoning cannot truncate the visible answer.
+ */
+function applyCompletionBudget(
+  requestBody: Record<string, unknown>,
+  model: string,
+  effort: string | null,
+): void {
+  const visible = typeof requestBody.max_tokens === 'number' ? requestBody.max_tokens : null;
+  if (visible === null) return;
+  const budget = completionBudgetForRequest({ provider: 'openrouter', model, effort, visibleBudget: visible });
+  if (budget.effectiveBudget !== visible) requestBody.max_tokens = budget.effectiveBudget;
 }
 
 export interface OpenRouterResponse {
@@ -60,7 +83,15 @@ export interface OpenRouterResponse {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
+    /**
+     * Reasoning tokens counted INSIDE `completion_tokens` (OpenRouter
+     * `completion_tokens_details.reasoning_tokens`), lifted to the generic field.
+     * `undefined` = the provider stated no split — never zero.
+     */
+    reasoning_tokens?: number;
   };
+  /** The provider's own finish reason (`stop`, `length`, `tool_calls`, …). */
+  finishReason?: string;
 }
 
 export interface ChatOptions {
@@ -252,12 +283,22 @@ class OpenRouterService {
       // Parse tool_calls for parity with local model action blocks
       const toolCalls = this.parseToolCalls(message?.tool_calls);
 
+      // Normalise the generic usage shape ONCE here: reasoning tokens the
+      // provider counted inside `completion_tokens` are lifted to the generic
+      // `reasoning_tokens` field. Generic, not OpenRouter-specific — any caller
+      // that reads usage sees the split without knowing this provider.
+      const usage = this.normalizeUsage(data.usage);
+
       return {
         response: content,
         model: data.model || model,
         reasoningEffort,
         toolCalls,
-        usage: data.usage,
+        ...(usage ? { usage } : {}),
+        // Retained so a caller can tell a normal stop from a max-output or
+        // in-stream failure without re-parsing. `length` is the truncation the
+        // reasoning budget exists to prevent.
+        ...(choice?.finish_reason ? { finishReason: String(choice.finish_reason) } : {}),
       };
     } catch (error) {
       console.error('[OpenRouterService] Error:', error);
@@ -266,10 +307,26 @@ class OpenRouterService {
   }
 
   /**
+   * Normalise the provider's raw usage into the generic shape: lift the nested
+   * `completion_tokens_details.reasoning_tokens` to the top-level generic field.
+   * `undefined` is preserved when the provider states no split.
+   */
+  private normalizeUsage(raw: any): OpenRouterResponse['usage'] | undefined {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const detailReasoning = raw?.completion_tokens_details?.reasoning_tokens;
+    const reasoning = Number(detailReasoning);
+    return {
+      prompt_tokens: Number(raw.prompt_tokens) || 0,
+      completion_tokens: Number(raw.completion_tokens) || 0,
+      total_tokens: Number(raw.total_tokens) || 0,
+      ...(detailReasoning != null && Number.isFinite(reasoning) ? { reasoning_tokens: reasoning } : {}),
+    };
+  }
+
+  /**
    * Parse OpenAI-style tool_calls into our ToolCall format
    */
-  private parseToolCalls(toolCalls: any[]): ToolCall[] | undefined {
-    if (!toolCalls || !Array.isArray(toolCalls) || toolCalls.length === 0) {
+  private parseToolCalls(toolCalls: any[]): ToolCall[] | undefined {    if (!toolCalls || !Array.isArray(toolCalls) || toolCalls.length === 0) {
       return undefined;
     }
 
@@ -417,9 +474,13 @@ class OpenRouterService {
           // array, so anything gated on a delta would skip the one frame that
           // has the numbers.
           if (json.usage && options?.onUsage) {
+            const detailReasoning = json.usage.completion_tokens_details?.reasoning_tokens;
             options.onUsage({
               inputTokens: Number(json.usage.prompt_tokens) || 0,
               outputTokens: Number(json.usage.completion_tokens) || 0,
+              ...(detailReasoning != null && Number.isFinite(Number(detailReasoning))
+                ? { reasoningTokens: Number(detailReasoning) }
+                : {}),
             });
           }
           const delta = json.choices?.[0]?.delta;

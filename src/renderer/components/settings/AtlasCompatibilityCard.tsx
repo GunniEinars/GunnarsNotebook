@@ -67,6 +67,26 @@ const ORDER: CapabilityDimension[] = [
   'artifact_edit',
 ];
 
+/**
+ * Qualification test seam (3.79.23): an OPTIONAL fixed reasoning effort for the
+ * next capability run. Read-only here — the card never writes it, and normal use
+ * never sets it. A live qualification arm (`.e2e-tauri/capability-verification.mjs`)
+ * seeds this key in the isolated profile so the run pins one level and can prove
+ * `requested = effective`, without adding a user-facing control that would pin
+ * reasoning for ordinary verification.
+ */
+export const CAPABILITY_FIXED_REASONING_KEY = 'gn.capability.fixedReasoning';
+
+/** The pinned effort for the next run, or `null`. Never throws (no profile). */
+export function readCapabilityFixedReasoning(): string | null {
+  try {
+    const v = typeof localStorage !== 'undefined' ? localStorage.getItem(CAPABILITY_FIXED_REASONING_KEY) : null;
+    return v && v.trim() ? v.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 interface StateView {
   Icon: typeof CheckCircle2;
   className: string;
@@ -169,6 +189,9 @@ export function AtlasCompatibilityCard(props: AtlasCompatibilityCardProps) {
       const record = await runCapabilityVerification({
         target,
         service,
+        // An optional fixed effort, seeded only by a live qualification arm —
+        // every ordinary run sends no pin and lets the ONE policy decide.
+        ...(readCapabilityFixedReasoning() ? { reasoning: { effort: readCapabilityFixedReasoning() as string } } : {}),
         onProgress: (event) => {
           if (mounted.current) setProgress(event);
         },

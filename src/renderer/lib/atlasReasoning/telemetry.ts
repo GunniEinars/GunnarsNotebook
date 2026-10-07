@@ -70,4 +70,74 @@ export function getReasoningDecisions(): readonly ReasoningDecision[] {
 export function __resetReasoningDecisions(): void {
   ring.length = 0;
   logged.clear();
+  budgetRing.length = 0;
+  budgetLogged.clear();
+}
+
+/**
+ * One reasoning-BUDGET decision (3.79.23). The policy record above answers
+ * "which effort"; this answers "how much completion allowance did that effort
+ * need, and was it clamped". Content-free: counts, enums and booleans only.
+ */
+export interface ReasoningBudgetDecision {
+  provider: string;
+  model: string;
+  semantics: string;
+  effort: string | null;
+  /** The desired VISIBLE output budget, unchanged by the reserve. */
+  visibleBudget: number;
+  requestedReserve: number;
+  effectiveReserve: number;
+  effectiveBudget: number;
+  modelMaxOutput: number | null;
+  clamped: boolean;
+  clampReason: string | null;
+  insufficientVisibleCapacity: boolean;
+  at: number;
+}
+
+/** How many budget decisions are retained. Oldest are dropped first. */
+export const MAX_REASONING_BUDGETS = 200;
+
+const budgetRing: ReasoningBudgetDecision[] = [];
+const budgetLogged = new Set<string>();
+
+/** Record one budget decision. Never throws. */
+export function recordReasoningBudget(decision: ReasoningBudgetDecision): void {
+  try {
+    budgetRing.push(decision);
+    if (budgetRing.length > MAX_REASONING_BUDGETS) {
+      budgetRing.splice(0, budgetRing.length - MAX_REASONING_BUDGETS);
+    }
+    const key = [decision.provider, decision.model, decision.semantics, decision.clamped ? 'clamped' : 'ok'].join('|');
+    if (!budgetLogged.has(key)) {
+      budgetLogged.add(key);
+      void import('../../store/useLogStore')
+        .then(({ appLog }) =>
+          appLog(
+            '[AtlasReasoning]',
+            `${decision.provider}/${decision.model} budget semantics=${decision.semantics} ` +
+              `effort=${decision.effort ?? '—'} visible=${decision.visibleBudget} ` +
+              `reserve=${decision.effectiveReserve}/${decision.requestedReserve} total=${decision.effectiveBudget}` +
+              `${decision.clamped ? ` CLAMPED(${decision.clampReason})` : ''}` +
+              `${decision.insufficientVisibleCapacity ? ' INSUFFICIENT_VISIBLE_CAPACITY' : ''}`,
+          ),
+        )
+        .catch(() => {
+          // A missing log store is not a budget failure.
+        });
+    }
+  } catch {
+    // Never let diagnostics break a request.
+  }
+}
+
+export function getReasoningBudgetDecisions(): readonly ReasoningBudgetDecision[] {
+  return budgetRing;
+}
+
+/** Test seam — clear the budget ring. */
+export function __resetReasoningBudgetDecisions(): void {
+  budgetRing.length = 0;
+  budgetLogged.clear();
 }

@@ -50,6 +50,7 @@
  * Run: node .e2e-tauri/capability-verification.mjs
  *      node .e2e-tauri/capability-verification.mjs --live
  *      node .e2e-tauri/capability-verification.mjs --live --arm gemini-direct
+ *      node .e2e-tauri/capability-verification.mjs --live --arm or-luna --reasoning medium
  * Exit code 0 = every harness assertion held AND every requested live arm was
  * certified.
  */
@@ -463,16 +464,48 @@ async function partB() {
  * The arms the brief asks for. `null` = leave the copy as configured.
  * Each arm boots ITS OWN isolated copy of the real database: the run's record
  * lands in a disposable app_state and no key ever leaves the webview.
+ *
+ * An arm MAY pin a FIXED reasoning effort (`reasoning: { effort }`). The runner
+ * then sends that level for every probe and the record proves
+ * `requested = effective`, so model qualification measures the MODEL at one
+ * level rather than letting Auto bounce between them. `--reasoning <effort>`
+ * applies a fixed effort to every arm that does not declare its own.
+ *
+ * The current v3.79.23 Luna arm is `openai/gpt-6-luna`; `openai/gpt-5.6-luna`
+ * is the model the AppWorkspace review recorded as writing no action blocks and
+ * is deliberately NOT the current arm.
  */
 const ARMS = {
   configured: null,
   'or-flash-lite': { provider: 'openrouter', model: 'google/gemini-3.1-flash-lite' },
   'or-3.5-flash': { provider: 'openrouter', model: 'google/gemini-3.5-flash' },
   'or-glm': { provider: 'openrouter', model: 'z-ai/glm-5.3-flash' },
-  'or-luna': { provider: 'openrouter', model: 'openai/gpt-5.6-luna' },
+  'or-luna': { provider: 'openrouter', model: 'openai/gpt-6-luna' },
+  'or-luna-medium': { provider: 'openrouter', model: 'openai/gpt-6-luna', reasoning: { effort: 'medium' } },
   deepseek: { provider: 'deepseek', model: 'deepseek-flash' },
   'gemini-direct': { provider: 'gemini', model: 'gemini-3.1-flash-lite' },
 };
+
+/** The renderer's fixed-reasoning test seam (see AtlasCompatibilityCard.tsx). */
+const CAPABILITY_FIXED_REASONING_KEY = 'gn.capability.fixedReasoning';
+
+/** The `--reasoning <effort>` CLI flag, or null. */
+function cliReasoningEffort() {
+  for (let i = 0; i < process.argv.length; i++) {
+    if (process.argv[i] === '--reasoning' && process.argv[i + 1]) {
+      const v = String(process.argv[i + 1]).trim();
+      // Only a plausible effort word — never free text into the profile.
+      if (/^[a-z][a-z-]{1,19}$/i.test(v)) return v;
+    }
+  }
+  return null;
+}
+
+/** The fixed effort an arm requests: its own, else the CLI flag, else null. */
+function armReasoningEffort(arm, cli) {
+  const own = arm?.reasoning?.effort;
+  return own ? String(own) : cli ?? null;
+}
 
 function patchCopyForArm(dbPath, arm) {
   if (!arm) return;
@@ -550,6 +583,8 @@ async function partC() {
     if (process.argv[i] === '--arm' && process.argv[i + 1]) requested.push(process.argv[i + 1]);
   }
   const armNames = requested.length > 0 ? requested : ['configured'];
+  const cliReasoning = cliReasoningEffort();
+  if (cliReasoning) console.log(`  [live] fixed reasoning effort requested for every arm: ${cliReasoning}`);
   const saltSource = productionSaltPath();
   const prodBefore = { db: fileIdentity(REAL_DB), salt: fileIdentity(saltSource) };
   const report = { startedAt: new Date().toISOString(), arms: [] };
@@ -562,6 +597,7 @@ async function partC() {
       continue;
     }
     const safe = armName.replace(/[^a-z0-9]+/gi, '_');
+    const requestedReasoning = armReasoningEffort(arm, cliReasoning);
     const root = createIsolatedRoot(`gn_capability_live_${safe}_`);
     const db = join(root, 'database', 'gunnars.db');
     const armResult = {
@@ -572,6 +608,8 @@ async function partC() {
       isolatedRoot: { db: [], salt: false },
       credential: null,
       providerAuth: null,
+      requestedReasoning,
+      reasoning: null,
       dimensions: {},
       cases: {},
       attribution: null,
@@ -659,6 +697,17 @@ async function partC() {
       await driver.executeScript(
         "const c=document.querySelector('[data-testid=atlas-compatibility-card]'); if(c) c.scrollIntoView({block:'center'});",
       );
+      // Seed the fixed-reasoning pin BEFORE the run so every probe is sent at
+      // that level. This is the renderer's test-only seam; it is cleared right
+      // after the run and never touches production state.
+      if (requestedReasoning) {
+        await driver.executeScript(
+          `localStorage.setItem(${JSON.stringify(CAPABILITY_FIXED_REASONING_KEY)}, ${JSON.stringify(requestedReasoning)});`,
+        );
+        console.log(`  [live] fixed reasoning seeded: ${requestedReasoning}`);
+      } else {
+        await driver.executeScript(`localStorage.removeItem(${JSON.stringify(CAPABILITY_FIXED_REASONING_KEY)});`);
+      }
       const verify = await driver.findElement(By.css('[data-testid="capability-verify-button"]'));
       const startedAt = Date.now();
       await verify.click();
@@ -706,6 +755,7 @@ async function partC() {
         const parsed = raw ? JSON.parse(raw) : { records: [] };
         const targetKey = `${target.provider}|${String(target.model ?? '').trim()}|`;
         const rec = (parsed.records ?? []).find((r) => r.targetKey === targetKey);
+        armResult.reasoning = rec?.reasoning ?? null;
         for (const [dim, result] of Object.entries(rec?.dimensions ?? {})) {
           cases[dim] = (result.cases ?? []).map(projectCase);
         }
@@ -723,6 +773,22 @@ async function partC() {
         rows.every((r) => ['verified', 'failed', 'not_applicable'].includes(r.state)),
         rows.map((r) => `${r.dimension}:${r.state}`).join(','),
       );
+
+      // Fixed-reasoning proof: the record states the FIXED level requested AND
+      // the level the transport actually sent. A requested level that was not
+      // effective (or vice versa) is a qualification failure, not a footnote.
+      if (requestedReasoning) {
+        const req = armResult.reasoning?.requested ?? null;
+        const eff = armResult.reasoning?.effective ?? null;
+        console.log(`  [live] reasoning proof: requested=${req} effective=${eff} (pinned ${requestedReasoning})`);
+        const ok = req === requestedReasoning && eff === requestedReasoning;
+        check(`${armName}: fixed reasoning requested = effective = ${requestedReasoning}`, ok, `requested=${req}, effective=${eff}`);
+        if (!ok) {
+          liveFailures.push(`${armName}: FIXED_REASONING_NOT_PROVEN (requested=${req}, effective=${eff}, pinned=${requestedReasoning})`);
+        }
+      }
+      // Clear the test-only pin; the isolated root is removed anyway.
+      await driver.executeScript(`localStorage.removeItem(${JSON.stringify(CAPABILITY_FIXED_REASONING_KEY)});`);
 
       // F. Provider attribution from the app's own ledger. A result is only
       // Gemini-tested if a Gemini request actually left the application.

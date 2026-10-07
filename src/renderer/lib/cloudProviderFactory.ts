@@ -183,7 +183,7 @@ export interface CloudChatOptions {
    * reports it. A generator cannot return a value, so the adapter collects this
    * and the accounting uses it instead of estimating from output length.
    */
-  onUsage?: (usage: { inputTokens: number; outputTokens: number }) => void;
+  onUsage?: (usage: { inputTokens: number; outputTokens: number; reasoningTokens?: number }) => void;
 }
 
 export interface CloudResponse {
@@ -220,6 +220,13 @@ export interface CloudResponse {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
+    /**
+     * Reasoning tokens the provider counted INSIDE `completion_tokens`, when it
+     * breaks them out (OpenRouter `completion_tokens_details.reasoning_tokens`).
+     * Generic and optional — other providers simply leave it undefined; nothing
+     * here is OpenRouter-specific. Lets Atlas measure reasoning vs visible cost.
+     */
+    reasoning_tokens?: number;
   };
 }
 

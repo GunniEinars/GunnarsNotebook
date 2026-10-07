@@ -62,6 +62,13 @@ export interface ProviderUsage {
      * and an unknown split is priced as a cache MISS, the conservative side.
      */
     cacheHitInputTokens?: number;
+    /**
+     * Reasoning tokens the provider broke out of the completion total, when it
+     * reports them (OpenRouter: `completion_tokens_details.reasoning_tokens`).
+     * Absent means the provider did not state a split — never zero. Lets the app
+     * measure reasoning cost vs visible-output cost without a second field.
+     */
+    reasoningTokens?: number;
 }
 
 /**
@@ -230,7 +237,19 @@ export function openRouterUsage(response: any): ProviderUsage {
     const u = response?.usage;
     const input = Number(u?.prompt_tokens) || 0;
     const output = Number(u?.completion_tokens) || 0;
-    if (input + output > 0) return { inputTokens: input, outputTokens: output, reported: true };
+    // The reasoning split, when the provider nested it in the completion detail.
+    // `null` (absent) is preserved as undefined — an unknown split is not zero.
+    const reasoningRaw =
+        u?.completion_tokens_details?.reasoning_tokens ?? u?.reasoning_tokens;
+    const reasoning = Number.isFinite(Number(reasoningRaw)) && reasoningRaw != null ? Number(reasoningRaw) : undefined;
+    if (input + output > 0) {
+        return {
+            inputTokens: input,
+            outputTokens: output,
+            reported: true,
+            ...(reasoning !== undefined ? { reasoningTokens: reasoning } : {}),
+        };
+    }
 
     // Only a total was reported. Keep the real total and estimate the output
     // side; the remainder is input. Better than discarding a real number.

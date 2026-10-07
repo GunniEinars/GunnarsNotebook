@@ -29,6 +29,7 @@
 import type { CloudChatOptions, CloudResponse } from './cloudProviderFactory';
 import { applyTaskProfile } from './atlasRuntime/taskProfile';
 import { resolveReasoningForRequest } from './atlasReasoning/policy';
+import { completionBudgetForRequest } from './atlasReasoning/budget';
 
 export interface OpenAiStyleProfile {
   /** Provider id for logs/telemetry: 'deepseek' | 'openai-compatible'. */
@@ -93,7 +94,26 @@ async function applyReasoning(
     },
   });
   if (resolution.effort) body.reasoning = { effort: resolution.effort };
+  applyCompletionBudget(body, provider, model, resolution.effort);
   return resolution.effort;
+}
+
+/**
+ * Give the body its reasoning-aware TOTAL completion budget. This core serves
+ * DeepSeek Direct (`semantics = none`, thinking explicitly disabled) and an
+ * arbitrary custom endpoint (`unknown`), so the resolver adds no reserve here —
+ * the call is wired for correctness and future routes, not to change these two.
+ */
+function applyCompletionBudget(
+  body: Record<string, unknown>,
+  provider: string,
+  model: string,
+  effort: string | null,
+): void {
+  const visible = typeof body.max_tokens === 'number' ? body.max_tokens : null;
+  if (visible === null) return;
+  const budget = completionBudgetForRequest({ provider, model, effort, visibleBudget: visible });
+  if (budget.effectiveBudget !== visible) body.max_tokens = budget.effectiveBudget;
 }
 
 /**
@@ -293,6 +313,7 @@ export async function* openAiStyleStream(
         // anything gated on a delta, or the one frame with the numbers is lost.
         if (json.usage && options?.onUsage) {
           const cacheHit = Number(json.usage.prompt_cache_hit_tokens);
+          const detailReasoning = json.usage.completion_tokens_details?.reasoning_tokens;
           options.onUsage({
             inputTokens: Number(json.usage.prompt_tokens) || 0,
             outputTokens: Number(json.usage.completion_tokens) || 0,
@@ -300,6 +321,9 @@ export async function* openAiStyleStream(
             // unknown, and the cost path prices unknown as a cache miss rather
             // than assuming a discount.
             ...(Number.isFinite(cacheHit) ? { cacheHitInputTokens: cacheHit } : {}),
+            ...(detailReasoning != null && Number.isFinite(Number(detailReasoning))
+              ? { reasoningTokens: Number(detailReasoning) }
+              : {}),
           });
         }
 

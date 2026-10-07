@@ -78,6 +78,13 @@ export interface CloudModelOption {
   pricingStated: boolean;
   /** Context window in tokens, when stated (OpenRouter publishes this). */
   contextLength: number | null;
+  /**
+   * The route/model maximum COMPLETION tokens, when the provider states one
+   * (OpenRouter: `top_provider.max_completion_tokens`). Used by the reasoning
+   * budget resolver to clamp `visible + reserve` to a number the model accepts,
+   * rather than sending an impossible one. `null` = not stated (never guessed).
+   */
+  maxOutputTokens: number | null;
   /** Input/output modalities, bounded, when stated. */
   inputModalities: string[];
   outputModalities: string[];
@@ -257,6 +264,7 @@ export function parseOpenRouterModel(m: any): CloudModelOption | null {
   const supported = Array.isArray(m?.supported_parameters) ? (m.supported_parameters as unknown[]).map(String) : null;
   const canonicalSlug = String(m?.canonical_slug ?? '').trim();
   const context = Number(m?.context_length);
+  const maxOut = Number(m?.top_provider?.max_completion_tokens);
   const inputModalities = Array.isArray(m?.architecture?.input_modalities)
     ? (m.architecture.input_modalities as unknown[]).map(String).filter(Boolean)
     : [];
@@ -272,6 +280,7 @@ export function parseOpenRouterModel(m: any): CloudModelOption | null {
     completionPerM: completion,
     pricingStated: stated,
     contextLength: Number.isFinite(context) && context > 0 ? context : null,
+    maxOutputTokens: Number.isFinite(maxOut) && maxOut > 0 ? maxOut : null,
     inputModalities,
     outputModalities,
     description: String(m?.description ?? '').trim(),
@@ -343,6 +352,7 @@ export function placeholderModel(provider: CatalogProvider, id: string): CloudMo
     completionPerM: null,
     pricingStated: false,
     contextLength: null,
+    maxOutputTokens: null,
     inputModalities: [],
     outputModalities: [],
     description: '',
@@ -623,6 +633,7 @@ export function mergeCatalogOptions(
             completionPerM: m.pricingStated ? m.completionPerM : prior.completionPerM,
             pricingStated: m.pricingStated || prior.pricingStated,
             contextLength: m.contextLength ?? prior.contextLength,
+            maxOutputTokens: m.maxOutputTokens ?? prior.maxOutputTokens,
             description: m.description || prior.description,
             label: m.label && m.label !== m.id ? m.label : prior.label,
             toolCalling: m.toolCalling ?? prior.toolCalling,
@@ -902,6 +913,20 @@ export async function reasoningProfileForRequest(
   if (timer !== undefined) clearTimeout(timer);
   const hydrated = providerRecordFor(id);
   return hydrated ? hydrated.reasoning ?? null : null;
+}
+
+/**
+ * The route/model maximum COMPLETION tokens, when the catalogue states one, for
+ * the reasoning budget resolver's clamp. READS the cache only — never fetches,
+ * so a request path cannot stall on a catalogue it did not ask for. `null` means
+ * "not known", and the resolver then does not clamp (it never guesses a cap).
+ */
+export function modelMaxOutputTokens(provider: string, model: string): number | null {
+  if (provider !== 'openrouter') return null;
+  const id = String(model ?? '').trim();
+  if (!id) return null;
+  const record = providerRecordFor(id);
+  return record?.maxOutputTokens ?? null;
 }
 
 async function fetchCatalogInternal(
