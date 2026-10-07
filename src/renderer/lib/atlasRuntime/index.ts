@@ -44,7 +44,14 @@ export {
 } from './routing';
 export type { RoutingDecision, RoutingInput, ExecutionTarget } from './routing';
 
-export { selectTools, applyWriteKindConstraint, FLOOR_TOOLS, MIN_TOOLS } from './toolSelection';
+export {
+  selectTools,
+  applyWriteKindConstraint,
+  selectDocumentTools,
+  DOCUMENT_TOOL_NAMES,
+  FLOOR_TOOLS,
+  MIN_TOOLS,
+} from './toolSelection';
 export type { ToolSelection, SelectionOptions } from './toolSelection';
 
 export { preflightEntities, renderPreflight, preflightProject, renderProjectPreflight } from './entityPreflight';

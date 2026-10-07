@@ -168,6 +168,18 @@ export function AtlasCompatibilityCard(props: AtlasCompatibilityCardProps) {
   const snapshot = useMemo(() => capabilitySnapshotFor(records, target), [records, target]);
   const storedRecord = useMemo(() => recordForTarget(records, target), [records, target]);
   const targetKey = useMemo(() => capabilityTargetKey(target), [target]);
+  // 3.79.23 — the channel the ARTIFACT path actually used for this target, taken
+  // from the stored record's own per-case diagnostic (native on a native-capable
+  // route, textual otherwise). It is never inferred from the route: the card
+  // cannot claim a textual artifact path when the run measured native, or the
+  // reverse. Surfaced as a data attribute rather than a metric.
+  const artifactChannel = useMemo(() => {
+    const cases = [
+      ...(storedRecord?.dimensions?.artifact_create?.cases ?? []),
+      ...(storedRecord?.dimensions?.artifact_edit?.cases ?? []),
+    ];
+    return cases.find((c) => c.artifactChannel)?.artifactChannel;
+  }, [storedRecord]);
   /** True only while THIS target's verification is running. */
   const running = runningKey !== null && runningKey === targetKey;
   /** A run is in flight for a DIFFERENT target — the button must not start a second. */
@@ -316,7 +328,11 @@ export function AtlasCompatibilityCard(props: AtlasCompatibilityCardProps) {
             a current result (a stale one may describe a changed route).
           */}
           {storedRecord && !isStale && storedRecord.routeCapability && (
-            <span data-testid="capability-protocol" data-route-capability={storedRecord.routeCapability}>
+            <span
+              data-testid="capability-protocol"
+              data-route-capability={storedRecord.routeCapability}
+              data-artifact-channel={artifactChannel ?? ''}
+            >
               {t(ROUTE_PROTOCOL_LABEL[storedRecord.routeCapability])}
             </span>
           )}

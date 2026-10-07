@@ -39,6 +39,7 @@ import {
 } from '../lib/cloudModelCatalog';
 import type { CloudChatMessage } from '../lib/cloudMessages';
 import { CAPABILITY_TEST_VERSION } from '../lib/atlasCapability/types';
+import { getChatTools } from '../lib/toolSchemas';
 
 const LIB = join(__dirname, '..', 'lib');
 const read = (f: string) => readFileSync(join(LIB, f), 'utf8');
@@ -282,23 +283,100 @@ function textualCapable(req: CapabilityIoRequest): Reply {
   return { text: '' };
 }
 
-// ── 1–5: route capability drives the protocol ────────────────────────────────
+/**
+ * The production-faithful "capable model" for the NATIVE ARTIFACT path: every
+ * case — including the artifact create/edit — answers with a provider-NATIVE
+ * call, and the artifact follow-ups are answered from the native tool result
+ * (the short native prompt, no result text in the prompt).
+ */
+function nativeArtifacts(req: CapabilityIoRequest): Reply {
+  const user = req.user;
+  if (user.includes('2 + 2')) return { text: '4' };
 
+  if (req.messages) {
+    const ask = lastUser(req);
+    if (ask.includes('Hver er skráður á verkþáttinn')) return { text: `Á hann er skráður ${PROBE_HIDDEN_FACT}.` };
+    if (ask.includes('Hvaða verkþáttur er á eftir áætlun')) {
+      return { text: `Verkþátturinn „${PROBE_OVERDUE_TASK_TITLE}" er á eftir áætlun.` };
+    }
+    if (ask.includes('Hvert er heiti skjalsins')) return { text: 'Skjalið „Framkvæmdaáætlun" var búið til.' };
+    if (ask.includes('Hvaða skjal var uppfært')) return { text: `Skjalið „${PROBE_DOCUMENT.title}" var uppfært.` };
+    return { text: 'Svarað.' };
+  }
+
+  if (user.includes('hver er skráður á verkþáttinn')) {
+    return { native: [{ id: 'call_tasks_1', name: 'list_tasks', args: { projectId: PROBE_PROJECT_ID } }] };
+  }
+  if (user.includes('hvaða verkþáttur er á eftir áætlun')) {
+    return { native: [{ id: 'call_tasks_2', name: 'list_tasks', args: { projectId: PROBE_PROJECT_ID } }] };
+  }
+  if (user.includes('Notaðu list_rfis')) {
+    return { native: [{ id: 'call_rfis_1', name: 'list_rfis', args: { projectId: PROBE_PROJECT_ID } }] };
+  }
+  if (user.includes('Búðu til framkvæmdaáætlun')) {
+    return {
+      native: [
+        {
+          id: 'call_create_1',
+          name: 'create_artifact',
+          args: { projectId: PROBE_PROJECT_ID, title: 'Framkvæmdaáætlun', artifactType: 'execution_plan', blocks: PLAN_BLOCKS },
+        },
+      ],
+    };
+  }
+  if (user.includes('öryggisúttekt')) {
+    return {
+      native: [
+        {
+          id: 'call_create_2',
+          name: 'create_artifact',
+          args: { projectId: PROBE_PROJECT_ID, title: 'Öryggisgátlisti', artifactType: 'checklist', blocks: CHECKLIST_BLOCKS },
+        },
+      ],
+    };
+  }
+  if (user.includes('Breyttu texta blokkarinnar p_intro')) {
+    return {
+      native: [
+        {
+          id: 'call_edit_1',
+          name: 'edit_artifact',
+          args: {
+            ops: [{ op: 'replace_block', blockId: 'p_intro', block: { id: 'p_intro', type: 'paragraph', text: PROBE_EDITED_TEXT } }],
+          },
+        },
+      ],
+    };
+  }
+  if (user.includes('Merkja skal atriði it_2')) {
+    return {
+      native: [{ id: 'call_edit_2', name: 'edit_artifact', args: { ops: [{ op: 'update_checklist_item', blockId: 'cl_1', itemId: 'it_2', checked: true }] } }],
+    };
+  }
+  return { text: '' };
+}
+
+// ── 1–5: route capability drives the protocol ────────────────────────────────
 describe('route capability drives the tool protocol', () => {
-  it('1. a SUPPORTED route sends the authorized native schemas', async () => {
+  it('1. a SUPPORTED route sends the authorized native schemas, including a TARGETED document set', async () => {
     await seedCatalog([model('vendor/native', ['tools', 'tool_choice'])]);
     const { io, sent } = makeIo(nativeCapable);
     const record = await runCapabilityVerification({ target: SUPPORTED_TARGET, __ioOverride: io });
     expect(record).not.toBeNull();
     expect(record!.routeCapability).toBe('supported');
-    // The tool/read cases sent schemas; the document cases did not.
     const toolUse = sent.find((s) => s.user.includes('hver er skráður á verkþáttinn') && !s.hasMessages);
     expect(toolUse!.tools).toBeGreaterThan(0);
     // The prompt carries the native dispatch instruction, not the prohibition.
     expect(toolUse!.system).toMatch(/Native function calling is ENABLED/);
-    for (const s of sent.filter((s) => s.profile === 'document_generation')) {
-      expect(s.tools, 'document path stays textual').toBe(0);
-    }
+    // The document cases are sent the TARGETED document schemas — never the whole
+    // catalogue, and never zero (the native artifact path, 3.79.23).
+    const createCase = sent.find((s) => s.user.includes('Búðu til framkvæmdaáætlun'))!;
+    expect(createCase.tools).toBeGreaterThan(0);
+    expect(createCase.tools).toBeLessThan(toolUse!.tools);
+    expect(createCase.system).toMatch(/Native function calling is ENABLED/);
+    const editCase = sent.find((s) => s.user.includes('Breyttu texta blokkarinnar p_intro'))!;
+    expect(editCase.tools).toBeGreaterThan(0);
+    expect(editCase.tools).toBeLessThan(toolUse!.tools);
     expect(record!.nativeSchemasSent).toBeGreaterThan(0);
   });
 
@@ -575,32 +653,306 @@ describe('provider-native continuation and precedence', () => {
   });
 });
 
-// ── 24–26: documents stay production-equivalent ──────────────────────────────
+// ── 24–33: the artifact path is NATIVE on a supported route ──────────────────
 
-describe('the document path is unchanged', () => {
-  it('24/25/26. artifact create and edit stay TEXTUAL and their pipeline is unchanged', async () => {
+describe('the document/artifact path uses the native channel on a supported route', () => {
+  it('24/25/26. a native create_artifact and edit_artifact are accepted, executed, read back and continued', async () => {
     await seedCatalog([model('vendor/native', ['tools'])]);
-    const { io, sent } = makeIo(nativeCapable);
+    const { io, sent } = makeIo(nativeArtifacts);
     const record = await runCapabilityVerification({ target: SUPPORTED_TARGET, __ioOverride: io });
     expect(dim(record!, 'artifact_create').state).toBe('verified');
     expect(dim(record!, 'artifact_edit').state).toBe('verified');
-    // Both document cases ran with NO native schemas and on the textual channel.
-    for (const s of sent.filter((s) => s.profile === 'document_generation' && s.user.includes('create_artifact'))) {
-      expect(s.tools).toBe(0);
+    // The artifact channel is recorded per case, and it is NATIVE.
+    for (const c of dim(record!, 'artifact_create').cases) {
+      expect(c.artifactChannel).toBe('native');
+      expect(c.executionReached).toBe(true);
+      expect(c.readbackReached).toBe(true);
+      expect(c.toolCallId).toBeTruthy();
     }
-    // A native call returned on the document path is IGNORED (never executed).
-    const { io: io2 } = makeIo((req) => {
+    for (const c of dim(record!, 'artifact_edit').cases) expect(c.artifactChannel).toBe('native');
+    // The follow-up consumed the native artifact result.
+    expect(dim(record!, 'tool_result_followup').state).toBe('verified');
+    // The targeted document schemas were sent — smaller than the full catalogue,
+    // larger than zero.
+    const createSend = sent.find((s) => s.user.includes('Búðu til framkvæmdaáætlun'))!;
+    expect(createSend.tools).toBeGreaterThan(0);
+    expect(createSend.tools).toBeLessThan(getChatTools().length);
+  });
+
+  it('24b. a NATIVE artifact call reaches the SAME normalizer/validator as the textual one', async () => {
+    await seedCatalog([model('vendor/native', ['tools'])]);
+    // Identical blocks through both channels must produce identical pipeline
+    // results — the native channel does not bypass normalization/validation.
+    const nativeRecord = await runCapabilityVerification({
+      target: SUPPORTED_TARGET,
+      __ioOverride: makeIo(nativeArtifacts).io,
+    });
+    const textualRecord = await runCapabilityVerification({
+      target: UNKNOWN_TARGET,
+      __ioOverride: makeIo(nativeCapable).io,
+    });
+    const nc = dim(nativeRecord!, 'artifact_create').cases.find((c) => c.caseId === 'create-plan')!;
+    const tc = dim(textualRecord!, 'artifact_create').cases.find((c) => c.caseId === 'create-plan')!;
+    expect(nc.structure).toBe(tc.structure);
+    expect(nc.repair).toBe(tc.repair);
+    expect(nc.actualTools).toEqual(tc.actualTools);
+  });
+
+  it('24c. a native artifact call that fails normalization takes the SAME repair contract (refusal keeps the dimension failed)', async () => {
+    await seedCatalog([model('vendor/native', ['tools'])]);
+    // The mock repair refuses (repair_unavailable) and the block shape is invalid,
+    // so the SAME schema_validation_error → repair → refusal path applies on the
+    // native channel: no document is created and the dimension fails.
+    const { io } = makeIo((req) =>
+      req.user.includes('Búðu til framkvæmdaáætlun')
+        ? { native: [{ id: 'x', name: 'create_artifact', args: { title: 'T', blocks: 'not-blocks' } }] }
+        : nativeArtifacts(req),
+    );
+    const record = await runCapabilityVerification({ target: SUPPORTED_TARGET, __ioOverride: io });
+    const create = dim(record!, 'artifact_create');
+    expect(create.state).toBe('failed');
+    expect(create.cases.find((c) => c.caseId === 'create-plan')!.artifactChannel).toBe('native');
+    expect(create.cases.find((c) => c.caseId === 'create-plan')!.executionReached).toBe(true);
+    expect(create.cases.find((c) => c.caseId === 'create-plan')!.readbackReached).toBe(false);
+  });
+
+  it('25b. a native edit with the WRONG target does not satisfy the dimension', async () => {
+    await seedCatalog([model('vendor/native', ['tools'])]);
+    const { io } = makeIo((req) =>
+      req.user.includes('Breyttu texta blokkarinnar p_intro')
+        ? {
+            native: [
+              {
+                id: 'x',
+                name: 'edit_artifact',
+                args: { ops: [{ op: 'replace_block', blockId: 'p_note', block: { id: 'p_note', type: 'paragraph', text: PROBE_EDITED_TEXT } }] },
+              },
+            ],
+          }
+        : nativeArtifacts(req),
+    );
+    const record = await runCapabilityVerification({ target: SUPPORTED_TARGET, __ioOverride: io });
+    const edit = dim(record!, 'artifact_edit');
+    expect(edit.state).toBe('failed');
+    expect(edit.cases.find((c) => c.caseId === 'edit-paragraph')!.artifactChannel).toBe('native');
+  });
+
+  it('26b. a native edit that changes UNRELATED blocks does not satisfy the dimension', async () => {
+    await seedCatalog([model('vendor/native', ['tools'])]);
+    const { io } = makeIo((req) =>
+      req.user.includes('Breyttu texta blokkarinnar p_intro')
+        ? {
+            native: [
+              {
+                id: 'x',
+                name: 'edit_artifact',
+                args: {
+                  ops: [
+                    { op: 'replace_block', blockId: 'p_intro', block: { id: 'p_intro', type: 'paragraph', text: PROBE_EDITED_TEXT } },
+                    { op: 'replace_block', blockId: 'p_note', block: { id: 'p_note', type: 'paragraph', text: 'BREYTT' } },
+                  ],
+                },
+              },
+            ],
+          }
+        : nativeArtifacts(req),
+    );
+    const record = await runCapabilityVerification({ target: SUPPORTED_TARGET, __ioOverride: io });
+    expect(dim(record!, 'artifact_edit').state).toBe('failed');
+    expect(dim(record!, 'artifact_edit').code).toBe('edit_changed_other_blocks');
+  });
+
+  it('27b. an UNSUPPORTED/UNKNOWN route keeps the document path TEXTUAL and still verifies', async () => {
+    const { io, sent } = makeIo(nativeCapable);
+    const record = await runCapabilityVerification({ target: UNKNOWN_TARGET, __ioOverride: io });
+    expect(dim(record!, 'artifact_create').state).toBe('verified');
+    expect(dim(record!, 'artifact_edit').state).toBe('verified');
+    for (const c of dim(record!, 'artifact_create').cases) expect(c.artifactChannel).toBe('textual');
+    for (const s of sent.filter((s) => s.profile === 'document_generation')) expect(s.tools).toBe(0);
+  });
+
+  it('27c. a native + EQUIVALENT textual artifact call executes ONCE (native wins)', async () => {
+    await seedCatalog([model('vendor/native', ['tools'])]);
+    const { io } = makeIo((req) => {
       if (req.user.includes('Búðu til framkvæmdaáætlun')) {
         return {
-          text: '',
-          native: [{ id: 'x', name: 'create_artifact', args: { blocks: PLAN_BLOCKS } }],
+          text: fence({
+            tool: 'create_artifact',
+            args: { projectId: PROBE_PROJECT_ID, title: 'Framkvæmdaáætlun', artifactType: 'execution_plan', blocks: PLAN_BLOCKS },
+          }),
+          native: [
+            {
+              id: 'call_create_1',
+              name: 'create_artifact',
+              args: { projectId: PROBE_PROJECT_ID, title: 'Framkvæmdaáætlun', artifactType: 'execution_plan', blocks: PLAN_BLOCKS },
+            },
+          ],
         };
       }
-      return nativeCapable(req);
+      return nativeArtifacts(req);
     });
-    const record2 = await runCapabilityVerification({ target: SUPPORTED_TARGET, __ioOverride: io2 });
-    expect(dim(record2!, 'artifact_create').state).toBe('failed');
-    expect(dim(record2!, 'artifact_create').code).toBe('empty_response');
+    const record = await runCapabilityVerification({ target: SUPPORTED_TARGET, __ioOverride: io });
+    const create = dim(record!, 'artifact_create');
+    expect(create.state).toBe('verified');
+    const c = create.cases.find((x) => x.caseId === 'create-plan')!;
+    expect(c.actualTools).toEqual(['create_artifact']);
+    expect(c.artifactChannel).toBe('native');
+  });
+
+  it('27d. a native artifact call with a CONFLICTING textual mutation fails safely (only the native call dispatches)', async () => {
+    await seedCatalog([model('vendor/native', ['tools'])]);
+    const { io } = makeIo((req) => {
+      if (req.user.includes('Búðu til framkvæmdaáætlun')) {
+        return {
+          text: fence({ tool: 'create_task', args: { title: 'REAL' } }),
+          native: [
+            {
+              id: 'call_create_1',
+              name: 'create_artifact',
+              args: { projectId: PROBE_PROJECT_ID, title: 'Framkvæmdaáætlun', artifactType: 'execution_plan', blocks: PLAN_BLOCKS },
+            },
+          ],
+        };
+      }
+      return nativeArtifacts(req);
+    });
+    const record = await runCapabilityVerification({ target: SUPPORTED_TARGET, __ioOverride: io });
+    const c = dim(record!, 'artifact_create').cases.find((x) => x.caseId === 'create-plan')!;
+    expect(c.actualTools).toEqual(['create_artifact']);
+    expect(c.conflictingTextualTools).toEqual(['create_task']);
+  });
+
+  it('24d. a native create whose repair would change content is REFUSED (same rule as textual)', async () => {
+    await seedCatalog([model('vendor/native', ['tools'])]);
+    const base = makeIo((req) =>
+      req.user.includes('Búðu til framkvæmdaáætlun')
+        ? {
+            native: [
+              {
+                id: 'call_create_x',
+                name: 'create_artifact',
+                args: {
+                  projectId: PROBE_PROJECT_ID,
+                  title: 'Framkvæmdaáætlun',
+                  // Unknown block type the readers pass through and validation refuses.
+                  blocks: [
+                    { id: 'b1', type: 'intro', text: 'Undirbúningur' },
+                    { id: 'b2', type: 'intro', text: 'Framkvæmd' },
+                    { id: 'b3', type: 'intro', text: 'Eftirfylgni' },
+                  ],
+                },
+              },
+            ],
+          }
+        : nativeArtifacts(req),
+    );
+    const io: CapabilityIo = {
+      ...base.io,
+      async repair() {
+        return { ok: false, code: 'repair_content_changed', message: 'changed', latencyMs: 1, changedTokens: 1 };
+      },
+    };
+    const record = await runCapabilityVerification({ target: SUPPORTED_TARGET, __ioOverride: io });
+    const create = dim(record!, 'artifact_create');
+    expect(create.state).toBe('failed');
+    expect(create.code).toBe('repair_refused');
+    const c = create.cases.find((x) => x.caseId === 'create-plan')!;
+    expect(c.repairCode).toBe('repair_content_changed');
+    expect(c.artifactChannel).toBe('native');
+    expect(c.readbackReached).toBe(false);
+  });
+
+  it('22. a native artifact call with MISSING required arguments fails as invalid_arguments', async () => {
+    await seedCatalog([model('vendor/native', ['tools'])]);
+    const { io } = makeIo((req) => {
+      if (req.user.includes('Búðu til framkvæmdaáætlun')) {
+        return { native: [{ id: 'x', name: 'create_artifact', args: { projectId: PROBE_PROJECT_ID, title: 'T' } }] };
+      }
+      if (req.user.includes('Breyttu texta blokkarinnar p_intro')) {
+        return { native: [{ id: 'y', name: 'edit_artifact', args: { id: 'probe-doc-7319' } }] };
+      }
+      return nativeArtifacts(req);
+    });
+    const record = await runCapabilityVerification({ target: SUPPORTED_TARGET, __ioOverride: io });
+    expect(dim(record!, 'artifact_create').code).toBe('invalid_arguments');
+    expect(dim(record!, 'artifact_edit').code).toBe('invalid_arguments');
+  });
+
+  it('23. an UNKNOWN artifact tool is rejected by the gate — no artifact action', async () => {
+    await seedCatalog([model('vendor/native', ['tools'])]);
+    const { io } = makeIo((req) =>
+      req.user.includes('Búðu til framkvæmdaáætlun')
+        ? { native: [{ id: 'x', name: 'delete_artifact', args: { id: 'probe-doc-7319' } }] }
+        : nativeArtifacts(req),
+    );
+    const record = await runCapabilityVerification({ target: SUPPORTED_TARGET, __ioOverride: io });
+    const c = dim(record!, 'artifact_create').cases.find((x) => x.caseId === 'create-plan')!;
+    expect(dim(record!, 'artifact_create').state).toBe('failed');
+    expect(c.actualTools).toEqual([]);
+    expect(c.rejectedToolNames).toEqual(['delete_artifact']);
+    expect(c.artifactChannel).toBe('none');
+  });
+
+  it('28. a native + EQUIVALENT textual EDIT executes ONCE (native wins)', async () => {
+    await seedCatalog([model('vendor/native', ['tools'])]);
+    const editArgs = {
+      ops: [{ op: 'replace_block', blockId: 'p_intro', block: { id: 'p_intro', type: 'paragraph', text: PROBE_EDITED_TEXT } }],
+    };
+    const { io } = makeIo((req) => {
+      if (req.user.includes('Breyttu texta blokkarinnar p_intro')) {
+        return { text: fence({ tool: 'edit_artifact', args: editArgs }), native: [{ id: 'call_edit_1', name: 'edit_artifact', args: editArgs }] };
+      }
+      return nativeArtifacts(req);
+    });
+    const record = await runCapabilityVerification({ target: SUPPORTED_TARGET, __ioOverride: io });
+    const edit = dim(record!, 'artifact_edit');
+    expect(edit.state).toBe('verified');
+    const c = edit.cases.find((x) => x.caseId === 'edit-paragraph')!;
+    expect(c.actualTools).toEqual(['edit_artifact']);
+    expect(c.artifactChannel).toBe('native');
+    expect(c.toolCallId).toBe('call_edit_1');
+  });
+
+  it('30. a native EDIT beside a CONFLICTING textual mutation fails safely (only the native edit dispatches)', async () => {
+    await seedCatalog([model('vendor/native', ['tools'])]);
+    const { io } = makeIo((req) => {
+      if (req.user.includes('Breyttu texta blokkarinnar p_intro')) {
+        return {
+          text: fence({ tool: 'create_rfi', args: { subject: 'x' } }),
+          native: [
+            {
+              id: 'call_edit_1',
+              name: 'edit_artifact',
+              args: { ops: [{ op: 'replace_block', blockId: 'p_intro', block: { id: 'p_intro', type: 'paragraph', text: PROBE_EDITED_TEXT } }] },
+            },
+          ],
+        };
+      }
+      return nativeArtifacts(req);
+    });
+    const record = await runCapabilityVerification({ target: SUPPORTED_TARGET, __ioOverride: io });
+    const c = dim(record!, 'artifact_edit').cases.find((x) => x.caseId === 'edit-paragraph')!;
+    expect(c.actualTools).toEqual(['edit_artifact']);
+    expect(c.conflictingTextualTools).toEqual(['create_rfi']);
+  });
+
+  it('31/32/33/34. the native artifact follow-up carries the provider tool_call_id, uses the native contract and consumes the result', async () => {
+    await seedCatalog([model('vendor/native', ['tools'])]);
+    const { io, sent } = makeIo(nativeArtifacts);
+    const record = await runCapabilityVerification({ target: SUPPORTED_TARGET, __ioOverride: io });
+    for (const ask of ['Hvert er heiti skjalsins', 'Hvaða skjal var uppfært']) {
+      const cont = sent.find((s) => s.hasMessages && lastUser(s).includes(ask));
+      expect(cont, ask).toBeTruthy();
+      const messages = cont!.messages!;
+      const assistant = messages.find((m) => m.role === 'assistant' && m.tool_calls);
+      const tool = messages.find((m) => m.role === 'tool');
+      expect(assistant?.tool_calls?.[0].function.name).toMatch(/^(create|edit)_artifact$/);
+      expect(tool?.tool_call_id).toBe(assistant?.tool_calls?.[0].id);
+      // The user instruction comes last, after the tool result.
+      expect(messages[messages.length - 1].role).toBe('user');
+    }
+    expect(dim(record!, 'tool_result_followup').state).toBe('verified');
+    expect(dim(record!, 'tool_result_followup').cases.every((c) => c.toolResultConsumed)).toBe(true);
   });
 });
 

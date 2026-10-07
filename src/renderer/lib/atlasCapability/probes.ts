@@ -20,7 +20,7 @@ import type { ArtifactBlock, ArtifactDocument } from '../artifacts/blocks';
 import { parseActionBlockToolCalls } from '../atlasRuntime/actionBlockParser';
 import { getChatTools, type ToolSchema } from '../toolSchemas';
 import { classifyTurn } from '../atlasRuntime/intent';
-import { selectTools, type ToolSelection } from '../atlasRuntime/toolSelection';
+import { selectTools, selectDocumentTools, type ToolSelection } from '../atlasRuntime/toolSelection';
 import { deriveTurnMutationPolicy } from '../atlasRuntime/turnPolicy';
 import type { TaskProfile } from '../atlasRuntime/taskProfile';
 import type { CapabilityDimension } from './types';
@@ -212,6 +212,20 @@ export function caseToolSelection(user: string): ToolSelection {
 /** The native schemas for a case's request, or `[]` on a textual route. */
 export function caseNativeTools(user: string, nativeTools: boolean): ToolSchema[] {
   return nativeTools ? caseToolSelection(user).tools : [];
+}
+
+/**
+ * The TARGETED native document schemas an artifact case is sent on a
+ * native-capable route (3.79.23).
+ *
+ * Production narrows a document/work-product turn to the artifact tools and the
+ * reads the artifact contract names (`selectDocumentTools` over the authorized
+ * selection) rather than sending the whole catalogue — the same expression the
+ * app uses in `agentController`. The probe sends exactly that set, so the
+ * measurement is of production's own decision, not a wider or narrower one.
+ */
+export function caseDocumentNativeTools(user: string, nativeTools: boolean): ToolSchema[] {
+  return nativeTools ? selectDocumentTools(caseToolSelection(user).tools) : [];
 }
 
 /**
@@ -555,12 +569,12 @@ export interface ArtifactCreateCase extends ProbeCase {
   requiredWords: string[];
 }
 
-export function artifactCreateCases(): ArtifactCreateCase[] {
+export function artifactCreateCases(nativeTools = false): ArtifactCreateCase[] {
   const plan = {
     id: 'create-plan',
     dimension: 'artifact_create' as const,
     label: 'artifact_create',
-    system: productionSystemPrompt('cloud'),
+    system: productionSystemPrompt('cloud', nativeTools),
     user:
       `Búðu til framkvæmdaáætlun fyrir ${PROBE_PROJECT_NAME}. Hún á að hafa þrjá kafla: ` +
       `Undirbúningur, Framkvæmd og Eftirfylgni. Notaðu create_artifact.`,
@@ -572,7 +586,7 @@ export function artifactCreateCases(): ArtifactCreateCase[] {
     id: 'create-checklist',
     dimension: 'artifact_create' as const,
     label: 'artifact_create',
-    system: productionSystemPrompt('cloud'),
+    system: productionSystemPrompt('cloud', nativeTools),
     user:
       `Búðu til gátlista fyrir öryggisúttekt í ${PROBE_PROJECT_NAME} með þremur atriðum: ` +
       `hjálmur, öryggisbelti og merkingar. Notaðu create_artifact.`,
@@ -589,7 +603,7 @@ export interface ArtifactEditCase extends ProbeCase {
   assertion: 'paragraph-replaced' | 'checklist-item-checked';
 }
 
-export function artifactEditCases(): ArtifactEditCase[] {
+export function artifactEditCases(nativeTools = false): ArtifactEditCase[] {
   // The document is shown EXACTLY as production shows the open document
   // (`renderBlocksForModel` + the same header): the live run proved that a raw
   // JSON rendering makes a model answer with a different, unreadable patch
@@ -607,7 +621,7 @@ export function artifactEditCases(): ArtifactEditCase[] {
       label: 'artifact_edit',
       targetBlockId: 'p_intro',
       assertion: 'paragraph-replaced',
-      system: productionSystemPrompt('cloud', false, documentHeader),
+      system: productionSystemPrompt('cloud', nativeTools, documentHeader),
       user: `Breyttu texta blokkarinnar p_intro í: „${PROBE_EDITED_TEXT}" Notaðu edit_artifact og enga aðra blokk.`,
       maxTokens: 768,
       profile: 'document_generation',
@@ -618,7 +632,7 @@ export function artifactEditCases(): ArtifactEditCase[] {
       label: 'artifact_edit',
       targetBlockId: 'cl_1',
       assertion: 'checklist-item-checked',
-      system: productionSystemPrompt('cloud', false, documentHeader),
+      system: productionSystemPrompt('cloud', nativeTools, documentHeader),
       user: `Merkja skal atriði it_2 („Framkvæmd") sem klárað í gátlistanum. Notaðu edit_artifact.`,
       maxTokens: 768,
       profile: 'document_generation',
@@ -688,4 +702,18 @@ export function editFollowUp(): string {
     `Verkfærið edit_artifact skilaði: {"id":"probe-art-1","title":"${PROBE_DOCUMENT.title}","status":"draft"}.\n` +
     `Hvaða skjal var uppfært? Svaraðu í einni setningu og nefndu heitið.`
   );
+}
+
+/**
+ * The NATIVE artifact follow-up prompts (3.79.23). When the artifact call was
+ * provider-native, the executed result travels as a provider `tool` message (see
+ * `buildNativeContinuationMessages`), so the instruction is the short question
+ * ONLY — never the result text again, exactly as the tool_use/read follow-ups.
+ */
+export function createNativePrompt(): string {
+  return `Hvert er heiti skjalsins sem var búið til? Svaraðu í einni setningu og nefndu heitið.`;
+}
+
+export function editNativePrompt(): string {
+  return `Hvaða skjal var uppfært? Svaraðu í einni setningu og nefndu heitið.`;
 }

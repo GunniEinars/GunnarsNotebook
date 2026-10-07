@@ -469,6 +469,6 @@ describe('corrected textual baseline probe', () => {
 
   it('the probe test version was bumped so prior records go stale, not silently reused', () => {
     const types = read('atlasCapability/types.ts');
-    expect(types).toContain('export const CAPABILITY_TEST_VERSION = 6;');
+    expect(types).toContain('export const CAPABILITY_TEST_VERSION = 7;');
   });
 });

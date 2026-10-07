@@ -62,6 +62,63 @@ export const FLOOR_TOOLS: readonly string[] = [
  */
 export const MIN_TOOLS = 8;
 
+/**
+ * The tools a DOCUMENT / WORK-PRODUCT turn may use when the effective route is
+ * sent provider-native schemas (3.79.23).
+ *
+ * Why this is a distinct, tighter set than the full catalogue:
+ *
+ *   • The artifact tools are the turn's capability — creating, editing, reading,
+ *     publishing and deriving tasks from a durable work product. On a native
+ *     route the document authoring turn should be offered THOSE, not the ~95
+ *     tools of a general chat turn: a smaller, coherent choice is what makes a
+ *     model pick `create_artifact` instead of narrating the document in prose.
+ *   • The grounding reads the `create_artifact` contract names (`list_tasks`,
+ *     `list_rfis`, `list_risks`) stay, because a document that cites real rows
+ *     needs them; `list_projects` resolves the project when none is in scope and
+ *     `global_search` is the universal escape hatch.
+ *
+ * It is applied ON TOP of the already-authorized set (`selectTools` output), so
+ * a write-kind or write-envelope constraint can still take a tool away — this
+ * function can only ever NARROW, never grant.
+ *
+ * Not native-specific in shape: on a textual route the same names are what the
+ * textual catalogue already offers for an artifact turn. The set exists so the
+ * native channel is sent the same capability, not the whole catalogue.
+ */
+export const DOCUMENT_TOOL_NAMES: readonly string[] = [
+  // The work-product capability itself.
+  'create_artifact',
+  'edit_artifact',
+  'publish_artifact',
+  'read_artifact',
+  'list_artifacts',
+  'extract_artifact_actions',
+  'create_artifact_tasks',
+  // Project resolution + the grounding reads the artifact contract names.
+  'list_projects',
+  'list_tasks',
+  'list_rfis',
+  'list_risks',
+  // The universal escape hatch and the result-panel route.
+  'global_search',
+  'show_result',
+];
+
+/**
+ * Narrow an authorized tool set to the document authoring capability.
+ *
+ * Returns the tools whose name is in `DOCUMENT_TOOL_NAMES`, preserving the order
+ * of the input. If NONE match (e.g. the turn's envelope removed every artifact
+ * tool), the input is returned unchanged — a document turn is never made worse
+ * than the authorization already allowed.
+ */
+export function selectDocumentTools(tools: ToolSchema[]): ToolSchema[] {
+  const allowed = new Set(DOCUMENT_TOOL_NAMES);
+  const kept = tools.filter((t) => allowed.has(t.function.name));
+  return kept.length > 0 ? kept : tools;
+}
+
 export interface ToolSelection {
   tools: ToolSchema[];
   /** True when everything was sent — low confidence, or the subset saved nothing. */

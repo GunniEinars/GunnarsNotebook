@@ -208,6 +208,15 @@ export interface CapabilityCaseDiagnostic {
    * Diagnostic only — never a prompt, an argument value or a reply body.
    */
   toolChannel?: CapabilityToolChannel;
+  /**
+   * Which channel the ARTIFACT create/edit call used (3.79.23 native artifact
+   * path): `native` when a provider-native `create_artifact`/`edit_artifact` was
+   * normalized and won precedence, `textual` when the ```action block drove it,
+   * `none` when neither did. The artifact dimensions record this per case so the
+   * report states, unambiguously, whether the document path was native or
+   * textual — never inferring it from the route.
+   */
+  artifactChannel?: CapabilityToolChannel;
   /** The provider-native tool-call id, when the native channel dispatched. */
   toolCallId?: string;
   /**
@@ -303,12 +312,21 @@ export interface CapabilityRecord {
  * ```action protocol. The measured contract changed, so every pre-3.79.23 record
  * for the same target goes `stale` rather than being silently reused.
  *
+ * 3.79.23 (native artifact path): TEST_VERSION 6 → 7 — the ARTIFACT create/edit
+ * cases no longer run textual-only. On a native-capable route the runner sends
+ * production's TARGETED document schemas (`selectDocumentTools`) with the native
+ * dispatch instruction, reads a provider-native `create_artifact`/`edit_artifact`,
+ * continues on the provider's own tool-result contract, and records the artifact
+ * channel per case; an unsupported/unknown route keeps the textual document path.
+ * Both channels still go through the SAME pure normalization/validation/repair
+ * pipeline. The measured contract changed again, so prior records go `stale`.
+ *
  * Either mismatch turns an existing record for the same target into `stale` —
  * never silently reusable, never deleted. This is the explicit invalidation the
  * phase requires; there is no hashing of the codebase.
  */
 export const CAPABILITY_SCHEMA_VERSION = 1;
-export const CAPABILITY_TEST_VERSION = 6;
+export const CAPABILITY_TEST_VERSION = 7;
 
 /** What the Settings card renders for one dimension. */
 export interface CapabilityDimensionView {

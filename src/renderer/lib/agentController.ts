@@ -80,6 +80,7 @@ import {
   renderCapabilityForPrompt,
   routeTurn,
   selectTools,
+  selectDocumentTools,
   preflightEntities,
   renderPreflight,
   preflightProject,
@@ -1717,21 +1718,39 @@ export class AgentController {
     // DeepSeek Direct, a custom endpoint and any model whose record states nothing
     // all resolve to `unknown` and keep the textual ```action protocol byte-for-byte.
     //
-    // Document turns are deliberately excluded: the heavy/doc path accumulates
-    // silently into `<RESULT>` and has its own dispatch contract; the hybrid
-    // protocol is proven on ordinary chat turns first, and widening it to
-    // document authoring is a separate change with its own evidence.
+    // Document turns are NOT excluded wholesale (3.79.23 native artifact path): a
+    // document-context turn whose capability is a WRITE (create/edit/publish a
+    // work product, or derive its tasks) is tool-shaped and `isHeavyTier` already
+    // keeps it off the `<RESULT>` road. Only a pure document-ANALYSIS turn — the
+    // heavy `<RESULT>` road with its own dispatch contract — stays textual,
+    // because its output is a rendered analysis, not a tool call.
+    const heavyDocAnalysisTurn = hasInlineDocContext && !documentWriteTurn;
+    // An artifact create/edit/publish is the document capability of this turn.
+    const documentCapabilityTurn = isDocumentWriteCapability(capability);
+    // A PURE document turn (no instruction clause that also asks for a canonical
+    // register write) is the one that gets the targeted document set. When the
+    // turn ALSO asks for a canonical change ("…and update the task deadlines"),
+    // the authorized set is kept whole: narrowing it would starve a write the
+    // envelope explicitly authorised, and a textual fallback for that write would
+    // be read as a conflict beside the native document call. Never starve.
+    const pureDocumentTurn = documentCapabilityTurn && (capability.canonicalAsks?.length ?? 0) === 0;
     const routeUsesCloud = useCloud || forceCloud;
     const nativeRouteCapability: NativeToolCapability = routeUsesCloud
       ? nativeToolCapabilityForRequest(providerName, cloudService.getModel())
       : 'unknown';
     const nativeToolsEnabled =
-      routeUsesCloud && nativeRouteCapability === 'supported' && !hasInlineDocContext;
+      routeUsesCloud && nativeRouteCapability === 'supported' && !heavyDocAnalysisTurn;
     // The EXACT schemas Atlas authorised for this turn — the same `selectTools`
     // output the textual catalogue is narrowed by, so the native channel can
     // never be offered a tool the textual one may not (the write-kind and
     // review-turn SAFETY constraints ride here too).
-    const cloudNativeTools: ToolSchema[] = nativeToolsEnabled
+    //
+    // A PURE document/work-product turn is narrowed FURTHER, to the artifact
+    // tools and the reads the artifact contract names (`selectDocumentTools`)
+    // rather than the whole catalogue: a targeted, coherent choice is what makes
+    // a model create the document instead of narrating it. The narrowing can only
+    // REMOVE tools the authorization already allowed.
+    const authorizedCloudTools: ToolSchema[] = nativeToolsEnabled
       ? selectTools({
           target: 'cloud',
           intent: turnIntent,
@@ -1739,11 +1758,16 @@ export class AgentController {
           mutationPolicy: turnMutationPolicy,
         }).tools
       : [];
+    const cloudNativeTools: ToolSchema[] = pureDocumentTurn
+      ? selectDocumentTools(authorizedCloudTools)
+      : authorizedCloudTools;
     appLog('[Atlas]', 'Native tool protocol resolved', {
       provider: providerName,
       model: cloudService.getModel(),
       capability: nativeRouteCapability,
       nativeTools: cloudNativeTools.length,
+      documentTurn: documentCapabilityTurn,
+      targeted: pureDocumentTurn,
     });
 
     // Compute legacy variables for downstream code that references them

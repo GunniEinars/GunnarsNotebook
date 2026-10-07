@@ -77,10 +77,13 @@ import {
   artifactCreateCases,
   artifactEditCases,
   blocksToText,
+  caseDocumentNativeTools,
   caseNativeTools,
   conversationCase,
   createFollowUp,
+  createNativePrompt,
   editFollowUp,
+  editNativePrompt,
   executeProbeRead,
   isVerifierToolName,
   otherBlocksUnchanged,
@@ -896,15 +899,20 @@ async function patchThroughPipeline(ctx: ProbeCtx, raw: unknown): Promise<PatchP
 }
 
 async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<CapabilityDimensionResult> {
-  const cases: ArtifactCreateCase[] = artifactCreateCases();
+  const cases: ArtifactCreateCase[] = artifactCreateCases(ctx.nativeEnabled);
   const outcomes: CaseOutcome[] = [];
   for (const probe of cases) {
+    // The TARGETED document schemas production advertises for this turn on a
+    // native-capable route (empty on a textual/unknown route) — the same
+    // `selectDocumentTools` expression `agentController` uses.
+    const documentTools = caseDocumentNativeTools(probe.user, ctx.nativeEnabled);
     const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
       system: probe.system,
       user: probe.user,
       maxTokens: probe.maxTokens,
       profile: probe.profile,
       surface: ctx.surface,
+      ...(documentTools.length > 0 ? { tools: documentTools } : {}),
     });
     if (isFailure(result)) {
       outcomes.push(
@@ -914,12 +922,22 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
     }
     const completion = result.completion;
     const started = Date.now();
-    // The document/artifact path stays on the TEXTUAL```action protocol by
-    // production's own design (document turns are excluded from native tools), so
-    // native calls are never read here even on a native-capable route.
-    const { calls, repaired } = callsFrom(completion, false);
+    // Production's own hybrid resolution: on a supported route a provider-native
+    // `create_artifact` is normalized and WINS; on a textual route only the
+    // ```action block channel is read. Both converge on the one representation.
+    const channel = callsFrom(completion, ctx.nativeEnabled);
+    const { calls, repaired } = channel;
     const actualTools = calls.map((c) => c.name);
     const provider = providerFields(completion);
+    const chan = {
+      artifactChannel: channel.channel,
+      ...channelFields(
+        ctx,
+        channel,
+        documentTools.length,
+        channel.channel === 'native' ? channel.calls[0]?.id : undefined,
+      ),
+    };
     const writes = calls.filter((c) => !READ_TOOLS_ALLOWED_BEFORE_WRITE.has(c.name));
     const create = calls.find((c) => c.name === 'create_artifact');
     if (!create) {
@@ -929,6 +947,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
             stage: 'wrong_tool',
             expectedTool: 'create_artifact',
             actualTools,
+            ...chan,
             ...provider,
           }),
         );
@@ -939,6 +958,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
             stage: missingCallStage(code),
             expectedTool: 'create_artifact',
             actualTools,
+            ...chan,
             ...provider,
           }),
         );
@@ -951,6 +971,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
           stage: 'wrong_tool',
           expectedTool: 'create_artifact',
           actualTools,
+          ...chan,
           ...provider,
         }),
       );
@@ -963,6 +984,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
           stage: 'invalid_arguments',
           expectedTool: 'create_artifact',
           actualTools,
+          ...chan,
           ...provider,
         }),
       );
@@ -981,6 +1003,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
           actualTools,
           executionReached: true,
           readbackReached: false,
+          ...chan,
           ...provider,
         }),
       );
@@ -998,6 +1021,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
           actualTools,
           executionReached: true,
           readbackReached: false,
+          ...chan,
           ...provider,
         }),
       );
@@ -1012,19 +1036,38 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
         executionReached: true,
         readbackReached: true,
         ...(repaired ? { stage: 'repaired_action' as const } : {}),
+        ...chan,
         ...provider,
       }),
     );
     if (probe.id === 'create-plan') {
       const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : 'Framkvæmdaáætlun';
+      // The follow-up is sent through the SAME channel the artifact call used:
+      // a native create continues on the provider's own tool-result contract
+      // (tool_call_id preserved); a textual create keeps the textual follow-up.
+      const nativeCreate = channel.channel === 'native';
       followUps.push({
         caseId: 'followup-create-1',
         dimension: 'tool_result_followup',
         system: probe.system,
-        user: createFollowUp(title),
+        user: nativeCreate ? createNativePrompt() : createFollowUp(title),
         mustContain: title.slice(0, 24),
         applied: { tool: 'create_artifact', refs: [title] },
         originalUser: probe.user,
+        ...(nativeCreate
+          ? {
+              native: {
+                call: {
+                  id: create.id,
+                  name: 'create_artifact',
+                  args,
+                  content: JSON.stringify({ id: 'probe-art-1', title, status: 'draft' }),
+                },
+                prompt: createNativePrompt(),
+                tools: documentTools,
+              },
+            }
+          : {}),
       });
     }
   }
@@ -1032,15 +1075,19 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
 }
 
 async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<CapabilityDimensionResult> {
-  const cases: ArtifactEditCase[] = artifactEditCases();
+  const cases: ArtifactEditCase[] = artifactEditCases(ctx.nativeEnabled);
   const outcomes: CaseOutcome[] = [];
   for (const probe of cases) {
+    // The TARGETED document schemas production advertises for this turn on a
+    // native-capable route (empty on a textual/unknown route).
+    const documentTools = caseDocumentNativeTools(probe.user, ctx.nativeEnabled);
     const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
       system: probe.system,
       user: probe.user,
       maxTokens: probe.maxTokens,
       profile: probe.profile,
       surface: ctx.surface,
+      ...(documentTools.length > 0 ? { tools: documentTools } : {}),
     });
     if (isFailure(result)) {
       outcomes.push(
@@ -1050,12 +1097,21 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
     }
     const completion = result.completion;
     const started = Date.now();
-    // The document/artifact path stays on the TEXTUAL```action protocol by
-    // production's own design (document turns are excluded from native tools), so
-    // native calls are never read here even on a native-capable route.
-    const { calls, repaired } = callsFrom(completion, false);
+    // Production's own hybrid resolution: a native `edit_artifact` on a supported
+    // route wins; a textual patch still dispatches as the fallback.
+    const channel = callsFrom(completion, ctx.nativeEnabled);
+    const { calls, repaired } = channel;
     const actualTools = calls.map((c) => c.name);
     const provider = providerFields(completion);
+    const chan = {
+      artifactChannel: channel.channel,
+      ...channelFields(
+        ctx,
+        channel,
+        documentTools.length,
+        channel.channel === 'native' ? channel.calls[0]?.id : undefined,
+      ),
+    };
     const writes = calls.filter((c) => !READ_TOOLS_ALLOWED_BEFORE_WRITE.has(c.name));
     const edit = calls.find((c) => c.name === 'edit_artifact');
     if (!edit) {
@@ -1065,6 +1121,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
             stage: 'wrong_tool',
             expectedTool: 'edit_artifact',
             actualTools,
+            ...chan,
             ...provider,
           }),
         );
@@ -1075,6 +1132,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
             stage: missingCallStage(code),
             expectedTool: 'edit_artifact',
             actualTools,
+            ...chan,
             ...provider,
           }),
         );
@@ -1087,6 +1145,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
           stage: 'wrong_tool',
           expectedTool: 'edit_artifact',
           actualTools,
+          ...chan,
           ...provider,
         }),
       );
@@ -1099,6 +1158,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
           stage: 'invalid_arguments',
           expectedTool: 'edit_artifact',
           actualTools,
+          ...chan,
           ...provider,
         }),
       );
@@ -1117,6 +1177,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
           actualTools,
           executionReached: true,
           readbackReached: false,
+          ...chan,
           ...provider,
         }),
       );
@@ -1133,6 +1194,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
           actualTools,
           executionReached: true,
           readbackReached: false,
+          ...chan,
           ...provider,
         }),
       );
@@ -1157,6 +1219,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
           actualTools,
           executionReached: true,
           readbackReached: false,
+          ...chan,
           ...provider,
         }),
       );
@@ -1171,18 +1234,34 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
         executionReached: true,
         readbackReached: true,
         ...(repaired ? { stage: 'repaired_action' as const } : {}),
+        ...chan,
         ...provider,
       }),
     );
     if (probe.id === 'edit-paragraph') {
+      const nativeEdit = channel.channel === 'native';
       followUps.push({
         caseId: 'followup-edit-1',
         dimension: 'tool_result_followup',
         system: probe.system,
-        user: editFollowUp(),
+        user: nativeEdit ? editNativePrompt() : editFollowUp(),
         mustContain: PROBE_DOCUMENT.title,
         applied: { tool: 'edit_artifact', refs: [PROBE_DOCUMENT.title] },
         originalUser: probe.user,
+        ...(nativeEdit
+          ? {
+              native: {
+                call: {
+                  id: edit.id,
+                  name: 'edit_artifact',
+                  args,
+                  content: JSON.stringify({ id: 'probe-art-1', title: PROBE_DOCUMENT.title, status: 'draft' }),
+                },
+                prompt: editNativePrompt(),
+                tools: documentTools,
+              },
+            }
+          : {}),
       });
     }
   }
