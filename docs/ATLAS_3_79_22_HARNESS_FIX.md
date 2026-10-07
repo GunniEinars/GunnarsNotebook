@@ -1,10 +1,16 @@
 # ATLAS 3.79.22 — Capability-Verification Harness Hardening (post-adjudication)
 
 > **Harness/test/docs only.** No runtime, parser, provider or product source was
-> changed. No rebuild. No tag. v3.79.21 remains RELEASED AND FROZEN; the v3.79.22
-> runtime commit `6c1351d12c59d7b00e7ba6aa50dd09bfc118c863` and its build
-> artifacts (`9EF31D37…`, installer `E562F035…`, installed `F278B0CD…`) are
-> untouched.
+> changed. No rebuild. No tag. v3.79.21 remains RELEASED AND FROZEN.
+>
+> The v3.79.22 runtime was subsequently advanced to the FINAL commit
+> `620324b90853dc30c76c167d249e12a8d8af156d` (the `tool_use` probe corrections
+> `47e86a1`, `b04aafb`, `620324b`). The FINAL release-candidate identity is
+> standalone `E32DBE89…`, installer `2F8A26DD…`, installed `B158B85F…`; see
+> [`ATLAS_3_79_22_ATLAS_COMPATIBILITY_PARITY_FIX.md`](ATLAS_3_79_22_ATLAS_COMPATIBILITY_PARITY_FIX.md)
+> §16. The earlier `6c1351d` runtime and its artefacts
+> (`9EF31D37…` / `E562F035…` / `F278B0CD…`) are **superseded** and are not the
+> release candidate.
 
 ## 1. The adjudicated failure
 
@@ -114,7 +120,7 @@ provider auth      = reached=true status=200 code=OK
 The persisted Gemini credential decrypts under the production salt and the
 provider **accepts it** (`GET /v1beta/models/gemini-3.1-flash-lite` → 200).
 
-## 4. The live run (ONE clean attempt; not retried)
+## 4. The live run (Run 2 of three; superseded, NOT authoritative)
 
 ```
 node .e2e-tauri/capability-verification.mjs --live --arm gemini-direct
@@ -145,13 +151,29 @@ app's autonomous loop also ran on the copied instance (the run window carries a
 few `llamacpp` / `openrouter` rows) — reported, not hidden; certification used
 only target-provider rows.
 
+> **Superseded by Run 3.** This was the second of three Gemini Direct runs and was
+> made against the pre-`tool_use`-correction runtime. The authorized follow-up
+> runtime passes (`47e86a1`, `b04aafb`, `620324b`) grounded the `tool_use` probe
+> in production's context and replaced it with the proven canonical read tool
+> (`list_tasks`). Run 3 — the only authoritative run, against the FINAL runtime
+> `620324b` — then reported `tool_use` **VERIFIED** and `artifact_create` still
+> **FAILED**. Run 1 (pre-harness-fix) measured nothing (§1 here). The
+> authoritative result is in
+> [`ATLAS_3_79_22_ATLAS_COMPATIBILITY_PARITY_FIX.md`](ATLAS_3_79_22_ATLAS_COMPATIBILITY_PARITY_FIX.md)
+> §17 and §21.
+
 ## 5. Status
 
 - Harness: fixed and self-contained.
 - Credential: valid and provider-accepted.
-- Live arm: executed once; **NOT CERTIFIED** (2 of 6 required dimensions failed,
-  exact stages above).
-- No runtime change is implied or made here. Whether `tool_use: empty_response`
-  and `artifact_create: repair_refused` are model nondeterminism or a probe-design
-  issue is a runtime question and is explicitly **out of scope** for this
-  harness fix — it must be decided by a separate, authorized runtime pass.
+- Live arm: **NOT CERTIFIED**. Run 2 (above) failed 2 of 6 dimensions on an
+  instrument that was subsequently corrected. **Run 3** — the authoritative run
+  against the FINAL runtime `620324b` — verified 5 of 6 and failed only
+  `artifact_create` (`repair_refused` / `repair_content_changed`).
+- The `tool_use: empty_response` of Run 2 was addressed by the authorized runtime
+  follow-up passes (`47e86a1`, `b04aafb`, `620324b`), which replaced the generic
+  probe with the real canonical read tool (`list_tasks`); Run 3 then verified
+  `tool_use`. The remaining `artifact_create: repair_refused` is a genuine model
+  capability result, recorded in
+  [`ATLAS_3_79_22_ATLAS_COMPATIBILITY_PARITY_FIX.md`](ATLAS_3_79_22_ATLAS_COMPATIBILITY_PARITY_FIX.md)
+  §21.

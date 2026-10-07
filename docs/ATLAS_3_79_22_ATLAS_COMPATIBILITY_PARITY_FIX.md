@@ -1,7 +1,9 @@
 # ATLAS 3.79.22 — Atlas Compatibility / Production Action-Parsing Parity
 
 > v3.79.21 remains RELEASED AND FROZEN and was not modified, moved or retagged.
-> v3.79.22 is a NEW WORKSTREAM. It is NOT tagged and NOT certified.
+> v3.79.22 is a NEW WORKSTREAM. It is **NOT tagged**. Its deterministic gates
+> have PASSED and the final runtime is frozen for review; its Gemini Direct live
+> arm did NOT qualify (§21). No runtime source changed during final certification.
 
 ## 1. Starting HEAD and repository state
 
@@ -91,7 +93,8 @@ this release removes. `firstBalancedJsonObject` and the `maskForeignNamedFences`
   `data-stage`, in the app log summary and in the live report JSON. The UI stays
   concise and renders the existing code sentences.
 - `CAPABILITY_TEST_VERSION` 2 → 3 (probe design changed), so stale records are
-  invalidated rather than reused.
+  invalidated rather than reused. The follow-up runtime passes advanced it again
+  to **4**; the value pinned by the FINAL runtime `620324b` is 4.
 
 ## 10. Model metadata wording
 
@@ -177,19 +180,34 @@ it returned DIFFERENT answers on the shapes this release fixes:
 13. Document editing still verifies only after a changed readback.
 14. UNKNOWN catalogue metadata remains distinct from verified capability.
 
-## 16. Build artifacts (fresh v3.79.22 GNU release build)
+## 16. Build artifacts (FINAL v3.79.22 GNU release build)
 
-- Standalone EXE: `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe`
-  - SHA-256 `9EF31D37C711F3923738BA21C1E579BB034C3BA09F2FDBF4B8B357A432067586`
-  - size 27,373,041; FileVersion/ProductVersion 3.79.22
+Built from the FINAL runtime commit `620324b90853dc30c76c167d249e12a8d8af156d`.
+
+- Standalone build output:
+  `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe`
+  - SHA-256 `E32DBE89DC5905958CB657840699926920996CF2C75C6E1BA3584332C09CF701`
+  - size 27,373,553; FileVersion/ProductVersion 3.79.22
 - Installer: `.../bundle/nsis/Gunnars Notebook_3.79.22_x64-setup.exe`
-  - SHA-256 `E562F035B92ECF173F6FC2293E51C766333614377D0F64D59FBB2F73E4035041`
-  - size 9,292,627
-- Installed-from-installer product (measured):
-  - SHA-256 `F278B0CD6CDD7960E8DA5A299BDCD21686922B3507634D575C64DAB1626DB411`
-  - same size; bundle-type marker is the only byte difference.
+  - SHA-256 `2F8A26DD93CE6809CAFBB0AAFDB1D7171C00E20C5E566BA55491FF7CC34FB84C`
+- Installed-from-installer product (measured, classification **B**):
+  - SHA-256 `B158B85F6AFC87F1CFF16D757E0F881EBF82CED58D9C4BEFFB47D58FAA8B6FF5`
+  - size 27,373,553 — same as the build output; Tauri's bundle-type marker
+    (`…_VAR_UNK` → `…_VAR_NSS`) is the only byte difference.
 
-## 17. Live Gemini Direct verification
+`node .e2e-tauri/verify-installed-hash.mjs --version 3.79.22` → classification
+**B**, all five checks PASS, explicit `--version 3.79.22` target, a bare
+invocation is REFUSED, exit 0. The three certified hashes are pinned in
+`.e2e-tauri/lib/installed-hash.mjs`.
+
+> **Superseded (do NOT reuse)** — the pre-`620324b` build (runtime `6c1351d`):
+> standalone `9EF31D37C711F3923738BA21C1E579BB034C3BA09F2FDBF4B8B357A432067586`,
+> installer `E562F035B92ECF173F6FC2293E51C766333614377D0F64D59FBB2F73E4035041`,
+> installed `F278B0CD6CDD7960E8DA5A299BDCD21686922B3507634D575C64DAB1626DB411`,
+> size 27,373,041. Those artefacts belong to the earlier probe build and are
+> **not** the release candidate.
+
+## 17. Live Gemini Direct verification — the three-run history
 
 Exact operator command (one clean run; do not retry until green):
 
@@ -199,39 +217,146 @@ node .e2e-tauri/capability-verification.mjs --live --arm gemini-direct
 
 Provider `gemini`, model `gemini-3.1-flash-lite`; the harness copies the real
 database, neutralises outbound credentials, patches the copy to the arm, and
-runs the built binary. The report includes the exact failure stage per case.
+runs the built binary. The report records the credential preflight, provider
+auth, per-dimension code/stage, attribution and certification.
 
-**HARNESS HARDENING (post-adjudication) + first real live run** —
-[`ATLAS_3_79_22_HARNESS_FIX.md`](ATLAS_3_79_22_HARNESS_FIX.md). The original
-live invocation failed every dimension as `provider_error` in ~276 ms because the
-DB copy did not carry the `.encryption_salt` and the harness had no credential
-preflight (and could still exit 0 on six failed dimensions). The harness now
-builds a self-contained isolated root (database **and** matching salt, launched
-with `GUNNARS_DATA_DIR` + `GUNNARS_DB_PATH`), classifies the credential distinctly
-(`CREDENTIAL_MISSING` / `CREDENTIAL_DECRYPT_FAILED` / provider rejection), and
-certifies a live arm only when every required dimension is `verified` **and** the
-app's ledger proves a target-provider request. Run once, clean: 4 of 6 dimensions
-verified; `tool_use` failed `empty_response`, `artifact_create` failed
-`repair_refused`; provider auth 200; 14 Gemini requests recorded; production DB and
-salt unchanged; exit non-zero. **NOT CERTIFIED.** Harness/test/docs only — no
-runtime change.
+The Gemini Direct arm was exercised three times. **Only Run 3 is authoritative.**
+
+| Run | Started (UTC) | Result | Authoritative? |
+|---|---|---|---|
+| 1 | pre-harness-fix | 0/6 — six `provider_error` in ~276 ms; no request left the app | NO (harness defect) |
+| 2 | 2026-10-07T08:14:37Z | 4/6 — `tool_use: empty_response`, `artifact_create: repair_refused` | NO (superseded instrument) |
+| 3 | 2026-10-07T09:36:40Z | **5/6** — `tool_use` VERIFIED, `artifact_create` FAILED | **YES** |
+
+- **Run 1 measured nothing.** The harness copied the database without the
+  matching `.encryption_salt`, the app's local decrypt failed, and `chat()` threw
+  before any fetch; the runner flattened that to `provider_error`. This is the
+  defect [`ATLAS_3_79_22_HARNESS_FIX.md`](ATLAS_3_79_22_HARNESS_FIX.md) §1 removed.
+- **Run 2 was real but on a superseded instrument** (HARNESS_FIX §4): it reached
+  Gemini (14 target-provider requests) and did not false-pass, but its
+  `tool_use: empty_response` came from a probe that could measure itself and was
+  not grounded in production's context. Runtime commits `47e86a1`, `b04aafb` and
+  the final `620324b` replaced that probe with the proven canonical read tool
+  (`list_tasks`), so Run 2 describes an instrument that no longer exists and is
+  **not** the release candidate's result.
+- **Run 3 is the release candidate's result.** It is the only run against the
+  FINAL runtime commit `620324b`, with the corrected instrument. The full result
+  and the certification it underpins are recorded in §20–§22.
 
 ## 18. Remaining limitations
 
 - The verifier's allowlist is the advertised catalogue, a subset of production's
   full gate; names gated-but-unadvertised read as `tool_not_called` in the
   verifier vs `wrong_tool` in production. Diagnostic-only; never a false pass.
-- `read_probe_fact` is (by design) verifier-only.
-- The live Gemini run executed once against a valid, provider-accepted
-  credential, but 2 of the 6 required dimensions failed on this attempt
-  (`tool_use: empty_response`, `artifact_create: repair_refused`), so the arm is
-  **NOT CERTIFIED**. The harness fix itself is complete and proven; whether these
-  two failures are model nondeterminism or a probe-design issue is a separate,
-  out-of-scope runtime question.
+- The synthetic `read_probe_fact` tool was used only by the early probes; the
+  final generic `tool_use` probe reuses the real, read-only `list_tasks`, so the
+  generic dimension measures production's own dispatch channel (§20).
+- The live Gemini Direct arm is **NOT CERTIFIED**: on the authoritative Run 3,
+  5 of 6 required dimensions verified and `artifact_create` failed
+  (`repair_refused` / `repair_content_changed` / `document_not_created`). The
+  compatibility instrument is verified and working; the failure is a genuine
+  capability result of this model on this attempt (§21).
+- **Known, non-blocking, harness-only:** a vision-teardown race and pre-existing
+  temp-root hygiene remain in the live/native harnesses. Neither affects product
+  runtime; both were present before this release and are recorded here rather
+  than hidden (§22).
 
 ## 19. Release policy
 
 - v3.79.21: RELEASED AND FROZEN. Untouched.
-- v3.79.22: new workstream; NOT tagged; NOT certified before the live run.
-- Exact commits: runtime `6c1351d12c59d7b00e7ba6aa50dd09bfc118c863`; harness/test
-  tooling `84473987f5386f8f9a10db70f008bec641e2e1c0`.
+- v3.79.22: new workstream; **NOT tagged**. Deterministic gates PASSED, the final
+  runtime is frozen for review, and the Gemini Direct live arm did not qualify
+  (§21) — a model-capability result, not a product defect.
+- Final runtime commit: `620324b90853dc30c76c167d249e12a8d8af156d`.
+- Post-runtime harness/test tooling: `7cc844a` (installed-hash re-pin) and
+  `28b4e3f` (recorded Run 3 measurement). Original harness/test tooling:
+  `84473987f5386f8f9a10db70f008bec641e2e1c0`.
+
+## 20. Final certification results (FINAL runtime `620324b`)
+
+Deterministic + native certification, run on the FINAL runtime commit
+`620324b90853dc30c76c167d249e12a8d8af156d`.
+
+| Gate | Result |
+|---|---|
+| Unit suite | **6,005 passed / 0 failed / 8 skipped** |
+| TypeScript (`tsc --noEmit`) | **0 errors** |
+| ESLint | **0 errors** |
+| Rust suite | **341 passed / 0 failed / 10 ignored** |
+| PowerShell lint (`lint:ps1`) | **18 clean** |
+| Source encoding | **4/4** |
+| Native smoke | **54/54** |
+| Native isolation | **18/18** |
+| Native graceful quit | **10/10** |
+| Operator acceptance | **47/47, 1 skipped** (deterministic **46/46**) |
+| Compact tool-result | **13/13** |
+| Cloud seam | **PASS** |
+| Vision pipeline | **16/16 PASS** |
+| Atlas E2E | **28 scenarios / 255 assertions / 0 failures** |
+| Production database | **UNCHANGED** |
+| Production encryption salt | **UNCHANGED** |
+
+**No runtime change was made during certification.**
+`git diff --name-only 620324b HEAD -- src-tauri/src src/renderer/lib
+src/renderer/components src/renderer/pages src/renderer/store` is **empty**. The
+only post-`620324b` commits are harness/test (`7cc844a`) and the recorded Run 3
+measurement (`28b4e3f`); this docs closure adds nothing else.
+
+## 21. Gemini 3.1 Flash-Lite — authoritative result and qualification
+
+Authoritative run: **Run 3**, provider `gemini`, model `gemini-3.1-flash-lite`,
+`startedAt` `2026-10-07T09:36:40.886Z` (`.e2e-tauri/capability-live-report.json`).
+
+| Dimension | State | Detail |
+|---|---|---|
+| Conversation | **VERIFIED** | — |
+| Tool use | **VERIFIED** | real production tool `list_tasks`; `executionReached=true`, `readbackReached=true` |
+| Tool result follow-up | **VERIFIED** | 4/4 cases |
+| Canonical / project reads | **VERIFIED** | `list_tasks`, `list_rfis` |
+| Document creation | **FAILED** | `repair_refused`, `repairCode=repair_content_changed`, `stage=document_not_created` |
+| Document editing | **VERIFIED** | 2/2 cases |
+
+- Credential preflight `usable / OK`; salt copied; provider auth `200`.
+- Attribution: **13** `gemini` / `gemini-3.1-flash-lite` requests in the run window.
+- Ordinary chat after verification: `gemini / gemini-3.1-flash-lite`, `localRows=0`.
+- Production database and salt: **UNCHANGED**.
+- Attestation: **`NOT_CERTIFIED`** — the single failure is `artifact_create`.
+
+**5 of 6 dimensions verified. This is NOT 6/6 and the arm is NOT certified.**
+
+**Gemini 3.1 Flash-Lite is NOT QUALIFIED AS PRIMARY ATLAS BRAIN.** The
+artifact-creation dimension is a genuine failure of this model on this workload
+and must always be stated, never hidden. This is a **model capability result, not
+a v3.79.22 product defect** — the creation pipeline and its required-content
+readback are unchanged, and the other five dimensions verify them.
+
+## 22. Known, non-blocking, harness-only risks
+
+Recorded so they are not mistaken for product defects and not quietly dropped:
+
+- **Vision-teardown race** — a known race in the live/native vision harness
+  teardown. Harness-only; no product-runtime effect. Remains a known risk.
+- **Pre-existing temp-root hygiene** — stale `gn_capability_*` / isolated-root
+  temp artefacts can outlive a harness run on Windows (handles release
+  asynchronously). Pre-existing and **non-blocking**; the harness sweeps them on
+  the next start (`cleanupStaleCapabilityTemp()` in
+  `.e2e-tauri/lib/capability-isolation.mjs`).
+
+Neither risk changed under v3.79.22 and neither gates the release.
+
+## 23. Compatibility instrument verification
+
+In Run 3 the compatibility instrument itself was proven:
+
+- credential preflight classified the copied database + copied salt `usable / OK`;
+- one bounded provider auth call returned `200`;
+- the app's own ledger attributed the run to `gemini` / `gemini-3.1-flash-lite`
+  (13 matching requests), and the ordinary-chat check required both provider and
+  model to match (`localRows=0`);
+- the production database and `.encryption_salt` were byte-identical before and
+  after;
+- the run **refused to false-pass** — it exited non-zero and attested
+  `NOT_CERTIFIED` for the one genuine failure.
+
+The instrument is verified and honest. It measures the model; it does not take
+part in it.
