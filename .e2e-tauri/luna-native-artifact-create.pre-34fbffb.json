@@ -1,0 +1,29 @@
+{
+  "kind": "artifact_create",
+  "provider": "openrouter",
+  "model": "openai/gpt-6-luna",
+  "reasoning": {
+    "requested": "medium",
+    "effective": "medium"
+  },
+  "routeCapability": "supported",
+  "create": {
+    "caseId": "create-plan",
+    "passed": false,
+    "code": "empty_response",
+    "stage": "empty_response",
+    "expectedTool": "create_artifact",
+    "actualTools": [],
+    "toolChannel": "none",
+    "artifactChannel": "none",
+    "routeCapability": "supported",
+    "nativeSchemasSent": 13,
+    "responseChars": 0,
+    "requests": 1
+  },
+  "createState": "failed",
+  "createCode": "empty_response",
+  "followup": {},
+  "followupState": "failed",
+  "at": "2026-10-07T16:12:40.387Z"
+}
