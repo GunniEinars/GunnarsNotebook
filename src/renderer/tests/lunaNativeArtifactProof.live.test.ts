@@ -35,6 +35,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { runCapabilityVerification, type CapabilityRunOptions } from '../lib/atlasCapability/runner';
 import { createCloudServiceFor } from '../lib/cloudProviderFactory';
 import { fetchCloudCatalog, nativeToolCapabilityForRequest, prewarmReasoningProfile } from '../lib/cloudModelCatalog';
+import { artifactCreateTraces, clearArtifactCreateTraces } from '../lib/artifacts/createDiagnostic';
 import type { CapabilityCaseDiagnostic, CapabilityDimensionResult } from '../lib/atlasCapability/types';
 // @ts-expect-error plain-ESM harness helper, no type declarations by design
 import { classifyStoredCredential, machineProfileFromEnv, probeProviderAuth } from '../../../.e2e-tauri/lib/capability-preflight.mjs';
@@ -131,6 +132,11 @@ describe.runIf(LIVE)(`Luna native artifact proof — ${MODEL} @ ${EFFORT}`, () =
     service.setApiKey(key);
     service.setModel(MODEL);
 
+    // Phase 9 — retain the decisive create bytes under the isolated gate. The
+    // capture is inert without this flag, so ordinary production stores nothing.
+    (globalThis as any).__GN_ARTIFACT_DIAG__ = true;
+    clearArtifactCreateTraces();
+
     const record = await run(
       { only: ['artifact_create', 'tool_result_followup'], onlyCaseIds: ['create-plan', 'followup-create-1'] },
       service,
@@ -150,11 +156,14 @@ describe.runIf(LIVE)(`Luna native artifact proof — ${MODEL} @ ${EFFORT}`, () =
       create: projectCase(c as unknown as Record<string, unknown>),
       createState: create.state,
       createCode: create.code ?? null,
+      /** The gated CREATE diagnostic trace — raw args, issues, repair reply, final shape. */
+      createDiagnostic: artifactCreateTraces(),
       followup: projectCase(f as unknown as Record<string, unknown>),
       followupState: followup.state,
       at: new Date().toISOString(),
     };
     writeReport('luna-native-artifact-create.json', report);
+    (globalThis as any).__GN_ARTIFACT_DIAG__ = false;
 
     expect(record.routeCapability, 'route capability').toBe('supported');
     expect(create.state, 'create dimension verified').toBe('verified');

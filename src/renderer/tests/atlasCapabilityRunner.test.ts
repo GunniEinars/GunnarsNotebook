@@ -700,7 +700,7 @@ describe('capability verification cannot reach a real write path', () => {
     expect(localIo).toContain('repair_unavailable');
     // The cloud service is built ONLY when the target is not local — and a
     // caller-provided service is never overridden for a local target.
-    expect(src).toContain('isLocal ? buildLocalIo() : buildCloudIo(options.target, service as CloudService)');
+    expect(src).toContain('isLocal ? buildLocalIo() : buildCloudIo(options.target, service as CloudService, pinnedEffort)');
     expect(src).toContain('const service = isLocal ? undefined : options.service ?? createCloudServiceFor(');
   });
 });

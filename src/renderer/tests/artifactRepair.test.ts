@@ -135,6 +135,10 @@ vi.mock('../lib/tauriAdapter', () => ({
 
 import { toolExecutor } from '../lib/toolExecutor';
 import { artifactStructureEvents, clearArtifactStructureEvents } from '../lib/artifacts/compatTelemetry';
+import {
+  artifactCreateTraces,
+  clearArtifactCreateTraces,
+} from '../lib/artifacts/createDiagnostic';
 
 const ctx = () =>
   ({
@@ -166,6 +170,8 @@ beforeEach(() => {
   cloud.throwOnCall = null;
   invoke.mockClear();
   clearArtifactStructureEvents();
+  clearArtifactCreateTraces();
+  (globalThis as any).__GN_ARTIFACT_DIAG__ = false;
 });
 
 describe('the common path never pays for repair', () => {
@@ -360,5 +366,57 @@ describe('telemetry carries no document content', () => {
     expect(serialized).toContain('mystery');
     expect(serialized).toContain('payload');
     expect(serialized).toContain('openrouter');
+  });
+});
+
+describe('create diagnostic capture (gated)', () => {
+  it('retains NOTHING for an ordinary production create', async () => {
+    cloud.replies = [CANONICAL_REPAIR];
+    await toolExecutor.execute(createCall(UNREADABLE) as any, ctx());
+    expect(artifactCreateTraces()).toHaveLength(0);
+  });
+
+  it('captures raw args, normalization issues and the repair reply when enabled', async () => {
+    (globalThis as any).__GN_ARTIFACT_DIAG__ = true;
+    cloud.replies = [CANONICAL_REPAIR];
+    await toolExecutor.execute(createCall(UNREADABLE) as any, ctx());
+    const traces = artifactCreateTraces();
+    expect(traces).toHaveLength(1);
+    const t = traces[0];
+    expect(t.rawArgs).toMatchObject({ title: 'Framkvæmdaáætlun', artifactType: 'execution_plan' });
+    expect(t.blockTypes).toEqual(['(untyped)']);
+    expect(t.normalization?.classification).toBe('schema_validation_error');
+    expect((t.normalization?.issues ?? []).length).toBeGreaterThan(0);
+    expect(t.repair?.attempted).toBe(true);
+    expect(t.repair?.rawReply).toBe(CANONICAL_REPAIR);
+    expect(t.repair?.parseResult).toBe('parsed');
+    expect(t.repair?.code).toBe('repair_ok');
+    expect(t.final?.ok).toBe(true);
+    expect(t.final?.blockTypes).toEqual(['paragraph']);
+  });
+
+  it('records a truthful cannot_convert refusal as error_object, not a parse failure', async () => {
+    (globalThis as any).__GN_ARTIFACT_DIAG__ = true;
+    cloud.replies = [JSON.stringify({ error: 'cannot_convert' })];
+    const res = await toolExecutor.execute(createCall(UNREADABLE) as any, ctx());
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(artifacts).toHaveLength(0);
+    const t = artifactCreateTraces()[0];
+    expect(t.repair?.code).toBe('repair_cannot_convert');
+    expect(t.repair?.parseResult).toBe('error_object');
+    expect(t.final?.ok).toBe(false);
+    expect(t.final?.refusalCode).toBe('repair_cannot_convert');
+  });
+
+  it('records a canonical success with no repair attempted', async () => {
+    (globalThis as any).__GN_ARTIFACT_DIAG__ = true;
+    await toolExecutor.execute(
+      createCall([{ id: 'h1', type: 'heading', level: 1, text: 'Undirbúningur' }]) as any,
+      ctx()
+    );
+    const t = artifactCreateTraces()[0];
+    expect(t.repair?.attempted).toBe(false);
+    expect(t.normalization?.classification).toBe('canonical_success');
+    expect(t.final?.blockTypes).toEqual(['heading']);
   });
 });

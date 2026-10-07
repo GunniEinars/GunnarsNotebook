@@ -9,9 +9,7 @@
   "routeCapability": "supported",
   "create": {
     "caseId": "create-plan",
-    "passed": false,
-    "code": "repair_refused",
-    "stage": "document_not_created",
+    "passed": true,
     "expectedTool": "create_artifact",
     "actualTools": [
       "create_artifact"
@@ -21,17 +19,367 @@
     "routeCapability": "supported",
     "nativeSchemasSent": 13,
     "nativeToolCallsSeen": 1,
-    "toolCallId": "call_sWna24vEVVoFI09FhI3TKt9w",
+    "toolCallId": "call_MLdb5leXRM9XP6k00dxcxTVK",
     "executionReached": true,
-    "readbackReached": false,
-    "repair": "refused",
-    "repairCode": "repair_parse_failed",
+    "readbackReached": true,
+    "structure": "normalized",
+    "repair": "not_needed",
     "responseChars": 0,
     "requests": 2
   },
-  "createState": "failed",
-  "createCode": "repair_refused",
-  "followup": {},
-  "followupState": "failed",
-  "at": "2026-10-07T17:23:59.562Z"
+  "createState": "verified",
+  "createCode": null,
+  "createDiagnostic": [
+    {
+      "version": 1,
+      "at": 1791396284140,
+      "operation": "create_artifact",
+      "rawArgs": {
+        "projectId": "probe-project-7319",
+        "title": "Framkvæmdaáætlun — Atlas prófunarverkefni",
+        "artifactType": "execution_plan",
+        "blocks": [
+          {
+            "type": "heading",
+            "level": 1,
+            "text": "Undirbúningur"
+          },
+          {
+            "type": "paragraph",
+            "text": "Staðfestið verkrað, aðgengi að vinnusvæðum og nauðsynlegar upplýsingar áður en verkþættir hefjast. Fylgið sérstaklega eftir opnum tæknilegum úrlausnum og tryggið að svör liggi fyrir áður en þau hafa áhrif á verk eða efnisval. Frágangur á lóð er dagsettur fyrr en dagsetning áætlunarinnar; endurmetið stöðu hans og uppfærið áætlun ef verkið er enn ólokið."
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "task",
+            "entityId": "probe-task-1"
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "rfi",
+            "entityId": "probe-rfi-2"
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "rfi",
+            "entityId": "probe-rfi-3"
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "rfi",
+            "entityId": "probe-rfi-4"
+          },
+          {
+            "type": "heading",
+            "level": 1,
+            "text": "Framkvæmd"
+          },
+          {
+            "type": "paragraph",
+            "text": "Framkvæmið verkþætti í samræmi við samþykktar teikningar, verklýsingar og raunverulegar háðir milli faggreina. Samræmið uppsteypu og innveggi við næstu verk; áður en lagnaprófanir, uppsetning loftræsisamstæðu, múrverk, þakfrágangur, jarðvinna og hurða- og gleruppsetning hefjast skal tryggja að undirbúningur, aðföng og aðgengi séu tilbúin. Staðfestið brunahólfun áður en lokafrágangur byrjar þar sem aðgengi eða frágangur gæti hindrað skoðun."
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "task",
+            "entityId": "probe-task-3"
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "task",
+            "entityId": "probe-task-8"
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "task",
+            "entityId": "probe-task-5"
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "task",
+            "entityId": "probe-task-4"
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "task",
+            "entityId": "probe-task-6"
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "task",
+            "entityId": "probe-task-7"
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "task",
+            "entityId": "probe-task-9"
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "task",
+            "entityId": "probe-task-10"
+          },
+          {
+            "type": "heading",
+            "level": 1,
+            "text": "Eftirfylgni"
+          },
+          {
+            "type": "paragraph",
+            "text": "Skráið niðurstöður skoðana og prófana, lokið frávikum og staðfestið að brunahólfun og tæknirými séu tilbúin fyrir lokaskoðun. Safnið saman afhendingargögnum og sannprófið að öll lokaverk séu fullgerð áður en verkefni er lokað. Haldið eftirfylgni með svörum við opnum fyrirspurnum og metið tafarlaust áhrif á verkrað ef svar berst ekki fyrir viðeigandi verkþátt."
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "task",
+            "entityId": "probe-task-11"
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "task",
+            "entityId": "probe-task-12"
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "task",
+            "entityId": "probe-task-2"
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "rfi",
+            "entityId": "probe-rfi-1"
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "rfi",
+            "entityId": "probe-rfi-2"
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "rfi",
+            "entityId": "probe-rfi-3"
+          },
+          {
+            "type": "entity_reference",
+            "entityType": "rfi",
+            "entityId": "probe-rfi-4"
+          }
+        ]
+      },
+      "rawBlocks": [
+        {
+          "type": "heading",
+          "level": 1,
+          "text": "Undirbúningur"
+        },
+        {
+          "type": "paragraph",
+          "text": "Staðfestið verkrað, aðgengi að vinnusvæðum og nauðsynlegar upplýsingar áður en verkþættir hefjast. Fylgið sérstaklega eftir opnum tæknilegum úrlausnum og tryggið að svör liggi fyrir áður en þau hafa áhrif á verk eða efnisval. Frágangur á lóð er dagsettur fyrr en dagsetning áætlunarinnar; endurmetið stöðu hans og uppfærið áætlun ef verkið er enn ólokið."
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "task",
+          "entityId": "probe-task-1"
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "rfi",
+          "entityId": "probe-rfi-2"
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "rfi",
+          "entityId": "probe-rfi-3"
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "rfi",
+          "entityId": "probe-rfi-4"
+        },
+        {
+          "type": "heading",
+          "level": 1,
+          "text": "Framkvæmd"
+        },
+        {
+          "type": "paragraph",
+          "text": "Framkvæmið verkþætti í samræmi við samþykktar teikningar, verklýsingar og raunverulegar háðir milli faggreina. Samræmið uppsteypu og innveggi við næstu verk; áður en lagnaprófanir, uppsetning loftræsisamstæðu, múrverk, þakfrágangur, jarðvinna og hurða- og gleruppsetning hefjast skal tryggja að undirbúningur, aðföng og aðgengi séu tilbúin. Staðfestið brunahólfun áður en lokafrágangur byrjar þar sem aðgengi eða frágangur gæti hindrað skoðun."
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "task",
+          "entityId": "probe-task-3"
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "task",
+          "entityId": "probe-task-8"
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "task",
+          "entityId": "probe-task-5"
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "task",
+          "entityId": "probe-task-4"
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "task",
+          "entityId": "probe-task-6"
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "task",
+          "entityId": "probe-task-7"
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "task",
+          "entityId": "probe-task-9"
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "task",
+          "entityId": "probe-task-10"
+        },
+        {
+          "type": "heading",
+          "level": 1,
+          "text": "Eftirfylgni"
+        },
+        {
+          "type": "paragraph",
+          "text": "Skráið niðurstöður skoðana og prófana, lokið frávikum og staðfestið að brunahólfun og tæknirými séu tilbúin fyrir lokaskoðun. Safnið saman afhendingargögnum og sannprófið að öll lokaverk séu fullgerð áður en verkefni er lokað. Haldið eftirfylgni með svörum við opnum fyrirspurnum og metið tafarlaust áhrif á verkrað ef svar berst ekki fyrir viðeigandi verkþátt."
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "task",
+          "entityId": "probe-task-11"
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "task",
+          "entityId": "probe-task-12"
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "task",
+          "entityId": "probe-task-2"
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "rfi",
+          "entityId": "probe-rfi-1"
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "rfi",
+          "entityId": "probe-rfi-2"
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "rfi",
+          "entityId": "probe-rfi-3"
+        },
+        {
+          "type": "entity_reference",
+          "entityType": "rfi",
+          "entityId": "probe-rfi-4"
+        }
+      ],
+      "topLevelKeys": [
+        "projectId",
+        "title",
+        "artifactType",
+        "blocks"
+      ],
+      "blockCount": 25,
+      "blockTypes": [
+        "heading",
+        "paragraph",
+        "entity_reference",
+        "entity_reference",
+        "entity_reference",
+        "entity_reference",
+        "heading",
+        "paragraph",
+        "entity_reference",
+        "entity_reference",
+        "entity_reference",
+        "entity_reference",
+        "entity_reference",
+        "entity_reference",
+        "entity_reference",
+        "entity_reference",
+        "heading",
+        "paragraph",
+        "entity_reference",
+        "entity_reference",
+        "entity_reference",
+        "entity_reference",
+        "entity_reference",
+        "entity_reference",
+        "entity_reference"
+      ],
+      "normalization": {
+        "classification": "known_variant_normalized",
+        "issues": [],
+        "rawItems": 25,
+        "blocks": 25,
+        "idsAssigned": 25,
+        "shapesRead": 0
+      },
+      "repair": {
+        "attempted": false,
+        "parseResult": "not_attempted"
+      },
+      "final": {
+        "ok": true,
+        "blockTypes": [
+          "heading",
+          "paragraph",
+          "entity_reference",
+          "entity_reference",
+          "entity_reference",
+          "entity_reference",
+          "heading",
+          "paragraph",
+          "entity_reference",
+          "entity_reference",
+          "entity_reference",
+          "entity_reference",
+          "entity_reference",
+          "entity_reference",
+          "entity_reference",
+          "entity_reference",
+          "heading",
+          "paragraph",
+          "entity_reference",
+          "entity_reference",
+          "entity_reference",
+          "entity_reference",
+          "entity_reference",
+          "entity_reference",
+          "entity_reference"
+        ],
+        "blockCount": 25
+      },
+      "execution": {
+        "reached": true,
+        "readback": true
+      }
+    }
+  ],
+  "followup": {
+    "caseId": "followup-create-1",
+    "passed": true,
+    "toolChannel": "native",
+    "routeCapability": "supported",
+    "nativeSchemasSent": 13,
+    "toolCallId": "call_MLdb5leXRM9XP6k00dxcxTVK",
+    "toolResultConsumed": true,
+    "requests": 1
+  },
+  "followupState": "verified",
+  "at": "2026-10-07T18:04:47.034Z"
 }
