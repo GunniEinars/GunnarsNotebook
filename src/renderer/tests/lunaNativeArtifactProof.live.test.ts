@@ -85,6 +85,8 @@ const CASE_FIELDS = [
   'repairCode',
   'responseChars',
   'finishReason',
+  'completionTokens',
+  'reasoningTokens',
   'diagnostic',
   'requests',
 ];
