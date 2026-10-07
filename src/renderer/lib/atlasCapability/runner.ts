@@ -34,6 +34,14 @@ import {
   type StructuralRepairOutcome,
 } from '../artifacts/repair';
 import { normalizeArtifactDraft, normalizeArtifactPatch } from '../artifacts/normalize';
+import {
+  beginArtifactCreateTrace,
+  canonicalBlockTypeNames,
+  createArgKeys,
+  finishArtifactCreateTrace,
+  rawBlockTypeNames,
+  repairParseResultOf,
+} from '../artifacts/createDiagnostic';
 import { applyArtifactPatch } from '../artifacts/editOps';
 import { checkTurnClaim } from '../atlasRuntime/claimCheck';
 import { classifyTurn } from '../atlasRuntime/intent';
@@ -895,35 +903,156 @@ interface StructurePipeResult {
   code?: CapabilityFailureCode;
   /** The exact RepairCode the ONE bounded repair returned, when it ran. */
   repairCode?: RepairCode;
+  /** Diagnostic-only evidence, retained in the gated create trace. */
+  normalizationClassification?: string;
+  issues?: string[];
+  repairRawReply?: string;
+  repairOutput?: unknown;
+  repairParseResult?: string;
+  repairDetail?: {
+    requestedReasoning?: string | null;
+    effectiveReasoning?: string | null;
+    finishReason?: string;
+    usage?: { completionTokens?: number; reasoningTokens?: number } | null;
+    budget?: { desiredVisibleBudget: number; reasoningReserve: number; effectiveTotalBudget: number } | null;
+  };
 }
 
-async function draftThroughPipeline(ctx: ProbeCtx, raw: unknown): Promise<StructurePipeResult> {
+function issueStringsOf(issues: readonly unknown[]): string[] {
+  return issues
+    .map((issue) => (typeof issue === 'string' ? issue : String((issue as any)?.message ?? '')))
+    .filter(Boolean);
+}
+
+async function draftThroughPipeline(ctx: ProbeCtx, args: unknown): Promise<StructurePipeResult> {
+  const raw =
+    args && typeof args === 'object' && !Array.isArray(args)
+      ? (args as Record<string, unknown>).blocks
+      : args;
+  // Gated CREATE diagnostic capture (Phase 9): the decisive bytes the prior proof
+  // could not retain. Off unless the harness set `__GN_ARTIFACT_DIAG__`.
+  const trace = beginArtifactCreateTrace({
+    rawArgs: args,
+    rawBlocks: raw,
+    topLevelKeys: createArgKeys(args),
+    ...(Array.isArray(raw) ? { blockCount: raw.length } : {}),
+    blockTypes: rawBlockTypeNames(raw),
+  });
   const first = normalizeArtifactDraft(raw, { knownRows: new Map() });
+  const firstIssues = issueStringsOf(first.issues);
+  if (trace) {
+    trace.normalization = {
+      classification: first.classification,
+      ...(first.message ? { message: first.message } : {}),
+      issues: firstIssues,
+      rawItems: first.stats.rawItems,
+      blocks: first.stats.blocks,
+      idsAssigned: first.stats.idsAssigned,
+      shapesRead: first.stats.shapesRead,
+    };
+  }
   if (first.ok && first.candidates) {
     const structure: CapabilityStructureClass =
       first.classification === 'canonical_success' ? 'canonical' : 'normalized';
-    return { ok: true, blocks: first.candidates, structure, repair: 'not_needed' };
+    if (trace) {
+      trace.repair = { attempted: false, parseResult: 'not_attempted' };
+      trace.final = {
+        ok: true,
+        blockTypes: canonicalBlockTypeNames(first.candidates),
+        blockCount: first.candidates.length,
+      };
+      trace.execution = { reached: true, readback: true };
+      finishArtifactCreateTrace(trace);
+    }
+    return {
+      ok: true,
+      blocks: first.candidates,
+      structure,
+      repair: 'not_needed',
+      normalizationClassification: first.classification,
+      issues: [],
+    };
   }
   const structure = first.repairInput ?? first.candidates;
   if (first.classification !== 'schema_validation_error' || structure == null) {
-    return { ok: false, code: 'invalid_structure' };
+    if (trace) {
+      trace.repair = { attempted: false, reason: 'no repairable structure', parseResult: 'not_attempted' };
+      trace.final = { ok: false, refusalCode: 'invalid_structure', refusalReason: first.message };
+      trace.execution = { reached: true, readback: false };
+      finishArtifactCreateTrace(trace);
+    }
+    return {
+      ok: false,
+      code: 'invalid_structure',
+      normalizationClassification: first.classification,
+      issues: firstIssues,
+    };
   }
   const repairAttempt = await ctx.io.repair({
     kind: 'draft',
     operation: 'create_artifact',
     structure,
     baseline: first.candidates ?? structure,
-    issues: first.issues.map((issue) => (typeof issue === 'string' ? issue : issue.message)),
+    issues: firstIssues,
     knownRows: new Map(),
   });
+  const repairParseResult = repairParseResultOf(repairAttempt);
+  if (trace) {
+    trace.repair = {
+      attempted: repairAttempt.code !== 'repair_unavailable',
+      ...(repairAttempt.code === 'repair_unavailable' ? { reason: repairAttempt.message } : {}),
+      input: structure,
+      rawReply: repairAttempt.rawReply,
+      output: repairAttempt.repairedStructure,
+      parseResult: repairParseResult,
+      code: repairAttempt.code,
+      message: repairAttempt.message,
+      requestedReasoning: repairAttempt.requestedReasoning ?? null,
+      effectiveReasoning: repairAttempt.effectiveReasoning ?? null,
+      ...(repairAttempt.finishReason ? { finishReason: repairAttempt.finishReason } : {}),
+      usage: repairAttempt.usage ?? null,
+      budget: repairAttempt.budget ?? null,
+    };
+  }
   if (repairAttempt.ok && repairAttempt.blocks) {
+    if (trace) {
+      trace.final = {
+        ok: true,
+        blockTypes: canonicalBlockTypeNames(repairAttempt.blocks),
+        blockCount: repairAttempt.blocks.length,
+      };
+      trace.execution = { reached: true, readback: true };
+      finishArtifactCreateTrace(trace);
+    }
     return { ok: true, blocks: repairAttempt.blocks, structure: 'repaired', repair: 'ok' };
+  }
+  if (trace) {
+    trace.final = { ok: false, refusalCode: repairAttempt.code, refusalReason: repairAttempt.message };
+    trace.execution = { reached: true, readback: false };
+    finishArtifactCreateTrace(trace);
   }
   // The dimension stays `repair_refused` (the pass/fail rule is unchanged), but
   // the EXACT RepairCode rides along so the report can say WHY the repair was
-  // refused: repair_parse_failed, repair_validation_failed, repair_content_changed,
-  // repair_retargeted or repair_unavailable.
-  return { ok: false, code: 'repair_refused', repair: 'refused', repairCode: repairAttempt.code };
+  // refused: repair_parse_failed, repair_cannot_convert, repair_validation_failed,
+  // repair_content_changed, repair_retargeted or repair_unavailable.
+  return {
+    ok: false,
+    code: 'repair_refused',
+    repair: 'refused',
+    repairCode: repairAttempt.code,
+    normalizationClassification: first.classification,
+    issues: firstIssues,
+    repairRawReply: repairAttempt.rawReply,
+    repairOutput: repairAttempt.repairedStructure,
+    repairParseResult,
+    repairDetail: {
+      requestedReasoning: repairAttempt.requestedReasoning ?? null,
+      effectiveReasoning: repairAttempt.effectiveReasoning ?? null,
+      ...(repairAttempt.finishReason ? { finishReason: repairAttempt.finishReason } : {}),
+      usage: repairAttempt.usage ?? null,
+      budget: repairAttempt.budget ?? null,
+    },
+  };
 }
 
 interface PatchPipeResult {
@@ -1148,7 +1277,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
       );
       continue;
     }
-    const pipe = await draftThroughPipeline(ctx, args.blocks);
+    const pipe = await draftThroughPipeline(ctx, args);
     const elapsed = completion.latencyMs + (Date.now() - started);
     if (!pipe.ok || !pipe.blocks) {
       outcomes.push(
@@ -1564,7 +1693,11 @@ async function runFollowUps(
 
 // ── The IO builders ──────────────────────────────────────────────────────────
 
-function buildCloudIo(target: CapabilityTarget, service: CloudService): CapabilityIo {
+function buildCloudIo(
+  target: CapabilityTarget,
+  service: CloudService,
+  pinnedReasoning?: string | null
+): CapabilityIo {
   return {
     offersArtifactTools: true,
     async complete(request) {
@@ -1666,7 +1799,16 @@ function buildCloudIo(target: CapabilityTarget, service: CloudService): Capabili
       };
     },
     repair(input) {
-      return attemptStructuralRepair({ ...input, service, modelOverride: target.model || undefined });
+      // Phase 10 — the repair SUBCALL inherits the run's pinned effort, so
+      // "model X at fixed medium passed" is a claim about every model call that
+      // produced the result, not only the primary generation. Production passes
+      // no pin, so the ONE reasoning policy decides per call, unchanged.
+      return attemptStructuralRepair({
+        ...input,
+        service,
+        modelOverride: target.model || undefined,
+        reasoningOverride: pinnedReasoning ?? null,
+      });
     },
   };
 }
@@ -1743,8 +1885,10 @@ export async function runCapabilityVerification(
     ? 'unsupported'
     : nativeToolCapabilityForRequest(String(provider), effectiveModel);
   const nativeEnabled = !isLocal && routeCapability === 'supported';
+  const pinnedEffort = options.reasoning?.effort ?? null;
   const baseIo: CapabilityIo =
-    options.__ioOverride ?? (isLocal ? buildLocalIo() : buildCloudIo(options.target, service as CloudService));
+    options.__ioOverride ??
+    (isLocal ? buildLocalIo() : buildCloudIo(options.target, service as CloudService, pinnedEffort));
   // Observe the effort the transport ACTUALLY sent, per completion, so the record
   // reports EFFECTIVE reasoning rather than echoing the request.
   const observedEfforts: Array<string | null> = [];
@@ -1756,7 +1900,6 @@ export async function runCapabilityVerification(
       return completion;
     },
   };
-  const pinnedEffort = options.reasoning?.effort ?? null;
   const ctx: ProbeCtx = {
     io,
     timeoutMs: options.timeoutMs ?? (isLocal ? 300_000 : 90_000),

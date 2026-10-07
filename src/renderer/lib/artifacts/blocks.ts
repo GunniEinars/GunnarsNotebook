@@ -30,6 +30,30 @@ export type BlockType =
   | 'visual_evidence';
 
 /**
+ * The canonical block vocabulary as a RUNTIME array — the ONE place the set of
+ * block families is written down. `BLOCK_TYPES` (the membership set) and the
+ * provider-facing JSON Schema (`artifacts/toolSchema.ts`) both derive from it, so
+ * a new block family cannot be added to one and forgotten in the other
+ * ("never retype an enum", `registerStatusParity`).
+ */
+export const ARTIFACT_BLOCK_TYPES = [
+  'heading',
+  'paragraph',
+  'bullet_list',
+  'numbered_list',
+  'checklist',
+  'table',
+  'callout',
+  'divider',
+  'entity_reference',
+  'source_reference',
+  'visual_evidence',
+] as const satisfies readonly BlockType[];
+
+/** The callout tones the register renders — one vocabulary, never retyped. */
+export const ARTIFACT_CALLOUT_TONES = ['info', 'warning', 'attention'] as const;
+
+/**
  * The canonical rows an artifact may LINK to.
  *
  * A link stores identity only — never a copy of the row's value. "RFI-031 —
@@ -60,6 +84,36 @@ export type EntityType =
   | 'project';
 
 export type SourceType = 'source' | 'communication' | 'note';
+
+/**
+ * The canonical entity types as a RUNTIME array — the ONE vocabulary the
+ * membership set and the provider-facing JSON Schema both derive from. Kept in
+ * step with `ARTIFACT_ENTITY_TYPES` in `src-tauri/src/commands/artifacts.rs`,
+ * which is the last gate.
+ */
+export const ARTIFACT_ENTITY_TYPES = [
+  'task',
+  'rfi',
+  'risk',
+  'change_order',
+  'submittal',
+  'transmittal',
+  'procurement_package',
+  'coordination_milestone',
+  'interface',
+  'deliverable',
+  'meeting',
+  'event',
+  'communication',
+  'note',
+  'contact',
+  'cost_estimate',
+  'source',
+  'project',
+] as const satisfies readonly EntityType[];
+
+/** The source-reference families (`source_reference`), one vocabulary. */
+export const ARTIFACT_SOURCE_TYPES = ['source', 'communication', 'note'] as const satisfies readonly SourceType[];
 
 /**
  * The artifact types — ONE vocabulary. Kept in step with `ARTIFACT_TYPES` in
@@ -426,19 +480,7 @@ export interface BlockValidationIssue {
   message: string;
 }
 
-const BLOCK_TYPES: ReadonlySet<string> = new Set<BlockType>([
-  'heading',
-  'paragraph',
-  'bullet_list',
-  'numbered_list',
-  'checklist',
-  'table',
-  'callout',
-  'divider',
-  'entity_reference',
-  'source_reference',
-  'visual_evidence',
-]);
+const BLOCK_TYPES: ReadonlySet<string> = new Set<BlockType>(ARTIFACT_BLOCK_TYPES);
 
 /**
  * The image formats a visual source may carry — kept in step with the Rust
@@ -456,26 +498,7 @@ export const FORBIDDEN_VISUAL_KEYS = ['path', 'base64', 'url', 'src', 'data'] as
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
-const ENTITY_TYPES: ReadonlySet<string> = new Set<EntityType>([
-  'task',
-  'rfi',
-  'risk',
-  'change_order',
-  'submittal',
-  'transmittal',
-  'procurement_package',
-  'coordination_milestone',
-  'interface',
-  'deliverable',
-  'meeting',
-  'event',
-  'communication',
-  'note',
-  'contact',
-  'cost_estimate',
-  'source',
-  'project',
-]);
+const ENTITY_TYPES: ReadonlySet<string> = new Set<EntityType>(ARTIFACT_ENTITY_TYPES);
 
 export function isEntityType(value: unknown): value is EntityType {
   return typeof value === 'string' && ENTITY_TYPES.has(value);

@@ -185,6 +185,14 @@ import {
   type ArtifactEditTrace,
 } from './artifacts/editDiagnostic';
 import {
+  beginArtifactCreateTrace,
+  canonicalBlockTypeNames,
+  createArgKeys,
+  finishArtifactCreateTrace,
+  rawBlockTypeNames,
+  repairParseResultOf,
+} from './artifacts/createDiagnostic';
+import {
   actionCandidateKey,
   extractActionCandidates,
   renderExtractionPreview,
@@ -518,6 +526,12 @@ function repairRefusalMessage(code: string): string {
       'different part of the document, so I left it alone. Nothing was changed.'
     );
   }
+  if (code === 'repair_cannot_convert') {
+    return (
+      "I couldn't safely apply that document change: converting the structure would have changed what the " +
+      'document says, so I left the document alone. Nothing was changed.'
+    );
+  }
   return (
     "I couldn't safely apply that document change because its structure did not match the document format. " +
     'Nothing was changed.'
@@ -527,11 +541,37 @@ function repairRefusalMessage(code: string): string {
 async function normalizeDraftForTool(
   raw: unknown,
   knownRows: Map<string, string>,
-  operation: 'create_artifact'
+  operation: 'create_artifact',
+  diagnosticSeed?: { rawArgs?: unknown }
 ): Promise<{ ok: true; blocks: ArtifactBlock[] } | { ok: false; message: string }> {
   const started = Date.now();
   const identity = await currentCloudIdentity();
+  // CREATE diagnostic capture is opt-in (harness sets `__GN_ARTIFACT_DIAG__`);
+  // when it is off `beginArtifactCreateTrace` returns null and every capture below
+  // is skipped, so production behaviour is byte-for-byte unchanged and no document
+  // content is retained.
+  const trace = beginArtifactCreateTrace({
+    provider: identity.provider,
+    model: identity.model,
+    rawArgs: diagnosticSeed?.rawArgs,
+    rawBlocks: raw,
+    topLevelKeys: createArgKeys(diagnosticSeed?.rawArgs ?? { blocks: raw }),
+    ...(Array.isArray(raw) ? { blockCount: raw.length } : {}),
+    blockTypes: rawBlockTypeNames(raw),
+  });
   const first = normalizeArtifactDraft(raw, { knownRows });
+  const firstIssues = first.issues.map((issue) => (typeof issue === 'string' ? issue : issue.message));
+  if (trace) {
+    trace.normalization = {
+      classification: first.classification,
+      ...(first.message ? { message: first.message } : {}),
+      issues: firstIssues,
+      rawItems: first.stats.rawItems,
+      blocks: first.stats.blocks,
+      idsAssigned: first.stats.idsAssigned,
+      shapesRead: first.stats.shapesRead,
+    };
+  }
   if (first.ok && first.candidates) {
     recordArtifactStructureEvent({
       at: Date.now(),
@@ -543,6 +583,15 @@ async function normalizeDraftForTool(
       counts: structureCounts(first),
       latencyMs: Date.now() - started,
     });
+    if (trace) {
+      trace.repair = { attempted: false, parseResult: 'not_attempted' };
+      trace.final = {
+        ok: true,
+        blockTypes: canonicalBlockTypeNames(first.candidates),
+        blockCount: first.candidates.length,
+      };
+      finishArtifactCreateTrace(trace);
+    }
     return { ok: true, blocks: first.candidates };
   }
 
@@ -560,6 +609,23 @@ async function normalizeDraftForTool(
       issues: first.issues.map((issue) => (typeof issue === 'string' ? issue : issue.message)),
       knownRows,
     });
+    if (trace) {
+      trace.repair = {
+        attempted: attempt.code !== 'repair_unavailable',
+        ...(attempt.code === 'repair_unavailable' ? { reason: attempt.message } : {}),
+        input: structure,
+        rawReply: attempt.rawReply,
+        output: attempt.repairedStructure,
+        parseResult: repairParseResultOf(attempt),
+        code: attempt.code,
+        message: attempt.message,
+        requestedReasoning: attempt.requestedReasoning ?? null,
+        effectiveReasoning: attempt.effectiveReasoning ?? null,
+        ...(attempt.finishReason ? { finishReason: attempt.finishReason } : {}),
+        usage: attempt.usage ?? null,
+        budget: attempt.budget ?? null,
+      };
+    }
     repair = {
       attempted: true,
       outcome: attempt.code,
@@ -581,6 +647,14 @@ async function normalizeDraftForTool(
         repair,
         latencyMs: Date.now() - started,
       });
+      if (trace) {
+        trace.final = {
+          ok: true,
+          blockTypes: canonicalBlockTypeNames(attempt.blocks),
+          blockCount: attempt.blocks.length,
+        };
+        finishArtifactCreateTrace(trace);
+      }
       return { ok: true, blocks: attempt.blocks };
     } else {
       recordArtifactStructureEvent({
@@ -595,6 +669,10 @@ async function normalizeDraftForTool(
         repair,
         latencyMs: Date.now() - started,
       });
+      if (trace) {
+        trace.final = { ok: false, refusalCode: attempt.code, refusalReason: attempt.message };
+        finishArtifactCreateTrace(trace);
+      }
       return { ok: false, message: repairRefusalMessage(attempt.code) };
     }
   }
@@ -610,6 +688,11 @@ async function normalizeDraftForTool(
     repair,
     latencyMs: Date.now() - started,
   });
+  if (trace) {
+    trace.repair = { attempted: false, reason: 'no repairable structure', parseResult: 'not_attempted' };
+    trace.final = { ok: false, refusalCode: first.classification, refusalReason: first.message };
+    finishArtifactCreateTrace(trace);
+  }
   return {
     ok: false,
     message: `The document content was not usable: ${first.message ?? 'the structure could not be read.'} Nothing was changed.`,
@@ -689,14 +772,7 @@ async function normalizePatchForTool(
         input: structure,
         rawReply: attempt.rawReply,
         output: attempt.repairedStructure,
-        parseResult:
-          attempt.code === 'repair_unavailable'
-            ? 'unavailable'
-            : attempt.repairedStructure === undefined
-              ? attempt.code === 'repair_parse_failed'
-                ? 'parse_error'
-                : 'no_structure'
-              : 'parsed',
+        parseResult: repairParseResultOf(attempt),
         code: attempt.code,
         message: attempt.message,
         changedTokens: attempt.changedTokens,
@@ -5441,7 +5517,8 @@ export class ToolExecutor {
           const caBlocks = await normalizeDraftForTool(
             toolCall.args.blocks,
             knownRowsFor(context, caProject),
-            'create_artifact'
+            'create_artifact',
+            { rawArgs: toolCall.args }
           );
           if (!caBlocks.ok) {
             return { content: caBlocks.message, metadata: { notApplied: true } };

@@ -32,15 +32,17 @@ import {
   type NormalizationStats,
   type PreservationVerdict,
 } from './normalize';
-import { getCloudServiceWithFallback, type CloudService } from '../cloudProviderFactory';
+import { getCloudServiceWithFallback, type CloudResponse, type CloudService } from '../cloudProviderFactory';
 import { cloudAvailable, isLocalOnly } from '../aiRouting';
 import { extractJsonObject } from '../modelJson';
+import { completionBudgetForRequest } from '../atlasReasoning/budget';
 import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 
 export type RepairCode =
   | 'repair_ok'
   | 'repair_unavailable'
   | 'repair_parse_failed'
+  | 'repair_cannot_convert'
   | 'repair_content_changed'
   | 'repair_retargeted'
   | 'repair_validation_failed';
@@ -70,6 +72,14 @@ export interface StructuralRepairInput {
   service?: CloudService;
   /** Model id to send on an injected `service` (probes); ignored otherwise. */
   modelOverride?: string;
+  /**
+   * QUALIFICATION-ONLY: pin the repair subcall's reasoning effort (a provider
+   * effort word). The capability runner threads the run's fixed effort here so
+   * "model X at fixed medium passed" is a claim about EVERY model call that
+   * produced the result, not only the primary generation. Absent in production,
+   * where the ONE reasoning policy decides per call — unchanged.
+   */
+  reasoningOverride?: string | null;
 }
 
 export interface StructuralRepairOutcome {
@@ -93,6 +103,21 @@ export interface StructuralRepairOutcome {
   rawReply?: string;
   /** Diagnostic-only: the structures the content-preservation guard compared. */
   fingerprint?: { verdict: PreservationVerdict; before: unknown; after: unknown };
+  // ── Phase 11: repair budget / reasoning accounting (diagnostic) ────────────
+  /** The effort this repair was ASKED for (qualification pin), or null. */
+  requestedReasoning?: string | null;
+  /** The effort the provider REPORTED it actually used, or null. */
+  effectiveReasoning?: string | null;
+  /** The provider's own finish reason, when exposed. */
+  finishReason?: string;
+  /** Token usage, when the provider exposed it. Never a prompt or reply body. */
+  usage?: { completionTokens?: number; reasoningTokens?: number } | null;
+  /** The reasoning-aware completion budget the repair request carried. */
+  budget?: {
+    desiredVisibleBudget: number;
+    reasoningReserve: number;
+    effectiveTotalBudget: number;
+  } | null;
 }
 
 /** The schema the repair model is asked to produce — generated, never hand-typed prose about the app. */
@@ -130,6 +155,32 @@ const REPAIR_SYSTEM =
 
 /** How much structure one repair may carry — bounded, and refused beyond it. */
 export const MAX_REPAIR_INPUT_CHARS = 24_000;
+
+/** The desired VISIBLE completion budget one repair request carries. */
+export const REPAIR_VISIBLE_BUDGET = 6000;
+
+/** The reasoning-aware budget the repair request ran under, from the ONE module. */
+function budgetForRepair(
+  provider: string | undefined,
+  model: string | undefined,
+  effort: string | null
+): StructuralRepairOutcome['budget'] {
+  try {
+    const budget = completionBudgetForRequest({
+      provider: provider ?? 'openrouter',
+      model: model ?? '',
+      effort,
+      visibleBudget: REPAIR_VISIBLE_BUDGET,
+    });
+    return {
+      desiredVisibleBudget: budget.visibleBudget,
+      reasoningReserve: budget.effectiveReserve,
+      effectiveTotalBudget: budget.effectiveBudget,
+    };
+  } catch {
+    return null;
+  }
+}
 
 function repairUserPrompt(input: StructuralRepairInput): string {
   const schema = input.kind === 'draft' ? CANONICAL_DRAFT_SCHEMA : CANONICAL_PATCH_SCHEMA;
@@ -319,14 +370,19 @@ export async function attemptStructuralRepair(
   }
 
   let reply = '';
+  let chatResponse: CloudResponse | undefined;
+  const requestedReasoning = input.reasoningOverride ?? null;
   try {
-    const response = await cloud.chat(repairUserPrompt(input), REPAIR_SYSTEM, {
+    chatResponse = await cloud.chat(repairUserPrompt(input), REPAIR_SYSTEM, {
       temperature: 0,
-      maxTokens: 6000,
+      maxTokens: REPAIR_VISIBLE_BUDGET,
       taskProfile: 'document_generation',
       ...(input.modelOverride ? { model: input.modelOverride } : {}),
+      // Qualification pins the repair subcall to the run's fixed effort; in
+      // production this is absent and the ONE reasoning policy decides.
+      ...(requestedReasoning ? { reasoning: { override: requestedReasoning } } : {}),
     });
-    reply = String((response as any)?.response ?? '');
+    reply = String((chatResponse as any)?.response ?? '');
   } catch (error) {
     return {
       ...unavailable('repair_unavailable', `the structure repair call failed: ${String((error as any)?.message ?? error)}`, started),
@@ -335,8 +391,29 @@ export async function attemptStructuralRepair(
     };
   }
 
+  // Phase 11 — the repair's own reasoning/budget accounting, from the shared
+  // module the transport uses (never a second arithmetic), so a qualification can
+  // state the effort and budget the repair subcall actually ran under.
+  const effectiveReasoning = chatResponse?.reasoningEffort ?? null;
+  const metrics = {
+    requestedReasoning,
+    effectiveReasoning,
+    ...(chatResponse?.finishReason ? { finishReason: chatResponse.finishReason } : {}),
+    usage: chatResponse?.usage
+      ? {
+          ...(typeof chatResponse.usage.completion_tokens === 'number'
+            ? { completionTokens: chatResponse.usage.completion_tokens }
+            : {}),
+          ...(typeof chatResponse.usage.reasoning_tokens === 'number'
+            ? { reasoningTokens: chatResponse.usage.reasoning_tokens }
+            : {}),
+        }
+      : null,
+    budget: budgetForRepair(provider, model, effectiveReasoning),
+  } as const;
+
   const parsed = extractJsonObject(reply ?? '');
-  if (!parsed || typeof parsed !== 'object' || (parsed as any).error) {
+  if (!parsed || typeof parsed !== 'object') {
     return {
       ok: false,
       code: 'repair_parse_failed',
@@ -345,6 +422,27 @@ export async function attemptStructuralRepair(
       provider,
       model,
       rawReply: reply,
+      ...metrics,
+    };
+  }
+  // An HONEST refusal is not a parse failure. `REPAIR_SYSTEM` explicitly offers
+  // `{"error":"cannot_convert"}` when the input cannot be expressed in the target
+  // schema without changing content; classifying that truthy `.error` as
+  // `repair_parse_failed` mislabelled a deliberate refusal as a malformed reply
+  // (proved live: the v3.79.23 create proof recorded `repair_parse_failed` for a
+  // well-formed JSON refusal). The refusal is its own terminal code — still a
+  // refusal, no document created, no gate weakened, diagnostics distinguish it.
+  if ((parsed as any).error) {
+    return {
+      ok: false,
+      code: 'repair_cannot_convert',
+      message: 'the structure repair declined: the input could not be expressed in the canonical schema without changing content',
+      latencyMs: Date.now() - started,
+      provider,
+      model,
+      rawReply: reply,
+      repairedStructure: parsed,
+      ...metrics,
     };
   }
 
@@ -364,6 +462,7 @@ export async function attemptStructuralRepair(
         stats: normalized.stats,
         rawReply: reply,
         repairedStructure: parsed,
+        ...metrics,
       };
     }
     const verdict = checkContentPreserved(input.baseline, normalized.candidates);
@@ -382,6 +481,7 @@ export async function attemptStructuralRepair(
         rawReply: reply,
         repairedStructure: parsed,
         fingerprint: { verdict, before: input.baseline, after: normalized.candidates },
+        ...metrics,
       };
     }
     return {
@@ -396,6 +496,7 @@ export async function attemptStructuralRepair(
       rawReply: reply,
       repairedStructure: parsed,
       fingerprint: { verdict, before: input.baseline, after: normalized.candidates },
+      ...metrics,
     };
   }
 
@@ -414,6 +515,7 @@ export async function attemptStructuralRepair(
       stats: normalized.stats,
       rawReply: reply,
       repairedStructure: parsed,
+      ...metrics,
     };
   }
   const verdict = checkContentPreserved(input.baseline, normalized.candidates);
@@ -452,6 +554,7 @@ export async function attemptStructuralRepair(
       rawReply: reply,
       repairedStructure: parsed,
       fingerprint: { verdict, before: input.baseline, after: normalized.candidates },
+      ...metrics,
     };
   }
   return {
@@ -466,6 +569,7 @@ export async function attemptStructuralRepair(
     rawReply: reply,
     repairedStructure: parsed,
     fingerprint: { verdict, before: input.baseline, after: normalized.candidates },
+    ...metrics,
   };
 }
 

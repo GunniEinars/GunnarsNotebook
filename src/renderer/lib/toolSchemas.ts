@@ -41,6 +41,7 @@ import { INTERFACE_STATUSES, MILESTONE_STATUSES } from './coordination/types';
 import { PACKAGE_STATUSES, BIDDER_STATUSES } from './procurement/types';
 import { listSkills } from './skills';
 import { ARTIFACT_TYPES } from './artifacts/blocks';
+import { artifactBlocksProperty, artifactOpsProperty } from './artifacts/toolSchema';
 import { ASSERTION_SCOPES, ASSERTION_PROMOTION_SOURCE_TYPES } from './assertions/vocabulary';
 import { DOMAIN_EVENT_TYPES } from './autonomousAgent/domainEvents';
 import { MISSION_KINDS } from './autonomousAgent/missions';
@@ -2938,12 +2939,12 @@ const CHAT_TOOLS: ToolSchema[] = [
             enum: [...ARTIFACT_TYPES],
             description: 'Which kind of work product this is. Use freeform_professional when none of the others fit.',
           },
-          blocks: {
-            type: 'array',
-            description:
-              'The content, in order. Every block needs a unique id (any short string). Types: heading {id,type:"heading",level:1|2|3,text}; paragraph {id,type:"paragraph",text}; bullet_list/numbered_list {id,type,items:[{id,text}]}; checklist {id,type:"checklist",items:[{id,text,checked:false,owner?,dueDate?}]}; table {id,type:"table",columns:[],rows:[{id,cells:[]}]} — every row must have exactly as many cells as there are columns; callout {id,type:"callout",tone:"info"|"warning"|"attention",text}; divider {id,type:"divider"}; entity_reference {id,type:"entity_reference",entityType:"task"|"rfi"|"risk"|"deliverable"|"meeting"|"event"|"communication"|"note"|"change_order"|"submittal"|"transmittal"|"procurement_package"|"coordination_milestone"|"interface"|"contact"|"cost_estimate"|"source"|"project",entityId,note?}; source_reference {id,type:"source_reference",sourceType:"source"|"communication"|"note",sourceId,note?}; visual_evidence {id,type:"visual_evidence",sourceType:"source",sourceId,caption?,viewLabel?} — embeds an actual Notebook IMAGE as visual evidence, usable only with a sourceId the context showed you as [image]; the application verifies the source and embeds the real image in the document and its published version. Never put a file path, URL or image bytes in a block.',
-            items: { type: 'object' },
-          },
+          blocks: artifactBlocksProperty(
+            'The content, in order. LINK real rows with entity_reference blocks (entityType + the id you read) ' +
+              'rather than restating their status, so the document never becomes a stale copy. Every block id is ' +
+              'optional — the application assigns one when you omit it; never invent an id. Never put a file path, ' +
+              'URL or image bytes in a block.'
+          ),
         },
         required: ['title', 'blocks'],
       },
@@ -2962,12 +2963,11 @@ const CHAT_TOOLS: ToolSchema[] = [
           targetName: { type: 'string', description: 'Artifact title, when the user named it rather than giving an id.' },
           projectId: { type: 'string', description: 'Project ID or name, to disambiguate.' },
           summary: { type: 'string', description: 'One short sentence describing the edit, stored as the revision summary.' },
-          ops: {
-            type: 'array',
-            description:
-              'The operations, in order. Each names a REAL block id from the document you read: {op:"update_list_item",blockId,itemId,text} changes one bullet/numbered item in place; {op:"update_checklist_item",blockId,itemId,text?,checked?,owner?,dueDate?} changes one checklist item; the other ops are named in the tool description. Never invent an id — an unknown id refuses the whole patch.',
-            items: { type: 'object' },
-          },
+          ops: artifactOpsProperty(
+            'The operations, in order. Each names a REAL block id from the document you read. To change a single ' +
+              'list item use update_list_item; a replacement carrying its own id must keep that same id; never ' +
+              'invent an id — an unknown id refuses the whole patch.'
+          ),
         },
         required: ['ops'],
       },
