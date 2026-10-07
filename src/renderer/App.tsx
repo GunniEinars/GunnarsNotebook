@@ -51,6 +51,7 @@ import { initRendererToolBridge, shutdownRendererToolBridge } from './lib/render
 import { installArtifactStructureTelemetry } from './lib/artifacts/compatTelemetry';
 import { installArtifactEditDiagnostics } from './lib/artifacts/editDiagnostic';
 import { installArtifactCreateDiagnostics } from './lib/artifacts/createDiagnostic';
+import { installCapabilityDiagnostics } from './lib/atlasCapability/diagnostics';
 import { initPresenceTracking, shutdownPresenceTracking } from './lib/autonomousAgent/presenceTracking';
 import { hydrateAllDurableState } from './lib/durableState';
 import { ollamaService } from './lib/ollamaService';
@@ -125,6 +126,12 @@ function App() {
     // deterministic steps that acted on them). Inert unless `__GN_ARTIFACT_DIAG__`
     // is set, so ordinary production retains no document content.
     installArtifactCreateDiagnostics();
+
+    // Opt-in capability-runner tool-call diagnostics (the raw synthetic args of
+    // a FAILED tool/read case), so an `invalid_arguments` finding is adjudicable.
+    // Shares the SAME `__GN_ARTIFACT_DIAG__` gate; inert in ordinary production,
+    // so no model tool content ever enters telemetry.
+    installCapabilityDiagnostics();
 
     // Feeds Atlas's presence resolution (chat vs OS toast vs Telegram) with real
     // window-focus/activity signals — see lib/autonomousAgent/presenceTracking.ts.

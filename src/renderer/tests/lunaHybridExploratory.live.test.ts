@@ -27,6 +27,10 @@ import { runCapabilityVerification } from '../lib/atlasCapability/runner';
 import { createCloudServiceFor } from '../lib/cloudProviderFactory';
 import { fetchCloudCatalog, nativeToolCapabilityForRequest, prewarmReasoningProfile } from '../lib/cloudModelCatalog';
 import { CAPABILITY_DIMENSIONS, type CapabilityDimension } from '../lib/atlasCapability/types';
+import {
+  clearFailedToolCallRecords,
+  failedToolCallRecords,
+} from '../lib/atlasCapability/diagnostics';
 // @ts-expect-error plain-ESM harness helper, no type declarations by design
 import { classifyStoredCredential, machineProfileFromEnv, probeProviderAuth } from '../../../.e2e-tauri/lib/capability-preflight.mjs';
 
@@ -97,6 +101,13 @@ describe.runIf(LIVE)(`Luna hybrid exploratory — ${MODEL} @ ${EFFORT}`, () => {
     service.setApiKey(key);
     service.setModel(MODEL);
 
+    // Retain the raw synthetic tool args of any FAILED tool/read case under the
+    // shared isolated gate, so a future `invalid_arguments` finding is
+    // adjudicable (the exact project reference + how production resolved it).
+    // OFF in ordinary production; this is a qualification harness.
+    (globalThis as any).__GN_ARTIFACT_DIAG__ = true;
+    clearFailedToolCallRecords();
+
     // EXACTLY ONE run. No reliability loop, no retry.
     const record = await runCapabilityVerification({
       target: { provider: PROVIDER, model: MODEL },
@@ -104,6 +115,8 @@ describe.runIf(LIVE)(`Luna hybrid exploratory — ${MODEL} @ ${EFFORT}`, () => {
       reasoning: { effort: EFFORT },
       timeoutMs: 120_000,
     });
+    const failedToolCalls = failedToolCallRecords();
+    (globalThis as any).__GN_ARTIFACT_DIAG__ = false;
     if (!record) throw new Error('capability runner returned null (aborted)');
 
     const dimensions: Record<string, { state: string; code?: string | null; stage?: string | null }> = {};
@@ -125,6 +138,12 @@ describe.runIf(LIVE)(`Luna hybrid exploratory — ${MODEL} @ ${EFFORT}`, () => {
       (max, c) => Math.max(max, Array.isArray(c.actualTools) ? c.actualTools.length : 0),
       0,
     );
+    // The gated raw-arg record for a FAILED tool/read case (usually empty on a
+    // clean run): the exact project reference + how production resolved it.
+    const failedToolUse =
+      failedToolCalls.find((r) => r.dimension === 'tool_use') ?? null;
+    const failedRead =
+      failedToolCalls.find((r) => r.dimension === 'canonical_read') ?? null;
 
     const report = {
       provider: PROVIDER,
@@ -150,6 +169,12 @@ describe.runIf(LIVE)(`Luna hybrid exploratory — ${MODEL} @ ${EFFORT}`, () => {
         toolCallId: toolUse.toolCallId ?? null,
         executionReached: toolUse.executionReached ?? false,
         readbackReached: toolUse.readbackReached ?? false,
+        // Raw synthetic reference + production resolution (only present on a
+        // failure); adjudicates an `invalid_arguments` finding directly.
+        rawProjectRef: failedToolUse?.projectRef ?? null,
+        resolution: failedToolUse?.resolution ?? null,
+        resolvedProjectId: failedToolUse?.resolvedProjectId ?? null,
+        rejectionReason: failedToolUse?.rejectionReason ?? null,
       },
       canonicalRead: {
         channel: readRfis.toolChannel ?? null,
@@ -158,6 +183,9 @@ describe.runIf(LIVE)(`Luna hybrid exploratory — ${MODEL} @ ${EFFORT}`, () => {
         toolCallId: readRfis.toolCallId ?? null,
         executionReached: readRfis.executionReached ?? false,
         resultConsumed: readRfis.toolResultConsumed ?? null,
+        rawProjectRef: failedRead?.projectRef ?? null,
+        resolution: failedRead?.resolution ?? null,
+        resolvedProjectId: failedRead?.resolvedProjectId ?? null,
       },
       at: new Date().toISOString(),
     };

@@ -329,12 +329,26 @@ export interface CapabilityRecord {
  * Both channels still go through the SAME pure normalization/validation/repair
  * pipeline. The measured contract changed again, so prior records go `stale`.
  *
+ * 3.79.23 (production-parity correction): TEST_VERSION 7 → 8 — two instrument
+ * fidelity gaps closed, changing both the probe design AND the success criteria:
+ *   • `tool_use` / `canonical_read` no longer require exact fixture-ID equality
+ *     of `projectId`; the reference is resolved with PRODUCTION's own resolver
+ *     (`resolveWriteTarget`), so a project NAME that production accepts now
+ *     passes and an unresolvable/ambiguous reference still fails. A record
+ *     measured under the exact-ID rule is not comparable.
+ *   • the artifact grounding loop now runs production's OWN leg budget
+ *     (`atlasRuntime/toolLoop.ts`, `MAX_TOOL_ITERATIONS`) instead of one leg
+ *     fewer, so a `read → read → write` workflow production completes is no
+ *     longer false-negatived.
+ * Historical run0/run1/run2/pre-write-contract evidence stays preserved under
+ * TEST_VERSION 7; the mismatch turns it `stale`, never deletes or reinterprets it.
+ *
  * Either mismatch turns an existing record for the same target into `stale` —
  * never silently reusable, never deleted. This is the explicit invalidation the
  * phase requires; there is no hashing of the codebase.
  */
 export const CAPABILITY_SCHEMA_VERSION = 1;
-export const CAPABILITY_TEST_VERSION = 7;
+export const CAPABILITY_TEST_VERSION = 8;
 
 /** What the Settings card renders for one dimension. */
 export interface CapabilityDimensionView {

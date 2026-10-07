@@ -203,6 +203,10 @@ import {
   type NormalizedAtlasToolCall,
 } from './atlasRuntime/toolProtocol';
 import { nativeToolCapabilityForRequest, type NativeToolCapability } from './cloudModelCatalog';
+// The bounded tool-follow-up budget has ONE home so the capability runner cannot
+// drift from production: it must measure the SAME `MAX_TOOL_ITERATIONS` /
+// `TOOL_LOOP_TIME_BUDGET_MS` this loop runs. Values are UNCHANGED (3 / 90 s).
+import { MAX_TOOL_ITERATIONS, TOOL_LOOP_TIME_BUDGET_MS } from './atlasRuntime/toolLoop';
 import type { CloudChatMessage } from './cloudMessages';
 import { recordTtfMeasurement, getTtfEmaStats } from './ttfEma';
 import { compressContext } from './tokenJuice';
@@ -3445,8 +3449,10 @@ export class AgentController {
       // insufficiency (`metadata.insufficientEvidence`) gets one bounded chance
       // to broaden or to say honestly what was covered — the model never has to
       // infer whether its own search was complete from prose.
-      const MAX_TOOL_ITERATIONS = 3;
-      const LOOP_TIME_BUDGET_MS = 90_000;
+      // The bound is ONE definition imported from `atlasRuntime/toolLoop.ts`
+      // (value UNCHANGED: 3 iterations / 90 s) so the capability runner measures
+      // the SAME budget production runs — see the import site above.
+      const LOOP_TIME_BUDGET_MS = TOOL_LOOP_TIME_BUDGET_MS;
       const loopStartedAt = Date.now();
       let iteration = 0;
       const toolResultsForLoop = confirmParts; // Results from the initial execution

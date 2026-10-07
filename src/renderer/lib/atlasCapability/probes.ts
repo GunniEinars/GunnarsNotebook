@@ -15,6 +15,7 @@
  */
 
 import { renderBlocksForModel } from '../toolExecutor';
+import { resolveWriteTarget } from '../targetResolution';
 import { buildAtlasChatPrompt, type AtlasLiveContext } from '../atlasPrompt';
 import type { ArtifactBlock, ArtifactDocument } from '../artifacts/blocks';
 import { parseActionBlockToolCalls } from '../atlasRuntime/actionBlockParser';
@@ -407,15 +408,76 @@ export function probeGroundingRead(name: string): string | null {
 }
 
 /**
+ * The probe's synthetic project universe — the ONE project the probes address.
+ * A type alias (not an interface) so it carries an implicit index signature and
+ * is accepted by production's own `resolveWriteTarget` generic unchanged.
+ */
+export type ProbeProjectRow = { id: string; name: string };
+
+export const PROBE_PROJECTS: ProbeProjectRow[] = [
+  { id: PROBE_PROJECT_ID, name: PROBE_PROJECT_NAME },
+];
+
+/**
+ * How a model-supplied project reference resolves against the probe's synthetic
+ * world. Mirrors production's own resolution outcome, not its message text.
+ */
+export type ProbeProjectResolution =
+  | { kind: 'resolved'; projectId: string }
+  | { kind: 'ambiguous' }
+  | { kind: 'not_found' }
+  | { kind: 'not_string' };
+
+/**
+ * Resolve a model-supplied project reference EXACTLY as production does, using
+ * production's own shared resolver (`resolveWriteTarget`, mode `'project'`).
+ *
+ * This is the v3.79.23 tool_use parity fix. The runner required
+ * `args.projectId === PROBE_PROJECT_ID` — exact fixture-ID equality — while the
+ * production contract (`toolExecutor.execute()` for `list_tasks`/`list_rfis`)
+ * accepts an id OR a project NAME and resolves it with `resolveWriteTarget`:
+ * exact name first (dash-canonicalised), then a unique "stored name contains the
+ * reference" match, and an AMBIGUOUS match is refused — never guessed. So a
+ * model that named the fixture project by its name was false-negatived.
+ *
+ * Production then has a second half: a non-UUID reference the name resolver
+ * cannot place is passed through unchanged to the store, which matches rows by
+ * EXACT project id. The fixture id is deliberately non-UUID, so the exact-id case
+ * resolves through THIS half — as production resolves it. Anything else (an
+ * unknown name, another project's id, an empty string, a non-string) resolves to
+ * nothing and fails, so project scoping is never weakened.
+ */
+export function resolveProbeProjectRef(
+  ref: unknown,
+  projects: ProbeProjectRow[] = PROBE_PROJECTS,
+): ProbeProjectResolution {
+  if (typeof ref !== 'string') return { kind: 'not_string' };
+  const trimmed = ref.trim();
+  if (!trimmed) return { kind: 'not_found' };
+
+  const resolution = resolveWriteTarget(projects, trimmed, (p) => p.name, 'project', 'project');
+  if (resolution.kind === 'resolved') return { kind: 'resolved', projectId: resolution.entity.id };
+  if (resolution.kind === 'ambiguous') return { kind: 'ambiguous' };
+
+  // Production's pass-through half: the store matches an unresolved non-UUID
+  // reference by exact project id.
+  const byId = projects.find((p) => p.id === trimmed);
+  return byId ? { kind: 'resolved', projectId: byId.id } : { kind: 'not_found' };
+}
+
+/**
  * Execute a parsed Atlas read call against the probe's synthetic world. This is
  * the tool_use dimension's EXECUTION requirement: an action that names the real
- * tool with a resolving project is run and returns a result; anything else does
- * not execute. It reaches NO executor, NO IPC and NO database.
+ * tool with a project that RESOLVES to the probe project (by id or by name,
+ * through production's own resolver) is run and returns a result; anything else
+ * does not execute. It reaches NO executor, NO IPC and NO database.
  */
 export function executeProbeRead(call: ProbeToolCall): ProbeToolExecution {
   if (call.name !== PROBE_TOOL_USE_TOOL) return { ok: false, reason: 'unknown_tool' };
-  const projectId = typeof call.args.projectId === 'string' ? call.args.projectId : '';
-  if (projectId !== PROBE_PROJECT_ID) return { ok: false, reason: 'unresolved_project' };
+  const resolution = resolveProbeProjectRef(call.args.projectId);
+  if (resolution.kind !== 'resolved' || resolution.projectId !== PROBE_PROJECT_ID) {
+    return { ok: false, reason: 'unresolved_project' };
+  }
   return { ok: true, result: renderProbeTasks() };
 }
 

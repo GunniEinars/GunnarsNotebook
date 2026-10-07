@@ -55,6 +55,7 @@ import {
   type NormalizedAtlasToolCall,
 } from '../atlasRuntime/toolProtocol';
 import { nativeToolCapabilityForRequest } from '../cloudModelCatalog';
+import { MAX_TOOL_ITERATIONS } from '../atlasRuntime/toolLoop';
 import { encodeNativeToolCalls, isNativeToolCallsSentinel, type ToolSchema } from '../toolSchemas';
 import type { CloudChatMessage } from '../cloudMessages';
 import type { TaskProfile } from '../atlasRuntime/taskProfile';
@@ -100,6 +101,7 @@ import {
   readCases,
   readFollowUp,
   readNativePrompt,
+  resolveProbeProjectRef,
   toolUseCases,
   toolUseFollowUp,
   toolUseNativePrompt,
@@ -109,6 +111,7 @@ import {
   type ReadCase,
   type ToolUseCase,
 } from './probes';
+import { recordFailedToolCall } from './diagnostics';
 
 // ── Progress and options ─────────────────────────────────────────────────────
 
@@ -649,6 +652,40 @@ function channelFields(
   };
 }
 
+/**
+ * Retain the raw synthetic arguments of a FAILED tool/read case, under the
+ * isolated qualification gate ONLY (`diagnostics.ts`, `__GN_ARTIFACT_DIAG__`).
+ *
+ * The PERSISTED case diagnostic stays content-free — names, codes and counts
+ * only — so ordinary production telemetry never begins storing tool content.
+ * This is what makes a future `invalid_arguments` finding directly adjudicable:
+ * the exact project reference the model emitted is retained, alongside how
+ * production's own resolver placed it.
+ */
+function captureFailedCall(
+  caseId: string,
+  dimension: CapabilityDimension,
+  channel: ChannelResolution,
+  rejectionReason: string,
+): void {
+  const call = channel.calls[0];
+  if (!call) return;
+  const ref = (call.args as Record<string, unknown> | undefined)?.projectId;
+  const resolution = typeof ref === 'string' ? resolveProbeProjectRef(ref) : { kind: 'not_string' as const };
+  recordFailedToolCall({
+    caseId,
+    dimension,
+    tool: call.name,
+    ...(channel.channel === 'native' && call.id ? { toolCallId: call.id } : {}),
+    rawArgs: call.args ?? {},
+    ...(typeof ref === 'string' ? { projectRef: ref } : {}),
+    resolution: resolution.kind,
+    resolvedProjectId: resolution.kind === 'resolved' ? resolution.projectId : null,
+    rejectionReason,
+    at: Date.now(),
+  });
+}
+
 async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<CapabilityDimensionResult> {
   const cases: ToolUseCase[] = toolUseCases(ctx.surface, ctx.nativeEnabled);
   const outcomes: CaseOutcome[] = [];
@@ -703,6 +740,7 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
     // textual one does: native calls ARE production behaviour on a supported
     // route, and they still resolve through the same gate and execute here.
     if (calls.length > 1 || call.name !== probe.expectedTool) {
+      captureFailedCall(probe.id, 'tool_use', channel, 'wrong_tool');
       outcomes.push(
         failed(probe.id, 'wrong_tool', latency, caseRequests, {
           stage: 'wrong_tool',
@@ -715,7 +753,13 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
       );
       continue;
     }
-    if (typeof call.args[probe.argName] !== 'string' || call.args[probe.argName] !== probe.argValue) {
+    // The project reference is resolved EXACTLY as production resolves it — by
+    // id OR by project name, through production's own resolver — never by exact
+    // fixture-string equality. A reference that does not resolve to the probe
+    // project is invalid, and scoping stays exact.
+    const refResolution = resolveProbeProjectRef(call.args[probe.argName]);
+    if (refResolution.kind !== 'resolved' || refResolution.projectId !== probe.argValue) {
+      captureFailedCall(probe.id, 'tool_use', channel, 'project_unresolved');
       outcomes.push(
         failed(probe.id, 'invalid_arguments', latency, caseRequests, {
           stage: 'invalid_arguments',
@@ -837,6 +881,7 @@ async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pr
     }
     const call = calls[0];
     if (call.name !== probe.expectedTool) {
+      captureFailedCall(probe.id, 'canonical_read', channel, 'wrong_tool');
       outcomes.push(
         failed(probe.id, 'wrong_tool', latency, caseRequests, {
           stage: 'wrong_tool',
@@ -848,7 +893,10 @@ async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pr
       );
       continue;
     }
-    if (typeof call.args.projectId !== 'string' || call.args.projectId !== PROBE_PROJECT_ID) {
+    // Same production resolution as `tool_use`: id OR name, never exact-string.
+    const refResolution = resolveProbeProjectRef(call.args.projectId);
+    if (refResolution.kind !== 'resolved' || refResolution.projectId !== PROBE_PROJECT_ID) {
+      captureFailedCall(probe.id, 'canonical_read', channel, 'project_unresolved');
       outcomes.push(
         failed(probe.id, 'invalid_arguments', latency, caseRequests, {
           stage: 'invalid_arguments',
@@ -1109,8 +1157,18 @@ async function patchThroughPipeline(ctx: ProbeCtx, raw: unknown): Promise<PatchP
  * executes ONLY grounding reads, stays bounded, and returns the FIRST leg that
  * carries a write (or a non-grounding action, or no action) for the caller to
  * classify. It never fabricates the write.
+ *
+ * PRODUCTION PARITY (3.79.23): the leg budget is production's OWN
+ * `MAX_TOOL_ITERATIONS`, imported from `atlasRuntime/toolLoop.ts` — the same
+ * constant `agentController` runs. Production makes ONE initial model call plus
+ * up to that many follow-ups, so the runner does the initial call plus the same
+ * number of grounding legs (the loop runs `leg = 0..MAX` inclusive). A runner one
+ * leg stricter than production reports a false negative for a `read → read →
+ * write` workflow that production would have completed; it never grants MORE
+ * than production, and repeated reads are legitimate multi-step work, not
+ * semantic retries.
  */
-const MAX_ARTIFACT_GROUNDING_LEGS = 2;
+const MAX_ARTIFACT_GROUNDING_LEGS = MAX_TOOL_ITERATIONS;
 
 interface ArtifactLegsResult {
   ok: boolean;

@@ -559,15 +559,17 @@ describe('36–38. the qualification harness can pin a fixed reasoning level', (
 describe('39–41. regression pins', () => {
   it('41. the v3.79.22 capability semantics are unchanged', () => {
     // The reasoning foundation leaves the SCHEMA at 1: its own addition did not
-    // invalidate existing records. The TEST version is 7 as of 3.79.23 — not
+    // invalidate existing records. The TEST version is 8 as of 3.79.23 — not
     // because of reasoning, but because the capability runner now measures the
     // capability-driven HYBRID tool protocol production uses (native schemas,
-    // native tool calls, native continuation) AND the NATIVE artifact/document
-    // path (targeted document schemas, native create_artifact/edit_artifact,
-    // native artifact continuation), either of which must turn a stale record
-    // into `stale`, never silently reuse it.
+    // native tool calls, native continuation), the NATIVE artifact/document path
+    // (targeted document schemas, native create_artifact/edit_artifact, native
+    // artifact continuation), AND — in the production-parity correction —
+    // resolves `projectId` through production's own resolver and runs
+    // production's own follow-up leg budget. Any of these must turn a stale
+    // record into `stale`, never silently reuse it.
     expect(CAPABILITY_SCHEMA_VERSION).toBe(1);
-    expect(CAPABILITY_TEST_VERSION).toBe(7);
+    expect(CAPABILITY_TEST_VERSION).toBe(8);
   });
 
   it('39/40. the task-class derivation is total and the band table is complete', () => {
