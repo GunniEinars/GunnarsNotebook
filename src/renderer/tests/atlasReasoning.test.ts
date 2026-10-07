@@ -559,12 +559,13 @@ describe('36–38. the qualification harness can pin a fixed reasoning level', (
 describe('39–41. regression pins', () => {
   it('41. the v3.79.22 capability semantics are unchanged', () => {
     // The reasoning foundation leaves the SCHEMA at 1: its own addition did not
-    // invalidate existing records. The TEST version is 5 as of 3.79.23 — not
-    // because of reasoning, but because the `read-rfis` probe design changed
-    // (it now requires a deadline the workspace snapshot never carries), which
-    // must turn a stale record into `stale`, never silently reuse it.
+    // invalidate existing records. The TEST version is 6 as of 3.79.23 — not
+    // because of reasoning, but because the capability runner now measures the
+    // capability-driven HYBRID tool protocol production uses (native schemas,
+    // native tool calls, native continuation), which must turn a stale record
+    // into `stale`, never silently reuse it.
     expect(CAPABILITY_SCHEMA_VERSION).toBe(1);
-    expect(CAPABILITY_TEST_VERSION).toBe(5);
+    expect(CAPABILITY_TEST_VERSION).toBe(6);
   });
 
   it('39/40. the task-class derivation is total and the band table is complete', () => {

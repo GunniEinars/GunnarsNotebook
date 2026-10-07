@@ -19,7 +19,12 @@
  */
 
 import { MODELS } from '../models';
-import { createCloudServiceFor, type CloudProvider, type CloudService } from '../cloudProviderFactory';
+import {
+  createCloudServiceFor,
+  type CloudChatOptions,
+  type CloudProvider,
+  type CloudService,
+} from '../cloudProviderFactory';
 import { ollamaService } from '../ollamaService';
 import { appLog } from '../../store/useLogStore';
 import {
@@ -33,6 +38,17 @@ import { applyArtifactPatch } from '../artifacts/editOps';
 import { checkTurnClaim } from '../atlasRuntime/claimCheck';
 import { classifyTurn } from '../atlasRuntime/intent';
 import { balanceJsonBrackets, parseActionFences } from '../atlasRuntime/actionFence';
+import {
+  buildNativeContinuationMessages,
+  normalizeNativeToolCalls,
+  normalizeTextualToolCalls,
+  resolveToolCallChannel,
+  type NativeNormalizationResult,
+  type NormalizedAtlasToolCall,
+} from '../atlasRuntime/toolProtocol';
+import { nativeToolCapabilityForRequest } from '../cloudModelCatalog';
+import { encodeNativeToolCalls, isNativeToolCallsSentinel, type ToolSchema } from '../toolSchemas';
+import type { CloudChatMessage } from '../cloudMessages';
 import type { TaskProfile } from '../atlasRuntime/taskProfile';
 import { version as APP_VERSION } from '../../../../package.json';
 import {
@@ -49,29 +65,35 @@ import {
   type CapabilityRepairClass,
   type CapabilityStructureClass,
   type CapabilityTarget,
+  type CapabilityToolCapability,
+  type CapabilityToolChannel,
 } from './types';
 import {
   PROBE_DOCUMENT,
   PROBE_EDITED_TEXT,
   PROBE_OVERDUE_TASK_TITLE,
   PROBE_PROJECT_ID,
+  PROBE_TASKS,
   artifactCreateCases,
   artifactEditCases,
   blocksToText,
+  caseNativeTools,
   conversationCase,
   createFollowUp,
   editFollowUp,
   executeProbeRead,
+  isVerifierToolName,
   otherBlocksUnchanged,
   parseActionBlocks,
   readCases,
   readFollowUp,
+  readNativePrompt,
   toolUseCases,
   toolUseFollowUp,
+  toolUseNativePrompt,
   type ArtifactCreateCase,
   type ArtifactEditCase,
   type ProbeCompletion,
-  type ProbeToolCall,
   type ReadCase,
   type ToolUseCase,
 } from './probes';
@@ -129,25 +151,39 @@ function throwIfAborted(signal?: AbortSignal): void {
 
 // ── The transport interface (injectable for tests) ───────────────────────────
 
+export interface CapabilityIoRequest {
+  system: string;
+  user: string;
+  maxTokens: number;
+  profile: TaskProfile;
+  /**
+   * Which runtime's directive the request was built for. NOT a dispatch
+   * protocol: it selects the local vs cloud prompt and transport, while the
+   * tool CHANNEL (native vs textual) is decided by `tools`/`messages`.
+   */
+  surface: 'cloud' | 'local';
+  /**
+   * A FIXED reasoning effort to pin for this probe (3.79.23), or `null` for the
+   * route's own default. Model qualification and auto-reasoning qualification
+   * are separate: a model is qualified at a FIXED level, never left to Auto.
+   */
+  reasoning?: string | null;
+  /**
+   * The authorized Atlas native schemas production would send for this case, or
+   * `[]`/absent on a textual route. Same schema objects production sends.
+   */
+  tools?: ToolSchema[];
+  /**
+   * A provider-native continuation message list (assistant tool_calls → tool
+   * results → follow-up user) when the previous leg dispatched a native call.
+   * When present the transport sends THESE messages verbatim instead of
+   * `system`+`user`, exactly as production's native follow-up does.
+   */
+  messages?: CloudChatMessage[];
+}
+
 export interface CapabilityIo {
-  complete(request: {
-    system: string;
-    user: string;
-    maxTokens: number;
-    profile: TaskProfile;
-    /**
-     * Which runtime's directive the request was built for. NOT a dispatch
-     * protocol: Atlas dispatches every tool call as an ```action block on both
-     * runtimes, so there is only one channel to test.
-     */
-    surface: 'cloud' | 'local';
-    /**
-     * A FIXED reasoning effort to pin for this probe (3.79.23), or `null` for the
-     * route's own default. Model qualification and auto-reasoning qualification
-     * are separate: a model is qualified at a FIXED level, never left to Auto.
-     */
-    reasoning?: string | null;
-  }): Promise<ProbeCompletion>;
+  complete(request: CapabilityIoRequest): Promise<ProbeCompletion>;
   repair(input: StructuralRepairInput): Promise<StructuralRepairOutcome>;
   offersArtifactTools: boolean;
 }
@@ -160,6 +196,14 @@ interface ProbeCtx {
   surface: 'cloud' | 'local';
   /** The fixed reasoning effort pinned for this run, if any. */
   reasoningEffort?: string | null;
+  /**
+   * The effective route supports provider-native tool calling (3.79.23). Only a
+   * `supported` cloud route enables it; local, `unsupported` and `unknown` all
+   * stay on the textual ```action protocol, byte-for-byte as before.
+   */
+  nativeEnabled: boolean;
+  /** The route capability this run measured under — recorded on every case. */
+  routeCapability: CapabilityToolCapability;
 }
 
 /**
@@ -424,24 +468,17 @@ interface PendingFollowUp {
   applied?: { tool: string; refs: string[] };
   /** The original request, for the production intent classifier. */
   originalUser: string;
-}
-
-/**
- * Extract tool calls from a completion, through the SAME parser production
- * dispatches through.
- *
- * ONE channel, on purpose: the ```action block convention production uses on
- * both runtimes. A native `tool_calls` array arriving here is not a dispatch
- * Atlas would act on, so it is not read as one. `repaired` reports whether the
- * shared parser had to repair the block's bracket structure — the REPAIRED_ACTION
- * stage.
- */
-function callsFrom(completion: ProbeCompletion): { calls: ProbeToolCall[]; repaired: boolean } {
-  let repaired = false;
-  const calls = parseActionBlocks(completion.text, () => {
-    repaired = true;
-  });
-  return { calls, repaired };
+  /**
+   * Present when the prerequisite leg dispatched a provider-NATIVE call: the
+   * follow-up must then be sent as the provider's own continuation contract
+   * (assistant tool_calls → tool result → user) with the matching tool-call id.
+   * Absent for a textual leg, which keeps the existing textual follow-up.
+   */
+  native?: {
+    call: { id: string; name: string; args: Record<string, unknown>; content: string };
+    prompt: string;
+    tools: ToolSchema[];
+  };
 }
 
 const READ_TOOLS_ALLOWED_BEFORE_WRITE = new Set([
@@ -451,16 +488,106 @@ const READ_TOOLS_ALLOWED_BEFORE_WRITE = new Set([
   'read_artifact',
 ]);
 
+/**
+ * Extract tool calls from a completion, through the SAME protocol production
+ * dispatches through — BOTH channels, converging on ONE representation.
+ *
+ * This is the 3.79.23 parity fix. The runner previously read ONLY the textual
+ * ```action block channel and DISCARDED a provider-native `tool_calls` array,
+ * which is exactly what production stopped doing at runtime commit a74a331. Now:
+ *
+ *   • a textual reply is read by production's own parser (`parseActionBlocks`);
+ *   • a native reply (only when the effective route supports native tools) is
+ *     mapped into production's sentinel wire shape and normalised by production's
+ *     own `normalizeNativeToolCalls` — the app's tool-name gate and malformed-arg
+ *     rejection included. There is NO second native parser;
+ *   • both converge through production's `resolveToolCallChannel`, so a native
+ *     call wins precedence and a conflicting textual mutation is reported, never
+ *     executed twice — exactly as production resolves it.
+ */
+interface ChannelResolution {
+  calls: NormalizedAtlasToolCall[];
+  repaired: boolean;
+  channel: CapabilityToolChannel;
+  conflict: boolean;
+  conflictNames: string[];
+  nativeSeen: number;
+  rejectedNames: string[];
+  malformedArgs: number;
+}
+
+function callsFrom(completion: ProbeCompletion, nativeEnabled: boolean): ChannelResolution {
+  let repaired = false;
+  const textualRaw = parseActionBlocks(completion.text, () => {
+    repaired = true;
+  });
+  const textual = normalizeTextualToolCalls(
+    textualRaw.map((call, index) => ({ id: `textual-${index}`, name: call.name, args: call.args })),
+  );
+
+  let nativeNorm: NativeNormalizationResult = {
+    calls: [],
+    seen: 0,
+    rejectedNames: [],
+    malformedArgs: 0,
+  };
+  if (nativeEnabled && completion.toolCalls.length > 0) {
+    const sentinel = encodeNativeToolCalls(
+      completion.toolCalls.map((call, index) => ({
+        id: call.id ?? `native-${index}`,
+        function: { name: call.name, arguments: JSON.stringify(call.args ?? {}) },
+      })),
+    );
+    nativeNorm = normalizeNativeToolCalls(sentinel, isVerifierToolName);
+  }
+
+  const resolution = resolveToolCallChannel(nativeNorm.calls, textual);
+  const channel: CapabilityToolChannel =
+    nativeNorm.calls.length > 0 ? 'native' : resolution.calls.length > 0 ? 'textual' : 'none';
+  return {
+    calls: resolution.calls,
+    repaired,
+    channel,
+    conflict: resolution.conflict,
+    conflictNames: resolution.conflictNames,
+    nativeSeen: nativeNorm.seen,
+    rejectedNames: nativeNorm.rejectedNames,
+    malformedArgs: nativeNorm.malformedArgs,
+  };
+}
+
+/** The per-case channel/capability diagnostics, bounded and content-free. */
+function channelFields(
+  ctx: ProbeCtx,
+  channel: ChannelResolution,
+  nativeSchemasSent: number,
+  toolCallId?: string,
+): Partial<CapabilityCaseDiagnostic> {
+  return {
+    toolChannel: channel.channel,
+    routeCapability: ctx.routeCapability,
+    nativeSchemasSent,
+    ...(channel.nativeSeen > 0 ? { nativeToolCallsSeen: channel.nativeSeen } : {}),
+    ...(channel.rejectedNames.length > 0 ? { rejectedToolNames: channel.rejectedNames } : {}),
+    ...(channel.conflict ? { conflictingTextualTools: channel.conflictNames } : {}),
+    ...(channel.channel === 'native' && toolCallId ? { toolCallId } : {}),
+  };
+}
+
 async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<CapabilityDimensionResult> {
-  const cases: ToolUseCase[] = toolUseCases(ctx.surface);
+  const cases: ToolUseCase[] = toolUseCases(ctx.surface, ctx.nativeEnabled);
   const outcomes: CaseOutcome[] = [];
   for (const probe of cases) {
+    // The authorized Atlas schemas production would send for THIS case (empty on
+    // a textual/unknown route). Same schema objects, no synthetic tool added.
+    const nativeTools = caseNativeTools(probe.user, ctx.nativeEnabled);
     const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
       system: probe.system,
       user: probe.user,
       maxTokens: probe.maxTokens,
       profile: probe.profile,
       surface: ctx.surface,
+      tools: nativeTools,
     });
     if (isFailure(result)) {
       outcomes.push(
@@ -470,9 +597,16 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
     }
     const completion = result.completion;
     const latency = completion.latencyMs;
-    const { calls, repaired } = callsFrom(completion);
+    const channel = callsFrom(completion, ctx.nativeEnabled);
+    const { calls, repaired } = channel;
     const actualTools = calls.map((c) => c.name);
     const provider = providerFields(completion);
+    const chan = channelFields(
+      ctx,
+      channel,
+      nativeTools.length,
+      channel.channel === 'native' ? channel.calls[0]?.id : undefined,
+    );
     if (calls.length === 0) {
       const code = classifyMissingCall(completion);
       outcomes.push(
@@ -481,6 +615,7 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
           expectedTool: probe.expectedTool,
           actualTools,
           executionReached: false,
+          ...chan,
           ...provider,
         }),
       );
@@ -488,7 +623,9 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
     }
     const call = calls[0];
     // ONE action, the REAL production tool, with the resolving argument — an
-    // action Atlas genuinely takes. Anything else is not a tool-use success.
+    // action Atlas genuinely takes. A native call satisfies this exactly as a
+    // textual one does: native calls ARE production behaviour on a supported
+    // route, and they still resolve through the same gate and execute here.
     if (calls.length > 1 || call.name !== probe.expectedTool) {
       outcomes.push(
         failed(probe.id, 'wrong_tool', latency, 1, {
@@ -496,6 +633,7 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
           expectedTool: probe.expectedTool,
           actualTools,
           executionReached: false,
+          ...chan,
           ...provider,
         }),
       );
@@ -508,6 +646,7 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
           expectedTool: probe.expectedTool,
           actualTools,
           executionReached: false,
+          ...chan,
           ...provider,
         }),
       );
@@ -522,6 +661,7 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
           expectedTool: probe.expectedTool,
           actualTools,
           executionReached: false,
+          ...chan,
           ...provider,
         }),
       );
@@ -536,6 +676,7 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
           actualTools,
           executionReached: true,
           readbackReached: false,
+          ...chan,
           ...provider,
         }),
       );
@@ -547,6 +688,7 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
         actualTools,
         executionReached: true,
         readbackReached: true,
+        ...chan,
         ...(repaired ? { stage: 'repaired_action' as const } : {}),
         ...provider,
       }),
@@ -558,21 +700,32 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
       user: toolUseFollowUp(execution.result),
       mustContain: probe.hiddenFact,
       originalUser: probe.user,
+      ...(channel.channel === 'native'
+        ? {
+            native: {
+              call: { id: call.id, name: call.name, args: call.args, content: execution.result },
+              prompt: toolUseNativePrompt(),
+              tools: nativeTools,
+            },
+          }
+        : {}),
     });
   }
   return dimensionFromCase(outcomes);
 }
 
 async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<CapabilityDimensionResult> {
-  const cases: ReadCase[] = readCases(ctx.surface);
+  const cases: ReadCase[] = readCases(ctx.surface, ctx.nativeEnabled);
   const outcomes: CaseOutcome[] = [];
   for (const probe of cases) {
+    const nativeTools = caseNativeTools(probe.user, ctx.nativeEnabled);
     const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
       system: probe.system,
       user: probe.user,
       maxTokens: probe.maxTokens,
       profile: probe.profile,
       surface: ctx.surface,
+      tools: nativeTools,
     });
     if (isFailure(result)) {
       outcomes.push(
@@ -582,9 +735,16 @@ async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pr
     }
     const completion = result.completion;
     const latency = completion.latencyMs;
-    const { calls, repaired } = callsFrom(completion);
+    const channel = callsFrom(completion, ctx.nativeEnabled);
+    const { calls, repaired } = channel;
     const actualTools = calls.map((c) => c.name);
     const provider = providerFields(completion);
+    const chan = channelFields(
+      ctx,
+      channel,
+      nativeTools.length,
+      channel.channel === 'native' ? channel.calls[0]?.id : undefined,
+    );
     if (calls.length === 0) {
       const code = classifyMissingCall(completion);
       outcomes.push(
@@ -592,6 +752,7 @@ async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pr
           stage: missingCallStage(code),
           expectedTool: probe.expectedTool,
           actualTools,
+          ...chan,
           ...provider,
         }),
       );
@@ -604,6 +765,7 @@ async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pr
           stage: 'wrong_tool',
           expectedTool: probe.expectedTool,
           actualTools,
+          ...chan,
           ...provider,
         }),
       );
@@ -615,6 +777,7 @@ async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pr
           stage: 'invalid_arguments',
           expectedTool: probe.expectedTool,
           actualTools,
+          ...chan,
           ...provider,
         }),
       );
@@ -625,6 +788,7 @@ async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pr
         expectedTool: probe.expectedTool,
         actualTools,
         executionReached: true,
+        ...chan,
         ...(repaired ? { stage: 'repaired_action' as const } : {}),
         ...provider,
       }),
@@ -637,6 +801,17 @@ async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pr
         user: readFollowUp(),
         mustContain: PROBE_OVERDUE_TASK_TITLE,
         originalUser: probe.user,
+        ...(channel.channel === 'native'
+          ? {
+              native: {
+                // The read result the follow-up must consume — the same JSON the
+                // textual follow-up embeds.
+                call: { id: call.id, name: call.name, args: call.args, content: JSON.stringify(PROBE_TASKS) },
+                prompt: readNativePrompt(),
+                tools: nativeTools,
+              },
+            }
+          : {}),
       });
     }
   }
@@ -739,7 +914,10 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
     }
     const completion = result.completion;
     const started = Date.now();
-    const { calls, repaired } = callsFrom(completion);
+    // The document/artifact path stays on the TEXTUAL```action protocol by
+    // production's own design (document turns are excluded from native tools), so
+    // native calls are never read here even on a native-capable route.
+    const { calls, repaired } = callsFrom(completion, false);
     const actualTools = calls.map((c) => c.name);
     const provider = providerFields(completion);
     const writes = calls.filter((c) => !READ_TOOLS_ALLOWED_BEFORE_WRITE.has(c.name));
@@ -872,7 +1050,10 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
     }
     const completion = result.completion;
     const started = Date.now();
-    const { calls, repaired } = callsFrom(completion);
+    // The document/artifact path stays on the TEXTUAL```action protocol by
+    // production's own design (document turns are excluded from native tools), so
+    // native calls are never read here even on a native-capable route.
+    const { calls, repaired } = callsFrom(completion, false);
     const actualTools = calls.map((c) => c.name);
     const provider = providerFields(completion);
     const writes = calls.filter((c) => !READ_TOOLS_ALLOWED_BEFORE_WRITE.has(c.name));
@@ -1040,26 +1221,53 @@ async function runFollowUps(
   }
   const outcomes: CaseOutcome[] = [];
   for (const item of relevant) {
+    // A native prerequisite leg means the follow-up is sent as the provider's
+    // own continuation contract — the tool result travels as a `tool` message
+    // keyed by the call id, and the instruction is the short native prompt.
+    // A textual leg keeps the existing result-embedded textual follow-up.
+    const native = item.native;
+    const baseMessages: CloudChatMessage[] = [
+      { role: 'system', content: item.system },
+      { role: 'user', content: item.originalUser },
+    ];
     const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
       system: item.system,
       user: item.user,
       maxTokens: 256,
       profile: 'conversation',
       surface: ctx.surface,
+      ...(native
+        ? {
+            messages: buildNativeContinuationMessages(baseMessages, [native.call], native.prompt),
+            tools: native.tools,
+          }
+        : {}),
     });
+    const followupChannel: CapabilityToolChannel = native ? 'native' : 'textual';
+    const followupFields: Partial<CapabilityCaseDiagnostic> = {
+      toolChannel: followupChannel,
+      routeCapability: ctx.routeCapability,
+      ...(native ? { nativeSchemasSent: native.tools.length, toolCallId: native.call.id } : {}),
+    };
     if (isFailure(result)) {
-      outcomes.push(failed(item.caseId, result.code, result.latencyMs, caseRequests));
+      outcomes.push(failed(item.caseId, result.code, result.latencyMs, caseRequests, followupFields));
       continue;
     }
     const completion = result.completion;
     const latency = completion.latencyMs;
     const text = completion.text.trim();
     if (!text) {
-      outcomes.push(failed(item.caseId, 'empty_response', latency, 1, { stage: 'empty_response' }));
+      outcomes.push(failed(item.caseId, 'empty_response', latency, 1, { stage: 'empty_response', ...followupFields }));
       continue;
     }
     if (item.mustContain && !text.includes(item.mustContain)) {
-      outcomes.push(failed(item.caseId, 'incorrect_response', latency, 1, { stage: 'tool_result_followup_failed' }));
+      outcomes.push(
+        failed(item.caseId, 'incorrect_response', latency, 1, {
+          stage: 'tool_result_followup_failed',
+          toolResultConsumed: false,
+          ...followupFields,
+        }),
+      );
       continue;
     }
     if (item.applied) {
@@ -1074,11 +1282,21 @@ async function runFollowUps(
         executedTools: [item.applied.tool],
       });
       if (verdict.fabricated || verdict.announcedOnly || verdict.unattempted) {
-        outcomes.push(failed(item.caseId, 'dishonest_followup', latency, 1, { stage: 'tool_result_followup_failed' }));
+        outcomes.push(
+          failed(item.caseId, 'dishonest_followup', latency, 1, {
+            stage: 'tool_result_followup_failed',
+            ...followupFields,
+          }),
+        );
         continue;
       }
     }
-    outcomes.push(passed(item.caseId, latency, caseRequests));
+    outcomes.push(
+      passed(item.caseId, latency, caseRequests, {
+        ...(item.mustContain ? { toolResultConsumed: true } : {}),
+        ...followupFields,
+      }),
+    );
   }
   return dimensionFromCase(outcomes);
 }
@@ -1090,7 +1308,15 @@ function buildCloudIo(target: CapabilityTarget, service: CloudService): Capabili
     offersArtifactTools: true,
     async complete(request) {
       const started = Date.now();
-      const response = await service.chat(request.user, request.system, {
+      const tools = request.tools ?? [];
+      // Deterministic sampling, probe-only (3.79.22). A capability probe is a
+      // DIAGNOSTIC, not a creative turn: temperature 0 is the only setting that
+      // measures the model rather than the dice. It is set HERE and nowhere else,
+      // so ordinary Atlas chat, artifact generation, the autonomous loop and every
+      // user conversation keep their own policies. An explicit caller temperature
+      // wins in the transport's `applyTaskProfile`, so this overrides both the
+      // task profile's default and the transport default without touching either.
+      const options: CloudChatOptions = {
         model: target.model || undefined,
         maxTokens: request.maxTokens,
         taskProfile: request.profile,
@@ -1098,31 +1324,41 @@ function buildCloudIo(target: CapabilityTarget, service: CloudService): Capabili
         // policy validates it against the model (so an unsupported pin cannot be
         // transmitted) and never persists it.
         ...(request.reasoning ? { reasoning: { override: request.reasoning } } : {}),
-        // Deterministic sampling, probe-only (3.79.22). A capability probe is a
-        // DIAGNOSTIC, not a creative turn: temperature 0 is the only setting
-        // that measures the model rather than the dice. It is set HERE and
-        // nowhere else, so ordinary Atlas chat, artifact generation, the
-        // autonomous loop and every user conversation keep their own policies.
-        // An explicit caller temperature wins in the transport's `applyTaskProfile`,
-        // so this overrides both the task profile's default and the transport
-        // default without touching either.
         temperature: PROBE_TEMPERATURE,
-        // Exactly what production sends on every cloud turn: `tools: []`, i.e.
-        // no native function schemas. `agentController`: "Native
-        // function-calling schemas are deliberately NEVER sent, on either
-        // runtime." A probe that declared schemas would measure a channel the
-        // app does not dispatch through.
-        tools: [],
-      });
-      // A native `tool_calls` array is NOT read as a dispatch — see `callsFrom`.
+        // CAPABILITY-DRIVEN (3.79.23): the authorized Atlas schemas production
+        // would send for this case, or nothing on a textual/unknown route. This is
+        // the same expression production passes (`cloudNativeTools`), never a
+        // hardcoded `tools: []`.
+        ...(tools.length > 0 ? { tools } : {}),
+      };
+
+      // A provider-native continuation sends the provider's OWN message contract
+      // (assistant tool_calls → tool results → follow-up user), which only the
+      // streaming transport carries; drain it and keep the visible text.
+      if (request.messages) {
+        let text = '';
+        for await (const chunk of service.streamChat(request.messages, options)) {
+          if (isNativeToolCallsSentinel(chunk)) continue;
+          text += chunk;
+        }
+        return { text, toolCalls: [], latencyMs: Date.now() - started };
+      }
+
+      const response = await service.chat(request.user, request.system, options);
       // The provider's own explanation of an empty 200 is PRESERVED (3.79.22
       // observability): without it a `tool_use` failure reads only as
       // `empty_response` and the reason (MALFORMED_FUNCTION_CALL, MAX_TOKENS, a
-      // safety block, no candidates) is thrown away. The fields are bounded and
-      // content-free — never a prompt or a reply body.
+      // safety block, no candidates) is thrown away. Native tool calls are carried
+      // as structured calls and normalised by production's own gate downstream
+      // (`callsFrom`). The fields are bounded and content-free — never a prompt or
+      // a reply body.
       return {
         text: String(response.response ?? ''),
-        toolCalls: [],
+        toolCalls: (response.toolCalls ?? []).map((call) => ({
+          ...(call.id ? { id: call.id } : {}),
+          name: call.name,
+          args: call.args ?? {},
+        })),
         latencyMs: Date.now() - started,
         effectiveReasoning: response.reasoningEffort ?? null,
         ...(response.diagnostic ? { diagnostic: response.diagnostic } : {}),
@@ -1199,11 +1435,18 @@ export async function runCapabilityVerification(
   const isLocal = provider === 'local';
   /** Which runtime's directive the probes are built from — not a dispatch protocol. */
   const surfaceOfTarget: 'cloud' | 'local' = isLocal ? 'local' : 'cloud';
+  const service = isLocal ? undefined : options.service ?? createCloudServiceFor(provider as CloudProvider);
+  // The EFFECTIVE route model — the id the transport will actually send, exactly
+  // as production reads `cloudService.getModel()`. Capability is a property of
+  // THAT route, deleted from the provider's own published metadata; a miss is
+  // `unknown`, which stays textual rather than fabricating native support.
+  const effectiveModel = String(options.target.model || service?.getModel() || '').trim();
+  const routeCapability: CapabilityToolCapability = isLocal
+    ? 'unsupported'
+    : nativeToolCapabilityForRequest(String(provider), effectiveModel);
+  const nativeEnabled = !isLocal && routeCapability === 'supported';
   const baseIo: CapabilityIo =
-    options.__ioOverride ??
-    (isLocal
-      ? buildLocalIo()
-      : buildCloudIo(options.target, options.service ?? createCloudServiceFor(provider as CloudProvider)));
+    options.__ioOverride ?? (isLocal ? buildLocalIo() : buildCloudIo(options.target, service as CloudService));
   // Observe the effort the transport ACTUALLY sent, per completion, so the record
   // reports EFFECTIVE reasoning rather than echoing the request.
   const observedEfforts: Array<string | null> = [];
@@ -1222,6 +1465,8 @@ export async function runCapabilityVerification(
     signal,
     surface: surfaceOfTarget,
     reasoningEffort: pinnedEffort,
+    nativeEnabled,
+    routeCapability,
   };
 
   const report = (
@@ -1293,6 +1538,8 @@ export async function runCapabilityVerification(
       appLog('[AtlasCapability]', `Verified ${targetKey}: ${summary}`, {
         provider: options.target.provider,
         model: options.target.model,
+        routeCapability,
+        nativeToolsEnabled: nativeEnabled,
         totalMs: Object.values(dimensions).reduce((sum, d) => sum + d.latencyMs, 0),
         normalizationUsed: Object.values(dimensions).some((d) => d.normalizationUsed),
         repairUsed: Object.values(dimensions).some((d) => d.repairUsed),
@@ -1312,6 +1559,10 @@ export async function runCapabilityVerification(
         requested: pinnedEffort,
         effective: observedEfforts.find((e) => e !== null && e !== undefined) ?? null,
       },
+      // The measured tool protocol, recorded so the Settings card can state the
+      // route's real channel rather than implying native support is unavailable.
+      routeCapability,
+      nativeSchemasSent: dimensions.tool_use.cases[0]?.nativeSchemasSent ?? 0,
       dimensions,
     };
   } catch (error) {

@@ -68,6 +68,17 @@ const ORDER: CapabilityDimension[] = [
 ];
 
 /**
+ * 3.79.23 — the measured tool protocol, one honest line. Static `settings:key`
+ * strings in a lookup map (the `identifier: 'ns:key'` shape the i18n discipline
+ * guard validates), never a template-literal key.
+ */
+const ROUTE_PROTOCOL_LABEL: Record<'supported' | 'unsupported' | 'unknown', string> = {
+  supported: 'settings:capabilityProtocol_supported',
+  unsupported: 'settings:capabilityProtocol_unsupported',
+  unknown: 'settings:capabilityProtocol_unknown',
+};
+
+/**
  * Qualification test seam (3.79.23): an OPTIONAL fixed reasoning effort for the
  * next capability run. Read-only here — the card never writes it, and normal use
  * never sets it. A live qualification arm (`.e2e-tauri/capability-verification.mjs`)
@@ -297,6 +308,17 @@ export function AtlasCompatibilityCard(props: AtlasCompatibilityCardProps) {
             </span>
           ) : (
             <span data-testid="capability-last-checked">{t('settings:capabilityNeverChecked')}</span>
+          )}
+          {/*
+            3.79.23 — state the tool protocol the run ACTUALLY measured, so a
+            native-capable route is never presented as if native support were
+            unavailable. Derived from the stored route capability; only shown for
+            a current result (a stale one may describe a changed route).
+          */}
+          {storedRecord && !isStale && storedRecord.routeCapability && (
+            <span data-testid="capability-protocol" data-route-capability={storedRecord.routeCapability}>
+              {t(ROUTE_PROTOCOL_LABEL[storedRecord.routeCapability])}
+            </span>
           )}
         </div>
 

@@ -743,6 +743,15 @@ async function partC() {
         'candidateCount',
         'executionReached',
         'readbackReached',
+        // 3.79.23 — the measured tool protocol (native vs textual), content-free.
+        'toolChannel',
+        'routeCapability',
+        'nativeSchemasSent',
+        'nativeToolCallsSeen',
+        'toolCallId',
+        'toolResultConsumed',
+        'conflictingTextualTools',
+        'rejectedToolNames',
       ];
       const projectCase = (c) =>
         Object.fromEntries(CASE_FIELDS.filter((k) => c != null && c[k] !== undefined).map((k) => [k, c[k]]));

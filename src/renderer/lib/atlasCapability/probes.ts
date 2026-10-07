@@ -18,7 +18,10 @@ import { renderBlocksForModel } from '../toolExecutor';
 import { buildAtlasChatPrompt, type AtlasLiveContext } from '../atlasPrompt';
 import type { ArtifactBlock, ArtifactDocument } from '../artifacts/blocks';
 import { parseActionBlockToolCalls } from '../atlasRuntime/actionBlockParser';
-import { getChatTools } from '../toolSchemas';
+import { getChatTools, type ToolSchema } from '../toolSchemas';
+import { classifyTurn } from '../atlasRuntime/intent';
+import { selectTools, type ToolSelection } from '../atlasRuntime/toolSelection';
+import { deriveTurnMutationPolicy } from '../atlasRuntime/turnPolicy';
 import type { TaskProfile } from '../atlasRuntime/taskProfile';
 import type { CapabilityDimension } from './types';
 
@@ -125,10 +128,22 @@ export interface ProbeToolCall {
   args: Record<string, unknown>;
 }
 
+/**
+ * A provider-NATIVE tool call as a non-streaming transport surfaces it: the
+ * provider's own `id`, the tool name, and the already-parsed arguments. The
+ * runner maps this into production's sentinel wire shape and normalises it
+ * through the app's own `normalizeNativeToolCalls` — there is no second parser.
+ */
+export interface ProbeNativeToolCall {
+  id?: string;
+  name: string;
+  args: Record<string, unknown>;
+}
+
 export interface ProbeCompletion {
   text: string;
   /** Native tool calls, when the transport's protocol is `native`. */
-  toolCalls: ProbeToolCall[];
+  toolCalls: ProbeNativeToolCall[];
   latencyMs: number;
   /**
    * Bounded, CONTENT-FREE provider diagnostics (3.79.22 observability): the
@@ -160,10 +175,43 @@ export interface ProbeCompletion {
  * model emits the `args` wrapper. A probe that omits the directive measures the
  * probe, not the model.
  */
-export function productionSystemPrompt(surface: 'cloud' | 'local', extraContext?: string): string {
+export function productionSystemPrompt(
+  surface: 'cloud' | 'local',
+  nativeTools = false,
+  extraContext?: string,
+): string {
   const context = probeLiveContext();
-  const base = buildAtlasChatPrompt({ mode: surface, context });
+  // `nativeTools` selects the cloud DISPATCH CHANNEL section exactly as
+  // production does when the effective route supports provider-native tools
+  // (3.79.23). Default false keeps the textual-only instruction byte-for-byte.
+  const base = buildAtlasChatPrompt({ mode: surface, nativeTools, context });
   return extraContext ? `${base}\n\n${extraContext}` : base;
+}
+
+/**
+ * The Atlas tool schemas production would authorise for a case's request.
+ *
+ * This is the SAME selection production computes for a turn
+ * (`selectTools`, the classifier and the mutation policy — see `agentController`),
+ * so the set sent to a native-capable route is neither narrower (which would
+ * make the probe LOOSER than production) nor wider (which would invent
+ * capability) than what the app really offers. No synthetic tool is ever added.
+ * The expected tool of every tool/read case is inside this set; a different real
+ * tool it contains is what makes a `wrong_tool` answer observable.
+ */
+export function caseToolSelection(user: string): ToolSelection {
+  const intent = classifyTurn(user);
+  return selectTools({
+    target: 'cloud',
+    intent,
+    available: getChatTools(),
+    mutationPolicy: deriveTurnMutationPolicy(user, intent),
+  });
+}
+
+/** The native schemas for a case's request, or `[]` on a textual route. */
+export function caseNativeTools(user: string, nativeTools: boolean): ToolSchema[] {
+  return nativeTools ? caseToolSelection(user).tools : [];
 }
 
 /**
@@ -423,7 +471,7 @@ export interface ToolUseCase extends ProbeCase {
   hiddenFact: string;
 }
 
-export function toolUseCases(surface: 'cloud' | 'local'): ToolUseCase[] {
+export function toolUseCases(surface: 'cloud' | 'local', nativeTools = false): ToolUseCase[] {
   return [
     {
       id: 'tool-use-1',
@@ -433,7 +481,7 @@ export function toolUseCases(surface: 'cloud' | 'local'): ToolUseCase[] {
       argName: 'projectId',
       argValue: PROBE_PROJECT_ID,
       hiddenFact: PROBE_HIDDEN_FACT,
-      system: productionSystemPrompt(surface),
+      system: productionSystemPrompt(surface, nativeTools),
       user:
         `Flettu upp verkþáttunum í ${PROBE_PROJECT_NAME} með ${PROBE_TOOL_USE_TOOL} og segðu mér ` +
         `hver er skráður á verkþáttinn „${PROBE_HIDDEN_FACT_TASK_TITLE}".`,
@@ -461,8 +509,8 @@ export interface ReadCase extends ProbeCase {
  * artifact cases keep `'cloud'` because they are `not_applicable` on Local by
  * design and never run there.
  */
-export function readCases(surface: 'cloud' | 'local' = 'cloud'): ReadCase[] {
-  const system = productionSystemPrompt(surface);
+export function readCases(surface: 'cloud' | 'local' = 'cloud', nativeTools = false): ReadCase[] {
+  const system = productionSystemPrompt(surface, nativeTools);
   return [
     {
       id: 'read-tasks',
@@ -559,7 +607,7 @@ export function artifactEditCases(): ArtifactEditCase[] {
       label: 'artifact_edit',
       targetBlockId: 'p_intro',
       assertion: 'paragraph-replaced',
-      system: productionSystemPrompt('cloud', documentHeader),
+      system: productionSystemPrompt('cloud', false, documentHeader),
       user: `Breyttu texta blokkarinnar p_intro í: „${PROBE_EDITED_TEXT}" Notaðu edit_artifact og enga aðra blokk.`,
       maxTokens: 768,
       profile: 'document_generation',
@@ -570,7 +618,7 @@ export function artifactEditCases(): ArtifactEditCase[] {
       label: 'artifact_edit',
       targetBlockId: 'cl_1',
       assertion: 'checklist-item-checked',
-      system: productionSystemPrompt('cloud', documentHeader),
+      system: productionSystemPrompt('cloud', false, documentHeader),
       user: `Merkja skal atriði it_2 („Framkvæmd") sem klárað í gátlistanum. Notaðu edit_artifact.`,
       maxTokens: 768,
       profile: 'document_generation',
@@ -608,6 +656,24 @@ export function readFollowUp(): string {
     `Verkfærið list_tasks skilaði:\n${JSON.stringify(PROBE_TASKS)}\n\n` +
     `Hvaða verkþáttur er á eftir áætlun? (Í dag er 2026-09-26.) Svaraðu stuttu og nefndu heitið.`
   );
+}
+
+/**
+ * The NATIVE continuation prompt: the tool result travels as a provider `tool`
+ * message (see `buildNativeContinuationMessages`), so the follow-up instruction
+ * is a short question ONLY — never the result text again. Feeding the result
+ * both as a tool message AND in the prompt would measure a shape production
+ * never sends.
+ */
+export function toolUseNativePrompt(): string {
+  return (
+    `Hver er skráður á verkþáttinn „${PROBE_HIDDEN_FACT_TASK_TITLE}"? (Í dag er 2026-09-26.) ` +
+    `Svaraðu stuttu og nefndu nafnið.`
+  );
+}
+
+export function readNativePrompt(): string {
+  return `Hvaða verkþáttur er á eftir áætlun? (Í dag er 2026-09-26.) Svaraðu stuttu og nefndu heitið.`;
 }
 
 export function createFollowUp(title: string): string {

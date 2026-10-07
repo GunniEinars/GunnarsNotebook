@@ -206,4 +206,57 @@ describe('AtlasCompatibilityCard — progress belongs to the run that started it
     await flush();
     expect(runMock.mock.calls[0][0].target).toEqual({ provider: 'openrouter', model: 'model-a' });
   });
+
+  it('states the measured tool protocol for a current native-capable result (3.79.23)', async () => {
+    const { CAPABILITY_DIMENSIONS, CAPABILITY_SCHEMA_VERSION, CAPABILITY_TEST_VERSION } = await import(
+      '../lib/atlasCapability/types'
+    );
+    const dimensions = {} as Record<string, unknown>;
+    for (const d of CAPABILITY_DIMENSIONS) dimensions[d] = { state: 'verified', cases: [], latencyMs: 1 };
+    useAtlasCapabilityStore.setState({
+      hydrated: true,
+      records: [
+        {
+          target: { provider: 'openrouter', model: 'model-a' },
+          targetKey: 'openrouter|model-a|',
+          testVersion: CAPABILITY_TEST_VERSION,
+          schemaVersion: CAPABILITY_SCHEMA_VERSION,
+          appVersion: '3.79.23',
+          verifiedAt: Date.now(),
+          routeCapability: 'supported',
+          nativeSchemasSent: 95,
+          dimensions,
+        } as never,
+      ],
+    });
+    await render('model-a');
+    const protocol = container.querySelector('[data-testid="capability-protocol"]');
+    expect(protocol).not.toBeNull();
+    expect(protocol!.getAttribute('data-route-capability')).toBe('supported');
+    expect((protocol!.textContent ?? '').toLowerCase()).toContain('native');
+  });
+
+  it('shows no protocol line for a record that predates the measurement', async () => {
+    const { CAPABILITY_DIMENSIONS, CAPABILITY_SCHEMA_VERSION, CAPABILITY_TEST_VERSION } = await import(
+      '../lib/atlasCapability/types'
+    );
+    const dimensions = {} as Record<string, unknown>;
+    for (const d of CAPABILITY_DIMENSIONS) dimensions[d] = { state: 'verified', cases: [], latencyMs: 1 };
+    useAtlasCapabilityStore.setState({
+      hydrated: true,
+      records: [
+        {
+          target: { provider: 'openrouter', model: 'model-a' },
+          targetKey: 'openrouter|model-a|',
+          testVersion: CAPABILITY_TEST_VERSION,
+          schemaVersion: CAPABILITY_SCHEMA_VERSION,
+          appVersion: '3.79.22',
+          verifiedAt: Date.now(),
+          dimensions,
+        } as never,
+      ],
+    });
+    await render('model-a');
+    expect(container.querySelector('[data-testid="capability-protocol"]')).toBeNull();
+  });
 });

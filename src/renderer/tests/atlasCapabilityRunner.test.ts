@@ -698,8 +698,10 @@ describe('capability verification cannot reach a real write path', () => {
     expect(localIo).not.toContain('createCloudServiceFor');
     expect(localIo).not.toContain('attemptStructuralRepair');
     expect(localIo).toContain('repair_unavailable');
-    // The cloud service is built ONLY when the target is not local.
-    expect(src).toContain('isLocal\n      ? buildLocalIo()');
+    // The cloud service is built ONLY when the target is not local — and a
+    // caller-provided service is never overridden for a local target.
+    expect(src).toContain('isLocal ? buildLocalIo() : buildCloudIo(options.target, service as CloudService)');
+    expect(src).toContain('const service = isLocal ? undefined : options.service ?? createCloudServiceFor(');
   });
 });
 
@@ -1093,13 +1095,17 @@ describe('3.79.22 follow-up — production-faithful tool_use and observability',
     expect(dimensionOf(record!, 'tool_result_followup').state).toBe('verified');
   });
 
-  it('a native provider functionCall ALONE cannot satisfy the case', async () => {
+  it('on a route that does NOT support native tools, a native call alone is ignored', async () => {
+    // `CLOUD_TARGET`'s `test-model` has no catalogue record, so the effective
+    // route is `unknown` and the textual protocol is in force. A provider-native
+    // call is therefore not a dispatch — exactly the pre-3.79.23 contract that a
+    // route with no stated native support keeps. (On a route whose live metadata
+    // says `supported`, a native call DOES satisfy the case — see
+    // `atlasCapabilityHybrid.test.ts`.)
     const record = await runCapabilityVerification({
       target: CLOUD_TARGET,
       __ioOverride: makeIo((req) => {
         if (isToolUseRequest(req.user)) {
-          // The right tool, but as a NATIVE call and no text — a channel Atlas
-          // does not dispatch through. It must NOT count.
           return { text: '', toolCalls: [{ name: 'list_tasks', args: { projectId: PROBE_PROJECT_ID } }] };
         }
         return happyReply(req);
@@ -1109,6 +1115,7 @@ describe('3.79.22 follow-up — production-faithful tool_use and observability',
     expect(toolUse.state).toBe('failed');
     expect(toolUse.cases[0].actualTools).toEqual([]);
     expect(toolUse.cases[0].executionReached).toBe(false);
+    expect(toolUse.cases[0].toolChannel).toBe('none');
   });
 
   it('retains the provider finish reason, block reason and candidate count', async () => {

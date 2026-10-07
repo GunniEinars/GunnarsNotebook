@@ -201,7 +201,37 @@ export interface CapabilityCaseDiagnostic {
   executionReached?: boolean;
   /** Did the probe read the executed result back and find the expected fact? */
   readbackReached?: boolean;
+  /**
+   * Which tool CHANNEL actually dispatched for this case (3.79.23): `native`
+   * when a provider-native tool call was normalised and won precedence,
+   * `textual` when the ```action protocol dispatched, `none` when neither did.
+   * Diagnostic only — never a prompt, an argument value or a reply body.
+   */
+  toolChannel?: CapabilityToolChannel;
+  /** The provider-native tool-call id, when the native channel dispatched. */
+  toolCallId?: string;
+  /**
+   * Names of textual MUTATIONS that conflicted with a native call and were NOT
+   * executed (native wins, exactly once). Names only — never arguments or text.
+   */
+  conflictingTextualTools?: string[];
+  /** How many raw native calls the provider emitted before the Atlas gate filtered them. */
+  nativeToolCallsSeen?: number;
+  /** Names the Atlas gate rejected — names only, never arguments or text. */
+  rejectedToolNames?: string[];
+  /** The route capability this case ran under, so a textual result is attributable. */
+  routeCapability?: CapabilityToolCapability;
+  /** How many native schemas were sent on the wire for this case. */
+  nativeSchemasSent?: number;
+  /** Did the follow-up answer consume the executed tool result (the hidden fact)? */
+  toolResultConsumed?: boolean;
 }
+
+/** How a tool call actually reached the app for one case. */
+export type CapabilityToolChannel = 'native' | 'textual' | 'none';
+
+/** The effective route's published provider-native tool capability. */
+export type CapabilityToolCapability = 'supported' | 'unsupported' | 'unknown';
 
 export interface CapabilityDimensionResult {
   /** A terminal result — never `unverified`/`stale` on a stored record. */
@@ -234,6 +264,15 @@ export interface CapabilityRecord {
    * separate, so a record always states the FIXED level it measured.
    */
   reasoning?: { requested: string | null; effective: string | null };
+  /**
+   * The EFFECTIVE route's published provider-native tool capability that the run
+   * measured under (3.79.23). Optional so pre-3.79.23 records stay readable; a
+   * `supported` route records `native` tool channels, everything else records
+   * `textual` — the honest answer to "which protocol did this model use?".
+   */
+  routeCapability?: CapabilityToolCapability;
+  /** The native schema count sent for the primary tool/read case, 0 on a textual route. */
+  nativeSchemasSent?: number;
   dimensions: Record<CapabilityDimension, CapabilityDimensionResult>;
 }
 
@@ -255,12 +294,21 @@ export interface CapabilityRecord {
  * EARLIEST RESPONSE DEADLINE, a field only the executed `list_rfis` result
  * carries. The probe design and its success criterion both changed.
  *
+ * 3.79.23 (hybrid tool protocol): TEST_VERSION 5 → 6 — the runner now measures
+ * the SAME capability-driven hybrid protocol production uses (runtime commit
+ * a74a331): on a route whose live metadata supports native tool calling it SENDS
+ * the authorized Atlas schemas, reads provider-native `tool_calls`, applies the
+ * app's own normalization/precedence and continues via the provider-native
+ * tool-result contract; on an unsupported/unknown route it keeps the textual
+ * ```action protocol. The measured contract changed, so every pre-3.79.23 record
+ * for the same target goes `stale` rather than being silently reused.
+ *
  * Either mismatch turns an existing record for the same target into `stale` —
  * never silently reusable, never deleted. This is the explicit invalidation the
  * phase requires; there is no hashing of the codebase.
  */
 export const CAPABILITY_SCHEMA_VERSION = 1;
-export const CAPABILITY_TEST_VERSION = 5;
+export const CAPABILITY_TEST_VERSION = 6;
 
 /** What the Settings card renders for one dimension. */
 export interface CapabilityDimensionView {

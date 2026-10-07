@@ -175,9 +175,12 @@ describe('probe system prompts carry the REAL production directive and catalogue
       expect(cases[0].system).toContain('list_tasks');
       expect(cases[1].system).toContain('list_rfis');
     }
-    // And the runner asks for the target's surface rather than a constant.
+    // And the runner asks for the target's surface rather than a constant, and
+    // threads the route's native capability so a supported route's prompt carries
+    // the native dispatch instruction (3.79.23 hybrid parity).
     const runner = readFileSync('src/renderer/lib/atlasCapability/runner.ts', 'utf8');
-    expect(runner).toContain('readCases(ctx.surface)');
+    expect(runner).toContain('readCases(ctx.surface, ctx.nativeEnabled)');
+    expect(runner).toContain('toolUseCases(ctx.surface, ctx.nativeEnabled)');
   });
 
   /**
@@ -246,16 +249,20 @@ describe('probe system prompts carry the REAL production directive and catalogue
     });
   });
 
-  it('no native function schema exists in the probe surface any more', () => {
+  it('no synthetic native schema exists in the probe surface any more', () => {
     const src = readFileSync('src/renderer/lib/atlasCapability/probes.ts', 'utf8');
     expect(src).not.toContain('PROBE_FACT_TOOL_SCHEMA');
     expect(src).not.toContain("type: 'function'");
     // The synthetic off-catalogue tool is no longer a quoted tool-name anywhere
     // in the verifier (it survives only in prose explaining its removal).
     expect(src).not.toMatch(/'read_probe_fact'/);
+    // The native schemas the runner sends are the REAL production schemas, chosen
+    // by production's own `selectTools` — never a synthetic provider-only tool.
     const runner = readFileSync('src/renderer/lib/atlasCapability/runner.ts', 'utf8');
-    // The cloud IO sends exactly what production sends.
-    expect(runner).toContain('tools: []');
+    expect(runner).toContain('caseNativeTools(');
+    expect(runner).toContain('...(tools.length > 0 ? { tools } : {})');
+    // The old hardcoded `tools: []` — which sent NO schemas on every turn — is gone.
+    expect(runner).not.toMatch(/tools:\s*\[\],/);
   });
 });
 
