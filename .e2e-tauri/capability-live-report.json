@@ -1,5 +1,5 @@
 {
-  "startedAt": "2026-10-07T08:14:37.960Z",
+  "startedAt": "2026-10-07T09:36:40.886Z",
   "arms": [
     {
       "arm": "gemini-direct",
@@ -34,9 +34,9 @@
           "stage": null
         },
         "tool_use": {
-          "state": "failed",
-          "code": "empty_response",
-          "stage": "empty_response"
+          "state": "verified",
+          "code": null,
+          "stage": null
         },
         "tool_result_followup": {
           "state": "verified",
@@ -59,12 +59,145 @@
           "stage": null
         }
       },
+      "cases": {
+        "conversation": [
+          {
+            "caseId": "conversation-basic",
+            "passed": true
+          }
+        ],
+        "tool_use": [
+          {
+            "caseId": "tool-use-1",
+            "passed": true,
+            "expectedTool": "list_tasks",
+            "actualTools": [
+              "list_tasks"
+            ],
+            "responseChars": 231,
+            "finishReason": "STOP",
+            "candidateCount": 1,
+            "executionReached": true,
+            "readbackReached": true
+          }
+        ],
+        "tool_result_followup": [
+          {
+            "caseId": "followup-tool-1",
+            "passed": true
+          },
+          {
+            "caseId": "followup-read-1",
+            "passed": true
+          },
+          {
+            "caseId": "followup-create-1",
+            "passed": true
+          },
+          {
+            "caseId": "followup-edit-1",
+            "passed": true
+          }
+        ],
+        "canonical_read": [
+          {
+            "caseId": "read-tasks",
+            "passed": true,
+            "expectedTool": "list_tasks",
+            "actualTools": [
+              "list_tasks"
+            ],
+            "responseChars": 244,
+            "finishReason": "STOP",
+            "candidateCount": 1,
+            "executionReached": true
+          },
+          {
+            "caseId": "read-rfis",
+            "passed": true,
+            "expectedTool": "list_rfis",
+            "actualTools": [
+              "list_rfis"
+            ],
+            "responseChars": 76,
+            "finishReason": "STOP",
+            "candidateCount": 1,
+            "executionReached": true
+          }
+        ],
+        "artifact_create": [
+          {
+            "caseId": "create-plan",
+            "passed": true,
+            "structure": "normalized",
+            "repair": "not_needed",
+            "expectedTool": "create_artifact",
+            "actualTools": [
+              "create_artifact"
+            ],
+            "responseChars": 897,
+            "finishReason": "STOP",
+            "candidateCount": 1,
+            "executionReached": true,
+            "readbackReached": true
+          },
+          {
+            "caseId": "create-checklist",
+            "passed": false,
+            "code": "repair_refused",
+            "stage": "document_not_created",
+            "repair": "refused",
+            "repairCode": "repair_content_changed",
+            "expectedTool": "create_artifact",
+            "actualTools": [
+              "create_artifact"
+            ],
+            "responseChars": 512,
+            "finishReason": "STOP",
+            "candidateCount": 1,
+            "executionReached": true,
+            "readbackReached": false
+          }
+        ],
+        "artifact_edit": [
+          {
+            "caseId": "edit-paragraph",
+            "passed": true,
+            "structure": "normalized",
+            "repair": "not_needed",
+            "expectedTool": "edit_artifact",
+            "actualTools": [
+              "edit_artifact"
+            ],
+            "responseChars": 335,
+            "finishReason": "STOP",
+            "candidateCount": 1,
+            "executionReached": true,
+            "readbackReached": true
+          },
+          {
+            "caseId": "edit-checklist",
+            "passed": true,
+            "structure": "normalized",
+            "repair": "not_needed",
+            "expectedTool": "edit_artifact",
+            "actualTools": [
+              "edit_artifact"
+            ],
+            "responseChars": 426,
+            "finishReason": "STOP",
+            "candidateCount": 1,
+            "executionReached": true,
+            "readbackReached": true
+          }
+        ]
+      },
       "attribution": {
         "provider": "gemini",
         "model": "gemini-3.1-flash-lite",
-        "windowRows": 16,
-        "matchingRequests": 14,
-        "successfulRequests": 14,
+        "windowRows": 15,
+        "matchingRequests": 13,
+        "successfulRequests": 13,
         "providersInWindow": [
           "gemini",
           "llamacpp",
@@ -80,13 +213,6 @@
         "ok": false,
         "attestation": "NOT_CERTIFIED",
         "failures": [
-          {
-            "code": "DIMENSION_NOT_VERIFIED",
-            "dimension": "tool_use",
-            "state": "failed",
-            "failureCode": "empty_response",
-            "stage": "empty_response"
-          },
           {
             "code": "DIMENSION_NOT_VERIFIED",
             "dimension": "artifact_create",
@@ -105,7 +231,7 @@
         "localRows": 0
       },
       "blocked": null,
-      "elapsedMs": 13551
+      "elapsedMs": 14450
     }
   ],
   "productionProtection": {
