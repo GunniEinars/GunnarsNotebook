@@ -200,7 +200,21 @@ node .e2e-tauri/capability-verification.mjs --live --arm gemini-direct
 Provider `gemini`, model `gemini-3.1-flash-lite`; the harness copies the real
 database, neutralises outbound credentials, patches the copy to the arm, and
 runs the built binary. The report includes the exact failure stage per case.
-NOT yet run — it requires the operator's real Gemini credential.
+
+**HARNESS HARDENING (post-adjudication) + first real live run** —
+[`ATLAS_3_79_22_HARNESS_FIX.md`](ATLAS_3_79_22_HARNESS_FIX.md). The original
+live invocation failed every dimension as `provider_error` in ~276 ms because the
+DB copy did not carry the `.encryption_salt` and the harness had no credential
+preflight (and could still exit 0 on six failed dimensions). The harness now
+builds a self-contained isolated root (database **and** matching salt, launched
+with `GUNNARS_DATA_DIR` + `GUNNARS_DB_PATH`), classifies the credential distinctly
+(`CREDENTIAL_MISSING` / `CREDENTIAL_DECRYPT_FAILED` / provider rejection), and
+certifies a live arm only when every required dimension is `verified` **and** the
+app's ledger proves a target-provider request. Run once, clean: 4 of 6 dimensions
+verified; `tool_use` failed `empty_response`, `artifact_create` failed
+`repair_refused`; provider auth 200; 14 Gemini requests recorded; production DB and
+salt unchanged; exit non-zero. **NOT CERTIFIED.** Harness/test/docs only — no
+runtime change.
 
 ## 18. Remaining limitations
 
@@ -208,7 +222,12 @@ NOT yet run — it requires the operator's real Gemini credential.
   full gate; names gated-but-unadvertised read as `tool_not_called` in the
   verifier vs `wrong_tool` in production. Diagnostic-only; never a false pass.
 - `read_probe_fact` is (by design) verifier-only.
-- The live Gemini run is pending the operator.
+- The live Gemini run executed once against a valid, provider-accepted
+  credential, but 2 of the 6 required dimensions failed on this attempt
+  (`tool_use: empty_response`, `artifact_create: repair_refused`), so the arm is
+  **NOT CERTIFIED**. The harness fix itself is complete and proven; whether these
+  two failures are model nondeterminism or a probe-design issue is a separate,
+  out-of-scope runtime question.
 
 ## 19. Release policy
 

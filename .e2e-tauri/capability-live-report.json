@@ -1,137 +1,115 @@
 {
-  "startedAt": "2026-09-26T13:24:08.725Z",
+  "startedAt": "2026-10-07T08:14:37.960Z",
   "arms": [
     {
-      "arm": "or-flash-lite",
-      "provider": "openrouter",
-      "model": "google/gemini-3.1-flash-lite",
-      "onScreen": "Google: Gemini 3.1 Flash Lite google/gemini-3.1-flash-lite",
+      "arm": "gemini-direct",
+      "provider": "gemini",
+      "model": "gemini-3.1-flash-lite",
+      "onScreen": "Gemini 3.1 Flash Lite gemini-3.1-flash-lite",
+      "isolatedRoot": {
+        "db": [
+          ".db",
+          "-wal",
+          "-shm"
+        ],
+        "salt": true
+      },
+      "credential": {
+        "provider": "gemini",
+        "encryptedPresent": true,
+        "saltCopied": true,
+        "state": "usable",
+        "usable": true,
+        "verdict": "OK"
+      },
+      "providerAuth": {
+        "reached": true,
+        "status": 200,
+        "code": "OK"
+      },
       "dimensions": {
         "conversation": {
           "state": "verified",
-          "code": null
+          "code": null,
+          "stage": null
         },
         "tool_use": {
           "state": "failed",
-          "code": "provider_error"
+          "code": "empty_response",
+          "stage": "empty_response"
         },
         "tool_result_followup": {
           "state": "verified",
-          "code": null
+          "code": null,
+          "stage": null
         },
         "canonical_read": {
           "state": "verified",
-          "code": null
-        },
-        "artifact_create": {
-          "state": "verified",
-          "code": null
-        },
-        "artifact_edit": {
-          "state": "failed",
-          "code": "edit_not_applied"
-        }
-      },
-      "elapsedMs": 25479
-    },
-    {
-      "arm": "or-3.5-flash",
-      "provider": "openrouter",
-      "model": "google/gemini-3.5-flash",
-      "onScreen": "Google: Gemini 3.5 Flash google/gemini-3.5-flash",
-      "dimensions": {
-        "conversation": {
-          "state": "verified",
-          "code": null
-        },
-        "tool_use": {
-          "state": "verified",
-          "code": null
-        },
-        "tool_result_followup": {
-          "state": "verified",
-          "code": null
-        },
-        "canonical_read": {
-          "state": "verified",
-          "code": null
-        },
-        "artifact_create": {
-          "state": "verified",
-          "code": null
-        },
-        "artifact_edit": {
-          "state": "failed",
-          "code": "edit_changed_other_blocks"
-        }
-      },
-      "elapsedMs": 21751
-    },
-    {
-      "arm": "or-luna",
-      "provider": "openrouter",
-      "model": "openai/gpt-5.6-luna",
-      "onScreen": "OpenAI: GPT-5.6 Luna openai/gpt-5.6-luna",
-      "dimensions": {
-        "conversation": {
-          "state": "verified",
-          "code": null
-        },
-        "tool_use": {
-          "state": "verified",
-          "code": null
-        },
-        "tool_result_followup": {
-          "state": "verified",
-          "code": null
-        },
-        "canonical_read": {
-          "state": "failed",
-          "code": "tool_not_called"
+          "code": null,
+          "stage": null
         },
         "artifact_create": {
           "state": "failed",
-          "code": "invalid_arguments"
+          "code": "repair_refused",
+          "stage": "document_not_created"
         },
         "artifact_edit": {
-          "state": "failed",
-          "code": "tool_not_called"
+          "state": "verified",
+          "code": null,
+          "stage": null
         }
       },
-      "elapsedMs": 24987
-    },
-    {
-      "arm": "deepseek",
-      "provider": "deepseek",
-      "model": "deepseek-flash",
-      "onScreen": "DeepSeek V4.1 Flash deepseek-flash",
-      "dimensions": {
-        "conversation": {
-          "state": "verified",
-          "code": null
-        },
-        "tool_use": {
-          "state": "verified",
-          "code": null
-        },
-        "tool_result_followup": {
-          "state": "verified",
-          "code": null
-        },
-        "canonical_read": {
-          "state": "verified",
-          "code": null
-        },
-        "artifact_create": {
-          "state": "verified",
-          "code": null
-        },
-        "artifact_edit": {
-          "state": "failed",
-          "code": "repair_refused"
-        }
+      "attribution": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "windowRows": 16,
+        "matchingRequests": 14,
+        "successfulRequests": 14,
+        "providersInWindow": [
+          "gemini",
+          "llamacpp",
+          "openrouter"
+        ],
+        "modelsInWindow": [
+          "gemini-3.1-flash-lite",
+          "qwen3.5:4b",
+          "google/gemini-3.1-flash-lite"
+        ]
       },
-      "elapsedMs": 30871
+      "certification": {
+        "ok": false,
+        "attestation": "NOT_CERTIFIED",
+        "failures": [
+          {
+            "code": "DIMENSION_NOT_VERIFIED",
+            "dimension": "tool_use",
+            "state": "failed",
+            "failureCode": "empty_response",
+            "stage": "empty_response"
+          },
+          {
+            "code": "DIMENSION_NOT_VERIFIED",
+            "dimension": "artifact_create",
+            "state": "failed",
+            "failureCode": "repair_refused",
+            "stage": "document_not_created"
+          }
+        ]
+      },
+      "ordinaryChat": {
+        "ok": true,
+        "targetProvider": "gemini",
+        "targetModel": "gemini-3.1-flash-lite",
+        "matchingRows": 1,
+        "localRowsPresent": false,
+        "localRows": 0
+      },
+      "blocked": null,
+      "elapsedMs": 13551
     }
-  ]
+  ],
+  "productionProtection": {
+    "unchanged": true,
+    "changed": []
+  }
 }
