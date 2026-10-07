@@ -21,7 +21,7 @@ import {
 import {
   PROBE_DOCUMENT,
   PROBE_EDITED_TEXT,
-  PROBE_HIGHEST_RISK_TITLE,
+  PROBE_HIDDEN_FACT,
   PROBE_OVERDUE_TASK_TITLE,
   PROBE_PROJECT_ID,
   type ProbeCompletion,
@@ -84,7 +84,7 @@ function happyReply(req: ScriptRequest): ScriptReply {
     return { text: fence({ tool: 'list_risks', args: { projectId: PROBE_PROJECT_ID } }) };
   }
   if (user.includes('Verkfærið list_risks skilaði')) {
-    return { text: `Áhættan með hæstu skoruna er „${PROBE_HIGHEST_RISK_TITLE}".` };
+    return { text: `Ábyrgðarmaður hæstu áhættunnar er ${PROBE_HIDDEN_FACT}.` };
   }
 
   if (user.includes('Flettu upp verkþáttunum')) {

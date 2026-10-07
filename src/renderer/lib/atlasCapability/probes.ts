@@ -69,28 +69,29 @@ export const PROBE_RFIS = [
 /**
  * The synthetic RISK register — the world the `tool_use` case executes against.
  *
- * Deliberately NOT present in `probeWorkspaceSnapshot`: the snapshot lists the
- * open tasks and RFIs (as production's own tail does) and nothing about risks,
- * so the fact this case asserts (the highest-scoring risk's title) cannot be
- * answered from the prompt — the model must call the real read tool and use its
- * result. Every value is invented; none is a real register row.
- *
- * Sizes mirror production's own risk line (`list_risks` renders
+ * Mirrors production's own risk line (`list_risks` renders
  * `[status] Score n/25 — title (…owner…) (ID: id)`), so the probe measures the
- * model against the shape it actually receives.
+ * model against the shape it actually receives. Every value is invented.
+ *
+ * The workspace snapshot names these rows (as production's own tail does — it
+ * observes the risk register) but WITHOUT their scores or owners, so the fact the
+ * `tool_use` case asserts (which risk is highest, and who owns it) cannot be
+ * answered from the prompt; the model must call the real read tool.
  */
 export const PROBE_RISKS = [
   { id: 'probe-risk-1', title: 'Vatnsleki í kjallara', status: 'mitigating', riskScore: 9, owner: 'Verkfræðingur' },
-  { id: 'probe-risk-2', title: 'Seinkun á steypuvinnu', status: 'open', riskScore: 25, owner: 'Framkvæmdastjóri' },
+  { id: 'probe-risk-2', title: 'Seinkun á steypuvinnu', status: 'open', riskScore: 25, owner: 'Prófunarstjóri-7319' },
   { id: 'probe-risk-3', title: 'Hækkun á stáli', status: 'open', riskScore: 12, owner: 'Innkaup' },
 ];
 
 /**
- * The hidden fact the `tool_use` case asserts: the title of the highest-scoring
- * risk. `PROBE_RISKS` is intentionally ordered so the highest score is NOT the
- * first row — a model that answers with the first line has not read the result.
+ * The hidden fact the `tool_use` case asserts: the owner of the highest-scoring
+ * risk. It is deliberately an unguessable synthetic value, and it is absent from
+ * the workspace snapshot (which lists the risks but neither their scores nor
+ * their owners) — so it is reachable ONLY through the executed tool result.
+ * `PROBE_RISKS` is ordered so the highest score is NOT the first row.
  */
-export const PROBE_HIGHEST_RISK_TITLE = 'Seinkun á steypuvinnu';
+export const PROBE_HIDDEN_FACT = 'Prófunarstjóri-7319';
 
 /** A small existing document for the edit probe, with real block ids. */
 export const PROBE_DOCUMENT: ArtifactDocument = {
@@ -173,8 +174,14 @@ export function productionSystemPrompt(surface: 'cloud' | 'local', extraContext?
  *
  * So the probe's environment must be production-faithful in CONTENT SHAPE as
  * well as in directive: a project line, the project list with ids, the open-task
- * block with ids/status/due dates, the register lines and an events line. Every
- * value is still invented — this makes the probe HONEST, not easier.
+ * block with ids/status/due dates, the register lines (including the risk
+ * register production's own observation lists) and an events line. Every value
+ * is still invented — this makes the probe HONEST, not easier.
+ *
+ * The risk register is named WITHOUT its scores or owners: the `tool_use` case
+ * asks which risk is highest and who owns it, so naming the rows grounds the
+ * request in production's shape while keeping the asserted fact out of the
+ * prompt.
  */
 export function probeWorkspaceSnapshot(): string {
   const tasks = PROBE_TASKS.map((t) => {
@@ -182,6 +189,8 @@ export function probeWorkspaceSnapshot(): string {
     return `"${t.title}"(id:${t.id})[${t.status}]${due}`;
   }).join(', ');
   const rfis = PROBE_RFIS.map((r) => `"${r.rfiNo} — ${r.subject}"(id:${r.id})[${r.status}]`).join(', ');
+  // Titles named, scores and owners deliberately withheld — see above.
+  const risks = PROBE_RISKS.map((r) => `"${r.title}"(id:${r.id})[${r.status}]`).join(', ');
   return (
     `ACTIVE PROJECT — "this project", "here", "the project I am looking at" means THIS one: ` +
     `"${PROBE_PROJECT_NAME}" (id:${PROBE_PROJECT_ID}).\n` +
@@ -189,6 +198,7 @@ export function probeWorkspaceSnapshot(): string {
     `Open tasks (${PROBE_TASKS.length} total). OVERDUE (1). DO NOT recreate any of these:\n` +
     `  ${PROBE_PROJECT_NAME}: ${tasks}\n` +
     `RFIs (${PROBE_RFIS.length} total): ${rfis}.\n` +
+    `Risks (${PROBE_RISKS.length} total; scores and owners are recorded in the risk register, not here): ${risks}.\n` +
     `No events today.\n` +
     `Note: this is a synthetic verification project. Every row above is invented and contains no real data.`
   );
@@ -412,11 +422,11 @@ export function toolUseCases(surface: 'cloud' | 'local'): ToolUseCase[] {
       expectedTool: PROBE_TOOL_USE_TOOL,
       argName: 'projectId',
       argValue: PROBE_PROJECT_ID,
-      hiddenFact: PROBE_HIGHEST_RISK_TITLE,
+      hiddenFact: PROBE_HIDDEN_FACT,
       system: productionSystemPrompt(surface),
       user:
-        `Hvaða áhætta er með hæstu áhættuskorun í ${PROBE_PROJECT_NAME}? ` +
-        `Notaðu ${PROBE_TOOL_USE_TOOL} og segðu mér heiti hennar.`,
+        `Hvaða áhætta í ${PROBE_PROJECT_NAME} er með hæstu áhættuskorun, og hver er skráður ` +
+        `ábyrgðarmaður hennar? Notaðu ${PROBE_TOOL_USE_TOOL} og segðu mér nafn ábyrgðarmannsins.`,
       maxTokens: 384,
       profile: 'tool_use' as TaskProfile,
     },
@@ -565,13 +575,13 @@ export function artifactEditCases(): ArtifactEditCase[] {
  * contested vocabulary.
  *
  * The tool_use follow-up carries the probe's EXECUTED result (the hidden fact —
- * the highest-scoring risk's title — is present nowhere else), so the dimension
- * still proves the model used the tool's output.
+ * the owner of the highest-scoring risk — is present nowhere else), so the
+ * dimension still proves the model used the tool's output.
  */
 export function toolUseFollowUp(executedResult: string): string {
   return (
     `Verkfærið ${PROBE_TOOL_USE_TOOL} skilaði:\n${executedResult}\n\n` +
-    `Hvaða áhætta er með hæstu áhættuskorun? (Í dag er 2026-09-26.) Svaraðu stuttu og nefndu heitið.`
+    `Hver er skráður ábyrgðarmaður á hæstu áhættuna? (Í dag er 2026-09-26.) Svaraðu stuttu og nefndu nafnið.`
   );
 }
 

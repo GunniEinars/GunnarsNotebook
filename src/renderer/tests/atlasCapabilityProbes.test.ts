@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import {
   PROBE_DOCUMENT,
   PROBE_EDITED_TEXT,
-  PROBE_HIGHEST_RISK_TITLE,
+  PROBE_HIDDEN_FACT,
   PROBE_PROJECT_ID,
   PROBE_RFIS,
   PROBE_RISKS,
@@ -194,7 +194,7 @@ describe('probe system prompts carry the REAL production directive and catalogue
     expect(probe.user).toContain('list_risks');
     expect(probe.system).toContain('list_risks');
     // The hidden fact is NOT in the prompt/context, so the tool must be called.
-    expect(probe.hiddenFact).toBe(PROBE_HIGHEST_RISK_TITLE);
+    expect(probe.hiddenFact).toBe(PROBE_HIDDEN_FACT);
     expect(probe.system).not.toContain(probe.hiddenFact);
     expect(probe.user).not.toContain(probe.hiddenFact);
     // …and it IS what the probe's execution returns, so the follow-up can assert it.
@@ -226,7 +226,7 @@ describe('probe system prompts carry the REAL production directive and catalogue
     // The real tool with a resolving project executes and returns the risks.
     const executed = executeProbeRead({ name: 'list_risks', args: { projectId: PROBE_PROJECT_ID } });
     expect(executed.ok).toBe(true);
-    expect(executed.result).toContain(PROBE_HIGHEST_RISK_TITLE);
+    expect(executed.result).toContain(PROBE_HIDDEN_FACT);
     // A different tool does not execute.
     expect(executeProbeRead({ name: 'list_tasks', args: { projectId: PROBE_PROJECT_ID } })).toEqual({
       ok: false,
@@ -258,13 +258,18 @@ describe('probe fixtures are synthetic and self-consistent', () => {
     // The hidden fact and every executed risk row are invented.
     expect(PROBE_RISKS.length).toBeGreaterThanOrEqual(3);
     expect(PROBE_RISKS.every((r) => r.id.startsWith('probe-risk-'))).toBe(true);
-    expect(PROBE_RISKS.some((r) => r.title === PROBE_HIGHEST_RISK_TITLE)).toBe(true);
-    // The highest score is UNIQUE and NOT the first row — a first-line answer
-    // has not read the executed result.
-    expect(Math.max(...PROBE_RISKS.map((r) => r.riskScore))).toBe(
-      PROBE_RISKS.find((r) => r.title === PROBE_HIGHEST_RISK_TITLE)!.riskScore,
-    );
-    expect(PROBE_RISKS[0].title).not.toBe(PROBE_HIGHEST_RISK_TITLE);
+    // The hidden fact is the OWNER of the highest-scoring risk, and the highest
+    // score is UNIQUE and NOT the first row — a first-line answer has not read
+    // the executed result.
+    const highest = [...PROBE_RISKS].sort((a, b) => b.riskScore - a.riskScore)[0];
+    expect(highest.owner).toBe(PROBE_HIDDEN_FACT);
+    expect(PROBE_RISKS.map((r) => r.riskScore).filter((s) => s === highest.riskScore)).toHaveLength(1);
+    expect(PROBE_RISKS[0].owner).not.toBe(PROBE_HIDDEN_FACT);
+    // The workspace snapshot names the risk rows but withholds the score/owner,
+    // so the asserted fact is reachable only through the executed tool result.
+    const snapshot = probeWorkspaceSnapshot();
+    for (const r of PROBE_RISKS) expect(snapshot).toContain(r.title);
+    expect(snapshot).not.toContain(PROBE_HIDDEN_FACT);
   });
 
   it('the edit fixture document is valid input for the real engine', async () => {

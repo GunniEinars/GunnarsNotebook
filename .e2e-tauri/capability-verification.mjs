@@ -699,7 +699,10 @@ async function partC() {
         Object.fromEntries(CASE_FIELDS.filter((k) => c != null && c[k] !== undefined).map((k) => [k, c[k]]));
       let cases = {};
       try {
-        const raw = await invokeInPage(driver, 'appState:get', { key: 'gunnars_notebook_capability_results' });
+        // The renderer's channel name is mapped by `tauriAdapter` to the Rust
+        // command (snake_case); invoking the raw channel name here would fail
+        // with "Command appState:get not found" (measured).
+        const raw = await invokeInPage(driver, 'app_state_get', { key: 'gunnars_notebook_capability_results' });
         const parsed = raw ? JSON.parse(raw) : { records: [] };
         const targetKey = `${target.provider}|${String(target.model ?? '').trim()}|`;
         const rec = (parsed.records ?? []).find((r) => r.targetKey === targetKey);

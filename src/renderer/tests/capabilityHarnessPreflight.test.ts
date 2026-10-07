@@ -348,7 +348,10 @@ describe('the harness source wires the fix (structural, non-vacuous)', () => {
     // The report used to expose dimensions only; a `repair_refused` or a tool_use
     // `empty_response` cannot be diagnosed without the case. The harness reads the
     // persisted capability record and carries every case diagnostic through.
-    expect(src).toContain("invokeInPage(driver, 'appState:get'");
+    // It must use the MAPPED Rust command name (tauriAdapter maps `appState:get`
+    // -> `app_state_get`); the raw channel name fails at runtime (measured).
+    expect(src).toContain("invokeInPage(driver, 'app_state_get'");
+    expect(src).not.toContain("invokeInPage(driver, 'appState:get'");
     expect(src).toContain('gunnars_notebook_capability_results');
     expect(src).toContain('armResult.cases = cases');
     // The case fields the report must be able to show.
