@@ -174,9 +174,9 @@ describe('explicit verification target (no silent default)', () => {
     if (!r.ok) return;
     expect(r.version).toBe('3.79.22');
     expect(r.installerPath).toContain('Gunnars Notebook_3.79.22_x64-setup.exe');
-    expect(r.spec.installerHash).toBe('E562F035B92ECF173F6FC2293E51C766333614377D0F64D59FBB2F73E4035041');
-    expect(r.spec.standaloneHash).toBe('9EF31D37C711F3923738BA21C1E579BB034C3BA09F2FDBF4B8B357A432067586');
-    expect(r.spec.installedHash).toBe('F278B0CD6CDD7960E8DA5A299BDCD21686922B3507634D575C64DAB1626DB411');
+    expect(r.spec.installerHash).toBe('689013B46A17F906C77416AED2FEAD30083B0E6C44D522252AF405A4F81550F1');
+    expect(r.spec.standaloneHash).toBe('AC2E14B82C9503E1023EECA095DBD4902C0C835C9BFDCECE9C8BDB014088D7AD');
+    expect(r.spec.installedHash).toBe('B4C9E8CCC8E0D60F1134CC2BA54358DBFEFFF72D11E3A18819320994C24B4995');
   });
 
   it('documents exactly the three certified versions', () => {

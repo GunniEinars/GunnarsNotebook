@@ -117,12 +117,16 @@ export const VERIFICATION_TARGETS = Object.freeze({
   // hashed from the fresh GNU release build; the installed hash measured by
   // installing that installer into a disposable temp dir (Tauri's bundle-type
   // marker is the only byte difference; same size).
+  //
+  // Re-pinned for the follow-up instrument fix (the generic tool_use probe now
+  // exercises a real production tool). Rebuild commit 47e86a1; measured
+  // 2026-10-07 by `verify-installed-hash.mjs --version 3.79.22`.
   '3.79.22': Object.freeze({
     installerPath:
       'src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.22_x64-setup.exe',
-    installerHash: 'E562F035B92ECF173F6FC2293E51C766333614377D0F64D59FBB2F73E4035041',
-    standaloneHash: '9EF31D37C711F3923738BA21C1E579BB034C3BA09F2FDBF4B8B357A432067586',
-    installedHash: 'F278B0CD6CDD7960E8DA5A299BDCD21686922B3507634D575C64DAB1626DB411',
+    installerHash: '689013B46A17F906C77416AED2FEAD30083B0E6C44D522252AF405A4F81550F1',
+    standaloneHash: 'AC2E14B82C9503E1023EECA095DBD4902C0C835C9BFDCECE9C8BDB014088D7AD',
+    installedHash: 'B4C9E8CCC8E0D60F1134CC2BA54358DBFEFFF72D11E3A18819320994C24B4995',
   }),
 });
 
