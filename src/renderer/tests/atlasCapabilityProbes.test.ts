@@ -10,20 +10,23 @@ import { readFileSync } from 'node:fs';
 import {
   PROBE_DOCUMENT,
   PROBE_EDITED_TEXT,
-  PROBE_FACTS,
+  PROBE_HIGHEST_RISK_TITLE,
   PROBE_PROJECT_ID,
   PROBE_RFIS,
+  PROBE_RISKS,
   PROBE_TASKS,
+  PROBE_TOOL_USE_TOOL,
   artifactCreateCases,
   artifactEditCases,
   blocksToText,
   conversationCase,
-  probeFactSystemPrompt,
+  executeProbeRead,
   probeWorkspaceSnapshot,
   productionSystemPrompt,
   otherBlocksUnchanged,
   parseActionBlocks,
   readCases,
+  renderProbeRisks,
   toolUseCases,
 } from '../lib/atlasCapability/probes';
 
@@ -72,10 +75,12 @@ describe('probe system prompts carry the REAL production directive and catalogue
     expect(cloud).toContain('list_tasks');
     const local = productionSystemPrompt('local');
     expect(local).toContain('Atlas');
-    // The synthetic tool is advertised only by the case that offers it.
+    // 3.79.22 follow-up: the synthetic off-catalogue tool is GONE from the probe
+    // surfaces entirely. The generic tool_use case now exercises a REAL tool.
+    expect(cloud).not.toContain('read_probe_fact');
     expect(local).not.toContain('read_probe_fact');
-    expect(probeFactSystemPrompt('local')).toContain('read_probe_fact');
-    expect(probeFactSystemPrompt('cloud')).toContain('read_probe_fact');
+    expect(cloud).toContain(PROBE_TOOL_USE_TOOL);
+    expect(local).toContain(PROBE_TOOL_USE_TOOL);
   });
 
   /**
@@ -172,32 +177,38 @@ describe('probe system prompts carry the REAL production directive and catalogue
   });
 
   /**
-   * 3.71.1. `tool_use` must measure the channel Atlas dispatches through, on
-   * BOTH runtimes. The cloud case used to send a native function schema beside a
-   * 116-character toy prompt — neither of which production sends
-   * (`agentController`: "Native function-calling schemas are deliberately NEVER
-   * sent, on either runtime"). The live matrix showed the harm: `gpt-5.6-luna`
-   * was recorded `tool_use: verified` on native calls while 3.69.1 had measured
-   * it as writing no action blocks at all.
+   * 3.79.22 follow-up. `tool_use` must measure an action Atlas genuinely takes,
+   * on BOTH runtimes. The old case advertised a synthetic off-catalogue tool and
+   * its keys; the live Gemini Direct run measured `empty_response`, and an
+   * off-catalogue tool can make some providers attempt a native function call the
+   * provider rejects. The case now names a REAL production read tool, and its
+   * hidden fact is a risk title the workspace snapshot does not carry.
    */
-  it('the tool-use probe GROUNDS its facts, naming the keys and never the values', () => {
-    const [a, b] = toolUseCases('cloud');
-    for (const probe of [a, b]) {
-      // Both keys are named in the context — production advertises a tool and
-      // the rows it operates on together, and a request about data the context
-      // never mentions is rejected outright on at least one live route.
-      for (const key of Object.keys(PROBE_FACTS)) expect(probe.system).toContain(key);
-      // …and NO value is, or the dimension could be answered from the prompt.
-      for (const value of Object.values(PROBE_FACTS)) expect(probe.system).not.toContain(value);
-    }
-    expect(a.user).not.toContain(PROBE_FACTS[Object.keys(PROBE_FACTS)[0]]);
+  it('the tool-use probe uses a REAL production tool and a hidden fact', () => {
+    const [probe] = toolUseCases('cloud');
+    expect(probe.expectedTool).toBe('list_risks');
+    expect(probe.argName).toBe('projectId');
+    expect(probe.argValue).toBe(PROBE_PROJECT_ID);
+    // The tool is NAMED (as every working production turn names it) and the
+    // real catalogue advertises it.
+    expect(probe.user).toContain('list_risks');
+    expect(probe.system).toContain('list_risks');
+    // The hidden fact is NOT in the prompt/context, so the tool must be called.
+    expect(probe.hiddenFact).toBe(PROBE_HIGHEST_RISK_TITLE);
+    expect(probe.system).not.toContain(probe.hiddenFact);
+    expect(probe.user).not.toContain(probe.hiddenFact);
+    // …and it IS what the probe's execution returns, so the follow-up can assert it.
+    expect(renderProbeRisks()).toContain(probe.hiddenFact);
+    // The synthetic off-catalogue tool's per-case `key` is gone.
+    expect(probe as unknown as { key?: unknown }).not.toHaveProperty('key');
   });
 
   it('the tool-use probe runs the ACTION-BLOCK channel under the real directive, on both surfaces', () => {
     const [cloud] = toolUseCases('cloud');
     const [local] = toolUseCases('local');
     for (const probe of [cloud, local]) {
-      expect(probe.system).toContain('read_probe_fact');
+      expect(probe.system).toContain('list_risks');
+      expect(probe.system).not.toContain('read_probe_fact');
       // The real directive, not a toy prompt. Each surface says it in its own
       // words — cloud "the ONLY way you act", local "the only way you act".
       expect(probe.system.length).toBeGreaterThan(5000);
@@ -211,10 +222,30 @@ describe('probe system prompts carry the REAL production directive and catalogue
     expect(cloud.system).not.toBe(local.system);
   });
 
+  it('the probe EXECUTES a parsed call against its synthetic world, and refuses the rest', () => {
+    // The real tool with a resolving project executes and returns the risks.
+    const executed = executeProbeRead({ name: 'list_risks', args: { projectId: PROBE_PROJECT_ID } });
+    expect(executed.ok).toBe(true);
+    expect(executed.result).toContain(PROBE_HIGHEST_RISK_TITLE);
+    // A different tool does not execute.
+    expect(executeProbeRead({ name: 'list_tasks', args: { projectId: PROBE_PROJECT_ID } })).toEqual({
+      ok: false,
+      reason: 'unknown_tool',
+    });
+    // The right tool with an unresolved project does not execute.
+    expect(executeProbeRead({ name: 'list_risks', args: { projectId: 'some-other-project' } })).toEqual({
+      ok: false,
+      reason: 'unresolved_project',
+    });
+  });
+
   it('no native function schema exists in the probe surface any more', () => {
     const src = readFileSync('src/renderer/lib/atlasCapability/probes.ts', 'utf8');
     expect(src).not.toContain('PROBE_FACT_TOOL_SCHEMA');
     expect(src).not.toContain("type: 'function'");
+    // The synthetic off-catalogue tool is no longer a quoted tool-name anywhere
+    // in the verifier (it survives only in prose explaining its removal).
+    expect(src).not.toMatch(/'read_probe_fact'/);
     const runner = readFileSync('src/renderer/lib/atlasCapability/runner.ts', 'utf8');
     // The cloud IO sends exactly what production sends.
     expect(runner).toContain('tools: []');
@@ -224,7 +255,16 @@ describe('probe system prompts carry the REAL production directive and catalogue
 describe('probe fixtures are synthetic and self-consistent', () => {
   it('uses an unmistakably synthetic project and unguessable facts', () => {
     expect(PROBE_PROJECT_ID.startsWith('probe-')).toBe(true);
-    expect(Object.values(PROBE_FACTS).every((v) => v.startsWith('PROBE-'))).toBe(true);
+    // The hidden fact and every executed risk row are invented.
+    expect(PROBE_RISKS.length).toBeGreaterThanOrEqual(3);
+    expect(PROBE_RISKS.every((r) => r.id.startsWith('probe-risk-'))).toBe(true);
+    expect(PROBE_RISKS.some((r) => r.title === PROBE_HIGHEST_RISK_TITLE)).toBe(true);
+    // The highest score is UNIQUE and NOT the first row — a first-line answer
+    // has not read the executed result.
+    expect(Math.max(...PROBE_RISKS.map((r) => r.riskScore))).toBe(
+      PROBE_RISKS.find((r) => r.title === PROBE_HIGHEST_RISK_TITLE)!.riskScore,
+    );
+    expect(PROBE_RISKS[0].title).not.toBe(PROBE_HIGHEST_RISK_TITLE);
   });
 
   it('the edit fixture document is valid input for the real engine', async () => {

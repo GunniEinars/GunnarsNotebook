@@ -15,8 +15,8 @@
  *   • production gates a name with its own `isValidToolName` (the real tool
  *     registry);
  *   • the compatibility verifier gates a name with its OWN explicit allowlist —
- *     the advertised catalogue plus its synthetic `read_probe_fact`, which is
- *     deliberately not a production tool — see `probes.ts`.
+ *     as of the 3.79.22 follow-up, exactly the advertised catalogue — see
+ *     `probes.ts`.
  *
  * Every strategy runs for both callers, INCLUDING the loose `name(arg=value)`
  * prose tolerance. Excluding it from the verifier was a false-negative route:

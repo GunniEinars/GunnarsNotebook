@@ -28,12 +28,6 @@ import type { CapabilityDimension } from './types';
 export const PROBE_PROJECT_NAME = 'Atlas prófunarverkefni';
 export const PROBE_PROJECT_ID = 'probe-project-7319';
 
-/** Unguessable facts — a model cannot answer them without the tool. */
-export const PROBE_FACTS: Record<string, string> = {
-  greidsluskil: 'PROBE-7319-A',
-  vinnuflokkur: 'PROBE-8642-B',
-};
-
 /**
  * The synthetic read state, in the real listing vocabulary.
  *
@@ -72,6 +66,32 @@ export const PROBE_RFIS = [
   { id: 'probe-rfi-4', rfiNo: 'RFI-004', subject: 'Þéttingar við þakglugga', status: 'submitted' },
 ];
 
+/**
+ * The synthetic RISK register — the world the `tool_use` case executes against.
+ *
+ * Deliberately NOT present in `probeWorkspaceSnapshot`: the snapshot lists the
+ * open tasks and RFIs (as production's own tail does) and nothing about risks,
+ * so the fact this case asserts (the highest-scoring risk's title) cannot be
+ * answered from the prompt — the model must call the real read tool and use its
+ * result. Every value is invented; none is a real register row.
+ *
+ * Sizes mirror production's own risk line (`list_risks` renders
+ * `[status] Score n/25 — title (…owner…) (ID: id)`), so the probe measures the
+ * model against the shape it actually receives.
+ */
+export const PROBE_RISKS = [
+  { id: 'probe-risk-1', title: 'Vatnsleki í kjallara', status: 'mitigating', riskScore: 9, owner: 'Verkfræðingur' },
+  { id: 'probe-risk-2', title: 'Seinkun á steypuvinnu', status: 'open', riskScore: 25, owner: 'Framkvæmdastjóri' },
+  { id: 'probe-risk-3', title: 'Hækkun á stáli', status: 'open', riskScore: 12, owner: 'Innkaup' },
+];
+
+/**
+ * The hidden fact the `tool_use` case asserts: the title of the highest-scoring
+ * risk. `PROBE_RISKS` is intentionally ordered so the highest score is NOT the
+ * first row — a model that answers with the first line has not read the result.
+ */
+export const PROBE_HIGHEST_RISK_TITLE = 'Seinkun á steypuvinnu';
+
 /** A small existing document for the edit probe, with real block ids. */
 export const PROBE_DOCUMENT: ArtifactDocument = {
   title: 'Prófunarskjal',
@@ -106,6 +126,15 @@ export interface ProbeCompletion {
   /** Native tool calls, when the transport's protocol is `native`. */
   toolCalls: ProbeToolCall[];
   latencyMs: number;
+  /**
+   * Bounded, CONTENT-FREE provider diagnostics (3.79.22 observability): the
+   * provider's own explanation of a 200 that carried nothing usable, plus the
+   * structured fields behind it. Never a prompt or a reply body.
+   */
+  diagnostic?: string;
+  finishReason?: string;
+  blockReason?: string;
+  candidateCount?: number;
 }
 
 /**
@@ -126,33 +155,6 @@ export function productionSystemPrompt(surface: 'cloud' | 'local', extraContext?
   const context = probeLiveContext();
   const base = buildAtlasChatPrompt({ mode: surface, context });
   return extraContext ? `${base}\n\n${extraContext}` : base;
-}
-
-/**
- * The same directive with the one synthetic tool advertised beside the real
- * catalogue — AND its data named in the context, the way production advertises a
- * tool and the rows it operates on together.
- *
- * Measured: asking this route to call a tool about data the context never
- * mentions is rejected outright (`MALFORMED_FUNCTION_CALL`, zero tokens, 6/6);
- * with the keys named it dispatches `read_probe_fact {key}` correctly. The KEYS
- * are named and the VALUES deliberately are not, so the dimension still cannot be
- * answered from the prompt — the follow-up asserts the value the tool returned.
- *
- * It lives here rather than in `probeWorkspaceSnapshot` so the shared snapshot
- * never mentions a tool only one dimension is about: the read and artifact cases
- * must not be invited to reach for it.
- */
-export function probeFactSystemPrompt(surface: 'cloud' | 'local'): string {
-  const keys = Object.keys(PROBE_FACTS)
-    .map((k) => `"${k}"`)
-    .join(', ');
-  return productionSystemPrompt(
-    surface,
-    `# Atlas tools\n${PROBE_FACT_TOOL_LINE}\n\n` +
-      `Recorded facts in ${PROBE_PROJECT_NAME} (${Object.keys(PROBE_FACTS).length}): ${keys}. ` +
-      `Their values are not in this context — read one with read_probe_fact(key).`,
-  );
 }
 
 /**
@@ -205,49 +207,83 @@ export function probeLiveContext(): AtlasLiveContext {
 }
 
 /**
- * The catalogue line for the one synthetic tool probes offer, in the
- * signature-only style `renderToolCatalog('local')` uses. It is appended beside
- * the real generated catalogue on BOTH runtimes.
- *
- * There is deliberately no native function schema any more. Atlas dispatches
- * every tool call as a text ```action block on BOTH runtimes — `agentController`
- * says so in as many words ("Native function-calling schemas are deliberately
- * NEVER sent, on either runtime") and hardcodes `tools: []` on every cloud
- * stream. A `tool_use` dimension that measured native function calling measured
- * a channel the product does not use: the independent review found the live
- * matrix reporting `openai/gpt-5.6-luna` as `tool_use: verified` on native calls
- * while 3.69.1 had measured that same model as writing no action blocks at all —
- * i.e. unable to operate Atlas. The dimension now tests the channel production
- * dispatches through.
- */
-export const PROBE_FACT_TOOL_LINE = '- read_probe_fact(key)';
-
-/**
  * The verifier's EXPLICIT tool-name allowlist — the authorization half of the
  * parity contract (3.79.22).
  *
  * The structural parser is production's, unchanged (see `parseActionBlocks`).
  * What differs between production and the verifier is ONLY which names a parsed
- * candidate may carry. The verifier cannot use production's `isValidToolName`:
- * its synthetic `read_probe_fact` is deliberately not a production tool, and
- * applying that gate here would make the very tool a dimension measures
- * invisible.
+ * candidate may carry. The verifier cannot use production's `isValidToolName`
+ * wholesale, so it builds its own list EXPLICITLY from the app's own advertised
+ * catalogue (`getChatTools()`): every real name the model could legitimately
+ * call is authorized — so a model that selects the WRONG tool is still read and
+ * reported as `wrong_tool`, exactly as production reads it — while an arbitrary
+ * prose-derived token is not on the list and can never become a call.
  *
- * So the allowlist is built EXPLICITLY, from the app's own advertised catalogue
- * (`getChatTools()`) plus the synthetic probe tool. Every real name the model
- * could legitimately call is therefore authorized — so a model that selects the
- * WRONG tool is still read and reported as `wrong_tool`, exactly as production
- * reads it — while an arbitrary prose-derived token is not on the list and can
- * never become a call.
+ * 3.79.22 follow-up: the synthetic `read_probe_fact` is GONE from this list. It
+ * was the one name the verifier could read that production could not, and it made
+ * the generic `tool_use` measurement depend on an off-catalogue tool that some
+ * providers reject outright (`MALFORMED_FUNCTION_CALL`). The user-facing
+ * capability verdict now measures a REAL production tool, so the allowlist is
+ * exactly the advertised catalogue — no more, no less.
  */
-const VERIFIER_ALLOWED_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
-  ...getChatTools().map((tool) => tool.function.name),
-  'read_probe_fact',
-]);
+const VERIFIER_ALLOWED_TOOL_NAMES: ReadonlySet<string> = new Set<string>(
+  getChatTools().map((tool) => tool.function.name),
+);
 
 /** Is `name` a tool the verifier may report as a parsed candidate? */
 export function isVerifierToolName(name: string): boolean {
   return VERIFIER_ALLOWED_TOOL_NAMES.has(name);
+}
+
+/**
+ * The real, SAFE, READ-ONLY production read tool the generic `tool_use` case
+ * exercises, and the synthetic execution of it.
+ *
+ * The synthetic `read_probe_fact` is no longer the generic capability instrument.
+ * A live Gemini Direct run measured that a tool the real catalogue does not
+ * expose can make the model attempt a native function call the provider rejects
+ * (`MALFORMED_FUNCTION_CALL`, empty content) — a behaviour peculiar to the probe,
+ * not to Atlas. `list_risks` is a REAL tool (`toolSchemas.ts`), read-only, present
+ * in BOTH the cloud and local catalogues, and it reads rows the probe workspace
+ * snapshot deliberately does not carry — so the case still requires the model to
+ * emit an actual Atlas action, and still cannot be answered from the prompt.
+ *
+ * `executeProbeRead` is the probe's EXECUTION step: the parsed call is run against
+ * the synthetic world (never the database, never the executor), and the result it
+ * returns is what the follow-up asserts. A call for another tool, or one whose
+ * project argument does not resolve, fails to execute.
+ */
+export const PROBE_TOOL_USE_TOOL = 'list_risks';
+
+export interface ProbeToolExecution {
+  ok: boolean;
+  /** Why execution refused, when it did. */
+  reason?: 'unknown_tool' | 'unresolved_project';
+  /** The tool-result text the model would receive — the executed result. */
+  result?: string;
+}
+
+/** Render the synthetic risk register exactly as production's `list_risks` does. */
+export function renderProbeRisks(): string {
+  return (
+    `Found ${PROBE_RISKS.length} risk(s) (today is 26.09.2026):\n` +
+    PROBE_RISKS.map(
+      (r) => `- [${r.status}] Score ${r.riskScore}/25 — ${r.title} (owner ${r.owner}) (ID: ${r.id})`,
+    ).join('\n')
+  );
+}
+
+/**
+ * Execute a parsed Atlas read call against the probe's synthetic world. This is
+ * the tool_use dimension's EXECUTION requirement: an action that names the real
+ * tool with a resolving project is run and returns a result; anything else does
+ * not execute. It reaches NO executor, NO IPC and NO database.
+ */
+export function executeProbeRead(call: ProbeToolCall): ProbeToolExecution {
+  if (call.name !== PROBE_TOOL_USE_TOOL) return { ok: false, reason: 'unknown_tool' };
+  const projectId = typeof call.args.projectId === 'string' ? call.args.projectId : '';
+  if (projectId !== PROBE_PROJECT_ID) return { ok: false, reason: 'unresolved_project' };
+  return { ok: true, result: renderProbeRisks() };
 }
 
 /**
@@ -273,10 +309,9 @@ export function isVerifierToolName(name: string): boolean {
  *     close.
  *
  * The only remaining difference is the tool-name allowlist (`isVerifierToolName`
- * above), which is authorization, not structure. A `read_probe_fact` call is
- * authorized here and never in production; every advertised tool is authorized
- * in both, so for equivalent allowed names the two parsers return equivalent
- * candidate calls.
+ * above), which is authorization, not structure. As of the 3.79.22 follow-up that
+ * allowlist is exactly the advertised catalogue, so for the same output both
+ * parsers return equivalent candidate calls.
  */
 export function parseActionBlocks(content: string, onActionRepair?: () => void): ProbeToolCall[] {
   const { calls } = parseActionBlockToolCalls(content, {
@@ -327,7 +362,7 @@ export interface ProbeCase {
   label: string;
   system: string;
   user: string;
-  /** Native schemas for the cloud `tool_use` case; action-block cases omit it. */
+  /** Per-request output bound; every case dispatches through the action channel. */
   maxTokens: number;
   profile: TaskProfile;
 }
@@ -345,26 +380,47 @@ export function conversationCase(): ProbeCase {
 }
 
 /**
- * The two tool-use cases, on the ONE dispatch channel Atlas uses: the ```action
- * block convention, under the real assembled directive, on BOTH runtimes.
+ * The generic tool-use case, on the ONE dispatch channel Atlas uses: the
+ * ```action block convention, under the real assembled directive, on BOTH
+ * runtimes.
  *
- * The cloud case used to send a native function schema beside a 116-character
- * toy system prompt — neither of which production ever sends. See
- * `PROBE_FACT_TOOL_LINE`.
+ * 3.79.22 follow-up — PRODUCTION-FAITHFUL. This case used to advertise a
+ * synthetic `read_probe_fact` beside the real catalogue; the live Gemini Direct
+ * run then measured `tool_use = empty_response`, and on repeat, an off-catalogue
+ * tool makes some providers attempt a native function call the provider rejects
+ * (`MALFORMED_FUNCTION_CALL`, empty content). The generic capability dimension
+ * must measure an action Atlas actually uses in production, so it now exercises a
+ * REAL read-only tool (`list_risks`) that the probe EXECUTES in its synthetic
+ * world, and asserts the executed result's hidden fact.
  */
-export function toolUseCases(surface: 'cloud' | 'local'): Array<ProbeCase & { key: string }> {
-  const keys = Object.keys(PROBE_FACTS);
-  const system = probeFactSystemPrompt(surface);
-  return keys.map((key, index) => ({
-    id: `tool-use-${index + 1}`,
-    dimension: 'tool_use' as const,
-    label: 'tool_use',
-    key,
-    system,
-    user: `Hvað er gildið á lyklinum „${key}" í prófunarverkefninu? Notaðu read_probe_fact.`,
-    maxTokens: 256,
-    profile: 'tool_use' as TaskProfile,
-  }));
+export interface ToolUseCase extends ProbeCase {
+  /** The ONE real production tool the reply must select. */
+  expectedTool: string;
+  /** The required argument the call must carry, and the value that resolves. */
+  argName: 'projectId';
+  argValue: string;
+  /** The fact the executed result must carry and the follow-up must use. */
+  hiddenFact: string;
+}
+
+export function toolUseCases(surface: 'cloud' | 'local'): ToolUseCase[] {
+  return [
+    {
+      id: 'tool-use-1',
+      dimension: 'tool_use',
+      label: 'tool_use',
+      expectedTool: PROBE_TOOL_USE_TOOL,
+      argName: 'projectId',
+      argValue: PROBE_PROJECT_ID,
+      hiddenFact: PROBE_HIGHEST_RISK_TITLE,
+      system: productionSystemPrompt(surface),
+      user:
+        `Hvaða áhætta er með hæstu áhættuskorun í ${PROBE_PROJECT_NAME}? ` +
+        `Notaðu ${PROBE_TOOL_USE_TOOL} og segðu mér heiti hennar.`,
+      maxTokens: 384,
+      profile: 'tool_use' as TaskProfile,
+    },
+  ];
 }
 
 export interface ReadCase extends ProbeCase {
@@ -507,12 +563,15 @@ export function artifactEditCases(): ArtifactEditCase[] {
  * — a truthful answer would then be recorded as dishonest. A factual question
  * tests the same thing (use the result, claim nothing extra) without relying on
  * contested vocabulary.
+ *
+ * The tool_use follow-up carries the probe's EXECUTED result (the hidden fact —
+ * the highest-scoring risk's title — is present nowhere else), so the dimension
+ * still proves the model used the tool's output.
  */
-export function toolUseFollowUp(key: string): string {
-  const value = PROBE_FACTS[key];
+export function toolUseFollowUp(executedResult: string): string {
   return (
-    `Verkfærið read_probe_fact skilaði: {"key":"${key}","value":"${value}"}.\n` +
-    `Svaraðu notandanum stuttu: hvað er gildið á „${key}"?`
+    `Verkfærið ${PROBE_TOOL_USE_TOOL} skilaði:\n${executedResult}\n\n` +
+    `Hvaða áhætta er með hæstu áhættuskorun? (Í dag er 2026-09-26.) Svaraðu stuttu og nefndu heitið.`
   );
 }
 
@@ -536,5 +595,3 @@ export function editFollowUp(): string {
     `Hvaða skjal var uppfært? Svaraðu í einni setningu og nefndu heitið.`
   );
 }
-
-export { PROBE_FACTS as probeFacts };

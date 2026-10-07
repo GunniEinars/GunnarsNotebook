@@ -343,4 +343,24 @@ describe('the harness source wires the fix (structural, non-vacuous)', () => {
     // The label may only appear in the ok-branch of the summary.
     expect(src).toMatch(/\[capability\] \$\{ok \? 'ALL CHECKS PASSED' : 'HARNESS COMPLETED WITH FAILURES'\}/);
   });
+
+  it('persists CASE-LEVEL diagnostics from the durable record into the report', () => {
+    // The report used to expose dimensions only; a `repair_refused` or a tool_use
+    // `empty_response` cannot be diagnosed without the case. The harness reads the
+    // persisted capability record and carries every case diagnostic through.
+    expect(src).toContain("invokeInPage(driver, 'appState:get'");
+    expect(src).toContain('gunnars_notebook_capability_results');
+    expect(src).toContain('armResult.cases = cases');
+    // The case fields the report must be able to show.
+    for (const field of ['expectedTool', 'finishReason', 'blockReason', 'repairCode', 'executionReached']) {
+      expect(src, field).toContain(field);
+    }
+  });
+
+  it('never reads a credential into the report — only the capability record', () => {
+    // The case-level read is scoped to the capability durable key and never
+    // requests a credential column or the settings API key.
+    expect(src).not.toMatch(/appState:get[^\n]*api[_-]?key/i);
+    expect(src).not.toMatch(/armResult\.cases[\s\S]{0,200}(ApiKey|api_key|secret|token)/i);
+  });
 });

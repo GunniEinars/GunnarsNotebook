@@ -192,6 +192,16 @@ export interface CloudResponse {
    * it, and the caller falls back to its generic "empty reply" copy.
    */
   diagnostic?: string;
+  /**
+   * The structured fields behind `diagnostic`, where the provider reports them
+   * (Gemini Direct today). Retained for bounded, content-free diagnostics — a
+   * caller can tell `MALFORMED_FUNCTION_CALL` from `MAX_TOKENS` from a
+   * `promptFeedback.blockReason` without parsing the message. Never a prompt or
+   * a reply body.
+   */
+  finishReason?: string;
+  blockReason?: string;
+  candidateCount?: number;
   usage?: {
     prompt_tokens: number;
     completion_tokens: number;

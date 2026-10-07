@@ -14,8 +14,9 @@
  *
  * After tool-name authorization is factored out, for equivalent allowed names and
  * the same model output the two parsers return equivalent candidate calls. The
- * only remaining difference is authorization (the verifier's synthetic
- * `read_probe_fact`), proved explicitly below.
+ * only remaining difference is authorization, and as of the 3.79.22 follow-up the
+ * verifier's list is EXACTLY the advertised catalogue (the synthetic
+ * `read_probe_fact` was removed), proved explicitly below.
  *
  * The suite drives the REAL production dispatch path (`agentController`) and the
  * REAL verifier (`parseActionBlocks`) over the same inputs, and reconstructs the
@@ -174,11 +175,14 @@ describe('3.79.22 — the inline strategy is shared, gated by each caller', () =
     expect(verifierCalls(inline)).toEqual([{ name: 'list_tasks', args: { projectId: 'p' } }]);
   });
 
-  it('the verifier reads an inline PROBE-tool call production never authorizes', () => {
+  it('the verifier no longer reads an inline off-catalogue probe-tool call', () => {
+    // 3.79.22 follow-up: the synthetic `read_probe_fact` was the one name the
+    // verifier could read that production could not, and it made the generic
+    // `tool_use` measurement depend on a tool the app does not expose. It is
+    // removed from the allowlist — the verifier's list is now exactly the
+    // advertised catalogue, so this shape is NO action for BOTH parsers.
     const inline = 'nota read_probe_fact(key=greidsluskil)';
-    expect(verifierCalls(inline)).toEqual([{ name: 'read_probe_fact', args: { key: 'greidsluskil' } }]);
-    // Authorization is context-specific: the same syntax, production does not know
-    // the synthetic tool, so it dispatches nothing.
+    expect(verifierCalls(inline)).toEqual([]);
     expect(productionCalls(inline)).toEqual([]);
   });
 
@@ -198,10 +202,13 @@ describe('3.79.22 — the inline strategy is shared, gated by each caller', () =
 });
 
 describe('3.79.22 — authorization stays context-specific', () => {
-  it('a synthetic probe tool is never authorized in production', () => {
+  it('an off-catalogue synthetic probe tool is authorized by NEITHER parser', () => {
+    // The historical defect this release removes: the verifier used to authorize
+    // `read_probe_fact`. It no longer does; the allowlist is the advertised
+    // catalogue.
     const fenced = '```action\n{"tool":"read_probe_fact","args":{"key":"greidsluskil"}}\n```';
     expect(productionCalls(fenced)).toEqual([]);
-    expect(verifierCalls(fenced)).toEqual([{ name: 'read_probe_fact', args: { key: 'greidsluskil' } }]);
+    expect(verifierCalls(fenced)).toEqual([]);
   });
 
   it('an unadvertised / unknown tool name is read by NEITHER parser', () => {

@@ -26,6 +26,7 @@
  */
 
 import type { CloudProvider } from '../cloudProviderFactory';
+import type { RepairCode } from '../artifacts/repair';
 
 /** A cloud provider id, or the fully-local text model. */
 export type CapabilityProvider = CloudProvider | 'local';
@@ -174,6 +175,32 @@ export interface CapabilityCaseDiagnostic {
   requests: number;
   structure?: CapabilityStructureClass;
   repair?: CapabilityRepairClass;
+  /**
+   * Bounded, CONTENT-FREE observability (3.79.22 follow-up). None of these ever
+   * carries a prompt or a reply body: only counts, provider reasons, tool NAMES
+   * and stable codes, so an empty/failed live run can be diagnosed from the
+   * report without the report holding any user or document text.
+   */
+  /** The provider's own explanation for a 200 that carried nothing usable. */
+  diagnostic?: string;
+  /** The candidate's `finishReason` (Gemini), when the provider reported one. */
+  finishReason?: string;
+  /** The prompt-level block reason (Gemini `promptFeedback.blockReason`), if any. */
+  blockReason?: string;
+  /** How many candidates the provider returned — 0 is a distinct shape. */
+  candidateCount?: number;
+  /** The ONE real production tool this case required, when it required one. */
+  expectedTool?: string;
+  /** The tool NAMES the parser actually read from the reply — never args or text. */
+  actualTools?: string[];
+  /** Length in characters of the model's reply text — never the text itself. */
+  responseChars?: number;
+  /** The exact `RepairCode` the ONE bounded structural repair returned, if it ran. */
+  repairCode?: RepairCode;
+  /** Did the probe EXECUTE the parsed action against its synthetic world? */
+  executionReached?: boolean;
+  /** Did the probe read the executed result back and find the expected fact? */
+  readbackReached?: boolean;
 }
 
 export interface CapabilityDimensionResult {
@@ -211,12 +238,17 @@ export interface CapabilityRecord {
  * action parser (was the verifier's own reader) and every request is sent at
  * temperature 0.
  *
+ * 3.79.22 follow-up: TEST_VERSION 3 → 4 — the generic `tool_use` case no longer
+ * uses the synthetic `read_probe_fact`; it now exercises a REAL read-only
+ * production tool (`list_risks`) that the probe executes in its synthetic world,
+ * which changes both the probe design and its success criteria.
+ *
  * Either mismatch turns an existing record for the same target into `stale` —
  * never silently reusable, never deleted. This is the explicit invalidation the
  * phase requires; there is no hashing of the codebase.
  */
 export const CAPABILITY_SCHEMA_VERSION = 1;
-export const CAPABILITY_TEST_VERSION = 3;
+export const CAPABILITY_TEST_VERSION = 4;
 
 /** What the Settings card renders for one dimension. */
 export interface CapabilityDimensionView {

@@ -573,6 +573,7 @@ async function partC() {
       credential: null,
       providerAuth: null,
       dimensions: {},
+      cases: {},
       attribution: null,
       certification: null,
       ordinaryChat: null,
@@ -668,6 +669,51 @@ async function partC() {
         rows.map((r) => [r.dimension, { state: r.state, code: r.code || null, stage: r.stage || null }]),
       );
       console.log('  [live] dimensions: ' + JSON.stringify(armResult.dimensions));
+
+      // Case-level diagnostics from the PERSISTED record (3.79.22 follow-up).
+      // A dimension-level `repair_refused` or `empty_response` cannot be
+      // diagnosed without the case: which tool was expected, which names the
+      // parser actually read, the provider's finish/block reason, and — for an
+      // artifact — the EXACT RepairCode. All of it is bounded and content-free
+      // (codes, tool names, counts, lengths, provider reasons); no prompt, reply
+      // body, document text or credential is ever read into the report.
+      const CASE_FIELDS = [
+        'caseId',
+        'passed',
+        'code',
+        'stage',
+        'structure',
+        'repair',
+        'repairCode',
+        'expectedTool',
+        'actualTools',
+        'responseChars',
+        'diagnostic',
+        'finishReason',
+        'blockReason',
+        'candidateCount',
+        'executionReached',
+        'readbackReached',
+      ];
+      const projectCase = (c) =>
+        Object.fromEntries(CASE_FIELDS.filter((k) => c != null && c[k] !== undefined).map((k) => [k, c[k]]));
+      let cases = {};
+      try {
+        const raw = await invokeInPage(driver, 'appState:get', { key: 'gunnars_notebook_capability_results' });
+        const parsed = raw ? JSON.parse(raw) : { records: [] };
+        const targetKey = `${target.provider}|${String(target.model ?? '').trim()}|`;
+        const rec = (parsed.records ?? []).find((r) => r.targetKey === targetKey);
+        for (const [dim, result] of Object.entries(rec?.dimensions ?? {})) {
+          cases[dim] = (result.cases ?? []).map(projectCase);
+        }
+        console.log(
+          `  [live] case diagnostics: tool_use=${JSON.stringify(cases.tool_use ?? [])} artifact_create=${JSON.stringify(cases.artifact_create ?? [])}`,
+        );
+      } catch (e) {
+        console.log(`  [live] case-level read failed: ${String(e).slice(0, 120)}`);
+      }
+      armResult.cases = cases;
+
       check(`${armName}: a record exists for every dimension`, rows.length === 6);
       check(
         `${armName}: no dimension was left unverified`,

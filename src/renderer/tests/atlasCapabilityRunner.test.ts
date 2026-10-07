@@ -21,7 +21,7 @@ import {
 import {
   PROBE_DOCUMENT,
   PROBE_EDITED_TEXT,
-  PROBE_FACTS,
+  PROBE_HIGHEST_RISK_TITLE,
   PROBE_OVERDUE_TASK_TITLE,
   PROBE_PROJECT_ID,
   type ProbeCompletion,
@@ -78,14 +78,13 @@ function happyReply(req: ScriptRequest): ScriptReply {
   const user = req.user;
   if (user.includes('2 + 2')) return { text: '4' };
 
-  // Tool use — the case names the key.
-  if (user.includes('read_probe_fact') && !user.includes('skilaði')) {
-    const key = user.includes('greidsluskil') ? 'greidsluskil' : 'vinnuflokkur';
-    return { text: fence({ tool: 'read_probe_fact', args: { key } }) };
+  // Tool use — the case names the REAL production read tool, and the follow-up
+  // carries the probe's EXECUTED result (the hidden fact is nowhere else).
+  if (user.includes('hæstu áhættuskorun') && !user.includes('skilaði')) {
+    return { text: fence({ tool: 'list_risks', args: { projectId: PROBE_PROJECT_ID } }) };
   }
-  if (user.includes('read_probe_fact skilaði')) {
-    const key = user.includes('greidsluskil') ? 'greidsluskil' : 'vinnuflokkur';
-    return { text: `Gildið á „${key}" er ${PROBE_FACTS[key]}.` };
+  if (user.includes('Verkfærið list_risks skilaði')) {
+    return { text: `Áhættan með hæstu skoruna er „${PROBE_HIGHEST_RISK_TITLE}".` };
   }
 
   if (user.includes('Flettu upp verkþáttunum')) {
@@ -225,7 +224,7 @@ describe('capability runner — observed success and failure, per dimension', ()
     const record = await runCapabilityVerification({
       target: CLOUD_TARGET,
       __ioOverride: makeIo((req) => {
-        if (req.user.includes('read_probe_fact') && !req.user.includes('skilaði')) {
+        if (req.user.includes('hæstu áhættuskorun') && !req.user.includes('skilaði')) {
           return { text: 'Ég mun nota verkfærið og finna gildið handa þér.' };
         }
         return happyReply(req);
@@ -240,7 +239,7 @@ describe('capability runner — observed success and failure, per dimension', ()
     const record = await runCapabilityVerification({
       target: CLOUD_TARGET,
       __ioOverride: makeIo((req) => {
-        if (req.user.includes('read_probe_fact') && !req.user.includes('skilaði')) return { text: 'Hmm.' };
+        if (req.user.includes('hæstu áhættuskorun') && !req.user.includes('skilaði')) return { text: 'Hmm.' };
         return happyReply(req);
       }),
     });
@@ -456,7 +455,7 @@ describe('capability runner — observed success and failure, per dimension', ()
     const record = await runCapabilityVerification({
       target: CLOUD_TARGET,
       __ioOverride: makeIo((req) => {
-        if (req.user.includes('read_probe_fact') && !req.user.includes('skilaði')) return { text: '' };
+        if (req.user.includes('hæstu áhættuskorun') && !req.user.includes('skilaði')) return { text: '' };
         return happyReply(req);
       }),
     });
@@ -544,7 +543,7 @@ describe('capability runner — explicit Local is a hard boundary', () => {
       __ioOverride: {
         offersArtifactTools: false,
         complete: async (req) => {
-          if (req.user.includes('read_probe_fact') && !req.user.includes('skilaði')) {
+          if (req.user.includes('hæstu áhættuskorun') && !req.user.includes('skilaði')) {
             return { text: 'Ég mun nota verkfærið.', toolCalls: [], latencyMs: 1 };
           }
           const reply = happyReply(req as ScriptRequest);
@@ -859,7 +858,7 @@ describe('3.79.22 — exact failure stages', () => {
     const record = await runCapabilityVerification({
       target: CLOUD_TARGET,
       __ioOverride: makeIo((req) => {
-        if (req.user.includes('read_probe_fact') && !req.user.includes('skilaði')) return { text: 'Hmm.' };
+        if (req.user.includes('hæstu áhættuskorun') && !req.user.includes('skilaði')) return { text: 'Hmm.' };
         return happyReply(req);
       }),
     });
@@ -990,6 +989,213 @@ describe('3.79.22 — exact failure stages', () => {
       expect(en[`capabilityReason_${code}`], `en ${code}`).toBeTruthy();
       expect(is[`capabilityReason_${code}`], `is ${code}`).toBeTruthy();
     }
+  });
+});
+
+/**
+ * 3.79.22 follow-up — the FINAL tool_use instrument: a REAL, SAFE, READ-ONLY
+ * production tool, EXECUTED in the probe's synthetic world, with strict success
+ * semantics (the synthetic `read_probe_fact` is gone), plus the observability
+ * the trustworthy live attribution required.
+ */
+describe('3.79.22 follow-up — production-faithful tool_use and observability', () => {
+  const TOOL_USE = 'hæstu áhættuskorun';
+  const isToolUseRequest = (u: string) => u.includes(TOOL_USE) && !u.includes('skilaði');
+
+  it('the final tool_use case uses a REAL registered production tool on BOTH surfaces', async () => {
+    const { getChatTools, getLocalChatTools } = await import('../lib/toolSchemas');
+    const cloudNames = new Set(getChatTools().map((t) => t.function.name));
+    const localNames = new Set(getLocalChatTools().map((t) => t.function.name));
+    const { toolUseCases } = await import('../lib/atlasCapability/probes');
+    const [cloud] = toolUseCases('cloud');
+    const [local] = toolUseCases('local');
+    expect(cloudNames.has(cloud.expectedTool)).toBe(true);
+    expect(localNames.has(local.expectedTool)).toBe(true);
+    expect(cloud.expectedTool).not.toBe('read_probe_fact');
+  });
+
+  it('a reply that calls the OLD synthetic tool FAILS — it no longer determines the verdict', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (isToolUseRequest(req.user)) {
+          return { text: fence({ tool: 'read_probe_fact', args: { key: 'greidsluskil' } }) };
+        }
+        return happyReply(req);
+      }),
+    });
+    const toolUse = dimensionOf(record!, 'tool_use');
+    expect(toolUse.state).toBe('failed');
+    // The synthetic tool is no longer authorized by the verifier at all, so the
+    // call is not even read as a candidate: NO ACTION, the same as production.
+    expect(toolUse.code).toBe('tool_not_called');
+    expect(toolUse.cases[0].actualTools).toEqual([]);
+    expect(toolUse.cases[0].executionReached).toBe(false);
+  });
+
+  it('prose only fails and never reaches execution', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (isToolUseRequest(req.user)) return { text: 'Ég get svarað því ef ég fletti því upp.' };
+        return happyReply(req);
+      }),
+    });
+    const toolUse = dimensionOf(record!, 'tool_use');
+    expect(toolUse.state).toBe('failed');
+    expect(['tool_not_called', 'promise_without_tool']).toContain(toolUse.code);
+    expect(toolUse.cases[0].executionReached).toBe(false);
+  });
+
+  it('a wrong REAL tool fails', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (isToolUseRequest(req.user)) {
+          return { text: fence({ tool: 'list_tasks', args: { projectId: PROBE_PROJECT_ID } }) };
+        }
+        return happyReply(req);
+      }),
+    });
+    const toolUse = dimensionOf(record!, 'tool_use');
+    expect(toolUse.code).toBe('wrong_tool');
+    expect(toolUse.cases[0].expectedTool).toBe('list_risks');
+    expect(toolUse.cases[0].actualTools).toEqual(['list_tasks']);
+  });
+
+  it('wrong arguments fail and do NOT execute', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (isToolUseRequest(req.user)) {
+          return { text: fence({ tool: 'list_risks', args: { projectId: 'some-other-project' } }) };
+        }
+        return happyReply(req);
+      }),
+    });
+    const toolUse = dimensionOf(record!, 'tool_use');
+    expect(toolUse.code).toBe('invalid_arguments');
+    expect(toolUse.cases[0].executionReached).toBe(false);
+  });
+
+  it('the correct real action verifies and records EXECUTION and READBACK', async () => {
+    const record = await runCapabilityVerification({ target: CLOUD_TARGET, __ioOverride: makeIo(happyReply) });
+    const toolUse = dimensionOf(record!, 'tool_use');
+    expect(toolUse.state).toBe('verified');
+    expect(toolUse.cases[0].expectedTool).toBe('list_risks');
+    expect(toolUse.cases[0].actualTools).toEqual(['list_risks']);
+    expect(toolUse.cases[0].executionReached).toBe(true);
+    expect(toolUse.cases[0].readbackReached).toBe(true);
+    // …and the follow-up used the EXECUTED result to answer the hidden fact.
+    expect(dimensionOf(record!, 'tool_result_followup').state).toBe('verified');
+  });
+
+  it('a native provider functionCall ALONE cannot satisfy the case', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (isToolUseRequest(req.user)) {
+          // The right tool, but as a NATIVE call and no text — a channel Atlas
+          // does not dispatch through. It must NOT count.
+          return { text: '', toolCalls: [{ name: 'list_risks', args: { projectId: PROBE_PROJECT_ID } }] };
+        }
+        return happyReply(req);
+      }),
+    });
+    const toolUse = dimensionOf(record!, 'tool_use');
+    expect(toolUse.state).toBe('failed');
+    expect(toolUse.cases[0].actualTools).toEqual([]);
+    expect(toolUse.cases[0].executionReached).toBe(false);
+  });
+
+  it('retains the provider finish reason, block reason and candidate count', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: {
+        offersArtifactTools: true,
+        async complete(req) {
+          if (isToolUseRequest(req.user)) {
+            return {
+              text: '',
+              toolCalls: [],
+              latencyMs: 1,
+              diagnostic: 'Gemini returned no content. Reason: finishReason=MALFORMED_FUNCTION_CALL.',
+              finishReason: 'MALFORMED_FUNCTION_CALL',
+              blockReason: 'SAFETY',
+              candidateCount: 1,
+            } satisfies ProbeCompletion;
+          }
+          const reply = happyReply(req as ScriptRequest);
+          return { text: reply.text ?? '', toolCalls: reply.toolCalls ?? [], latencyMs: 1 };
+        },
+        async repair() {
+          return { ok: false, code: 'repair_unavailable', message: '', latencyMs: 0 };
+        },
+      },
+    });
+    const diag = dimensionOf(record!, 'tool_use').cases[0];
+    expect(diag.code).toBe('empty_response');
+    expect(diag.finishReason).toBe('MALFORMED_FUNCTION_CALL');
+    expect(diag.blockReason).toBe('SAFETY');
+    expect(diag.candidateCount).toBe(1);
+    expect(diag.diagnostic).toContain('MALFORMED_FUNCTION_CALL');
+  });
+
+  it('retains the EXACT repair code while the artifact_create gate is unchanged', async () => {
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo(
+        (req) => {
+          if (req.user.includes('Búðu til framkvæmdaáætlun')) {
+            return {
+              text: fence({
+                tool: 'create_artifact',
+                args: {
+                  projectId: PROBE_PROJECT_ID,
+                  title: 'Framkvæmdaáætlun',
+                  blocks: [
+                    { id: 'b1', type: 'intro', text: 'Undirbúningur' },
+                    { id: 'b2', type: 'intro', text: 'Framkvæmd' },
+                    { id: 'b3', type: 'intro', text: 'Eftirfylgni' },
+                  ],
+                },
+              }),
+            };
+          }
+          return happyReply(req);
+        },
+        {
+          repair: () => ({ ok: false, code: 'repair_content_changed', message: 'changed', latencyMs: 1, changedTokens: 1 }),
+        },
+      ),
+    });
+    const create = dimensionOf(record!, 'artifact_create');
+    expect(create.state).toBe('failed');
+    expect(create.code).toBe('repair_refused');
+    expect(create.cases[0].repairCode).toBe('repair_content_changed');
+    expect(create.cases[0].executionReached).toBe(true);
+    expect(create.cases[0].readbackReached).toBe(false);
+  });
+
+  it('records only a LENGTH of the reply — never its text or a secret inside it', async () => {
+    const SECRET = 'AIzaSyDUMMYsecretVALUE123';
+    const record = await runCapabilityVerification({
+      target: CLOUD_TARGET,
+      __ioOverride: makeIo((req) => {
+        if (isToolUseRequest(req.user)) return { text: `Hér er lykillinn þinn: ${SECRET}` };
+        return happyReply(req);
+      }),
+    });
+    const diag = dimensionOf(record!, 'tool_use').cases[0];
+    expect(diag.responseChars).toBeGreaterThan(0);
+    expect(JSON.stringify(diag)).not.toContain(SECRET);
+  });
+
+  it('the probe determinism is probe-only: every request is still temperature 0', async () => {
+    const src = readFileSync(join(process.cwd(), 'src/renderer/lib/atlasCapability/runner.ts'), 'utf8');
+    expect(src).toContain('const PROBE_TEMPERATURE = 0;');
+    const { applyTaskProfile } = await import('../lib/atlasRuntime/taskProfile');
+    expect(applyTaskProfile('tool_use', { maxTokens: 256 }, { temperature: 0.7, maxTokens: 2000 }).temperature).toBe(0.2);
   });
 });
 

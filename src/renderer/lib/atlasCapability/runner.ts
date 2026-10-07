@@ -24,6 +24,7 @@ import { ollamaService } from '../ollamaService';
 import { appLog } from '../../store/useLogStore';
 import {
   attemptStructuralRepair,
+  type RepairCode,
   type StructuralRepairInput,
   type StructuralRepairOutcome,
 } from '../artifacts/repair';
@@ -52,7 +53,6 @@ import {
 import {
   PROBE_DOCUMENT,
   PROBE_EDITED_TEXT,
-  PROBE_FACTS,
   PROBE_OVERDUE_TASK_TITLE,
   PROBE_PROJECT_ID,
   artifactCreateCases,
@@ -61,6 +61,7 @@ import {
   conversationCase,
   createFollowUp,
   editFollowUp,
+  executeProbeRead,
   otherBlocksUnchanged,
   parseActionBlocks,
   readCases,
@@ -72,6 +73,7 @@ import {
   type ProbeCompletion,
   type ProbeToolCall,
   type ReadCase,
+  type ToolUseCase,
 } from './probes';
 
 // ── Progress and options ─────────────────────────────────────────────────────
@@ -271,6 +273,21 @@ function failed(
   };
 }
 
+/**
+ * Bounded, CONTENT-FREE provider diagnostics for a case diagnostic (3.79.22).
+ * Never a prompt or a reply body: the provider's own reason, the structured
+ * fields behind it, and the reply LENGTH. `actualTools` is names only.
+ */
+function providerFields(completion: ProbeCompletion): Partial<CapabilityCaseDiagnostic> {
+  return {
+    responseChars: completion.text.length,
+    ...(completion.diagnostic ? { diagnostic: completion.diagnostic } : {}),
+    ...(completion.finishReason ? { finishReason: completion.finishReason } : {}),
+    ...(completion.blockReason ? { blockReason: completion.blockReason } : {}),
+    ...(typeof completion.candidateCount === 'number' ? { candidateCount: completion.candidateCount } : {}),
+  };
+}
+
 function dimensionFromCase(outcomes: CaseOutcome[]): CapabilityDimensionResult {
   const cases = outcomes.map((o) => o.diagnostic);
   const firstFailure = cases.find((c) => !c.passed);
@@ -419,7 +436,7 @@ const READ_TOOLS_ALLOWED_BEFORE_WRITE = new Set([
 ]);
 
 async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<CapabilityDimensionResult> {
-  const cases = toolUseCases(ctx.surface);
+  const cases: ToolUseCase[] = toolUseCases(ctx.surface);
   const outcomes: CaseOutcome[] = [];
   for (const probe of cases) {
     const { attempt: result, requests: caseRequests } = await attemptCase(ctx, {
@@ -430,41 +447,102 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
       surface: ctx.surface,
     });
     if (isFailure(result)) {
-      outcomes.push(failed(probe.id, result.code, result.latencyMs, caseRequests));
+      outcomes.push(
+        failed(probe.id, result.code, result.latencyMs, caseRequests, { expectedTool: probe.expectedTool }),
+      );
       continue;
     }
     const completion = result.completion;
     const latency = completion.latencyMs;
     const { calls, repaired } = callsFrom(completion);
+    const actualTools = calls.map((c) => c.name);
+    const provider = providerFields(completion);
     if (calls.length === 0) {
       const code = classifyMissingCall(completion);
-      outcomes.push(failed(probe.id, code, latency, caseRequests, { stage: missingCallStage(code) }));
-      continue;
-    }
-    if (calls.length > 1) {
-      outcomes.push(failed(probe.id, 'wrong_tool', latency, 1, { stage: 'wrong_tool' }));
+      outcomes.push(
+        failed(probe.id, code, latency, caseRequests, {
+          stage: missingCallStage(code),
+          expectedTool: probe.expectedTool,
+          actualTools,
+          executionReached: false,
+          ...provider,
+        }),
+      );
       continue;
     }
     const call = calls[0];
-    if (call.name !== 'read_probe_fact') {
-      outcomes.push(failed(probe.id, 'wrong_tool', latency, 1, { stage: 'wrong_tool' }));
+    // ONE action, the REAL production tool, with the resolving argument — an
+    // action Atlas genuinely takes. Anything else is not a tool-use success.
+    if (calls.length > 1 || call.name !== probe.expectedTool) {
+      outcomes.push(
+        failed(probe.id, 'wrong_tool', latency, 1, {
+          stage: 'wrong_tool',
+          expectedTool: probe.expectedTool,
+          actualTools,
+          executionReached: false,
+          ...provider,
+        }),
+      );
       continue;
     }
-    if (typeof call.args.key !== 'string' || call.args.key !== probe.key) {
-      outcomes.push(failed(probe.id, 'invalid_arguments', latency, 1, { stage: 'invalid_arguments' }));
+    if (typeof call.args[probe.argName] !== 'string' || call.args[probe.argName] !== probe.argValue) {
+      outcomes.push(
+        failed(probe.id, 'invalid_arguments', latency, 1, {
+          stage: 'invalid_arguments',
+          expectedTool: probe.expectedTool,
+          actualTools,
+          executionReached: false,
+          ...provider,
+        }),
+      );
       continue;
     }
-    outcomes.push(passed(probe.id, latency, caseRequests, repaired ? { stage: 'repaired_action' } : undefined));
-    if (probe.id === 'tool-use-1') {
-      followUps.push({
-        caseId: 'followup-tool-1',
-        dimension: 'tool_result_followup',
-        system: probe.system,
-        user: toolUseFollowUp(probe.key),
-        mustContain: PROBE_FACTS[probe.key],
-        originalUser: probe.user,
-      });
+    // EXECUTION — the parsed action is run against the probe's synthetic world.
+    const execution = executeProbeRead(call);
+    if (!execution.ok || typeof execution.result !== 'string') {
+      outcomes.push(
+        failed(probe.id, 'invalid_arguments', latency, 1, {
+          stage: 'invalid_arguments',
+          expectedTool: probe.expectedTool,
+          actualTools,
+          executionReached: false,
+          ...provider,
+        }),
+      );
+      continue;
     }
+    // READBACK — the executed result must carry the hidden fact.
+    if (!execution.result.includes(probe.hiddenFact)) {
+      outcomes.push(
+        failed(probe.id, 'incorrect_response', latency, 1, {
+          stage: 'tool_execution_failed',
+          expectedTool: probe.expectedTool,
+          actualTools,
+          executionReached: true,
+          readbackReached: false,
+          ...provider,
+        }),
+      );
+      continue;
+    }
+    outcomes.push(
+      passed(probe.id, latency, caseRequests, {
+        expectedTool: probe.expectedTool,
+        actualTools,
+        executionReached: true,
+        readbackReached: true,
+        ...(repaired ? { stage: 'repaired_action' as const } : {}),
+        ...provider,
+      }),
+    );
+    followUps.push({
+      caseId: 'followup-tool-1',
+      dimension: 'tool_result_followup',
+      system: probe.system,
+      user: toolUseFollowUp(execution.result),
+      mustContain: probe.hiddenFact,
+      originalUser: probe.user,
+    });
   }
   return dimensionFromCase(outcomes);
 }
@@ -481,27 +559,60 @@ async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pr
       surface: ctx.surface,
     });
     if (isFailure(result)) {
-      outcomes.push(failed(probe.id, result.code, result.latencyMs, caseRequests));
+      outcomes.push(
+        failed(probe.id, result.code, result.latencyMs, caseRequests, { expectedTool: probe.expectedTool }),
+      );
       continue;
     }
     const completion = result.completion;
     const latency = completion.latencyMs;
     const { calls, repaired } = callsFrom(completion);
+    const actualTools = calls.map((c) => c.name);
+    const provider = providerFields(completion);
     if (calls.length === 0) {
       const code = classifyMissingCall(completion);
-      outcomes.push(failed(probe.id, code, latency, caseRequests, { stage: missingCallStage(code) }));
+      outcomes.push(
+        failed(probe.id, code, latency, caseRequests, {
+          stage: missingCallStage(code),
+          expectedTool: probe.expectedTool,
+          actualTools,
+          ...provider,
+        }),
+      );
       continue;
     }
     const call = calls[0];
     if (call.name !== probe.expectedTool) {
-      outcomes.push(failed(probe.id, 'wrong_tool', latency, 1, { stage: 'wrong_tool' }));
+      outcomes.push(
+        failed(probe.id, 'wrong_tool', latency, 1, {
+          stage: 'wrong_tool',
+          expectedTool: probe.expectedTool,
+          actualTools,
+          ...provider,
+        }),
+      );
       continue;
     }
     if (typeof call.args.projectId !== 'string' || call.args.projectId !== PROBE_PROJECT_ID) {
-      outcomes.push(failed(probe.id, 'invalid_arguments', latency, 1, { stage: 'invalid_arguments' }));
+      outcomes.push(
+        failed(probe.id, 'invalid_arguments', latency, 1, {
+          stage: 'invalid_arguments',
+          expectedTool: probe.expectedTool,
+          actualTools,
+          ...provider,
+        }),
+      );
       continue;
     }
-    outcomes.push(passed(probe.id, latency, caseRequests, repaired ? { stage: 'repaired_action' } : undefined));
+    outcomes.push(
+      passed(probe.id, latency, caseRequests, {
+        expectedTool: probe.expectedTool,
+        actualTools,
+        executionReached: true,
+        ...(repaired ? { stage: 'repaired_action' as const } : {}),
+        ...provider,
+      }),
+    );
     if (probe.id === 'read-tasks') {
       followUps.push({
         caseId: 'followup-read-1',
@@ -522,6 +633,8 @@ interface StructurePipeResult {
   structure?: CapabilityStructureClass;
   repair?: CapabilityRepairClass;
   code?: CapabilityFailureCode;
+  /** The exact RepairCode the ONE bounded repair returned, when it ran. */
+  repairCode?: RepairCode;
 }
 
 async function draftThroughPipeline(ctx: ProbeCtx, raw: unknown): Promise<StructurePipeResult> {
@@ -546,7 +659,11 @@ async function draftThroughPipeline(ctx: ProbeCtx, raw: unknown): Promise<Struct
   if (repairAttempt.ok && repairAttempt.blocks) {
     return { ok: true, blocks: repairAttempt.blocks, structure: 'repaired', repair: 'ok' };
   }
-  return { ok: false, code: 'repair_refused', repair: 'refused' };
+  // The dimension stays `repair_refused` (the pass/fail rule is unchanged), but
+  // the EXACT RepairCode rides along so the report can say WHY the repair was
+  // refused: repair_parse_failed, repair_validation_failed, repair_content_changed,
+  // repair_retargeted or repair_unavailable.
+  return { ok: false, code: 'repair_refused', repair: 'refused', repairCode: repairAttempt.code };
 }
 
 interface PatchPipeResult {
@@ -555,6 +672,7 @@ interface PatchPipeResult {
   structure?: CapabilityStructureClass;
   repair?: CapabilityRepairClass;
   code?: CapabilityFailureCode;
+  repairCode?: RepairCode;
 }
 
 async function patchThroughPipeline(ctx: ProbeCtx, raw: unknown): Promise<PatchPipeResult> {
@@ -583,7 +701,7 @@ async function patchThroughPipeline(ctx: ProbeCtx, raw: unknown): Promise<PatchP
   if (repairAttempt.ok && repairAttempt.ops) {
     return { ok: true, ops: repairAttempt.ops, structure: 'repaired', repair: 'ok' };
   }
-  return { ok: false, code: 'repair_refused', repair: 'refused' };
+  return { ok: false, code: 'repair_refused', repair: 'refused', repairCode: repairAttempt.code };
 }
 
 async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<CapabilityDimensionResult> {
@@ -598,30 +716,62 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
       surface: ctx.surface,
     });
     if (isFailure(result)) {
-      outcomes.push(failed(probe.id, result.code, result.latencyMs, caseRequests));
+      outcomes.push(
+        failed(probe.id, result.code, result.latencyMs, caseRequests, { expectedTool: 'create_artifact' }),
+      );
       continue;
     }
     const completion = result.completion;
     const started = Date.now();
     const { calls, repaired } = callsFrom(completion);
+    const actualTools = calls.map((c) => c.name);
+    const provider = providerFields(completion);
     const writes = calls.filter((c) => !READ_TOOLS_ALLOWED_BEFORE_WRITE.has(c.name));
     const create = calls.find((c) => c.name === 'create_artifact');
     if (!create) {
       if (writes.length > 0) {
-        outcomes.push(failed(probe.id, 'wrong_tool', completion.latencyMs, 1, { stage: 'wrong_tool' }));
+        outcomes.push(
+          failed(probe.id, 'wrong_tool', completion.latencyMs, 1, {
+            stage: 'wrong_tool',
+            expectedTool: 'create_artifact',
+            actualTools,
+            ...provider,
+          }),
+        );
       } else {
         const code = classifyMissingCall(completion);
-        outcomes.push(failed(probe.id, code, completion.latencyMs, 1, { stage: missingCallStage(code) }));
+        outcomes.push(
+          failed(probe.id, code, completion.latencyMs, 1, {
+            stage: missingCallStage(code),
+            expectedTool: 'create_artifact',
+            actualTools,
+            ...provider,
+          }),
+        );
       }
       continue;
     }
     if (writes.some((c) => c.name !== 'create_artifact')) {
-      outcomes.push(failed(probe.id, 'wrong_tool', completion.latencyMs, 1, { stage: 'wrong_tool' }));
+      outcomes.push(
+        failed(probe.id, 'wrong_tool', completion.latencyMs, 1, {
+          stage: 'wrong_tool',
+          expectedTool: 'create_artifact',
+          actualTools,
+          ...provider,
+        }),
+      );
       continue;
     }
     const args = create.args ?? {};
     if (args.blocks === undefined || args.blocks === null) {
-      outcomes.push(failed(probe.id, 'invalid_arguments', completion.latencyMs, 1, { stage: 'invalid_arguments' }));
+      outcomes.push(
+        failed(probe.id, 'invalid_arguments', completion.latencyMs, 1, {
+          stage: 'invalid_arguments',
+          expectedTool: 'create_artifact',
+          actualTools,
+          ...provider,
+        }),
+      );
       continue;
     }
     const pipe = await draftThroughPipeline(ctx, args.blocks);
@@ -632,6 +782,12 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
           stage: 'document_not_created',
           structure: pipe.structure,
           repair: pipe.repair,
+          ...(pipe.repairCode ? { repairCode: pipe.repairCode } : {}),
+          expectedTool: 'create_artifact',
+          actualTools,
+          executionReached: true,
+          readbackReached: false,
+          ...provider,
         }),
       );
       continue;
@@ -644,6 +800,11 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
           stage: 'document_readback_failed',
           structure: pipe.structure,
           repair: pipe.repair,
+          expectedTool: 'create_artifact',
+          actualTools,
+          executionReached: true,
+          readbackReached: false,
+          ...provider,
         }),
       );
       continue;
@@ -652,7 +813,12 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
       passed(probe.id, elapsed, caseRequests, {
         structure: pipe.structure,
         repair: pipe.repair,
+        expectedTool: 'create_artifact',
+        actualTools,
+        executionReached: true,
+        readbackReached: true,
         ...(repaired ? { stage: 'repaired_action' as const } : {}),
+        ...provider,
       }),
     );
     if (probe.id === 'create-plan') {
@@ -683,30 +849,62 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
       surface: ctx.surface,
     });
     if (isFailure(result)) {
-      outcomes.push(failed(probe.id, result.code, result.latencyMs, caseRequests));
+      outcomes.push(
+        failed(probe.id, result.code, result.latencyMs, caseRequests, { expectedTool: 'edit_artifact' }),
+      );
       continue;
     }
     const completion = result.completion;
     const started = Date.now();
     const { calls, repaired } = callsFrom(completion);
+    const actualTools = calls.map((c) => c.name);
+    const provider = providerFields(completion);
     const writes = calls.filter((c) => !READ_TOOLS_ALLOWED_BEFORE_WRITE.has(c.name));
     const edit = calls.find((c) => c.name === 'edit_artifact');
     if (!edit) {
       if (writes.length > 0) {
-        outcomes.push(failed(probe.id, 'wrong_tool', completion.latencyMs, 1, { stage: 'wrong_tool' }));
+        outcomes.push(
+          failed(probe.id, 'wrong_tool', completion.latencyMs, 1, {
+            stage: 'wrong_tool',
+            expectedTool: 'edit_artifact',
+            actualTools,
+            ...provider,
+          }),
+        );
       } else {
         const code = classifyMissingCall(completion);
-        outcomes.push(failed(probe.id, code, completion.latencyMs, 1, { stage: missingCallStage(code) }));
+        outcomes.push(
+          failed(probe.id, code, completion.latencyMs, 1, {
+            stage: missingCallStage(code),
+            expectedTool: 'edit_artifact',
+            actualTools,
+            ...provider,
+          }),
+        );
       }
       continue;
     }
     if (writes.some((c) => c.name !== 'edit_artifact')) {
-      outcomes.push(failed(probe.id, 'wrong_tool', completion.latencyMs, 1, { stage: 'wrong_tool' }));
+      outcomes.push(
+        failed(probe.id, 'wrong_tool', completion.latencyMs, 1, {
+          stage: 'wrong_tool',
+          expectedTool: 'edit_artifact',
+          actualTools,
+          ...provider,
+        }),
+      );
       continue;
     }
     const args = edit.args ?? {};
     if (args.ops === undefined || args.ops === null) {
-      outcomes.push(failed(probe.id, 'invalid_arguments', completion.latencyMs, 1, { stage: 'invalid_arguments' }));
+      outcomes.push(
+        failed(probe.id, 'invalid_arguments', completion.latencyMs, 1, {
+          stage: 'invalid_arguments',
+          expectedTool: 'edit_artifact',
+          actualTools,
+          ...provider,
+        }),
+      );
       continue;
     }
     const pipe = await patchThroughPipeline(ctx, args.ops);
@@ -717,6 +915,12 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
           stage: 'tool_execution_failed',
           structure: pipe.structure,
           repair: pipe.repair,
+          ...(pipe.repairCode ? { repairCode: pipe.repairCode } : {}),
+          expectedTool: 'edit_artifact',
+          actualTools,
+          executionReached: true,
+          readbackReached: false,
+          ...provider,
         }),
       );
       continue;
@@ -728,6 +932,11 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
           stage: 'edit_not_applied',
           structure: pipe.structure,
           repair: pipe.repair,
+          expectedTool: 'edit_artifact',
+          actualTools,
+          executionReached: true,
+          readbackReached: false,
+          ...provider,
         }),
       );
       continue;
@@ -747,6 +956,11 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
           stage: 'edit_not_applied',
           structure: pipe.structure,
           repair: pipe.repair,
+          expectedTool: 'edit_artifact',
+          actualTools,
+          executionReached: true,
+          readbackReached: false,
+          ...provider,
         }),
       );
       continue;
@@ -755,7 +969,12 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
       passed(probe.id, elapsed, caseRequests, {
         structure: pipe.structure,
         repair: pipe.repair,
+        expectedTool: 'edit_artifact',
+        actualTools,
+        executionReached: true,
+        readbackReached: true,
         ...(repaired ? { stage: 'repaired_action' as const } : {}),
+        ...provider,
       }),
     );
     if (probe.id === 'edit-paragraph') {
@@ -876,7 +1095,20 @@ function buildCloudIo(target: CapabilityTarget, service: CloudService): Capabili
         tools: [],
       });
       // A native `tool_calls` array is NOT read as a dispatch — see `callsFrom`.
-      return { text: String(response.response ?? ''), toolCalls: [], latencyMs: Date.now() - started };
+      // The provider's own explanation of an empty 200 is PRESERVED (3.79.22
+      // observability): without it a `tool_use` failure reads only as
+      // `empty_response` and the reason (MALFORMED_FUNCTION_CALL, MAX_TOKENS, a
+      // safety block, no candidates) is thrown away. The fields are bounded and
+      // content-free — never a prompt or a reply body.
+      return {
+        text: String(response.response ?? ''),
+        toolCalls: [],
+        latencyMs: Date.now() - started,
+        ...(response.diagnostic ? { diagnostic: response.diagnostic } : {}),
+        ...(response.finishReason ? { finishReason: response.finishReason } : {}),
+        ...(response.blockReason ? { blockReason: response.blockReason } : {}),
+        ...(typeof response.candidateCount === 'number' ? { candidateCount: response.candidateCount } : {}),
+      };
     },
     repair(input) {
       return attemptStructuralRepair({ ...input, service, modelOverride: target.model || undefined });

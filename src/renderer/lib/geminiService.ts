@@ -24,6 +24,15 @@ export interface GeminiResponse {
   toolCalls?: ToolCall[];
   /** Why an otherwise-successful call produced nothing usable. See `explainGeminiEmpty`. */
   diagnostic?: string;
+  /**
+   * The structured fields behind `diagnostic`. Retained on every response (not
+   * only an empty one) for bounded, content-free diagnostics — a caller can
+   * distinguish `MALFORMED_FUNCTION_CALL` from `MAX_TOKENS` from a prompt-level
+   * block. Never carries prompt or reply content.
+   */
+  finishReason?: string;
+  blockReason?: string;
+  candidateCount?: number;
   usage?: {
     prompt_tokens: number;
     completion_tokens: number;
@@ -254,6 +263,9 @@ class GeminiService {
         model: model,
         toolCalls,
         diagnostic,
+        finishReason,
+        blockReason,
+        candidateCount,
         usage: data.usageMetadata
           ? {
               prompt_tokens: data.usageMetadata.promptTokenCount || 0,
