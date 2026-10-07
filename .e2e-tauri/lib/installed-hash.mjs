@@ -132,22 +132,21 @@ export const VERIFICATION_TARGETS = Object.freeze({
   // v3.79.23 — the native artifact/document tool-path release. Standalone and
   // installer hashed from the fresh GNU release build; the installed hash measured
   // by installing that installer into a disposable temp dir. Tauri's bundle-type
-  // marker is the ONLY byte difference: same size (27,383,426), exactly three
-  // bytes differ in `__TAURI_BUNDLE_TYPE_VAR_UNK` → `_NSS` at offset 19,416,901.
-  // Measured 2026-10-07 by `verify-installed-hash.mjs --version 3.79.23`.
+  // marker is the ONLY byte difference: same size (27,383,938), the marker
+  // `__TAURI_BUNDLE_TYPE_VAR_UNK` → `_NSS`. Measured 2026-10-07 by
+  // `verify-installed-hash.mjs --version 3.79.23`.
   //
-  // Re-pinned for the WRITE-CHANNEL clarification (runtime commit bfad9fe:
-  // `surface_cloud.md` no longer tells a native-capable route to prefer a textual
-  // write; the textual protocol lives only in the textual-only dispatch block and
-  // the document/capability instructions are route-aware). The renderer assets are
-  // embedded in the binary, so the fix changes the executable. Supersedes the
-  // earlier v3.79.23 candidates (bc6a46f, 9b4d0a9, e74c35f and 34fbffb).
+  // Re-pinned for the PRODUCTION-PARITY harness correction (runtime commit 8c05a72:
+  // the capability runner resolves `projectId` through production's own resolver
+  // and runs production's own `MAX_TOOL_ITERATIONS`; the renderer assets are
+  // embedded in the binary, so the fix changes the executable). Supersedes the
+  // earlier v3.79.23 candidates (bc6a46f, 9b4d0a9, e74c35f, 34fbffb, bfad9fe).
   '3.79.23': Object.freeze({
     installerPath:
       'src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.23_x64-setup.exe',
-    installerHash: '8BCC4667D71ADBA492C5CD4C04F96DEFB2DB3B541B24923279E079D9BD6E4604',
-    standaloneHash: 'CAA32EB442822208EC37110547DB512012EBAD8396A23A2927DD4474E9F64128',
-    installedHash: '4DE2B800F711D6BD9B2FC649830711F08BF911A45497B450261C1385ABF3B77E',
+    installerHash: '15942E8F95EA0CAC4E32D217561A813B2936678350A3AA1242E642BD90312E03',
+    standaloneHash: '768E7FD79B8E8C9371B3E518EE06E9002E88ADE639E050D27D0CCF74F592E07D',
+    installedHash: '1C16DEE2166717346CB360C0B2C2ECCEB3B214C23077CF7D437DF05CDC840D8F',
   }),
 });
 
