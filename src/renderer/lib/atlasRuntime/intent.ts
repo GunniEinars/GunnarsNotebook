@@ -26,7 +26,8 @@
  */
 
 import { ownWords } from './quotedSpans';
-import { ICELANDIC_WRITE_STEMS, clauseSuffix, findWriteOccurrences } from './writeLanguage';
+import { clauseSuffix, findWriteOccurrences } from './writeLanguage';
+import { hasPositiveWriteCommand } from './writeForms';
 
 /** Canonical register ids. These are OURS — tool group keys map onto them. */
 export type RegisterId =
@@ -411,10 +412,18 @@ export function groupKeysFor(registers: Iterable<RegisterId>): Set<string> {
 const WRITE_PATTERNS: RegExp[] = [
   // Icelandic imperatives and their infinitives.
   /\b(?:búðu|búa)\s+til/iu,
-  // Again no `\\b` — every one of these begins or ends on a non-ASCII letter.
-  // The stem atoms live in `writeLanguage.ts` (the ONE shared Icelandic write
-  // vocabulary); this policy layer owns the framing and the suffix.
-  new RegExp(`(?<!\\p{L})(?:${ICELANDIC_WRITE_STEMS})\\p{L}*`, 'iu'),
+  // The Icelandic VERB stems are NO LONGER matched here with an unbounded
+  // `\p{L}*` suffix. That discovery signal is right for finding write-shaped
+  // letters but wrong for ACCEPTING a command: the same letters the imperative
+  // `skráðu` wears are worn by the noun `skrána`, the adjective `uppfært` and
+  // the participle `merkt`, so "Sýndu mér skrána." classified as a creation.
+  // Positive recognition now lives in `writeForms.ts` (bounded accepted surface
+  // forms + command-position/request-frame context) and is consulted alongside
+  // this list by `classifyTurn` and `hasExplicitWriteRequest`. The non-stem
+  // patterns below (compositional `búðu til`, `minntu`, `nýtt …`, `taktu … af`,
+  // the English vocabulary and `styttu`) are unchanged so no genuinely framed
+  // write is lost.
+  //
   // "Minntu mig á …" asks Atlas to CREATE a reminder. Matched as whole words
   // rather than a `minn` stem, because `minn`/`mín`/`mitt` is also the
   // possessive — a stem here would make "verkefnið mitt" a write request.
@@ -901,7 +910,14 @@ export function hasExplicitWriteRequest(message: string): boolean {
   const text = ownWords(String(message ?? ''));
   // A prohibition only carries a verb because it negates it.
   if (isNoWriteRequest(text)) return false;
-  return anyPositiveMatch(WRITE_PATTERNS, text) || anyPositiveMatch(COMPOUND_WRITE_PATTERNS, text);
+  // The positive Icelandic recognizer is the same one `classifyTurn` uses, so
+  // the review-turn permission and the turn's verb cannot disagree about a
+  // homograph ("Sýndu mér skrána." is no longer an explicit write request).
+  return (
+    hasPositiveWriteCommand(text) ||
+    anyPositiveMatch(WRITE_PATTERNS, text) ||
+    anyPositiveMatch(COMPOUND_WRITE_PATTERNS, text)
+  );
 }
 
 /**
@@ -1078,7 +1094,14 @@ export function classifyTurn(message: string): TurnIntent {
 
   // A question about the past ("Did you create the task?") is a read, whatever
   // verb it quotes. A negated write verb is not a request either.
-  const isWrite = !noWrite && anyPositiveMatch(WRITE_PATTERNS, writeText);
+  //
+  // The Icelandic verb signal is now the bounded POSITIVE recognizer
+  // (`writeForms.hasPositiveWriteCommand`: accepted surface forms in command
+  // position or under a permitted request frame) alongside the framed non-stem
+  // patterns. This is the intentional homograph correction: "Sýndu mér skrána."
+  // (a noun), "Hvað stendur í skránni?" and "Sýndu mér uppfært skjal." are no
+  // longer writes, while "Skráðu nýtt RFI." and "Vistaðu skjalið." still are.
+  const isWrite = !noWrite && (hasPositiveWriteCommand(writeText) || anyPositiveMatch(WRITE_PATTERNS, writeText));
   const isAnalyze = anyMatch(ANALYZE_PATTERNS, text);
   const isRead = anyMatch(READ_PATTERNS, text);
 

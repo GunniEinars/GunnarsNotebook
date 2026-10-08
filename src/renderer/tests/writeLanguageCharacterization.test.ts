@@ -1,26 +1,28 @@
 /**
- * CHARACTERIZATION — the CURRENT write-language behaviour, pinned.
+ * CHARACTERIZATION — the write-language behaviour, BEFORE and AFTER.
  *
- * This suite exists for the Commit-1 extraction
- * (`atlasRuntime/writeLanguage.ts`): the Icelandic write-language discovery and
- * context logic was moved into ONE pure neutral-evidence module while the policy
- * layers (`classifyTurn`, `deriveWriteEnvelope`, `checkWriteAuthority`,
- * `hasExplicitWriteRequest`) kept their current semantics. Nothing here makes
- * Atlas semantically better yet — the known homograph false positives are
- * DELIBERATELY still present, and this suite pins them so the future
- * policy-change commit can prove the improvement against a frozen baseline.
+ * Commit 1 extracted the shared neutral lexical-evidence module
+ * (`atlasRuntime/writeLanguage.ts`) and pinned the THEN-CURRENT behaviour,
+ * including the known Icelandic homograph false positives ("Sýndu mér skrána."
+ * classified as a write/create). That historical BEFORE state is the frozen
+ * Commit-1 baseline.
  *
- * For every case it records:
- *   • classifyTurn   — verb, writeKind, noWrite, registers;
- *   • deriveWriteEnvelope — unrestricted, registers, kinds, noWrite, proposalOnly;
- *   • hasExplicitWriteRequest — the review-turn permission;
- * and, where applicable, `checkWriteAuthority` for a representative model write.
+ * Commit 2a changes RECOGNITION: `classifyTurn` and `hasExplicitWriteRequest`
+ * now consult the bounded positive recognizer (`atlasRuntime/writeForms.ts`), so
+ * a noun/adjective/participle that merely shares letters with a write verb is no
+ * longer a command. This suite records the BEFORE value alongside the AFTER value
+ * for every intentionally corrected case, and asserts both:
  *
- * It also proves NON-VACUITY both ways:
- *   • the frozen STATE-PARTICIPLE fix is still correct
- *     ("Hver er skráður á verkþáttinn?" is a READ), and
- *   • the known UNFIXED homograph defect is still present
- *     ("Sýndu mér skrána." is still classified as a write/create).
+ *   • the live (AFTER) classification, as this suite has always done; and
+ *   • that the OLD broad stem matcher really did match the noun (non-vacuity —
+ *     the correction is not passing for the wrong reason).
+ *
+ * Unchanged behaviour (state participles, English, quoted content) is pinned
+ * byte-identically BEFORE and AFTER. This commit does NOT change write
+ * ENFORCEMENT: a turn that is no longer a write is `unrestricted` exactly like
+ * every other converse/read turn, so `checkWriteAuthority` returns the same
+ * verdicts it did — only `verb`, `writeKind`, `hasExplicitWriteRequest` and the
+ * review-turn veto now read the corrected classification.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -37,6 +39,10 @@ import {
   findWriteOccurrences,
   writeLanguageEvidence,
 } from '../lib/atlasRuntime/writeLanguage';
+import { hasPositiveWriteCommand } from '../lib/atlasRuntime/writeForms';
+
+/** The OLD broad stem matcher — the discovery pattern that accepted the nouns. */
+const OLD_STEM_MATCHER = new RegExp(`(?<!\\p{L})(?:${ICELANDIC_WRITE_STEMS})\\p{L}*`, 'iu');
 
 interface Fixture {
   /** Group label for the report / test name. */
@@ -52,6 +58,32 @@ interface Fixture {
   proposalOnly: boolean;
   explicitWrite: boolean;
 }
+
+/**
+ * The Commit-1 BEFORE baseline for the cases Commit 2a intentionally corrects —
+ * recorded so the historical behaviour is preserved as evidence, never erased.
+ * Every entry once read `verb: 'write'` with the kind shown; after 2a the live
+ * classifier reports the non-write result pinned in `FIXTURES`.
+ */
+const BEFORE_HOMOGRAPHS: Array<{ message: string; verb: TurnVerb; writeKind: WriteKind; explicitWrite: boolean }> = [
+  { message: 'Sýndu mér skrána.', verb: 'write', writeKind: 'create', explicitWrite: true },
+  { message: 'Hvað stendur í skránni?', verb: 'write', writeKind: 'create', explicitWrite: true },
+  { message: 'Sýndu mér uppfært skjal.', verb: 'write', writeKind: 'update', explicitWrite: true },
+  { message: 'Hvar er uppfærða skjalið?', verb: 'write', writeKind: 'update', explicitWrite: true },
+  { message: 'Sýndu mér færsluna.', verb: 'write', writeKind: 'unknown', explicitWrite: true },
+  { message: 'Hvaða færsla er nýjust?', verb: 'write', writeKind: 'unknown', explicitWrite: true },
+  { message: 'Sýndu mér merkinguna.', verb: 'write', writeKind: 'update', explicitWrite: true },
+  { message: 'Hvaða merki er á teikningunni?', verb: 'write', writeKind: 'update', explicitWrite: true },
+];
+
+/**
+ * The other direction: a genuine imperative the OLD vocabulary did not carry
+ * (`vista` was not among `ICELANDIC_WRITE_STEMS`), now accepted by the positive
+ * recognizer. BEFORE the turn was `converse`; AFTER it is a write.
+ */
+const BEFORE_MISSED_WRITES: Array<{ message: string; verb: TurnVerb; writeKind: WriteKind }> = [
+  { message: 'Vistaðu skjalið.', verb: 'converse', writeKind: 'unknown' },
+];
 
 /**
  * Every expectation below was read from the production runtime at the frozen
@@ -116,8 +148,10 @@ const FIXTURES: Fixture[] = [
   },
   {
     group: 'authority',
+    // AFTER 2a: the positive recognizer accepts the `vista` imperative, so this
+    // is now a write (BEFORE: converse/unknown; see BEFORE_HOMOGRAPHS).
     message: 'Vistaðu skjalið.',
-    verb: 'converse',
+    verb: 'write',
     writeKind: 'unknown',
     noWrite: false,
     registers: ['notebook'],
@@ -125,7 +159,7 @@ const FIXTURES: Fixture[] = [
     envRegisters: ['notebook'],
     kinds: [],
     proposalOnly: false,
-    explicitWrite: false,
+    explicitWrite: true,
   },
   {
     group: 'authority',
@@ -141,63 +175,66 @@ const FIXTURES: Fixture[] = [
     explicitWrite: false,
   },
 
-  // ── Homographs: the KNOWN UNFIXED false positives ─────────────────────────
+  // ── Homographs: the false positives Commit 2a CORRECTS (AFTER) ─────────────
+  // BEFORE each was `write` with the kind in BEFORE_HOMOGRAPHS. AFTER each is a
+  // read with no settled kind; the old stem matcher is proven to have matched
+  // the noun in the non-vacuity suite below.
   {
     group: 'homograph',
     message: 'Sýndu mér skrána.',
-    verb: 'write',
-    writeKind: 'create',
+    verb: 'read',
+    writeKind: 'unknown',
     noWrite: false,
     registers: [],
     unrestricted: true,
     envRegisters: [],
-    kinds: ['create'],
+    kinds: [],
     proposalOnly: false,
-    explicitWrite: true,
+    explicitWrite: false,
   },
   {
     group: 'homograph',
     message: 'Hvað stendur í skránni?',
-    verb: 'write',
-    writeKind: 'create',
+    verb: 'read',
+    writeKind: 'unknown',
     noWrite: false,
     registers: [],
     unrestricted: true,
     envRegisters: [],
-    kinds: ['create'],
+    kinds: [],
     proposalOnly: false,
-    explicitWrite: true,
+    explicitWrite: false,
   },
   {
     group: 'homograph',
     message: 'Sýndu mér uppfært skjal.',
-    verb: 'write',
-    writeKind: 'update',
+    verb: 'read',
+    writeKind: 'unknown',
     noWrite: false,
     registers: ['notebook'],
     unrestricted: false,
     envRegisters: ['notebook'],
-    kinds: ['update'],
+    kinds: [],
     proposalOnly: false,
-    explicitWrite: true,
+    explicitWrite: false,
   },
   {
     group: 'homograph',
     message: 'Hvar er uppfærða skjalið?',
-    verb: 'write',
-    writeKind: 'update',
+    verb: 'read',
+    writeKind: 'unknown',
     noWrite: false,
     registers: ['notebook'],
     unrestricted: false,
     envRegisters: ['notebook'],
-    kinds: ['update'],
+    kinds: [],
     proposalOnly: false,
-    explicitWrite: true,
+    explicitWrite: false,
   },
   {
     group: 'homograph',
     message: 'Sýndu mér færsluna.',
-    verb: 'write',
+    verb: 'read',
     writeKind: 'unknown',
     noWrite: false,
     registers: [],
@@ -205,12 +242,12 @@ const FIXTURES: Fixture[] = [
     envRegisters: [],
     kinds: [],
     proposalOnly: false,
-    explicitWrite: true,
+    explicitWrite: false,
   },
   {
     group: 'homograph',
     message: 'Hvaða færsla er nýjust?',
-    verb: 'write',
+    verb: 'read',
     writeKind: 'unknown',
     noWrite: false,
     registers: [],
@@ -218,33 +255,33 @@ const FIXTURES: Fixture[] = [
     envRegisters: [],
     kinds: [],
     proposalOnly: false,
-    explicitWrite: true,
+    explicitWrite: false,
   },
   {
     group: 'homograph',
     message: 'Sýndu mér merkinguna.',
-    verb: 'write',
-    writeKind: 'update',
+    verb: 'read',
+    writeKind: 'unknown',
     noWrite: false,
     registers: [],
     unrestricted: true,
     envRegisters: [],
-    kinds: ['update'],
+    kinds: [],
     proposalOnly: false,
-    explicitWrite: true,
+    explicitWrite: false,
   },
   {
     group: 'homograph',
     message: 'Hvaða merki er á teikningunni?',
-    verb: 'write',
-    writeKind: 'update',
+    verb: 'read',
+    writeKind: 'unknown',
     noWrite: false,
     registers: ['notebook'],
     unrestricted: false,
     envRegisters: ['notebook'],
-    kinds: ['update'],
+    kinds: [],
     proposalOnly: false,
-    explicitWrite: true,
+    explicitWrite: false,
   },
 
   // ── True writes: still SUPPORTED ──────────────────────────────────────────
@@ -572,29 +609,68 @@ describe('write authority — representative model write attempts (pinned)', () 
 
 // ── Non-vacuity: the frozen fix is real, the homograph defect is real ────────
 
-describe('non-vacuity — frozen fix vs unfixed defect', () => {
-  it('the KNOWN UNFIXED homograph still classifies as a write/create (Commit 1 preserves it)', () => {
-    // This is the CURRENT, INCORRECT result — a read request read as a create.
-    // Commit 1 deliberately does not fix it; the future policy change will.
+describe('BEFORE/AFTER — the homograph corrections are explicit and non-vacuous', () => {
+  it.each(BEFORE_HOMOGRAPHS)('the OLD stem matcher matched, the NEW grammar corrects: $message', (before) => {
+    // (1) The historical BEFORE behaviour is real: the broad stem matcher DID
+    // match write-shaped letters in this message, which is why the old
+    // classifier accepted it. If this were false the correction below would be
+    // vacuous.
+    expect(OLD_STEM_MATCHER.test(before.message), `old matcher matched: ${before.message}`).toBe(true);
+    if (before.verb === 'write') {
+      // The old classifier really did read it as a write (the frozen baseline).
+      expect(hasPositiveWriteCommand(before.message), `old write is not a positive command: ${before.message}`).toBe(
+        false
+      );
+    }
+    // (2) AFTER: the live classifier no longer agrees with the BEFORE verdict.
+    const intent = classifyTurn(before.message);
+    expect(intent.verb, `AFTER verb: ${before.message}`).not.toBe('write');
+    expect(intent.writeKind, `AFTER writeKind: ${before.message}`).toBe('unknown');
+    expect(hasExplicitWriteRequest(before.message), `AFTER explicitWrite: ${before.message}`).toBe(false);
+  });
+
+  it.each(BEFORE_MISSED_WRITES)('a genuine imperative the old vocabulary missed is now a write: $message', (before) => {
+    // BEFORE: not a write (the old stem set did not carry `vista`).
+    expect(before.verb).not.toBe('write');
+    // AFTER: the positive recognizer accepts the explicit imperative.
+    expect(classifyTurn(before.message).verb).toBe('write');
+    expect(hasExplicitWriteRequest(before.message)).toBe(true);
+  });
+
+  it('an intentionally corrected homograph no longer narrows an envelope kind', () => {
+    const message = 'Sýndu mér skrána.';
+    const envelope = deriveWriteEnvelope(message, classifyTurn(message));
+    // BEFORE: kinds = ['create'] and a create was authorised by kind-narrowing.
+    // AFTER: no kind is settled; the turn is `unrestricted` like every other
+    // read turn, so `checkWriteAuthority` is unchanged (2a is recognition only).
+    expect(envelope.kinds.size).toBe(0);
+    expect(envelope.unrestricted).toBe(true);
+    expect(checkWriteAuthority('create_rfi', envelope).allowed).toBe(true);
+  });
+});
+
+describe('non-vacuity — frozen fix vs corrected defect', () => {
+  it('the homograph no longer classifies as a write/create (AFTER Commit 2a)', () => {
     const intent = classifyTurn('Sýndu mér skrána.');
-    expect(intent.verb).toBe('write');
-    expect(intent.writeKind).toBe('create');
+    expect(intent.verb).toBe('read');
+    expect(intent.writeKind).toBe('unknown');
 
     const env = deriveWriteEnvelope('Sýndu mér skrána.', intent);
-    // No register named → the envelope WIDENS, so a create is authorised.
     expect(env.unrestricted).toBe(true);
+    // Enforcement is unchanged: a read turn is unrestricted, exactly as before.
     expect(checkWriteAuthority('create_rfi', env).allowed).toBe(true);
   });
 
-  it('the homograph would fail if the state fix had been generalised to it', () => {
-    // "skrána" is a noun here, not a copula-governed participle, so the state
-    // exclusion correctly does NOT fire — recording WHY the defect remains.
-    const occ = findWriteOccurrences('Sýndu mér skrána.', [
-      new RegExp(`(?<!\\p{L})(?:${ICELANDIC_WRITE_STEMS})\\p{L}*`, 'iu'),
-    ]);
+  it('the state exclusion alone did NOT fix the homograph — the positive grammar did', () => {
+    // "skrána" is a noun, not a copula-governed participle, so the state
+    // exclusion correctly does NOT fire — recording why the defect survived the
+    // participle fix and needed the bounded accepted-form recognizer.
+    const occ = findWriteOccurrences('Sýndu mér skrána.', [OLD_STEM_MATCHER]);
     expect(occ.length).toBeGreaterThan(0);
     expect(occ.some((o) => o.stateDescription)).toBe(false);
     expect(occ.some((o) => o.negated)).toBe(false);
+    // The positive grammar rejects the very token the state exclusion kept.
+    expect(hasPositiveWriteCommand('Sýndu mér skrána.')).toBe(false);
   });
 
   it('the frozen STATE-PARTICIPLE fix is still correct', () => {
