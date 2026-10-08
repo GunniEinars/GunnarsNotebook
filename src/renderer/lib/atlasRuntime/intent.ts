@@ -26,6 +26,7 @@
  */
 
 import { ownWords } from './quotedSpans';
+import { ICELANDIC_WRITE_STEMS, clauseSuffix, findWriteOccurrences } from './writeLanguage';
 
 /** Canonical register ids. These are OURS — tool group keys map onto them. */
 export type RegisterId =
@@ -411,7 +412,9 @@ const WRITE_PATTERNS: RegExp[] = [
   // Icelandic imperatives and their infinitives.
   /\b(?:búðu|búa)\s+til/iu,
   // Again no `\\b` — every one of these begins or ends on a non-ASCII letter.
-  /(?<!\p{L})(?:stofn|skrá|bætt|bæta|breytt|breyta|uppfær|loka|eyð|sett|setja|fær|merk|úthlut|tengd|tengja|hækk|lækk|hak|bóka)\p{L}*/iu,
+  // The stem atoms live in `writeLanguage.ts` (the ONE shared Icelandic write
+  // vocabulary); this policy layer owns the framing and the suffix.
+  new RegExp(`(?<!\\p{L})(?:${ICELANDIC_WRITE_STEMS})\\p{L}*`, 'iu'),
   // "Minntu mig á …" asks Atlas to CREATE a reminder. Matched as whole words
   // rather than a `minn` stem, because `minn`/`mín`/`mitt` is also the
   // possessive — a stem here would make "verkefnið mitt" a write request.
@@ -668,127 +671,22 @@ const WRITE_VERB_RE = new RegExp(
   'giu'
 );
 
-/** A negation that can govern a verb to its RIGHT. */
-const NEGATION_BEFORE = /\b(?:do\s+not|don'?t|does\s+not|doesn'?t|never|without|avoid|not|no)\b|(?<!\p{L})(?:ekki|aldrei|hvorki)(?!\p{L})|(?<!\p{L})án(?:\s+þess\s+að)?(?!\p{L})/giu;
-/** A word between a negation and a verb that makes it a REQUEST ("don't forget to"). */
-const NEGATION_CANCEL = /\b(?:forget|fail|neglect|hesitate|miss|gleym)\p{L}*/iu;
-/** Clause/sentence resets. A negation never governs across one of these. */
-const CLAUSE_RESET = /[.;!?,\n—–]+|(?<!\p{L})(?:og|en|síðan|svo|and|but|then)(?!\p{L})/giu;
-/** "no changes/updates…" immediately after a verb negates it ("make no changes"). */
-const NO_CHANGE_OBJECT =
-  /^\s*(?:\p{L}+\s+){0,2}?no\s+(?:further\s+|more\s+|new\s+|any\s+)?(?:changes?|updates?|edits?|writes?|modifications?|actions?|tasks?|risks?|rfis?|rfi'?s?|notes?|events?|deliverables?|submittals?|transmittals?|change\s*orders?|contacts?|projects?)\b/iu;
-
-/** A negation that TRAILS the verb it governs: "birtu þetta ekki", "breyttu engu". */
-const TRAILING_NEGATION =
-  /^\s*(?:\p{L}+\s+){0,2}?(?:ekki(?!\p{L})|not\b|(?<!\p{L})(?:ekkert|engu|engum|engar|engin|neinu|neitt|nokkru)(?!\p{L}))/iu;
-
-/** The text of the CURRENT clause immediately before `start`, after the last reset. */
-function clausePrefix(text: string, start: number): string {
-  const raw = text.slice(Math.max(0, start - 48), start);
-  let last = -1;
-  CLAUSE_RESET.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = CLAUSE_RESET.exec(raw)) !== null) last = m.index + m[0].length;
-  return last >= 0 ? raw.slice(last) : raw;
-}
-
-/** The text of the CURRENT clause immediately after `end`, before the next reset. */
-function clauseSuffix(text: string, end: number): string {
-  const raw = text.slice(end, end + 32);
-  CLAUSE_RESET.lastIndex = 0;
-  const m = CLAUSE_RESET.exec(raw);
-  return m ? raw.slice(0, m.index) : raw;
-}
+// The negation window, the clause context and the state-description evidence
+// that used to live here are now the ONE shared implementation in
+// `writeLanguage.ts` (`findWriteOccurrences` carries them per occurrence). This
+// file keeps only the POLICY verdicts that read that evidence.
 
 /**
- * Is the write verb at `[start, end)` governed by a local negation?
+ * Every positive (non-negated, non-state) occurrence of the pattern in `text`.
  *
- * The window is deliberately small AND clause-scoped, so a prohibition in one
- * clause cannot silently negate a genuine request in the next: "Uppfærðu
- * áætlunina en ekki breyta verkþáttum" keeps `Uppfærðu` positive, "Do not
- * publish the notes. Publish the report." keeps the second `publish`, and
- * "Don't change the plan, update the risk" keeps `update`.
+ * Discovery and the neutral context evidence (negation, state-description,
+ * clause, morphology) live in the ONE shared implementation,
+ * `writeLanguage.findWriteOccurrences`. This keeps only the POLICY verdict: a
+ * match counts only when no negation governs it and it is not a
+ * copula-governed state description.
  */
-function writeVerbIsNegated(text: string, start: number, end: number): boolean {
-  const before = clausePrefix(text, start);
-  let lastNegEnd = -1;
-  NEGATION_BEFORE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = NEGATION_BEFORE.exec(before)) !== null) lastNegEnd = m.index + m[0].length;
-  if (lastNegEnd >= 0) {
-    const gap = before.slice(lastNegEnd);
-    const words = gap.trim().split(/\s+/).filter(Boolean);
-    if (words.length <= 4 && !NEGATION_CANCEL.test(gap)) return true;
-  }
-  const after = clauseSuffix(text, end);
-  if (TRAILING_NEGATION.test(after)) return true;
-  if (NO_CHANGE_OBJECT.test(after)) return true;
-  return false;
-}
-
-/**
- * Forms of `vera` and the perfect auxiliary `hafa` that GOVERN a following past
- * participle: "er skráður", "var uppfært", "hefur verið skráð", "eru merkt".
- *
- * The write vocabulary is deliberately stem-based (`skrá` must match `skráðu`,
- * `uppfær` must match `uppfærðu`), and a bare stem also matches the past
- * participle it shares its letters with. A participle under a copula is a STATE
- * DESCRIPTION, not a request — "Hver er skráður á verkþáttinn?" classified as
- * `write`/`create` and `checkTurnClaim` answered a truthful read with
- * `unattempted`. The morphology is the discriminator, exactly as
- * `actionExtraction.ts` already encodes for the same participle family ("a stem
- * followed by ð is a description, not an action").
- *
- * Deliberately only the FINITE copulas and the perfect auxiliary: `vera`,
- * `verða`/`verður` (obligation, "þú verður að skrá") and `búið` ("Búið til …")
- * can precede a genuine imperative, so they are NOT included.
- */
-const STATE_AUXILIARY_BEFORE =
-  /(?<!\p{L})(?:er|eru|var|voru|hef|hefur|höfum|hafið|hafa|hafði|hafðir|höfðu)(?!\p{L})(?:\s+\p{L}+){0,2}\s+$/iu;
-
-/**
- * A past-participle / adjectival shape: the stem's dental ending (`-að`, `-uð`,
- * `-ð`, `-t`, `-d`, `-tt`, `-dd`) plus an optional weak inflection. The
- * `-a`/`-ið` inflections are deliberately absent — `eyða` (infinitive) ends in
- * the same `-ða` as a feminine participle would, and `-ið` is the plural
- * imperative ("skráið"), so including either would start excluding real
- * requests.
- */
-const PARTICIPLE_SHAPE = /(?:að|uð|ð|t|d|tt|dd)(?:ur|ir|ar|um|s)?$/u;
-
-/**
- * Is the write verb at `[start, end)` a passive/perfect participle under a copula
- * or auxiliary — a state DESCRIPTION rather than a request?
- *
- * Three conditions, together, keep this from weakening a real write:
- *   • the token must be a PARTICIPLE, not an infinitive or finite form — so
- *     "Er hægt að skrá Jón?" (infinitive, a request) stays a write;
- *   • it must not end in `u`, the imperative marker (`skráðu`, `bættu`,
- *     `merktu`, `settu`, `tengdu`, `uppfærðu`) — so every imperative is kept;
- *   • a copula/auxiliary must actually govern it — so an attributive "Nýtt
- *     verkefni …" is still the create signal the existing tests require.
- */
-function writeVerbIsStateDescription(text: string, start: number, end: number): boolean {
-  const token = text.slice(start, end);
-  if (/u$/u.test(token)) return false; // imperative marker
-  if (!PARTICIPLE_SHAPE.test(token)) return false; // infinitive / finite / noun
-  return STATE_AUXILIARY_BEFORE.test(clausePrefix(text, start));
-}
-
-/** Every positive (non-negated, non-state) occurrence of the pattern in `text`. */
 function anyPositiveMatch(patterns: RegExp[], text: string): boolean {
-  for (const p of patterns) {
-    const re = new RegExp(p.source, p.flags.includes('g') ? p.flags : `${p.flags}g`);
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(text)) !== null) {
-      const end = m.index + m[0].length;
-      if (!writeVerbIsNegated(text, m.index, end) && !writeVerbIsStateDescription(text, m.index, end)) {
-        return true;
-      }
-      if (m[0].length === 0) re.lastIndex += 1; // never loop on an empty match
-    }
-  }
-  return false;
+  return findWriteOccurrences(text, patterns).some((o) => !o.negated && !o.stateDescription);
 }
 
 /**
@@ -802,16 +700,14 @@ function anyPositiveMatch(patterns: RegExp[], text: string): boolean {
  */
 export function hasWriteActionLanguage(message: string): boolean {
   const text = String(message ?? '');
-  WRITE_VERB_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = WRITE_VERB_RE.exec(text)) !== null) {
-    if (writeVerbIsNegated(text, m.index, m.index + m[0].length)) continue;
+  for (const occurrence of findWriteOccurrences(text, [WRITE_VERB_RE])) {
+    if (occurrence.negated) continue;
     // Many of these words are also ordinary nouns ("an issue", "the update",
     // "a change", "the release"). A determiner immediately before the token
     // means it is the noun, not a request — so "Don't close RFI-031; there is
     // an issue." stays a no-write turn instead of being read as a positive write
     // because of the noun.
-    const pre = text.slice(Math.max(0, m.index - 10), m.index);
+    const pre = text.slice(Math.max(0, occurrence.start - 10), occurrence.start);
     if (/(?:^|[\s(])(?:a|an|the|this|that|these|those|any|each|every|its|our|their|his|her)\s+$/i.test(pre)) continue;
     return true;
   }
@@ -821,12 +717,7 @@ export function hasWriteActionLanguage(message: string): boolean {
 /** Does the message carry a write verb that a negation DOES govern? */
 function hasNegatedWriteAction(message: string): boolean {
   const text = String(message ?? '');
-  WRITE_VERB_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = WRITE_VERB_RE.exec(text)) !== null) {
-    if (writeVerbIsNegated(text, m.index, m.index + m[0].length)) return true;
-  }
-  return false;
+  return findWriteOccurrences(text, [WRITE_VERB_RE]).some((o) => o.negated);
 }
 
 // ── Persistence prohibitions — "create it, but don't save it" ────────────────
@@ -848,8 +739,9 @@ function hasNegatedWriteAction(message: string): boolean {
 // `prohibitedRegisters` instead.
 //
 // Deliberately NOT a second parser: it reuses the classifier's own negation
-// window (`writeVerbIsNegated`) and register vocabulary (`REGISTERS`), so it
-// cannot drift from `isNoWriteRequest`'s other prohibitions.
+// evidence (`writeLanguage.findWriteOccurrences`) and register vocabulary
+// (`REGISTERS`), so it cannot drift from `isNoWriteRequest`'s other
+// prohibitions.
 
 const PERSISTENCE_VERB_RE = new RegExp(
   `\\b(?:save|saves|saving|saved|persist|persists|persisting|persisted|store|stores|storing|stored|commit|commits|committing|committed|finali[sz]e|finali[sz]es|finali[sz]ing|finali[sz]ed)\\b|(?<!\\p{L})(?:vista|vistaðu|vistar|vistið|geyma|geymdu|geymir|geymið|festa|festu|festið)(?!\\p{L})`,
@@ -891,11 +783,9 @@ function registersNamedIn(phrase: string): Set<RegisterId> {
  */
 export function scanPersistenceProhibitions(text: string): PersistenceProhibition {
   const out: PersistenceProhibition = { sameObject: false, registers: new Set<RegisterId>() };
-  PERSISTENCE_VERB_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = PERSISTENCE_VERB_RE.exec(text)) !== null) {
-    if (!writeVerbIsNegated(text, m.index, m.index + m[0].length)) continue;
-    const after = clauseSuffix(text, m.index + m[0].length).trim();
+  for (const occurrence of findWriteOccurrences(text, [PERSISTENCE_VERB_RE])) {
+    if (!occurrence.negated) continue;
+    const after = clauseSuffix(text, occurrence.end).trim();
     const first = after.split(/\s+/).filter(Boolean)[0] ?? '';
     if (!first || SAME_OBJECT_PRONOUN.test(first) || GENERIC_RECORD_NOUN.test(after)) {
       out.sameObject = true;

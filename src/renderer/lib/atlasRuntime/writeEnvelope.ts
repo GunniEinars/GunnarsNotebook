@@ -45,6 +45,7 @@ import {
   type TurnIntent,
 } from './intent';
 import { ownWords } from './quotedSpans';
+import { ICELANDIC_ENVELOPE_WRITE_STEMS, findWriteOccurrences } from './writeLanguage';
 
 export type EnvelopeWriteKind = 'create' | 'update' | 'delete';
 
@@ -364,20 +365,24 @@ export function inheritEnvelope(previous: WriteAuthorityEnvelope): WriteAuthorit
 }
 
 /**
- * Local copy of the verb test from `intent.ts` — deliberately NOT imported,
- * because `hasExplicitWriteRequest` there is the review-turn permission and
- * imports of it here would invite the two questions to be conflated. This one
- * only asks "is there any language to narrow FROM".
+ * The envelope's OWN write-signal patterns. A local policy decision, not the
+ * classifier's: `hasExplicitWriteRequest` in `intent.ts` is the review-turn
+ * permission and importing it here would invite the two questions to be
+ * conflated. This one only asks "is there any language to narrow FROM".
+ *
+ * The Icelandic stem atoms come from the ONE shared vocabulary in
+ * `writeLanguage.ts` — the envelope's historical set, which carries
+ * `búðu`/`búa`/`minntu`/`sendu` in addition to the classifier's. Discovery is
+ * `findWriteOccurrences`, and its context evidence is deliberately IGNORED
+ * here: this signal has always been RAW-text, state-blind and negation-blind.
  */
+const ENVELOPE_WRITE_PATTERNS: readonly RegExp[] = [
+  /\b(?:create|add|make|new|update|change|set|edit|close|delete|remove|assign|move|mark|log|record|schedule|reschedule|bump|tick|approve|reject)\b/i,
+  new RegExp(`(?<!\\p{L})(?:${ICELANDIC_ENVELOPE_WRITE_STEMS})\\p{L}*`, 'iu'),
+];
+
 function hasWriteVerbLanguage(message: string): boolean {
-  return (
-    /\b(?:create|add|make|new|update|change|set|edit|close|delete|remove|assign|move|mark|log|record|schedule|reschedule|bump|tick|approve|reject)\b/i.test(
-      message
-    ) ||
-    /(?<!\p{L})(?:búðu|búa|stofn|skrá|bætt|bæta|breytt|breyta|uppfær|loka|eyð|sett|setja|fær|merk|úthlut|tengd|tengja|hækk|lækk|hak|bóka|minntu|sendu)\p{L}*/iu.test(
-      message
-    )
-  );
+  return findWriteOccurrences(message, ENVELOPE_WRITE_PATTERNS).length > 0;
 }
 
 /** Which of the three primary kinds this tool performs, when it names one. */
