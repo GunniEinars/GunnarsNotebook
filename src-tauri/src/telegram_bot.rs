@@ -887,6 +887,104 @@ async fn handle_photo_note(
     }
 }
 
+// ── Catch-Up result presentation (v3.79.23 checkpoint 2b-3A-sibling) ──────────
+//
+// PRESENTATION ONLY for the Telegram Catch-Up reply. `handle_photo_analysis`
+// (the image path) and `handle_catchup_text` used to choose the headline from
+// `items_created.len()` ALONE, so:
+//   * a REFUSED write (success=false, 0 created) was shown with a ✅ and the
+//     false sentence "No actionable items were found" — the user was told there
+//     was nothing actionable when their requested write had been DECLINED;
+//   * a PARTIAL result (success=false, some created) was shown as unqualified
+//     success;
+//   * a completed READ/UPDATE (success=true, 0 created) claimed its content was
+//     not actionable.
+// The outcome is now derived from the trusted `AnalyzeResponse.success` AND
+// `items_created` together. This module makes no tool call, contacts no provider
+// and mutates no state: it only formats the API's own answer.
+
+/// The display outcome of one Catch-Up `AnalyzeResponse`, derived ONLY from the
+/// trusted top-level `success` and `items_created` fields — never prose, never
+/// the model's own words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CatchupResultOutcome {
+    /// success=true, items_created>0 — records were verified created.
+    Created { count: usize },
+    /// success=true, items_created=0 — a completed read/update/delete or a
+    /// genuine no-action result. Never a failure.
+    CompletedWithoutCreate,
+    /// success=false, items_created=0 — a refusal or failure; nothing created.
+    Failed,
+    /// success=false, items_created>0 — PARTIAL: verified creates plus a
+    /// refusal/failure.
+    Partial { count: usize },
+    /// `success` absent or not a boolean — unverifiable. Never a success.
+    Unverifiable { count: usize },
+}
+
+/// Classify the trusted result fields. Pure; shared by both handlers.
+fn classify_catchup_result(success: Option<bool>, items_created: usize) -> CatchupResultOutcome {
+    match success {
+        Some(true) if items_created > 0 => CatchupResultOutcome::Created { count: items_created },
+        Some(true) => CatchupResultOutcome::CompletedWithoutCreate,
+        Some(false) if items_created > 0 => CatchupResultOutcome::Partial { count: items_created },
+        Some(false) => CatchupResultOutcome::Failed,
+        None => CatchupResultOutcome::Unverifiable { count: items_created },
+    }
+}
+
+/// Build the user-facing Telegram reply for a Catch-Up analysis result.
+///
+/// ONE formatter for both the image and the text handler, so the two cannot
+/// drift. It preserves the API's own `summary` verbatim and adds ONLY an
+/// outcome-accurate headline and an evidence-backed created count. It NEVER
+/// claims a create when `items_created` is empty, never reports an unqualified
+/// success when `success` is false, and never asserts "no actionable items"
+/// merely because a write was refused.
+fn format_catchup_result_message(
+    success: Option<bool>,
+    summary: &str,
+    items_created: usize,
+) -> String {
+    let summary = if summary.trim().is_empty() {
+        "Analysis complete."
+    } else {
+        summary
+    };
+    match classify_catchup_result(success, items_created) {
+        CatchupResultOutcome::Created { count } => {
+            format!(
+                "✅ {}\n\n📊 {} item(s) added to your notebook.",
+                summary, count
+            )
+        }
+        CatchupResultOutcome::CompletedWithoutCreate => {
+            format!("✅ {}\n\nNo new items were added to your notebook.", summary)
+        }
+        CatchupResultOutcome::Failed => {
+            format!("⚠️ {}\n\nNo new items were added to your notebook.", summary)
+        }
+        CatchupResultOutcome::Partial { count } => {
+            format!(
+                "⚠️ {}\n\n📊 {} item(s) added to your notebook, but some actions were not applied.",
+                summary, count
+            )
+        }
+        CatchupResultOutcome::Unverifiable { count: 0 } => {
+            format!(
+                "⚠️ {}\n\nI could not confirm whether anything was added to your notebook.",
+                summary
+            )
+        }
+        CatchupResultOutcome::Unverifiable { count } => {
+            format!(
+                "⚠️ {}\n\n📊 {} item(s) were reported as added, but the result could not be fully verified.",
+                summary, count
+            )
+        }
+    }
+}
+
 /// Handle photo analysis requests via Catch-Up analysis endpoint
 async fn handle_photo_analysis(
     client: &reqwest::Client,
@@ -995,18 +1093,11 @@ async fn handle_photo_analysis(
         items_created
     );
 
-    // Send result to user
-    let reply = if items_created > 0 {
-        format!(
-            "✅ {}\n\n📊 {} item(s) added to your notebook.",
-            summary, items_created
-        )
-    } else {
-        format!(
-            "✅ {}\n\nNo actionable items were found in this image.",
-            summary
-        )
-    };
+    // Send result to user. The outcome is decided from `success` AND
+    // `items_created` together, so a refusal is never shown as success and a
+    // read is never claimed to have created anything.
+    let success = analysis_result["success"].as_bool();
+    let reply = format_catchup_result_message(success, summary, items_created);
 
     send_message(client, token, chat_id, &reply).await;
 }
@@ -1091,18 +1182,11 @@ async fn handle_catchup_text(client: &reqwest::Client, token: &str, chat_id: i64
         items_created
     );
 
-    // Send result to user
-    let reply = if items_created > 0 {
-        format!(
-            "✅ {}\n\n📊 {} item(s) added to your notebook.",
-            summary, items_created
-        )
-    } else {
-        format!(
-            "✅ {}\n\nNo actionable items were found in the text.",
-            summary
-        )
-    };
+    // Send result to user. Same shared formatter as the image handler, so the
+    // two paths cannot drift: the outcome is decided from `success` AND
+    // `items_created` together.
+    let success = analysis_result["success"].as_bool();
+    let reply = format_catchup_result_message(success, summary, items_created);
 
     send_message(client, token, chat_id, &reply).await;
 }
@@ -2444,4 +2528,291 @@ fn sanitize_filename(original: &str, ext: &str) -> String {
     };
 
     format!("{}.{}", safe_stem, ext)
+}
+
+#[cfg(test)]
+mod catchup_outcome_tests {
+    //! v3.79.23 checkpoint 2b-3A-sibling — Telegram Catch-Up OUTCOME HONESTY.
+    //!
+    //! `handle_photo_analysis` (the image path) and `handle_catchup_text` used to
+    //! select their reply from `items_created.len()` ALONE, so a refused write was
+    //! shown with a ✅ and "No actionable items were found", a partial result was
+    //! shown as unqualified success, and a completed read claimed its content was
+    //! not actionable. These tests drive the REAL shared formatter both handlers
+    //! call, so the message contract is proven against production code — not a
+    //! test-only duplicate.
+    use super::{classify_catchup_result, format_catchup_result_message, CatchupResultOutcome};
+
+    const REFUSED_SUMMARY: &str = "No items were created — 1 action not applied";
+    const PARTIAL_SUMMARY: &str = "Created 1 task; 1 action not applied";
+
+    // ── 1. Successful create: exact, evidence-backed count. ──────────────────
+    #[test]
+    fn successful_create_reports_the_exact_created_count() {
+        let msg = format_catchup_result_message(Some(true), "Created 1 task", 1);
+        assert!(msg.contains('✅'), "success presentation: {msg}");
+        assert!(msg.contains("Created 1 task"), "summary preserved: {msg}");
+        assert!(msg.contains("1 item(s) added to your notebook"), "{msg}");
+        assert!(!msg.contains("No new items"), "{msg}");
+    }
+
+    #[test]
+    fn a_multi_create_reports_the_exact_count() {
+        let msg = format_catchup_result_message(Some(true), "Created 3 tasks", 3);
+        assert!(msg.contains("3 item(s) added to your notebook"), "{msg}");
+    }
+
+    // ── 2. Refused create: warning, never "nothing actionable". ──────────────
+    #[test]
+    fn refused_create_is_a_warning_that_never_claims_nothing_was_actionable() {
+        let msg = format_catchup_result_message(Some(false), REFUSED_SUMMARY, 0);
+        assert!(msg.contains('⚠'), "warning presentation: {msg}");
+        assert!(!msg.contains('✅'), "no success symbol on a refusal: {msg}");
+        assert!(msg.contains(REFUSED_SUMMARY), "truthful summary preserved: {msg}");
+        assert!(msg.contains("No new items were added"), "{msg}");
+        // The original defect's exact false sentence must be gone.
+        assert!(
+            !msg.contains("No actionable items"),
+            "must not claim nothing was actionable after a refusal: {msg}"
+        );
+        // And no creation may be claimed when nothing was created.
+        assert!(
+            !msg.contains("item(s) added to your notebook"),
+            "no created claim: {msg}"
+        );
+    }
+
+    // ── 3. Refused update: warning, refusal stays visible. ───────────────────
+    #[test]
+    fn refused_update_is_a_warning_and_keeps_the_refusal_visible() {
+        let msg = format_catchup_result_message(Some(false), REFUSED_SUMMARY, 0);
+        assert!(msg.contains('⚠'), "{msg}");
+        assert!(!msg.contains('✅'), "{msg}");
+        assert!(msg.contains("not applied"), "refusal remains visible: {msg}");
+    }
+
+    // ── 4. Successful read: no creation claim, no false no-action. ───────────
+    #[test]
+    fn successful_read_claims_no_creation_and_no_false_no_action() {
+        let msg = format_catchup_result_message(Some(true), "2 tasks", 0);
+        assert!(msg.contains('✅'), "{msg}");
+        assert!(msg.contains("2 tasks"), "summary preserved: {msg}");
+        assert!(msg.contains("No new items were added to your notebook"), "{msg}");
+        assert!(
+            !msg.contains("item(s) added to your notebook"),
+            "no create claim: {msg}"
+        );
+        assert!(
+            !msg.contains("No actionable items"),
+            "no false no-action claim: {msg}"
+        );
+        assert!(!msg.contains('⚠'), "{msg}");
+    }
+
+    // ── 5. Successful update: the update summary is preserved. ───────────────
+    #[test]
+    fn successful_update_preserves_the_update_summary() {
+        let summary = "No items created; 1 update applied";
+        let msg = format_catchup_result_message(Some(true), summary, 0);
+        assert!(msg.contains(summary), "update summary preserved: {msg}");
+        assert!(msg.contains("No new items were added"), "{msg}");
+        assert!(!msg.contains("Created "), "an update is never a creation: {msg}");
+    }
+
+    // ── 6. Genuine no-action result: truthful summary preserved. ─────────────
+    #[test]
+    fn genuine_no_action_keeps_the_truthful_summary() {
+        let summary = "No actionable items found in the content.";
+        let msg = format_catchup_result_message(Some(true), summary, 0);
+        assert!(msg.contains(summary), "no-action summary preserved: {msg}");
+        assert!(msg.contains("No new items were added"), "{msg}");
+        assert!(!msg.contains('⚠'), "{msg}");
+    }
+
+    // ── 7. Partial: verified create + refused update. ────────────────────────
+    #[test]
+    fn partial_create_is_a_warning_with_the_exact_created_count() {
+        let msg = format_catchup_result_message(Some(false), PARTIAL_SUMMARY, 1);
+        assert!(msg.contains('⚠'), "partial is not unqualified success: {msg}");
+        assert!(!msg.contains('✅'), "no success symbol on a partial result: {msg}");
+        assert!(
+            msg.contains("1 item(s) added to your notebook"),
+            "exact created count: {msg}"
+        );
+        assert!(msg.contains(PARTIAL_SUMMARY), "failed actions preserved: {msg}");
+        assert!(msg.contains("not applied"), "{msg}");
+    }
+
+    // ── 8. Mixed read + refused write: never presented as success. ───────────
+    #[test]
+    fn mixed_read_and_refused_write_is_not_presented_as_success() {
+        let msg = format_catchup_result_message(Some(false), REFUSED_SUMMARY, 0);
+        assert!(!msg.contains('✅'), "no success presentation: {msg}");
+        assert!(msg.contains('⚠'), "{msg}");
+    }
+
+    // ── 9. Malformed / missing success: conservative, never a create. ────────
+    #[test]
+    fn missing_success_fails_conservatively_and_fabricates_nothing() {
+        let msg = format_catchup_result_message(None, "Analysis complete.", 0);
+        assert!(msg.contains('⚠'), "{msg}");
+        assert!(!msg.contains('✅'), "never defaults to success: {msg}");
+        assert!(msg.contains("could not confirm"), "{msg}");
+        assert!(
+            !msg.contains("item(s) added to your notebook"),
+            "never fabricates a create: {msg}"
+        );
+    }
+
+    #[test]
+    fn malformed_success_with_a_reported_count_is_not_full_success() {
+        let msg = format_catchup_result_message(None, "Created 2 tasks", 2);
+        assert!(!msg.contains('✅'), "not full success: {msg}");
+        assert!(msg.contains("could not be fully verified"), "{msg}");
+        assert!(
+            msg.contains("2 item(s)"),
+            "the reported count is not hidden: {msg}"
+        );
+    }
+
+    // ── Classification contract: `success` AND `items_created` together. ─────
+    #[test]
+    fn classification_uses_success_and_count_together() {
+        assert_eq!(
+            classify_catchup_result(Some(true), 2),
+            CatchupResultOutcome::Created { count: 2 }
+        );
+        assert_eq!(
+            classify_catchup_result(Some(true), 0),
+            CatchupResultOutcome::CompletedWithoutCreate
+        );
+        assert_eq!(
+            classify_catchup_result(Some(false), 0),
+            CatchupResultOutcome::Failed
+        );
+        assert_eq!(
+            classify_catchup_result(Some(false), 2),
+            CatchupResultOutcome::Partial { count: 2 }
+        );
+        assert_eq!(
+            classify_catchup_result(None, 0),
+            CatchupResultOutcome::Unverifiable { count: 0 }
+        );
+        assert_eq!(
+            classify_catchup_result(None, 2),
+            CatchupResultOutcome::Unverifiable { count: 2 }
+        );
+    }
+
+    // ── 10. Both handlers use ONE shared formatter. ──────────────────────────
+    #[test]
+    fn image_and_text_handlers_share_one_formatter() {
+        let source = include_str!("telegram_bot.rs");
+        let image_start = source
+            .find("async fn handle_photo_analysis")
+            .expect("image handler");
+        let text_start = source
+            .find("async fn handle_catchup_text")
+            .expect("text handler");
+        assert!(image_start < text_start, "image handler precedes the text handler");
+        let image_body = &source[image_start..text_start];
+        let after_text = source[text_start + 1..]
+            .find("async fn ")
+            .map(|i| text_start + 1 + i)
+            .unwrap_or(source.len());
+        let text_body = &source[text_start..after_text];
+
+        for (label, body) in [("image", image_body), ("text", text_body)] {
+            assert!(
+                body.contains("format_catchup_result_message("),
+                "{label} handler must call the shared formatter"
+            );
+            // Neither handler may build its own outcome message from the count.
+            assert!(
+                !body.contains("item(s) added to your notebook"),
+                "{label} handler must not build the message itself"
+            );
+        }
+
+        // The one formatter is defined exactly once. The needle is built by
+        // concatenation so this test's own source cannot satisfy it.
+        let def_needle = concat!("fn format_catchup_result", "_message(");
+        assert_eq!(
+            source.matches(def_needle).count(),
+            1,
+            "one shared formatter definition"
+        );
+
+        // The two false old branch sentences are gone, again built by
+        // concatenation so this test does not contain the literal it forbids.
+        let old_image = concat!("No actionable items were found in this ", "image");
+        let old_text = concat!("No actionable items were found in the ", "text");
+        assert!(!source.contains(old_image), "the false image no-action branch survived");
+        assert!(!source.contains(old_text), "the false text no-action branch survived");
+    }
+
+    // ── 11. Presentation only: no dispatch, no provider, no mutation. ────────
+    #[test]
+    fn the_formatter_is_presentation_only() {
+        let source = include_str!("telegram_bot.rs");
+        let def_start = source
+            .find(concat!("fn format_catchup_result", "_message("))
+            .expect("formatter defined");
+        let image_start = source
+            .find("async fn handle_photo_analysis")
+            .expect("image handler");
+        let formatter_region = &source[def_start..image_start];
+        for forbidden in [
+            "send_message(",
+            "execute_via_renderer",
+            "reqwest",
+            "tauri",
+            concat!("execute_crud", "_action("),
+        ] {
+            assert!(
+                !formatter_region.contains(forbidden),
+                "the formatter must not contain `{forbidden}`"
+            );
+        }
+    }
+
+    // ── 12. A non-success outcome is never presented with a success symbol. ──
+    #[test]
+    fn a_non_success_outcome_is_never_presented_with_a_success_symbol() {
+        // Exhaustive over the two "not a success" success values and the count
+        // range that matters. This is the presentation half of "a refused write
+        // remains refused": the refusal must never reach the user as a ✅.
+        for count in 0..=3 {
+            for (label, success) in [("false", Some(false)), ("missing", None)] {
+                let msg = format_catchup_result_message(success, "summary", count);
+                assert!(
+                    !msg.contains('✅'),
+                    "{label}/count={count} must not show ✅: {msg}"
+                );
+                assert!(
+                    msg.contains('⚠'),
+                    "{label}/count={count} must present a warning: {msg}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_telegram_catchup_path_gains_no_write_authority() {
+        // The presentation change mints and forwards NO authority. `source:
+        // "catchup"` is informational, and nothing in this file may carry a
+        // grant that could promote a Telegram model-origin write.
+        let source = include_str!("telegram_bot.rs");
+        for forbidden in [
+            concat!("mutation", "Authority"),
+            concat!("createChatMutation", "Authority"),
+            concat!("write", "Envelope"),
+            concat!("grantWrite", "Authority"),
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "telegram_bot.rs must not carry write authority (`{forbidden}`)"
+            );
+        }
+    }
 }

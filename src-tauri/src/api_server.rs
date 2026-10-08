@@ -1168,19 +1168,20 @@ async fn handle_catchup_analysis(
         }
     };
 
-    // Parse and execute action blocks
+    // Parse and execute action blocks through the ONE trusted executor, then
+    // account for each result HONESTLY.
+    //
+    // v3.79.23 checkpoint 2b-3A-sibling — OUTCOME ACCOUNTING. This handler used
+    // to push EVERY completed (non-`notApplied`) result into `items_created`, so
+    // a READ, an UPDATE, a DELETE or a LINK was narrated to Telegram as
+    // "item(s) added to your notebook". A verified applied action is NOT
+    // necessarily a CREATED record: only the `create_*` family mints new rows.
+    // `execute_catchup_actions` (below) splits created / updated / deleted /
+    // other / read / refused exactly as the background-job path does, and never
+    // invents a created-row count.
     let action_blocks = crate::commands::parse_action_blocks_rust(&raw_response);
-    let mut items_created: Vec<serde_json::Value> = vec![];
-    let mut errors: Vec<String> = vec![];
 
-    for block in &action_blocks {
-        let tool_name = block
-            .get("tool")
-            .or(block.get("name"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let args = block.get("args").cloned().unwrap_or(serde_json::json!({}));
-
+    let outcome = execute_catchup_actions(&action_blocks, |tool, args| {
         // Catch-Up writes go through the one executor too. This endpoint
         // creates tasks and events from a wall of pasted text, which is
         // precisely where a fabricated id or a silent no-op does most damage.
@@ -1195,7 +1196,8 @@ async fn handle_catchup_analysis(
         // fill in the CALLER's own explicit `project_id` (never a fabricated
         // one — there is none any more), and only when the block references
         // no project of its own by either id or name, so a named reference
-        // always reaches `resolveTargetProject` untouched.
+        // always reaches `resolveTargetProject` untouched. Preserved verbatim
+        // from the pre-accounting implementation.
         let mut args = args;
         if !args_reference_a_project(&args) {
             if let Some(pid) = project_id.as_ref() {
@@ -1204,76 +1206,16 @@ async fn handle_catchup_analysis(
                 }
             }
         }
-        match crate::renderer_bridge::execute_via_renderer(tool_name, args, "catchup").await {
-            Ok(item) => {
-                let refused = item
-                    .get("metadata")
-                    .and_then(|m| m.get("notApplied"))
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                if refused {
-                    let reason = item
-                        .get("content")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("Nothing was changed.")
-                        .to_string();
-                    errors.push(format!("{}: {}", tool_name, reason));
-                } else {
-                    // Shape the result so the summary below can still count by
-                    // entity. The renderer returns a ToolResult {content,
-                    // metadata}, which has no `type` — pushing it raw would make
-                    // task_count/event_count/note_count all zero and report
-                    // "no items" after creating them. Derive the type from the
-                    // tool name, which is the thing that actually knows.
-                    items_created.push(serde_json::json!({
-                        "type": entity_type_for_tool(tool_name),
-                        "tool": tool_name,
-                        "content": item.get("content").cloned().unwrap_or(serde_json::Value::Null),
-                    }));
-                }
-            }
-            Err(e) => {
-                eprintln!("[ApiServer] Action '{}' failed: {}", tool_name, e);
-                errors.push(format!("{}: {}", tool_name, e));
-            }
-        }
-    }
+        Box::pin(async move {
+            crate::renderer_bridge::execute_via_renderer(&tool, args, "catchup").await
+        })
+    })
+    .await;
 
-    // Build summary
-    let task_count = items_created.iter().filter(|i| i["type"] == "task").count();
-    let event_count = items_created
-        .iter()
-        .filter(|i| i["type"] == "event")
-        .count();
-    let note_count = items_created.iter().filter(|i| i["type"] == "note").count();
-
-    let summary = if items_created.is_empty() {
-        "No actionable items found in the content.".to_string()
-    } else {
-        let mut parts: Vec<String> = vec![];
-        if task_count > 0 {
-            parts.push(format!(
-                "{} task{}",
-                task_count,
-                if task_count == 1 { "" } else { "s" }
-            ));
-        }
-        if event_count > 0 {
-            parts.push(format!(
-                "{} event{}",
-                event_count,
-                if event_count == 1 { "" } else { "s" }
-            ));
-        }
-        if note_count > 0 {
-            parts.push(format!(
-                "{} note{}",
-                note_count,
-                if note_count == 1 { "" } else { "s" }
-            ));
-        }
-        format!("Created: {}", parts.join(", "))
-    };
+    // Build the app-authored summary. It NEVER describes an update, a delete, a
+    // link or a read as a creation, and it states refusals rather than hiding
+    // them behind a bare "success".
+    let summary = catchup_outcome_summary(&outcome);
 
     // Strip action blocks and <think> blocks for conversational reply
     let clean_reply = strip_think_blocks(&strip_action_blocks(&raw_response));
@@ -1284,13 +1226,370 @@ async fn handle_catchup_analysis(
     };
 
     let response = AnalyzeResponse {
-        success: errors.is_empty() || !items_created.is_empty(),
+        // Processing SUCCEEDED when nothing was refused or failed. A completed
+        // READ is a success with zero records created; an all-refused or mixed
+        // request is NOT a full success (the summary carries the split).
+        success: outcome.errors.is_empty(),
         summary: full_summary,
-        items_created,
-        errors,
+        items_created: outcome.items_created,
+        errors: outcome.errors,
     };
 
     Ok((StatusCode::OK, Json(response)))
+}
+
+// ── Catch-Up outcome accounting (v3.79.23 checkpoint 2b-3A-sibling) ───────────
+//
+// The sibling of `commands::settings::JobActionOutcome` (checkpoint 2b-3A). That
+// module owns the SAME contract for the background-job path; this mirrors its
+// rules for the API Catch-Up path because the two live in different modules and
+// this checkpoint's approved production scope is `api_server.rs` only —
+// `settings.rs` is deliberately untouched. KEEP THE TWO IN STEP: a verified
+// applied action of ANY kind is ONE executed action, and ONLY a verified creator
+// is a CREATED record.
+
+/// What the Catch-Up request actually achieved, in honest terms.
+///
+/// A verified applied action is NOT necessarily a CREATED record. An applied
+/// `update_*`, `delete_*` or link is one executed action and ZERO items created.
+/// The two are tracked separately so the summary can never describe an update as
+/// a creation.
+#[derive(Debug, Default)]
+struct CatchupActionOutcome {
+    /// Verified NEW records. One descriptor per row the application PROVED it
+    /// created; a batch creator with no proven count contributes NONE (its
+    /// applied ACTION is still counted, but no row quantity is invented).
+    items_created: Vec<serde_json::Value>,
+    /// Every verified applied action, of every kind.
+    actions_applied: usize,
+    /// Applied actions that MODIFIED an existing row.
+    updated: usize,
+    /// Applied actions that REMOVED an existing row.
+    deleted: usize,
+    /// Other verified applied side effects (a link, a reminder, a message).
+    other_applied: usize,
+    /// Applied creators whose created-row count the structured result did not
+    /// state (a batch tool). Counted as an action, never given an invented
+    /// created quantity.
+    creates_unquantified: usize,
+    /// Every refusal/failure, in the boundary's own words.
+    errors: Vec<String>,
+}
+
+/// One injected executor reply. Boxed so the production closure and each test's
+/// closure share a single callable shape without naming `impl Future`.
+type CatchupActionFuture = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<serde_json::Value, String>> + Send>,
+>;
+
+/// How ONE bridge reply should be counted for the Catch-Up report.
+enum CatchupBridgeVerdict {
+    /// The application established that a WRITE persisted.
+    Applied { content: serde_json::Value },
+    /// A read completed. It changed nothing, so it is neither an item created
+    /// nor an error.
+    ReadOnly,
+    /// Refused or failed. Nothing was created.
+    NotApplied { reason: String },
+}
+
+/// Classify ONE bridge reply using ONLY the structured fields the renderer
+/// attaches — never prose. `metadata.outcome.code == "OK"` is the renderer's
+/// precise "a write applied" signal (a read success is `NO_WRITE_REQUEST`), and
+/// `metadata.claimEvidence.applied` corroborates it. A missing or malformed
+/// outcome is deliberately NOT applied: an unverifiable result must never be
+/// counted as created. `metadata.notApplied` wins over any contradictory inline
+/// `claimEvidence.applied = true`.
+fn catchup_bridge_verdict(tool_name: &str, reply: &serde_json::Value) -> CatchupBridgeVerdict {
+    let content = reply
+        .get("content")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let metadata = reply.get("metadata");
+
+    let not_applied = metadata
+        .and_then(|m| m.get("notApplied"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let outcome_code = metadata
+        .and_then(|m| m.get("outcome"))
+        .and_then(|o| o.get("code"))
+        .and_then(|v| v.as_str());
+    let claim_applied = metadata
+        .and_then(|m| m.get("claimEvidence"))
+        .and_then(|c| c.get("applied"))
+        .and_then(|v| v.as_bool());
+
+    if !not_applied && outcome_code == Some("OK") && claim_applied == Some(true) {
+        return CatchupBridgeVerdict::Applied { content };
+    }
+    if !not_applied && outcome_code == Some("NO_WRITE_REQUEST") {
+        return CatchupBridgeVerdict::ReadOnly;
+    }
+
+    let text = content.as_str().unwrap_or("").trim().to_string();
+    let reason = if text.is_empty() {
+        format!("{} did not apply a change", tool_name)
+    } else {
+        text
+    };
+    CatchupBridgeVerdict::NotApplied { reason }
+}
+
+/// What a VERIFIED applied action actually did, read from the tool NAME alone.
+///
+/// The renderer's ToolResult carries no `type`, so the outcome must not infer one
+/// from prose. The tool name is the one structural fact available, and it is
+/// sufficient: only the `create_*` family mints new canonical rows, `update_*`
+/// modifies, `delete_*` removes, and everything else is an authorized side
+/// effect (a link, a reminder, an email). A verified applied action that is not a
+/// creator must NEVER be counted as a created record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CatchupAppliedKind {
+    /// A singular creator: the tool name proves exactly one new row.
+    CreateOne,
+    /// A batch creator: one call may mint several rows or none, so a count of
+    /// one is never inferred. Only a structured, proven count is used.
+    CreateBatch,
+    /// An existing row was modified.
+    Update,
+    /// An existing row was removed.
+    Delete,
+    /// Any other authorized applied side effect.
+    Other,
+}
+
+fn catchup_applied_kind_for_tool(tool: &str) -> CatchupAppliedKind {
+    let t = tool.trim().to_ascii_lowercase();
+    // Names that may mint MORE THAN ONE row per call. `create_artifact_tasks`
+    // creates up to N tasks and `analyze_and_create_tasks` carries no `create_`
+    // prefix, so both are listed explicitly rather than caught by the prefix
+    // rule. `create_artifact_tasks`'s created-row cardinality is deferred to
+    // checkpoint 2b-3B; until then it is never assumed to be a single row.
+    const BATCH_CREATORS: &[&str] = &[
+        "create_tasks",
+        "create_artifact_tasks",
+        "analyze_and_create_tasks",
+    ];
+    if BATCH_CREATORS.contains(&t.as_str()) {
+        return CatchupAppliedKind::CreateBatch;
+    }
+    if t.starts_with("create_") {
+        return CatchupAppliedKind::CreateOne;
+    }
+    if t.starts_with("update_") {
+        return CatchupAppliedKind::Update;
+    }
+    if t.starts_with("delete_") || t.starts_with("remove_") {
+        return CatchupAppliedKind::Delete;
+    }
+    CatchupAppliedKind::Other
+}
+
+/// The number of NEW rows a verified create reply PROVES it made, if any. Reads
+/// ONLY structured, executor-generated fields (`metadata.outcome.actualEffects`
+/// — its `appliedCount` or its `canonicalIds`) — never prose, and never the
+/// model-supplied arguments. A creator with no proven count yields `None` and is
+/// never assumed to have made exactly one row.
+fn catchup_created_rows_proven_by_reply(reply: &serde_json::Value) -> Option<usize> {
+    let effects = reply.get("metadata")?.get("outcome")?.get("actualEffects")?;
+    if let Some(n) = effects.get("appliedCount").and_then(|v| v.as_u64()) {
+        return Some(n as usize);
+    }
+    effects
+        .get("canonicalIds")
+        .and_then(|v| v.as_array())
+        .map(|ids| ids.len())
+}
+
+/// Account for ONE bridge result into the outcome. The production handler and
+/// the tests share this exact function.
+fn account_catchup_bridge_result(
+    tool_name: &str,
+    result: &Result<serde_json::Value, String>,
+    outcome: &mut CatchupActionOutcome,
+) {
+    match result {
+        Ok(reply) => match catchup_bridge_verdict(tool_name, reply) {
+            CatchupBridgeVerdict::Applied { content } => {
+                // A verified applied action of ANY kind is one executed action...
+                outcome.actions_applied += 1;
+                let kind = catchup_applied_kind_for_tool(tool_name);
+                match kind {
+                    // ...but only a CREATOR is a created record.
+                    CatchupAppliedKind::CreateOne | CatchupAppliedKind::CreateBatch => {
+                        // A singular creator proves ONE row by its own name; a
+                        // batch creator proves nothing unless the result states a
+                        // count. Never invent a quantity.
+                        let proven = catchup_created_rows_proven_by_reply(reply).or(
+                            if kind == CatchupAppliedKind::CreateOne {
+                                Some(1)
+                            } else {
+                                None
+                            },
+                        );
+                        match proven {
+                            Some(n) => {
+                                for _ in 0..n {
+                                    outcome.items_created.push(serde_json::json!({
+                                        "type": entity_type_for_tool(tool_name),
+                                        "tool": tool_name,
+                                        "content": content.clone(),
+                                    }));
+                                }
+                            }
+                            None => outcome.creates_unquantified += 1,
+                        }
+                    }
+                    CatchupAppliedKind::Update => outcome.updated += 1,
+                    CatchupAppliedKind::Delete => outcome.deleted += 1,
+                    CatchupAppliedKind::Other => outcome.other_applied += 1,
+                }
+            }
+            CatchupBridgeVerdict::ReadOnly => { /* a read created nothing */ }
+            CatchupBridgeVerdict::NotApplied { reason } => {
+                outcome.errors.push(format!("{}: {}", tool_name, reason));
+            }
+        },
+        // The bridge failed or timed out. That is never a success and there is
+        // NO direct-executor fallback.
+        Err(e) => outcome.errors.push(format!("{}: {}", tool_name, e)),
+    }
+}
+
+/// Run every model-generated action block through the injected execution
+/// boundary — in production, `renderer_bridge::execute_via_renderer`.
+///
+/// This function NEVER touches SQLite, the model, or a CRUD handler. The
+/// executor is a parameter precisely so that property holds by construction and
+/// is testable without a database or a renderer.
+async fn execute_catchup_actions<F>(
+    action_blocks: &[serde_json::Value],
+    execute: F,
+) -> CatchupActionOutcome
+where
+    F: Fn(String, serde_json::Value) -> CatchupActionFuture,
+{
+    let mut outcome = CatchupActionOutcome::default();
+
+    for block in action_blocks {
+        let tool_name = block
+            .get("tool")
+            .or(block.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if tool_name.is_empty() {
+            outcome
+                .errors
+                .push("an action block named no tool".to_string());
+            continue;
+        }
+        let args = block.get("args").cloned().unwrap_or(serde_json::json!({}));
+
+        let result = execute(tool_name.to_string(), args).await;
+        account_catchup_bridge_result(tool_name, &result, &mut outcome);
+    }
+
+    outcome
+}
+
+/// The human noun for a created entity bucket, pluralised. Only ever applied to
+/// a CREATED record — an update or delete never reaches this.
+fn catchup_entity_label(kind: &str, n: usize) -> String {
+    let singular = match kind {
+        "task" => "task",
+        "event" => "event",
+        "note" => "note",
+        "project" => "project",
+        "rfi" => "RFI",
+        "risk" => "risk",
+        "other" => "item",
+        other => other,
+    };
+    if n == 1 {
+        format!("{} {}", n, singular)
+    } else {
+        format!("{} {}s", n, singular)
+    }
+}
+
+/// The honest, user-facing summary for a Catch-Up outcome. Pure, so it is unit
+/// testable without a database and so the wording cannot drift from the counts.
+/// A verified UPDATE or DELETE is NEVER described as a creation.
+fn catchup_outcome_summary(outcome: &CatchupActionOutcome) -> String {
+    let plural = |n: usize| if n == 1 { "" } else { "s" };
+
+    // Nothing applied: there was either nothing actionable, or every action was
+    // refused. Both are stated honestly and neither claims a creation.
+    if outcome.actions_applied == 0 {
+        return if outcome.errors.is_empty() {
+            "No actionable items found in the content.".to_string()
+        } else {
+            format!(
+                "No items were created — {} action{} not applied",
+                outcome.errors.len(),
+                plural(outcome.errors.len())
+            )
+        };
+    }
+
+    // Group created records by their entity bucket, preserving action order.
+    let mut order: Vec<String> = Vec::new();
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for item in &outcome.items_created {
+        let kind = item["type"].as_str().unwrap_or("other").to_string();
+        if !counts.contains_key(&kind) {
+            order.push(kind.clone());
+        }
+        *counts.entry(kind).or_insert(0) += 1;
+    }
+
+    let mut segments: Vec<String> = Vec::new();
+    if order.is_empty() {
+        segments.push("No items created".to_string());
+    } else {
+        let created_parts: Vec<String> = order
+            .iter()
+            .map(|kind| catchup_entity_label(kind, counts[kind]))
+            .collect();
+        segments.push(format!("Created {}", created_parts.join(", ")));
+    }
+    if outcome.updated > 0 {
+        segments.push(format!(
+            "{} update{} applied",
+            outcome.updated,
+            plural(outcome.updated)
+        ));
+    }
+    if outcome.deleted > 0 {
+        segments.push(format!(
+            "{} deletion{} applied",
+            outcome.deleted,
+            plural(outcome.deleted)
+        ));
+    }
+    if outcome.other_applied > 0 {
+        segments.push(format!(
+            "{} other action{} applied",
+            outcome.other_applied,
+            plural(outcome.other_applied)
+        ));
+    }
+    if outcome.creates_unquantified > 0 {
+        segments.push(format!(
+            "{} create action{} applied without a reported count",
+            outcome.creates_unquantified,
+            plural(outcome.creates_unquantified)
+        ));
+    }
+    if !outcome.errors.is_empty() {
+        segments.push(format!(
+            "{} action{} not applied",
+            outcome.errors.len(),
+            plural(outcome.errors.len())
+        ));
+    }
+    segments.join("; ")
 }
 
 // ── Local direct-integration handlers ────────────────────────────────────────
@@ -3384,5 +3683,526 @@ mod operator_security_tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+    }
+}
+
+#[cfg(test)]
+mod catchup_outcome_tests {
+    //! v3.79.23 checkpoint 2b-3A-sibling — the API Catch-Up endpoint's OUTCOME
+    //! ACCOUNTING.
+    //!
+    //! `handle_catchup_analysis` used to push EVERY completed (non-`notApplied`)
+    //! result into `items_created`, so a completed READ, an UPDATE, a DELETE or a
+    //! LINK was counted as a NEW RECORD and the Telegram caller reported
+    //! "N item(s) added to your notebook". These tests drive the REAL loop
+    //! (`execute_catchup_actions` plus the real reply classifier) with STRUCTURED
+    //! MOCKED renderer replies and NO renderer/database/model, so the accounting
+    //! contract is proven behaviourally rather than by grepping source. The
+    //! production handler calls the same `execute_catchup_actions`.
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+
+    fn blocks(items: Vec<(&str, serde_json::Value)>) -> Vec<serde_json::Value> {
+        items
+            .into_iter()
+            .map(|(tool, args)| serde_json::json!({ "tool": tool, "args": args }))
+            .collect()
+    }
+
+    /// A WRITE the renderer's executor VERIFIED applied (`outcome.code == "OK"`).
+    fn applied_write(content: &str) -> serde_json::Value {
+        serde_json::json!({
+            "content": content,
+            "metadata": {
+                "outcome": { "status": "success", "code": "OK" },
+                "claimEvidence": { "applied": true }
+            }
+        })
+    }
+
+    /// A refusal at the renderer's mutation-authority gate.
+    fn refused(content: &str) -> serde_json::Value {
+        serde_json::json!({
+            "content": content,
+            "metadata": {
+                "notApplied": true,
+                "outcome": { "status": "refused", "code": "WRITE_NOT_AUTHORIZED" },
+                "claimEvidence": { "applied": false }
+            }
+        })
+    }
+
+    /// A verified READ success — it created nothing (`NO_WRITE_REQUEST`).
+    fn read_success(content: &str) -> serde_json::Value {
+        serde_json::json!({
+            "content": content,
+            "metadata": {
+                "outcome": { "status": "success", "code": "NO_WRITE_REQUEST" },
+                "claimEvidence": { "applied": true }
+            }
+        })
+    }
+
+    /// A reply carrying no verifiable applied evidence.
+    fn malformed() -> serde_json::Value {
+        serde_json::json!({ "content": "done" })
+    }
+
+    /// A scripted executor that records every forwarded call, so a test can
+    /// prove the action reached the boundary (and nothing ran locally).
+    fn scripted(
+        replies: Vec<Result<serde_json::Value, String>>,
+    ) -> (
+        Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+        impl Fn(String, serde_json::Value) -> CatchupActionFuture,
+    ) {
+        let calls: Arc<Mutex<Vec<(String, serde_json::Value)>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let queue = Arc::new(Mutex::new(VecDeque::from(replies)));
+        let calls_for_exec = Arc::clone(&calls);
+        let exec = move |tool: String, args: serde_json::Value| {
+            calls_for_exec.lock().unwrap().push((tool, args));
+            let reply = queue
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| Err("no scripted reply".to_string()));
+            let fut: CatchupActionFuture = Box::pin(async move { reply });
+            fut
+        };
+        (calls, exec)
+    }
+
+    /// The Telegram Catch-Up caller's OWN branch — it advertises "item(s) added"
+    /// iff `items_created` is non-empty. Reproduced here so the honesty contract
+    /// is asserted on the field Telegram actually reads.
+    fn telegram_would_advertise_items_added(outcome: &CatchupActionOutcome) -> bool {
+        !outcome.items_created.is_empty()
+    }
+
+    // ── 1/2. A verified creator contributes exactly the rows it proves. ──────
+
+    #[tokio::test]
+    async fn verified_create_task_counts_exactly_one_created() {
+        let (calls, exec) = scripted(vec![Ok(applied_write("Created task \"Steypa\"."))]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "Steypa" }))]),
+            exec,
+        )
+        .await;
+        assert_eq!(calls.lock().unwrap().len(), 1, "the action reached the boundary");
+        assert_eq!(outcome.items_created.len(), 1);
+        assert_eq!(outcome.actions_applied, 1);
+        assert_eq!(outcome.items_created[0]["type"], "task");
+        assert_eq!(catchup_outcome_summary(&outcome), "Created 1 task");
+    }
+
+    #[tokio::test]
+    async fn verified_create_rfi_is_exactly_one_created_rfi() {
+        let (_, exec) = scripted(vec![Ok(applied_write("Created RFI-031."))]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![("create_rfi", serde_json::json!({ "subject": "x" }))]),
+            exec,
+        )
+        .await;
+        assert_eq!(outcome.items_created.len(), 1);
+        assert_eq!(outcome.actions_applied, 1);
+        assert_eq!(outcome.items_created[0]["type"], "rfi");
+    }
+
+    // ── 3/4/20. A read creates nothing and is never advertised as added. ─────
+
+    #[tokio::test]
+    async fn a_completed_read_creates_nothing_and_is_never_advertised_as_added() {
+        let (_, exec) = scripted(vec![Ok(read_success("2 tasks"))]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![("list_tasks", serde_json::json!({ "projectId": "p1" }))]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty(), "a read is not a created item");
+        assert_eq!(outcome.actions_applied, 0, "a read mutates nothing");
+        assert!(outcome.errors.is_empty(), "a completed read is not an error");
+        assert!(
+            !telegram_would_advertise_items_added(&outcome),
+            "a completed read must never be advertised as items added"
+        );
+        assert!(!catchup_outcome_summary(&outcome).contains("Created"));
+    }
+
+    #[tokio::test]
+    async fn zero_created_items_are_never_advertised_as_items_added() {
+        // The three shapes that previously produced a false "items added": a
+        // completed read, a non-create applied action, and an all-refused write.
+        for (label, reply, tool) in [
+            ("read", read_success("2 tasks"), "list_tasks"),
+            ("update", applied_write("Updated task."), "update_task"),
+            ("refused", refused("Nothing was changed."), "create_task"),
+        ] {
+            let (_, exec) = scripted(vec![Ok(reply)]);
+            let outcome =
+                execute_catchup_actions(&blocks(vec![(tool, serde_json::json!({}))]), exec).await;
+            assert!(outcome.items_created.is_empty(), "{label}: created nothing");
+            assert!(
+                !telegram_would_advertise_items_added(&outcome),
+                "{label}: Telegram must not advertise an added item"
+            );
+        }
+    }
+
+    // ── 5/6. A refused write creates nothing and keeps its refusal. ──────────
+
+    #[tokio::test]
+    async fn a_refused_create_task_creates_nothing_and_keeps_the_refusal() {
+        let (calls, exec) = scripted(vec![Ok(refused(
+            "I did not run \"create_task\" — no execution authority. Nothing was changed.",
+        ))]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "Steypa" }))]),
+            exec,
+        )
+        .await;
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        assert!(outcome.items_created.is_empty(), "a refused write must not create an item");
+        assert_eq!(outcome.actions_applied, 0);
+        assert_eq!(outcome.errors.len(), 1);
+        assert!(outcome.errors[0].contains("Nothing was changed"));
+    }
+
+    #[tokio::test]
+    async fn a_refused_update_task_creates_nothing_and_keeps_the_refusal() {
+        let (_, exec) = scripted(vec![Ok(refused("No task matching \"x\". Nothing was changed."))]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![("update_task", serde_json::json!({ "targetName": "x", "status": "done" }))]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty());
+        assert_eq!(outcome.updated, 0, "a refusal is not an applied update");
+        assert_eq!(outcome.actions_applied, 0);
+        assert_eq!(outcome.errors.len(), 1);
+    }
+
+    // ── 7/8/9. Applied non-creators are acknowledged, never counted created. ─
+
+    #[tokio::test]
+    async fn a_verified_update_task_creates_nothing_and_is_acknowledged_as_an_update() {
+        let (_, exec) = scripted(vec![Ok(applied_write("Updated task \"Steypa\"."))]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![("update_task", serde_json::json!({ "id": "t1", "status": "done" }))]),
+            exec,
+        )
+        .await;
+        assert_eq!(outcome.actions_applied, 1, "an applied update IS an action");
+        assert!(outcome.items_created.is_empty(), "an applied UPDATE is never created");
+        assert_eq!(outcome.updated, 1);
+        let summary = catchup_outcome_summary(&outcome);
+        assert_eq!(summary, "No items created; 1 update applied");
+        assert!(!summary.contains("Created"), "no created claim on an update: {summary}");
+    }
+
+    #[tokio::test]
+    async fn a_verified_delete_task_creates_nothing_and_is_acknowledged_as_a_deletion() {
+        let (_, exec) = scripted(vec![Ok(applied_write("Deleted task \"Steypa\"."))]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![("delete_task", serde_json::json!({ "id": "t1" }))]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty());
+        assert_eq!(outcome.actions_applied, 1);
+        assert_eq!(outcome.deleted, 1);
+        assert!(catchup_outcome_summary(&outcome).contains("1 deletion applied"));
+    }
+
+    #[tokio::test]
+    async fn a_verified_link_entities_creates_nothing_and_acknowledges_the_effect() {
+        let (_, exec) = scripted(vec![Ok(applied_write("Linked RFI-031 to task X."))]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![("link_entities", serde_json::json!({ "fromId": "a", "toId": "b" }))]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty());
+        assert_eq!(outcome.actions_applied, 1);
+        assert_eq!(outcome.other_applied, 1);
+        assert!(!catchup_outcome_summary(&outcome).contains("Created"));
+    }
+
+    // ── 10/11. `notApplied` always wins, even against a claim lookalike. ─────
+
+    #[tokio::test]
+    async fn a_not_applied_flag_is_never_counted_as_applied() {
+        let (_, exec) = scripted(vec![Ok(serde_json::json!({
+            "content": "refused",
+            "metadata": { "notApplied": true }
+        }))]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "x" }))]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty());
+        assert_eq!(outcome.actions_applied, 0);
+        assert_eq!(outcome.errors.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_not_applied_flag_beats_a_claim_evidence_applied_true() {
+        let contradictory = serde_json::json!({
+            "content": "refused",
+            "metadata": {
+                "notApplied": true,
+                "outcome": { "status": "refused", "code": "WRITE_NOT_AUTHORIZED" },
+                "claimEvidence": { "applied": true }
+            }
+        });
+        let (_, exec) = scripted(vec![Ok(contradictory)]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "x" }))]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty());
+        assert_eq!(outcome.actions_applied, 0);
+        assert_eq!(outcome.errors.len(), 1);
+    }
+
+    // ── 12/13. Missing evidence means no applied or created claim. ───────────
+
+    #[tokio::test]
+    async fn a_missing_outcome_metadata_is_never_counted_as_applied() {
+        let (_, exec) = scripted(vec![Ok(malformed())]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "x" }))]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty(), "an unverifiable result is never created");
+        assert_eq!(outcome.actions_applied, 0);
+        assert_eq!(outcome.errors.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_missing_claim_evidence_is_never_counted_as_applied() {
+        // An `OK` outcome with no `claimEvidence` does not corroborate a write.
+        let reply = serde_json::json!({
+            "content": "done",
+            "metadata": { "outcome": { "status": "success", "code": "OK" } }
+        });
+        let (_, exec) = scripted(vec![Ok(reply)]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "x" }))]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty());
+        assert_eq!(outcome.actions_applied, 0);
+        assert_eq!(outcome.errors.len(), 1);
+    }
+
+    // ── 14/15. A timeout or malformed result is a failure, never a creation. ─
+
+    #[tokio::test]
+    async fn a_bridge_timeout_counts_nothing_and_claims_no_success() {
+        let (_, exec) = scripted(vec![Err(
+            "'create_task' timed out after 45s. Nothing was changed.".into(),
+        )]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "x" }))]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty());
+        assert_eq!(outcome.actions_applied, 0);
+        assert_eq!(outcome.errors.len(), 1);
+        assert!(!catchup_outcome_summary(&outcome).contains("Created"));
+    }
+
+    #[tokio::test]
+    async fn a_malformed_bridge_result_counts_nothing() {
+        let (_, exec) = scripted(vec![Ok(malformed())]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "x" }))]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty());
+        assert_eq!(outcome.actions_applied, 0);
+        assert_eq!(outcome.errors.len(), 1);
+    }
+
+    // ── 16. Mixed CREATE + READ: only the create is counted. ─────────────────
+
+    #[tokio::test]
+    async fn a_mixed_create_and_read_counts_only_the_create() {
+        let (_, exec) = scripted(vec![
+            Ok(applied_write("Created task \"Steypa\".")),
+            Ok(read_success("2 tasks")),
+        ]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![
+                ("create_task", serde_json::json!({ "title": "Steypa" })),
+                ("list_tasks", serde_json::json!({ "projectId": "p1" })),
+            ]),
+            exec,
+        )
+        .await;
+        assert_eq!(outcome.items_created.len(), 1, "only the create contributes");
+        assert_eq!(outcome.actions_applied, 1);
+        assert!(outcome.errors.is_empty(), "a read is not an error");
+    }
+
+    // ── 17. Mixed CREATE + UPDATE + REFUSAL: each kind reported, refusal kept.─
+
+    #[tokio::test]
+    async fn a_mixed_create_update_and_refusal_reports_each_and_keeps_the_refusal() {
+        let (_, exec) = scripted(vec![
+            Ok(applied_write("Created task \"Steypa\".")),
+            Ok(applied_write("Updated task \"Málun\".")),
+            Ok(refused("Nothing was changed.")),
+        ]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![
+                ("create_task", serde_json::json!({ "title": "Steypa" })),
+                ("update_task", serde_json::json!({ "id": "t2", "status": "done" })),
+                ("delete_task", serde_json::json!({ "id": "t3" })),
+            ]),
+            exec,
+        )
+        .await;
+        assert_eq!(outcome.items_created.len(), 1, "only the verified create");
+        assert_eq!(outcome.actions_applied, 2, "create + update both applied");
+        assert_eq!(outcome.updated, 1);
+        assert_eq!(outcome.deleted, 0, "a refusal is not a deletion");
+        assert_eq!(outcome.errors.len(), 1, "the refusal is retained");
+
+        let summary = catchup_outcome_summary(&outcome);
+        assert!(summary.contains("Created 1 task"), "{summary}");
+        assert!(summary.contains("1 update applied"), "{summary}");
+        assert!(summary.contains("1 action not applied"), "{summary}");
+    }
+
+    // ── 18. All writes refused: no successful creation claim. ────────────────
+
+    #[tokio::test]
+    async fn all_writes_refused_never_claims_a_successful_creation() {
+        let (_, exec) = scripted(vec![Ok(refused("Nothing was changed.")), Ok(refused("Nothing was changed."))]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![
+                ("create_task", serde_json::json!({ "title": "x" })),
+                ("create_rfi", serde_json::json!({ "subject": "y" })),
+            ]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty());
+        assert_eq!(outcome.actions_applied, 0);
+        assert_eq!(outcome.errors.len(), 2);
+        let summary = catchup_outcome_summary(&outcome);
+        assert!(!summary.contains("Created"), "no creation claim: {summary}");
+        assert_eq!(summary, "No items were created — 2 actions not applied");
+        assert!(!telegram_would_advertise_items_added(&outcome));
+    }
+
+    // ── 19. Batch creators: never invent a created-row quantity. ─────────────
+
+    #[tokio::test]
+    async fn a_batch_create_without_a_proven_count_invents_no_quantity() {
+        let (_, exec) = scripted(vec![Ok(applied_write("Created tasks from the notes."))]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![(
+                "create_artifact_tasks",
+                serde_json::json!({ "artifactId": "a1" }),
+            )]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty(), "no fabricated created rows");
+        assert_eq!(outcome.actions_applied, 1);
+        assert_eq!(outcome.creates_unquantified, 1);
+        let summary = catchup_outcome_summary(&outcome);
+        assert!(!summary.contains("Created"), "no invented quantity: {summary}");
+        assert!(summary.contains("without a reported count"), "{summary}");
+    }
+
+    #[tokio::test]
+    async fn a_batch_create_with_a_proven_count_counts_exactly() {
+        let reply = serde_json::json!({
+            "content": "Created tasks.",
+            "metadata": {
+                "outcome": {
+                    "status": "success",
+                    "code": "OK",
+                    "actualEffects": { "appliedCount": 3 }
+                },
+                "claimEvidence": { "applied": true }
+            }
+        });
+        let (_, exec) = scripted(vec![Ok(reply)]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![("create_tasks", serde_json::json!({ "projectId": "p1" }))]),
+            exec,
+        )
+        .await;
+        assert_eq!(outcome.items_created.len(), 3);
+        assert_eq!(outcome.actions_applied, 1);
+        assert_eq!(outcome.creates_unquantified, 0);
+        assert_eq!(catchup_outcome_summary(&outcome), "Created 3 tasks");
+    }
+
+    // ── 21. Model-supplied arguments cannot fabricate evidence. ──────────────
+
+    #[tokio::test]
+    async fn model_supplied_arguments_cannot_fabricate_evidence() {
+        // The model's OWN args claim a verified applied write with 500 created
+        // rows. The classifier reads ONLY the reply's structured metadata, so a
+        // reply that proves nothing counts nothing.
+        let fabricated_args = serde_json::json!({
+            "title": "x",
+            "claimEvidence": { "applied": true },
+            "outcome": { "status": "success", "code": "OK", "actualEffects": { "appliedCount": 500 } },
+            "appliedCount": 500
+        });
+        let (calls, exec) = scripted(vec![Ok(malformed())]);
+        let outcome = execute_catchup_actions(
+            &blocks(vec![("create_task", fabricated_args.clone())]),
+            exec,
+        )
+        .await;
+        assert_eq!(
+            calls.lock().unwrap()[0].1,
+            fabricated_args,
+            "args are forwarded verbatim to the executor"
+        );
+        assert!(outcome.items_created.is_empty(), "model args must not fabricate created rows");
+        assert_eq!(outcome.actions_applied, 0);
+        assert_eq!(outcome.errors.len(), 1);
+    }
+
+    // ── 22. The renderer authority path is unchanged and fail-closed. ────────
+
+    #[test]
+    fn the_catchup_path_still_routes_only_through_the_one_renderer_executor() {
+        let source = include_str!("api_server.rs");
+        // The production handler calls the tested accounting helper...
+        assert!(
+            source.contains("execute_catchup_actions("),
+            "the handler must use the tested accounting helper"
+        );
+        // ...which forwards ONLY through the ONE trusted renderer bridge.
+        assert!(
+            source.contains("renderer_bridge::execute_via_renderer"),
+            "every Catch-Up action must go through the renderer executor"
+        );
+        // No direct Rust CRUD executor survives on this path. The needle is built
+        // by concatenation so this test's own source cannot satisfy it.
+        let removed = concat!("execute_crud", "_action(");
+        let live: Vec<&str> = source
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//") && l.contains(removed))
+            .collect();
+        assert!(live.is_empty(), "a direct Rust CRUD call remains: {:?}", live);
     }
 }
