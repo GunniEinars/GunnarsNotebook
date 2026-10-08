@@ -151,6 +151,7 @@ import { wasApplied } from './toolOutcome';
 import {
   authorizeMutation,
   finalizeMutationAuthority,
+  mutationReservationDepth,
   mutationAuthorityRefusal,
   type TurnMutationAuthority,
 } from './atlasRuntime/mutationAuthority';
@@ -3482,14 +3483,19 @@ export class ToolExecutor {
     // real change landed) or release it (nothing changed, so a genuine retry is
     // legitimate and no false success state is recorded). Non-one-shot
     // authorities are unaffected.
+    //
+    // 2b-2 — the same finalisation scopes a chat authority's PER-GRANT
+    // reservations: `mutationReservationDepth` is captured before the handler
+    // runs, so a nested `execute()` cannot release its caller's reservation.
     let result: ToolResult;
+    const reservationDepth = mutationReservationDepth(context);
     try {
       result = await run();
     } catch (error) {
-      finalizeMutationAuthority(context, false);
+      finalizeMutationAuthority(context, false, reservationDepth);
       throw error;
     }
-    finalizeMutationAuthority(context, wasApplied(result.content, result.metadata));
+    finalizeMutationAuthority(context, wasApplied(result.content, result.metadata), reservationDepth);
     return result;
   }
 

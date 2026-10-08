@@ -148,6 +148,18 @@ export {
 } from './writeEnvelope';
 export type { WriteAuthorityEnvelope, WriteAuthorityCheck } from './writeEnvelope';
 
+// v3.79.23 checkpoint 2b-2 — the CHAT write-authority resolver. The user's own
+// message and the app-resolved rows become narrow, per-operation grants. The
+// model's tool choice, arguments and output never reach it.
+export { resolveChatMutationAuthority } from './chatAuthority';
+export type { ChatAuthorityResolutionInput } from './chatAuthority';
+export { findExplicitWriteCandidates, analyzeWriteBasis } from './writeBasis';
+export type {
+  ExplicitWriteBasisCandidate,
+  StateReportBasisCandidate,
+  UserWriteBasisCandidate,
+} from './writeBasis';
+
 // 3.69.0 — the app-generated verified confirmations ("✓ Task created — X"), which
 // exist only on the response metadata channel a model cannot write to.
 export { buildVerifiedConfirmation } from './verifiedConfirmation';

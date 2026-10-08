@@ -107,6 +107,8 @@ import {
   REGISTER_KINDS,
   type TurnContext,
   type TurnEntityKind,
+  resolveChatMutationAuthority,
+  findExplicitWriteCandidates,
 } from './atlasRuntime';
 // Stage 3 — structured working continuity. The durable, conversation-scoped
 // owner is `assistant/workingMemory` (app_state); the pure model/resolver is
@@ -1196,17 +1198,14 @@ export class AgentController {
     // one id. Not a tracing framework — one short id, logged, nothing more.
     const turnId = `turn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
-    // v3.79.23 checkpoint 2b-1 — ONE chat-origin mutation authority for this
-    // user turn. Empty grants by design: every chat-origin write REFUSES until
-    // 2b-2 resolves grants from the user's own words. The SAME object is
-    // threaded into every `toolExecutor` context this turn builds (the
-    // workflow-continuity apply, the main dispatch, the follow-up loop, the
-    // LLM-failure fallback, direct CRUD and confirmation execution) so no path
-    // silently omits it and reverts to permissive execution.
-    const chatMutationAuthority = createChatMutationAuthority({
-      turnId,
-      projectBinding: projectId,
-    });
+    // v3.79.23 checkpoint 2b-2 — the chat-origin mutation authority is resolved
+    // ONCE per user turn, below, after the deterministic entity/project
+    // preflight (so update/delete grants can bind app-resolved row ids) and
+    // BEFORE any execution path runs. The SAME object is threaded into every
+    // `toolExecutor` context this turn builds — the workflow-continuity apply,
+    // the direct CRUD path, a confirmed pending proposal, the main dispatch, the
+    // follow-up loop and the LLM-failure fallback — so no path omits it and no
+    // path can widen it.
 
     // 0. Check for autopilot commands first
     if (projectId) {
@@ -1304,6 +1303,82 @@ export class AgentController {
         `Turn context ${describeTurnContext(turnContext)}${
           requestedKind ? ` requested=${requestedKind}` : ''
         } grounded=${groundedObjectList.length}`
+      );
+    }
+
+    // ── v3.79.23 checkpoint 2b-2 — resolve THIS turn's trusted write authority ─
+    //
+    // The user's OWN message, the rows the app resolved for it and the project
+    // the app established are turned into narrow, per-operation grants HERE,
+    // before any execution path runs. The entity/project preflight IPC is paid a
+    // single time: the results are reused when the live-context tail is
+    // assembled below. Moving it above the deterministic sub-paths (workflow
+    // continuity, direct CRUD, a confirmed proposal) is deliberate — those are
+    // writes too, and they must be covered by the SAME authority as the model
+    // dispatch rather than a second, unchecked one.
+    let preflightAppend = '';
+    let resolvedTargets: ResolvedEntity[] = [];
+    if (
+      turnIntent.references.length > 0 ||
+      (turnIntent.verb === 'write' && turnIntent.registers.size > 0)
+    ) {
+      try {
+        resolvedTargets = await preflightEntities(cleanMessage, turnIntent);
+      } catch (err) {
+        console.warn('[AgentController] Entity preflight failed (non-fatal):', err);
+      }
+    }
+
+    // The rows the USER named this turn (a reference number OR a full title,
+    // whichever preflight resolved), mapped to groundable kinds. Passed to the
+    // executor so a user-named row can never be silently replaced with the
+    // open/selected one.
+    const namedTargets = resolvedTargets
+      .map((r) => {
+        const kind = REGISTER_KINDS[r.register];
+        return kind ? { kind, id: r.id, label: r.label } : null;
+      })
+      .filter(
+        (t): t is { kind: TurnEntityKind; id: string; label: string } => t !== null
+      );
+
+    // The turn's own deterministically-established project scope (never collapsed
+    // to a bare id/null — `ProjectScopeState` preserves ambiguous/unresolved).
+    let namedProject: ProjectScopeState = { kind: 'none' };
+    try {
+      namedProject = await preflightProject(cleanMessage, turnIntent);
+    } catch (err) {
+      console.warn('[AgentController] Project preflight failed (non-fatal):', err);
+    }
+
+    // The project the authority is bound to: the one the user NAMED (trusted),
+    // else the active project the surface has open, else none. A call naming a
+    // different project is refused by the runtime gate.
+    const authorityProjectBinding =
+      namedProject.kind === 'trusted' ? namedProject.projectId : effectiveProjectId;
+
+    const chatMutationAuthority = createChatMutationAuthority({
+      turnId,
+      projectBinding: authorityProjectBinding,
+      grants: resolveChatMutationAuthority({
+        userMessage: cleanMessage,
+        writeBasisCandidates: findExplicitWriteCandidates(cleanMessage),
+        establishedProjectContext: { projectId: authorityProjectBinding },
+        entityResolution: resolvedTargets,
+        turnIdentity: turnId,
+      }),
+    });
+    if (chatMutationAuthority.grants.length > 0) {
+      appLog(
+        '[Atlas]',
+        `Resolved ${chatMutationAuthority.grants.length} write grant(s) for this turn`,
+        {
+          grants: chatMutationAuthority.grants.map((g) => ({
+            op: g.operation,
+            family: g.family,
+            target: g.exactTargetId ? 'bound' : 'create',
+          })),
+        }
       );
     }
 
@@ -1834,55 +1909,17 @@ export class AgentController {
     // chain to one step. It stays a HINT: writes still resolve through
     // targetResolution, so a stale hint degrades to "look it up yourself",
     // never to the wrong row being written.
-    let preflightAppend = '';
-    // The rows this turn resolved, kept outside the try so the evidence
-    // selector (Phase 3) can anchor on them: a row the user named is
-    // MUST-INCLUDE evidence for a document, and the anchor for the
-    // related-correspondence walk of a focused answer.
-    let resolvedTargets: ResolvedEntity[] = [];
-    // A reference number, OR a write turn that names a register — because the
-    // user who types the subject out in full ("Lokaðu RFI — Ítrekun: Breytingar
-    // á samningi - JAR og BUR") has named the row exactly as certainly as one
-    // who types "RFI-004", and gating on `references` alone is what sent that
-    // turn down the four-step chain instead.
-    if (
-      turnIntent.references.length > 0 ||
-      (turnIntent.verb === 'write' && turnIntent.registers.size > 0)
-    ) {
-      try {
-        // No project filter: the reference itself is the key, and a
-        // reference matching rows in two projects is dropped as ambiguous
-        // rather than guessed at (see preflightEntities).
-        const resolved = await preflightEntities(cleanMessage, turnIntent);
-        resolvedTargets = resolved;
-        if (resolved.length > 0) {
-          preflightAppend += `\n\n${renderPreflight(resolved)}`;
-          appLog(
-            '[Atlas]',
-            `Preflight resolved ${resolved.length} row(s) before inference: ` +
-              resolved.map((r) => r.reference).join(', '),
-            { resolved: resolved.map((r) => ({ ref: r.reference, id: r.id })) }
-          );
-        }
-      } catch (err) {
-        // Never block a turn on an optimisation.
-        console.warn('[AgentController] Entity preflight failed (non-fatal):', err);
-      }
-    }
-
-    // Stage 2 — the rows the USER named this turn (a reference number OR a full
-    // title, whichever preflight resolved), mapped to groundable kinds. Passed
-    // to the executor so a user-named row can never be silently replaced with
-    // the open/selected one: for a named kind the grounded fallback is disabled
-    // and the write must land on a named id.
-    const namedTargets = resolvedTargets
-      .map((r) => {
-        const kind = REGISTER_KINDS[r.register];
-        return kind ? { kind, id: r.id, label: r.label } : null;
-      })
-      .filter(
-        (t): t is { kind: TurnEntityKind; id: string; label: string } => t !== null
+    // Build the live-context tail from the preflight results resolved at the top
+    // of this turn — a single IPC pass, never a second lookup.
+    if (resolvedTargets.length > 0) {
+      preflightAppend += `\n\n${renderPreflight(resolvedTargets)}`;
+      appLog(
+        '[Atlas]',
+        `Preflight resolved ${resolvedTargets.length} row(s) before inference: ` +
+          resolvedTargets.map((r) => r.reference).join(', '),
+        { resolved: resolvedTargets.map((r) => ({ ref: r.reference, id: r.id })) }
       );
+    }
 
     // ── FINAL_READINESS_AUDIT.md F-1c / F-30: resolve a NAMED project too ────
     //
@@ -1914,23 +1951,17 @@ export class AgentController {
     // every `toolExecutor.execute()` call this turn makes as
     // `ExecutionContext.projectScope`, which `matchProjectIdentity` enforces
     // for all four states, not only the trusted one.
-    let namedProject: ProjectScopeState = { kind: 'none' };
-    try {
-      namedProject = await preflightProject(cleanMessage, turnIntent);
-      if (namedProject.kind !== 'none') {
-        preflightAppend += `\n\n${renderProjectPreflight(namedProject)}`;
-      }
-      if (namedProject.kind === 'trusted') {
-        appLog(
-          '[Atlas]',
-          `Preflight resolved the target project before inference: "${namedProject.projectName}"`,
-          { projectId: namedProject.projectId }
-        );
-      } else if (namedProject.kind === 'ambiguous' || namedProject.kind === 'explicit_unresolved') {
-        appLog('[Atlas]', `Preflight could not establish a trusted target project (${namedProject.kind})`, {});
-      }
-    } catch (err) {
-      console.warn('[AgentController] Project preflight failed (non-fatal):', err);
+    if (namedProject.kind !== 'none') {
+      preflightAppend += `\n\n${renderProjectPreflight(namedProject)}`;
+    }
+    if (namedProject.kind === 'trusted') {
+      appLog(
+        '[Atlas]',
+        `Preflight resolved the target project before inference: "${namedProject.projectName}"`,
+        { projectId: namedProject.projectId }
+      );
+    } else if (namedProject.kind === 'ambiguous' || namedProject.kind === 'explicit_unresolved') {
+      appLog('[Atlas]', `Preflight could not establish a trusted target project (${namedProject.kind})`, {});
     }
 
     // The project this turn's pre-inference work is scoped to: the one the user
@@ -4657,11 +4688,31 @@ User's original request: "${message}"`;
     const cleanInput = userInput.replace(/^\[.*?\]\s*/, '');
     const sessionId = conversationId; // For operation logging
 
-    // v3.79.23 checkpoint 2b-1 — ONE chat-origin mutation authority for this
-    // request (empty grants), threaded into every deterministic sub-path
-    // (`executeAction`, proactive and direct matches) so none of them executes
-    // a write without it.
-    const chatMutationAuthority = createChatMutationAuthority({ projectBinding: projectId });
+    // v3.79.23 checkpoint 2b-2 — resolve this request's trusted write grants
+    // from the user's own words and the rows the app can resolve, and thread the
+    // ONE authority into every deterministic sub-path (`executeAction`,
+    // proactive and direct matches) so none of them executes a write without it.
+    const chatIntent = classifyTurn(cleanInput);
+    let chatEntities: ResolvedEntity[] = [];
+    if (
+      chatIntent.references.length > 0 ||
+      (chatIntent.verb === 'write' && chatIntent.registers.size > 0)
+    ) {
+      chatEntities = await preflightEntities(cleanInput, chatIntent).catch(() => []);
+    }
+    const chatProject = await preflightProject(cleanInput, chatIntent).catch(
+      () => ({ kind: 'none' }) as ProjectScopeState
+    );
+    const chatProjectBinding = chatProject.kind === 'trusted' ? chatProject.projectId : projectId;
+    const chatMutationAuthority = createChatMutationAuthority({
+      projectBinding: chatProjectBinding,
+      grants: resolveChatMutationAuthority({
+        userMessage: cleanInput,
+        writeBasisCandidates: findExplicitWriteCandidates(cleanInput),
+        establishedProjectContext: { projectId: chatProjectBinding },
+        entityResolution: chatEntities,
+      }),
+    });
 
     // =========================================================================
     // FAST-PATH: Identity, greetings - bypass AI entirely (instant)

@@ -760,11 +760,15 @@ describe('agentController wires the runtime, and gates tools on the EXECUTION ta
     // fast paths (`deriveTurnWriteAuthority`) classify the same text with the
     // same PURE function, because they run BEFORE `turnIntent` exists and return
     // before it would ever be used — two consumers that never coexist in one
-    // turn, over an identical input, so they cannot disagree. The count is
-    // pinned so a third call site still has to justify itself.
-    expect(src.split('classifyTurn(').length - 1).toBe(2);
+    // turn, over an identical input, so they cannot disagree. v3.79.23 2b-2 adds
+    // ONE more: `processRequest` (the legacy non-streaming entry) classifies its
+    // own cleaned text to resolve that request's write grants; it is a separate
+    // entry point that never coexists with `turnIntent` either. The count is
+    // pinned so a further call site still has to justify itself.
+    expect(src.split('classifyTurn(').length - 1).toBe(3);
     expect(src).toContain('const turnIntent = classifyTurn(');
     expect(src).toContain('const intent = classifyTurn(userInput);');
+    expect(src).toContain('const chatIntent = classifyTurn(cleanInput);');
   });
 
   it('actually CALLS every decision the runtime exports — not just exports it', () => {

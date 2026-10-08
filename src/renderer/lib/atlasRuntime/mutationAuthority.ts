@@ -21,14 +21,23 @@
  *
  * The module provides TRUSTED ORIGIN + RESOLVED-AUTHORITY INFRASTRUCTURE with
  * no unsafe implicit grants:
- *   • every chat-origin turn declares an authority with EMPTY grants, so every
- *     chat-origin write REFUSES (intentional, development-only — 2b-2 adds
- *     `resolveChatAuthority`);
+ *   • every chat-origin turn declares an authority whose grants are resolved
+ *     deterministically from the user's OWN message and app-resolved rows
+ *     (`atlasRuntime/chatAuthority.resolveChatMutationAuthority`, 2b-2). A chat
+ *     write with no matching grant REFUSES;
  *   • each trusted non-chat subsystem declares its OWN bounded authority;
  *   • a mutation with no authority, or with a forged/cloned/serialized one,
  *     REFUSES;
  *   • an unknown/undescriptored mutator is still gated because the gate keys on
  *     `isWriteOperationName`, never on a descriptor being present.
+ *
+ * ── Per-grant cardinality (2b-2) ──────────────────────────────────────────
+ *
+ * A resolved grant is a permission for ONE operation. A `cardinality: 'single'`
+ * grant is consumed by its first APPLIED call and cannot be replayed within the
+ * turn; a write that changed nothing RELEASES it (a genuine retry stays
+ * possible). The consumption marker is private, per-grant and reserved
+ * atomically inside the synchronous gate.
  *
  * ── Non-forgeability ──────────────────────────────────────────────────────
  *
@@ -150,6 +159,19 @@ interface AuthorityState {
   boundArgs?: string;
   consumed: boolean;
   reserved: boolean;
+  /**
+   * Per-grant consumption for a chat authority (2b-2). A `cardinality: 'single'`
+   * grant is consumed by its first APPLIED call and may not be replayed; a write
+   * that did not apply releases it so a genuine retry is allowed. Private: a
+   * caller cannot read or reset it.
+   */
+  grantConsumed: boolean[];
+  /**
+   * Grant indices reserved by an in-flight `authorizeMutation` but not yet
+   * finalised, as a STACK so nested `execute()` calls are scoped correctly. A
+   * `-1` entry is an unbounded grant (nothing to release).
+   */
+  grantReservations: number[];
 }
 
 const TRUSTED: WeakSet<object> = new WeakSet();
@@ -212,6 +234,8 @@ function buildAuthority(params: CreateAuthorityParams): TurnMutationAuthority {
     boundArgs: params.boundArgs === undefined ? undefined : canonicalJson(params.boundArgs),
     consumed: false,
     reserved: false,
+    grantConsumed: grants.map(() => false),
+    grantReservations: [],
   };
 
   // The object the caller sees. Its collections are copies; the gate reads the
@@ -420,10 +444,180 @@ interface GrantMatch {
   reason?: string;
 }
 
+/** The one honest sentence shared by every "not covered" refusal. */
+const GRANT_MISS_REASON = "that change is not covered by the request's authority";
+
+/** `status` values compare case- and separator-insensitively ("in-progress" = "in_progress"). */
+function normaliseGrantValue(value: unknown): string {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+}
+
+// ── Chat single-record tool allowlist (2b-2) ─────────────────────────────────
+//
+// A chat grant authorises ONE user-requested record operation. It must NOT be
+// matchable by a tool whose semantics can mutate MORE than the one record the
+// request bound — a batch/fan-out tool (`update_tasks`), a coordinator that
+// fans out into nested writes, or any implementation that redirects a write
+// through a different target argument. `toolGroupKey` alone cannot separate
+// `update_task` from `update_tasks` (both derive `task`), so membership is
+// EXPLICIT: the exact tool names a chat single-record grant may authorise,
+// enumerated from the real handlers' semantics. A tool absent here is refused
+// (NO_MATCHING_GRANT) — the fail-closed direction. Batch authorization is
+// deferred to 2b-3.
+const CHAT_SINGLE_RECORD_TOOLS: ReadonlySet<string> = new Set([
+  // Tasks
+  'create_task', 'update_task', 'delete_task',
+  // RFI Log
+  'create_rfi', 'update_rfi', 'delete_rfi',
+  // Risks
+  'create_risk', 'update_risk', 'delete_risk',
+  // Notes
+  'create_note', 'update_note', 'delete_note',
+  // Change orders
+  'create_change_order', 'update_change_order', 'delete_change_order',
+  // Submittals
+  'create_submittal', 'update_submittal', 'delete_submittal',
+  // Transmittals
+  'create_transmittal', 'update_transmittal',
+  // Deliverables
+  'create_deliverable', 'update_deliverable', 'delete_deliverable',
+  // Contacts
+  'create_contact', 'update_contact',
+  // Calendar
+  'create_event', 'update_event', 'delete_event',
+  // Work products — a chat grant is create-only (edit/publish are separate
+  // action families resolved elsewhere and are 2b-3's descriptor work).
+  'create_artifact',
+]);
+
 /**
- * Match ONE call against the authority's grants. Requires operation AND family
- * agreement AND the target binding; an unrelated register, kind or row never
- * matches. `grants` is the PRIVATE frozen copy, not the exposed array.
+ * Argument keys that are pure TARGET or PROJECT identification — read to locate
+ * the row/project and never written by a mapped single-record update handler.
+ * The BASE set is universal; the per-family additions are the lookup aliases of
+ * one register's resolver, which that register's update handler does NOT write.
+ * A granted update must tolerate these (the model names the row it was told
+ * about) while refusing every other key.
+ *
+ * This is deliberately NOT a blanket exemption: `title` is absent because on
+ * `update_task`/`update_note` it is a rename (a real persisted field), and an
+ * alias is scoped to the one register whose handler proves it non-mutating —
+ * `subject` is a selector for the RFI register only, never for a task.
+ */
+const GRANT_SELECTOR_BASE: ReadonlySet<string> = new Set([
+  'id',
+  'targetId',
+  'targetName',
+  'projectId', // already forced to equal the authority binding (PROJECT_MISMATCH)
+  '_projectName',
+]);
+const GRANT_SELECTOR_BY_FAMILY: Readonly<Record<string, readonly string[]>> = {
+  // `update_rfi`'s lookupKeys — it writes status/response/costImpact/costNote/
+  // responseDue/priority only, none of these.
+  rfi: ['rfiNo', 'rfiNumber', 'subject'],
+  task: ['_needsTaskLookup', '_needsProjectLookup'],
+  // `update_risk`'s accepted id aliases.
+  risk: ['risk_id', 'riskId'],
+};
+
+function isGrantSelectorKey(family: string, key: string): boolean {
+  if (GRANT_SELECTOR_BASE.has(key)) return true;
+  const extra = GRANT_SELECTOR_BY_FAMILY[family];
+  return extra ? extra.includes(key) : false;
+}
+
+/**
+ * Does ONE grant cover ONE call? Requires operation AND family agreement, the
+ * tool's single-record semantics, the project binding, the exact resolved target
+ * (when the grant binds one), the permitted FIELDS, and — when the grant
+ * constrains a field's value — that the call supplies that value. An unrelated
+ * register, kind, row, field or value never matches.
+ */
+function grantMatches(
+  grant: ResolvedWriteGrant,
+  tool: string,
+  args: Record<string, any> | undefined,
+  projectBinding?: string
+): boolean {
+  // The tool must be a proven single-record operation. This is what stops a
+  // single-target grant from matching `update_tasks`, whose `updates[]` array
+  // mutates rows the top-level `id` never named.
+  if (!CHAT_SINGLE_RECORD_TOOLS.has(tool)) return false;
+  const family = mutationFamilyOf(tool);
+  const operation = mutationOperationOf(tool);
+  if (grant.operation !== operation) return false;
+  if (grant.family !== family && grant.family !== tool) return false;
+  // A grant bound to a project cannot authorise a call that names another.
+  const callProject = projectArgOf(args);
+  if (projectBinding && callProject && callProject !== projectBinding) return false;
+  // update/delete bind to ONE resolved existing row: the call must carry exactly
+  // that id. A call that names NO id (or a different one) is not the authorised
+  // change — the model may not substitute another entity.
+  if (grant.exactTargetId) {
+    const callId = callTargetId(args);
+    if (!callId || callId !== grant.exactTargetId) return false;
+  }
+  // Field-level authority: a grant that names the permitted fields may not be
+  // satisfied by a call that ALSO writes a field outside them. Every effective
+  // writable key the call supplies (any key that is not a proven target/project
+  // selector) must be in `allowedFields`. A correctly authorised field cannot
+  // launder an unauthorised sibling, and a nested argument object is refused the
+  // same as a scalar one — the check is on the key, whatever its shape.
+  if (grant.allowedFields) {
+    const allowed = new Set(grant.allowedFields);
+    for (const key of Object.keys(args ?? {})) {
+      if (args?.[key] === undefined) continue;
+      if (isGrantSelectorKey(family, key)) continue;
+      if (!allowed.has(key)) return false;
+    }
+  }
+  // A field/value constraint ("close" ⇒ status = closed) must be honoured by the
+  // call. A constrained write that omits the field is not the requested change.
+  if (grant.allowedValues) {
+    for (const [field, allowed] of grant.allowedValues) {
+      const raw = args?.[field];
+      if (raw === undefined || raw === null) return false;
+      const value = normaliseGrantValue(raw);
+      if (!allowed.some((a) => normaliseGrantValue(a) === value)) return false;
+    }
+  }
+  return true;
+}
+
+type GrantLookup =
+  | { status: 'ok'; index: number }
+  | { status: 'none' }
+  | { status: 'replay' };
+
+/**
+ * Find the grant covering a call. `consumed[i]` (when supplied) marks a
+ * single-use grant already spent: it is skipped, so a second matching call
+ * either finds another unused grant of the same shape or is refused as REPLAY.
+ */
+function findGrantIndex(
+  grants: readonly ResolvedWriteGrant[],
+  tool: string,
+  args: Record<string, any> | undefined,
+  projectBinding?: string,
+  consumed?: readonly boolean[]
+): GrantLookup {
+  let sawMatch = false;
+  for (let i = 0; i < grants.length; i++) {
+    if (!grantMatches(grants[i], tool, args, projectBinding)) continue;
+    sawMatch = true;
+    if (consumed && consumed[i]) continue;
+    return { status: 'ok', index: i };
+  }
+  return sawMatch ? { status: 'replay' } : { status: 'none' };
+}
+
+/**
+ * Pure, read-only grant matching (used by the guard tests). A `cardinality:
+ * 'single'` grant is not exempt here — the runtime consumption check lives in
+ * `authorizeMutation`, which distinguishes "never covered" (NO_MATCHING_GRANT)
+ * from "already used" (REPLAY).
  */
 export function matchGrant(
   grants: readonly ResolvedWriteGrant[],
@@ -431,24 +625,9 @@ export function matchGrant(
   args: Record<string, any> | undefined,
   projectBinding?: string
 ): GrantMatch {
-  const family = mutationFamilyOf(tool);
-  const operation = mutationOperationOf(tool);
-  const callId = callTargetId(args);
-  const callProject = projectArgOf(args);
-
-  for (const grant of grants) {
-    if (grant.operation !== operation) continue;
-    if (grant.family !== family && grant.family !== tool) continue;
-    // A grant bound to a project cannot authorise a call that names another.
-    if (projectBinding && callProject && callProject !== projectBinding) continue;
-    // update/delete bind to ONE resolved existing row: a call that names a
-    // DIFFERENT id than the resolved target is not the authorised change. (A
-    // call that names NO id still passes here; `namedTargets` + target
-    // resolution enforce identity downstream.)
-    if (grant.exactTargetId && callId && callId !== grant.exactTargetId) continue;
-    return { ok: true };
-  }
-  return { ok: false, reason: "that change is not covered by the request's authority" };
+  return findGrantIndex(grants, tool, args, projectBinding).status === 'ok'
+    ? { ok: true }
+    : { ok: false, reason: GRANT_MISS_REASON };
 }
 
 // ── The central gate ─────────────────────────────────────────────────────────
@@ -499,8 +678,22 @@ export function authorizeMutation(
   }
 
   if (state.origin === 'chat') {
-    const match = matchGrant(state.grants, tool, toolCall.args, state.projectBinding);
-    if (!match.ok) return refuse('NO_MATCHING_GRANT', match.reason ?? 'no matching grant');
+    const found = findGrantIndex(state.grants, tool, toolCall.args, state.projectBinding, state.grantConsumed);
+    if (found.status === 'none') return refuse('NO_MATCHING_GRANT', GRANT_MISS_REASON);
+    if (found.status === 'replay') {
+      return refuse('REPLAY', 'that single-use grant has already been used this turn');
+    }
+    // Reserve the matched grant. A single-cardinality grant is consumed by its
+    // first APPLIED call; the reservation is released in `finalizeMutationAuthority`
+    // if the handler changed nothing. The reservation is synchronous (before the
+    // first `await`), so two concurrent calls cannot both claim the same grant.
+    const grant = state.grants[found.index];
+    if (grant.cardinality === 'single') {
+      state.grantConsumed[found.index] = true;
+      state.grantReservations.push(found.index);
+    } else {
+      state.grantReservations.push(-1);
+    }
   } else {
     // Trusted non-chat origin: bounded by the scope it declared.
     const family = mutationFamilyOf(tool);
@@ -534,15 +727,37 @@ export function authorizeMutation(
  * handler has run. A write that did NOT apply releases the reservation (so a
  * genuine retry is allowed and no false success state is recorded); a write
  * that DID apply consumes it permanently (so a replay is refused).
+ *
+ * 2b-2 — the same contract applies to a chat authority's per-grant
+ * reservations. `reservationDepth` (captured by `execute()` before the handler
+ * ran) scopes the release to exactly the grants THIS execution reserved, so a
+ * nested authorised call cannot release its caller's reservation.
  */
 export function finalizeMutationAuthority(
   context: { mutationAuthority?: unknown } | undefined,
-  applied: boolean
+  applied: boolean,
+  reservationDepth = 0
 ): void {
   const state = stateOf(context?.mutationAuthority);
-  if (!state || !state.oneShot || !state.reserved) return;
-  state.reserved = false;
-  if (applied) state.consumed = true;
+  if (!state) return;
+  if (state.oneShot && state.reserved) {
+    state.reserved = false;
+    if (applied) state.consumed = true;
+  }
+  while (state.grantReservations.length > reservationDepth) {
+    const index = state.grantReservations.pop()!;
+    if (index >= 0 && !applied) state.grantConsumed[index] = false;
+  }
+}
+
+/**
+ * The current per-grant reservation depth for an authority, captured by
+ * `execute()` so `finalizeMutationAuthority` can scope its release correctly
+ * even when a handler fans out into nested `execute()` calls.
+ */
+export function mutationReservationDepth(context: { mutationAuthority?: unknown } | undefined): number {
+  const state = stateOf(context?.mutationAuthority);
+  return state ? state.grantReservations.length : 0;
 }
 
 /**
@@ -570,6 +785,8 @@ export function __authorityStateOf(authority: unknown): {
   oneShot: boolean;
   consumed: boolean;
   reserved: boolean;
+  grantConsumed: boolean[];
+  grantReservations: number;
 } | null {
   const state = stateOf(authority);
   if (!state) return null;
@@ -581,5 +798,7 @@ export function __authorityStateOf(authority: unknown): {
     oneShot: state.oneShot,
     consumed: state.consumed,
     reserved: state.reserved,
+    grantConsumed: [...state.grantConsumed],
+    grantReservations: state.grantReservations.length,
   };
 }
