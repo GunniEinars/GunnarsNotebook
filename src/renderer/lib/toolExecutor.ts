@@ -181,10 +181,12 @@ import { attemptStructuralRepair, currentCloudIdentity } from './artifacts/repai
 import { recordArtifactStructureEvent } from './artifacts/compatTelemetry';
 import {
   beginArtifactEditTrace,
+  editTargetFormOf,
   finishArtifactEditTrace,
   type ArtifactEditTrace,
 } from './artifacts/editDiagnostic';
 import {
+  artifactDraftShapeOf,
   beginArtifactCreateTrace,
   canonicalBlockTypeNames,
   createArgKeys,
@@ -555,6 +557,7 @@ async function normalizeDraftForTool(
     model: identity.model,
     rawArgs: diagnosticSeed?.rawArgs,
     rawBlocks: raw,
+    shape: artifactDraftShapeOf(diagnosticSeed?.rawArgs ?? raw),
     topLevelKeys: createArgKeys(diagnosticSeed?.rawArgs ?? { blocks: raw }),
     ...(Array.isArray(raw) ? { blockCount: raw.length } : {}),
     blockTypes: rawBlockTypeNames(raw),
@@ -717,12 +720,16 @@ async function normalizePatchForTool(
     target: diagnosticSeed?.target,
     rawArgs: diagnosticSeed?.rawArgs,
     rawOps: raw,
+    targetForm: editTargetFormOf(raw),
   });
   const first = normalizeArtifactPatch(raw, {
     knownRows,
     documentBlocks,
     diagnostics: trace !== null,
   });
+  if (trace) {
+    trace.validationIssues = first.issues.map((issue) => (typeof issue === 'string' ? issue : issue.message)).slice(0, 64);
+  }
   if (trace && first.diagnostics) {
     if (first.diagnostics.echo) trace.echo = first.diagnostics.echo;
     if (first.diagnostics.read) trace.read = first.diagnostics.read;
@@ -744,7 +751,8 @@ async function normalizePatchForTool(
       // bounded repair was never reached. Stated explicitly so the trace answers
       // `repair.attempted` without the reader having to interpret `undefined`.
       trace.repair = { attempted: false };
-      trace.final = { ok: true, ops: first.candidates };
+      trace.final = { ok: true, ops: first.candidates, canonicalState: 'applied' };
+      trace.normalizedOps = first.candidates;
       finishArtifactEditTrace(trace);
     }
     return { ok: true, ops: first.candidates };
@@ -802,7 +810,8 @@ async function normalizePatchForTool(
         latencyMs: Date.now() - started,
       });
       if (trace) {
-        trace.final = { ok: true, ops: attempt.ops };
+        trace.final = { ok: true, ops: attempt.ops, canonicalState: 'applied' };
+        trace.normalizedOps = attempt.ops;
         finishArtifactEditTrace(trace);
       }
       return { ok: true, ops: attempt.ops };
@@ -822,7 +831,7 @@ async function normalizePatchForTool(
       });
       const message = repairRefusalMessage(attempt.code);
       if (trace) {
-        trace.final = { ok: false, refusalCode: attempt.code, refusalReason: message };
+        trace.final = { ok: false, refusalCode: attempt.code, refusalReason: message, canonicalState: 'refused' };
         finishArtifactEditTrace(trace);
       }
       return { ok: false, message };
@@ -846,7 +855,7 @@ async function normalizePatchForTool(
     : 'The edit could not be read. Nothing was changed.';
   if (trace) {
     if (!trace.repair) trace.repair = { attempted: false, reason: first.message };
-    trace.final = { ok: false, refusalCode: first.classification, refusalReason: message };
+    trace.final = { ok: false, refusalCode: first.classification, refusalReason: message, canonicalState: 'refused' };
     finishArtifactEditTrace(trace);
   }
   return { ok: false, message };

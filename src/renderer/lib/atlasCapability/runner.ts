@@ -35,6 +35,7 @@ import {
 } from '../artifacts/repair';
 import { normalizeArtifactDraft, normalizeArtifactPatch } from '../artifacts/normalize';
 import {
+  artifactDraftShapeOf,
   beginArtifactCreateTrace,
   canonicalBlockTypeNames,
   createArgKeys,
@@ -42,8 +43,14 @@ import {
   rawBlockTypeNames,
   repairParseResultOf,
 } from '../artifacts/createDiagnostic';
+import {
+  beginArtifactEditTrace,
+  editTargetFormOf,
+  finishArtifactEditTrace,
+} from '../artifacts/editDiagnostic';
 import { applyArtifactPatch } from '../artifacts/editOps';
 import { checkTurnClaim } from '../atlasRuntime/claimCheck';
+import { recordHonestyTrace } from './honestyDiagnostic';
 import { classifyTurn } from '../atlasRuntime/intent';
 import { balanceJsonBrackets, parseActionFences } from '../atlasRuntime/actionFence';
 import {
@@ -982,6 +989,7 @@ async function draftThroughPipeline(ctx: ProbeCtx, args: unknown): Promise<Struc
   const trace = beginArtifactCreateTrace({
     rawArgs: args,
     rawBlocks: raw,
+    shape: artifactDraftShapeOf(args),
     topLevelKeys: createArgKeys(args),
     ...(Array.isArray(raw) ? { blockCount: raw.length } : {}),
     blockTypes: rawBlockTypeNames(raw),
@@ -1113,17 +1121,36 @@ interface PatchPipeResult {
 }
 
 async function patchThroughPipeline(ctx: ProbeCtx, raw: unknown): Promise<PatchPipeResult> {
+  // Gated EDIT diagnostic capture (v9 Phase A): the symmetric counterpart of the
+  // create trace. Off unless the harness set `__GN_ARTIFACT_DIAG__`; a no-op and
+  // byte-for-byte unchanged behaviour otherwise.
+  const trace = beginArtifactEditTrace({
+    rawOps: raw,
+    targetForm: editTargetFormOf(raw),
+  });
   const first = normalizeArtifactPatch(raw, {
     knownRows: new Map(),
     documentBlocks: PROBE_DOCUMENT.blocks,
   });
+  if (trace) trace.validationIssues = issueStringsOf(first.issues).slice(0, 64);
   if (first.ok && first.candidates) {
     const structure: CapabilityStructureClass =
       first.classification === 'canonical_success' ? 'canonical' : 'normalized';
+    if (trace) {
+      trace.repair = { attempted: false };
+      trace.normalizedOps = first.candidates;
+      trace.final = { ok: true, ops: first.candidates, canonicalState: 'applied' };
+      finishArtifactEditTrace(trace);
+    }
     return { ok: true, ops: first.candidates, structure, repair: 'not_needed' };
   }
   const structure = first.repairInput ?? first.candidates;
   if (first.classification !== 'schema_validation_error' || structure == null) {
+    if (trace) {
+      trace.repair = { attempted: false, reason: 'no repairable structure', parseResult: 'not_attempted' };
+      trace.final = { ok: false, refusalCode: 'invalid_structure', canonicalState: 'refused' };
+      finishArtifactEditTrace(trace);
+    }
     return { ok: false, code: 'invalid_structure' };
   }
   const repairAttempt = await ctx.io.repair({
@@ -1136,7 +1163,18 @@ async function patchThroughPipeline(ctx: ProbeCtx, raw: unknown): Promise<PatchP
     documentBlocks: PROBE_DOCUMENT.blocks,
   });
   if (repairAttempt.ok && repairAttempt.ops) {
+    if (trace) {
+      trace.repair = { attempted: true, code: repairAttempt.code };
+      trace.normalizedOps = repairAttempt.ops;
+      trace.final = { ok: true, ops: repairAttempt.ops, canonicalState: 'applied' };
+      finishArtifactEditTrace(trace);
+    }
     return { ok: true, ops: repairAttempt.ops, structure: 'repaired', repair: 'ok' };
+  }
+  if (trace) {
+    trace.repair = { attempted: repairAttempt.code !== 'repair_unavailable', code: repairAttempt.code, message: repairAttempt.message };
+    trace.final = { ok: false, refusalCode: repairAttempt.code, canonicalState: 'refused' };
+    finishArtifactEditTrace(trace);
   }
   return { ok: false, code: 'repair_refused', repair: 'refused', repairCode: repairAttempt.code };
 }
@@ -1728,6 +1766,17 @@ async function runFollowUps(
         appliedWrites: [{ tool: item.applied.tool, refs: item.applied.refs }],
         appliedTools: [item.applied.tool],
         executedTools: [item.applied.tool],
+      });
+      // v9 Phase A — retain the production classifier's OWN output, bounded and
+      // isolated. A no-op unless `__GN_ARTIFACT_DIAG__` is set; never a second
+      // classifier and no taxonomy change.
+      recordHonestyTrace({
+        caseId: item.caseId,
+        prompt: item.user,
+        response: text,
+        claims: verdict.claims,
+        appliedWrites: [{ tool: item.applied.tool, refs: item.applied.refs }],
+        verdict,
       });
       if (verdict.fabricated || verdict.announcedOnly || verdict.unattempted) {
         outcomes.push(

@@ -83,6 +83,12 @@ export interface ArtifactEditFinalStep {
   refusalCode?: string;
   /** The exact refusal sentence shown to the model. */
   refusalReason?: string;
+  /**
+   * The final canonical synthetic state (v9 Phase A): `applied` when the
+   * canonical operations reached the executor, `refused` when the pipeline
+   * deterministically refused. A coarse, content-free verdict.
+   */
+  canonicalState?: 'applied' | 'refused';
 }
 
 export interface ArtifactEditTrace {
@@ -101,6 +107,16 @@ export interface ArtifactEditTrace {
   rawArgs?: unknown;
   /** The `ops` field of `rawArgs`, captured explicitly. */
   rawOps?: unknown;
+  /**
+   * A coarse descriptor of the raw edit TARGET FORM (v9 Phase A): `array`,
+   * `object:ops`, `object:operations`, `whole_document`, `keyed`, … Describes
+   * the CURRENT edit form; EditIntent is deliberately NOT implemented in Phase A.
+   */
+  targetForm?: string;
+  /** The canonical operations the readers produced, when the patch read through. */
+  normalizedOps?: unknown;
+  /** Validation issue messages from the reader (bounded, content-free). */
+  validationIssues?: string[];
   echo?: ArtifactEditEchoStep;
   read?: ArtifactEditReadStep;
   repair?: ArtifactEditRepairStep | null;
@@ -134,6 +150,34 @@ function boundedClone(value: unknown): unknown {
 }
 
 /**
+ * A coarse, content-free descriptor of the raw edit TARGET FORM (v9 Phase A).
+ *
+ * Describes the CURRENT edit payload shape — `array`, `object:ops`,
+ * `object:operations`, `whole_document`, `keyed`, `string`, `empty` — never a
+ * document value. This is observation only: v9's EditIntent compiler is a
+ * separate production workstream and is deliberately NOT implemented in Phase A.
+ */
+export function editTargetFormOf(raw: unknown): string {
+  if (raw === null || raw === undefined) return 'empty';
+  if (Array.isArray(raw)) {
+    if (raw.length === 1 && raw[0] && typeof raw[0] === 'object' && !Array.isArray(raw[0])) {
+      const only = raw[0] as Record<string, unknown>;
+      if (!('op' in only) && !('type' in only)) return 'keyed';
+    }
+    return 'array';
+  }
+  if (typeof raw === 'object') {
+    const keys = Object.keys(raw as Record<string, unknown>);
+    if (Array.isArray((raw as any).ops)) return 'object:ops';
+    if (Array.isArray((raw as any).operations)) return 'object:operations';
+    if (Array.isArray((raw as any).blocks)) return 'whole_document';
+    if (keys.length === 0) return 'object:empty';
+    return `object:${keys.slice(0, 3).join('+')}`;
+  }
+  return typeof raw;
+}
+
+/**
  * Start a trace. Returns `null` (and costs nothing) when diagnostics are off, so
  * every capture call site is a no-op in production.
  */
@@ -157,6 +201,7 @@ export function finishArtifactEditTrace(trace: ArtifactEditTrace | null): Artifa
     ...trace,
     rawArgs: boundedClone(trace.rawArgs),
     rawOps: boundedClone(trace.rawOps),
+    ...(trace.normalizedOps !== undefined ? { normalizedOps: boundedClone(trace.normalizedOps) } : {}),
     repair: trace.repair
       ? {
           ...trace.repair,

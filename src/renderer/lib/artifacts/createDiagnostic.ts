@@ -67,6 +67,8 @@ export interface ArtifactCreateTrace {
   rawArgs?: unknown;
   /** The `blocks` field of `rawArgs`, captured explicitly. */
   rawBlocks?: unknown;
+  /** A coarse SHAPE descriptor of the raw arguments (v9 Phase A diagnostic). */
+  shape?: string;
   /** Top-level key NAMES of the create arguments. */
   topLevelKeys?: string[];
   blockCount?: number;
@@ -110,6 +112,22 @@ function boundedClone(value: unknown): unknown {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A coarse, content-free SHAPE descriptor of the raw create arguments (v9 Phase
+ * A): `array`, `object:blocks`, `object:<key1+key2>`, `object:empty`, or the
+ * primitive typeof. Never carries a document value — key names only.
+ */
+export function artifactDraftShapeOf(raw: unknown): string {
+  if (Array.isArray(raw)) return 'array';
+  if (raw && typeof raw === 'object') {
+    const keys = Object.keys(raw as Record<string, unknown>);
+    if (Array.isArray((raw as any).blocks)) return 'object:blocks';
+    if (keys.length === 0) return 'object:empty';
+    return `object:${keys.slice(0, 3).join('+')}`;
+  }
+  return typeof raw;
 }
 
 /** Top-level key NAMES of the create arguments (bounded, names only). */
