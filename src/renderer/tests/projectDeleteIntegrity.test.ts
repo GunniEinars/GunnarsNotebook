@@ -10,7 +10,7 @@
  * `metadata.notApplied` flag and the "Nothing was changed." sentence
  * `wasApplied()` reads.
  *
- * Every assertion here drives the REAL toolExecutor.execute() against a
+ * Every assertion here drives the REAL withAuth(toolExecutor, ) against a
  * mocked tauriAdapter that returns the rows-affected shape the real Rust
  * command now returns — never against the source text of the handler.
  */
@@ -39,6 +39,11 @@ const invoke = vi.fn(async (channel: string, args: any) => {
   return null;
 });
 
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, { mutationAuthority: testAuthority(['delete_project']), ...(ctx ?? {}) });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: { invoke: (c: string, a: any) => invoke(c, a), listen: async () => () => {} },
 }));
@@ -53,7 +58,7 @@ describe('delete_project consults the real rows-affected count, not just "did it
   it('does not claim success when project:delete reports zero rows affected', async () => {
     deleteReturnValue = 0;
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute({
+    const res = await withAuth(toolExecutor, {
       id: 'x',
       name: 'delete_project',
       args: { id: PROJ },
@@ -67,7 +72,7 @@ describe('delete_project consults the real rows-affected count, not just "did it
   it('reports success, with no notApplied flag, when a row genuinely was deleted', async () => {
     deleteReturnValue = 1;
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute({
+    const res = await withAuth(toolExecutor, {
       id: 'x',
       name: 'delete_project',
       args: { id: PROJ },
@@ -82,7 +87,7 @@ describe('delete_project consults the real rows-affected count, not just "did it
 
   it('refuses with notApplied when the named project cannot be found — no delete attempted', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute({
+    const res = await withAuth(toolExecutor, {
       id: 'x',
       name: 'delete_project',
       args: { name: 'Nonexistent Project' },

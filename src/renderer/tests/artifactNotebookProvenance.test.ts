@@ -59,6 +59,11 @@ const invoke = vi.fn(async (command: string, args: any) => {
   }
 });
 
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, { mutationAuthority: testAuthority(['create_artifact', 'edit_artifact']), ...(ctx ?? {}) });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: {
     invoke: (c: string, a: any) => {
@@ -107,7 +112,7 @@ beforeEach(() => {
 
 describe('the revision carries the visual sources it was built from', () => {
   it('create_artifact stores every notebook_document the turn showed', async () => {
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'call-1',
         name: 'create_artifact',
@@ -131,7 +136,7 @@ describe('the revision carries the visual sources it was built from', () => {
   });
 
   it('a source id cannot arrive twice', async () => {
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'call-2',
         name: 'create_artifact',

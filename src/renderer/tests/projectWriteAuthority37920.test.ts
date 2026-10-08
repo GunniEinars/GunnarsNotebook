@@ -68,7 +68,11 @@ beforeEach(() => {
 
 const run = async (name: string, args: Record<string, unknown>, context?: any) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name, args } as any, context);
+  const { testAuthority } = await import('./helpers/testAuthority');
+  return toolExecutor.execute({ name, args } as any, {
+    mutationAuthority: testAuthority(['create_rfi', 'create_task']),
+    ...(context ?? {}),
+  });
 };
 
 describe('C4 — project write authority matrix', () => {

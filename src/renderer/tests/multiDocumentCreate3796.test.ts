@@ -25,6 +25,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const created: any[] = [];
 
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, {
+    mutationAuthority: testAuthority([
+      'create_artifact',
+      'edit_artifact',
+      'publish_artifact',
+      'create_artifact_tasks',
+      'create_task',
+    ]),
+    ...(ctx ?? {}),
+  });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: {
     invoke: async (command: string, args: any) => {
@@ -126,7 +140,7 @@ describe('an explicit two-document request is never collapsed into one Artifact'
     async (message) => {
       const { envelope } = decide(message);
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const result = await toolExecutor.execute(
+      const result = await withAuth(toolExecutor, 
         {
           name: 'create_artifact',
           args: {

@@ -55,7 +55,10 @@ beforeEach(() => {
 
 const run = async (name: string, args: Record<string, unknown>) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name, args } as any);
+  const { testAuthority } = await import('./helpers/testAuthority');
+  return toolExecutor.execute({ name, args } as any, {
+    mutationAuthority: testAuthority(['reschedule_project']),
+  });
 };
 
 describe('reschedule_project', () => {

@@ -81,6 +81,31 @@ const invoke = vi.fn(async (channel: string, args: any) => {
   return null;
 });
 
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, {
+    mutationAuthority: testAuthority([
+      'create_change_order',
+      'create_contact',
+      'create_coordination_milestone',
+      'create_finance_row',
+      'create_interface',
+      'create_procurement_package',
+      'create_rfi',
+      'create_risk',
+      'create_submittal',
+      'create_task',
+      'create_time_entry',
+      'create_transmittal',
+      'create_note',
+      'create_event',
+      'update_rfi',
+      'update_task',
+    ]),
+    ...(ctx ?? {}),
+  });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: { invoke: (c: string, a: any) => invoke(c, a), listen: async () => () => {} },
 }));
@@ -101,7 +126,7 @@ beforeEach(() => {
 describe('project scoping — create_task', () => {
   it('lands in the ACTIVE project when nothing else is named, not the most recently updated one', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'Steypuvinna' } },
       { sessionId: 's', projectId: OPEN }
     );
@@ -115,7 +140,7 @@ describe('project scoping — create_task', () => {
     // old "most recently updated" fallback were still live, this would land
     // in OTHER regardless of context.
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'Frágangur á þakkanti' } },
       { sessionId: 's', projectId: OPEN }
     );
@@ -125,7 +150,7 @@ describe('project scoping — create_task', () => {
 
   it('an explicit project name in the args outranks the active project', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'Verkfundur', _projectName: 'Ölgerðin' } },
       { sessionId: 's', projectId: OPEN } // active project is OPEN...
     );
@@ -134,7 +159,7 @@ describe('project scoping — create_task', () => {
 
   it('refuses clearly when neither the args nor the context name a project', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'Verkfundur' } },
       { sessionId: 's' } // no projectId in ToolContext, two projects exist
     );
@@ -150,7 +175,7 @@ describe('project scoping — create_task', () => {
     // context.projectId is the active-project tier.)
     projects = [{ id: OPEN, name: 'Only Project', updatedAt: 1 }];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'Verkfundur' } },
       { sessionId: 's' }
     );
@@ -161,7 +186,7 @@ describe('project scoping — create_task', () => {
 
   it('a named project that does not exist is reported, not silently redirected to the active one', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Nonexistent Project Zzz' } },
       { sessionId: 's', projectId: OPEN }
     );
@@ -172,7 +197,7 @@ describe('project scoping — create_task', () => {
   it('a hallucinated UUID projectId that matches no real project falls through to the active project rather than failing', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
     const fakeId = 'ffffffff-0000-4000-8000-000000000000';
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', projectId: fakeId } },
       { sessionId: 's', projectId: OPEN }
     );
@@ -202,7 +227,7 @@ describe('project scoping — register creates that used to hard-fail on a proje
   for (const { tool, args, channel } of cases) {
     it(`${tool} succeeds from a project page with no explicit projectId, and lands in that project`, async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         { id: 'x', name: tool, args },
         { sessionId: 's', projectId: OPEN }
       );
@@ -214,7 +239,7 @@ describe('project scoping — register creates that used to hard-fail on a proje
 
     it(`${tool} refuses rather than mis-filing when neither args nor context name a project`, async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute({ id: 'x', name: tool, args }, { sessionId: 's' });
+      const res = await withAuth(toolExecutor, { id: 'x', name: tool, args }, { sessionId: 's' });
       expect(created.find((c) => c.channel === channel)).toBeUndefined();
       expect(res.content).toMatch(/error/i);
     });
@@ -224,7 +249,7 @@ describe('project scoping — register creates that used to hard-fail on a proje
 describe('project scoping — money and hours', () => {
   it('create_finance_row no longer creates a row with an undefined projectId', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_finance_row', args: { name: 'Hönnun' } },
       { sessionId: 's' } // no project named anywhere, two projects exist
     );
@@ -234,7 +259,7 @@ describe('project scoping — money and hours', () => {
 
   it('create_finance_row lands in the active project', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_finance_row', args: { name: 'Hönnun' } },
       { sessionId: 's', projectId: OPEN }
     );
@@ -243,7 +268,7 @@ describe('project scoping — money and hours', () => {
 
   it('create_time_entry resolves the active project instead of hard-requiring one in the args', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_time_entry', args: { hours: 2, date: '2026-09-14' } },
       { sessionId: 's', projectId: OPEN }
     );
@@ -255,7 +280,7 @@ describe('project scoping — money and hours', () => {
 describe('project scoping — contacts and meeting minutes stay project-optional', () => {
   it('create_contact does not require a project when none can be resolved', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_contact', args: { name: 'Jón Jónsson' } },
       { sessionId: 's' } // no context, two projects — must NOT refuse
     );
@@ -266,7 +291,7 @@ describe('project scoping — contacts and meeting minutes stay project-optional
 
   it('create_contact still links to the active project when one is available', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_contact', args: { name: 'Jón Jónsson' } },
       { sessionId: 's', projectId: OPEN }
     );
@@ -275,7 +300,7 @@ describe('project scoping — contacts and meeting minutes stay project-optional
 
   it('create_contact with an unresolvable NAMED project still refuses', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_contact', args: { name: 'Jón Jónsson', _projectName: 'Zzz Nonexistent' } },
       { sessionId: 's', projectId: OPEN }
     );
@@ -291,7 +316,7 @@ describe('project scoping — updates: the active project breaks a cross-project
       { id: 't-other', title: 'Ástandsmat', projectId: OTHER, updatedAt: 1 },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'update_task', args: { targetName: 'Ástandsmat', status: 'done' } },
       { sessionId: 's', projectId: OPEN }
     );
@@ -307,7 +332,7 @@ describe('project scoping — updates: the active project breaks a cross-project
       { id: 't-other', title: 'Ástandsmat', projectId: OTHER, updatedAt: 1 },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'update_task', args: { targetName: 'Ástandsmat', status: 'done' } },
       { sessionId: 's' } // no active project
     );
@@ -321,7 +346,7 @@ describe('project scoping — updates: the active project breaks a cross-project
       { id: 'r-other', subject: 'Breytingar á samningi', status: 'submitted', projectId: OTHER },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'update_rfi', args: { targetName: 'Breytingar á samningi', status: 'closed' } },
       { sessionId: 's', projectId: OPEN }
     );
@@ -336,7 +361,7 @@ describe('project scoping — updates: the active project breaks a cross-project
       { id: 't-other', title: 'Ástandsmat', projectId: OTHER, updatedAt: 1 },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'update_task', args: { targetName: 'Ástandsmat', status: 'done', projectId: OTHER } },
       { sessionId: 's', projectId: OPEN } // context says OPEN...
     );
@@ -352,7 +377,7 @@ describe('project scoping — reads are unaffected by the new resolver', () => {
       { id: 't-other', title: 'B', projectId: OTHER },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'list_tasks', args: { projectId: OPEN } },
       { sessionId: 's' }
     );

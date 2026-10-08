@@ -155,6 +155,30 @@ const baseInvokeImpl = async (channel: string, args: any) => {
 
 const invoke = vi.fn(baseInvokeImpl);
 
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, {
+    mutationAuthority: testAuthority([
+      'create_contact',
+      'create_meeting_minutes',
+      'create_rfi',
+      'create_task',
+      'create_note',
+      'create_event',
+      'link_entities',
+      'link_notebook_to_project',
+      'log_email',
+      'schedule_reminder',
+      'reschedule_project',
+      'update_project',
+      'update_project_profile',
+      'update_task',
+      'update_tasks',
+    ]),
+    ...(ctx ?? {}),
+  });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: { invoke: (c: string, a: any) => invoke(c, a), listen: async () => () => {} },
 }));
@@ -184,7 +208,7 @@ beforeEach(() => {
 describe('A — exact project name beats another project’s prefix match', () => {
   it('create_task: exact name selects EXACT, not the more-recently-touched LONG', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'Steypuvinna', _projectName: 'Hverfisgata 12' } },
       { sessionId: 's' }
     );
@@ -199,7 +223,7 @@ describe('A — exact project name beats another project’s prefix match', () =
       { id: 'exact-1', title: 'Úttekt', projectId: EXACT, dependencies: [] },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'update_task', args: { targetName: 'Úttekt', _projectName: 'Hverfisgata 12', status: 'done' } },
       { sessionId: 's' }
     );
@@ -216,7 +240,7 @@ describe('A — exact project name beats another project’s prefix match', () =
       { id: 'exact-1', title: 'Úttekt', projectId: EXACT, dependencies: [] },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'update_tasks',
@@ -237,7 +261,7 @@ describe('A — exact project name beats another project’s prefix match', () =
       { id: 'exact-1', title: 'B', projectId: EXACT, status: 'todo', startDate: past, dueDate: past + 86400000, dependencies: [] },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'reschedule_project', args: { _projectName: 'Hverfisgata 12', startFrom: '2026-10-01' } },
       { sessionId: 's' } // no active project — must resolve purely from the name
     );
@@ -253,7 +277,7 @@ describe('A — exact project name beats another project’s prefix match', () =
 describe('B — the reverse exact name resolves to the OTHER project', () => {
   it('create_task: "Hverfisgata 12 - viðbygging" resolves to LONG, not EXACT', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Hverfisgata 12 - viðbygging' } },
       { sessionId: 's' }
     );
@@ -289,7 +313,7 @@ describe('B2 — a dash-variant reference to the LONG project resolves to LONG, 
 
   it('create_task: en-dash reference resolves to LONG', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Hverfisgata 12 – viðbygging' } },
       { sessionId: 's' }
     );
@@ -298,7 +322,7 @@ describe('B2 — a dash-variant reference to the LONG project resolves to LONG, 
 
   it('create_task: em-dash reference resolves to LONG', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Hverfisgata 12 — viðbygging' } },
       { sessionId: 's' }
     );
@@ -311,7 +335,7 @@ describe('B2 — a dash-variant reference to the LONG project resolves to LONG, 
       { id: 'exact-1', title: 'Úttekt', projectId: EXACT, dependencies: [] },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'update_task',
@@ -327,7 +351,7 @@ describe('B2 — a dash-variant reference to the LONG project resolves to LONG, 
 
   it('create_rfi: en-dash reference resolves to LONG', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_rfi', args: { subject: 'Loftræsing', _projectName: 'Hverfisgata 12 – viðbygging' } },
       { sessionId: 's' }
     );
@@ -342,7 +366,7 @@ describe('B2 — a dash-variant reference to the LONG project resolves to LONG, 
       { id: 'exact-1', title: 'B', projectId: EXACT, status: 'todo', startDate: past, dueDate: past + 86400000, dependencies: [] },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'reschedule_project', args: { _projectName: 'Hverfisgata 12 – viðbygging', startFrom: '2026-10-01' } },
       { sessionId: 's' }
     );
@@ -354,11 +378,11 @@ describe('B2 — a dash-variant reference to the LONG project resolves to LONG, 
 
   it('a hyphen-typed reference and an em-dash-typed reference both resolve to the same project', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Hverfisgata 12 - viðbygging' } },
       { sessionId: 's' }
     );
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'Y', _projectName: 'Hverfisgata 12 — viðbygging' } },
       { sessionId: 's' }
     );
@@ -387,7 +411,7 @@ describe('B3 — a blank-named project is never a wildcard', () => {
 
   it('create_task: a name matching no real project refuses, never falls into the blank project', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Menningarhúsið' } },
       { sessionId: 's' }
     );
@@ -399,7 +423,7 @@ describe('B3 — a blank-named project is never a wildcard', () => {
   it('a whitespace-only stored name is treated exactly like an empty one', async () => {
     projects = projects.map((p) => (p.name === '' ? { ...p, name: '   ' } : p));
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Ölgerðin' } },
       { sessionId: 's' }
     );
@@ -420,7 +444,7 @@ describe('C — an ambiguous partial name refuses rather than guessing', () => {
 
   it('create_task refuses and creates nothing', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'Steypuvinna', _projectName: 'Menningarhúsið' } },
       { sessionId: 's' }
     );
@@ -435,7 +459,7 @@ describe('C — an ambiguous partial name refuses rather than guessing', () => {
     // active project, but an explicit name that is itself ambiguous must
     // still refuse, never silently fall back to the active project either.
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'Steypuvinna', _projectName: 'Menningarhúsið' } },
       { sessionId: 's', projectId: EXACT }
     );
@@ -446,7 +470,7 @@ describe('C — an ambiguous partial name refuses rather than guessing', () => {
   it('update_task refuses and writes nothing', async () => {
     rows.task = [{ id: 't-1', title: 'Steypuvinna', projectId: LONG, dependencies: [] }];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'update_task', args: { targetName: 'Steypuvinna', _projectName: 'Menningarhúsið', status: 'done' } },
       { sessionId: 's' }
     );
@@ -461,7 +485,7 @@ describe('C — an ambiguous partial name refuses rather than guessing', () => {
       { id: 'b1', title: 'B', projectId: EXACT, status: 'todo', startDate: past, dueDate: past + 1000, dependencies: [] },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'reschedule_project', args: { _projectName: 'Menningarhúsið', startFrom: '2026-10-01' } },
       { sessionId: 's' }
     );
@@ -471,7 +495,7 @@ describe('C — an ambiguous partial name refuses rather than guessing', () => {
 
   it('create_rfi refuses and creates nothing (register create obeys the same rule)', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_rfi', args: { subject: 'Loftræsing', _projectName: 'Menningarhúsið' } },
       { sessionId: 's' }
     );
@@ -485,7 +509,7 @@ describe('C — an ambiguous partial name refuses rather than guessing', () => {
 describe('D — a genuinely unique partial name still resolves (existing product contract)', () => {
   it('create_task: "Ölgerð" uniquely narrows to OTHER ("Ölgerðin")', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Ölgerð' } },
       { sessionId: 's' }
     );
@@ -502,7 +526,7 @@ describe('E — a project name that matches nothing refuses rather than searchin
     // in ANY project matching the title could be written to.
     rows.task = [{ id: 't-1', title: 'Steypuvinna', projectId: LONG, dependencies: [] }];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'update_task', args: { targetName: 'Steypuvinna', _projectName: 'Zzz Nonexistent', status: 'done' } },
       { sessionId: 's' }
     );
@@ -512,7 +536,7 @@ describe('E — a project name that matches nothing refuses rather than searchin
 
   it('reschedule_project with an unknown name refuses, not "name the project" for a project that WAS named', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'reschedule_project', args: { _projectName: 'Zzz Nonexistent', startFrom: '2026-10-01' } },
       { sessionId: 's' }
     );
@@ -527,7 +551,7 @@ describe('F — the trusted active project is the default scope when nothing ove
     const past = Date.now() - 86400000;
     rows.task = [{ id: 'e1', title: 'A', projectId: EXACT, status: 'todo', startDate: past, dueDate: past + 1000, dependencies: [] }];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'reschedule_project', args: { startFrom: '2026-10-01' } },
       { sessionId: 's', projectId: EXACT }
     );
@@ -541,7 +565,7 @@ describe('F — the trusted active project is the default scope when nothing ove
 describe('G — an unambiguous explicit project overrides the active one, even under a near-collision', () => {
   it('create_task: active project is LONG, but the exact OTHER name is honoured', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Hverfisgata 12' } },
       { sessionId: 's', projectId: LONG } // on LONG's page...
     );
@@ -552,7 +576,7 @@ describe('G — an unambiguous explicit project overrides the active one, even u
 // ── H. Telegram/API bridge — no active project context at all ──────────────
 
 describe('H — the Telegram/API bridge (no active-project context) never guesses', () => {
-  // The bridge's `handleRequest` calls `toolExecutor.execute(...)` then
+  // The bridge's `handleRequest` calls `withAuth(toolExecutor, ...)` then
   // reports the result back over a SEPARATE `bridge:toolResult` invoke call
   // — capture that reply without disturbing every other channel, always
   // wrapping the FIXED `baseInvokeImpl`, never whatever a previous test left
@@ -578,8 +602,14 @@ describe('H — the Telegram/API bridge (no active-project context) never guesse
       args: { title: 'Frá Telegram', _projectName: 'Hverfisgata 12' },
       source: 'telegram',
     });
-    expect(capture.reply()?.metadata?.notApplied).not.toBe(true);
-    expect(created[0].data.projectId).toBe(EXACT);
+    // v3.79.23 2b-1 — Telegram is MODEL-origin and carries no originating user
+    // message, so every bridge WRITE now FAILS CLOSED at the mutation-authority
+    // gate, before project resolution runs. Nothing is created. This is the
+    // intentional 2b-1 contract; the fix is the coordinated Rust+TS
+    // user-message protocol deferred to 2b-3.
+    expect(capture.reply()?.metadata?.notApplied).toBe(true);
+    expect(capture.reply()?.metadata?.mutationAuthority).toBe('NO_AUTHORITY');
+    expect(created).toHaveLength(0);
   });
 
   it('ambiguous project name refuses through the real rendererToolBridge', async () => {
@@ -613,8 +643,11 @@ describe('H — the Telegram/API bridge (no active-project context) never guesse
       args: { title: 'Frá Telegram', _projectName: 'Hverfisgata 12 – viðbygging' },
       source: 'telegram',
     });
-    expect(capture.reply()?.metadata?.notApplied).not.toBe(true);
-    expect(created[0].data.projectId).toBe(LONG);
+    // v3.79.23 2b-1 — same fail-closed contract as the case above: a bridge
+    // write is refused before any resolution, so no row is created.
+    expect(capture.reply()?.metadata?.notApplied).toBe(true);
+    expect(capture.reply()?.metadata?.mutationAuthority).toBe('NO_AUTHORITY');
+    expect(created).toHaveLength(0);
   });
 
   it('missing project when required refuses through the real rendererToolBridge — no active project to fall back on', async () => {
@@ -641,7 +674,7 @@ describe('I — identical task names in two projects cannot cause cross-project 
       { id: 'other-1', title: 'Úttekt', projectId: OTHER, dependencies: [] },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'update_task', args: { targetName: 'Úttekt', _projectName: 'Ölgerðin', status: 'done' } },
       { sessionId: 's' }
     );
@@ -657,7 +690,7 @@ describe('I — identical task names in two projects cannot cause cross-project 
 describe('J — create_rfi obeys the same exact/ambiguous/refuse rule as create_task', () => {
   it('exact name selects the exact project, not the touched-more-recently one', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_rfi', args: { subject: 'Loftræsing', _projectName: 'Hverfisgata 12' } },
       { sessionId: 's' }
     );
@@ -675,7 +708,7 @@ describe('the other resolveProjectRef WRITE call sites never silently pick the w
       { id: EXACT, name: 'Menningarhúsið í Reykjavík', updatedAt: 10 },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'log_email',
@@ -689,7 +722,7 @@ describe('the other resolveProjectRef WRITE call sites never silently pick the w
 
   it('log_email: an exact name resolves to that exact project', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'log_email',
@@ -707,7 +740,7 @@ describe('the other resolveProjectRef WRITE call sites never silently pick the w
       { id: EXACT, name: 'Menningarhúsið í Reykjavík', updatedAt: 10 },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'link_entities',
@@ -746,7 +779,7 @@ describe('K — the universal projectId-as-name pre-processing step never guesse
 
   it('an ambiguous name placed directly in `projectId` (not `_projectName`) refuses instead of silently rewriting to a wrong-but-valid UUID', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'Steypuvinna', projectId: 'Menningarhúsið' } },
       { sessionId: 's' }
     );
@@ -756,7 +789,7 @@ describe('K — the universal projectId-as-name pre-processing step never guesse
 
   it('an exact name placed directly in `projectId` still resolves correctly', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', projectId: 'Menningarhúsið í Reykjavík' } },
       { sessionId: 's' }
     );
@@ -769,7 +802,7 @@ describe('K — the universal projectId-as-name pre-processing step never guesse
       { id: 'exact-1', title: 'B', projectId: EXACT },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'list_tasks', args: { projectId: 'Menningarhúsið' } },
       { sessionId: 's' }
     );
@@ -790,7 +823,7 @@ describe('K — the universal projectId-as-name pre-processing step never guesse
 describe('L — link_notebook_to_project never links to the wrong project', () => {
   it('an exact name resolves correctly even against a prefix collision', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'link_notebook_to_project', args: { _projectName: 'Hverfisgata 12' } },
       { sessionId: 's' }
     );
@@ -807,7 +840,7 @@ describe('L — link_notebook_to_project never links to the wrong project', () =
       { id: EXACT, name: 'Menningarhúsið í Reykjavík', updatedAt: 10 },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'link_notebook_to_project', args: { _projectName: 'Menningarhúsið', knowledgeBaseId: 'kb-1' } },
       { sessionId: 's' }
     );
@@ -900,7 +933,7 @@ describe('N — a punctuation-only reference never partially matches a project (
 
   it('create_task: "-" refuses rather than matching the one project whose name contains a dash', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', _projectName: '-' } },
       { sessionId: 's' }
     );
@@ -910,7 +943,7 @@ describe('N — a punctuation-only reference never partially matches a project (
 
   it('create_task: " – " (a spaced en dash) also refuses', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', _projectName: ' – ' } },
       { sessionId: 's' }
     );
@@ -950,7 +983,7 @@ describe('O — an explicit projectId that disagrees with an explicit _projectNa
 
   it('1 — a matching id + name pair still resolves normally', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', projectId: LONG, _projectName: 'Hverfisgata 12 - viðbygging' } },
       { sessionId: 's' }
     );
@@ -959,7 +992,7 @@ describe('O — an explicit projectId that disagrees with an explicit _projectNa
 
   it('2 — id LONG + name BORROWED (two different real projects) refuses, zero mutations', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', projectId: LONG, _projectName: 'Brú yfir Ölfusá' } },
       { sessionId: 's' }
     );
@@ -969,7 +1002,7 @@ describe('O — an explicit projectId that disagrees with an explicit _projectNa
 
   it('3 — id BORROWED + name LONG (the live incident shape, verbatim) refuses and never touches BORROWED', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', projectId: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging' } },
       { sessionId: 's' }
     );
@@ -980,7 +1013,7 @@ describe('O — an explicit projectId that disagrees with an explicit _projectNa
 
   it('4 — an invalid (non-existent) id + a valid name refuses rather than silently using the name', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', projectId: BAD_ID, _projectName: 'Hverfisgata 12 - viðbygging' } },
       { sessionId: 's' }
     );
@@ -995,7 +1028,7 @@ describe('O — an explicit projectId that disagrees with an explicit _projectNa
       { id: 'ambig-2', name: 'Menningarhúsið í Reykjavík', updatedAt: 2 },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', projectId: LONG, _projectName: 'Menningarhúsið' } },
       { sessionId: 's' }
     );
@@ -1005,7 +1038,7 @@ describe('O — an explicit projectId that disagrees with an explicit _projectNa
 
   it('6 — a valid id + an unknown name refuses', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', projectId: LONG, _projectName: 'Zzz Nonexistent' } },
       { sessionId: 's' }
     );
@@ -1015,7 +1048,7 @@ describe('O — an explicit projectId that disagrees with an explicit _projectNa
 
   it('7 — an explicit different name and NO id still resolves the name over the active project — cross-project targeting is not broken by this fix', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', _projectName: 'Hverfisgata 12 - viðbygging' } },
       { sessionId: 's', projectId: BORROWED } // active page is BORROWED
     );
@@ -1024,7 +1057,7 @@ describe('O — an explicit projectId that disagrees with an explicit _projectNa
 
   it('8 — active project C + a real but WRONG id + the correct name still refuses — never falls back to C or to the wrong id', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', projectId: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging' } },
       { sessionId: 's', projectId: EXACT } // active page is EXACT — a THIRD project
     );
@@ -1034,7 +1067,7 @@ describe('O — an explicit projectId that disagrees with an explicit _projectNa
 
   it('9 — active project C + a NON-EXISTENT id + the correct name refuses — never falls back to C', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', projectId: BAD_ID, _projectName: 'Hverfisgata 12 - viðbygging' } },
       { sessionId: 's', projectId: EXACT }
     );
@@ -1044,7 +1077,7 @@ describe('O — an explicit projectId that disagrees with an explicit _projectNa
 
   it('create_rfi (register create) obeys the same conflict rule', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_rfi', args: { subject: 'X', projectId: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging' } },
       { sessionId: 's' }
     );
@@ -1062,7 +1095,7 @@ describe('O — an explicit projectId that disagrees with an explicit _projectNa
   // ProjectResolution kind, not just the call sites named in the brief.
   it("create_contact: id BORROWED + name LONG refuses rather than silently creating an UNLINKED contact", async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_contact', args: { name: 'Jón Jónsson', projectId: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging' } },
       { sessionId: 's' }
     );
@@ -1072,7 +1105,7 @@ describe('O — an explicit projectId that disagrees with an explicit _projectNa
 
   it('create_meeting_minutes: id BORROWED + name LONG refuses rather than silently filing an unlinked meeting', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_meeting_minutes', args: { title: 'Fundur', projectId: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging' } },
       { sessionId: 's' }
     );
@@ -1099,7 +1132,7 @@ describe('P — update_task and update_tasks refuse an id/name conflict rather t
 
   it('update_task: id BORROWED + name LONG refuses — neither identically-titled row changes', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'update_task',
@@ -1115,7 +1148,7 @@ describe('P — update_task and update_tasks refuse an id/name conflict rather t
 
   it('update_tasks (batch): the same id/name conflict refuses the WHOLE batch up front', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'update_tasks',
@@ -1133,7 +1166,7 @@ describe('P — update_task and update_tasks refuse an id/name conflict rather t
 
   it('update_task: a matching id+name pair still updates the right row', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'update_task',
@@ -1160,7 +1193,7 @@ describe('Q — resolveProjectRef-backed tools refuse a genuine id/name conflict
 
   it('log_email: id BORROWED + name LONG refuses outright — no row created at all, not even unscoped', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'log_email',
@@ -1174,7 +1207,7 @@ describe('Q — resolveProjectRef-backed tools refuse a genuine id/name conflict
 
   it('log_email: a matching id+name pair resolves normally', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'log_email',
@@ -1188,7 +1221,7 @@ describe('Q — resolveProjectRef-backed tools refuse a genuine id/name conflict
 
   it('link_entities: id BORROWED + name LONG refuses outright, no link created', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'link_entities',
@@ -1207,7 +1240,7 @@ describe('Q — resolveProjectRef-backed tools refuse a genuine id/name conflict
   // "the other resolveProjectRef WRITE call sites…" above.
   it('log_email: a lone id that does not exist, with NO name given at all, degrades to unscoped rather than hard-refusing', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'log_email', args: { subject: 'X', senderName: 'Y', body: 'z', projectId: 'ffffffff-9999-4999-8999-999999999999' } },
       { sessionId: 's' }
     );
@@ -1240,7 +1273,7 @@ describe('R — update_project, update_project_profile and link_notebook_to_proj
 
   it('update_project: id BORROWED + name LONG refuses — BORROWED is not renamed/re-statused', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'update_project', args: { id: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging', status: 'on_hold' } },
       { sessionId: 's' }
     );
@@ -1250,7 +1283,7 @@ describe('R — update_project, update_project_profile and link_notebook_to_proj
 
   it('update_project: a matching id+name pair still updates', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'update_project', args: { id: LONG, _projectName: 'Hverfisgata 12 - viðbygging', status: 'on_hold' } },
       { sessionId: 's' }
     );
@@ -1260,7 +1293,7 @@ describe('R — update_project, update_project_profile and link_notebook_to_proj
 
   it('update_project_profile: id BORROWED + name LONG refuses — the operating-profile-overwrite incident is closed', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'update_project_profile',
@@ -1279,7 +1312,7 @@ describe('R — update_project, update_project_profile and link_notebook_to_proj
 
   it('update_project_profile: a matching id+name pair still updates the profile', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'update_project_profile', args: { id: LONG, _projectName: 'Hverfisgata 12 - viðbygging', contractType: 'fasti' } },
       { sessionId: 's' }
     );
@@ -1289,7 +1322,7 @@ describe('R — update_project, update_project_profile and link_notebook_to_proj
 
   it('link_notebook_to_project: id BORROWED + name LONG refuses — no notebook created or linked', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'link_notebook_to_project', args: { projectId: BORROWED, _projectName: 'Hverfisgata 12 - viðbygging' } },
       { sessionId: 's' }
     );
@@ -1342,7 +1375,7 @@ describe('S — the real Qwen3.5-4B output, replayed verbatim (non-vacuous proof
 
   it('the captured create_task shape (correct name, borrowed id) creates nothing — no task in BORROWED, none anywhere', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'create_task',
@@ -1356,7 +1389,7 @@ describe('S — the real Qwen3.5-4B output, replayed verbatim (non-vacuous proof
 
   it("the captured update_project_profile shape (correct name, borrowed id) leaves BORROWED's profile untouched", async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'update_project_profile',
@@ -1380,7 +1413,7 @@ describe('S — the real Qwen3.5-4B output, replayed verbatim (non-vacuous proof
       { id: 'victim-2', title: 'B', projectId: VICTIM, status: 'todo', startDate: past, dueDate: past + 86400000, dependencies: [] },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'reschedule_project',
@@ -1399,7 +1432,7 @@ describe('S — the real Qwen3.5-4B output, replayed verbatim (non-vacuous proof
       { id: 'named-1', title: 'A', projectId: NAMED, status: 'todo', startDate: past, dueDate: past + 86400000, dependencies: [] },
     ];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'reschedule_project', args: { _projectName: 'Hverfisgata 12 - viðbygging', startFrom: '2026-10-05' } },
       { sessionId: 's' }
     );
@@ -1442,7 +1475,7 @@ describe('T — a lone model-supplied project id is not trusted merely because i
   describe('explicit A (namedProjectId set) + model ID A — allowed', () => {
     it('create_task: model ID matching the trusted named project creates there', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      await toolExecutor.execute(
+      await withAuth(toolExecutor, 
         { id: 'x', name: 'create_task', args: { title: 'X', projectId: A } },
         { sessionId: 's', namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
       );
@@ -1453,7 +1486,7 @@ describe('T — a lone model-supplied project id is not trusted merely because i
   describe('explicit A (namedProjectId set) + model ID B, no model name — B must not change', () => {
     it('create_task refuses; nothing is created anywhere', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         { id: 'x', name: 'create_task', args: { title: 'X', projectId: B } },
         { sessionId: 's', namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
       );
@@ -1463,7 +1496,7 @@ describe('T — a lone model-supplied project id is not trusted merely because i
 
     it('create_rfi refuses; nothing is created anywhere', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         { id: 'x', name: 'create_rfi', args: { subject: 'X', projectId: B } },
         { sessionId: 's', namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
       );
@@ -1473,7 +1506,7 @@ describe('T — a lone model-supplied project id is not trusted merely because i
 
     it('update_project_profile refuses — B\'s profile is untouched (the production incident, unfenced this time)', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         {
           id: 'x',
           name: 'update_project_profile',
@@ -1491,7 +1524,7 @@ describe('T — a lone model-supplied project id is not trusted merely because i
         { id: 'b-1', title: 'Úttekt', projectId: B, dependencies: [] },
       ];
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         { id: 'x', name: 'update_task', args: { targetName: 'Úttekt', projectId: B, status: 'done' } },
         { sessionId: 's', namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
       );
@@ -1506,7 +1539,7 @@ describe('T — a lone model-supplied project id is not trusted merely because i
         { id: 'b-1', title: 'A', projectId: B, status: 'todo', startDate: past, dueDate: past + 86400000, dependencies: [] },
       ];
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         { id: 'x', name: 'reschedule_project', args: { projectId: B, startFrom: '2026-10-05' } },
         { sessionId: 's', namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
       );
@@ -1518,7 +1551,7 @@ describe('T — a lone model-supplied project id is not trusted merely because i
 
   it('explicit A + model ID B + model name A — still refused (F-1c\'s existing agreement rule, unaffected by F-30)', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', projectId: B, _projectName: 'Hverfisgata 12 - viðbygging' } },
       { sessionId: 's', namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
     );
@@ -1529,7 +1562,7 @@ describe('T — a lone model-supplied project id is not trusted merely because i
   it('explicit A + an INVALID (non-existent) model ID — never falls back to the open project C; resolves to trusted A', async () => {
     const BAD_ID = 'ffffffff-9999-4999-8999-999999999999';
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', projectId: BAD_ID } },
       { sessionId: 's', projectId: C, namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
     );
@@ -1539,7 +1572,7 @@ describe('T — a lone model-supplied project id is not trusted merely because i
 
   it('explicit A + no model projectId at all — uses trusted A, never the open project C', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X' } },
       { sessionId: 's', projectId: C, namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
     );
@@ -1564,7 +1597,7 @@ describe('T — a lone model-supplied project id is not trusted merely because i
     // did not reverse that.
     it('create_task: an explicit id with no name still outranks the active page C, unchanged', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      await toolExecutor.execute(
+      await withAuth(toolExecutor, 
         { id: 'x', name: 'create_task', args: { title: 'X', projectId: B } },
         { sessionId: 's', projectId: C } // no namedProjectId — the message named nothing
       );
@@ -1573,7 +1606,7 @@ describe('T — a lone model-supplied project id is not trusted merely because i
 
     it('create_task with no projectId at all still lands in the active page C', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      await toolExecutor.execute(
+      await withAuth(toolExecutor, 
         { id: 'x', name: 'create_task', args: { title: 'X' } },
         { sessionId: 's', projectId: C }
       );
@@ -1582,7 +1615,7 @@ describe('T — a lone model-supplied project id is not trusted merely because i
 
     it('update_project_profile: an explicit id with no name still outranks a same-turn create, unchanged', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      await toolExecutor.execute(
+      await withAuth(toolExecutor, 
         { id: 'x', name: 'update_project_profile', args: { id: B, contractType: 'fasti' } },
         { sessionId: 's', projectId: C, lastCreatedProjectId: A }
       );
@@ -1600,7 +1633,7 @@ describe('T — a lone model-supplied project id is not trusted merely because i
     // "Final P1 Remediation Round 4" for why, and F-31 for the closest
     // related, pre-existing P2.
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       { id: 'x', name: 'create_task', args: { title: 'X', projectId: B } },
       { sessionId: 's', aiSource: 'telegram' }
     );
@@ -1609,7 +1642,7 @@ describe('T — a lone model-supplied project id is not trusted merely because i
 
   it('log_email (a resolveProjectRef WRITE tool) refuses a lone id that disagrees with the trusted named project', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'log_email', args: { subject: 'Re: steypa', from: 'x@y.is', summary: 's', projectId: B } },
       { sessionId: 's', namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
     );
@@ -1620,7 +1653,7 @@ describe('T — a lone model-supplied project id is not trusted merely because i
   it('list_emails (a resolveProjectRef READ tool) is NOT narrowed by the trusted scope — reads keep their existing degrade-on-uncertainty contract', async () => {
     rows.email_intel = [{ id: 'em-1', subject: 'x', projectId: B }];
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'list_emails', args: { projectId: B } },
       { sessionId: 's', namedProjectId: A, namedProjectName: 'Hverfisgata 12 - viðbygging' }
     );
@@ -1683,7 +1716,7 @@ describe('U — AMBIGUOUS/EXPLICIT_UNRESOLVED scope blocks a project-scoped writ
   describe('AMBIGUOUS scope', () => {
     it('create_task with a lone unrelated model id B — refused, nothing created anywhere', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         { id: 'x', name: 'create_task', args: { title: 'X', projectId: B } },
         { sessionId: 's', projectScope: ambiguousScope }
       );
@@ -1693,7 +1726,7 @@ describe('U — AMBIGUOUS/EXPLICIT_UNRESOLVED scope blocks a project-scoped writ
 
     it('create_task with the model naming ONE of the genuine candidates (A) — still refused; a coin-flip is not a resolution', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         { id: 'x', name: 'create_task', args: { title: 'X', projectId: A } },
         { sessionId: 's', projectScope: ambiguousScope }
       );
@@ -1703,7 +1736,7 @@ describe('U — AMBIGUOUS/EXPLICIT_UNRESOLVED scope blocks a project-scoped writ
 
     it('create_task with NO project reference at all — refused; the open page is not a silent fallback under ambiguity', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         { id: 'x', name: 'create_task', args: { title: 'X' } },
         { sessionId: 's', projectId: C, projectScope: ambiguousScope }
       );
@@ -1713,7 +1746,7 @@ describe('U — AMBIGUOUS/EXPLICIT_UNRESOLVED scope blocks a project-scoped writ
 
     it('update_project_profile with a lone model id — refused; the profile is untouched', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         { id: 'x', name: 'update_project_profile', args: { id: A, contractType: 'fasti' } },
         { sessionId: 's', projectScope: ambiguousScope }
       );
@@ -1723,7 +1756,7 @@ describe('U — AMBIGUOUS/EXPLICIT_UNRESOLVED scope blocks a project-scoped writ
 
     it('update_project with a lone model id and no name — refused; no project row is renamed', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         { id: 'x', name: 'update_project', args: { id: A, name: 'Renamed' } },
         { sessionId: 's', projectScope: ambiguousScope }
       );
@@ -1737,7 +1770,7 @@ describe('U — AMBIGUOUS/EXPLICIT_UNRESOLVED scope blocks a project-scoped writ
         { id: 'a-1', title: 'T', projectId: A, status: 'todo', startDate: past, dueDate: past + 86400000, dependencies: [] },
       ];
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         { id: 'x', name: 'reschedule_project', args: { projectId: A, startFrom: '2026-10-05' } },
         { sessionId: 's', projectScope: ambiguousScope }
       );
@@ -1763,7 +1796,7 @@ describe('U — AMBIGUOUS/EXPLICIT_UNRESOLVED scope blocks a project-scoped writ
       // create_task defect produced. So the turn-level veto sits ABOVE that
       // degradation and refuses.
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         {
           id: 'x',
           name: 'log_email',
@@ -1780,7 +1813,7 @@ describe('U — AMBIGUOUS/EXPLICIT_UNRESOLVED scope blocks a project-scoped writ
   describe('EXPLICIT_UNRESOLVED scope', () => {
     it('create_task with a lone valid model id — refused, nothing created anywhere', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         { id: 'x', name: 'create_task', args: { title: 'X', projectId: B } },
         { sessionId: 's', projectScope: unresolvedScope }
       );
@@ -1790,7 +1823,7 @@ describe('U — AMBIGUOUS/EXPLICIT_UNRESOLVED scope blocks a project-scoped writ
 
     it('create_rfi with a lone valid model id — refused, nothing created anywhere', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         { id: 'x', name: 'create_rfi', args: { subject: 'X', projectId: B } },
         { sessionId: 's', projectScope: unresolvedScope }
       );
@@ -1800,7 +1833,7 @@ describe('U — AMBIGUOUS/EXPLICIT_UNRESOLVED scope blocks a project-scoped writ
 
     it('update_project_profile with a lone valid model id — refused; the profile is untouched', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         { id: 'x', name: 'update_project_profile', args: { id: B, contractType: 'fasti' } },
         { sessionId: 's', projectScope: unresolvedScope }
       );
@@ -1810,7 +1843,7 @@ describe('U — AMBIGUOUS/EXPLICIT_UNRESOLVED scope blocks a project-scoped writ
 
     it('create_task with NO project reference at all — refused; not even the active page applies', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         { id: 'x', name: 'create_task', args: { title: 'X' } },
         { sessionId: 's', projectId: C, projectScope: unresolvedScope }
       );
@@ -1827,7 +1860,7 @@ describe('U — AMBIGUOUS/EXPLICIT_UNRESOLVED scope blocks a project-scoped writ
     // ordinary, unambiguous case.
     it('create_task: an explicit id with no name still outranks the active page', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      await toolExecutor.execute(
+      await withAuth(toolExecutor, 
         { id: 'x', name: 'create_task', args: { title: 'X', projectId: B } },
         { sessionId: 's', projectId: C }
       );
@@ -1836,7 +1869,7 @@ describe('U — AMBIGUOUS/EXPLICIT_UNRESOLVED scope blocks a project-scoped writ
 
     it('create_task with no projectId at all still lands in the active page', async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
-      await toolExecutor.execute(
+      await withAuth(toolExecutor, 
         { id: 'x', name: 'create_task', args: { title: 'X' } },
         { sessionId: 's', projectId: C }
       );
@@ -1876,7 +1909,7 @@ describe('V — schedule_reminder: scope-blocking and Routine creation (Delivery
 
   it('a plain one-off reminder still creates normally under NONE scope (unchanged baseline)', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'schedule_reminder', args: { title: 'Chase RFI-004', fireDate: '2026-10-01', projectId: A } },
       { sessionId: 's' }
     );
@@ -1887,7 +1920,7 @@ describe('V — schedule_reminder: scope-blocking and Routine creation (Delivery
 
   it('AMBIGUOUS scope refuses to create a one-off reminder — nothing created anywhere', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'schedule_reminder', args: { title: 'Chase RFI-004', fireDate: '2026-10-01' } },
       { sessionId: 's', projectScope: ambiguousScope }
     );
@@ -1897,7 +1930,7 @@ describe('V — schedule_reminder: scope-blocking and Routine creation (Delivery
 
   it('EXPLICIT_UNRESOLVED scope refuses to create a Routine — nothing created anywhere', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'schedule_reminder',
@@ -1911,7 +1944,7 @@ describe('V — schedule_reminder: scope-blocking and Routine creation (Delivery
 
   it('a valid daily Routine creates with commitmentKind=routine and a JSON recurrenceRule, ignoring fireDate', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'schedule_reminder',
@@ -1936,7 +1969,7 @@ describe('V — schedule_reminder: scope-blocking and Routine creation (Delivery
 
   it('a weekly Routine with no recurrenceWeekday is refused, not defaulted to a made-up day', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'schedule_reminder',
@@ -1951,7 +1984,7 @@ describe('V — schedule_reminder: scope-blocking and Routine creation (Delivery
 
   it('an out-of-range recurrenceHour is refused outright, never clamped', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'schedule_reminder',
@@ -1965,7 +1998,7 @@ describe('V — schedule_reminder: scope-blocking and Routine creation (Delivery
 
   it('event_upcoming with a thresholdHours stores it in actionPayload for the runner to read', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(
+    await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'schedule_reminder',
@@ -1986,7 +2019,7 @@ describe('V — schedule_reminder: scope-blocking and Routine creation (Delivery
 
   it('the confirmation message for a Routine describes the recurrence and the first check date, not raw JSON', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'schedule_reminder',
@@ -2020,7 +2053,7 @@ describe('W — run_skill: project scope resolution and unknown-Skill refusal (D
 
   it('a resolved project runs the real Skill end-to-end and returns its rendered result', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'run_skill', args: { skillId: 'deadline_review', projectId: A } },
       { sessionId: 's' }
     );
@@ -2029,7 +2062,7 @@ describe('W — run_skill: project scope resolution and unknown-Skill refusal (D
 
   it('_projectName resolves the same way every other project-scoped tool resolves it', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'run_skill', args: { skillId: 'deadline_review', _projectName: 'Hverfisgata 12 - viðbygging' } },
       { sessionId: 's' }
     );
@@ -2042,7 +2075,7 @@ describe('W — run_skill: project scope resolution and unknown-Skill refusal (D
     // args. The app already knows which project is on screen, so the Skill
     // must run — not refuse with "requires a project".
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'run_skill', args: { skillId: 'deadline_review' } },
       { sessionId: 's', projectId: A }
     );
@@ -2051,7 +2084,7 @@ describe('W — run_skill: project scope resolution and unknown-Skill refusal (D
 
   it('an unknown skillId fails gracefully through the real registry, never crashes the tool call', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'run_skill', args: { skillId: 'not_a_real_skill', projectId: A } },
       { sessionId: 's' }
     );
@@ -2064,7 +2097,7 @@ describe('W — run_skill: project scope resolution and unknown-Skill refusal (D
   // pick among candidates, and the active project must not stand in.
   it('AMBIGUOUS turn scope refuses outright — the active project is not substituted', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'run_skill', args: { skillId: 'deadline_review', projectId: A } },
       { sessionId: 's', projectScope: ambiguousScope }
     );
@@ -2075,7 +2108,7 @@ describe('W — run_skill: project scope resolution and unknown-Skill refusal (D
 
   it('AMBIGUOUS turn scope with no project reference at all refuses the same way', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'run_skill', args: { skillId: 'deadline_review' } },
       { sessionId: 's', projectScope: ambiguousScope }
     );
@@ -2089,7 +2122,7 @@ describe('W — run_skill: project scope resolution and unknown-Skill refusal (D
   // become the target of a Skill the caller scoped elsewhere.
   it('a call-level UNKNOWN _projectName refuses — the active project is NEVER substituted', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'run_skill', args: { skillId: 'deadline_review', _projectName: 'Nonexistent Projekt' } },
       { sessionId: 's', projectId: A }
     );
@@ -2105,7 +2138,7 @@ describe('W — run_skill: project scope resolution and unknown-Skill refusal (D
       { id: D, name: 'Hverfisgata 9', updatedAt: 80, status: 'active', metadata: {} },
     ] as any;
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'run_skill', args: { skillId: 'deadline_review', _projectName: 'Hverfisgata' } },
       { sessionId: 's', projectId: A }
     );
@@ -2115,7 +2148,7 @@ describe('W — run_skill: project scope resolution and unknown-Skill refusal (D
 
   it('a call-level INVALID projectId refuses rather than inheriting the active project', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'x', name: 'run_skill', args: { skillId: 'deadline_review', projectId: 'ffffffff-0000-4000-8000-000000000000' } },
       { sessionId: 's', projectId: A }
     );
@@ -2129,7 +2162,7 @@ describe('W — run_skill: project scope resolution and unknown-Skill refusal (D
     // that project, not be refused and not be created unscoped (which would
     // fail `missing_scope` on every cycle).
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'schedule_reminder',
@@ -2158,7 +2191,7 @@ describe('W — run_skill: project scope resolution and unknown-Skill refusal (D
 
   it('a skill-backed Routine with NO active project and nothing named still refuses — never creates a routine that can only fail', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'schedule_reminder',
@@ -2184,7 +2217,7 @@ describe('W — run_skill: project scope resolution and unknown-Skill refusal (D
   // active project and reuse it on every occurrence.
   it('a Routine that explicitly names an UNKNOWN project creates NOTHING — never persists the active project', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x', name: 'schedule_reminder',
         args: {
@@ -2205,7 +2238,7 @@ describe('W — run_skill: project scope resolution and unknown-Skill refusal (D
       { id: D, name: 'Hverfisgata 9', updatedAt: 80, status: 'active', metadata: {} },
     ] as any;
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x', name: 'schedule_reminder',
         args: {
@@ -2221,7 +2254,7 @@ describe('W — run_skill: project scope resolution and unknown-Skill refusal (D
 
   it('a Routine that explicitly names a VALID project stores that canonical id, not the active one', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x', name: 'schedule_reminder',
         args: {

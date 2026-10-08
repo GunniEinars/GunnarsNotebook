@@ -124,6 +124,14 @@ const invoke = vi.fn(async (command: string, args: any) => {
   }
 });
 
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, {
+    mutationAuthority: testAuthority(['create_artifact', 'edit_artifact', 'create_artifact_tasks', 'create_task']),
+    ...(ctx ?? {}),
+  });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: { invoke: (c: string, a: any) => invoke(c, a), listen: async () => () => {} },
 }));
@@ -176,7 +184,7 @@ const visualRequest = (extra: Record<string, unknown> = {}) => ({
 describe('create_artifact with visual evidence', () => {
   it('stamps the app-owned hash/format/dimensions and records visual provenance in the manifest', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const result = await toolExecutor.execute(visualRequest() as any, context());
+    const result = await withAuth(toolExecutor, visualRequest() as any, context());
 
     expect(result.metadata?.notApplied, JSON.stringify(result)).not.toBe(true);
     const stored = state.blocks.find((b: any) => b.id === 'v1') as any;
@@ -198,7 +206,7 @@ describe('create_artifact with visual evidence', () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
     const request = visualRequest();
     (request.args.blocks[1] as any).contentSha256 = 'f'.repeat(64);
-    const result = await toolExecutor.execute(request as any, context());
+    const result = await withAuth(toolExecutor, request as any, context());
     expect(result.metadata?.notApplied).not.toBe(true);
     const stored = state.blocks.find((b: any) => b.id === 'v1') as any;
     expect(stored.contentSha256).toBe(SHA_WEST);
@@ -207,7 +215,7 @@ describe('create_artifact with visual evidence', () => {
   it('a source of ANOTHER project refuses the whole write', async () => {
     resolveResult = { status: 'unavailable', code: 'not_authorized', reason: "The source belongs to a notebook that is not linked to this project." };
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const result = await toolExecutor.execute(visualRequest() as any, context());
+    const result = await withAuth(toolExecutor, visualRequest() as any, context());
     expect(result.metadata?.notApplied).toBe(true);
     expect(String(result.content)).toMatch(/not in this project|another project/i);
     expect(String(result.content)).toMatch(/Nothing was changed\.$/);
@@ -217,12 +225,12 @@ describe('create_artifact with visual evidence', () => {
   it('a source that is not an image refuses; a nonexistent source refuses', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
     resolveResult = { status: 'unavailable', code: 'not_image', reason: 'Only image sources can be embedded as visual evidence.' };
-    let result = await toolExecutor.execute(visualRequest() as any, context());
+    let result = await withAuth(toolExecutor, visualRequest() as any, context());
     expect(result.metadata?.notApplied).toBe(true);
     expect(String(result.content)).toMatch(/Only image sources/i);
 
     resolveResult = { status: 'unavailable', code: 'not_found', reason: 'No such source exists in the Notebook.' };
-    result = await toolExecutor.execute(visualRequest() as any, context());
+    result = await withAuth(toolExecutor, visualRequest() as any, context());
     expect(result.metadata?.notApplied).toBe(true);
     expect(String(result.content)).toMatch(/does not exist/i);
     expect(created).toBeNull();
@@ -232,7 +240,7 @@ describe('create_artifact with visual evidence', () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
     const request = visualRequest();
     (request.args.blocks[1] as any).path = 'C:/Users/pm/site/wall.png';
-    const result = await toolExecutor.execute(request as any, context());
+    const result = await withAuth(toolExecutor, request as any, context());
     expect(result.metadata?.notApplied).toBe(true);
     expect(String(result.content)).toMatch(/carries "path"|path/i);
     expect(created).toBeNull();
@@ -250,7 +258,7 @@ describe('create_artifact with visual evidence', () => {
     const request = visualRequest();
     // Exactly what the live model wrote back in the visual-survey journey.
     (request.args.blocks[1] as any).sourceId = 'wall-west.png[^2]';
-    const result = await toolExecutor.execute(request as any, named);
+    const result = await withAuth(toolExecutor, request as any, named);
     expect(result.metadata?.notApplied, JSON.stringify(result)).not.toBe(true);
     const stored = state.blocks.find((b: any) => b.id === 'v1') as any;
     expect(stored.sourceId).toBe('doc-west');
@@ -272,7 +280,7 @@ describe('create_artifact with visual evidence', () => {
     } as any;
     const request = visualRequest();
     (request.args.blocks[1] as any).sourceId = 'same-name.png';
-    const result = await toolExecutor.execute(request as any, named);
+    const result = await withAuth(toolExecutor, request as any, named);
     expect(result.metadata?.notApplied).toBe(true);
     expect(String(result.content)).toMatch(/no such record/i);
     expect(created).toBeNull();
@@ -284,7 +292,7 @@ describe('create_artifact with visual evidence', () => {
     const { stampVisualEvidence } = await import('../lib/artifacts/visualEvidence');
 
     // An artifact exists to edit.
-    await toolExecutor.execute(visualRequest() as any, context());
+    await withAuth(toolExecutor, visualRequest() as any, context());
     expect(created).toBeTruthy();
 
     const named = {
@@ -297,7 +305,7 @@ describe('create_artifact with visual evidence', () => {
 
     // A broad replacement (6 blocks) PREVIEWS; the model names the source by
     // its document NAME — exactly the live shape the executor resolves (§12b).
-    const result = await toolExecutor.execute(
+    const result = await withAuth(toolExecutor, 
       {
         id: 't-preview',
         name: 'edit_artifact',
@@ -349,14 +357,14 @@ describe('create_artifact with visual evidence', () => {
 describe('edit_artifact with visual evidence', () => {
   it('an edit may NOT silently re-point recorded evidence to a different image', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(visualRequest() as any, context());
+    await withAuth(toolExecutor, visualRequest() as any, context());
     expect(created).toBeTruthy();
     const updatesBefore = updateCalls;
 
     // `replace_block` keeps the id, so the guard must compare against what the
     // DOCUMENT records for that id — not against whatever the model supplied
     // (read-back never shows the stamp, so a model-supplied hash is absent).
-    const result = await toolExecutor.execute(
+    const result = await withAuth(toolExecutor, 
       {
         id: 't-swap',
         name: 'edit_artifact',
@@ -381,11 +389,11 @@ describe('edit_artifact with visual evidence', () => {
 
   it('an inserted visual block is stamped, and a hash mismatch on existing evidence is refused', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    await toolExecutor.execute(visualRequest() as any, context());
+    await withAuth(toolExecutor, visualRequest() as any, context());
     expect(created).toBeTruthy();
 
     // Insert a second image — stamped like the first, from ITS OWN resolution.
-    let result = await toolExecutor.execute(
+    let result = await withAuth(toolExecutor, 
       {
         id: 't2',
         name: 'edit_artifact',
@@ -413,7 +421,7 @@ describe('edit_artifact with visual evidence', () => {
     // rather than silently replacing the evidence this revision recorded.
     resolveResult = { ...resolveResult, sha256: 'c'.repeat(64) };
     updateCalls = 0;
-    result = await toolExecutor.execute(
+    result = await withAuth(toolExecutor, 
       {
         id: 't3',
         name: 'edit_artifact',

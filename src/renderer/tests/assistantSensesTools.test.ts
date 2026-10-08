@@ -136,7 +136,10 @@ function meeting(overrides: Record<string, unknown> = {}) {
 
 const run = async (name: string, args: Record<string, unknown> = {}) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return (await toolExecutor.execute({ name, args } as any)) as { content: string; metadata?: any };
+  const { testAuthority } = await import('./helpers/testAuthority');
+  return (await toolExecutor.execute({ name, args } as any, {
+    mutationAuthority: testAuthority(['sync_calendar']),
+  })) as { content: string; metadata?: any };
 };
 
 beforeEach(() => {

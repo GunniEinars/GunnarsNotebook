@@ -143,6 +143,15 @@ import {
   type PendingDestructiveProposal,
 } from './atlasRuntime/confirmationTarget';
 import type { ExecutionContext } from './toolExecutor';
+// v3.79.23 checkpoint 2b-1 — the trusted mutation authority. ONE chat-origin
+// authority is created per user turn (with EMPTY grants at 2b-1, so every
+// chat-origin write refuses) and threaded into every toolExecutor context this
+// turn builds. No fallback may omit it: an omitted authority means a write is
+// REFUSED, never permitted.
+import {
+  createChatMutationAuthority,
+  type TurnMutationAuthority,
+} from './atlasRuntime/mutationAuthority';
 import {
   hasActionFence,
   indexOfActionFence,
@@ -1187,6 +1196,18 @@ export class AgentController {
     // one id. Not a tracing framework — one short id, logged, nothing more.
     const turnId = `turn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
+    // v3.79.23 checkpoint 2b-1 — ONE chat-origin mutation authority for this
+    // user turn. Empty grants by design: every chat-origin write REFUSES until
+    // 2b-2 resolves grants from the user's own words. The SAME object is
+    // threaded into every `toolExecutor` context this turn builds (the
+    // workflow-continuity apply, the main dispatch, the follow-up loop, the
+    // LLM-failure fallback, direct CRUD and confirmation execution) so no path
+    // silently omits it and reverts to permissive execution.
+    const chatMutationAuthority = createChatMutationAuthority({
+      turnId,
+      projectBinding: projectId,
+    });
+
     // 0. Check for autopilot commands first
     if (projectId) {
       const autopilotResponse = await this.processAutopilotCommand(message, projectId);
@@ -1401,6 +1422,7 @@ export class AgentController {
           rawUserMessage: cleanMessage,
           writeEnvelope: deriveWriteEnvelope(cleanMessage, turnIntent),
           mutationPolicy: deriveTurnMutationPolicy(cleanMessage, turnIntent),
+          mutationAuthority: chatMutationAuthority,
           workflowSelection: { setId: continuityDecision.setId, itemIds: continuityDecision.itemIds },
         } as any
       );
@@ -1479,7 +1501,8 @@ export class AgentController {
         message,
         signal,
         conversationId,
-        turnId
+        turnId,
+        chatMutationAuthority
       );
       yield crudResponse;
       return crudResponse;
@@ -1505,7 +1528,8 @@ export class AgentController {
           message,
           signal,
           convId,
-          turnId
+          turnId,
+          chatMutationAuthority
         );
         yield response;
         return response;
@@ -3177,6 +3201,7 @@ export class AgentController {
             projectScope: namedProject,
             mutationPolicy: turnMutationPolicy,
             writeEnvelope,
+            mutationAuthority: chatMutationAuthority,
             namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
             namedProjectName: namedProject.kind === 'trusted' ? namedProject.projectName : undefined,
           });
@@ -3357,6 +3382,7 @@ export class AgentController {
             projectScope: namedProject,
             mutationPolicy: turnMutationPolicy,
             writeEnvelope,
+            mutationAuthority: chatMutationAuthority,
             surfaceArtifactId,
             turnArtifactId,
             turnArtifactType,
@@ -3712,6 +3738,7 @@ User's original request: "${message}"`;
                 projectScope: namedProject,
                 mutationPolicy: turnMutationPolicy,
                 writeEnvelope,
+                mutationAuthority: chatMutationAuthority,
                 surfaceArtifactId,
                 turnArtifactId,
                 turnArtifactType,
@@ -4124,10 +4151,14 @@ User's original request: "${message}"`;
    * "the model ignores the ambiguity hint" was wrong about the mechanism while
    * accidentally correct about the guarantee.
    */
-  private async deriveTurnWriteAuthority(userInput: string): Promise<{
+  private async deriveTurnWriteAuthority(
+    userInput: string,
+    mutationAuthority?: TurnMutationAuthority
+  ): Promise<{
     projectScope: ProjectScopeState;
     mutationPolicy: TurnMutationPolicy;
     writeEnvelope: WriteAuthorityEnvelope;
+    mutationAuthority: TurnMutationAuthority;
     namedProjectId?: string;
     namedProjectName?: string;
   }> {
@@ -4140,6 +4171,17 @@ User's original request: "${message}"`;
       mutationPolicy: deriveTurnMutationPolicy(userInput, intent),
       // The same envelope rule the model path uses, capability included.
       writeEnvelope: deriveWriteEnvelope(userInput, intent, envelopeHintFor(routeCapability(userInput, intent, {}))),
+      // A deterministic sub-path of a CHAT turn still carries the chat origin —
+      // application code choosing the tool does NOT convert the request into
+      // privileged system authority (Part C). When the turn's own per-turn
+      // authority was threaded down, it is reused; otherwise a fresh chat
+      // authority is created. Either way the grants are empty at 2b-1, so a
+      // chat-origin write refuses here exactly as it does on the model path.
+      mutationAuthority:
+        mutationAuthority ??
+        createChatMutationAuthority({
+          projectBinding: projectScope.kind === 'trusted' ? projectScope.projectId : undefined,
+        }),
       namedProjectId: projectScope.kind === 'trusted' ? projectScope.projectId : undefined,
       namedProjectName: projectScope.kind === 'trusted' ? projectScope.projectName : undefined,
     };
@@ -4228,7 +4270,8 @@ User's original request: "${message}"`;
     userInput: string,
     signal?: AbortSignal,
     sessionId?: string,
-    turnId?: string
+    turnId?: string,
+    mutationAuthority?: TurnMutationAuthority
   ): Promise<AgentResponse> {
     // Stage 2G: this is the write path for BOTH the "Direct CRUD" no-LLM fast
     // path and a confirmed pending-delete proposal (processMessageStream's two
@@ -4411,7 +4454,7 @@ User's original request: "${message}"`;
     // A deterministic write obeys the same turn authority as a model-issued one.
     // Reads skip the extra `project:list` — nothing about them can be mis-scoped.
     const authority = isWriteOperationName(toolCall.name)
-      ? await this.deriveTurnWriteAuthority(userInput)
+      ? await this.deriveTurnWriteAuthority(userInput, mutationAuthority)
       : null;
 
     try {
@@ -4425,6 +4468,7 @@ User's original request: "${message}"`;
               projectScope: authority.projectScope,
               mutationPolicy: authority.mutationPolicy,
               writeEnvelope: authority.writeEnvelope,
+              mutationAuthority: authority.mutationAuthority,
               namedProjectId: authority.namedProjectId,
               namedProjectName: authority.namedProjectName,
             }
@@ -4613,6 +4657,12 @@ User's original request: "${message}"`;
     const cleanInput = userInput.replace(/^\[.*?\]\s*/, '');
     const sessionId = conversationId; // For operation logging
 
+    // v3.79.23 checkpoint 2b-1 — ONE chat-origin mutation authority for this
+    // request (empty grants), threaded into every deterministic sub-path
+    // (`executeAction`, proactive and direct matches) so none of them executes
+    // a write without it.
+    const chatMutationAuthority = createChatMutationAuthority({ projectBinding: projectId });
+
     // =========================================================================
     // FAST-PATH: Identity, greetings - bypass AI entirely (instant)
     // =========================================================================
@@ -4662,7 +4712,7 @@ User's original request: "${message}"`;
 
       // A deterministic write obeys the same turn authority as a model-issued one.
       const proactiveAuthority = isWriteOperationName(toolCall.name)
-        ? await this.deriveTurnWriteAuthority(userInput)
+        ? await this.deriveTurnWriteAuthority(userInput, chatMutationAuthority)
         : null;
 
       try {
@@ -4675,6 +4725,7 @@ User's original request: "${message}"`;
                 projectScope: proactiveAuthority.projectScope,
                 mutationPolicy: proactiveAuthority.mutationPolicy,
                 writeEnvelope: proactiveAuthority.writeEnvelope,
+                mutationAuthority: proactiveAuthority.mutationAuthority,
                 namedProjectId: proactiveAuthority.namedProjectId,
                 namedProjectName: proactiveAuthority.namedProjectName,
               }
@@ -4724,7 +4775,7 @@ User's original request: "${message}"`;
 
       // A deterministic write obeys the same turn authority as a model-issued one.
       const directAuthority = isWriteOperationName(toolCall.name)
-        ? await this.deriveTurnWriteAuthority(userInput)
+        ? await this.deriveTurnWriteAuthority(userInput, chatMutationAuthority)
         : null;
 
       try {
@@ -4735,6 +4786,7 @@ User's original request: "${message}"`;
             ? {
                 projectScope: directAuthority.projectScope,
                 mutationPolicy: directAuthority.mutationPolicy,
+                mutationAuthority: directAuthority.mutationAuthority,
                 namedProjectId: directAuthority.namedProjectId,
                 namedProjectName: directAuthority.namedProjectName,
               }
@@ -4795,7 +4847,9 @@ User's original request: "${message}"`;
         context,
         userInput,
         signal,
-        sessionId
+        sessionId,
+        undefined,
+        chatMutationAuthority
       );
       await this.updateContext(context, userInput, crudResponse);
       return crudResponse;

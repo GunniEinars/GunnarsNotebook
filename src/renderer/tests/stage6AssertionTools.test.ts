@@ -96,7 +96,11 @@ const run = async (
   context?: Record<string, unknown>,
 ) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name, args } as any, context as any);
+  const { testAuthority } = await import('./helpers/testAuthority');
+  return toolExecutor.execute({ name, args } as any, {
+    mutationAuthority: testAuthority(['promote_memory', 'retract_memory']),
+    ...(context ?? {}),
+  });
 };
 
 beforeEach(() => {

@@ -116,6 +116,11 @@ const invoke = vi.fn(async (command: string, args: any) => {
   }
 });
 
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, { mutationAuthority: testAuthority(['create_artifact', 'edit_artifact']), ...(ctx ?? {}) });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: { invoke: (c: string, a: any) => invoke(c, a), listen: async () => () => {} },
 }));
@@ -147,7 +152,7 @@ const execContext = () =>
 describe('the executor carries the proposed revision’s provenance on the preview', () => {
   it('the preview metadata names the existing, grounded AND newly linked sources', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 't1',
         name: 'edit_artifact',
@@ -188,7 +193,7 @@ describe('the executor carries the proposed revision’s provenance on the previ
 
   it('the direct (non-previewed) path computes the same manifest for the same state', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 't2',
         name: 'edit_artifact',

@@ -14,6 +14,7 @@
 import { getCloudService } from './cloudProviderFactory';
 import { ollamaService } from './ollamaService';
 import { toolExecutor } from './toolExecutor';
+import { createSystemAuthority } from './atlasRuntime/mutationAuthority';
 import { MODELS } from './models';
 import { detectLanguage } from './catchup/languageDetector';
 import { appLog, appWarn, appError } from '../store/useLogStore';
@@ -267,7 +268,25 @@ export async function scaffoldProjectFromDocument(
   const autoItems = items.filter((i) => i.confidence >= CONFIDENCE_THRESHOLD);
   const pendingReview = items.filter((i) => i.confidence < CONFIDENCE_THRESHOLD);
 
-  const auditCtx = { aiSource: 'ScaffoldService' };
+  const auditCtx = {
+    aiSource: 'ScaffoldService',
+    // v3.79.23 2b-1 — scaffolding is a user-triggered, app-authored workflow.
+    // Its authority is bounded to the scaffold session's project and to the
+    // exact set of register tools the scaffold is declared to create; it is
+    // never a general write permission.
+    mutationAuthority: createSystemAuthority({
+      subsystem: 'scaffold',
+      projectId,
+      tools: [
+        'create_task',
+        'create_event',
+        'create_note',
+        'create_risk',
+        'create_rfi',
+        'create_submittal',
+      ],
+    }),
+  };
   const autoCreated = {
     tasks: [] as string[], events: [] as string[], notes: [] as string[],
     risks: [] as string[], rfis: [] as string[], submittals: [] as string[],

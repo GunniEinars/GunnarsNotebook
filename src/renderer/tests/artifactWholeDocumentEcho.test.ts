@@ -186,9 +186,14 @@ const NEW_PARAGRAPH = { id: 'blk_append_p', type: 'paragraph', text: 'Prófun á
 
 const run = async (ops: unknown) => {
   const { toolExecutor: exec } = await import('../lib/toolExecutor');
+  const { testAuthority } = await import('./helpers/testAuthority');
   return exec.execute(
     { name: 'edit_artifact', args: { id: V01_ID, summary: 'Bætti við kafla', ops } } as any,
-    { projectId: PROJECT, turnArtifactId: V01_ID } as any
+    {
+      projectId: PROJECT,
+      turnArtifactId: V01_ID,
+      mutationAuthority: testAuthority(['create_artifact', 'edit_artifact']),
+    } as any
   );
 };
 

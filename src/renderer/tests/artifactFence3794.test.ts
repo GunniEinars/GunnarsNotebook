@@ -138,6 +138,14 @@ const invoke = vi.fn(async (command: string, args: any) => {
   }
 });
 
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, {
+    mutationAuthority: testAuthority(['create_artifact', 'edit_artifact', 'publish_artifact', 'create_task', 'delete_task']),
+    ...(ctx ?? {}),
+  });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: {
     invoke: (c: string, a: any) => {
@@ -415,7 +423,7 @@ describe('3.79.4 — a recognised fence is not authorization', () => {
   it('an ```artifact-fenced create is REFUSED when the request forbids creating', async () => {
     const forbidden = 'Do not create a Work Product. Just tell me what you see in the photographs.';
     const calls = parseCalls(ARTIFACT_FENCED_CREATE_OUTPUT);
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'call-1', name: calls[0].name, args: calls[0].args } as any,
       contextFor(forbidden)
     );
@@ -452,7 +460,7 @@ describe('3.79.4 — a recognised fence is not authorization', () => {
   it('a FOREIGN project\'s image source is refused, whatever the fence said', async () => {
     foreignSource = true;
     const calls = parseCalls(ARTIFACT_FENCED_CREATE_OUTPUT);
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'call-foreign', name: calls[0].name, args: calls[0].args } as any,
       contextFor(SURVEY_REQUEST_IS)
     );
@@ -480,7 +488,7 @@ describe('3.79.4 — invalid content stays invalid under the new fence', () => {
     });
     const calls = parseCalls(reply);
     expect(calls).toHaveLength(1);
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'call-type', name: calls[0].name, args: calls[0].args } as any,
       contextFor(SURVEY_REQUEST_IS)
     );
@@ -496,7 +504,7 @@ describe('3.79.4 — invalid content stays invalid under the new fence', () => {
     });
     const calls = parseCalls(reply);
     expect(calls).toHaveLength(1);
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'call-title', name: calls[0].name, args: calls[0].args } as any,
       contextFor(SURVEY_REQUEST_IS)
     );
@@ -510,7 +518,7 @@ describe('3.79.4 — invalid content stays invalid under the new fence', () => {
       b.args.blocks = [{ type: 'not_a_block' }];
     });
     const calls = parseCalls(reply);
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'call-block', name: calls[0].name, args: calls[0].args } as any,
       contextFor(SURVEY_REQUEST_IS)
     );
@@ -527,7 +535,7 @@ describe('3.79.4 — invalid content stays invalid under the new fence', () => {
       ];
     });
     const calls = parseCalls(reply);
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'call-visual', name: calls[0].name, args: calls[0].args } as any,
       contextFor(SURVEY_REQUEST_IS)
     );
@@ -542,7 +550,7 @@ describe('3.79.4 — invalid content stays invalid under the new fence', () => {
 describe('3.79.4 — the captured shapes create exactly one draft document', () => {
   it('the ```artifact-fenced action creates one draft with both photographs stamped', async () => {
     const calls = parseCalls(ARTIFACT_FENCED_CREATE_OUTPUT);
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'call-e2e', name: calls[0].name, args: calls[0].args } as any,
       contextFor(SURVEY_REQUEST_IS)
     );
@@ -565,7 +573,7 @@ describe('3.79.4 — the captured shapes create exactly one draft document', () 
 
   it('the bare-document shape creates the same document', async () => {
     const calls = parseCalls(ARTIFACT_FENCED_BARE_DOCUMENT_OUTPUT);
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'call-e2e-bare', name: calls[0].name, args: calls[0].args } as any,
       contextFor(SURVEY_REQUEST_IS)
     );

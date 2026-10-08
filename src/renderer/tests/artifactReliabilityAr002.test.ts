@@ -139,12 +139,15 @@ import { toolExecutor } from '../lib/toolExecutor';
 import { normalizeArtifactDraft } from '../lib/artifacts/normalize';
 import { artifactStructureEvents, clearArtifactStructureEvents } from '../lib/artifacts/compatTelemetry';
 
+import { testAuthority } from './helpers/testAuthority';
+
 const ctx = () =>
   ({
     rawUserMessage: 'Búðu til ítarlega framkvæmdaáætlun og skiptu henni í undirbúning, niðurrif og framkvæmdir.',
     projectId: PROJECT,
     projectScope: { kind: 'trusted', projectId: PROJECT, projectName: 'PRÓFUN Framleiðslugólf' },
     artifactContext: { projectId: PROJECT, manifest: [{ sourceType: 'rfi', sourceId: 'rfi-active', label: 'RFI-031 — Styrking við lyftugryfju' }] },
+    mutationAuthority: testAuthority(['create_artifact', 'edit_artifact']),
   }) as any;
 
 const createCall = (blocks: unknown, artifactType = 'execution_plan') => ({

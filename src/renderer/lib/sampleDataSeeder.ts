@@ -6,9 +6,18 @@
  */
 
 import { toolExecutor } from './toolExecutor';
+import { createDevSeedAuthority } from './atlasRuntime/mutationAuthority';
 
 export async function seedSampleData() {
     console.log('[Seeder] Starting sample data seeding...');
+
+    // v3.79.23 2b-1 — dev-seed is a development-only pathway. The authority is
+    // null in a packaged production runtime, and its scope is bounded to the
+    // tools the seeder actually uses. When null, the writes below fail closed.
+    const devAuthority = createDevSeedAuthority({
+        tools: ['create_project', 'create_task', 'create_note'],
+    });
+    const seedContext = devAuthority ? { mutationAuthority: devAuthority } : {};
 
     // 1. Create a Project
     const project = await toolExecutor.execute({
@@ -21,7 +30,7 @@ export async function seedSampleData() {
             budget: 50000,
             color: '#3b82f6'
         }
-    });
+    }, seedContext);
 
     const projectId = (project.content.match(/\(ID: (.*?)\)/) || [])[1];
     if (!projectId) return;
@@ -65,7 +74,7 @@ export async function seedSampleData() {
                 projectId,
                 ...task
             }
-        });
+        }, seedContext);
     }
 
     // 3. Create a Note (Simulating a meeting)
@@ -90,7 +99,7 @@ Attendees: Gunnar, Agent Controller
 - Late model delivery could delay the Morning Brief feature.
             `.trim()
         }
-    });
+    }, seedContext);
 
     console.log('[Seeder] Sample data seeded successfully.');
 }

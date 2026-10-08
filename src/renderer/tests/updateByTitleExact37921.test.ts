@@ -52,6 +52,11 @@ const invoke = vi.fn(async (command: string, args: any) => {
   }
 });
 
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, { mutationAuthority: testAuthority(['update_task', 'create_task']), ...(ctx ?? {}) });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: {
     invoke: (command: string, args: any) => invoke(command, args),
@@ -100,7 +105,7 @@ describe('exact update-by-title phrasings resolve a canonical TASK (routing)', (
 describe('exact update-by-title phrasings update exactly one canonical task', () => {
   it('Icelandic — priority=high, quoted title kept, decoy untouched', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         name: 'update_task',
         args: { targetName: TITLE, _projectName: PROJECT, priority: 'high' },
@@ -122,7 +127,7 @@ describe('exact update-by-title phrasings update exactly one canonical task', ()
 
   it('English — priority=high, quoted title kept, decoy untouched', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         name: 'update_task',
         args: { targetName: TITLE, _projectName: PROJECT, priority: 'high' },
@@ -140,7 +145,7 @@ describe('exact update-by-title phrasings update exactly one canonical task', ()
   it('refuses when the quoted title matches no task (nothing changed)', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
     const before = tasks.map((t) => ({ ...t }));
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         name: 'update_task',
         args: { targetName: 'V99 - Ekki til', _projectName: PROJECT, priority: 'high' },

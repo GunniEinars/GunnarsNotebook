@@ -46,6 +46,20 @@ const invoke = vi.fn(async (command: string) => {
   }
 });
 
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, {
+    mutationAuthority: testAuthority([
+      'create_artifact',
+      'edit_artifact',
+      'publish_artifact',
+      'create_artifact_tasks',
+      'create_task',
+    ]),
+    ...(ctx ?? {}),
+  });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: {
     invoke: (c: string, a: any) => {
@@ -225,7 +239,7 @@ describe('the turn chain rules', () => {
 
   it('the executor UNWRAPS a wrapped id and resolves the document it names', async () => {
     invoke.mockClear();
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'call-wrap',
         name: 'edit_artifact',
@@ -307,7 +321,7 @@ describe("the production batches, replayed through the controller's parser", () 
 describe('the executor refuses a placeholder with an honest sentence, never the candidate dump', () => {
   it('edit_artifact with a placeholder reference says so and lists nothing', async () => {
     invoke.mockClear();
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'call-1',
         name: 'edit_artifact',

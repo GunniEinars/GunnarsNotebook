@@ -50,6 +50,11 @@ const invoke = vi.fn(async (command: string, args: any) => {
   return null;
 });
 
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, { mutationAuthority: testAuthority(['delete_rfi']), ...(ctx ?? {}) });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: {
     invoke: (command: string, args: any) => invoke(command, args),
@@ -136,7 +141,7 @@ describe('E1 — a substituted id cannot redirect the confirmed delete', () => {
       resolvedTarget: target,
       parameters: { id: uuid(2), targetName: 'RFI-007' },
     };
-    const res = await toolExecutor.execute({ name: 'delete_rfi', args: confirmedExecutionArgs(proposal) } as any);
+    const res = await withAuth(toolExecutor, { name: 'delete_rfi', args: confirmedExecutionArgs(proposal) } as any);
 
     expect(res.metadata?.deleted).toBe(true);
     // RFI-004 (the stored target) is gone; RFI-007 is untouched.
@@ -159,7 +164,7 @@ describe('E1 — a substituted id cannot redirect the confirmed delete', () => {
       parameters: { id: uuid(7) },
     };
     // Tampering the register does not change the tool the proposal stored.
-    const res = await toolExecutor.execute({ name: 'delete_rfi', args: confirmedExecutionArgs(proposal) } as any);
+    const res = await withAuth(toolExecutor, { name: 'delete_rfi', args: confirmedExecutionArgs(proposal) } as any);
     expect(res.metadata?.deleted).toBe(true);
     expect(db.task.some((r) => r.id === uuid(7))).toBe(true);
     expect(db.rfi.some((r) => r.id === uuid(1))).toBe(false);
@@ -172,7 +177,7 @@ describe('E1 — the world changing between proposal and confirmation', () => {
     // Resolve the target, then remove the row before "yes".
     db.rfi = db.rfi.filter((r) => r.id !== uuid(1));
 
-    const res = await toolExecutor.execute({ name: 'delete_rfi', args: { id: uuid(1) } } as any);
+    const res = await withAuth(toolExecutor, { name: 'delete_rfi', args: { id: uuid(1) } } as any);
     expect(res.metadata?.notApplied).toBe(true);
     expect(res.metadata?.deleted).toBeUndefined();
     expect(res.content).toMatch(/Nothing was changed\.$/);
@@ -182,7 +187,7 @@ describe('E1 — the world changing between proposal and confirmation', () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
     db.project[0] = { ...db.project[0], lifecycle: 'frozen' };
 
-    const res = await toolExecutor.execute({ name: 'delete_rfi', args: { id: uuid(1) } } as any);
+    const res = await withAuth(toolExecutor, { name: 'delete_rfi', args: { id: uuid(1) } } as any);
     expect(res.metadata?.notApplied).toBe(true);
     expect(db.rfi.some((r) => r.id === uuid(1))).toBe(true);
   });
@@ -200,7 +205,7 @@ describe('E1 — the world changing between proposal and confirmation', () => {
     const row = db.rfi.find((r) => r.id === uuid(1))!;
     row.subject = 'Nýtt viðfangsefni';
 
-    const res = await toolExecutor.execute({
+    const res = await withAuth(toolExecutor, {
       name: 'delete_rfi',
       args: confirmedExecutionArgs({
         resolvedTarget: { ...resolved.target, resolvedAt: Date.now() },

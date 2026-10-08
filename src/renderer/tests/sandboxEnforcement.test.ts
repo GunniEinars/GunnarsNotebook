@@ -18,6 +18,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
+import { testAuthority } from './helpers/testAuthority';
 
 const invoke = vi.fn(async (channel: string, _args: any) => {
   if (channel === 'project:list') return [{ id: 'aaaaaaaa-1111-4111-8111-111111111111', name: 'Project', updatedAt: 1 }];
@@ -96,7 +97,7 @@ describe('sandbox mode blocks at the executor boundary — no wrapper required',
     const { toolExecutor } = await import('../lib/toolExecutor');
     const res = await toolExecutor.execute(
       { id: 'x', name: 'create_task', args: { title: 'X', projectId: 'aaaaaaaa-1111-4111-8111-111111111111' } },
-      { sessionId: 's' }
+      { sessionId: 's', mutationAuthority: testAuthority(['create_task']) }
     );
     expect(res.metadata?.notApplied).not.toBe(true);
     expect(res.content).not.toMatch(/sandbox mode/i);
@@ -107,7 +108,7 @@ describe('sandbox mode blocks at the executor boundary — no wrapper required',
     const { toolExecutor } = await import('../lib/toolExecutor');
     const res = await toolExecutor.execute(
       { id: 'x', name: 'create_task', args: { title: 'X', projectId: 'aaaaaaaa-1111-4111-8111-111111111111' } },
-      { sessionId: 's' }
+      { sessionId: 's', mutationAuthority: testAuthority(['create_task']) }
     );
     expect(res.metadata?.notApplied).not.toBe(true);
   });

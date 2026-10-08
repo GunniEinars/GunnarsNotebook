@@ -20,7 +20,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // ── The real effect chain the controller uses on a confirmation turn ────────
 // `agentController` does exactly this when `checkConfirmation` is true:
-//   confirmedExecutionArgs(storedProposal) → toolExecutor.execute({ name, args })
+//   confirmedExecutionArgs(storedProposal) → withAuth(toolExecutor, { name, args })
 // We reproduce that chain against a mocked IPC adapter, so "já" is proved to
 // execute the STORED canonical row, and a conditional/negative does not.
 const P1 = '0f9e8d7c-6b5a-4948-8736-251403f2e1d0';
@@ -45,6 +45,11 @@ const invoke = vi.fn(async (command: string, args: any) => {
   }
   return null;
 });
+
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, { mutationAuthority: testAuthority(['delete_rfi']), ...(ctx ?? {}) });
 
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: {
@@ -72,7 +77,7 @@ async function runConfirmationTurn(userSays: string, stored: { action: string; r
   }
   const { confirmedExecutionArgs } = await import('../lib/atlasRuntime/confirmationTarget');
   const { toolExecutor } = await import('../lib/toolExecutor');
-  const res = await toolExecutor.execute({ name: stored.action, args: confirmedExecutionArgs(stored) } as any);
+  const res = await withAuth(toolExecutor, { name: stored.action, args: confirmedExecutionArgs(stored) } as any);
   return { branch: 'confirmed' as const, res };
 }
 

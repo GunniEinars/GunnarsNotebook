@@ -24,6 +24,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const captured: any[] = [];
 let created: any[] = [];
 
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, { mutationAuthority: testAuthority(['create_artifact', 'edit_artifact']), ...(ctx ?? {}) });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: {
     invoke: async (command: string, args: any) => {
@@ -115,7 +120,7 @@ describe('the app-decided type is authoritative at the executor', () => {
   const noop = async () => undefined;
   const runCreate = async (args: Record<string, unknown>, context: Record<string, unknown>) => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    return toolExecutor.execute({ name: 'create_artifact', args } as any, context as any);
+    return withAuth(toolExecutor, { name: 'create_artifact', args } as any, context as any);
   };
   const blocks = [
     { id: 'h', type: 'heading', level: 1, text: 'Úttekt á núverandi aðstæðum' },

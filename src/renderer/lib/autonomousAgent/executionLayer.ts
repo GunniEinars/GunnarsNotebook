@@ -8,6 +8,7 @@
  */
 
 import { toolExecutor, isWriteOperationName } from '../toolExecutor';
+import { createSystemAuthority } from '../atlasRuntime/mutationAuthority';
 import { eventBus } from '../eventBus';
 import type { AgentPlan, AgentApprovalRequest, StepResultData } from './types';
 import { APPROVAL_REQUIRED_TOOLS, STORAGE_KEYS } from './types';
@@ -232,6 +233,17 @@ async function _executeStep(plan: AgentPlan, projectId: string): Promise<StepRes
         executionProjectId: projectId,
         isolateWorkingSet: true,
         aiSource: 'autonomous_agent',
+        // v3.79.23 2b-1 — the autonomous loop is a separately authorized
+        // pathway: the user enabled the loop (and, when applicable, approved
+        // this plan), so it declares its own bounded authority — scoped to the
+        // project it manages and to THIS step's tool only. It is not a blanket
+        // write permission: the central gate refuses any tool outside that
+        // scope, and the lifecycle/approval/rate-limit gates still apply.
+        mutationAuthority: createSystemAuthority({
+          subsystem: 'autonomous',
+          projectId,
+          tools: [step.toolName],
+        }),
       }
     );
 

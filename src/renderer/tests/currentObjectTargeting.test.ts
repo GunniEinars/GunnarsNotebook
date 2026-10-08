@@ -72,7 +72,11 @@ beforeEach(() => {
 
 const run = async (name: string, args: Record<string, unknown>, context: ExecutionContext) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name, args } as any, context);
+  const { testAuthority } = await import('./helpers/testAuthority');
+  return toolExecutor.execute({ name, args } as any, {
+    mutationAuthority: testAuthority(['update_rfi', 'update_risk', 'update_task']),
+    ...(context ?? {}),
+  } as any);
 };
 
 /** An ExecutionContext carrying the app-grounded objects for one turn. */

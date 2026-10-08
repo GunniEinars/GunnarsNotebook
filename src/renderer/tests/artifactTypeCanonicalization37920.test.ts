@@ -34,6 +34,11 @@ const PROJECT = 'p1';
 let created: any[] = [];
 const captured: any[] = [];
 
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, { mutationAuthority: testAuthority(['create_artifact', 'edit_artifact']), ...(ctx ?? {}) });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: {
     invoke: async (command: string, args: any) => {
@@ -169,7 +174,7 @@ describe('Gemini adapter — the canonical enum is present in the function decla
 describe('the live failure end-to-end through the REAL executor', () => {
   const runCreate = async (args: Record<string, unknown>, context: Record<string, unknown>) => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    return toolExecutor.execute({ name: 'create_artifact', args } as any, context as any);
+    return withAuth(toolExecutor, { name: 'create_artifact', args } as any, context as any);
   };
 
   beforeEach(() => {

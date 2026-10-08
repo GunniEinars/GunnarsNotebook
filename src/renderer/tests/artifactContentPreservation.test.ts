@@ -119,11 +119,14 @@ vi.mock('../lib/tauriAdapter', () => ({
 import { toolExecutor } from '../lib/toolExecutor';
 import { artifactStructureEvents, clearArtifactStructureEvents } from '../lib/artifacts/compatTelemetry';
 
+import { testAuthority } from './helpers/testAuthority';
+
 const ctx = () =>
   ({
     rawUserMessage: 'Búðu til framkvæmdaáætlun',
     projectId: PROJECT,
     projectScope: { kind: 'trusted', projectId: PROJECT, projectName: 'PRÓFUN' },
+    mutationAuthority: testAuthority(['create_artifact', 'edit_artifact']),
   }) as any;
 
 const createCall = (blocks: unknown) => ({

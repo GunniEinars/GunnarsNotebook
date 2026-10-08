@@ -113,7 +113,13 @@ const seed = () => {
 
 const run = async (args: Record<string, unknown>, context: Record<string, unknown> = {}) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name: 'edit_artifact', args } as any, context as any);
+  const { testAuthority } = await import('./helpers/testAuthority');
+  // Bounded test authority so the ARTIFACT-EDIT binding is what is under test;
+  // the mutation-authority permission gate itself is proven separately.
+  return toolExecutor.execute(
+    { name: 'edit_artifact', args } as any,
+    { mutationAuthority: testAuthority(['create_artifact', 'edit_artifact', 'publish_artifact']), ...context } as any
+  );
 };
 
 const appendSection = (id: unknown) => ({

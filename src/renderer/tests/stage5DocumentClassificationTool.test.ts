@@ -76,9 +76,11 @@ beforeEach(() => {
 
 const run = async (args: Record<string, unknown>, context: Record<string, unknown> = {}) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
+  const { testAuthority } = await import('./helpers/testAuthority');
   return toolExecutor.execute({ name: 'update_document_classification', args } as any, {
     projectId: PROJECT,
     knowledgeBaseId: KB,
+    mutationAuthority: testAuthority(['update_document_classification']),
     ...context,
   } as any);
 };

@@ -116,9 +116,61 @@ vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: { invoke: (c: string, a: any) => invoke(c, a), listen: async () => () => {} },
 }));
 
+/** The exact write tools this matrix exercises (a bounded test-authority scope). */
+const CRUD_MATRIX_TOOLS = [
+  'add_bidder',
+  'create_bidder',
+  'create_change_order',
+  'create_contact',
+  'create_coordination_milestone',
+  'create_interface',
+  'create_deliverable',
+  'create_event',
+  'create_finance_row',
+  'create_meeting_minutes',
+  'create_note',
+  'create_procurement_package',
+  'create_rfi',
+  'create_risk',
+  'create_submittal',
+  'create_task',
+  'create_time_entry',
+  'create_transmittal',
+  'delete_change_order',
+  'delete_deliverable',
+  'delete_event',
+  'delete_finance_row',
+  'delete_note',
+  'delete_rfi',
+  'delete_risk',
+  'delete_submittal',
+  'delete_task',
+  'delete_time_entry',
+  'update_bidder',
+  'update_change_order',
+  'update_contact',
+  'update_coordination_milestone',
+  'update_deliverable',
+  'update_event',
+  'update_finance_row',
+  'update_interface',
+  'update_note',
+  'update_procurement_package',
+  'update_rfi',
+  'update_risk',
+  'update_submittal',
+  'update_task',
+  'update_time_entry',
+  'update_transmittal',
+];
+
 const run = async (name: string, args: Record<string, unknown>, context?: any) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name, args } as any, context);
+  const { testAuthority } = await import('./helpers/testAuthority');
+  return toolExecutor.execute({ name, args } as any, {
+    mutationAuthority: testAuthority(CRUD_MATRIX_TOOLS),
+    ...(context ?? {}),
+  });
 };
 
 beforeEach(() => {

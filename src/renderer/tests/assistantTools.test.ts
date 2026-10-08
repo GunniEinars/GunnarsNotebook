@@ -102,7 +102,10 @@ vi.mock('../lib/tauriAdapter', () => ({
 
 const run = async (name: string, args: Record<string, unknown> = {}) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return (await toolExecutor.execute({ name, args } as any)) as { content: string; metadata?: any };
+  const { testAuthority } = await import('./helpers/testAuthority');
+  return (await toolExecutor.execute({ name, args } as any, {
+    mutationAuthority: testAuthority(['add_project_alias', 'resolve_open_loop']),
+  })) as { content: string; metadata?: any };
 };
 
 beforeEach(() => {

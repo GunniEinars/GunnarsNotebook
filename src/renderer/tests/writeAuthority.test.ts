@@ -20,6 +20,7 @@ import {
   deriveWriteEnvelope,
   checkWriteAuthority,
 } from '../lib/atlasRuntime/writeEnvelope';
+import { testAuthority } from './helpers/testAuthority';
 
 const PROJECT = '0f9e8d7c-6b5a-4948-8736-251403f2e1d0';
 const uuid = (n: number) => `${String(n).repeat(8)}-1111-4111-8111-111111111111`;
@@ -108,7 +109,12 @@ describe('what a request authorises', () => {
 describe('what the envelope refuses, in the executor', () => {
   const run = async (name: string, args: Record<string, unknown>, envelope: any) => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    return toolExecutor.execute({ name, args } as any, { writeEnvelope: envelope } as any);
+    // A bounded test authority so the ENVELOPE (scope) is what these cases
+    // exercise; the permission gate is proven separately.
+    return toolExecutor.execute({ name, args } as any, {
+      writeEnvelope: envelope,
+      mutationAuthority: testAuthority(['create_rfi', 'create_risk', 'update_rfi', 'create_task', 'update_tasks']),
+    } as any);
   };
 
   it('a close-shaped turn cannot reach create_rfi (the 3.50.0 incident)', async () => {

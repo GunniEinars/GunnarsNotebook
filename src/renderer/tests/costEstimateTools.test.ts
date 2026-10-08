@@ -103,7 +103,10 @@ vi.mock('../lib/tauriAdapter', () => ({
 
 const run = async (name: string, args: Record<string, unknown> = {}) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return await toolExecutor.execute({ name, args } as any);
+  const { testAuthority } = await import('./helpers/testAuthority');
+  return await toolExecutor.execute({ name, args } as any, {
+    mutationAuthority: testAuthority(['update_estimate_index']),
+  });
 };
 
 beforeEach(() => {

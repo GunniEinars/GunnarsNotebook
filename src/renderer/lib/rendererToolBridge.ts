@@ -138,6 +138,14 @@ async function handleRequest(req: ToolRequest): Promise<void> {
             ? String((req.args as any).projectId)
             : undefined,
         isolateWorkingSet: true,
+        // v3.79.23 checkpoint 2b-1 — NO `mutationAuthority` is provided here, on
+        // purpose. This bridge is MODEL-origin: Rust hands us a tool call the
+        // model produced, without the originating Telegram user message, so no
+        // conversational authority can be derived. Every WRITE from this bridge
+        // therefore FAILS CLOSED at the mutation-authority gate. Do NOT mint a
+        // `system`/`deterministic`/`playbook` authority here — the fix is a
+        // coordinated Rust+TypeScript change to carry the user message (2b-3).
+        // READ tools are unaffected: reads are never judged by that gate.
       }
     );
 

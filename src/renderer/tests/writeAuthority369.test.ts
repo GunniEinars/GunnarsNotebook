@@ -27,6 +27,7 @@ import {
   namedReferenceVerdict,
   prohibitedRegisters,
 } from '../lib/atlasRuntime/writeEnvelope';
+import { testAuthority } from './helpers/testAuthority';
 
 const PROJECT_A = '0f9e8d7c-6b5a-4948-8736-251403f2e1d0';
 const PROJECT_B = '1a2b3c4d-6b5a-4948-8736-251403f2e1d0';
@@ -87,7 +88,14 @@ const envelopeFor = (message: string, surface: any = {}) => {
 
 const run = async (name: string, args: Record<string, unknown>, context: Record<string, unknown>) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name, args } as any, context as any);
+  // A bounded test authority so these ENVELOPE tests reach the envelope gate
+  // (2b-1 makes chat-origin writes refuse at the permission gate, which would
+  // otherwise shadow the scope semantics under test). The permission gate
+  // itself is proven by `mutationAuthorityExecutor.test.ts`.
+  return toolExecutor.execute({ name, args } as any, {
+    mutationAuthority: testAuthority(['update_rfi', 'update_risk']),
+    ...context,
+  } as any);
 };
 
 describe('row identity is exact, and only for the named reference\'s own register', () => {

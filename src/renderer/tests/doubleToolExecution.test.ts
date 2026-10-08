@@ -2,9 +2,9 @@
  * Stage 1E — the notebook chat panel executed every tool call a SECOND time.
  *
  * Chain: agentController.processMessageStream already runs every tool call
- * through toolExecutor.execute() and yields the finished AgentResponse, whose
+ * through withAuth(toolExecutor, ) and yields the finished AgentResponse, whose
  * `toolCalls` field is a REPORT of what ran — not a request. EnhancedChatPanel
- * then looped that same array and called toolExecutor.execute() again for
+ * then looped that same array and called withAuth(toolExecutor, ) again for
  * each entry. Proven live: one "create a project called X" chat message
  * produced two project rows.
  *
@@ -17,7 +17,7 @@
  *      exact removed call, not a vague "the code mentions X" assertion, so
  *      re-introducing the double-execution (the only way to regress this)
  *      necessarily fails it.
- *   2. A REAL toolExecutor.execute() call proving the data contract the fix
+ *   2. A REAL withAuth(toolExecutor, ) call proving the data contract the fix
  *      depends on: create_project_from_documents' success metadata shape
  *      (sessionId/projectId/isCreateProjectFromDocs) is exactly what the
  *      panel now reads from `resultMetadata` INSTEAD of re-executing to find
@@ -36,7 +36,7 @@ describe('EnhancedChatPanel no longer re-executes tool calls it already reported
 
   it('does not import toolExecutor at all — nothing in this file can call it', () => {
     // The strongest possible version of "never re-executes": the capability
-    // to call toolExecutor.execute() has been removed from the file, not
+    // to call withAuth(toolExecutor, ) has been removed from the file, not
     // merely unused in one spot.
     expect(src).not.toMatch(/import\s*\{[^}]*toolExecutor[^}]*\}\s*from\s*['"].*toolExecutor['"]/);
   });
@@ -68,6 +68,14 @@ const invoke = vi.fn(async (channel: string, args: any) => {
   return null;
 });
 
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, {
+    mutationAuthority: testAuthority(['create_project_from_documents', 'create_project', 'create_task']),
+    ...(ctx ?? {}),
+  });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: { invoke: (c: string, a: any) => invoke(c, a), listen: async () => () => {} },
 }));
@@ -91,7 +99,7 @@ beforeEach(() => {
 describe('create_project_from_documents — the metadata shape EnhancedChatPanel reads', () => {
   it('returns sessionId/projectId/isCreateProjectFromDocs on success — exactly what resultMetadata must carry', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'x',
         name: 'create_project_from_documents',

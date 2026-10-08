@@ -33,6 +33,7 @@ import { runSkill, PROJECT_PULSE_SKILL_ID } from '../../lib/skills';
 import type { ProjectPulseOutput, PulseItem } from '../../lib/skills';
 import { ipc } from '../../lib/ipc';
 import { toolExecutor } from '../../lib/toolExecutor';
+import { createSystemAuthority } from '../../lib/atlasRuntime/mutationAuthority';
 import { formatDate, formatDateTime } from '../../lib/dateFormat';
 import { loadLatestProjectPulse, saveLatestProjectPulse } from '../../lib/pulseStore';
 
@@ -149,7 +150,17 @@ export const ProjectPulseCard: React.FC<ProjectPulseCardProps> = ({ projectId })
             recurrenceMinute: WEEKLY_MINUTE,
           },
         },
-        { sessionId: 'project-pulse-card', projectId },
+        {
+          sessionId: 'project-pulse-card',
+          projectId,
+          // v3.79.23 2b-1 — a user-triggered app workflow that persists a
+          // recurring commitment. Bounded to `schedule_reminder` and this project.
+          mutationAuthority: createSystemAuthority({
+            subsystem: 'scaffold',
+            projectId,
+            tools: ['schedule_reminder'],
+          }),
+        },
       );
       if (outcome?.metadata?.notApplied) {
         toast.error(t('project:pulseScheduleFailed'), outcome.content);

@@ -47,6 +47,11 @@ const invoke = vi.fn(async (command: string, args: any) => {
   }
 });
 
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, { mutationAuthority: testAuthority(['update_task', 'update_tasks', 'create_task']), ...(ctx ?? {}) });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: {
     invoke: (command: string, args: any) => invoke(command, args),
@@ -93,7 +98,7 @@ describe('update_task targeting', () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
 
     for (let i = 0; i < TITLES.length; i++) {
-      const res = await toolExecutor.execute({
+      const res = await withAuth(toolExecutor, {
         name: 'update_task',
         args: { title: TITLES[i], dueDate: NEW_DUE[i], _projectName: 'Ölgerðin' },
       } as any);
@@ -129,7 +134,7 @@ describe('update_task targeting', () => {
       updatedAt: 501,
     });
 
-    const res = await toolExecutor.execute({
+    const res = await withAuth(toolExecutor, {
       name: 'update_task',
       args: { title: 'Úttekt', dueDate: '2027-04-30' },
     } as any);
@@ -144,7 +149,7 @@ describe('update_task targeting', () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
     const before = tasks.map((t) => ({ ...t }));
 
-    const res = await toolExecutor.execute({
+    const res = await withAuth(toolExecutor, {
       name: 'update_task',
       args: { title: 'Verk sem er ekki til', dueDate: '2027-01-01' },
     } as any);
@@ -155,7 +160,7 @@ describe('update_task targeting', () => {
 
   it('renames only when an id identifies the row', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute({
+    const res = await withAuth(toolExecutor, {
       name: 'update_task',
       args: { id: taskId(2), title: 'Útboð og samningagerð (endurskoðað)' },
     } as any);
@@ -171,7 +176,7 @@ describe('update_task targeting', () => {
 
   it('reports dates as dates, not raw epoch milliseconds', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute({
+    const res = await withAuth(toolExecutor, {
       name: 'update_task',
       args: { targetName: TITLES[0], dueDate: '2026-09-15' },
     } as any);

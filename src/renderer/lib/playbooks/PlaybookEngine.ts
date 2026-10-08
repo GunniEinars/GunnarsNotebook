@@ -18,6 +18,7 @@
 
 import { eventBus, type AppEvent, type AppEventType } from '../eventBus';
 import { ToolExecutor, type ToolResult } from '../toolExecutor';
+import { createSystemAuthority } from '../atlasRuntime/mutationAuthority';
 import { wasApplied } from '../toolOutcome';
 import { ollamaService, type OllamaChatMessage } from '../ollamaService';
 import { getCloudService, type CloudResponse } from '../cloudProviderFactory';
@@ -378,6 +379,14 @@ export class PlaybookEngine {
     const execContext = {
       lastCreatedProjectId: context.projectId,
       lastCreatedNoteId: context.noteId,
+      // v3.79.23 2b-1 — a playbook the user chose to run is a separately
+      // authorized pathway. Scoped to the playbook's project and to the ONE
+      // tool this declared step uses; it grants no general write authority.
+      mutationAuthority: createSystemAuthority({
+        subsystem: 'playbook',
+        projectId: context.projectId,
+        tools: [toolName],
+      }),
     };
     const result: ToolResult = await this.toolExecutor.execute(toolCall, execContext);
 

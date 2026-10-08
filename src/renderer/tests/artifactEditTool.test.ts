@@ -93,6 +93,22 @@ const invoke = vi.fn(async (command: string, args: any) => {
   }
 });
 
+import { testAuthority } from './helpers/testAuthority';
+
+// Bounded test authority so these ARTIFACT-HANDLER cases reach the handler; the
+// mutation-authority permission gate itself is proven separately.
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, {
+    mutationAuthority: testAuthority([
+      'create_artifact',
+      'edit_artifact',
+      'publish_artifact',
+      'create_artifact_tasks',
+      'create_task',
+    ]),
+    ...(ctx ?? {}),
+  });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: { invoke: (c: string, a: any) => invoke(c, a), listen: async () => () => {} },
 }));
@@ -117,7 +133,7 @@ const context = (message: string) =>
 describe('edit_artifact through the real executor', () => {
   it('a SMALL targeted edit applies as a new revision', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 't1',
         name: 'edit_artifact',
@@ -146,7 +162,7 @@ describe('edit_artifact through the real executor', () => {
 
   it('a LARGE edit returns a PREVIEW and writes nothing', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 't2',
         name: 'edit_artifact',
@@ -226,7 +242,7 @@ describe('edit_artifact through the real executor', () => {
 
   it('a preview applied against an unchanged revision becomes a new revision', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 't3',
         name: 'edit_artifact',
@@ -254,7 +270,7 @@ describe('edit_artifact through the real executor', () => {
       return original(command, args);
     });
     try {
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         {
           id: 't4',
           name: 'create_artifact',

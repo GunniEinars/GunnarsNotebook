@@ -47,7 +47,7 @@ const run = async () => {
   created.length = 0;
   const result = await toolExecutor.execute(
     { id: 'call-1', name: 'create_task', args: { title: 'Follow up AF-202 — Burðarþolshönnun', description: 'd', dueDate: Date.now() + 86_400_000, priority: 'high', status: 'todo', projectId: PROJECT } },
-    { sessionId: 's', projectId: PROJECT } as any,
+    { sessionId: 's', projectId: PROJECT, mutationAuthority: (await import('./helpers/testAuthority')).testAuthority(['create_task']) } as any,
   );
   return result;
 };

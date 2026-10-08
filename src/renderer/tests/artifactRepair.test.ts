@@ -140,11 +140,14 @@ import {
   clearArtifactCreateTraces,
 } from '../lib/artifacts/createDiagnostic';
 
+import { testAuthority } from './helpers/testAuthority';
+
 const ctx = () =>
   ({
     rawUserMessage: 'Búðu til framkvæmdaáætlun',
     projectId: PROJECT,
     projectScope: { kind: 'trusted', projectId: PROJECT, projectName: 'PRÓFUN' },
+    mutationAuthority: testAuthority(['create_artifact', 'edit_artifact']),
   }) as any;
 
 const createCall = (blocks: unknown) => ({

@@ -326,7 +326,11 @@ const seed = () => {
 
 const run = async (args: Record<string, unknown>, context: Record<string, unknown> = {}) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name: 'edit_artifact', args } as any, context as any);
+  const { testAuthority } = await import('./helpers/testAuthority');
+  return toolExecutor.execute(
+    { name: 'edit_artifact', args } as any,
+    { mutationAuthority: testAuthority(['create_artifact', 'edit_artifact', 'publish_artifact']), ...context } as any
+  );
 };
 
 const targetedPatch = {
@@ -455,7 +459,11 @@ Allar breytingar eru nú aðgengilegar í verkvörunni.`;
 
 const runTool = async (name: string, args: Record<string, unknown>, context: Record<string, unknown> = {}) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name, args } as any, context as any);
+  const { testAuthority } = await import('./helpers/testAuthority');
+  return toolExecutor.execute(
+    { name, args } as any,
+    { mutationAuthority: testAuthority(['create_artifact', 'edit_artifact', 'publish_artifact']), ...context } as any
+  );
 };
 
 const createArgs = (over: Record<string, unknown> = {}) => ({

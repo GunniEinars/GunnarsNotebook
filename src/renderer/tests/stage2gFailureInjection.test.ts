@@ -70,7 +70,11 @@ beforeEach(() => {
 
 const run = async (toolCall: { name: string; args: Record<string, unknown> }, context?: any) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute(toolCall as any, context);
+  const { testAuthority } = await import('./helpers/testAuthority');
+  return toolExecutor.execute(toolCall as any, {
+    mutationAuthority: testAuthority(['create_task', 'update_task', 'update_rfi']),
+    ...(context ?? {}),
+  });
 };
 
 // ════════════════════════════════════════════════════════════════════════

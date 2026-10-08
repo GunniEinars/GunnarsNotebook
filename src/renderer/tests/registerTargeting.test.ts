@@ -72,7 +72,18 @@ beforeEach(() => {
 
 const run = async (name: string, args: Record<string, unknown>) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name, args } as any);
+  const { testAuthority } = await import('./helpers/testAuthority');
+  return toolExecutor.execute({ name, args } as any, {
+    mutationAuthority: testAuthority([
+      'update_rfi',
+      'update_risk',
+      'update_submittal',
+      'update_transmittal',
+      'update_change_order',
+      'update_interface',
+      'update_bidder',
+    ]),
+  });
 };
 
 describe('register updates resolve by human reference', () => {

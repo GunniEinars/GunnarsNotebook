@@ -231,7 +231,10 @@ describe('preflight resolves a row the user named by title', () => {
 describe('update_note resolves or refuses — it never guesses', () => {
   const run = async (args: Record<string, unknown>) => {
     const { toolExecutor } = await import('../lib/toolExecutor');
-    return toolExecutor.execute({ name: 'update_note', args } as any);
+    const { testAuthority } = await import('./helpers/testAuthority');
+    return toolExecutor.execute({ name: 'update_note', args } as any, {
+      mutationAuthority: testAuthority(['update_note']),
+    });
   };
 
   it('refuses an ambiguous title instead of writing to the first hit', async () => {

@@ -12,6 +12,7 @@
  * and assert the actual persisted rows — not the source text.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { testAuthority } from './helpers/testAuthority';
 import {
   classifyTurn,
   routeCapability,
@@ -79,7 +80,18 @@ beforeEach(() => {
 
 async function run(name: string, args: Record<string, unknown>, context?: any) {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name, args } as any, context);
+  // A bounded test authority so these LIFECYCLE cases reach the lifecycle /
+  // project-authority gates; the mutation-authority permission gate is proven
+  // separately in `mutationAuthorityExecutor.test.ts`.
+  return toolExecutor.execute({ name, args } as any, {
+    mutationAuthority: testAuthority([
+      'create_project',
+      'delete_project',
+      'update_project',
+      'update_project_profile',
+    ]),
+    ...(context ?? {}),
+  });
 }
 const current = () => projects.find((p) => p.id === PROJECT)!;
 

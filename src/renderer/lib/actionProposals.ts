@@ -20,6 +20,7 @@
 import { ipc } from './ipc';
 import { tauriAdapter } from './tauriAdapter';
 import { toolExecutor } from './toolExecutor';
+import { createSystemAuthority } from './atlasRuntime/mutationAuthority';
 import { wasApplied } from './toolOutcome';
 import { appError } from '../store/useLogStore';
 import { missionEntry, isTerminalMissionStatus, missionTargetLabel } from './autonomousAgent/missions';
@@ -296,6 +297,19 @@ export async function approveAndApplyProposal(proposalId: string): Promise<Apply
         sessionId: 'mission-proposal',
         projectId: proposal.projectId ?? undefined,
         aiSource: 'atlas',
+        // v3.79.23 2b-1 — a human approved THIS frozen action, so it is a
+        // separately authorized pathway: scoped to the proposal's project and
+        // to the single approved tool, SINGLE-USE, and CONTENT-BOUND to the
+        // exact stored arguments. The model cannot substitute a different
+        // operation, target or argument set. `claim()` (above) remains the
+        // exactly-once gate; this authority is the permission half.
+        mutationAuthority: createSystemAuthority({
+          subsystem: 'approved-proposal',
+          projectId: proposal.projectId ?? undefined,
+          tools: [proposal.toolName],
+          oneShot: true,
+          boundArgs: args,
+        }),
         // The correlation id names what the action came from, so an applied
         // communication proposal can be traced back to its message.
         correlationId:

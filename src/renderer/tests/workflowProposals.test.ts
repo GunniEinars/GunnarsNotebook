@@ -70,7 +70,20 @@ beforeEach(() => {
 
 const run = async (name: string, args: Record<string, unknown>, context: any) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name, args } as any, context);
+  const { testAuthority } = await import('./helpers/testAuthority');
+  return toolExecutor.execute({ name, args } as any, {
+    mutationAuthority: testAuthority([
+      'apply_workflow_proposals',
+      'create_task',
+      'create_rfi',
+      'create_risk',
+      'create_deliverable',
+      'create_submittal',
+      'create_transmittal',
+      'create_change_order',
+    ]),
+    ...(context ?? {}),
+  });
 };
 
 const ctx = (overrides: Record<string, unknown> = {}) => ({

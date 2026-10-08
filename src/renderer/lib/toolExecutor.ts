@@ -145,6 +145,15 @@ import {
 import type { PriceIndexStamp } from '@/shared/types/estimate';
 import { diffUpdate } from './updateDiff';
 import { wasApplied } from './toolOutcome';
+// v3.79.23 checkpoint 2b-1 — the trusted mutation-authority gate. Scope is not
+// permission: this is the runtime check that a mutation is covered by a real,
+// current authorization. The module owns the ONE non-forgeable authority type.
+import {
+  authorizeMutation,
+  finalizeMutationAuthority,
+  mutationAuthorityRefusal,
+  type TurnMutationAuthority,
+} from './atlasRuntime/mutationAuthority';
 import {
   emptyWorkflowState,
   recordProposalSet,
@@ -3162,6 +3171,15 @@ export interface ExecutionContext {
    */
   writeEnvelope?: WriteAuthorityEnvelope;
   /**
+   * v3.79.23 checkpoint 2b-1 — the trusted execution authority for THIS
+   * execution. Every write passes the `authorizeMutation` gate, which reads
+   * ONLY this field (never `toolCall.args`). A chat turn declares an authority
+   * with EMPTY grants (so every chat write refuses at 2b-1); each trusted
+   * non-chat subsystem declares its own bounded authority. ABSENT means an
+   * unauthorised mutation and is REFUSED — there is no permissive default.
+   */
+  mutationAuthority?: TurnMutationAuthority;
+  /**
    * The artifact workspace the user is standing in, when there is one
    * (3.69.0). CONTEXT, never authority: it resolves "edit this" when the call
    * names nothing, and it is ignored when the call names something else or
@@ -3447,14 +3465,32 @@ export class ToolExecutor {
     const currentProject = enclosingState
       ? enclosingState.currentProjectId
       : getWorkingSetProject();
-    if (
-      !context?.isolateWorkingSet &&
-      projectIdArg(executionProject) === projectIdArg(currentProject)
-    ) {
-      return this._execute(toolCall, context, enclosingState);
+    const run = async (): Promise<ToolResult> => {
+      if (
+        !context?.isolateWorkingSet &&
+        projectIdArg(executionProject) === projectIdArg(currentProject)
+      ) {
+        return this._execute(toolCall, context, enclosingState);
+      }
+      const isolated = createWorkingSetState(executionProject);
+      return this._execute(toolCall, context, isolated);
+    };
+
+    // v3.79.23 checkpoint 2b-1 — finalise a one-shot authority against the
+    // ACTUAL applied outcome, once the handler has run. `authorizeMutation`
+    // reserved it atomically (before any await); here we either consume it (a
+    // real change landed) or release it (nothing changed, so a genuine retry is
+    // legitimate and no false success state is recorded). Non-one-shot
+    // authorities are unaffected.
+    let result: ToolResult;
+    try {
+      result = await run();
+    } catch (error) {
+      finalizeMutationAuthority(context, false);
+      throw error;
     }
-    const isolated = createWorkingSetState(executionProject);
-    return this._execute(toolCall, context, isolated);
+    finalizeMutationAuthority(context, wasApplied(result.content, result.metadata));
+    return result;
   }
 
   /**
@@ -3541,6 +3577,40 @@ export class ToolExecutor {
         return {
           content: reviewTurnRefusal(context.mutationPolicy),
           metadata: { notApplied: true, outcomeCode: 'WRITE_NOT_AUTHORIZED' },
+        };
+      }
+    }
+
+    // ── Trusted mutation authority (v3.79.23 checkpoint 2b-1) ─────────────
+    //
+    // Scope is not permission. Before this gate, an `unrestricted` envelope —
+    // and, for every non-chat surface, a MISSING envelope — permitted any
+    // model-chosen write. This is the runtime authorization boundary: a write
+    // runs only when a trusted, current authority covers it. It is deliberately
+    // keyed on `isWriteOperationName` (never on a register group or descriptor
+    // being claimed), so an unclassified mutator is still gated.
+    //
+    // Ordering (contract): sandbox → project scope/policy → THIS gate →
+    // write-authority scope (envelope) → lifecycle → handler.
+    //
+    // It reads ONLY `context.mutationAuthority`; any `origin`/`authority`/
+    // `writeBasis`/`grant` key inside `toolCall.args` is inert.
+    if (isWriteOperationName(toolCall.name)) {
+      const authorization = authorizeMutation(toolCall, context);
+      if (!authorization.allowed) {
+        console.log(
+          `[ToolExecutor] BLOCKED "${toolCall.name}": no trusted mutation authority (${authorization.rule})`
+        );
+        return {
+          content: mutationAuthorityRefusal(
+            toolCall.name,
+            authorization.reason ?? ''
+          ),
+          metadata: {
+            notApplied: true,
+            outcomeCode: 'WRITE_NOT_AUTHORIZED',
+            mutationAuthority: authorization.rule ?? 'NO_AUTHORITY',
+          },
         };
       }
     }
@@ -11409,8 +11479,18 @@ Analyze the current project state and suggest concrete, actionable tasks to move
    * Execute a chain of tool calls with automatic ID tracking
    * Used for multi-step commands like "create a project and add a task"
    */
-  async executeChain(toolCalls: ToolCall[]): Promise<ToolResult[]> {
-    const context: ExecutionContext = {};
+  async executeChain(
+    toolCalls: ToolCall[],
+    initiatingContext?: ExecutionContext
+  ): Promise<ToolResult[]> {
+    // v3.79.23 checkpoint 2b-1 — a chain INHERITS the authority of the trusted
+    // operation that initiated it; it never mints its own deterministic/system
+    // authority. A chain started by a chat turn carries that turn's chat
+    // authority; with NO initiating context (or one without authority) every
+    // WRITE step fails closed at the mutation-authority gate. This method has no
+    // production caller today — the rule is here so the next one cannot
+    // reintroduce a permissive default.
+    const context: ExecutionContext = initiatingContext ? { ...initiatingContext } : {};
     const results: ToolResult[] = [];
 
     for (const toolCall of toolCalls) {

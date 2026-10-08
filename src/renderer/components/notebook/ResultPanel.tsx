@@ -17,6 +17,7 @@ import { Badge } from '../ui/badge';
 import { useNotebookResultStore } from '../../store/useNotebookResultStore';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { DATA_CHANGED_EVENT, toolExecutor } from '../../lib/toolExecutor';
+import { createSystemAuthority } from '../../lib/atlasRuntime/mutationAuthority';
 import type { Project } from '@/shared/types';
 import { useToast } from '../../components/ui/toast';
 import {
@@ -147,7 +148,15 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
             knowledgeBaseId,
           },
         } as any,
-        { knowledgeBaseId }
+        {
+          knowledgeBaseId,
+          // v3.79.23 2b-1 — "Save to notebook library" is a user-triggered
+          // application workflow. Bounded to the one tool it uses.
+          mutationAuthority: createSystemAuthority({
+            subsystem: 'scaffold',
+            tools: ['create_document'],
+          }),
+        }
       );
       if (outcome.content.startsWith('Error')) {
         toast.error(t('notebook:resultExportFailed'), outcome.content);

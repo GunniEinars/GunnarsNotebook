@@ -17,6 +17,7 @@ import { eventBus } from './eventBus';
 import { synthesizeDocuments, getProjectDocuments, type SynthesisResult, type ScaffoldItemExtended, type SynthesisOptions } from './multiDocSynthesisService';
 import { getTemplatePhases } from './projectTemplateEngine';
 import { toolExecutor } from './toolExecutor';
+import { createSystemAuthority } from './atlasRuntime/mutationAuthority';
 import { addTaskDependency, wouldCreateCircularDependency } from './taskDependencyService';
 import { entityResolver } from './entityResolver';
 import { appLog, appWarn, appError } from '../store/useLogStore';
@@ -208,7 +209,23 @@ export async function applyScaffoldItems(
     errorCount: 0,
   };
 
-  const auditCtx = { aiSource: 'ScaffoldSession' };
+  const auditCtx = {
+    aiSource: 'ScaffoldSession',
+    // v3.79.23 2b-1 — the user applied a scaffold session. Bounded authority:
+    // the session's project plus the exact register tools a scaffold declares.
+    mutationAuthority: createSystemAuthority({
+      subsystem: 'scaffold',
+      projectId: session.projectId,
+      tools: [
+        'create_task',
+        'create_event',
+        'create_note',
+        'create_risk',
+        'create_rfi',
+        'create_submittal',
+      ],
+    }),
+  };
 
   onProgress?.(`Creating ${selectedItems.length} items…`);
 

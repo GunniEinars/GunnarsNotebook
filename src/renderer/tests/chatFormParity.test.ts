@@ -32,6 +32,21 @@ const invoke = vi.fn(async (command: string, args: any) => {
   return null;
 });
 
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, {
+    mutationAuthority: testAuthority([
+      'create_task',
+      'create_rfi',
+      'create_risk',
+      'create_submittal',
+      'create_deliverable',
+      'create_coordination_milestone',
+    ]),
+    ...(ctx ?? {}),
+  });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: { invoke: (c: string, a: any) => invoke(c, a), listen: async () => () => {} },
 }));
@@ -43,7 +58,7 @@ beforeEach(() => {
 
 const runAtlas = async (name: string, args: Record<string, unknown>, rawUserMessage: string) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name, args } as any, { projectId: P1, rawUserMessage } as any);
+  return withAuth(toolExecutor, { name, args } as any, { projectId: P1, rawUserMessage } as any);
 };
 
 const atlasPayload = (channel: string) => {

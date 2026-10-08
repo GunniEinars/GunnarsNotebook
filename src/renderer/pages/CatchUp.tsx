@@ -54,6 +54,7 @@ import {
   type AttachedImage,
 } from '../lib/catchup';
 import { toolExecutor, type ToolResult } from '../lib/toolExecutor';
+import { createSystemAuthority } from '../lib/atlasRuntime/mutationAuthority';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { Note, Project, KnowledgeBase } from '@/shared/types';
 import { DATA_CHANGED_EVENT, emitDataChanged } from '../lib/toolExecutor';
@@ -67,6 +68,15 @@ import { useToast } from '../components/ui/toast';
 import type { PlaybookAction } from '../components/playbook/types';
 import type { Playbook } from '../lib/playbooks';
 import { ScaffoldReviewModal } from '../components/project/ScaffoldReviewModal';
+
+// v3.79.23 2b-1 — Catch-Up is a user-triggered, app-authored workflow that turns
+// the user's pasted/analysed text into task/event/note rows. It is a separately
+// authorized pathway, bounded to those three create tools; it is never a
+// general write permission.
+const catchUpWriteAuthority = createSystemAuthority({
+  subsystem: 'scaffold',
+  tools: ['create_task', 'create_event', 'create_note'],
+});
 import { createAndExtractSession, type ScaffoldSession } from '../lib/scaffoldSessionService';
 import { formatDate, formatTime, toIsoDate } from '../lib/dateFormat';
 
@@ -156,7 +166,7 @@ function ReviewQueueItem({ item, projectId, onApprove, onDismiss }: ReviewQueueI
     setLoading(true);
     setError(null);
     try {
-      const ctx = { aiSource: 'CatchUp' };
+      const ctx = { aiSource: 'CatchUp', mutationAuthority: catchUpWriteAuthority };
       let result: ToolResult | undefined;
       if (item.type === 'task') {
         result = await toolExecutor.execute({ name: 'create_task', args: { title: item.title, priority: item.priority || 'medium', status: item.status || 'todo', assignee: item.assignee, dueDate: item.date, projectId } }, ctx);
@@ -737,7 +747,7 @@ ${input}${fileSection}
 
       console.log(`[CatchUp] Auto-executing ${autoItems.length} items, holding ${pendingReview.length} for review`);
 
-      const auditCtx = { aiSource: 'CatchUp' };
+      const auditCtx = { aiSource: 'CatchUp', mutationAuthority: catchUpWriteAuthority };
 
       // Create items via tool executor
       const createdTasks: string[] = [];
@@ -1834,7 +1844,7 @@ ${input}${fileSection}
                           variant="outline"
                           className="h-6 px-2.5 text-[10px] gap-1 border-amber-500/30 text-amber-600 hover:bg-amber-500/10"
                           onClick={async () => {
-                            const ctx = { aiSource: 'CatchUp' };
+                            const ctx = { aiSource: 'CatchUp', mutationAuthority: catchUpWriteAuthority };
                             // Every failure used to be swallowed and the queue
                             // cleared regardless, so an item the user accepted
                             // could silently never exist while the list it came

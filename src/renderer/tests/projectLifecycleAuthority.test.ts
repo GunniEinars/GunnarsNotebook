@@ -21,6 +21,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { testAuthority } from './helpers/testAuthority';
 
 const PROJECT = '0f9e8d7c-6b5a-4948-8736-251403f2e1d0';
 const uuid = (n: number) => `${String(n).repeat(8)}-1111-4111-8111-111111111111`;
@@ -78,7 +79,12 @@ beforeEach(() => {
 
 const run = async (name: string, args: Record<string, unknown>, context?: any) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name, args } as any, context);
+  // A bounded test authority so these LIFECYCLE cases reach the lifecycle gate;
+  // the mutation-authority permission gate (2b-1) is proven separately.
+  return toolExecutor.execute({ name, args } as any, {
+    mutationAuthority: testAuthority(['update_rfi', 'create_task', 'create_mission', 'watch_for_event', 'analyze_and_create_tasks']),
+    ...(context ?? {}),
+  });
 };
 
 describe('a Frozen project is readable but not manageable', () => {

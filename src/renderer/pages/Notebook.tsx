@@ -72,6 +72,7 @@ import {
   emitDataChanged,
   toolExecutor,
 } from '../lib/toolExecutor';
+import { createSystemAuthority } from '../lib/atlasRuntime/mutationAuthority';
 import { tauriAdapter } from '../lib/tauriAdapter';
 import {
   createAndExtractSession,
@@ -836,7 +837,16 @@ export function Notebook() {
           name: 'create_project_from_documents',
           args: { name, type: 'construction', knowledgeBaseId: selectedKb.id },
         } as any,
-        { knowledgeBaseId: selectedKb.id, aiSource: 'notebook-scaffold' }
+        {
+          knowledgeBaseId: selectedKb.id,
+          aiSource: 'notebook-scaffold',
+          // v3.79.23 2b-1 — a user-triggered, app-authored scaffold workflow.
+          // Bounded to the one tool it uses.
+          mutationAuthority: createSystemAuthority({
+            subsystem: 'scaffold',
+            tools: ['create_project_from_documents'],
+          }),
+        }
       );
 
       const sessionId = (outcome.metadata as any)?.sessionId;

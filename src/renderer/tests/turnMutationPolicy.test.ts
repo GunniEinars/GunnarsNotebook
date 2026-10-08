@@ -13,7 +13,7 @@
  *      unrequested `create_risk` and skipped the requested analysis.
  *
  * The rule is one line — a turn that did not ask for a change may not make one
- * — and it is enforced BELOW the model, at `toolExecutor.execute()`, so no
+ * — and it is enforced BELOW the model, at `withAuth(toolExecutor, )`, so no
  * other model and no other register write can reproduce it.
  */
 
@@ -25,6 +25,45 @@ import { join } from 'path';
 const ACTIVE_ID = '11111111-1111-4111-8111-111111111111';
 
 const invocations: Array<{ cmd: string; args: any }> = [];
+
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, {
+    mutationAuthority: testAuthority([
+      'add_bidder',
+      'create_change_order',
+      'create_coordination_milestone',
+      'create_deliverable',
+      'create_document',
+      'create_event',
+      'create_interface',
+      'create_note',
+      'create_rfi',
+      'create_risk',
+      'create_submittal',
+      'create_task',
+      'create_transmittal',
+      'link_entities',
+      'log_email',
+      'schedule_reminder',
+      'update_bidder',
+      'update_change_order',
+      'update_deliverable',
+      'update_document_classification',
+      'update_email',
+      'update_event',
+      'update_interface',
+      'update_note',
+      'update_rfi',
+      'update_risk',
+      'update_submittal',
+      'update_task',
+      'update_tasks',
+      'update_transmittal',
+    ]),
+    ...(ctx ?? {}),
+  });
 
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: {
@@ -90,7 +129,7 @@ describe('turn veto — an ambiguous or unresolved project reference cannot beco
     it(`refuses ${name} instead of falling back to the active project`, async () => {
       const { toolExecutor } = await import('../lib/toolExecutor');
 
-      const res = await toolExecutor.execute(
+      const res = await withAuth(toolExecutor, 
         { name, args } as any,
         { projectId: 'p-a-active', projectScope: AMBIGUOUS } as any
       );
@@ -105,7 +144,7 @@ describe('turn veto — an ambiguous or unresolved project reference cannot beco
   it('refuses when the message named a project that does not exist', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
 
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { name: 'create_task', args: { title: 'x' } } as any,
       { projectId: 'p-a-active', projectScope: { kind: 'explicit_unresolved', reference: 'Hverfisgata 9' } } as any
     );
@@ -121,7 +160,7 @@ describe('turn veto — an ambiguous or unresolved project reference cannot beco
     // freeze on the turn.
     const { toolExecutor } = await import('../lib/toolExecutor');
 
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { name: 'create_document', args: { title: 'Skýrsla', content: 'x', format: 'md' } } as any,
       { projectScope: AMBIGUOUS } as any
     );
@@ -144,7 +183,7 @@ describe('turn veto — an ambiguous or unresolved project reference cannot beco
     // "create a task for tomorrow" must still land in Project A.
     const { toolExecutor } = await import('../lib/toolExecutor');
 
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { name: 'create_task', args: { title: 'Skylduverk', projectId: ACTIVE_ID } } as any,
       {
         projectId: ACTIVE_ID,
@@ -166,7 +205,7 @@ describe('turn veto — a review-only turn cannot mutate the project', () => {
   it('blocks create_risk on a review turn', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
 
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { name: 'create_risk', args: { title: 'Seinkun', likelihood: 3, impact: 4 } } as any,
       {
         projectId: 'p-a',
@@ -240,7 +279,7 @@ describe('turn veto — a review-only turn cannot mutate the project', () => {
   it('is absent by default, so the autonomous loop and Telegram are untouched', async () => {
     const { toolExecutor } = await import('../lib/toolExecutor');
 
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { name: 'create_task', args: { title: 'From the loop', projectId: ACTIVE_ID } } as any,
       { projectId: ACTIVE_ID } as any
     );
@@ -295,8 +334,14 @@ describe('the deterministic create fast path cannot swallow a sentence', () => {
     // One helper, derived from the user's message exactly once per turn…
     expect(src).toMatch(/private async deriveTurnWriteAuthority\(/);
     // …and used by every deterministic write path, not just the LLM one.
-    const uses = src.match(/deriveTurnWriteAuthority\(userInput\)/g) ?? [];
+    const uses = src.match(/deriveTurnWriteAuthority\(\s*userInput/g) ?? [];
     expect(uses.length).toBeGreaterThanOrEqual(3); // executeAction + proactive + directTool
+    // v3.79.23 2b-1 — each deterministic path also threads the SAME chat
+    // mutation authority (empty grants) as the model path, so no deterministic
+    // write silently reverts to permissive execution.
+    const authThreads =
+      src.match(/mutationAuthority: (authority|proactiveAuthority|directAuthority)\.mutationAuthority/g) ?? [];
+    expect(authThreads.length).toBeGreaterThanOrEqual(3);
     const policy = src.match(/mutationPolicy: (authority|proactiveAuthority|directAuthority)\.mutationPolicy/g) ?? [];
     expect(policy.length).toBeGreaterThanOrEqual(3);
     const scopes = src.match(/projectScope: (authority|proactiveAuthority|directAuthority)\.projectScope/g) ?? [];

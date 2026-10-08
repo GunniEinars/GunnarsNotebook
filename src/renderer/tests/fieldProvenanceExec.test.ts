@@ -76,7 +76,12 @@ beforeEach(() => {
 
 const run = async (name: string, args: Record<string, unknown>, rawUserMessage?: string) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name, args } as any, { projectId: P1, rawUserMessage } as any);
+  const { testAuthority } = await import('./helpers/testAuthority');
+  return toolExecutor.execute({ name, args } as any, {
+    projectId: P1,
+    rawUserMessage,
+    mutationAuthority: testAuthority(['create_task', 'create_risk', 'update_rfi', 'update_task']),
+  } as any);
 };
 
 const updateCall = (command: string) => calls.find((c) => c.command === command);

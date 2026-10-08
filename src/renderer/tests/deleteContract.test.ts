@@ -105,7 +105,19 @@ beforeEach(() => {
 
 const run = async (name: string, args: Record<string, unknown>, context?: any) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name, args } as any, context);
+  const { testAuthority } = await import('./helpers/testAuthority');
+  return toolExecutor.execute({ name, args } as any, {
+    mutationAuthority: testAuthority([
+      'delete_task',
+      'delete_note',
+      'delete_event',
+      'delete_rfi',
+      'delete_risk',
+      'delete_submittal',
+      'delete_change_order',
+    ]),
+    ...(context ?? {}),
+  });
 };
 
 // ── A6: the canonical delete regression matrix ───────────────────────────────

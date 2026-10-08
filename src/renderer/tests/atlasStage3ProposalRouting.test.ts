@@ -246,6 +246,7 @@ beforeEach(() => {
 
 const run = async (message: string, name: string, args: Record<string, unknown>) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
+  const { testAuthority } = await import('./helpers/testAuthority');
   const { intent } = chain(message);
   const capability = routeCapability(message, intent, {});
   const envelope = deriveWriteEnvelope(message, intent, envelopeHintFor(capability));
@@ -257,6 +258,13 @@ const run = async (message: string, name: string, args: Record<string, unknown>)
       turnId: 'turn_1',
       rawUserMessage: message,
       writeEnvelope: envelope,
+      mutationAuthority: testAuthority([
+        'create_rfi',
+        'create_task',
+        'update_rfi',
+        'create_artifact',
+        'apply_workflow_proposals',
+      ]),
     } as any
   );
 };

@@ -124,6 +124,11 @@ const invoke = vi.fn(async (command: string, args: any) => {
   }
 });
 
+import { testAuthority } from './helpers/testAuthority';
+
+const withAuth = (exec: any, call: any, ctx: any = {}) =>
+  exec.execute(call, { mutationAuthority: testAuthority(['create_artifact', 'edit_artifact', 'publish_artifact']), ...(ctx ?? {}) });
+
 vi.mock('../lib/tauriAdapter', () => ({
   tauriAdapter: {
     invoke: (c: string, a: any) => {
@@ -257,7 +262,7 @@ describe('3.79.2 — the captured model output parses with its arguments intact'
 describe('3.79.2 — the captured output creates a real document through the real pipeline', () => {
   it('normalization accepts the provider\'s own shape (headers table, name sourceIds, "document" type)', async () => {
     const calls = parsedCalls();
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       { id: 'call-1', name: 'create_artifact', args: calls[0].args } as any,
       context
     );
@@ -354,7 +359,7 @@ describe('3.79.2 — the artifact type contract', () => {
 
   it('an unknown type is still refused with the vocabulary and changes nothing', async () => {
     capturedCreate = null;
-    const res = await toolExecutor.execute(
+    const res = await withAuth(toolExecutor, 
       {
         id: 'call-bad-type',
         name: 'create_artifact',

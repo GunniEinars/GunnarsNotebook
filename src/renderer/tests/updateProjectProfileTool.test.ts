@@ -48,7 +48,10 @@ beforeEach(() => {
 
 const run = async (args: Record<string, unknown>) => {
   const { toolExecutor } = await import('../lib/toolExecutor');
-  return toolExecutor.execute({ name: 'update_project_profile', args } as any);
+  const { testAuthority } = await import('./helpers/testAuthority');
+  return toolExecutor.execute({ name: 'update_project_profile', args } as any, {
+    mutationAuthority: testAuthority(['update_project_profile']),
+  });
 };
 
 describe('update_project_profile resolves like every other register update', () => {
