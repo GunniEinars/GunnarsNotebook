@@ -720,8 +720,16 @@ pub fn ai_telemetry_stats() -> Result<TelemetryStats, String> {
 // BACKGROUND JOB SYSTEM
 // Long-running AI extractions that survive frontend navigation.
 // Architecture: job_create() stores the work + spawns tokio task → task calls
-// Ollama /api/chat, parses action blocks, executes CRUD directly in SQLite,
-// then emits "job:complete" / "job:failed" Tauri events to the window.
+// Ollama /api/chat, parses action blocks, forwards each one to the renderer's
+// ONE executor, then emits "job:complete" / "job:failed" Tauri events.
+//
+// v3.79.23 checkpoint 2b-3A — the job no longer executes CRUD in Rust. Every
+// model-origin action travels through `renderer_bridge::execute_via_renderer`
+// (source "catchup"), where the renderer's trusted mutation-authority gate
+// decides it. This bridge supplies NO authority, so a background write FAILS
+// CLOSED — a deliberate, recorded limitation of this development checkpoint
+// (user-authorised background writes need a separately designed authority path
+// in a later checkpoint).
 // ============================================================================
 
 #[derive(Debug, Serialize, Deserialize, Clone, ts_rs::TS)]
@@ -840,6 +848,385 @@ pub fn job_list() -> Result<Vec<JobSummary>, String> {
         .map_err(|e| e.to_string())
 }
 
+// ── v3.79.23 checkpoint 2b-3A — the background job's ONE execution boundary ──
+//
+// The job used to call `execute_crud_action`, a second Rust executor that wrote
+// straight to SQLite and bypassed every guard: target resolution, the write
+// envelope, project/lifecycle authority, the sandbox and the `wasApplied`
+// contract. That path is gone. Every model-generated action now travels through
+// the renderer's trusted mutation-authority gate via
+// `renderer_bridge::execute_via_renderer`, exactly as the API Catch-Up endpoint
+// already did.
+//
+// The loop below takes its executor as a parameter so the fail-closed job
+// contract is provable with mocked bridge replies and NO database — and so that
+// no future edit can quietly reintroduce a direct Rust write inside it.
+
+/// What one background job actually achieved, in honest terms.
+///
+/// v3.79.23 checkpoint 2b-3A accounting correction — a verified applied action
+/// is NOT necessarily a CREATED record. An applied `update_*`, `delete_*` or
+/// link is one executed action and ZERO items created. The two are tracked
+/// separately so the summary can never describe an update as a creation.
+#[derive(Debug, Default, PartialEq)]
+struct JobActionOutcome {
+    /// Verified NEW records. One descriptor per row the application proved it
+    /// created; a batch creator with no proven count contributes NONE (its
+    /// applied ACTION is still counted, but no row quantity is invented).
+    items_created: Vec<serde_json::Value>,
+    /// Every verified applied action, of every kind — the honest meaning of
+    /// `actionsExecuted` (never `items_created.len()`).
+    actions_applied: usize,
+    /// Applied actions that MODIFIED an existing row.
+    updated: usize,
+    /// Applied actions that REMOVED an existing row.
+    deleted: usize,
+    /// Other verified applied side effects (a link, a reminder, a message).
+    other_applied: usize,
+    /// Applied creators whose created-ROW count the structured result did not
+    /// state (a batch tool). Counted as an action, never given an invented
+    /// created quantity.
+    creates_unquantified: usize,
+    /// Every refusal/failure, in the boundary's own words.
+    errors: Vec<String>,
+}
+
+/// One injected executor reply. Boxed so the production closure and each test's
+/// closure share a single callable shape without naming `impl Future`.
+type JobActionFuture = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<serde_json::Value, String>> + Send>,
+>;
+
+/// How ONE bridge reply should be counted for the job report.
+enum JobBridgeVerdict {
+    /// The application established that a WRITE persisted.
+    Applied { content: serde_json::Value },
+    /// A read completed. It changed nothing, so it is neither an item created
+    /// nor an error.
+    ReadOnly,
+    /// Refused or failed. The item was NOT created.
+    NotApplied { reason: String },
+}
+
+/// Classify ONE bridge reply using ONLY the structured fields the renderer
+/// attaches — never prose. `metadata.outcome.code == "OK"` is the renderer's
+/// precise "a write applied" signal (a read success is `NO_WRITE_REQUEST`), and
+/// `metadata.claimEvidence.applied` corroborates it. A missing or malformed
+/// outcome is deliberately NOT applied: an unverifiable result must never be
+/// counted as created.
+fn classify_job_bridge_reply(tool_name: &str, reply: &serde_json::Value) -> JobBridgeVerdict {
+    let content = reply
+        .get("content")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let metadata = reply.get("metadata");
+
+    let not_applied = metadata
+        .and_then(|m| m.get("notApplied"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let outcome_code = metadata
+        .and_then(|m| m.get("outcome"))
+        .and_then(|o| o.get("code"))
+        .and_then(|v| v.as_str());
+    let claim_applied = metadata
+        .and_then(|m| m.get("claimEvidence"))
+        .and_then(|c| c.get("applied"))
+        .and_then(|v| v.as_bool());
+
+    if !not_applied && outcome_code == Some("OK") && claim_applied == Some(true) {
+        return JobBridgeVerdict::Applied { content };
+    }
+    if !not_applied && outcome_code == Some("NO_WRITE_REQUEST") {
+        return JobBridgeVerdict::ReadOnly;
+    }
+
+    let text = content.as_str().unwrap_or("").trim().to_string();
+    let reason = if text.is_empty() {
+        format!("{} did not apply a change", tool_name)
+    } else {
+        text
+    };
+    JobBridgeVerdict::NotApplied { reason }
+}
+
+/// What a VERIFIED applied action actually did, read from the tool NAME alone.
+///
+/// The renderer's ToolResult carries no `type`, so the job must not infer one
+/// from prose. The tool name is the one structural fact available, and it is
+/// sufficient: only the `create_*` family mints new canonical rows, `update_*`
+/// modifies, `delete_*` removes, and everything else is an authorized side
+/// effect (a link, a reminder, an email). A verified applied action that is not
+/// a creator must NEVER be counted as a created record — that separation is the
+/// checkpoint-2b-3A accounting correction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JobAppliedKind {
+    /// A singular creator: the tool name proves exactly one new row.
+    CreateOne,
+    /// A batch creator: one call may mint several rows or none, so a count of
+    /// one is never inferred. Only a structured, proven count is used.
+    CreateBatch,
+    /// An existing row was modified.
+    Update,
+    /// An existing row was removed.
+    Delete,
+    /// Any other authorized applied side effect.
+    Other,
+}
+
+fn job_applied_kind_for_tool(tool: &str) -> JobAppliedKind {
+    let t = tool.trim().to_ascii_lowercase();
+    // Names that may mint MORE THAN ONE row per call. `analyze_and_create_tasks`
+    // carries no `create_` prefix, so it is listed explicitly rather than caught
+    // by the prefix rule.
+    const BATCH_CREATORS: &[&str] = &["create_tasks", "analyze_and_create_tasks"];
+    if BATCH_CREATORS.contains(&t.as_str()) {
+        return JobAppliedKind::CreateBatch;
+    }
+    if t.starts_with("create_") {
+        return JobAppliedKind::CreateOne;
+    }
+    if t.starts_with("update_") {
+        return JobAppliedKind::Update;
+    }
+    if t.starts_with("delete_") || t.starts_with("remove_") {
+        return JobAppliedKind::Delete;
+    }
+    JobAppliedKind::Other
+}
+
+/// The number of NEW rows a verified create reply PROVES it made, if any.
+/// Reads ONLY structured fields (`metadata.outcome.actualEffects.appliedCount`
+/// or its `canonicalIds`) — never prose. A batch creator proves nothing this way
+/// and is never assumed to have made exactly one row.
+fn created_rows_proven_by_reply(reply: &serde_json::Value) -> Option<usize> {
+    let effects = reply.get("metadata")?.get("outcome")?.get("actualEffects")?;
+    if let Some(n) = effects.get("appliedCount").and_then(|v| v.as_u64()) {
+        return Some(n as usize);
+    }
+    effects
+        .get("canonicalIds")
+        .and_then(|v| v.as_array())
+        .map(|ids| ids.len())
+}
+
+/// The entity bucket a tool creates, for the job's human summary. Derived from
+/// the tool NAME — the renderer returns a ToolResult with no `type`, so pushing
+/// it raw would make every count zero and report "no items" after a success.
+/// Used ONLY for created records, so it may never label an update as a task.
+fn job_entity_type_for_tool(tool: &str) -> &'static str {
+    match tool {
+        t if t.ends_with("_task")
+            || t == "create_tasks"
+            || t == "update_tasks"
+            || t == "analyze_and_create_tasks" =>
+        {
+            "task"
+        }
+        t if t.ends_with("_event") => "event",
+        t if t.ends_with("_note") => "note",
+        t if t.ends_with("_project") => "project",
+        t if t.ends_with("_rfi") => "rfi",
+        t if t.ends_with("_risk") => "risk",
+        _ => "other",
+    }
+}
+
+/// Whether an action block's own args already name a project (by id OR name).
+/// The job's own project is only a FALLBACK, so a project the model named is
+/// never overridden — the F-1b rule the API Catch-Up path already applies.
+fn job_action_names_a_project(args: &serde_json::Value) -> bool {
+    let non_empty = |key: &str| {
+        args.get(key)
+            .and_then(|v| v.as_str())
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+    };
+    non_empty("projectId") || non_empty("_projectName") || non_empty("projectName")
+}
+
+/// Run every model-generated action block through the injected execution
+/// boundary — in production, `renderer_bridge::execute_via_renderer`.
+///
+/// This function NEVER touches SQLite, the model, or a CRUD handler. The
+/// executor is a parameter precisely so that property holds by construction and
+/// is testable without a database.
+async fn execute_job_action_blocks<F>(
+    action_blocks: &[serde_json::Value],
+    execute: F,
+) -> JobActionOutcome
+where
+    F: Fn(String, serde_json::Value) -> JobActionFuture,
+{
+    let mut outcome = JobActionOutcome::default();
+
+    for block in action_blocks {
+        let tool_name = block
+            .get("tool")
+            .or(block.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if tool_name.is_empty() {
+            outcome
+                .errors
+                .push("an action block named no tool".to_string());
+            continue;
+        }
+        let args = block.get("args").cloned().unwrap_or(serde_json::json!({}));
+
+        match execute(tool_name.to_string(), args).await {
+            Ok(reply) => match classify_job_bridge_reply(tool_name, &reply) {
+                JobBridgeVerdict::Applied { content } => {
+                    // A verified applied action of ANY kind is one executed
+                    // action...
+                    outcome.actions_applied += 1;
+                    let entity = job_entity_type_for_tool(tool_name);
+                    let kind = job_applied_kind_for_tool(tool_name);
+                    match kind {
+                        // ...but only a CREATOR is a created record.
+                        JobAppliedKind::CreateOne | JobAppliedKind::CreateBatch => {
+                            // A singular creator proves ONE row by its own name;
+                            // a batch creator proves nothing unless the result
+                            // states a count. Never invent a quantity.
+                            let proven = created_rows_proven_by_reply(&reply)
+                                .or(if kind == JobAppliedKind::CreateOne {
+                                    Some(1)
+                                } else {
+                                    None
+                                });
+                            match proven {
+                                Some(n) => {
+                                    for _ in 0..n {
+                                        outcome.items_created.push(serde_json::json!({
+                                            "type": entity,
+                                            "tool": tool_name,
+                                            "content": content.clone(),
+                                        }));
+                                    }
+                                }
+                                None => outcome.creates_unquantified += 1,
+                            }
+                        }
+                        JobAppliedKind::Update => outcome.updated += 1,
+                        JobAppliedKind::Delete => outcome.deleted += 1,
+                        JobAppliedKind::Other => outcome.other_applied += 1,
+                    }
+                }
+                JobBridgeVerdict::ReadOnly => { /* a read created nothing */ }
+                JobBridgeVerdict::NotApplied { reason } => {
+                    outcome.errors.push(format!("{}: {}", tool_name, reason));
+                }
+            },
+            Err(e) => {
+                // The bridge failed or timed out. That is never a success and
+                // there is NO direct-executor fallback.
+                outcome.errors.push(format!("{}: {}", tool_name, e));
+            }
+        }
+    }
+
+    outcome
+}
+
+/// The human noun for a created entity bucket, pluralised. Only ever applied to
+/// a CREATED record — an update or delete never reaches this.
+fn job_entity_label(kind: &str, n: usize) -> String {
+    let singular = match kind {
+        "task" => "task",
+        "event" => "event",
+        "note" => "note",
+        "project" => "project",
+        "rfi" => "RFI",
+        "risk" => "risk",
+        "other" => "item",
+        other => other,
+    };
+    if n == 1 {
+        format!("{} {}", n, singular)
+    } else {
+        format!("{} {}s", n, singular)
+    }
+}
+
+/// The honest, user-facing summary for a job outcome. Pure, so it is unit
+/// testable without a database and so the wording cannot drift from the counts.
+/// A verified UPDATE or DELETE is NEVER described as a creation.
+fn job_outcome_summary(outcome: &JobActionOutcome) -> String {
+    let plural = |n: usize| if n == 1 { "" } else { "s" };
+
+    // Nothing applied: there was either nothing to do, or every action was
+    // refused. Both are stated honestly and neither claims a creation.
+    if outcome.actions_applied == 0 {
+        return if outcome.errors.is_empty() {
+            "No items extracted".to_string()
+        } else {
+            format!(
+                "No items were created — {} action{} not applied",
+                outcome.errors.len(),
+                plural(outcome.errors.len())
+            )
+        };
+    }
+
+    // Group created records by their entity bucket, preserving action order.
+    let mut order: Vec<String> = Vec::new();
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for item in &outcome.items_created {
+        let kind = item["type"].as_str().unwrap_or("other").to_string();
+        if !counts.contains_key(&kind) {
+            order.push(kind.clone());
+        }
+        *counts.entry(kind).or_insert(0) += 1;
+    }
+
+    let mut segments: Vec<String> = Vec::new();
+    if order.is_empty() {
+        segments.push("No items created".to_string());
+    } else {
+        let created_parts: Vec<String> = order
+            .iter()
+            .map(|kind| job_entity_label(kind, counts[kind]))
+            .collect();
+        segments.push(format!("Created {}", created_parts.join(", ")));
+    }
+    if outcome.updated > 0 {
+        segments.push(format!(
+            "{} update{} applied",
+            outcome.updated,
+            plural(outcome.updated)
+        ));
+    }
+    if outcome.deleted > 0 {
+        segments.push(format!(
+            "{} deletion{} applied",
+            outcome.deleted,
+            plural(outcome.deleted)
+        ));
+    }
+    if outcome.other_applied > 0 {
+        segments.push(format!(
+            "{} other action{} applied",
+            outcome.other_applied,
+            plural(outcome.other_applied)
+        ));
+    }
+    if outcome.creates_unquantified > 0 {
+        segments.push(format!(
+            "{} create action{} applied without a reported count",
+            outcome.creates_unquantified,
+            plural(outcome.creates_unquantified)
+        ));
+    }
+    if !outcome.errors.is_empty() {
+        segments.push(format!(
+            "{} action{} not applied",
+            outcome.errors.len(),
+            plural(outcome.errors.len())
+        ));
+    }
+    segments.join("; ")
+}
+
 /// Internal: run job in background. Called from tokio::spawn.
 async fn process_job_background(app: tauri::AppHandle, job_id: String, input_json: String) {
     use tauri::Emitter;
@@ -892,68 +1279,43 @@ async fn process_job_background(app: tauri::AppHandle, job_id: String, input_jso
         }
     };
 
-    // Parse action blocks and execute CRUD
+    // Parse action blocks and forward every one through the renderer's ONE
+    // trusted executor. There is no direct Rust CRUD path here any more: a
+    // model-origin write either passes the renderer's mutation-authority gate or
+    // is refused. Failing closed (this checkpoint) is the intended interim
+    // behaviour, not a silent success.
     let action_blocks = parse_action_blocks_rust(&response_text);
-    let mut items_created: Vec<serde_json::Value> = Vec::new();
-    let mut errors: Vec<String> = Vec::new();
 
-    for block in &action_blocks {
-        // assistant.md format uses "tool" key; handle both "tool" and "name" for robustness
-        let tool_name = block
-            .get("tool")
-            .or(block.get("name"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let args = block.get("args").cloned().unwrap_or(serde_json::json!({}));
-
-        match execute_crud_action(tool_name, args, &project_id) {
-            Ok(item) => items_created.push(item),
-            Err(e) => {
-                eprintln!("[JobProcessor] Action {} failed: {}", tool_name, e);
-                errors.push(format!("{}: {}", tool_name, e));
+    let default_project = project_id.clone();
+    let outcome = execute_job_action_blocks(&action_blocks, |tool, args| {
+        let mut args = args;
+        // Only fill in the job's own project when the block references none of
+        // its own — mirrors the API Catch-Up path (F-1b) so a named project is
+        // never silently overridden by the job's default.
+        if !job_action_names_a_project(&args) {
+            if let Some(pid) = default_project.as_ref() {
+                if let Some(obj) = args.as_object_mut() {
+                    obj.insert("projectId".into(), serde_json::json!(pid));
+                }
             }
         }
-    }
+        Box::pin(async move {
+            crate::renderer_bridge::execute_via_renderer(&tool, args, "catchup").await
+        })
+    })
+    .await;
 
-    // Build summary
-    let task_count = items_created.iter().filter(|i| i["type"] == "task").count();
-    let event_count = items_created
-        .iter()
-        .filter(|i| i["type"] == "event")
-        .count();
-    let note_count = items_created.iter().filter(|i| i["type"] == "note").count();
-
-    let mut parts: Vec<String> = Vec::new();
-    if task_count > 0 {
-        parts.push(format!(
-            "{} task{}",
-            task_count,
-            if task_count == 1 { "" } else { "s" }
-        ));
-    }
-    if event_count > 0 {
-        parts.push(format!(
-            "{} event{}",
-            event_count,
-            if event_count == 1 { "" } else { "s" }
-        ));
-    }
-    if note_count > 0 {
-        parts.push(format!(
-            "{} note{}",
-            note_count,
-            if note_count == 1 { "" } else { "s" }
-        ));
-    }
-    let summary = if parts.is_empty() {
-        "No items extracted".to_string()
-    } else {
-        format!("Created {}", parts.join(", "))
-    };
+    // An applied UPDATE/DELETE/OTHER is one executed action and ZERO created
+    // records: the summary and the counts are built from the honest split, and
+    // `actionsExecuted` is the applied-action count — never `items_created.len()`.
+    let summary = job_outcome_summary(&outcome);
+    let actions_executed = outcome.actions_applied;
+    let items_created: Vec<serde_json::Value> = outcome.items_created;
+    let errors: Vec<String> = outcome.errors;
 
     let output = serde_json::json!({
         "summary": summary,
-        "actionsExecuted": items_created.len(),
+        "actionsExecuted": actions_executed,
         "items": items_created,
         "errors": errors,
     });
@@ -975,14 +1337,13 @@ async fn process_job_background(app: tauri::AppHandle, job_id: String, input_jso
                 .unwrap_or("extract_catchup")
                 .to_string(),
             summary,
-            actions_executed: items_created.len(),
+            actions_executed,
         },
     );
 
     println!(
         "[JobProcessor] Job {} complete: {} actions executed",
-        job_id,
-        items_created.len()
+        job_id, actions_executed
     );
 }
 
@@ -1441,509 +1802,6 @@ fn validate_action_block(block: &serde_json::Value) -> Option<serde_json::Value>
     Some(block.clone())
 }
 
-/// Execute a single CRUD action block against the SQLite database.
-/// Supports full CRUD operations: create, get, update, delete, list
-pub(crate) fn execute_crud_action(
-    tool_name: &str,
-    args: serde_json::Value,
-    default_project_id: &Option<String>,
-) -> Result<serde_json::Value, String> {
-    // Resolve projectId — use arg's projectId if provided, else default
-    let project_id = args
-        .get("projectId")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .or_else(|| default_project_id.clone())
-        .unwrap_or_default();
-
-    match tool_name {
-        // ========== TASK CRUD ==========
-        "create_task" => {
-            let status_raw = args
-                .get("status")
-                .and_then(|v| v.as_str())
-                .unwrap_or("todo");
-            let status = normalize_status_rust(status_raw);
-
-            // Resolve projectId - if it's a name instead of UUID, look it up
-            let resolved_project_id = if !project_id.is_empty() {
-                // Check if it looks like a UUID (has hyphens and length 36)
-                if project_id.contains('-') && project_id.len() == 36 {
-                    project_id.clone()
-                } else {
-                    // Treat as project name - try to find by name
-                    match project_get_by_name(&project_id) {
-                        Ok(Some(p)) => p.id,
-                        _ => project_id.clone(), // Use as-is if lookup fails
-                    }
-                }
-            } else {
-                project_id.clone()
-            };
-
-            let mut data = args.clone();
-            if let serde_json::Value::Object(ref mut map) = data {
-                map.insert(
-                    "projectId".to_string(),
-                    serde_json::json!(resolved_project_id),
-                );
-                map.insert("status".to_string(), serde_json::json!(status));
-                map.insert("kanbanColumn".to_string(), serde_json::json!(status));
-            }
-            let task = task_create(data)?;
-            Ok(
-                serde_json::json!({ "type": "task", "id": task.id, "title": task.title, "action": "created" }),
-            )
-        }
-        "get_task" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Task ID required")?;
-            match task_get(id.to_string())? {
-                Some(task) => Ok(
-                    serde_json::json!({ "type": "task", "id": task.id, "title": task.title, "action": "retrieved", "data": task }),
-                ),
-                None => Err(format!("Task '{}' not found", id)),
-            }
-        }
-        "update_task" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Task ID required")?;
-            let mut data = args.clone();
-            // Remove id from data before passing to update
-            if let serde_json::Value::Object(ref mut map) = data {
-                map.remove("id");
-                // Normalize status if provided
-                if let Some(status_raw) = map.get("status").and_then(|v| v.as_str()) {
-                    let status = normalize_status_rust(status_raw);
-                    map.insert("status".to_string(), serde_json::json!(status));
-                    map.insert("kanbanColumn".to_string(), serde_json::json!(status));
-                }
-            }
-            let task = task_update(id.to_string(), data)?;
-            Ok(
-                serde_json::json!({ "type": "task", "id": task.id, "title": task.title, "action": "updated" }),
-            )
-        }
-        "delete_task" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Task ID required")?;
-            task_delete(id.to_string())?;
-            Ok(serde_json::json!({ "type": "task", "id": id, "action": "deleted" }))
-        }
-        "list_tasks" => {
-            let project_id_filter = args
-                .get("projectId")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-                .or_else(|| default_project_id.clone());
-            let tasks = task_list(project_id_filter)?;
-            Ok(serde_json::json!({ "type": "task_list", "count": tasks.len(), "data": tasks }))
-        }
-
-        // ========== NOTE CRUD ==========
-        "create_note" => {
-            // Get projectId from args or use default
-            let note_project_id = args
-                .get("projectId")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| project_id.clone());
-
-            // Resolve projectId - if it's a name instead of UUID, look it up
-            let resolved_project_id = if !note_project_id.is_empty() {
-                // Check if it looks like a UUID (has hyphens and length 36)
-                if note_project_id.contains('-') && note_project_id.len() == 36 {
-                    note_project_id.clone()
-                } else {
-                    // Treat as project name - try to find by name
-                    match project_get_by_name(&note_project_id) {
-                        Ok(Some(p)) => p.id,
-                        _ => note_project_id.clone(), // Use as-is if lookup fails
-                    }
-                }
-            } else {
-                note_project_id.clone()
-            };
-
-            let mut data = args.clone();
-            if let serde_json::Value::Object(ref mut map) = data {
-                map.insert(
-                    "projectId".to_string(),
-                    serde_json::json!(resolved_project_id),
-                );
-            }
-            let note = note_create(data)?;
-            Ok(
-                serde_json::json!({ "type": "note", "id": note.id, "title": note.title, "action": "created" }),
-            )
-        }
-        "get_note" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Note ID required")?;
-            match note_get(id.to_string())? {
-                Some(note) => Ok(
-                    serde_json::json!({ "type": "note", "id": note.id, "title": note.title, "action": "retrieved", "data": note }),
-                ),
-                None => Err(format!("Note '{}' not found", id)),
-            }
-        }
-        "update_note" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Note ID required")?;
-            let mut data = args.clone();
-            if let serde_json::Value::Object(ref mut map) = data {
-                map.remove("id");
-            }
-            let note = note_update(id.to_string(), data)?;
-            Ok(
-                serde_json::json!({ "type": "note", "id": note.id, "title": note.title, "action": "updated" }),
-            )
-        }
-        "delete_note" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Note ID required")?;
-            note_delete(id.to_string())?;
-            Ok(serde_json::json!({ "type": "note", "id": id, "action": "deleted" }))
-        }
-        "list_notes" => {
-            let project_id_filter = args
-                .get("projectId")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-                .or_else(|| default_project_id.clone());
-            let notes = note_list(project_id_filter)?;
-            Ok(serde_json::json!({ "type": "note_list", "count": notes.len(), "data": notes }))
-        }
-
-        // ========== EVENT CRUD ==========
-        "create_event" => {
-            // Resolve projectId - if it's a name instead of UUID, look it up
-            // ALWAYS resolve, even if projectId is present (could be a name, not UUID)
-            let resolved_project_id = if !project_id.is_empty() {
-                if project_id.contains('-') && project_id.len() == 36 {
-                    // Looks like a UUID format - assume it's valid (the DB will reject invalid FK)
-                    project_id.clone()
-                } else {
-                    // Not a UUID format, treat as project name and resolve
-                    match project_get_by_name(&project_id) {
-                        Ok(Some(p)) => p.id,
-                        _ => project_id.clone(), // Keep original if lookup fails
-                    }
-                }
-            } else {
-                project_id.clone()
-            };
-
-            let mut data = args.clone();
-            if let serde_json::Value::Object(ref mut map) = data {
-                // ALWAYS set the resolved projectId (not just if missing)
-                map.insert(
-                    "projectId".to_string(),
-                    serde_json::json!(resolved_project_id),
-                );
-            }
-            let event = event_create(data)?;
-            println!(
-                "[commands] create_event resolved projectId '{}' -> '{}'",
-                project_id, resolved_project_id
-            );
-            Ok(
-                serde_json::json!({ "type": "event", "id": event.id, "title": event.title, "action": "created" }),
-            )
-        }
-        "get_event" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Event ID required")?;
-            match event_get(id.to_string())? {
-                Some(event) => Ok(
-                    serde_json::json!({ "type": "event", "id": event.id, "title": event.title, "action": "retrieved", "data": event }),
-                ),
-                None => Err(format!("Event '{}' not found", id)),
-            }
-        }
-        "update_event" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Event ID required")?;
-            let mut data = args.clone();
-            if let serde_json::Value::Object(ref mut map) = data {
-                map.remove("id");
-            }
-            let event = event_update(id.to_string(), data)?;
-            Ok(
-                serde_json::json!({ "type": "event", "id": event.id, "title": event.title, "action": "updated" }),
-            )
-        }
-        "delete_event" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Event ID required")?;
-            event_delete(id.to_string())?;
-            Ok(serde_json::json!({ "type": "event", "id": id, "action": "deleted" }))
-        }
-        "list_events" => {
-            let project_id_filter = args
-                .get("projectId")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-                .or_else(|| default_project_id.clone());
-            let start_date = args.get("startDate").and_then(|v| v.as_i64());
-            let end_date = args.get("endDate").and_then(|v| v.as_i64());
-            let events = event_list(project_id_filter, start_date, end_date)?;
-            Ok(serde_json::json!({ "type": "event_list", "count": events.len(), "data": events }))
-        }
-
-        // ========== PROJECT CRUD ==========
-        "create_project" => {
-            let project = project_create(args)?;
-            Ok(
-                serde_json::json!({ "type": "project", "id": project.id, "name": project.name, "action": "created" }),
-            )
-        }
-        "get_project" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Project ID required")?;
-            match project_get(id.to_string())? {
-                Some(project) => Ok(
-                    serde_json::json!({ "type": "project", "id": project.id, "name": project.name, "action": "retrieved", "data": project }),
-                ),
-                None => Err(format!("Project '{}' not found", id)),
-            }
-        }
-        "update_project" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Project ID required")?;
-            let mut data = args.clone();
-            if let serde_json::Value::Object(ref mut map) = data {
-                map.remove("id");
-            }
-            let project = project_update(id.to_string(), data)?;
-            Ok(
-                serde_json::json!({ "type": "project", "id": project.id, "name": project.name, "action": "updated" }),
-            )
-        }
-        "delete_project" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Project ID required")?;
-            project_delete(id.to_string())?;
-            Ok(serde_json::json!({ "type": "project", "id": id, "action": "deleted" }))
-        }
-        "list_projects" => {
-            let projects = project_list()?;
-            Ok(
-                serde_json::json!({ "type": "project_list", "count": projects.len(), "data": projects }),
-            )
-        }
-
-        // ========== FINANCE ROW CRUD ==========
-        "create_finance_row" => {
-            let mut data = args.clone();
-            if let serde_json::Value::Object(ref mut map) = data {
-                if map.get("projectId").and_then(|v| v.as_str()).is_none() {
-                    map.insert("projectId".to_string(), serde_json::json!(project_id));
-                }
-            }
-            let row = finance_row_create(data)?;
-            println!("[AI] Created finance row: {}", row.id);
-            Ok(
-                serde_json::json!({ "type": "finance_row", "id": row.id, "name": row.name, "action": "created" }),
-            )
-        }
-        "list_finance_rows" => {
-            let project_id_filter = args
-                .get("projectId")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| default_project_id.clone().unwrap_or_default());
-            let rows = finance_row_list(project_id_filter)?;
-            Ok(serde_json::json!({ "type": "finance_row_list", "count": rows.len(), "data": rows }))
-        }
-        "get_finance_row" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Finance row ID required")?;
-            let row = finance_row_get(id.to_string())?;
-            Ok(
-                serde_json::json!({ "type": "finance_row", "id": row.id, "name": row.name, "action": "retrieved", "data": row }),
-            )
-        }
-        "get_finance_summary" => {
-            let project_id_filter = args
-                .get("projectId")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| default_project_id.clone().unwrap_or_default());
-            let summary = finance_row_get_summary(project_id_filter)?;
-            Ok(serde_json::json!({ "type": "finance_summary", "data": summary }))
-        }
-        "update_finance_row" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Finance row ID required")?;
-            let mut data = args.clone();
-            if let serde_json::Value::Object(ref mut map) = data {
-                map.remove("id");
-            }
-            let row = finance_row_update(id.to_string(), data)?;
-            println!("[AI] Updated finance row: {}", row.id);
-            Ok(
-                serde_json::json!({ "type": "finance_row", "id": row.id, "name": row.name, "action": "updated" }),
-            )
-        }
-        "delete_finance_row" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Finance row ID required")?;
-            finance_row_delete(id.to_string())?;
-            println!("[AI] Deleted finance row: {}", id);
-            Ok(serde_json::json!({ "type": "finance_row", "id": id, "action": "deleted" }))
-        }
-
-        // ========== DELIVERABLE CRUD ==========
-        "create_deliverable" => {
-            let mut data = args.clone();
-            if let serde_json::Value::Object(ref mut map) = data {
-                if map.get("projectId").and_then(|v| v.as_str()).is_none() {
-                    map.insert("projectId".to_string(), serde_json::json!(project_id));
-                }
-            }
-            let deliverable = deliverable_create(data)?;
-            println!("[AI] Created deliverable: {}", deliverable.id);
-            Ok(
-                serde_json::json!({ "type": "deliverable", "id": deliverable.id, "title": deliverable.title, "action": "created" }),
-            )
-        }
-        "list_deliverables" => {
-            let project_id_filter = args
-                .get("projectId")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| default_project_id.clone().unwrap_or_default());
-            let deliverables = deliverable_list(project_id_filter)?;
-            Ok(
-                serde_json::json!({ "type": "deliverable_list", "count": deliverables.len(), "data": deliverables }),
-            )
-        }
-        "get_deliverable" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Deliverable ID required")?;
-            let deliverable = deliverable_get(id.to_string())?;
-            Ok(
-                serde_json::json!({ "type": "deliverable", "id": deliverable.id, "title": deliverable.title, "action": "retrieved", "data": deliverable }),
-            )
-        }
-        "get_deliverable_summary" => {
-            let project_id_filter = args
-                .get("projectId")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| default_project_id.clone().unwrap_or_default());
-            let summary = deliverable_get_summary(project_id_filter)?;
-            Ok(serde_json::json!({ "type": "deliverable_summary", "data": summary }))
-        }
-        "update_deliverable" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Deliverable ID required")?;
-            let mut data = args.clone();
-            if let serde_json::Value::Object(ref mut map) = data {
-                map.remove("id");
-            }
-            let deliverable = deliverable_update(id.to_string(), data)?;
-            println!("[AI] Updated deliverable: {}", deliverable.id);
-            Ok(
-                serde_json::json!({ "type": "deliverable", "id": deliverable.id, "title": deliverable.title, "action": "updated" }),
-            )
-        }
-        "delete_deliverable" => {
-            let id = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or("Deliverable ID required")?;
-            deliverable_delete(id.to_string())?;
-            println!("[AI] Deleted deliverable: {}", id);
-            Ok(serde_json::json!({ "type": "deliverable", "id": id, "action": "deleted" }))
-        }
-
-        // ========== KNOWLEDGEBASE (NOTEBOOK) CRUD ==========
-        "create_knowledgebase" | "create_notebook" => {
-            let kb = knowledgebase_create(args)?;
-            Ok(
-                serde_json::json!({ "type": "knowledgebase", "id": kb.id, "name": kb.name, "action": "created" }),
-            )
-        }
-        "list_knowledgebases" | "list_notebooks" => {
-            let kbs = knowledgebase_list()?;
-            Ok(serde_json::json!({ "type": "knowledgebase_list", "count": kbs.len(), "data": kbs }))
-        }
-        "link_knowledgebase" | "link_notebook" => {
-            let project_id = args
-                .get("projectId")
-                .or(args.get("project_id"))
-                .and_then(|v| v.as_str())
-                .ok_or("Project ID required")?;
-            let knowledgebase_id = args
-                .get("knowledgebaseId")
-                .or(args.get("kbId"))
-                .or(args.get("knowledgeBaseId"))
-                .and_then(|v| v.as_str())
-                .ok_or("Knowledgebase ID required")?;
-            project_link_knowledge_base(project_id.to_string(), knowledgebase_id.to_string())?;
-            Ok(
-                serde_json::json!({ "type": "link", "action": "linked", "project_id": project_id, "knowledgebase_id": knowledgebase_id }),
-            )
-        }
-
-        _ => Err(format!("Unknown tool in job context: {}", tool_name)),
-    }
-}
-
-pub(crate) fn normalize_status_rust(raw: &str) -> &'static str {
-    let s = raw.to_lowercase();
-    let s = s.trim().replace('_', "-");
-    if s.contains("progress") || s == "active" || s == "doing" {
-        return "in-progress";
-    }
-    if s == "done" || s.contains("complet") || s == "finished" || s == "closed" {
-        return "done";
-    }
-    if s == "review" || s.contains("review") {
-        return "review";
-    }
-    if s == "blocked" || s.contains("hold") {
-        return "blocked";
-    }
-    "todo"
-}
-
 #[cfg(test)]
 mod secret_recovery_tests {
     //! Stage 2E (F6) — the full reproduction AND the regression proof in
@@ -2306,5 +2164,499 @@ mod action_fence_tests {
         assert_eq!(parse_action_blocks_rust(body).len(), 1, "unfenced dispatch");
         let bare = format!("```\n{}\n```", body);
         assert_eq!(parse_action_blocks_rust(&bare).len(), 1, "bare-fence dispatch");
+    }
+}
+
+#[cfg(test)]
+mod job_executor_tests {
+    //! v3.79.23 checkpoint 2b-3A — the background job's model-generated actions
+    //! travel through the ONE trusted execution boundary and nowhere else.
+    //!
+    //! These drive the REAL loop (`execute_job_action_blocks` plus the real reply
+    //! classifier) with mocked bridge replies and NO database, so the
+    //! fail-closed job contract is proven behaviourally rather than by grepping
+    //! source. A refused write must leave `items_created` empty; only a WRITE the
+    //! application verified (`outcome.code == "OK"`) may count as created.
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+
+    fn blocks(items: Vec<(&str, serde_json::Value)>) -> Vec<serde_json::Value> {
+        items
+            .into_iter()
+            .map(|(tool, args)| serde_json::json!({ "tool": tool, "args": args }))
+            .collect()
+    }
+
+    /// A reply for a WRITE the renderer's executor VERIFIED.
+    fn applied_write(content: &str) -> serde_json::Value {
+        serde_json::json!({
+            "content": content,
+            "metadata": {
+                "outcome": { "status": "success", "code": "OK" },
+                "claimEvidence": { "applied": true }
+            }
+        })
+    }
+
+    /// A refusal at the renderer's mutation-authority gate.
+    fn refused(content: &str) -> serde_json::Value {
+        serde_json::json!({
+            "content": content,
+            "metadata": {
+                "notApplied": true,
+                "outcomeCode": "WRITE_NOT_AUTHORIZED",
+                "mutationAuthority": "NO_AUTHORITY"
+            }
+        })
+    }
+
+    /// A verified READ success — it created nothing.
+    fn read_success(content: &str) -> serde_json::Value {
+        serde_json::json!({
+            "content": content,
+            "metadata": {
+                "outcome": { "status": "success", "code": "NO_WRITE_REQUEST" },
+                "claimEvidence": { "applied": true }
+            }
+        })
+    }
+
+    /// A reply carrying no verifiable applied evidence.
+    fn malformed() -> serde_json::Value {
+        serde_json::json!({ "content": "done" })
+    }
+
+    /// A scripted executor that records every forwarded call, so a test can
+    /// prove the action reached the boundary (and nothing ran locally).
+    fn scripted(
+        replies: Vec<Result<serde_json::Value, String>>,
+    ) -> (
+        Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+        impl Fn(String, serde_json::Value) -> JobActionFuture,
+    ) {
+        let calls: Arc<Mutex<Vec<(String, serde_json::Value)>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let queue = Arc::new(Mutex::new(VecDeque::from(replies)));
+        let calls_for_exec = Arc::clone(&calls);
+        let exec = move |tool: String, args: serde_json::Value| {
+            calls_for_exec.lock().unwrap().push((tool, args));
+            let reply = queue
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| Err("no scripted reply".to_string()));
+            let fut: JobActionFuture = Box::pin(async move { reply });
+            fut
+        };
+        (calls, exec)
+    }
+
+    #[tokio::test]
+    async fn a_refused_create_is_forwarded_and_creates_nothing() {
+        let (calls, exec) = scripted(vec![Ok(refused(
+            "I did not run \"create_task\" — no execution authority was established for this change. Nothing was changed.",
+        ))]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "Steypa" }))]),
+            exec,
+        )
+        .await;
+
+        // Forwarded through the boundary...
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        assert_eq!(calls.lock().unwrap()[0].0, "create_task");
+        // ...and counted as creating NOTHING, with the reason recorded.
+        assert!(
+            outcome.items_created.is_empty(),
+            "a refused write must not create an item"
+        );
+        assert_eq!(outcome.errors.len(), 1);
+        assert!(outcome.errors[0].contains("Nothing was changed"));
+    }
+
+    #[tokio::test]
+    async fn refused_create_rfi_and_update_create_nothing() {
+        let (_, exec) = scripted(vec![
+            Ok(refused("refused")),
+            Ok(refused("refused")),
+            Ok(refused("refused")),
+        ]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![
+                ("create_rfi", serde_json::json!({ "subject": "x" })),
+                ("create_task", serde_json::json!({ "title": "y" })),
+                ("update_task", serde_json::json!({ "id": "abc", "status": "done" })),
+            ]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty());
+        assert_eq!(outcome.errors.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn only_a_verified_write_counts_as_created() {
+        let (_, exec) = scripted(vec![Ok(applied_write("Created task \"Steypa\"."))]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "Steypa" }))]),
+            exec,
+        )
+        .await;
+        assert_eq!(outcome.items_created.len(), 1);
+        assert_eq!(outcome.items_created[0]["type"], "task");
+        assert!(outcome.errors.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_read_completion_is_neither_created_nor_an_error() {
+        let (_, exec) = scripted(vec![Ok(read_success("2 tasks"))]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![("list_tasks", serde_json::json!({ "projectId": "p1" }))]),
+            exec,
+        )
+        .await;
+        assert!(
+            outcome.items_created.is_empty(),
+            "a read is not a created item"
+        );
+        assert!(outcome.errors.is_empty(), "a completed read is not an error");
+    }
+
+    #[tokio::test]
+    async fn a_bridge_error_creates_nothing_and_is_recorded() {
+        let (_, exec) = scripted(vec![Err(
+            "'create_task' timed out after 45s. Nothing was changed.".into(),
+        )]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "x" }))]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty());
+        assert_eq!(outcome.errors.len(), 1);
+        assert!(outcome.errors[0].contains("timed out"));
+    }
+
+    #[tokio::test]
+    async fn a_malformed_reply_is_never_counted_as_applied() {
+        let (_, exec) = scripted(vec![Ok(malformed())]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "x" }))]),
+            exec,
+        )
+        .await;
+        assert!(
+            outcome.items_created.is_empty(),
+            "an unverifiable result must not be counted as created"
+        );
+        assert_eq!(outcome.errors.len(), 1);
+    }
+
+    /// A contradictory reply must fail closed: `notApplied` beats an inline
+    /// `claimEvidence.applied = true` lookalike, so nothing is counted.
+    #[tokio::test]
+    async fn a_not_applied_flag_beats_a_claim_evidence_applied_true() {
+        let contradictory = serde_json::json!({
+            "content": "refused",
+            "metadata": {
+                "notApplied": true,
+                "outcome": { "status": "refused", "code": "WRITE_NOT_AUTHORIZED" },
+                "claimEvidence": { "applied": true }
+            }
+        });
+        let (_, exec) = scripted(vec![Ok(contradictory)]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "x" }))]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty());
+        assert_eq!(outcome.errors.len(), 1);
+    }
+
+    // ── v3.79.23 checkpoint 2b-3A — OUTCOME ACCOUNTING ─────────────────────
+    //
+    // These prove the corrected accounting contract: a verified applied action
+    // is counted as an executed action of its KIND, and ONLY a verified creator
+    // contributes to `items_created`. Every applied positive result here is a
+    // MOCKED bridge reply — the test verifies ACCOUNTING, not authorization; the
+    // renderer still refuses every real unauthenticated Catch-Up write (covered
+    // by `catchupBridgeRefusal.test.ts`).
+
+    #[tokio::test]
+    async fn verified_create_task_counts_one_created_and_one_applied() {
+        let (_, exec) = scripted(vec![Ok(applied_write("Created task \"Steypa\"."))]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "Steypa" }))]),
+            exec,
+        )
+        .await;
+        assert_eq!(outcome.items_created.len(), 1);
+        assert_eq!(outcome.actions_applied, 1);
+        assert_eq!(outcome.items_created[0]["type"], "task");
+        assert_eq!(job_outcome_summary(&outcome), "Created 1 task");
+    }
+
+    #[tokio::test]
+    async fn verified_create_rfi_is_one_created_item() {
+        let (_, exec) = scripted(vec![Ok(applied_write("Created RFI-031."))]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![("create_rfi", serde_json::json!({ "subject": "x" }))]),
+            exec,
+        )
+        .await;
+        assert_eq!(outcome.items_created.len(), 1);
+        assert_eq!(outcome.actions_applied, 1);
+        assert_eq!(outcome.items_created[0]["type"], "rfi");
+    }
+
+    /// NON-VACUITY for the correction: if `update_task` is ever counted as a
+    /// created record again (the 2b-3A defect), this test fails.
+    #[tokio::test]
+    async fn verified_update_task_creates_nothing_and_is_never_named_created() {
+        let (_, exec) = scripted(vec![Ok(applied_write("Updated task \"Steypa\"."))]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![("update_task", serde_json::json!({ "id": "t1", "status": "done" }))]),
+            exec,
+        )
+        .await;
+        assert_eq!(outcome.actions_applied, 1, "an applied update IS an action");
+        assert!(
+            outcome.items_created.is_empty(),
+            "an applied UPDATE must never increment items_created"
+        );
+        assert_eq!(outcome.updated, 1);
+        let summary = job_outcome_summary(&outcome);
+        assert!(
+            !summary.contains("Created 1 task"),
+            "the summary must not describe an update as a creation: {summary}"
+        );
+        assert!(!summary.contains("Created"), "no created claim on an update: {summary}");
+        assert_eq!(summary, "No items created; 1 update applied");
+    }
+
+    #[tokio::test]
+    async fn verified_update_rfi_creates_nothing() {
+        let (_, exec) = scripted(vec![Ok(applied_write("Updated RFI-031."))]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![("update_rfi", serde_json::json!({ "targetName": "x", "status": "answered" }))]),
+            exec,
+        )
+        .await;
+        assert_eq!(outcome.items_created.len(), 0);
+        assert_eq!(outcome.actions_applied, 1);
+        assert_eq!(outcome.updated, 1);
+    }
+
+    #[tokio::test]
+    async fn verified_delete_task_creates_nothing() {
+        let (_, exec) = scripted(vec![Ok(applied_write("Deleted task \"Steypa\"."))]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![("delete_task", serde_json::json!({ "id": "t1" }))]),
+            exec,
+        )
+        .await;
+        assert_eq!(outcome.items_created.len(), 0);
+        assert_eq!(outcome.actions_applied, 1);
+        assert_eq!(outcome.deleted, 1);
+    }
+
+    #[tokio::test]
+    async fn verified_link_entities_creates_nothing() {
+        let (_, exec) = scripted(vec![Ok(applied_write("Linked RFI-031 to task X."))]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![("link_entities", serde_json::json!({ "fromId": "a", "toId": "b" }))]),
+            exec,
+        )
+        .await;
+        assert_eq!(outcome.items_created.len(), 0);
+        assert_eq!(outcome.actions_applied, 1);
+        assert_eq!(outcome.other_applied, 1);
+    }
+
+    #[tokio::test]
+    async fn a_read_is_not_counted_as_an_applied_action() {
+        let (_, exec) = scripted(vec![Ok(read_success("2 tasks"))]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![("list_tasks", serde_json::json!({ "projectId": "p1" }))]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty());
+        assert_eq!(outcome.actions_applied, 0, "a read mutates nothing");
+        assert_eq!(outcome.errors.len(), 0);
+        assert_eq!(job_outcome_summary(&outcome), "No items extracted");
+    }
+
+    #[tokio::test]
+    async fn a_refused_create_counts_no_action_and_records_the_error() {
+        let (_, exec) = scripted(vec![Ok(refused("Nothing was changed."))]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "x" }))]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty());
+        assert_eq!(outcome.actions_applied, 0);
+        assert_eq!(outcome.errors.len(), 1);
+        assert_eq!(
+            job_outcome_summary(&outcome),
+            "No items were created — 1 action not applied"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_renderer_timeout_counts_nothing_and_claims_no_success() {
+        let (_, exec) = scripted(vec![Err(
+            "'create_task' timed out after 45s. Nothing was changed.".into(),
+        )]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "x" }))]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty());
+        assert_eq!(outcome.actions_applied, 0);
+        assert_eq!(outcome.errors.len(), 1);
+        assert!(!job_outcome_summary(&outcome).contains("Created"));
+    }
+
+    #[tokio::test]
+    async fn a_malformed_reply_counts_nothing() {
+        let (_, exec) = scripted(vec![Ok(malformed())]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "x" }))]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty());
+        assert_eq!(outcome.actions_applied, 0);
+        assert_eq!(outcome.errors.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_contradictory_not_applied_counts_nothing() {
+        let contradictory = serde_json::json!({
+            "content": "refused",
+            "metadata": {
+                "notApplied": true,
+                "outcome": { "status": "refused", "code": "WRITE_NOT_AUTHORIZED" },
+                "claimEvidence": { "applied": true }
+            }
+        });
+        let (_, exec) = scripted(vec![Ok(contradictory)]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![("create_task", serde_json::json!({ "title": "x" }))]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty());
+        assert_eq!(outcome.actions_applied, 0);
+        assert_eq!(outcome.errors.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_mixed_result_reports_each_kind_and_keeps_the_refusal() {
+        let (_, exec) = scripted(vec![
+            Ok(applied_write("Created task \"Steypa\".")),
+            Ok(applied_write("Updated task \"Málun\".")),
+            Ok(refused("Nothing was changed.")),
+        ]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![
+                ("create_task", serde_json::json!({ "title": "Steypa" })),
+                ("update_task", serde_json::json!({ "id": "t2", "status": "done" })),
+                ("create_task", serde_json::json!({ "title": "Málun" })),
+            ]),
+            exec,
+        )
+        .await;
+        assert_eq!(outcome.items_created.len(), 1, "only the verified create");
+        assert_eq!(outcome.actions_applied, 2, "create + update both applied");
+        assert_eq!(outcome.updated, 1);
+        assert_eq!(outcome.errors.len(), 1, "the refusal is retained");
+
+        let summary = job_outcome_summary(&outcome);
+        assert!(summary.contains("Created 1 task"), "{summary}");
+        assert!(summary.contains("1 update applied"), "{summary}");
+        assert!(summary.contains("1 action not applied"), "{summary}");
+        // A mixed result must not read as an unqualified success.
+        assert!(summary.contains("not applied"), "{summary}");
+    }
+
+    /// A batch creator that reports no count is counted as an applied action —
+    /// but its created-row quantity is NOT invented.
+    #[tokio::test]
+    async fn a_batch_create_without_a_proven_count_invents_no_quantity() {
+        let (_, exec) = scripted(vec![Ok(applied_write("Created tasks from the notes."))]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![(
+                "analyze_and_create_tasks",
+                serde_json::json!({ "projectId": "p1" }),
+            )]),
+            exec,
+        )
+        .await;
+        assert!(outcome.items_created.is_empty(), "no fabricated created rows");
+        assert_eq!(outcome.actions_applied, 1);
+        assert_eq!(outcome.creates_unquantified, 1);
+        let summary = job_outcome_summary(&outcome);
+        assert!(!summary.contains("Created"), "no invented quantity: {summary}");
+        assert!(summary.contains("without a reported count"), "{summary}");
+    }
+
+    /// A batch creator that DOES prove its count is counted exactly.
+    #[tokio::test]
+    async fn a_batch_create_with_a_proven_count_counts_exactly() {
+        let reply = serde_json::json!({
+            "content": "Created tasks.",
+            "metadata": {
+                "outcome": {
+                    "status": "success",
+                    "code": "OK",
+                    "actualEffects": { "appliedCount": 3 }
+                },
+                "claimEvidence": { "applied": true }
+            }
+        });
+        let (_, exec) = scripted(vec![Ok(reply)]);
+        let outcome = execute_job_action_blocks(
+            &blocks(vec![(
+                "analyze_and_create_tasks",
+                serde_json::json!({ "projectId": "p1" }),
+            )]),
+            exec,
+        )
+        .await;
+        assert_eq!(outcome.items_created.len(), 3);
+        assert_eq!(outcome.actions_applied, 1);
+        assert_eq!(outcome.creates_unquantified, 0);
+        assert_eq!(job_outcome_summary(&outcome), "Created 3 tasks");
+    }
+
+    /// Non-vacuity guard: the job file must carry no direct Rust CRUD executor
+    /// and no live call to one. The needles are built by concatenation so this
+    /// test's own source cannot satisfy (or defeat) the assertion.
+    #[test]
+    fn no_direct_rust_crud_executor_remains_in_the_job_path() {
+        let source = include_str!("settings.rs");
+        let removed_fn = concat!("fn ", "execute_crud", "_action");
+        assert!(
+            !source.contains(removed_fn),
+            "the second Rust CRUD executor must not exist"
+        );
+        let live_call = concat!("execute_crud", "_action(");
+        let calls: Vec<&str> = source
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//") && l.contains(live_call))
+            .collect();
+        assert!(
+            calls.is_empty(),
+            "a live direct Rust CRUD call remains: {:?}",
+            calls
+        );
+        // And the job forwards through the ONE trusted boundary instead.
+        assert!(source.contains("renderer_bridge::execute_via_renderer"));
     }
 }
