@@ -726,13 +726,65 @@ function writeVerbIsNegated(text: string, start: number, end: number): boolean {
   return false;
 }
 
-/** Every positive (non-negated) occurrence of the pattern in `text`. */
+/**
+ * Forms of `vera` and the perfect auxiliary `hafa` that GOVERN a following past
+ * participle: "er skráður", "var uppfært", "hefur verið skráð", "eru merkt".
+ *
+ * The write vocabulary is deliberately stem-based (`skrá` must match `skráðu`,
+ * `uppfær` must match `uppfærðu`), and a bare stem also matches the past
+ * participle it shares its letters with. A participle under a copula is a STATE
+ * DESCRIPTION, not a request — "Hver er skráður á verkþáttinn?" classified as
+ * `write`/`create` and `checkTurnClaim` answered a truthful read with
+ * `unattempted`. The morphology is the discriminator, exactly as
+ * `actionExtraction.ts` already encodes for the same participle family ("a stem
+ * followed by ð is a description, not an action").
+ *
+ * Deliberately only the FINITE copulas and the perfect auxiliary: `vera`,
+ * `verða`/`verður` (obligation, "þú verður að skrá") and `búið` ("Búið til …")
+ * can precede a genuine imperative, so they are NOT included.
+ */
+const STATE_AUXILIARY_BEFORE =
+  /(?<!\p{L})(?:er|eru|var|voru|hef|hefur|höfum|hafið|hafa|hafði|hafðir|höfðu)(?!\p{L})(?:\s+\p{L}+){0,2}\s+$/iu;
+
+/**
+ * A past-participle / adjectival shape: the stem's dental ending (`-að`, `-uð`,
+ * `-ð`, `-t`, `-d`, `-tt`, `-dd`) plus an optional weak inflection. The
+ * `-a`/`-ið` inflections are deliberately absent — `eyða` (infinitive) ends in
+ * the same `-ða` as a feminine participle would, and `-ið` is the plural
+ * imperative ("skráið"), so including either would start excluding real
+ * requests.
+ */
+const PARTICIPLE_SHAPE = /(?:að|uð|ð|t|d|tt|dd)(?:ur|ir|ar|um|s)?$/u;
+
+/**
+ * Is the write verb at `[start, end)` a passive/perfect participle under a copula
+ * or auxiliary — a state DESCRIPTION rather than a request?
+ *
+ * Three conditions, together, keep this from weakening a real write:
+ *   • the token must be a PARTICIPLE, not an infinitive or finite form — so
+ *     "Er hægt að skrá Jón?" (infinitive, a request) stays a write;
+ *   • it must not end in `u`, the imperative marker (`skráðu`, `bættu`,
+ *     `merktu`, `settu`, `tengdu`, `uppfærðu`) — so every imperative is kept;
+ *   • a copula/auxiliary must actually govern it — so an attributive "Nýtt
+ *     verkefni …" is still the create signal the existing tests require.
+ */
+function writeVerbIsStateDescription(text: string, start: number, end: number): boolean {
+  const token = text.slice(start, end);
+  if (/u$/u.test(token)) return false; // imperative marker
+  if (!PARTICIPLE_SHAPE.test(token)) return false; // infinitive / finite / noun
+  return STATE_AUXILIARY_BEFORE.test(clausePrefix(text, start));
+}
+
+/** Every positive (non-negated, non-state) occurrence of the pattern in `text`. */
 function anyPositiveMatch(patterns: RegExp[], text: string): boolean {
   for (const p of patterns) {
     const re = new RegExp(p.source, p.flags.includes('g') ? p.flags : `${p.flags}g`);
     let m: RegExpExecArray | null;
     while ((m = re.exec(text)) !== null) {
-      if (!writeVerbIsNegated(text, m.index, m.index + m[0].length)) return true;
+      const end = m.index + m[0].length;
+      if (!writeVerbIsNegated(text, m.index, end) && !writeVerbIsStateDescription(text, m.index, end)) {
+        return true;
+      }
       if (m[0].length === 0) re.lastIndex += 1; // never loop on an empty match
     }
   }
