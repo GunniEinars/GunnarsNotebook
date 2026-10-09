@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod acceptance;
 mod api_server;
 mod backup;
 mod cache;
@@ -141,6 +142,19 @@ fn get_data_dir() -> PathBuf {
 }
 
 fn main() {
+    // Checkpoint 2b-3B0-N1 — fail-closed acceptance pre-start guard.
+    //
+    // This MUST be the first statement in `main()`: it runs before the first log
+    // write (which creates directories under the resolved data root), before the
+    // WebView2 profile configuration, before the Tauri builder, before
+    // single-instance registration and before `.setup()` and every background
+    // subsystem. It refuses (exit 78) when the acceptance marker is present in
+    // any incompatible configuration, and — during N1 — even a VALID acceptance
+    // preflight stops with `N1_INCOMPLETE` rather than starting an incompletely
+    // isolated application. On the ordinary path (no feature, no marker) it
+    // proceeds without touching the filesystem.
+    acceptance::enforce_prestart_guard();
+
     // Enhanced startup logging
     log_msg("=== Gunnars Notebook Starting ===");
     log_msg(&format!("Version: {}", env!("CARGO_PKG_VERSION")));

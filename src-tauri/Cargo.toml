@@ -6,6 +6,22 @@ edition = "2021"
 [build-dependencies]
 tauri-build = { version = "2.6.0", features = [] }
 
+# Checkpoint 2b-3B0-N1 — development-only acceptance capability.
+#
+# NON-default by design: an ordinary `cargo build` / `cargo test` must never
+# compile the acceptance runtime. The feature exists only so the future N2/N3
+# acceptance infrastructure can be compiled on demand. It deliberately implies
+# NO dependency feature (no test-provider, no cloud, no local inference, no
+# filesystem grants) — it changes nothing except which cfg the acceptance
+# module sees at runtime.
+#
+# The feature is allowed ONLY in dev/test profiles; `build.rs` fails a release
+# build that enables it, and `src/acceptance.rs` carries a `compile_error!`
+# secondary guard. See the docs in those two files.
+[features]
+default = []
+acceptance = []
+
 [dependencies]
 tauri = { version = "2.9.8", features = [] }
 
