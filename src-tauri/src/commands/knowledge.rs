@@ -1415,24 +1415,62 @@ pub async fn knowledgebase_generate_document(
 
     let file_name = format!("{}.{}", sanitize_library_file_name(title), extension);
 
-    let path = app
+    // N3B-1 — the validated acceptance root, if this is a fully validated
+    // acceptance startup. It is the ONLY source of write authority for the
+    // acceptance-only branch below: never a renderer argument, an environment
+    // variable or localStorage. In ordinary production this is `None` and the
+    // existing Save contract is byte-identical.
+    let acceptance_root = crate::acceptance::validated_acceptance_root();
+
+    let mut dialog = app
         .dialog()
         .file()
         .set_file_name(&file_name)
-        .add_filter(filter_name, &[extension])
-        .blocking_save_file();
+        .add_filter(filter_name, &[extension]);
+    // A default directory is a convenience, NOT a boundary: the chosen path is
+    // still validated programmatically below.
+    if let Some(root) = &acceptance_root {
+        dialog = dialog.set_directory(root.as_path());
+    }
+    let path = dialog.blocking_save_file();
 
     match path {
         Some(p) => {
-            let path_str = p.to_string();
-            std::fs::write(&path_str, &bytes)
-                .map_err(|e| format!("Failed to save file: {}", e))?;
-            Ok(serde_json::json!({
-                "success": true,
-                "path": path_str,
-                "format": extension,
-                "bytes": bytes.len(),
-            }))
+            if let Some(root) = acceptance_root {
+                // ACCEPTANCE: confine the destination to the validated root and
+                // write with exclusive create-new semantics. A refusal returns the
+                // existing error shape (a Rust `Err`), which the renderer reads as
+                // NOT APPLIED — never a success and never a user cancellation.
+                let identity = crate::acceptance::validated_acceptance_stable_identity()
+                    .ok_or_else(|| {
+                        "acceptance save refused: the validated acceptance root identity \
+                         is unavailable."
+                            .to_string()
+                    })?;
+                let dest = p.into_path().map_err(|e| {
+                    format!("acceptance save refused: the chosen path is invalid ({e}).")
+                })?;
+                let written =
+                    crate::acceptance::write_acceptance_document(&root, &identity, &dest, &bytes)?;
+                let path_str = written.to_string_lossy().to_string();
+                Ok(serde_json::json!({
+                    "success": true,
+                    "path": path_str,
+                    "format": extension,
+                    "bytes": bytes.len(),
+                }))
+            } else {
+                // NORMAL: the existing production Save contract, unchanged.
+                let path_str = p.to_string();
+                std::fs::write(&path_str, &bytes)
+                    .map_err(|e| format!("Failed to save file: {}", e))?;
+                Ok(serde_json::json!({
+                    "success": true,
+                    "path": path_str,
+                    "format": extension,
+                    "bytes": bytes.len(),
+                }))
+            }
         }
         None => Ok(serde_json::json!({"success": false, "cancelled": true})),
     }

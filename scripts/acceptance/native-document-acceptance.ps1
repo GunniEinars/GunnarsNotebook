@@ -9,6 +9,11 @@
 # production application:
 #   * it requires an explicit operator invocation (-ConfirmAcceptance);
 #   * it launches only a DEBUG build, verified by the target path;
+#   * it PROVES (N3B-1) that the exact binary was compiled with the `acceptance`
+#     Cargo feature, by asking it directly with a compile-time probe and refusing
+#     an absent/malformed answer - a debug path and exit 78 are NOT feature proof;
+#   * it re-hashes the binary immediately before launch so the attested bytes are
+#     the launched bytes;
 #   * it always sets GNN_ACCEPTANCE_MODE=1, so the binary refuses (exit 78)
 #     even if it was built WITHOUT the `acceptance` feature;
 #   * it refuses a conflicting GUNNARS_DB_PATH;
@@ -70,6 +75,36 @@ $BinaryHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $BinaryFull).Hash
 Write-Host "[acceptance] target binary: $BinaryFull" -ForegroundColor Cyan
 Write-Host "[acceptance] sha256:        $BinaryHash" -ForegroundColor Cyan
 
+# --- 1b. Compile-time acceptance-feature provenance (N3B-1) ------------------
+# A debug PATH is not proof that Cargo compiled the `acceptance` feature, and
+# exit code 78 alone is NOT proof either: a feature-off binary with the marker
+# present also exits 78. The binary is asked directly. Run it with the exact
+# probe argument in a CLEAN child environment (no acceptance marker, no data
+# dir) and require the feature-PRESENT token AND exit code 0. The probe runs
+# before the pre-start guard, reads no environment variable and starts nothing.
+# Any other result (absent, malformed, unexpected, missing) is refused.
+$ExpectedProbeToken = 'GNN_ACCEPTANCE_PROBE v1 present'
+
+$probePsi = New-Object System.Diagnostics.ProcessStartInfo
+$probePsi.FileName = $BinaryFull
+$probePsi.Arguments = '--gnn-acceptance-probe'
+$probePsi.UseShellExecute = $false
+$probePsi.RedirectStandardOutput = $true
+$probePsi.RedirectStandardError = $true
+$probePsi.CreateNoWindow = $true
+if ($probePsi.EnvironmentVariables.ContainsKey('GNN_ACCEPTANCE_MODE')) { $probePsi.EnvironmentVariables.Remove('GNN_ACCEPTANCE_MODE') | Out-Null }
+if ($probePsi.EnvironmentVariables.ContainsKey('GUNNARS_DATA_DIR')) { $probePsi.EnvironmentVariables.Remove('GUNNARS_DATA_DIR') | Out-Null }
+$probeProc = [System.Diagnostics.Process]::Start($probePsi)
+$probeOut = $probeProc.StandardOutput.ReadToEnd()
+$null = $probeProc.StandardError.ReadToEnd()
+$probeProc.WaitForExit()
+$probeCode = $probeProc.ExitCode
+$probeLine = ($probeOut -replace "`r", '').Trim()
+if ($probeCode -ne 0 -or $probeLine -ne $ExpectedProbeToken) {
+    Fail "the target binary did NOT prove the acceptance feature (probe exit $probeCode, output '$probeLine'). Exit 78 alone is NOT feature proof. Rebuild with: cargo build --manifest-path src-tauri/Cargo.toml --features acceptance (debug profile only)."
+}
+Write-Host "[acceptance] provenance: compile-time acceptance feature PROVEN by probe." -ForegroundColor Green
+
 # --- 2. Conflicting two-root configuration is refused ------------------------
 if (-not [string]::IsNullOrWhiteSpace($env:GUNNARS_DB_PATH)) {
     Fail "GUNNARS_DB_PATH is set in this environment. Acceptance requires a single isolated root via GUNNARS_DATA_DIR; refusing the two-root configuration."
@@ -125,12 +160,25 @@ $psi.EnvironmentVariables['GUNNARS_DATA_DIR'] = $RootFull
 if ($psi.EnvironmentVariables.ContainsKey('WEBVIEW2_USER_DATA_FOLDER')) { $psi.EnvironmentVariables.Remove('WEBVIEW2_USER_DATA_FOLDER') | Out-Null }
 
 # --- 5. Launch (no kill, no build, no installer), wait, report ---------------
+# Executable-replacement mitigation (N3B-1): re-hash IMMEDIATELY before launch and
+# require it to equal the hash captured BEFORE the probe, so the attested bytes
+# are the launched bytes. This narrows the attestation/launch window; it does not
+# eliminate a same-moment swap, which the controlled local acceptance-test threat
+# model accepts and which N3B-2 must re-evaluate (see the residual-race note in
+# src-tauri/src/acceptance.rs).
+$LaunchHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $BinaryFull).Hash
+if ($LaunchHash -ne $BinaryHash) {
+    Fail "the target binary changed between attestation and launch ($BinaryHash -> $LaunchHash). Refusing to execute an un-attested binary."
+}
+
 Write-Host "[acceptance] launching (N1_INCOMPLETE should exit 78 immediately) ..." -ForegroundColor Yellow
 $proc = [System.Diagnostics.Process]::Start($psi)
 $proc.WaitForExit()
 Write-Host "[acceptance] child exited with code $($proc.ExitCode)." -ForegroundColor Cyan
 if ($proc.ExitCode -eq 78) {
-    Write-Host "[acceptance] exit 78 = N1_INCOMPLETE reproduced (expected while the guard is active)." -ForegroundColor Green
+    Write-Host "[acceptance] exit 78 = N1_INCOMPLETE reproduced for a PROVEN acceptance-featured binary (expected while the guard is active)." -ForegroundColor Green
+} else {
+    Write-Host "[acceptance] UNEXPECTED exit $($proc.ExitCode) - this is NOT N1_INCOMPLETE. Classify before acting; do not treat it as acceptance availability." -ForegroundColor Red
 }
 Write-Host "[acceptance] isolated root left in place for your inspection: $RootFull" -ForegroundColor Cyan
 Write-Host "[acceptance] delete ONLY that directory yourself when finished." -ForegroundColor Cyan

@@ -958,6 +958,10 @@ const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
 #[cfg(windows)]
 const FILE_SHARE_ALL: u32 = 0x0000_0007;
 #[cfg(windows)]
+const FILE_SHARE_READ: u32 = 0x0000_0001;
+#[cfg(windows)]
+const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+#[cfg(windows)]
 const OPEN_EXISTING: u32 = 3;
 #[cfg(windows)]
 const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
@@ -1655,6 +1659,393 @@ pub fn enforce_prestart_guard() {
                 reason
             );
             std::process::exit(code);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// N3B-1: compile-time acceptance-feature provenance probe
+// ---------------------------------------------------------------------------
+//
+// The operator launcher must prove that the exact development binary it is about
+// to run was built WITH the `acceptance` Cargo feature. A debug path and exit
+// code 78 are NOT proof: a feature-off binary with the marker present also exits
+// 78, and a directory name proves nothing about a build. This probe answers that
+// question from `cfg(feature = "acceptance")` alone — never from an environment
+// variable, never from a marker, never from a file — and it runs at the native
+// pre-start boundary, BEFORE the guard and BEFORE any subsystem, so it cannot
+// advance application startup or activate acceptance mode.
+//
+// The probe is a process-argument path, not a Tauri command: it adds no
+// model-accessible IPC surface and no production command.
+
+/// The ONLY process argument that requests the readiness probe.
+pub const PREFLIGHT_PROBE_ARG: &str = "--gnn-acceptance-probe";
+
+/// The prefix every probe answer shares, so a malformed variant is recognisable
+/// and cannot be mistaken for a valid answer.
+pub const PREFLIGHT_PROBE_TOKEN_PREFIX: &str = "GNN_ACCEPTANCE_PROBE v1";
+
+/// Exit code when the probe ran and the feature IS compiled in.
+const PROBE_EXIT_PRESENT: i32 = 0;
+/// Exit code when the probe ran and the feature is ABSENT. Deliberately not 78.
+const PROBE_EXIT_ABSENT: i32 = 3;
+/// Exit code for a malformed probe invocation. Deliberately not 78.
+const PROBE_EXIT_MALFORMED: i32 = 4;
+
+/// How a process argument list stands to the probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProbeRequest {
+    /// No probe argument: ordinary startup continues unchanged.
+    None,
+    /// Exactly the one probe argument: answer feature provenance.
+    Exact,
+    /// A probe-looking but malformed invocation: refuse.
+    Malformed,
+}
+
+/// Classify the process arguments. `args` includes argv[0]. The probe activates
+/// only when the EXACT single probe argument is present. Any other argument that
+/// shares the probe prefix but is not the exact flag, or the exact flag mixed
+/// with other arguments, is a MALFORMED request and is refused — the launcher
+/// never accepts a malformed answer.
+pub fn classify_probe_request<S: AsRef<str>>(args: &[S]) -> ProbeRequest {
+    let mut exact = false;
+    let mut prefix_only = false;
+    let mut other = false;
+    for (i, raw) in args.iter().enumerate() {
+        if i == 0 {
+            continue; // argv[0] is the program path, never a probe argument
+        }
+        let a = raw.as_ref();
+        if a == PREFLIGHT_PROBE_ARG {
+            exact = true;
+        } else if a.to_ascii_lowercase().starts_with("--gnn-acceptance-probe") {
+            prefix_only = true;
+        } else {
+            other = true;
+        }
+    }
+    if exact && !prefix_only && !other {
+        ProbeRequest::Exact
+    } else if exact || prefix_only {
+        ProbeRequest::Malformed
+    } else {
+        ProbeRequest::None
+    }
+}
+
+/// The probe's single-line answer. Depends ONLY on the compile-time feature.
+pub fn feature_probe_token(feature_enabled: bool) -> String {
+    if feature_enabled {
+        format!("{PREFLIGHT_PROBE_TOKEN_PREFIX} present")
+    } else {
+        format!("{PREFLIGHT_PROBE_TOKEN_PREFIX} absent")
+    }
+}
+
+/// The malformed-request answer.
+pub fn malformed_probe_token() -> String {
+    format!("{PREFLIGHT_PROBE_TOKEN_PREFIX} malformed")
+}
+
+/// Run the pre-start provenance probe if (and only if) the exact argument is
+/// present. Returns the process exit code to use, or `None` when this is not a
+/// probe invocation (ordinary startup continues).
+///
+/// SAFETY: it reads no environment variable, opens no file, creates no directory,
+/// starts no database/model/provider/WebView2/logger/watcher, does not enter the
+/// Tauri builder and does not set an acceptance decision. Its stdout answer is
+/// derived solely from `cfg!(feature = "acceptance")`.
+pub fn run_prestart_feature_probe<S: AsRef<str>>(args: &[S]) -> Option<i32> {
+    match classify_probe_request(args) {
+        ProbeRequest::None => None,
+        ProbeRequest::Exact => {
+            let feature = cfg!(feature = "acceptance");
+            emit_probe_line(&feature_probe_token(feature));
+            Some(if feature { PROBE_EXIT_PRESENT } else { PROBE_EXIT_ABSENT })
+        }
+        ProbeRequest::Malformed => {
+            emit_probe_line(&malformed_probe_token());
+            Some(PROBE_EXIT_MALFORMED)
+        }
+    }
+}
+
+/// Emit one probe line to stdout and flush it. stdout only — never the log file,
+/// which would create directories under a resolved data root.
+fn emit_probe_line(line: &str) {
+    use std::io::Write;
+    let stdout = std::io::stdout();
+    let mut lock = stdout.lock();
+    let _ = writeln!(lock, "{line}");
+    let _ = lock.flush();
+}
+
+// ---------------------------------------------------------------------------
+// N3B-1: acceptance-only Save-destination confinement
+// ---------------------------------------------------------------------------
+//
+// `knowledgebase_generate_document` takes its destination from the operating
+// system Save dialog and then writes it. In an ordinary production run that is
+// the existing contract and is unchanged. In a fully validated acceptance run
+// the destination must be confined to the validated acceptance root, must never
+// overwrite an existing file, and must not be able to be redirected outside the
+// root by a reparse point. The authority for the root comes ONLY from the
+// authoritative validated startup decision — never from a renderer argument, an
+// environment variable or a localStorage value.
+
+/// The stable root identity recorded by the validated preflight, if this process
+/// is a fully validated acceptance startup. `None` in ordinary production.
+pub fn validated_acceptance_stable_identity() -> Option<StableRootIdentity> {
+    match authoritative_startup() {
+        ValidatedStartup::Acceptance { stable, .. } => Some(stable.clone()),
+        _ => None,
+    }
+}
+
+/// True when the two paths resolve to the same directory (canonicalized). A
+/// non-existent or unresolvable path is never equal.
+fn canonical_eq_dir(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
+/// Validate that `chosen` is a confinement-safe destination INSIDE the validated
+/// acceptance `root`: a DIRECT child file of that root, on a local drive, with no
+/// traversal, no UNC/verbatim/device prefix and no nested subdirectory. Returns
+/// the validated destination. This is the lexical + canonical path decision; the
+/// object-level guarantee against parent substitution is provided by
+/// [`write_acceptance_document`]'s held root handle.
+///
+/// `root` must be the canonical validated root.
+pub fn acceptance_destination_is_confined(root: &Path, chosen: &Path) -> Result<PathBuf, String> {
+    if !chosen.is_absolute() {
+        return Err(format!(
+            "acceptance save destination must be an absolute path, got {:?}.",
+            chosen
+        ));
+    }
+    if let Err(reason) = classify_input_path(chosen) {
+        return Err(format!("{reason} got {:?}.", chosen));
+    }
+    let parent = chosen.parent().ok_or_else(|| {
+        format!(
+            "acceptance save destination has no parent directory: {:?}.",
+            chosen
+        )
+    })?;
+    if !canonical_eq_dir(parent, root) {
+        return Err(format!(
+            "acceptance save destination must be a file DIRECTLY inside the \
+             validated acceptance root ({:?}); got {:?}.",
+            root, chosen
+        ));
+    }
+    let name = chosen
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| {
+            format!(
+                "acceptance save destination has no usable file name: {:?}.",
+                chosen
+            )
+        })?;
+    if name.trim().is_empty() || name == "." || name == ".." {
+        return Err(format!(
+            "acceptance save destination has an invalid file name: {:?}.",
+            chosen
+        ));
+    }
+    Ok(chosen.to_path_buf())
+}
+
+/// Open-and-hold handle that PINS the validated acceptance root directory.
+///
+/// The share mode deliberately omits `FILE_SHARE_DELETE`, so while this handle is
+/// alive the root directory cannot be renamed or deleted — i.e. its identity
+/// cannot be substituted out from under the save. The handle's own OS identity
+/// (`nFileIndexHigh:Low` and the handle-read volume serial) is verified against
+/// the value the validated preflight recorded, both before and after the write.
+#[cfg(windows)]
+struct RootPin {
+    handle: *mut core::ffi::c_void,
+}
+
+#[cfg(windows)]
+impl RootPin {
+    fn open(root: &Path) -> Result<RootPin, String> {
+        use std::os::windows::ffi::OsStrExt;
+        let mut wide: Vec<u16> = root.as_os_str().encode_wide().collect();
+        if wide.is_empty() {
+            return Err("the validated acceptance root path is empty".to_string());
+        }
+        wide.push(0);
+        // FILE_SHARE_READ | FILE_SHARE_WRITE, deliberately NOT FILE_SHARE_DELETE.
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null_mut(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle as isize == INVALID_HANDLE_VALUE {
+            return Err(format!(
+                "the validated acceptance root could not be pinned (opened): {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        Ok(RootPin { handle })
+    }
+
+    fn identity(&self) -> Result<(u64, u32), String> {
+        let mut info: ByHandleFileInformation = unsafe { std::mem::zeroed() };
+        let ok = unsafe { GetFileInformationByHandle(self.handle, &mut info) };
+        if ok == 0 {
+            return Err(format!(
+                "the pinned acceptance root identity could not be read: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let file_index = ((info.file_index_high as u64) << 32) | (info.file_index_low as u64);
+        Ok((file_index, info.volume_serial_number))
+    }
+
+    fn verify_continuity(&self, expected: &StableRootIdentity) -> Result<(), String> {
+        let (file_index, serial) = self.identity()?;
+        if file_index != expected.file_index {
+            return Err(format!(
+                "acceptance root directory identity changed since validation \
+                 (file index {:#018x} -> {:#018x}) — refusing the save.",
+                expected.file_index, file_index
+            ));
+        }
+        if serial != expected.handle_volume_serial {
+            return Err(format!(
+                "acceptance root handle volume serial changed since validation \
+                 ({} -> {}) — refusing the save.",
+                expected.handle_volume_serial, serial
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+impl Drop for RootPin {
+    fn drop(&mut self) {
+        if !self.handle.is_null() && self.handle as isize != INVALID_HANDLE_VALUE {
+            unsafe {
+                CloseHandle(self.handle);
+            }
+        }
+    }
+}
+
+// The save path is Windows-only in this checkpoint (the whole acceptance harness
+// is Windows-only). A non-Windows build refuses rather than guessing.
+#[cfg(not(windows))]
+struct RootPin;
+
+#[cfg(not(windows))]
+impl RootPin {
+    fn open(_root: &Path) -> Result<RootPin, String> {
+        Err("acceptance save is only implemented on Windows".to_string())
+    }
+    fn verify_continuity(&self, _expected: &StableRootIdentity) -> Result<(), String> {
+        Err("acceptance save is only implemented on Windows".to_string())
+    }
+}
+
+/// Write the acceptance document with EXCLUSIVE create-new semantics, confined to
+/// the validated acceptance root and pinned against parent substitution.
+///
+/// Order of operations — no create/truncate/write happens before validation:
+///   1. confine `chosen` to a direct child of `root` (path comparison);
+///   2. refuse an already-existing destination with structured evidence;
+///   3. open and identity-verify the root handle (pin against rename/delete);
+///   4. create the file with CREATE_NEW and write the bytes;
+///   5. flush, re-verify root continuity, and only then report success;
+///   6. clean up ONLY the file this call created.
+pub fn write_acceptance_document(
+    root: &Path,
+    expected: &StableRootIdentity,
+    chosen: &Path,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
+    let dest = acceptance_destination_is_confined(root, chosen)?;
+
+    // Structured refusal BEFORE any open: an existing destination (including a
+    // reparse point) is never overwritten. `create_new` enforces this atomically
+    // below as well; this check exists so the refusal carries a clear reason and
+    // so no open/truncate happens at all.
+    match std::fs::symlink_metadata(&dest) {
+        Ok(_) => {
+            return Err(format!(
+                "refusing to overwrite an existing file in the acceptance root: {:?}.",
+                dest
+            ))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(format!(
+                "the acceptance save destination could not be inspected ({e}): {:?}.",
+                dest
+            ))
+        }
+    }
+
+    // Pin the root: a held handle with no FILE_SHARE_DELETE, verified against the
+    // validated identity, so the destination's direct parent cannot be renamed,
+    // deleted or substituted while the write is in flight.
+    let pin = RootPin::open(root)?;
+    pin.verify_continuity(expected)?;
+
+    let mut created = false;
+    let write_result = (|| -> Result<(), String> {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dest)
+            .map_err(|e| {
+                format!(
+                    "failed to create the new acceptance file (existing files are \
+                     never overwritten): {e}"
+                )
+            })?;
+        created = true;
+        file.write_all(bytes)
+            .map_err(|e| format!("failed to write the acceptance file: {e}"))?;
+        file.sync_all()
+            .map_err(|e| format!("failed to flush the acceptance file: {e}"))?;
+        Ok(())
+    })();
+
+    match write_result {
+        Ok(()) => {
+            // Re-verify the pinned root's identity before claiming success, so a
+            // substitution is never reported as a successful save.
+            if let Err(e) = pin.verify_continuity(expected) {
+                if created {
+                    let _ = std::fs::remove_file(&dest);
+                }
+                return Err(e);
+            }
+            Ok(dest)
+        }
+        Err(e) => {
+            // Clean up ONLY the file this call created; never a pre-existing file.
+            if created {
+                let _ = std::fs::remove_file(&dest);
+            }
+            Err(e)
         }
     }
 }
@@ -3194,5 +3585,373 @@ mod tests {
         // Keep the literal in `cfg!(feature = "acceptance")` in step with the
         // named constant.
         assert_eq!(CARGO_FEATURE_ACCEPTANCE, "acceptance");
+    }
+
+    // ── 27b. N3B-1: compile-time feature-provenance probe ───────────────────
+
+    #[test]
+    fn feature_probe_present_reports_capability() {
+        assert_eq!(feature_probe_token(true), "GNN_ACCEPTANCE_PROBE v1 present");
+    }
+
+    #[test]
+    fn feature_probe_absent_cannot_report_capability() {
+        let absent = feature_probe_token(false);
+        assert_eq!(absent, "GNN_ACCEPTANCE_PROBE v1 absent");
+        assert_ne!(absent, feature_probe_token(true));
+    }
+
+    #[test]
+    fn malformed_probe_token_is_distinct_from_both_answers() {
+        let m = malformed_probe_token();
+        assert_eq!(m, "GNN_ACCEPTANCE_PROBE v1 malformed");
+        assert_ne!(m, feature_probe_token(true));
+        assert_ne!(m, feature_probe_token(false));
+    }
+
+    #[test]
+    fn probe_classification_accepts_only_the_exact_argument() {
+        let exe = "gunnars-notebook.exe".to_string();
+        assert_eq!(classify_probe_request(&[exe.clone()]), ProbeRequest::None);
+        assert_eq!(
+            classify_probe_request(&[exe.clone(), PREFLIGHT_PROBE_ARG.to_string()]),
+            ProbeRequest::Exact
+        );
+        for bad in [
+            "--gnn-acceptance-probe=1",
+            "--gnn-acceptance-probex",
+            "--GNN-ACCEPTANCE-PROBE",
+        ] {
+            assert_eq!(
+                classify_probe_request(&[exe.clone(), bad.to_string()]),
+                ProbeRequest::Malformed,
+                "{bad} must be malformed"
+            );
+        }
+        assert_eq!(
+            classify_probe_request(&[
+                exe,
+                PREFLIGHT_PROBE_ARG.to_string(),
+                "--other".to_string()
+            ]),
+            ProbeRequest::Malformed
+        );
+    }
+
+    #[test]
+    fn probe_run_returns_none_for_a_normal_launch() {
+        assert_eq!(run_prestart_feature_probe(&["exe"]), None);
+    }
+
+    #[test]
+    fn probe_exit_codes_are_not_the_n1_guard_code() {
+        assert_ne!(PROBE_EXIT_PRESENT, REFUSE_EXIT_CODE);
+        assert_ne!(PROBE_EXIT_ABSENT, REFUSE_EXIT_CODE);
+        assert_ne!(PROBE_EXIT_MALFORMED, REFUSE_EXIT_CODE);
+    }
+
+    #[test]
+    fn feature_probe_answer_depends_only_on_the_compile_time_feature() {
+        let src = include_str!("acceptance.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        let start = prod
+            .find("pub fn feature_probe_token")
+            .expect("feature_probe_token must exist");
+        let rest = &prod[start..];
+        let end = rest[1..].find("\npub fn ").map(|i| i + 1).unwrap_or(rest.len());
+        let body = &rest[..end];
+        assert!(
+            body.contains("feature_enabled"),
+            "the token must depend on the feature flag"
+        );
+        assert!(
+            !body.contains("std::env") && !body.contains("cfg!(feature"),
+            "the pure token builder must not consult the environment"
+        );
+    }
+
+    #[test]
+    fn probe_runner_uses_no_subsystem_or_state_and_runs_before_the_guard() {
+        let src = include_str!("acceptance.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        let start = prod
+            .find("pub fn run_prestart_feature_probe")
+            .expect("the probe runner must exist");
+        let rest = &prod[start..];
+        let end = rest[1..]
+            .find("\nfn emit_probe_line")
+            .map(|i| i + 1)
+            .unwrap_or(rest.len());
+        let body = &rest[..end];
+        for forbidden in [
+            "std::env",
+            "std::fs::",
+            "Builder",
+            "init_database",
+            "log_msg",
+            "record_authoritative_startup",
+            "set_var",
+        ] {
+            assert!(
+                !body.contains(forbidden),
+                "the probe runner must not reference {forbidden:?}"
+            );
+        }
+        let main_src = include_str!("main.rs");
+        let probe_idx = main_src
+            .find("acceptance::run_prestart_feature_probe")
+            .expect("main.rs must request the probe");
+        let guard_idx = main_src
+            .find("acceptance::enforce_prestart_guard()")
+            .expect("the guard must exist");
+        let builder_idx = main_src
+            .find("tauri::Builder::default()")
+            .expect("the builder must exist");
+        assert!(probe_idx < guard_idx, "the probe must run before the guard");
+        assert!(
+            probe_idx < builder_idx,
+            "the probe must never reach the Tauri builder"
+        );
+    }
+
+    #[test]
+    fn launcher_provenance_gate_is_sound() {
+        // The operator launcher proves the compile-time feature by requiring the
+        // EXACT feature-present token AND probe exit 0 — a debug path and exit 78
+        // are not feature proof. It re-hashes the binary immediately before launch
+        // (executable-replacement mitigation) and still pins the acceptance marker.
+        let script = include_str!("../../scripts/acceptance/native-document-acceptance.ps1");
+        assert!(script.contains("GNN_ACCEPTANCE_PROBE v1 present"));
+        assert!(
+            script.contains("$probeCode -ne 0 -or $probeLine -ne $ExpectedProbeToken"),
+            "the launcher must require the exact present token and probe exit 0"
+        );
+        assert!(
+            script.contains("if ($LaunchHash -ne $BinaryHash)"),
+            "the launcher must re-hash before launch (executable-replacement mitigation)"
+        );
+        assert!(
+            script.contains("$psi.EnvironmentVariables['GNN_ACCEPTANCE_MODE'] = '1'"),
+            "the launcher must still pin the acceptance marker"
+        );
+    }
+
+    // ── 27c. N3B-1: acceptance Save-destination confinement ─────────────────
+
+    /// A fresh empty test directory and its canonical form — always a controlled
+    /// temp location, never a real project directory.
+    fn fresh_root(tag: &str) -> (PathBuf, PathBuf) {
+        let dir = unique_temp_dir(tag);
+        let root = canonical_of(&dir);
+        (dir, root)
+    }
+
+    /// The REAL OS-handle stable identity of an existing test directory.
+    #[cfg(windows)]
+    fn real_identity(dir: &Path) -> StableRootIdentity {
+        match probe_stable_root_identity(dir) {
+            StableIdentityProbe::Probed(id) => id,
+            StableIdentityProbe::Failed(e) => panic!("stable identity probe failed: {e}"),
+        }
+    }
+
+    #[test]
+    fn acceptance_confines_a_direct_child() {
+        let (dir, root) = fresh_root("n3b-child");
+        // The chosen path is what the OS Save dialog returns: an ordinary,
+        // non-verbatim path whose parent is the (canonical) root.
+        let dest = dir.join("a.md");
+        assert_eq!(acceptance_destination_is_confined(&root, &dest).unwrap(), dest);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn acceptance_rejects_outside_nested_and_the_root_itself() {
+        let (dir, root) = fresh_root("n3b-outside");
+        let sibling = dir
+            .parent()
+            .unwrap()
+            .join(format!("gn-out-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&sibling).unwrap();
+        assert!(
+            acceptance_destination_is_confined(&root, &sibling.join("a.md")).is_err(),
+            "a destination outside the root must be refused"
+        );
+        let nested = dir.join("sub");
+        std::fs::create_dir_all(&nested).unwrap();
+        assert!(
+            acceptance_destination_is_confined(&root, &nested.join("a.md")).is_err(),
+            "a nested subdirectory must be refused"
+        );
+        assert!(
+            acceptance_destination_is_confined(&root, &root).is_err(),
+            "the root itself is not a file destination"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&sibling);
+    }
+
+    #[test]
+    fn acceptance_rejects_unc_device_and_verbatim_prefixes() {
+        let (dir, root) = fresh_root("n3b-prefix");
+        for raw in [
+            r"\\server\share\a.md",
+            r"\\.\C:\Temp\a.md",
+            r"\\?\C:\Temp\a.md",
+        ] {
+            assert!(
+                acceptance_destination_is_confined(&root, Path::new(raw)).is_err(),
+                "{raw} must be refused"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn acceptance_rejects_traversal() {
+        let (dir, root) = fresh_root("n3b-traversal");
+        let raw = format!("{}\\..\\escape.md", root.to_string_lossy());
+        assert!(acceptance_destination_is_confined(&root, Path::new(&raw)).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn acceptance_refuses_a_junction_escape() {
+        let (dir, root) = fresh_root("n3b-junc-root");
+        let outside = unique_temp_dir("n3b-junc-outside");
+        let link = dir.join("link");
+        if !try_create_junction(&link, &outside) {
+            eprintln!(
+                "[acceptance-test] SKIP acceptance_refuses_a_junction_escape: mklink /J unavailable"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::remove_dir_all(&outside);
+            return;
+        }
+        assert!(
+            acceptance_destination_is_confined(&root, &link.join("a.md")).is_err(),
+            "a junction escape must be refused"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn acceptance_write_creates_a_new_file_with_contents() {
+        let (dir, root) = fresh_root("n3b-write-ok");
+        let id = real_identity(&root);
+        let dest = dir.join("out.md");
+        let written = write_acceptance_document(&root, &id, &dest, b"hello").expect("write");
+        assert_eq!(written, dest);
+        assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn acceptance_write_refuses_an_existing_file_and_never_overwrites() {
+        let (dir, root) = fresh_root("n3b-write-exists");
+        let id = real_identity(&root);
+        let dest = dir.join("out.md");
+        std::fs::write(&dest, b"original").unwrap();
+        let err = write_acceptance_document(&root, &id, &dest, b"new")
+            .expect_err("an existing destination must be refused");
+        assert!(err.to_lowercase().contains("overwrite"), "reason: {err}");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"original");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn acceptance_write_outside_the_root_makes_no_file() {
+        let (dir, root) = fresh_root("n3b-write-out");
+        let id = real_identity(&root);
+        let outside = unique_temp_dir("n3b-write-out-target");
+        let dest = outside.join("out.md");
+        let err = write_acceptance_document(&root, &id, &dest, b"x").expect_err("must refuse");
+        assert!(!dest.exists(), "no file may be created outside the root");
+        assert!(!err.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn acceptance_write_refuses_a_changed_root_identity_without_writing() {
+        let (dir, root) = fresh_root("n3b-write-ident");
+        let mut id = real_identity(&root);
+        id.file_index ^= 0xFFFF_FFFF;
+        let dest = dir.join("out.md");
+        let err = write_acceptance_document(&root, &id, &dest, b"x")
+            .expect_err("a changed root identity must be refused");
+        assert!(
+            err.to_lowercase().contains("identity changed"),
+            "reason: {err}"
+        );
+        assert!(!dest.exists(), "no file may be created when the identity check fails");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn acceptance_write_refuses_a_changed_handle_serial_without_writing() {
+        let (dir, root) = fresh_root("n3b-write-serial");
+        let mut id = real_identity(&root);
+        id.handle_volume_serial = id.handle_volume_serial.wrapping_add(1);
+        let dest = dir.join("out.md");
+        let err = write_acceptance_document(&root, &id, &dest, b"x").expect_err("must refuse");
+        assert!(
+            err.to_lowercase().contains("serial changed"),
+            "reason: {err}"
+        );
+        assert!(!dest.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn acceptance_write_uses_create_new_semantics_not_a_plain_write() {
+        let src = include_str!("acceptance.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        let start = prod
+            .find("pub fn write_acceptance_document")
+            .expect("write_acceptance_document must exist");
+        let rest = &prod[start..];
+        let end = rest[1..].find("\n}").map(|i| i + 2).unwrap_or(rest.len());
+        let body = &rest[..end];
+        assert!(
+            body.contains("create_new(true)"),
+            "the acceptance write must use create_new"
+        );
+        assert!(
+            !body.contains("std::fs::write("),
+            "the acceptance write must not use std::fs::write"
+        );
+    }
+
+    #[test]
+    fn acceptance_root_accessors_do_not_fall_back_to_production() {
+        assert!(acceptance_root_of(authoritative_startup()).is_none());
+        assert!(validated_acceptance_stable_identity().is_none());
+    }
+
+    #[test]
+    fn acceptance_write_source_reads_no_environment() {
+        let src = include_str!("acceptance.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        for fname in [
+            "pub fn acceptance_destination_is_confined",
+            "pub fn write_acceptance_document",
+        ] {
+            let start = prod.find(fname).unwrap_or_else(|| panic!("{fname} must exist"));
+            let rest = &prod[start..];
+            let end = rest[1..].find("\n}").map(|i| i + 2).unwrap_or(rest.len());
+            let body = &rest[..end];
+            assert!(
+                !body.contains("std::env") && !body.contains("GUNNARS_DATA_DIR"),
+                "{fname} must not re-derive a root from the environment"
+            );
+        }
     }
 }

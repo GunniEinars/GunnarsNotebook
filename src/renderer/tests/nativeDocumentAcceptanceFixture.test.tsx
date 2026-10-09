@@ -83,6 +83,8 @@ import '../i18n';
 import { ToastProvider } from '../components/ui/toast';
 import { useNotebookResultStore } from '../store/useNotebookResultStore';
 import { __authorityStateOf } from '../lib/atlasRuntime/mutationAuthority';
+import { wasApplied } from '../lib/toolOutcome';
+import { outcomeFromToolResult } from '../lib/atlasRuntime/executionOutcome';
 import {
   NativeDocumentAcceptanceFixture,
   acceptanceFixtureEligible,
@@ -341,5 +343,28 @@ describe('2b-3B0-N3A — the fixture click reaches the real bounded save path', 
     expect(second.metadata?.notApplied).toBe(true);
     expect(second.metadata?.mutationAuthority).toBe('REPLAY');
     expect(generateCalls().length).toBe(before);
+  });
+
+  it('an acceptance destination refusal is an error outcome, never a cancellation or a success', async () => {
+    // N3B-1 — a Rust acceptance-confinement refusal travels as a rejected invoke
+    // (the existing error shape). It must read as an error: not cancelled, not
+    // applied, and never a success. This is the destination-refusal contract for
+    // the new acceptance-only save path (section 7): a denied write must not be
+    // silently converted to a user cancellation.
+    generateError = new Error(
+      'Failed to save file: acceptance save destination must be a file DIRECTLY inside the validated acceptance root'
+    );
+    await mountFixture();
+    await clickSaveAsFile('Markdown');
+
+    const outcome = await (executeSpy.mock.results.at(-1)!.value as Promise<any>);
+    expect(outcome.content).toMatch(/^Error generating the document/);
+    expect(outcome.content).toMatch(/acceptance root/);
+    expect(outcome.metadata?.cancelled).not.toBe(true);
+    expect(wasApplied(outcome.content, outcome.metadata)).toBe(false);
+    const normalized = outcomeFromToolResult('generate_document', outcome);
+    expect(normalized.status).not.toBe('success');
+    expect(normalized.status).not.toBe('cancelled');
+    expect(toastSuccess).not.toHaveBeenCalled();
   });
 });

@@ -156,6 +156,20 @@ fn get_data_dir() -> PathBuf {
 }
 
 fn main() {
+    // Checkpoint 2b-3B0-N3B-1 — compile-time acceptance-feature provenance probe.
+    //
+    // Runs immediately, before the pre-start guard and before ANY subsystem. It
+    // reads no environment variable, opens no file, starts no database/model/
+    // provider/WebView2/logger/watcher, and never enters the Tauri builder or sets
+    // an acceptance decision. It answers ONLY when the exact probe argument is
+    // present, then exits with a code distinct from the N1_INCOMPLETE refusal (78),
+    // so the operator launcher can prove a development binary really was built
+    // WITH the `acceptance` feature. With no probe argument this is a no-op and
+    // ordinary startup is unchanged.
+    if let Some(code) = acceptance::run_prestart_feature_probe(&std::env::args().collect::<Vec<_>>()) {
+        std::process::exit(code);
+    }
+
     // Checkpoint 2b-3B0-N1 — fail-closed acceptance pre-start guard.
     //
     // This MUST be the first statement in `main()`: it runs before the first log
