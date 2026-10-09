@@ -24,7 +24,16 @@ vi.mock('../lib/cloudHealth', () => ({
   getProviderHealth: () => ({ state: 'unknown', code: 'UNKNOWN', at: 0 }),
 }));
 vi.mock('../lib/tauriAdapter', () => ({
-  tauriAdapter: { invoke: async () => ({ healthy: true }), listen: async () => () => {} },
+  // The strict native status contract (R1): the boot state machine requires an
+  // explicit `{ active, mode }` response. Every OTHER channel keeps the health
+  // shape this test always used.
+  tauriAdapter: {
+    invoke: async (channel: string) =>
+      channel === 'acceptance:modeStatus'
+        ? { active: false, mode: 'normal' }
+        : { healthy: true },
+    listen: async () => () => {},
+  },
 }));
 
 import '../i18n';

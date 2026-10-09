@@ -19,6 +19,7 @@ import { getProviderHealth } from '../../lib/cloudHealth';
 import type { CloudFailureCode } from '../../lib/cloudErrors';
 import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import { cloudEnabled } from '../../lib/aiRouting';
+import { useAcceptanceMode } from '../../lib/acceptanceMode';
 
 type DotState = 'ok' | 'error' | 'checking' | 'off';
 
@@ -44,6 +45,11 @@ const POLL_INTERVAL_MS = 60_000;
 export function AiStatusDots() {
   const navigate = useNavigate();
   const { t } = useTranslation(['ai', 'common']);
+
+  // Checkpoint 2b-3B0-N2B — the header must not probe any provider before the
+  // native acceptance decision resolves, nor in an acceptance startup. Only a
+  // confirmed NORMAL startup issues a health request or a cloud model test.
+  const acceptanceMode = useAcceptanceMode();
 
   const [status, setStatus] = useState<AiStatus>({
     local: 'checking',
@@ -101,10 +107,14 @@ export function AiStatusDots() {
   }, []);
 
   useEffect(() => {
+    // N2B: no probe before resolution and none in acceptance mode. A pending,
+    // failed or acceptance status leaves the dots idle rather than calling any
+    // provider or model.
+    if (acceptanceMode !== 'NORMAL') return;
     check();
     const id = setInterval(check, POLL_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [check]);
+  }, [acceptanceMode, check]);
 
   const allOk = status.local === 'ok' && (status.cloud === 'ok' || status.cloud === 'off') && status.embeddings === 'ok';
   const anyChecking =

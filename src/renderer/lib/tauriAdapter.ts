@@ -273,6 +273,11 @@ const channelMap: Record<string, string> = {
   ai_stream_chat: 'ai_stream_chat', // Streaming command (no colon - direct name)
   'log:getContent': 'get_log_content', // Log viewer
 
+  // Checkpoint 2b-3B0-N2B — read-only native acceptance status. Establishes the
+  // renderer's startup state machine (see lib/acceptanceMode.ts). No argument is
+  // sent, so it can never set the mode.
+  'acceptance:modeStatus': 'acceptance_mode_status',
+
   // RFI (Request For Information) system
   'rfi:list': 'rfi_list',
   'rfi:create': 'rfi_create',

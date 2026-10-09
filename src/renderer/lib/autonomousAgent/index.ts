@@ -8,6 +8,7 @@
 export { autonomousAgent } from './AutonomousAgent';
 import { autonomousAgent } from './AutonomousAgent';
 import { decideAutonomyStart } from './startDecision';
+import { getAcceptanceModeState } from '../acceptanceMode';
 export { observeProject, observeAllProjects } from './observationLayer';
 export { generatePlan } from './planningLayer';
 export {
@@ -55,6 +56,17 @@ export {
  * Only starts if the agent is enabled in settings.
  */
 export function initializeAutonomousAgent(): void {
+  // Checkpoint 2b-3B0-N2B — the validated (or unresolved/failed) native startup
+  // mode suppresses the autonomous loop AND both Outlook watchers BEFORE the
+  // existing decision runs. This is defence in depth behind the App bootstrap
+  // barrier: even a direct caller cannot start the loop outside a NORMAL boot.
+  if (getAcceptanceModeState() !== 'NORMAL') {
+    console.log(
+      '[AutonomousAgent] Startup effects not permitted (acceptance/unresolved/failed) — not starting',
+    );
+    return;
+  }
+
   // Inline import to avoid increasing bundle entrypoint size. The test-provider
   // override is resolved FIRST so an isolated test instance is held back before
   // any autonomous work starts.

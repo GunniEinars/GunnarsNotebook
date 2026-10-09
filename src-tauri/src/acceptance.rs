@@ -16,11 +16,14 @@
 //!   * a fail-closed pre-start guard.
 //!
 //! Checkpoint N2A adds the Windows fixed-local-volume verification and the pure
-//! Rust startup-suppression policy. The renderer suppression, the
-//! `acceptance_mode_status` IPC command, the synthetic ResultPanel fixture, the
-//! acceptance launch script and native GUI execution remain NOT implemented —
-//! they are N2B/N3. Acceptance startup is STILL refused by the `N1_INCOMPLETE`
-//! pre-start guard; N2A does not permit the acceptance application to run.
+//! Rust startup-suppression policy. Checkpoint N2B adds the ONE authoritative,
+//! process-scoped validated startup decision (replacing the split marker/feature
+//! re-derivation), the Windows volume IDENTITY verification, and the read-only
+//! `acceptance_mode_status` command. The renderer startup suppression, the
+//! synthetic ResultPanel fixture, the acceptance launch script and native GUI
+//! execution remain NOT implemented — they are N2B-renderer/N3. Acceptance
+//! startup is STILL refused by the `N1_INCOMPLETE` pre-start guard; N2B does not
+//! permit the acceptance application to run.
 //!
 //! # The invariant this module enforces
 //!
@@ -30,6 +33,16 @@
 //! write (which would create directories under the resolved data root), before
 //! the WebView2 profile configuration, before the Tauri builder, before
 //! single-instance registration and before `.setup()`.
+//!
+//! # ONE authoritative decision (N2B)
+//!
+//! The guard computes the COMPLETE validated preflight ONCE and records the
+//! result in a process-scoped [`ValidatedStartup`] (`OnceLock`, set-once). Every
+//! later consumer — the Rust startup subsystem policy, `.setup()`, the
+//! window-focus handler and the read-only status command — reads THAT decision.
+//! Nothing reconstructs "acceptance" from the marker, the feature flag, a
+//! renderer-supplied value or any partial input: `ValidatedStartup::Acceptance`
+//! has exactly one constructor and it requires a fully validated preflight.
 //!
 //! # The feature/marker matrix (strict, fail-closed)
 //!
@@ -55,6 +68,7 @@
 //! variables, resolves no paths and performs no I/O.
 
 use std::path::{Component, Path, PathBuf, Prefix};
+use std::sync::OnceLock;
 
 /// Marker enabling the acceptance capability. Exactly `1` is accepted.
 pub const ENV_ACCEPTANCE_MODE: &str = "GNN_ACCEPTANCE_MODE";
@@ -96,8 +110,14 @@ pub enum PreflightOutcome {
     /// The launch must be refused before any normal startup side effect.
     Refuse { reason: String },
     /// Acceptance prerequisites are satisfied (feature on, marker `1`, isolated
-    /// root valid). During N1 this still becomes a refusal.
-    AcceptancePreflightValid { root: PathBuf },
+    /// root valid, fixed local volume identity proven). During N1/N2 this still
+    /// becomes a refusal.
+    AcceptancePreflightValid {
+        root: PathBuf,
+        /// The proven volume identity of the canonical acceptance root, carried
+        /// so a future use site can re-prove continuity (N3).
+        identity: VolumeIdentity,
+    },
 }
 
 /// What the process must actually do.
@@ -154,6 +174,44 @@ pub enum VolumeClassification {
 /// classifier in tests. Production injects [`classify_volume_of`].
 pub type VolumeClassifier = fn(&Path) -> VolumeClassification;
 
+/// A stable identity of the VOLUME CONTAINING a path (Checkpoint 2b-3B0-N2B).
+///
+/// `GetDriveTypeW` alone classifies a volume's *type*; it cannot tell two fixed
+/// volumes apart, so a nested mount point inside the system TEMP root would pass
+/// a type-only check. The volume GUID path
+/// (`GetVolumeNameForVolumeMountPointW`) is Windows' unique per-volume identity
+/// and the serial number (`GetVolumeInformationW`) is a second, independent
+/// signal. Together they let the preflight prove that the acceptance root sits
+/// on the SAME fixed local volume as the system TEMP root, and let a future use
+/// site re-prove that the volume has not been substituted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeIdentity {
+    /// The volume mount point from `GetVolumePathNameW` (e.g. `C:\`).
+    pub mount_point: PathBuf,
+    /// The volume GUID path from `GetVolumeNameForVolumeMountPointW`
+    /// (e.g. `\\?\Volume{...}\`) — Windows guarantees this is unique per volume.
+    pub volume_guid: PathBuf,
+    /// The volume serial number from `GetVolumeInformationW`.
+    pub serial: u32,
+    /// The `GetDriveTypeW` classification of the same volume.
+    pub classification: VolumeClassification,
+}
+
+/// The outcome of probing a path's containing volume. Modelled as data (not an
+/// `Option`) so every API failure is an explicit, refusable state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VolumeProbe {
+    /// The volume identity was established.
+    Probed(VolumeIdentity),
+    /// The probe failed for the stated reason. Always refused (fail closed).
+    Failed(String),
+}
+
+/// Probes the containing volume of a path. A plain function pointer so the pure
+/// preflight evaluation can be driven by injected, deterministic probes in
+/// tests. Production injects [`probe_volume_identity`].
+pub type VolumeProbeFn = fn(&Path) -> VolumeProbe;
+
 /// Inputs to the pure preflight. Gathered once from the process environment and
 /// the filesystem; injected here so the evaluation itself is deterministic and
 /// unit-testable without mutating the process environment.
@@ -183,6 +241,13 @@ pub struct PreflightFacts {
     /// Injected so the pure evaluation is deterministic and unit-testable;
     /// production injects [`classify_volume_of`].
     pub root_volume_classifier: VolumeClassifier,
+    /// Full volume IDENTITY of the canonical TEMP root (N2B). Injected so the
+    /// same-volume proof is deterministic and unit-testable; production fills it
+    /// from [`probe_volume_identity`].
+    pub temp_identity: VolumeProbe,
+    /// Prober for the containing volume of the CANONICAL acceptance root (N2B).
+    /// Production injects [`probe_volume_identity`].
+    pub root_identity_probe: VolumeProbeFn,
 }
 
 /// Inputs to the pure root validator. All path inputs must be canonical
@@ -261,14 +326,24 @@ pub fn preflight(facts: &PreflightFacts) -> PreflightOutcome {
             };
             match validate_isolated_root(&input) {
                 RootValidation::Valid(root) => {
-                    // N2A: additionally require a proven fixed local volume for
-                    // BOTH the system TEMP root and the canonical acceptance
-                    // root. The root's containing volume is classified from its
-                    // CANONICAL form, so a junction or mounted volume is
-                    // followed to its real volume. Any API failure refuses.
+                    // N2A volume-TYPE gate: BOTH the system TEMP root and the
+                    // canonical acceptance root must be a proven fixed local
+                    // volume. A junction or mounted volume is followed to its
+                    // real volume. Any API failure refuses.
                     let root_volume = (facts.root_volume_classifier)(&root);
-                    match volume_safety_outcome(&facts.temp_volume, &root_volume) {
-                        Ok(()) => PreflightOutcome::AcceptancePreflightValid { root },
+                    if let Err(reason) = volume_safety_outcome(&facts.temp_volume, &root_volume) {
+                        return PreflightOutcome::Refuse { reason };
+                    }
+                    // N2B volume-IDENTITY gate: the acceptance root must sit on
+                    // the SAME volume as the system TEMP root, proven by the
+                    // volume GUID path (and mount point). A nested or substituted
+                    // mount point has a different volume identity and is refused,
+                    // and any probe failure refuses.
+                    let root_probe = (facts.root_identity_probe)(&root);
+                    match volume_identity_safety_outcome(&facts.temp_identity, &root_probe) {
+                        Ok(identity) => {
+                            PreflightOutcome::AcceptancePreflightValid { root, identity }
+                        }
                         Err(reason) => PreflightOutcome::Refuse { reason },
                     }
                 }
@@ -278,16 +353,24 @@ pub fn preflight(facts: &PreflightFacts) -> PreflightOutcome {
     }
 }
 
-/// Map a preflight outcome to the process action. During N1 a valid preflight
-/// STILL stops with `N1_INCOMPLETE`.
+/// Map a preflight outcome to the process action. During N1/N2 a valid preflight
+/// STILL stops with `N1_INCOMPLETE`. Kept as the pure outcome→action mapping used
+/// by the tests; the guard acts on the SAME mapping via [`decision_from_outcome`].
 pub fn startup_action(outcome: &PreflightOutcome) -> StartupAction {
-    match outcome {
-        PreflightOutcome::NormalStartup => StartupAction::Proceed,
-        PreflightOutcome::Refuse { reason } => StartupAction::Exit {
+    startup_action_for(&decision_from_outcome(outcome))
+}
+
+/// Map the authoritative decision to the process action. This is what the
+/// pre-start guard actually acts on, so the guard, the subsystem policy and the
+/// status command all derive from ONE decision.
+pub fn startup_action_for(decision: &ValidatedStartup) -> StartupAction {
+    match decision {
+        ValidatedStartup::Normal => StartupAction::Proceed,
+        ValidatedStartup::Refused { reason } => StartupAction::Exit {
             code: REFUSE_EXIT_CODE,
             reason: reason.clone(),
         },
-        PreflightOutcome::AcceptancePreflightValid { root } => StartupAction::Exit {
+        ValidatedStartup::Acceptance { root, .. } => StartupAction::Exit {
             code: REFUSE_EXIT_CODE,
             reason: format!(
                 "{} — isolated root accepted ({:?}) but the acceptance runtime is \
@@ -559,6 +642,95 @@ pub fn volume_safety_outcome(
     Ok(())
 }
 
+/// Require a probed volume to be a proven fixed local volume, returning its
+/// identity. A failed probe is a refusal, never a permissive default.
+fn check_fixed_local_probe<'a>(
+    p: &'a VolumeProbe,
+    which: &str,
+) -> Result<&'a VolumeIdentity, String> {
+    match p {
+        VolumeProbe::Failed(e) => Err(format!(
+            "the {which} volume identity could not be established ({e})"
+        )),
+        VolumeProbe::Probed(id) => {
+            check_fixed_local_volume(&id.classification)
+                .map_err(|e| format!("the {which} volume is not a proven fixed local volume: {e}"))?;
+            Ok(id)
+        }
+    }
+}
+
+/// Case-insensitive equality of two canonical Windows volume paths (a volume
+/// GUID path and a mount point are both case-insensitive strings on Windows).
+fn volume_path_eq(a: &Path, b: &Path) -> bool {
+    a.as_os_str()
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
+}
+
+/// Pure volume-IDENTITY decision (N2B): BOTH the system TEMP root and the
+/// canonical acceptance root must be a proven fixed local volume AND must be the
+/// SAME volume. The same-volume requirement is what a type-only check cannot
+/// provide: a nested mount point inside TEMP resolves to a different volume GUID
+/// and is refused. Returns the root's identity for storage in the authoritative
+/// decision.
+pub fn volume_identity_safety_outcome(
+    temp: &VolumeProbe,
+    root: &VolumeProbe,
+) -> Result<VolumeIdentity, String> {
+    let t = check_fixed_local_probe(temp, "system TEMP root")?;
+    let r = check_fixed_local_probe(root, "acceptance root")?;
+    if !volume_path_eq(&t.volume_guid, &r.volume_guid) {
+        return Err(format!(
+            "acceptance root is not on the same volume as the system TEMP root \
+             (TEMP volume {:?}, root volume {:?}) — refusing acceptance startup \
+             (a nested or substituted volume).",
+            t.volume_guid, r.volume_guid
+        ));
+    }
+    if !volume_path_eq(&t.mount_point, &r.mount_point) {
+        return Err(format!(
+            "acceptance root volume mount point ({:?}) differs from the system \
+             TEMP mount point ({:?}) — refusing acceptance startup.",
+            r.mount_point, t.mount_point
+        ));
+    }
+    Ok(r.clone())
+}
+
+/// Confirm a previously-validated root volume is UNCHANGED at use time (N2B
+/// design; wired by N3 when acceptance startup is permitted). Any difference, or
+/// a failed re-probe, is a refusal — a validated root cannot be silently
+/// replaced with an unrelated production location between preflight and use.
+pub fn root_identity_continues(
+    expected: &VolumeIdentity,
+    current: &VolumeProbe,
+) -> Result<(), String> {
+    let cur = check_fixed_local_probe(current, "acceptance root")?;
+    if !volume_path_eq(&expected.volume_guid, &cur.volume_guid) {
+        return Err(format!(
+            "acceptance root volume identity changed since validation \
+             ({:?} → {:?}) — refusing to proceed.",
+            expected.volume_guid, cur.volume_guid
+        ));
+    }
+    if expected.serial != cur.serial {
+        return Err(format!(
+            "acceptance root volume serial changed since validation ({} → {}) \
+             — refusing to proceed.",
+            expected.serial, cur.serial
+        ));
+    }
+    if !volume_path_eq(&expected.mount_point, &cur.mount_point) {
+        return Err(format!(
+            "acceptance root mount point changed since validation ({:?} → {:?}) \
+             — refusing to proceed.",
+            expected.mount_point, cur.mount_point
+        ));
+    }
+    Ok(())
+}
+
 /// Classify the containing volume of `path` using the platform API.
 ///
 /// On Windows this is `GetVolumePathNameW` (resolve the actual volume mount
@@ -595,15 +767,37 @@ extern "system" {
     ) -> i32;
     /// `GetDriveTypeW` — the drive/volume type of a root path.
     fn GetDriveTypeW(lpRootPathName: *const u16) -> u32;
+    /// `GetVolumeNameForVolumeMountPointW` — the unique volume GUID path for a
+    /// volume mount point. (There is no Windows API named
+    /// `GetVolumeNameForVolumePathW`; this established call is the correct one.)
+    fn GetVolumeNameForVolumeMountPointW(
+        lpszVolumeMountPoint: *const u16,
+        lpszVolumeName: *mut u16,
+        cchBufferLength: u32,
+    ) -> i32;
+    /// `GetVolumeInformationW` — volume metadata, including the serial number.
+    fn GetVolumeInformationW(
+        lpRootPathName: *const u16,
+        lpVolumeNameBuffer: *mut u16,
+        nVolumeNameSize: u32,
+        lpVolumeSerialNumber: *mut u32,
+        lpMaximumComponentLength: *mut u32,
+        lpFileSystemFlags: *mut u32,
+        lpFileSystemNameBuffer: *mut u16,
+        nFileSystemNameSize: u32,
+    ) -> i32;
 }
 
+/// Resolve the volume mount point (NUL-terminated wide, WITHOUT a trailing NUL)
+/// containing `path` via `GetVolumePathNameW`. Shared by the type-only and the
+/// identity probes so both resolve the volume the same way.
 #[cfg(windows)]
-fn classify_volume_of_windows(path: &Path) -> VolumeClassification {
+fn mount_point_wide(path: &Path) -> Result<Vec<u16>, String> {
     use std::os::windows::ffi::OsStrExt;
 
     let mut input: Vec<u16> = path.as_os_str().encode_wide().collect();
     if input.is_empty() {
-        return VolumeClassification::ApiFailure("empty path".to_string());
+        return Err("empty path".to_string());
     }
     input.push(0);
 
@@ -615,16 +809,21 @@ fn classify_volume_of_windows(path: &Path) -> VolumeClassification {
     };
     if rc == 0 {
         let err = std::io::Error::last_os_error();
-        return VolumeClassification::ApiFailure(format!(
-            "GetVolumePathNameW failed for {path:?}: {err}"
-        ));
+        return Err(format!("GetVolumePathNameW failed for {path:?}: {err}"));
     }
-
     let nul = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
-    let mut mount: Vec<u16> = buffer[..nul].to_vec();
-    mount.push(0);
+    Ok(buffer[..nul].to_vec())
+}
 
-    let drive_type = unsafe { GetDriveTypeW(mount.as_ptr()) };
+#[cfg(windows)]
+fn classify_volume_of_windows(path: &Path) -> VolumeClassification {
+    let mount = match mount_point_wide(path) {
+        Ok(m) => m,
+        Err(e) => return VolumeClassification::ApiFailure(e),
+    };
+    let mut mount_nul = mount;
+    mount_nul.push(0);
+    let drive_type = unsafe { GetDriveTypeW(mount_nul.as_ptr()) };
     match drive_type {
         0 => VolumeClassification::Unknown,
         1 => VolumeClassification::NoRootDir,
@@ -637,6 +836,93 @@ fn classify_volume_of_windows(path: &Path) -> VolumeClassification {
             VolumeClassification::ApiFailure(format!("unrecognised drive type {other}"))
         }
     }
+}
+
+/// Probe the containing volume of `path` for its stable IDENTITY (N2B).
+///
+/// On Windows this resolves the volume mount point (`GetVolumePathNameW`), then
+/// reads its unique volume GUID path (`GetVolumeNameForVolumeMountPointW`), its
+/// serial number (`GetVolumeInformationW`) and its drive type (`GetDriveTypeW`).
+/// Any failure yields [`VolumeProbe::Failed`]; there is no fallback-to-allow.
+pub fn probe_volume_identity(path: &Path) -> VolumeProbe {
+    #[cfg(windows)]
+    {
+        probe_volume_identity_windows(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        VolumeProbe::Failed("volume identity is only implemented on Windows".to_string())
+    }
+}
+
+#[cfg(windows)]
+fn probe_volume_identity_windows(path: &Path) -> VolumeProbe {
+    let mount = match mount_point_wide(path) {
+        Ok(m) => m,
+        Err(e) => return VolumeProbe::Failed(e),
+    };
+    let mount_point = PathBuf::from(String::from_utf16_lossy(&mount));
+
+    let mut mount_nul = mount.clone();
+    mount_nul.push(0);
+
+    let classification = match unsafe { GetDriveTypeW(mount_nul.as_ptr()) } {
+        0 => VolumeClassification::Unknown,
+        1 => VolumeClassification::NoRootDir,
+        2 => VolumeClassification::Removable,
+        3 => VolumeClassification::Fixed,
+        4 => VolumeClassification::Remote,
+        5 => VolumeClassification::Cdrom,
+        6 => VolumeClassification::Ramdisk,
+        other => VolumeClassification::ApiFailure(format!("unrecognised drive type {other}")),
+    };
+
+    // Unique volume GUID path.
+    let mut guid_buf = vec![0u16; 32_768];
+    let rc = unsafe {
+        GetVolumeNameForVolumeMountPointW(
+            mount_nul.as_ptr(),
+            guid_buf.as_mut_ptr(),
+            guid_buf.len() as u32,
+        )
+    };
+    if rc == 0 {
+        return VolumeProbe::Failed(format!(
+            "GetVolumeNameForVolumeMountPointW failed for {path:?}: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let guid_nul = guid_buf.iter().position(|&c| c == 0).unwrap_or(guid_buf.len());
+    let volume_guid = PathBuf::from(String::from_utf16_lossy(&guid_buf[..guid_nul]));
+
+    // Volume serial number (a second, independent identity signal).
+    let mut serial: u32 = 0;
+    let rc = unsafe {
+        GetVolumeInformationW(
+            mount_nul.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            &mut serial as *mut u32,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc == 0 {
+        return VolumeProbe::Failed(format!(
+            "GetVolumeInformationW failed for {path:?}: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+
+    VolumeProbe::Probed(VolumeIdentity {
+        mount_point,
+        volume_guid,
+        serial,
+        classification,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -719,20 +1005,118 @@ pub fn host_wide_process_kill_reachable(policy: &RustStartupPolicy) -> bool {
     policy.start_local_text_server
 }
 
-/// The startup mode for the Rust subsystem policy, derived from the SAME
-/// feature/marker decision as the pre-start guard — never from a caller-supplied
-/// boolean. Returns `AcceptanceIsolatedStartup` only when the acceptance feature
-/// is enabled AND the marker is exactly `1`; that configuration is refused by
-/// the pre-start guard during N2A, so this never selects acceptance suppression
-/// for an ordinary launch.
-pub fn native_startup_mode() -> StartupMode {
-    match decide_mode(
-        cfg!(feature = "acceptance"),
-        std::env::var(ENV_ACCEPTANCE_MODE).ok().as_deref(),
-    ) {
-        ModeDecision::ValidateRoot => StartupMode::AcceptanceIsolatedStartup,
-        _ => StartupMode::NormalStartup,
+// ---------------------------------------------------------------------------
+// The ONE authoritative, process-scoped validated startup decision (N2B)
+// ---------------------------------------------------------------------------
+
+/// The result of the COMPLETE validated preflight, recorded once for the whole
+/// process. This is the single source of truth every later consumer reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ValidatedStartup {
+    /// Ordinary application. Every subsystem starts.
+    Normal,
+    /// Fully validated isolated acceptance startup. Suppressed until N3; the
+    /// identity is carried so a use site can re-prove continuity.
+    Acceptance {
+        root: PathBuf,
+        identity: VolumeIdentity,
+    },
+    /// The preflight refused. The process must not proceed.
+    Refused { reason: String },
+}
+
+/// Process-scoped, set-once store of the authoritative decision. `OnceLock`
+/// makes the decision immutable after the first record: a later, different call
+/// cannot change it, so a stale or incomplete later input can never activate
+/// acceptance.
+static VALIDATED_STARTUP: OnceLock<ValidatedStartup> = OnceLock::new();
+
+/// The ONLY constructor of [`ValidatedStartup::Acceptance`]. It consumes a
+/// PURE preflight outcome, so acceptance can only be established by the fully
+/// validated `AcceptancePreflightValid` (feature + exact marker + isolated root
+/// + canonical paths + production non-overlap + fixed local volume identity).
+pub fn decision_from_outcome(outcome: &PreflightOutcome) -> ValidatedStartup {
+    match outcome {
+        PreflightOutcome::NormalStartup => ValidatedStartup::Normal,
+        PreflightOutcome::Refuse { reason } => ValidatedStartup::Refused {
+            reason: reason.clone(),
+        },
+        PreflightOutcome::AcceptancePreflightValid { root, identity } => {
+            ValidatedStartup::Acceptance {
+                root: root.clone(),
+                identity: identity.clone(),
+            }
+        }
     }
+}
+
+/// Record the authoritative decision from the complete preflight. Set-once: the
+/// FIRST recorded decision is immutable for the process lifetime.
+pub fn record_authoritative_startup(outcome: &PreflightOutcome) -> &'static ValidatedStartup {
+    VALIDATED_STARTUP.get_or_init(|| decision_from_outcome(outcome))
+}
+
+/// The authoritative decision. Before any record the safe, non-acceptance
+/// default is [`ValidatedStartup::Normal`]: an unresolved decision can never
+/// manufacture acceptance. In a running process the standard library has always
+/// recorded the decision first (it is the first statement of `main()`).
+pub fn authoritative_startup() -> &'static ValidatedStartup {
+    VALIDATED_STARTUP.get_or_init(|| ValidatedStartup::Normal)
+}
+
+/// Map the authoritative decision to the Rust subsystem policy mode. Only a
+/// fully validated [`ValidatedStartup::Acceptance`] suppresses subsystems; a
+/// `Refused` decision is never a running state and never acceptance.
+pub fn startup_mode_for(decision: &ValidatedStartup) -> StartupMode {
+    match decision {
+        ValidatedStartup::Acceptance { .. } => StartupMode::AcceptanceIsolatedStartup,
+        ValidatedStartup::Normal | ValidatedStartup::Refused { .. } => StartupMode::NormalStartup,
+    }
+}
+
+/// The startup mode for the Rust subsystem policy, read from the ONE
+/// authoritative validated decision — NEVER re-derived from the marker or the
+/// feature flag. Before the guard records a decision the mode is `NormalStartup`.
+pub fn native_startup_mode() -> StartupMode {
+    startup_mode_for(authoritative_startup())
+}
+
+/// The ONE policy every Rust startup site reads, so `.setup()` and the
+/// window-focus handler cannot disagree about the decision.
+pub fn current_startup_policy() -> RustStartupPolicy {
+    rust_startup_policy(native_startup_mode())
+}
+
+/// The read-only status shape returned to the renderer.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct AcceptanceModeStatus {
+    /// True only for a fully validated acceptance startup.
+    pub active: bool,
+    /// `"normal"` or `"acceptance"`.
+    pub mode: String,
+}
+
+/// Map the authoritative decision to the status shape. Only a validated
+/// acceptance decision is active; a refusal is never reported as acceptance.
+pub fn acceptance_mode_status_pure(decision: &ValidatedStartup) -> AcceptanceModeStatus {
+    match decision {
+        ValidatedStartup::Acceptance { .. } => AcceptanceModeStatus {
+            active: true,
+            mode: "acceptance".to_string(),
+        },
+        ValidatedStartup::Normal | ValidatedStartup::Refused { .. } => AcceptanceModeStatus {
+            active: false,
+            mode: "normal".to_string(),
+        },
+    }
+}
+
+/// Read-only native acceptance status. Takes NO argument — it cannot set the
+/// mode, mint authority, set environment variables, start services, expose
+/// credentials or alter any record. It reads only the authoritative decision.
+#[tauri::command]
+pub fn acceptance_mode_status() -> AcceptanceModeStatus {
+    acceptance_mode_status_pure(authoritative_startup())
 }
 
 // ---------------------------------------------------------------------------
@@ -769,6 +1153,13 @@ impl PreflightFacts {
             ),
         };
 
+        // N2B: probe the TEMP volume IDENTITY only when the acceptance path is
+        // active, so the ordinary startup path performs no Windows API call.
+        let temp_identity = match &temp_root {
+            Some(t) => probe_volume_identity(t),
+            None => VolumeProbe::Failed("system TEMP root was not resolved".to_string()),
+        };
+
         PreflightFacts {
             feature_enabled,
             marker,
@@ -779,6 +1170,8 @@ impl PreflightFacts {
             env_error,
             temp_volume,
             root_volume_classifier: classify_volume_of,
+            temp_identity,
+            root_identity_probe: probe_volume_identity,
         }
     }
 }
@@ -851,9 +1244,15 @@ fn resolve_roots() -> (Option<PathBuf>, Vec<PathBuf>, Option<String>) {
 /// The pre-start guard. MUST be the first statement of `main()`. On any refusal
 /// it writes a diagnostic to stderr and exits WITHOUT touching a log file, the
 /// database, the WebView2 profile or any Tauri subsystem.
+///
+/// N2B: the guard computes the complete preflight ONCE, records the ONE
+/// authoritative decision, and acts on THAT decision — so the startup policy and
+/// the read-only status command later read exactly the decision this guard made.
 pub fn enforce_prestart_guard() {
     let facts = PreflightFacts::from_process();
-    match startup_action(&preflight(&facts)) {
+    let outcome = preflight(&facts);
+    let decision = record_authoritative_startup(&outcome);
+    match startup_action_for(decision) {
         StartupAction::Proceed => {}
         StartupAction::Exit { code, reason } => {
             // Deliberately NOT `log_msg`: that writes under the resolved data
@@ -910,6 +1309,10 @@ mod tests {
             // Deterministic injected classifications; individual tests override.
             temp_volume: VolumeClassification::Fixed,
             root_volume_classifier: classify_fixed,
+            // N2B: a default fixed-local identity on ONE synthetic volume, so a
+            // valid root passes the identity gate; individual tests override.
+            temp_identity: probe_both_fixed_value(),
+            root_identity_probe: probe_fixed,
         }
     }
 
@@ -939,6 +1342,52 @@ mod tests {
     }
     fn classify_api_failure(_: &Path) -> VolumeClassification {
         VolumeClassification::ApiFailure("simulated API failure".to_string())
+    }
+
+    // ── N2B injected identity probes ───────────────────────────────────────
+    // A synthetic fixed-local volume identity. The GUID string is deliberately
+    // NOT a real volume GUID; it is only compared for equality by the pure
+    // decision.
+    fn fixed_identity() -> VolumeIdentity {
+        VolumeIdentity {
+            mount_point: PathBuf::from("C:\\"),
+            volume_guid: PathBuf::from("\\\\?\\Volume{00000000-0000-0000-0000-000000000001}\\"),
+            serial: 0xABCD_1234,
+            classification: VolumeClassification::Fixed,
+        }
+    }
+    fn probe_both_fixed_value() -> VolumeProbe {
+        VolumeProbe::Probed(fixed_identity())
+    }
+    fn probe_fixed(_: &Path) -> VolumeProbe {
+        VolumeProbe::Probed(fixed_identity())
+    }
+    fn probe_different_volume(_: &Path) -> VolumeProbe {
+        VolumeProbe::Probed(VolumeIdentity {
+            mount_point: PathBuf::from("D:\\"),
+            volume_guid: PathBuf::from("\\\\?\\Volume{00000000-0000-0000-0000-000000000002}\\"),
+            serial: 0x0000_0001,
+            classification: VolumeClassification::Fixed,
+        })
+    }
+    fn probe_different_mount_same_guid(_: &Path) -> VolumeProbe {
+        VolumeProbe::Probed(VolumeIdentity {
+            mount_point: PathBuf::from("C:\\mnt\\"),
+            volume_guid: fixed_identity().volume_guid,
+            serial: fixed_identity().serial,
+            classification: VolumeClassification::Fixed,
+        })
+    }
+    fn probe_remote(_: &Path) -> VolumeProbe {
+        VolumeProbe::Probed(VolumeIdentity {
+            mount_point: PathBuf::from("Z:\\"),
+            volume_guid: PathBuf::from("\\\\?\\Volume{00000000-0000-0000-0000-000000000003}\\"),
+            serial: 0x0000_0003,
+            classification: VolumeClassification::Remote,
+        })
+    }
+    fn probe_api_failure(_: &Path) -> VolumeProbe {
+        VolumeProbe::Failed("simulated probe failure".to_string())
     }
 
     fn assert_invalid(facts: &PreflightFacts, needle: &str) {
@@ -1079,7 +1528,7 @@ mod tests {
         let dir = unique_temp_dir("valid");
         let facts = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
         match preflight(&facts) {
-            PreflightOutcome::AcceptancePreflightValid { root } => {
+            PreflightOutcome::AcceptancePreflightValid { root, .. } => {
                 assert!(root.is_absolute());
                 assert_eq!(root, canonical_of(&dir));
             }
@@ -1252,6 +1701,8 @@ mod tests {
             env_error: None,
             temp_volume: VolumeClassification::Fixed,
             root_volume_classifier: classify_fixed,
+            temp_identity: probe_both_fixed_value(),
+            root_identity_probe: probe_fixed,
         };
         assert_eq!(preflight(&facts), PreflightOutcome::NormalStartup);
         assert_eq!(startup_action(&PreflightOutcome::NormalStartup), StartupAction::Proceed);
@@ -1269,6 +1720,8 @@ mod tests {
             env_error: None,
             temp_volume: VolumeClassification::Fixed,
             root_volume_classifier: classify_fixed,
+            temp_identity: probe_both_fixed_value(),
+            root_identity_probe: probe_fixed,
         };
         match startup_action(&preflight(&facts)) {
             StartupAction::Exit { .. } => {}
@@ -1625,8 +2078,25 @@ mod tests {
     fn main_rs_gates_every_startup_site_by_the_policy() {
         let main_src = include_str!("main.rs");
         assert!(
-            main_src.contains("rust_startup_policy"),
-            "main.rs must derive the Rust startup policy from the acceptance mode"
+            main_src.contains("current_startup_policy"),
+            "main.rs must read the ONE Rust startup policy (current_startup_policy)"
+        );
+        // N2B: setup() and the focus handler must use the SAME decision — a
+        // single `current_startup_policy()` read — and must not each re-derive it
+        // from the marker/feature.
+        assert_eq!(
+            main_src.matches("acceptance::current_startup_policy()").count(),
+            2,
+            "both the setup() site and the window-focus site must read the SAME \
+             current_startup_policy() decision"
+        );
+        assert!(
+            !main_src.contains("acceptance::native_startup_mode()"),
+            "main.rs must not re-derive the mode; it reads current_startup_policy()"
+        );
+        assert!(
+            !main_src.contains("acceptance::rust_startup_policy("),
+            "main.rs must not rebuild the policy per site"
         );
         for field in [
             "start_local_text_server",
@@ -1644,6 +2114,342 @@ mod tests {
                 "main.rs must gate a startup call site with the policy field `{field}`"
             );
         }
+    }
+
+    // -- 24. N2B: ONE authoritative validated startup decision ----------------
+
+    #[test]
+    fn marker_only_cannot_establish_acceptance() {
+        // Feature ON + exact marker + NO isolated root: the preflight refuses, so
+        // the decision can never be Acceptance. A marker-only query (the old
+        // `native_startup_mode`) must not authorise acceptance suppression.
+        let mut facts = facts_for_root("", canonical_temp(), vec![]);
+        facts.marker = Some(ACCEPTANCE_MARKER_VALUE.to_string());
+        let decision = decision_from_outcome(&preflight(&facts));
+        assert_eq!(startup_mode_for(&decision), StartupMode::NormalStartup);
+        assert!(
+            !matches!(decision, ValidatedStartup::Acceptance { .. }),
+            "a marker alone must not establish acceptance"
+        );
+        // Same for an invalid root and a malformed marker.
+        let dir = unique_temp_dir("n2b-marker-only");
+        let valid = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
+        let mut malformed = valid.clone();
+        malformed.marker = Some("true".to_string());
+        assert!(!matches!(
+            decision_from_outcome(&preflight(&malformed)),
+            ValidatedStartup::Acceptance { .. }
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validated_preflight_establishes_trusted_acceptance_decision() {
+        let dir = unique_temp_dir("n2b-valid");
+        let facts = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
+        let outcome = preflight(&facts);
+        let decision = decision_from_outcome(&outcome);
+        match &decision {
+            ValidatedStartup::Acceptance { root, identity } => {
+                assert_eq!(root, &canonical_of(&dir));
+                assert_eq!(identity.classification, VolumeClassification::Fixed);
+                assert!(!identity.volume_guid.as_os_str().is_empty());
+            }
+            other => panic!("expected a validated acceptance decision, got {other:?}"),
+        }
+        assert_eq!(
+            startup_mode_for(&decision),
+            StartupMode::AcceptanceIsolatedStartup,
+            "a fully validated preflight must select acceptance suppression"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_preflight_cannot_establish_acceptance_decision() {
+        // Missing root, non-empty root, production-root overlap, and a remote
+        // root volume must ALL produce a refusal decision, never acceptance.
+        let missing = {
+            let mut f = facts_for_root("", canonical_temp(), vec![]);
+            f.marker = Some(ACCEPTANCE_MARKER_VALUE.to_string());
+            f
+        };
+        let different_volume = {
+            let dir = unique_temp_dir("n2b-bad-vol");
+            let mut f = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
+            f.root_identity_probe = probe_different_volume;
+            f
+        };
+        let remote = {
+            let dir = unique_temp_dir("n2b-bad-remote");
+            let mut f = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
+            f.temp_identity = probe_remote(&PathBuf::from("Z:\\"));
+            f
+        };
+        for facts in [missing, different_volume, remote] {
+            let decision = decision_from_outcome(&preflight(&facts));
+            assert!(
+                !matches!(decision, ValidatedStartup::Acceptance { .. }),
+                "an invalid preflight must not establish acceptance: {decision:?}"
+            );
+            assert_eq!(startup_mode_for(&decision), StartupMode::NormalStartup);
+        }
+    }
+
+    #[test]
+    fn authoritative_decision_is_set_once_and_immutable() {
+        // First record wins. A later, different record cannot change it, so a
+        // stale/incomplete later input can never activate acceptance.
+        let first = record_authoritative_startup(&PreflightOutcome::NormalStartup);
+        assert_eq!(first, &ValidatedStartup::Normal);
+        let dir = unique_temp_dir("n2b-setonce");
+        let valid = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
+        let later = record_authoritative_startup(&preflight(&valid));
+        assert_eq!(
+            later,
+            &ValidatedStartup::Normal,
+            "the first recorded decision must be immutable for the process lifetime"
+        );
+        assert_eq!(authoritative_startup(), &ValidatedStartup::Normal);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn native_startup_mode_reads_the_stored_decision_not_the_marker() {
+        let src = include_str!("acceptance.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        // Extract the body of the mode-selection function and prove it no longer
+        // consults the marker or the feature flag.
+        let start = prod
+            .find("pub fn native_startup_mode")
+            .expect("native_startup_mode must exist");
+        let rest = &prod[start..];
+        let end = rest[1..].find("\npub fn ").map(|i| i + 1).unwrap_or(rest.len());
+        let body = &rest[..end];
+        assert!(
+            body.contains("authoritative_startup()"),
+            "native_startup_mode must read the authoritative stored decision"
+        );
+        assert!(
+            !body.contains("std::env::var") && !body.contains("cfg!(feature"),
+            "native_startup_mode must not re-derive from the marker or the feature flag"
+        );
+    }
+
+    // -- 25. N2B: Windows volume identity ------------------------------------
+
+    #[test]
+    fn volume_identity_same_fixed_volume_is_accepted() {
+        let id = volume_identity_safety_outcome(&probe_both_fixed_value(), &probe_both_fixed_value())
+            .expect("the same fixed local volume must be accepted");
+        assert_eq!(id.classification, VolumeClassification::Fixed);
+    }
+
+    #[test]
+    fn volume_identity_mismatch_is_refused() {
+        let err = volume_identity_safety_outcome(&probe_both_fixed_value(), &probe_different_volume(&PathBuf::from("D:\\")))
+            .expect_err("a different volume GUID must be refused");
+        assert!(
+            err.to_lowercase().contains("same volume"),
+            "reason: {err}"
+        );
+    }
+
+    #[test]
+    fn volume_identity_mount_point_change_is_refused() {
+        let err = volume_identity_safety_outcome(
+            &probe_both_fixed_value(),
+            &probe_different_mount_same_guid(&PathBuf::from("C:\\mnt\\")),
+        )
+        .expect_err("a different mount point must be refused");
+        assert!(err.to_lowercase().contains("mount point"), "reason: {err}");
+    }
+
+    #[test]
+    fn volume_identity_api_failure_is_refused_not_defaulted_to_allow() {
+        let err = volume_identity_safety_outcome(&probe_both_fixed_value(), &probe_api_failure(&PathBuf::from("C:\\")))
+            .expect_err("a failed identity probe must be refused");
+        assert!(err.to_lowercase().contains("could not be established"), "reason: {err}");
+        let err2 = volume_identity_safety_outcome(&probe_api_failure(&PathBuf::from("C:\\")), &probe_both_fixed_value())
+            .expect_err("a failed TEMP identity probe must be refused");
+        assert!(err2.to_lowercase().contains("could not be established"), "reason: {err2}");
+    }
+
+    #[test]
+    fn volume_identity_remote_root_is_refused() {
+        let err = volume_identity_safety_outcome(&probe_both_fixed_value(), &probe_remote(&PathBuf::from("Z:\\")))
+            .expect_err("a remote root volume must be refused");
+        assert!(err.to_lowercase().contains("fixed local volume"), "reason: {err}");
+    }
+
+    #[test]
+    fn preflight_refuses_a_different_root_volume_identity() {
+        let dir = unique_temp_dir("n2b-diff-vol");
+        let mut facts = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
+        // Classification gate passes; the identity gate must refuse.
+        facts.root_identity_probe = probe_different_volume;
+        assert_invalid(&facts, "same volume");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn root_identity_continuity_is_enforced() {
+        let expected = fixed_identity();
+        assert!(root_identity_continues(&expected, &probe_both_fixed_value()).is_ok());
+        let changed = probe_different_volume(&PathBuf::from("D:\\"));
+        assert!(
+            root_identity_continues(&expected, &changed)
+                .expect_err("a changed volume must be refused")
+                .to_lowercase()
+                .contains("changed"),
+        );
+        let failed = probe_api_failure(&PathBuf::from("C:\\"));
+        assert!(root_identity_continues(&expected, &failed).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn real_windows_api_probes_temp_volume_identity() {
+        let temp = canonical_temp();
+        match probe_volume_identity(&temp) {
+            VolumeProbe::Probed(id) => {
+                assert_eq!(id.classification, VolumeClassification::Fixed);
+                assert!(
+                    id.volume_guid.as_os_str().to_string_lossy().starts_with("\\\\?\\Volume"),
+                    "the volume GUID path must be the \\\\?\\Volume form, got {:?}",
+                    id.volume_guid
+                );
+                assert!(!id.mount_point.as_os_str().is_empty());
+                // The real desktop TEMP satisfies the identity decision against
+                // itself (the same volume).
+                assert!(
+                    volume_identity_safety_outcome(
+                        &VolumeProbe::Probed(id.clone()),
+                        &VolumeProbe::Probed(id)
+                    )
+                    .is_ok()
+                );
+            }
+            VolumeProbe::Failed(e) => panic!("the real Windows API must probe the TEMP volume: {e}"),
+        }
+    }
+
+    // -- 26. N2B: read-only status command -----------------------------------
+
+    #[test]
+    fn acceptance_mode_status_reads_the_trusted_decision() {
+        let acc = ValidatedStartup::Acceptance {
+            root: PathBuf::from("C:\\Temp\\gn"),
+            identity: fixed_identity(),
+        };
+        let s = acceptance_mode_status_pure(&acc);
+        assert_eq!(s.active, true);
+        assert_eq!(s.mode, "acceptance");
+        let n = acceptance_mode_status_pure(&ValidatedStartup::Normal);
+        assert_eq!((n.active, n.mode.as_str()), (false, "normal"));
+        // A refusal is never reported as acceptance.
+        let r = acceptance_mode_status_pure(&ValidatedStartup::Refused {
+            reason: "x".to_string(),
+        });
+        assert_eq!((r.active, r.mode.as_str()), (false, "normal"));
+
+        // Source: the command reads the authoritative decision, not the env.
+        let src = include_str!("acceptance.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        let start = prod
+            .find("pub fn acceptance_mode_status()")
+            .expect("the command must exist");
+        let rest = &prod[start..];
+        let end = rest[1..].find("\n}").map(|i| i + 2).unwrap_or(rest.len());
+        let body = &rest[..end];
+        assert!(body.contains("authoritative_startup()"));
+        assert!(!body.contains("std::env::var"));
+    }
+
+    #[test]
+    fn normal_production_status_is_inactive() {
+        // The guard has not run in the unit-test process, so the store holds the
+        // safe Normal default and the status is inactive.
+        let s = acceptance_mode_status();
+        assert!(!s.active);
+        assert_eq!(s.mode, "normal");
+    }
+
+    #[test]
+    fn status_command_takes_no_argument_and_cannot_set_mode() {
+        let src = include_str!("acceptance.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        assert!(
+            prod.contains("pub fn acceptance_mode_status() -> AcceptanceModeStatus"),
+            "the status command must take NO argument"
+        );
+        // No setter/mutator may exist for the authoritative decision other than
+        // the single set-once recorder.
+        assert!(
+            !prod.contains("fn set_acceptance_mode") && !prod.contains("fn activate_acceptance"),
+            "there must be no mode-setting entry point"
+        );
+    }
+
+    #[test]
+    fn n1_incomplete_is_still_enforced_for_a_validated_decision() {
+        let dir = unique_temp_dir("n2b-n1");
+        let facts = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
+        let decision = decision_from_outcome(&preflight(&facts));
+        assert!(matches!(decision, ValidatedStartup::Acceptance { .. }));
+        match startup_action_for(&decision) {
+            StartupAction::Exit { code, reason } => {
+                assert!(reason.contains(N1_INCOMPLETE), "reason: {reason}");
+                assert_eq!(code, REFUSE_EXIT_CODE);
+            }
+            other => panic!("N1_INCOMPLETE must still refuse acceptance, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn current_startup_policy_is_normal_without_a_recorded_decision() {
+        let p = current_startup_policy();
+        assert_eq!(p, rust_startup_policy(StartupMode::NormalStartup));
+    }
+
+    #[test]
+    fn release_exclusion_remains_effective_for_n2b() {
+        // The secondary compile_error! guard must survive N2B unchanged.
+        let src = include_str!("acceptance.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        assert!(prod.contains("compile_error!"));
+        assert!(prod.contains("not(debug_assertions)"));
+        let build = include_str!("../build.rs");
+        assert!(build.contains("CARGO_FEATURE_ACCEPTANCE"));
+    }
+
+    // -- 27. N2B: WebView2 profile isolation CONFIGURATION -------------------
+    // This is a deterministic CONFIG check (source + tauri.conf.json), NOT a
+    // runtime observation of the WebView2 profile identity. N2B does not launch
+    // the app, so real profile identity is established at N3. What is proven here
+    // is that the isolated-root env-var mechanism is applied before the webview
+    // is created and that no Tauri window config overrides it.
+
+    #[test]
+    fn webview2_profile_isolated_before_builder_and_not_overridden_by_config() {
+        let main_src = include_str!("main.rs");
+        let env_idx = main_src
+            .find("WEBVIEW2_USER_DATA_FOLDER")
+            .expect("main.rs must set the WebView2 profile env var when isolated");
+        let builder_idx = main_src
+            .find("tauri::Builder::default()")
+            .expect("main.rs must build the Tauri app");
+        assert!(
+            env_idx < builder_idx,
+            "the WebView2 profile must be set before the Tauri builder creates the webview"
+        );
+        let conf = include_str!("../tauri.conf.json");
+        assert!(
+            !conf.contains("dataDirectory"),
+            "tauri.conf.json must not set a window dataDirectory — it would override \
+             WEBVIEW2_USER_DATA_FOLDER and defeat root isolation"
+        );
     }
 
     #[test]

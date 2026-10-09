@@ -47,6 +47,7 @@ import { TouchBackend } from 'react-dnd-touch-backend';
 import { ReminderManager } from './components/ReminderManager';
 import { JobTracker } from './components/JobTracker';
 import { CommandPalette } from './components/CommandPalette';
+import { useAcceptanceMode, bootEffectsAllowed } from './lib/acceptanceMode';
 import { initRendererToolBridge, shutdownRendererToolBridge } from './lib/rendererToolBridge';
 import { installArtifactStructureTelemetry } from './lib/artifacts/compatTelemetry';
 import { installArtifactEditDiagnostics } from './lib/artifacts/editDiagnostic';
@@ -85,8 +86,18 @@ function NavigationListener({ children }: { children: React.ReactNode }) {
 function App() {
   const confirmationDialog = useConfirmationDialog();
 
+  // Checkpoint 2b-3B0-N2B — the bootstrap barrier. The native acceptance
+  // decision is resolved BEFORE any effectful initialization, and every gated
+  // effect below waits for `effectsAllowed` (a confirmed NORMAL startup). While
+  // the status is unresolved, failed, or acceptance, NO model warm-up, AI
+  // monitor, autopilot, autonomous loop, watcher, notification, playbook or
+  // background timer starts.
+  const acceptanceMode = useAcceptanceMode();
+  const effectsAllowed = bootEffectsAllowed(acceptanceMode);
+
   // Expose seeder to console in dev mode only
   useEffect(() => {
+    if (!effectsAllowed) return;
     if (import.meta.env.DEV) {
       import('./lib/sampleDataSeeder').then(({ seedSampleData }) => {
         (window as any).seedGunnarsNotebook = seedSampleData;
@@ -95,10 +106,12 @@ function App() {
         delete (window as any).seedGunnarsNotebook;
       };
     }
-  }, []);
+  }, [effectsAllowed]);
 
   // Warm the local model + start renderer-side infrastructure on mount
   useEffect(() => {
+    if (!effectsAllowed) return;
+
     ollamaService.warmupEssentialModel().catch(() => {});
 
     // Telegram and any other Rust-side surface execute their tool calls through
@@ -156,10 +169,11 @@ function App() {
       shutdownPresenceTracking();
       aiMonitor.stop();
     };
-  }, []);
+  }, [effectsAllowed]);
 
   // Startup RFI deadline notification — one-time check 3s after mount
   useEffect(() => {
+    if (!effectsAllowed) return;
     if (!('Notification' in window) || Notification.permission === 'denied') return;
     const timer = setTimeout(async () => {
       try {
@@ -196,10 +210,11 @@ function App() {
       }
     }, 3000);
     return () => clearTimeout(timer);
-  }, []);
+  }, [effectsAllowed]);
 
   // Start Autopilot — proactive alerts for overdue tasks, stalled projects, daily briefs
   useEffect(() => {
+    if (!effectsAllowed) return;
     const autopilotTimer = setTimeout(() => {
       import('./lib/autopilotService').then(({ autopilotService }) => {
         autopilotService.start();
@@ -212,10 +227,11 @@ function App() {
         autopilotService.stop();
       });
     };
-  }, []);
+  }, [effectsAllowed]);
 
   // Start AUTONOMOUS AGENT (Atlas Mode) — 10s after mount
   useEffect(() => {
+    if (!effectsAllowed) return;
     const agentTimer = setTimeout(() => {
       import('./lib/autonomousAgent').then(({ initializeAutonomousAgent }) => {
         initializeAutonomousAgent();
@@ -229,13 +245,14 @@ function App() {
         autonomousAgent.stop();
       });
     };
-  }, []);
+  }, [effectsAllowed]);
 
   // Start Playbook Engine (automation workflows) — 12s after mount
   // Registers all built-in playbooks (rfiWorkflow, overdueChase, submittalChase,
   // weeklyDigest, projectHealthCheck, meetingMinutes, newDocumentScaffold),
   // starts the cron scheduler, and subscribes to eventBus triggers.
   useEffect(() => {
+    if (!effectsAllowed) return;
     const playbookTimer = setTimeout(() => {
       import('./lib/playbooks').then(({ initializePlaybookEngine }) => {
         initializePlaybookEngine().catch((err) => {
@@ -248,13 +265,14 @@ function App() {
     return () => {
       clearTimeout(playbookTimer);
     };
-  }, []);
+  }, [effectsAllowed]);
 
   // Bridge: Tauri backend → browser CustomEvent
   // api_server.rs emits 'gunnars:data-changed' via app.emit() when external tools
   // (the local API, relay scripts) create records. Re-dispatch as a browser CustomEvent
   // so TransmittalRegister, EmailRegister, and other pages reload automatically.
   useEffect(() => {
+    if (!effectsAllowed) return;
     let unlisten: (() => void) | null = null;
     import('./lib/tauriAdapter').then(({ tauriAdapter }) => {
       tauriAdapter.listen<{ type: string; action: string }>('gunnars:data-changed', (e) => {
@@ -262,14 +280,18 @@ function App() {
       }).then((fn) => { unlisten = fn; });
     });
     return () => { unlisten?.(); };
-  }, []);
+  }, [effectsAllowed]);
 
+  // ReminderManager and JobTracker are background managers with their own timers;
+  // they must not mount (and therefore must not start) until a NORMAL startup is
+  // confirmed. They are absent — not merely hidden — while the status is
+  // unresolved, failed or acceptance.
   return (
     <ErrorBoundary>
       <DndProvider backend={TouchBackend} options={{ enableMouseEvents: true }}>
         <ThemeProvider>
-          <ReminderManager />
-          <JobTracker />
+          {effectsAllowed && <ReminderManager />}
+          {effectsAllowed && <JobTracker />}
           <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
             <NavigationListener>
               <CommandPalette />

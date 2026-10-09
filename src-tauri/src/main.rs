@@ -225,15 +225,14 @@ fn main() {
             // Initialize encryption module for API key protection
             init_encryption();
 
-            // Checkpoint 2b-3B0-N2A — Rust startup-suppression policy. Derived
-            // from the SAME feature/marker decision as the pre-start guard, never
-            // from a caller-supplied boolean. During N2A the pre-start guard has
-            // already exited before `.setup()` can run, so this is `NormalStartup`
-            // here; the policy gates every effectful startup call site NOW so the
-            // suppression is already correct when N2B lifts the N1_INCOMPLETE
+            // Checkpoint 2b-3B0-N2B — the Rust startup-suppression policy is read
+            // from the ONE authoritative validated startup decision recorded by
+            // the pre-start guard, never re-derived from the marker here. During
+            // N2B the pre-start guard has already exited before `.setup()` can
+            // run, so this is the Normal policy; the gate is in place so the
+            // suppression is already correct when N3 lifts the N1_INCOMPLETE
             // refusal.
-            let startup_policy =
-                acceptance::rust_startup_policy(acceptance::native_startup_mode());
+            let startup_policy = acceptance::current_startup_policy();
             
             // Start health monitoring for Ollama and database
             if startup_policy.start_health_monitor {
@@ -827,6 +826,10 @@ fn main() {
             get_log_content,
             // v3.79.20 — a supported, clean quit control.
             quit_application,
+            // Checkpoint 2b-3B0-N2B — read-only native acceptance status. Takes
+            // no argument; reads only the authoritative validated startup
+            // decision. In normal production builds it reports inactive.
+            acceptance::acceptance_mode_status,
             // AI Operations Log commands (Phase 1)
             commands::ai_op_log_append,
             commands::ai_op_log_list,
@@ -889,9 +892,9 @@ fn main() {
 
                 if *focused {
                     // Window regained focus - check model health after potential sleep/wake.
-                    // N2A: suppressed under the acceptance startup policy so a focus
-                    // event can never warm a model or issue an inference request.
-                    let policy = acceptance::rust_startup_policy(acceptance::native_startup_mode());
+                    // N2B: read the ONE authoritative startup policy, so the focus
+                    // handler cannot disagree with `.setup()` about the decision.
+                    let policy = acceptance::current_startup_policy();
                     if policy.start_model_warmup_on_focus {
                         log_msg("[Tauri] Window focused - checking model health after potential sleep/wake");
                         let _app_handle = window.app_handle().clone();
