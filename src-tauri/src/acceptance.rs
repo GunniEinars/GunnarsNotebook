@@ -15,10 +15,12 @@
 //!     directory strictly inside the system TEMP root);
 //!   * a fail-closed pre-start guard.
 //!
-//! The Rust subsystem suppression, the renderer suppression, the
+//! Checkpoint N2A adds the Windows fixed-local-volume verification and the pure
+//! Rust startup-suppression policy. The renderer suppression, the
 //! `acceptance_mode_status` IPC command, the synthetic ResultPanel fixture, the
-//! acceptance launch script and native GUI execution are deliberately NOT
-//! implemented here — they are N2/N3.
+//! acceptance launch script and native GUI execution remain NOT implemented —
+//! they are N2B/N3. Acceptance startup is STILL refused by the `N1_INCOMPLETE`
+//! pre-start guard; N2A does not permit the acceptance application to run.
 //!
 //! # The invariant this module enforces
 //!
@@ -120,6 +122,38 @@ pub enum RootValidation {
     Invalid(String),
 }
 
+/// The Windows drive-type classification of the VOLUME CONTAINING a path
+/// (Checkpoint 2b-3B0-N2A).
+///
+/// Mirrors the `GetDriveTypeW` return values plus one explicit API-failure
+/// state. It is deliberately a data enum so the acceptance decision is a pure
+/// function of injected classifications and can be unit-tested without a real
+/// volume; production fills it from the actual Windows API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VolumeClassification {
+    /// `DRIVE_FIXED` — a fixed local volume. The ONLY accepted type.
+    Fixed,
+    /// `DRIVE_REMOTE` — a network share or a mapped network drive. Refused.
+    Remote,
+    /// `DRIVE_REMOVABLE` — floppy, USB stick, SD card. Refused.
+    Removable,
+    /// `DRIVE_CDROM` — optical media. Refused.
+    Cdrom,
+    /// `DRIVE_RAMDISK` — a RAM disk. Refused.
+    Ramdisk,
+    /// `DRIVE_UNKNOWN` — the type could not be determined. Refused.
+    Unknown,
+    /// `DRIVE_NO_ROOT_DIR` — the root path is invalid. Refused.
+    NoRootDir,
+    /// The classification call failed, or the type was unrecognised. Refused.
+    ApiFailure(String),
+}
+
+/// Classifies the containing volume of a path. A plain function pointer so it
+/// can live in an owned, `Clone` facts struct AND be swapped for a deterministic
+/// classifier in tests. Production injects [`classify_volume_of`].
+pub type VolumeClassifier = fn(&Path) -> VolumeClassification;
+
 /// Inputs to the pure preflight. Gathered once from the process environment and
 /// the filesystem; injected here so the evaluation itself is deterministic and
 /// unit-testable without mutating the process environment.
@@ -141,6 +175,14 @@ pub struct PreflightFacts {
     /// Set when TEMP or the production roots could not be identified. Any
     /// failure here refuses acceptance startup (fail closed).
     pub env_error: Option<String>,
+    /// Classified volume type of the canonical TEMP root. Injected so the pure
+    /// evaluation is deterministic and unit-testable; production fills it from
+    /// the actual Windows API.
+    pub temp_volume: VolumeClassification,
+    /// Classifier for the containing volume of the CANONICAL acceptance root.
+    /// Injected so the pure evaluation is deterministic and unit-testable;
+    /// production injects [`classify_volume_of`].
+    pub root_volume_classifier: VolumeClassifier,
 }
 
 /// Inputs to the pure root validator. All path inputs must be canonical
@@ -219,7 +261,16 @@ pub fn preflight(facts: &PreflightFacts) -> PreflightOutcome {
             };
             match validate_isolated_root(&input) {
                 RootValidation::Valid(root) => {
-                    PreflightOutcome::AcceptancePreflightValid { root }
+                    // N2A: additionally require a proven fixed local volume for
+                    // BOTH the system TEMP root and the canonical acceptance
+                    // root. The root's containing volume is classified from its
+                    // CANONICAL form, so a junction or mounted volume is
+                    // followed to its real volume. Any API failure refuses.
+                    let root_volume = (facts.root_volume_classifier)(&root);
+                    match volume_safety_outcome(&facts.temp_volume, &root_volume) {
+                        Ok(()) => PreflightOutcome::AcceptancePreflightValid { root },
+                        Err(reason) => PreflightOutcome::Refuse { reason },
+                    }
                 }
                 RootValidation::Invalid(reason) => PreflightOutcome::Refuse { reason },
             }
@@ -459,6 +510,232 @@ fn invalid(reason: impl Into<String>) -> RootValidation {
 }
 
 // ---------------------------------------------------------------------------
+// Windows volume-type safety (N2A)
+// ---------------------------------------------------------------------------
+
+/// Reject every volume type except a proven fixed local volume. Fail-closed: an
+/// API failure or an unrecognised type is a refusal, never a permissive default.
+fn check_fixed_local_volume(c: &VolumeClassification) -> Result<(), String> {
+    match c {
+        VolumeClassification::Fixed => Ok(()),
+        VolumeClassification::Remote => Err(
+            "the containing volume is remote (a network share or mapped drive)".to_string(),
+        ),
+        VolumeClassification::Removable => {
+            Err("the containing volume is removable".to_string())
+        }
+        VolumeClassification::Cdrom => {
+            Err("the containing volume is optical (CD-ROM)".to_string())
+        }
+        VolumeClassification::Ramdisk => {
+            Err("the containing volume is a RAM disk".to_string())
+        }
+        VolumeClassification::Unknown => {
+            Err("the containing volume type is unknown".to_string())
+        }
+        VolumeClassification::NoRootDir => {
+            Err("the containing volume has no root directory".to_string())
+        }
+        VolumeClassification::ApiFailure(e) => Err(format!(
+            "the containing volume could not be classified ({e}) — refusing \
+             acceptance startup (fail closed)"
+        )),
+    }
+}
+
+/// Pure volume-safety decision: BOTH the system TEMP root and the canonical
+/// acceptance root must sit on a proven fixed local volume. Injected
+/// classifications keep this deterministic and unit-testable.
+pub fn volume_safety_outcome(
+    temp: &VolumeClassification,
+    root: &VolumeClassification,
+) -> Result<(), String> {
+    check_fixed_local_volume(temp).map_err(|e| {
+        format!("system TEMP root is not on a proven fixed local volume: {e}.")
+    })?;
+    check_fixed_local_volume(root).map_err(|e| {
+        format!("acceptance root is not on a proven fixed local volume: {e}.")
+    })?;
+    Ok(())
+}
+
+/// Classify the containing volume of `path` using the platform API.
+///
+/// On Windows this is `GetVolumePathNameW` (resolve the actual volume mount
+/// point, so a junction or mounted volume is followed to its true volume)
+/// followed by `GetDriveTypeW` (classify that volume). Any failure yields
+/// [`VolumeClassification::ApiFailure`]; there is no fallback-to-allow. Volume
+/// type is never inferred from drive-letter syntax.
+pub fn classify_volume_of(path: &Path) -> VolumeClassification {
+    #[cfg(windows)]
+    {
+        classify_volume_of_windows(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        VolumeClassification::ApiFailure(
+            "volume classification is only implemented on Windows".to_string(),
+        )
+    }
+}
+
+// Raw Win32 declarations. This adds NO Cargo dependency and NO manifest change:
+// kernel32 is present on every Windows target and is already linked by Rust's
+// standard library. Declared here (the approved acceptance module) so the
+// checkpoints stay self-contained. `extern "system"` is the Win64 ABI.
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    /// `GetVolumePathNameW` — the volume mount point containing the given path.
+    fn GetVolumePathNameW(
+        lpszFileName: *const u16,
+        lpszVolumePathName: *mut u16,
+        cchBufferLength: u32,
+    ) -> i32;
+    /// `GetDriveTypeW` — the drive/volume type of a root path.
+    fn GetDriveTypeW(lpRootPathName: *const u16) -> u32;
+}
+
+#[cfg(windows)]
+fn classify_volume_of_windows(path: &Path) -> VolumeClassification {
+    use std::os::windows::ffi::OsStrExt;
+
+    let mut input: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if input.is_empty() {
+        return VolumeClassification::ApiFailure("empty path".to_string());
+    }
+    input.push(0);
+
+    // `cchBufferLength` is in wide characters. 32 KiB wide chars is well above
+    // any MAX_PATH-derived volume mount point.
+    let mut buffer = vec![0u16; 32_768];
+    let rc = unsafe {
+        GetVolumePathNameW(input.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32)
+    };
+    if rc == 0 {
+        let err = std::io::Error::last_os_error();
+        return VolumeClassification::ApiFailure(format!(
+            "GetVolumePathNameW failed for {path:?}: {err}"
+        ));
+    }
+
+    let nul = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+    let mut mount: Vec<u16> = buffer[..nul].to_vec();
+    mount.push(0);
+
+    let drive_type = unsafe { GetDriveTypeW(mount.as_ptr()) };
+    match drive_type {
+        0 => VolumeClassification::Unknown,
+        1 => VolumeClassification::NoRootDir,
+        2 => VolumeClassification::Removable,
+        3 => VolumeClassification::Fixed,
+        4 => VolumeClassification::Remote,
+        5 => VolumeClassification::Cdrom,
+        6 => VolumeClassification::Ramdisk,
+        other => {
+            VolumeClassification::ApiFailure(format!("unrecognised drive type {other}"))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Rust startup subsystem policy (N2A)
+// ---------------------------------------------------------------------------
+
+/// Which startup policy applies to the Rust side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupMode {
+    /// The ordinary application. Every subsystem starts exactly as before.
+    NormalStartup,
+    /// The isolated acceptance runtime. Every Rust startup side effect is
+    /// suppressed. During N2A this mode is UNREACHABLE as a running application
+    /// — the `N1_INCOMPLETE` pre-start guard still refuses startup — so the
+    /// policy is exercised by the tests, not by a live process.
+    AcceptanceIsolatedStartup,
+}
+
+/// A pure, explicit decision for each Rust startup subsystem. `true` means
+/// "start it exactly as the ordinary application does".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RustStartupPolicy {
+    /// Start the app-managed local text server child process. Reachability of
+    /// its host-wide process kill too (see `host_wide_process_kill_reachable`).
+    pub start_local_text_server: bool,
+    /// Run the model warm-up dispatch at startup (install check + warm).
+    pub start_model_warmup_at_startup: bool,
+    /// Run the model health check / warm-up when the window regains focus.
+    pub start_model_warmup_on_focus: bool,
+    /// Start the periodic health monitor.
+    pub start_health_monitor: bool,
+    /// Start the scheduled-backup worker.
+    pub start_scheduled_backups: bool,
+    /// Auto-start the outbound messaging bot.
+    pub start_messaging_bot: bool,
+    /// Start the background ingestion pipeline (OCR, embeddings, vision).
+    pub start_ingest_pipeline: bool,
+    /// Reset orphaned ingest jobs to `queued` (a database mutation).
+    pub reset_orphaned_ingest_jobs: bool,
+    /// Bind the local API listener.
+    pub start_local_api_listener: bool,
+}
+
+/// Derive the startup policy. Normal mode preserves every existing behaviour;
+/// acceptance mode suppresses every listed subsystem.
+pub fn rust_startup_policy(mode: StartupMode) -> RustStartupPolicy {
+    match mode {
+        StartupMode::NormalStartup => RustStartupPolicy {
+            start_local_text_server: true,
+            start_model_warmup_at_startup: true,
+            start_model_warmup_on_focus: true,
+            start_health_monitor: true,
+            start_scheduled_backups: true,
+            start_messaging_bot: true,
+            start_ingest_pipeline: true,
+            reset_orphaned_ingest_jobs: true,
+            start_local_api_listener: true,
+        },
+        StartupMode::AcceptanceIsolatedStartup => RustStartupPolicy {
+            start_local_text_server: false,
+            start_model_warmup_at_startup: false,
+            start_model_warmup_on_focus: false,
+            start_health_monitor: false,
+            start_scheduled_backups: false,
+            start_messaging_bot: false,
+            start_ingest_pipeline: false,
+            reset_orphaned_ingest_jobs: false,
+            start_local_api_listener: false,
+        },
+    }
+}
+
+/// Whether the eventual startup policy could reach a HOST-WIDE process kill.
+///
+/// The only host-wide termination in the Rust surface is the unconditional
+/// `taskkill /F /IM` performed inside the local text server's start path, so
+/// reachability is exactly `start_local_text_server`. Suppressing that
+/// subsystem removes the host-wide kill from the acceptance path entirely.
+pub fn host_wide_process_kill_reachable(policy: &RustStartupPolicy) -> bool {
+    policy.start_local_text_server
+}
+
+/// The startup mode for the Rust subsystem policy, derived from the SAME
+/// feature/marker decision as the pre-start guard — never from a caller-supplied
+/// boolean. Returns `AcceptanceIsolatedStartup` only when the acceptance feature
+/// is enabled AND the marker is exactly `1`; that configuration is refused by
+/// the pre-start guard during N2A, so this never selects acceptance suppression
+/// for an ordinary launch.
+pub fn native_startup_mode() -> StartupMode {
+    match decide_mode(
+        cfg!(feature = "acceptance"),
+        std::env::var(ENV_ACCEPTANCE_MODE).ok().as_deref(),
+    ) {
+        ModeDecision::ValidateRoot => StartupMode::AcceptanceIsolatedStartup,
+        _ => StartupMode::NormalStartup,
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Process-environment gathering + startup enforcement
 // ---------------------------------------------------------------------------
 
@@ -483,6 +760,15 @@ impl PreflightFacts {
             (None, Vec::new(), None)
         };
 
+        // Classify the TEMP volume only when the acceptance path is active, so
+        // the ordinary startup path performs no Windows API call at all.
+        let temp_volume = match &temp_root {
+            Some(t) => classify_volume_of(t),
+            None => VolumeClassification::ApiFailure(
+                "system TEMP root was not resolved".to_string(),
+            ),
+        };
+
         PreflightFacts {
             feature_enabled,
             marker,
@@ -491,6 +777,8 @@ impl PreflightFacts {
             temp_root,
             production_roots,
             env_error,
+            temp_volume,
+            root_volume_classifier: classify_volume_of,
         }
     }
 }
@@ -619,7 +907,38 @@ mod tests {
             temp_root: Some(temp),
             production_roots: prod,
             env_error: None,
+            // Deterministic injected classifications; individual tests override.
+            temp_volume: VolumeClassification::Fixed,
+            root_volume_classifier: classify_fixed,
         }
+    }
+
+    // Injected volume classifiers for the pure tests. Each ignores its path so a
+    // test can assert one decision in isolation; the real Windows API classifier
+    // is exercised by the integration tests below.
+    fn classify_fixed(_: &Path) -> VolumeClassification {
+        VolumeClassification::Fixed
+    }
+    fn classify_remote(_: &Path) -> VolumeClassification {
+        VolumeClassification::Remote
+    }
+    fn classify_removable(_: &Path) -> VolumeClassification {
+        VolumeClassification::Removable
+    }
+    fn classify_cdrom(_: &Path) -> VolumeClassification {
+        VolumeClassification::Cdrom
+    }
+    fn classify_ramdisk(_: &Path) -> VolumeClassification {
+        VolumeClassification::Ramdisk
+    }
+    fn classify_unknown(_: &Path) -> VolumeClassification {
+        VolumeClassification::Unknown
+    }
+    fn classify_no_root_dir(_: &Path) -> VolumeClassification {
+        VolumeClassification::NoRootDir
+    }
+    fn classify_api_failure(_: &Path) -> VolumeClassification {
+        VolumeClassification::ApiFailure("simulated API failure".to_string())
     }
 
     fn assert_invalid(facts: &PreflightFacts, needle: &str) {
@@ -931,6 +1250,8 @@ mod tests {
             temp_root: None,
             production_roots: vec![],
             env_error: None,
+            temp_volume: VolumeClassification::Fixed,
+            root_volume_classifier: classify_fixed,
         };
         assert_eq!(preflight(&facts), PreflightOutcome::NormalStartup);
         assert_eq!(startup_action(&PreflightOutcome::NormalStartup), StartupAction::Proceed);
@@ -946,6 +1267,8 @@ mod tests {
             temp_root: None,
             production_roots: vec![],
             env_error: None,
+            temp_volume: VolumeClassification::Fixed,
+            root_volume_classifier: classify_fixed,
         };
         match startup_action(&preflight(&facts)) {
             StartupAction::Exit { .. } => {}
@@ -1051,8 +1374,314 @@ mod tests {
         }
     }
 
-    // -- Drift guards -------------------------------------------------------
+    // -- 21. Windows volume-type safety (N2A) ------------------------------
 
+    #[test]
+    fn volume_fixed_local_is_accepted_for_both_temp_and_root() {
+        assert!(
+            volume_safety_outcome(&VolumeClassification::Fixed, &VolumeClassification::Fixed)
+                .is_ok(),
+            "a fixed local volume must be accepted for TEMP and the acceptance root"
+        );
+    }
+
+    #[test]
+    fn volume_remote_is_refused_on_root_and_on_temp() {
+        let root_err =
+            volume_safety_outcome(&VolumeClassification::Fixed, &VolumeClassification::Remote)
+                .expect_err("a remote acceptance-root volume must be refused");
+        assert!(
+            root_err.to_lowercase().contains("remote"),
+            "reason: {root_err}"
+        );
+        let temp_err =
+            volume_safety_outcome(&VolumeClassification::Remote, &VolumeClassification::Fixed)
+                .expect_err("a remote TEMP volume must be refused");
+        assert!(
+            temp_err.to_lowercase().contains("temp"),
+            "reason: {temp_err}"
+        );
+    }
+
+    #[test]
+    fn volume_removable_cdrom_ramdisk_unknown_and_no_root_are_refused() {
+        for (cls, needle) in [
+            (VolumeClassification::Removable, "removable"),
+            (VolumeClassification::Cdrom, "optical"),
+            (VolumeClassification::Ramdisk, "RAM disk"),
+            (VolumeClassification::Unknown, "unknown"),
+            (VolumeClassification::NoRootDir, "no root directory"),
+        ] {
+            let err = volume_safety_outcome(&VolumeClassification::Fixed, &cls)
+                .expect_err("non-fixed volume must be refused");
+            assert!(
+                err.to_lowercase().contains(&needle.to_lowercase()),
+                "refusal for {cls:?} should mention {needle:?}, got {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn volume_api_failure_is_refused_not_defaulted_to_allow() {
+        let temp_err = volume_safety_outcome(
+            &VolumeClassification::ApiFailure("boom".to_string()),
+            &VolumeClassification::Fixed,
+        )
+        .expect_err("an API failure on TEMP must be refused");
+        assert!(
+            temp_err.to_lowercase().contains("could not be classified"),
+            "reason: {temp_err}"
+        );
+        let root_err = volume_safety_outcome(
+            &VolumeClassification::Fixed,
+            &VolumeClassification::ApiFailure("boom".to_string()),
+        )
+        .expect_err("an API failure on the root must be refused");
+        assert!(
+            root_err.to_lowercase().contains("could not be classified"),
+            "reason: {root_err}"
+        );
+    }
+
+    #[test]
+    fn preflight_accepts_root_on_fixed_volume() {
+        let dir = unique_temp_dir("vol-fixed");
+        let facts = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
+        assert!(
+            matches!(preflight(&facts), PreflightOutcome::AcceptancePreflightValid { .. }),
+            "a fixed-volume root must pass the volume gate"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preflight_refuses_remote_root_volume() {
+        let dir = unique_temp_dir("vol-remote");
+        let mut facts = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
+        facts.root_volume_classifier = classify_remote;
+        assert_invalid(&facts, "remote");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preflight_refuses_api_failure_root_volume() {
+        let dir = unique_temp_dir("vol-api");
+        let mut facts = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
+        facts.root_volume_classifier = classify_api_failure;
+        assert_invalid(&facts, "could not be classified");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preflight_refuses_remote_temp_volume() {
+        let dir = unique_temp_dir("vol-temp-remote");
+        let mut facts = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
+        facts.temp_volume = VolumeClassification::Remote;
+        assert_invalid(&facts, "TEMP root is not on a proven fixed local volume");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preflight_refuses_non_fixed_root_volumes_by_injected_classification() {
+        for clserc in [
+            classify_removable as VolumeClassifier,
+            classify_cdrom,
+            classify_ramdisk,
+            classify_unknown,
+            classify_no_root_dir,
+        ] {
+            let dir = unique_temp_dir("vol-nonfixed");
+            let mut facts = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
+            facts.root_volume_classifier = clserc;
+            assert_invalid(&facts, "proven fixed local volume");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    // -- 22. Real Windows API evidence (integration) -----------------------
+
+    #[cfg(windows)]
+    #[test]
+    fn real_windows_api_classifies_system_temp_volume() {
+        // Integration evidence: the REAL GetVolumePathNameW + GetDriveTypeW run
+        // against the canonical system TEMP. On the supported dev machine this is
+        // a fixed local volume. A non-fixed result is reported truthfully rather
+        // than masked.
+        let temp = canonical_temp();
+        let cls = classify_volume_of(&temp);
+        assert!(
+            !matches!(cls, VolumeClassification::ApiFailure(_)),
+            "the real Windows API must classify the system TEMP without failing; got {cls:?}"
+        );
+        assert_eq!(
+            cls,
+            VolumeClassification::Fixed,
+            "system TEMP must be a fixed local volume on this machine; got {cls:?}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn real_windows_api_empty_path_fails_closed() {
+        // A path the API cannot resolve must become ApiFailure, never a permissive
+        // default.
+        match classify_volume_of(Path::new("")) {
+            VolumeClassification::ApiFailure(_) => {}
+            other => panic!("an empty path must classify as ApiFailure, got {other:?}"),
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn real_windows_api_fixed_temp_satisfies_the_pure_decision() {
+        let temp = canonical_temp();
+        let cls = classify_volume_of(&temp);
+        assert!(
+            volume_safety_outcome(&cls, &cls).is_ok(),
+            "the real TEMP classification {cls:?} must satisfy the fixed-local decision"
+        );
+    }
+
+    // -- 23. Rust startup suppression policy (N2A) -------------------------
+
+    #[test]
+    fn normal_startup_policy_starts_every_subsystem() {
+        let p = rust_startup_policy(StartupMode::NormalStartup);
+        assert!(p.start_local_text_server);
+        assert!(p.start_model_warmup_at_startup);
+        assert!(p.start_model_warmup_on_focus);
+        assert!(p.start_health_monitor);
+        assert!(p.start_scheduled_backups);
+        assert!(p.start_messaging_bot);
+        assert!(p.start_ingest_pipeline);
+        assert!(p.reset_orphaned_ingest_jobs);
+        assert!(p.start_local_api_listener);
+        assert!(host_wide_process_kill_reachable(&p));
+    }
+
+    #[test]
+    fn acceptance_startup_policy_suppresses_every_subsystem() {
+        let p = rust_startup_policy(StartupMode::AcceptanceIsolatedStartup);
+        assert!(!p.start_local_text_server, "local text server must be suppressed");
+        assert!(!p.start_model_warmup_at_startup, "startup warm-up must be suppressed");
+        assert!(!p.start_model_warmup_on_focus, "focus warm-up must be suppressed");
+        assert!(!p.start_health_monitor, "health monitor must be suppressed");
+        assert!(!p.start_scheduled_backups, "scheduled backups must be suppressed");
+        assert!(!p.start_messaging_bot, "messaging bot must be suppressed");
+        assert!(!p.start_ingest_pipeline, "ingest pipeline must be suppressed");
+        assert!(!p.reset_orphaned_ingest_jobs, "orphan ingest reset must be suppressed");
+        assert!(!p.start_local_api_listener, "local API listener must be suppressed");
+    }
+
+    #[test]
+    fn acceptance_policy_removes_host_wide_process_kill_reachability() {
+        let p = rust_startup_policy(StartupMode::AcceptanceIsolatedStartup);
+        assert!(
+            !host_wide_process_kill_reachable(&p),
+            "the host-wide process kill must be unreachable in acceptance mode"
+        );
+    }
+
+    #[test]
+    fn normal_and_acceptance_policies_are_distinct() {
+        assert_ne!(
+            rust_startup_policy(StartupMode::NormalStartup),
+            rust_startup_policy(StartupMode::AcceptanceIsolatedStartup)
+        );
+    }
+
+    #[test]
+    fn acceptance_mode_never_reaches_normal_application_startup() {
+        // Even with a valid root on a fixed volume, startup_action must NEVER be
+        // Proceed during N2A.
+        let dir = unique_temp_dir("n2a-nostart");
+        let facts = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
+        let action = startup_action(&preflight(&facts));
+        assert_ne!(action, StartupAction::Proceed, "acceptance must never proceed during N2A");
+        match action {
+            StartupAction::Exit { reason, .. } => assert!(reason.contains(N1_INCOMPLETE)),
+            other => panic!("expected N1_INCOMPLETE exit, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn native_startup_mode_is_normal_in_this_build() {
+        // The default build has the feature off; the policy must be Normal and
+        // therefore must not alter ordinary startup.
+        #[cfg(not(feature = "acceptance"))]
+        assert_eq!(native_startup_mode(), StartupMode::NormalStartup);
+        // In an acceptance-feature test build with no marker set, the decision is
+        // still Normal (ValidateRoot requires the exact marker).
+        #[cfg(feature = "acceptance")]
+        {
+            if std::env::var(ENV_ACCEPTANCE_MODE).as_deref() != Ok(ACCEPTANCE_MARKER_VALUE) {
+                assert_eq!(native_startup_mode(), StartupMode::NormalStartup);
+            }
+        }
+    }
+
+    #[test]
+    fn main_rs_gates_every_startup_site_by_the_policy() {
+        let main_src = include_str!("main.rs");
+        assert!(
+            main_src.contains("rust_startup_policy"),
+            "main.rs must derive the Rust startup policy from the acceptance mode"
+        );
+        for field in [
+            "start_local_text_server",
+            "start_model_warmup_at_startup",
+            "start_model_warmup_on_focus",
+            "start_health_monitor",
+            "start_scheduled_backups",
+            "start_messaging_bot",
+            "start_ingest_pipeline",
+            "reset_orphaned_ingest_jobs",
+            "start_local_api_listener",
+        ] {
+            assert!(
+                main_src.contains(field),
+                "main.rs must gate a startup call site with the policy field `{field}`"
+            );
+        }
+    }
+
+    #[test]
+    fn acceptance_policy_neither_enables_test_provider_nor_changes_authority() {
+        let src = include_str!("acceptance.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        // The test-provider override is a SEPARATE, isolated mechanism; the
+        // acceptance policy must not touch it.
+        assert!(
+            !prod.contains("GUNNARS_TEST_PROVIDER"),
+            "acceptance must not enable or reference the test-provider override"
+        );
+        // Mutation authority is renderer-owned; the acceptance module must not
+        // reference it.
+        for forbidden in ["checkWriteAuthority", "writeEnvelope", "writePredicate"] {
+            assert!(
+                !prod.contains(forbidden),
+                "acceptance must not touch mutation authority ({forbidden})"
+            );
+        }
+    }
+
+    #[test]
+    fn acceptance_policy_production_code_names_no_effectful_subsystem_strings() {
+        // Complements `evaluation_references_no_credentials_or_subsystems`: the
+        // new policy uses neutral field names, so the acceptance production
+        // module still contains no lower-case effectful subsystem identifiers.
+        let src = include_str!("acceptance.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        for forbidden in ["ollama", "telegram", "llama_server", "ingest_worker"] {
+            assert!(
+                !prod.contains(forbidden),
+                "acceptance production code must not name {forbidden:?}"
+            );
+        }
+    }
+
+    // -- Drift guards -------------------------------------------------------
     #[test]
     fn production_identifiers_match_config_and_main() {
         let conf = include_str!("../tauri.conf.json");

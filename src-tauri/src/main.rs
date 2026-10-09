@@ -224,9 +224,21 @@ fn main() {
         .setup(|app| {
             // Initialize encryption module for API key protection
             init_encryption();
+
+            // Checkpoint 2b-3B0-N2A — Rust startup-suppression policy. Derived
+            // from the SAME feature/marker decision as the pre-start guard, never
+            // from a caller-supplied boolean. During N2A the pre-start guard has
+            // already exited before `.setup()` can run, so this is `NormalStartup`
+            // here; the policy gates every effectful startup call site NOW so the
+            // suppression is already correct when N2B lifts the N1_INCOMPLETE
+            // refusal.
+            let startup_policy =
+                acceptance::rust_startup_policy(acceptance::native_startup_mode());
             
             // Start health monitoring for Ollama and database
-            start_health_monitor();
+            if startup_policy.start_health_monitor {
+                start_health_monitor();
+            }
             
             // Use environment-aware data directory (dev vs prod)
             let data_dir = get_data_dir();
@@ -244,34 +256,40 @@ fn main() {
 
             log_msg(&format!("[Tauri] Database initialized at: {:?}", db_path));
 
-            // Check Ollama status and warm up the default model
-            log_msg("[Tauri] Checking Ollama status...");
-            match ollama_client::check_installation() {
-                Ok(true) => {
-                    log_msg("[Tauri] Ollama is running and ready");
+            // Check Ollama status and warm up the default model.
+            // A11/N2A: the installation check AND the warm-up dispatch are gated
+            // so acceptance startup performs no Ollama request and no warm-up.
+            if startup_policy.start_model_warmup_at_startup {
+                log_msg("[Tauri] Checking Ollama status...");
+                match ollama_client::check_installation() {
+                    Ok(true) => {
+                        log_msg("[Tauri] Ollama is running and ready");
 
-// Pre-warm the main model in the background (non-blocking)
-                     // This loads the model into memory and keeps it resident with keep_alive=-1
-                     // Ensures subsequent requests have fast TTF (<1s) instead of 30-40s cold load
-                     tauri::async_runtime::spawn(async {
-                         let warm_result = commands::warm_model(&crate::constants::default_foreground_model()).await;
-                        if warm_result.is_err() {
-                            println!("[Tauri] Note: Background model warmup failed, but app continues");
-                        }
-                    });
+                        // Pre-warm the main model in the background (non-blocking)
+                        // This loads the model into memory and keeps it resident with keep_alive=-1
+                        // Ensures subsequent requests have fast TTF (<1s) instead of 30-40s cold load
+                        tauri::async_runtime::spawn(async {
+                            let warm_result = commands::warm_model(&crate::constants::default_foreground_model()).await;
+                            if warm_result.is_err() {
+                                println!("[Tauri] Note: Background model warmup failed, but app continues");
+                            }
+                        });
+                    }
+                    Ok(false) => {
+                        // Ollama serves ONLY vision, OCR and embeddings — the main text model
+                        // runs on llama-server (see AI_BACKEND). Do not tell the user to pull
+                        // the main model here; it is a GGUF, not an Ollama tag.
+                        log_msg("[Tauri] Ollama is not running - vision, OCR and embeddings will be unavailable");
+                        log_msg("[Tauri] To enable them:");
+                        log_msg("[Tauri]   1. Start Ollama: ollama serve");
+                        log_msg("[Tauri]   2. Pull specialists: ollama pull qwen3-vl:4b-instruct && ollama pull nomic-embed-text:latest");
+                    }
+                    Err(e) => {
+                        log_msg(&format!("[Tauri] Warning: Could not check Ollama status: {}", e));
+                    }
                 }
-                Ok(false) => {
-                    // Ollama serves ONLY vision, OCR and embeddings — the main text model
-                    // runs on llama-server (see AI_BACKEND). Do not tell the user to pull
-                    // the main model here; it is a GGUF, not an Ollama tag.
-                    log_msg("[Tauri] Ollama is not running - vision, OCR and embeddings will be unavailable");
-                    log_msg("[Tauri] To enable them:");
-                    log_msg("[Tauri]   1. Start Ollama: ollama serve");
-                    log_msg("[Tauri]   2. Pull specialists: ollama pull qwen3-vl:4b-instruct && ollama pull nomic-embed-text:latest");
-                }
-                Err(e) => {
-                    log_msg(&format!("[Tauri] Warning: Could not check Ollama status: {}", e));
-                }
+            } else {
+                log_msg("[Tauri] Acceptance startup — model warm-up suppressed");
             }
 
             // Automatic backups. backup_enabled/backup_frequency have been in the
@@ -286,14 +304,21 @@ fn main() {
             // A11 (v3.79.21): suppressed entirely under the isolated test-provider
             // mode — a copied production database can carry a backup_location
             // pointing at a real folder, and a test must not write there.
-            if test_provider::suppresses_external_side_effects() {
+            // N2A: also suppressed under the acceptance startup policy.
+            if !startup_policy.start_scheduled_backups {
+                log_msg("[Tauri] Acceptance startup — scheduled backup suppressed");
+            } else if test_provider::suppresses_external_side_effects() {
                 log_msg("[Tauri] Test-provider mode active — scheduled backup suppressed");
             } else {
                 scheduled_backup::start();
             }
 
-            // Start llama-server if AI_BACKEND is "llamacpp"
-            if crate::constants::AI_BACKEND == "llamacpp" {
+            // Start llama-server if AI_BACKEND is "llamacpp".
+            // N2A: suppressed under the acceptance startup policy. Its start path
+            // performs an unconditional host-wide `taskkill /F /IM`, so this gate
+            // is what removes host-wide process termination from the acceptance
+            // path.
+            if startup_policy.start_local_text_server && crate::constants::AI_BACKEND == "llamacpp" {
                 log_msg("[Tauri] AI backend is llama.cpp — starting llama-server");
                 log_msg(&format!("[Tauri]   exe: {:?}", crate::constants::llama_server_exe()));
                 log_msg(&format!("[Tauri]   model: {:?}", crate::constants::default_gguf_model_path()));
@@ -321,16 +346,24 @@ fn main() {
             // Start the local API server on localhost:9001
             // This allows local tools to use Gunnars Notebook as a backend.
             // Use tauri::async_runtime::spawn — setup() is synchronous, tokio reactor isn't active yet
-            let app_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                api_server::start(app_handle).await;
-            });
-            log_msg("[Tauri] API server starting on http://127.0.0.1:9001");
+            // N2A: suppressed under the acceptance startup policy — acceptance must
+            // not bind an API listener or expose a request-time inference surface.
+            if startup_policy.start_local_api_listener {
+                let app_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    api_server::start(app_handle).await;
+                });
+                log_msg("[Tauri] API server starting on http://127.0.0.1:9001");
+            } else {
+                log_msg("[Tauri] Acceptance startup — API server suppressed");
+            }
 
             // Reset any jobs that were left in 'running' state from a previous session.
             // These are orphaned — the ingest thread was killed when the app closed and
             // they will never complete. Mark them as 'queued' so they retry this session.
-            {
+            // N2A: this is a database mutation performed independently of the worker
+            // start, so it is gated too.
+            if startup_policy.reset_orphaned_ingest_jobs {
                 let now_ms = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default()
@@ -344,11 +377,16 @@ fn main() {
 
             // Start the ingest worker for CEO + Librarian architecture
             // This handles background PDF OCR, image vision analysis, and embedding generation
-            let app_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                ingest_worker::start_worker(app_handle).await;
-            });
-            log_msg("[Tauri] Ingest worker started for background processing");
+            // N2A: suppressed under the acceptance startup policy.
+            if startup_policy.start_ingest_pipeline {
+                let app_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    ingest_worker::start_worker(app_handle).await;
+                });
+                log_msg("[Tauri] Ingest worker started for background processing");
+            } else {
+                log_msg("[Tauri] Acceptance startup — ingest worker suppressed");
+            }
 
             // Start Telegram bot if a token is stored in user_preferences.
             //
@@ -357,7 +395,11 @@ fn main() {
             // allowlist, so a test instance would poll the REAL bot and could push
             // to the user's phone. The override is the supported test path; when it
             // is active, outbound integrations are off by default.
-            if test_provider::suppresses_external_side_effects() {
+            // N2A: also suppressed under the acceptance startup policy — no bot
+            // auto-start and no outbound polling.
+            if !startup_policy.start_messaging_bot {
+                log_msg("[Tauri] Acceptance startup — Telegram auto-start suppressed");
+            } else if test_provider::suppresses_external_side_effects() {
                 log_msg("[Tauri] Test-provider mode active — Telegram auto-start suppressed");
             } else {
                 let data_dir_for_telegram = data_dir.clone();
@@ -846,17 +888,22 @@ fn main() {
                 let _ = window.emit("window-focus-changed", serde_json::json!({ "focused": *focused }));
 
                 if *focused {
-                    // Window regained focus - check model health after potential sleep/wake
-                    log_msg("[Tauri] Window focused - checking model health after potential sleep/wake");
-                    let _app_handle = window.app_handle().clone();
-                    tauri::async_runtime::spawn(async move {
-                        let healthy = health_monitor::check_ollama_health().await;
-                        if !healthy {
-                            log_msg("[Tauri] Model health check failed after focus - attempting re-warm");
-                            // Try to warm the model again
-                            let _ = commands::warm_model(&crate::constants::default_foreground_model()).await;
-                        }
-                    });
+                    // Window regained focus - check model health after potential sleep/wake.
+                    // N2A: suppressed under the acceptance startup policy so a focus
+                    // event can never warm a model or issue an inference request.
+                    let policy = acceptance::rust_startup_policy(acceptance::native_startup_mode());
+                    if policy.start_model_warmup_on_focus {
+                        log_msg("[Tauri] Window focused - checking model health after potential sleep/wake");
+                        let _app_handle = window.app_handle().clone();
+                        tauri::async_runtime::spawn(async move {
+                            let healthy = health_monitor::check_ollama_health().await;
+                            if !healthy {
+                                log_msg("[Tauri] Model health check failed after focus - attempting re-warm");
+                                // Try to warm the model again
+                                let _ = commands::warm_model(&crate::constants::default_foreground_model()).await;
+                            }
+                        });
+                    }
                 }
             }
             _ => {}
