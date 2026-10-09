@@ -5530,7 +5530,7 @@ mod visual_source_tests {
         // boot). Same machine + same `%APPDATA%\gunnars-notebook\.encryption_salt`
         // as the live app, so the real key decrypts here too — and is never
         // printed.
-        crate::encryption::initialize();
+        crate::encryption::initialize().expect("encryption initializes");
         let settings = crate::commands::settings_get().expect("settings");
         assert!(
             !crate::encryption::is_encryption_sentinel(

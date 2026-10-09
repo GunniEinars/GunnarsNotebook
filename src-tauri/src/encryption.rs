@@ -14,6 +14,7 @@ use aes_gcm::aead::Aead;
 use aes_gcm::KeyInit;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use once_cell::sync::Lazy;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 // ── Constants ───────────────────────────────────────────────────────────────────
@@ -112,23 +113,40 @@ fn derive_key_from_machine_legacy() -> [u8; KEY_LENGTH] {
 }
 
 /// Get or create the per-installation PBKDF2 salt.
-/// Stored in a file next to the database.
-fn get_or_create_pbkdf2_salt() -> Vec<u8> {
+/// Stored in a file next to the database (see [`get_salt_file_path`]).
+fn get_or_create_pbkdf2_salt() -> Result<Vec<u8>, String> {
     // Check if we already have it in memory
     {
         let guard = PBKDF2_SALT.lock().unwrap();
         if let Some(ref salt) = *guard {
-            return salt.clone();
+            return Ok(salt.clone());
         }
     }
 
+    let salt_path = get_salt_file_path()?;
+    let acceptance = crate::acceptance::acceptance_startup_active();
+    let salt = establish_salt(Path::new(&salt_path), acceptance)?;
+
+    let mut guard = PBKDF2_SALT.lock().unwrap();
+    *guard = Some(salt.clone());
+    Ok(salt)
+}
+
+/// Establish the salt at an already-resolved path.
+///
+/// `acceptance` selects the contract (N3B-2A):
+///   * acceptance — a failure to READ/CREATE the isolated salt is a REFUSAL
+///     (never a silent fallback), so an acceptance run cannot proceed with an
+///     unknown encryption identity;
+///   * ordinary production — a write failure only warns and the freshly
+///     generated in-memory salt is used, byte-identical to the previous
+///     behaviour (the salt file is a convenience for the next launch, not a
+///     precondition).
+fn establish_salt(salt_path: &Path, acceptance: bool) -> Result<Vec<u8>, String> {
     // Try to load from disk
-    let salt_path = get_salt_file_path();
-    if let Ok(salt_bytes) = std::fs::read(&salt_path) {
+    if let Ok(salt_bytes) = std::fs::read(salt_path) {
         if salt_bytes.len() >= 16 {
-            let mut guard = PBKDF2_SALT.lock().unwrap();
-            *guard = Some(salt_bytes.clone());
-            return salt_bytes;
+            return Ok(salt_bytes);
         }
     }
 
@@ -137,51 +155,123 @@ fn get_or_create_pbkdf2_salt() -> Vec<u8> {
     get_random_bytes(&mut salt);
 
     // Save to disk
-    if let Some(parent) = std::path::Path::new(&salt_path).parent() {
-        let _ = std::fs::create_dir_all(parent);
+    if let Some(parent) = salt_path.parent() {
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            if acceptance {
+                return Err(format!(
+                    "acceptance could not create the isolated encryption salt directory \
+                     ({e}) — refusing startup (fail closed)."
+                ));
+            }
+        }
     }
-    if let Err(e) = std::fs::write(&salt_path, &salt) {
+    if let Err(e) = std::fs::write(salt_path, &salt) {
+        if acceptance {
+            return Err(format!(
+                "acceptance could not establish an isolated encryption salt at {:?} ({e}) \
+                 — refusing startup (fail closed).",
+                salt_path
+            ));
+        }
         eprintln!("[Encryption] Warning: Could not save PBKDF2 salt to disk: {}", e);
     }
-
-    let mut guard = PBKDF2_SALT.lock().unwrap();
-    *guard = Some(salt.clone());
-    salt
+    Ok(salt)
 }
 
-/// Get the path for the PBKDF2 salt file.
+/// Pure salt-path decision (N3B-2A).
+///
+/// Precedence — the validated acceptance root is absolute and the environment is
+/// never consulted when it is active:
+///   * acceptance active  → `root/.encryption_salt`, or REFUSE when no root is
+///     available (never fall back to production);
+///   * ordinary isolated  → the isolated data dir (unchanged);
+///   * ordinary production → the HISTORICAL `%APPDATA%\gunnars-notebook\` path,
+///     byte-identical, because moving it would orphan every stored key.
+///
+/// Kept pure (all inputs injected) so the decision is deterministic and testable
+/// without touching the process environment.
+pub(crate) fn salt_path_decision(
+    acceptance_active: bool,
+    acceptance_root: Option<&Path>,
+    isolated_data_dir: Option<&Path>,
+    app_data: &str,
+) -> Result<PathBuf, String> {
+    if acceptance_active {
+        return match acceptance_root {
+            Some(root) => Ok(root.join(".encryption_salt")),
+            None => Err(
+                "acceptance startup is active but no validated acceptance root is \
+                 available — refusing to resolve an encryption salt path (fail closed)."
+                    .to_string(),
+            ),
+        };
+    }
+    if let Some(dir) = isolated_data_dir {
+        return Ok(dir.join(".encryption_salt"));
+    }
+    Ok(PathBuf::from(format!(
+        "{}\\gunnars-notebook\\.encryption_salt",
+        app_data
+    )))
+}
+
+/// Resolve the path for the PBKDF2 salt file.
 ///
 /// Production keeps its HISTORICAL path byte-identically — moving it would
 /// orphan every stored, encrypted API key. An isolated launch
 /// (`GUNNARS_DATA_DIR` / `GUNNARS_DB_PATH`) uses a salt under its own root so a
 /// test can neither read nor create the machine's production salt file.
-fn get_salt_file_path() -> String {
+///
+/// N3B-2A: a fully validated acceptance run takes the salt from the immutable
+/// validated acceptance root and does NOT consult the environment at all — so a
+/// later change to `GUNNARS_DATA_DIR` / `GUNNARS_DB_PATH` cannot redirect the salt
+/// to the production identity.
+fn get_salt_file_path() -> Result<String, String> {
     let app_data = std::env::var("APPDATA")
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_else(|_| ".".to_string());
-    if crate::paths::is_isolated() {
+
+    let acceptance_active = crate::acceptance::acceptance_startup_active();
+    let acceptance_root = crate::acceptance::validated_acceptance_root();
+
+    // The environment is only consulted for the ORDINARY isolated case. In
+    // acceptance mode the validated root is the sole authority.
+    let isolated_data_dir = if acceptance_active {
+        None
+    } else if crate::paths::is_isolated() {
         let app_id = if cfg!(debug_assertions) {
             "com.gunnar.notebook-dev"
         } else {
             "com.gunnar.notebook"
         };
-        let base = std::path::PathBuf::from(&app_data).join(app_id);
-        return crate::paths::resolve_data_dir(&base)
-            .join(".encryption_salt")
-            .to_string_lossy()
-            .to_string();
-    }
-    format!("{}\\gunnars-notebook\\.encryption_salt", app_data)
+        let base = PathBuf::from(&app_data).join(app_id);
+        Some(crate::paths::resolve_data_dir(&base))
+    } else {
+        None
+    };
+
+    let decided = salt_path_decision(
+        acceptance_active,
+        acceptance_root.as_deref(),
+        isolated_data_dir.as_deref(),
+        &app_data,
+    )?;
+    Ok(decided.to_string_lossy().to_string())
 }
 
-/// Initialize the global encryption key (must be called once at startup)
-pub fn initialize() {
-    let salt = get_or_create_pbkdf2_salt();
+/// Initialize the global encryption key (must be called once at startup).
+///
+/// Returns `Err` only in a fully validated acceptance run whose isolated salt
+/// location cannot be established — the caller must refuse startup rather than
+/// continue with an unknown key. Ordinary production never errors here.
+pub fn initialize() -> Result<(), String> {
+    let salt = get_or_create_pbkdf2_salt()?;
     let mut key_guard = ENCRYPTION_KEY.lock().unwrap();
     if key_guard.is_none() {
         *key_guard = Some(derive_key_from_machine_pbkdf2(&salt));
         println!("[Encryption] Encryption module initialized (PBKDF2)");
     }
+    Ok(())
 }
 
 /// Get a reference to the encryption key (must be initialized first)
@@ -429,10 +519,43 @@ pub fn decrypt_field(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    // The encryption key is process-global and shared by every test in this test
+    // binary. Key-mutating tests hold this lock so one test can never install or
+    // observe a key another test is using mid-round-trip. Path isolation is
+    // handled separately: tests use the in-memory `initialize_test_key`, never
+    // the disk-backed production initializer.
+    static KEY_LOCK: Mutex<()> = Mutex::new(());
+
+    /// Test-only key initializer. It derives the key from a FIXED, in-memory salt
+    /// and NEVER resolves or touches the on-disk salt path — so a test can
+    /// neither read nor create the machine's production
+    /// `%APPDATA%\gunnars-notebook\.encryption_salt`, and cannot adopt the
+    /// production encryption identity. This is the ONLY initializer the
+    /// encryption tests may call; the production initializer resolves the real
+    /// (environment-derived) salt path and is reserved for the application.
+    fn initialize_test_key() -> Result<(), String> {
+        // Cache a deterministic, non-secret test salt first (mirrors the
+        // production "salt cached" state) so no path resolution is ever needed.
+        let salt = b"gn-encryption-test-only-in-memory-salt".to_vec();
+        {
+            let mut salt_guard = PBKDF2_SALT.lock().unwrap();
+            if salt_guard.is_none() {
+                *salt_guard = Some(salt.clone());
+            }
+        }
+        let mut key_guard = ENCRYPTION_KEY.lock().unwrap();
+        if key_guard.is_none() {
+            *key_guard = Some(derive_key_from_machine_pbkdf2(&salt));
+        }
+        Ok(())
+    }
 
     #[test]
     fn test_encrypt_decrypt_roundtrip() {
-        initialize();
+        let _k = KEY_LOCK.lock().unwrap();
+        let _ = initialize_test_key();
 
         let original = "test-api-key-12345";
         let encrypted = encrypt(original).unwrap();
@@ -445,7 +568,8 @@ mod tests {
 
     #[test]
     fn test_looks_encrypted() {
-        initialize();
+        let _k = KEY_LOCK.lock().unwrap();
+        let _ = initialize_test_key();
 
         let plaintext = "sk-test-1234567890";
         let encrypted = encrypt(plaintext).unwrap();
@@ -456,7 +580,8 @@ mod tests {
 
     #[test]
     fn test_encrypt_decrypt_field() {
-        initialize();
+        let _k = KEY_LOCK.lock().unwrap();
+        let _ = initialize_test_key();
 
         let original = "my-secret-key";
         let encrypted = encrypt_field(original);
@@ -464,6 +589,37 @@ mod tests {
 
         assert_eq!(decrypted, original);
         assert!(encrypted.starts_with(ENCRYPTION_PREFIX));
+    }
+
+    /// NON-VACUITY GUARD — the encryption tests must never call the disk-backed
+    /// production initializer (which resolves the real `%APPDATA%` salt path).
+    /// They must use the in-memory test initializer instead. This fails if an
+    /// unsafe production fallback is reintroduced into the test module.
+    #[test]
+    fn encryption_tests_never_call_the_disk_backed_initializer() {
+        let src = include_str!("encryption.rs");
+        let idx = src.find("mod tests {").expect("the test module must exist");
+        let production = &src[..idx];
+        let tests = &src[idx..];
+        // Built from pieces so this guard's own source never contains the token
+        // contiguously (which would make the assertion vacuous).
+        let disk_backed_init = concat!("init", "ialize", "()");
+        // Non-vacuity: the token IS present in the production module ...
+        assert!(
+            production.contains(disk_backed_init),
+            "the guard token must be detectable in production code"
+        );
+        // ... and must be absent from the test module, which uses the in-memory
+        // initializer that never touches the production salt path.
+        assert!(
+            !tests.contains(disk_backed_init),
+            "encryption tests must not call the disk-backed production initializer; \
+             use initialize_test_key() instead"
+        );
+        assert!(
+            tests.contains("initialize_test_key"),
+            "the in-memory test initializer must be the one the tests call"
+        );
     }
 
     #[test]
@@ -483,6 +639,7 @@ mod tests {
     /// plaintext or as a silent empty value.
     #[test]
     fn ciphertext_from_one_context_fails_to_decrypt_under_a_different_one() {
+        let _k = KEY_LOCK.lock().unwrap();
         let salt = b"stage2e-fixed-test-salt-value!!";
 
         set_key_for_test("PC-A", "alice", r"C:\Users\alice", salt);
@@ -524,6 +681,7 @@ mod tests {
     /// completely as a different computer does.
     #[test]
     fn different_username_alone_breaks_decryption() {
+        let _k = KEY_LOCK.lock().unwrap();
         let salt = b"stage2e-username-test-salt-here";
         set_key_for_test("SAME-PC", "alice", r"C:\Users\alice", salt);
         let ciphertext = encrypt_field("sk-secret-xyz");
@@ -537,6 +695,7 @@ mod tests {
     /// stage must not have made the SAME-machine case worse.
     #[test]
     fn identical_context_always_decrypts() {
+        let _k = KEY_LOCK.lock().unwrap();
         let salt = b"stage2e-identical-context-salt!";
         set_key_for_test("PC-SAME", "carol", r"C:\Users\carol", salt);
         let ciphertext = encrypt_field("sk-stable-secret");
@@ -551,5 +710,98 @@ mod tests {
         assert!(!is_encryption_sentinel("sk-a-real-looking-api-key-1234567890"));
         assert!(!is_encryption_sentinel(""));
         assert!(!is_encryption_sentinel("enc:v2:c29tZS1jaXBoZXJ0ZXh0"));
+    }
+
+    // ── N3B-2A: salt-path authority + fail-closed contract ──────────────────
+
+    #[test]
+    fn normal_salt_path_is_byte_identical_to_production() {
+        // NORMAL: no acceptance, no isolation -> the historical production path,
+        // byte for byte (moving it would orphan every stored key).
+        let p = salt_path_decision(false, None, None, r"C:\Users\alice\AppData\Roaming")
+            .expect("the ordinary decision must never refuse");
+        assert_eq!(
+            p,
+            PathBuf::from(r"C:\Users\alice\AppData\Roaming\gunnars-notebook\.encryption_salt")
+        );
+    }
+
+    #[test]
+    fn ordinary_isolated_salt_path_is_unchanged() {
+        let p = salt_path_decision(false, None, Some(Path::new(r"D:\iso-root")), r"C:\prod")
+            .expect("the isolated decision must never refuse");
+        assert_eq!(p, PathBuf::from(r"D:\iso-root").join(".encryption_salt"));
+    }
+
+    #[test]
+    fn acceptance_salt_path_comes_from_the_validated_root_and_ignores_the_environment() {
+        // Even with an isolated dir and a production-looking APPDATA supplied, the
+        // validated root wins outright.
+        let p = salt_path_decision(
+            true,
+            Some(Path::new(r"C:\Temp\gn-accept")),
+            Some(Path::new(r"D:\iso-root")),
+            r"C:\Users\alice\AppData\Roaming",
+        )
+        .expect("a validated root must produce a path");
+        assert_eq!(
+            p,
+            PathBuf::from(r"C:\Temp\gn-accept").join(".encryption_salt")
+        );
+        let shown = p.to_string_lossy().to_lowercase();
+        assert!(
+            !shown.contains("gunnars-notebook"),
+            "an acceptance path must never reference the production salt directory: {shown}"
+        );
+    }
+
+    #[test]
+    fn acceptance_without_a_validated_root_refuses_rather_than_falling_back() {
+        let err = salt_path_decision(true, None, None, r"C:\prod")
+            .expect_err("acceptance without a root must refuse, never fall back");
+        assert!(err.to_lowercase().contains("fail closed"), "reason: {err}");
+        // Non-vacuity: the SAME inputs on the ordinary path do NOT refuse.
+        assert!(salt_path_decision(false, None, None, r"C:\prod").is_ok());
+    }
+
+    #[test]
+    fn acceptance_salt_establishment_failure_refuses_and_ordinary_does_not() {
+        // A directory in place of the salt FILE makes the write fail. Acceptance
+        // must refuse; ordinary production must keep the tolerant
+        // warn-and-continue contract (NORMAL parity).
+        let dir = std::env::temp_dir().join(format!("gn-salt-fail-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".encryption_salt")).unwrap();
+        let salt_path = dir.join(".encryption_salt");
+
+        let err = establish_salt(&salt_path, true)
+            .expect_err("acceptance must refuse an unestablishable salt location");
+        assert!(err.to_lowercase().contains("refusing startup"), "reason: {err}");
+
+        // Ordinary: tolerant, returns a usable salt, does not error.
+        let salt = establish_salt(&salt_path, false)
+            .expect("ordinary production must warn-and-continue, not refuse");
+        assert_eq!(salt.len(), 32);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn acceptance_salt_path_source_reads_the_validated_decision_not_the_environment() {
+        let src = include_str!("encryption.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        let start = prod
+            .find("fn get_salt_file_path")
+            .expect("get_salt_file_path must exist");
+        let rest = &prod[start..];
+        let end = rest[1..].find("\n}").map(|i| i + 1).unwrap_or(rest.len());
+        let body = &rest[..end];
+        assert!(
+            body.contains("acceptance::validated_acceptance_root()"),
+            "the salt path must be sourced from the validated acceptance root"
+        );
+        assert!(
+            body.contains("acceptance::acceptance_startup_active()"),
+            "the salt path must gate on the authoritative acceptance decision"
+        );
     }
 }

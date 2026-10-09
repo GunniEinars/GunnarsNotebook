@@ -62,10 +62,13 @@ fn logs_dir() -> PathBuf {
     // Checkpoint 2b-3B0-N3A — once a fully validated acceptance root exists it is
     // authoritative for every mutable path (the root is never re-read from the
     // environment after preflight), so even logs cannot land in production.
+    // N3B-2A: the `logs` child now comes from the shared `acceptance_logs_dir`
+    // helper (same value) so there is ONE definition of the acceptance log path.
     // `None` in ordinary production keeps the existing resolver byte-identical.
-    acceptance::validated_acceptance_root()
-        .unwrap_or_else(|| crate::paths::resolve_data_dir(&base_app_dir()))
-        .join("logs")
+    if let Some(root) = acceptance::validated_acceptance_root() {
+        return acceptance::acceptance_logs_dir(&root);
+    }
+    crate::paths::resolve_data_dir(&base_app_dir()).join("logs")
 }
 
 /// Write a log message - to console in dev, to file in production
@@ -309,8 +312,25 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(ReminderManager::new())
         .setup(|app| {
-            // Initialize encryption module for API key protection
-            init_encryption();
+            // Initialize encryption module for API key protection.
+            //
+            // N3B-2A: in a fully validated acceptance run the encryption salt is
+            // resolved from the immutable validated acceptance root (see
+            // `encryption::resolve_salt_path`), never from the environment, so a
+            // test can never read or create the production salt / adopt the
+            // production encryption identity. If that isolated key location cannot
+            // be established, `initialize()` refuses and startup stops here rather
+            // than continuing with an unknown key. In ordinary production
+            // `initialize()` does not error (a salt-write failure only warns), so
+            // this branch is acceptance-only and normal startup is unchanged.
+            if let Err(e) = init_encryption() {
+                log_msg(&format!(
+                    "[Tauri] FATAL: encryption initialization refused: {}",
+                    e
+                ));
+                eprintln!("[Tauri] FATAL: encryption initialization refused: {}", e);
+                return Err(e.into());
+            }
 
             // Checkpoint 2b-3B0-N2B — the Rust startup-suppression policy is read
             // from the ONE authoritative validated startup decision recorded by
@@ -331,10 +351,16 @@ fn main() {
             
             std::fs::create_dir_all(&data_dir).ok();
 
-            // Initialize database. The path comes from the ONE resolver, so
-            // GUNNARS_DATA_DIR/GUNNARS_DB_PATH isolate the whole root (this is
-            // the same resolver every other mutable path uses).
-            let db_path = paths::resolve_db_path(&data_dir);
+            // Initialize database. The path comes from ONE authority: in a fully
+            // validated acceptance run it is derived from the immutable validated
+            // acceptance root (N3B-2A), so a later change to `GUNNARS_DATA_DIR` /
+            // `GUNNARS_DB_PATH` cannot redirect the database to production between
+            // preflight and here. In ordinary production it is the existing
+            // resolver, byte-identical.
+            let db_path = match acceptance::validated_acceptance_root() {
+                Some(root) => acceptance::acceptance_db_path(&root),
+                None => paths::resolve_db_path(&data_dir),
+            };
             std::fs::create_dir_all(db_path.parent().unwrap()).ok();
 
             database::init_database(&db_path.to_string_lossy())

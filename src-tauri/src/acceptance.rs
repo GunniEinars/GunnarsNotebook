@@ -929,7 +929,146 @@ extern "system" {
         hFile: *mut core::ffi::c_void,
         lpFileInformation: *mut ByHandleFileInformation,
     ) -> i32;
+    /// `SetFileInformationByHandle` — used ONLY to mark the acceptance-created
+    /// file for deletion ON ITS OWN HANDLE (N3B-2A). Deleting through the handle
+    /// means cleanup can never follow an attacker-controlled pathname to a
+    /// unrelated file.
+    fn SetFileInformationByHandle(
+        hFile: *mut core::ffi::c_void,
+        FileInformationClass: i32,
+        lpFileInformation: *mut core::ffi::c_void,
+        dwBufferSize: u32,
+    ) -> i32;
 }
+
+// N3B-2A — handle-relative file creation.
+//
+// The N3B-1 save path created the destination with a PATHNAME open
+// (`std::fs::OpenOptions::open(&dest)`). Pinning the ROOT handle stopped the root
+// directory itself being renamed or deleted, but the open still re-resolved every
+// ancestor by name: a substitution of any directory above the root between the
+// pin and the create could redirect the write. That residual
+// time-of-check/time-of-use window is closed here by creating the file RELATIVE
+// TO THE PINNED ROOT HANDLE, so the object manager resolves the leaf against the
+// directory OBJECT, not against a re-walked pathname.
+//
+// The mechanism is `NtCreateFile` from ntdll with `OBJECT_ATTRIBUTES.RootDirectory`
+// set to the pinned root handle and a bare relative leaf name. This is the same
+// kernel primitive `CreateFileW` uses internally; user mode has no documented
+// `CreateFileW`-equivalent that accepts a root directory handle, so this is the
+// established handle-relative mechanism. Its contract is pinned below:
+//
+//   * `FileHandle` receives the new handle on success.
+//   * `DesiredAccess` includes `GENERIC_WRITE` (to write), `DELETE` (so the
+//     created file can be deleted on its own handle during cleanup), `SYNCHRONIZE`
+//     (required by `FILE_SYNCHRONOUS_IO_NONALERT`) and `FILE_READ_ATTRIBUTES`.
+//   * `CreateDisposition = FILE_CREATE` — this is what makes no-overwrite
+//     OS-enforced: if the leaf already exists the call fails
+//     `STATUS_OBJECT_NAME_COLLISION` and NO file is opened or truncated.
+//   * `CreateOptions = FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT` —
+//     the object must be a file (never a directory) and the handle performs
+//     synchronous I/O, which is what `std::fs::File` expects.
+//   * The name buffer is a `UNICODE_STRING` whose `Length` is in BYTES (not
+//     characters); the buffer is NUL-terminated by the caller for a valid
+//     `MaximumLength`.
+//   * Return is an `NTSTATUS`: `< 0` is failure. `STATUS_OBJECT_NAME_COLLISION`
+//     is reported as the no-overwrite refusal; every other negative status is a
+//     fail-closed refusal carrying the raw status. There is no fallback-to-allow.
+//   * Handle lifetime: on success the returned pointer is immediately adopted by
+//     `std::fs::File::from_raw_handle`, so the handle is closed exactly once (by
+//     the `File`'s `Drop`). On failure no handle is produced and nothing is
+//     created.
+#[cfg(windows)]
+#[link(name = "ntdll")]
+extern "system" {
+    /// `NtCreateFile` — the handle-relative create primitive. `RootDirectory` in
+    /// the object attributes is what binds the create to the pinned root object.
+    fn NtCreateFile(
+        FileHandle: *mut *mut core::ffi::c_void,
+        DesiredAccess: u32,
+        ObjectAttributes: *mut ObjectAttributes,
+        IoStatusBlock: *mut IoStatusBlock,
+        AllocationSize: *mut i64,
+        FileAttributes: u32,
+        ShareAccess: u32,
+        CreateDisposition: u32,
+        CreateOptions: u32,
+        EaBuffer: *mut core::ffi::c_void,
+        EaLength: u32,
+    ) -> i32;
+}
+
+/// `UNICODE_STRING` (winternl.h). `Length` and `MaximumLength` are in BYTES.
+#[cfg(windows)]
+#[repr(C)]
+struct UnicodeString {
+    length: u16,
+    maximum_length: u16,
+    buffer: *mut u16,
+}
+
+/// `OBJECT_ATTRIBUTES` (winternl.h). `RootDirectory` binds the relative
+/// `ObjectName` lookup to a directory handle.
+#[cfg(windows)]
+#[repr(C)]
+struct ObjectAttributes {
+    length: u32,
+    root_directory: *mut core::ffi::c_void,
+    object_name: *mut UnicodeString,
+    attributes: u32,
+    security_descriptor: *mut core::ffi::c_void,
+    security_quality_of_service: *mut core::ffi::c_void,
+}
+
+/// `IO_STATUS_BLOCK` (winternl.h). The status union is pointer-sized on Win64,
+/// so the leading 8 bytes hold the status and `information` follows at offset 8.
+#[cfg(windows)]
+#[repr(C)]
+struct IoStatusBlock {
+    status: i32,
+    information: usize,
+}
+
+/// `FILE_DISPOSITION_INFO` (winbase.h) — `{ BOOLEAN DeleteFile; }`. Used with
+/// `SetFileInformationByHandle(FileDispositionInfo, ..)` to delete the created
+/// file on its OWN handle.
+#[cfg(windows)]
+#[repr(C)]
+struct FileDispositionInfo {
+    delete_file: u8,
+}
+
+// Handle-relative create constants (winternl.h / ntifs.h).
+#[cfg(windows)]
+const OBJ_CASE_INSENSITIVE: u32 = 0x0000_0040;
+#[cfg(windows)]
+const FILE_CREATE: u32 = 0x0000_0002; // CreateDisposition: fail if it exists
+#[cfg(windows)]
+const FILE_NON_DIRECTORY_FILE: u32 = 0x0000_0040; // CreateOptions
+#[cfg(windows)]
+const FILE_SYNCHRONOUS_IO_NONALERT: u32 = 0x0000_0020; // CreateOptions
+#[cfg(windows)]
+const FILE_ATTRIBUTE_NORMAL: u32 = 0x0000_0080;
+#[cfg(windows)]
+const DELETE_ACCESS: u32 = 0x0001_0000;
+#[cfg(windows)]
+const SYNCHRONIZE_ACCESS: u32 = 0x0010_0000;
+#[cfg(windows)]
+const GENERIC_WRITE_ACCESS: u32 = 0x4000_0000;
+#[cfg(windows)]
+const STATUS_OBJECT_NAME_COLLISION: i32 = 0xC000_0035u32 as i32;
+/// `FILE_INFO_BY_HANDLE_CLASS::FileDispositionInfo` (winbase.h). Distinct from
+/// the Win32 `FILE_INFORMATION_CLASS` enum; this is the `SetFileInformationByHandle`
+/// value.
+#[cfg(windows)]
+const FILE_DISPOSITION_INFO_CLASS: i32 = 4;
+/// Directory rights required so the pinned root handle can be the `RootDirectory`
+/// of a child create.
+#[cfg(windows)]
+const ROOT_PIN_ACCESS: u32 = FILE_READ_ATTRIBUTES
+    | 0x0000_0002 // FILE_ADD_FILE
+    | 0x0000_0020 // FILE_TRAVERSE
+    | SYNCHRONIZE_ACCESS;
 
 /// `BY_HANDLE_FILE_INFORMATION` (winbase.h), the POD layout
 /// `GetFileInformationByHandle` writes. Declared here so the acceptance module
@@ -1389,6 +1528,24 @@ pub fn acceptance_root_of(decision: &ValidatedStartup) -> Option<PathBuf> {
 /// acceptance root (never a fresh environment read).
 pub fn acceptance_webview_profile(root: &Path) -> PathBuf {
     root.join("webview2")
+}
+
+/// The acceptance database path, derived ONLY from the validated acceptance root
+/// (N3B-2A). Never a fresh environment read, so a later change to `GUNNARS_DB_PATH`
+/// or `GUNNARS_DATA_DIR` cannot redirect the database to production between
+/// preflight and `.setup()`.
+///
+/// This is byte-identical to what `paths::resolve_db_path` produces when the
+/// resolved data root is `root` and `GUNNARS_DB_PATH` is absent — which acceptance
+/// preflight requires — but it re-derives from the immutable decision instead of
+/// re-reading the environment.
+pub fn acceptance_db_path(root: &Path) -> PathBuf {
+    root.join("database").join("gunnars.db")
+}
+
+/// The acceptance log directory, derived ONLY from the validated acceptance root.
+pub fn acceptance_logs_dir(root: &Path) -> PathBuf {
+    root.join("logs")
 }
 
 /// Which WebView2 profile the startup code must select (Checkpoint 2b-3B0-N3A).
@@ -1884,10 +2041,13 @@ impl RootPin {
         }
         wide.push(0);
         // FILE_SHARE_READ | FILE_SHARE_WRITE, deliberately NOT FILE_SHARE_DELETE.
+        // The access mask adds FILE_ADD_FILE/FILE_TRAVERSE so this SAME handle can
+        // be the `RootDirectory` for the handle-relative child create below; the
+        // identity read still only needs FILE_READ_ATTRIBUTES.
         let handle = unsafe {
             CreateFileW(
                 wide.as_ptr(),
-                FILE_READ_ATTRIBUTES,
+                ROOT_PIN_ACCESS,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 std::ptr::null_mut(),
                 OPEN_EXISTING,
@@ -1935,6 +2095,12 @@ impl RootPin {
         }
         Ok(())
     }
+
+    /// The pinned root's OS handle, used as the `RootDirectory` for the
+    /// handle-relative child create.
+    fn handle(&self) -> *mut core::ffi::c_void {
+        self.handle
+    }
 }
 
 #[cfg(windows)]
@@ -1961,18 +2127,165 @@ impl RootPin {
     fn verify_continuity(&self, _expected: &StableRootIdentity) -> Result<(), String> {
         Err("acceptance save is only implemented on Windows".to_string())
     }
+    fn handle(&self) -> *mut core::ffi::c_void {
+        std::ptr::null_mut()
+    }
+}
+
+/// Create `leaf_name` as a NEW direct child of the directory `root_handle`
+/// refers to, RELATIVE TO THAT HANDLE (N3B-2A).
+///
+/// This is the object-bound create: the object manager resolves `leaf_name`
+/// against the directory OBJECT the handle refers to, so renaming or substituting
+/// any ANCESTOR of the root between the pin and the create cannot redirect the
+/// write. `FILE_CREATE` makes no-overwrite OS-enforced: an existing leaf fails and
+/// is never opened or truncated. `leaf_name` must be a bare name (no separators,
+/// no `.`/`..`); the caller's confinement check already guarantees this and this
+/// primitive refuses independently as defence in depth.
+#[cfg(windows)]
+fn create_new_child_relative_to_root(
+    root_handle: *mut core::ffi::c_void,
+    leaf_name: &str,
+) -> Result<std::fs::File, String> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::FromRawHandle;
+
+    if root_handle.is_null() || root_handle as isize == INVALID_HANDLE_VALUE {
+        return Err(
+            "acceptance save refused: the pinned root handle is not usable".to_string(),
+        );
+    }
+    if leaf_name.is_empty() || leaf_name == "." || leaf_name == ".." {
+        return Err(format!(
+            "acceptance save refused: the file name {:?} is not usable",
+            leaf_name
+        ));
+    }
+    if leaf_name.contains(['\\', '/', ':']) {
+        return Err(format!(
+            "acceptance save refused: the file name {:?} must be a bare name with no \
+             directory separators",
+            leaf_name
+        ));
+    }
+
+    let mut name: Vec<u16> = std::ffi::OsStr::new(leaf_name).encode_wide().collect();
+    // `UNICODE_STRING::length`/`maximum_length` are in BYTES. The trailing NUL is
+    // part of the buffer but excluded from `length`.
+    let name_len_bytes = (name.len() * 2) as u16;
+    name.push(0);
+    let max_len_bytes = (name.len() * 2) as u16;
+
+    let mut unicode = UnicodeString {
+        length: name_len_bytes,
+        maximum_length: max_len_bytes,
+        buffer: name.as_mut_ptr(),
+    };
+    let mut attrs = ObjectAttributes {
+        length: std::mem::size_of::<ObjectAttributes>() as u32,
+        root_directory: root_handle,
+        object_name: &mut unicode,
+        attributes: OBJ_CASE_INSENSITIVE,
+        security_descriptor: std::ptr::null_mut(),
+        security_quality_of_service: std::ptr::null_mut(),
+    };
+    let mut io_status: IoStatusBlock = unsafe { std::mem::zeroed() };
+    let mut out_handle: *mut core::ffi::c_void = std::ptr::null_mut();
+
+    let status = unsafe {
+        NtCreateFile(
+            &mut out_handle,
+            GENERIC_WRITE_ACCESS | DELETE_ACCESS | SYNCHRONIZE_ACCESS | FILE_READ_ATTRIBUTES,
+            &mut attrs,
+            &mut io_status,
+            std::ptr::null_mut(),
+            FILE_ATTRIBUTE_NORMAL,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            FILE_CREATE,
+            FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status < 0 {
+        if status == STATUS_OBJECT_NAME_COLLISION {
+            return Err(
+                "refusing to overwrite an existing file in the acceptance root (the file \
+                 already exists)."
+                    .to_string(),
+            );
+        }
+        // Fail closed: every other negative NTSTATUS is a refusal carrying the raw
+        // status. There is no fallback to a pathname open.
+        return Err(format!(
+            "failed to create the new acceptance file (NTSTATUS {status:#010X}); existing \
+             files are never overwritten"
+        ));
+    }
+    if out_handle.is_null() || out_handle as isize == INVALID_HANDLE_VALUE {
+        return Err("NtCreateFile reported success but produced no usable handle".to_string());
+    }
+    // Adopt the handle immediately so its lifetime is owned by exactly one `File`.
+    Ok(unsafe { std::fs::File::from_raw_handle(out_handle) })
+}
+
+/// Non-Windows stub: the acceptance harness is Windows-only. Refuses rather than
+/// guessing.
+#[cfg(not(windows))]
+fn create_new_child_relative_to_root(
+    _root_handle: *mut core::ffi::c_void,
+    _leaf_name: &str,
+) -> Result<std::fs::File, String> {
+    Err("acceptance save is only implemented on Windows".to_string())
+}
+
+/// Delete the file behind `file`'s OWN handle (N3B-2A cleanup).
+///
+/// Cleanup must never re-resolve a pathname: a path-based `remove_file` could
+/// follow an ancestor substitution and delete an unrelated file. This marks the
+/// exact file object the handle refers to for deletion; the object is removed
+/// when the last handle (`file`) closes. A failure to set the disposition is
+/// reported, never silently ignored.
+#[cfg(windows)]
+fn delete_open_file_by_handle(file: &std::fs::File) -> Result<(), String> {
+    use std::os::windows::io::AsRawHandle;
+    let mut info = FileDispositionInfo { delete_file: 1 };
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle() as *mut core::ffi::c_void,
+            FILE_DISPOSITION_INFO_CLASS,
+            &mut info as *mut FileDispositionInfo as *mut core::ffi::c_void,
+            std::mem::size_of::<FileDispositionInfo>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(format!(
+            "could not delete the acceptance file on its own handle: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(())
+}
+
+/// Non-Windows stub.
+#[cfg(not(windows))]
+fn delete_open_file_by_handle(_file: &std::fs::File) -> Result<(), String> {
+    Err("acceptance save is only implemented on Windows".to_string())
 }
 
 /// Write the acceptance document with EXCLUSIVE create-new semantics, confined to
-/// the validated acceptance root and pinned against parent substitution.
+/// the validated acceptance root and bound to the pinned root OBJECT (N3B-2A).
 ///
 /// Order of operations — no create/truncate/write happens before validation:
 ///   1. confine `chosen` to a direct child of `root` (path comparison);
 ///   2. refuse an already-existing destination with structured evidence;
 ///   3. open and identity-verify the root handle (pin against rename/delete);
-///   4. create the file with CREATE_NEW and write the bytes;
+///   4. create the file RELATIVE TO THAT HANDLE with `FILE_CREATE` and write;
 ///   5. flush, re-verify root continuity, and only then report success;
-///   6. clean up ONLY the file this call created.
+///   6. clean up ONLY the file this call created, deleted on its OWN handle.
+///
+/// The create is handle-relative (not a pathname open), so an ancestor rename or
+/// junction substitution between the pin and the create cannot redirect the write.
 pub fn write_acceptance_document(
     root: &Path,
     expected: &StableRootIdentity,
@@ -1981,10 +2294,24 @@ pub fn write_acceptance_document(
 ) -> Result<PathBuf, String> {
     let dest = acceptance_destination_is_confined(root, chosen)?;
 
+    // The bare leaf name the handle-relative create will use. It is taken from the
+    // confined destination, so it is a direct child of the validated root by
+    // construction.
+    let leaf = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| {
+            format!(
+                "acceptance save destination has no usable file name: {:?}.",
+                dest
+            )
+        })?
+        .to_string();
+
     // Structured refusal BEFORE any open: an existing destination (including a
-    // reparse point) is never overwritten. `create_new` enforces this atomically
+    // reparse point) is never overwritten. `FILE_CREATE` enforces this atomically
     // below as well; this check exists so the refusal carries a clear reason and
-    // so no open/truncate happens at all.
+    // so no create happens at all.
     match std::fs::symlink_metadata(&dest) {
         Ok(_) => {
             return Err(format!(
@@ -2002,25 +2329,18 @@ pub fn write_acceptance_document(
     }
 
     // Pin the root: a held handle with no FILE_SHARE_DELETE, verified against the
-    // validated identity, so the destination's direct parent cannot be renamed,
-    // deleted or substituted while the write is in flight.
+    // validated identity, so the root itself cannot be renamed, deleted or
+    // substituted while the write is in flight.
     let pin = RootPin::open(root)?;
     pin.verify_continuity(expected)?;
 
-    let mut created = false;
+    // Create the file RELATIVE TO THE PINNED ROOT HANDLE. This is the fix for the
+    // ancestor-substitution race: the create is bound to the directory OBJECT, not
+    // to a re-walked pathname, and `FILE_CREATE` enforces no-overwrite in the OS.
+    let mut file = create_new_child_relative_to_root(pin.handle(), &leaf)?;
+
     let write_result = (|| -> Result<(), String> {
         use std::io::Write;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&dest)
-            .map_err(|e| {
-                format!(
-                    "failed to create the new acceptance file (existing files are \
-                     never overwritten): {e}"
-                )
-            })?;
-        created = true;
         file.write_all(bytes)
             .map_err(|e| format!("failed to write the acceptance file: {e}"))?;
         file.sync_all()
@@ -2033,18 +2353,15 @@ pub fn write_acceptance_document(
             // Re-verify the pinned root's identity before claiming success, so a
             // substitution is never reported as a successful save.
             if let Err(e) = pin.verify_continuity(expected) {
-                if created {
-                    let _ = std::fs::remove_file(&dest);
-                }
+                let _ = delete_open_file_by_handle(&file);
                 return Err(e);
             }
             Ok(dest)
         }
         Err(e) => {
-            // Clean up ONLY the file this call created; never a pre-existing file.
-            if created {
-                let _ = std::fs::remove_file(&dest);
-            }
+            // Clean up ONLY the file this call created, deleted on its OWN handle
+            // (never a path-based remove that could follow a redirected ancestor).
+            let _ = delete_open_file_by_handle(&file);
             Err(e)
         }
     }
@@ -3309,9 +3626,25 @@ mod tests {
     fn stable_probe_declares_no_write_access_and_no_host_wide_kill() {
         let src = include_str!("acceptance.rs");
         let prod = src.split("#[cfg(test)]").next().unwrap_or("");
-        // The directory is opened read-attributes-only.
-        assert!(prod.contains("FILE_READ_ATTRIBUTES"));
-        assert!(!prod.contains("GENERIC_WRITE"));
+        // The directory IDENTITY probe opens read-attributes-only. Scope this to
+        // the probe function itself: N3B-2A adds a separate WRITE path
+        // (`create_new_child_relative_to_root`) to this module, so a blanket
+        // "no write access anywhere" assertion would now be false and misleading.
+        let start = prod
+            .find("fn probe_stable_root_identity_windows")
+            .expect("the stable probe must exist");
+        let rest = &prod[start..];
+        let end = rest[1..].find("\n}").map(|i| i + 1).unwrap_or(rest.len());
+        let body = &rest[..end];
+        assert!(body.contains("FILE_READ_ATTRIBUTES"));
+        assert!(
+            !body.contains("GENERIC_WRITE") && !body.contains("DELETE"),
+            "the directory identity probe must request no write/delete access"
+        );
+        assert!(
+            !body.contains("NtCreateFile"),
+            "the directory identity probe must not create anything"
+        );
         // The module never spawns a process, so it cannot reach a host-wide
         // process kill by any construct (not merely by a token a doc comment may
         // legitimately mention — `host_wide_process_kill_reachable` asserts the
@@ -3911,7 +4244,7 @@ mod tests {
     }
 
     #[test]
-    fn acceptance_write_uses_create_new_semantics_not_a_plain_write() {
+    fn acceptance_write_is_handle_relative_with_handle_based_cleanup() {
         let src = include_str!("acceptance.rs");
         let prod = src.split("#[cfg(test)]").next().unwrap_or("");
         let start = prod
@@ -3921,13 +4254,36 @@ mod tests {
         let end = rest[1..].find("\n}").map(|i| i + 2).unwrap_or(rest.len());
         let body = &rest[..end];
         assert!(
-            body.contains("create_new(true)"),
-            "the acceptance write must use create_new"
+            body.contains("create_new_child_relative_to_root"),
+            "the acceptance create must be RELATIVE TO THE PINNED ROOT HANDLE"
+        );
+        assert!(
+            body.contains("delete_open_file_by_handle"),
+            "cleanup must delete on the created file's OWN handle"
         );
         assert!(
             !body.contains("std::fs::write("),
             "the acceptance write must not use std::fs::write"
         );
+        assert!(
+            !body.contains("OpenOptions"),
+            "the acceptance create must not be a pathname open"
+        );
+        assert!(
+            !body.contains("remove_file"),
+            "cleanup must never be a path-based remove (an ancestor substitution \
+             could redirect it)"
+        );
+        // The primitive itself must fail-closed with FILE_CREATE (no overwrite).
+        let pstart = prod
+            .find("fn create_new_child_relative_to_root")
+            .expect("the create primitive must exist");
+        let prest = &prod[pstart..];
+        let pend = prest[1..].find("\n}").map(|i| i + 1).unwrap_or(prest.len());
+        let pbody = &prest[..pend];
+        assert!(pbody.contains("NtCreateFile"));
+        assert!(pbody.contains("FILE_CREATE"));
+        assert!(pbody.contains("object_name"));
     }
 
     #[test]
@@ -3952,6 +4308,334 @@ mod tests {
                 !body.contains("std::env") && !body.contains("GUNNARS_DATA_DIR"),
                 "{fname} must not re-derive a root from the environment"
             );
+        }
+    }
+
+    // ── N3B-2A: acceptance path authority (database + logs) ─────────────────
+
+    #[test]
+    fn acceptance_db_and_log_paths_are_derived_from_the_root_only() {
+        let root = PathBuf::from(r"C:\Temp\gn-accept");
+        assert_eq!(
+            acceptance_db_path(&root),
+            root.join("database").join("gunnars.db")
+        );
+        assert_eq!(acceptance_logs_dir(&root), root.join("logs"));
+
+        // Neither helper may consult the environment.
+        let src = include_str!("acceptance.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        for fname in ["pub fn acceptance_db_path", "pub fn acceptance_logs_dir"] {
+            let start = prod.find(fname).unwrap_or_else(|| panic!("{fname} must exist"));
+            let rest = &prod[start..];
+            let end = rest[1..].find("\n}").map(|i| i + 1).unwrap_or(rest.len());
+            let body = &rest[..end];
+            assert!(!body.contains("std::env"), "{fname} must not read the environment");
+        }
+    }
+
+    #[test]
+    fn acceptance_setup_uses_isolated_db_and_log_paths_from_the_validated_root() {
+        // Source-grounded: `.setup()` must derive the database path (and logs) from
+        // the immutable validated root, and only fall back to the ordinary
+        // resolver when there is no acceptance decision. A renderer cannot select
+        // the path — `.setup()` receives no path argument.
+        let main_src = include_str!("main.rs");
+        assert!(
+            main_src.contains("acceptance::acceptance_db_path"),
+            "the acceptance database path must come from the validated root"
+        );
+        assert!(
+            main_src.contains("acceptance::acceptance_logs_dir"),
+            "the acceptance log path must come from the validated root"
+        );
+        let ac = main_src
+            .find("acceptance::acceptance_db_path")
+            .expect("acceptance db path helper is used");
+        let ordinary = main_src
+            .find("paths::resolve_db_path(&data_dir)")
+            .expect("the ordinary resolver is still present for the None branch");
+        assert!(
+            ac < ordinary,
+            "the acceptance branch must precede the ordinary resolver"
+        );
+        // The ordinary resolver must still be reachable ONLY as the None branch of
+        // a match on `validated_acceptance_root()` — never unconditionally.
+        let guard = main_src
+            .find("acceptance::validated_acceptance_root()")
+            .expect("the validated root must gate the db path");
+        assert!(guard < ac, "the validated root must gate the acceptance db path");
+    }
+
+    // ── N3B-2A: handle-relative create / handle-based cleanup ───────────────
+
+    /// A directory handle opened for child creation. `share_delete` adds
+    /// FILE_SHARE_DELETE so a test can rename the directory out from under the
+    /// handle — the substitution the primitive must survive.
+    #[cfg(windows)]
+    fn open_dir_for_create(root: &Path, share_delete: bool) -> *mut core::ffi::c_void {
+        use std::os::windows::ffi::OsStrExt;
+        let mut wide: Vec<u16> = root.as_os_str().encode_wide().collect();
+        wide.push(0);
+        let share = if share_delete {
+            FILE_SHARE_ALL
+        } else {
+            FILE_SHARE_READ | FILE_SHARE_WRITE
+        };
+        let h = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                ROOT_PIN_ACCESS,
+                share,
+                std::ptr::null_mut(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS,
+                std::ptr::null_mut(),
+            )
+        };
+        assert!(
+            h as isize != INVALID_HANDLE_VALUE,
+            "could not open the test directory"
+        );
+        h
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn handle_relative_create_binds_to_the_directory_object_not_a_pathname() {
+        let outer = unique_temp_dir("n3b2a-bind");
+        let root = outer.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let root_canon = canonical_of(&root);
+
+        let h = open_dir_for_create(&root_canon, true);
+
+        // Substitute the PATHNAME: rename the directory the handle refers to, then
+        // recreate the old path as a fresh, empty decoy. A pathname-based create
+        // would land in the decoy; a handle-relative create follows the OBJECT.
+        let moved = outer.join("root-moved");
+        std::fs::rename(&root, &moved).expect("rename the directory the handle refers to");
+        std::fs::create_dir_all(&root).expect("recreate the decoy pathname");
+
+        use std::io::Write;
+        let mut f = create_new_child_relative_to_root(h, "out.md")
+            .expect("the handle-relative create must succeed");
+        f.write_all(b"bound").unwrap();
+        f.sync_all().unwrap();
+        drop(f);
+
+        assert!(
+            moved.join("out.md").exists(),
+            "the file must be created in the directory the HANDLE refers to"
+        );
+        assert!(
+            !root.join("out.md").exists(),
+            "a pathname substitution must NOT redirect the create into the decoy"
+        );
+
+        unsafe {
+            CloseHandle(h);
+        }
+        let _ = std::fs::remove_dir_all(&outer);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn handle_relative_create_refuses_an_existing_leaf_without_overwriting() {
+        let (dir, root) = fresh_root("n3b2a-dup");
+        std::fs::write(dir.join("dup.md"), b"original").unwrap();
+        let h = open_dir_for_create(&root, false);
+
+        // A DIFFERENT leaf succeeds (the mechanism works) ...
+        let f = create_new_child_relative_to_root(h, "first.md").expect("first create");
+        drop(f);
+        // ... and the EXISTING leaf is refused by the OS (FILE_CREATE), not merely
+        // by a pre-check, with the original bytes untouched.
+        let err = create_new_child_relative_to_root(h, "dup.md")
+            .expect_err("FILE_CREATE must refuse an existing leaf");
+        assert!(err.to_lowercase().contains("overwrite"), "reason: {err}");
+        assert_eq!(std::fs::read(dir.join("dup.md")).unwrap(), b"original");
+
+        unsafe {
+            CloseHandle(h);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn handle_relative_create_refuses_a_leaf_with_separators() {
+        let (dir, root) = fresh_root("n3b2a-sep");
+        let h = open_dir_for_create(&root, false);
+        for bad in ["sub\\evil.md", "a/b.md", "con:evil"] {
+            assert!(
+                create_new_child_relative_to_root(h, bad).is_err(),
+                "{bad} must be refused by the primitive"
+            );
+        }
+        assert!(!dir.join("evil.md").exists());
+        unsafe {
+            CloseHandle(h);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn delete_open_file_by_handle_removes_only_the_owned_file() {
+        let (dir, root) = fresh_root("n3b2a-del");
+        std::fs::write(dir.join("keep.md"), b"keep").unwrap();
+        let h = open_dir_for_create(&root, false);
+        use std::io::Write;
+        let mut f = create_new_child_relative_to_root(h, "owned.md").expect("create");
+        f.write_all(b"owned").unwrap();
+        assert!(dir.join("owned.md").exists());
+
+        delete_open_file_by_handle(&f).expect("mark the owned file for deletion");
+        drop(f); // closing the last handle completes the deletion
+
+        assert!(
+            !dir.join("owned.md").exists(),
+            "the owned file must be gone after its handle closes"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("keep.md")).unwrap(),
+            b"keep",
+            "an unrelated file in the same directory must be untouched"
+        );
+
+        unsafe {
+            CloseHandle(h);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ── N3B-2A: PowerShell lint coverage of the acceptance launcher ─────────
+
+    #[cfg(windows)]
+    fn powershell_exe() -> Option<PathBuf> {
+        if let Ok(root) = std::env::var("SystemRoot") {
+            let p = Path::new(&root)
+                .join("System32")
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join("powershell.exe");
+            if p.exists() {
+                return Some(p);
+            }
+        }
+        let p = PathBuf::from("powershell.exe");
+        Some(p)
+    }
+
+    #[cfg(windows)]
+    fn repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("the crate lives in <repo>/src-tauri")
+            .to_path_buf()
+    }
+
+    #[test]
+    fn ps1_lint_gate_includes_the_acceptance_launcher_by_filename() {
+        // Source-level inclusion proof (deterministic, no subprocess).
+        let gate = include_str!("../../scripts/check-ps1.ps1");
+        assert!(
+            gate.contains("scripts\\acceptance"),
+            "the lint gate must scan scripts/acceptance"
+        );
+        assert!(gate.contains("ParseFile("), "the gate must PARSE, never execute");
+
+        // End-to-end: run the REAL gate and require the launcher's full path in
+        // the output, so inclusion is proven by filename, not by a total count.
+        #[cfg(windows)]
+        {
+            let repo = repo_root();
+            let gate_path = repo.join("scripts").join("check-ps1.ps1");
+            let launcher = repo
+                .join("scripts")
+                .join("acceptance")
+                .join("native-document-acceptance.ps1");
+            assert!(launcher.exists(), "the acceptance launcher must exist");
+            let exe = match powershell_exe() {
+                Some(e) => e,
+                None => return,
+            };
+            let out = std::process::Command::new(&exe)
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                .arg(&gate_path)
+                .current_dir(&repo)
+                .output();
+            let out = match out {
+                Ok(o) => o,
+                Err(e) => {
+                    eprintln!("[n3b2a] SKIP ps1 lint run: {e}");
+                    return;
+                }
+            };
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success(), "the default lint gate must pass:\n{stdout}");
+            assert!(
+                stdout.contains("native-document-acceptance.ps1"),
+                "the acceptance launcher must be named in the gate output; got:\n{stdout}"
+            );
+        }
+    }
+
+    #[test]
+    fn ps1_lint_gate_rejects_a_malformed_fixture_without_executing_it() {
+        #[cfg(windows)]
+        {
+            let repo = repo_root();
+            let gate_path = repo.join("scripts").join("check-ps1.ps1");
+            let exe = match powershell_exe() {
+                Some(e) => e,
+                None => return,
+            };
+
+            let dir = std::env::temp_dir().join(format!("gn-pslint-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let marker = dir.join("executed.marker");
+            let fixture = dir.join("malformed-fixture.ps1");
+            // Line 1 is a valid side effect; line 2 is an UNTERMINATED string (a
+            // genuine parse error). If the gate EXECUTED the file the marker would
+            // appear; it must not, and the gate must still reject the file.
+            let body = format!(
+                "Set-Content -LiteralPath '{}' -Value 'executed'\n$broken = \"unterminated\n",
+                marker.to_string_lossy()
+            );
+            std::fs::write(&fixture, body).unwrap();
+
+            let out = std::process::Command::new(&exe)
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                .arg(&gate_path)
+                .arg("-AdditionalPath")
+                .arg(&dir)
+                .current_dir(&repo)
+                .output();
+            let out = match out {
+                Ok(o) => o,
+                Err(e) => {
+                    eprintln!("[n3b2a] SKIP ps1 lint run: {e}");
+                    let _ = std::fs::remove_dir_all(&dir);
+                    return;
+                }
+            };
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                !out.status.success(),
+                "a malformed fixture must fail the gate; stdout:\n{stdout}"
+            );
+            assert!(
+                stdout.contains("malformed-fixture.ps1"),
+                "the gate must name the failing fixture; got:\n{stdout}"
+            );
+            assert!(
+                !marker.exists(),
+                "the gate must NOT execute the fixture (the marker must not exist)"
+            );
+
+            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 }

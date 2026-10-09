@@ -13,16 +13,38 @@
 #
 # Run: npm run lint:ps1
 
+[CmdletBinding()]
+param(
+    # Optional extra directories scanned IN ADDITION to the default roots. Used by
+    # the deterministic lint tests to point the REAL gate at a fixture directory;
+    # the default invocation (`npm run lint:ps1`) scans only the roots below.
+    [string[]]$AdditionalPath = @()
+)
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 
+# Explicit, non-recursive scan roots. `scripts\acceptance` is included
+# deliberately: the native acceptance launcher must be covered by the SAME
+# permanent syntax + encoding gate as every other script (it used to be missed
+# because only `scripts\*.ps1` was scanned). Only these named roots are walked -
+# never a recursive sweep - so generated/build directories are not pulled in.
 $files = @()
 $files += Get-ChildItem -Path $root -Filter *.ps1 -File
 $files += Get-ChildItem -Path (Join-Path $root 'scripts') -Filter *.ps1 -File -ErrorAction SilentlyContinue
+$files += Get-ChildItem -Path (Join-Path $root 'scripts\acceptance') -Filter *.ps1 -File -ErrorAction SilentlyContinue
+foreach ($extra in $AdditionalPath) {
+    if (-not [string]::IsNullOrWhiteSpace($extra) -and (Test-Path -LiteralPath $extra)) {
+        $files += Get-ChildItem -Path $extra -Filter *.ps1 -File -ErrorAction SilentlyContinue
+    }
+}
 
 $failures = 0
 
 foreach ($f in $files) {
+    # Filename evidence: every checked script is named, so the acceptance
+    # launcher's inclusion is observable, not inferred from a total count.
+    Write-Host "  checking $($f.FullName)"
     $errs = $null
     $null = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errs)
     if ($errs -and $errs.Count -gt 0) {
