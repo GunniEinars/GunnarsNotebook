@@ -117,6 +117,10 @@ pub enum PreflightOutcome {
         /// The proven volume identity of the canonical acceptance root, carried
         /// so a future use site can re-prove continuity (N3).
         identity: VolumeIdentity,
+        /// The proven stable OS-handle identity of the canonical acceptance root
+        /// directory (N3A), carried so a use site can re-prove continuity even
+        /// against a same-volume substitution a volume-only check cannot see.
+        stable: StableRootIdentity,
     },
 }
 
@@ -212,6 +216,53 @@ pub enum VolumeProbe {
 /// tests. Production injects [`probe_volume_identity`].
 pub type VolumeProbeFn = fn(&Path) -> VolumeProbe;
 
+/// A stable OS-handle identity of the acceptance root DIRECTORY (Checkpoint
+/// 2b-3B0-N3A).
+///
+/// [`VolumeIdentity`] proves which VOLUME the root sits on, but two directories
+/// on the SAME volume are indistinguishable to it — so a junction inside the
+/// system TEMP root re-pointed (or the leaf replaced) to a different directory on
+/// the same volume would pass a volume-only continuity check. This adds the
+/// directory's own stable object identity, read from an OS handle:
+///
+///   * `file_index` — `GetFileInformationByHandle`'s `nFileIndexHigh:Low`, the
+///     file system's per-volume unique id for the resolved directory (NTFS
+///     assigns these; a re-pointed junction resolves to its target, so the index
+///     follows the substitution);
+///   * `handle_volume_serial` — the SAME call's `dwVolumeSerialNumber`, a second,
+///     independent serial reading taken through the handle rather than by path.
+///
+/// The handle is opened FOLLOWING reparse points (no
+/// `FILE_FLAG_OPEN_REPARSE_POINT`), so it reflects the directory the path
+/// currently resolves to. That is the property a path-only re-check cannot
+/// provide. The handle is closed immediately; holding it open for the process
+/// lifetime (and operating relative to it) is a stronger, larger future step
+/// recorded honestly rather than claimed (see `root_stable_identity_continues`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StableRootIdentity {
+    /// The volume identity already proven by the N2B preflight.
+    pub volume: VolumeIdentity,
+    /// `nFileIndexHigh:Low` of the resolved root directory.
+    pub file_index: u64,
+    /// `dwVolumeSerialNumber` read from the same OS handle.
+    pub handle_volume_serial: u32,
+}
+
+/// The outcome of probing a path's stable root-directory identity. Modelled as
+/// data (not an `Option`) so every API failure is an explicit, refusable state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StableIdentityProbe {
+    /// The stable identity was established.
+    Probed(StableRootIdentity),
+    /// The probe failed for the stated reason. Always refused (fail closed).
+    Failed(String),
+}
+
+/// Probes the stable root-directory identity of a path. A plain function pointer
+/// so the pure preflight evaluation can be driven by injected, deterministic
+/// probes in tests. Production injects [`probe_stable_root_identity`].
+pub type StableIdentityProbeFn = fn(&Path) -> StableIdentityProbe;
+
 /// Inputs to the pure preflight. Gathered once from the process environment and
 /// the filesystem; injected here so the evaluation itself is deterministic and
 /// unit-testable without mutating the process environment.
@@ -248,6 +299,9 @@ pub struct PreflightFacts {
     /// Prober for the containing volume of the CANONICAL acceptance root (N2B).
     /// Production injects [`probe_volume_identity`].
     pub root_identity_probe: VolumeProbeFn,
+    /// Prober for the STABLE OS-handle identity of the canonical acceptance root
+    /// directory (N3A). Production injects [`probe_stable_root_identity`].
+    pub root_stable_probe: StableIdentityProbeFn,
 }
 
 /// Inputs to the pure root validator. All path inputs must be canonical
@@ -342,7 +396,28 @@ pub fn preflight(facts: &PreflightFacts) -> PreflightOutcome {
                     let root_probe = (facts.root_identity_probe)(&root);
                     match volume_identity_safety_outcome(&facts.temp_identity, &root_probe) {
                         Ok(identity) => {
-                            PreflightOutcome::AcceptancePreflightValid { root, identity }
+                            // N3A stable-identity gate: the root DIRECTORY's OS
+                            // identity is captured now so a use site can detect a
+                            // same-volume re-point/substitution a volume-only
+                            // check cannot. Any probe failure refuses.
+                            match (facts.root_stable_probe)(&root) {
+                                StableIdentityProbe::Probed(stable) => {
+                                    PreflightOutcome::AcceptancePreflightValid {
+                                        root,
+                                        identity,
+                                        stable,
+                                    }
+                                }
+                                StableIdentityProbe::Failed(reason) => {
+                                    PreflightOutcome::Refuse {
+                                        reason: format!(
+                                            "acceptance root stable identity could not be \
+                                             established ({reason}) — refusing acceptance \
+                                             startup (fail closed)."
+                                        ),
+                                    }
+                                }
+                            }
                         }
                         Err(reason) => PreflightOutcome::Refuse { reason },
                     }
@@ -731,6 +806,56 @@ pub fn root_identity_continues(
     Ok(())
 }
 
+/// Confirm a previously-validated root's STABLE OS-handle identity is unchanged
+/// at use time (Checkpoint 2b-3B0-N3A). Descends from
+/// [`root_identity_continues`]: the volume-level continuity is checked first,
+/// then the directory's own handle identity (`file_index` and the handle-read
+/// volume serial).
+///
+/// This is what detects a substitution a volume-only check cannot see: a junction
+/// inside the system TEMP root whose target is re-pointed to a DIFFERENT
+/// directory on the SAME fixed volume, or the leaf directory replaced in place.
+/// The re-probe opens a handle FOLLOWING reparse points, so it observes the
+/// directory the path NOW resolves to.
+///
+/// HONEST LIMIT — the residual time-of-check/time-of-use window is narrower but
+/// not eliminated: a substitution that lands after this re-probe and before the
+/// eventual use would not be caught here. Closing it completely requires holding
+/// the directory handle for the process lifetime and performing every write
+/// relative to that handle, which is a larger change than this checkpoint. What
+/// is claimed is exactly what is implemented: a stable OS-handle identity check
+/// at adoption time, not race freedom. Any failure or difference is a refusal.
+pub fn root_stable_identity_continues(
+    expected: &StableRootIdentity,
+    current: &StableIdentityProbe,
+) -> Result<(), String> {
+    match current {
+        StableIdentityProbe::Failed(e) => Err(format!(
+            "the acceptance root identity could not be re-established ({e}) — \
+             refusing to proceed."
+        )),
+        StableIdentityProbe::Probed(cur) => {
+            // Volume-level continuity first (reuses the N2B check unchanged).
+            root_identity_continues(&expected.volume, &VolumeProbe::Probed(cur.volume.clone()))?;
+            if expected.file_index != cur.file_index {
+                return Err(format!(
+                    "acceptance root directory identity changed since validation \
+                     (file index {:#018x} → {:#018x}) — refusing to proceed.",
+                    expected.file_index, cur.file_index
+                ));
+            }
+            if expected.handle_volume_serial != cur.handle_volume_serial {
+                return Err(format!(
+                    "acceptance root handle volume serial changed since validation \
+                     ({} → {}) — refusing to proceed.",
+                    expected.handle_volume_serial, cur.handle_volume_serial
+                ));
+            }
+            Ok(())
+        }
+    }
+}
+
 /// Classify the containing volume of `path` using the platform API.
 ///
 /// On Windows this is `GetVolumePathNameW` (resolve the actual volume mount
@@ -786,7 +911,58 @@ extern "system" {
         lpFileSystemNameBuffer: *mut u16,
         nFileSystemNameSize: u32,
     ) -> i32;
+    /// `CreateFileW` — open a handle to the acceptance root DIRECTORY (N3A).
+    fn CreateFileW(
+        lpFileName: *const u16,
+        dwDesiredAccess: u32,
+        dwShareMode: u32,
+        lpSecurityAttributes: *mut core::ffi::c_void,
+        dwCreationDisposition: u32,
+        dwFlagsAndAttributes: u32,
+        hTemplateFile: *mut core::ffi::c_void,
+    ) -> *mut core::ffi::c_void;
+    /// `CloseHandle` — release the directory handle.
+    fn CloseHandle(hObject: *mut core::ffi::c_void) -> i32;
+    /// `GetFileInformationByHandle` — the directory's stable file index and the
+    /// handle-read volume serial (N3A).
+    fn GetFileInformationByHandle(
+        hFile: *mut core::ffi::c_void,
+        lpFileInformation: *mut ByHandleFileInformation,
+    ) -> i32;
 }
+
+/// `BY_HANDLE_FILE_INFORMATION` (winbase.h), the POD layout
+/// `GetFileInformationByHandle` writes. Declared here so the acceptance module
+/// stays dependency-free.
+#[cfg(windows)]
+#[repr(C)]
+struct ByHandleFileInformation {
+    file_attributes: u32,
+    creation_time: [u32; 2],
+    last_access_time: [u32; 2],
+    last_write_time: [u32; 2],
+    volume_serial_number: u32,
+    file_size_high: u32,
+    file_size_low: u32,
+    number_of_links: u32,
+    file_index_high: u32,
+    file_index_low: u32,
+}
+
+// Access/flags for opening a directory handle purely to read its identity. No
+// write access is requested; the handle is opened FOLLOWING reparse points (no
+// FILE_FLAG_OPEN_REPARSE_POINT) so it reflects the directory the path currently
+// resolves to.
+#[cfg(windows)]
+const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
+#[cfg(windows)]
+const FILE_SHARE_ALL: u32 = 0x0000_0007;
+#[cfg(windows)]
+const OPEN_EXISTING: u32 = 3;
+#[cfg(windows)]
+const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+#[cfg(windows)]
+const INVALID_HANDLE_VALUE: isize = -1;
 
 /// Resolve the volume mount point (NUL-terminated wide, WITHOUT a trailing NUL)
 /// containing `path` via `GetVolumePathNameW`. Shared by the type-only and the
@@ -925,6 +1101,87 @@ fn probe_volume_identity_windows(path: &Path) -> VolumeProbe {
     })
 }
 
+/// Probe the STABLE OS-handle identity of the acceptance root directory (N3A).
+///
+/// On Windows this reuses [`probe_volume_identity_windows`] for the volume part,
+/// then opens the directory with `CreateFileW` (following reparse points) and
+/// reads its `GetFileInformationByHandle` identity: the file index and the
+/// handle-read volume serial. Any failure yields [`StableIdentityProbe::Failed`];
+/// there is no fallback-to-allow.
+pub fn probe_stable_root_identity(path: &Path) -> StableIdentityProbe {
+    #[cfg(windows)]
+    {
+        probe_stable_root_identity_windows(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        StableIdentityProbe::Failed(
+            "stable root identity is only implemented on Windows".to_string()
+        )
+    }
+}
+
+#[cfg(windows)]
+fn probe_stable_root_identity_windows(path: &Path) -> StableIdentityProbe {
+    use std::os::windows::ffi::OsStrExt;
+
+    // The volume part of the identity (reused, unchanged).
+    let volume = match probe_volume_identity_windows(path) {
+        VolumeProbe::Probed(v) => v,
+        VolumeProbe::Failed(e) => return StableIdentityProbe::Failed(e),
+    };
+
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if wide.is_empty() {
+        return StableIdentityProbe::Failed("empty path".to_string());
+    }
+    wide.push(0);
+
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_ALL,
+            std::ptr::null_mut(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle as isize == INVALID_HANDLE_VALUE {
+        return StableIdentityProbe::Failed(format!(
+            "CreateFileW failed for {path:?}: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+
+    // SAFETY: `ByHandleFileInformation` is POD; zeroing is a valid initial state
+    // and the API fills every field on success.
+    let mut info: ByHandleFileInformation = unsafe { std::mem::zeroed() };
+    let ok = unsafe { GetFileInformationByHandle(handle, &mut info) };
+    let close_rc = unsafe { CloseHandle(handle) };
+    if ok == 0 {
+        return StableIdentityProbe::Failed(format!(
+            "GetFileInformationByHandle failed for {path:?}: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    if close_rc == 0 {
+        return StableIdentityProbe::Failed(format!(
+            "CloseHandle failed for {path:?}: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+
+    let file_index = ((info.file_index_high as u64) << 32) | (info.file_index_low as u64);
+    StableIdentityProbe::Probed(StableRootIdentity {
+        volume,
+        file_index,
+        handle_volume_serial: info.volume_serial_number,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Rust startup subsystem policy (N2A)
 // ---------------------------------------------------------------------------
@@ -1020,6 +1277,8 @@ pub enum ValidatedStartup {
     Acceptance {
         root: PathBuf,
         identity: VolumeIdentity,
+        /// Stable OS-handle identity of the root directory (N3A).
+        stable: StableRootIdentity,
     },
     /// The preflight refused. The process must not proceed.
     Refused { reason: String },
@@ -1041,10 +1300,11 @@ pub fn decision_from_outcome(outcome: &PreflightOutcome) -> ValidatedStartup {
         PreflightOutcome::Refuse { reason } => ValidatedStartup::Refused {
             reason: reason.clone(),
         },
-        PreflightOutcome::AcceptancePreflightValid { root, identity } => {
+        PreflightOutcome::AcceptancePreflightValid { root, identity, stable } => {
             ValidatedStartup::Acceptance {
                 root: root.clone(),
                 identity: identity.clone(),
+                stable: stable.clone(),
             }
         }
     }
@@ -1086,6 +1346,136 @@ pub fn native_startup_mode() -> StartupMode {
 pub fn current_startup_policy() -> RustStartupPolicy {
     rust_startup_policy(native_startup_mode())
 }
+
+/// True only for a fully validated acceptance startup (`ValidatedStartup::
+/// Acceptance`). Read from the ONE authoritative decision, so a marker, a
+/// feature flag or any other re-derivation cannot report acceptance. Used to
+/// select acceptance-only runtime wiring (single-instance suppression, the
+/// isolated WebView2 profile and the validated data root). In an ordinary
+/// production process this is `false`, so none of that wiring changes.
+pub fn acceptance_startup_active() -> bool {
+    acceptance_active_for(authoritative_startup())
+}
+
+/// Pure acceptance predicate for a decision. Kept separate so the wiring is
+/// testable without touching the process-global store.
+pub fn acceptance_active_for(decision: &ValidatedStartup) -> bool {
+    matches!(decision, ValidatedStartup::Acceptance { .. })
+}
+
+/// The isolated data root, taken ONLY from the fully validated acceptance
+/// decision. `None` in normal production (where the existing resolver is
+/// unchanged) and `None` for a refusal (which is never a running state). This is
+/// the ONE source of the acceptance root: it is never re-read from
+/// `GUNNARS_DATA_DIR` after preflight, so the environment cannot substitute a
+/// different path once the root has been validated.
+pub fn validated_acceptance_root() -> Option<PathBuf> {
+    acceptance_root_of(authoritative_startup())
+}
+
+/// Pure acceptance-root extraction for a decision.
+pub fn acceptance_root_of(decision: &ValidatedStartup) -> Option<PathBuf> {
+    match decision {
+        ValidatedStartup::Acceptance { root, .. } => Some(root.clone()),
+        _ => None,
+    }
+}
+
+/// The acceptance WebView2 profile path, always derived from the validated
+/// acceptance root (never a fresh environment read).
+pub fn acceptance_webview_profile(root: &Path) -> PathBuf {
+    root.join("webview2")
+}
+
+/// Which WebView2 profile the startup code must select (Checkpoint 2b-3B0-N3A).
+///
+/// The acceptance profile and the ordinary isolated profile are DIFFERENT
+/// decisions. The acceptance one is deliberately NOT conditional on the
+/// environment: an inherited `WEBVIEW2_USER_DATA_FOLDER` could name the stable
+/// application's production profile, so a conditional branch would let the
+/// acceptance instance reuse its credentials and localStorage instead of an
+/// empty, temporary profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebviewProfileChoice {
+    /// Ordinary non-isolated startup: leave the environment untouched.
+    Leave,
+    /// Ordinary isolated startup: set the isolated profile only when no explicit
+    /// setting is inherited (unchanged pre-N3A behaviour).
+    Isolated,
+    /// A fully validated acceptance startup: ALWAYS set the profile derived from
+    /// the validated root, overriding any inherited setting.
+    Acceptance,
+}
+
+/// The ONE pure WebView2 profile-selection decision (Checkpoint 2b-3B0-N3A).
+///
+/// The acceptance branch is FIRST and UNCONDITIONAL: an inherited
+/// `WEBVIEW2_USER_DATA_FOLDER` must never select the profile for a validated
+/// acceptance run. The validated acceptance profile therefore takes precedence
+/// over any inherited setting. The ordinary isolated and non-isolated branches
+/// preserve the existing behaviour exactly (an explicit
+/// `WEBVIEW2_USER_DATA_FOLDER` is still respected when NOT in acceptance mode).
+pub fn webview_profile_choice(
+    acceptance_active: bool,
+    isolated: bool,
+    inherited_profile_present: bool,
+) -> WebviewProfileChoice {
+    if acceptance_active {
+        WebviewProfileChoice::Acceptance
+    } else if isolated && !inherited_profile_present {
+        WebviewProfileChoice::Isolated
+    } else {
+        WebviewProfileChoice::Leave
+    }
+}
+
+/// Pure continuity action: given a validated decision and a stable-identity
+/// prober, decide whether startup may proceed. Only a validated Acceptance
+/// decision re-probes; a Normal decision proceeds untouched. Any difference, or
+/// a failed re-probe, is a refusal (exit 78). Kept pure so it is unit-testable
+/// with injected probes.
+pub fn continuity_action(
+    decision: &ValidatedStartup,
+    probe: StableIdentityProbeFn,
+) -> StartupAction {
+    match decision {
+        ValidatedStartup::Acceptance { root, stable, .. } => {
+            match root_stable_identity_continues(stable, &probe(root)) {
+                Ok(()) => StartupAction::Proceed,
+                Err(reason) => StartupAction::Exit {
+                    code: REFUSE_EXIT_CODE,
+                    reason,
+                },
+            }
+        }
+        ValidatedStartup::Normal | ValidatedStartup::Refused { .. } => StartupAction::Proceed,
+    }
+}
+
+/// Adopt the validated acceptance root and RE-PROVE its stable identity before
+/// any effectful startup side effect (Checkpoint 2b-3B0-N3A integration).
+///
+/// This is the dormant N3 wiring of [`root_identity_continues`] /
+/// [`root_stable_identity_continues`]: it runs immediately after
+/// [`enforce_prestart_guard`] in `main()`. During N1 the guard has already
+/// exited the process for every acceptance configuration, so this function is
+/// UNREACHABLE while `N1_INCOMPLETE` is active; it becomes effective only when
+/// N3 lifts that boundary. On the ordinary path it is a no-op. A changed or
+/// unverifiable acceptance root exits with the same pre-start refusal code,
+/// before the Tauri builder, the database or any subsystem.
+pub fn assert_validated_root_continuity() {
+    match continuity_action(authoritative_startup(), probe_stable_root_identity) {
+        StartupAction::Proceed => {}
+        StartupAction::Exit { code, reason } => {
+            eprintln!(
+                "[Acceptance] REFUSED (exit {}): acceptance root continuity check failed: {}",
+                code, reason
+            );
+            std::process::exit(code);
+        }
+    }
+}
+
 
 /// The read-only status shape returned to the renderer.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -1172,6 +1562,7 @@ impl PreflightFacts {
             root_volume_classifier: classify_volume_of,
             temp_identity,
             root_identity_probe: probe_volume_identity,
+            root_stable_probe: probe_stable_root_identity,
         }
     }
 }
@@ -1313,6 +1704,9 @@ mod tests {
             // valid root passes the identity gate; individual tests override.
             temp_identity: probe_both_fixed_value(),
             root_identity_probe: probe_fixed,
+            // N3A: a default stable identity matching `stable_identity()`, so a
+            // valid root passes the stable gate; individual tests override.
+            root_stable_probe: probe_stable_ok,
         }
     }
 
@@ -1388,6 +1782,47 @@ mod tests {
     }
     fn probe_api_failure(_: &Path) -> VolumeProbe {
         VolumeProbe::Failed("simulated probe failure".to_string())
+    }
+
+    // ── N3A injected stable-identity probes ────────────────────────────────
+    // A synthetic stable identity using the same synthetic fixed volume.
+    fn stable_identity() -> StableRootIdentity {
+        StableRootIdentity {
+            volume: fixed_identity(),
+            file_index: 0x0000_0000_1234_5678,
+            handle_volume_serial: 0xABCD_1234,
+        }
+    }
+    fn probe_stable_ok(_: &Path) -> StableIdentityProbe {
+        StableIdentityProbe::Probed(stable_identity())
+    }
+    fn probe_stable_changed_index(_: &Path) -> StableIdentityProbe {
+        StableIdentityProbe::Probed(StableRootIdentity {
+            file_index: 0x0000_0000_8765_4321,
+            ..stable_identity()
+        })
+    }
+    fn probe_stable_changed_serial(_: &Path) -> StableIdentityProbe {
+        StableIdentityProbe::Probed(StableRootIdentity {
+            handle_volume_serial: 0x0000_0001,
+            ..stable_identity()
+        })
+    }
+    fn probe_stable_changed_volume(_: &Path) -> StableIdentityProbe {
+        StableIdentityProbe::Probed(StableRootIdentity {
+            volume: VolumeIdentity {
+                mount_point: PathBuf::from("D:\\"),
+                volume_guid: PathBuf::from(
+                    "\\\\?\\Volume{00000000-0000-0000-0000-000000000002}\\",
+                ),
+                serial: 0x0000_0001,
+                classification: VolumeClassification::Fixed,
+            },
+            ..stable_identity()
+        })
+    }
+    fn probe_stable_failed(_: &Path) -> StableIdentityProbe {
+        StableIdentityProbe::Failed("simulated stable probe failure".to_string())
     }
 
     fn assert_invalid(facts: &PreflightFacts, needle: &str) {
@@ -1703,6 +2138,7 @@ mod tests {
             root_volume_classifier: classify_fixed,
             temp_identity: probe_both_fixed_value(),
             root_identity_probe: probe_fixed,
+            root_stable_probe: probe_stable_ok,
         };
         assert_eq!(preflight(&facts), PreflightOutcome::NormalStartup);
         assert_eq!(startup_action(&PreflightOutcome::NormalStartup), StartupAction::Proceed);
@@ -1722,6 +2158,7 @@ mod tests {
             root_volume_classifier: classify_fixed,
             temp_identity: probe_both_fixed_value(),
             root_identity_probe: probe_fixed,
+            root_stable_probe: probe_stable_ok,
         };
         match startup_action(&preflight(&facts)) {
             StartupAction::Exit { .. } => {}
@@ -2150,10 +2587,14 @@ mod tests {
         let outcome = preflight(&facts);
         let decision = decision_from_outcome(&outcome);
         match &decision {
-            ValidatedStartup::Acceptance { root, identity } => {
+            ValidatedStartup::Acceptance { root, identity, stable } => {
                 assert_eq!(root, &canonical_of(&dir));
                 assert_eq!(identity.classification, VolumeClassification::Fixed);
                 assert!(!identity.volume_guid.as_os_str().is_empty());
+                // N3A: the stable directory identity is carried alongside the
+                // volume identity in the validated decision.
+                assert_eq!(stable.file_index, stable_identity().file_index);
+                assert_eq!(stable.volume.volume_guid, identity.volume_guid);
             }
             other => panic!("expected a validated acceptance decision, got {other:?}"),
         }
@@ -2334,6 +2775,159 @@ mod tests {
         }
     }
 
+    // -- 25b. N3A: stable OS-handle root identity + continuity wiring --------
+
+    #[test]
+    fn stable_identity_same_value_is_accepted() {
+        let expected = stable_identity();
+        assert!(root_stable_identity_continues(&expected, &probe_stable_ok(&PathBuf::from("C:\\"))).is_ok());
+    }
+
+    #[test]
+    fn stable_identity_changed_file_index_is_refused() {
+        let expected = stable_identity();
+        let err = root_stable_identity_continues(
+            &expected,
+            &probe_stable_changed_index(&PathBuf::from("C:\\")),
+        )
+        .expect_err("a changed directory file index must be refused");
+        assert!(err.to_lowercase().contains("directory identity changed"), "reason: {err}");
+    }
+
+    #[test]
+    fn stable_identity_changed_handle_serial_is_refused() {
+        let expected = stable_identity();
+        let err = root_stable_identity_continues(
+            &expected,
+            &probe_stable_changed_serial(&PathBuf::from("C:\\")),
+        )
+        .expect_err("a changed handle volume serial must be refused");
+        assert!(err.to_lowercase().contains("serial changed"), "reason: {err}");
+    }
+
+    #[test]
+    fn stable_identity_changed_volume_is_refused() {
+        let expected = stable_identity();
+        let err = root_stable_identity_continues(
+            &expected,
+            &probe_stable_changed_volume(&PathBuf::from("C:\\")),
+        )
+        .expect_err("a changed volume identity must be refused");
+        assert!(err.to_lowercase().contains("volume identity changed"), "reason: {err}");
+    }
+
+    #[test]
+    fn stable_identity_probe_failure_is_refused_not_defaulted_to_allow() {
+        let expected = stable_identity();
+        let err = root_stable_identity_continues(&expected, &probe_stable_failed(&PathBuf::from("C:\\")))
+            .expect_err("a failed stable re-probe must be refused");
+        assert!(err.to_lowercase().contains("could not be re-established"), "reason: {err}");
+    }
+
+    #[test]
+    fn preflight_refuses_when_stable_probe_fails() {
+        let dir = unique_temp_dir("n3a-stable-fail");
+        let mut facts = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
+        facts.root_stable_probe = probe_stable_failed;
+        assert_invalid(&facts, "stable identity could not be established");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preflight_carries_the_stable_identity_in_the_validated_decision() {
+        let dir = unique_temp_dir("n3a-stable-carried");
+        let facts = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
+        let decision = decision_from_outcome(&preflight(&facts));
+        match decision {
+            ValidatedStartup::Acceptance { stable, .. } => {
+                assert_eq!(stable.file_index, stable_identity().file_index);
+            }
+            other => panic!("expected acceptance, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn continuity_action_proceeds_only_when_the_root_is_unchanged() {
+        let dir = unique_temp_dir("n3a-continuity");
+        let facts = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
+        let decision = decision_from_outcome(&preflight(&facts));
+
+        // Unchanged stable identity: proceed.
+        assert_eq!(continuity_action(&decision, probe_stable_ok), StartupAction::Proceed);
+        // Changed directory identity: refuse with the pre-start code.
+        match continuity_action(&decision, probe_stable_changed_index) {
+            StartupAction::Exit { code, .. } => assert_eq!(code, REFUSE_EXIT_CODE),
+            other => panic!("a changed root must refuse, got {other:?}"),
+        }
+        // Failed re-probe: refuse.
+        match continuity_action(&decision, probe_stable_failed) {
+            StartupAction::Exit { code, .. } => assert_eq!(code, REFUSE_EXIT_CODE),
+            other => panic!("a failed re-probe must refuse, got {other:?}"),
+        }
+        // A Normal decision is a no-op even if the probe would fail.
+        assert_eq!(
+            continuity_action(&ValidatedStartup::Normal, probe_stable_failed),
+            StartupAction::Proceed
+        );
+        assert_eq!(
+            continuity_action(
+                &ValidatedStartup::Refused { reason: "x".to_string() },
+                probe_stable_failed
+            ),
+            StartupAction::Proceed
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn acceptance_root_and_activity_read_only_the_validated_decision() {
+        let dir = unique_temp_dir("n3a-root-source");
+        let facts = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
+        let decision = decision_from_outcome(&preflight(&facts));
+        assert!(acceptance_active_for(&decision));
+        assert_eq!(acceptance_root_of(&decision), Some(canonical_of(&dir)));
+        // Normal and Refused never yield a root or activity.
+        assert!(!acceptance_active_for(&ValidatedStartup::Normal));
+        assert_eq!(acceptance_root_of(&ValidatedStartup::Normal), None);
+        let refused = ValidatedStartup::Refused { reason: "x".to_string() };
+        assert!(!acceptance_active_for(&refused));
+        assert_eq!(acceptance_root_of(&refused), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn continuity_wiring_is_dormant_and_uses_the_validated_decision() {
+        let src = include_str!("acceptance.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        // The integration is wired from the authoritative decision, not the env.
+        assert!(prod.contains("pub fn assert_validated_root_continuity()"));
+        assert!(prod.contains("continuity_action(authoritative_startup(), probe_stable_root_identity)"));
+        // No environment re-interpretation on the continuity path.
+        let start = prod
+            .find("pub fn continuity_action(")
+            .expect("continuity_action must exist");
+        let rest = &prod[start..];
+        let end = rest[1..].find("\npub fn ").map(|i| i + 1).unwrap_or(rest.len());
+        let body = &rest[..end];
+        assert!(!body.contains("std::env::var"));
+        assert!(!body.contains("GUNNARS_DATA_DIR"));
+    }
+
+    #[test]
+    fn stable_probe_declares_no_write_access_and_no_host_wide_kill() {
+        let src = include_str!("acceptance.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        // The directory is opened read-attributes-only.
+        assert!(prod.contains("FILE_READ_ATTRIBUTES"));
+        assert!(!prod.contains("GENERIC_WRITE"));
+        // The module never spawns a process, so it cannot reach a host-wide
+        // process kill by any construct (not merely by a token a doc comment may
+        // legitimately mention — `host_wide_process_kill_reachable` asserts the
+        // policy property directly).
+        assert!(!prod.contains("std::process::Command"));
+    }
+
     // -- 26. N2B: read-only status command -----------------------------------
 
     #[test]
@@ -2341,6 +2935,7 @@ mod tests {
         let acc = ValidatedStartup::Acceptance {
             root: PathBuf::from("C:\\Temp\\gn"),
             identity: fixed_identity(),
+            stable: stable_identity(),
         };
         let s = acceptance_mode_status_pure(&acc);
         assert_eq!(s.active, true);
@@ -2450,6 +3045,101 @@ mod tests {
             "tauri.conf.json must not set a window dataDirectory — it would override \
              WEBVIEW2_USER_DATA_FOLDER and defeat root isolation"
         );
+    }
+
+    // -- 27a. N3A: WebView2 profile precedence (the inherited-override defect) ---
+
+    #[test]
+    fn acceptance_webview_profile_is_derived_from_the_validated_root() {
+        // The profile path is always the validated root's `webview2` child.
+        assert_eq!(
+            acceptance_webview_profile(Path::new("C:\\Temp\\gn-accept")),
+            PathBuf::from("C:\\Temp\\gn-accept").join("webview2")
+        );
+        let main_src = include_str!("main.rs");
+        assert!(
+            main_src.contains("acceptance::acceptance_webview_profile"),
+            "the acceptance WebView2 profile must be derived from the validated root"
+        );
+        // The pre-correction combined condition honoured an inherited setting in
+        // acceptance mode; it must be gone.
+        assert!(
+            !main_src.contains("(paths::is_isolated() || acceptance_active)"),
+            "the old condition (which let an inherited profile win in acceptance mode) must be removed"
+        );
+    }
+
+    /// The security defect corrected here: an inherited `WEBVIEW2_USER_DATA_FOLDER`
+    /// was honoured (`if ... && var.is_err()`), so an acceptance process started
+    /// with the production profile path set would reuse the stable application's
+    /// WebView2 profile (credentials + localStorage) instead of an isolated one.
+    ///
+    /// NON-VACUITY: against the pre-correction behaviour an acceptance launch with
+    /// an inherited value produced "leave the environment untouched", i.e.
+    /// `Leave`. Every case below asserts `Acceptance`, so this test fails on the
+    /// old behaviour for `(true, *, true)`.
+    #[test]
+    fn inherited_webview_profile_cannot_override_a_validated_acceptance_root() {
+        for isolated in [false, true] {
+            for inherited in [false, true] {
+                assert_eq!(
+                    webview_profile_choice(true, isolated, inherited),
+                    WebviewProfileChoice::Acceptance,
+                    "a validated acceptance startup must select the validated \
+                     profile regardless of an inherited WEBVIEW2_USER_DATA_FOLDER \
+                     (isolated={isolated}, inherited={inherited})"
+                );
+            }
+        }
+        // Ordinary path parity: an explicit setting is still respected when NOT
+        // in acceptance mode, and a non-isolated process does nothing.
+        assert_eq!(
+            webview_profile_choice(false, true, false),
+            WebviewProfileChoice::Isolated
+        );
+        assert_eq!(
+            webview_profile_choice(false, true, true),
+            WebviewProfileChoice::Leave
+        );
+        assert_eq!(
+            webview_profile_choice(false, false, true),
+            WebviewProfileChoice::Leave
+        );
+        assert_eq!(
+            webview_profile_choice(false, false, false),
+            WebviewProfileChoice::Leave
+        );
+    }
+
+    #[test]
+    fn single_instance_plugin_is_gated_by_the_validated_decision() {
+        let main_src = include_str!("main.rs");
+        // The decision gate exists and the plugin init still exists ...
+        assert!(main_src.contains("acceptance::acceptance_startup_active()"));
+        assert!(main_src.contains("tauri_plugin_single_instance::init"));
+        // ... and the registration is inside the acceptance-inactive branch. Prove
+        // by ordering: the gate appears before the plugin init.
+        let gate = main_src
+            .find("if !acceptance::acceptance_startup_active()")
+            .expect("the single-instance registration must be gated by the validated decision");
+        let init = main_src
+            .find("tauri_plugin_single_instance::init")
+            .expect("the single-instance plugin must still be registered on the normal path");
+        assert!(gate < init, "the acceptance gate must guard the plugin registration");
+    }
+
+    #[test]
+    fn acceptance_never_reaches_the_single_instance_plugin_under_n1() {
+        // The guard exits before the builder, so an acceptance process never
+        // registers the plugin. The guard precedes both the plugin init and the
+        // builder.
+        let main_src = include_str!("main.rs");
+        let guard = "acceptance::enforce_prestart_guard()";
+        let guard_idx = main_src.find(guard).expect("the guard is called");
+        let init_idx = main_src
+            .find("tauri_plugin_single_instance::init")
+            .expect("the plugin init exists");
+        assert!(guard_idx < init_idx);
     }
 
     #[test]

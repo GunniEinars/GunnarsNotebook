@@ -59,7 +59,13 @@ fn base_app_dir() -> PathBuf {
 /// database and the library. Writing them to production `%APPDATA%` was the one
 /// whole-data-root isolation leak the native gate caught.
 fn logs_dir() -> PathBuf {
-    crate::paths::resolve_data_dir(&base_app_dir()).join("logs")
+    // Checkpoint 2b-3B0-N3A — once a fully validated acceptance root exists it is
+    // authoritative for every mutable path (the root is never re-read from the
+    // environment after preflight), so even logs cannot land in production.
+    // `None` in ordinary production keeps the existing resolver byte-identical.
+    acceptance::validated_acceptance_root()
+        .unwrap_or_else(|| crate::paths::resolve_data_dir(&base_app_dir()))
+        .join("logs")
 }
 
 /// Write a log message - to console in dev, to file in production
@@ -114,6 +120,14 @@ fn get_app_identifier() -> &'static str {
 /// Dev: %APPDATA%/com.gunnar.notebook-dev/
 /// Prod: %APPDATA%/com.gunnar.notebook/
 fn get_data_dir() -> PathBuf {
+    // Checkpoint 2b-3B0-N3A — the acceptance root comes ONLY from the fully
+    // validated preflight decision and is never re-read from the environment, so
+    // a second `GUNNARS_DATA_DIR` interpretation cannot substitute a different
+    // path. `None` in ordinary production keeps this function byte-identical.
+    if let Some(root) = acceptance::validated_acceptance_root() {
+        return root;
+    }
+
     let app_id = get_app_identifier();
     let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
     let base = PathBuf::from(app_data).join(app_id);
@@ -155,6 +169,19 @@ fn main() {
     // proceeds without touching the filesystem.
     acceptance::enforce_prestart_guard();
 
+    // Checkpoint 2b-3B0-N3A — dormant root-continuity integration.
+    //
+    // Immediately after the guard, before any effectful startup work, re-prove
+    // the accepted root's stable OS-handle identity against the value the fully
+    // validated preflight recorded. A changed or unverifiable root exits with the
+    // same pre-start refusal code, before the WebView2 profile, the Tauri builder,
+    // the database or any subsystem. During N1 `enforce_prestart_guard()` has
+    // already exited the process for every acceptance configuration, so this line
+    // is UNREACHABLE while `N1_INCOMPLETE` is active; it becomes effective only
+    // when N3 lifts that boundary. On the ordinary path the decision is Normal
+    // and this is a no-op.
+    acceptance::assert_validated_root_continuity();
+
     // Enhanced startup logging
     log_msg("=== Gunnars Notebook Starting ===");
     log_msg(&format!("Version: {}", env!("CARGO_PKG_VERSION")));
@@ -164,12 +191,39 @@ fn main() {
     // Isolate the WebView2 profile — and therefore localStorage and every other
     // browser-stored value — when an alternate root is configured. This must be
     // set before the webview is created; WebView2 reads it once at environment
-    // creation. Never overrides an explicit user setting.
-    if paths::is_isolated() && std::env::var("WEBVIEW2_USER_DATA_FOLDER").is_err() {
-        let wv = paths::webview_data_dir(&get_data_dir());
-        std::fs::create_dir_all(&wv).ok();
-        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &wv);
-        log_msg(&format!("[Tauri] WebView2 profile isolated to {:?}", wv));
+    // creation.
+    //
+    // Checkpoint 2b-3B0-N3A — in acceptance mode the profile is derived from the
+    // SAME validated acceptance root as the data root (never from renderer input
+    // and never from a fresh environment read), and it ALWAYS wins: an inherited
+    // `WEBVIEW2_USER_DATA_FOLDER` must never select the profile, because it could
+    // point at the stable application's production profile (credential /
+    // localStorage reuse). The `webview_profile_choice` decision below encodes
+    // that precedence. On the ordinary path the existing behaviour is unchanged —
+    // an explicit setting is still respected outside acceptance mode.
+    let acceptance_active = acceptance::acceptance_startup_active();
+    let inherited_webview_profile = std::env::var("WEBVIEW2_USER_DATA_FOLDER").is_ok();
+    match acceptance::webview_profile_choice(
+        acceptance_active,
+        paths::is_isolated(),
+        inherited_webview_profile,
+    ) {
+        acceptance::WebviewProfileChoice::Acceptance => {
+            let wv = acceptance::acceptance_webview_profile(&get_data_dir());
+            std::fs::create_dir_all(&wv).ok();
+            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &wv);
+            log_msg(&format!(
+                "[Tauri] WebView2 profile isolated to {:?} (acceptance — inherited override not honoured)",
+                wv
+            ));
+        }
+        acceptance::WebviewProfileChoice::Isolated => {
+            let wv = paths::webview_data_dir(&get_data_dir());
+            std::fs::create_dir_all(&wv).ok();
+            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &wv);
+            log_msg(&format!("[Tauri] WebView2 profile isolated to {:?}", wv));
+        }
+        acceptance::WebviewProfileChoice::Leave => {}
     }
     
     // Set up panic hook for better crash diagnostics
@@ -192,7 +246,23 @@ fn main() {
         eprintln!("[PANIC] {} at {}", msg, location);
     }));
 
-    tauri::Builder::default()
+    // Checkpoint 2b-3B0-N3A — acceptance single-instance isolation.
+    //
+    // The plugin's Windows mutex name is derived UNCONDITIONALLY from
+    // tauri.conf.json's identifier (confirmed against the crate's
+    // platform_impl/windows.rs), and there is no public API to override it. So an
+    // acceptance process that registered the plugin would share the stable
+    // application's singleton identity and could focus, be redirected into, or
+    // otherwise interact with the running production app. When the ONE
+    // authoritative decision is a fully validated Acceptance startup the plugin
+    // is therefore NOT registered: the acceptance process creates no singleton
+    // identity and cannot touch the stable app. In an ordinary process
+    // `acceptance_startup_active()` is false and registration is byte-identical
+    // to before (the plugin remains the FIRST plugin, as its ordering requires).
+    // During N1 the pre-start guard has already exited for every acceptance
+    // configuration, so the skip branch is dormant.
+    let mut builder = tauri::Builder::default();
+    if !acceptance::acceptance_startup_active() {
         // Stage 2D (N8) — MUST be the first plugin registered: Tauri runs
         // plugins in registration order, and this one's whole job is to
         // detect a second launch and exit that process BEFORE any later
@@ -205,7 +275,7 @@ fn main() {
         // (Atlas's autonomous loop, the scheduled-intent runner, the
         // working set) never start either, since none of those can exist
         // without a renderer.
-        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             log_msg(&format!(
                 "[Tauri] A second launch was attempted (args={:?}, cwd={:?}) — focusing the existing window instead of starting a second instance",
                 argv, cwd
@@ -215,7 +285,10 @@ fn main() {
                 let _ = window.show();
                 let _ = window.set_focus();
             }
-        }))
+        }));
+    }
+
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())

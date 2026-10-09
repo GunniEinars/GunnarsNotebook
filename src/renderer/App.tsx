@@ -28,6 +28,15 @@ const MemoryVault = lazy(() => import('./pages/MemoryVault'));
 const ContactsRegister = lazy(() => import('./pages/ContactsRegister').then((m) => ({ default: m.ContactsRegister })));
 const Team = lazy(() => import('./pages/Team').then((m) => ({ default: m.Team })));
 const CapacityView     = lazy(() => import('./pages/CapacityView').then((m) => ({ default: m.CapacityView })));
+// Checkpoint 2b-3B0-N3A — the acceptance-only surface. Lazily imported so its
+// module (and the document-generation code it pulls in) is not evaluated on the
+// ordinary startup path; it is rendered ONLY for a fully validated native
+// ACCEPTANCE decision (see the branch in App below).
+const NativeDocumentAcceptanceFixture = lazy(() =>
+  import('./components/acceptance/NativeDocumentAcceptanceFixture').then((m) => ({
+    default: m.NativeDocumentAcceptanceFixture,
+  }))
+);
 import { NAVIGATE_EVENT } from './lib/constants';
 
 function PageLoader() {
@@ -281,6 +290,23 @@ function App() {
     });
     return () => { unlisten?.(); };
   }, [effectsAllowed]);
+
+  // Checkpoint 2b-3B0-N3A — acceptance-only surface.
+  //
+  // A fully validated native ACCEPTANCE startup renders ONLY the model-free
+  // document fixture. Every effectful boot path above is already suppressed
+  // (`effectsAllowed` is false), and nothing else is mounted here: no Layout, no
+  // Router, no CommandPalette, no ReminderManager/JobTracker, no page. The
+  // fixture is reachable ONLY through the native status — never a route, query
+  // parameter, localStorage value or model tool action. This early return sits
+  // after every hook, so hook order is identical on every render.
+  if (acceptanceMode === 'ACCEPTANCE') {
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <NativeDocumentAcceptanceFixture />
+      </Suspense>
+    );
+  }
 
   // ReminderManager and JobTracker are background managers with their own timers;
   // they must not mount (and therefore must not start) until a NORMAL startup is

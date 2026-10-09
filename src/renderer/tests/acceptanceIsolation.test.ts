@@ -269,10 +269,17 @@ describe('2b-3B0-N2B — the bootstrap barrier', () => {
     }
   });
 
-  it('no ResultPanel acceptance fixture exists yet', () => {
+  it('the acceptance fixture is a separate file, never code inside ResultPanel', () => {
+    // The REAL ResultPanel must stay free of any acceptance branching — the N3A
+    // fixture wraps it from the outside.
     const rp = readFileSync(join(RENDERER, 'components/notebook/ResultPanel.tsx'), 'utf8');
     expect(rp.toLowerCase()).not.toContain('acceptance');
     expect(existsSync(join(RENDERER, 'lib/acceptanceFixture.ts'))).toBe(false);
+    // The approved N3A fixture exists at its own path and imports the real panel.
+    const fixturePath = join(RENDERER, 'components/acceptance/NativeDocumentAcceptanceFixture.tsx');
+    expect(existsSync(fixturePath)).toBe(true);
+    const fixture = readFileSync(fixturePath, 'utf8');
+    expect(fixture).toContain("from '../notebook/ResultPanel'");
   });
 });
 
@@ -354,5 +361,46 @@ describe('2b-3B0-N2B — the header never probes a provider out of turn', () => 
     await mountStatusDots();
     expect(runCloudModelTest).not.toHaveBeenCalled();
     expect(healthCalls()).toHaveLength(0);
+  });
+});
+
+// ── 2b-3B0-N3A — acceptance bootstrap barrier ────────────────────────────────
+
+describe('2b-3B0-N3A — the acceptance fixture cannot start anything normal', () => {
+  it('App renders ONLY the fixture for ACCEPTANCE and gates it after every hook', () => {
+    const app = readFileSync(join(RENDERER, 'App.tsx'), 'utf8');
+    expect(app).toContain("if (acceptanceMode === 'ACCEPTANCE')");
+    expect(app).toContain("import('./components/acceptance/NativeDocumentAcceptanceFixture')");
+    // The acceptance branch must come BEFORE the normal shell is returned.
+    const branchIdx = app.indexOf("if (acceptanceMode === 'ACCEPTANCE')");
+    const shellIdx = app.indexOf('<Router future=');
+    expect(branchIdx).toBeGreaterThan(-1);
+    expect(shellIdx).toBeGreaterThan(-1);
+    expect(branchIdx).toBeLessThan(shellIdx);
+  });
+
+  it('the fixture is not reachable through a route, query param or stored flag', () => {
+    const app = readFileSync(join(RENDERER, 'App.tsx'), 'utf8');
+    expect(app).not.toMatch(/<Route[^>]*NativeDocumentAcceptanceFixture/);
+    expect(app).not.toMatch(/searchParams[^\n]*acceptance/i);
+    expect(app).not.toMatch(/localStorage[^\n]*acceptance/i);
+  });
+
+  it('the fixture imports no provider, watcher or autonomous subsystem', () => {
+    const fixture = readFileSync(
+      join(RENDERER, 'components/acceptance/NativeDocumentAcceptanceFixture.tsx'),
+      'utf8'
+    ).toLowerCase();
+    for (const forbidden of [
+      'openrouter',
+      'gemini',
+      'deepseek',
+      'ollama',
+      'autonomousagent',
+      'inboxwatcher',
+      'calendarwatcher',
+    ]) {
+      expect(fixture, forbidden).not.toContain(forbidden);
+    }
   });
 });
