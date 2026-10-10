@@ -90,6 +90,7 @@ export class VectorStore {
   private entries: Map<string, VectorEntry> = new Map();
   private index: Map<number, number[]> = new Map();
   private loaded = false;
+  private loadPromise: Promise<void> | null = null;
   private saveQueue: VectorEntry[] = [];
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private isTauri = false;
@@ -97,7 +98,10 @@ export class VectorStore {
   constructor(config?: Partial<VectorStoreConfig>) {
     this.config = { ...DEFAULT_CONFIG, ...config };
     this.isTauri = typeof (window as any).__TAURI__ !== 'undefined';
-    this.loadFromBackend();
+    // 2b-3B0-N3B-2B1A-R2 — module evaluation must be inert. The backend load is
+    // NOT started here; it is triggered by the first authorized `ensureLoaded()`
+    // call (NORMAL startup / an explicit read), so importing this module issues
+    // no `embedding_get_all` IPC.
   }
 
   // --------------------------------------------------------------------------
@@ -256,6 +260,7 @@ export class VectorStore {
   }
 
   async delete(id: string): Promise<boolean> {
+    await this.ensureLoaded();
     if (!this.entries.has(id)) return false;
 
     const entry = this.entries.get(id)!;
@@ -282,6 +287,7 @@ export class VectorStore {
   }
 
   async deleteBySource(source: string): Promise<number> {
+    await this.ensureLoaded();
     const toDelete: string[] = [];
 
     for (const [id, entry] of this.entries) {
@@ -651,10 +657,23 @@ export class VectorStore {
   // Internal
   // --------------------------------------------------------------------------
 
-  private async ensureLoaded(): Promise<void> {
-    if (!this.loaded) {
-      await this.loadFromBackend();
+  /**
+   * Ensure the persisted embeddings are loaded into the in-memory cache.
+   *
+   * Public and single-flight (2b-3B0-N3B-2B1A-R2): the first authorized caller
+   * performs the one `embedding_get_all` IPC read; every later or concurrent
+   * caller shares the SAME promise, so a duplicate load can never run. Importing
+   * this module does NOT call it — the caller (NORMAL startup or an explicit
+   * read/write below) does.
+   */
+  ensureLoaded(): Promise<void> {
+    if (this.loaded) return Promise.resolve();
+    if (!this.loadPromise) {
+      this.loadPromise = this.loadFromBackend().finally(() => {
+        this.loadPromise = null;
+      });
     }
+    return this.loadPromise;
   }
 
   private buildIndex(): void {

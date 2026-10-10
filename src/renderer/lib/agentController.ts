@@ -740,6 +740,7 @@ export class AgentController {
   private static readonly CONTENT_WARN_THRESHOLD = 80 * 1024; // Warn at 80KB
 
   private initialized: boolean = false;
+  private modeChangeListenerBound: boolean = false;
   private contentWarningLogged: boolean = false;
   private initPromise: Promise<void> | null = null;
   // Provider tracking (reserved for future use)
@@ -755,10 +756,11 @@ export class AgentController {
   private readonly PROPOSAL_CLEANUP_INTERVAL_MS = 60 * 1000; // 1 minute
   private proposalCleanupInterval: ReturnType<typeof setInterval> | null = null;
 
-  constructor() {
-    this.initialize();
-    this.setupModeChangeListener();
-  }
+  // 2b-3B0-N3B-2B1A-R2 — construction is inert. There is deliberately NO
+  // constructor: constructing the singleton must not read provider settings,
+  // probe Ollama or warm a model. All of that is deferred to `initialize()`,
+  // which runs only on an explicit `ensureInitialized()` call (NORMAL startup or
+  // the first operational use), never at module evaluation.
 
   /**
    * Headless operator control (v3.79.20): is a destructive proposal awaiting
@@ -877,6 +879,10 @@ export class AgentController {
    * Subscribe to AI settings changes to clear caches on mode switch
    */
   private setupModeChangeListener() {
+    // Bind at most once, even if a failed init is retried (2b-3B0-N3B-2B1A-R2).
+    if (this.modeChangeListenerBound) return;
+    this.modeChangeListenerBound = true;
+
     let previousProvider = useAiSettingsStore.getState().aiProvider;
     let previousCloudProvider = useAiSettingsStore.getState().cloudProvider;
 
@@ -923,6 +929,11 @@ export class AgentController {
   private async _doInitialize() {
     try {
       console.log('[AgentController] Initializing with Ollama backend');
+
+      // 2b-3B0-N3B-2B1A-R2 — the provider-change subscription was previously
+      // installed by the constructor (i.e. at module evaluation). It reads the
+      // settings store, so it belongs on the operational init path too.
+      this.setupModeChangeListener();
 
       // Initialize cloud provider from settings
       const { cloudProvider } = useAiSettingsStore.getState();
@@ -1049,7 +1060,14 @@ export class AgentController {
     this.pendingProposal.clear();
   }
 
-  private async ensureInitialized() {
+  /**
+   * Explicit, idempotent, single-flight initialization of the controller's
+   * operational dependencies (provider credentials, Ollama health, model
+   * warm-up). Importing the module and constructing the singleton do NOT call
+   * this (2b-3B0-N3B-2B1A-R2); NORMAL startup, or the first operational use,
+   * does.
+   */
+  public async ensureInitialized() {
     if (!this.initialized) {
       await this.initialize();
     }

@@ -56,8 +56,10 @@ import { TouchBackend } from 'react-dnd-touch-backend';
 import { ReminderManager } from './components/ReminderManager';
 import { JobTracker } from './components/JobTracker';
 import { CommandPalette } from './components/CommandPalette';
-import { useAcceptanceMode, bootEffectsAllowed } from './lib/acceptanceMode';
+import { useAcceptanceMode, bootEffectsAllowed, type AcceptanceModeState } from './lib/acceptanceMode';
 import { initRendererToolBridge, shutdownRendererToolBridge } from './lib/rendererToolBridge';
+import { agentController } from './lib/agentController';
+import { vectorStore } from './lib/vectorStore';
 import { installArtifactStructureTelemetry } from './lib/artifacts/compatTelemetry';
 import { installArtifactEditDiagnostics } from './lib/artifacts/editDiagnostic';
 import { installArtifactCreateDiagnostics } from './lib/artifacts/createDiagnostic';
@@ -92,6 +94,57 @@ function NavigationListener({ children }: { children: React.ReactNode }) {
 
   return <>{children}</>;
 }
+
+/**
+ * Checkpoint 2b-3B0-N3B-2B1A — the non-operational bootstrap surface.
+ *
+ * Rendered for the two states in which the ordinary application must NOT mount:
+ *
+ *   • UNRESOLVED — the native acceptance decision has not been resolved yet. A
+ *     neutral "initializing" surface. Nothing effectful may run.
+ *   • FAILED     — the native decision is missing, malformed, internally
+ *     inconsistent, or the status transport failed. A non-operational failure
+ *     surface. There is deliberately NO fallback to the normal application, and
+ *     no write authority is ever granted.
+ *
+ * This is a STATIC component on purpose: no effects, no timers, no IPC, no store
+ * subscription, no provider probe. Mounting it starts nothing. Native status
+ * remains the sole acceptance authority — nothing here can be used to assert
+ * NORMAL or ACCEPTANCE.
+ */
+function StartupGateSurface({ state }: { state: AcceptanceModeState }) {
+  const failed = state === 'FAILED';
+  return (
+    <div
+      data-startup-gate={failed ? 'failed' : 'unresolved'}
+      role={failed ? 'alert' : 'status'}
+      aria-live={failed ? 'assertive' : 'polite'}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        height: '100vh',
+        padding: 24,
+        background: '#0f172a',
+        color: '#cbd5e1',
+        fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif',
+        textAlign: 'center',
+      }}
+    >
+      <div style={{ maxWidth: 480 }}>
+        <div style={{ fontSize: 15, fontWeight: 600, color: failed ? '#f87171' : '#e2e8f0' }}>
+          {failed ? 'Ræsing stöðvuð — ógild ræsingarstaða' : 'Ræsi Gunnars Notebook…'}
+        </div>
+        <div style={{ marginTop: 10, fontSize: 13, lineHeight: 1.55 }}>
+          {failed
+            ? 'Native ræsingarstaða er ekki tiltæk eða ógild. Venjulega forritið er EKKI ræst, ekkert líkan er ræst og engin skrifheimild er veitt. Lokaðu og opnaðu forritið aftur.'
+            : 'Bíð eftir staðfestri native ræsingarstöðu áður en forritið er ræst.'}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function App() {
   const confirmationDialog = useConfirmationDialog();
 
@@ -132,6 +185,33 @@ function App() {
     hydrateAllDurableState();
 
     initRendererToolBridge();
+
+    // 2b-3B0-N3B-2B1A-R2 — deferred operational initialization. Module
+    // evaluation is now inert (no IPC, no provider/model work), so the two
+    // services that used to self-initialize at import are started HERE — the one
+    // place a confirmed NORMAL boot admits them. Both are single-flight, so a
+    // React StrictMode remount or a repeat render cannot start a second load.
+    // They never run for UNRESOLVED / FAILED / ACCEPTANCE (this effect is gated
+    // by `effectsAllowed`).
+    void agentController.ensureInitialized().catch((e) => {
+      console.warn('[App] Agent controller initialization failed:', e);
+    });
+    void vectorStore.ensureLoaded().catch((e) => {
+      console.warn('[App] Vector store initialization failed:', e);
+    });
+
+    // 2b-3B0-N3B-2B1A-R2 — deferred reporting/approval load. Their module-scope
+    // loads are gone; a confirmed NORMAL boot is the one place the persisted
+    // action log and pending approvals are read back. Dynamic import keeps the
+    // autonomous graph out of the eager entry bundle, and both loaders are
+    // single-flight and idempotent. Gated by `effectsAllowed`, so they never run
+    // for UNRESOLVED / FAILED / ACCEPTANCE.
+    void import('./lib/autonomousAgent/reportingLayer')
+      .then(({ ensureReportingLoaded }) => ensureReportingLoaded())
+      .catch((e) => console.warn('[App] Reporting layer initialization failed:', e));
+    void import('./store/useAutonomousAgentStore')
+      .then(({ ensureAutonomousApprovalsLoaded }) => ensureAutonomousApprovalsLoaded())
+      .catch((e) => console.warn('[App] Autonomous approval initialization failed:', e));
 
     // Phase 1: expose the bounded, content-free artifact-structure telemetry
     // ring so the live compatibility harness can score real provider runs
@@ -306,6 +386,22 @@ function App() {
         <NativeDocumentAcceptanceFixture />
       </Suspense>
     );
+  }
+
+  // Checkpoint 2b-3B0-N3B-2B1A — the strict shell contract.
+  //
+  // The normal application shell may mount ONLY for an authoritative native
+  // NORMAL result. While the decision is UNRESOLVED, or terminal FAILED, this
+  // returns BEFORE any shell component is created: no ErrorBoundary, no
+  // DndProvider/ThemeProvider, no Router or NavigationListener, no
+  // CommandPalette, no Layout (and therefore no Header and no ChatInterface —
+  // whose mount poll would issue an Ollama/model health query), no
+  // ReminderManager/JobTracker, no ConfirmDialog and no page. The surface
+  // rendered instead is static. This is not a CSS hide: the components are never
+  // rendered and their mount effects never run. It sits after every hook, so
+  // hook order is identical on every render.
+  if (!effectsAllowed) {
+    return <StartupGateSurface state={acceptanceMode} />;
   }
 
   // ReminderManager and JobTracker are background managers with their own timers;

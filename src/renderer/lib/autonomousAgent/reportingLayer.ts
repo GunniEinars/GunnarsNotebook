@@ -38,6 +38,8 @@ const DEDUP_WINDOW_MS = 120_000;
 
 // In-memory log — populated from SQLite on first load, updated on every write
 let _cache: AgentActionLogEntry[] = [];
+let _loaded = false;
+let _loadPromise: Promise<void> | null = null;
 
 /** Collapse duplicate actions (same project/tool/target/args within DEDUP_WINDOW_MS). */
 function dedupeActions(entries: AgentActionLogEntry[]): AgentActionLogEntry[] {
@@ -57,8 +59,26 @@ function dedupeActions(entries: AgentActionLogEntry[]): AgentActionLogEntry[] {
   return kept;
 }
 
-// Bootstrap cache from SQLite (fire-and-forget on module init)
-void _loadFromSQLite();
+// 2b-3B0-N3B-2B1A-R2 — module evaluation must be inert. The bootstrap load that
+// used to run `void _loadFromSQLite()` here (issuing `agent_log_list` at import)
+// is gone; NORMAL startup calls `ensureReportingLoaded()` explicitly, and
+// FAILED/ACCEPTANCE/unresolved never load reporting history.
+/**
+ * Load the persisted action log into the in-memory cache.
+ *
+ * Single-flight: the first authorized caller performs the one `agent_log_list`
+ * read; every later or concurrent caller shares the SAME promise. Importing this
+ * module does NOT call it (2b-3B0-N3B-2B1A-R2).
+ */
+export function ensureReportingLoaded(): Promise<void> {
+  if (_loaded) return Promise.resolve();
+  if (!_loadPromise) {
+    _loadPromise = _loadFromSQLite().finally(() => {
+      _loadPromise = null;
+    });
+  }
+  return _loadPromise;
+}
 
 async function _loadFromSQLite(): Promise<void> {
   try {
@@ -80,7 +100,7 @@ async function _loadFromSQLite(): Promise<void> {
       _cache = [];
     }
   }
-  // Cache is now populated
+  _loaded = true;
 }
 
 /**

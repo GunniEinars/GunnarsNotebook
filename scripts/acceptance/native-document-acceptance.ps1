@@ -22,6 +22,14 @@
 #     machine-wide environment, and never deletes anything outside the one
 #     acceptance-test directory it created.
 #
+# N3B-2B1A - bounded GUI observation. The launched binary is a GUI application:
+# once N1_INCOMPLETE is lifted it will NOT exit on its own, so this script uses a
+# BOUNDED wait (-StartupTimeoutSeconds, default 45) instead of an unbounded
+# WaitForExit(). It distinguishes N1 exit 78, an unexpected early exit, and a
+# still-running GUI (exit 20) - and NEVER terminates any process itself. A running
+# process is explicitly NOT treated as evidence of successful isolation; shutdown
+# and evidence collection are operator-controlled (see the printed procedure).
+#
 # IMPORTANT (N3A): while N1_INCOMPLETE is active, running this script starts a
 # process that exits 78 immediately at the pre-start guard. It must NOT be run
 # during N3A. It exists, unexecuted, for the independently reviewed N3B step.
@@ -31,10 +39,22 @@
 param(
     [string]$Binary = '',
     [string]$DataRoot = '',
+    # Bounded startup-observation window, in seconds. The acceptance binary is a
+    # GUI application: once N1_INCOMPLETE is lifted it will NOT exit on its own, so
+    # the launcher must never wait indefinitely. The default is deliberately short
+    # because a healthy acceptance startup either refuses (exit 78) or reaches an
+    # observable window quickly; a longer window is only for slow cold starts.
+    [ValidateRange(1, 600)]
+    [int]$StartupTimeoutSeconds = 45,
     [switch]$ConfirmAcceptance
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Distinct exit code for "launched and still running after the bounded window".
+# Deliberately NOT 78 (N1_INCOMPLETE) and NOT 0: it means "a GUI process exists
+# and requires the operator to observe and shut it down", not success.
+$StillRunningExitCode = 20
 
 function Fail([string]$message) {
     Write-Host "[acceptance] REFUSED: $message" -ForegroundColor Red
@@ -171,15 +191,87 @@ if ($LaunchHash -ne $BinaryHash) {
     Fail "the target binary changed between attestation and launch ($BinaryHash -> $LaunchHash). Refusing to execute an un-attested binary."
 }
 
+# --- 5a. Evidence plan (printed only; NOTHING here is read, hashed or copied) -
+# Everything an operator needs to verify the N3B-2B2 launch by INDEPENDENT
+# observation. Every path is DERIVED from the acceptance root; the launcher never
+# opens, hashes or copies the production salt, API keys or project data.
+Write-Host ""
+Write-Host "[acceptance] EVIDENCE PLAN (verify by independent observation):" -ForegroundColor Cyan
+Write-Host "  isolated root:    $RootFull"
+Write-Host "  native DB:        $(Join-Path $RootFull 'database\gunnars.db')"
+Write-Host "  native logs:      $(Join-Path $RootFull 'logs')"
+Write-Host "  WebView2 profile: $(Join-Path $RootFull 'webview2')"
+Write-Host "  - the window must show ONLY the acceptance fixture (banner + ResultPanel); never the normal shell."
+Write-Host "  - Task Manager: this PID must start no model-server child and no second gunnars-notebook instance."
+Write-Host "  - this process must raise no OS notification; the stable app's notification identity stays untouched."
+Write-Host ""
+
+# --- 5b. Launch (no kill, no build, no installer), BOUNDED observation -------
 Write-Host "[acceptance] launching (N1_INCOMPLETE should exit 78 immediately) ..." -ForegroundColor Yellow
+$launchedAt = Get-Date
 $proc = [System.Diagnostics.Process]::Start($psi)
-$proc.WaitForExit()
-Write-Host "[acceptance] child exited with code $($proc.ExitCode)." -ForegroundColor Cyan
-if ($proc.ExitCode -eq 78) {
-    Write-Host "[acceptance] exit 78 = N1_INCOMPLETE reproduced for a PROVEN acceptance-featured binary (expected while the guard is active)." -ForegroundColor Green
-} else {
-    Write-Host "[acceptance] UNEXPECTED exit $($proc.ExitCode) - this is NOT N1_INCOMPLETE. Classify before acting; do not treat it as acceptance availability." -ForegroundColor Red
+$childPid = $proc.Id
+Write-Host "[acceptance] child PID: $childPid (record this BEFORE choosing a shutdown path)" -ForegroundColor Cyan
+
+# Bounded wait. A GUI application will NOT exit on its own once N1 is lifted, so
+# there is NO unbounded WaitForExit() here. $true = it exited within the window;
+# $false = it is still running and requires operator-controlled shutdown.
+$timeoutMs = $StartupTimeoutSeconds * 1000
+$exited = $proc.WaitForExit($timeoutMs)
+
+# Evidence manifest written INTO the acceptance root ONLY (never into production).
+$manifestPath = Join-Path $RootFull 'acceptance-launch-evidence.json'
+$manifest = [ordered]@{
+    schema             = 'gn-acceptance-launch-evidence/1'
+    binary             = $BinaryFull
+    binarySha256       = $BinaryHash
+    launchedAtUtc      = $launchedAt.ToUniversalTime().ToString('o')
+    childPid           = $childPid
+    startupTimeoutSec  = $StartupTimeoutSeconds
+    exitedWithinWindow = $exited
+    exitCode           = $(if ($exited) { $proc.ExitCode } else { $null })
+    acceptanceRoot     = $RootFull
+    expectedDb         = (Join-Path $RootFull 'database\gunnars.db')
+    expectedLogs       = (Join-Path $RootFull 'logs')
+    expectedWebview    = (Join-Path $RootFull 'webview2')
+    envPins            = [ordered]@{ GNN_ACCEPTANCE_MODE = '1'; GUNNARS_DATA_DIR = $RootFull }
+    note               = 'A running process is NOT evidence of isolation. Verify by independent observation.'
 }
-Write-Host "[acceptance] isolated root left in place for your inspection: $RootFull" -ForegroundColor Cyan
-Write-Host "[acceptance] delete ONLY that directory yourself when finished." -ForegroundColor Cyan
-exit $proc.ExitCode
+try {
+    $json = ($manifest | ConvertTo-Json -Depth 4)
+    [System.IO.File]::WriteAllText($manifestPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+} catch {
+    Write-Host "[acceptance] could not write evidence manifest: $($_.Exception.Message)" -ForegroundColor Yellow
+}
+
+if ($exited) {
+    $code = $proc.ExitCode
+    Write-Host "[acceptance] child exited with code $code." -ForegroundColor Cyan
+    if ($code -eq 78) {
+        Write-Host "[acceptance] exit 78 = N1_INCOMPLETE reproduced for a PROVEN acceptance-featured binary. This is a REFUSAL, correctly expected while the guard is active - NOT an acceptance run." -ForegroundColor Green
+    } elseif ($code -eq 0) {
+        Write-Host "[acceptance] UNEXPECTED clean exit 0 within ${StartupTimeoutSeconds}s. A quick clean exit is NOT acceptance availability. Classify before acting." -ForegroundColor Red
+    } else {
+        Write-Host "[acceptance] UNEXPECTED early exit $code - not N1_INCOMPLETE (78) and not a running GUI. Classify before acting; do not treat it as acceptance availability." -ForegroundColor Red
+    }
+    Write-Host "[acceptance] isolated root LEFT IN PLACE for inspection: $RootFull" -ForegroundColor Cyan
+    Write-Host "[acceptance] evidence manifest: $manifestPath" -ForegroundColor Cyan
+    Write-Host "[acceptance] review the evidence above, THEN delete ONLY that directory yourself." -ForegroundColor Cyan
+    exit $code
+}
+
+# Still running after the bounded window: a GUI process, which is NOT proof that
+# isolation succeeded. The launcher NEVER terminates it - shutdown is the
+# operator's decision, targeting ONLY the recorded PID.
+Write-Host ""
+Write-Host "[acceptance] child PID $childPid is STILL RUNNING after ${StartupTimeoutSeconds}s." -ForegroundColor Yellow
+Write-Host "[acceptance] A running process is NOT, by itself, evidence that isolation succeeded." -ForegroundColor Yellow
+Write-Host "[acceptance] SHUTDOWN IS OPERATOR-CONTROLLED. The launcher will not terminate it." -ForegroundColor Yellow
+Write-Host "  1) OBSERVE: the window must show ONLY the acceptance fixture. In Task Manager confirm PID $childPid started no model-server child and no second gunnars-notebook instance." -ForegroundColor Gray
+Write-Host "  2) COLLECT: window contents; root ($RootFull); manifest ($manifestPath); the process tree for PID $childPid." -ForegroundColor Gray
+Write-Host "  3) SHUT DOWN: close the acceptance window with its OWN window control." -ForegroundColor Gray
+Write-Host "     If it will not close, end ONLY PID $childPid (Task Manager > Details, or: Stop-Process -Id $childPid). NEVER kill by image name and NEVER touch any other gunnars-notebook process." -ForegroundColor Gray
+Write-Host "  4) Only AFTER the evidence is reviewed, delete ONLY the acceptance root directory yourself." -ForegroundColor Gray
+Write-Host "[acceptance] isolated root left in place: $RootFull" -ForegroundColor Cyan
+Write-Host "[acceptance] exiting $StillRunningExitCode (launched; still running; operator shutdown required)." -ForegroundColor Cyan
+exit $StillRunningExitCode

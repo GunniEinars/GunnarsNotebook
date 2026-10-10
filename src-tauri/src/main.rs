@@ -305,11 +305,45 @@ fn main() {
         }));
     }
 
+    // N3B-2B1A — acceptance-only plugin suppression.
+    //
+    // The `dialog` plugin is the ONLY Tauri plugin the acceptance fixture needs:
+    // the eventual real Save dialog is opened by `knowledgebase_generate_document`
+    // through `tauri_plugin_dialog::DialogExt` (see `commands/knowledge.rs`). The
+    // other three plugins are registered in an ordinary process. On the Rust side no
+    // `FsExt`, `ShellExt` or `NotificationExt` is used anywhere in this tree, but the
+    // renderer DOES use the `notification` plugin in NORMAL:
+    // `src/renderer/lib/autonomousAgent/osToast.ts` dynamically imports
+    // `@tauri-apps/plugin-notification` (`isPermissionGranted`, `requestPermission`,
+    // `sendNotification`) to raise the 'nearby' presence-tier OS toast — so the
+    // notification plugin stays registered and available in NORMAL. Acceptance
+    // suppresses `notification`, `fs` and `shell` as a containment precaution; the
+    // `dialog` plugin described above stays registered in BOTH modes because the
+    // native Save goes through it. Each of the three suppressed plugins still
+    // installs a webview `js_init_script`:
+    //   * `notification` replaces `window.Notification` and is the ONE plugin that
+    //     can register/emit under the INSTALLED application's OS notification
+    //     identity — its `show()` sets the AppUserModelID from `config().identifier`,
+    //     the same `com.gunnar.notebook` as the stable app (`desktop.rs`);
+    //   * `shell` attaches a document-wide `click` listener that can hand `_blank`
+    //     links to the OS default application;
+    //   * `fs` manages an in-memory ACL scope.
+    // In a fully validated Acceptance startup they are therefore NOT registered, so
+    // the acceptance process installs no avoidable webview-global overrides and
+    // cannot touch the stable application's notification identity. In an ordinary
+    // process `acceptance_startup_active()` is false and the plugin set — ordering
+    // included — is byte-identical to before. During N1 the pre-start guard has
+    // already exited for every acceptance configuration, so this branch is dormant
+    // until N3 lifts the boundary.
+    builder = builder.plugin(tauri_plugin_dialog::init());
+    if !acceptance::acceptance_startup_active() {
+        builder = builder
+            .plugin(tauri_plugin_fs::init())
+            .plugin(tauri_plugin_shell::init())
+            .plugin(tauri_plugin_notification::init());
+    }
+
     builder
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_notification::init())
         .manage(ReminderManager::new())
         .setup(|app| {
             // Initialize encryption module for API key protection.

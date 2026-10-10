@@ -189,17 +189,44 @@ export const useAutonomousAgentStore = create<AutonomousAgentState>((set, get) =
   setLastUrgencyScore: (score) => set({ lastUrgencyScore: score }),
 }));
 
-// ── Fix C: Bootstrap approvals from SQLite on module init ─────────────────────
+// ── Fix C: Bootstrap approvals from SQLite on authorized init ─────────────────
+//
+// 2b-3B0-N3B-2B1A-R2 — module evaluation must be inert. The eager
+// `void tauriAdapter.invoke('agent_approval_list', …)` that used to run here is
+// gone; NORMAL startup calls `ensureAutonomousApprovalsLoaded()` explicitly, and
+// FAILED/ACCEPTANCE/unresolved never read the approval list.
 
-void tauriAdapter.invoke<AgentApprovalRequest[]>('agent_approval_list', undefined)
-  .then((rows) => {
-    if (Array.isArray(rows) && rows.length > 0) {
-      useAutonomousAgentStore.setState({ pendingApprovals: rows });
-    }
-  })
-  .catch(() => {
-    // SQLite not ready yet (schema v5 not migrated) — start with empty queue
-  });
+let _approvalsLoaded = false;
+let _approvalsLoadPromise: Promise<void> | null = null;
+
+/**
+ * Load persisted pending approvals into the store.
+ *
+ * Single-flight: the first authorized caller performs the one
+ * `agent_approval_list` read; every later or concurrent caller shares the SAME
+ * promise. Importing this module does NOT call it (2b-3B0-N3B-2B1A-R2).
+ */
+export function ensureAutonomousApprovalsLoaded(): Promise<void> {
+  if (_approvalsLoaded) return Promise.resolve();
+  if (!_approvalsLoadPromise) {
+    _approvalsLoadPromise = tauriAdapter
+      .invoke<AgentApprovalRequest[]>('agent_approval_list', undefined)
+      .then((rows) => {
+        if (Array.isArray(rows) && rows.length > 0) {
+          useAutonomousAgentStore.setState({ pendingApprovals: rows });
+        }
+        _approvalsLoaded = true;
+      })
+      .catch(() => {
+        // SQLite not ready yet (schema v5 not migrated) — start with an empty
+        // queue. Deliberately not marked loaded so an authorized retry may run.
+      })
+      .finally(() => {
+        _approvalsLoadPromise = null;
+      });
+  }
+  return _approvalsLoadPromise;
+}
 
 // ── Bridge: eventBus → Store ──────────────────────────────────────────────────
 

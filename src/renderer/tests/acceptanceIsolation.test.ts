@@ -32,14 +32,23 @@ const tauriInvoke = (window as any).__TAURI__.core.invoke as ReturnType<typeof v
 
 // AiStatusDots cloud seam — never a real provider call.
 const runCloudModelTest = vi.fn(async () => 'ok' as const);
-vi.mock('../lib/cloudProviderFactory', () => ({
-  getCloudService: () => ({ isConfigured: () => true, getProviderName: () => 'openrouter' }),
-  getCloudServiceSync: () => ({ isConfigured: () => true, getProviderName: () => 'openrouter' }),
-  getCachedCloudTestResult: () => null,
-  isTestProviderOverrideActive: () => false,
-  getTestProviderName: () => null,
-  runCloudModelTest: () => runCloudModelTest(),
-}));
+// 2b-3B0-N3B-2B1A-R2 — a PASSTHROUGH mock. The real module is preserved so the
+// cold-import regression below observes the REAL `initCloudServicesFromDB` /
+// `setCachedCloudProvider` path (the `settings_get` a reintroduced controller
+// init must trip). Only the provider-network seams the status-dot tests need are
+// overridden.
+vi.mock('../lib/cloudProviderFactory', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/cloudProviderFactory')>();
+  return {
+    ...actual,
+    getCloudService: () => ({ isConfigured: () => true, getProviderName: () => 'openrouter' }),
+    getCloudServiceSync: () => ({ isConfigured: () => true, getProviderName: () => 'openrouter' }),
+    getCachedCloudTestResult: () => null,
+    isTestProviderOverrideActive: () => false,
+    getTestProviderName: () => null,
+    runCloudModelTest: () => runCloudModelTest(),
+  };
+});
 vi.mock('../lib/cloudHealth', () => ({
   getProviderHealth: () => ({ state: 'unknown', code: 'UNKNOWN', at: 0 }),
 }));
@@ -61,6 +70,170 @@ beforeEach(() => {
   tauriInvoke.mockReset();
   tauriInvoke.mockResolvedValue(null);
   runCloudModelTest.mockClear();
+});
+
+// ── 2b-3B0-N3B-2B1A-R2 — cold module evaluation is inert ─────────────────────
+//
+// The four operational services below used to perform work at module
+// evaluation (a `VectorStore` constructor load, an `AgentController` constructor
+// init, a module-scope reporting load and a module-scope approval load). These
+// tests import the REAL modules and observe the REAL native transport
+// (`window.__TAURI__.core.invoke`) — nothing below mocks vectorStore / ragService
+// / toolExecutor / agentController / reportingLayer / useAutonomousAgentStore
+// away. This describe is ordered FIRST so no other describe's `vi.doMock` is in
+// effect; the cloud seam mock is a passthrough that preserves the real
+// `initCloudServicesFromDB` path.
+
+/** The eight non-status commands R1 observed during a cold App import. */
+const R1_FORBIDDEN_COMMANDS = [
+  'embedding_get_all',
+  'settings_get',
+  'system_test_provider_config',
+  'ollama_health_check',
+  'ai_text_chat_blocking',
+  'ai_performance_create',
+  'agent_log_list',
+  'agent_approval_list',
+] as const;
+
+async function flushMicrotasksAndTimers() {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+describe('2b-3B0-N3B-2B1A-R2 — cold module evaluation issues no operational IPC', () => {
+  it('A. importing the real App.tsx graph performs ZERO non-status IPC', async () => {
+    vi.resetModules();
+    tauriInvoke.mockReset();
+    tauriInvoke.mockResolvedValue(null);
+
+    await import('../App');
+    await flushMicrotasksAndTimers();
+
+    expect(healthCalls()).toHaveLength(0);
+    for (const cmd of R1_FORBIDDEN_COMMANDS) {
+      expect(callsTo(cmd), `cold App import fired ${cmd}`).toHaveLength(0);
+    }
+  });
+
+  it('B. importing the real acceptance fixture proves import-reachability with ZERO operational IPC (never a real native Save click)', async () => {
+    vi.resetModules();
+    tauriInvoke.mockReset();
+    tauriInvoke.mockResolvedValue(null);
+
+    const fixture = await import('../components/acceptance/NativeDocumentAcceptanceFixture');
+    await flushMicrotasksAndTimers();
+
+    expect(typeof fixture.NativeDocumentAcceptanceFixture).toBe('function');
+    // Import-reachability only: the fixture SOURCE imports the REAL ResultPanel,
+    // and the real downstream modules (toolExecutor, vectorStore) evaluate cleanly
+    // without issuing any operational IPC. This asserts the cold IMPORT — it does
+    // NOT execute a real native Save click; the operator-driven OS Save dialog is
+    // never opened by this test.
+    const panelChain = await import('../lib/toolExecutor');
+    const storeChain = await import('../lib/vectorStore');
+    expect(typeof panelChain.toolExecutor).toBe('object');
+    expect(typeof storeChain.vectorStore.ensureLoaded).toBe('function');
+
+    const fixtureSrc = readFileSync(
+      join(RENDERER, 'components/acceptance/NativeDocumentAcceptanceFixture.tsx'),
+      'utf8',
+    );
+    expect(fixtureSrc).toContain("from '../notebook/ResultPanel'");
+
+    expect(healthCalls()).toHaveLength(0);
+    for (const cmd of R1_FORBIDDEN_COMMANDS) {
+      expect(callsTo(cmd), `cold fixture import fired ${cmd}`).toHaveLength(0);
+    }
+  });
+});
+
+describe('2b-3B0-N3B-2B1A-R2 — deferred initializers are inert on import and single-flight on demand', () => {
+  it('C1. vectorStore construction is inert; ensureLoaded is single-flight', async () => {
+    vi.resetModules();
+    tauriInvoke.mockReset();
+    tauriInvoke.mockResolvedValue([]);
+
+    const { vectorStore } = await import('../lib/vectorStore');
+    await flushMicrotasksAndTimers();
+    expect(callsTo('embedding_get_all'), 'constructor must not load').toHaveLength(0);
+
+    await Promise.all([
+      vectorStore.ensureLoaded(),
+      vectorStore.ensureLoaded(),
+      vectorStore.ensureLoaded(),
+    ]);
+    expect(callsTo('embedding_get_all'), 'concurrent first users share one load').toHaveLength(1);
+
+    await vectorStore.ensureLoaded();
+    expect(callsTo('embedding_get_all'), 'repeat init does not reload').toHaveLength(1);
+  });
+
+  it('C2. reportingLayer load is on-demand and single-flight', async () => {
+    vi.resetModules();
+    tauriInvoke.mockReset();
+    tauriInvoke.mockResolvedValue([]);
+
+    const reporting = await import('../lib/autonomousAgent/reportingLayer');
+    await flushMicrotasksAndTimers();
+    expect(callsTo('agent_log_list'), 'module evaluation must not load').toHaveLength(0);
+
+    await Promise.all([reporting.ensureReportingLoaded(), reporting.ensureReportingLoaded()]);
+    expect(callsTo('agent_log_list'), 'concurrent first users share one load').toHaveLength(1);
+
+    await reporting.ensureReportingLoaded();
+    expect(callsTo('agent_log_list'), 'repeat init does not reload').toHaveLength(1);
+  });
+
+  it('C3. autonomous-store approval load is on-demand and single-flight', async () => {
+    vi.resetModules();
+    tauriInvoke.mockReset();
+    tauriInvoke.mockResolvedValue([]);
+
+    const store = await import('../store/useAutonomousAgentStore');
+    await flushMicrotasksAndTimers();
+    expect(callsTo('agent_approval_list'), 'module evaluation must not load').toHaveLength(0);
+
+    await Promise.all([
+      store.ensureAutonomousApprovalsLoaded(),
+      store.ensureAutonomousApprovalsLoaded(),
+    ]);
+    expect(callsTo('agent_approval_list'), 'concurrent first users share one load').toHaveLength(1);
+
+    await store.ensureAutonomousApprovalsLoaded();
+    expect(callsTo('agent_approval_list'), 'repeat init does not reload').toHaveLength(1);
+  });
+
+  it('C4. agentController construction is inert; ensureInitialized is single-flight', async () => {
+    vi.resetModules();
+    // Mock ONLY the Ollama transport edges so the controller init cannot reach a
+    // real provider/socket; the provider-settings path stays real and observable.
+    vi.doMock('../lib/ollamaService', () => ({
+      ollamaService: {
+        checkHealth: async () => ({ healthy: false, modelLoaded: false, availableModels: [] }),
+        warmupEssentialModel: async () => true,
+      },
+    }));
+    tauriInvoke.mockReset();
+    tauriInvoke.mockResolvedValue(null);
+
+    const { agentController } = await import('../lib/agentController');
+    await flushMicrotasksAndTimers();
+    expect(callsTo('settings_get'), 'construction must not initialize').toHaveLength(0);
+    expect(callsTo('ollama_health_check'), 'construction must not probe').toHaveLength(0);
+
+    await Promise.all([
+      agentController.ensureInitialized(),
+      agentController.ensureInitialized(),
+      agentController.ensureInitialized(),
+    ]);
+    expect(callsTo('settings_get'), 'concurrent first users share one init').toHaveLength(1);
+
+    await agentController.ensureInitialized();
+    expect(callsTo('settings_get'), 'repeat init does not re-read settings').toHaveLength(1);
+
+    agentController.destroy();
+  });
 });
 
 describe('2b-3B0-N2B — the native acceptance state machine', () => {
@@ -402,5 +575,443 @@ describe('2b-3B0-N3A — the acceptance fixture cannot start anything normal', (
     ]) {
       expect(fixture, forbidden).not.toContain(forbidden);
     }
+  });
+});
+
+// ── 2b-3B0-N3B-2B1A — the App shell contract (mounted behavior) ──────────────
+
+/**
+ * Observable behavior shared by the tests below. The ChatInterface stand-in
+ * mirrors the REAL component's mount effects: it queries
+ * `agentController.getServerStatus()` (an Ollama/model-health query) and hydrates
+ * settings through `tauriAdapter.invoke('settings:get')`. A source assertion at
+ * the end of this file pins that the real component still performs those calls,
+ * so the stand-in cannot silently diverge from what it claims to model.
+ */
+const appShell = {
+  chatMounts: 0,
+  settingsGet: 0,
+  healthQueries: 0,
+  fixtureMounts: 0,
+  boot: {} as Record<string, number>,
+};
+function resetAppShell() {
+  appShell.chatMounts = 0;
+  appShell.settingsGet = 0;
+  appShell.healthQueries = 0;
+  appShell.fixtureMounts = 0;
+  appShell.boot = {};
+}
+function bump(name: string) {
+  appShell.boot[name] = (appShell.boot[name] ?? 0) + 1;
+}
+function bootTotal(): number {
+  return Object.values(appShell.boot).reduce((a, b) => a + b, 0);
+}
+
+/**
+ * 2b-3B0-N3B-2B1A-R2 — the operational channels that must NEVER be touched
+ * outside an authoritative NORMAL boot. Observed at the real transport boundary.
+ */
+function expectNoOperationalIpc() {
+  for (const cmd of [
+    'embedding_get_all',
+    'settings_get',
+    'system_test_provider_config',
+    'ollama_health_check',
+    'ai_text_chat_blocking',
+    'ai_performance_create',
+    'agent_log_list',
+    'agent_approval_list',
+    'knowledgebase_generate_document',
+  ]) {
+    expect(callsTo(cmd), cmd).toHaveLength(0);
+  }
+}
+
+describe('2b-3B0-N3B-2B1A — the App shell mounts ONLY for a native NORMAL result', () => {
+  let AppComp: any;
+  let ToastProviderComp: any;
+
+  async function setUpMocks() {
+    vi.doMock('react-dnd', () => ({
+      DndProvider: ({ children }: any) => children,
+    }));
+    vi.doMock('react-dnd-touch-backend', () => ({ TouchBackend: {} }));
+    vi.doMock('../components/ThemeProvider', () => ({
+      ThemeProvider: ({ children }: any) => children,
+    }));
+    vi.doMock('../components/ErrorBoundary', () => ({
+      ErrorBoundary: ({ children }: any) => children,
+    }));
+    vi.doMock('../components/ui/confirm-dialog', () => ({ ConfirmDialog: () => null }));
+    vi.doMock('../components/CommandPalette', () => ({ CommandPalette: () => null }));
+    vi.doMock('../components/ReminderManager', () => ({ ReminderManager: () => null }));
+    vi.doMock('../components/JobTracker', () => ({ JobTracker: () => null }));
+
+    // The ChatInterface stand-in. It uses the REAL tauriAdapter so the settings
+    // hydration it triggers is the genuine `settings_get` IPC channel.
+    vi.doMock('../components/ai/ChatInterface', async () => {
+      const React = await import('react');
+      const { tauriAdapter } = await vi.importActual<any>('../lib/tauriAdapter');
+      return {
+        ChatInterface: () => {
+          React.useEffect(() => {
+            appShell.chatMounts += 1;
+            appShell.healthQueries += 1;
+            appShell.settingsGet += 1;
+            void tauriAdapter.invoke('settings:get', undefined);
+          }, []);
+          return React.createElement('div', { 'data-testid': 'chat-interface' });
+        },
+      };
+    });
+    // Layout is the ONLY place the real app mounts ChatInterface, so the
+    // stand-in renders it: a reintroduced shell would mount it here.
+    vi.doMock('../components/layout/Layout', async () => {
+      const React = await import('react');
+      const { ChatInterface } = await import('../components/ai/ChatInterface');
+      return {
+        Layout: () =>
+          React.createElement(
+            'div',
+            { 'data-testid': 'app-shell' },
+            React.createElement(ChatInterface),
+          ),
+      };
+    });
+    vi.doMock('../components/acceptance/NativeDocumentAcceptanceFixture', async () => {
+      const React = await import('react');
+      return {
+        NativeDocumentAcceptanceFixture: () => {
+          appShell.fixtureMounts += 1;
+          return React.createElement('div', { 'data-acceptance-fixture': 'active' });
+        },
+      };
+    });
+
+    vi.doMock('../lib/rendererToolBridge', () => ({
+      initRendererToolBridge: () => bump('initRendererToolBridge'),
+      shutdownRendererToolBridge: () => {},
+    }));
+    vi.doMock('../lib/artifacts/compatTelemetry', () => ({
+      installArtifactStructureTelemetry: () => bump('compatTelemetry'),
+    }));
+    vi.doMock('../lib/artifacts/editDiagnostic', () => ({
+      installArtifactEditDiagnostics: () => bump('editDiagnostic'),
+    }));
+    vi.doMock('../lib/artifacts/createDiagnostic', () => ({
+      installArtifactCreateDiagnostics: () => bump('createDiagnostic'),
+    }));
+    vi.doMock('../lib/atlasCapability/diagnostics', () => ({
+      installCapabilityDiagnostics: () => bump('capabilityDiagnostics'),
+    }));
+    vi.doMock('../lib/autonomousAgent/presenceTracking', () => ({
+      initPresenceTracking: () => bump('initPresenceTracking'),
+      shutdownPresenceTracking: () => {},
+    }));
+    vi.doMock('../lib/durableState', () => ({
+      hydrateAllDurableState: () => bump('hydrateAllDurableState'),
+    }));
+    vi.doMock('../lib/ollamaService', () => ({
+      ollamaService: {
+        warmupEssentialModel: async () => {
+          bump('warmupEssentialModel');
+        },
+      },
+    }));
+    vi.doMock('../lib/aiMonitor', () => ({
+      aiMonitor: { start: () => bump('aiMonitor.start'), stop: () => {} },
+    }));
+    // The App boot effect's DEV / delayed dynamic imports pull heavy graphs
+    // (seed data -> document indexer -> vector store IPC; autopilot; the loop).
+    // They are NORMAL-only and irrelevant here; stubbing them keeps this file
+    // isolated and stops pending imports at teardown.
+    vi.doMock('../lib/sampleDataSeeder', () => ({ seedSampleData: () => {} }));
+    vi.doMock('../lib/autopilotService', () => ({
+      autopilotService: { start: () => {}, stop: () => {} },
+    }));
+    vi.doMock('../lib/autonomousAgent', () => ({ initializeAutonomousAgent: () => {} }));
+    vi.doMock('../lib/autonomousAgent/AutonomousAgent', () => ({
+      autonomousAgent: { stop: () => {} },
+    }));
+    // 2b-3B0-N3B-2B1A-R2 — the deferred operational initializers App now starts
+    // in its NORMAL-only boot effect. They are observable counters here so the
+    // mounted tests can prove WHEN they run (NORMAL only, exactly once) without
+    // pulling the real provider/embedding IPC into the shell harness.
+    vi.doMock('../lib/agentController', () => ({
+      agentController: {
+        ensureInitialized: async () => {
+          bump('agentController.ensureInitialized');
+        },
+      },
+    }));
+    vi.doMock('../lib/vectorStore', () => ({
+      vectorStore: {
+        ensureLoaded: async () => {
+          bump('vectorStore.ensureLoaded');
+        },
+      },
+    }));
+  }
+
+  async function renderApp() {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(createElement(ToastProviderComp, null, createElement(AppComp)));
+    });
+    await settle();
+    // A second settle after a real macrotask lets a lazily-imported fixture
+    // resolve deterministically instead of racing Suspense.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    await settle();
+  }
+
+  /** Poll (bounded) for a lazily-mounted element, keeping the test alive until
+   *  the Suspense boundary settles — even under a loaded worker. */
+  async function waitForElement(selector: string, timeoutMs = 4000): Promise<Element | null> {
+    const start = Date.now();
+    let found = container?.querySelector(selector) ?? null;
+    while (!found && Date.now() - start < timeoutMs) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+      found = container?.querySelector(selector) ?? null;
+    }
+    return found;
+  }
+
+  /**
+   * Pre-resolve the native acceptance state through the REAL module (same module
+   * instance App will import, because the registry was reset in `beforeEach` and
+   * is not reset again). This makes the NORMAL / ACCEPTANCE / FAILED mounts
+   * deterministic: App reads an already-terminal state on its first render
+   * instead of racing the status transport. UNRESOLVED and the delayed case are
+   * deliberately driven live.
+   */
+  async function resolveMode(mode: 'normal' | 'acceptance' | 'failed-malformed' | 'failed-rejected') {
+    if (mode === 'failed-rejected') {
+      tauriInvoke.mockRejectedValue(new Error('ipc down'));
+    } else if (mode === 'failed-malformed') {
+      tauriInvoke.mockImplementation(() => Promise.resolve({ healthy: true }));
+    } else if (mode === 'normal') {
+      tauriInvoke.mockImplementation(() => Promise.resolve({ active: false, mode: 'normal' }));
+    } else {
+      tauriInvoke.mockImplementation(() => Promise.resolve({ active: true, mode: 'acceptance' }));
+    }
+    const mod = await import('../lib/acceptanceMode');
+    await mod.initAcceptanceMode({ attempts: 1, retryDelayMs: 0 });
+    return mod;
+  }
+
+  beforeEach(async () => {
+    vi.resetModules();
+    resetAppShell();
+    tauriInvoke.mockReset();
+    await setUpMocks();
+    const toastMod = await import('../components/ui/toast');
+    ToastProviderComp = toastMod.ToastProvider;
+  });
+
+  it('UNRESOLVED mounts no shell and starts no Ollama query, hydration or background effect', async () => {
+    tauriInvoke.mockImplementation(() => new Promise(() => {})); // native status never resolves
+    AppComp = (await import('../App')).default;
+    await renderApp();
+
+    expect(container!.querySelector('[data-startup-gate="unresolved"]')).toBeTruthy();
+    expect(container!.querySelector('[data-testid="app-shell"]')).toBeNull();
+    expect(container!.querySelector('[data-testid="chat-interface"]')).toBeNull();
+    expect(appShell.chatMounts).toBe(0);
+    expect(appShell.settingsGet).toBe(0);
+    expect(appShell.healthQueries).toBe(0);
+    expect(callsTo('settings_get')).toHaveLength(0);
+    expect(healthCalls()).toHaveLength(0);
+    expect(bootTotal()).toBe(0);
+    expectNoOperationalIpc();
+  });
+
+  it('NORMAL mounts the ordinary shell and runs the boot effects (non-vacuity control)', async () => {
+    await resolveMode('normal');
+    AppComp = (await import('../App')).default;
+    await renderApp();
+
+    expect(container!.querySelector('[data-testid="app-shell"]')).toBeTruthy();
+    expect(container!.querySelector('[data-testid="chat-interface"]')).toBeTruthy();
+    expect(appShell.chatMounts).toBeGreaterThanOrEqual(1);
+    expect(callsTo('settings_get').length).toBeGreaterThanOrEqual(1);
+
+    for (const effect of [
+      'warmupEssentialModel',
+      'hydrateAllDurableState',
+      'initRendererToolBridge',
+      'initPresenceTracking',
+      'aiMonitor.start',
+    ]) {
+      expect(appShell.boot[effect], effect).toBeGreaterThanOrEqual(1);
+    }
+
+    // 2b-3B0-N3B-2B1A-R2 — the deferred operational initializers run exactly ONCE
+    // in NORMAL, and a repeat render must not start a second one.
+    expect(appShell.boot['agentController.ensureInitialized']).toBe(1);
+    expect(appShell.boot['vectorStore.ensureLoaded']).toBe(1);
+  });
+
+  it('ACCEPTANCE mounts only the fixture — no shell, no boot effects', async () => {
+    await resolveMode('acceptance');
+    AppComp = (await import('../App')).default;
+    await renderApp();
+
+    expect(await waitForElement('[data-acceptance-fixture="active"]')).toBeTruthy();
+    expect(appShell.fixtureMounts).toBeGreaterThanOrEqual(1);
+    expect(container!.querySelector('[data-testid="app-shell"]')).toBeNull();
+    expect(container!.querySelector('[data-testid="chat-interface"]')).toBeNull();
+    expect(appShell.chatMounts).toBe(0);
+    expect(callsTo('settings_get')).toHaveLength(0);
+    expect(healthCalls()).toHaveLength(0);
+    expect(bootTotal()).toBe(0);
+    expectNoOperationalIpc();
+  });
+
+  it('a malformed native status is FAILED: a failure surface, never the shell', async () => {
+    const mode = await resolveMode('failed-malformed');
+    expect(mode.getAcceptanceModeState()).toBe('FAILED');
+    AppComp = (await import('../App')).default;
+    await renderApp();
+
+    expect(container!.querySelector('[data-startup-gate="failed"]')).toBeTruthy();
+    expect(container!.querySelector('[data-testid="app-shell"]')).toBeNull();
+    expect(appShell.chatMounts).toBe(0);
+    expect(callsTo('settings_get')).toHaveLength(0);
+    expect(healthCalls()).toHaveLength(0);
+    expect(bootTotal()).toBe(0);
+    expectNoOperationalIpc();
+  });
+
+  it('a rejected native status transport is FAILED: non-operational, no shell', async () => {
+    const mode = await resolveMode('failed-rejected');
+    expect(mode.getAcceptanceModeState()).toBe('FAILED');
+    AppComp = (await import('../App')).default;
+    await renderApp();
+
+    expect(container!.querySelector('[data-startup-gate="failed"]')).toBeTruthy();
+    expect(container!.querySelector('[data-testid="app-shell"]')).toBeNull();
+    expect(appShell.chatMounts).toBe(0);
+    expect(healthCalls()).toHaveLength(0);
+    expect(bootTotal()).toBe(0);
+    expectNoOperationalIpc();
+  });
+
+  it('a delayed NORMAL resolution never mounts the shell before it resolves', async () => {
+    tauriInvoke.mockImplementation((cmd: string) =>
+      cmd === 'acceptance_mode_status'
+        ? new Promise((resolve) => setTimeout(() => resolve({ active: false, mode: 'normal' }), 60))
+        : Promise.resolve(null),
+    );
+    AppComp = (await import('../App')).default;
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(createElement(ToastProviderComp, null, createElement(AppComp)));
+      await Promise.resolve();
+    });
+    // Still unresolved: no shell, no ChatInterface, no hydration, no fixture.
+    expect(container.querySelector('[data-testid="app-shell"]')).toBeNull();
+    expect(container.querySelector('[data-acceptance-fixture]')).toBeNull();
+    expect(appShell.chatMounts).toBe(0);
+    expect(callsTo('settings_get')).toHaveLength(0);
+    expect(healthCalls()).toHaveLength(0);
+
+    expect(await waitForElement('[data-testid="app-shell"]')).toBeTruthy();
+    expect(appShell.chatMounts).toBeGreaterThanOrEqual(1);
+  });
+
+  it('no renderer-controlled value can activate acceptance or bypass the gate', async () => {
+    await resolveMode('normal');
+    localStorage.setItem('acceptance', '1');
+    localStorage.setItem('gn-acceptance', 'active');
+    window.location.hash = '#/acceptance';
+    AppComp = (await import('../App')).default;
+    await renderApp();
+
+    // NORMAL is the native authority: the ordinary shell mounts and the fixture
+    // NEVER does, whatever the renderer-local values say.
+    expect(container!.querySelector('[data-acceptance-fixture]')).toBeNull();
+    expect(container!.querySelector('[data-testid="app-shell"]')).toBeTruthy();
+    localStorage.clear();
+    window.location.hash = '';
+  });
+
+  it('React StrictMode does not leak a deferred operational IPC', async () => {
+    await resolveMode('normal');
+    const React = await import('react');
+    AppComp = (await import('../App')).default;
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(
+        createElement(
+          React.StrictMode,
+          null,
+          createElement(ToastProviderComp, null, createElement(AppComp)),
+        ),
+      );
+    });
+    await settle();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    await settle();
+
+    expect(container!.querySelector('[data-testid="app-shell"]')).toBeTruthy();
+    // A StrictMode remount re-runs the boot effect, but it must never reach a
+    // provider/model/embedding transport: no embeddings load, no provider probe,
+    // no warm-up. (The reporting/approval reads ARE NORMAL-legal and are expected
+    // here; the idempotence of every deferred initializer is proven in C1–C4.)
+    for (const cmd of [
+      'embedding_get_all',
+      'system_test_provider_config',
+      'ai_text_chat_blocking',
+      'ai_performance_create',
+    ]) {
+      expect(callsTo(cmd), cmd).toHaveLength(0);
+    }
+    // The deferred init is invoked at most once per StrictMode double-mount —
+    // never an unbounded repeat.
+    expect(appShell.boot['agentController.ensureInitialized'] ?? 0).toBeLessThanOrEqual(2);
+    expect(appShell.boot['vectorStore.ensureLoaded'] ?? 0).toBeLessThanOrEqual(2);
+  });
+});
+
+describe('2b-3B0-N3B-2B1A — the guard is source-ordered and the stand-in is faithful', () => {
+  it('App returns the non-operational gate BEFORE any shell element is created', () => {
+    const app = readFileSync(join(RENDERER, 'App.tsx'), 'utf8');
+    expect(app).toContain('StartupGateSurface');
+    const acceptIdx = app.indexOf("if (acceptanceMode === 'ACCEPTANCE')");
+    // The unique gate RETURN (not the per-effect `if (!effectsAllowed) return;`
+    // guards, which appear earlier).
+    const gateIdx = app.indexOf('return <StartupGateSurface');
+    const routerIdx = app.indexOf('<Router future=');
+    expect(acceptIdx).toBeGreaterThan(-1);
+    expect(gateIdx).toBeGreaterThan(acceptIdx);
+    expect(routerIdx).toBeGreaterThan(gateIdx);
+    // The correction must be a real early return, not a CSS hide.
+    expect(app).toMatch(/if \(!effectsAllowed\) \{\s*return <StartupGateSurface/);
+  });
+
+  it('the real ChatInterface still performs the two mount effects the stand-in mirrors', () => {
+    const ci = readFileSync(join(RENDERER, 'components/ai/ChatInterface.tsx'), 'utf8');
+    expect(ci).toContain('getServerStatus');
+    expect(ci).toMatch(/settings:get/);
+  });
+
+  it('Layout is the only mounter of ChatInterface (why the mock Layout must render it)', () => {
+    const layout = readFileSync(join(RENDERER, 'components/layout/Layout.tsx'), 'utf8');
+    expect(layout).toContain('<ChatInterface');
   });
 });
