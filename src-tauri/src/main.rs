@@ -165,7 +165,7 @@ fn main() {
     // reads no environment variable, opens no file, starts no database/model/
     // provider/WebView2/logger/watcher, and never enters the Tauri builder or sets
     // an acceptance decision. It answers ONLY when the exact probe argument is
-    // present, then exits with a code distinct from the N1_INCOMPLETE refusal (78),
+    // present, then exits with a code distinct from the pre-start refusal code (78),
     // so the operator launcher can prove a development binary really was built
     // WITH the `acceptance` feature. With no probe argument this is a no-op and
     // ordinary startup is unchanged.
@@ -179,24 +179,24 @@ fn main() {
     // write (which creates directories under the resolved data root), before the
     // WebView2 profile configuration, before the Tauri builder, before
     // single-instance registration and before `.setup()` and every background
-    // subsystem. It refuses (exit 78) when the acceptance marker is present in
-    // any incompatible configuration, and — during N1 — even a VALID acceptance
-    // preflight stops with `N1_INCOMPLETE` rather than starting an incompletely
-    // isolated application. On the ordinary path (no feature, no marker) it
-    // proceeds without touching the filesystem.
+    // subsystem. It refuses (exit 78) when the acceptance marker is present in any
+    // incompatible configuration. Since N3B-2B1B a FULLY validated acceptance
+    // preflight PROCEEDS to the isolated acceptance runtime when the
+    // development-only `acceptance` feature is compiled, and is still refused
+    // otherwise. On the ordinary path (no feature, no marker) it proceeds without
+    // touching the filesystem.
     acceptance::enforce_prestart_guard();
 
-    // Checkpoint 2b-3B0-N3A — dormant root-continuity integration.
+    // Checkpoint 2b-3B0-N3A — root-continuity integration.
     //
     // Immediately after the guard, before any effectful startup work, re-prove
     // the accepted root's stable OS-handle identity against the value the fully
     // validated preflight recorded. A changed or unverifiable root exits with the
     // same pre-start refusal code, before the WebView2 profile, the Tauri builder,
-    // the database or any subsystem. During N1 `enforce_prestart_guard()` has
-    // already exited the process for every acceptance configuration, so this line
-    // is UNREACHABLE while `N1_INCOMPLETE` is active; it becomes effective only
-    // when N3 lifts that boundary. On the ordinary path the decision is Normal
-    // and this is a no-op.
+    // the database or any subsystem. Since N3B-2B1B a validated feature-on startup
+    // proceeds past the guard, so this line is REACHABLE and is the independent
+    // continuity proof for exactly that case. On the ordinary path the decision is
+    // Normal and this is a no-op.
     acceptance::assert_validated_root_continuity();
 
     // Enhanced startup logging
@@ -276,8 +276,9 @@ fn main() {
     // identity and cannot touch the stable app. In an ordinary process
     // `acceptance_startup_active()` is false and registration is byte-identical
     // to before (the plugin remains the FIRST plugin, as its ordering requires).
-    // During N1 the pre-start guard has already exited for every acceptance
-    // configuration, so the skip branch is dormant.
+    // Since N3B-2B1B a validated feature-on acceptance startup reaches this point
+    // with the decision = Acceptance, so the skip branch is live for exactly that
+    // process and dormant for every ordinary one.
     let mut builder = tauri::Builder::default();
     if !acceptance::acceptance_startup_active() {
         // Stage 2D (N8) — MUST be the first plugin registered: Tauri runs
@@ -332,9 +333,9 @@ fn main() {
     // the acceptance process installs no avoidable webview-global overrides and
     // cannot touch the stable application's notification identity. In an ordinary
     // process `acceptance_startup_active()` is false and the plugin set — ordering
-    // included — is byte-identical to before. During N1 the pre-start guard has
-    // already exited for every acceptance configuration, so this branch is dormant
-    // until N3 lifts the boundary.
+    // included — is byte-identical to before. Since N3B-2B1B a validated feature-on
+    // acceptance startup reaches this point with the decision = Acceptance, so the
+    // suppression is live for exactly that process.
     builder = builder.plugin(tauri_plugin_dialog::init());
     if !acceptance::acceptance_startup_active() {
         builder = builder
@@ -368,11 +369,10 @@ fn main() {
 
             // Checkpoint 2b-3B0-N2B — the Rust startup-suppression policy is read
             // from the ONE authoritative validated startup decision recorded by
-            // the pre-start guard, never re-derived from the marker here. During
-            // N2B the pre-start guard has already exited before `.setup()` can
-            // run, so this is the Normal policy; the gate is in place so the
-            // suppression is already correct when N3 lifts the N1_INCOMPLETE
-            // refusal.
+            // the pre-start guard, never re-derived from the marker here. Since
+            // N3B-2B1B a fully validated, feature-on acceptance startup proceeds
+            // past the guard, so `.setup()` reads the acceptance (fully suppressed)
+            // policy; every ordinary process reads the Normal policy unchanged.
             let startup_policy = acceptance::current_startup_policy();
             
             // Start health monitoring for Ollama and database

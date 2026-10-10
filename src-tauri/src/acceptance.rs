@@ -20,10 +20,12 @@
 //! process-scoped validated startup decision (replacing the split marker/feature
 //! re-derivation), the Windows volume IDENTITY verification, and the read-only
 //! `acceptance_mode_status` command. The renderer startup suppression, the
-//! synthetic ResultPanel fixture, the acceptance launch script and native GUI
-//! execution remain NOT implemented — they are N2B-renderer/N3. Acceptance
-//! startup is STILL refused by the `N1_INCOMPLETE` pre-start guard; N2B does not
-//! permit the acceptance application to run.
+//! synthetic ResultPanel fixture and the acceptance launch script are the later
+//! N3A/N3B layers. N3B-2B1B (this checkpoint) implements the controlled startup
+//! transition: a fully validated acceptance decision now PROCEEDS to the isolated
+//! acceptance runtime when the development-only `acceptance` feature is
+//! compiled, while every invalid or unvalidated configuration still refuses
+//! before any normal startup side effect.
 //!
 //! # The invariant this module enforces
 //!
@@ -51,12 +53,17 @@
 //! | off                  | unset                 | normal startup (unchanged)               |
 //! | off                  | set (any value)       | refuse before startup                    |
 //! | on                   | unset                 | refuse before startup                    |
-//! | on                   | `1`                   | validate root, then refuse `N1_INCOMPLETE`|
+//! | on                   | `1`                   | validate root, then PROCEED (N3B-2B1B)   |
 //! | on                   | any other value       | refuse before startup                    |
 //!
-//! `N1_INCOMPLETE` is intentional: a valid isolated root is still not permission
-//! to start an incompletely isolated application. Until N2/N3 exist, no
-//! acceptance executable may proceed to normal application startup.
+//! The `on` + `1` row may proceed ONLY after the FULL preflight has passed every
+//! gate (existing empty isolated root, canonical local filesystem identity,
+//! same-volume requirement, stable directory identity, no production overlap, no
+//! conflicting environment), and the guard is followed by an independent root
+//! continuity re-probe before any effectful startup work. Any earlier or weaker
+//! state still refuses. In a build WITHOUT the feature the `N1_INCOMPLETE`
+//! safety boundary remains: a supplied acceptance decision is refused and the
+//! ordinary application is never started as an acceptance run.
 //!
 //! # Why the module is compiled in every build
 //!
@@ -78,7 +85,9 @@ pub const ENV_DATA_DIR: &str = "GUNNARS_DATA_DIR";
 pub const ENV_DB_PATH: &str = "GUNNARS_DB_PATH";
 /// The only accepted marker value.
 pub const ACCEPTANCE_MARKER_VALUE: &str = "1";
-/// The explicit N1 safety stop.
+/// The N1 safety-stop label. Since N3B-2B1B it is no longer emitted on the
+/// feature-on path; it is retained as the feature-off build's residual boundary
+/// marker and named in the transition refusal reason.
 pub const N1_INCOMPLETE: &str = "N1_INCOMPLETE";
 /// Compile-time name of the Cargo feature.
 pub const CARGO_FEATURE_ACCEPTANCE: &str = "acceptance";
@@ -110,8 +119,9 @@ pub enum PreflightOutcome {
     /// The launch must be refused before any normal startup side effect.
     Refuse { reason: String },
     /// Acceptance prerequisites are satisfied (feature on, marker `1`, isolated
-    /// root valid, fixed local volume identity proven). During N1/N2 this still
-    /// becomes a refusal.
+    /// root valid, fixed local volume identity proven). Since N3B-2B1B this
+    /// becomes a PROCEED decision when the `acceptance` feature is compiled; it
+    /// is still refused otherwise.
     AcceptancePreflightValid {
         root: PathBuf,
         /// The proven volume identity of the canonical acceptance root, carried
@@ -428,9 +438,10 @@ pub fn preflight(facts: &PreflightFacts) -> PreflightOutcome {
     }
 }
 
-/// Map a preflight outcome to the process action. During N1/N2 a valid preflight
-/// STILL stops with `N1_INCOMPLETE`. Kept as the pure outcome→action mapping used
-/// by the tests; the guard acts on the SAME mapping via [`decision_from_outcome`].
+/// Map a preflight outcome to the process action. Since N3B-2B1B a fully valid
+/// preflight PROCEEDS when the `acceptance` feature is compiled and is refused
+/// otherwise. Kept as the pure outcome→action mapping used by the tests; the
+/// guard acts on the SAME mapping via [`decision_from_outcome`].
 pub fn startup_action(outcome: &PreflightOutcome) -> StartupAction {
     startup_action_for(&decision_from_outcome(outcome))
 }
@@ -438,6 +449,19 @@ pub fn startup_action(outcome: &PreflightOutcome) -> StartupAction {
 /// Map the authoritative decision to the process action. This is what the
 /// pre-start guard actually acts on, so the guard, the subsystem policy and the
 /// status command all derive from ONE decision.
+///
+/// N3B-2B1B — the controlled acceptance startup transition. A decision can only
+/// be `Acceptance` when the FULL preflight passed (feature + exact marker +
+/// validated isolated root + production non-overlap + fixed local same-volume
+/// identity + stable directory identity). When the development-only `acceptance`
+/// Cargo feature is compiled, that fully validated decision now PROCEEDS instead
+/// of stopping at the N1 boundary. This arm changes the decision→action mapping
+/// ONLY; it does not change how a validated `Acceptance` decision is produced.
+///
+/// The `else` is a build-level backstop, not a second authority: without the
+/// feature the environment can never reach this arm (the guard refuses earlier)
+/// and a synthetic decision is still refused, so no build without the feature
+/// can start an acceptance runtime.
 pub fn startup_action_for(decision: &ValidatedStartup) -> StartupAction {
     match decision {
         ValidatedStartup::Normal => StartupAction::Proceed,
@@ -445,16 +469,24 @@ pub fn startup_action_for(decision: &ValidatedStartup) -> StartupAction {
             code: REFUSE_EXIT_CODE,
             reason: reason.clone(),
         },
-        ValidatedStartup::Acceptance { root, .. } => StartupAction::Exit {
-            code: REFUSE_EXIT_CODE,
-            reason: format!(
-                "{} — isolated root accepted ({:?}) but the acceptance runtime is \
-                 not yet implemented. Refusing, before any normal startup side \
-                 effect, to start the ordinary application. This is a deliberate \
-                 N1 safety boundary; it will be lifted only by N2/N3.",
-                N1_INCOMPLETE, root
-            ),
-        },
+        // The ONLY arm whose action depends on the compiled feature. It reads no
+        // environment variable: `cfg!(feature = "acceptance")` is fixed at compile
+        // time and kept in step with `CARGO_FEATURE_ACCEPTANCE` by the drift test.
+        ValidatedStartup::Acceptance { .. } => {
+            if cfg!(feature = "acceptance") {
+                StartupAction::Proceed
+            } else {
+                StartupAction::Exit {
+                    code: REFUSE_EXIT_CODE,
+                    reason: format!(
+                        "acceptance startup requires the development-only `{}` \
+                         Cargo feature — this build retains the {} pre-start \
+                         refusal; refusing to proceed.",
+                        CARGO_FEATURE_ACCEPTANCE, N1_INCOMPLETE
+                    ),
+                }
+            }
+        }
     }
 }
 
@@ -1335,9 +1367,10 @@ pub enum StartupMode {
     /// The ordinary application. Every subsystem starts exactly as before.
     NormalStartup,
     /// The isolated acceptance runtime. Every Rust startup side effect is
-    /// suppressed. During N2A this mode is UNREACHABLE as a running application
-    /// — the `N1_INCOMPLETE` pre-start guard still refuses startup — so the
-    /// policy is exercised by the tests, not by a live process.
+    /// suppressed. Before N3B-2B1B this mode was UNREACHABLE as a running
+    /// application (the `N1_INCOMPLETE` pre-start guard refused startup); with the
+    /// transition it is reachable only for a fully validated acceptance startup
+    /// in a feature-on build, and every invalid configuration still refuses.
     AcceptanceIsolatedStartup,
 }
 
@@ -1616,14 +1649,14 @@ pub fn continuity_action(
 /// Adopt the validated acceptance root and RE-PROVE its stable identity before
 /// any effectful startup side effect (Checkpoint 2b-3B0-N3A integration).
 ///
-/// This is the dormant N3 wiring of [`root_identity_continues`] /
+/// This is the N3 wiring of [`root_identity_continues`] /
 /// [`root_stable_identity_continues`]: it runs immediately after
-/// [`enforce_prestart_guard`] in `main()`. During N1 the guard has already
-/// exited the process for every acceptance configuration, so this function is
-/// UNREACHABLE while `N1_INCOMPLETE` is active; it becomes effective only when
-/// N3 lifts that boundary. On the ordinary path it is a no-op. A changed or
-/// unverifiable acceptance root exits with the same pre-start refusal code,
-/// before the Tauri builder, the database or any subsystem.
+/// [`enforce_prestart_guard`] in `main()`. Since N3B-2B1B a fully validated
+/// acceptance startup PROCEEDS past the guard, so this check is now REACHABLE
+/// and is the independent continuity proof for exactly that case: a root that
+/// was substituted, re-pointed or made unverifiable after preflight exits with
+/// the same pre-start refusal code, before the Tauri builder, the database or
+/// any subsystem. On the ordinary path it is a no-op.
 pub fn assert_validated_root_continuity() {
     match continuity_action(authoritative_startup(), probe_stable_root_identity) {
         StartupAction::Proceed => {}
@@ -2813,20 +2846,36 @@ mod tests {
         }
     }
 
-    // -- 16. Feature+marker+valid-root still refuses during N1 -------------
+    // -- 16. N3B-2B1B transition: a validated decision follows the feature gate -
 
     #[test]
-    fn valid_preflight_still_refuses_during_n1() {
+    fn valid_preflight_decision_follows_the_compile_time_feature_gate() {
         let dir = unique_temp_dir("n1-stop");
         let facts = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
         let outcome = preflight(&facts);
-        match startup_action(&outcome) {
+        let action = startup_action(&outcome);
+
+        #[cfg(feature = "acceptance")]
+        assert_eq!(
+            action,
+            StartupAction::Proceed,
+            "with the acceptance feature compiled, a fully validated preflight must proceed"
+        );
+
+        #[cfg(not(feature = "acceptance"))]
+        match action {
             StartupAction::Exit { reason, code } => {
-                assert!(reason.contains(N1_INCOMPLETE), "reason: {reason}");
                 assert_eq!(code, REFUSE_EXIT_CODE);
+                assert!(
+                    reason.contains(CARGO_FEATURE_ACCEPTANCE),
+                    "the feature-off refusal must name the missing feature: {reason}"
+                );
             }
-            other => panic!("N1 must never proceed, got {other:?}"),
+            other => {
+                panic!("without the feature a validated decision must refuse, got {other:?}")
+            }
         }
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2930,7 +2979,7 @@ mod tests {
         );
     }
 
-    // -- 20. No application services start during N1 refusal ---------------
+    // -- 20. No application services start before the guard ----------------
 
     #[test]
     fn guard_runs_before_any_startup_side_effect() {
@@ -3189,17 +3238,29 @@ mod tests {
     }
 
     #[test]
-    fn acceptance_mode_never_reaches_normal_application_startup() {
-        // Even with a valid root on a fixed volume, startup_action must NEVER be
-        // Proceed during N2A.
+    fn validated_acceptance_startup_follows_the_feature_gate() {
+        // A valid root on a fixed, same-volume identity is a FULLY validated
+        // acceptance decision. Since N3B-2B1B the action depends on the compiled
+        // feature: proceed with it, refuse without it.
         let dir = unique_temp_dir("n2a-nostart");
         let facts = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
         let action = startup_action(&preflight(&facts));
-        assert_ne!(action, StartupAction::Proceed, "acceptance must never proceed during N2A");
+
+        #[cfg(feature = "acceptance")]
+        assert_eq!(
+            action,
+            StartupAction::Proceed,
+            "a fully validated acceptance decision must proceed in a feature-on build"
+        );
+
+        #[cfg(not(feature = "acceptance"))]
         match action {
-            StartupAction::Exit { reason, .. } => assert!(reason.contains(N1_INCOMPLETE)),
-            other => panic!("expected N1_INCOMPLETE exit, got {other:?}"),
+            StartupAction::Exit { code, .. } => assert_eq!(code, REFUSE_EXIT_CODE),
+            other => panic!(
+                "a validated decision must still refuse in a feature-off build, got {other:?}"
+            ),
         }
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3605,10 +3666,12 @@ mod tests {
     }
 
     #[test]
-    fn continuity_wiring_is_dormant_and_uses_the_validated_decision() {
+    fn continuity_wiring_uses_the_validated_decision() {
         let src = include_str!("acceptance.rs");
         let prod = src.split("#[cfg(test)]").next().unwrap_or("");
         // The integration is wired from the authoritative decision, not the env.
+        // Since N3B-2B1B it is REACHABLE (a validated startup proceeds past the
+        // guard), so the re-probe must still read only the validated decision.
         assert!(prod.contains("pub fn assert_validated_root_continuity()"));
         assert!(prod.contains("continuity_action(authoritative_startup(), probe_stable_root_identity)"));
         // No environment re-interpretation on the continuity path.
@@ -3711,19 +3774,119 @@ mod tests {
     }
 
     #[test]
-    fn n1_incomplete_is_still_enforced_for_a_validated_decision() {
+    fn a_validated_acceptance_decision_follows_the_feature_gate() {
         let dir = unique_temp_dir("n2b-n1");
         let facts = facts_for_root(&dir.to_string_lossy(), canonical_temp(), vec![]);
         let decision = decision_from_outcome(&preflight(&facts));
         assert!(matches!(decision, ValidatedStartup::Acceptance { .. }));
+
+        #[cfg(feature = "acceptance")]
+        assert_eq!(
+            startup_action_for(&decision),
+            StartupAction::Proceed,
+            "with the feature compiled a validated acceptance decision must proceed"
+        );
+
+        #[cfg(not(feature = "acceptance"))]
         match startup_action_for(&decision) {
             StartupAction::Exit { code, reason } => {
-                assert!(reason.contains(N1_INCOMPLETE), "reason: {reason}");
                 assert_eq!(code, REFUSE_EXIT_CODE);
+                assert!(reason.contains(CARGO_FEATURE_ACCEPTANCE), "reason: {reason}");
             }
-            other => panic!("N1_INCOMPLETE must still refuse acceptance, got {other:?}"),
+            other => {
+                panic!("without the feature a validated decision must refuse, got {other:?}")
+            }
         }
+
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A SYNTHETIC `ValidatedStartup::Acceptance` — constructed directly, never via
+    /// the preflight — must NOT bypass the guard in a feature-off build. No
+    /// environment input can reach this arm without the feature; the test proves
+    /// the `cfg!` backstop, not a reachable production path.
+    #[cfg(not(feature = "acceptance"))]
+    #[test]
+    fn synthetic_acceptance_decision_cannot_bypass_the_guard_without_the_feature() {
+        let decision = ValidatedStartup::Acceptance {
+            root: PathBuf::from("C:\\Temp\\gn-synthetic"),
+            identity: fixed_identity(),
+            stable: stable_identity(),
+        };
+        match startup_action_for(&decision) {
+            StartupAction::Exit { code, reason } => {
+                assert_eq!(code, REFUSE_EXIT_CODE);
+                assert!(reason.contains(CARGO_FEATURE_ACCEPTANCE), "reason: {reason}");
+            }
+            other => panic!(
+                "a synthetic acceptance decision must not proceed without the feature, got {other:?}"
+            ),
+        }
+    }
+
+    /// The mirror in a feature-on build: a synthetic `Acceptance` decision (which a
+    /// real process can only obtain through the full preflight) proceeds — proving
+    /// the arm's positive branch is feature-gated.
+    #[cfg(feature = "acceptance")]
+    #[test]
+    fn synthetic_acceptance_decision_proceeds_with_the_feature() {
+        let decision = ValidatedStartup::Acceptance {
+            root: PathBuf::from("C:\\Temp\\gn-synthetic"),
+            identity: fixed_identity(),
+            stable: stable_identity(),
+        };
+        assert_eq!(startup_action_for(&decision), StartupAction::Proceed);
+    }
+
+    #[test]
+    fn startup_action_for_reads_no_environment_and_uses_one_feature_gate() {
+        let src = include_str!("acceptance.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        let start = prod
+            .find("pub fn startup_action_for")
+            .expect("startup_action_for must exist");
+        let rest = &prod[start..];
+        // Bound to this function's own top-level closing brace (`\n}\n`), not the
+        // next `pub fn`, so the FOLLOWING function's doc comment is not included.
+        let end = rest[1..].find("\n}\n").map(|i| i + 2).unwrap_or(rest.len());
+        let body = &rest[..end];
+        assert!(
+            !body.contains("std::env")
+                && !body.contains("GNN_ACCEPTANCE_MODE")
+                && !body.contains("GUNNARS_"),
+            "startup_action_for must add no environment read or marker/root variable"
+        );
+        // The compiled feature is the ONLY build-dependent input to this mapping.
+        assert!(
+            body.contains("cfg!(feature = \"acceptance\")"),
+            "the acceptance arm must gate on the compile-time feature"
+        );
+    }
+
+    /// Proof of the UNIQUE authoritative Acceptance decision path: production code
+    /// constructs `ValidatedStartup::Acceptance { .. }` in exactly ONE place, and
+    /// that place is inside `decision_from_outcome`, whose only input is a fully
+    /// validated `PreflightOutcome::AcceptancePreflightValid`.
+    #[test]
+    fn validated_acceptance_has_exactly_one_production_constructor() {
+        let src = include_str!("acceptance.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("").replace("\r\n", "\n");
+        let fn_start = prod
+            .find("pub fn decision_from_outcome")
+            .expect("decision_from_outcome must exist");
+        let after = &prod[fn_start..];
+        let next_fn = after[1..].find("\npub fn ").map(|i| i + 1).unwrap_or(after.len());
+        let body = &after[..next_fn];
+        assert_eq!(
+            body.matches("ValidatedStartup::Acceptance {\n").count(),
+            1,
+            "decision_from_outcome must be the ONLY production constructor of ValidatedStartup::Acceptance"
+        );
+        assert_eq!(
+            prod.matches("ValidatedStartup::Acceptance {\n").count(),
+            1,
+            "no second production constructor of ValidatedStartup::Acceptance may exist"
+        );
     }
 
     #[test]
@@ -3853,10 +4016,12 @@ mod tests {
     }
 
     #[test]
-    fn acceptance_never_reaches_the_single_instance_plugin_under_n1() {
-        // The guard exits before the builder, so an acceptance process never
-        // registers the plugin. The guard precedes both the plugin init and the
-        // builder.
+    fn guard_precedes_the_single_instance_plugin_registration() {
+        // The guard runs before the builder. A validated (feature-on) acceptance
+        // startup proceeds past the guard but is STILL gated away from the plugin
+        // by `if !acceptance_startup_active()`; a refusing startup never reaches
+        // the builder at all. Either way an acceptance process never registers the
+        // plugin, and the guard precedes both the plugin init and the builder.
         let main_src = include_str!("main.rs");
         let guard = "acceptance::enforce_prestart_guard()";
         let guard_idx = main_src.find(guard).expect("the guard is called");

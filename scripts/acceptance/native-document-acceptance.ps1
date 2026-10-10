@@ -22,28 +22,29 @@
 #     machine-wide environment, and never deletes anything outside the one
 #     acceptance-test directory it created.
 #
-# N3B-2B1A - bounded GUI observation. The launched binary is a GUI application:
-# once N1_INCOMPLETE is lifted it will NOT exit on its own, so this script uses a
-# BOUNDED wait (-StartupTimeoutSeconds, default 45) instead of an unbounded
-# WaitForExit(). It distinguishes N1 exit 78, an unexpected early exit, and a
-# still-running GUI (exit 20) - and NEVER terminates any process itself. A running
-# process is explicitly NOT treated as evidence of successful isolation; shutdown
-# and evidence collection are operator-controlled (see the printed procedure).
+# N3B-2B1A - bounded GUI observation. Once the N3B-2B1B transition is in effect a
+# healthy acceptance startup is a long-running GUI, so this script uses a BOUNDED
+# wait (-StartupTimeoutSeconds, default 45) instead of an unbounded
+# WaitForExit(). It distinguishes a pre-start REFUSAL (exit 78), an unexpected
+# early exit, and a still-running GUI (exit 20) - and NEVER terminates any process
+# itself. A running process is explicitly NOT treated as evidence of successful
+# isolation; shutdown and evidence collection are operator-controlled (see the
+# printed procedure).
 #
-# IMPORTANT (N3A): while N1_INCOMPLETE is active, running this script starts a
-# process that exits 78 immediately at the pre-start guard. It must NOT be run
-# during N3A. It exists, unexecuted, for the independently reviewed N3B step.
+# IMPORTANT: this launcher must NOT be run until the frozen N3B-2B1B transition has
+# separate operator authorization for the first native launch. It exists,
+# unexecuted, for the independently reviewed transition.
 # =============================================================================
 
 [CmdletBinding()]
 param(
     [string]$Binary = '',
     [string]$DataRoot = '',
-    # Bounded startup-observation window, in seconds. The acceptance binary is a
-    # GUI application: once N1_INCOMPLETE is lifted it will NOT exit on its own, so
-    # the launcher must never wait indefinitely. The default is deliberately short
-    # because a healthy acceptance startup either refuses (exit 78) or reaches an
-    # observable window quickly; a longer window is only for slow cold starts.
+    # Bounded startup-observation window, in seconds. A healthy acceptance startup
+    # is a long-running GUI and will NOT exit on its own, so the launcher must
+    # never wait indefinitely. The default is deliberately short because a startup
+    # either refuses (exit 78) or reaches an observable window quickly; a longer
+    # window is only for slow cold starts.
     [ValidateRange(1, 600)]
     [int]$StartupTimeoutSeconds = 45,
     [switch]$ConfirmAcceptance
@@ -52,8 +53,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # Distinct exit code for "launched and still running after the bounded window".
-# Deliberately NOT 78 (N1_INCOMPLETE) and NOT 0: it means "a GUI process exists
-# and requires the operator to observe and shut it down", not success.
+# Deliberately NOT 78 (the pre-start refusal) and NOT 0: it means "a GUI process
+# exists and requires the operator to observe and shut it down", not success.
 $StillRunningExitCode = 20
 
 function Fail([string]$message) {
@@ -62,7 +63,7 @@ function Fail([string]$message) {
 }
 
 if (-not $ConfirmAcceptance) {
-    Fail "explicit operator invocation required. Re-run with -ConfirmAcceptance. (N3A: do NOT run this yet - N1_INCOMPLETE is still active.)"
+    Fail "explicit operator invocation required. Re-run with -ConfirmAcceptance. (Do not run until the transition has separate operator authorization for the first native launch.)"
 }
 
 # Repository root: <repo>/scripts/acceptance/<this file>
@@ -207,7 +208,7 @@ Write-Host "  - this process must raise no OS notification; the stable app's not
 Write-Host ""
 
 # --- 5b. Launch (no kill, no build, no installer), BOUNDED observation -------
-Write-Host "[acceptance] launching (N1_INCOMPLETE should exit 78 immediately) ..." -ForegroundColor Yellow
+Write-Host "[acceptance] launching a fully validated acceptance instance (expect a long-running GUI; exit 78 only on a refusal) ..." -ForegroundColor Yellow
 $launchedAt = Get-Date
 $proc = [System.Diagnostics.Process]::Start($psi)
 $childPid = $proc.Id
@@ -248,11 +249,11 @@ if ($exited) {
     $code = $proc.ExitCode
     Write-Host "[acceptance] child exited with code $code." -ForegroundColor Cyan
     if ($code -eq 78) {
-        Write-Host "[acceptance] exit 78 = N1_INCOMPLETE reproduced for a PROVEN acceptance-featured binary. This is a REFUSAL, correctly expected while the guard is active - NOT an acceptance run." -ForegroundColor Green
+        Write-Host "[acceptance] exit 78 = the pre-start guard REFUSED this launch (invalid isolated root, root-continuity failure, or a build without the acceptance feature). This is a REFUSAL - NOT an acceptance run." -ForegroundColor Yellow
     } elseif ($code -eq 0) {
         Write-Host "[acceptance] UNEXPECTED clean exit 0 within ${StartupTimeoutSeconds}s. A quick clean exit is NOT acceptance availability. Classify before acting." -ForegroundColor Red
     } else {
-        Write-Host "[acceptance] UNEXPECTED early exit $code - not N1_INCOMPLETE (78) and not a running GUI. Classify before acting; do not treat it as acceptance availability." -ForegroundColor Red
+        Write-Host "[acceptance] UNEXPECTED early exit $code - not the pre-start refusal (78) and not a running GUI. Classify before acting; do not treat it as acceptance availability." -ForegroundColor Red
     }
     Write-Host "[acceptance] isolated root LEFT IN PLACE for inspection: $RootFull" -ForegroundColor Cyan
     Write-Host "[acceptance] evidence manifest: $manifestPath" -ForegroundColor Cyan
