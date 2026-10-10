@@ -56,7 +56,7 @@ import { TouchBackend } from 'react-dnd-touch-backend';
 import { ReminderManager } from './components/ReminderManager';
 import { JobTracker } from './components/JobTracker';
 import { CommandPalette } from './components/CommandPalette';
-import { useAcceptanceMode, bootEffectsAllowed, type AcceptanceModeState } from './lib/acceptanceMode';
+import { useAcceptanceMode, bootEffectsAllowed, getAcceptanceModeState, type AcceptanceModeState } from './lib/acceptanceMode';
 import { initRendererToolBridge, shutdownRendererToolBridge } from './lib/rendererToolBridge';
 import { agentController } from './lib/agentController';
 import { vectorStore } from './lib/vectorStore';
@@ -174,6 +174,19 @@ function App() {
   useEffect(() => {
     if (!effectsAllowed) return;
 
+    // 2b-3B0-N3B-2B2C-R1 — the boot effect owns every deferred initializer it
+    // schedules. The dynamic imports below are asynchronous, so their
+    // continuations can outlive this effect (unmount, or `effectsAllowed` leaving
+    // NORMAL). A continuation that runs after teardown would execute privileged
+    // background IPC under an authority that no longer holds it — the exact
+    // stale-continuation race that surfaced intermittently in the acceptance
+    // isolation harness. `cancelled` is set in the cleanup, and each continuation
+    // re-reads the authoritative mode, so a deferred NORMAL initializer can never
+    // run once the effect that authorised it is gone. This is a lifecycle
+    // correction, not a delay: the initializer is simply not invoked.
+    let cancelled = false;
+    const deferredAllowed = () => !cancelled && bootEffectsAllowed(getAcceptanceModeState());
+
     ollamaService.warmupEssentialModel().catch(() => {});
 
     // Telegram and any other Rust-side surface execute their tool calls through
@@ -207,10 +220,16 @@ function App() {
     // single-flight and idempotent. Gated by `effectsAllowed`, so they never run
     // for UNRESOLVED / FAILED / ACCEPTANCE.
     void import('./lib/autonomousAgent/reportingLayer')
-      .then(({ ensureReportingLoaded }) => ensureReportingLoaded())
+      .then(({ ensureReportingLoaded }) => {
+        if (!deferredAllowed()) return;
+        return ensureReportingLoaded();
+      })
       .catch((e) => console.warn('[App] Reporting layer initialization failed:', e));
     void import('./store/useAutonomousAgentStore')
-      .then(({ ensureAutonomousApprovalsLoaded }) => ensureAutonomousApprovalsLoaded())
+      .then(({ ensureAutonomousApprovalsLoaded }) => {
+        if (!deferredAllowed()) return;
+        return ensureAutonomousApprovalsLoaded();
+      })
       .catch((e) => console.warn('[App] Autonomous approval initialization failed:', e));
 
     // Phase 1: expose the bounded, content-free artifact-structure telemetry
@@ -253,6 +272,7 @@ function App() {
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
+      cancelled = true;
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       shutdownRendererToolBridge();
       shutdownPresenceTracking();

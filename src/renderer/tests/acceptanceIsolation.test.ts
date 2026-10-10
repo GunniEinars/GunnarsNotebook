@@ -986,6 +986,59 @@ describe('2b-3B0-N3B-2B1A — the App shell mounts ONLY for a native NORMAL resu
     expect(appShell.boot['agentController.ensureInitialized'] ?? 0).toBeLessThanOrEqual(2);
     expect(appShell.boot['vectorStore.ensureLoaded'] ?? 0).toBeLessThanOrEqual(2);
   });
+
+  it('2b-3B0-N3B-2B2C-R1 — a torn-down NORMAL boot cannot run a deferred initializer', async () => {
+    // Deterministic reproduction of the intermittent acceptance-isolation race.
+    //
+    // The NORMAL boot effect schedules a fire-and-forget
+    // `import('../store/useAutonomousAgentStore').then(ensureAutonomousApprovalsLoaded)`.
+    // If the effect is torn down (unmount, or `effectsAllowed` leaves NORMAL)
+    // BEFORE that import resolves, the stale continuation used to run anyway and
+    // issue `agent_approval_list` — landing inside whatever test/bootstrap owns
+    // the transport by then (an ACCEPTANCE assertion, most visibly).
+    //
+    // The store import is deliberately deferred here so the continuation is
+    // provably still pending at teardown: exactly the ordering a loaded worker
+    // produces intermittently. A correctly lifecycle-bound initializer must not
+    // run once its effect has been cleaned up.
+    const approvalsSpy = vi.fn(async () => {});
+    vi.doMock('../store/useAutonomousAgentStore', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return { ensureAutonomousApprovalsLoaded: approvalsSpy, useAutonomousAgentStore: {} };
+    });
+
+    try {
+      await resolveMode('normal');
+      AppComp = (await import('../App')).default;
+
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      await act(async () => {
+        root!.render(createElement(ToastProviderComp, null, createElement(AppComp)));
+      });
+      // The effect has scheduled the deferred import; tear the effect down before
+      // it can resolve.
+      await act(async () => {
+        root!.unmount();
+      });
+      root = null;
+
+      // Simulate the next test/bootstrap resetting the transport, then let the
+      // deferred import resolve and its continuation run.
+      tauriInvoke.mockReset();
+      tauriInvoke.mockResolvedValue(null);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await flushMicrotasksAndTimers();
+
+      expect(
+        approvalsSpy,
+        'a torn-down NORMAL boot ran the deferred approval initializer',
+      ).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock('../store/useAutonomousAgentStore');
+    }
+  });
 });
 
 describe('2b-3B0-N3B-2B1A — the guard is source-ordered and the stand-in is faithful', () => {
@@ -1013,5 +1066,21 @@ describe('2b-3B0-N3B-2B1A — the guard is source-ordered and the stand-in is fa
   it('Layout is the only mounter of ChatInterface (why the mock Layout must render it)', () => {
     const layout = readFileSync(join(RENDERER, 'components/layout/Layout.tsx'), 'utf8');
     expect(layout).toContain('<ChatInterface');
+  });
+
+  it('2b-3B0-N3B-2B2C-R1 — every deferred boot initializer is lifecycle-guarded', () => {
+    // The behavioural regression above proves the store path. This source
+    // contract keeps the OTHER deferred initializer (reporting) from being
+    // silently left unguarded, and pins that the guard is a lifecycle check —
+    // not a timeout, ordering dependency or relaxed assertion.
+    const app = readFileSync(join(RENDERER, 'App.tsx'), 'utf8');
+    expect(app).toContain('let cancelled = false;');
+    expect(app).toContain('cancelled = true;');
+    expect(app).toContain(
+      'const deferredAllowed = () => !cancelled && bootEffectsAllowed(getAcceptanceModeState());',
+    );
+    // Both continuations must consult the guard BEFORE invoking their loader.
+    expect(app).toMatch(/ensureReportingLoaded[\s\S]{0,200}deferredAllowed\(\)/);
+    expect(app).toMatch(/ensureAutonomousApprovalsLoaded[\s\S]{0,200}deferredAllowed\(\)/);
   });
 });
