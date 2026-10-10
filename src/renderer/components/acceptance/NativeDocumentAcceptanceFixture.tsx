@@ -66,17 +66,28 @@ export function acceptanceFixtureEligible(state: AcceptanceModeState): boolean {
 const frameStyle: React.CSSProperties = {
   minHeight: '100vh',
   padding: '16px',
-  background: '#0f172a',
-  color: '#e2e8f0',
+  // N3B-2B2C: theme TOKENS, never forced colors. The ACCEPTANCE branch in `App`
+  // returns BEFORE `ThemeProvider` mounts, so the document is at its `:root`
+  // (light) palette on this path. The REAL `ResultPanel` styles itself with
+  // theme tokens (`text-foreground`, `bg-muted`, `bg-background`); a hard-coded
+  // dark frame therefore rendered dark-on-dark text in the panel. Using the SAME
+  // tokens keeps the fixture frame and the embedded production panel consistent
+  // in BOTH light and dark themes.
+  background: 'hsl(var(--background))',
+  color: 'hsl(var(--foreground))',
   fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
 };
 
 const bannerStyle: React.CSSProperties = {
-  border: '2px solid #f59e0b',
+  // A destructive-token BORDER supplies the warning affordance; the text uses
+  // the foreground token so it has maximum contrast in either theme (a coloured
+  // text token would fail contrast in one of the two palettes).
+  border: '2px solid hsl(var(--destructive))',
   borderRadius: '8px',
   padding: '12px 16px',
   marginBottom: '16px',
-  background: '#1e293b',
+  background: 'hsl(var(--muted))',
+  color: 'hsl(var(--foreground))',
 };
 
 /**
@@ -118,7 +129,7 @@ export const NativeDocumentAcceptanceFixture: React.FC = () => {
   return (
     <div data-acceptance-fixture="active" style={frameStyle}>
       <div data-acceptance-indicator="native-document-save" style={bannerStyle}>
-        <div style={{ fontSize: 16, fontWeight: 700, color: '#fbbf24' }}>
+        <div style={{ fontSize: 16, fontWeight: 700, color: 'hsl(var(--foreground))' }}>
           ⚠ ACCEPTANCE PRÓF — EINGÖNGU PRÓFUN
         </div>
         <div style={{ marginTop: 8, lineHeight: 1.5 }}>

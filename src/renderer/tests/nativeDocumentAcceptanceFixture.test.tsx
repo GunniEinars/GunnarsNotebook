@@ -368,3 +368,47 @@ describe('2b-3B0-N3A — the fixture click reaches the real bounded save path', 
     expect(toastSuccess).not.toHaveBeenCalled();
   });
 });
+
+// ── 5. N3B-2B2C readability — theme tokens, never forced dark colors ──────────
+//
+// Root cause: the ACCEPTANCE branch renders BEFORE `ThemeProvider` mounts, so
+// the document is at its `:root` (light) palette while the REAL ResultPanel
+// styles itself with theme tokens. The fixture previously forced a dark
+// `#0f172a` frame with a light `#e2e8f0` inherited color, so the panel's
+// `text-foreground` (dark, in the light palette) sat on a dark frame —
+// dark-on-dark text. The fixture now uses the SAME tokens as the panel.
+//
+// This asserts the SOURCE/style contract. It is NOT a real GUI visual check:
+// computed contrast can only be confirmed in the built WebView2 app.
+
+describe('N3B-2B2C — the fixture is theme-token based (readable in light and dark)', () => {
+  const fixtureSrc = () =>
+    readFileSync(
+      join(RENDERER, 'components/acceptance/NativeDocumentAcceptanceFixture.tsx'),
+      'utf8'
+    );
+
+  it('uses application theme tokens, not forced contrasting wrapper colors', () => {
+    const s = fixtureSrc();
+    expect(s).toContain('hsl(var(--background))');
+    expect(s).toContain('hsl(var(--foreground))');
+    // The forced dark literals that produced dark-on-dark text must be gone.
+    for (const hex of ['#0f172a', '#e2e8f0', '#1e293b', '#f59e0b', '#fbbf24']) {
+      expect(s.toLowerCase()).not.toContain(hex);
+    }
+  });
+
+  it('the active frame carries a theme-token background/color, not a hex', async () => {
+    await mountFixture();
+    const el = document.querySelector('[data-acceptance-fixture="active"]') as HTMLElement;
+    expect(el, 'active fixture frame').toBeTruthy();
+    const styleAttr = el.getAttribute('style') ?? '';
+    expect(styleAttr).toContain('--background');
+    expect(styleAttr).toContain('--foreground');
+    // Content and safety gating are unchanged by the readability fix.
+    const result = useNotebookResultStore.getState().result;
+    expect(result?.title).toBe(ACCEPTANCE_FIXTURE_TITLE);
+    expect(result?.content).toBe(ACCEPTANCE_FIXTURE_CONTENT);
+    expect(document.querySelector('[data-acceptance-indicator="native-document-save"]')).toBeTruthy();
+  });
+});
