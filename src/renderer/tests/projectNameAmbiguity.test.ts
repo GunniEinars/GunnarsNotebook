@@ -1427,7 +1427,16 @@ describe('S — the real Qwen3.5-4B output, replayed verbatim (non-vacuous proof
   });
 
   it('control: the SAME reschedule request with ONLY the correct name (no borrowed id) re-baselines the NAMED project correctly', async () => {
-    const past = Date.now() - 5 * 86400000;
+    // Deterministic fixture dates. This used a `Date.now()`-relative start
+    // (`now - 5 days`) against a HARD-CODED baseline (`startFrom: '2026-10-05'`),
+    // so the fixture's meaning tracked the calendar: on 2026-10-10 the task's
+    // dates landed EXACTLY on 2026-10-05/06 — the same dates the forward pass
+    // computes from the requested baseline — so the correct result was
+    // "Nothing to change" and the re-baselined assertion failed. Pinning the
+    // task a fixed 5 calendar days BEFORE the requested baseline keeps the
+    // behaviour under test (a stale schedule must be moved and reported) while
+    // removing any dependence on the day, timezone or DST the suite runs in.
+    const past = new Date('2026-09-30T00:00:00Z').getTime();
     rows.task = [
       { id: 'named-1', title: 'A', projectId: NAMED, status: 'todo', startDate: past, dueDate: past + 86400000, dependencies: [] },
     ];
