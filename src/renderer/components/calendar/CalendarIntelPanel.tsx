@@ -28,16 +28,27 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Brain, MapPin, Users, CalendarDays, Clock, AlertTriangle,
   FileText, CheckCircle2, Sparkles, ChevronRight,
-  BookOpen, History,
+  BookOpen, History, Pencil, Paperclip, Lock, Trash2, Loader2,
 } from 'lucide-react';
 import { Button } from '../ui/button';
+import { ConfirmDialog } from '../ui/confirm-dialog';
+import { useToast } from '../ui/toast';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { ipc } from '../../lib/ipc';
-import { recordToMeeting, type MeetingMinutesData, type MeetingMinutesRecord } from '../meetings/meetingMinutesTypes';
+import { recordToMeeting, type MeetingMinutesData, type MeetingMinutesRecord, type MeetingFile } from '../meetings/meetingMinutesTypes';
 import { MeetingMinutesDialog } from '../meetings/MeetingMinutesDialog';
-import { DATA_CHANGED_EVENT, type DataChangedDetail } from '../../lib/toolExecutor';
+import { EditEventDialog } from './EditEventDialog';
+import {
+  attachFileToMeeting,
+  matchMinutesForEvent,
+  removeFileFromRecord,
+  openMeetingFile,
+  recordFiles,
+} from '../../lib/meetingMinutesService';
+import { eventEditability, occurrenceKey } from '../../lib/eventEditability';
+import { DATA_CHANGED_EVENT, emitDataChanged, type DataChangedDetail } from '../../lib/toolExecutor';
 import type { CalendarEvent, Project, Task } from '@/shared/types';
-import { formatDateShort } from '../../lib/dateFormat';
+import { formatDateShort, toIsoDate } from '../../lib/dateFormat';
 import { isOpenTask } from '../../lib/taskStatus';
 import { isAwaitingResponse } from '../../lib/rfiStatus';
 
@@ -56,7 +67,9 @@ function fmtDate(d: Date | string | number | null | undefined): string {
 }
 
 function fmtDateIso(d: Date): string {
-  return d.toISOString().slice(0, 10);
+  // LOCAL calendar day — `toISOString()` is UTC and would stamp a late-evening
+  // meeting on a UTC+ timezone as the next day (and vice-versa behind UTC).
+  return toIsoDate(d);
 }
 
 function healthColor(overdue: number): string {
@@ -278,18 +291,27 @@ interface RelatedRfi {
 }
 
 function DetailPanel({
-  event, projects, allTasks, meetingMinutes, onDeselect,
+  event, projects, allTasks, meetingMinutes, onDeselect, onEventUpdated,
 }: {
   event: CalendarEvent;
   projects: Project[];
   allTasks: Task[];
   meetingMinutes: MeetingMinutesRecord[];
   onDeselect: () => void;
+  onEventUpdated?: () => void;
 }) {
   const { t } = useTranslation(['calendar']);
+  const toast = useToast();
   const [rfis, setRfis] = useState<RelatedRfi[]>([]);
   const [minutesOpen, setMinutesOpen] = useState(false);
+  const [editingMinutes, setEditingMinutes] = useState<MeetingMinutesData | null>(null);
+  const [editingMinutesId, setEditingMinutesId] = useState<string | null>(null);
+  const [editEventOpen, setEditEventOpen] = useState(false);
+  const [attaching, setAttaching] = useState(false);
+  const [removingFile, setRemovingFile] = useState<MeetingFile | null>(null);
+  const [removing, setRemoving] = useState(false);
 
+  const edit = eventEditability(event);
   const project = projects.find(p => p.id === event.projectId);
   const now = Date.now();
   const eventStart = new Date(event.startDate).getTime();
@@ -308,7 +330,7 @@ function DetailPanel({
     ).slice(0, 4);
   }, [allTasks, event.projectId]);
 
-  // Last Fundargerð for this project
+  // Last Fundargerð for this project (brief context)
   const lastMinutes = useMemo(() => {
     if (!event.projectId) return null;
     const candidates = meetingMinutes
@@ -329,14 +351,88 @@ function DetailPanel({
       .slice(0, 3) ?? [];
   }, [lastMinutesData]);
 
-  // Does a Fundargerð already exist for this event's date?
-  const minutesExistForDate = useMemo(() => {
-    const eventDateStr = fmtDateIso(new Date(event.startDate));
-    return meetingMinutes.some(rec => {
-      if (rec.meetingDate === eventDateStr) return true;
-      return rec.createdAt && fmtDateIso(new Date(rec.createdAt)) === eventDateStr;
-    });
-  }, [meetingMinutes, event.startDate]);
+  // The minutes record for THIS meeting — exact `sourceEventId` link first, then
+  // a same-project/same-day fallback. Never a same-DATE guess across projects,
+  // and never a silent pick when several candidates tie.
+  const match = useMemo(() => matchMinutesForEvent(meetingMinutes, event), [meetingMinutes, event]);
+  const minutesRecord = match.kind === 'exact' || match.kind === 'heuristic' ? match.record ?? null : null;
+  const minutesData = useMemo(() => {
+    if (!minutesRecord) return null;
+    try { return recordToMeeting(minutesRecord); } catch { return null; }
+  }, [minutesRecord]);
+  const minutesExistForDate = !!minutesRecord;
+  const minutesAmbiguous = match.kind === 'ambiguous';
+  const attachedFiles: MeetingFile[] = useMemo(
+    () => (minutesRecord ? recordFiles(minutesRecord) : []),
+    [minutesRecord],
+  );
+
+  const openCreateMinutes = () => {
+    setEditingMinutes(null);
+    setEditingMinutesId(null);
+    setMinutesOpen(true);
+  };
+
+  const openExistingMinutes = (rec: MeetingMinutesRecord) => {
+    setEditingMinutes(recordToMeeting(rec));
+    setEditingMinutesId(rec.id);
+    setMinutesOpen(true);
+  };
+
+  const handleAttachFile = async () => {
+    try {
+      const picked = await tauriAdapter.invoke<any>('dialog:openFile', {
+        multiple: false,
+        filters: [{ name: 'Documents', extensions: ['pdf', 'doc', 'docx', 'txt', 'md', 'png', 'jpg', 'jpeg'] }],
+      });
+      const filePath: string | undefined = picked && !picked.canceled ? picked.filePaths?.[0] : undefined;
+      if (!filePath) return; // cancelled by the user — not an error
+      setAttaching(true);
+      const result = await attachFileToMeeting(event, filePath, {
+        addedBy: 'user',
+        project: project ? { name: project.name, projectNr: (project as any)?.projectNr } : undefined,
+        records: meetingMinutes,
+      });
+      emitDataChanged({
+        type: 'meeting_minutes',
+        action: result.created ? 'create' : 'update',
+        id: result.record.id,
+        projectId: event.projectId ?? undefined,
+      });
+      toast.success(
+        t('calendar:minutesAttachedToast'),
+        t('calendar:minutesAttachedDetail', { name: result.file.name, title: event.title }),
+      );
+    } catch (error: any) {
+      toast.error(t('calendar:attachFailedToast'), String(error?.message ?? error));
+    } finally {
+      setAttaching(false);
+    }
+  };
+
+  const handleRemoveFile = async () => {
+    if (!removingFile || !minutesRecord) return;
+    setRemoving(true);
+    try {
+      await removeFileFromRecord(minutesRecord.id, removingFile.id);
+      emitDataChanged({ type: 'meeting_minutes', action: 'update', id: minutesRecord.id, projectId: event.projectId ?? undefined });
+      toast.success(t('calendar:attachmentRemovedToast'), t('calendar:attachmentRemovedDetail', { name: removingFile.name }));
+      setRemovingFile(null);
+    } catch (error: any) {
+      toast.error(t('calendar:attachmentRemoveFailedToast'), String(error?.message ?? error));
+    } finally {
+      setRemoving(false);
+    }
+  };
+
+  const handleOpenFile = async (file: MeetingFile) => {
+    try {
+      await openMeetingFile(file.storedPath);
+    } catch (error: any) {
+      toast.error(t('calendar:openAttachmentFailedToast'), String(error?.message ?? error));
+    }
+  };
+
 
   // Fetch RFIs for the linked project
   useEffect(() => {
@@ -485,21 +581,127 @@ function DetailPanel({
         </div>
       )}
 
-      {/* Create / View Fundargerð */}
-      <div className="space-y-2">
+      {/* Meeting actions — editability is about event identity, never age. */}
+      <div className="space-y-1.5">
         <Button
           variant="outline"
           size="sm"
           className="w-full justify-start gap-2 h-8 text-xs"
-          onClick={() => setMinutesOpen(true)}
+          disabled={!edit.editable}
+          title={edit.editable ? undefined : t(`calendar:${edit.reasonKey}`)}
+          onClick={() => { if (edit.editable) setEditEventOpen(true); }}
         >
-          <FileText className="h-3.5 w-3.5 text-purple-500" />
-          {minutesExistForDate ? t('calendar:viewEditMinutesButton') : t('calendar:createMinutesButton')}
+          {edit.editable ? <Pencil className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+          {t('calendar:editMeetingButton')}
         </Button>
-        {lastMinutes && (
-          <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground px-1">
-            <BookOpen className="h-3 w-3" />
-            {t('calendar:lastMinutesLabel', { date: lastMinutesData?.date || fmtDate(lastMinutes.createdAt) })}
+        {!edit.editable && (
+          <p className="text-[10px] text-muted-foreground px-1 flex items-start gap-1.5">
+            <Lock className="h-3 w-3 shrink-0 mt-0.5" />
+            <span>{t(`calendar:${edit.reasonKey}`)}</span>
+          </p>
+        )}
+      </div>
+
+      {/* Minutes + attachments — offered for past, today and future meetings. */}
+      <div className="space-y-2 rounded-lg border p-3">
+        <div className="flex items-center gap-1.5">
+          <FileText className="h-3.5 w-3.5 text-purple-500" />
+          <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {t('calendar:meetingMinutesHeading')}
+          </span>
+        </div>
+
+        {minutesRecord ? (
+          <>
+            <button
+              onClick={() => openExistingMinutes(minutesRecord)}
+              className="w-full text-left text-xs flex items-center gap-1.5 hover:text-primary"
+            >
+              <BookOpen className="h-3 w-3 shrink-0" />
+              <span className="truncate">
+                {minutesData?.meetingTitle || minutesRecord.title || t('calendar:meetingMinutesHeading')}
+              </span>
+              {minutesData?.date && <span className="text-muted-foreground shrink-0">· {minutesData.date}</span>}
+            </button>
+
+            {attachedFiles.length > 0 ? (
+              <ul className="space-y-1">
+                {attachedFiles.map(f => (
+                  <li key={f.id} className="flex items-center gap-1.5 text-xs">
+                    <Paperclip className="h-3 w-3 shrink-0 text-muted-foreground" />
+                    <button
+                      className="truncate flex-1 text-left hover:text-primary"
+                      title={t('calendar:openAttachmentButton')}
+                      onClick={() => handleOpenFile(f)}
+                    >
+                      {f.name}
+                    </button>
+                    <button
+                      className="text-muted-foreground hover:text-destructive shrink-0"
+                      aria-label={t('calendar:removeAttachmentButton')}
+                      title={t('calendar:removeAttachmentButton')}
+                      onClick={() => setRemovingFile(f)}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-[11px] text-muted-foreground">{t('calendar:noAttachmentsYet')}</p>
+            )}
+
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs gap-1.5 w-full justify-start"
+              disabled={attaching || minutesAmbiguous}
+              onClick={handleAttachFile}
+            >
+              {attaching ? <Loader2 className="h-3 w-3 animate-spin" /> : <Paperclip className="h-3 w-3" />}
+              {t('calendar:attachMinutesButton')}
+            </Button>
+          </>
+        ) : (
+          <>
+            <p className="text-[11px] text-muted-foreground">{t('calendar:noMinutesForMeeting')}</p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs gap-1.5 w-full justify-start"
+              onClick={openCreateMinutes}
+            >
+              <FileText className="h-3 w-3 text-purple-500" />
+              {t('calendar:createMinutesButton')}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs gap-1.5 w-full justify-start"
+              disabled={attaching || minutesAmbiguous}
+              onClick={handleAttachFile}
+            >
+              {attaching ? <Loader2 className="h-3 w-3 animate-spin" /> : <Paperclip className="h-3 w-3" />}
+              {t('calendar:attachMinutesButton')}
+            </Button>
+          </>
+        )}
+
+        {minutesAmbiguous && (
+          <div className="rounded border border-amber-300 bg-amber-50 dark:bg-amber-950/20 p-2 text-[11px]">
+            <p className="font-medium text-amber-700 dark:text-amber-300">{t('calendar:ambiguousMinutesTitle')}</p>
+            <p className="text-amber-600 dark:text-amber-400">{t('calendar:ambiguousMinutesBody')}</p>
+            <div className="mt-1 space-y-0.5">
+              {match.candidates.map(c => (
+                <button
+                  key={c.id}
+                  className="block w-full text-left truncate hover:text-primary"
+                  onClick={() => openExistingMinutes(c)}
+                >
+                  • {c.title || t('calendar:meetingMinutesHeading')}
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </div>
@@ -527,7 +729,18 @@ function DetailPanel({
         </p>
       </div>
 
-      {/* MeetingMinutesDialog — pre-filled from this calendar event */}
+      {/* Edit meeting details — a real event only; a series occurrence is locked. */}
+      {editEventOpen && (
+        <EditEventDialog
+          event={event}
+          open={editEventOpen}
+          onOpenChange={setEditEventOpen}
+          onEventUpdated={() => { setEditEventOpen(false); onEventUpdated?.(); }}
+          onEventDeleted={() => { setEditEventOpen(false); onEventUpdated?.(); }}
+        />
+      )}
+
+      {/* MeetingMinutesDialog — create for this event, or edit the linked record. */}
       <MeetingMinutesDialog
         open={minutesOpen}
         onOpenChange={setMinutesOpen}
@@ -535,8 +748,23 @@ function DetailPanel({
         projectName={project?.name ?? ''}
         projectNr={(project as any)?.projectNr ?? ''}
         prefillEvent={prefillEvent}
+        sourceEventId={occurrenceKey(event)}
+        editingNoteId={editingMinutesId ?? undefined}
+        initialData={editingMinutes ?? undefined}
         onSaved={() => setMinutesOpen(false)}
         onDeleted={() => setMinutesOpen(false)}
+      />
+
+      {/* Remove an incorrect attachment — explicit confirmation, never silent. */}
+      <ConfirmDialog
+        open={!!removingFile}
+        onOpenChange={(open) => { if (!open) setRemovingFile(null); }}
+        title={t('calendar:removeAttachmentTitle')}
+        description={t('calendar:removeAttachmentConfirm', { name: removingFile?.name })}
+        confirmText={t('calendar:removeAttachmentButton')}
+        variant="destructive"
+        onConfirm={handleRemoveFile}
+        loading={removing}
       />
     </div>
   );
@@ -551,10 +779,11 @@ interface Props {
   projects: Project[];
   onEventSelect: (event: CalendarEvent) => void;
   onDeselect: () => void;
+  onEventUpdated?: () => void;
 }
 
 export function CalendarIntelPanel({
-  selectedEvent, events, allTasks, projects, onEventSelect, onDeselect,
+  selectedEvent, events, allTasks, projects, onEventSelect, onDeselect, onEventUpdated,
 }: Props) {
   const { t } = useTranslation(['calendar']);
   // Meeting minutes now live in their own v21 table (no longer notes).
@@ -598,6 +827,7 @@ export function CalendarIntelPanel({
                 allTasks={allTasks}
                 meetingMinutes={meetingMinutes}
                 onDeselect={onDeselect}
+                onEventUpdated={onEventUpdated}
               />
             </motion.div>
           ) : (

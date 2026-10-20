@@ -62,6 +62,16 @@ import {
 } from './workingSet';
 import { runReadAttachment, modalitySummary } from './attachments/read';
 import { getProjectAttachmentMaterials } from './attachments/materials';
+import {
+  resolveMeetingForRequest,
+  describeMeeting,
+  attachFileToMeeting,
+  formatMinutesForModel,
+  latestMeetingMinutes,
+  compareMinutesRecency,
+  minutesDay,
+} from './meetingMinutesService';
+import { newEmptyMeeting, type MeetingMinutesData } from '../components/meetings/meetingMinutesTypes';
 import { encodeEvidenceValue } from './evidence/serialize';
 import { classifyStoredDocument } from './evidence/documentMetadata';
 import {
@@ -71,7 +81,7 @@ import {
   UNRESOLVED_RETRIEVAL_PROVENANCE,
   type RetrievedDocument,
 } from './evidence/retrievalProvenance';
-import { normalizeTaskStatus } from './taskStatus';
+import { normalizeTaskStatus, TASK_STATUSES, TASK_STATUS_ALIASES } from './taskStatus';
 import { RFI_STATUSES, RFI_STATUS_ALIASES, isOverdueRfi } from './rfiStatus';
 import { RISK_STATUSES, isOpenRisk, riskScoreOf } from './riskStatus';
 import { mergeProjectProfile, getProjectProfile } from './projectProfile';
@@ -130,7 +140,7 @@ import {
 // The ONE strict ISO-day parser. It round-trips the parsed date back through
 // its fields, so `2026-02-31` is REFUSED instead of silently becoming 3 March.
 import { parseIsoDay } from './calendarSense';
-import { formatDate, formatTime } from './dateFormat';
+import { formatDate, formatTime, toIsoDate } from './dateFormat';
 import { isOpenTask, isCompletedTask } from './taskStatus';
 import { formatCurrency } from './currencyFormat';
 import {
@@ -145,6 +155,7 @@ import {
 import type { PriceIndexStamp } from '@/shared/types/estimate';
 import { diffUpdate } from './updateDiff';
 import { wasApplied } from './toolOutcome';
+import { afterReadCall, beforeReadCall, clearTurnReadFailures } from './atlasRuntime/readRetryGuard';
 // v3.79.23 checkpoint 2b-1 — the trusted mutation-authority gate. Scope is not
 // permission: this is the runtime check that a mutation is covered by a real,
 // current authorization. The module owns the ONE non-forgeable authority type.
@@ -2691,6 +2702,145 @@ async function resolveProjectRef(
 }
 
 /**
+ * Strict project identity for a READ.
+ *
+ * `resolveProjectRef` deliberately degrades an ambiguous or unknown reference
+ * to "no project" — safe for a write that then refuses for lack of scope, but
+ * catastrophic for a read: the query runs UNSCOPED (or with the raw name as a
+ * project id) and returns an empty set that looks like a fact. That is exactly
+ * how Atlas answered "G9 has no open tasks" for a project with 26 of them.
+ *
+ * A read that NAMES a project must resolve that project exactly, or read
+ * nothing and say why. There is no fallback tier here: no "most recently
+ * updated", no "first substring", no "all projects". `resolveWriteTarget` is
+ * reused with `mode: 'project'`, so project identity has ONE implementation
+ * (including dash canonicalisation and the ASCII-spelling fold).
+ */
+type StrictProjectResolution =
+  | { ok: true; id: string; name: string }
+  | {
+      ok: false;
+      content: string;
+      code: 'TARGET_NOT_FOUND' | 'AMBIGUOUS_TARGET' | 'TOOL_EXECUTION_FAILED';
+      candidates?: Array<{ id: string; name: string }>;
+    };
+
+async function resolveProjectReferenceStrict(
+  reference: unknown,
+  purpose: string
+): Promise<StrictProjectResolution> {
+  const ref = typeof reference === 'string' ? reference.trim() : '';
+  let projects: Project[];
+  try {
+    projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+  } catch (error) {
+    return {
+      ok: false,
+      code: 'TOOL_EXECUTION_FAILED',
+      content:
+        `Could not read the project list (${error instanceof Error ? error.message : String(error)}), ` +
+        `so I did not read any ${purpose}. This is NOT an empty result. Nothing was changed.`,
+    };
+  }
+
+  if (projects.length === 0) {
+    return {
+      ok: false,
+      code: 'TARGET_NOT_FOUND',
+      content: `Could not identify the project: no projects exist. I did not read any ${purpose}. Nothing was changed.`,
+    };
+  }
+
+  const resolution = resolveWriteTarget(projects as any, ref, (p: any) => p.name, 'project', 'project');
+  if (resolution.kind === 'resolved') {
+    return {
+      ok: true,
+      id: resolution.entity.id,
+      name: String((resolution.entity as any).name ?? ''),
+    };
+  }
+
+  const candidates =
+    resolution.kind === 'ambiguous'
+      ? resolution.candidates.map((p) => ({ id: p.id, name: String((p as any).name ?? '') }))
+      : projects.map((p) => ({ id: p.id, name: String(p.name ?? '') }));
+
+  // The ids are printed here, not taken from `resolution.message`: that message
+  // suppresses a repeated candidate list inside a 30 s burst window (correct
+  // for a model guessing six ids in one batch). A READ refusal is the one place
+  // the ids must always be visible — the model needs one to continue.
+  const list = candidates.map((p) => `- "${p.name}" (id: ${p.id})`).join('\n');
+
+  return {
+    ok: false,
+    code: resolution.kind === 'ambiguous' ? 'AMBIGUOUS_TARGET' : 'TARGET_NOT_FOUND',
+    candidates,
+    content:
+      (resolution.kind === 'ambiguous'
+        ? `Could not identify which project "${ref}" means. `
+        : `Could not identify the project "${ref}". `) +
+      `I did not read any ${purpose}, so this is NOT a zero result. Which project:\n${list}\nNothing was changed.`,
+  };
+}
+
+/**
+ * A WRONG RECORD TYPE is not "not found" — naming the right type is the fix.
+ *
+ * The live Notebook failure passed a `meeting_minutes` id to `read_artifact`
+ * and got the generic "No artifact matches … Do NOT guess an id", which named
+ * no alternative. The model retried it verbatim. When a failed lookup's id
+ * resolves as a DIFFERENT record type, this says which type it is and which
+ * read tool opens it — deterministic, read-only, and only on the failure path.
+ */
+async function describeWrongRecordType(
+  id: string,
+  expected: 'artifact' | 'meeting_minutes' | 'communication',
+): Promise<string | null> {
+  const clean = String(id ?? '').trim();
+  if (!clean) return null;
+
+  const [minutes, communication] = await Promise.all([
+    expected !== 'meeting_minutes'
+      ? tauriAdapter.invoke<any>('meetingMinutes:get', { id: clean }).catch(() => null)
+      : Promise.resolve(null),
+    expected !== 'communication'
+      ? ipc.communication.get(clean).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  if (minutes) {
+    const day = minutesDay(minutes) || 'date not recorded';
+    return (
+      `That id is a MEETING-MINUTES record ("${enc(minutes.title || minutes.meetingTitle, 160)}", ${day}) — ` +
+      'NOT an artifact. Read its content with `read_meeting_minutes` (id: ' +
+      clean +
+      '). Nothing was changed.'
+    );
+  }
+  if (communication) {
+    return (
+      `That id is a COMMUNICATION record ("${enc(communication.subject, 160)}", ${formatDate(Number(communication.timestamp))}) — ` +
+      'NOT an artifact. Read its content with `read_communication` (id: ' +
+      clean +
+      '). Nothing was changed.'
+    );
+  }
+  if (expected !== 'artifact') {
+    const artifact = await artifactService.get(clean).catch(() => null);
+    if (artifact) {
+      return (
+        `That id is a WORK-PRODUCT ARTIFACT ("${enc((artifact as any).summary?.title ?? (artifact as any).title, 160)}") — ` +
+        'read it with `read_artifact` (id: ' +
+        clean +
+        '). Nothing was changed.'
+      );
+    }
+  }
+  return null;
+}
+
+
+/**
  * Which project does this call target?
  *
  * Every `create_*` register handler used to answer this question a different
@@ -3477,6 +3627,22 @@ export class ToolExecutor {
       return this._execute(toolCall, context, isolated);
     };
 
+    // A read that failed with identical arguments must not run again inside
+    // this turn (the live Notebook failure retried the same artifact lookup
+    // three times). Writes are deliberately exempt — and an applied write
+    // clears the record, because the state a failed read depended on moved.
+    const turnKey = context?.turnId;
+    const isReadCall = !isWriteOperationName(toolCall.name);
+    if (isReadCall) {
+      const suppressed = beforeReadCall(turnKey, toolCall.name, toolCall.args);
+      if (suppressed) {
+        console.log(
+          `[ToolExecutor] ${turnKey ?? 'no-turn-id'} suppressed a repeated failed read "${toolCall.name}"`
+        );
+        return suppressed;
+      }
+    }
+
     // v3.79.23 checkpoint 2b-1 — finalise a one-shot authority against the
     // ACTUAL applied outcome, once the handler has run. `authorizeMutation`
     // reserved it atomically (before any await); here we either consume it (a
@@ -3494,6 +3660,12 @@ export class ToolExecutor {
     } catch (error) {
       finalizeMutationAuthority(context, false, reservationDepth);
       throw error;
+    }
+    if (isReadCall) {
+      afterReadCall(turnKey, toolCall.name, toolCall.args, result);
+    } else if (wasApplied(result.content, result.metadata)) {
+      // The rows a failed read was waiting for may now exist / have changed.
+      clearTurnReadFailures(turnKey);
     }
     finalizeMutationAuthority(context, wasApplied(result.content, result.metadata), reservationDepth);
     return result;
@@ -3743,65 +3915,256 @@ export class ToolExecutor {
         // Normalize alias: get_project_tasks -> list_tasks
         case 'get_project_tasks':
         case 'list_tasks': {
-          // Normalize project query args: projectId, project, project_name, projectName -> projectId
-          let projectRef =
-            toolCall.args?.projectId ??
-            toolCall.args?.project ??
-            toolCall.args?.project_name ??
-            toolCall.args?.projectName;
+          // ── Project identity: resolve exactly, or read NOTHING ──────────────
+          //
+          // The old handler resolved a name, and on failure left it in
+          // `projectId`; `task:list` then compared `project_id = 'G9 - Olgerdin'`
+          // and returned zero. Atlas reported "no open tasks" for a project with
+          // 26. A read that names a project now refuses instead (same rule the
+          // write paths have used since `targetResolution.ts`).
+          const explicitProjectRef =
+            (toolCall.args?.projectId as string | undefined) ??
+            (toolCall.args?.project as string | undefined) ??
+            (toolCall.args?.project_name as string | undefined) ??
+            (toolCall.args?.projectName as string | undefined);
 
-          // If projectRef exists but isn't a UUID, resolve it to an ID — same
-          // exact-or-unique-substring-else-refuse algorithm as every write
-          // path now uses, so a READ cannot silently narrow to a project the
-          // name didn't actually, unambiguously identify.
-          if (projectRef && !/^[a-f0-9-]{36}$/i.test(projectRef)) {
-            console.log(`[ToolExecutor] Resolving project name "${projectRef}" to ID`);
-            const projects = await tauriAdapter.invoke<Project[]>('project:list', undefined);
-            if (projects && projects.length > 0) {
-              const matched = resolveWriteTarget(projects, projectRef, (p: any) => p.name, 'project', 'project');
-              if (matched.kind === 'resolved') {
-                projectRef = matched.entity.id;
-                console.log(`[ToolExecutor] Resolved to project ID: ${projectRef}`);
-              }
+          // The user's own message outranks the model's omission: if the turn
+          // named a project, a task question is about THAT project even when
+          // the model forgot to pass projectId.
+          const turnScope = context?.projectScope;
+          const scopeProjectRef =
+            explicitProjectRef ||
+            context?.namedProjectId ||
+            (turnScope?.kind === 'trusted' ? turnScope.projectId : undefined);
+
+          let taskProjectId: string | undefined;
+          let taskProjectName: string | undefined;
+
+          if (scopeProjectRef) {
+            const resolved = await resolveProjectReferenceStrict(scopeProjectRef, 'tasks');
+            if (!resolved.ok) {
+              return {
+                content: resolved.content,
+                metadata: {
+                  notApplied: true,
+                  ...(resolved.code === 'TOOL_EXECUTION_FAILED' ? { isError: true } : {}),
+                  outcomeCode: resolved.code,
+                  ...(resolved.candidates ? { projectCandidates: resolved.candidates } : {}),
+                },
+              };
             }
+            taskProjectId = resolved.id;
+            taskProjectName = resolved.name;
+          } else if (turnScope?.kind === 'ambiguous') {
+            // The message named a project, but it matched more than one. Never
+            // widen a project-scoped question to the whole portfolio.
+            const list = turnScope.candidates
+              .map((p) => `- "${p.name}" (id: ${p.id})`)
+              .join('\n');
+            return {
+              content:
+                `Could not identify which project the question is about, so I did not read any tasks. ` +
+                `This is NOT a zero result. Which project:\n${list}\nNothing was changed.`,
+              metadata: {
+                notApplied: true,
+                outcomeCode: 'AMBIGUOUS_TARGET',
+                projectCandidates: turnScope.candidates,
+              },
+            };
+          } else if (turnScope?.kind === 'explicit_unresolved') {
+            return {
+              content:
+                `Could not identify the project "${turnScope.reference}", so I did not read any tasks. ` +
+                `This is NOT a zero result. Nothing was changed.`,
+              metadata: { notApplied: true, outcomeCode: 'TARGET_NOT_FOUND' },
+            };
           }
 
-          // Build normalized args
-          const normalizedArgs = { ...toolCall.args };
-          if (projectRef) {
-            normalizedArgs.projectId = projectRef;
+          // ── Status filter — resolved against the ONE task vocabulary ───────
+          //
+          // `status` was advertised by the schema and then silently ignored:
+          // the handler forwarded it to a Rust command that only accepts
+          // `project_id`, so "5 tasks in todo or in-progress" returned every
+          // status and left the model to count. The app owns this now.
+          const rawStatusFilters: unknown[] = Array.isArray((toolCall.args as any)?.statuses)
+            ? (toolCall.args as any).statuses
+            : toolCall.args?.status !== undefined
+              ? [toolCall.args.status]
+              : [];
+          const wantedStatuses = new Set<string>();
+          let openOnly = false;
+          for (const raw of rawStatusFilters) {
+            const text = String(raw ?? '').trim();
+            if (!text) continue;
+            const canonical = text.toLowerCase().replace(/[\s_]+/g, '-');
+            if (canonical === 'all' || canonical === '*') continue;
+            // "Open" is a QUESTION, not a stored status: it means every status
+            // that still owes work. Ask the shared predicate, never a list.
+            if (canonical === 'open' || canonical === 'opinn' || canonical === 'opin' || canonical === 'opid') {
+              openOnly = true;
+              continue;
+            }
+            if ((TASK_STATUSES as readonly string[]).includes(canonical)) {
+              wantedStatuses.add(canonical);
+              continue;
+            }
+            const alias = TASK_STATUS_ALIASES[text.toLowerCase().replace(/_+/g, ' ')];
+            if (alias) {
+              wantedStatuses.add(alias);
+              continue;
+            }
+            return {
+              content:
+                `"${text}" is not a task status, so I did not read any tasks. ` +
+                `Use one of: ${TASK_STATUSES.join(', ')}, or "open" for every unfinished task. Nothing was changed.`,
+              metadata: { notApplied: true, outcomeCode: 'VALIDATION_FAILED' },
+            };
           }
-          // Remove aliased keys
-          delete normalizedArgs.project;
-          delete normalizedArgs.project_name;
-          delete normalizedArgs.projectName;
 
-          result = await tauriAdapter.invoke<any>('task:list', normalizedArgs);
-          if (!result || result.length === 0) return { content: 'No tasks found.' };
-          // Dates belong in this list. Without them, "why are these dates
-          // outdated?" reached the model with nothing but titles and statuses —
-          // and it answered anyway, inventing a baseline schedule and a
-          // dependency chain that were nowhere in the data. A PM assistant that
-          // cannot see a due date must not be left to guess one.
+          let result: any;
+          try {
+            result = await tauriAdapter.invoke<any>('task:list', taskProjectId ? { projectId: taskProjectId } : {});
+          } catch (error) {
+            // A backend failure is a FAILURE, never an empty result.
+            return {
+              content:
+                `Failed to list tasks: ${error instanceof Error ? error.message : String(error)}. ` +
+                `No task count can be concluded from this. Nothing was changed.`,
+              metadata: { isError: true, notApplied: true, outcomeCode: 'TOOL_EXECUTION_FAILED' },
+            };
+          }
+          if (!Array.isArray(result)) {
+            return {
+              content: 'Failed to list tasks: the backend returned an unusable response. Nothing was changed.',
+              metadata: { isError: true, notApplied: true, outcomeCode: 'TOOL_EXECUTION_FAILED' },
+            };
+          }
+          const taskRows: any[] = result;
+
+          const statusKeyOf = (task: any): string => {
+            const raw = String(task?.status ?? '').trim();
+            const canonical = raw.toLowerCase().replace(/[\s_]+/g, '-');
+            if ((TASK_STATUSES as readonly string[]).includes(canonical)) return canonical;
+            // An unknown stored status still counts as OPEN (taskStatus.ts's
+            // fail-safe direction) but is not silently re-labelled `todo`.
+            return 'other';
+          };
+
+          const counts: Record<string, number> = Object.fromEntries(
+            TASK_STATUSES.map((s) => [s, 0])
+          ) as Record<string, number>;
+          let otherCount = 0;
+          for (const task of taskRows) {
+            const key = statusKeyOf(task);
+            if (key === 'other') otherCount += 1;
+            else counts[key] += 1;
+          }
+          const openCount = taskRows.filter((t) => isOpenTask(t)).length;
+
+          // `priority` was advertised and ignored by the same forwarding bug.
+          // Validate it against the ONE task-priority vocabulary, then filter.
+          const rawPriority = typeof toolCall.args?.priority === 'string'
+            ? String(toolCall.args.priority).trim().toLowerCase()
+            : '';
+          const priorityFilter =
+            rawPriority && rawPriority !== 'all' && rawPriority !== '*' ? rawPriority : '';
+          if (priorityFilter && !(TASK_PRIORITIES as readonly string[]).includes(priorityFilter)) {
+            return {
+              content:
+                `"${priorityFilter}" is not a task priority, so I did not read any tasks. ` +
+                `Use one of: ${TASK_PRIORITIES.join(', ')}. Nothing was changed.`,
+              metadata: { notApplied: true, outcomeCode: 'VALIDATION_FAILED' },
+            };
+          }
+
+          const matched = taskRows.filter((task) => {
+            const key = statusKeyOf(task);
+            if (openOnly && !isOpenTask(task)) return false;
+            if (wantedStatuses.size > 0 && !wantedStatuses.has(key)) return false;
+            if (priorityFilter && String(task.priority ?? '').trim().toLowerCase() !== priorityFilter) {
+              return false;
+            }
+            return true;
+          });
+
           const now = Date.now();
-          recordListingTo('task', result.map((t: any) => ({ id: t.id, label: t.title, projectId: t.projectId })));
+          const scopeLine = taskProjectId
+            ? `Project: ${taskProjectName} (id: ${taskProjectId}).`
+            : 'Project scope: ALL projects (no project was named).';
+          const breakdown =
+            `${TASK_STATUSES.map((s) => `${s} ${counts[s]}`).join(', ')}` +
+            (otherCount > 0 ? `, other ${otherCount}` : '');
+          const countsLine =
+            `Task counts — Total ${taskRows.length}, OPEN ${openCount} (${breakdown}). ` +
+            `(today is ${formatTimestampAsDate(now)})`;
+
+          if (taskRows.length === 0) {
+            return {
+              content:
+                `${scopeLine}\n${countsLine}\n` +
+                `Found 0 tasks. ` +
+                `${taskProjectId ? 'This project has' : 'The workspace has'} no tasks. ` +
+                `This is a genuine empty result from the project-scoped task list, not a read failure.`,
+              metadata: {
+                projectId: taskProjectId,
+                taskCounts: { total: 0, open: 0, ...counts, other: 0 },
+              },
+            };
+          }
+
+          recordListingTo(
+            'task',
+            matched.map((t) => ({ id: t.id, label: t.title, projectId: t.projectId }))
+          );
+
+          const MAX_LISTED_TASKS = 200;
+          const listed = matched.slice(0, MAX_LISTED_TASKS);
+          const filterLabel = [
+            openOnly ? 'open (unfinished)' : null,
+            wantedStatuses.size > 0 ? `status ${Array.from(wantedStatuses).join(' or ')}` : null,
+            priorityFilter ? `priority ${priorityFilter}` : null,
+          ]
+            .filter(Boolean)
+            .join(', ');
+
+          const lines = listed.map((t: any) => {
+            const bits: string[] = [];
+            if (typeof t.dueDate === 'number') {
+              const overdue = t.dueDate < now && isOpenTask(t);
+              bits.push(`due ${formatTimestampAsDate(t.dueDate)}${overdue ? ' — OVERDUE' : ''}`);
+            } else {
+              bits.push('no due date');
+            }
+            if (t.priority) bits.push(`priority ${t.priority}`);
+            if (t.assignee) bits.push(String(t.assignee));
+            return `- [${t.status}] ${t.title} (${bits.join(', ')}) (ID: ${t.id})`;
+          });
+
+          const filterLine = filterLabel
+            ? `Filter: ${filterLabel} → ${matched.length} matching task(s).`
+            : '';
+          const truncation =
+            matched.length > listed.length
+              ? `\n…and ${matched.length - listed.length} more matching task(s) not listed. The counts above cover all ${taskRows.length} tasks.`
+              : '';
+
           return {
             content:
-              `Found ${result.length} tasks (today is ${formatTimestampAsDate(now)}):\n` +
-              result
-                .map((t: any) => {
-                  const bits: string[] = [];
-                  if (typeof t.dueDate === 'number') {
-                    const overdue = t.dueDate < now && isOpenTask(t);
-                    bits.push(`due ${formatTimestampAsDate(t.dueDate)}${overdue ? ' — OVERDUE' : ''}`);
-                  } else {
-                    bits.push('no due date');
-                  }
-                  if (t.priority) bits.push(`priority ${t.priority}`);
-                  if (t.assignee) bits.push(String(t.assignee));
-                  return `- [${t.status}] ${t.title} (${bits.join(', ')}) (ID: ${t.id})`;
-                })
-                .join('\n'),
+              `${scopeLine}\n${countsLine}\n` +
+              (filterLine ? `${filterLine}\n` : '') +
+              `Found ${matched.length} tasks:\n${lines.join('\n')}${truncation}`,
+            metadata: {
+              projectId: taskProjectId,
+              projectName: taskProjectName,
+              taskCounts: {
+                total: taskRows.length,
+                open: openCount,
+                matched: matched.length,
+                ...counts,
+                other: otherCount,
+              },
+              statusFilter: { openOnly, statuses: Array.from(wantedStatuses), priority: priorityFilter || null },
+            },
           };
         }
         case 'create_project': {
@@ -5493,7 +5856,16 @@ export class ToolExecutor {
             context?.surfaceArtifactId,
             context?.turnArtifactId
           );
-          if (!raResolution.ok) return { content: raResolution.message, metadata: { notApplied: true } };
+          if (!raResolution.ok) {
+            // Name the RIGHT record type when the id belongs to one. The live
+            // Notebook failure passed a meeting-minutes id here and the generic
+            // "No artifact matches" sent the model back to the same call.
+            const wrongType = await describeWrongRecordType(String(toolCall.args?.id ?? ''), 'artifact');
+            return {
+              content: wrongType ? `${wrongType}\n\n${raResolution.message}` : raResolution.message,
+              metadata: { notApplied: true, outcomeCode: 'TARGET_NOT_FOUND' },
+            };
+          }
           const raDoc = await artifactService.getDocument(raResolution.artifactId);
           if (!raDoc) {
             return {
@@ -6429,10 +6801,19 @@ export class ToolExecutor {
             report.content,
             reportFormat
           );
+          // v3.79.23 checkpoint 2b-3B0 native-IPC correction — the registered
+          // Rust command `knowledgebase_generate_document(app, data)` takes ONE
+          // `data: serde_json::Value`, and `tauriAdapter` does not wrap this
+          // command name (it is neither `_create`/`_update` nor dialog/state),
+          // so a flat payload reaches Rust with no `data` key and is rejected
+          // before the Save dialog runs. The wrapper is the required contract,
+          // not decoration.
           const exportResult = await tauriAdapter.invoke<any>('knowledgebase:generateDocument', {
-            title: report.title,
-            extension: reportFormat,
-            base64Content: reportToBase64(reportBytes),
+            data: {
+              title: report.title,
+              extension: reportFormat,
+              base64Content: reportToBase64(reportBytes),
+            },
           });
 
           if (exportResult?.success) {
@@ -6440,7 +6821,17 @@ export class ToolExecutor {
               content: `Stakeholder report generated successfully at: ${exportResult.path}`,
             };
           } else if (exportResult?.cancelled) {
-            return { content: 'Report generation cancelled by user.' };
+            // A native Save dialog the user closed wrote NOTHING. Report it with
+            // the canonical not-applied contract (`metadata.notApplied`) so
+            // `wasApplied()`, `outcomeFromToolResult` and `buildClaimEvidence`
+            // all read it as NOT a persisted file — the 2b-3B0 outcome-honesty
+            // correction. `outcomeStatus: 'cancelled'` keeps the reason
+            // distinguishable from an unauthorized refusal, a genuine I/O
+            // failure and a real save.
+            return {
+              content: 'Report generation cancelled by user.',
+              metadata: { notApplied: true, cancelled: true, outcomeStatus: 'cancelled' },
+            };
           } else {
             return { content: `Failed to generate stakeholder report.` };
           }
@@ -6467,10 +6858,18 @@ export class ToolExecutor {
           try {
             const { renderDocumentBytes, bytesToBase64 } = await import('./browserDocGenerator');
             const { bytes } = await renderDocumentBytes(genTitle, genContent, genFormat);
+            // v3.79.23 checkpoint 2b-3B0 native-IPC correction — the registered
+            // Rust command `knowledgebase_generate_document(app, data)` takes ONE
+            // `data: serde_json::Value`; `tauriAdapter` passes this command name
+            // through unwrapped, so the payload MUST carry the top-level `data`
+            // key or Rust rejects it before the Save dialog (and its cancel
+            // branch) ever runs.
             result = await tauriAdapter.invoke<any>('knowledgebase:generateDocument', {
-              title: genTitle,
-              extension: genFormat,
-              base64Content: bytesToBase64(bytes),
+              data: {
+                title: genTitle,
+                extension: genFormat,
+                base64Content: bytesToBase64(bytes),
+              },
             });
           } catch (e: any) {
             console.error('[ToolExecutor] generate_document failed:', e);
@@ -6481,7 +6880,17 @@ export class ToolExecutor {
           if (result.success) {
             return { content: `Saved ${genFormat.toUpperCase()} to: ${result.path}` };
           } else if (result.cancelled) {
-            return { content: 'Document generation cancelled by user.' };
+            // A native Save dialog the user closed wrote NOTHING. Report it with
+            // the canonical not-applied contract (`metadata.notApplied`) so
+            // `wasApplied()`, `outcomeFromToolResult` and `buildClaimEvidence`
+            // all read it as NOT a persisted file — the 2b-3B0 outcome-honesty
+            // correction. `outcomeStatus: 'cancelled'` keeps the reason
+            // distinguishable from an unauthorized refusal, a genuine I/O
+            // failure and a real save.
+            return {
+              content: 'Document generation cancelled by user.',
+              metadata: { notApplied: true, cancelled: true, outcomeStatus: 'cancelled' },
+            };
           }
           return { content: 'Failed to generate document.' };
         }
@@ -8004,55 +8413,374 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           )
             return projectResolutionError(meetProjRes);
           const meetProjectId = meetProjRes.kind === 'resolved' ? meetProjRes.id : undefined;
+          // Link to the exact meeting when the model names one — resolved
+          // BEFORE the write, and only when it is a REAL event that belongs to
+          // the resolved project (or the event has no project). An unresolvable
+          // id is dropped rather than stored, so a stale/fabricated id cannot
+          // put a phantom association on the record; the minutes are still
+          // created and the same-project/same-day fallback still finds them.
+          let linkedEventId: string | undefined;
+          if (typeof ma.sourceEventId === 'string' && ma.sourceEventId.trim()) {
+            const wanted = ma.sourceEventId.trim();
+            const ev = (await tauriAdapter.invoke<any>('event:get', wanted).catch(() => null)) as
+              | { id?: string; projectId?: string }
+              | null;
+            const evProject = ev?.projectId ?? undefined;
+            const sameProject = !meetProjectId || !evProject || evProject === meetProjectId;
+            if (ev?.id && sameProject) linkedEventId = ev.id;
+          }
           // P2-2A/2B (v3.79.20 HIGH-2) — a meeting date the user never gave is
           // not the model's to invent; the app's own "now" is the default.
           const meetDateSupported = ma.meetingDate && shouldPersistModelDate(context?.rawUserMessage, ma.meetingDate);
-          const meetDate = meetDateSupported ? normalizeDate(ma.meetingDate, false) : undefined;
-          // FS-013-05 fields live in the `data` JSON blob (schema v21).
-          const minutesData = {
-            meetingDate: meetDate ?? Date.now(),
-            attendees: Array.isArray(ma.attendees) ? ma.attendees : [],
-            decisions: Array.isArray(ma.decisions) ? ma.decisions : [],
-            actionItems: (Array.isArray(ma.actionItems) ? ma.actionItems : []).map((t: any) => ({
-              text: String(t),
-              completed: false,
-            })),
+          const meetDateMs = meetDateSupported ? normalizeDate(ma.meetingDate, false) : undefined;
+          // FS-013-05 fields live in the `data` JSON blob (schema v21) and are
+          // sent as a CANONICAL MeetingMinutesData OBJECT — never a pre-stringified
+          // blob. The Rust command stores the object verbatim AND flattens
+          // `data.date`/`data.meetingTitle` into their columns; the previous
+          // `JSON.stringify(...)` double-encoded it, so `meeting_minutes.data`
+          // came back as a JSON *string*, `coerceMeeting` read every field as
+          // absent, and `meeting_date` was left empty. A record Atlas created was
+          // therefore unreadable in the meeting-minutes UI. `newEmptyMeeting`
+          // seeds the free-form header/footer the dialog renders.
+          const base = newEmptyMeeting('is');
+          const minutesData: MeetingMinutesData = {
+            ...base,
+            meetingTitle: String(ma.title),
+            sourceEventId: linkedEventId,
+            date: meetDateMs ? toIsoDate(new Date(meetDateMs)) : toIsoDate(new Date()),
+            attendees: (Array.isArray(ma.attendees) ? ma.attendees : []).map((a: any, i: number) =>
+              typeof a === 'string'
+                ? { id: `a-${i}`, name: a, company: '', email: '', phone: '', present: true }
+                : {
+                    id: String(a?.id ?? `a-${i}`),
+                    name: String(a?.name ?? ''),
+                    company: String(a?.company ?? ''),
+                    email: String(a?.email ?? ''),
+                    phone: String(a?.phone ?? ''),
+                    present: a?.present !== false,
+                  },
+            ),
+            items: [
+              ...(Array.isArray(ma.decisions) ? ma.decisions : []).map((d: any, i: number) => ({
+                id: `i-d${i}`,
+                itemNo: '',
+                topic: '',
+                content: String(d),
+                actionBy: '',
+                dateRequired: '',
+                isNew: true,
+              })),
+              ...(Array.isArray(ma.actionItems) ? ma.actionItems : []).map((t: any, i: number) => ({
+                id: `i-a${i}`,
+                itemNo: '',
+                topic: String(t),
+                content: '',
+                actionBy: '',
+                dateRequired: '',
+                isNew: true,
+              })),
+            ],
+            files: [],
           };
           const mm = await tauriAdapter.invoke<any>('meetingMinutes:create', {
             projectId: meetProjectId || null,
             title: ma.title,
             summary: ma.summary || '',
-            data: JSON.stringify(minutesData),
+            // An OBJECT, exactly as the UI dialog sends it (see the note above).
+            data: minutesData,
           });
           if (!mm) return { content: 'Error: could not save the minutes.', metadata: { isError: true } };
           emitDataChanged({ type: 'meeting_minutes', action: 'create', id: mm.id, projectId: meetProjectId });
           const counts: string[] = [];
           if (minutesData.attendees.length) counts.push(`${minutesData.attendees.length} attendee(s)`);
-          if (minutesData.decisions.length) counts.push(`${minutesData.decisions.length} decision(s)`);
-          if (minutesData.actionItems.length) counts.push(`${minutesData.actionItems.length} action item(s)`);
+          if (minutesData.items.length) counts.push(`${minutesData.items.length} item(s)`);
+          if (linkedEventId) counts.push('linked to the meeting');
           return {
             content: `Recorded minutes "${mm.title}"${counts.length ? ` — ${counts.join(', ')}` : ''}. (ID: ${mm.id})`,
           };
         }
 
         case 'list_meeting_minutes': {
-          const mlProj = (toolCall.args as any).projectId;
-          const rows = (await tauriAdapter.invoke<any[]>('meetingMinutes:list', mlProj ? { projectId: mlProj } : {})) || [];
-          if (rows.length === 0) return { content: 'No meeting minutes recorded.' };
+          // A meeting-minutes record is its OWN record type. The old output
+          // ended at `(ID: …)`, and the live Notebook turn passed that id to
+          // `read_artifact` — three times — because nothing said what kind of
+          // id it was or how to open it.
+          const mlArgs = toolCall.args as Record<string, any>;
+          let mlProjectId: string | undefined;
+          let mlProjectName: string | undefined;
+          if (mlArgs.projectId) {
+            const resolved = await resolveProjectReferenceStrict(mlArgs.projectId, 'meeting minutes');
+            if (!resolved.ok) {
+              return {
+                content: resolved.content,
+                metadata: {
+                  notApplied: true,
+                  ...(resolved.code === 'TOOL_EXECUTION_FAILED' ? { isError: true } : {}),
+                  outcomeCode: resolved.code,
+                },
+              };
+            }
+            mlProjectId = resolved.id;
+            mlProjectName = resolved.name;
+          }
+
+          let rows: any[];
+          try {
+            rows = (await tauriAdapter.invoke<any[]>(
+              'meetingMinutes:list',
+              mlProjectId ? { projectId: mlProjectId } : {},
+            )) || [];
+          } catch (error) {
+            // A failed read is a failure, never "no minutes".
+            return {
+              content: `The meeting minutes could not be read (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+              metadata: { isError: true, notApplied: true, outcomeCode: 'TOOL_EXECUTION_FAILED' },
+            };
+          }
+
+          const scope = mlProjectName ? ` for ${mlProjectName}` : '';
+          if (rows.length === 0) {
+            return {
+              content:
+                `No meeting minutes are recorded${scope}. This is a genuine empty result from the ` +
+                'meeting-minutes register — not a failed lookup. Nothing was changed.',
+              metadata: { projectId: mlProjectId, recordType: 'meeting_minutes' },
+            };
+          }
+
+          const sorted = [...rows].sort(compareMinutesRecency);
+          const newest = sorted[0];
+          const mlLines = sorted.map((m: any) => {
+            const day = minutesDay(m) || 'date not recorded';
+            const title = m.title || m.meetingTitle || '(untitled minutes)';
+            const marker = m.id === newest?.id ? ' — NEWEST (by meeting date)' : '';
+            return `- [meeting_minutes] "${enc(title, 200)}" — ${day} (ID: ${m.id})${marker}`;
+          });
+
           return {
             content:
-              `Found ${rows.length} meeting minute(s):\n` +
-              rows
-                .map((m: any) => {
-                  let when = '';
-                  try {
-                    const d = JSON.parse(m.data || '{}');
-                    if (d.meetingDate) when = ` — ${formatTimestampAsDate(d.meetingDate)}`;
-                  } catch { /* data is free-form; a bad blob must not hide the row */ }
-                  return `- "${m.title}"${when} (ID: ${m.id})`;
-                })
-                .join('\n'),
+              `Found ${rows.length} meeting minute(s)${scope} — record type: MEETING MINUTES ` +
+              '(meeting_minutes; NOT artifacts and NOT communications):\n' +
+              mlLines.join('\n') +
+              '\n\nRead the content with `read_meeting_minutes` and the record id. ' +
+              'Do NOT pass one of these ids to `read_artifact` — that is a different register.\n' +
+              'Newest is decided by the MEETING date, not by when the row was created or imported.',
+            metadata: {
+              projectId: mlProjectId,
+              recordType: 'meeting_minutes',
+              meetingMinutesIds: sorted.map((m: any) => m.id),
+              newestMeetingMinutesId: newest?.id,
+            },
           };
+        }
+
+        case 'read_meeting_minutes': {
+          // Read ONE minutes record's actual content. This is the tool the
+          // Notebook question needed and never had: the row carries the
+          // attendees, items, decisions and action items in its `data` blob.
+          const rmArgs = toolCall.args as Record<string, any>;
+          let record: any = null;
+          let rmProjectName: string | undefined;
+
+          const rmId = typeof rmArgs.id === 'string' ? rmArgs.id.trim() : '';
+          if (rmId) {
+            try {
+              record = await tauriAdapter.invoke<any>('meetingMinutes:get', { id: rmId });
+            } catch (error) {
+              return {
+                content: `The meeting minutes could not be read (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+                metadata: { isError: true, notApplied: true, outcomeCode: 'TOOL_EXECUTION_FAILED' },
+              };
+            }
+            if (!record?.id) {
+              const wrongType = await describeWrongRecordType(rmId, 'meeting_minutes');
+              return {
+                content:
+                  wrongType ??
+                  `No meeting-minutes record with id ${rmId} exists. It may have been deleted, or the id may belong to ` +
+                    'another register (a communication id is read with read_communication; an artifact id with read_artifact). ' +
+                    'Nothing was changed.',
+                metadata: { notApplied: true, outcomeCode: 'TARGET_NOT_FOUND', targetResolution: { kind: 'meeting_minutes', id: rmId } },
+              };
+            }
+          } else {
+            // "Latest" is the ordinary question. Scope by the project the call
+            // named, else the project the USER named, else the open page — and
+            // never guess among projects: an ambiguous reference refuses.
+            const latestRef =
+              rmArgs.projectId ||
+              context?.namedProjectId ||
+              context?.projectId ||
+              undefined;
+            let latestProjectId: string | undefined;
+            if (latestRef) {
+              const resolved = await resolveProjectReferenceStrict(latestRef, 'meeting minutes');
+              if (!resolved.ok) {
+                return {
+                  content: resolved.content,
+                  metadata: {
+                    notApplied: true,
+                    ...(resolved.code === 'TOOL_EXECUTION_FAILED' ? { isError: true } : {}),
+                    outcomeCode: resolved.code,
+                  },
+                };
+              }
+              latestProjectId = resolved.id;
+              rmProjectName = resolved.name;
+            }
+            let rows: any[];
+            try {
+              rows = (await tauriAdapter.invoke<any[]>(
+                'meetingMinutes:list',
+                latestProjectId ? { projectId: latestProjectId } : {},
+              )) || [];
+            } catch (error) {
+              return {
+                content: `The meeting minutes could not be read (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+                metadata: { isError: true, notApplied: true, outcomeCode: 'TOOL_EXECUTION_FAILED' },
+              };
+            }
+            record = latestMeetingMinutes(rows);
+            if (!record) {
+              return {
+                content:
+                  `No meeting minutes are recorded${rmProjectName ? ` for ${rmProjectName}` : ''}. ` +
+                  'This is a genuine empty result from the meeting-minutes register. Nothing was changed.',
+                metadata: { recordType: 'meeting_minutes', projectId: latestProjectId },
+              };
+            }
+          }
+
+          // A project label makes the answer unambiguous when the minutes were
+          // read from the portfolio rather than one project.
+          if (!rmProjectName && record.projectId) {
+            try {
+              const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+              rmProjectName = String(projects.find((p) => p.id === record.projectId)?.name ?? '') || undefined;
+            } catch {
+              /* a name is a nicety; the record id and date still answer */
+            }
+          }
+
+          const formatted = formatMinutesForModel(record, { projectName: rmProjectName });
+          return {
+            content: formatted.text,
+            metadata: {
+              meetingMinutesId: formatted.id,
+              meetingDate: formatted.day,
+              recordType: 'meeting_minutes',
+              projectId: record.projectId ?? undefined,
+              itemCount: formatted.itemCount,
+              hasContent: formatted.hasContent,
+              sourceIds: [formatted.id],
+            },
+          };
+        }
+
+        case 'attach_meeting_minutes': {
+          const aa = toolCall.args as Record<string, any>;
+          // Discovery window: a couple of years either side. A LATE attachment
+          // to last year's meeting is exactly what this tool is for, so the
+          // window must not be "today".
+          const winStart = new Date(); winStart.setFullYear(winStart.getFullYear() - 2);
+          const winEnd = new Date(); winEnd.setFullYear(winEnd.getFullYear() + 2);
+          const allEvents =
+            (await tauriAdapter.invoke<any[]>('event:list', {
+              startDate: winStart.getTime(),
+              endDate: winEnd.getTime(),
+            })) || [];
+
+          const resolution = resolveMeetingForRequest(allEvents, {
+            id: aa.eventId,
+            title: aa.meetingTitle ?? aa.targetName,
+            date: aa.meetingDate,
+            projectId: aa.projectId,
+          });
+          if (resolution.kind === 'ambiguous') {
+            const list = resolution.candidates.slice(0, 10).map((e) => `- ${describeMeeting(e)}`).join('\n');
+            return {
+              content:
+                `More than one meeting matches that request, so I did not pick one. ` +
+                `Which meeting should receive the document? Do NOT choose for the user.\n${list}\nNothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
+          if (resolution.kind === 'not-found') {
+            return {
+              content:
+                'No meeting matched that request. Name the meeting by its exact title and date, ' +
+                'or find its id with list_events. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+          const meeting = resolution.event;
+
+          // A local file the application has not already resolved is chosen by
+          // the USER through the OS picker — the model cannot reach an
+          // arbitrary path, and must never pretend it did.
+          let filePath: string | undefined =
+            typeof aa.filePath === 'string' && aa.filePath.trim() ? aa.filePath.trim() : undefined;
+          if (!filePath) {
+            const picked = await tauriAdapter.invoke<any>('dialog:openFile', {
+              multiple: false,
+              filters: [{ name: 'Documents', extensions: ['pdf', 'doc', 'docx', 'txt', 'md', 'png', 'jpg', 'jpeg'] }],
+            });
+            if (picked && !picked.canceled) filePath = picked.filePaths?.[0];
+          }
+          if (!filePath) {
+            return {
+              content:
+                'No document was selected, so nothing was attached. Ask the user to choose the file, ' +
+                'then try again. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
+          }
+
+          // Lifecycle authority on the RESOLVED project — this is a
+          // project-bound write whose name is not a register verb, so the
+          // central lifecycle gate (which keys on the project-scoped tool shape)
+          // does not cover it and it checks the row's own project here.
+          const attachLifecycle = await blockMutationForProjectId(meeting.projectId ?? undefined);
+          if (attachLifecycle) return { content: attachLifecycle.content, metadata: attachLifecycle.metadata };
+
+          const mmRecords =
+            (await tauriAdapter.invoke<any[]>(
+              'meetingMinutes:list',
+              meeting.projectId ? { projectId: meeting.projectId } : {}
+            )) || [];
+          let meetingProject: any | undefined;
+          if (meeting.projectId) {
+            const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+            meetingProject = projects.find((p) => p.id === meeting.projectId);
+          }
+
+          try {
+            const attached = await attachFileToMeeting(meeting, filePath, {
+              addedBy: 'atlas',
+              project: meetingProject
+                ? { name: meetingProject.name, projectNr: (meetingProject as any).projectNr }
+                : undefined,
+              records: mmRecords,
+            });
+            emitDataChanged({
+              type: 'meeting_minutes',
+              action: attached.created ? 'create' : 'update',
+              id: attached.record.id,
+              projectId: meeting.projectId ?? undefined,
+            });
+            const day = new Date(meeting.startDate).toISOString().slice(0, 10);
+            return {
+              content:
+                `Attached "${attached.file.name}" to "${meeting.title}" (${day})` +
+                `${attached.created ? ' — and created the minutes record for this meeting' : ''}. ` +
+                `(ID: ${attached.record.id})`,
+            };
+          } catch (e: any) {
+            return {
+              content: `Could not attach the document: ${String(e?.message ?? e)} Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
+          }
         }
 
         case 'create_deliverable': {
@@ -9238,6 +9966,84 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               `${lcRows.length} communication(s) on record:\n${lcLines.join('\n')}\n` +
               `These are already reviewed. If the user asks what an email means, answer from the summary above; ` +
               `do NOT re-read the mailbox and do NOT re-log or re-file these messages.`,
+          };
+        }
+
+        case 'read_communication': {
+          // Read ONE canonical communication row, including the message body.
+          // The list surfaces carry summaries and excerpts; a question like
+          // "what did that email say?" needs the record itself. The id is a
+          // COMMUNICATION id — never an artifact id.
+          const rcArgs = toolCall.args as Record<string, any>;
+          const rcId = typeof rcArgs.id === 'string' ? rcArgs.id.trim() : '';
+          if (!rcId) {
+            return {
+              content:
+                'Which communication? I need its id from search_communications or list_communications. Nothing was changed.',
+              metadata: { notApplied: true, outcomeCode: 'TARGET_NOT_FOUND' },
+            };
+          }
+
+          let row: any = null;
+          try {
+            row = await ipc.communication.get(rcId);
+          } catch (error) {
+            return {
+              content: `The communication could not be read (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+              metadata: { isError: true, notApplied: true, outcomeCode: 'TOOL_EXECUTION_FAILED' },
+            };
+          }
+          if (!row) {
+            const wrongType = await describeWrongRecordType(rcId, 'communication');
+            return {
+              content:
+                wrongType ??
+                `No communication with id ${rcId} is on record. A meeting-minutes id is read with read_meeting_minutes; ` +
+                  'an artifact id with read_artifact. Nothing was changed.',
+              metadata: { notApplied: true, outcomeCode: 'TARGET_NOT_FOUND', targetResolution: { kind: 'communication', id: rcId } },
+            };
+          }
+
+          let rcProjectName = '';
+          if (row.projectId) {
+            try {
+              const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+              rcProjectName = String(projects.find((p) => p.id === row.projectId)?.name ?? '');
+            } catch {
+              /* a name is a nicety; the row is still readable */
+            }
+          }
+          const rcAnalysis = parseStoredAnalysis(row.analysisJson);
+          const rcKind = String(row.kind || 'message');
+          const rcWho = enc(row.senderName || row.senderEmail, 160) || 'unknown sender';
+          const rcWhen = row.timestamp ? formatDate(Number(row.timestamp)) : 'date not recorded';
+          const rcMeetingNote =
+            rcKind === 'meeting'
+              ? '\nThis is a CALENDAR MEETING record (invite/occurrence), not saved meeting minutes. ' +
+                'If the user asks what was DISCUSSED or DECIDED, the minutes are a separate record — ' +
+                'use list_meeting_minutes / read_meeting_minutes. Do not present this invite as minutes.'
+              : '';
+
+          return {
+            content:
+              'Communication record — record type: COMMUNICATION. This is NOT an artifact and NOT meeting minutes.\n' +
+              `[id:${row.id}] ${rcWhen} · ${rcKind} · ${rcWho}` +
+              `${rcProjectName ? ` · ${enc(rcProjectName, 160)}` : ''}\n` +
+              `Subject: "${enc(row.subject, 300)}"\n` +
+              (row.threadId ? `Thread: ${row.threadId}\n` : '') +
+              `Body (verbatim, bounded): "${enc(row.bodyText, 12000)}"` +
+              (rcAnalysis?.summary
+                ? `\nAtlas previously read it as: ${enc(rcAnalysis.summary, 600)}`
+                : '') +
+              rcMeetingNote +
+              '\n\nRead-only. Nothing was changed.',
+            metadata: {
+              recordType: 'communication',
+              communicationId: row.id,
+              kind: rcKind,
+              projectId: row.projectId ?? undefined,
+              sourceIds: [row.id],
+            },
           };
         }
 

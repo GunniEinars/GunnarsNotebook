@@ -26,6 +26,18 @@
  *     change what the autonomous loop does;
  *   • `scaffold_project_comprehensive` / `refine_scaffold` create project rows
  *     from documents.
+ *   • 2b-3B0 — `export_project_document`, `generate_document` and
+ *     `generate_stakeholder_report` WRITE A FILE OUTSIDE THE APPLICATION
+ *     (Downloads, or a path chosen in a native Save dialog). None carries a
+ *     write prefix, so every gate read the external effect as a read: sandbox
+ *     mode let them through, the review-turn veto ignored them, the lifecycle
+ *     gate never ran, and — the reason this classification exists — the
+ *     `authorizeMutation` boundary was never reached, so a model-origin call
+ *     created or overwrote a real user file with NO trusted authority. The file
+ *     they write IS the change, so they are effectful writes like any register
+ *     row. `create_document` is different in kind: it files a document into the
+ *     app's own notebook library (prefix-classified `create_`), not the user's
+ *     filesystem.
  *
  * `sandboxEnforcement.test.ts` enumerates EVERY implemented tool and fails on
  * one that is neither a write here nor a known read there, so the next
@@ -53,6 +65,14 @@ const PREFIXLESS_WRITES: ReadonlySet<string> = new Set([
   // genuine read and is deliberately absent.
   'promote_memory',
   'retract_memory',
+  // 2b-3B0 — external filesystem writers. Classified as writes so the central
+  // `authorizeMutation` gate, sandbox mode, the review-turn veto and the claim
+  // check all see them; see the note above. A model-origin call now fails closed
+  // without a trusted authority, and the ONE user-clicked export
+  // (ResultPanel "Save as file") carries its own tightly bounded authority.
+  'export_project_document',
+  'generate_document',
+  'generate_stakeholder_report',
 ]);
 
 export function isWriteOperationName(name: string): boolean {
@@ -81,6 +101,11 @@ export function isWriteOperationName(name: string): boolean {
     // Sandbox mode would have let all three through, which is the wrong answer
     // to its one question.
     n.startsWith('add_') ||
+    // `attach_meeting_minutes` files a document against a meeting — a durable
+    // association the backup carries. Read as a non-write by every gate before
+    // this line, so the sandbox, the review-turn veto, the lifecycle gate and
+    // the mutation-authority boundary all let it through.
+    n.startsWith('attach_') ||
     n.startsWith('log_') ||
     n.startsWith('reschedule_') ||
     n.startsWith('save_') ||

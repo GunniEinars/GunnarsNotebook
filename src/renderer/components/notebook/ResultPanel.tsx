@@ -182,20 +182,61 @@ export const ResultPanel: React.FC<ResultPanelProps> = ({
     }
     setSavingAs(format);
     try {
-      const outcome = await toolExecutor.execute({
-        name: 'generate_document',
-        args: {
-          title: result.title || 'Atlas document',
-          content: result.content,
-          format,
-        },
-      } as any);
+      // v3.79.23 checkpoint 2b-3B0 — `generate_document` writes a real file to
+      // the user's filesystem, so it is now a classified WRITE and the central
+      // `authorizeMutation` gate refuses it without a trusted authority. This
+      // click is the ONE legitimate origin: the user explicitly chose to save
+      // THIS result, in THIS format. The authority is created INSIDE the user
+      // action and is bound three ways:
+      //   • tools: ['generate_document'] — no other tool is authorised, so it
+      //     cannot be reused for `export_project_document` /
+      //     `generate_stakeholder_report`;
+      //   • oneShot: true — one click authorises exactly one file (a second call
+      //     on the same authority is refused as REPLAY);
+      //   • boundArgs — content-bound to the exact title/content/format being
+      //     saved, so the approved operation cannot be re-aimed after the fact.
+      // Model-generated content cannot widen it: the args come from the result
+      // the user is looking at, not from a model turn.
+      //
+      // Provenance-label limitation (deferred to 2b-3D): the subsystem name
+      // `scaffold` is reused because this checkpoint may not mint a new authority
+      // origin, and the existing library export above already uses it. It is NOT
+      // a blanket file-write permission — the exact scope/oneShot/boundArgs below
+      // are the only thing that make this click legitimate. A reader must not
+      // treat the label as consent; consolidating the user-triggered ResultPanel
+      // exports under a dedicated origin is 2b-3D's job.
+      const saveAsArgs = {
+        title: result.title || 'Atlas document',
+        content: result.content,
+        format,
+      };
+      const outcome = await toolExecutor.execute(
+        {
+          name: 'generate_document',
+          args: saveAsArgs,
+        } as any,
+        {
+          mutationAuthority: createSystemAuthority({
+            subsystem: 'scaffold',
+            tools: ['generate_document'],
+            oneShot: true,
+            boundArgs: saveAsArgs,
+          }),
+        }
+      );
       const content = outcome.content || '';
-      const cancelled = content.toLowerCase().includes('cancelled');
+      // Use the canonical structured cancellation signal the `generate_document`
+      // handler attaches (`metadata.cancelled` / `metadata.notApplied`) rather
+      // than parsing the message text: a cancelled native Save dialog wrote
+      // nothing and must never read as a completed save (2b-3B0 outcome-honesty
+      // correction). A non-applied result that is NOT a cancel is a real failure
+      // and surfaces as one, so a refused save can no longer toast success.
+      const meta = outcome.metadata ?? {};
+      const cancelled = meta.cancelled === true;
       const failed = content.startsWith('Error') || content.startsWith('Failed');
       if (cancelled) {
         // User closed the save dialog — not a failure, nothing to report.
-      } else if (failed) {
+      } else if (failed || meta.notApplied === true) {
         toast.error(t('notebook:resultSaveAsFailed'), content);
       } else {
         toast.success(t('notebook:resultFileSaved', { format: format.toUpperCase() }), content);

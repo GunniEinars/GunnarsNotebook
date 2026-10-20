@@ -151,7 +151,8 @@ export type { WriteAuthorityEnvelope, WriteAuthorityCheck } from './writeEnvelop
 // v3.79.23 checkpoint 2b-2 — the CHAT write-authority resolver. The user's own
 // message and the app-resolved rows become narrow, per-operation grants. The
 // model's tool choice, arguments and output never reach it.
-export { resolveChatMutationAuthority } from './chatAuthority';
+export { resolveChatMutationAuthority, resolveArtifactMutationGrants, resolveDocumentTurnAuthority } from './chatAuthority';
+export type { ArtifactDocumentOp, ArtifactAuthorityInput, DocumentTurnAuthorityInput } from './chatAuthority';
 export type { ChatAuthorityResolutionInput } from './chatAuthority';
 export { findExplicitWriteCandidates, analyzeWriteBasis } from './writeBasis';
 export type {

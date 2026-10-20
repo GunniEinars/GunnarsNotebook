@@ -179,8 +179,39 @@ describe('explicit verification target (no silent default)', () => {
     expect(r.spec.installedHash).toBe('B158B85F6AFC87F1CFF16D757E0F881EBF82CED58D9C4BEFFB47D58FAA8B6FF5');
   });
 
-  it('documents exactly the three certified versions', () => {
-    expect([...KNOWN_VERIFICATION_VERSIONS].sort()).toEqual(['3.79.20', '3.79.21', '3.79.22', '3.79.23']);
+  it('documents every pinned version with a complete spec and a declared measured/inferred source', () => {
+    const versions = Object.keys(VERIFICATION_TARGETS);
+    expect(versions.length).toBeGreaterThan(0);
+    for (const v of versions) {
+      const spec = VERIFICATION_TARGETS[v];
+      expect(spec.installerPath, `missing installer path for ${v}`).toContain(
+        `Gunnars Notebook_${v}_x64-setup.exe`
+      );
+      for (const h of [spec.installerHash, spec.standaloneHash, spec.installedHash]) {
+        expect(h, `${v} must pin a 64-hex hash`).toMatch(/^[0-9A-F]{64}$/);
+      }
+      // The measured/inferred distinction the release report rests on is
+      // DECLARED, never implied: an inferred installed hash must never be able to
+      // masquerade as a measured one by omission.
+      expect(['measured', 'inferred'], `${v} must declare installedHashSource`).toContain(
+        spec.installedHashSource
+      );
+    }
+    // A pinned patch range is CONTIGUOUS — a version can never be silently
+    // skipped when a new release is added to the manifest.
+    const patches = versions.map((v) => Number(v.split('.')[2])).sort((a, b) => a - b);
+    for (let i = 1; i < patches.length; i++) expect(patches[i]).toBe(patches[i - 1] + 1);
+    // KNOWN_VERIFICATION_VERSIONS is DERIVED from the manifest, never a
+    // second hand-maintained list that could drift.
+    expect([...KNOWN_VERIFICATION_VERSIONS]).toEqual(versions);
+  });
+
+  it('never records an INFERRED installed hash as measured', () => {
+    // v3.79.24 was pinned by INFERENCE only (the installer was never executed —
+    // genuine isolation needs a disposable profile/VM), so it must say so. The
+    // historical certified versions were measured by a real install/extract run.
+    expect(VERIFICATION_TARGETS['3.79.24'].installedHashSource).toBe('inferred');
+    expect(VERIFICATION_TARGETS['3.79.20'].installedHashSource).toBe('measured');
   });
 });
 

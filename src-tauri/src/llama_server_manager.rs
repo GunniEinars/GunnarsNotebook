@@ -34,6 +34,83 @@ pub fn get_server_port() -> u16 {
     LLAMA_SERVER_PORT
 }
 
+// ============================================================================
+// Startup conflict detection + termination ownership (pure, testable)
+// ============================================================================
+
+/// Occupancy of the configured port at startup.
+///
+/// Ownership is deliberately NOT modelled here: neither an image-name match
+/// (`llama-server.exe`) nor an executable-path match nor bare port ownership
+/// proves that a listener belongs to Gunnars Notebook — an unrelated Ollama,
+/// LM Studio or standalone llama.cpp instance can share all three. A listener
+/// this process did not spawn is therefore always "unowned".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PortOccupancy {
+    /// Nothing is listening on the port — safe to start our own child.
+    Free,
+    /// A listener this process did not start owns the port.
+    OccupiedByUnownedListener,
+}
+
+/// The startup decision for the local text server, derived purely from port
+/// occupancy. Pure and testable; the side effects live in
+/// [`ensure_llama_server_started`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StartupDecision {
+    /// Proceed to spawn our own child on the port.
+    Start,
+    /// Skip starting and leave the listener untouched (graceful degradation).
+    SkipPortConflict,
+}
+
+fn decide_startup(occupancy: PortOccupancy) -> StartupDecision {
+    match occupancy {
+        PortOccupancy::Free => StartupDecision::Start,
+        PortOccupancy::OccupiedByUnownedListener => StartupDecision::SkipPortConflict,
+    }
+}
+
+/// True when `port` accepts a TCP connection on loopback. Used ONLY to detect a
+/// startup conflict — never to justify terminating whatever is listening.
+fn port_in_use(port: u16) -> bool {
+    use std::net::{SocketAddr, TcpStream};
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
+}
+
+/// The ONLY process-termination operations this module performs.
+///
+/// Deliberately has no image-name variant: a global kill by executable image
+/// name (the `taskkill` image flag) would terminate unrelated Ollama, LM Studio
+/// and standalone llama.cpp processes. The single permitted operation targets
+/// the pid of a child this process spawned itself and recorded from its own
+/// `spawn()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TerminateOp {
+    /// Force-terminate the child process this manager spawned (recorded pid).
+    OwnedChildPid(u32),
+}
+
+/// Build the argv for a [`TerminateOp`]. Pure and testable.
+fn terminate_args(op: TerminateOp) -> Vec<String> {
+    match op {
+        TerminateOp::OwnedChildPid(pid) => {
+            vec!["/F".to_string(), "/PID".to_string(), pid.to_string()]
+        }
+    }
+}
+
+/// Ownership guard for the sync shutdown path. Terminate ONLY a child this
+/// process spawned and recorded: a positive recorded pid AND the started flag
+/// both set. A pid that is absent, zero, or belongs to a server we did not
+/// start (e.g. we skipped startup on a port conflict) is never targeted, and a
+/// stale/reused pid cannot be reached because the health monitor clears the
+/// recorded pid the moment the child is observed to have exited.
+fn should_terminate_owned_child(pid: i32, started: bool) -> bool {
+    pid > 0 && started
+}
+
 /// Optimal `--threads` for CPU-only inference.
 ///
 /// llama.cpp performs best at the number of PHYSICAL cores on a HOMOGENEOUS CPU —
@@ -160,21 +237,32 @@ pub async fn ensure_llama_server_started() -> Result<(), String> {
         return Ok(());
     }
 
-    // Kill any orphaned llama-server from a previous session
-    // (e.g., if the app was force-killed without normal shutdown)
-    #[cfg(target_os = "windows")]
-    {
-        let _ = Command::new("taskkill")
-            .args(["/F", "/IM", "llama-server.exe"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-        // Brief pause to let the process fully exit
-        sleep(Duration::from_millis(500)).await;
-    }
-
     // Skip if already started
     if LLAMA_SERVER_STARTED.load(Ordering::Relaxed) {
         println!("[LlamaServer] Already started");
+        return Ok(());
+    }
+
+    // NEVER terminate a process merely because its image name is
+    // `llama-server.exe` — that kills unrelated Ollama, LM Studio and standalone
+    // llama.cpp instances. A previous session's server may still own the
+    // configured port, but neither an image-name match nor port occupancy
+    // proves the listener is OURS (an unrelated instance can share the exe).
+    // We therefore DETECT a port conflict and degrade gracefully: leave the
+    // listener untouched and skip starting our own child. Cloud providers are
+    // unaffected, and the orphan (if it is ours) keeps serving the same model.
+    let occupancy = if port_in_use(LLAMA_SERVER_PORT) {
+        PortOccupancy::OccupiedByUnownedListener
+    } else {
+        PortOccupancy::Free
+    };
+    if let StartupDecision::SkipPortConflict = decide_startup(occupancy) {
+        println!(
+            "[LlamaServer] Port {} is already in use by a process this app did not start \
+             (another llama-server, LM Studio, Ollama, or another listener). Leaving it \
+             untouched and skipping local server startup; cloud providers are unaffected.",
+            LLAMA_SERVER_PORT
+        );
         return Ok(());
     }
 
@@ -245,34 +333,46 @@ pub async fn stop_llama_server() -> Result<(), String> {
     Ok(())
 }
 
-/// Shutdown llama-server from sync context (e.g., RunEvent::Exit).
-/// Uses taskkill on Windows to kill by PID since we can't use async here.
+/// Shutdown the local text server child this process started, from sync
+/// context (e.g., RunEvent::Exit). Uses taskkill with the recorded OWNED child
+/// pid since we can't use async here.
+///
+/// Ownership: `LLAMA_SERVER_PID` is written ONLY from `child.id()` of a process
+/// this app spawned, and is cleared to -1 whenever that child is observed to
+/// have exited. A server we did not start (for example one we skipped startup
+/// on because it already owned the port) is never targeted, and a stale or
+/// reused pid is never reached because the recorded pid is cleared on exit. The
+/// only argv this can build is `/PID <owned pid>`; there is no image-name form.
 pub fn shutdown_llama_server() {
     let pid = LLAMA_SERVER_PID.load(Ordering::Relaxed);
-    if pid > 0 {
-        println!("[LlamaServer] Shutting down llama-server (PID: {})", pid);
-        let output = Command::new("taskkill")
-            .args(["/F", "/PID", &pid.to_string()])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-
-        match output {
-            Ok(o) if o.status.success() => {
-                println!("[LlamaServer] llama-server process killed successfully");
-            }
-            Ok(o) => {
-                // taskkill ran but returned non-zero — process may already be dead
-                let stderr = String::from_utf8_lossy(&o.stderr);
-                println!("[LlamaServer] taskkill returned: {}", stderr.trim());
-            }
-            Err(e) => {
-                eprintln!("[LlamaServer] Failed to run taskkill: {}", e);
-            }
-        }
-
-        LLAMA_SERVER_PID.store(-1, Ordering::Relaxed);
-        LLAMA_SERVER_STARTED.store(false, Ordering::Relaxed);
+    let started = LLAMA_SERVER_STARTED.load(Ordering::Relaxed);
+    if !should_terminate_owned_child(pid, started) {
+        return;
     }
+
+    println!("[LlamaServer] Shutting down owned llama-server child (PID: {})", pid);
+    let args = terminate_args(TerminateOp::OwnedChildPid(pid as u32));
+    let output = Command::new("taskkill")
+        .args(&args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+
+    match output {
+        Ok(o) if o.status.success() => {
+            println!("[LlamaServer] llama-server process killed successfully");
+        }
+        Ok(o) => {
+            // taskkill ran but returned non-zero — process may already be dead
+            let stderr = String::from_utf8_lossy(&o.stderr);
+            println!("[LlamaServer] taskkill returned: {}", stderr.trim());
+        }
+        Err(e) => {
+            eprintln!("[LlamaServer] Failed to run taskkill: {}", e);
+        }
+    }
+
+    LLAMA_SERVER_PID.store(-1, Ordering::Relaxed);
+    LLAMA_SERVER_STARTED.store(false, Ordering::Relaxed);
 }
 
 /// Check if llama-server is currently running.
@@ -526,5 +626,87 @@ impl LlamaServerManager {
             max_restarts: self.max_restarts,
             model_path: Arc::clone(&self.model_path),
         }
+    }
+}
+
+// ============================================================================
+// Tests — deterministic; no real process is started or terminated
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Build the image-flag token at runtime so this test's own source can never
+    /// contain it (the source-scan test below reads this very file).
+    fn image_name_flag() -> String {
+        ["/", "I", "M"].concat()
+    }
+
+    /// Regression: the module must never contain the global image-name kill form.
+    /// The startup-wide `taskkill` by image name is what killed unrelated Ollama,
+    /// LM Studio and standalone llama.cpp processes.
+    #[test]
+    fn normal_startup_never_issues_a_global_image_name_kill() {
+        let src = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/llama_server_manager.rs"),
+        )
+        .expect("read llama_server_manager.rs");
+        let flag = image_name_flag();
+        assert!(
+            !src.contains(&flag),
+            "a global image-name kill ({flag}) must never be issued"
+        );
+    }
+
+    /// An unowned listener that owns the port is never terminated; startup is
+    /// skipped instead (graceful degradation). This covers an unrelated Ollama,
+    /// LM Studio or standalone llama.cpp instance occupying the port.
+    #[test]
+    fn unowned_port_listener_is_not_terminated_and_startup_is_skipped() {
+        assert_eq!(
+            decide_startup(PortOccupancy::OccupiedByUnownedListener),
+            StartupDecision::SkipPortConflict
+        );
+    }
+
+    /// A free port starts normally — ordinary desktop startup is preserved.
+    #[test]
+    fn free_port_starts_normally() {
+        assert_eq!(decide_startup(PortOccupancy::Free), StartupDecision::Start);
+    }
+
+    /// The only termination argv targets an owned pid, never an image name.
+    #[test]
+    fn owned_child_shutdown_targets_only_the_recorded_pid() {
+        let args = terminate_args(TerminateOp::OwnedChildPid(4242));
+        assert_eq!(
+            args,
+            vec!["/F".to_string(), "/PID".to_string(), "4242".to_string()]
+        );
+        let flag = image_name_flag();
+        assert!(!args.iter().any(|a| a == &flag));
+        assert!(!args
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case("llama-server.exe")));
+    }
+
+    /// Ownership guard: termination happens only for a recorded, started child.
+    #[test]
+    fn termination_requires_a_recorded_owned_child() {
+        assert!(!should_terminate_owned_child(-1, false));
+        assert!(!should_terminate_owned_child(0, true));
+        assert!(!should_terminate_owned_child(4242, false));
+        assert!(should_terminate_owned_child(4242, true));
+    }
+
+    /// Crash / stale-state handling fails safe: with no recorded owned child
+    /// there is no termination attempt at all, rather than a sweep by name.
+    #[test]
+    fn stale_state_fails_safe_without_broad_termination() {
+        // The health monitor clears the pid to -1 after an observed crash.
+        assert!(!should_terminate_owned_child(-1, false));
+        // Started flag cleared but a stale pid clings.
+        assert!(!should_terminate_owned_child(1234, false));
     }
 }

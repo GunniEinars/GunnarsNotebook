@@ -285,13 +285,15 @@ export interface ModePolicy {
  * Raised 19500 -> 22000 for the assistant-memory pass (3.67.0): the local
  * catalogue gained `search_communications`, `list_open_loops`,
  * `resolve_open_loop` and `add_project_alias`, and `atlas_behaviour.md` gained
- * the "finding one thing, and remembering it" playbook (clue separation, the
- * "hvað þarf ég að vita?" order, follow-ups, open loops, aliases). The assembled
- * directive measured 21,443 and the guard named it. The slack above the reserve
- * is STILL exactly 2,000 — the local model's RAG budget is not what pays for
- * the catalogue.
+ * the "finding one thing, and remembering it" playbook. The assembled directive
+ * measured 21,443 and the guard named it. The slack above the reserve is STILL
+ * exactly 2,000.
+ *
+ * Raised 22000 -> 22500 for the meeting-minutes attachment pass: the local
+ * catalogue gained `attach_meeting_minutes`, so the assembled directive measured
+ * 22,062 and the guard named it. Lockstep again — the slack stays exactly 2,000.
  */
-export const LOCAL_DIRECTIVE_RESERVE_CHARS = 22000;
+export const LOCAL_DIRECTIVE_RESERVE_CHARS = 22500;
 
 /**
  * Default local conversation budget. Must leave room for the directive above
@@ -302,7 +304,7 @@ export const LOCAL_DIRECTIVE_RESERVE_CHARS = 22000;
  * RAG/summary budget, and letting the catalogue eat it would trade the user's
  * documents for tool signatures.
  */
-export const DEFAULT_LOCAL_CONTEXT_CHARS = 24000;
+export const DEFAULT_LOCAL_CONTEXT_CHARS = 24500;
 
 /** Slider bounds in Settings -> AI. Below MIN the directive cannot fit. */
 export const LOCAL_CONTEXT_CHARS_MIN = 18000;

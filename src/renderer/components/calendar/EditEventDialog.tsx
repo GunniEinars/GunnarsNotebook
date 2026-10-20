@@ -23,6 +23,7 @@ import { emitDataChanged } from '../../lib/toolExecutor';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { MeetingMinutesDialog } from '../meetings/MeetingMinutesDialog';
 import { readRecurrence, recurrenceForWrite } from '../../lib/eventRecurrence';
+import { occurrenceKey } from '../../lib/eventEditability';
 
 interface EditEventDialogProps {
   event: CalendarEvent;
@@ -423,6 +424,7 @@ export function EditEventDialog({
             projectName={selectedProj?.name ?? ''}
             projectNr={(selectedProj as any)?.projectNr ?? ''}
             prefillEvent={{ title, date: prefillDate }}
+            sourceEventId={occurrenceKey(event)}
             onSaved={() => setMinutesOpen(false)}
           />
         );

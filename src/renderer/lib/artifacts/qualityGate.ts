@@ -218,8 +218,11 @@ function projectedFindings(blocks: ArtifactBlock[], sources: QualitySource[]): Q
 
 /**
  * Project a stored revision into the validator's input, using only app-owned
- * facts. `manifest` is the revision's own manifest (the candidate the document
- * proposes); `requiredLineage` exempts the project row.
+ * facts. `manifest` is the revision's FULL provenance (the grounding bundle the
+ * app put in front of the model plus everything the document links); the
+ * validator is handed the derived PUBLICATION manifest — cited evidence plus the
+ * required project lineage — with the full provenance carried alongside so a
+ * citation can still be traced to what the document was actually built from.
  */
 export function projectArtifactQuality(revision: {
   blocks?: unknown;
@@ -245,14 +248,21 @@ function buildArtifactQualityInput(
   lists: QualityList[],
   additionalReferencedSourceIds: string[] = []
 ): QualityInput {
+  const lineage = lineageOf(manifest);
+  // The PUBLICATION manifest — the evidence the document actually cites, in
+  // cited order, plus the required project lineage. The revision keeps its full
+  // provenance (the grounding bundle: every record the app put in front of the
+  // model); publication is validated against this derived citation/lineage set,
+  // so a grounding record the document did not USE is never an error — while a
+  // citation the provenance never contained still is (see `provenance`).
+  const publicationManifest = buildQualityManifest(findings, sources, lineage);
   return {
     findings,
     sources,
-    // The candidate's manifest: what the revision proposes, minus lineage that
-    // the manifest builder always carries.
-    manifest: manifest.map((m) => ({ sourceType: m.sourceType, sourceId: m.sourceId, label: m.label })),
+    manifest: publicationManifest,
+    provenance: manifest.map((m) => ({ sourceType: m.sourceType, sourceId: m.sourceId, label: m.label })),
     lists,
-    requiredLineage: lineageOf(manifest),
+    requiredLineage: lineage,
     additionalReferencedSourceIds,
   };
 }

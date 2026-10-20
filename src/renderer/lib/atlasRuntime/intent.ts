@@ -208,14 +208,14 @@ export const REGISTERS: RegisterSpec[] = [
   R('coordination', ['coordination_milestone', 'interface', 'coordination'], [/samræming/iu, /snertiflet/iu, /\bcoordination\b/i, /\binterfaces?\b/i, /\bhandoffs?\b/i]),
   R('contact', ['contact'], [/tengilið/iu, /\bcontacts?\b/i]),
   R('deliverable', ['deliverable'], [/afurð/iu, /teikningaskrá/iu, /\bdeliverables?\b/i]),
-  R('meeting', ['meeting_minute'], [/fundargerð/iu, /\bmeeting\s*minutes?\b/i, /\bminutes\b/i]),
+  R('meeting', ['meeting_minute', 'read_meeting_minute', 'read_communication'], [/fundargerð/iu, /\bmeeting\s*minutes?\b/i, /\bminutes\b/i]),
   // `communication` is the Live Communications Intelligence ledger: what Atlas has
   // already read from the mailbox and calendar, with what it understood. It is the
   // correspondence register's read side, so it belongs here rather than riding
   // along unclaimed on every turn.
   R(
     'email',
-    ['email', 'log_email', 'fetch_inbox', 'communication', 'review_communication', 'read_attachment'],
+    ['email', 'log_email', 'fetch_inbox', 'communication', 'read_communication', 'review_communication', 'read_attachment'],
     [
       /tölvupóst/iu,
       /(?<!\p{L})póst\p{L}*/iu,
@@ -454,6 +454,14 @@ const WRITE_PATTERNS: RegExp[] = [
   // morphology, not on a phrase list that one new sentence would defeat.
   /(?<!\p{L})styt(?!t?r)\p{L}*/iu,
   /\bshorten(?:s|ed|ing)?\b/i,
+  // Attaching a document to a meeting ("attach this PDF as the minutes",
+  // "hengdu skjalið við fundargerðina"). Deliberately the IMPERATIVE/INFINITIVE
+  // only (`hengdu`, `hengja`): `viðhengið` / `hengið` are the noun "the
+  // attachment", and matching them made "Lestu viðhengið …" ("read the
+  // attachment") read as a write. English is the bare verb `attach`, never
+  // `attached`/`attachment` for the same reason.
+  /\battach\b/i,
+  /(?<!\p{L})(?:við)?heng(?:du|ja)(?!\p{L})/iu,
 ];
 
 /**
@@ -471,6 +479,12 @@ const CREATE_PATTERNS: RegExp[] = [
   // "bókaðu fund" — booking a meeting brings a new calendar entry into
   // existence; it is a create, not an update to an existing one.
   /(?<!\p{L})bóka\p{L}*/iu,
+  // Attaching a document to a meeting brings a durable association into
+  // existence — a create like `bættu við`, which is how the same request is
+  // phrased in Icelandic ("hengdu skjalið við fundargerðina"). Imperative/
+  // infinitive only, for the `viðhengið` reason above.
+  /\battach\b/i,
+  /(?<!\p{L})(?:við)?heng(?:du|ja)(?!\p{L})/iu,
   /\b(?:create|add|new|make|register)\b/i,
 ];
 

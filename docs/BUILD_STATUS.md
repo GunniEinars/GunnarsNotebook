@@ -1,10 +1,105 @@
 # Build Status — Gunnars Notebook
 
-> **SUPERSEDED AS CURRENT STATUS (3.70.1).** This is a historical build changelog and lags the
-> code. The current release is **Gunnars Notebook / Atlas v3.79.20** (Operator Reliability
-> Hardening; certified runtime `71e1b77`, schema v41, tag `v3.79.20`) — see
+> **CANDIDATE BUILD: v3.79.27 — QA remediation, 2026-10-20.**
+> TypeScript 0 errors · unit suite **7,039 passed / 22 skipped (407 files)** ·
+> ESLint 0 errors · native QA acceptance **20/20** and the established **smoke suite**
+> passed on the built binary · GNU x86_64 release built, **NOT installed**.
+> See the v3.79.27 section below for root causes, native evidence and hashes.
+>
+> This file is a historical build changelog. The last certified release remains
+> **v3.79.20** (runtime `71e1b77`, schema v41) — see
 > [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md) and
 > [`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md).
+
+**Build Date:** 2026-10-20
+**Version:** 3.79.27
+**Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
+**Schema:** unchanged (no migration)
+
+---
+
+## v3.79.27 (2026-10-20) — QA remediation: task reads, meeting minutes, Coordination UTF-8, RFI session, Settings cancellation
+
+### P1-1 — `list_tasks` turned a failed project resolution into “No tasks found”
+
+The renderer resolved a project name with `resolveWriteTarget`; on refusal it
+left the unresolved name in `projectId` and queried `task:list` with it. SQLite
+compared `project_id = 'G9 - Olgerdin'`, matched zero rows, and Atlas reported
+zero open tasks for a project holding 34 tasks (26 open). `status` and `priority`
+were advertised and silently ignored by the same forwarding.
+
+Fixed in `toolExecutor.ts` + `targetResolution.ts`: strict project identity
+(exact/unique, ASCII fold for PROJECT names only), refusal with candidates,
+`namedProjectId` scoping, app-side status/priority filtering, explicit
+`Task counts — Total N, OPEN N (…breakdown…)`, and failure ≠ empty.
+Guard: `taskReadContract.test.ts` (11).
+
+### P1-2 — a meeting-minutes id reached `read_artifact`, three times
+
+`list_meeting_minutes` printed a bare id with no record type; no tool could read
+minutes content; `read_artifact` answered with a generic not-found; the turn
+repeated the identical call inside one turn.
+
+Fixed with `read_meeting_minutes` (canonical + legacy payloads, date-authoritative
+latest, honest empty content), `read_communication` (full body; calendar meeting
+≠ minutes), typed discovery output, deterministic wrong-type redirection, and
+`atlasRuntime/readRetryGuard.ts` (same turn + same normalised args + FAILED read
+only; writes exempt; cleared by an applied write). Guards:
+`meetingMinutesRead.test.ts` (12), `readRetryGuard` exercised through the real
+executor.
+
+### P2-1 — Coordination source encoding
+
+`src/renderer/pages/CoordinationRegister.tsx` was double-encoded at source:
+187 Windows-1252-mojibake sequences across 17 forms. Repaired to UTF-8 at the
+source; no runtime transcoding. Guard: `coordinationEncoding.test.ts`.
+
+### P3-1 — `ai_op_log_list` required `sessionId`
+
+`AiActionsPanel` sent `session_id: 'default'`; Tauri expects `sessionId`. It now
+uses the real `activeConversationId` and makes no call without one.
+Guard: `aiOpLogSession.test.tsx`.
+
+### P3-2 — Settings OpenRouter `net::ERR_ABORTED`
+
+Classified as expected cancellation after the QA sweep navigated away; the
+last-good catalogue is retained and cancellation is not disabled. Guard:
+`catalogCancellation.test.ts`.
+
+### Gate evidence
+
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit` | 0 errors |
+| `npx vitest run` | 7,039 passed · 22 skipped · 407 files |
+| ESLint (changed files) | 0 errors |
+| Native QA acceptance (built 3.79.27, isolated DB) | **20/20** — 34 tasks / 14 todo / 12 in-progress / 8 done; minutes content round-trip; Coordination Icelandic; RFI mount |
+| Existing native smoke | **PASSED** |
+| GNU release build | `npm run build:tauri` → exe + NSIS |
+
+### Artifacts
+
+| Artifact | Bytes | SHA-256 |
+|---|---:|---|
+| `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe` | 27,409,952 | `284423DE970331CA1D5351FC3257CA3547E15959D803B7D6B53BCBB035545C28` |
+| `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.27_x64-setup.exe` | 9,343,781 | `8EB55296E7638D26E0B198E7CDB7699357810F24F42C4998CF5557DA9B7CD823` |
+
+**Installation status: built, NOT installed.** The current Personal Pilot was not
+launched by the build (no process was running) and no installer was executed.
+No production database write, migration, credential or DPAPI operation was
+performed.
+
+**Known limits:** no live model turn was made (no paid provider call); native
+console-log retrieval was unavailable, so the RFI check is the rendered page plus
+the unit-test contract. Meeting minutes 004 (13 October) is absent from both the
+15 October backup and the 20 October live sweep; it is missing user data, not a
+read-path defect, and was not auto-imported.
+
+---
+
+> **SUPERSEDED AS CURRENT STATUS (3.70.1).** This is a historical build changelog.
+> The last certified release is **v3.79.20** (runtime `71e1b77`, schema v41, tag
+> `v3.79.20`) — see [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md).
 
 **Build Date:** 2026-09-26
 **Version:** 3.70.1

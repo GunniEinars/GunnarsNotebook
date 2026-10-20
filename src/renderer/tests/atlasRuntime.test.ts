@@ -652,6 +652,30 @@ describe('tool selection — coverage, so nothing goes silently unreachable', ()
     expect(stillOrphan).toEqual(CROSS_CUTTING);
   });
 
+  it('2b-3B0 — the external filesystem writers are classified as WRITES', async () => {
+    // `CROSS_CUTTING` is about tool GROUPING (they touch no single register, so
+    // `selectTools` keeps them undroppable). That is a different question from
+    // whether they MUTATE. These three write a real file outside the app — so
+    // the central mutation-authority gate must see them. Classifying them as
+    // reads was the bypass checkpoint 2b-3B0 closes; this pins the fix here
+    // beside the grouping list so the two cannot be conflated again.
+    const { isWriteOperationName } = await import('../lib/writePredicate');
+    for (const name of [
+      'export_project_document',
+      'generate_document',
+      'generate_stakeholder_report',
+    ]) {
+      expect(isWriteOperationName(name), name).toBe(true);
+    }
+    // GROUPING is a separate question and is unchanged: `generate_document`
+    // belongs to the Notebook register's group keys (it files into the library
+    // path too), while `export_project_document` / `generate_stakeholder_report`
+    // remain cross-cutting. Do not conflate the two.
+    expect(CLAIMED_GROUP_KEYS.has(toolGroupKey('generate_document'))).toBe(true);
+    expect(CLAIMED_GROUP_KEYS.has(toolGroupKey('export_project_document'))).toBe(false);
+    expect(CLAIMED_GROUP_KEYS.has(toolGroupKey('generate_stakeholder_report'))).toBe(false);
+  });
+
   it('run_skill is advertised to CLOUD but DELIBERATELY NOT to the local interactive catalogue', () => {
     // Gate B (ATLAS_EVOLUTION_PLAN.md) measured the real local qwen3.5:4b against
     // the production prompt: 0/16 ordinary requests selected `run_skill`. The app

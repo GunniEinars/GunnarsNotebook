@@ -62,7 +62,12 @@ describe('the app-owned projection of a stored revision', () => {
     expect(report.passed).toBe(true);
   });
 
-  it('a manifest that lists a source no finding cites FAILS with UNUSED_MANIFEST_SOURCE', async () => {
+  it('a revision whose PROVENANCE lists a source no finding cites still PASSES — publication is validated against the derived citation/lineage manifest', async () => {
+    // 3.79.23 P-1 — this fixture IS the genuine chat-created manifest shape: the
+    // revision carries the pre-inference grounding bundle (rfi-1 AND mail-9),
+    // while the document cites rfi-1 only. That is legitimate provenance, not an
+    // unused manifest: the gate validates the PUBLICATION manifest (cited
+    // evidence + lineage), which excludes mail-9.
     const { runArtifactQualityGate } = await import('../lib/artifacts/qualityGate');
     const report = runArtifactQualityGate({
       blocks: [{ id: 'p1', type: 'paragraph', text: 'Staðfest.' }, { id: 'r1', type: 'source_reference', sourceType: 'source', sourceId: 'rfi-1' }],
@@ -70,6 +75,28 @@ describe('the app-owned projection of a stored revision', () => {
         { sourceType: 'rfi', sourceId: 'rfi-1' },
         { sourceType: 'communication', sourceId: 'mail-9' },
         { sourceType: 'project', sourceId: 'proj-1' },
+      ],
+    });
+    expect(report.issues, JSON.stringify(report.issues)).toEqual([]);
+    expect(report.passed).toBe(true);
+  });
+
+  it('UNUSED_MANIFEST_SOURCE still fires for a PUBLICATION manifest that lists an uncited source (non-vacuous)', async () => {
+    // The check is NOT downgraded: it still refuses a manifest that genuinely
+    // claims evidence the document does not reference — the case the pure
+    // validator exists for, now unreachable by accident from the app bridge.
+    const { evaluateWorkProductQuality } = await import('../lib/artifacts/quality');
+    const report = evaluateWorkProductQuality({
+      findings: [
+        { statementId: 's', blockId: 'b', text: 'Staðfest.', epistemic: 'confirmed', evidenceBasis: 'canonical_application_state', sourceIds: ['rfi-1'] },
+      ],
+      sources: [
+        { id: 'rfi-1', sourceType: 'rfi', epistemic: 'confirmed', evidenceBasis: 'canonical_application_state', manifestEligible: true, label: 'RFI-031' },
+        { id: 'mail-9', sourceType: 'communication', epistemic: 'observed', evidenceBasis: 'reported_information', manifestEligible: true, label: 'Mail' },
+      ],
+      manifest: [
+        { sourceType: 'rfi', sourceId: 'rfi-1' },
+        { sourceType: 'communication', sourceId: 'mail-9' },
       ],
     });
     expect(report.passed).toBe(false);
@@ -172,8 +199,11 @@ describe('the quality gate controls formal publication', () => {
     expect(outcome.ok).toBe(false);
     expect(commitCalls).toBe(0);
     expect(outcome.message).toMatch(/EPISTEMIC_UPGRADE/);
-    expect(outcome.message).toMatch(/UNUSED_MANIFEST_SOURCE/);
+    // P-1: publication is validated against the derived citation/lineage
+    // manifest, so an uncited GROUNDING source is no longer refused as unused —
+    // the bad candidate still fails on the substantive defects below.
     expect(outcome.message).toMatch(/MISSING_TRACEABILITY|UNSUPPORTED_ASSERTION|MISSING_QUALITY_METADATA|OPEN_DECISION_UPGRADED/);
+    expect(outcome.message).not.toMatch(/UNUSED_MANIFEST_SOURCE/);
     expect(outcome.message).toMatch(/Nothing was changed\.|Engu var breytt\./);
   });
 

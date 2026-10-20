@@ -94,7 +94,12 @@ const invoke = vi.fn(async (command: string, args: any) => {
   if (c.includes('get')) return store.find((r) => r.id === id) ?? null;
   if (c.includes('create')) {
     const data = unwrap(args);
-    const row = { id: `${key}-${store.length + 1}`, projectId: data?.projectId, ...data };
+    // A command that carries its payload in `data` (meeting minutes) does not
+    // also repeat `projectId` inside that payload — the create args are the
+    // source of the project. Mirror the real Rust shape: the project comes from
+    // the top-level arg when the payload does not name one.
+    const projectId = data?.projectId ?? (typeof args === 'object' ? args?.projectId : undefined);
+    const row = { id: `${key}-${store.length + 1}`, projectId, ...data };
     store.push(row);
     return row;
   }
@@ -797,8 +802,10 @@ describe('Phase 2b — model-invented canonical values are not stored', () => {
   it('create_meeting_minutes: an invented meeting date falls back to the application default', async () => {
     tally(1);
     await run('create_meeting_minutes', { title: 'Fundur', meetingDate: '2020-01-01' }, msg('skráðu fundargerð'));
-    const data = JSON.parse(db.meetingMinutes[0].data);
-    expect(new Date(data.meetingDate).getFullYear()).toBeGreaterThan(2025);
+    // The canonical `data` blob carries `date` (the UI's field); the old
+    // `meetingDate` name was the legacy shape and is no longer written.
+    const row = db.meetingMinutes[0];
+    expect(new Date(String(row.date)).getFullYear()).toBeGreaterThan(2025);
   });
 });
 
@@ -883,7 +890,13 @@ const EXEMPT_WRITE_GROUPS: Record<string, string> = {
   publish_artifact: 'durable work products have their own unit suite and artifact-journey.mjs native harness',
   artifact_task: 'tasks extracted from a document go through create_task; covered by artifact tests',
   document: 'generated documents have their own doc-generator tests',
-  generate_document: 'generated documents have their own doc-generator tests',
+  generate_document: 'generated documents have their own doc-generator tests; 2b-3B0 classifies it a WRITE (external file) and fileWriteContainment.test.ts covers its authority containment/refusal',
+  // 2b-3B0 — external filesystem exports, not project register rows. Classified
+  // as writes so the central mutation-authority gate covers them; their
+  // containment (refusal without authority, zero file IPC, the single bounded
+  // ResultPanel save) is covered by fileWriteContainment.test.ts.
+  export_project_document: 'external filesystem export into Downloads; 2b-3B0 containerised as a write and covered by fileWriteContainment.test.ts',
+  generate_stakeholder_report: 'external filesystem export via a native Save dialog; 2b-3B0 containerised as a write and covered by fileWriteContainment.test.ts',
   document_classification: 'document classification is a notebook-source operation, not a project register row',
   project_from_document: 'scaffolding is covered by scaffoldEntryPoints.test.ts',
   link_notebook_to_project: 'a notebook-to-project link is covered by scaffoldEntryPoints.test.ts',

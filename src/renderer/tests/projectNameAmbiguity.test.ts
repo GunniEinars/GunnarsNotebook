@@ -806,15 +806,15 @@ describe('K — the universal projectId-as-name pre-processing step never guesse
       { id: 'x', name: 'list_tasks', args: { projectId: 'Menningarhúsið' } },
       { sessionId: 's' }
     );
-    // An unresolved name stays as the raw string (the pre-existing
-    // not-found fallthrough, unchanged by this fix) rather than being
-    // silently rewritten to ONE project's id — so the downstream list
-    // filter matches neither real project and returns an honest empty
-    // result. That is the safe outcome: before the fix, this scenario
-    // silently returned "A" (LONG's task) as if the ambiguous name had
-    // resolved to it specifically.
+    // 3.79.27: an ambiguous project name is now REFUSED before the query, not
+    // passed through as a fake project id. The old "No tasks found" was still
+    // an honest empty result, but it read as a fact about the project; the
+    // refusal names both candidates. The safety property is unchanged: the
+    // wrong project's rows never appear under the ambiguous name.
     expect(res.content).not.toContain('[todo] A');
-    expect(res.content).toMatch(/no tasks found/i);
+    expect(res.content).toContain('Could not identify which project');
+    expect(res.content).toContain('NOT a zero result');
+    expect(res.content).toContain('Nothing was changed.');
   });
 });
 

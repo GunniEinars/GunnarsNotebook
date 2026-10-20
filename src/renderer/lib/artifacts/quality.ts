@@ -137,6 +137,15 @@ export interface QualityInput {
   sources: QualitySource[];
   /** The final manifest the candidate proposes. */
   manifest: QualityManifestRef[];
+  /**
+   * The FULL record of what the candidate was built from (the grounding bundle),
+   * when it differs from `manifest`. `manifest` is the PUBLICATION manifest
+   * (cited evidence + required lineage); `provenance` is everything the document
+   * was given. When present, a cited source must be traceable to the provenance
+   * — a document may only cite what it was actually shown. When omitted,
+   * `provenance` defaults to `manifest` (the pre-existing contract).
+   */
+  provenance?: QualityManifestRef[];
   /** Lists in document order (optional; when absent, no fragmentation check). */
   lists?: QualityList[];
   /**
@@ -223,7 +232,31 @@ export function evaluateWorkProductQuality(input: QualityInput): QualityReport {
 
   const lineageIds = new Set((input.requiredLineage ?? []).map((l) => l.sourceId));
   const manifestIds = new Set(input.manifest.map((m) => m.sourceId));
+  // What the candidate was actually built from. `manifest` is the publication
+  // manifest (cited evidence + lineage); provenance is the full grounding
+  // bundle. A citation must be traceable to provenance; the UNUSED check is
+  // about the publication manifest. When provenance is absent it defaults to
+  // `manifest`, preserving the original single-manifest contract.
+  const provenanceIds = new Set((input.provenance ?? input.manifest).map((m) => m.sourceId));
   const referencedEligible = new Set<string>(input.additionalReferencedSourceIds ?? []);
+
+  // ── Required lineage must be present (F5) ─────────────────────────────────
+  // The project row is lineage, not evidence: it must survive into the
+  // manifest whatever the document cites. A manifest that has dropped a
+  // required lineage entry is not traceable and is refused.
+  for (const lineage of input.requiredLineage ?? []) {
+    if (!manifestIds.has(lineage.sourceId)) {
+      issues.push({
+        blockId: '',
+        code: 'MISSING_TRACEABILITY',
+        severity: 'error',
+        sourceIds: [lineage.sourceId],
+        message:
+          `The required lineage source "${lineage.label ?? lineage.sourceId}" is missing from the manifest. ` +
+          'A formal document must keep its project lineage.',
+      });
+    }
+  }
 
   for (const finding of input.findings) {
     const base = { blockId: finding.blockId, statementId: finding.statementId };
@@ -328,9 +361,10 @@ export function evaluateWorkProductQuality(input: QualityInput): QualityReport {
     }
 
     // ── Manifest consistency (F5) ───────────────────────────────────────────
-    // A cited, eligible source must appear in the manifest; it is the document's
-    // provenance and the way "why is this here?" is answered.
-    const missingFromManifest = admitted.filter((s) => !manifestIds.has(s.id));
+    // A cited, eligible source must be traceable to the provenance — the records
+    // the document was actually built from. A citation the provenance never
+    // contained is a fabricated source, and is refused.
+    const missingFromManifest = admitted.filter((s) => !provenanceIds.has(s.id));
     if (missingFromManifest.length > 0) {
       issues.push({
         ...base,
@@ -339,7 +373,7 @@ export function evaluateWorkProductQuality(input: QualityInput): QualityReport {
         sourceIds: missingFromManifest.map((s) => s.id),
         message:
           `"${truncate(finding.text)}" cites ${missingFromManifest.map((s) => s.id).join(', ')} ` +
-          'which the manifest omits. Every cited source must be traceable from the final manifest.',
+          'which the recorded provenance does not contain. Every cited source must be traceable from what the document was built from.',
       });
     }
   }

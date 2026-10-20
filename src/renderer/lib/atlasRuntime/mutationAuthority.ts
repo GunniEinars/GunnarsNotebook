@@ -62,6 +62,8 @@
 
 import { toolGroupKey } from '../toolCatalog';
 import { isWriteOperationName } from '../writePredicate';
+import { looksLikeUuid } from '../targetResolution';
+import { isProjectContainerWrite, isProjectScopedTool } from './turnPolicy';
 import type { RegisterId } from './intent';
 
 // ── Public types ─────────────────────────────────────────────────────────────
@@ -102,7 +104,12 @@ export interface ResolvedWriteGrant {
   register: RegisterId;
   /** update/delete: the ONE pre-resolved existing row id (never model-supplied). */
   exactTargetId?: string;
-  /** create/update by name before resolution (matched against args). */
+  /**
+   * The name a call may address the bound row by when it carries no id. On an
+   * app-resolved artifact edit/publish grant this is the document's OWN canonical
+   * title, copied from the artifact the application read — so a name-addressed
+   * call is accepted only when it names exactly the document the app resolved.
+   */
   targetName?: string;
   /** Field-level restriction (2c). Absent = the register's normal field set. */
   allowedFields?: readonly string[];
@@ -381,6 +388,11 @@ export function mutationOperationOf(name: string): MutationOperation {
   if (n.startsWith('schedule_') || n.startsWith('sync_') || n.startsWith('send_') || n.startsWith('link_')) {
     return 'create';
   }
+  // Attaching a document to a meeting brings a durable association into
+  // existence, exactly like `add_`/`link_` — so a meeting-register `create`
+  // grant covers it. Classified as 'update' before this, which no chat grant
+  // could match.
+  if (n.startsWith('attach_')) return 'create';
   if (n === 'folder_write_file' || n === 'folder_create_directory') return 'create';
   if (
     n.startsWith('update_') ||
@@ -437,6 +449,30 @@ function callTargetId(args: Record<string, any> | undefined): string | undefined
   return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
 }
 
+/**
+ * The NAME a call addresses its target by, when it carries no id. The aliases
+ * and their order match `resolveArtifactForTool` (`id`, then `targetName`, then
+ * `artifactName`), so the gate and the handler agree on what the call named.
+ */
+function callTargetName(args: Record<string, any> | undefined): string | undefined {
+  const raw = args?.targetName ?? args?.artifactName;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
+}
+
+/**
+ * Title/name comparison for a name-addressed call: only what carries no meaning
+ * is normalised — case, whitespace runs and which dash was typed. The row stores
+ * "samningi - JAR" and a request may type an em-dash; treating those as different
+ * is how a match that should be certain silently fails.
+ */
+function normaliseGrantName(value: string): string {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\u2010-\u2015\u2212-]+/gu, '-')
+    .replace(/\s+/gu, ' ');
+}
+
 // ── Grant matching (chat-origin) ──────────────────────────────────────────────
 
 interface GrantMatch {
@@ -488,9 +524,21 @@ const CHAT_SINGLE_RECORD_TOOLS: ReadonlySet<string> = new Set([
   'create_contact', 'update_contact',
   // Calendar
   'create_event', 'update_event', 'delete_event',
-  // Work products — a chat grant is create-only (edit/publish are separate
-  // action families resolved elsewhere and are 2b-3's descriptor work).
+  // Meeting minutes / attachment (fundargerð). `attach_meeting_minutes` files
+  // a document against ONE resolved meeting and `create_meeting_minutes`
+  // creates ONE record — both single-record, both in family `meeting_minute`.
+  'create_meeting_minutes', 'attach_meeting_minutes',
+  // Work products. `create_artifact` creates a durable document; `edit_artifact`
+  // appends a revision to an EXISTING one and `publish_artifact` renders and
+  // files a formal document FROM one. Each is a single-record operation on
+  // exactly one document, and each carries its own group key
+  // (`toolGroupKey` strips no `edit_`/`publish_` verb), so a grant bound to one
+  // of them can never be matched by another. All three are admitted here; the
+  // 2b-2 register resolver issues only the create grant, and the app-resolved
+  // edit/publish grants come from `chatAuthority.resolveArtifactMutationGrants`.
   'create_artifact',
+  'edit_artifact',
+  'publish_artifact',
 ]);
 
 /**
@@ -553,11 +601,32 @@ function grantMatches(
   const callProject = projectArgOf(args);
   if (projectBinding && callProject && callProject !== projectBinding) return false;
   // update/delete bind to ONE resolved existing row: the call must carry exactly
-  // that id. A call that names NO id (or a different one) is not the authorised
-  // change — the model may not substitute another entity.
+  // that id, OR — for a grant the application resolved by NAME (an artifact the
+  // user named) — the app-owned title the grant carries. A call that names NO
+  // target, a different id, or a name the grant does not know is not the
+  // authorised change — the model may not substitute another entity.
   if (grant.exactTargetId) {
     const callId = callTargetId(args);
-    if (!callId || callId !== grant.exactTargetId) return false;
+    const callName = callTargetName(args);
+    if (callId) {
+      if (callId !== grant.exactTargetId) return false;
+    } else {
+      // No id: the ONLY name that can stand in is the app-resolved document's own
+      // title, bound on the grant. A name-only call with no bound name (every
+      // register grant) is refused exactly as before.
+      if (!callName || !grant.targetName) return false;
+      if (normaliseGrantName(callName) !== normaliseGrantName(grant.targetName)) return false;
+    }
+    // A call that supplies BOTH must have them agree: a contradictory id/name
+    // pair is refused, never resolved in the model's favour.
+    if (
+      callId &&
+      callName &&
+      grant.targetName &&
+      normaliseGrantName(callName) !== normaliseGrantName(grant.targetName)
+    ) {
+      return false;
+    }
   }
   // Field-level authority: a grant that names the permitted fields may not be
   // satisfied by a call that ALSO writes a field outside them. Every effective
@@ -640,9 +709,15 @@ function refuse(rule: MutationAuthRule, reason: string): MutationAuthorizationRe
  * The ONE mutation authorization check. Called by `toolExecutor._execute`
  * immediately before the existing `checkWriteAuthority` scope block.
  *
- * Reads only `context.mutationAuthority` (trusted, renderer-constructed). A
- * `toolCall.args.origin` / `args.authority` / `args.writeBasis` / `args.grant`
- * is inert — there is no code path that consults it.
+ * Reads the authority ONLY from `context.mutationAuthority` (trusted,
+ * renderer-constructed). A `toolCall.args.origin` / `args.authority` /
+ * `args.writeBasis` / `args.grant` is inert — there is no code path that
+ * consults it.
+ *
+ * The one WRITE it performs is 2b-3C's project-identity resolution: for a
+ * project-bound non-chat authority whose call omits `projectId`, it names the
+ * BOUND project on the call (never the model's choice), so the downstream
+ * handler resolves within the authority's own project. That can only narrow.
  */
 export function authorizeMutation(
   toolCall: { name?: string; args?: Record<string, any> } | undefined,
@@ -667,6 +742,20 @@ export function authorizeMutation(
 
   // Project binding applies to every origin: a call naming a different project
   // is outside this authority. (Row-level identity is enforced downstream.)
+  //
+  // 2b-3C (P0-C) — the binding is also enforced when the call names NO project.
+  // Before this, a project-bound NON-CHAT authority (the autonomous loop, a
+  // playbook, the scaffold) whose model-produced call omitted `projectId` was
+  // not checked at all: a register update resolved by id, or a project-container
+  // write by id, then landed wherever the handler's own context-free resolution
+  // pointed — the reported cross-project seam. The effective target's project
+  // identity is now resolved HERE, before authorisation:
+  //   • a project-CONTAINER write (`update_project`/…_profile/`delete_project`)
+  //     addresses the project by `id`/`name`, not a `projectId` argument, so it
+  //     must name the bound project by id (checked in the non-chat branch below,
+  //     AFTER the scope check, so an out-of-scope tool still reports OUT_OF_SCOPE);
+  //   • every other project-scoped row write is CONFINED to the binding by
+  //     injecting it (also below), so its resolution cannot reach another project.
   if (state.projectBinding) {
     const callProject = projectArgOf(toolCall.args);
     if (callProject && callProject !== state.projectBinding) {
@@ -704,6 +793,50 @@ export function authorizeMutation(
     if (state.boundArgs !== undefined) {
       if (canonicalJson(toolCall.args ?? {}) !== state.boundArgs) {
         return refuse('ARGS_MISMATCH', 'the arguments do not match the approved action');
+      }
+    }
+    // 2b-3C (P0-C) — a project-CONTAINER write addresses the project itself by
+    // `id`/`name` (there is no separate `projectId` argument to check). Under a
+    // project-bound authority it must name the bound project, or it is refused.
+    // Runs AFTER the scope check, so an out-of-scope container tool still
+    // reports OUT_OF_SCOPE rather than PROJECT_MISMATCH.
+    if (state.projectBinding && isProjectContainerWrite(tool)) {
+      const targetId = callTargetId(toolCall.args);
+      if (targetId !== state.projectBinding) {
+        return refuse(
+          'PROJECT_MISMATCH',
+          `this execution is authorised only for project ${state.projectBinding}, and the write does not target it`
+        );
+      }
+    }
+    // 2b-3C (P0-C) — resolve the effective target's project identity. A trusted
+    // non-chat executor binds a project, but the model-produced call routinely
+    // omits it (the loop's own update examples are `{id, status}`). Left
+    // unstated, the handler resolved the row with no project constraint, so an
+    // id borrowed from another project could be written. Naming the BOUND project
+    // on the call can only NARROW — it is the authority's own project and can
+    // never redirect to a different one — and it is applied AFTER the args-bound
+    // check, so an already-approved (`boundArgs`) call is left exactly as
+    // approved. Container writes are excluded: they address the project by `id`
+    // and never carry a `projectId`, which is checked directly above.
+    if (
+      state.projectBinding &&
+      // Inject only a REAL project id: the injected value is fed to the
+      // handlers' own project resolution, which treats a non-UUID string as a
+      // project NAME. A binding is always a canonical id in production (the
+      // loop's managed project, a session's project, a proposal's project); a
+      // non-UUID binding is a synthetic/test scope, where naming it as an id
+      // could only mislead that resolution.
+      looksLikeUuid(state.projectBinding) &&
+      state.boundArgs === undefined &&
+      isProjectScopedTool(tool) &&
+      !isProjectContainerWrite(tool) &&
+      !projectArgOf(toolCall.args)
+    ) {
+      if (toolCall.args && typeof toolCall.args === 'object') {
+        toolCall.args.projectId = state.projectBinding;
+      } else {
+        (toolCall as { args?: Record<string, any> }).args = { projectId: state.projectBinding };
       }
     }
   }

@@ -1,8 +1,122 @@
 # App Status — Gunnars Notebook
 
-> **SUPERSEDED AS CURRENT STATUS (3.70.0).** This feature matrix lags the code. The current
-> release is **Gunnars Notebook / Atlas v3.79.20** (Operator Reliability Hardening; certified
-> runtime `71e1b77`, schema v41, tag `v3.79.20`) — see
+> **CANDIDATE STATUS: v3.79.27 — QA remediation, built NOT installed (2026-10-20).**
+> This release repairs the two P1 Atlas read failures reported against the installed
+> Personal Pilot plus three QA defects. The installed application was not modified.
+> Schema is unchanged. Evidence and the exact gate results are in the
+> **v3.79.27** section below and in [`BUILD_STATUS.md`](BUILD_STATUS.md).
+>
+> The historical feature matrix below still describes the 3.70.0 line. The last
+> certified runtime remains v3.79.20 (runtime `71e1b77`, schema v41), as recorded in
+> [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md).
+
+---
+
+## v3.79.27 — QA remediation: trustworthy task reads, meeting minutes, and three UI defects
+
+**Built, NOT installed.** GNU x86_64 release; no production database write, no
+migration, no installer run.
+
+### P1-1 — global Atlas reported zero open tasks for a 34-task project
+
+**Actual cause (renderer, not SQLite).** `list_tasks` resolved a project name
+with `resolveWriteTarget`, and when that refused it **left the unresolved name in
+`projectId`** and called `task:list` with it. Rust compares `project_id = 'G9 -
+Olgerdin'`, matches nothing, and the tool answered `No tasks found.` The live
+project held 34 tasks (14 todo, 12 in-progress, 8 done; 26 open). The same
+handler advertised `status` and `priority` and then **ignored both** by
+forwarding them to a command that only accepts `project_id`.
+
+**Fix.** Project identity is resolved strictly, or the read refuses with the
+candidate list — no fallback to a name, another project, or all projects.
+Project names now fold the ASCII spelling a PM types (`Olgerdin` → `Ölgerðin`),
+while row/contact names keep their exact-match rule. The user's own
+`namedProjectId` scopes a task question when the model omits it. Status uses
+`TASK_STATUSES` + `isOpenTask`, priority uses `TASK_PRIORITIES`, and both
+filters run in the app. Every result states `Task counts — Total N, OPEN N`
+with the full status breakdown before the rows. A backend failure is an error,
+never a zero. Guards: `taskReadContract.test.ts` (11 cases; the original ASCII
+query failed against 3.79.26 with `No tasks found`).
+
+### P1-2 — Notebook Atlas used a meeting-minutes id as an artifact id
+
+**Actual cause.** `list_meeting_minutes` printed only `(ID: …)`, naming neither
+the record type nor the tool that reads it. `read_artifact` then answered the
+minutes id with the generic `No artifact matches …`, and the turn repeated that
+**same call twice more** (three executions, no answer). There was no tool that
+read minutes content at all.
+
+**Fix.** New read-only capabilities: `read_meeting_minutes` (canonical and
+legacy `data`, attendees, items, action owner/date, honest “no item text”) and
+`read_communication` (full body; a calendar meeting is explicitly not minutes).
+Discovery output now names `MEETING MINUTES` / `COMMUNICATION` and the correct
+read tool. A wrong-type id is redirected deterministically — a minutes id passed
+to `read_artifact` names the record, its date, and `read_meeting_minutes`.
+`latest` is decided by the **meeting date** (ties by `createdAt`, then id), never
+insertion order. `readRetryGuard.ts` suppresses an identical FAILED read inside
+one turn only: reads only, same `turnId`, same normalised arguments, cleared by
+an applied write; changed arguments and later turns are unaffected. Guards:
+`meetingMinutesRead.test.ts` (12 cases).
+
+### P2-1 — Coordination page mojibake
+
+**Actual cause.** `CoordinationRegister.tsx` itself held UTF-8 bytes decoded as
+Windows-1252 and saved again — 187 sequences across 17 forms. It was not a
+locale, runtime or WebView2 problem. Repaired at the source (no runtime
+conversion); `coordinationEncoding.test.ts` fails on any residue, and the native
+run asserts the rendered text and accessible names.
+
+### P3-1 — `ai_op_log_list` missing `sessionId` on `#/rfis`
+
+**Actual cause.** The header Actions panel sent `{ session_id: 'default' }`.
+Tauri maps the Rust `session_id` parameter to **`sessionId`**, so the required
+key was missing; `default` was also a fabricated session. The panel now reads the
+real `activeConversationId` and makes **no call** when there is none.
+Guard: `aiOpLogSession.test.tsx`.
+
+### P3-2 — OpenRouter models request `net::ERR_ABORTED` in Settings
+
+**Verdict: expected cancellation, not a product defect.** The sweep navigated
+away ~1.5 s after opening Settings while the mount-time hydration search
+(`/models?q=google/…`) was in flight. Cancellation is not suppressed. A cancelled
+fetch is classified as a failure and the last good catalogue is retained; it is
+never treated as “zero models”. Guards: `catalogCancellation.test.ts`.
+
+### Meeting minutes 004 (13 October) — missing data, not an application defect
+
+The 15 October backup and the 20 October live sweep both contain meeting minutes
+002 and 003 for G9 (and no 004). The communications ledger’s newest row is
+2026-10-01. The app does **not** import meeting minutes automatically: the
+Outlook watcher creates calendar/communication records, and minutes are saved by
+the user or pasted via the minutes dialog. No read-path filter excludes a 004
+that exists. **Conclusion: the record was never saved/imported; it is not
+manufactured or auto-imported here.**
+
+### Gates and release facts
+
+- `npx tsc --noEmit`: **0 errors**.
+- Unit suite: **7,039 passed, 22 skipped, 407 files** (`npx vitest run`).
+- ESLint: **0 errors** (standing `no-explicit-any` warnings only).
+- Native on the built 3.79.27 binary: **QA acceptance 20/20** (isolated DB:
+  task counts 34/14/12/8, minutes content round-trip, Coordination Icelandic,
+  RFI mount) and the established **smoke suite passed**.
+- GNU release: `gunnars-notebook.exe` 27,409,952 bytes, SHA-256
+  `284423DE970331CA1D5351FC3257CA3547E15959D803B7D6B53BCBB035545C28`;
+  NSIS `Gunnars Notebook_3.79.27_x64-setup.exe` 9,343,781 bytes, SHA-256
+  `8EB55296E7638D26E0B198E7CDB7699357810F24F42C4998CF5557DA9B7CD823`.
+- Schema unchanged; no production data touched. The installer was **not run**.
+- Rollback: keep the current installed installer and a copy of the database; this
+  build makes no migration, so reverting the binary is sufficient.
+- Limitations: no live model turn was made (no paid provider call), so model
+  interpretation of the new grounded outputs is proven by deterministic
+  executor tests, not by Gemini; the native harness could not retrieve WebView2
+  console logs, so the RFI check is the rendered page plus the unit-test contract.
+
+---
+
+> **SUPERSEDED AS CURRENT STATUS (3.70.0).** This feature matrix lags the code. The last
+> certified release is **Gunnars Notebook / Atlas v3.79.20** (Operator Reliability
+> Hardening; certified runtime `71e1b77`, schema v41, tag `v3.79.20`) — see
 > [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md) and
 > [`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md).
 

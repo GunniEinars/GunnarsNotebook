@@ -62,6 +62,28 @@ function canonicaliseDashes(value: string): string {
 }
 
 /**
+ * PROJECT identity only: fold the Latin/Icelandic letters a user routinely
+ * types in ASCII. Reported live — "G9 - Olgerdin" (no accents, as typed in a
+ * chat message) did not match the stored "G9 - Ölgerðin", the read handler
+ * passed the unresolved name through as a `projectId`, and Atlas answered that
+ * a 34-task project had no open tasks.
+ *
+ * Deliberately NOT applied to row-level titles or contact names: "Jón" and
+ * "jon" are different people until proven otherwise (teamRollup.ts's rule).
+ * Project names are the one place where the ASCII spelling is the same project
+ * by construction, and an ambiguity still refuses rather than guesses.
+ */
+function foldProjectAccents(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ð/g, 'd')
+    .replace(/þ/g, 'th')
+    .replace(/æ/g, 'ae')
+    .replace(/ø/g, 'o');
+}
+
+/**
  * Cap the candidate list. This message is read by a model, not just a human, so
  * the cap has to clear a realistic register: at 8, a twelve-task re-baseline saw
  * eight ids and INVENTED UUIDs for the other four. Completeness beats brevity.
@@ -178,7 +200,10 @@ export function resolveWriteTarget<T extends Named>(
     };
   }
 
-  const label = (value: string): string => normalise(mode === 'project' ? canonicaliseDashes(value) : value);
+  const label = (value: string): string => {
+    const normalised = normalise(mode === 'project' ? canonicaliseDashes(value) : value);
+    return mode === 'project' ? foldProjectAccents(normalised) : normalised;
+  };
   const needle = label(ref);
 
   // In project mode a blank stored name must never be a candidate at all —

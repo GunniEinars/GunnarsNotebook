@@ -1441,24 +1441,73 @@ pub async fn knowledgebase_generate_document(
                 // write with exclusive create-new semantics. A refusal returns the
                 // existing error shape (a Rust `Err`), which the renderer reads as
                 // NOT APPLIED — never a success and never a user cancellation.
-                let identity = crate::acceptance::validated_acceptance_stable_identity()
-                    .ok_or_else(|| {
-                        "acceptance save refused: the validated acceptance root identity \
-                         is unavailable."
-                            .to_string()
-                    })?;
-                let dest = p.into_path().map_err(|e| {
-                    format!("acceptance save refused: the chosen path is invalid ({e}).")
-                })?;
-                let written =
-                    crate::acceptance::write_acceptance_document(&root, &identity, &dest, &bytes)?;
-                let path_str = written.to_string_lossy().to_string();
-                Ok(serde_json::json!({
-                    "success": true,
-                    "path": path_str,
-                    "format": extension,
-                    "bytes": bytes.len(),
-                }))
+                //
+                // N3B-2B4A: this acceptance-only branch also records a
+                // machine-readable outcome into the isolated acceptance app log.
+                // The event is written AFTER the authoritative step it describes
+                // (success only after a completed native write), and the returned
+                // values/error strings here are byte-identical to before. The
+                // NORMAL production branch below adds no logging.
+                let identity = match crate::acceptance::validated_acceptance_stable_identity() {
+                    Some(identity) => identity,
+                    None => {
+                        crate::acceptance::record_acceptance_save_outcome(
+                            &root,
+                            &crate::acceptance::AcceptanceSaveOutcome::Refused {
+                                bytes: bytes.len(),
+                                reason: "validated acceptance root identity is unavailable"
+                                    .to_string(),
+                            },
+                        );
+                        return Err(
+                            "acceptance save refused: the validated acceptance root identity is unavailable."
+                                .to_string(),
+                        );
+                    }
+                };
+                let dest = match p.into_path() {
+                    Ok(dest) => dest,
+                    Err(e) => {
+                        crate::acceptance::record_acceptance_save_outcome(
+                            &root,
+                            &crate::acceptance::AcceptanceSaveOutcome::Refused {
+                                bytes: bytes.len(),
+                                reason: format!("the chosen path is invalid ({e})"),
+                            },
+                        );
+                        return Err(format!(
+                            "acceptance save refused: the chosen path is invalid ({e})."
+                        ));
+                    }
+                };
+                match crate::acceptance::write_acceptance_document(&root, &identity, &dest, &bytes) {
+                    Ok(written) => {
+                        crate::acceptance::record_acceptance_save_outcome(
+                            &root,
+                            &crate::acceptance::AcceptanceSaveOutcome::Saved {
+                                bytes: bytes.len(),
+                                dest: written.clone(),
+                            },
+                        );
+                        let path_str = written.to_string_lossy().to_string();
+                        Ok(serde_json::json!({
+                            "success": true,
+                            "path": path_str,
+                            "format": extension,
+                            "bytes": bytes.len(),
+                        }))
+                    }
+                    Err(e) => {
+                        crate::acceptance::record_acceptance_save_outcome(
+                            &root,
+                            &crate::acceptance::AcceptanceSaveOutcome::Refused {
+                                bytes: bytes.len(),
+                                reason: e.clone(),
+                            },
+                        );
+                        Err(e)
+                    }
+                }
             } else {
                 // NORMAL: the existing production Save contract, unchanged.
                 let path_str = p.to_string();
@@ -1472,7 +1521,18 @@ pub async fn knowledgebase_generate_document(
                 }))
             }
         }
-        None => Ok(serde_json::json!({"success": false, "cancelled": true})),
+        None => {
+            // N3B-2B4A: record a cancellation ONLY for an acceptance run. The
+            // production cancellation path adds no logging and returns the same
+            // JSON as before.
+            if let Some(root) = &acceptance_root {
+                crate::acceptance::record_acceptance_save_outcome(
+                    root,
+                    &crate::acceptance::AcceptanceSaveOutcome::Cancelled { bytes: bytes.len() },
+                );
+            }
+            Ok(serde_json::json!({"success": false, "cancelled": true}))
+        }
     }
 }
 

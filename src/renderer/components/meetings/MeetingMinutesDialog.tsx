@@ -11,7 +11,7 @@
  * "Run Atlas Analysis" button runs MeetingIntelligence extraction inline.
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   FileText, Plus, Trash2, Printer, Loader2, Sparkles, CheckCircle2,
   Users, List, ChevronDown, ChevronRight, Globe, RotateCcw, Brain,
@@ -33,6 +33,14 @@ import { getCloudService } from '../../lib/cloudProviderFactory';
 import { MODELS } from '../../lib/models';
 import { ollamaService } from '../../lib/ollamaService';
 import { detectLanguage } from '../../lib/catchup/languageDetector';
+import {
+  parseJsonObject,
+  describeExtractionFailure,
+  detectTruncation,
+  analyzeMeetingMinutes,
+  type ExtractionFailureCode,
+  type MeetingEventContext,
+} from '../../lib/meetingMinutesAnalysis';
 import { buildMeetingMinutesHtml } from './MeetingMinutesPrint';
 import {
   newEmptyMeeting, getMeetingLabels, recordToMeeting, meetingNoteTitle, meetingNoteSummary, coerceMeeting,
@@ -41,7 +49,18 @@ import {
 
 // ── AI helpers ─────────────────────────────────────────────────────────────────
 
-async function callAiForMeeting(prompt: string): Promise<string> {
+/** The extraction budget for one analysis. Deliberately NOT raised blindly: a
+ *  reply that outruns it is reported as truncated and the input is kept, rather
+ *  than silently dumping a bigger budget at every long meeting. */
+const MEETING_EXTRACTION_MAX_TOKENS = 8192;
+
+interface MeetingAiReply {
+  text: string;
+  /** The reply was cut off at the output budget — never usable as a draft. */
+  truncated: boolean;
+}
+
+async function callAiForMeeting(prompt: string): Promise<MeetingAiReply> {
   const useCloud = cloudEnabled();
   const system = 'You are a JSON-only extraction AI. Return only valid JSON, nothing else.';
   // 120s timeout — dense multi-page meeting minutes with full item content can take time
@@ -54,10 +73,20 @@ async function callAiForMeeting(prompt: string): Promise<string> {
     } else {
       const res = await Promise.race([
         // 8192 tokens: needed for large meetings (17+ items with full bullet content each)
-        svc.chat(prompt, system, { temperature: 0.1, maxTokens: 8192 }),
+        svc.chat(prompt, system, { temperature: 0.1, maxTokens: MEETING_EXTRACTION_MAX_TOKENS }),
         timeout,
       ]);
-      return (res as any).response || '';
+      const r = res as any;
+      const text = r?.response || '';
+      return {
+        text,
+        truncated: detectTruncation({
+          finishReason: r?.finishReason,
+          completionTokens: r?.usage?.completion_tokens,
+          maxTokens: MEETING_EXTRACTION_MAX_TOKENS,
+          raw: text,
+        }),
+      };
     }
   }
 
@@ -66,54 +95,9 @@ async function callAiForMeeting(prompt: string): Promise<string> {
     ollamaService.executeChatRequest(prompt, system, undefined, MODELS.foreground),
     timeout,
   ]);
-  return response.content || '';
-}
-
-function parseAiJson(raw: string): any {
-  let s = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  s = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/i, '').trim();
-  const start = s.indexOf('{'), end = s.lastIndexOf('}');
-  if (start < 0 || end <= start) return {};
-  try { return JSON.parse(s.slice(start, end + 1)); } catch { return {}; }
-}
-
-function buildExtractionPrompt(text: string, detectedLang: MeetingLanguage): string {
-  const langRule = detectedLang === 'is'
-    ? `\nLANGUAGE RULE (ABSOLUTE): The meeting text is written in Icelandic. Every string field in the JSON output MUST be written in Icelandic exactly as found in the source text. Do NOT translate to English.`
-    : '';
-  return `Extract all structured data from the following meeting minutes text into this JSON schema.
-Preserve all original language text exactly as written.
-Return ONLY valid JSON, no explanations.${langRule}
-
-CRITICAL RULE FOR "items":
-- "topic" = the section heading only (e.g. "Raflagnir - RAF" or "Ákvarðanir verkkaupa")
-- "content" = ALL bullet points, decisions, observations and detail text under that section, concatenated as a single string with newlines between bullets. Do NOT truncate. Include every bullet point verbatim.
-- "actionBy" = the primary responsible party if clearly stated for an action (leave empty if multiple or unclear)
-- "dateRequired" = the deadline if explicitly stated (leave empty otherwise)
-
-JSON schema:
-{
-  "projectNo": "string",
-  "projectName": "string",
-  "meetingTitle": "string — e.g. COORDINATION MEETING",
-  "meetingNo": "string — e.g. 003",
-  "date": "YYYY-MM-DD",
-  "package": "string",
-  "nr": "string",
-  "location": "string",
-  "timeStart": "HH:MM",
-  "timeEnd": "HH:MM",
-  "attendees": [{"name":"","company":"","email":"","phone":"","present":true}],
-  "copiesTo": "string",
-  "items": [{"itemNo":"","topic":"","content":"ALL bullet points and detail for this section","actionBy":"","dateRequired":""}],
-  "attachments": "string",
-  "meetingEnded": "string",
-  "nextMeeting": "string",
-  "minutedBy": "string"
-}
-
-MEETING TEXT:
-${text}`;
+  const text = (response as any)?.content || '';
+  // The local backend exposes no finish reason, so the structural fallback decides.
+  return { text, truncated: detectTruncation({ raw: text }) };
 }
 
 function buildAtlasAnalysisPrompt(data: MeetingMinutesData): string {
@@ -155,7 +139,13 @@ interface Props {
   editingNoteId?: string;
   initialData?: MeetingMinutesData;
   /** Pre-fill from a calendar event — always shows choose screen with title/date pre-populated */
-  prefillEvent?: { title?: string; date?: string };
+  prefillEvent?: { title?: string; date?: string; meetingNo?: string };
+  /**
+   * The calendar event these minutes belong to. Persisted into the record's
+   * `data.sourceEventId` so the meeting↔minutes association is EXACT rather
+   * than a same-date guess. Omitted when the minutes are not tied to an event.
+   */
+  sourceEventId?: string;
 }
 
 type InputStep = 'choose' | 'paste' | 'loading-prev' | 'form';
@@ -168,13 +158,21 @@ interface AtlasAnalysis {
   questionsForNext: string[];
 }
 
-export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectName, projectNr, onSaved, onDeleted, editingNoteId, initialData, prefillEvent }: Props) {
+export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectName, projectNr, onSaved, onDeleted, editingNoteId, initialData, prefillEvent, sourceEventId }: Props) {
   const toast = useToast();
   const [step, setStep] = useState<InputStep>('choose');
   const [lang, setLang] = useState<MeetingLanguage>('en');
   const [pasteText, setPasteText] = useState('');
   const [data, setData] = useState<MeetingMinutesData>(newEmptyMeeting('en'));
   const [analyzing, setAnalyzing] = useState(false);
+  // Non-null when the last Paste analysis failed — drives an inline retry notice
+  // instead of a silently empty form.
+  const [analysisError, setAnalysisError] = useState<ExtractionFailureCode | null>(null);
+  // Which part of a bounded multi-part analysis is running (null for a single pass).
+  const [analysisProgress, setAnalysisProgress] = useState<{ done: number; total: number } | null>(null);
+  // Bumped to abandon an in-flight analysis: its result is discarded and never
+  // becomes a draft or a write. Incremented on cancel, close and unmount.
+  const analysisRunRef = useRef(0);
   const [saving, setSaving] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -195,6 +193,23 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
 
   const L = getMeetingLabels(lang);
 
+  /**
+   * The selected Calendar meeting's authoritative identity. When the dialog was
+   * opened from a meeting these fields win over anything the paste analysis
+   * extracted — the meeting identity is the user's choice, not the model's.
+   */
+  const eventContext = useMemo<MeetingEventContext>(() => ({
+    title: prefillEvent?.title,
+    date: prefillEvent?.date,
+    // Only an AUTHORITATIVE meeting number (supplied by the caller from the
+    // meeting's own record) is forced. The Calendar event carries none today, so
+    // a pasted number is always flagged for review rather than trusted.
+    meetingNo: prefillEvent?.meetingNo,
+    projectName: projectName || undefined,
+    projectNo: projectNr || undefined,
+    sourceEventId: sourceEventId || undefined,
+  }), [prefillEvent?.title, prefillEvent?.date, prefillEvent?.meetingNo, projectName, projectNr, sourceEventId]);
+
   // Reset / pre-populate on open — only runs once per open, not on every prop change
   useEffect(() => {
     if (open && !initializedRef.current) {
@@ -208,10 +223,12 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
         const d = newEmptyMeeting('en');
         d.projectNo = projectNr || '';
         d.projectName = projectName;
+        if (sourceEventId) d.sourceEventId = sourceEventId;
         // Pre-fill from calendar event if provided
         if (prefillEvent) {
           if (prefillEvent.title) d.meetingTitle = prefillEvent.title;
           if (prefillEvent.date) d.date = prefillEvent.date;
+          if (prefillEvent.meetingNo) { d.meetingNo = prefillEvent.meetingNo; d.meetingNoUnverified = false; }
         }
         setData(d);
         setLang('en');
@@ -224,11 +241,15 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
       setCreatedTasks(new Set());
       setCreatedItemTasks(new Set());
       setNoPrev(false);
+      setAnalysisError(null);
+      setAnalysisProgress(null);
     } else if (!open) {
       // Reset the guard so the next open gets a fresh init
       initializedRef.current = false;
+      // Abandon any in-flight analysis so a late reply cannot become a draft.
+      analysisRunRef.current += 1;
     }
-  }, [open, editingNoteId, initialData, projectName, projectNr, prefillEvent]);
+  }, [open, editingNoteId, initialData, projectName, projectNr, prefillEvent, sourceEventId]);
 
   // Sync language into data
   const switchLang = (l: MeetingLanguage) => {
@@ -299,6 +320,9 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
       newData.meetingTitle = prev.meetingTitle;
       const prevNo = parseInt(prev.meetingNo ?? '', 10);
       newData.meetingNo = !isNaN(prevNo) ? String(prevNo + 1) : '';
+      // The +1 is a DERIVED suggestion, not an authoritative number: flag it so
+      // the user confirms it rather than trusting an invented sequence.
+      newData.meetingNoUnverified = !isNaN(prevNo);
       newData.package = prev.package;
       const prevNr = parseInt(prev.nr || '1', 10);
       newData.nr = String((!isNaN(prevNr) ? prevNr : 1) + 1).padStart(2, '0');
@@ -313,6 +337,7 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
       // Apply calendar prefill overrides: date and optionally title
       if (prefillEvent?.date) newData.date = prefillEvent.date;
       if (prefillEvent?.title) newData.meetingTitle = prefillEvent.title;
+      if (sourceEventId) newData.sourceEventId = sourceEventId;
 
       setData(newData);
       setLang(newData.language);
@@ -329,37 +354,63 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
   // ── AI paste & extract ─────────────────────────────────────────────────────
   const handleAnalyze = async () => {
     if (!pasteText.trim()) { toast.error('Paste text first'); return; }
+    // Each run gets an identity; a later run (or a cancel/close) invalidates it.
+    const run = analysisRunRef.current + 1;
+    analysisRunRef.current = run;
     setAnalyzing(true);
+    setAnalysisError(null);
+    setAnalysisProgress(null);
     try {
       // Auto-detect language from pasted text and switch UI accordingly
       const detectedName = detectLanguage(pasteText);
       const detectedLang: MeetingLanguage = detectedName === 'Icelandic' ? 'is' : 'en';
-      switchLang(detectedLang);
 
-      const raw = await callAiForMeeting(buildExtractionPrompt(pasteText, detectedLang));
-      const extracted = parseAiJson(raw);
-      // Guard: if extraction returned nothing meaningful (token truncation or empty response),
-      // warn the user instead of silently opening a blank form
-      if (!raw.trim()) {
-        throw new Error(detectedLang === 'is'
-          ? 'AI skilaði tómu svari — prófaðu aftur eða stytta textann'
-          : 'AI returned empty response — try again or shorten the text');
+      // The ONE orchestration module decides single-pass vs bounded multi-part,
+      // validates every part and consolidates deterministically. A truncated,
+      // malformed or partial result is REPORTED (visible retry) — never turned
+      // into an empty or partial draft.
+      const result = await analyzeMeetingMinutes(pasteText, {
+        callModel: callAiForMeeting,
+        ctx: eventContext,
+        language: detectedLang,
+        onProgress: (p) => { if (analysisRunRef.current === run) setAnalysisProgress(p); },
+        isCancelled: () => analysisRunRef.current !== run,
+      });
+
+      // Cancelled or superseded mid-flight: discard silently, write nothing.
+      if (analysisRunRef.current !== run) return;
+
+      if (!result.ok) {
+        switchLang(detectedLang);
+        if (result.code === 'cancelled') return;
+        setAnalysisError(result.code);
+        toast.error(
+          detectedLang === 'is' ? 'Greining tókst ekki' : 'Analysis failed',
+          describeExtractionFailure(result.code, detectedLang, result.segment),
+        );
+        // Stay on the paste step — the text is preserved so the user can retry.
+        return;
       }
-      const filled = coerceMeeting({ ...extracted, subtype: 'meeting_minutes', language: detectedLang, projectName: extracted.projectName || projectName });
-      // Mark all extracted items as new
-      filled.items = filled.items.map(i => ({ ...i, isNew: true }));
-      // Apply calendar prefill overrides (date wins over what AI extracted)
-      if (prefillEvent?.date) filled.date = prefillEvent.date;
-      if (prefillEvent?.title && !filled.meetingTitle) filled.meetingTitle = prefillEvent.title;
-      setData(filled);
+      switchLang(detectedLang);
+      // `result.data` already carries the selected meeting's identity (date,
+      // title, project, occurrence key) forced over the extracted content.
+      setData(result.data);
       setStep('form');
     } catch (e: any) {
+      if (analysisRunRef.current !== run) return;
       const msg = e?.message || String(e) || 'Unknown error';
       toast.error('Analysis failed', msg);
       console.error('[MeetingMinutes] Analysis error:', e);
     } finally {
-      setAnalyzing(false);
+      if (analysisRunRef.current === run) setAnalyzing(false);
     }
+  };
+
+  // Cancel an in-flight analysis: invalidates the run so its reply is discarded.
+  const cancelAnalysis = () => {
+    analysisRunRef.current += 1;
+    setAnalyzing(false);
+    setAnalysisProgress(null);
   };
 
   // ── Atlas analysis (meeting intelligence inline) ───────────────────────────
@@ -367,7 +418,7 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
     setRunningAtlas(true);
     try {
       const raw = await callAiForMeeting(buildAtlasAnalysisPrompt(data));
-      const result = parseAiJson(raw);
+      const result = parseJsonObject(raw.text);
       setAtlasAnalysis({
         currentSituation: result.currentSituation || '',
         decisions: result.decisions || [],
@@ -590,13 +641,48 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
                 className="text-sm font-mono resize-none"
               />
             </div>
+            {analysisError && (
+              <div className="rounded border border-destructive/40 bg-destructive/5 p-2.5 text-xs">
+                <p className="font-medium text-destructive">
+                  {lang === 'is' ? 'Greining tókst ekki' : 'Analysis failed'}
+                </p>
+                <p className="text-muted-foreground mt-0.5">
+                  {describeExtractionFailure(analysisError, lang)}
+                </p>
+              </div>
+            )}
+            {analyzing && analysisProgress && analysisProgress.total > 1 && (
+              <div className="rounded border border-primary/30 bg-primary/5 p-2.5 text-xs space-y-1.5">
+                <p className="font-medium flex items-center gap-1.5">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  {L.analyzingParts.replace('{{done}}', String(analysisProgress.done)).replace('{{total}}', String(analysisProgress.total))}
+                </p>
+                <div className="h-1.5 w-full rounded bg-muted overflow-hidden">
+                  <div
+                    className="h-full bg-primary transition-all"
+                    style={{ width: `${Math.round((analysisProgress.done / analysisProgress.total) * 100)}%` }}
+                  />
+                </div>
+                <p className="text-muted-foreground">{L.multipartNote.replace('{{total}}', String(analysisProgress.total))}</p>
+              </div>
+            )}
             <div className="flex gap-2">
               <Button onClick={handleAnalyze} disabled={analyzing || !pasteText.trim()} className="gap-1.5">
                 {analyzing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                {analyzing ? L.analyzingBtn : L.analyzeBtn}
+                {analyzing
+                  ? (analysisProgress && analysisProgress.total > 1
+                      ? L.analyzingParts.replace('{{done}}', String(analysisProgress.done)).replace('{{total}}', String(analysisProgress.total))
+                      : L.analyzingBtn)
+                  : L.analyzeBtn}
               </Button>
-              <Button variant="outline" onClick={() => setStep('form')} disabled={analyzing}>{L.fillManualBtn}</Button>
-              <Button variant="ghost" onClick={() => setStep('choose')} disabled={analyzing}>{L.backBtn}</Button>
+              {analyzing ? (
+                <Button variant="outline" onClick={cancelAnalysis}>{L.cancelAnalysisBtn}</Button>
+              ) : (
+                <>
+                  <Button variant="outline" onClick={() => setStep('form')}>{L.fillManualBtn}</Button>
+                  <Button variant="ghost" onClick={() => setStep('choose')}>{L.backBtn}</Button>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -633,7 +719,19 @@ export function MeetingMinutesDialog({ open, onOpenChange, projectId, projectNam
                     </div>
                     <div className="grid gap-1.5">
                       <Label>{L.meetingNo}</Label>
-                      <Input value={data.meetingNo} onChange={e => setField('meetingNo', e.target.value)} placeholder="003" />
+                      <Input
+                        value={data.meetingNo}
+                        onChange={e => setData(prev => ({ ...prev, meetingNo: e.target.value, meetingNoUnverified: false }))}
+                        placeholder="003"
+                      />
+                      {data.meetingNoUnverified && (
+                        <p className="text-[10px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
+                          <AlertTriangle className="h-3 w-3 shrink-0" />
+                          {lang === 'is'
+                            ? 'Óstaðfest — fundarnúmer lesið úr textanum. Athugaðu það.'
+                            : 'Unverified — number read from the text. Please check it.'}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="grid grid-cols-4 gap-3">

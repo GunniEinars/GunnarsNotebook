@@ -21,6 +21,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { MONTHS_IS_SHORT } from '../lib/dateFormat';
 
 const PROJECT = '0f9e8d7c-6b5a-4948-8736-251403f2e1d0';
 const DAY = 86_400_000;
@@ -398,14 +399,24 @@ describe('honesty', () => {
   });
 
   it('renders dates and times without asking Intl for a locale', async () => {
+    // A FIXED calendar date made this test a time bomb: "upcoming events" is
+    // relative to now, so once 15 October 2026 passed the row was filtered out
+    // and the time assertion failed for a reason that had nothing to do with
+    // formatting. Keep the row genuinely upcoming and keep the 24-hour time.
+    const upcoming = new Date();
+    upcoming.setDate(upcoming.getDate() + 3);
+    upcoming.setHours(14, 30, 0, 0);
     rows['event:list'] = [{
       id: 'e1', title: 'Verkfundur', projectId: PROJECT,
-      startDate: new Date(2026, 9, 15, 14, 30).getTime(),
+      startDate: upcoming.getTime(),
     }];
     const html = await generate();
-    // 24-hour, Icelandic month — never `2:30 PM` / `Oct` off the machine locale.
+    // 24-hour, Icelandic date parts — never `2:30 PM` / a machine-locale month.
     expect(html).toContain('14:30');
-    expect(html).toContain('okt');
+    expect(html).toContain(`<div class="event-day">${upcoming.getDate()}</div>`);
+    expect(html).toContain(
+      `<div class="event-month">${MONTHS_IS_SHORT[upcoming.getMonth()]}</div>`,
+    );
     expect(html).not.toContain('PM');
   });
 });

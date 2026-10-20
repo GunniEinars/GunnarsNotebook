@@ -108,6 +108,7 @@ import {
   type TurnContext,
   type TurnEntityKind,
   resolveChatMutationAuthority,
+  resolveDocumentTurnAuthority,
   findExplicitWriteCandidates,
 } from './atlasRuntime';
 // Stage 3 — structured working continuity. The durable, conversation-scoped
@@ -1877,6 +1878,7 @@ export class AgentController {
           intent: turnIntent,
           available: getChatTools(),
           mutationPolicy: turnMutationPolicy,
+          documentTurn: documentCapabilityTurn,
         }).tools
       : [];
     const cloudNativeTools: ToolSchema[] = pureDocumentTurn
@@ -1903,6 +1905,9 @@ export class AgentController {
       mutationPolicy: turnMutationPolicy,
       nativeTools: nativeToolsEnabled,
       capability: renderCapabilityForPrompt(capability, useCloud ? 'cloud' : 'local', nativeToolsEnabled) || undefined,
+      // 3.79.23 P3 — keep the artifact tools in the turn's subset even when the
+      // request's incidental noun names another register (see `SelectionOptions`).
+      documentTurn: documentCapabilityTurn,
       // The conversation's own id: working memory is SCOPED to it, so one
       // project's transient context can never leak into another conversation.
       conversationId: convId,
@@ -2179,6 +2184,11 @@ export class AgentController {
     // into the executor as `turnArtifactId`: a fabricated model-supplied id must
     // not redirect the edit away from the document the app already settled.
     let resolvedTurnArtifactId: string | undefined;
+    // P0-A — the document the application resolved for THIS turn, with its own
+    // project, captured so the chat mutation authority can bind an edit/publish
+    // grant to exactly that document (never a model-supplied id). Set only where
+    // the resolution actually ran and the document's project matched the turn.
+    let resolvedArtifactTarget: { artifactId: string; projectId: string; title: string } | undefined;
     const editsOpenDocument =
       useCloud &&
       !!surfaceArtifactId &&
@@ -2199,6 +2209,9 @@ export class AgentController {
         const turnProject =
           namedProject.kind === 'trusted' ? namedProject.projectId : namedProject.kind === 'none' ? projectId : undefined;
         if (open && turnProject && open.summary.projectId === turnProject) {
+          if (publishesOpenDocument) {
+            resolvedArtifactTarget = { artifactId: open.summary.id, projectId: open.summary.projectId, title: open.summary.title };
+          }
           preflightAppend +=
             '\n\n# The document open on screen\n' +
             `"${open.summary.title}" (id: ${open.summary.id}, revision ${open.summary.currentRevisionNumber}). ` +
@@ -2220,6 +2233,11 @@ export class AgentController {
           const rendered = renderBlocksForModel(open.document.blocks as ArtifactBlock[]);
           const cap = OPEN_DOCUMENT_CHARS;
           resolvedTurnArtifactId = open.detail.summary.id;
+          resolvedArtifactTarget = {
+            artifactId: open.detail.summary.id,
+            projectId: open.detail.summary.projectId,
+            title: open.detail.summary.title,
+          };
           preflightAppend +=
             '\n\n# The document open on screen\n' +
             `"${open.detail.summary.title}" (id: ${open.detail.summary.id}, revision ${open.detail.summary.currentRevisionNumber}). ` +
@@ -2254,7 +2272,18 @@ export class AgentController {
     // app CAN be certain of a title the user typed out — `artifactsNamedInMessage`
     // is the same deterministic containment the register preflight uses — so a
     // title match is tried first, and the type match is the fallback.
-    if (useCloud && !surfaceArtifactId && capability.target === 'edit_artifact') {
+    // 3.79.23 P0-A — the same certainty is what a NAME-ADDRESSED PUBLISH needs.
+    // "Gefðu út Frosin áætlun" names the document by its title with nothing open
+    // on screen, so no target was resolved and `publish_artifact` had no grant:
+    // the call was refused at the mutation gate BEFORE the lifecycle could judge
+    // it. Resolving the named document here gives the publish the same
+    // app-owned id + title the edit already gets.
+    if (
+      useCloud &&
+      !surfaceArtifactId &&
+      (capability.target === 'edit_artifact' || capability.target === 'publish_artifact')
+    ) {
+      const publishing = capability.target === 'publish_artifact';
       try {
         // 3.79.7 — the global chat has no project in scope, so requiring one here
         // meant a document named by its FULL title was never resolved and the
@@ -2276,17 +2305,33 @@ export class AgentController {
           // Scoped: the document must belong to the turn's project. Unscoped:
           // the document's own project becomes the scope for this write.
           if (open && (!scopedProjectId || open.detail.summary.projectId === scopedProjectId)) {
-            const rendered = renderBlocksForModel(open.document.blocks as ArtifactBlock[]);
-            const cap = OPEN_DOCUMENT_CHARS;
             resolvedTurnArtifactId = open.detail.summary.id;
-            preflightAppend +=
-              '\n\n# The document the request names\n' +
-              `"${open.detail.summary.title}" (id: ${open.detail.summary.id}, revision ${open.detail.summary.currentRevisionNumber}). ` +
-              'Edit it with edit_artifact (id above). Every block below is preceded by its [block id]: name those ids in the ' +
-              'operations, change only what the request asks, and keep every other block as it is.\n\n' +
-              (rendered.length > cap
-                ? rendered.slice(0, cap) + '\n… (the document continues — read_artifact returns the rest)'
-                : rendered);
+            // The resolved document's OWN title travels with the id: the chat
+            // mutation authority binds it, so a `publish_artifact` /
+            // `edit_artifact` call that names the document by title resolves to
+            // exactly this document — and a call naming another is refused.
+            resolvedArtifactTarget = {
+              artifactId: open.detail.summary.id,
+              projectId: open.detail.summary.projectId,
+              title: open.detail.summary.title,
+            };
+            if (publishing) {
+              preflightAppend +=
+                '\n\n# The document the request names\n' +
+                `"${open.detail.summary.title}" (id: ${open.detail.summary.id}, revision ${open.detail.summary.currentRevisionNumber}). ` +
+                'This is the document to publish: call publish_artifact with this id. Do not create a new document.';
+            } else {
+              const rendered = renderBlocksForModel(open.document.blocks as ArtifactBlock[]);
+              const cap = OPEN_DOCUMENT_CHARS;
+              preflightAppend +=
+                '\n\n# The document the request names\n' +
+                `"${open.detail.summary.title}" (id: ${open.detail.summary.id}, revision ${open.detail.summary.currentRevisionNumber}). ` +
+                'Edit it with edit_artifact (id above). Every block below is preceded by its [block id]: name those ids in the ' +
+                'operations, change only what the request asks, and keep every other block as it is.\n\n' +
+                (rendered.length > cap
+                  ? rendered.slice(0, cap) + '\n… (the document continues — read_artifact returns the rest)'
+                  : rendered);
+            }
             appLog('[Atlas]', 'Preflight resolved the named document before inference', {
               artifactId: open.detail.summary.id,
               via: preflight.via,
@@ -2323,6 +2368,51 @@ export class AgentController {
       capability.target === 'create_artifact'
         ? capability.artifact?.type ?? 'freeform_professional'
         : undefined;
+
+    // ── P0-A / P2 — the document-turn authority ─────────────────────────────
+    //
+    // The chat authority built above (`chatMutationAuthority`) resolves the
+    // register grants; it is created BEFORE the document is resolved, so it can
+    // carry no document grant. Here — once the app has resolved the document and
+    // the router has settled the turn's document operations — the authority the
+    // MODEL path uses is rebuilt from trusted inputs only:
+    //   • the app-resolved document target (never a model-supplied id);
+    //   • the operations the router settled (create / edit / publish);
+    //   • the registers the request's OWN instruction explicitly asked to change.
+    //
+    // On a DOCUMENT turn, a register grant survives only when `canonicalAsks`
+    // names it — so the incidental noun in "Búðu til vikuskýrslu fyrir
+    // verkefnið" / "Búðu til áhættuyfirferð" no longer authorises a project/risk
+    // create, and the settled `create_artifact` gets the artifact grant it was
+    // missing. The origin stays `chat`: the user's request authorises the change;
+    // the application only binds which document and which operation.
+    //
+    // A turn that is not a document turn keeps the original authority object.
+    // The deterministic sub-paths (direct CRUD, a confirmed proposal) also use
+    // the original authority and never reach here.
+    let modelMutationAuthority: TurnMutationAuthority = chatMutationAuthority;
+    if ((capability.documentOps?.length ?? 0) > 0) {
+      const documentGrants = resolveDocumentTurnAuthority({
+        userMessage: cleanMessage,
+        writeBasisCandidates: findExplicitWriteCandidates(cleanMessage),
+        establishedProjectContext: { projectId: authorityProjectBinding },
+        entityResolution: resolvedTargets,
+        turnIdentity: turnId,
+        documentOps: capability.documentOps!,
+        canonicalAsks: capability.canonicalAsks,
+        resolvedArtifactTarget,
+      });
+      modelMutationAuthority = createChatMutationAuthority({
+        turnId,
+        projectBinding: authorityProjectBinding,
+        grants: documentGrants,
+      });
+      appLog('[Atlas]', `Resolved ${documentGrants.length} document-turn grant(s)`, {
+        target: capability.target,
+        operations: documentGrants.map((g) => g.family),
+        canonicalAsks: capability.canonicalAsks ?? [],
+      });
+    }
 
     let ragAppend = '';
     if (!hasInlineDocContext && ragService.detectRAGQuery(cleanMessage)) {
@@ -3250,7 +3340,7 @@ export class AgentController {
             projectScope: namedProject,
             mutationPolicy: turnMutationPolicy,
             writeEnvelope,
-            mutationAuthority: chatMutationAuthority,
+            mutationAuthority: modelMutationAuthority,
             namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
             namedProjectName: namedProject.kind === 'trusted' ? namedProject.projectName : undefined,
           });
@@ -3431,7 +3521,7 @@ export class AgentController {
             projectScope: namedProject,
             mutationPolicy: turnMutationPolicy,
             writeEnvelope,
-            mutationAuthority: chatMutationAuthority,
+            mutationAuthority: modelMutationAuthority,
             surfaceArtifactId,
             turnArtifactId,
             turnArtifactType,
@@ -3556,6 +3646,11 @@ export class AgentController {
           'check_calendar',
           'review_communications',
           'list_communications',
+          // A discovered record is not an answer until its content is read.
+          // Both are read-only and typed; the follow-up step is what turns
+          // "the minutes exist" into "the minutes say …".
+          'read_communication',
+          'read_meeting_minutes',
           // Reading a document is how a model finds the block ids an edit needs;
           // without a follow-up step the turn ended on the read.
           'read_artifact',
@@ -3787,7 +3882,7 @@ User's original request: "${message}"`;
                 projectScope: namedProject,
                 mutationPolicy: turnMutationPolicy,
                 writeEnvelope,
-                mutationAuthority: chatMutationAuthority,
+                mutationAuthority: modelMutationAuthority,
                 surfaceArtifactId,
                 turnArtifactId,
                 turnArtifactType,
@@ -6408,6 +6503,10 @@ User's original request: "${message}"`;
       'update_procurement_package',
       'list_emails',
       'list_communications',
+      // The full record behind a communication id. Without this gate entry the
+      // dispatch layer silently drops every call to it (`toolInvariant`'s
+      // advertised → gated → implemented rule).
+      'read_communication',
       // The read-only mailbox search. Advertised in `toolSchemas.ts` the moment
       // it existed; without this line the dispatch gate drops every call to it
       // silently, which is precisely what `toolInvariant.test.ts` exists to
@@ -6447,7 +6546,9 @@ User's original request: "${message}"`;
       'update_deliverable',
       'create_deliverable',
       'list_meeting_minutes',
+      'read_meeting_minutes',
       'create_meeting_minutes',
+      'attach_meeting_minutes',
       'update_contact',
       'create_contact',
       'send_telegram_message',
@@ -6552,6 +6653,8 @@ DO NOT respond in English or any other language under any circumstances.`;
        * ask the user which internal page to use.
        */
       capability?: string;
+      /** 3.79.23 P3 — the ROUTER settled this turn as a document turn. */
+      documentTurn?: boolean;
       /** The conversation id — the scope of the assistant's working memory. */
       conversationId?: string;
       /**
@@ -6621,6 +6724,7 @@ DO NOT respond in English or any other language under any circumstances.`;
         // one, and for the same reason: a turn that did not ask for a change
         // must not be offered a project-scoped write to reach for.
         mutationPolicy: opts.mutationPolicy,
+        documentTurn: opts.documentTurn === true,
       });
       if (!selection.full) {
         toolSubset = new Set(selection.tools.map((t) => t.function.name));

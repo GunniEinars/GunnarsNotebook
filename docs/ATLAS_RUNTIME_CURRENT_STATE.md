@@ -11,6 +11,39 @@
 
 ---
 
+## 0a. v3.79.27 candidate — QA remediation (2026-10-20)
+
+> **Built, NOT installed.** This block supersedes the release identity below for
+> this candidate only. The certified v3.79.20 record is preserved unchanged.
+
+| Item | Value |
+|---|---|
+| Candidate | **v3.79.27 — QA remediation** |
+| Runtime change | Atlas read tools only; no schema change, no migration |
+| Task reads | `list_tasks` resolves the project strictly or refuses; status/priority filtered in-app; explicit `Total`/`OPEN` counts; backend failure is an error |
+| Minutes reads | `read_meeting_minutes` + `read_communication`; typed discovery ids; wrong-type id redirected; latest by MEETING date |
+| Repeat protection | `atlasRuntime/readRetryGuard.ts` — identical FAILED read suppressed within one turn; writes exempt |
+| UI | Coordination source encoding repaired; RFI op-log call uses `sessionId`; Settings abort classified benign |
+| Gates | tsc 0 · 7,039 unit passed / 22 skipped · native QA 20/20 · native smoke passed |
+| Binary | `gunnars-notebook.exe` 27,409,952 bytes · SHA-256 `284423DE970331CA1D5351FC3257CA3547E15959D803B7D6B53BCBB035545C28` |
+| Installer | `Gunnars Notebook_3.79.27_x64-setup.exe` 9,343,781 bytes · SHA-256 `8EB55296E7638D26E0B198E7CDB7699357810F24F42C4998CF5557DA9B7CD823` |
+| Installed app | **Unchanged; installer NOT run** |
+
+**Why the P1s mattered.** Global chat answered “zero open tasks” for a project
+with 26, because a refused project-name resolution was passed through as a
+`projectId` and the empty SQL result was narrated as fact. Notebook chat found
+meeting minutes and then passed their id to `read_artifact`, repeating the same
+failed lookup three times because no tool could read minutes content and the
+error named no alternative. Both are now application-enforced result contracts,
+not prompt requests. Full evidence: [`BUILD_STATUS.md`](BUILD_STATUS.md) →
+v3.79.27 and [`APP_STATUS.md`](APP_STATUS.md) → v3.79.27.
+
+**Remaining limits.** No live Gemini turn was made for this candidate (no paid
+provider call); deterministic executor tests and native IPC/UI acceptance are
+the evidence. Meeting minutes 004 is missing user data, not a read-path defect.
+
+---
+
 ## 0. Release identity
 
 | Item | Value |

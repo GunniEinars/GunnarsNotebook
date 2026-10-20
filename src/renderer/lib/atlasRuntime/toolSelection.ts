@@ -33,7 +33,7 @@
 import { toolGroupKey } from '../toolCatalog';
 import { isWriteOperationName } from '../writePredicate';
 import type { ToolSchema } from '../toolSchemas';
-import { CLAIMED_GROUP_KEYS as CLAIMED, groupKeysFor, type TurnIntent, type WriteKind } from './intent';
+import { CLAIMED_GROUP_KEYS as CLAIMED, groupKeysFor, type RegisterId, type TurnIntent, type WriteKind } from './intent';
 import { isProjectScopedTool, type TurnMutationPolicy } from './turnPolicy';
 
 /**
@@ -144,6 +144,19 @@ export interface SelectionOptions {
    * to derive a policy from and must not be narrowed by one.
    */
   mutationPolicy?: TurnMutationPolicy;
+  /**
+   * 3.79.23 P3 — the ROUTER settled this turn as a document/work-product turn
+   * (`create_artifact` / `edit_artifact` / `publish_artifact` /
+   * `review_source_material`). A document turn is NOT a canonical
+   * single-register write: the artifact tools must survive selection even when
+   * the request's incidental noun names another register ("Búðu til
+   * áhættuyfirferð" names the risk register; "Búðu til skjal" names the
+   * notebook), and the single-register MUTATION constraint must not strip the
+   * document engine from a turn whose whole purpose is the document. The
+   * executor's authority remains the gate — this only keeps the correct tool
+   * offered.
+   */
+  documentTurn?: boolean;
 }
 
 /**
@@ -211,10 +224,16 @@ export function applyWriteKindConstraint(
  */
 export function applySingleRegisterMutationConstraint(
   tools: ToolSchema[],
-  intent: TurnIntent
+  intent: TurnIntent,
+  documentTurn = false
 ): { tools: ToolSchema[]; removed: string[] } {
   if (!intent || intent.verb !== 'write') return { tools, removed: [] };
   if (!intent.registers || intent.registers.size !== 1) return { tools, removed: [] };
+  // 3.79.23 P3 — a document turn's write is the document, not the register the
+  // request happened to name ("Búðu til áhættuyfirferð" is not a risk write).
+  // The mutation authority refuses any canonical write this turn did not ask
+  // for; this must not pre-emptively strip the artifact tools the turn needs.
+  if (documentTurn) return { tools, removed: [] };
 
   const wanted = groupKeysFor(intent.registers);
   const floor = new Set(FLOOR_TOOLS);
@@ -304,7 +323,11 @@ export function selectTools(opts: SelectionOptions): ToolSelection {
   // full-catalogue fallbacks above cannot quietly re-offer a tool this turn
   // must not use.
   const writeKind = applyWriteKindConstraint(chosen.tools, opts.intent.writeKind);
-  const singleRegister = applySingleRegisterMutationConstraint(writeKind.tools, opts.intent);
+  const singleRegister = applySingleRegisterMutationConstraint(
+    writeKind.tools,
+    opts.intent,
+    opts.documentTurn === true
+  );
   const projectWrite = applyProjectWriteConstraint(singleRegister.tools, opts.mutationPolicy);
   const noWrite = applyNoWriteConstraint(projectWrite.tools, opts.intent);
   const removed =
@@ -367,6 +390,11 @@ function selectByRegister(opts: SelectionOptions): ToolSelection {
   }
 
   const wantedGroups = groupKeysFor(intent.registers);
+  // 3.79.23 P3 — a document turn keeps the artifact tools whatever register its
+  // request's own noun names (see `documentTurn` in `SelectionOptions`).
+  if (opts.documentTurn === true) {
+    for (const key of groupKeysFor(['artifact'] as Iterable<RegisterId>)) wantedGroups.add(key);
+  }
   const floor = new Set(FLOOR_TOOLS);
 
   const keep = available.filter((t) => {

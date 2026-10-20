@@ -2,6 +2,14 @@
 
 AI-Powered Project Management System with NotebookLM capabilities.
 
+> **Current candidate: v3.79.27 (QA remediation), built NOT installed.**
+> Repairs global Atlas task counts, Notebook Atlas meeting-minutes reads, the
+> Coordination page's Icelandic encoding, and the RFI `ai_op_log_list` session
+> argument; Settings' OpenRouter abort is classified as expected cancellation.
+> Last certified release remains v3.79.20. See
+> [`docs/APP_STATUS.md`](docs/APP_STATUS.md) and
+> [`docs/BUILD_STATUS.md`](docs/BUILD_STATUS.md) for evidence and hashes.
+
 ## Prerequisites
 
 ### Windows WebView2 Runtime (Required)

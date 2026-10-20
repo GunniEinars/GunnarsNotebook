@@ -26,6 +26,7 @@ import type { MeetingMinutesRecord } from '../components/meetings/meetingMinutes
 import 'react-day-picker/dist/style.css';
 import { formatDateShort } from '../lib/dateFormat';
 import { expandRecurringEvents } from '../lib/eventRecurrence';
+import { meetingMinutesMarkerDates } from '../lib/meetingMinutesService';
 
 function useIsDarkMode() {
   const [isDark, setIsDark] = useState(
@@ -40,15 +41,10 @@ function useIsDarkMode() {
   return isDark;
 }
 
-// Meeting minutes dot modifier — days with a saved Fundargerð (v21 table records)
-function getMeetingMinutesDates(records: MeetingMinutesRecord[]): Date[] {
-  const dates: Date[] = [];
-  for (const rec of records) {
-    const d = rec.meetingDate ? new Date(rec.meetingDate) : rec.createdAt ? new Date(rec.createdAt) : null;
-    if (d && !isNaN(d.getTime())) dates.push(d);
-  }
-  return dates;
-}
+// Meeting minutes dot modifier — days with a saved Fundargerð (v21 table
+// records). The marker is placed on the record's genuine MEETING day only; a
+// record whose meeting date is unknown shows no marker, and the day minutes were
+// created/saved is never used (see meetingMinutesService.meetingMinutesMarkerDates).
 
 export function Calendar() {
   const { t } = useTranslation(['calendar']);
@@ -173,7 +169,7 @@ export function Calendar() {
   // Calendar modifiers
   const isDarkMode = useIsDarkMode();
   const eventDates = filteredEvents.map(e => new Date(e.startDate));
-  const minutesDates = useMemo(() => getMeetingMinutesDates(minutesInView), [minutesInView]);
+  const minutesDates = useMemo(() => meetingMinutesMarkerDates(minutesInView), [minutesInView]);
 
   const modifiers = {
     hasEvent: eventDates,
@@ -321,6 +317,11 @@ export function Calendar() {
               <EventList
                 events={filteredEvents}
                 selectedDate={selectedDate}
+                selectedEventId={selectedEvent?.id ?? null}
+                onEventSelect={(e) => {
+                  setSelectedEvent(prev => prev?.id === e.id ? null : e);
+                  setSelectedDate(new Date(e.startDate));
+                }}
                 onEventUpdated={loadEvents}
                 onEventDeleted={(eventId) => {
                   setAllEvents(prev => prev.filter(e => e.id !== eventId));
@@ -344,6 +345,7 @@ export function Calendar() {
             setSelectedDate(new Date(e.startDate));
           }}
           onDeselect={() => setSelectedEvent(null)}
+          onEventUpdated={loadEvents}
         />
       </div>
     </main>

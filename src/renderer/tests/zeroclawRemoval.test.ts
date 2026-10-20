@@ -83,5 +83,5 @@ describe('ZeroClaw / AOG removal guard', () => {
       }
     }
     expect(hits, hits.join('\n')).toEqual([]);
-  });
+  }, 60_000);
 });

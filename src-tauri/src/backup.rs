@@ -251,11 +251,13 @@ pub fn collect(conn: &Connection) -> Result<Value, String> {
 
 // ── Files on disk ────────────────────────────────────────────────────────────
 //
-// Two folders under the app data directory hold real user content that no
+// Four folders under the app data directory hold real user content that no
 // amount of SQL will recover:
 //
-//   photos/<projectId>/   site photographs
-//   library/<kbId>/       uploaded and generated documents
+//   photos/<projectId>/            site photographs
+//   library/<kbId>/                uploaded and generated documents
+//   source_assets/<assetId>/       canonical bytes of uploaded Notebook sources
+//   task_attachments/<taskId>/     files attached to a task OR a meeting
 //
 // They are deliberately NOT embedded in the JSON. Base64 inside a single file
 // means the whole backup has to be held in memory to read or write it, and
@@ -273,7 +275,17 @@ pub fn collect(conn: &Connection) -> Result<Value, String> {
 /// `source_assets` joined in 3.79.0: the canonical bytes of uploaded Notebook
 /// image sources are real user content that no amount of SQL recovers, exactly
 /// like photos and generated documents.
-pub const BACKUP_FILE_DIRS: &[&str] = &["photos", "library", "source_assets"];
+///
+/// `task_attachments` joined in 3.79.24: the meeting-minutes service
+/// (`meetingMinutesService.storeMeetingFile`) copies a meeting's PDF minutes
+/// into `<app-data>/task_attachments/meeting_<recordId>/` through the SAME
+/// `task:storeAttachments` command the task dialogs use, and records the
+/// resulting absolute path in `meeting_minutes.data.files[].storedPath`. Without
+/// this entry the whole of a project's signed minutes — and every file attached
+/// to a task — was referenced by the database but absent from the backup, so a
+/// "full backup" restored records that pointed at bytes a fresh install no
+/// longer held. A file the user attached IS their data; it travels like a photo.
+pub const BACKUP_FILE_DIRS: &[&str] = &["photos", "library", "source_assets", "task_attachments"];
 
 #[derive(Debug, Default)]
 pub struct FileCopySummary {
@@ -299,9 +311,26 @@ fn copy_tree(from: &std::path::Path, to: &std::path::Path, sum: &mut FileCopySum
         }
     };
     for entry in entries.flatten() {
+        // A FILE TYPE read with no symlink follow. A backup's companion folder
+        // is chosen by the user and its contents are DATA, so a crafted symlink
+        // (`task_attachments/x -> C:\Windows\…`) must never cause the app to
+        // read an arbitrary file out of the machine and copy it into the app
+        // data directory on restore. The destination is always `to.join(name)`
+        // with a single `file_name` component, so no crafted name can escape
+        // the approved directory either; skipping symlinks closes the other half.
+        let file_type = match entry.file_type() {
+            Ok(t) => t,
+            Err(e) => {
+                sum.errors.push(format!("{}: {}", entry.path().display(), e));
+                continue;
+            }
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
         let src = entry.path();
         let dst = to.join(entry.file_name());
-        if src.is_dir() {
+        if file_type.is_dir() {
             copy_tree(&src, &dst, sum);
         } else {
             match std::fs::copy(&src, &dst) {
@@ -1275,6 +1304,184 @@ mod tests {
         assert_eq!(
             std::fs::read(restored_to.join("source_assets").join("asset-1").join(format!("{}.png", sha))).unwrap(),
             b"\x89PNG\r\n\x1a\nfake-bytes"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 3.79.24 — the meeting-minutes service copies a meeting's PDF minutes into
+    /// `task_attachments/meeting_<recordId>/` through the SAME `task:storeAttachments`
+    /// command the task dialogs use, and records the absolute path in
+    /// `meeting_minutes.data.files[].storedPath`. Before `task_attachments` was in
+    /// `BACKUP_FILE_DIRS`, a "full backup" carried the records and none of the
+    /// bytes — a restore produced rows pointing at files a fresh install no
+    /// longer held. This is the round trip: the meeting's attachment folder must
+    /// travel beside the JSON and come home, tree intact.
+    #[test]
+    fn meeting_minute_attachments_travel_with_the_backup() {
+        let root = std::env::temp_dir().join(format!("gn_attach_{}", std::process::id()));
+        let app_data = root.join("appdata");
+        let restored_to = root.join("appdata_restored");
+        let backup_json = root.join("gunnars-backup-attach.json");
+        let _ = std::fs::remove_dir_all(&root);
+
+        // The exact shape `storeMeetingFile` produces: a meeting-scoped folder
+        // under task_attachments, holding the signed PDF.
+        let meeting_dir = app_data.join("task_attachments").join("meeting_mm-1");
+        std::fs::create_dir_all(&meeting_dir).unwrap();
+        std::fs::write(meeting_dir.join("fundargerð.pdf"), b"%PDF-1.7 signed minutes").unwrap();
+        // A task attachment in a sibling folder must ride along too.
+        let task_dir = app_data.join("task_attachments").join("task-42");
+        std::fs::create_dir_all(&task_dir).unwrap();
+        std::fs::write(task_dir.join("teikning.dwg"), b"DWG-bytes").unwrap();
+
+        assert!(
+            BACKUP_FILE_DIRS.contains(&"task_attachments"),
+            "task_attachments must be carried; without it the meeting-minutes bytes are lost"
+        );
+
+        let out = export_files(&app_data, backup_json.to_str().unwrap());
+        assert_eq!(out.files, 2, "errors: {:?}", out.errors);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+
+        let back = import_files(&restored_to, backup_json.to_str().unwrap());
+        assert_eq!(back.files, 2, "errors: {:?}", back.errors);
+        assert!(back.errors.is_empty(), "{:?}", back.errors);
+
+        // Bytes AND tree — an Icelandic filename, and the meeting folder name
+        // that the record's storedPath refers to.
+        assert_eq!(
+            std::fs::read(restored_to.join("task_attachments/meeting_mm-1/fundargerð.pdf")).unwrap(),
+            b"%PDF-1.7 signed minutes"
+        );
+        assert_eq!(
+            std::fs::read(restored_to.join("task_attachments/task-42/teikning.dwg")).unwrap(),
+            b"DWG-bytes"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Requirement 6 — a restored minutes record's file reference must resolve to
+    /// the restored bytes. The reference is an absolute `storedPath` under the
+    /// app data directory; a restore onto the SAME install restores the bytes to
+    /// that same path, so `Path::new(storedPath).exists()` must hold after the
+    /// round trip. (A restore onto a different machine keeps the recorded
+    /// absolute path and is the pre-existing task-attachment limitation, recorded
+    /// in the module header, not a property this test claims.)
+    #[test]
+    fn restored_meeting_minute_reference_resolves_to_its_bytes() {
+        let root = std::env::temp_dir().join(format!("gn_attach_ref_{}", std::process::id()));
+        let app_data = root.join("appdata");
+        let backup_json = root.join("gunnars-backup-ref.json");
+        let _ = std::fs::remove_dir_all(&root);
+
+        let meeting_dir = app_data.join("task_attachments").join("meeting_mm-7");
+        std::fs::create_dir_all(&meeting_dir).unwrap();
+        let stored_path = meeting_dir.join("samþykkt.pdf");
+        std::fs::write(&stored_path, b"%PDF restored").unwrap();
+        let stored_path_str = stored_path.to_string_lossy().replace('\\', "/");
+
+        // The record the service writes: the association in SQL + the bytes on disk.
+        let conn = migrated_db();
+        conn.execute(
+            "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at) VALUES ('p1','M-hús','active',0,0)",
+            [],
+        )
+        .unwrap();
+        let data = serde_json::json!({
+            "subtype": "meeting_minutes",
+            "date": "2026-10-01",
+            "files": [{ "id": "f-1", "name": "samþykkt.pdf", "storedPath": stored_path_str, "type": "document" }]
+        });
+        conn.execute(
+            "INSERT OR IGNORE INTO meeting_minutes (id, project_id, title, summary, data, created_at, updated_at) \
+             VALUES ('mm-7','p1','Fundur','', ?1, 0, 0)",
+            [data.to_string()],
+        )
+        .unwrap();
+        let envelope = collect(&conn).unwrap();
+
+        // Export the bytes, then restore BOTH halves into a fresh database and the
+        // same root (the app's own restore target).
+        export_files(&app_data, backup_json.to_str().unwrap());
+        let dst = migrated_db();
+        dst.execute(
+            "INSERT OR IGNORE INTO projects (id, name, status, created_at, updated_at) VALUES ('p1','M-hús','active',0,0)",
+            [],
+        )
+        .unwrap();
+        restore(&dst, &envelope).unwrap();
+        import_files(&app_data, backup_json.to_str().unwrap());
+
+        let restored_data: String = dst
+            .query_row("SELECT data FROM meeting_minutes WHERE id = 'mm-7'", [], |r| r.get(0))
+            .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&restored_data).unwrap();
+        let path = parsed["files"][0]["storedPath"].as_str().expect("storedPath survives");
+        assert!(
+            std::path::Path::new(path).exists(),
+            "the restored reference must resolve to restored bytes: {}",
+            path
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Requirement 5 — an OLDER backup has no `task_attachments` companion folder.
+    /// Restoring it must succeed (that folder is simply absent — `copy_tree`
+    /// returns early), copy what IS there, and report no error.
+    #[test]
+    fn an_older_backup_without_task_attachments_still_restores() {
+        let root = std::env::temp_dir().join(format!("gn_oldbak_{}", std::process::id()));
+        let companion = root.join("old-backup-files");
+        let restored_to = root.join("appdata_restored");
+        let _ = std::fs::remove_dir_all(&root);
+
+        // A pre-3.79.24 companion: photos only, no task_attachments.
+        std::fs::create_dir_all(companion.join("photos/proj-1")).unwrap();
+        std::fs::write(companion.join("photos/proj-1/a.jpg"), b"jpeg").unwrap();
+
+        let back = import_files(&restored_to, root.join("old-backup.json").to_str().unwrap());
+        assert_eq!(back.files, 1, "errors: {:?}", back.errors);
+        assert!(back.errors.is_empty(), "a missing optional folder is not an error: {:?}", back.errors);
+        assert!(restored_to.join("photos/proj-1/a.jpg").exists());
+        // The folder simply does not exist — no empty dir is invented.
+        assert!(!restored_to.join("task_attachments").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Requirement 4 — a crafted symlink in the companion folder must never be
+    /// followed, so a restore cannot read an arbitrary file off the machine.
+    /// Skipped (not failed) where the OS refuses to create a symlink, which is
+    /// the ordinary case for a non-elevated Windows process.
+    #[test]
+    fn a_symlink_in_the_companion_folder_is_not_followed() {
+        let root = std::env::temp_dir().join(format!("gn_symlink_{}", std::process::id()));
+        let companion = root.join("evil-backup-files");
+        let restored_to = root.join("appdata_restored");
+        let outside = root.join("outside-secret.txt");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(companion.join("task_attachments")).unwrap();
+        std::fs::write(&outside, b"SECRET").unwrap();
+
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(&outside, companion.join("task_attachments/leak.txt"));
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&outside, companion.join("task_attachments/leak.txt"));
+
+        if linked.is_err() {
+            eprintln!("symlink creation unavailable here — skipping the follow check");
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+
+        let back = import_files(&restored_to, root.join("evil-backup.json").to_str().unwrap());
+        assert!(back.errors.is_empty(), "{:?}", back.errors);
+        assert!(
+            !restored_to.join("task_attachments/leak.txt").exists(),
+            "a symlink must not be copied out of the machine"
         );
 
         let _ = std::fs::remove_dir_all(&root);

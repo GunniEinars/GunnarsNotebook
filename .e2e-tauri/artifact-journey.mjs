@@ -49,9 +49,19 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
 const TAG = '[artifact-journey]';
 const MSEDGEDRIVER = join(HERE, 'driver', 'msedgedriver.exe');
-const APP_EXE = join(REPO, 'src-tauri', 'target', 'x86_64-pc-windows-gnu', 'release', 'gunnars-notebook.exe');
+const APP_EXE = process.env.GNN_APP_EXE || join(REPO, 'src-tauri', 'target', 'x86_64-pc-windows-gnu', 'release', 'gunnars-notebook.exe');
 const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH || join(os.homedir(), '.cargo', 'bin', 'tauri-driver.exe');
 const TEMP_DB = join(os.tmpdir(), `gn_e2e_artifact_journey_${process.pid}.db`);
+/**
+ * v3.79.23 triage — the disposable run root. `run-journey.ps1` redirects
+ * TEMP/TMP (and the app's GUNNARS_DATA_DIR) here, so `os.tmpdir()` IS the
+ * isolated root. Everything this harness writes — the SQLite database, the
+ * WebView2 profile, the evidence file — stays inside it. Nothing here ever
+ * resolves to the production `%APPDATA%\com.gunnar.notebook*`.
+ */
+const RUN_ROOT = dirname(TEMP_DB);
+const EVIDENCE_JSON = join(RUN_ROOT, `journey-evidence-${process.pid}.json`);
+const WEBVIEW2_PROFILE = join(RUN_ROOT, `webview2_${process.pid}`);
 const FAKE_MODEL_PORT = 18080;
 const FAKE_MODEL_BASE = `http://127.0.0.1:${FAKE_MODEL_PORT}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -67,6 +77,8 @@ const PNG_B64 =
 const failures = [];
 let assertions = 0;
 const timings = {};
+/** Passive diagnostics captured on failure — never required to make a check pass. */
+const diagnostics = {};
 function check(step, condition, message) {
   assertions += 1;
   if (condition) console.log(`${TAG}   ✓ ${step}: ${message}`);
@@ -132,7 +144,16 @@ async function startSession() {
     appExe: APP_EXE,
     tauriDriverPath: TAURI_DRIVER,
     msedgedriverPath: MSEDGEDRIVER,
-    env: { GUNNARS_DB_PATH: TEMP_DB, GNN_LLAMA_BASE_URL: FAKE_MODEL_BASE },
+    env: {
+      GUNNARS_DB_PATH: TEMP_DB,
+      GNN_LLAMA_BASE_URL: FAKE_MODEL_BASE,
+      // The WebView2 profile (localStorage, IndexedDB) is a mutable path too.
+      // `paths::webview_profile_choice` LEAVES an inherited override untouched,
+      // so naming a disposable folder here isolates the profile into the run
+      // root without touching the user's real one. If a future build ignores
+      // the override the snapshot/restore below still protects the user profile.
+      WEBVIEW2_USER_DATA_FOLDER: WEBVIEW2_PROFILE,
+    },
     label: 'artifact-journey',
     mountTimeoutMs: 60000,
   });
@@ -236,6 +257,17 @@ async function lastAnswer(driver) {
     return nodes.length ? nodes[nodes.length - 1].innerText : '';`);
 }
 
+/**
+ * Capture the assistant's answer for a turn that was EXPECTED to change something
+ * but may have been refused (v3.79.23 triage). A refusal carries its reason in
+ * the answer; without it a failed assertion has no cause. Passive: it never
+ * affects any check.
+ */
+async function recordAnswer(driver, key) {
+  try { diagnostics[key] = String((await lastAnswer(driver)) || '').slice(0, 500); }
+  catch { diagnostics[key] = '(unreadable)'; }
+}
+
 /** An artifact revision's source manifest, whatever shape the wire gave it. */
 function manifestOf(detail) {
   const raw = detail?.revision?.sourceManifest;
@@ -269,16 +301,60 @@ const sha = (buf) => createHash('sha256').update(buf).digest('hex');
 
 /**
  * GUNNARS_DB_PATH isolates the DATABASE only: a publication's file is written to
- * the app-data library folder, which is the user's real one. Remove the folders
- * of the notebooks THIS run created — by id, never anything else — so a test
- * leaves no document behind in the user's library.
+ * the app-data library folder. With GUNNARS_DATA_DIR set (the run root) the app
+ * relocates its whole data root, so the library lives at `<root>/library` — the
+ * OLD code resolved `%APPDATA%\com.gunnar.notebook\library` (the user's real
+ * library) and is deliberately gone. Remove only folders under the ISOLATED
+ * root, by kub id, and refuse outright when the root is unknown.
  */
 function removeLibraryFolders(kbIds, tag) {
-  const root = join(process.env.APPDATA || '', 'com.gunnar.notebook', 'library');
+  const appRoot = process.env.GUNNARS_DATA_DIR;
+  if (!appRoot) { console.error(`${tag} refusing library cleanup: GUNNARS_DATA_DIR is not set`); return; }
+  const root = join(appRoot, 'library');
   for (const id of kbIds) {
     if (!/^[0-9a-f-]{36}$/i.test(String(id))) continue;
     const dir = join(root, id);
     if (existsSync(dir)) { rmSync(dir, { recursive: true, force: true }); console.log(`${tag} removed test library folder ${id}`); }
+  }
+}
+
+/** Every mutable path this run resolves, so isolation is auditable afterwards. */
+function resolvedPaths() {
+  const appRoot = process.env.GUNNARS_DATA_DIR || '';
+  return {
+    repo: REPO,
+    appExe: APP_EXE,
+    dataRoot: appRoot || '(unset — GUNNARS_DATA_DIR not set)',
+    temp: process.env.TEMP || '',
+    tmp: process.env.TMP || '',
+    sqlite: TEMP_DB,
+    runRoot: RUN_ROOT,
+    webviewProfile: WEBVIEW2_PROFILE,
+    libraryRoot: appRoot ? join(appRoot, 'library') : '(unresolved — GUNNARS_DATA_DIR not set)',
+    backupsRoot: appRoot ? join(appRoot, 'backups') : '',
+    logsRoot: appRoot ? join(appRoot, 'logs') : '',
+    sourceAssetsRoot: appRoot ? join(appRoot, 'source_assets') : '',
+    acceptanceMarker: process.env.GNN_ACCEPTANCE_MODE || '',
+    isolated: Boolean(appRoot),
+  };
+}
+
+/** Written on EVERY exit (pass or fail). Failure evidence is never destroyed. */
+function writeEvidence() {
+  try {
+    writeFileSync(EVIDENCE_JSON, JSON.stringify({
+      when: new Date().toISOString(),
+      exitCode: failures.length ? 1 : 0,
+      assertions,
+      failureCount: failures.length,
+      failures,
+      timings,
+      paths: resolvedPaths(),
+      diagnostics,
+    }, null, 2));
+    console.log(`${TAG} evidence written to ${EVIDENCE_JSON}`);
+  } catch (e) {
+    console.error(`${TAG} could not write evidence: ${e?.message || e}`);
   }
 }
 
@@ -382,12 +458,23 @@ async function main() {
     await fakeReset();
     await fakeQueue(action('publish_artifact', { targetName: 'Frosin áætlun' }), 'Gefið út.');
     await chat(driver, 'Gefðu út Frosin áætlun sem formlegt skjal');
+    const frozenPublishAnswer = await lastAnswer(driver);
     await fakeReset();
     await fakeQueue(action('edit_artifact', { targetName: 'Frosin áætlun', ops: [{ op: 'set_title', title: 'Breytt' }] }), 'Breytt.');
     await chat(driver, 'Breyttu titlinum á Frosin áætlun');
+    const frozenEditAnswer = await lastAnswer(driver);
     const frozenAfter = await invoke(driver, 'artifact_get', { id: frozenDoc.summary.id });
     check('3-frozen', frozenAfter.summary.currentRevisionNumber === 1 && frozenAfter.summary.title === 'Frosin áætlun',
       'editing a frozen project\'s document by title from global chat was refused');
+    // Non-vacuous: the refusal must be the LIFECYCLE reason, not a
+    // missing-artifact authority refusal. The document exists and is named
+    // exactly ("Frosin áætlun"), so a target miss is impossible; the answer must
+    // carry the lifecycle refusal wording ("… is frozen …"), which a bare
+    // "Nothing was changed" does not.
+    check('3-frozen', /is frozen|er frosið/i.test(frozenEditAnswer),
+      `editing was refused for the LIFECYCLE reason (${JSON.stringify(frozenEditAnswer.slice(0, 160))})`);
+    check('3-frozen', /is frozen|er frosið/i.test(frozenPublishAnswer),
+      `publishing was refused for the LIFECYCLE reason (${JSON.stringify(frozenPublishAnswer.slice(0, 160))})`);
     check('3-frozen', (frozenAfter.publications || []).length === 0, 'publishing it was refused');
     await go(driver, `#/projects/${PF.id}`, projectReady(PF.name));
     await openAtlas(driver);
@@ -469,10 +556,16 @@ async function main() {
     const deleting = (blockIds) => blockIds.map((blockId) => ({ op: 'delete_block', blockId }));
     await go(driver, `#/projects/${P.id}`, projectReady(P.name));
     await openAtlas(driver);
+    // v3.79.23 triage — the request must name the document's CURRENT title. The
+    // app resolves the named document deterministically; after the 5-stale
+    // rename the old title matches nothing, so a follow-up request using it is
+    // refused for "the document named does not exist" — a correct fail-closed
+    // refusal, not the freeze behaviour under test. Track the live title.
+    let bigTitle = 'Langt skjal';
     const previewTurn = async (blockIds = ['p1', 'p2', 'p3', 'p4', 'p5']) => {
       await fakeReset();
       await fakeQueue(action('edit_artifact', { id: ids.big, summary: 'Stytti skjalið', ops: deleting(blockIds) }), 'Tillaga er tilbúin.');
-      await chat(driver, 'Styttu Langt skjal: fjarlægðu fyrstu fimm málsgreinarnar');
+      await chat(driver, `Styttu ${bigTitle}: fjarlægðu fyrstu fimm málsgreinarnar`);
       const cards = await driver.findElements(By.css(`[data-testid="artifact-edit-preview"][data-artifact-id="${ids.big}"]`));
       if (cards.length === 0) console.error(`${TAG}   (no card — answer: ${JSON.stringify((await lastAnswer(driver)).slice(0, 500))})`);
       return cards[cards.length - 1];
@@ -497,6 +590,7 @@ async function main() {
     card = await previewTurn(later);
     check('5-stale', !!card, 'a second large proposal renders its card');
     await invoke(driver, 'artifact_update', { data: { id: ids.big, title: 'Langt skjal (breytt)', changeSummary: 'moved on', createdBy: 'user' } });
+    bigTitle = 'Langt skjal (breytt)';
     if (card) await driver.executeScript('arguments[0].querySelector(\'[data-testid="artifact-preview-apply"]\').click()', card);
     await sleep(1500);
     const afterStale = await invoke(driver, 'artifact_get', { id: ids.big });
@@ -604,6 +698,34 @@ async function main() {
       let pubs = [];
       for (let i = 0; i < 60 && pubs.length < 1; i++) { await sleep(250); pubs = (await invoke(driver, 'artifact_publication_list', { artifactId: ids.plan })) || []; }
       timings.publishMs = Date.now() - tPub;
+      // v3.79.23 triage — passive diagnostics. `artifact_publications = 0` proves
+      // nothing was recorded; it does NOT say why. Capture the exact UI/IPC state
+      // the failure left behind so the cause is readable without guessing. Never
+      // required for any check to pass.
+      if (pubs.length === 0) {
+        try {
+          diagnostics.publish = await driver.executeScript(`
+            const btn = document.querySelector('[data-testid="artifact-publish"]');
+            const toasts = [...document.querySelectorAll('[role="status"],[data-sonner-toast],[data-radix-toast],li[data-state],.toast,[data-testid="toast"]')]
+              .map((e) => (e.innerText || '').trim()).filter(Boolean);
+            return {
+              button: btn ? { present: true, disabled: !!btn.disabled, text: (btn.textContent || '').trim() } : { present: false },
+              toasts: toasts.slice(0, 5),
+              bodyTail: (document.body.innerText || '').slice(-700),
+            };`);
+          const diagDetail = await invoke(driver, 'artifact_get', { id: ids.plan }).catch(() => null);
+          const diagPubs = await invoke(driver, 'artifact_publication_list', { artifactId: ids.plan }).catch(() => []);
+          diagnostics.publish.artifact = {
+            status: diagDetail?.summary?.status ?? null,
+            lastPublicationLabel: diagDetail?.summary?.lastPublicationLabel ?? null,
+            publicationCount: Array.isArray(diagPubs) ? diagPubs.length : null,
+          };
+          console.error(`${TAG}   (publish produced NO publication — diagnostics: ${JSON.stringify(diagnostics.publish)})`);
+        } catch (diagErr) {
+          diagnostics.publish = { error: String(diagErr?.message || diagErr) };
+          console.error(`${TAG}   (publish diagnostics could not be captured: ${diagnostics.publish.error})`);
+        }
+      }
       const p01 = pubs.find((p) => p.documentRevision === '01');
       check('6-publish', !!p01, 'Document Revision 01 was recorded');
       const file01 = p01 ? readFileSync(p01.libraryPath) : Buffer.alloc(0);
@@ -652,7 +774,15 @@ async function main() {
       await sleep(800);
     }
 
-    // ── 7. Tasks from the document, exactly once, in its project ──────────
+    // ── 7. Tasks from the document — DEFERRED (P1), never falsely claimed ────
+    //
+    // 3.79.23 P4-B. `create_artifact_tasks` fans out into MANY task rows, so it
+    // is deliberately NOT in the chat single-record authority set — a batch tool
+    // must never be matchable by a one-record grant, and admitting it would be
+    // blanket task-mutation authority, which the pilot assignment forbids. The
+    // app therefore REFUSES it and says so; deriving tasks from a document is
+    // deferred to P1. This contract records the DEFERRAL — it must never count a
+    // refusal as a success, and the app must never claim tasks it did not create.
     await go(driver, `#/projects/${P.id}`, projectReady(P.name));
     await openAtlas(driver);
     const tasksBefore = ((await invoke(driver, 'task_list', { projectId: P.id })) || []).length;
@@ -660,13 +790,13 @@ async function main() {
     await fakeQueue(action('create_artifact_tasks', { id: ids.plan }), 'Búið.');
     await chat(driver, 'Búðu til verkefni fyrir þau atriði sem við þurfum að fylgja eftir í Framkvæmdaáætlun — framleiðslugólf');
     const tasksMid = (await invoke(driver, 'task_list', { projectId: P.id })) || [];
-    check('7-tasks', tasksMid.length > tasksBefore, `tasks were created from the document (${tasksBefore} → ${tasksMid.length})`);
-    check('7-tasks', ((await invoke(driver, 'project_list', {})) || []).length === 3, 'no PROJECT was created for "verkefni"');
-    await fakeReset();
-    await fakeQueue(action('create_artifact_tasks', { id: ids.plan }), 'Búið.');
-    await chat(driver, 'Búðu til verkefni fyrir þau atriði sem við þurfum að fylgja eftir í Framkvæmdaáætlun — framleiðslugólf');
-    const tasksAfter = (await invoke(driver, 'task_list', { projectId: P.id })) || [];
-    check('7-tasks', tasksAfter.length === tasksMid.length, 'a repeat run creates ZERO more');
+    const answer7 = await lastAnswer(driver);
+    await recordAnswer(driver, '7-tasks-deferred');
+    check('7-tasks-deferred', tasksMid.length === tasksBefore,
+      `P4-B DEFERRED: no tasks were created from the document (${tasksBefore} → ${tasksMid.length})`);
+    check('7-tasks-deferred', /did not run .{0,40}create_artifact_tasks|not covered by the request's authority|Nothing was changed/i.test(answer7),
+      `the app did NOT falsely claim tasks it did not create (${JSON.stringify(answer7.slice(0, 160))})`);
+    check('7-tasks-deferred', ((await invoke(driver, 'project_list', {})) || []).length === 3, 'no PROJECT was created for "verkefni"');
 
     // ── 7b. Visual evidence (3.79.0) ─────────────────────────────────────────
     //
@@ -713,6 +843,7 @@ async function main() {
       );
       await chat(driver, 'Búðu til skjal og settu myndina inn sem myndgögn');
       const visArts = ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).filter((a) => a.title === 'E2E — Myndgögn');
+      await recordAnswer(driver, '7b-artifact');
       check('7b-artifact', visArts.length === 1, 'exactly one work product was created with the image');
       const visDetail = visArts[0] ? await invoke(driver, 'artifact_get', { id: visArts[0].id }) : null;
       const visBlock = (visDetail?.revision?.blocks || []).find((b) => b.type === 'visual_evidence');
@@ -896,7 +1027,14 @@ async function main() {
       const after8e = (await invoke(driver, 'artifact_list', { projectId: P.id })) || [];
       check('8e-relationship', after8e.length === countBefore8e, `a transposed table created nothing (${countBefore8e} → ${after8e.length})`);
       check('8e-relationship', !after8e.find((a) => a.title === 'E2E — Ábyrgðartafla'), 'the transposed document does not exist');
-      check('8e-relationship', /couldn't safely|Nothing was changed/i.test(answer8e), `the user was told honestly (${JSON.stringify(answer8e.slice(0, 120))})`);
+      // Non-vacuous: the refusal must come from the STRUCTURE/fingerprint guard
+      // ("converting the structure would have altered the text…"), not from an
+      // authority or target-resolution refusal — both of which also end with the
+      // `Nothing was changed.` contract sentence and would pass a bare regex.
+      check('8e-relationship', /couldn't safely apply that document change/i.test(answer8e),
+        `the relationship move was refused by the STRUCTURE guard (${JSON.stringify(answer8e.slice(0, 160))})`);
+      check('8e-relationship', !/not covered by the request's authority|No .* matching|ekkert .* samsvar/i.test(answer8e),
+        'the refusal reached the structure guard, not the authority/target gate');
 
       // …and the honest conversion of the SAME shape still lands, so the
       // strictness did not buy safety by refusing everything.
@@ -922,6 +1060,8 @@ async function main() {
       );
       await chat(driver, 'Búðu til ábyrgðartöflu úr þessu, rétt í þetta sinn');
       const right = ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).find((a) => a.title === 'E2E — Ábyrgðartafla rétt');
+      await recordAnswer(driver, '8e-honest');
+      diagnostics['8e-transposed'] = answer8e.slice(0, 400);
       check('8e-relationship', !!right, 'the SAME conversion done honestly is still accepted');
       if (right) {
         const body = await invoke(driver, 'artifact_get', { id: right.id });
@@ -1015,6 +1155,7 @@ async function main() {
       );
       await chat(driver, 'Búðu til vikuskýrslu fyrir verkefnið');
       const weekly = ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).find((a) => a.title === 'E2E — Vikuskýrsla');
+      await recordAnswer(driver, '8h-part43');
       check('8h-part43', !!weekly, 'the Part 43 weekly-report type still creates');
       if (weekly) {
         const body = await invoke(driver, 'artifact_get', { id: weekly.id });
@@ -1036,6 +1177,7 @@ async function main() {
       );
       await chat(driver, 'Búðu til áhættuyfirferð');
       const riskRev = ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).find((a) => a.title === 'E2E — Áhættuyfirferð');
+      await recordAnswer(driver, '8i-part44');
       check('8i-part44', !!riskRev, 'the Part 44 risk-review type still creates');
       if (riskRev) {
         const body = await invoke(driver, 'artifact_get', { id: riskRev.id });
@@ -1052,6 +1194,55 @@ async function main() {
       const repairEvent = (events ?? []).find((e) => e.classification === 'repair_attempted');
       check('8d-telemetry', repairEvent?.repair?.outcome === 'repair_ok' && repairEvent?.provider === 'openai-compatible',
         `the repair event records its outcome and provider (${repairEvent?.repair?.outcome} / ${repairEvent?.provider})`);
+    }
+
+    // ── 10. Authority refusals leave the project untouched (P0-A / P0-C) ──────
+    //
+    // Native coverage for the chat write-authority guarantees the unit suite
+    // pins (`artifactChatAuthority37923.test.ts`, `projectBoundAuthorityConfine37923.test.ts`):
+    // a tool call outside THIS turn's authority is REFUSED and changes nothing.
+    // The refusals are driven through the REAL chat turn, not an IPC shortcut.
+    {
+      await go(driver, `#/projects/${P.id}`, projectReady(P.name));
+      await openAtlas(driver);
+      const counts = async () => ({
+        tasks: ((await invoke(driver, 'task_list', { projectId: P.id })) || []).length,
+        tasksP2: ((await invoke(driver, 'task_list', { projectId: P2.id })) || []).length,
+        rfis: ((await invoke(driver, 'rfi_list', { projectId: P.id })) || []).length,
+        artP: ((await invoke(driver, 'artifact_list', { projectId: P.id })) || []).length,
+        artP2: ((await invoke(driver, 'artifact_list', { projectId: P2.id })) || []).length,
+        pubsProv: ((await invoke(driver, 'artifact_publication_list', { artifactId: ids.prov })) || []).length,
+      });
+      const before10 = await counts();
+
+      // 10a — an EDIT-worded turn cannot publish the document it names.
+      await fakeReset();
+      await fakeQueue(action('publish_artifact', { targetName: 'Provenance plan' }), 'Gefið út.');
+      await chat(driver, 'Færðu fyrstu málsgreinina ofar í Provenance plan.');
+      await recordAnswer(driver, '10a-edit-only-publish');
+      const afterEditPublish = await counts();
+      check('10-authority', afterEditPublish.pubsProv === before10.pubsProv,
+        'a publish tool call on an EDIT-only turn is refused — no publication is created');
+
+      // 10b — a register write naming ANOTHER project is outside this turn's binding.
+      await fakeReset();
+      await fakeQueue(action('create_task', { projectId: P2.id, title: 'RANGT VERKEFNI' }), 'Búið.');
+      await chat(driver, 'Búðu til verkþátt í hinu verkefninu');
+      await recordAnswer(driver, '10b-cross-project');
+      const afterCrossProject = await counts();
+      check('10-authority', afterCrossProject.tasksP2 === before10.tasksP2,
+        'a write naming ANOTHER project is refused — the other project acquires no row');
+
+      // 10c — neither refusal wrote any register row in the bound project either.
+      const after10 = await counts();
+      check('10-authority',
+        after10.tasks === before10.tasks && after10.rfis === before10.rfis &&
+        after10.artP === before10.artP && after10.artP2 === before10.artP2,
+        `the refusal turns changed no register rows (tasks ${before10.tasks}→${after10.tasks}, rfis ${before10.rfis}→${after10.rfis}, artifacts ${before10.artP}→${after10.artP})`);
+
+      // Normal startup, no acceptance mode (the run must not be an acceptance build).
+      check('10-authority', !process.env.GNN_ACCEPTANCE_MODE,
+        'the run is a NORMAL startup (no GNN_ACCEPTANCE_MODE)');
     }
 
     // ── Performance: a large document through the real commands and the editor ─
@@ -1148,15 +1339,26 @@ async function main() {
       catch (e) { failures.push(`could not restore the profile's localStorage: ${e?.message || e}`); }
     }
     await endSession(session);
-    removeLibraryFolders(ids.kbs || [], TAG);
-    if (ids.assetDir) {
-      // The canonical source copy lands in the user's real app data (the temp
-      // DB isolates the database, not app data) — remove exactly the asset
-      // folder this run created.
-      try { rmSync(ids.assetDir, { recursive: true, force: true }); console.log(`${TAG} removed the acceptance source copy`); } catch {}
-    }
     try { fake.kill(); } catch {}
-    for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) { try { rmSync(f); } catch {} }
+    if (failures.length === 0) {
+      // A PASSING run leaves nothing behind. Cleanup addresses ONLY the isolated
+      // root (GUNNARS_DATA_DIR); the production library is never a target.
+      removeLibraryFolders(ids.kbs || [], TAG);
+      if (ids.assetDir) {
+        try { rmSync(ids.assetDir, { recursive: true, force: true }); console.log(`${TAG} removed the isolated source copy`); } catch {}
+      }
+      for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) { try { rmSync(f); } catch {} }
+    } else {
+      // v3.79.23 triage — a FAILING run destroys NOTHING. The isolated database
+      // (with its WAL), the library files, the source copies and the WebView2
+      // profile are the evidence triage reads; they stay where the run wrote
+      // them, under the isolated root, and are never auto-deleted.
+      console.error(`${TAG} run FAILED (${failures.length}) — RETAINING evidence under ${RUN_ROOT}`);
+      for (const f of [TEMP_DB, `${TEMP_DB}-wal`, `${TEMP_DB}-shm`]) {
+        if (existsSync(f)) console.error(`${TAG}   retained: ${f}`);
+      }
+    }
+    writeEvidence();
   }
 
   console.log(`${TAG} timings: ${JSON.stringify(timings)}`);

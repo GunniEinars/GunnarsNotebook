@@ -16,7 +16,7 @@ import { getChatTools, getLocalChatTools, type ToolSchema } from './toolSchemas'
 export type CatalogSurface = 'local' | 'cloud';
 
 /** Verbs stripped to find the object a tool acts on. Longest-first. */
-const VERBS = ['create_', 'update_', 'delete_', 'search_', 'list_', 'get_', 'add_'];
+const VERBS = ['create_', 'update_', 'delete_', 'search_', 'list_', 'get_', 'add_', 'attach_'];
 
 /** Group labels that read better than the derived slug. */
 const GROUP_LABELS: Record<string, string> = {

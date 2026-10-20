@@ -1,13 +1,13 @@
 /**
- * Design Coordination (SamrÃ¦ming) Register â€” multi-discipline handoff tracker.
+ * Design Coordination (Samræming) Register — multi-discipline handoff tracker.
  *
- * Two-level register: milestone gates (VerkÃ­s design phases) â†’ cross-discipline
- * interfaces / handoffs ("BurÃ°ur â†’ Lagnir: gÃ¶t Ã­ plÃ¶tum before VerkhÃ¶nnun"). Each gate
+ * Two-level register: milestone gates (Verkís design phases) â†’ cross-discipline
+ * interfaces / handoffs ("Burður â†’ Lagnir: göt í plötum before Verkhönnun"). Each gate
  * and interface carries a LIVE traffic-light (computed in `lib/coordination/trafficLight.ts`,
  * never stored). Persisted to SQLite (schema v23) via coordinationMilestone:* /
  * coordinationInterface:* IPC. Atlas observes the same signals (Phase B).
  *
- * `fixedProjectId` embeds the register scoped to one project (ProjectDetail "SamrÃ¦ming" tab).
+ * `fixedProjectId` embeds the register scoped to one project (ProjectDetail "Samræming" tab).
  */
 
 import { useProjectVisibility } from '../store/useProjectVisibilityStore';
@@ -44,7 +44,7 @@ import { CoordinationHeatmap } from '../components/coordination/CoordinationHeat
 import { formatDate } from '../lib/dateFormat';
 
 const TL_DOT: Record<TrafficLight, string> = { red: 'bg-red-500', yellow: 'bg-amber-500', green: 'bg-green-500' };
-const fmtDate = (ms?: number | null) => (ms ? formatDate(ms) : 'â€”');
+const fmtDate = (ms?: number | null) => (ms ? formatDate(ms) : '—');
 const GATE_NONE = 'none';
 
 function TrafficBadge({ status, reason }: { status: TrafficLight; reason: string }) {
@@ -90,7 +90,7 @@ function InterfaceForm({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!projectId) { toast.error('Verkefni vantar'); return; }
-    if (!providerLabel.trim() || !consumerLabel.trim()) { toast.error('Grein sem afhendir og grein sem Ã¾arf verÃ°a aÃ° vera skrÃ¡Ã°ar'); return; }
+    if (!providerLabel.trim() || !consumerLabel.trim()) { toast.error('Grein sem afhendir og grein sem þarf verða að vera skráðar'); return; }
     if (!title.trim()) { toast.error('Titill tengingar vantar'); return; }
     setSaving(true);
     try {
@@ -128,28 +128,28 @@ function InterfaceForm({
         )}
         <div className="space-y-1.5">
           <Label htmlFor="prov">Afhendir (grein) *</Label>
-          <Input id="prov" list="coord-disciplines" value={providerLabel} onChange={e => setProviderLabel(e.target.value)} placeholder="BurÃ°ur" />
+          <Input id="prov" list="coord-disciplines" value={providerLabel} onChange={e => setProviderLabel(e.target.value)} placeholder="Burður" />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="cons">Ãžarf (grein) *</Label>
+          <Label htmlFor="cons">Þarf (grein) *</Label>
           <Input id="cons" list="coord-disciplines" value={consumerLabel} onChange={e => setConsumerLabel(e.target.value)} placeholder="Lagnir" />
         </div>
         <div className="col-span-2 space-y-1.5">
           <Label htmlFor="ititle">Tenging / afhending *</Label>
-          <Input id="ititle" value={title} onChange={e => setTitle(e.target.value)} placeholder="GÃ¶t og hulsur Ã­ plÃ¶tum" />
+          <Input id="ititle" value={title} onChange={e => setTitle(e.target.value)} placeholder="Göt og hulsur í plötum" />
         </div>
         <div className="space-y-1.5">
-          <Label>HliÃ°</Label>
+          <Label>Hlið</Label>
           <Select value={milestoneId} onValueChange={setMilestoneId}>
-            <SelectTrigger><SelectValue placeholder="Ekkert hliÃ°" /></SelectTrigger>
+            <SelectTrigger><SelectValue placeholder="Ekkert hlið" /></SelectTrigger>
             <SelectContent>
-              <SelectItem value={GATE_NONE}>Ekkert hliÃ°</SelectItem>
+              <SelectItem value={GATE_NONE}>Ekkert hlið</SelectItem>
               {projectGates.map(g => <SelectItem key={g.id} value={g.id}>{g.name}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
         <div className="space-y-1.5">
-          <Label>StaÃ°a</Label>
+          <Label>Staða</Label>
           <Select value={status} onValueChange={v => setStatus(v as InterfaceStatus)}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -158,15 +158,15 @@ function InterfaceForm({
           </Select>
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="crit">MikilvÃ¦gi (1â€“5)</Label>
+          <Label htmlFor="crit">Mikilvægi (1–5)</Label>
           <Input id="crit" type="number" min={1} max={5} value={criticality} onChange={e => setCriticality(e.target.value)} />
         </div>
         <div className="space-y-1.5">
-          <Label>Ãžarf fyrir (dags.)</Label>
+          <Label>Þarf fyrir (dags.)</Label>
           <DatePicker date={neededBy} setDate={setNeededBy} />
         </div>
         <div className="col-span-2 space-y-1.5">
-          <Label htmlFor="iowner">ÃbyrgÃ°araÃ°ili</Label>
+          <Label htmlFor="iowner">Ábyrgðaraðili</Label>
           <Input id="iowner" value={owner} onChange={e => setOwner(e.target.value)} placeholder="Nafn" />
         </div>
         <div className="col-span-2 space-y-1.5">
@@ -175,8 +175,8 @@ function InterfaceForm({
         </div>
       </div>
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onCancel}>HÃ¦tta viÃ°</Button>
-        <Button type="submit" disabled={saving}>{saving ? 'Vistaâ€¦' : initial?.id ? 'UppfÃ¦ra' : 'BÃºa til'}</Button>
+        <Button type="button" variant="outline" onClick={onCancel}>Hætta við</Button>
+        <Button type="submit" disabled={saving}>{saving ? 'Vista…' : initial?.id ? 'Uppfæra' : 'Búa til'}</Button>
       </DialogFooter>
     </form>
   );
@@ -206,7 +206,7 @@ function GateForm({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!projectId) { toast.error('Verkefni vantar'); return; }
-    if (!name.trim()) { toast.error('Heiti hliÃ°s vantar'); return; }
+    if (!name.trim()) { toast.error('Heiti hliðs vantar'); return; }
     setSaving(true);
     try {
       await onSave({
@@ -234,11 +234,11 @@ function GateForm({
           </div>
         )}
         <div className="col-span-2 space-y-1.5">
-          <Label htmlFor="gname">Heiti hliÃ°s *</Label>
-          <Input id="gname" value={name} onChange={e => setName(e.target.value)} placeholder="VerkhÃ¶nnun" />
+          <Label htmlFor="gname">Heiti hliðs *</Label>
+          <Input id="gname" value={name} onChange={e => setName(e.target.value)} placeholder="Verkhönnun" />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="gseq">RÃ¶Ã°</Label>
+          <Label htmlFor="gseq">Röð</Label>
           <Input id="gseq" type="number" value={sequence} onChange={e => setSequence(e.target.value)} />
         </div>
         <div className="space-y-1.5">
@@ -246,7 +246,7 @@ function GateForm({
           <DatePicker date={targetDate} setDate={setTargetDate} />
         </div>
         <div className="space-y-1.5">
-          <Label>StaÃ°a</Label>
+          <Label>Staða</Label>
           <Select value={status} onValueChange={v => setStatus(v as MilestoneStatus)}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -256,16 +256,16 @@ function GateForm({
         </div>
         <div className="flex items-center gap-2 pt-6">
           <input id="strict" type="checkbox" checked={strictGate} onChange={e => setStrictGate(e.target.checked)} className="h-4 w-4" />
-          <Label htmlFor="strict" className="cursor-pointer">Strangt hliÃ° (loka ekki meÃ° rauÃ°a tengingu)</Label>
+          <Label htmlFor="strict" className="cursor-pointer">Strangt hlið (loka ekki með rauða tengingu)</Label>
         </div>
         <div className="col-span-2 space-y-1.5">
-          <Label htmlFor="gdesc">LÃ½sing</Label>
+          <Label htmlFor="gdesc">Lýsing</Label>
           <Textarea id="gdesc" value={description} onChange={e => setDescription(e.target.value)} rows={2} />
         </div>
       </div>
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onCancel}>HÃ¦tta viÃ°</Button>
-        <Button type="submit" disabled={saving}>{saving ? 'Vistaâ€¦' : initial?.id ? 'UppfÃ¦ra' : 'BÃºa til'}</Button>
+        <Button type="button" variant="outline" onClick={onCancel}>Hætta við</Button>
+        <Button type="submit" disabled={saving}>{saving ? 'Vista…' : initial?.id ? 'Uppfæra' : 'Búa til'}</Button>
       </DialogFooter>
     </form>
   );
@@ -311,7 +311,7 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
       setReadiness(rd || []);
       setMeetings((mtgs as any[]) || []);
       setProjects(projs || []);
-    } catch { toast.error('MistÃ³kst aÃ° hlaÃ°a samrÃ¦mingargÃ¶gn'); }
+    } catch { toast.error('Mistókst að hlaða samræmingargögn'); }
     finally { setLoading(false); }
   }, [fixedProjectId]);
 
@@ -385,20 +385,20 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
     try {
       const r = await ipc.coordination.interface.create(data);
       emitDataChanged({ type: 'coordination', action: 'create', id: r.id, projectId: r.projectId });
-      toast.success('Tenging bÃºin til');
+      toast.success('Tenging búin til');
       setIfFormOpen(false);
       loadData();
-    } catch (e) { toast.error(`MistÃ³kst: ${e}`); throw e; }
+    } catch (e) { toast.error(`Mistókst: ${e}`); throw e; }
   };
   const updateInterface = async (data: Partial<CoordInterface>) => {
     if (!editingIf) return;
     try {
       await ipc.coordination.interface.update(editingIf.id, data);
       emitDataChanged({ type: 'coordination', action: 'update', id: editingIf.id, projectId: editingIf.projectId });
-      toast.success('Tenging uppfÃ¦rÃ°');
+      toast.success('Tenging uppfærð');
       setEditingIf(null);
       loadData();
-    } catch (e) { toast.error(`MistÃ³kst: ${e}`); throw e; }
+    } catch (e) { toast.error(`Mistókst: ${e}`); throw e; }
   };
   const deleteInterface = async () => {
     if (!deletingIf) return;
@@ -409,7 +409,7 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
       toast.success('Tengingu eytt');
       setDeletingIf(null);
       loadData();
-    } catch (e) { toast.error(`MistÃ³kst: ${e}`); }
+    } catch (e) { toast.error(`Mistókst: ${e}`); }
   };
 
   // Chain a blocked/overdue interface into a Risk / Task (registerChainService).
@@ -418,7 +418,7 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
       const res = await executeChainAction(sugg);
       emitDataChanged({ type: sugg.action === 'create_risk' ? 'risk' : 'task', action: 'create', id: res.id, projectId: sugg.prefill?.projectId });
       toast.success(res.message);
-    } catch (e) { toast.error(`MistÃ³kst: ${e}`); }
+    } catch (e) { toast.error(`Mistókst: ${e}`); }
   };
 
   // Create an interface from a meeting-derived suggestion (assigned to the next open gate).
@@ -432,9 +432,9 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
         status: 'not_started', criticality: 3,
       });
       emitDataChanged({ type: 'coordination', action: 'create', id: r.id, projectId: activeProjectId });
-      toast.success(`Tenging bÃºin til: ${s.provider} â†’ ${s.consumer}`);
+      toast.success(`Tenging búin til: ${s.provider} â†’ ${s.consumer}`);
       loadData();
-    } catch (e) { toast.error(`MistÃ³kst: ${e}`); }
+    } catch (e) { toast.error(`Mistókst: ${e}`); }
   };
   const dismissSuggestion = (key: string) => setDismissedSuggestions(prev => new Set(prev).add(key));
 
@@ -443,20 +443,20 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
     try {
       const r = await ipc.coordination.milestone.create(data);
       emitDataChanged({ type: 'coordination', action: 'create', id: r.id, projectId: r.projectId });
-      toast.success('HliÃ° bÃºiÃ° til');
+      toast.success('Hlið búið til');
       setGateFormOpen(false);
       loadData();
-    } catch (e) { toast.error(`MistÃ³kst: ${e}`); throw e; }
+    } catch (e) { toast.error(`Mistókst: ${e}`); throw e; }
   };
   const updateGate = async (data: Partial<CoordMilestone>) => {
     if (!editingGate) return;
     try {
       await ipc.coordination.milestone.update(editingGate.id, data);
       emitDataChanged({ type: 'coordination', action: 'update', id: editingGate.id, projectId: editingGate.projectId });
-      toast.success('HliÃ° uppfÃ¦rt');
+      toast.success('Hlið uppfært');
       setEditingGate(null);
       loadData();
-    } catch (e) { toast.error(`MistÃ³kst: ${e}`); throw e; }
+    } catch (e) { toast.error(`Mistókst: ${e}`); throw e; }
   };
   const deleteGate = async () => {
     if (!deletingGate) return;
@@ -464,10 +464,10 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
       const removed = await ipc.coordination.milestone.delete(deletingGate.id);
       if (!removed) { toast.error('Engu var breytt — línan var þegar farin.'); setDeletingGate(null); loadData(); return; }
       emitDataChanged({ type: 'coordination', action: 'delete', id: deletingGate.id, projectId: deletingGate.projectId });
-      toast.success('HliÃ°i eytt');
+      toast.success('Hliði eytt');
       setDeletingGate(null);
       loadData();
-    } catch (e) { toast.error(`MistÃ³kst: ${e}`); }
+    } catch (e) { toast.error(`Mistókst: ${e}`); }
   };
 
   const closeGate = async (gate: CoordMilestone) => {
@@ -477,16 +477,16 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
     try {
       await ipc.coordination.milestone.update(gate.id, { status: 'passed' });
       emitDataChanged({ type: 'coordination', action: 'update', id: gate.id, projectId: gate.projectId });
-      toast.success(guard.reason === 'Ã lagi.' ? 'HliÃ° lokaÃ°' : guard.reason);
+      toast.success(guard.reason === 'Í lagi.' ? 'Hlið lokað' : guard.reason);
       loadData();
-    } catch (e) { toast.error(`MistÃ³kst: ${e}`); }
+    } catch (e) { toast.error(`Mistókst: ${e}`); }
   };
 
   // â”€â”€ Seed the standard building matrix for the active project â”€â”€
   const seedStandard = async () => {
     if (!activeProjectId) { toast.error('Veldu verkefni fyrst'); return; }
     const existingIfaces = interfaces.filter(i => i.projectId === activeProjectId);
-    if (existingIfaces.length > 0) { toast.error('VerkefniÃ° er Ã¾egar meÃ° skrÃ¡Ã°ar tengingar'); return; }
+    if (existingIfaces.length > 0) { toast.error('Verkefnið er þegar með skráðar tengingar'); return; }
     try {
       const gateByName = new Map(gatesFor(activeProjectId).map(g => [g.name, g] as const));
       for (const g of DEFAULT_GATE_TEMPLATE) {
@@ -507,9 +507,9 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
         });
       }
       emitDataChanged({ type: 'coordination', action: 'create', projectId: activeProjectId });
-      toast.success('StaÃ°laÃ° samrÃ¦mingarnet bÃºiÃ° til (4 hliÃ° + tengingar)');
+      toast.success('Staðlað samræmingarnet búið til (4 hlið + tengingar)');
       loadData();
-    } catch (e) { toast.error(`MistÃ³kst aÃ° bÃºa til staÃ°laÃ° net: ${e}`); }
+    } catch (e) { toast.error(`Mistókst að búa til staðlað net: ${e}`); }
   };
 
   // â”€â”€ Export â”€â”€
@@ -517,20 +517,20 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
     const rows = filteredInterfaces.map(i => {
       const rag = ragFor(i);
       return [
-        i.providerLabel, i.consumerLabel, i.title, i.milestoneName || 'â€”',
+        i.providerLabel, i.consumerLabel, i.title, i.milestoneName || '—',
         INTERFACE_STATUS_LABEL[i.status as InterfaceStatus] || i.status,
         String(i.criticality), fmtDate(i.neededBy), rag.status, i.owner,
       ];
     });
     downloadCSV(
-      ['Afhendir', 'Ãžarf', 'Tenging', 'HliÃ°', 'StaÃ°a', 'MikilvÃ¦gi', 'Ãžarf fyrir', 'RAG', 'ÃbyrgÃ°'],
+      ['Afhendir', 'Þarf', 'Tenging', 'Hlið', 'Staða', 'Mikilvægi', 'Þarf fyrir', 'RAG', 'Ábyrgð'],
       rows, 'samraeming.csv',
     );
-    toast.success('CSV flutt Ãºt');
+    toast.success('CSV flutt út');
   };
 
   const handlePrint = () => {
-    // A3 coordination sheet â€” group interfaces by gate, blank markup columns for the standup.
+    // A3 coordination sheet — group interfaces by gate, blank markup columns for the standup.
     const projName = projects.find(p => p.id === activeProjectId)?.name;
     const gateSections = visibleGates.map(g => {
       const gi = filteredInterfaces.filter(i => i.milestoneId === g.id);
@@ -546,17 +546,17 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
           <td class="mark"></td><td class="mark"></td>
         </tr>`;
       }).join('');
-      return `<tr class="gate"><td colspan="7"><b>${g.name}</b> <span class="muted">${fmtDate(g.targetDate)} Â· ${MILESTONE_STATUS_LABEL[g.status as MilestoneStatus] || g.status} Â· ${rag.reason}</span></td></tr>${rows || '<tr><td colspan="7" class="muted">Engar tengingar</td></tr>'}`;
+      return `<tr class="gate"><td colspan="7"><b>${g.name}</b> <span class="muted">${fmtDate(g.targetDate)} · ${MILESTONE_STATUS_LABEL[g.status as MilestoneStatus] || g.status} · ${rag.reason}</span></td></tr>${rows || '<tr><td colspan="7" class="muted">Engar tengingar</td></tr>'}`;
     }).join('');
     const unassigned = filteredInterfaces.filter(i => !i.milestoneId);
     const unassignedRows = unassigned.length
-      ? `<tr class="gate"><td colspan="7"><b>Ãn hliÃ°s</b></td></tr>` + unassigned.map(i => {
+      ? `<tr class="gate"><td colspan="7"><b>Án hliðs</b></td></tr>` + unassigned.map(i => {
           const r = ragFor(i);
           return `<tr><td class="tl-${r.status}">â—</td><td>${i.providerLabel} â†’ ${i.consumerLabel}</td><td>${i.title}</td><td>${INTERFACE_STATUS_LABEL[i.status as InterfaceStatus] || i.status}</td><td>${fmtDate(i.neededBy)}</td><td class="mark"></td><td class="mark"></td></tr>`;
         }).join('')
       : '';
 
-    const html = `<!DOCTYPE html><html><head><title>SamrÃ¦mingarblaÃ°</title>
+    const html = `<!DOCTYPE html><html><head><title>Samræmingarblað</title>
 <style>
   @page{margin:0;size:A3 landscape}body{margin:14mm;font-family:Arial,sans-serif;font-size:11px}
   h1{font-size:18px;margin-bottom:2px}p{color:#666;margin:0 0 12px}
@@ -568,14 +568,14 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
   .mark{width:90px;border-left:1px solid #cbd5e1;background:#fafafa}
   .tl-red{color:#dc2626;font-weight:700}.tl-yellow{color:#d97706;font-weight:700}.tl-green{color:#16a34a}
 </style></head><body>
-<h1>SamrÃ¦mingarblaÃ°${projName ? ` â€” ${projName}` : ''}</h1>
-<p>BÃºiÃ° til ${formatDate(Date.now())} Â· ${filteredInterfaces.length} tengingar Â· ${redCount} rauÃ°ar Â· ${yellowCount} Ã­ hÃ¦ttu</p>
+<h1>Samræmingarblað${projName ? ` — ${projName}` : ''}</h1>
+<p>Búið til ${formatDate(Date.now())} · ${filteredInterfaces.length} tengingar · ${redCount} rauðar · ${yellowCount} í hættu</p>
 <table><thead><tr>
-  <th>RAG</th><th>Afhendir â†’ Ãžarf</th><th>Tenging</th><th>StaÃ°a</th><th>Ãžarf fyrir</th><th>% (fylla Ãºt)</th><th>Hindranir (fylla Ãºt)</th>
+  <th>RAG</th><th>Afhendir â†’ Þarf</th><th>Tenging</th><th>Staða</th><th>Þarf fyrir</th><th>% (fylla út)</th><th>Hindranir (fylla út)</th>
 </tr></thead><tbody>${gateSections}${unassignedRows}</tbody></table>
 </body></html>`;
     printHtmlReport(html);
-    toast.success('Sent Ã­ prentun');
+    toast.success('Sent í prentun');
   };
 
   return (
@@ -585,21 +585,21 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
         <div className="flex items-center gap-2">
           <GitMerge className="h-6 w-6 text-indigo-500" />
           <div>
-            <h1 className="text-xl font-semibold">SamrÃ¦ming</h1>
-            <p className="text-sm text-muted-foreground">Ãžverfagleg samhÃ¦fing hÃ¶nnunargreina yfir hÃ¶nnunarhliÃ°</p>
+            <h1 className="text-xl font-semibold">Samræming</h1>
+            <p className="text-sm text-muted-foreground">Þverfagleg samhæfing hönnunargreina yfir hönnunarhlið</p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" onClick={seedStandard} className="gap-1.5" disabled={!activeProjectId}>
-            <Sparkles className="h-4 w-4" />StaÃ°laÃ° net
+            <Sparkles className="h-4 w-4" />Staðlað net
           </Button>
           <Button variant="outline" size="sm" onClick={handlePrint} className="gap-1.5"><Printer className="h-4 w-4" />Prenta</Button>
           <Button variant="outline" size="sm" onClick={handleCSV} className="gap-1.5"><Download className="h-4 w-4" />CSV</Button>
           <Button size="sm" variant="outline" onClick={() => { setEditingGate(null); setGateFormOpen(true); }} className="gap-1.5">
-            <Flag className="h-4 w-4" />NÃ½tt hliÃ°
+            <Flag className="h-4 w-4" />Nýtt hlið
           </Button>
           <Button size="sm" onClick={() => { setEditingIf(null); setIfFormOpen(true); }} className="gap-1.5">
-            <Plus className="h-4 w-4" />NÃ½ tenging
+            <Plus className="h-4 w-4" />Ný tenging
           </Button>
         </div>
       </div>
@@ -607,16 +607,16 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
       {/* KPI strip */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
         <div className="rounded-lg border p-3"><div className="text-2xl font-semibold">{filteredInterfaces.length}</div><div className="text-xs text-muted-foreground">Tengingar</div></div>
-        <div className="rounded-lg border p-3"><div className="text-2xl font-semibold text-red-600">{redCount}</div><div className="text-xs text-muted-foreground">RauÃ°ar (stopp / Ã¡ eftir)</div></div>
-        <div className="rounded-lg border p-3"><div className="text-2xl font-semibold text-amber-600">{yellowCount}</div><div className="text-xs text-muted-foreground">Ã hÃ¦ttu</div></div>
-        <div className="rounded-lg border p-3"><div className="text-sm font-semibold truncate">{nextGate ? nextGate.name : 'â€”'}</div><div className="text-xs text-muted-foreground">NÃ¦sta hliÃ° {nextGate?.targetDate ? `Â· ${fmtDate(nextGate.targetDate)}` : ''}</div></div>
+        <div className="rounded-lg border p-3"><div className="text-2xl font-semibold text-red-600">{redCount}</div><div className="text-xs text-muted-foreground">Rauðar (stopp / á eftir)</div></div>
+        <div className="rounded-lg border p-3"><div className="text-2xl font-semibold text-amber-600">{yellowCount}</div><div className="text-xs text-muted-foreground">Í hættu</div></div>
+        <div className="rounded-lg border p-3"><div className="text-sm font-semibold truncate">{nextGate ? nextGate.name : '—'}</div><div className="text-xs text-muted-foreground">Næsta hlið {nextGate?.targetDate ? `· ${fmtDate(nextGate.targetDate)}` : ''}</div></div>
       </div>
 
       {/* Deep-sync: interfaces suggested from standup action items */}
       {meetingIfaceSuggestions.length > 0 && (
         <div className="mb-5 rounded-lg border border-indigo-200 dark:border-indigo-900 bg-indigo-50/50 dark:bg-indigo-950/20 p-3">
           <div className="flex items-center gap-2 mb-2 text-sm font-medium text-indigo-700 dark:text-indigo-300">
-            <Sparkles className="h-4 w-4" /> TillÃ¶gur Ãºr fundargerÃ°um ({meetingIfaceSuggestions.length})
+            <Sparkles className="h-4 w-4" /> Tillögur úr fundargerðum ({meetingIfaceSuggestions.length})
           </div>
           <div className="space-y-1.5">
             {meetingIfaceSuggestions.map(s => (
@@ -625,7 +625,7 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
                 <span className="text-muted-foreground truncate flex-1">{s.title}</span>
                 <span className="text-xs text-muted-foreground whitespace-nowrap hidden md:inline">{s.meetingTitle}</span>
                 <Button size="sm" variant="outline" className="h-7 gap-1" onClick={() => createFromSuggestion(s)}>
-                  <Plus className="h-3 w-3" />BÃºa til
+                  <Plus className="h-3 w-3" />Búa til
                 </Button>
                 <button onClick={() => dismissSuggestion(s.key)} title="Hafna" className="text-muted-foreground hover:text-red-600">
                   <X className="h-4 w-4" />
@@ -640,26 +640,26 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
       <div className="flex flex-wrap items-center gap-2 mb-4">
         {!fixedProjectId && (
           <Select value={projectFilter} onValueChange={setProjectFilter}>
-            <SelectTrigger className="w-56"><SelectValue placeholder="Ã–ll verkefni" /></SelectTrigger>
+            <SelectTrigger className="w-56"><SelectValue placeholder="Öll verkefni" /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">Ã–ll verkefni</SelectItem>
+              <SelectItem value="all">Öll verkefni</SelectItem>
               {projects.map(p => <SelectItem key={p.id} value={p.id}>{projectOptionLabel(p)}</SelectItem>)}
             </SelectContent>
           </Select>
         )}
         <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className="w-44"><SelectValue placeholder="Ã–ll staÃ°a" /></SelectTrigger>
+          <SelectTrigger className="w-44"><SelectValue placeholder="Öll staða" /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Ã–ll staÃ°a</SelectItem>
+            <SelectItem value="all">Öll staða</SelectItem>
             {INTERFACE_STATUSES.map(s => <SelectItem key={s} value={s}>{INTERFACE_STATUS_LABEL[s]}</SelectItem>)}
           </SelectContent>
         </Select>
-        <Input placeholder="Leitaâ€¦" value={search} onChange={e => setSearch(e.target.value)} className="w-56" />
+        <Input placeholder="Leita…" value={search} onChange={e => setSearch(e.target.value)} className="w-56" />
       </div>
 
       <ParkedProjectsNotice hiddenCount={visibility.hiddenCount} hasParked={parked.size > 0} />
 
-      {/* Readiness heatmap (single project only â€” disciplines & gates are project-scoped) */}
+      {/* Readiness heatmap (single project only — disciplines & gates are project-scoped) */}
       {activeProjectId && (
         <CoordinationHeatmap
           projectId={activeProjectId}
@@ -680,13 +680,13 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
                 <span className={`h-2.5 w-2.5 rounded-full ${TL_DOT[rag.status]}`} title={rag.reason} />
                 <div>
                   <div className="text-sm font-medium">{g.name}</div>
-                  <div className="text-xs text-muted-foreground">{fmtDate(g.targetDate)} Â· {MILESTONE_STATUS_LABEL[g.status as MilestoneStatus] || g.status}</div>
+                  <div className="text-xs text-muted-foreground">{fmtDate(g.targetDate)} · {MILESTONE_STATUS_LABEL[g.status as MilestoneStatus] || g.status}</div>
                 </div>
                 {g.status !== 'passed' && g.status !== 'closed' && (
-                  <button onClick={() => closeGate(g)} title="Loka hliÃ°i" className="opacity-0 group-hover:opacity-100 text-green-600 hover:text-green-700"><CheckCircle2 className="h-4 w-4" /></button>
+                  <button onClick={() => closeGate(g)} title="Loka hliði" className="opacity-0 group-hover:opacity-100 text-green-600 hover:text-green-700"><CheckCircle2 className="h-4 w-4" /></button>
                 )}
                 <button onClick={() => { setEditingGate(g); setGateFormOpen(true); }} title="Breyta" className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground"><Edit2 className="h-4 w-4" /></button>
-                <button onClick={() => setDeletingGate(g)} title="EyÃ°a" className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-red-600"><Trash2 className="h-4 w-4" /></button>
+                <button onClick={() => setDeletingGate(g)} title="Eyða" className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-red-600"><Trash2 className="h-4 w-4" /></button>
               </div>
             );
           })}
@@ -695,12 +695,12 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
 
       {/* Interfaces table */}
       {loading ? (
-        <div className="text-center py-16 text-muted-foreground">HleÃ°â€¦</div>
+        <div className="text-center py-16 text-muted-foreground">Hleð…</div>
       ) : filteredInterfaces.length === 0 ? (
         <div className="text-center py-16 border rounded-lg">
           <GitMerge className="h-10 w-10 mx-auto text-muted-foreground/40 mb-3" />
-          <p className="text-muted-foreground mb-3">Engar tengingar skrÃ¡Ã°ar.</p>
-          {activeProjectId && <Button variant="outline" size="sm" onClick={seedStandard} className="gap-1.5"><Sparkles className="h-4 w-4" />BÃºa til staÃ°laÃ° net</Button>}
+          <p className="text-muted-foreground mb-3">Engar tengingar skráðar.</p>
+          {activeProjectId && <Button variant="outline" size="sm" onClick={seedStandard} className="gap-1.5"><Sparkles className="h-4 w-4" />Búa til staðlað net</Button>}
         </div>
       ) : (
         <div className="overflow-x-auto border rounded-lg">
@@ -708,13 +708,13 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
             <thead className="bg-muted/50 text-xs">
               <tr>
                 <th className="text-left px-3 py-2">RAG</th>
-                <th className="text-left px-3 py-2">Afhendir â†’ Ãžarf</th>
+                <th className="text-left px-3 py-2">Afhendir â†’ Þarf</th>
                 <th className="text-left px-3 py-2">Tenging</th>
-                <th className="text-left px-3 py-2">HliÃ°</th>
-                <th className="text-left px-3 py-2">StaÃ°a</th>
+                <th className="text-left px-3 py-2">Hlið</th>
+                <th className="text-left px-3 py-2">Staða</th>
                 <th className="text-left px-3 py-2">Mikilv.</th>
-                <th className="text-left px-3 py-2">Ãžarf fyrir</th>
-                <th className="text-left px-3 py-2">ÃbyrgÃ°</th>
+                <th className="text-left px-3 py-2">Þarf fyrir</th>
+                <th className="text-left px-3 py-2">Ábyrgð</th>
                 <th className="px-3 py-2"></th>
               </tr>
             </thead>
@@ -734,11 +734,11 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
                         </span>
                       </td>
                       <td className="px-3 py-2">{i.title}</td>
-                      <td className="px-3 py-2 text-muted-foreground whitespace-nowrap">{i.milestoneName || 'â€”'}</td>
+                      <td className="px-3 py-2 text-muted-foreground whitespace-nowrap">{i.milestoneName || '—'}</td>
                       <td className="px-3 py-2 whitespace-nowrap">{INTERFACE_STATUS_LABEL[i.status as InterfaceStatus] || i.status}</td>
                       <td className="px-3 py-2">{i.criticality}</td>
                       <td className="px-3 py-2 whitespace-nowrap">{fmtDate(i.neededBy)}</td>
-                      <td className="px-3 py-2 text-muted-foreground">{i.owner || 'â€”'}</td>
+                      <td className="px-3 py-2 text-muted-foreground">{i.owner || '—'}</td>
                       <td className="px-3 py-2">
                         <div className="flex items-center gap-1 justify-end">
                           {chain && (
@@ -766,7 +766,7 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
       {/* Interface form dialog */}
       <Dialog open={ifFormOpen || !!editingIf} onOpenChange={v => { if (!v) { setIfFormOpen(false); setEditingIf(null); } }}>
         <DialogContent className="max-w-2xl">
-          <DialogHeader><DialogTitle>{editingIf ? 'Breyta tengingu' : 'NÃ½ tenging'}</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{editingIf ? 'Breyta tengingu' : 'Ný tenging'}</DialogTitle></DialogHeader>
           <InterfaceForm
             initial={editingIf || undefined}
             projects={projects}
@@ -782,7 +782,7 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
       {/* Gate form dialog */}
       <Dialog open={gateFormOpen || !!editingGate} onOpenChange={v => { if (!v) { setGateFormOpen(false); setEditingGate(null); } }}>
         <DialogContent className="max-w-xl">
-          <DialogHeader><DialogTitle>{editingGate ? 'Breyta hliÃ°i' : 'NÃ½tt hliÃ°'}</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{editingGate ? 'Breyta hliði' : 'Nýtt hlið'}</DialogTitle></DialogHeader>
           <GateForm
             initial={editingGate || undefined}
             projects={projects}
@@ -796,15 +796,15 @@ export default function CoordinationRegister({ fixedProjectId }: { fixedProjectI
       <ConfirmDialog
         open={!!deletingIf}
         onOpenChange={v => !v && setDeletingIf(null)}
-        title="EyÃ°a tengingu?"
-        description={deletingIf ? `"${deletingIf.providerLabel} â†’ ${deletingIf.consumerLabel}: ${deletingIf.title}" verÃ°ur eytt.` : ''}
+        title="Eyða tengingu?"
+        description={deletingIf ? `"${deletingIf.providerLabel} â†’ ${deletingIf.consumerLabel}: ${deletingIf.title}" verður eytt.` : ''}
         onConfirm={deleteInterface}
       />
       <ConfirmDialog
         open={!!deletingGate}
         onOpenChange={v => !v && setDeletingGate(null)}
-        title="EyÃ°a hliÃ°i?"
-        description={deletingGate ? `HliÃ° "${deletingGate.name}" verÃ°ur eytt. Tengingar haldast en missa hliÃ°iÃ° sitt.` : ''}
+        title="Eyða hliði?"
+        description={deletingGate ? `Hlið "${deletingGate.name}" verður eytt. Tengingar haldast en missa hliðið sitt.` : ''}
         onConfirm={deleteGate}
       />
     </div>

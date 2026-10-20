@@ -22,6 +22,8 @@
  * diff two binaries, and classify the installed hash against the certified pair.
  * The runner (`verify-installed-hash.mjs`) does the real install + hash.
  */
+import os from 'node:os';
+import path from 'node:path';
 
 export const BUNDLE_TYPE_TOKENS = ['DEB', 'RPM', 'APP', 'MSI', 'NSS'];
 export const BUNDLE_TYPE_UNKNOWN_TOKEN = 'UNK';
@@ -105,6 +107,7 @@ export const VERIFICATION_TARGETS = Object.freeze({
     installerHash: '8DC2DA8BA3D3B8140859323467743F9F036B047768793448BA561D2AEF1E688A',
     standaloneHash: '3C2B349AE680E0C2006B50B6254F32ADEC7DEBA108038A34F7C95013EFF6D9BC',
     installedHash: '9244B9C2E96DAE3C03F41CC0E2415B1DD25E567DA70D03F40934E26CA0ADB001',
+    installedHashSource: 'measured',
   }),
   '3.79.21': Object.freeze({
     installerPath:
@@ -112,6 +115,7 @@ export const VERIFICATION_TARGETS = Object.freeze({
     installerHash: '011FD1716853D06539B5C9D0B1CF854D220D69ED110EB271181A55567945623E',
     standaloneHash: '91A7A982CA5A8DC573148252A714EB43A545DD8654B2FF9D1C9B460979A66D4D',
     installedHash: 'C7E78BA97274C01D828A57B2E521F2817A4EFE1FF721AB4BD4EDBAE51D6306B7',
+    installedHashSource: 'measured',
   }),
   // v3.79.22 — the Atlas compatibility-parity release. Standalone and installer
   // hashed from the fresh GNU release build; the installed hash measured by
@@ -128,6 +132,7 @@ export const VERIFICATION_TARGETS = Object.freeze({
     installerHash: '2F8A26DD93CE6809CAFBB0AAFDB1D7171C00E20C5E566BA55491FF7CC34FB84C',
     standaloneHash: 'E32DBE89DC5905958CB657840699926920996CF2C75C6E1BA3584332C09CF701',
     installedHash: 'B158B85F6AFC87F1CFF16D757E0F881EBF82CED58D9C4BEFFB47D58FAA8B6FF5',
+    installedHashSource: 'measured',
   }),
   // v3.79.23 — the native artifact/document tool-path release. Standalone and
   // installer hashed from the fresh GNU release build; the installed hash measured
@@ -147,6 +152,47 @@ export const VERIFICATION_TARGETS = Object.freeze({
     installerHash: '15942E8F95EA0CAC4E32D217561A813B2936678350A3AA1242E642BD90312E03',
     standaloneHash: '768E7FD79B8E8C9371B3E518EE06E9002E88ADE639E050D27D0CCF74F592E07D',
     installedHash: '1C16DEE2166717346CB360C0B2C2ECCEB3B214C23077CF7D437DF05CDC840D8F',
+    installedHashSource: 'measured',
+  }),
+  // v3.79.24 — the Calendar meeting-minutes workflow release (backup coverage for
+  // task attachments, meeting-minutes create routing, stable recurring-occurrence
+  // association). Standalone + installer hashed from the fresh GNU release build
+  // (2026-10-15).
+  //
+  // The INSTALLED hash is INFERRED, not measured: the brief forbids executing any
+  // installer (the operator's v3.79.23 Personal Pilot is the rollback position, and
+  // genuine isolation needs a disposable profile/VM). It is derived
+  // deterministically from the standalone output with `inferInstalledFromStandalone`
+  // — the Tauri bundle-type marker patch `__TAURI_BUNDLE_TYPE_VAR_UNK` →
+  // `_NSS`, which is exactly 3 bytes at one offset, same size. Any later EXTRACT or
+  // isolated INSTALL run must reproduce this value; until such a run exists this
+  // entry must be reported as INFERRED, never as measured.
+  '3.79.24': Object.freeze({
+    installerPath:
+      'src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.24_x64-setup.exe',
+    installerHash: '68F187D5AF3DD8948DE2B7F983A61234DB83C6E7BDF2C0FC9E2D909EC57A7C59',
+    standaloneHash: '15F596F5EE35E3AE397D21087F6957A5989CD888D52A28252479E2861DB611F4',
+    installedHash: '7F4B3773F83F1BFFA8134D600CC65E17E99565440B6C0CBDA672CE60AC5E1C56',
+    installedHashSource: 'inferred',
+  }),
+  // v3.79.25 — the meeting-minutes paste finalization release (meeting-number
+  // provenance + long-paste truncation handling). Standalone + installer hashed
+  // from the fresh GNU release build (2026-10-15); the standalone carries the
+  // pre-bundle `__TAURI_BUNDLE_TYPE_VAR_UNK` marker.
+  //
+  // The INSTALLED hash is INFERRED, not measured, for the same reason as
+  // v3.79.24: the brief forbids executing any installer, and genuine isolation
+  // needs a disposable profile/VM. It is derived deterministically from the
+  // standalone output with `inferInstalledFromStandalone` (the 3-byte UNK→NSS
+  // marker patch, same size). A later EXTRACT or isolated INSTALL run must
+  // reproduce this value; until then it is reported as INFERRED.
+  '3.79.25': Object.freeze({
+    installerPath:
+      'src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.25_x64-setup.exe',
+    installerHash: '743C4A6E2A074886DA26310421B6BB3CF2963AFC643B92BBB81C37C829CC637F',
+    standaloneHash: '0AB62BD80DEA69B6326E21140BE40A3EBE82C2A0C561D98A2525C68B9E9A9E20',
+    installedHash: 'EC46DAC1CA645EBC6C5C6E8662C6A30BC0DF28621C557FC0CA40EC3572086B27',
+    installedHashSource: 'inferred',
   }),
 });
 
@@ -246,4 +292,196 @@ export function evaluateVerification({
     expectedInstalledHash: expected.installedHash,
   });
   return { ok: checks.every((c) => c.pass), classification, checks };
+}
+
+// ===========================================================================
+// Installer-harness safety (added 2026-10-12)
+// ---------------------------------------------------------------------------
+// The A11 runner used to install the certified installer into a temp dir
+// (`installer /S /D=<temp>`) and delete it, and described itself as "read-only
+// with respect to production: installs to a temp dir and removes it".
+//
+// That claim is FALSE. `/D=` chooses where the FILES land; it does NOT isolate
+// the registration side effects. An NSIS installer still writes the HKCU
+// uninstall registration for the CURRENT user and (re)creates the Start Menu and
+// Desktop shortcuts, replacing any existing installation's shortcuts — and
+// deleting the temp dir afterwards leaves dangling registry values pointing at a
+// path that no longer exists.
+//
+// Genuine isolation requires a separate disposable Windows user profile or a VM.
+// The functions below make that a POSITIVE, testable decision, and make the
+// default a NON-INSTALLING verification.
+// ===========================================================================
+
+/** Opt-in env var the operator sets ONLY inside a disposable Windows user/VM. */
+export const ISOLATED_INSTALL_PROFILE_ENV = 'GNN_ISOLATED_INSTALL_PROFILE';
+
+/** Tauri app-data identifier (matches `.e2e-tauri/lib/prod-protection.mjs`). */
+export const PRODUCTION_DATA_IDENTIFIER = 'com.gunnar.notebook';
+
+/** Default per-user install folder the NSIS install target uses. */
+export const PRODUCTION_INSTALL_DIR_SEGMENTS = ['Programs', 'Gunnars Notebook'];
+
+/**
+ * Filesystem markers that prove the CURRENT user profile is the real production
+ * profile (and therefore not an isolated one). Paths only — reading the registry
+ * is deliberately avoided.
+ */
+export function productionProfileMarkers({ appData = '', localAppData = '' } = {}) {
+  const out = [];
+  if (appData) out.push(`${appData}/${PRODUCTION_DATA_IDENTIFIER}`);
+  if (localAppData) out.push(`${localAppData}/${PRODUCTION_INSTALL_DIR_SEGMENTS.join('/')}`);
+  return out;
+}
+
+/** True when any production profile marker exists. `exists` is injectable. */
+export function productionProfilePresent({ appData = '', localAppData = '', exists } = {}) {
+  const probe = typeof exists === 'function' ? exists : () => false;
+  return productionProfileMarkers({ appData, localAppData }).some((p) => {
+    try {
+      return probe(p) === true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * Positively establish that an ACTUAL installer execution is permitted.
+ *
+ * A temp `--installer-dir` (/D=) is NOT isolation. Isolation must be attested by
+ * the operator (`GNN_ISOLATED_INSTALL_PROFILE=1`) AND the production profile
+ * markers must be ABSENT under the current user. Returns `{ ok, reason }`.
+ */
+export function decideInstallIsolation({ env = {}, productionProfilePresent: profilePresent = false } = {}) {
+  if (!env || env[ISOLATED_INSTALL_PROFILE_ENV] !== '1') {
+    return {
+      ok: false,
+      reason:
+        `installer execution requires a genuinely isolated Windows user/VM; ` +
+        `set ${ISOLATED_INSTALL_PROFILE_ENV}=1 only inside a disposable profile`,
+    };
+  }
+  if (profilePresent) {
+    return {
+      ok: false,
+      reason:
+        'the production application profile is present under this user — refusing to ' +
+        'execute the installer in a non-isolated production profile',
+    };
+  }
+  return { ok: true, reason: 'isolated install profile attested and production markers absent' };
+}
+
+/** Verification strategies, most trustworthy first. */
+export const VERIFICATION_MODES = Object.freeze({
+  /** Execute the installer — permitted ONLY in a genuinely isolated profile. */
+  INSTALL_ISOLATED: 'install-isolated',
+  /** Extract the package with an NSIS-aware archiver — no install, verified. */
+  EXTRACT: 'extract',
+  /** Infer the installed bytes from the standalone build output — not verified. */
+  INFER: 'infer',
+  /** The caller asked to install but isolation could not be established. */
+  BLOCKED_INSTALL_NOT_ISOLATED: 'blocked-install-not-isolated',
+  /** No non-installing method is available and installing is refused. */
+  BLOCKED_NO_METHOD: 'blocked-no-method',
+});
+
+/**
+ * Decide how to verify, WITHOUT side effects. Installation is considered ONLY
+ * when explicitly requested AND positively isolated; otherwise a non-installing
+ * method is preferred, and if none exists the result is BLOCKED.
+ */
+export function planVerification({
+  installRequested = false,
+  isolatedInstall = false,
+  extractorAvailable = false,
+  standaloneAvailable = false,
+  standaloneHasUnkMarker = false,
+} = {}) {
+  if (installRequested) {
+    return isolatedInstall
+      ? { mode: VERIFICATION_MODES.INSTALL_ISOLATED }
+      : {
+          mode: VERIFICATION_MODES.BLOCKED_INSTALL_NOT_ISOLATED,
+          reason:
+            'refusing to execute the installer outside a genuinely isolated Windows user/VM profile',
+        };
+  }
+  if (extractorAvailable) return { mode: VERIFICATION_MODES.EXTRACT };
+  if (standaloneAvailable && standaloneHasUnkMarker) return { mode: VERIFICATION_MODES.INFER };
+  return {
+    mode: VERIFICATION_MODES.BLOCKED_NO_METHOD,
+    reason:
+      'no non-installing verification method available (no NSIS extractor and no ' +
+      'standalone build output to infer from); executing the installer is refused outside ' +
+      'a genuinely isolated profile',
+  };
+}
+
+/** Where the "installed" bytes under test came from. */
+export const INSTALLED_CONTENTS_SOURCE = Object.freeze({
+  EXTRACTED: 'extracted-from-installer',
+  INSTALLED: 'installed-in-isolated-profile',
+  INFERRED: 'inferred-from-standalone',
+});
+
+/**
+ * Classify a contents source as VERIFIED package contents vs INFERRED. Only the
+ * extracted / genuinely-installed bytes are verified package contents; bytes
+ * derived from the standalone build output are INFERRED and must be reported as
+ * such.
+ */
+export function classifyInstalledContents(source) {
+  if (source === INSTALLED_CONTENTS_SOURCE.INFERRED) {
+    return {
+      contentsVerified: false,
+      inferred: true,
+      label: 'INFERRED — NOT verified package contents',
+    };
+  }
+  if (
+    source === INSTALLED_CONTENTS_SOURCE.EXTRACTED ||
+    source === INSTALLED_CONTENTS_SOURCE.INSTALLED
+  ) {
+    return {
+      contentsVerified: true,
+      inferred: false,
+      label: 'VERIFIED — contents obtained from the package itself',
+    };
+  }
+  return { contentsVerified: false, inferred: false, label: 'UNKNOWN SOURCE' };
+}
+
+/**
+ * Infer the post-bundle installed bytes from the standalone build output by
+ * applying the deterministic bundle-type marker patch (`…_VAR_UNK` → `…_VAR_NSS`)
+ * to the LAST UNK marker. Returns a NEW buffer, or null when the input carries no
+ * UNK marker. Never executes anything and never mutates the input.
+ */
+export function inferInstalledFromStandalone(standaloneBuf) {
+  if (!Buffer.isBuffer(standaloneBuf) || standaloneBuf.length === 0) return null;
+  const unk = findBundleTypeMarkers(standaloneBuf).filter((m) => m.token === BUNDLE_TYPE_UNKNOWN_TOKEN);
+  if (unk.length === 0) return null;
+  const last = unk[unk.length - 1];
+  const copy = Buffer.from(standaloneBuf);
+  copy.write('NSS', last.offset + MARKER.length, 'ascii');
+  return copy;
+}
+
+/** The prefix every temp directory this harness creates carries. */
+export const TEMP_DIR_PREFIX = 'gn-hash-';
+
+/**
+ * True when `dir` is a directory THIS harness created: strictly under the OS
+ * temp root with the harness prefix. Cleanup calls this so it can never reach a
+ * production directory or a pre-existing folder.
+ */
+export function isOwnTempDir(dir, { tmpRoot = os.tmpdir(), prefix = TEMP_DIR_PREFIX } = {}) {
+  if (!dir || typeof dir !== 'string') return false;
+  const root = path.resolve(tmpRoot);
+  const resolved = path.resolve(dir);
+  if (resolved === root) return false;
+  if (!resolved.startsWith(root + path.sep)) return false;
+  return path.basename(resolved).startsWith(prefix);
 }

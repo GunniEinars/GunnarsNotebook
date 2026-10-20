@@ -141,7 +141,9 @@ async function clickSaveAsFile(label: 'PDF' | 'Word' | 'Excel' | 'Markdown') {
   });
   await vi.waitFor(
     () => expect(calls.some((c) => c.command === 'knowledgebase:generateDocument')).toBe(true),
-    { timeout: 5000 }
+    // The assertion is unchanged; the window covers a full-suite parallel run,
+    // where this jsdom fixture can take longer than 5 s to reach the handler.
+    { timeout: 15000 }
   );
 }
 

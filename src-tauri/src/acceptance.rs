@@ -1581,6 +1581,133 @@ pub fn acceptance_logs_dir(root: &Path) -> PathBuf {
     root.join("logs")
 }
 
+/// N3B-2B4A — the acceptance-only, machine-parseable native Save outcome.
+///
+/// `knowledgebase_generate_document` takes its acceptance-only branch when a
+/// fully validated acceptance root exists. That branch previously recorded
+/// NOTHING machine-readable, so a Save could only be evidenced by screenshots
+/// plus operator attestation (the exact N3B-2B3 limitation). This type carries
+/// the outcome of the ONE acceptance write so the external runner can read a
+/// fact authored by the Rust command itself out of the isolated acceptance app
+/// log.
+///
+/// It is acceptance-only BY CONSTRUCTION: it is produced only from the
+/// acceptance branch of that command and is recorded only into
+/// `acceptance_logs_dir(root)` — the validated root. Ordinary production mode
+/// never constructs it, so the production Save contract and production logging
+/// are unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AcceptanceSaveOutcome {
+    /// The native write COMPLETED. Constructed only AFTER a successful write, so
+    /// it can never be recorded for a refusal or a cancellation.
+    Saved { bytes: usize, dest: PathBuf },
+    /// The operator cancelled the native Save dialog (nothing was written).
+    Cancelled { bytes: usize },
+    /// The acceptance write was REFUSED (nothing was written).
+    Refused { bytes: usize, reason: String },
+}
+
+impl AcceptanceSaveOutcome {
+    /// The stable classification word used in the event line.
+    pub fn outcome_word(&self) -> &'static str {
+        match self {
+            AcceptanceSaveOutcome::Saved { .. } => "saved",
+            AcceptanceSaveOutcome::Cancelled { .. } => "cancelled",
+            AcceptanceSaveOutcome::Refused { .. } => "refused",
+        }
+    }
+
+    /// Whether the native write completed. `true` ONLY for `Saved`.
+    pub fn written(&self) -> bool {
+        matches!(self, AcceptanceSaveOutcome::Saved { .. })
+    }
+
+    /// The number of document bytes handed to the writer (for correlation).
+    pub fn bytes(&self) -> usize {
+        match self {
+            AcceptanceSaveOutcome::Saved { bytes, .. }
+            | AcceptanceSaveOutcome::Cancelled { bytes }
+            | AcceptanceSaveOutcome::Refused { bytes, .. } => *bytes,
+        }
+    }
+}
+
+/// Bound a refusal reason so the event line stays ONE parseable record.
+///
+/// Newlines/quotes are neutralised and the string is cut on a CHARACTER
+/// boundary (never a byte offset — Icelandic text is two bytes per vowel) to a
+/// fixed bound. This function is deliberately applied to the refusal reason
+/// only; it is never applied to — and the event never contains — document
+/// content, base64, the encryption salt, credentials or production information.
+fn sanitize_event_reason(reason: &str) -> String {
+    let bounded: String = reason
+        .chars()
+        .map(|c| match c {
+            '\r' | '\n' | '\t' => ' ',
+            '"' => '\'',
+            other => other,
+        })
+        .take(200)
+        .collect();
+    bounded.trim().to_string()
+}
+
+/// The ONE machine-parseable acceptance Save event line (PURE).
+///
+/// Contract (stable; consumed by the external runner):
+///   `GNN_ACCEPT_SAVE v1 outcome=<saved|cancelled|refused> written=<true|false>
+///    bytes=<n> dest="<absolute path or empty>" reason="<bounded reason or empty>"`
+///
+/// `written=true` appears only for `saved`. No field ever carries document
+/// content, base64, the salt, credentials or production data.
+pub fn acceptance_save_event_line(outcome: &AcceptanceSaveOutcome) -> String {
+    let dest = match outcome {
+        AcceptanceSaveOutcome::Saved { dest, .. } => dest.to_string_lossy().to_string(),
+        AcceptanceSaveOutcome::Cancelled { .. } | AcceptanceSaveOutcome::Refused { .. } => {
+            String::new()
+        }
+    };
+    let reason = match outcome {
+        AcceptanceSaveOutcome::Refused { reason, .. } => sanitize_event_reason(reason),
+        _ => String::new(),
+    };
+    // Neutralise any quote in the path so the quoted field stays parseable.
+    let dest = dest.replace('"', "'");
+    format!(
+        "GNN_ACCEPT_SAVE v1 outcome={} written={} bytes={} dest=\"{}\" reason=\"{}\"",
+        outcome.outcome_word(),
+        outcome.written(),
+        outcome.bytes(),
+        dest,
+        reason
+    )
+}
+
+/// Record the acceptance Save outcome into the isolated acceptance app log
+/// (`<root>/logs/app.log`). Acceptance-only: the caller passes the VALIDATED
+/// acceptance root, and this is only ever invoked from the acceptance branch of
+/// `knowledgebase_generate_document`.
+///
+/// Best-effort and side-effect-free for the caller: a logging failure never
+/// changes the returned Save result and never aborts the write.
+pub fn record_acceptance_save_outcome(root: &Path, outcome: &AcceptanceSaveOutcome) {
+    use std::io::Write;
+    let line = acceptance_save_event_line(outcome);
+    let dir = acceptance_logs_dir(root);
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join("app.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+        let _ = writeln!(file, "[{}] {}", ts, line);
+    }
+}
+
 /// Which WebView2 profile the startup code must select (Checkpoint 2b-3B0-N3A).
 ///
 /// The acceptance profile and the ordinary isolated profile are DIFFERENT
@@ -4802,5 +4929,151 @@ mod tests {
 
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    // ====================================================================
+    // N3B-2B4A - acceptance-only machine-readable Save outcome event
+    // ====================================================================
+
+    /// Extract a `key=value` / `key="value"` field from an event line.
+    fn event_field(line: &str, key: &str) -> String {
+        let needle = format!("{key}=");
+        let pos = line.find(&needle).expect("key present");
+        let rest = &line[pos + needle.len()..];
+        if rest.starts_with('"') {
+            let end = rest[1..].find('"').expect("closing quote");
+            rest[1..1 + end].to_string()
+        } else {
+            rest.split(' ').next().unwrap_or("").to_string()
+        }
+    }
+
+    #[test]
+    fn save_event_saved_records_the_completed_write() {
+        let dest = PathBuf::from(r"C:\temp\gn-accept\gn-save-acceptance.md");
+        let line = acceptance_save_event_line(&AcceptanceSaveOutcome::Saved {
+            bytes: 545,
+            dest: dest.clone(),
+        });
+        assert!(
+            line.starts_with("GNN_ACCEPT_SAVE v1 "),
+            "stable prefix required; got {line}"
+        );
+        assert_eq!(event_field(&line, "outcome"), "saved");
+        assert_eq!(event_field(&line, "written"), "true");
+        assert_eq!(event_field(&line, "bytes"), "545");
+        assert_eq!(event_field(&line, "dest"), dest.to_string_lossy().to_string());
+        assert_eq!(event_field(&line, "reason"), "");
+    }
+
+    #[test]
+    fn save_event_cancelled_or_refused_is_never_a_written_success() {
+        // Negative control: a cancellation and a refusal must NEVER be
+        // classified as a completed write.
+        let cancelled = AcceptanceSaveOutcome::Cancelled { bytes: 545 };
+        let refused = AcceptanceSaveOutcome::Refused {
+            bytes: 545,
+            reason: "refusing to overwrite an existing file".to_string(),
+        };
+        assert!(!cancelled.written());
+        assert!(!refused.written());
+        for o in [&cancelled, &refused] {
+            let line = acceptance_save_event_line(o);
+            assert_eq!(event_field(&line, "written"), "false");
+            assert!(
+                !line.contains("written=true"),
+                "a non-save must never carry written=true: {line}"
+            );
+        }
+        assert_eq!(
+            event_field(&acceptance_save_event_line(&refused), "outcome"),
+            "refused"
+        );
+        assert_eq!(
+            event_field(&acceptance_save_event_line(&cancelled), "outcome"),
+            "cancelled"
+        );
+    }
+
+    #[test]
+    fn save_event_reason_is_bounded_and_single_line() {
+        let reason = format!("line1\nline2\"quote\" {}", "x".repeat(400));
+        let line = acceptance_save_event_line(&AcceptanceSaveOutcome::Refused {
+            bytes: 1,
+            reason,
+        });
+        assert_eq!(line.matches('\n').count(), 0, "one record, no newlines");
+        let reason_field = event_field(&line, "reason");
+        assert!(!reason_field.contains('"'));
+        assert!(
+            reason_field.chars().count() <= 200,
+            "reason must be bounded; got {}",
+            reason_field.chars().count()
+        );
+    }
+
+    #[test]
+    fn save_event_exposes_only_the_documented_correlation_keys() {
+        // The event must carry exactly the documented keys and no
+        // content-bearing field; it must never carry base64/document bytes.
+        let line = acceptance_save_event_line(&AcceptanceSaveOutcome::Saved {
+            bytes: 12,
+            dest: PathBuf::from("C:/x/a.md"),
+        });
+        for forbidden in ["base64", "content=", "salt", "credential", "api_key"] {
+            assert!(
+                !line.contains(forbidden),
+                "event must not carry {forbidden}: {line}"
+            );
+        }
+        for key in ["outcome", "written", "bytes", "dest", "reason"] {
+            assert!(
+                line.contains(&format!("{key}=")),
+                "expected key {key} in {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn save_event_records_only_into_the_acceptance_log() {
+        // The recorder writes ONLY <root>/logs/app.log; a REFUSAL recorded on
+        // disk must not read as a success.
+        let root = unique_temp_dir("save-event");
+        let outcome = AcceptanceSaveOutcome::Refused {
+            bytes: 7,
+            reason: "refused for test".to_string(),
+        };
+        record_acceptance_save_outcome(&root, &outcome);
+        let log = acceptance_logs_dir(&root).join("app.log");
+        assert!(log.exists(), "app.log must exist under the acceptance root");
+        let body = std::fs::read_to_string(&log).unwrap();
+        assert!(body.contains("GNN_ACCEPT_SAVE v1 outcome=refused written=false"));
+        assert!(
+            !body.contains("written=true"),
+            "a refused write must never be logged as written=true"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn save_event_instrumentation_is_confined_to_the_acceptance_branch() {
+        // Negative control: the NORMAL production Save branch must contain no
+        // acceptance diagnostic, and the instrumentation must be reachable only
+        // through the acceptance branch.
+        let src = include_str!("commands/knowledge.rs");
+        let normal_idx = src
+            .find("// NORMAL: the existing production Save contract, unchanged.")
+            .expect("normal branch marker present");
+        let normal_tail = &src[normal_idx..];
+        let normal_end = normal_tail.find("None => {").unwrap_or(normal_tail.len());
+        let normal_branch = &normal_tail[..normal_end];
+        assert!(
+            !normal_branch.contains("GNN_ACCEPT_SAVE")
+                && !normal_branch.contains("record_acceptance_save_outcome"),
+            "the production Save branch must add no acceptance diagnostic"
+        );
+        assert!(src.contains("if let Some(root) = acceptance_root {"));
+        assert!(src.contains("crate::acceptance::AcceptanceSaveOutcome::Saved"));
+        assert!(src.contains("crate::acceptance::AcceptanceSaveOutcome::Cancelled"));
     }
 }

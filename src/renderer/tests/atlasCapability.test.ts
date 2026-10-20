@@ -106,6 +106,9 @@ const NEEDS: Array<[string, string]> = [
   ['Uppfærðu áhættuna um seinkun á stálgrind í mitigating', 'update_risk'],
   ['Update the transmittal TR-012 to approved', 'update_transmittal'],
   ['Skráðu fundargerð frá hönnunarfundi í dag', 'create_meeting_minutes'],
+  // The live Notebook question: the record must be readable, not only listable.
+  ['Hvað er í nýjustu fundargerðinni fyrir G9?', 'read_meeting_minutes'],
+  ['What is in the latest meeting minutes for G9?', 'read_meeting_minutes'],
   ['Hvað segir útboðsskjalið um steypu?', 'search_knowledge_base'],
 ];
 

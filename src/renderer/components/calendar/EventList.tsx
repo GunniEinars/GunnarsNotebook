@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Card, CardContent } from '../ui/card';
 import { Badge } from '../ui/badge';
 import type { CalendarEvent } from '@/shared/types';
-import { Clock, Calendar as CalendarIcon, Edit2, Trash2, RefreshCw } from 'lucide-react';
+import { Clock, Calendar as CalendarIcon, Edit2, Trash2, RefreshCw, Lock } from 'lucide-react';
 import { format } from 'date-fns';
 import { Button } from '../ui/button';
 import { EditEventDialog } from './EditEventDialog';
@@ -13,10 +13,13 @@ import { emitDataChanged } from '../../lib/toolExecutor';
 import { eventTypeColors } from '../../lib/statusColors';
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { readRecurrence } from '../../lib/eventRecurrence';
+import { eventEditability } from '../../lib/eventEditability';
 
 interface EventListProps {
   events: CalendarEvent[];
   selectedDate?: Date;
+  selectedEventId?: string | null;
+  onEventSelect?: (event: CalendarEvent) => void;
   onEventUpdated?: () => void;
   onEventDeleted?: (eventId?: string) => void;
 }
@@ -48,6 +51,8 @@ function getRecurrenceLabelKey(recurrence: NonNullable<CalendarEvent['recurrence
 export function EventList({
   events,
   selectedDate,
+  selectedEventId,
+  onEventSelect,
   onEventUpdated,
   onEventDeleted,
 }: EventListProps) {
@@ -130,12 +135,36 @@ export function EventList({
       {sortedEvents.map((event) => {
         const eventType = eventTypeConfig[event.type] || eventTypeConfig.other;
         const startDate = new Date(event.startDate);
+        const edit = eventEditability(event);
+        const isSelected = selectedEventId === event.id;
+        const select = () => onEventSelect?.(event);
 
         return (
-          <Card key={event.id} className="hover:shadow-md transition-all group">
+          <Card
+            key={event.id}
+            className={[
+              'transition-all',
+              isSelected ? 'ring-2 ring-primary border-primary' : 'hover:shadow-md',
+            ].join(' ')}
+          >
             <CardContent className="p-4">
               <div className="flex items-start justify-between gap-4">
-                <div className="flex-1 min-w-0">
+                {/* The selectable region is the CONTENT, so the edit/delete
+                    controls are siblings rather than nested inside a
+                    role="button" (nested interactive elements confuse AT). */}
+                <div
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  onClick={select}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      select();
+                    }
+                  }}
+                  className="flex-1 min-w-0 text-left cursor-pointer rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
                   <div className="flex items-center gap-2 mb-2 flex-wrap">
                     <h3 className="font-semibold truncate">{event.title}</h3>
                     <Badge className={eventType.color} variant="outline">
@@ -170,29 +199,30 @@ export function EventList({
                   </div>
                 </div>
 
-                {!event.isVirtualRecurrence && (
-                  <div className="flex items-start gap-2">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="opacity-0 group-hover:opacity-100 transition-opacity h-8 w-8"
-                      onClick={() => setEditingEvent(event)}
-                    >
-                      <Edit2 className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="opacity-0 group-hover:opacity-100 transition-opacity h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDeletingEvent(event);
-                      }}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </div>
-                )}
+                <div className="flex items-start gap-2">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8"
+                    disabled={!edit.editable}
+                    title={edit.editable ? t('calendar:editEventTitle') : t(`calendar:${edit.reasonKey}`)}
+                    aria-label={edit.editable ? t('calendar:editEventTitle') : t(`calendar:${edit.reasonKey}`)}
+                    onClick={() => { if (edit.editable) setEditingEvent(event); }}
+                  >
+                    {edit.editable ? <Edit2 className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+                    disabled={!edit.editable}
+                    title={edit.editable ? t('common:delete') : t(`calendar:${edit.reasonKey}`)}
+                    aria-label={edit.editable ? t('common:delete') : t(`calendar:${edit.reasonKey}`)}
+                    onClick={() => { if (edit.editable) setDeletingEvent(event); }}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
               </div>
             </CardContent>
           </Card>

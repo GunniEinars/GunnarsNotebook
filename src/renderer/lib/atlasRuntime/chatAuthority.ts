@@ -37,6 +37,7 @@
  */
 
 import type { RegisterId } from './intent';
+import { isNoWriteRequest } from './intent';
 import type { ResolvedEntity } from './entityPreflight';
 import { normalizeRef } from './entityPreflight';
 import type { ExplicitWriteBasisCandidate } from './writeBasis';
@@ -89,6 +90,15 @@ const REGISTER_GRANTS: Partial<Record<RegisterId, RegisterGrantSpec>> = {
   deliverable: { family: 'deliverable', operations: CRUD },
   contact: { family: 'contact', operations: CRUD },
   calendar: { family: 'event', operations: CRUD },
+  // Meeting minutes / attachments (fundargerð). WITHOUT this entry no chat grant
+  // could ever be issued for the meeting register, so `create_meeting_minutes`
+  // and `attach_meeting_minutes` were advertised, gated and implemented but
+  // unreachable from chat: `resolveChatMutationAuthority` returned [] for a
+  // register it had no family for, and the authority boundary refused the call
+  // with NO_MATCHING_GRANT. The family is `meeting_minute`
+  // (`toolGroupKey('create_meeting_minutes')`), which is also the family
+  // `attach_meeting_minutes` derives once `attach_` is a stripped verb.
+  meeting: { family: 'meeting_minute', operations: CRUD },
   // A work product is CREATED through `create_artifact` (group key `artifact`).
   // Editing/publishing are separate action families and are deliberately NOT
   // produced here: their target is a document id the app resolves elsewhere, and
@@ -220,7 +230,6 @@ export function resolveChatMutationAuthority(
   input: ChatAuthorityResolutionInput
 ): ResolvedWriteGrant[] {
   const candidates = input.writeBasisCandidates ?? [];
-  if (candidates.length === 0) return [];
   const entities = input.entityResolution ?? [];
   const projectBinding = input.establishedProjectContext?.projectId;
   const grants: ResolvedWriteGrant[] = [];
@@ -231,6 +240,18 @@ export function resolveChatMutationAuthority(
     if (candidate.actionFamily === 'unknown') continue;
     const register = candidate.register;
     if (!register) continue;
+    // A MINUTES request's own object is the minutes record. Its incidental
+    // "meeting" noun ("… fyrir fundinn", "… for the project meeting") is subject
+    // matter, not a request to change the calendar — so the clause resolver's
+    // `firstOf` picking `calendar` must not authorise a CALENDAR write as a side
+    // effect. Only an explicit calendar noun or a booking verb keeps it.
+    if (
+      register === 'calendar' &&
+      isMeetingMinutesRequest(candidate.provenance.instruction) &&
+      !EXPLICIT_CALENDAR.test(candidate.provenance.instruction)
+    ) {
+      continue;
+    }
     const spec = REGISTER_GRANTS[register];
     if (!spec) continue;
     const operation = candidate.actionFamily as MutationOperation;
@@ -288,5 +309,256 @@ export function resolveChatMutationAuthority(
     grants.push(grant);
   }
 
+  // ── Creating or attaching a meeting's minutes (fundargerð) ─────────────────
+  //
+  // Meeting minutes are a register of their own (`meeting` → group key
+  // `meeting_minute`), but a request to create or attach them almost always
+  // names the MEETING too ("… fyrir fundinn", "… for the project meeting"). The
+  // clause resolver's `firstOf(intent.registers)` then picks `calendar` (the
+  // generic meeting word) — or `project` — so the ONE operation the user asked
+  // for, a minutes record, earned no grant, while a CALENDAR grant the user never
+  // asked for was issued as a side effect (dropped above). The intent is
+  // unambiguous to the APPLICATION (a minutes noun plus a create/attach verb), so
+  // it earns ONE narrow grant here.
+  //
+  // Family `meeting_minute` + operation `create` can be matched ONLY by
+  // `create_meeting_minutes` (a new record) and `attach_meeting_minutes` (a
+  // document filed against a meeting); no calendar, project or register write can
+  // match it. The user is not asked which page to use — they described an
+  // outcome. Skipped when the clause resolver already issued a meeting grant, so
+  // one request is never authorised twice.
+  if (!grants.some((g) => g.family === 'meeting_minute')) {
+    grants.push(...meetingMinutesGrants(input.userMessage ?? ''));
+  }
+
   return grants;
+}
+
+/** An attach verb — files a document against a meeting ("hengdu", "attach"). */
+const MEETING_ATTACH_VERB = /(?<!\p{L})(?:við)?heng(?:du|ja)(?!\p{L})|\battach\b/iu;
+/** A meeting OR a minutes noun — what an attach verb may file against. */
+const MEETING_OR_MINUTES_NOUN =
+  /fundargerð\p{L}*|(?<!\p{L})fund(?:ar|i|inn|um|ir|ur|s)(?!\p{L})|\bmeetings?\b|\bminutes?\b/iu;
+/**
+ * A noun that names the MINUTES record itself. The bare English `minutes` is
+ * excluded when preceded by a number ("… in 30 minutes") — a duration is not a
+ * minutes request — which is what keeps "Schedule a meeting in 30 minutes" from
+ * reading as one.
+ */
+const MINUTES_NOUN =
+  /fundargerð\p{L}*|\bmeeting\s+minutes?\b|\bminutes\s+of\s+the\s+meeting\b|(?<!\d\s{0,2})\bminutes\b/iu;
+/**
+ * A verb that brings minutes into existence or files them against a meeting.
+ * Deliberately a create/attach family, NOT the broad write vocabulary: the
+ * generic `schedule`/`update` verbs must not turn a scheduling request into a
+ * minutes grant.
+ */
+const MINUTES_WRITE_VERB =
+  /(?<!\p{L})(?:skrif\p{L}*|búðu\s+til|búa\s+til|skrá\p{L}*|bæt\p{L}*(?:\s+\p{L}+){0,3}?\s+við|settu\s+saman|útbú\p{L}*|vista\p{L}*|taktu\s+saman|(?:við)?heng\p{L}*)(?!\p{L})|\b(?:create|write|writes|writing|draft|drafts|drafting|make|makes|add|adds|record|records|log|logs|prepare|compose|attach|attaches)\b/iu;
+/** An explicit calendar noun or booking verb — the ONE thing that makes a calendar write legitimate. */
+const EXPLICIT_CALENDAR =
+  /dagatal|\bcalendar\b|(?<!\p{L})viðburð\p{L}*|\bevents?\b|(?<!\p{L})bók(?:a|uðu|ið|ar|un)(?!\p{L})/iu;
+
+/**
+ * Is this message a request to CREATE/ATTACH a meeting's minutes? The application
+ * can settle this deterministically: a minutes noun plus a create/attach verb,
+ * on the user's own words. A question is not an instruction, and a no-write
+ * request ("ekki skrifa fundargerð") is a prohibition — both earn nothing.
+ */
+export function isMeetingMinutesRequest(message: string): boolean {
+  const text = String(message ?? '').trim();
+  if (!text) return false;
+  if (text.endsWith('?')) return false;
+  if (isNoWriteRequest(text)) return false;
+  if (MINUTES_NOUN.test(text) && MINUTES_WRITE_VERB.test(text)) return true;
+  // Attaching a document to a meeting names the meeting, not necessarily the
+  // minutes record, but files the document against its minutes.
+  return MEETING_ATTACH_VERB.test(text) && MEETING_OR_MINUTES_NOUN.test(text);
+}
+
+function meetingMinutesGrants(message: string): ResolvedWriteGrant[] {
+  if (!isMeetingMinutesRequest(message)) return [];
+  const text = String(message ?? '').trim();
+  const grant: ResolvedWriteGrant = {
+    operation: 'create',
+    family: 'meeting_minute',
+    register: 'meeting',
+    cardinality: 'single',
+    clauseProvenance: { clause: text, instruction: text, start: 0, end: text.length },
+  };
+  return [grant];
+}
+
+// ── Work-product (artifact) edit / publish authority ─────────────────────────
+//
+// 3.79.23 P0-A. A durable work product is a register row, but its edit and
+// publish are a DIFFERENT thing from a register create: they target ONE
+// specific document, and that document is resolved by the APPLICATION before
+// inference (the open workspace artifact, or the one the user's own words
+// named) — never by the model. The register resolver above is driven by
+// write-basis clause candidates and issues only the create grant; this is the
+// half a document EDIT or PUBLISH needs.
+//
+// The trusted inputs are exactly the ones the routing layer already computed
+// from the user's own request, before any model ran:
+//   • `resolvedArtifactTarget` — the document the app resolved (its canonical
+//     id and project), which binds `exactTargetId`;
+//   • `documentOps` — the operations the router settled for THIS request
+//     (`create`/`edit`/`publish`), the same set the write envelope trusts. An
+//     edit-only request yields NO publish grant, so `publish_artifact` is
+//     refused on that turn; a publish is authorised only when the router's own
+//     publish detection (prohibition-aware) settled it.
+//
+// The family is the tool's own group key (`edit_artifact` / `publish_artifact`,
+// which `toolGroupKey` does NOT collapse to `artifact`), so these grants can
+// never be matched by `create_artifact` or by each other. Cardinality is
+// `single`, so one user request authorises one applied operation.
+
+/** The operations a document turn settled for the artifact on screen / named. */
+export type ArtifactDocumentOp = 'create' | 'edit' | 'publish';
+
+export interface ArtifactAuthorityInput {
+  /**
+   * The document the APPLICATION resolved before inference (never model-supplied).
+   *
+   * `title` is the resolved document's own canonical title, copied from the
+   * artifact row the app read. It travels on the grant as `targetName` so the
+   * runtime gate can recognise a NAME-addressed call (the user named the
+   * document and the model passed only `targetName`) WITHOUT ever treating a
+   * model-supplied string as a target: a name is accepted only when it equals
+   * this app-owned title, and the grant's `exactTargetId` still binds the one
+   * document the app resolved.
+   */
+  resolvedArtifactTarget?: { artifactId: string; projectId?: string; title?: string };
+  /** The document operations the router settled from the user's own request. */
+  documentOps?: readonly ArtifactDocumentOp[];
+  /** The project this turn's authority is bound to, when any. */
+  projectBinding?: string;
+  /** The user's own current message, copied verbatim onto the grant provenance. */
+  userMessage?: string;
+}
+
+/** A verbatim provenance record for an app-resolved artifact grant. */
+function artifactClauseProvenance(userMessage: string): GrantClauseProvenance {
+  const text = String(userMessage ?? '');
+  return { clause: text, instruction: text, start: 0, end: text.length };
+}
+
+/**
+ * Resolve the app-resolved document target into enforceable edit/publish
+ * grants, plus the settled CREATE grant. Returns `[]` when the request settled
+ * no document operation; for edit/publish it also returns nothing when no
+ * target was resolved or the target belongs to a DIFFERENT project than the
+ * authority binding. There is deliberately no permissive fallback, and a
+ * missing mapping means refusal.
+ */
+export function resolveArtifactMutationGrants(
+  input: ArtifactAuthorityInput
+): ResolvedWriteGrant[] {
+  const grants: ResolvedWriteGrant[] = [];
+  const ops = new Set<ArtifactDocumentOp>(input.documentOps ?? []);
+  const clauseProvenance = artifactClauseProvenance(input.userMessage ?? '');
+  // `create_artifact` — a CREATE needs no existing target. The application
+  // settled it (the router decided the turn is a durable work product), so the
+  // grant is issued here and bound to the authority's project below by the
+  // runtime gate. This is the artifact-specific grant the settled create
+  // operation was missing: without it, a request whose incidental noun named
+  // another register ("fyrir verkefnið", "áhættuyfirferð") issued only that
+  // register's create grant and the model's correct `create_artifact` was
+  // refused.
+  if (ops.has('create')) {
+    grants.push({
+      operation: 'create',
+      family: 'artifact',
+      register: 'artifact',
+      cardinality: 'single',
+      clauseProvenance,
+    });
+  }
+  const target = input.resolvedArtifactTarget;
+  if (!target || !target.artifactId) return grants;
+  // A document in another project is never authorised by this turn. (An absent
+  // binding — the global chat — leaves the document's own project as the scope,
+  // which the handler still checks.)
+  if (input.projectBinding && target.projectId && target.projectId !== input.projectBinding) {
+    return grants;
+  }
+  // `edit_artifact` — a revision on the resolved document. The family is the
+  // tool's own group key, so it cannot be matched by `create_artifact` or
+  // `publish_artifact`. `targetName` carries the app-resolved document's OWN
+  // title: the runtime gate accepts a name-addressed call only when the model's
+  // `targetName` equals it, so a legitimate "Breyttu Frosin áætlun" resolves to
+  // exactly this document and a different name is refused.
+  if (ops.has('edit')) {
+    grants.push({
+      operation: 'update',
+      family: 'edit_artifact',
+      register: 'artifact',
+      exactTargetId: target.artifactId,
+      ...(target.title ? { targetName: target.title } : {}),
+      cardinality: 'single',
+      clauseProvenance,
+    });
+  }
+  // `publish_artifact` — resolved separately, and ONLY when the router settled a
+  // publish for this request.
+  if (ops.has('publish')) {
+    grants.push({
+      operation: 'update',
+      family: 'publish_artifact',
+      register: 'artifact',
+      exactTargetId: target.artifactId,
+      ...(target.title ? { targetName: target.title } : {}),
+      cardinality: 'single',
+      clauseProvenance,
+    });
+  }
+  return grants;
+}
+
+// ── The document-turn authority ──────────────────────────────────────────────
+//
+// 3.79.23 P2/P3. On a turn the router settled as a DOCUMENT turn, the request's
+// own nouns are not register writes. "Búðu til vikuskýrslu fyrir verkefnið" and
+// "Búðu til áhættuyfirferð" name a project and a risk only as SUBJECT MATTER —
+// the settled operation is a durable work product. The register resolver alone
+// reads the incidental noun (`firstOf(intent.registers)`) and therefore issued
+// a project/risk create grant while the artifact create had none: the model's
+// correct `create_artifact` was refused, and `create_project` / `create_risk`
+// were authorised for a request that asked for a document.
+//
+// The rule, stated once and shared by the caller and its tests:
+//   • the artifact operations the ROUTER settled are granted (create / edit /
+//     publish), never inferred from a noun;
+//   • a canonical register grant survives only when the document turn's OWN
+//     instruction explicitly asks to change that register (`canonicalAsks` —
+//     the same decision the write envelope reads), so the authority and the
+//     envelope cannot disagree;
+//   • a model-emitted tool call still creates nothing — every grant here is
+//     derived from the user's request and the app's routing, never from the
+//     model.
+
+export interface DocumentTurnAuthorityInput extends ChatAuthorityResolutionInput {
+  /** The operations the ROUTER settled for this document turn. */
+  documentOps: readonly ArtifactDocumentOp[];
+  /** The registers the document turn's own instruction explicitly asks to change. */
+  canonicalAsks?: readonly RegisterId[];
+  /** The document the APPLICATION resolved for this turn, when any. */
+  resolvedArtifactTarget?: { artifactId: string; projectId?: string; title?: string };
+}
+
+export function resolveDocumentTurnAuthority(input: DocumentTurnAuthorityInput): ResolvedWriteGrant[] {
+  const asked = new Set<RegisterId>(input.canonicalAsks ?? []);
+  // Register grants survive only for a register the turn's own words asked to
+  // change. Everything else was the document's subject matter, not a write.
+  const registerGrants = resolveChatMutationAuthority(input).filter((grant) =>
+    asked.has(grant.register as RegisterId)
+  );
+  const artifactGrants = resolveArtifactMutationGrants({
+    resolvedArtifactTarget: input.resolvedArtifactTarget,
+    documentOps: input.documentOps,
+    projectBinding: input.establishedProjectContext?.projectId,
+    userMessage: input.userMessage,
+  });
+  return [...registerGrants, ...artifactGrants];
 }

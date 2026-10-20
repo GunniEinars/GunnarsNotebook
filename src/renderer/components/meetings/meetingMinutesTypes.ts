@@ -36,15 +36,63 @@ export interface MeetingItem {
   isNew: boolean;       // true = blue (new), false = italic (carried forward)
 }
 
+/**
+ * A meeting-minute document attached to a meeting (usually the PDF minutes
+ * signed by the parties). The BYTES live in the app's managed attachment
+ * folder (`storedPath`); this record is the durable association between those
+ * bytes and the meeting. Attachments and metadata are deliberately separate —
+ * attaching a file must never move the meeting's date, status or attendees.
+ *
+ * Kept inside the existing `meeting_minutes.data` JSON blob so there is no new
+ * table and no migration: the row already round-trips this field generically.
+ */
+export interface MeetingFile {
+  id: string;
+  /** Original file name as the user sees it. */
+  name: string;
+  /** Absolute path inside the app's managed attachment directory. */
+  storedPath: string;
+  /** Bytes, when known. */
+  size?: number;
+  /** Coarse kind: document | image | audio | video | file. */
+  type?: string;
+  /** ms epoch the file was attached. */
+  addedAt?: number;
+  /** Who attached it — `user` (UI) or `atlas`. */
+  addedBy?: 'user' | 'atlas';
+}
+
 export interface MeetingMinutesData {
   subtype: 'meeting_minutes';
   language: MeetingLanguage;
+
+  /**
+   * The calendar event this set of minutes belongs to, when it was started from
+   * one. This is the EXACT association (not the date/project heuristic the
+   * panel used before): it is what lets "attach minutes to last Thursday's
+   * meeting" resolve the right row even when two meetings share a date.
+   * Absent on records created before this field existed — the heuristic still
+   * covers those.
+   */
+  sourceEventId?: string;
+
+  /** Attached minute documents (PDF/Word/…). Never the meeting's own metadata. */
+  files?: MeetingFile[];
 
   // Header
   projectNo: string;
   projectName: string;
   meetingTitle: string;   // e.g. "COORDINATION MEETING"
   meetingNo: string;      // e.g. "003"
+  /**
+   * True when `meetingNo` came from an UNVERIFIED source — the pasted/extracted
+   * text — and not from an authoritative meeting record. A reference to a
+   * previous meeting in the pasted content ("samkvæmt fundi 29. sept … fundur
+   * nr. 002") can look exactly like this meeting's own number, so an extracted
+   * number is surfaced for the user to confirm rather than trusted. Cleared as
+   * soon as the user edits the field or an authoritative number is applied.
+   */
+  meetingNoUnverified?: boolean;
   date: string;           // YYYY-MM-DD
   package: string;        // e.g. "General"
   nr: string;             // e.g. "01"
@@ -122,6 +170,9 @@ export const MEETING_LABELS = {
     pastePlaceholder: 'Límdu hér inn texta úr fundargerð…',
     analyzeBtn: 'Greina',
     analyzingBtn: 'Greinir…',
+    analyzingParts: 'Greini hluta {{done}}/{{total}}…',
+    multipartNote: 'Textinn er langur — greining fer fram í {{total}} hlutum (nokkrar AI-fyrirspurnir). Ekkert er vistað fyrr en þú yfirferð og staðfestir.',
+    cancelAnalysisBtn: 'Hætta við greiningu',
     fillManualBtn: 'Fylla handvirkt',
     loadPrevBtn: 'Sækja af síðasta fundi',
     loadPrevDesc: 'Atlas sækir ólokin málefni af síðasta fundi og fyller inn.',
@@ -196,6 +247,9 @@ export const MEETING_LABELS = {
     pastePlaceholder: 'Paste meeting minutes text here…',
     analyzeBtn: 'Analyze',
     analyzingBtn: 'Analyzing…',
+    analyzingParts: 'Analysing part {{done}}/{{total}}…',
+    multipartNote: 'This text is long — analysis runs in {{total}} parts (several AI requests). Nothing is saved until you review and confirm the draft.',
+    cancelAnalysisBtn: 'Cancel analysis',
     fillManualBtn: 'Fill manually',
     loadPrevBtn: 'Load from previous meeting',
     loadPrevDesc: 'Atlas loads all unresolved items from the last meeting and pre-populates the form.',
@@ -240,27 +294,83 @@ export function parseMeetingMinutes(metadataJson: string): MeetingMinutesData | 
 
 /** Coerce a v21 `meeting_minutes` table record's `data` field into MeetingMinutesData. */
 export function recordToMeeting(rec: MeetingMinutesRecord): MeetingMinutesData {
-  return coerceMeeting(rec.data ?? {});
+  const data = coerceMeeting(rec.data ?? {});
+  // The row's own `title` and flattened `meeting_date` are the queryable truth;
+  // a record whose blob predates the canonical shape (`create_meeting_minutes`
+  // used to store a different blob — see coerceMeeting) still renders with a
+  // title and a date rather than an empty header.
+  if (!data.meetingTitle && rec.title) data.meetingTitle = rec.title;
+  if (!data.date && rec.meetingDate) {
+    const iso = isoDay(rec.meetingDate);
+    if (iso) data.date = iso;
+  }
+  return data;
 }
 
-// Coerce a stored object — fills in missing fields for forward/backward compat
+/** A date value (ISO day, ms epoch or parseable string) → `YYYY-MM-DD`, or ''. */
+function isoDay(value: any): string {
+  if (value === undefined || value === null || value === '') return '';
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? new Date(value).toISOString().slice(0, 10) : '';
+  }
+  const s = String(value);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s.slice(0, 10)) && s.length >= 10) return s.slice(0, 10);
+  const t = new Date(s).getTime();
+  return Number.isNaN(t) ? '' : new Date(t).toISOString().slice(0, 10);
+}
+
+// Coerce a stored object — fills in missing fields for forward/backward compat.
+//
+// Two historical blob shapes are read, not migrated. Records written by the
+// MEETING-MINUTES DIALOG carry `date`/`meetingTitle`/`attendees[]` objects and
+// `items[]`. Records written by the OLD `create_meeting_minutes` handler carried
+// `meetingDate` (ms epoch), `attendees` as strings, and `decisions`/`actionItems`
+// arrays — and were double-encoded, so they are read here field by field rather
+// than discarded. Reading them is the whole fix for "legacy records remain
+// compatible"; there is no destructive migration.
 export function coerceMeeting(d: any): MeetingMinutesData {
+  if (typeof d === 'string') {
+    try { d = JSON.parse(d); } catch { d = {}; }
+  }
+  if (!d || typeof d !== 'object') d = {};
+  const legacyItems =
+    Array.isArray(d.items) && d.items.length > 0
+      ? null
+      : [
+          ...(Array.isArray(d.decisions)
+            ? d.decisions.map((x: any, i: number) => ({
+                id: `i-d${i}`, itemNo: '', topic: '', content: String(x), actionBy: '', dateRequired: '', isNew: true,
+              }))
+            : []),
+          ...(Array.isArray(d.actionItems)
+            ? d.actionItems.map((x: any, i: number) => ({
+                id: `i-a${i}`, itemNo: '',
+                topic: typeof x === 'string' ? x : String(x?.text ?? ''),
+                content: '', actionBy: '', dateRequired: '', isNew: true,
+              }))
+            : []),
+        ];
   return {
     subtype: 'meeting_minutes',
     language: d.language || 'en',
+    sourceEventId: typeof d.sourceEventId === 'string' && d.sourceEventId ? d.sourceEventId : undefined,
+    files: Array.isArray(d.files) ? d.files.map(coerceFile).filter(Boolean) as MeetingFile[] : [],
     projectNo: d.projectNo || '',
     projectName: d.projectName || '',
     meetingTitle: d.meetingTitle || '',
     meetingNo: d.meetingNo || '',
-    date: d.date || new Date().toISOString().slice(0, 10),
+    meetingNoUnverified: d.meetingNoUnverified === true,
+    date: d.date || isoDay(d.meetingDate) || new Date().toISOString().slice(0, 10),
     package: d.package || '',
     nr: d.nr || '',
     location: d.location || '',
     timeStart: d.timeStart || '',
     timeEnd: d.timeEnd || '',
-    attendees: Array.isArray(d.attendees) ? d.attendees.map(coerceAttendee) : [],
+    attendees: Array.isArray(d.attendees)
+      ? d.attendees.map((a: any, i: number) => coerceAttendee(a, i))
+      : [],
     copiesTo: d.copiesTo || '',
-    items: Array.isArray(d.items) ? d.items.map(coerceItem) : [],
+    items: legacyItems ?? (Array.isArray(d.items) ? d.items.map(coerceItem) : []),
     attachments: d.attachments || '',
     meetingEnded: d.meetingEnded || '',
     nextMeeting: d.nextMeeting || '',
@@ -268,14 +378,18 @@ export function coerceMeeting(d: any): MeetingMinutesData {
   };
 }
 
-function coerceAttendee(a: any): MeetingAttendee {
+function coerceAttendee(a: any, index: number): MeetingAttendee {
+  // The legacy shape stored attendee NAMES as plain strings.
+  if (typeof a === 'string') {
+    return { id: `a-${index}`, name: a, company: '', email: '', phone: '', present: true };
+  }
   return {
-    id: a.id || `a-${Math.random()}`,
-    name: String(a.name || ''),
-    company: String(a.company || ''),
-    email: String(a.email || ''),
-    phone: String(a.phone || ''),
-    present: a.present !== false,
+    id: a?.id || `a-${index}`,
+    name: String(a?.name || ''),
+    company: String(a?.company || ''),
+    email: String(a?.email || ''),
+    phone: String(a?.phone || ''),
+    present: a?.present !== false,
   };
 }
 
@@ -291,10 +405,27 @@ function coerceItem(i: any): MeetingItem {
   };
 }
 
+/** Coerce one stored attachment record. A record with no path is unusable. */
+function coerceFile(f: any): MeetingFile | null {
+  if (!f || typeof f !== 'object') return null;
+  const storedPath = typeof f.storedPath === 'string' ? f.storedPath : '';
+  if (!storedPath) return null;
+  return {
+    id: typeof f.id === 'string' && f.id ? f.id : `f-${Math.random().toString(36).slice(2)}`,
+    name: String(f.name || 'Document'),
+    storedPath,
+    size: typeof f.size === 'number' ? f.size : undefined,
+    type: typeof f.type === 'string' ? f.type : undefined,
+    addedAt: typeof f.addedAt === 'number' ? f.addedAt : undefined,
+    addedBy: f.addedBy === 'atlas' ? 'atlas' : f.addedBy === 'user' ? 'user' : undefined,
+  };
+}
+
 export function newEmptyMeeting(lang: MeetingLanguage = 'en'): MeetingMinutesData {
   return {
     subtype: 'meeting_minutes',
     language: lang,
+    files: [],
     projectNo: '',
     projectName: '',
     meetingTitle: lang === 'is' ? 'SAMRÆÐINGAFUNDUR' : 'COORDINATION MEETING',

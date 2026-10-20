@@ -460,10 +460,11 @@ fn main() {
             }
 
             // Start llama-server if AI_BACKEND is "llamacpp".
-            // N2A: suppressed under the acceptance startup policy. Its start path
-            // performs an unconditional host-wide `taskkill /F /IM`, so this gate
-            // is what removes host-wide process termination from the acceptance
-            // path.
+            // N2A: suppressed under the acceptance startup policy. The start path
+            // no longer performs any host-wide process termination (it detects a
+            // port conflict and degrades gracefully rather than killing an
+            // unowned listener); this gate still removes the whole local text
+            // server subsystem from the acceptance path.
             if startup_policy.start_local_text_server && crate::constants::AI_BACKEND == "llamacpp" {
                 log_msg("[Tauri] AI backend is llama.cpp — starting llama-server");
                 log_msg(&format!("[Tauri]   exe: {:?}", crate::constants::llama_server_exe()));

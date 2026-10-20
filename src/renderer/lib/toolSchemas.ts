@@ -503,6 +503,8 @@ const CHAT_TOOLS: ToolSchema[] = [
           status: {
             type: 'string',
             enum: [...TASK_STATUSES],
+            description:
+              'Only this status. The result always states the project-wide counts by status and the OPEN total (unfinished), so a count question can be answered from the first lines.',
           },
           priority: {
             type: 'string',
@@ -1973,6 +1975,11 @@ const CHAT_TOOLS: ToolSchema[] = [
           title: { type: 'string', description: 'Meeting title, e.g. "Verkfundur 12"' },
           summary: { type: 'string', description: 'What was discussed and agreed, in prose' },
           meetingDate: { type: 'string', description: 'Date of the meeting, YYYY-MM-DD' },
+          sourceEventId: {
+            type: 'string',
+            description:
+              'Calendar event id (from list_events) of the meeting these minutes belong to. Use it so the minutes are linked to the exact meeting rather than matched by date. Ignored when the id does not resolve to a real event.',
+          },
           attendees: { type: 'array', items: { type: 'string' }, description: 'Who was present' },
           decisions: { type: 'array', items: { type: 'string' }, description: 'Decisions taken' },
           actionItems: {
@@ -1995,10 +2002,57 @@ const CHAT_TOOLS: ToolSchema[] = [
     type: 'function',
     function: {
       name: 'list_meeting_minutes',
-      description: 'List recorded meeting minutes (fundargerðir), newest first.',
+      description:
+        'List recorded meeting minutes (fundargerðir), newest first BY THE MEETING DATE (not by when the row was imported). Returns each record\'s id and type. These are MEETING-MINUTES records, not artifacts and not communications: read one with read_meeting_minutes, never with read_artifact.',
       parameters: {
         type: 'object',
-        properties: { projectId: { type: 'string' } },
+        properties: { projectId: { type: 'string', description: 'Only this project\'s minutes.' } },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'read_meeting_minutes',
+      description:
+        'Read the ACTUAL content of one recorded meeting minutes (fundargerð): attendees, numbered items with their text, decisions/action items, action owner and required date. Give the id from list_meeting_minutes, or omit it to read the LATEST record (by meeting date; projectId scopes it). This is a meeting-minutes record, NOT an artifact — a communication id or an artifact id is refused with the right tool named. Read-only: it changes nothing.',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Meeting-minutes id from list_meeting_minutes.' },
+          projectId: {
+            type: 'string',
+            description: 'Project id or exact name. Used when reading the latest record; never guessed.',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'attach_meeting_minutes',
+      description:
+        'Attach a document (usually the signed PDF minutes) to a specific calendar meeting. This works for a meeting that already happened — last week, last month, last year — exactly as well as a future one: the meeting\'s date, attendees and status are never changed, only the document association is added. Name the meeting by its id from list_events, or by its exact title (add meetingDate when the title repeats). If more than one meeting matches, you MUST ask the user which one — never pick. A local file the user has not yet chosen must be selected through the app\'s file picker; do not claim access to an arbitrary path you were not given.',
+      parameters: {
+        type: 'object',
+        properties: {
+          eventId: { type: 'string', description: 'Calendar event id from list_events.' },
+          meetingTitle: {
+            type: 'string',
+            description: 'Exact title of the meeting, when you have no id. Resolves only if it matches one meeting.',
+          },
+          meetingDate: {
+            type: 'string',
+            description: 'The meeting date, YYYY-MM-DD, to disambiguate a title that repeats.',
+          },
+          projectId: { type: 'string', description: 'Only meetings of this project.' },
+          filePath: {
+            type: 'string',
+            description:
+              'Absolute path of the document to attach, ONLY when the application already resolved one (a picker result). Omit to open the file picker for the user.',
+          },
+        },
       },
     },
   },
@@ -2173,6 +2227,21 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
           limit: { type: 'number', description: 'Cap on rows returned. Default 20, max 50.' },
         },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'read_communication',
+      description:
+        'Read ONE communication (an email or a calendar-meeting record) in full, including its message body, by the [id:…] from search_communications or list_communications. These ids are COMMUNICATION ids — never pass one to read_artifact. A calendar meeting is NOT saved meeting minutes: for what was discussed or decided, use list_meeting_minutes / read_meeting_minutes. Read-only; nothing is sent, replied to or altered.',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Communication id from search_communications / list_communications.' },
+        },
+        required: ['id'],
       },
     },
   },
@@ -3179,7 +3248,9 @@ const LOCAL_TOOL_NAMES = new Set([
   'update_deliverable',
   'create_deliverable',
   'list_meeting_minutes',
+  'read_meeting_minutes',
   'create_meeting_minutes',
+  'attach_meeting_minutes',
   'update_contact',
   'create_contact',
   // ── Correspondence: Atlas's one inbound sense ────────────────────────────
@@ -3195,6 +3266,9 @@ const LOCAL_TOOL_NAMES = new Set([
   'update_email',
   'list_emails',
   'list_communications',
+  // The full communication record behind a list/search id. Read-only, and the
+  // only correct destination for a communication id — `read_artifact` refuses.
+  'read_communication',
   // Phase 4 — reading an attachment is local-deterministic work (acquisition,
   // verification and extraction happen in Rust with no provider), so the file
   // a consultant sent is readable offline like the mail itself.

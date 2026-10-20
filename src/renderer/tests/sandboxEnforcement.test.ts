@@ -136,8 +136,26 @@ describe('isWriteOperationName — the shared predicate both callers now use', (
     for (const name of [
       'list_tasks', 'get_project', 'search_knowledge_base', 'global_search',
       'search_communications', 'list_open_loops',
+      // 2b-3B0 — the OTHER generators render content and are still reads; only
+      // the three that touch the user's filesystem are writes.
+      'generate_data_chart', 'generate_executive_summary', 'generate_slide_deck',
     ]) {
       expect(isWriteOperationName(name), name).toBe(false);
+    }
+  });
+
+  // v3.79.23 checkpoint 2b-3B0. These three were classified as READS, so the
+  // central `authorizeMutation` gate was never reached: a model-selected call
+  // wrote or overwrote a real file on the user's filesystem with no trusted
+  // authority. They are effectful writes — the file is the change.
+  it('classifies the external filesystem writers as writes (2b-3B0)', async () => {
+    const { isWriteOperationName } = await import('../lib/toolExecutor');
+    for (const name of [
+      'export_project_document',
+      'generate_document',
+      'generate_stakeholder_report',
+    ]) {
+      expect(isWriteOperationName(name), name).toBe(true);
     }
   });
 
@@ -166,14 +184,23 @@ describe('isWriteOperationName — the shared predicate both callers now use', (
     // Reads, each for a reason. Evidence ingestion (`fetch_inbox`,
     // `search_communications`) and analysis (`review_communications`) record
     // into the ledger and may raise APPROVAL-GATED proposals, but never change a
-    // project register; `generate_*` renders content, and a file export goes
-    // through a save dialog the user confirms; `run_skill`'s Skills are read-only.
+    // project register; the remaining `generate_*` render content shown in-app
+    // or into the notebook, they do not write a user file; `run_skill`'s Skills
+    // are read-only.
+    //
+    // 2b-3B0 — `export_project_document`, `generate_document` and
+    // `generate_stakeholder_report` USED to be listed here as reads because "a
+    // file export goes through a save dialog the user confirms". That was the
+    // bug: the dialog confirms a DESTINATION, not authority to initiate an
+    // external write, and it is absent entirely for `export_project_document`.
+    // They are classified as writes in `writePredicate.ts` now and asserted
+    // below.
     const KNOWN_READS = new Set([
       'analyze_file', 'autonomous_list_goals', 'check_calendar', 'check_schedule', 'compare_cost_estimates',
-      'export_project_document', 'fetch_inbox', 'folder_file_exists', 'folder_list', 'folder_read_file',
-      'generate_data_chart', 'generate_data_table', 'generate_document', 'generate_executive_summary',
+      'fetch_inbox', 'folder_file_exists', 'folder_list', 'folder_read_file',
+      'generate_data_chart', 'generate_data_table', 'generate_executive_summary',
       'generate_infographic', 'generate_mind_map', 'generate_research_report', 'generate_slide_deck',
-      'generate_stakeholder_report', 'generate_template', 'get_dashboard_insights', 'get_knowledge_base',
+      'generate_template', 'get_dashboard_insights', 'get_knowledge_base',
       'get_project_context', 'global_search', 'list_atlas_activity', 'list_change_orders', 'list_communications',
       'list_contacts', 'list_coordination', 'list_cost_estimates', 'list_deliverables', 'list_emails',
       'list_events', 'list_finance_rows', 'list_knowledge_bases', 'list_links', 'list_meeting_minutes',
@@ -200,6 +227,10 @@ describe('isWriteOperationName — the shared predicate both callers now use', (
       // v3.79.21: listing image assets and their vision attribution reads only;
       // `reanalyze_image` is the write (writePredicate.ts `reanalyze_`).
       'list_vision_assets',
+      // 3.79.27: reading ONE meeting-minutes record or ONE communication is the
+      // typed read half of a discovery result. Neither writes anything; the
+      // artifact/register writes they might inform are separately classified.
+      'read_meeting_minutes', 'read_communication',
     ]);
 
     const unclassified = gated.filter((n) => !isWriteOperationName(n) && !KNOWN_READS.has(n));

@@ -202,6 +202,23 @@ const DURABLE_NOUN_PATTERNS: RegExp[] = [
   /\b(?:meeting\s+)?agendas?\b/i,
   /(?<!\p{L})gátlist\p{L}*/iu,
   /\bcheck\s?lists?\b/i,
+  // 3.79.23 P3 — the ordinary Icelandic document nouns the router was missing.
+  // "ábyrgðartafla" (a responsibility table) is a durable work product, not the
+  // `tafla` structure word inside an authored document: "Búðu til
+  // ábyrgðartöflu úr þessu" routed to a canonical create and the document was
+  // never produced. The `ábyrgðar` prefix (or the English noun) is what makes it
+  // a document of its own, so a bare `tafla`/`table` is deliberately NOT matched
+  // here — that word names structure inside a document, and belongs to
+  // `EDIT_STRUCTURE_PATTERNS`, never to "this turn creates a document".
+  /(?<!\p{L})ábyrgðart[aö]fl\p{L}*/iu,
+  /\bresponsibility\s+(?:table|matrix)\b/i,
+  // "skjal" is the everyday word for a document. It is a durable noun only in
+  // the same sense "áætlun" is: the create/edit VERB and the project/source
+  // context still have to earn the turn (see `routeCapability`), so a generic
+  // mention — "Hvað stendur í skjalinu?" — stays a question and never grants a
+  // write. This is what makes "Búðu til skjal og settu myndina inn sem
+  // myndgögn" a document turn instead of a canonical create.
+  /(?<!\p{L})skjal\p{L}*/iu,
   // 3.79.6 — a survey / existing-conditions inspection is a professional work
   // product (the real field artifact `art_be1f1c23-…` was one). Without the
   // noun, "Búðu til úttekt." routed to a CHAT ANSWER: the document was invisible
@@ -1129,7 +1146,17 @@ function routeCapabilityCore(
   // "Bættu ábyrgðaraðila við töfluna" (a declined form the pattern missed) fell
   // through to a chat answer.
   if (editVerb) {
-    const namesCanonicalRegister = [...intent.registers].some((r) => r !== 'notebook' && r !== 'artifact');
+    // P4-A — the canonical-name test is over ROW registers. The `link` register
+    // is not a row surface: its trigger word ("tengdu") is also the document's
+    // own ATTACH verb, and the document edit engine links a project row into a
+    // document with `link_entity`. Counting it as a canonical register made a
+    // compound "Tengdu X við <skjal> og uppfærðu fyrstu málsgreinina" read as a
+    // canonical link write and lose the document-edit authority the request also
+    // asked for. The link register's own write is not a row mutation, so it must
+    // never make a document-STRUCTURE edit look canonical.
+    const namesCanonicalRegister = [...intent.registers].some(
+      (r) => r !== 'notebook' && r !== 'artifact' && r !== 'link'
+    );
     // P1-2 — an explicit canonical register noun wins even when structural words
     // appear, because those words are often part of the ROW'S OWN TITLE (a task
     // called "… hlutinn …"). The artifact route must be EARNED by a real document

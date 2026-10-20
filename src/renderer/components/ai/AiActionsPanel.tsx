@@ -29,6 +29,7 @@ import { toolExecutor } from '../../lib/toolExecutor';
 import { DATA_CHANGED_EVENT } from '../../lib/toolExecutor';
 import { undoEntry } from '../../lib/aiAuditUndo';
 import { useAiAuditStore, type AiAuditEntry, type AiAuditEntityType } from '../../store/useAiAuditStore';
+import { useAiConversationStore } from '../../store/useAiConversationStore';
 import { appError } from '../../store/useLogStore';
 import { cn } from '@/shared/utils/cn';
 import {
@@ -247,12 +248,23 @@ export function AiActionsPanel(_props: AiActionsPanelProps) {
   const displayAuditEntries = auditEntries.slice(0, MAX_AUDIT_ROWS);
   const activeAuditEntries = auditEntries.filter((e) => !e.undone);
 
+  // AI operations are recorded per CHAT SESSION. Without a real conversation id
+  // there is nothing to list, and calling the command anyway is what produced
+  // `ai_op_log_list … missing required key sessionId` on every page mount: the
+  // call sent `session_id` (snake_case) with a fabricated "default" session,
+  // while Tauri expects `sessionId`. Both halves are fixed here.
+  const activeConversationId = useAiConversationStore((state) => state.activeConversationId);
+
   // ── Fetch operations ────────────────────────────────────────────────────
 
   const fetchOperations = useCallback(async () => {
+    if (!activeConversationId) {
+      setOperations([]);
+      return;
+    }
     try {
       const result = await tauriAdapter.invoke<AiOperation[]>('ai:opLogList', {
-        session_id: 'default',
+        sessionId: activeConversationId,
         limit: 20,
       });
       if (result) {
@@ -261,7 +273,7 @@ export function AiActionsPanel(_props: AiActionsPanelProps) {
     } catch {
       // Operations log may not be available yet
     }
-  }, []);
+  }, [activeConversationId]);
 
   useEffect(() => {
     fetchOperations();
