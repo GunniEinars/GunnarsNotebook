@@ -569,7 +569,7 @@ describe('39–41. regression pins', () => {
     // production's own follow-up leg budget. Any of these must turn a stale
     // record into `stale`, never silently reuse it.
     expect(CAPABILITY_SCHEMA_VERSION).toBe(1);
-    expect(CAPABILITY_TEST_VERSION).toBe(8);
+    expect(CAPABILITY_TEST_VERSION).toBe(9);
   });
 
   it('39/40. the task-class derivation is total and the band table is complete', () => {

@@ -158,6 +158,14 @@ export interface ProbeCompletion {
   nativeSentinels?: string[];
   /** Provider-reported usage from a streamed leg, when the transport surfaced it. */
   usage?: { completionTokens?: number; reasoningTokens?: number };
+  /**
+   * The provider's OWN reported response model, exactly as it stated it. OMITTED
+   * when it stated none — never defaulted to the requested model, because a
+   * compatibility result must not name a model the provider did not.
+   */
+  reportedModel?: string;
+  /** The provider's own generation/response id, when it reported one. */
+  generationId?: string;
   latencyMs: number;
   /**
    * Bounded, CONTENT-FREE provider diagnostics (3.79.22 observability): the
@@ -213,13 +221,23 @@ export function productionSystemPrompt(
  * The expected tool of every tool/read case is inside this set; a different real
  * tool it contains is what makes a `wrong_tool` answer observable.
  */
-export function caseToolSelection(user: string): ToolSelection {
+export function caseToolSelection(user: string, documentTurn = false): ToolSelection {
   const intent = classifyTurn(user);
   return selectTools({
     target: 'cloud',
     intent,
     available: getChatTools(),
     mutationPolicy: deriveTurnMutationPolicy(user, intent),
+    // PRODUCTION PARITY. `agentController` passes the router's own document-turn
+    // decision here (`documentTurn: documentCapabilityTurn`), and that flag is
+    // what keeps the artifact tools in the authorized subset when the request's
+    // incidental noun names another register. Omitting it made the edit-paragraph
+    // probe advertise 9 tools with NO `edit_artifact`: the user message says
+    // "blokkarinnar", which classifies as the notebook register, so the
+    // single-register mutation constraint removed the artifact write the prompt
+    // explicitly required. The model then obeyed the advertised schemas,
+    // re-read the document, and the case was reported as an empty response.
+    documentTurn,
   });
 }
 
@@ -239,7 +257,12 @@ export function caseNativeTools(user: string, nativeTools: boolean): ToolSchema[
  * measurement is of production's own decision, not a wider or narrower one.
  */
 export function caseDocumentNativeTools(user: string, nativeTools: boolean): ToolSchema[] {
-  return nativeTools ? selectDocumentTools(caseToolSelection(user).tools) : [];
+  // Every document case's own system prompt states the document is OPEN, which
+  // is exactly the surface production sees; with that surface the capability
+  // router derives a document-write turn, and production passes `true` here.
+  // `atlasCapabilityProbes.test.ts` asserts that derivation, so this is parity
+  // rather than an assumption.
+  return nativeTools ? selectDocumentTools(caseToolSelection(user, true).tools) : [];
 }
 
 /**

@@ -28,6 +28,16 @@ import { attachImagesToLastUser } from './openAiStyleCore';
 import type { CloudChatMessage } from './cloudMessages';
 
 /**
+ * Application-identification headers documented by OpenRouter (`HTTP-Referer`
+ * is the app URL, `X-OpenRouter-Title` the app name; `X-Title` is kept as the
+ * older alias). Sent on every generation request so
+ * usage is attributed to Gunnars Notebook; they carry no credential and no user
+ * or document content. Exported so a test can pin the one pair.
+ */
+export const OPENROUTER_APP_URL = 'https://github.com/GunnarsNotebook';
+export const OPENROUTER_APP_NAME = 'Gunnars Notebook';
+
+/**
  * Ask the ONE Atlas reasoning policy what effort this route should carry, put it
  * on the body, then give the body its reasoning-aware TOTAL completion budget.
  *
@@ -77,6 +87,10 @@ function applyCompletionBudget(
 export interface OpenRouterResponse {
   response: string;
   model: string;
+  /** The provider's own reported response model, when it stated one. */
+  reportedModel?: string;
+  /** The provider's own generation id (`id` on the completion), when present. */
+  generationId?: string;
   /** The reasoning effort actually sent (`null` when none was), for diagnostics. */
   reasoningEffort?: string | null;
   toolCalls?: ToolCall[];
@@ -123,6 +137,12 @@ export interface ChatOptions {
    * `stream_options.include_usage` is set; this carries it out.
    */
   onUsage?: (usage: { inputTokens: number; outputTokens: number }) => void;
+  /**
+   * The provider's own response identity, as a STREAM reports it. OpenRouter
+   * includes `id` and `model` on its completion frames; a stream that omits them
+   * must leave the caller unverified rather than defaulting to the request.
+   */
+  onProviderMetadata?: (metadata: { model?: string; generationId?: string }) => void;
 }
 
 /**
@@ -250,8 +270,9 @@ class OpenRouterService {
         headers: {
           Authorization: `Bearer ${this.apiKey}`,
           'Content-Type': 'application/json',
-          'HTTP-Referer': 'https://github.com/GunnarsNotebook',
-          'X-Title': 'Gunnars Notebook',
+          'HTTP-Referer': OPENROUTER_APP_URL,
+          'X-OpenRouter-Title': OPENROUTER_APP_NAME,
+          'X-Title': OPENROUTER_APP_NAME,
         },
         body: JSON.stringify(requestBody),
       });
@@ -293,6 +314,16 @@ class OpenRouterService {
       return {
         response: content,
         model: data.model || model,
+        // Only a provider-REPORTED value is evidence of identity. `model` above
+        // deliberately falls back to the request for legacy callers; this field
+        // does not, so a compatibility result can never claim a model the
+        // provider never named.
+        ...(typeof data.model === 'string' && data.model.trim()
+          ? { reportedModel: data.model.trim() }
+          : {}),
+        ...(typeof data.id === 'string' && data.id.trim()
+          ? { generationId: data.id.trim() }
+          : {}),
         reasoningEffort,
         toolCalls,
         ...(usage ? { usage } : {}),
@@ -401,8 +432,9 @@ class OpenRouterService {
       headers: {
         Authorization: `Bearer ${this.apiKey}`,
         'Content-Type': 'application/json',
-        'HTTP-Referer': 'https://github.com/GunnarsNotebook',
-        'X-Title': 'Gunnars Notebook',
+        'HTTP-Referer': OPENROUTER_APP_URL,
+        'X-OpenRouter-Title': OPENROUTER_APP_NAME,
+        'X-Title': OPENROUTER_APP_NAME,
       },
       body: JSON.stringify(requestBody),
     });
@@ -428,6 +460,11 @@ class OpenRouterService {
     // having sent none is a FAILURE, not an empty answer — see the guard after
     // the loop.
     let textYielded = false;
+    // Provider identity as the STREAM reports it. OpenRouter includes `id` and
+    // `model` on its frames; if a stream never states them the caller stays
+    // unverified — the requested model is never substituted for evidence.
+    let reportedModel: string | undefined;
+    let generationId: string | undefined;
 
     try {
       while (true) {
@@ -469,6 +506,21 @@ class OpenRouterService {
 
           if (json.error) {
             throw new Error(`OpenRouter API error: ${JSON.stringify(json.error)}`);
+          }
+          // Provider identity, when the frame carries it. Emitted only when a
+          // value actually arrives, so a metadata-less stream reports nothing
+          // rather than echoing the model that was asked for.
+          const frameModel =
+            typeof json.model === 'string' && json.model.trim() ? json.model.trim() : undefined;
+          const frameId =
+            typeof json.id === 'string' && json.id.trim() ? json.id.trim() : undefined;
+          if ((frameModel && frameModel !== reportedModel) || (frameId && frameId !== generationId)) {
+            if (frameModel) reportedModel = frameModel;
+            if (frameId) generationId = frameId;
+            options?.onProviderMetadata?.({
+              ...(reportedModel ? { model: reportedModel } : {}),
+              ...(generationId ? { generationId } : {}),
+            });
           }
           // Reported BEFORE the choices are read: the usage frame that
           // `include_usage` produces carries `usage` with an EMPTY `choices`

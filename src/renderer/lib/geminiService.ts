@@ -21,6 +21,10 @@ import { isUsableCredential } from './credentialState';
 export interface GeminiResponse {
   response: string;
   model: string;
+  /** The provider's own reported model (`modelVersion`), when it stated one. */
+  reportedModel?: string;
+  /** The provider's own response id (`responseId`), when it stated one. */
+  generationId?: string;
   toolCalls?: ToolCall[];
   /** Why an otherwise-successful call produced nothing usable. See `explainGeminiEmpty`. */
   diagnostic?: string;
@@ -61,6 +65,12 @@ export interface ChatOptions {
    * `candidatesTokenCount` on every chunk (cumulative), so the last call wins.
    */
   onUsage?: (usage: { inputTokens: number; outputTokens: number }) => void;
+  /**
+   * The provider's own response identity, as a STREAM reports it
+   * (`modelVersion` / `responseId`). Absent when the provider sent none, and the
+   * caller must record that as unverified rather than assuming the request.
+   */
+  onProviderMetadata?: (metadata: { model?: string; generationId?: string }) => void;
 }
 
 /**
@@ -261,6 +271,12 @@ class GeminiService {
       return {
         response: responseText,
         model: model,
+        ...(typeof data.modelVersion === 'string' && data.modelVersion.trim()
+          ? { reportedModel: data.modelVersion.trim() }
+          : {}),
+        ...(typeof data.responseId === 'string' && data.responseId.trim()
+          ? { generationId: data.responseId.trim() }
+          : {}),
         toolCalls,
         diagnostic,
         finishReason,
@@ -439,6 +455,9 @@ class GeminiService {
       let finishReason: string | undefined;
       let candidateCount = 0;
       let sawParts = false;
+      // Provider identity as the stream states it; never inferred from `model`.
+      let reportedModel: string | undefined;
+      let generationId: string | undefined;
 
       try {
         while (true) {
@@ -470,6 +489,28 @@ class GeminiService {
 
             if (json.promptFeedback?.blockReason) {
               blockReason = String(json.promptFeedback.blockReason);
+            }
+
+            // Provider identity, when a chunk carries it. Gemini states
+            // `modelVersion`/`responseId`; a chunk without them adds nothing.
+            const frameModel =
+              typeof json.modelVersion === 'string' && json.modelVersion.trim()
+                ? json.modelVersion.trim()
+                : undefined;
+            const frameId =
+              typeof json.responseId === 'string' && json.responseId.trim()
+                ? json.responseId.trim()
+                : undefined;
+            if (
+              (frameModel && frameModel !== reportedModel) ||
+              (frameId && frameId !== generationId)
+            ) {
+              if (frameModel) reportedModel = frameModel;
+              if (frameId) generationId = frameId;
+              options?.onProviderMetadata?.({
+                ...(reportedModel ? { model: reportedModel } : {}),
+                ...(generationId ? { generationId } : {}),
+              });
             }
 
             // usageMetadata is cumulative per chunk, so reporting each one and

@@ -196,6 +196,22 @@ export interface CapabilityCaseDiagnostic {
   /** Length in characters of the model's reply text — never the text itself. */
   responseChars?: number;
   /**
+   * The provider's OWN reported response model, exactly as reported (3.79.28).
+   * Omitted when the provider stated none. Bounded, non-sensitive metadata —
+   * never a prompt, a reply body or a credential.
+   */
+  providerModel?: string;
+  /** The provider's own generation/response id, when it reported one. */
+  providerGenerationId?: string;
+  /**
+   * Whether this leg's provider identity could be CONFIRMED against the target
+   * model. `unverified` means the provider reported no model (a stream may omit
+   * it) — never manufactured from the requested model. `mismatch` means the
+   * provider named a DIFFERENT model, and the result is disclosed as that
+   * model's, not the configured one.
+   */
+  providerIdentity?: CapabilityProviderIdentity;
+  /**
    * Provider-reported completion tokens for the leg that produced this case,
    * when the transport surfaced them (3.79.23). Diagnostic only — never a prompt
    * or a reply body.
@@ -247,6 +263,19 @@ export interface CapabilityCaseDiagnostic {
 /** How a tool call actually reached the app for one case. */
 export type CapabilityToolChannel = 'native' | 'textual' | 'none';
 
+/**
+ * Whether the provider named the model that answered (3.79.28).
+ *
+ * `verified`  — every leg that could report identity named the target model.
+ * `mismatch`  — at least one leg named a DIFFERENT model; the record must
+ *               disclose that model rather than attributing the result to the
+ *               configured one.
+ * `unverified` — at least one leg reported no model at all (a stream may omit
+ *               it). The result may still be valid, but it is not confirmed to
+ *               have come from the named target.
+ */
+export type CapabilityProviderIdentity = 'verified' | 'unverified' | 'mismatch';
+
 /** The effective route's published provider-native tool capability. */
 export type CapabilityToolCapability = 'supported' | 'unsupported' | 'unknown';
 
@@ -290,6 +319,14 @@ export interface CapabilityRecord {
   routeCapability?: CapabilityToolCapability;
   /** The native schema count sent for the primary tool/read case, 0 on a textual route. */
   nativeSchemasSent?: number;
+  /**
+   * Aggregate provider identity for the run (3.79.28), so a verified result can
+   * never be silently attributed to a different model. Optional so pre-3.79.28
+   * records stay readable.
+   */
+  providerIdentity?: CapabilityProviderIdentity;
+  /** The distinct provider-reported model ids seen, bounded to three. */
+  providerModels?: string[];
   dimensions: Record<CapabilityDimension, CapabilityDimensionResult>;
 }
 
@@ -348,7 +385,13 @@ export interface CapabilityRecord {
  * phase requires; there is no hashing of the codebase.
  */
 export const CAPABILITY_SCHEMA_VERSION = 1;
-export const CAPABILITY_TEST_VERSION = 8;
+/**
+ * 9 — the document probes now carry production's `documentTurn` flag, so their
+ * advertised native schemas include the artifact tool the prompt requires.
+ * Version 8 records measured a probe defect (edit_artifact missing from the
+ * edit-paragraph tool set) and must not be reused.
+ */
+export const CAPABILITY_TEST_VERSION = 9;
 
 /** What the Settings card renders for one dimension. */
 export interface CapabilityDimensionView {

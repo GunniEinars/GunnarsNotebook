@@ -1,6 +1,7 @@
 #![allow(unused_imports)]
 use super::*;
 use crate::database;
+use crate::openrouter_client::with_openrouter_attribution;
 use chrono::{Datelike, Timelike};
 use rusqlite::types::Null;
 use rusqlite::params;
@@ -1510,14 +1511,16 @@ pub(crate) async fn call_openrouter_chat(
         "stream": false
     });
 
-    let resp = client
-        .post("https://openrouter.ai/api/v1/chat/completions")
-        .header("Authorization", format!("Bearer {}", api_key))
-        .header("Content-Type", "application/json")
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("OpenRouter request failed: {}", e))?;
+    let resp = with_openrouter_attribution(
+        client
+            .post("https://openrouter.ai/api/v1/chat/completions")
+            .header("Authorization", format!("Bearer {}", api_key))
+            .header("Content-Type", "application/json"),
+    )
+    .json(&body)
+    .send()
+    .await
+    .map_err(|e| format!("OpenRouter request failed: {}", e))?;
     let json: serde_json::Value = resp
         .json()
         .await

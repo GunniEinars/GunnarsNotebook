@@ -338,6 +338,8 @@ describe('the artifact grounding loop runs production\'s OWN model-call budget',
     const record = await runCapabilityVerification({ target: CLOUD_TARGET, __ioOverride: io, ...EDIT_CASE });
     const edit = dim(record!, 'artifact_edit');
     expect(edit.state).toBe('failed');
+    // A read-only terminal leg is a missing required WRITE, not an empty reply.
+    expect(edit.code).toBe('tool_not_called');
     expect(edit.cases[0].actualTools).toEqual(['read_artifact']);
   });
 
@@ -400,7 +402,7 @@ describe('no model-specific logic and no instrument weakening', () => {
   });
 
   it('exposes the production-parity test version', () => {
-    expect(CAPABILITY_TEST_VERSION).toBe(8);
+    expect(CAPABILITY_TEST_VERSION).toBe(9);
   });
 
   it('the probe fixture document is still valid input for the real engine', () => {

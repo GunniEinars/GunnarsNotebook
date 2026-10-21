@@ -114,6 +114,52 @@ describe('AtlasCompatibilityCard — progress belongs to the run that started it
     await flush();
   };
 
+  it('discloses a provider that answered with a DIFFERENT model', async () => {
+    const {
+      CAPABILITY_DIMENSIONS,
+      CAPABILITY_TEST_VERSION,
+      CAPABILITY_SCHEMA_VERSION,
+    } = await import('../lib/atlasCapability/types');
+    const { capabilityTargetFor, capabilityTargetKey } = await import(
+      '../lib/atlasCapability/target'
+    );
+    const target = capabilityTargetFor({
+      provider: 'openrouter',
+      model: 'model-a',
+      endpointUrl: '',
+    });
+    const dimensions = Object.fromEntries(
+      CAPABILITY_DIMENSIONS.map((dimension) => [
+        dimension,
+        { state: 'not_applicable' as const, cases: [], latencyMs: 0 },
+      ]),
+    );
+    useAtlasCapabilityStore.setState({
+      records: [
+        {
+          target,
+          targetKey: capabilityTargetKey(target),
+          testVersion: CAPABILITY_TEST_VERSION,
+          schemaVersion: CAPABILITY_SCHEMA_VERSION,
+          appVersion: 'test',
+          verifiedAt: Date.now(),
+          routeCapability: 'supported',
+          providerIdentity: 'mismatch',
+          providerModels: ['vendor/other-model'],
+          dimensions: dimensions as never,
+        },
+      ],
+      hydrated: true,
+    });
+
+    await render('model-a');
+    const note = container.querySelector('[data-testid="capability-provider-identity"]');
+    expect(note).not.toBeNull();
+    expect(note!.getAttribute('data-provider-identity')).toBe('mismatch');
+    // The model that ACTUALLY answered is named, not the configured one.
+    expect(note!.textContent).toContain('vendor/other-model');
+  });
+
   it('a run started for model A leaves model B unverified, idle and startable', async () => {
     let emit: ((e: CapabilityProgressEvent) => void) | undefined;
     let finish: (() => void) | undefined;
@@ -205,6 +251,49 @@ describe('AtlasCompatibilityCard — progress belongs to the run that started it
     });
     await flush();
     expect(runMock.mock.calls[0][0].target).toEqual({ provider: 'openrouter', model: 'model-a' });
+  });
+
+  it('a narrow acceptance configuration restricts the run and bounds it (3.79.28)', async () => {
+    const { CAPABILITY_NARROW_KEY } = await import('../lib/atlasCapability/narrowAcceptance');
+    localStorage.setItem(
+      CAPABILITY_NARROW_KEY,
+      JSON.stringify({
+        only: ['artifact_edit'],
+        onlyCaseIds: ['edit-paragraph', 'edit-checklist'],
+        maxProviderCalls: 16,
+      }),
+    );
+    runMock.mockImplementation(async (options: any) => {
+      // One provider request through the guarded service, with the edit schema
+      // advertised; the run then returns null (an aborted/stopped run).
+      await options.service.chat('x', 'y', {
+        maxTokens: 768,
+        taskProfile: 'document_generation',
+        tools: [{ type: 'function', function: { name: 'edit_artifact' } }],
+      });
+      return null;
+    });
+
+    await render('deepseek/deepseek-v4.1-flash-1017');
+    await act(async () => {
+      (container.querySelector('[data-testid="capability-verify-button"]') as HTMLButtonElement).click();
+    });
+    await flush();
+
+    expect(runMock).toHaveBeenCalledTimes(1);
+    const options = runMock.mock.calls[0][0];
+    expect(options.only).toEqual(['artifact_edit']);
+    expect(options.onlyCaseIds).toEqual(['edit-paragraph', 'edit-checklist']);
+    expect(options.signal).toBeInstanceOf(AbortSignal);
+
+    const audit = (window as unknown as { __gnCapabilityNarrowAudit?: any }).__gnCapabilityNarrowAudit;
+    expect(audit).toBeTruthy();
+    expect(audit.calls).toHaveLength(1);
+    expect(audit.calls[0].maxTokens).toBe(768);
+    expect(audit.calls[0].advertisedTools).toEqual(['edit_artifact']);
+    // The runner returned null, so the run is honestly reported as aborted.
+    expect(audit.stopped).toBe('aborted');
+    localStorage.removeItem(CAPABILITY_NARROW_KEY);
   });
 
   it('states the measured tool protocol for a current native-capable result (3.79.23)', async () => {

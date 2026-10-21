@@ -185,11 +185,28 @@ export interface CloudChatOptions {
    * and the accounting uses it instead of estimating from output length.
    */
   onUsage?: (usage: { inputTokens: number; outputTokens: number; reasoningTokens?: number }) => void;
+  /**
+   * The provider's own response identity, delivered from a STREAM as the
+   * transport sees it. A generator cannot return a value, so this is the only
+   * channel by which a streamed reply can state WHICH model and generation
+   * actually answered. Absent entirely when the provider sent no metadata —
+   * callers must treat that as unverified, never infer the requested model.
+   */
+  onProviderMetadata?: (metadata: { model?: string; generationId?: string }) => void;
 }
 
 export interface CloudResponse {
   response: string;
   model: string;
+  /**
+   * The provider's OWN reported response model, exactly as it sent it. OMITTED
+   * when the provider stated none, which is different from `model` above: that
+   * is the requested model and is used as a fallback for older callers. A
+   * compatibility result may only attribute an answer to `reportedModel`.
+   */
+  reportedModel?: string;
+  /** The provider's own generation/response id, when it reported one. */
+  generationId?: string;
   /**
    * The reasoning effort actually SENT for this request (a provider effort word),
    * or `null` when none was sent. Diagnostic only — it lets the qualification

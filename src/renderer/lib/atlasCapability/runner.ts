@@ -78,6 +78,7 @@ import {
   type CapabilityFailureCode,
   type CapabilityFailureStage,
   type CapabilityRecord,
+  type CapabilityProviderIdentity,
   type CapabilityRepairClass,
   type CapabilityStructureClass,
   type CapabilityTarget,
@@ -238,6 +239,11 @@ interface ProbeCtx {
   /** The route capability this run measured under — recorded on every case. */
   routeCapability: CapabilityToolCapability;
   /**
+   * The EFFECTIVE model this run targeted — the id the transport sends. Used to
+   * decide whether a provider-reported response model confirms this identity.
+   */
+  targetModel: string;
+  /**
    * The narrow-proof case filter (3.79.23): when set, only these case ids run.
    * Absent for a normal six-dimension qualification.
    */
@@ -381,10 +387,51 @@ function failed(
  * Bounded, CONTENT-FREE provider diagnostics for a case diagnostic (3.79.22).
  * Never a prompt or a reply body: the provider's own reason, the structured
  * fields behind it, and the reply LENGTH. `actualTools` is names only.
+ *
+ * 3.79.28 adds the provider's OWN reported response model and generation id —
+ * bounded, non-sensitive provider metadata. A leg that reported no model is
+ * `unverified`; the requested model is never substituted for evidence.
  */
-function providerFields(completion: ProbeCompletion): Partial<CapabilityCaseDiagnostic> {
+const MAX_PROVIDER_META_CHARS = 200;
+
+function boundedProviderMeta(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed.slice(0, MAX_PROVIDER_META_CHARS) : undefined;
+}
+
+/** Provider ids differ only by case and Gemini's `models/` prefix, not by model. */
+export function normalizeProviderModelId(id: string): string {
+  return id.trim().toLowerCase().replace(/^models\//, '');
+}
+
+/**
+ * Did the provider confirm it served `targetModel`? Three answers, because two
+ * would have to conflate "a different model answered" with "nobody said".
+ */
+export function capabilityProviderIdentity(
+  targetModel: string,
+  reportedModel?: string,
+): CapabilityProviderIdentity {
+  const reported = boundedProviderMeta(reportedModel);
+  const target = boundedProviderMeta(targetModel);
+  if (!reported || !target) return 'unverified';
+  return normalizeProviderModelId(reported) === normalizeProviderModelId(target)
+    ? 'verified'
+    : 'mismatch';
+}
+
+function providerFields(
+  completion: ProbeCompletion,
+  targetModel: string,
+): Partial<CapabilityCaseDiagnostic> {
+  const providerModel = boundedProviderMeta(completion.reportedModel);
+  const providerGenerationId = boundedProviderMeta(completion.generationId);
   return {
     responseChars: completion.text.length,
+    ...(providerModel ? { providerModel } : {}),
+    ...(providerGenerationId ? { providerGenerationId } : {}),
+    providerIdentity: capabilityProviderIdentity(targetModel, providerModel),
     ...(completion.diagnostic ? { diagnostic: completion.diagnostic } : {}),
     ...(completion.finishReason ? { finishReason: completion.finishReason } : {}),
     ...(completion.blockReason ? { blockReason: completion.blockReason } : {}),
@@ -395,6 +442,35 @@ function providerFields(completion: ProbeCompletion): Partial<CapabilityCaseDiag
     ...(typeof completion.usage?.reasoningTokens === 'number'
       ? { reasoningTokens: completion.usage.reasoningTokens }
       : {}),
+  };
+}
+
+/**
+ * The run-level provider-identity disclosure (3.79.28). A run is `verified`
+ * only when EVERY case's provider named the target model; one `mismatch` wins
+ * outright; anything less — including a stream that omitted its model — is
+ * `unverified`. The distinct reported models are bounded to three, and are
+ * provider metadata, never prompt or document content.
+ */
+function aggregateProviderIdentity(
+  dimensions: Record<CapabilityDimension, CapabilityDimensionResult>,
+): Pick<CapabilityRecord, 'providerIdentity' | 'providerModels'> {
+  const cases = Object.values(dimensions).flatMap((result) => result.cases ?? []);
+  const models = new Set<string>();
+  let mismatch = false;
+  for (const entry of cases) {
+    if (entry.providerIdentity === 'mismatch') mismatch = true;
+    if (entry.providerModel) models.add(entry.providerModel);
+  }
+  const providerIdentity: CapabilityProviderIdentity = mismatch
+    ? 'mismatch'
+    : cases.length > 0 && cases.every((entry) => entry.providerIdentity === 'verified')
+      ? 'verified'
+      : 'unverified';
+  const providerModels = [...models].slice(0, 3);
+  return {
+    providerIdentity,
+    ...(providerModels.length > 0 ? { providerModels } : {}),
   };
 }
 
@@ -436,7 +512,25 @@ function announcedWithoutCalling(text: string): boolean {
   );
 }
 
-function classifyMissingCall(completion: ProbeCompletion): CapabilityFailureCode {
+/**
+ * The failure code for a reply that did NOT contain the required write.
+ *
+ * `calls` is the tool call(s) the SAME completion actually returned — textual or
+ * provider-native, already normalised by the production gate. A tool-only reply
+ * is NOT an empty reply: a model that obeys the advertised schemas can return
+ * `read_artifact` on every grounding leg with `content: ""` when the required
+ * tool was never advertised. The old text-only test reported that as
+ * `empty_response`, which hid both the model's real action and the probe's own
+ * advertisement defect. Only a completion with no text AND no call is genuinely
+ * empty.
+ */
+function classifyMissingCall(
+  completion: ProbeCompletion,
+  calls: NormalizedAtlasToolCall[] = [],
+): CapabilityFailureCode {
+  if (calls.length > 0) {
+    return announcedWithoutCalling(completion.text) ? 'promise_without_tool' : 'tool_not_called';
+  }
   if (!completion.text.trim()) return 'empty_response';
   if (looksLikeMalformedAction(completion.text)) return 'malformed_action';
   return announcedWithoutCalling(completion.text) ? 'promise_without_tool' : 'tool_not_called';
@@ -720,7 +814,7 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
     const channel = callsFrom(completion, ctx.nativeEnabled);
     const { calls, repaired } = channel;
     const actualTools = calls.map((c) => c.name);
-    const provider = providerFields(completion);
+    const provider = providerFields(completion, ctx.targetModel);
     const chan = channelFields(
       ctx,
       channel,
@@ -866,7 +960,7 @@ async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pr
     const channel = callsFrom(completion, ctx.nativeEnabled);
     const { calls, repaired } = channel;
     const actualTools = calls.map((c) => c.name);
-    const provider = providerFields(completion);
+    const provider = providerFields(completion, ctx.targetModel);
     const chan = channelFields(
       ctx,
       channel,
@@ -1311,7 +1405,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
     const channel = legs.channel;
     const { calls, repaired } = channel;
     const actualTools = calls.map((c) => c.name);
-    const provider = providerFields(completion);
+    const provider = providerFields(completion, ctx.targetModel);
     const chan = {
       artifactChannel: channel.channel,
       ...channelFields(
@@ -1335,7 +1429,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
           }),
         );
       } else {
-        const code = classifyMissingCall(completion);
+        const code = classifyMissingCall(completion, calls);
         outcomes.push(
           failed(probe.id, code, completion.latencyMs, caseRequests, {
             stage: missingCallStage(code),
@@ -1484,7 +1578,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
     const channel = legs.channel;
     const { calls, repaired } = channel;
     const actualTools = calls.map((c) => c.name);
-    const provider = providerFields(completion);
+    const provider = providerFields(completion, ctx.targetModel);
     const chan = {
       artifactChannel: channel.channel,
       ...channelFields(
@@ -1508,7 +1602,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
           }),
         );
       } else {
-        const code = classifyMissingCall(completion);
+        const code = classifyMissingCall(completion, calls);
         outcomes.push(
           failed(probe.id, code, completion.latencyMs, caseRequests, {
             stage: missingCallStage(code),
@@ -1732,7 +1826,7 @@ async function runFollowUps(
             stage: 'wrong_tool',
             actualTools: nested.calls.map((c) => c.name),
             ...followupFields,
-            ...providerFields(completion),
+            ...providerFields(completion, ctx.targetModel),
           }),
         );
       } else {
@@ -1740,7 +1834,7 @@ async function runFollowUps(
           failed(item.caseId, 'empty_response', latency, caseRequests, {
             stage: 'empty_response',
             ...followupFields,
-            ...providerFields(completion),
+            ...providerFields(completion, ctx.targetModel),
           }),
         );
       }
@@ -1844,6 +1938,11 @@ function buildCloudIo(
         let text = '';
         const nativeSentinels: string[] = [];
         let usage: ProbeCompletion['usage'];
+        // Provider identity from the stream, when its frames carry it. Never
+        // defaulted to the requested model: an omitted value stays omitted and
+        // the case records `unverified`.
+        let providerModel: string | undefined;
+        let generationId: string | undefined;
         for await (const chunk of service.streamChat(request.messages, {
           ...options,
           onUsage: (u) => {
@@ -1851,6 +1950,10 @@ function buildCloudIo(
               ...(typeof u.outputTokens === 'number' ? { completionTokens: u.outputTokens } : {}),
               ...(typeof u.reasoningTokens === 'number' ? { reasoningTokens: u.reasoningTokens } : {}),
             };
+          },
+          onProviderMetadata: (m) => {
+            if (m.model && m.model.trim()) providerModel = m.model.trim();
+            if (m.generationId && m.generationId.trim()) generationId = m.generationId.trim();
           },
         })) {
           if (isNativeToolCallsSentinel(chunk)) {
@@ -1865,6 +1968,8 @@ function buildCloudIo(
           latencyMs: Date.now() - started,
           ...(nativeSentinels.length > 0 ? { nativeSentinels } : {}),
           ...(usage ? { usage } : {}),
+          ...(providerModel ? { reportedModel: providerModel } : {}),
+          ...(generationId ? { generationId } : {}),
         };
       }
 
@@ -1885,6 +1990,14 @@ function buildCloudIo(
         })),
         latencyMs: Date.now() - started,
         effectiveReasoning: response.reasoningEffort ?? null,
+        // Provider-REPORTED identity only. `response.model` keeps its legacy
+        // request fallback for other callers; compatibility uses these fields.
+        ...(boundedProviderMeta(response.reportedModel)
+          ? { reportedModel: boundedProviderMeta(response.reportedModel) }
+          : {}),
+        ...(boundedProviderMeta(response.generationId)
+          ? { generationId: boundedProviderMeta(response.generationId) }
+          : {}),
         ...(response.diagnostic ? { diagnostic: response.diagnostic } : {}),
         ...(response.finishReason ? { finishReason: response.finishReason } : {}),
         ...(response.blockReason ? { blockReason: response.blockReason } : {}),
@@ -2015,6 +2128,7 @@ export async function runCapabilityVerification(
     reasoningEffort: pinnedEffort,
     nativeEnabled,
     routeCapability,
+    targetModel: effectiveModel,
     ...(options.onlyCaseIds ? { onlyCaseIds: options.onlyCaseIds } : {}),
   };
 
@@ -2119,6 +2233,10 @@ export async function runCapabilityVerification(
       // route's real channel rather than implying native support is unavailable.
       routeCapability,
       nativeSchemasSent: dimensions.tool_use.cases[0]?.nativeSchemasSent ?? 0,
+      // WHO answered, disclosed rather than assumed. A provider that named a
+      // different model is recorded as such; a stream that omitted identity is
+      // `unverified`, never silently attributed to the configured model.
+      ...aggregateProviderIdentity(dimensions),
       dimensions,
     };
   } catch (error) {

@@ -579,7 +579,8 @@ describe('corrected textual baseline probe', () => {
 
   it('the probe test version was bumped so prior records go stale, not silently reused', () => {
     const types = read('atlasCapability/types.ts');
-    // 7 → 8 in the production-parity correction (project resolution + loop depth).
-    expect(types).toContain('export const CAPABILITY_TEST_VERSION = 8;');
+    // 7 → 8 in the production-parity correction (project resolution + loop
+    // depth); 8 → 9 when the document probes adopted production's documentTurn.
+    expect(types).toContain('export const CAPABILITY_TEST_VERSION = 9;');
   });
 });

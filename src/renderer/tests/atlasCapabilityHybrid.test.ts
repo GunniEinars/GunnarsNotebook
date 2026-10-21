@@ -84,6 +84,9 @@ interface NativeCall {
 interface Reply {
   text?: string;
   native?: NativeCall[];
+  /** Provider-REPORTED identity, when the scripted provider states it. */
+  reportedModel?: string;
+  generationId?: string;
 }
 interface Sent {
   system: string;
@@ -108,7 +111,13 @@ function makeIo(handler: (req: CapabilityIoRequest) => Reply): { io: CapabilityI
         profile: String(req.profile),
       });
       const reply = handler(req);
-      return { text: reply.text ?? '', toolCalls: reply.native ?? [], latencyMs: 1 } satisfies ProbeCompletion;
+      return {
+        text: reply.text ?? '',
+        toolCalls: reply.native ?? [],
+        latencyMs: 1,
+        ...(reply.reportedModel ? { reportedModel: reply.reportedModel } : {}),
+        ...(reply.generationId ? { generationId: reply.generationId } : {}),
+      } satisfies ProbeCompletion;
     },
     async repair() {
       return { ok: false, code: 'repair_unavailable', message: 'no repair in this scenario', latencyMs: 0 };
@@ -768,6 +777,149 @@ describe('the document/artifact path uses the native channel on a supported rout
     const record = await runCapabilityVerification({ target: SUPPORTED_TARGET, __ioOverride: io });
     expect(dim(record!, 'artifact_edit').state).toBe('failed');
     expect(dim(record!, 'artifact_edit').code).toBe('edit_changed_other_blocks');
+  });
+
+  it('25c. a schema-OBEDIENT model gets edit_artifact advertised and completes the edit', async () => {
+    await seedCatalog([model('vendor/native', ['tools'])]);
+    const editArgs = {
+      ops: [
+        {
+          op: 'replace_block',
+          blockId: 'p_intro',
+          block: { id: 'p_intro', type: 'paragraph', text: PROBE_EDITED_TEXT },
+        },
+      ],
+    };
+    // The DeepSeek shape that exposed the defect: this model calls ONLY a tool
+    // that is actually in the advertised schema. Before the `documentTurn` fix
+    // the edit-paragraph case advertised 9 tools with no `edit_artifact`, so the
+    // only reachable action was `read_artifact` — and the probe reported the
+    // resulting tool-only reply as an empty response.
+    const { io } = makeIo((req) => {
+      if (!req.user.includes('Breyttu texta blokkarinnar p_intro')) return nativeArtifacts(req);
+      const advertised = (req.tools ?? []).some((t) => t.function.name === 'edit_artifact');
+      return advertised
+        ? { native: [{ id: 'call_edit_1', name: 'edit_artifact', args: editArgs }] }
+        : { native: [{ id: 'call_read_1', name: 'read_artifact', args: { id: 'probe-doc-7319' } }] };
+    });
+    const record = await runCapabilityVerification({
+      target: SUPPORTED_TARGET,
+      __ioOverride: io,
+      only: ['artifact_edit'],
+      onlyCaseIds: ['edit-paragraph'],
+    });
+    const edit = dim(record!, 'artifact_edit');
+    expect(edit.state).toBe('verified');
+    expect(edit.cases[0].actualTools).toEqual(['edit_artifact']);
+  });
+
+  it('25d. a native TOOL-ONLY reply is not an empty response', async () => {
+    await seedCatalog([model('vendor/native', ['tools'])]);
+    // The exact measured DeepSeek shape: every leg returns a valid native
+    // `read_artifact` tool call with empty assistant text, four times, until the
+    // production grounding budget is exhausted. That is "the required write was
+    // never called", not "the model returned nothing".
+    let readId = 0;
+    const { io } = makeIo((req) =>
+      req.user.includes('Breyttu texta blokkarinnar p_intro') || req.messages
+        ? {
+            native: [
+              {
+                id: `call_read_${(readId += 1)}`,
+                name: 'read_artifact',
+                args: { id: 'probe-doc-7319' },
+              },
+            ],
+          }
+        : nativeArtifacts(req),
+    );
+    const record = await runCapabilityVerification({
+      target: SUPPORTED_TARGET,
+      __ioOverride: io,
+      only: ['artifact_edit'],
+      onlyCaseIds: ['edit-paragraph'],
+    });
+    const edit = dim(record!, 'artifact_edit');
+    expect(edit.state).toBe('failed');
+    expect(edit.code).toBe('tool_not_called');
+    expect(edit.cases[0].code).toBe('tool_not_called');
+    expect(edit.cases[0].actualTools).toEqual(['read_artifact']);
+  });
+
+  /**
+   * 3.79.28 — provider identity. The provider's OWN response model and
+   * generation id are captured where the transport reports them, and the record
+   * discloses a mismatch or an omission. The requested model is never used as
+   * evidence of identity.
+   */
+  const editArgs = {
+    ops: [
+      {
+        op: 'replace_block',
+        blockId: 'p_intro',
+        block: { id: 'p_intro', type: 'paragraph', text: PROBE_EDITED_TEXT },
+      },
+    ],
+  };
+  const runEditWithIdentity = async (identity: {
+    reportedModel?: string;
+    generationId?: string;
+  }) => {
+    await seedCatalog([model('vendor/native', ['tools'])]);
+    const { io } = makeIo((req) =>
+      req.user.includes('Breyttu texta blokkarinnar p_intro')
+        ? { native: [{ id: 'call_edit_identity', name: 'edit_artifact', args: editArgs }], ...identity }
+        : nativeArtifacts(req),
+    );
+    return runCapabilityVerification({
+      target: SUPPORTED_TARGET,
+      __ioOverride: io,
+      only: ['artifact_edit'],
+      onlyCaseIds: ['edit-paragraph'],
+    });
+  };
+
+  it('26a. a provider-reported matching model verifies identity and keeps the generation id', async () => {
+    const record = await runEditWithIdentity({
+      reportedModel: 'vendor/native',
+      generationId: 'gen-abc-123',
+    });
+    expect(dim(record!, 'artifact_edit').state).toBe('verified');
+    expect(record!.providerIdentity).toBe('verified');
+    expect(record!.providerModels).toEqual(['vendor/native']);
+    const entry = dim(record!, 'artifact_edit').cases[0];
+    expect(entry.providerModel).toBe('vendor/native');
+    expect(entry.providerGenerationId).toBe('gen-abc-123');
+    expect(entry.providerIdentity).toBe('verified');
+  });
+
+  it('26b. a DIFFERENT provider model is disclosed, never attributed to the target', async () => {
+    const record = await runEditWithIdentity({
+      reportedModel: 'vendor/other-model',
+      generationId: 'gen-other-456',
+    });
+    // The capability is still measured — the disclosure is the point, not a
+    // silent failure or an automatic fallback.
+    expect(dim(record!, 'artifact_edit').state).toBe('verified');
+    expect(record!.target.model).toBe('vendor/native');
+    expect(record!.providerIdentity).toBe('mismatch');
+    expect(record!.providerModels).toEqual(['vendor/other-model']);
+    const entry = dim(record!, 'artifact_edit').cases[0];
+    expect(entry.providerModel).toBe('vendor/other-model');
+    expect(entry.providerIdentity).toBe('mismatch');
+  });
+
+  it('26c. a provider that reports NO model is unverified, not confirmed', async () => {
+    const record = await runEditWithIdentity({});
+    expect(dim(record!, 'artifact_edit').state).toBe('verified');
+    expect(record!.providerIdentity).toBe('unverified');
+    expect(record!.providerModels).toBeUndefined();
+    const entry = dim(record!, 'artifact_edit').cases[0];
+    expect(entry.providerModel).toBeUndefined();
+    expect(entry.providerGenerationId).toBeUndefined();
+    expect(entry.providerIdentity).toBe('unverified');
+    // NON-VACUITY: the target model is present; the omission is deliberate.
+    expect(record!.target.model).toBe('vendor/native');
   });
 
   it('27b. an UNSUPPORTED/UNKNOWN route keeps the document path TEXTUAL and still verifies', async () => {

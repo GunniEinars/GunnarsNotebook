@@ -8,6 +8,23 @@ use serde::{Deserialize, Serialize};
 
 const OPENROUTER_API_URL: &str = "https://openrouter.ai/api/v1";
 
+/// Application-identification headers documented by OpenRouter. They let the
+/// provider attribute usage to Gunnars Notebook and carry NEITHER a credential
+/// NOR any user or document content.
+pub const OPENROUTER_APP_URL: &str = "https://github.com/GunnarsNotebook";
+pub const OPENROUTER_APP_NAME: &str = "Gunnars Notebook";
+
+/// Attach the documented attribution headers to a generation request. One
+/// helper so the Rust chat path and both vision paths cannot drift apart.
+pub(crate) fn with_openrouter_attribution(
+    builder: reqwest::RequestBuilder,
+) -> reqwest::RequestBuilder {
+    builder
+        .header("HTTP-Referer", OPENROUTER_APP_URL)
+        .header("X-OpenRouter-Title", OPENROUTER_APP_NAME)
+        .header("X-Title", OPENROUTER_APP_NAME)
+}
+
 /// Vision result structure (matches ingest_worker::VisionResult)
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct VisionResult {
@@ -149,14 +166,16 @@ pub async fn call_openrouter_vision(
 
     println!("[OpenRouter] Sending vision request to OpenRouter API...");
 
-    let response = client
-        .post(format!("{}/chat/completions", OPENROUTER_API_URL))
-        .header("Authorization", format!("Bearer {}", api_key))
-        .header("Content-Type", "application/json")
-        .json(&request_body)
-        .send()
-        .await
-        .map_err(|e| format!("OpenRouter vision request failed: {}", e))?;
+    let response = with_openrouter_attribution(
+        client
+            .post(format!("{}/chat/completions", OPENROUTER_API_URL))
+            .header("Authorization", format!("Bearer {}", api_key))
+            .header("Content-Type", "application/json"),
+    )
+    .json(&request_body)
+    .send()
+    .await
+    .map_err(|e| format!("OpenRouter vision request failed: {}", e))?;
 
     println!(
         "[OpenRouter] Received response: status={}",
@@ -384,14 +403,16 @@ pub async fn call_openrouter_vision_multi(
         temperature: 0.3,
         max_tokens: 1200,
     };
-    let response = client
-        .post(format!("{}/chat/completions", OPENROUTER_API_URL))
-        .header("Authorization", format!("Bearer {}", api_key))
-        .header("Content-Type", "application/json")
-        .json(&request_body)
-        .send()
-        .await
-        .map_err(|e| format!("OpenRouter vision request failed: {}", e))?;
+    let response = with_openrouter_attribution(
+        client
+            .post(format!("{}/chat/completions", OPENROUTER_API_URL))
+            .header("Authorization", format!("Bearer {}", api_key))
+            .header("Content-Type", "application/json"),
+    )
+    .json(&request_body)
+    .send()
+    .await
+    .map_err(|e| format!("OpenRouter vision request failed: {}", e))?;
     if !response.status().is_success() {
         let status = response.status();
         let error_text = response
@@ -472,4 +493,41 @@ pub async fn call_gemini_vision_multi(
 // SQLite (Settings), so callers silently got None and fell back to local models.
 // Resolve credentials from `commands::settings_get()` instead — see
 // `ingest_worker::resolve_cloud_vision`.
+
+#[cfg(test)]
+mod attribution_tests {
+    use super::*;
+
+    /// The documented pair is sent on every generation request, and the
+    /// credential is preserved untouched rather than replaced by attribution.
+    #[test]
+    fn attribution_headers_are_the_documented_pair() {
+        let request = with_openrouter_attribution(
+            reqwest::Client::new()
+                .post(format!("{}/chat/completions", OPENROUTER_API_URL))
+                .header("Authorization", "Bearer test-key-not-real")
+                .header("Content-Type", "application/json"),
+        )
+        .build()
+        .expect("a request with static headers must build offline");
+
+        assert_eq!(
+            request.headers().get("HTTP-Referer").and_then(|v| v.to_str().ok()),
+            Some(OPENROUTER_APP_URL)
+        );
+        assert_eq!(
+            request.headers().get("X-OpenRouter-Title").and_then(|v| v.to_str().ok()),
+            Some(OPENROUTER_APP_NAME)
+        );
+        assert_eq!(
+            request.headers().get("X-Title").and_then(|v| v.to_str().ok()),
+            Some(OPENROUTER_APP_NAME)
+        );
+        assert_eq!(
+            request.headers().get("Authorization").and_then(|v| v.to_str().ok()),
+            Some("Bearer test-key-not-real"),
+            "attribution must never displace authorization"
+        );
+    }
+}
 

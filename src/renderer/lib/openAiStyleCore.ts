@@ -206,6 +206,8 @@ export async function openAiStyleChat(
       prompt_cache_miss_tokens?: number;
     };
     model?: string;
+    /** OpenAI-compatible completion id (the provider's own generation id). */
+    id?: string;
   };
 
   const message = data.choices?.[0]?.message;
@@ -226,6 +228,13 @@ export async function openAiStyleChat(
   return {
     response: message?.content ?? '',
     model: data.model || options?.model || profile.model(),
+    // Provider-REPORTED identity only. `model` above keeps its legacy fallback;
+    // this does not, so a compatibility result cannot claim a model the
+    // provider never named.
+    ...(typeof data.model === 'string' && data.model.trim()
+      ? { reportedModel: data.model.trim() }
+      : {}),
+    ...(typeof data.id === 'string' && data.id.trim() ? { generationId: data.id.trim() } : {}),
     reasoningEffort,
     ...(toolCalls.length ? { toolCalls } : {}),
     usage: data.usage,
@@ -283,6 +292,9 @@ export async function* openAiStyleStream(
   let buffer = '';
   let textYielded = false;
   let hasToolCalls = false;
+  // Provider identity, as the stream states it. Absent stays absent.
+  let reportedModel: string | undefined;
+  let generationId: string | undefined;
   const toolCallAccumulator: Record<number, { id: string; name: string; argsBuffer: string }> = {};
 
   try {
@@ -308,6 +320,22 @@ export async function* openAiStyleStream(
         }
 
         if (json.error) throw new Error(`Provider error: ${JSON.stringify(json.error)}`);
+
+        // Provider identity, when a frame carries it. OpenAI-compatible streams
+        // put `id`/`model` on their frames; a provider that omits them leaves
+        // the caller unverified rather than echoing the requested model.
+        const frameModel =
+          typeof json.model === 'string' && json.model.trim() ? json.model.trim() : undefined;
+        const frameId =
+          typeof json.id === 'string' && json.id.trim() ? json.id.trim() : undefined;
+        if ((frameModel && frameModel !== reportedModel) || (frameId && frameId !== generationId)) {
+          if (frameModel) reportedModel = frameModel;
+          if (frameId) generationId = frameId;
+          options?.onProviderMetadata?.({
+            ...(reportedModel ? { model: reportedModel } : {}),
+            ...(generationId ? { generationId } : {}),
+          });
+        }
 
         // Usage frames arrive with an EMPTY choices array — read them before
         // anything gated on a delta, or the one frame with the numbers is lost.

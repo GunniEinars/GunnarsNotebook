@@ -44,6 +44,13 @@ import {
   runCapabilityVerification,
   type CapabilityProgressEvent,
 } from '../../lib/atlasCapability/runner';
+import {
+  createNarrowAudit,
+  createNarrowGuardedService,
+  finalizeNarrowAudit,
+  publishNarrowAudit,
+  readCapabilityNarrowConfig,
+} from '../../lib/atlasCapability/narrowAcceptance';
 import type {
   CapabilityDimension,
   CapabilityState,
@@ -191,6 +198,17 @@ export function AtlasCompatibilityCard(props: AtlasCompatibilityCardProps) {
     setError(null);
     setProgress(null);
 
+    /**
+     * Optional NARROW live-acceptance run (3.79.28). Inert unless a test-only
+     * localStorage configuration is present; it never widens the run's default
+     * scope, only restricts the dimensions/cases and bounds the provider spend.
+     */
+    const narrow = isLocal ? null : readCapabilityNarrowConfig();
+    const narrowController = narrow ? new AbortController() : null;
+    const narrowAudit = narrow ? createNarrowAudit(target, narrow) : null;
+    if (narrowAudit) publishNarrowAudit(narrowAudit);
+    let completed = false;
+
     const store = useAiSettingsStore.getState();
     const savedCustom = { ...store };
     let service: CloudService | undefined;
@@ -209,9 +227,28 @@ export function AtlasCompatibilityCard(props: AtlasCompatibilityCardProps) {
         if (props.apiKey) service.setApiKey(props.apiKey);
       }
 
+      const guardedService =
+        narrow && narrowAudit && narrowController && service
+          ? createNarrowGuardedService(service, {
+              targetModel: target.model,
+              config: narrow,
+              controller: narrowController,
+              audit: narrowAudit,
+            })
+          : service;
+
       const record = await runCapabilityVerification({
         target,
-        service,
+        service: guardedService,
+        // Narrow proof: exactly the requested dimensions/cases, bounded by the
+        // guarded service. Absent for every ordinary verification.
+        ...(narrow && narrowController
+          ? {
+              only: narrow.only,
+              onlyCaseIds: narrow.onlyCaseIds,
+              signal: narrowController.signal,
+            }
+          : {}),
         // An optional fixed effort, seeded only by a live qualification arm —
         // every ordinary run sends no pin and lets the ONE policy decide.
         ...(readCapabilityFixedReasoning() ? { reasoning: { effort: readCapabilityFixedReasoning() as string } } : {}),
@@ -219,6 +256,7 @@ export function AtlasCompatibilityCard(props: AtlasCompatibilityCardProps) {
           if (mounted.current) setProgress(event);
         },
       });
+      completed = record !== null;
       if (record) {
         // Await the durable write: the run is only "finished" once the record
         // is in the database, so a restart right after it cannot show the state
@@ -240,6 +278,7 @@ export function AtlasCompatibilityCard(props: AtlasCompatibilityCardProps) {
         setError(redactForDisplay(explainCloudFailure(e), props.apiKey));
       }
     } finally {
+      if (narrowAudit) finalizeNarrowAudit(narrowAudit, completed);
       if (props.provider === 'openai-compatible' && props.customEndpoint) {
         // Only the custom-endpoint fields were touched — put them back.
         useAiSettingsStore.setState({
@@ -257,6 +296,14 @@ export function AtlasCompatibilityCard(props: AtlasCompatibilityCardProps) {
 
   const hasAnyResult = ORDER.some((d) => snapshot[d].state !== 'unverified');
   const isStale = ORDER.some((d) => snapshot[d].state === 'stale');
+  /**
+   * WHO answered. A provider that reported a different model, or reported none
+   * at all, is disclosed below — a verified result is never silently attributed
+   * to the configured model. A stale record is not shown: it may describe a
+   * route that has since changed.
+   */
+  const providerIdentity = isStale ? undefined : storedRecord?.providerIdentity;
+  const providerIdentityModel = storedRecord?.providerModels?.[0] || target.model;
 
   return (
     <Card className="border-primary/20" data-testid="atlas-compatibility-card" data-running={running ? 'true' : 'false'}>
@@ -339,6 +386,19 @@ export function AtlasCompatibilityCard(props: AtlasCompatibilityCardProps) {
         </div>
 
         {isStale && <p className="text-[11px] text-amber-600">{t('settings:capabilityStaleNote')}</p>}
+        {!isLocal && providerIdentity && providerIdentity !== 'verified' && (
+          <p
+            className={`text-[11px] leading-snug ${
+              providerIdentity === 'mismatch' ? 'text-amber-600' : 'text-muted-foreground'
+            }`}
+            data-testid="capability-provider-identity"
+            data-provider-identity={providerIdentity}
+          >
+            {providerIdentity === 'mismatch'
+              ? t('settings:capabilityProviderMismatch', { model: providerIdentityModel })
+              : t('settings:capabilityProviderUnverified', { model: providerIdentityModel })}
+          </p>
+        )}
         {isLocal && (
           <p className="text-[11px] text-muted-foreground leading-snug" data-testid="capability-local-note">
             {t('settings:capabilityLocalNote')}

@@ -578,7 +578,7 @@ describe('35–41. frozen contracts still hold', () => {
 
   it('37. the v8 artifact_create cases are unchanged by Phase C1', () => {
     expect(artifactCreateCases().map((c) => c.id)).toEqual(['create-plan', 'create-checklist']);
-    expect(CAPABILITY_TEST_VERSION).toBe(8);
+    expect(CAPABILITY_TEST_VERSION).toBe(9);
   });
 
   it('38. the existing artifact-create cases keep their required words', () => {
@@ -599,10 +599,10 @@ describe('35–41. frozen contracts still hold', () => {
   });
 
   it('40/41. the frozen capability versions are untouched', () => {
-    expect(CAPABILITY_TEST_VERSION).toBe(8);
+    expect(CAPABILITY_TEST_VERSION).toBe(9);
     expect(CAPABILITY_SCHEMA_VERSION).toBe(1);
     const types = readLib('atlasCapability/types.ts');
-    expect(types).toContain('export const CAPABILITY_TEST_VERSION = 8;');
+    expect(types).toContain('export const CAPABILITY_TEST_VERSION = 9;');
     expect(types).toContain('export const CAPABILITY_SCHEMA_VERSION = 1;');
   });
 });

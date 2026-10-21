@@ -19,6 +19,8 @@ import {
   artifactCreateCases,
   artifactEditCases,
   blocksToText,
+  caseDocumentNativeTools,
+  caseToolSelection,
   conversationCase,
   executeProbeRead,
   probeWorkspaceSnapshot,
@@ -29,6 +31,10 @@ import {
   renderProbeTasks,
   toolUseCases,
 } from '../lib/atlasCapability/probes';
+import { selectDocumentTools } from '../lib/atlasRuntime/toolSelection';
+import { classifyTurn } from '../lib/atlasRuntime/intent';
+import { routeCapability } from '../lib/atlasRuntime/capability';
+import { isDocumentWriteCapability } from '../lib/atlasRuntime/documentWriteTurn';
 
 describe('parseActionBlocks — the production dispatch shapes', () => {
   it('reads a fenced action block with tool/args', () => {
@@ -142,6 +148,56 @@ describe('probe system prompts carry the REAL production directive and catalogue
     expect(paragraph.user).toContain('p_intro');
     expect(checklist.user).toContain('it_2');
     expect(paragraph.user).toContain(PROBE_EDITED_TEXT);
+  });
+
+  /**
+   * 3.79.28 DeepSeek document-edit diagnosis. The edit-paragraph user message
+   * says "blokkarinnar", which `classifyTurn` associates with the NOTEBOOK
+   * register. `caseToolSelection` used to omit production's `documentTurn` flag,
+   * so `applySingleRegisterMutationConstraint` removed `edit_artifact` from the
+   * advertised native schemas — 9 tools, and the required tool was not one of
+   * them. A schema-obedient model (DeepSeek) can then only call `read_artifact`,
+   * while a model that ignores the schema (Gemini on OpenRouter) called the tool
+   * named in the prompt and passed. The flag is what production passes; the
+   * probe must pass it too.
+   */
+  it('every document case advertises the artifact tool it requires', () => {
+    for (const probe of artifactEditCases(true)) {
+      const names = caseDocumentNativeTools(probe.user, true).map((t) => t.function.name);
+      expect(names, `${probe.id} must advertise edit_artifact`).toContain('edit_artifact');
+    }
+    for (const probe of artifactCreateCases(true)) {
+      const names = caseDocumentNativeTools(probe.user, true).map((t) => t.function.name);
+      expect(names, `${probe.id} must advertise create_artifact`).toContain('create_artifact');
+    }
+    // NON-VACUITY: the pre-fix selection (no documentTurn) really did drop it.
+    const [paragraph] = artifactEditCases(true);
+    const oldSelection = selectDocumentTools(caseToolSelection(paragraph.user).tools).map(
+      (t) => t.function.name,
+    );
+    expect(oldSelection).not.toContain('edit_artifact');
+  });
+
+  /**
+   * The flag the probe now passes is not a probe-side assumption: production
+   * DERIVES it from the capability router. If the router would not treat a
+   * document case as a document-write turn, the probe would be measuring a
+   * wider set than the app sends.
+   */
+  it('production itself classifies every document case as a document-write turn', () => {
+    for (const probe of [...artifactCreateCases(true), ...artifactEditCases(true)]) {
+      const intent = classifyTurn(probe.user);
+      // The edit cases' own system prompt states that the document is OPEN, so
+      // production sees an artifact surface — exactly the context the probe
+      // measures. Omitting it routes to `update_canonical_records`, which is
+      // the correct production answer for "edit a block" with nothing open.
+      const surface =
+        probe.dimension === 'artifact_edit' ? { artifactId: 'probe-doc-7319' } : {};
+      const capability = routeCapability(probe.user, intent, surface);
+      expect(isDocumentWriteCapability(capability), `${probe.id} routed to ${capability.target}`).toBe(
+        true,
+      );
+    }
   });
 
   it('the read probe NAMES its tool and still asserts the real call contract', () => {

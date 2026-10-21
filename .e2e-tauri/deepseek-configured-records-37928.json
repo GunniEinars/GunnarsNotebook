@@ -1,0 +1,927 @@
+{
+  "kind": "deepseek-configured-live",
+  "startedAt": "2026-10-21T18:06:05.022Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+  "installedApp": null,
+  "original": {
+    "aiProvider": "openrouter",
+    "cloudProvider": "openrouter",
+    "credentialConfigured": true,
+    "openRouterModel": "google/gemini-3.1-flash-lite"
+  },
+  "runs": [],
+  "records": [
+    {
+      "targetKey": "openrouter|google/gemini-3.1-flash-lite|",
+      "providerIdentity": "unverified",
+      "providerModels": [
+        "google/gemini-3.1-flash-lite"
+      ],
+      "verifiedAt": 1792605877565,
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "conversation-basic",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "tool_use": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "tool-use-1",
+              "passed": true,
+              "providerModel": "google/gemini-3.1-flash-lite",
+              "providerGenerationId": "gen-1792605864-2HT1R1RzZHPJuRZUvzTL",
+              "providerIdentity": "verified",
+              "actualTools": [
+                "list_tasks"
+              ],
+              "artifactChannel": null
+            }
+          ]
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "followup-tool-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "followup-read-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "followup-create-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "followup-edit-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "canonical_read": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "read-tasks",
+              "passed": true,
+              "providerModel": "google/gemini-3.1-flash-lite",
+              "providerGenerationId": "gen-1792605865-TD8zKxiYk8Nkhb88FGB7",
+              "providerIdentity": "verified",
+              "actualTools": [
+                "list_tasks"
+              ],
+              "artifactChannel": null
+            },
+            {
+              "caseId": "read-rfis",
+              "passed": true,
+              "providerModel": "google/gemini-3.1-flash-lite",
+              "providerGenerationId": "gen-1792605866-jK2NLIhq8QuelM1QH3vw",
+              "providerIdentity": "verified",
+              "actualTools": [
+                "list_rfis"
+              ],
+              "artifactChannel": null
+            }
+          ]
+        },
+        "artifact_create": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "create-plan",
+              "passed": true,
+              "providerModel": "google/gemini-3.1-flash-lite",
+              "providerGenerationId": "gen-1792605867-bqtStYuideyLSeIvVj57",
+              "providerIdentity": "verified",
+              "actualTools": [
+                "create_artifact"
+              ],
+              "artifactChannel": "native"
+            },
+            {
+              "caseId": "create-checklist",
+              "passed": true,
+              "providerModel": "google/gemini-3.1-flash-lite",
+              "providerGenerationId": "gen-1792605869-K0xip7gGrcabRNyf8zNc",
+              "providerIdentity": "verified",
+              "actualTools": [
+                "create_artifact"
+              ],
+              "artifactChannel": "native"
+            }
+          ]
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "edit-paragraph",
+              "passed": true,
+              "providerModel": "google/gemini-3.1-flash-lite",
+              "providerGenerationId": "gen-1792605870-kBIYwyUHRShY3Aeq1wLJ",
+              "providerIdentity": "verified",
+              "actualTools": [
+                "edit_artifact"
+              ],
+              "artifactChannel": "native"
+            },
+            {
+              "caseId": "edit-checklist",
+              "passed": true,
+              "providerModel": "google/gemini-3.1-flash-lite",
+              "providerGenerationId": "gen-1792605872-j3Y2XW1kip95ZSx2DIkH",
+              "providerIdentity": "verified",
+              "actualTools": [
+                "edit_artifact"
+              ],
+              "artifactChannel": "native"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "targetKey": "openrouter|deepseek/deepseek-v4.1-flash-1017|",
+      "providerIdentity": "unverified",
+      "providerModels": [
+        "deepseek/deepseek-v4.1-flash-1017"
+      ],
+      "verifiedAt": 1792605856703,
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "conversation-basic",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "tool_use": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "tool-use-1",
+              "passed": true,
+              "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+              "providerGenerationId": "gen-1792605799-7RiKKGL07exnndcEKByA",
+              "providerIdentity": "verified",
+              "actualTools": [
+                "list_tasks"
+              ],
+              "artifactChannel": null
+            }
+          ]
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "followup-tool-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "followup-read-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "followup-create-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "followup-edit-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "canonical_read": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "read-tasks",
+              "passed": true,
+              "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+              "providerGenerationId": "gen-1792605800-1ndB96zPRZ8tjR9j4Z3R",
+              "providerIdentity": "verified",
+              "actualTools": [
+                "list_tasks"
+              ],
+              "artifactChannel": null
+            },
+            {
+              "caseId": "read-rfis",
+              "passed": true,
+              "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+              "providerGenerationId": "gen-1792605803-a7lLom0RBhb3Pt9RHm1S",
+              "providerIdentity": "verified",
+              "actualTools": [
+                "list_rfis"
+              ],
+              "artifactChannel": null
+            }
+          ]
+        },
+        "artifact_create": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "create-plan",
+              "passed": true,
+              "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+              "providerGenerationId": "gen-1792605810-eNcShDIR299QZElkRWjT",
+              "providerIdentity": "verified",
+              "actualTools": [
+                "create_artifact"
+              ],
+              "artifactChannel": "native"
+            },
+            {
+              "caseId": "create-checklist",
+              "passed": true,
+              "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+              "providerGenerationId": "gen-1792605828-ssOxkqh0uT1nSxQaWqDS",
+              "providerIdentity": "verified",
+              "actualTools": [
+                "create_artifact"
+              ],
+              "artifactChannel": "native"
+            }
+          ]
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "edit-paragraph",
+              "passed": true,
+              "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+              "providerGenerationId": "gen-1792605835-8nUvVz2lRhwv6N034Roe",
+              "providerIdentity": "verified",
+              "actualTools": [
+                "edit_artifact"
+              ],
+              "artifactChannel": "native"
+            },
+            {
+              "caseId": "edit-checklist",
+              "passed": true,
+              "providerModel": "deepseek/deepseek-v4.1-flash-1017",
+              "providerGenerationId": "gen-1792605837-zrrBGpinO05smMlwZpMb",
+              "providerIdentity": "verified",
+              "actualTools": [
+                "edit_artifact"
+              ],
+              "artifactChannel": "native"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "targetKey": "gemini|gemini-3.1-flash-lite|",
+      "providerIdentity": null,
+      "providerModels": null,
+      "verifiedAt": 1792065253645,
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "conversation-basic",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "tool_use": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "tool-use-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": [
+                "list_tasks"
+              ],
+              "artifactChannel": null
+            }
+          ]
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "followup-tool-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "followup-read-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "followup-create-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "canonical_read": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "read-tasks",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": [
+                "list_tasks"
+              ],
+              "artifactChannel": null
+            },
+            {
+              "caseId": "read-rfis",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": [
+                "list_rfis"
+              ],
+              "artifactChannel": null
+            }
+          ]
+        },
+        "artifact_create": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "create-plan",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": [
+                "create_artifact"
+              ],
+              "artifactChannel": "textual"
+            },
+            {
+              "caseId": "create-checklist",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": [
+                "create_artifact"
+              ],
+              "artifactChannel": "textual"
+            }
+          ]
+        },
+        "artifact_edit": {
+          "state": "failed",
+          "cases": [
+            {
+              "caseId": "edit-paragraph",
+              "passed": false,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": [
+                "edit_artifact"
+              ],
+              "artifactChannel": "textual"
+            },
+            {
+              "caseId": "edit-checklist",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": [
+                "edit_artifact"
+              ],
+              "artifactChannel": "textual"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "targetKey": "gemini|gemini-2.5-flash-lite|",
+      "providerIdentity": null,
+      "providerModels": null,
+      "verifiedAt": 1791324715939,
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "conversation-basic",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "tool_use": {
+          "state": "failed",
+          "cases": [
+            {
+              "caseId": "tool-use-1",
+              "passed": false,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "tool-use-2",
+              "passed": false,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "tool_result_followup": {
+          "state": "failed",
+          "cases": []
+        },
+        "canonical_read": {
+          "state": "failed",
+          "cases": [
+            {
+              "caseId": "read-tasks",
+              "passed": false,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "read-rfis",
+              "passed": false,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "artifact_create": {
+          "state": "failed",
+          "cases": [
+            {
+              "caseId": "create-plan",
+              "passed": false,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "create-checklist",
+              "passed": false,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "artifact_edit": {
+          "state": "failed",
+          "cases": [
+            {
+              "caseId": "edit-paragraph",
+              "passed": false,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "edit-checklist",
+              "passed": false,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "targetKey": "gemini|gemini-3.5-flash-lite|",
+      "providerIdentity": null,
+      "providerModels": null,
+      "verifiedAt": 1791324667437,
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "conversation-basic",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "tool_use": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "tool-use-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "tool-use-2",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "followup-tool-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "followup-read-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "followup-create-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "followup-edit-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "canonical_read": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "read-tasks",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "read-rfis",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "artifact_create": {
+          "state": "failed",
+          "cases": [
+            {
+              "caseId": "create-plan",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "create-checklist",
+              "passed": false,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "edit-paragraph",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "edit-checklist",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "targetKey": "gemini|gemini-3.1-flash-lite-preview|",
+      "providerIdentity": null,
+      "providerModels": null,
+      "verifiedAt": 1791324601661,
+      "dimensions": {
+        "conversation": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "conversation-basic",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "tool_use": {
+          "state": "failed",
+          "cases": [
+            {
+              "caseId": "tool-use-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "tool-use-2",
+              "passed": false,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "tool_result_followup": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "followup-read-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "followup-create-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "followup-edit-1",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "canonical_read": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "read-tasks",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "read-rfis",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "artifact_create": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "create-plan",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "create-checklist",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        },
+        "artifact_edit": {
+          "state": "verified",
+          "cases": [
+            {
+              "caseId": "edit-paragraph",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            },
+            {
+              "caseId": "edit-checklist",
+              "passed": true,
+              "providerModel": null,
+              "providerGenerationId": null,
+              "providerIdentity": null,
+              "actualTools": null,
+              "artifactChannel": null
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "restored": null,
+  "checks": [
+    {
+      "label": "the app is running on its NORMAL data root (not isolated)",
+      "ok": true,
+      "detail": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook"
+    },
+    {
+      "label": "the configured OpenRouter credential is present (boolean only; value never read)",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "failures": [],
+  "blocked": null,
+  "verdict": "RECORD READ - NO CAPABILITY RUN",
+  "finishedAt": "2026-10-21T18:06:09.148Z"
+}

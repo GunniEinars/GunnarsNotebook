@@ -16,6 +16,8 @@
  */
 
 // Type definitions for Tauri v2 global API
+import { redactIpcArgsForLog } from './ipcLogRedaction';
+
 interface TauriV2Global {
   core?: {
     invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -533,7 +535,7 @@ async function tauriInvoke<T>(channel: string, data?: unknown): Promise<T> {
       }
     }
 
-    console.log(`[TauriAdapter] Invoking ${command} with args:`, args);
+    console.log(`[TauriAdapter] Invoking ${command} with args:`, redactIpcArgsForLog(args));
     return await invokeHandle!<T>(command, args);
   } catch (error) {
     console.error(`[TauriAdapter] Command failed: ${command}`, error);

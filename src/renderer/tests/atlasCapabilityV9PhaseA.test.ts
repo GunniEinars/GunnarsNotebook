@@ -635,11 +635,11 @@ describe('20. the new Phase A modules introduce no persistence or provider path'
 
 describe('v8 runner semantics are unchanged by Phase A', () => {
   it('the frozen versions are untouched', () => {
-    expect(CAPABILITY_TEST_VERSION).toBe(8);
+    expect(CAPABILITY_TEST_VERSION).toBe(9);
     expect(CAPABILITY_SCHEMA_VERSION).toBe(1);
   });
 
-  it('a deterministic tool_use run still verifies and records testVersion 8', async () => {
+  it('a deterministic tool_use run still verifies and records testVersion 9', async () => {
     const reply = fence({ tool: 'list_tasks', args: { projectId: PROBE_PROJECT_ID } });
     const { io } = scriptedIo([{ text: reply }, { text: 'Verkþátturinn heitir Frágangur á lóð.' }]);
     const record = await runCapabilityVerification({
@@ -649,7 +649,7 @@ describe('v8 runner semantics are unchanged by Phase A', () => {
       onlyCaseIds: ['tool-use-1'],
     });
     expect(record).not.toBeNull();
-    expect(record!.testVersion).toBe(8);
+    expect(record!.testVersion).toBe(9);
     expect(record!.schemaVersion).toBe(1);
     expect(dim(record!, 'tool_use').state).toBe('verified');
   });

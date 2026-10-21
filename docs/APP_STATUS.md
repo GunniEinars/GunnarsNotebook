@@ -1,17 +1,69 @@
 # App Status — Gunnars Notebook
 
-> **CANDIDATE STATUS: v3.79.28 — Work Product deletion, built NOT installed (2026-10-21).**
-> The Work Product delete command existed since 3.69.0 with no UI caller; this release
-> exposes it behind a human confirmation, deletes the artifact with its revision history
-> and publication records, and leaves already-published project-library documents and
-> their files intact. The installed Personal Pilot **remains v3.79.27 and was not
-> installed, uninstalled, updated or modified**. Schema is unchanged. Evidence and the
-> exact gate results are in the **v3.79.28** section below and in
-> [`BUILD_STATUS.md`](BUILD_STATUS.md).
+> **CANDIDATE STATUS: v3.79.29 — DeepSeek V4.1 Flash 1017 document-edit compatibility,
+> built and committed, NOT installed (2026-10-21).**
+> The document-edit compatibility probe omitted production's `documentTurn` flag,
+> so `edit_artifact` was not advertised; DeepSeek correctly used the tools it was
+> given, and the runner misread its tool-only reply as `empty_response`. The probe
+> now advertises `edit_artifact`, tool-only replies are valid, provider identity is
+> captured and disclosed, and OpenRouter attribution headers are consistent across
+> renderer and Rust. The installed Personal Pilot **was not installed,
+> uninstalled, updated or modified**. Schema is unchanged. Evidence is in the
+> **v3.79.29** section below and in
+> [`ATLAS_3_79_29_DEEPSEEK_ACCEPTANCE.md`](ATLAS_3_79_29_DEEPSEEK_ACCEPTANCE.md).
 >
 > The historical feature matrix below still describes the 3.70.0 line. The last
 > certified runtime remains v3.79.20 (runtime `71e1b77`, schema v41), as recorded in
 > [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md).
+
+---
+
+## v3.79.29 — DeepSeek document editing works in the real application
+
+**Built and committed, NOT installed.** The installed Personal Pilot is unchanged;
+installation requires separate approval.
+
+### What was wrong
+
+The compatibility probe did not run a production document turn: it built its tool
+subset without `documentTurn`, so production omitted `edit_artifact` (9 tools, no
+edit tool) while the probe instructed the model to call it. It then classified a
+correct tool-only completion (`content: ""`, `finish_reason: tool_calls`) as
+`empty_response`. Gemini passed by calling an unadvertised tool, which masked the
+defect. DeepSeek was not the failing component.
+
+### What changed
+
+- Document probes advertise `edit_artifact` (11 native schemas) through the
+  production `selectTurnTools` path.
+- A tool-only reply is a call, never an empty response.
+- Provider identity is captured from OpenRouter, Gemini Direct and the shared
+  OpenAI-compatible core; the record says `verified`, `unverified` or `mismatch`
+  and never substitutes the requested model.
+- OpenRouter requests send `HTTP-Referer`, `X-OpenRouter-Title` and `X-Title` from
+  both renderer paths and the Rust client; auth and bodies are unchanged.
+- Capability test version 9.
+
+### Live result on the release binary
+
+- **DeepSeek 1017 narrow** (`edit-paragraph`, `edit-checklist`): both passed,
+  native `edit_artifact`, exact read-back, **provider identity verified**, 2
+  requests, $0.00259.
+- **DeepSeek 1017 full six dimensions**: all six verified; both edit cases
+  provider-verified. The aggregate is `unverified` only because the conversation
+  and follow-up probe records carry no per-case identity; it is disclosed, not
+  hidden. No mismatch; only DeepSeek reported. 19 requests, $0.02232.
+- **Gemini 3.1 Flash-Lite full six dimensions**: all six verified, no mismatch,
+  only Gemini reported. 12 requests, $0.04863.
+- Synthetic in-memory documents only; no project/register writes; the operator's
+  original provider/model was restored through Settings.
+
+### Artifacts
+
+`gunnars-notebook.exe` 27,413,703 bytes, SHA-256
+`E635E93128F39FD457579E416310AE33EAB11F485931B3504F5C54B64021CB80`; NSIS installer
+`Gunnars Notebook_3.79.29_x64-setup.exe` 9,343,186 bytes, SHA-256
+`041944E6A41FEFA2221866022A5D4C67045DF7EEDF59D1DE9363D3019D90252B`.
 
 ---
 

@@ -706,7 +706,7 @@ describe('E/F. safety and regression invariants', () => {
   });
 
   it('37/38. the frozen capability versions are untouched', () => {
-    expect(CAPABILITY_TEST_VERSION).toBe(8);
+    expect(CAPABILITY_TEST_VERSION).toBe(9);
     expect(CAPABILITY_SCHEMA_VERSION).toBe(1);
   });
 

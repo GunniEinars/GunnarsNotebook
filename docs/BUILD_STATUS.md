@@ -1,13 +1,14 @@
 # Build Status — Gunnars Notebook
 
-> **CANDIDATE BUILD: v3.79.28 — Work Product deletion, 2026-10-21.**
-> TypeScript 0 errors · unit suite **7,045 passed / 22 skipped (407 files)** ·
-> Rust **547 passed / 0 failed / 10 ignored** (`--skip export_bindings
-> --test-threads=1`) · ESLint 0 errors · native Work Product deletion acceptance
-> **35/35 assertions** on the built binary against a disposable data root, with
-> the production snapshot unchanged · GNU x86_64 release + NSIS installer built,
-> **NOT installed**. Installed Personal Pilot remains **v3.79.27**.
-> See the v3.79.28 section below for behaviour, native evidence and hashes.
+> **CANDIDATE BUILD: v3.79.29 — DeepSeek V4.1 Flash 1017 document-edit compatibility, 2026-10-21.**
+> TypeScript 0 errors · unit suite **7,087 passed / 22 skipped (7,109 tests)** ·
+> Rust **548 passed / 0 failed / 10 ignored** (`--skip export_bindings
+> --test-threads=1`) · ESLint 0 errors · live narrow DeepSeek edit gate **both
+> cases passed, provider identity verified** · full six dimensions verified on
+> DeepSeek and Gemini · GNU x86_64 release + NSIS installer built, **NOT
+> installed**. The installed Personal Pilot is unchanged.
+> See the v3.79.29 section below and
+> [`ATLAS_3_79_29_DEEPSEEK_ACCEPTANCE.md`](ATLAS_3_79_29_DEEPSEEK_ACCEPTANCE.md).
 >
 > This file is a historical build changelog. The last certified release remains
 > **v3.79.20** (runtime `71e1b77`, schema v41) — see
@@ -15,9 +16,71 @@
 > [`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md).
 
 **Build Date:** 2026-10-21
-**Version:** 3.79.28
+**Version:** 3.79.29
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
 **Schema:** unchanged (v42; no migration)
+
+---
+
+## v3.79.29 — DeepSeek V4.1 Flash 1017 document-edit compatibility
+
+### Root cause
+
+The document-edit compatibility probe built its tool subset with
+`caseToolSelection(user)` and no `documentTurn`, so production's
+`selectTurnTools` classified the turn as ordinary conversation and **omitted
+`edit_artifact`** (9 tools, no edit tool) while instructing the model to call it.
+The runner then judged a tool-only reply (`content: ""`,
+`finish_reason: tool_calls`) by text alone and recorded it as `empty_response`.
+DeepSeek behaved correctly with the tools it was given; Gemini passed the
+defective probe by calling an unadvertised tool.
+
+### Change
+
+- `caseToolSelection(user, documentTurn = false)` forwards the flag;
+  `selectDocumentTools` passes `true` for document probes. The edit cases now
+  advertise **11 native schemas including `edit_artifact`**.
+- `classifyMissingCall(completion, calls)` treats any actual tool call as a call,
+  never as an empty response. Only no text **and** no call is empty.
+- Provider identity: `reportedModel` / `generationId` captured on OpenRouter chat
+  and stream, Gemini Direct (`modelVersion` / `responseId`) and the shared
+  OpenAI-compatible core (`model` / `id`). An omitted model stays absent; the
+  requested model is never substituted. The record discloses `verified`,
+  `unverified` or `mismatch`.
+- OpenRouter attribution: `HTTP-Referer`, `X-OpenRouter-Title` and the older
+  `X-Title` alias on both renderer generation paths and the Rust client;
+  `Authorization` and request bodies unchanged.
+- Capability test version 9. A test-only narrow seam enforces an exact case set,
+  a hard provider-call cap and identity/authorization aborts; IPC key arguments
+  are redacted in logs.
+
+### Evidence
+
+- **Narrow DeepSeek 1017**, release binary: `edit-paragraph` and `edit-checklist`
+  both passed, native `edit_artifact`, exact read-back, **identity verified** for
+  both, generation ids recorded, 2 provider requests, reported cost **$0.00259**.
+- **Full DeepSeek 1017**: all six dimensions verified; both edit cases remain
+  provider-verified; aggregate `unverified` is disclosed for the conversation and
+  follow-up probe records that carry no per-case identity. No mismatch; only
+  DeepSeek is reported. 19 requests, reported cost **$0.02232**.
+- **Full Gemini 3.1 Flash-Lite regression**: all six dimensions verified, only
+  Gemini reported, no mismatch. 12 requests, reported cost **$0.04863**.
+- No project/register row was written; the probes are synthetic and in-memory.
+  The operator's original provider/model was restored through Settings.
+
+### Artifacts
+
+| Artifact | Size | SHA-256 |
+|---|---:|---|
+| `gunnars-notebook.exe` | 27,413,703 | `E635E93128F39FD457579E416310AE33EAB11F485931B3504F5C54B64021CB80` |
+| `Gunnars Notebook_3.79.29_x64-setup.exe` | 9,343,186 | `041944E6A41FEFA2221866022A5D4C67045DF7EEDF59D1DE9363D3019D90252B` |
+
+Installed Personal Pilot unchanged: 27,409,004 bytes, SHA-256
+`C895945F01A033754C315887ED932038ED629B53EC18A57279EE4580F25603CC`.
+**Not installed**; installation requires separate approval.
+
+Full acceptance report:
+[`ATLAS_3_79_29_DEEPSEEK_ACCEPTANCE.md`](ATLAS_3_79_29_DEEPSEEK_ACCEPTANCE.md).
 
 ---
 
