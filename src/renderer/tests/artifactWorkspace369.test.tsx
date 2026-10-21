@@ -18,6 +18,13 @@ type Rev = { id: string; revisionNumber: number; blocks: any[]; title: string; s
 let revisions: Rev[] = [];
 let current = 'rev1';
 const autosaveCalls: any[] = [];
+const deleteCalls: any[] = [];
+/** Rows the delete command really removed — the mock mirrors Rust, which forgets them. */
+const deletedIds = new Set<string>();
+/** What `artifact_delete` reports: rows affected. 0 = already gone, not a success. */
+let deleteResult = 1;
+/** Rust REFUSES a missing id before it ever counts rows ("No artifact with id …"). */
+let deleteThrows = false;
 
 const detail = () => {
   const rev = revisions.find((r) => r.id === current)!;
@@ -43,9 +50,9 @@ vi.mock('../lib/tauriAdapter', () => ({
     invoke: async (command: string, args: any) => {
       switch (command) {
         case 'artifact_list':
-          return [detail().summary];
+          return deletedIds.has('art1') ? [] : [detail().summary];
         case 'artifact_get':
-          return detail();
+          return deletedIds.has('art1') ? null : detail();
         case 'artifact_autosave': {
           autosaveCalls.push(args.data);
           if (args.data.baseRevisionId && args.data.baseRevisionId !== current) {
@@ -55,6 +62,11 @@ vi.mock('../lib/tauriAdapter', () => ({
           rev.blocks = args.data.blocks;
           return detail();
         }
+        case 'artifact_delete':
+          deleteCalls.push(args.id);
+          if (deleteThrows) throw new Error(`No artifact with id "${args.id}" exists.`);
+          if (deleteResult > 0) deletedIds.add(args.id);
+          return deleteResult;
         default:
           return null;
       }
@@ -114,6 +126,10 @@ describe('the artifact workspace and a document that moves under it', () => {
     ];
     current = 'rev1';
     autosaveCalls.length = 0;
+    deleteCalls.length = 0;
+    deletedIds.clear();
+    deleteResult = 1;
+    deleteThrows = false;
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -221,5 +237,114 @@ describe('the artifact workspace and a document that moves under it', () => {
     ] as any);
     expect(saved.map((b) => b.id)).toEqual(['h', 'c']);
     expect((saved[1] as any).items).toHaveLength(1);
+  });
+
+  // A work product is work: drafts get abandoned. The delete command existed
+  // from 3.69.0 and the service wrapper with it, but NO UI ever called either —
+  // so the library could only grow. These two cases pin the control and the
+  // rows-affected contract it has to read.
+  async function confirmDialogAccept() {
+    const dialog = document.querySelector('[role="alertdialog"]');
+    expect(dialog, 'the confirmation is a ConfirmDialog, not window.confirm').toBeTruthy();
+    const buttons = [...dialog!.querySelectorAll('button')];
+    buttons[buttons.length - 1].click();
+    await flush(10);
+  }
+
+  it('deletes the open work product after confirmation and leaves the editor', async () => {
+    await open();
+    await act(async () => (container.querySelector('[data-testid="artifact-delete"]') as HTMLButtonElement).click());
+    await flush(3);
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toMatch(
+      /Delete this work product|Eyða þessari vinnslu/
+    );
+    await confirmDialogAccept();
+    expect(deleteCalls).toEqual(['art1']);
+    expect(container.querySelector('[data-testid="artifact-title-input"]')).toBeNull();
+    expect(document.body.textContent).toMatch(/Work product deleted|Vinnslu eytt/);
+  });
+
+  it('a delete that removed no row is reported as "already gone", never as a completed removal', async () => {
+    deleteResult = 0;
+    await open();
+    await act(async () => (container.querySelector('[data-testid="artifact-delete"]') as HTMLButtonElement).click());
+    await flush(3);
+    await confirmDialogAccept();
+    expect(deleteCalls).toEqual(['art1']);
+    // 0 rows = nothing changed; the document must not be presented as deleted.
+    expect(container.querySelector('[data-testid="artifact-title-input"]')).not.toBeNull();
+    expect(document.body.textContent).toMatch(/already deleted|þegar eytt/);
+    expect(document.body.textContent).toMatch(/Nothing was changed|Engu var breytt/);
+  });
+
+  it('cancelling the delete confirmation changes nothing', async () => {
+    await open();
+    await act(async () => (container.querySelector('[data-testid="artifact-delete"]') as HTMLButtonElement).click());
+    await flush(3);
+    const dialog = document.querySelector('[role="alertdialog"]')!;
+    const cancel = dialog.querySelectorAll('button')[0] as HTMLButtonElement;
+    await act(async () => cancel.click());
+    await flush(5);
+    expect(deleteCalls).toEqual([]);
+    expect(container.querySelector('[data-testid="artifact-title-input"]')).not.toBeNull();
+    expect(document.body.textContent).not.toMatch(/Work product deleted|Vinnslu eytt/);
+  });
+
+  it('a rapid double activation cannot delete twice or contradict itself', async () => {
+    await open();
+    await act(async () => (container.querySelector('[data-testid="artifact-delete"]') as HTMLButtonElement).click());
+    await flush(3);
+    const dialog = document.querySelector('[role="alertdialog"]')!;
+    const buttons = [...dialog.querySelectorAll('button')];
+    const confirm = buttons[buttons.length - 1] as HTMLButtonElement;
+    await act(async () => {
+      confirm.click();
+      confirm.click();
+    });
+    await flush(10);
+    expect(deleteCalls).toEqual(['art1']);
+    expect(document.body.textContent).not.toMatch(/already deleted|þegar eytt/);
+  });
+
+  // Found in native acceptance (3.79.28): the row was deleted from another
+  // window, Rust REFUSES the id before it counts rows, and the catch path only
+  // toasted — leaving a row on screen that could never be deleted. A failed
+  // removal must re-read the library so the screen matches what is stored.
+  it('a refused delete is reported and the list is re-read', async () => {
+    await act(async () => {
+      root.render(createElement(ToastProvider, null, createElement(ArtifactWorkspace, { projectId: 'p1' })));
+    });
+    await flush(5);
+    expect(container.querySelector('[data-testid="artifact-list-item"]')).not.toBeNull();
+    // The row vanished out-of-band (another window) BEFORE the click.
+    deletedIds.add('art1');
+    deleteThrows = true;
+    await act(async () => (container.querySelector('[data-testid="artifact-list-delete"]') as HTMLButtonElement).click());
+    await flush(3);
+    await confirmDialogAccept();
+    await flush(6);
+    expect(deleteCalls).toEqual(['art1']);
+    expect(document.body.textContent).toMatch(/Could not delete the work product|Ekki tókst að eyða vinnslunni/);
+    expect(document.body.textContent).toMatch(/No artifact with id/);
+    // The list was re-read: the row that no longer exists is gone from screen.
+    expect(container.querySelector('[data-testid="artifact-list-item"]')).toBeNull();
+  });
+
+  // Icelandic must render through the same keys, not fall back to English.
+  it('renders the deletion confirmation in Icelandic', async () => {
+    const i18n = (await import('../i18n')).default;
+    await act(async () => { await i18n.changeLanguage('is'); });
+    try {
+      await open();
+      await act(async () => (container.querySelector('[data-testid="artifact-delete"]') as HTMLButtonElement).click());
+      await flush(3);
+      const dialog = document.querySelector('[role="alertdialog"]')!;
+      expect(dialog.textContent).toMatch(/Eyða þessari vinnslu\?/);
+      expect(dialog.textContent).toContain('„Áætlun“');
+      expect(dialog.textContent).toMatch(/Eyða vinnslu/);
+      expect(dialog.textContent).not.toMatch(/Delete this work product/);
+    } finally {
+      await act(async () => { await i18n.changeLanguage('en'); });
+    }
   });
 });

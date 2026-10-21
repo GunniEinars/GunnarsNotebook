@@ -35,6 +35,7 @@ import { Badge } from '../ui/badge';
 import { Textarea } from '../ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { useToast } from '../ui/toast';
+import { ConfirmDialog } from '../ui/confirm-dialog';
 import { formatDateTime } from '../../lib/dateFormat';
 import { appError } from '../../store/useLogStore';
 import { DATA_CHANGED_EVENT } from '../../lib/constants';
@@ -125,6 +126,17 @@ export function ArtifactWorkspace({
   const [creating, setCreating] = useState(false);
   const [newType, setNewType] = useState<string>('execution_plan');
   const [newTitle, setNewTitle] = useState('');
+  /** The work product awaiting a confirmed delete (never `window.confirm` — it returns false in WebView2). */
+  const [deleting, setDeleting] = useState<ArtifactSummary | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  /**
+   * `setDeleteBusy` is a render behind, so two activations in one burst both
+   * saw `deleting` set and both issued `artifact_delete`: the first removed the
+   * row and toasted success, the second found 0 rows and announced "already
+   * deleted, nothing was changed" on top of it. The guard is a ref because it
+   * must be set synchronously, before the first `await`.
+   */
+  const deleteInFlightRef = useRef(false);
   /**
    * The document moved under unsaved typing (Atlas appended a revision while
    * the user had edits pending). Autosave is suspended until the user chooses:
@@ -142,6 +154,12 @@ export function ArtifactWorkspace({
 
   const saveTimer = useRef<number | null>(null);
   const openIdRef = useRef<string | null>(null);
+  /**
+   * Ids this workspace deleted. `initialArtifactId` is a prop the parent owns,
+   * so it can still name the deleted row for a render or two — and reopening it
+   * would toast an error every render. Never resurrect what was just removed.
+   */
+  const deletedIdsRef = useRef<Set<string>>(new Set());
   // The latest editor state, readable from timers, event handlers and unmount
   // cleanup — the same reason `noteDrafts.ts` keeps the draft outside React.
   const blocksRef = useRef<ArtifactBlock[]>([]);
@@ -219,7 +237,13 @@ export function ArtifactWorkspace({
   );
 
   useEffect(() => {
-    if (initialArtifactId && initialArtifactId !== openIdRef.current) void openArtifact(initialArtifactId);
+    if (
+      initialArtifactId &&
+      initialArtifactId !== openIdRef.current &&
+      !deletedIdsRef.current.has(initialArtifactId)
+    ) {
+      void openArtifact(initialArtifactId);
+    }
   }, [initialArtifactId, openArtifact]);
 
   /**
@@ -538,6 +562,89 @@ export function ArtifactWorkspace({
     }
   }, [loadList, newTitle, newType, openArtifact, projectId, t, toast]);
 
+  /**
+   * Delete a work product and its revision history. Deliberately a USER action
+   * only — Atlas has no `delete_artifact` tool (the Rust command says why: no
+   * reading of a request needs the assistant to erase a durable document).
+   */
+  const confirmDelete = useCallback(async () => {
+    const target = deleting;
+    if (!target || deleteInFlightRef.current) return;
+    deleteInFlightRef.current = true;
+    setDeleteBusy(true);
+    const wasOpen = openIdRef.current === target.id;
+    try {
+      if (wasOpen && saveTimer.current) {
+        // The row is about to be deleted; do not spend a write saving the last
+        // second of typing into it.
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+        markDirty(false);
+      }
+      // `remove()` reads the rows affected: an id that is already gone is 0,
+      // which is "nothing to do", never a completed removal.
+      const removed = await artifactService.remove(target.id);
+      if (!removed) {
+        toast.error(t('notebook:artifactDeleteMissing'), t('notebook:artifactDeleteMissingHint'));
+        setDeleting(null);
+        await loadList();
+        return;
+      }
+      deletedIdsRef.current.add(target.id);
+      if (wasOpen) {
+        openIdRef.current = null;
+        baseRevisionRef.current = null;
+        blocksRef.current = [];
+        setOpenDetail(null);
+        setBlocks([]);
+        setSelectedSection(null);
+        setRevisionCaption(null);
+        setShowHistory(false);
+        setShowSources(false);
+        markConflict(false);
+        onOpenArtifact?.(null);
+      }
+      setDeleting(null);
+      await loadList();
+      toast.success(t('notebook:artifactDeleted'), target.title);
+    } catch (error) {
+      toast.error(t('notebook:artifactDeleteFailed'), error instanceof Error ? error.message : String(error));
+      // A failed removal may mean the row is already gone (another window, a
+      // restored backup, a concurrent delete). Re-read the library so a stale
+      // row cannot sit on screen forever refusing every retry — and so what is
+      // shown is what is actually stored.
+      await loadList();
+    } finally {
+      deleteInFlightRef.current = false;
+      setDeleteBusy(false);
+    }
+  }, [deleting, loadList, onOpenArtifact, t, toast]);
+
+  /**
+   * The confirmation is one dialog wherever deletion is offered — rendered by
+   * the workspace, not inside the list row (a row re-render must never take it
+   * down, the lifecycle-dialog lesson from 3.68.0).
+   */
+  const deleteDialog = (
+    <ConfirmDialog
+      open={!!deleting}
+      onOpenChange={(open) => {
+        if (!open && !deleteBusy) setDeleting(null);
+      }}
+      title={t('notebook:artifactDeleteTitle')}
+      description={t(
+        deleting && (deleting.status === 'published' || !!deleting.lastPublicationLabel)
+          ? 'notebook:artifactDeleteConfirmPublished'
+          : 'notebook:artifactDeleteConfirm',
+        { title: deleting?.title ?? '' }
+      )}
+      confirmText={t('notebook:artifactDelete')}
+      variant="destructive"
+      loading={deleteBusy}
+      onConfirm={() => void confirmDelete()}
+    />
+  );
+
   const closeArtifact = useCallback(async () => {
     await flushAutosave();
     openIdRef.current = null;
@@ -628,6 +735,18 @@ export function ArtifactWorkspace({
                   {t('notebook:artifactDownload')}
                 </Button>
               )}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-muted-foreground hover:text-destructive"
+                onClick={() => setDeleting(openDetail.summary)}
+                disabled={saving || publishing || deleteBusy}
+                title={t('notebook:artifactDelete')}
+                aria-label={t('notebook:artifactDelete')}
+                data-testid="artifact-delete"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
             </div>
           </div>
           {conflict && (
@@ -765,6 +884,7 @@ export function ArtifactWorkspace({
             </aside>
           )}
         </div>
+        {deleteDialog}
       </div>
     );
   }
@@ -830,32 +950,51 @@ export function ArtifactWorkspace({
         )}
         <div className="space-y-2">
           {artifacts.map((artifact) => (
-            <button
-              key={artifact.id}
-              className="w-full text-left rounded-xl border bg-card hover:bg-muted/40 transition-colors px-4 py-3"
-              onClick={() => void openArtifact(artifact.id)}
-              data-testid="artifact-list-item"
-              data-artifact-id={artifact.id}
-            >
-              <div className="flex items-center gap-2">
-                <FileText className="h-4 w-4 text-primary shrink-0" />
-                <span className="font-medium">{artifact.title}</span>
-                <Badge variant="outline" className="ml-1">
-                  {artifactTypeLabel(artifact.artifactType)}
-                </Badge>
-                <Badge variant={artifact.status === 'published' ? 'default' : 'secondary'}>
-                  {artifact.status === 'published'
-                    ? `${t('notebook:artifactStatusPublished')}${artifact.lastPublicationLabel ? ` ${artifact.lastPublicationLabel}` : ''}`
-                    : t('notebook:artifactStatusDraft')}
-                </Badge>
-                <span className="ml-auto text-xs text-muted-foreground">
-                  {t('notebook:artifactRevision')} {artifact.currentRevisionNumber} · {formatDateTime(artifact.updatedAt)}
-                </span>
-              </div>
-            </button>
+            // The row itself stays the open button (every existing caller and
+            // native harness clicks `artifact-list-item`); the delete control is
+            // an absolutely positioned SIBLING, never nested in the button.
+            <div key={artifact.id} className="relative w-full">
+              <button
+                type="button"
+                className="w-full text-left rounded-xl border bg-card hover:bg-muted/40 transition-colors pl-4 pr-12 py-3"
+                onClick={() => void openArtifact(artifact.id)}
+                data-testid="artifact-list-item"
+                data-artifact-id={artifact.id}
+              >
+                <div className="flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-primary shrink-0" />
+                  <span className="font-medium">{artifact.title}</span>
+                  <Badge variant="outline" className="ml-1">
+                    {artifactTypeLabel(artifact.artifactType)}
+                  </Badge>
+                  <Badge variant={artifact.status === 'published' ? 'default' : 'secondary'}>
+                    {artifact.status === 'published'
+                      ? `${t('notebook:artifactStatusPublished')}${artifact.lastPublicationLabel ? ` ${artifact.lastPublicationLabel}` : ''}`
+                      : t('notebook:artifactStatusDraft')}
+                  </Badge>
+                  <span className="ml-auto text-xs text-muted-foreground">
+                    {t('notebook:artifactRevision')} {artifact.currentRevisionNumber} · {formatDateTime(artifact.updatedAt)}
+                  </span>
+                </div>
+              </button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="absolute right-2 top-1/2 -translate-y-1/2 h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
+                onClick={() => setDeleting(artifact)}
+                disabled={deleteBusy}
+                title={t('notebook:artifactDelete')}
+                aria-label={t('notebook:artifactDelete')}
+                data-testid="artifact-list-delete"
+                data-artifact-id={artifact.id}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            </div>
           ))}
         </div>
       </div>
+      {deleteDialog}
     </div>
   );
 }

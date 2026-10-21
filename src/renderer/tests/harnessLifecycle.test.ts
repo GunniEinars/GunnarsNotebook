@@ -369,6 +369,8 @@ describe('canonical harness lifecycle contract (3.79.6 consolidation)', () => {
     'atlas-repro-visual-survey.mjs',
     // 3.79.7 — the project-scoped library native acceptance (canonical lifecycle).
     'project-library-journey.mjs',
+    // 3.79.28 — Work Product deletion acceptance (isolated root, canonical lifecycle).
+    'work-product-delete.mjs',
   ];
 
   // Known developer/one-off harnesses still on the old lifecycle — recorded so

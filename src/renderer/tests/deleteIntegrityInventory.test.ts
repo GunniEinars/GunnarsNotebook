@@ -143,6 +143,10 @@ describe('E2 — the UI-only delete paths read the count', () => {
       ['pages/Playbooks.tsx', ['const removed = await ipc.rule.delete(id)']],
       ['components/project/FinanceTracker.tsx', ["tauriAdapter.invoke<number>('discipline:delete'"]],
       ['pages/Notebook.tsx', ["tauriAdapter.invoke<number>('knowledgebase:deleteDocument'"]],
+      // The work-product workspace: the command existed since 3.69.0 with no UI
+      // caller at all, so the library could only grow. The surface must offer
+      // the control AND read the rows affected before it toasts a removal.
+      ['components/artifacts/ArtifactWorkspace.tsx', ['const removed = await artifactService.remove(', 'artifactDeleteMissing', 'data-testid="artifact-delete"']],
     ];
     for (const [file, needles] of checks) {
       const src = readRenderer(file);

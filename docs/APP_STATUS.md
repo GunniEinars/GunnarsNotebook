@@ -1,14 +1,95 @@
 # App Status — Gunnars Notebook
 
-> **CANDIDATE STATUS: v3.79.27 — QA remediation, built NOT installed (2026-10-20).**
-> This release repairs the two P1 Atlas read failures reported against the installed
-> Personal Pilot plus three QA defects. The installed application was not modified.
-> Schema is unchanged. Evidence and the exact gate results are in the
-> **v3.79.27** section below and in [`BUILD_STATUS.md`](BUILD_STATUS.md).
+> **CANDIDATE STATUS: v3.79.28 — Work Product deletion, built NOT installed (2026-10-21).**
+> The Work Product delete command existed since 3.69.0 with no UI caller; this release
+> exposes it behind a human confirmation, deletes the artifact with its revision history
+> and publication records, and leaves already-published project-library documents and
+> their files intact. The installed Personal Pilot **remains v3.79.27 and was not
+> installed, uninstalled, updated or modified**. Schema is unchanged. Evidence and the
+> exact gate results are in the **v3.79.28** section below and in
+> [`BUILD_STATUS.md`](BUILD_STATUS.md).
 >
 > The historical feature matrix below still describes the 3.70.0 line. The last
 > certified runtime remains v3.79.20 (runtime `71e1b77`, schema v41), as recorded in
 > [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md).
+
+---
+
+## v3.79.28 — Work Product deletion: a user control, not an Atlas capability
+
+**Built, NOT installed.** GNU x86_64 release; no production database write, no
+migration, no installer run. The installed Personal Pilot stays v3.79.27.
+
+### What was missing
+
+`artifact_delete` has existed in Rust and been registered in `main.rs` since
+3.69.0, and `artifactService.remove()` has always read its rows-affected result —
+but **no UI ever called either**. A work product could be created, revised and
+published, and never removed: the library could only grow. The command was
+deliberately not exposed as an Atlas tool, and that decision is unchanged.
+
+### Behaviour
+
+- **Two entry points, one confirmation.** The Work Product list carries a delete
+  control per row (`data-testid="artifact-list-delete"`, carrying that row's id)
+  and the open document carries one in its header
+  (`data-testid="artifact-delete"`). Both open the SAME `ConfirmDialog`, rendered
+  by the workspace as a sibling of the list/header — never inside a row — so a
+  re-render (the 3.68.0 lifecycle-dialog lesson) cannot take it down.
+- **The confirmation names the document.** `artifactDeleteConfirm` /
+  `artifactDeleteConfirmPublished` interpolate the title. Published artifacts get
+  the explicit wording that already-published project-library documents stay.
+- **Cancellation mutates nothing.** Closing the dialog clears the pending target
+  only; no command is issued (native-verified, and the artifact and its revisions
+  are re-read afterwards).
+- **Deletion removes exactly one artifact and its history.** `artifact_delete`
+  performs a positive existence check first (`load_summary`), then deletes the
+  row; `artifact_revisions` and `artifact_publications` cascade on the foreign
+  key. A missing id is REFUSED (`No artifact with id … exists.`), never reported
+  as a completed removal.
+- **Zero rows is never success.** The renderer reads rows affected; `0` produces
+  `artifactDeleteMissing` (“already deleted”) with “Nothing was changed.”, never
+  the success toast.
+- **Published library output is retained.** Deleting a published work product
+  removes its publication records with it, but the `knowledge_base_documents` row
+  and the rendered file in the project library are not touched. The native run
+  asserts the document row, the file's existence and its SHA-256 after deletion
+  and after a real process restart.
+- **The open editor and the chat surface close together.** Deleting the open
+  artifact clears the editor and calls `onOpenArtifact(null)`; the Notebook clears
+  `openArtifactId`/`openArtifactTitle`, so the next chat turn's real provider
+  request no longer carries the deleted document as surface context
+  (native-verified by inspecting the request body before and after).
+- **The list is re-read on every outcome.** Success refreshes it directly; a
+  failure refreshes it too. Found in native acceptance: a row deleted from
+  another window made Rust refuse the id, the catch path only toasted, and the
+  stale row stayed on screen refusing every retry. Fixed and guarded.
+- **A rapid double activation issues ONE delete.** Found in review: two
+  activations in one burst both read the same `deleting` state, issued two
+  `artifact_delete` calls, and the second announced “already deleted / nothing was
+  changed” on top of the first one's success. A synchronous ref guard now makes
+  the operation single-flight.
+- **No autonomous authority.** There is no `delete_artifact` tool, no delete
+  handler in `toolExecutor`, and nothing artifact-related in
+  `AUTONOMOUS_TOOL_WHITELIST`. The unattended loop may read a work product; it can
+  never erase one.
+- **Icelandic and English** keys added to `notebook.json` in both locales; the
+  confirmation interpolation is asserted in the component test and read from the
+  live DOM in the native run.
+
+### Guard / evidence
+
+- `artifactWorkspace369.test.tsx` — 12 cases (Icelandic confirmation included): list delete, open-document delete,
+  cancel, zero-row, double activation, and a refused delete re-reading the list.
+  The double-activation and refused-delete cases fail against the pre-fix
+  component.
+- `deleteIntegrityInventory.test.ts` — the UI-only delete inventory now includes
+  the Work Product surface and requires it to read rows affected.
+- Rust `commands::artifacts::tests::deleting_a_work_product_removes_its_history_and_keeps_published_documents`
+  — real on-disk SQLite: cascade, published document row and file bytes retained,
+  second delete refused.
+- `.e2e-tauri/work-product-delete.mjs` — 35 native assertions on the built
+  binary against a disposable `GUNNARS_DATA_DIR` (see BUILD_STATUS for the run).
 
 ---
 

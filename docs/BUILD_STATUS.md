@@ -1,20 +1,115 @@
 # Build Status — Gunnars Notebook
 
-> **CANDIDATE BUILD: v3.79.27 — QA remediation, 2026-10-20.**
-> TypeScript 0 errors · unit suite **7,039 passed / 22 skipped (407 files)** ·
-> ESLint 0 errors · native QA acceptance **20/20** and the established **smoke suite**
-> passed on the built binary · GNU x86_64 release built, **NOT installed**.
-> See the v3.79.27 section below for root causes, native evidence and hashes.
+> **CANDIDATE BUILD: v3.79.28 — Work Product deletion, 2026-10-21.**
+> TypeScript 0 errors · unit suite **7,045 passed / 22 skipped (407 files)** ·
+> Rust **547 passed / 0 failed / 10 ignored** (`--skip export_bindings
+> --test-threads=1`) · ESLint 0 errors · native Work Product deletion acceptance
+> **35/35 assertions** on the built binary against a disposable data root, with
+> the production snapshot unchanged · GNU x86_64 release + NSIS installer built,
+> **NOT installed**. Installed Personal Pilot remains **v3.79.27**.
+> See the v3.79.28 section below for behaviour, native evidence and hashes.
 >
 > This file is a historical build changelog. The last certified release remains
 > **v3.79.20** (runtime `71e1b77`, schema v41) — see
 > [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md) and
 > [`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md).
 
-**Build Date:** 2026-10-20
-**Version:** 3.79.27
+**Build Date:** 2026-10-21
+**Version:** 3.79.28
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
-**Schema:** unchanged (no migration)
+**Schema:** unchanged (v42; no migration)
+
+---
+
+## v3.79.28 — Work Product deletion
+
+### Change
+
+The `artifact_delete` command and `artifactService.remove()` existed since
+3.69.0 but had **no UI caller**, so a Work Product could never be removed. This
+release exposes deletion on the Work Product list and on the open document,
+behind one title-naming `ConfirmDialog`:
+
+- cancel performs no mutation;
+- confirm deletes exactly the targeted artifact, cascading its revisions and
+  publication records;
+- rows affected is read: `0` is “already deleted / nothing was changed”, never a
+  success, and Rust refuses a missing id before it counts rows;
+- already-published project-library documents and their files are retained;
+- deleting the open artifact closes the editor and clears the chat's surface
+  context (`surfaceArtifactId` / `surfaceArtifactTitle`);
+- the list is re-read after a failure as well as a success;
+- a synchronous ref guard makes deletion single-flight under a rapid double
+  activation;
+- no `delete_artifact` tool exists and nothing artifact-related is in
+  `AUTONOMOUS_TOOL_WHITELIST`: Atlas gains no deletion authority.
+
+Two defects were found during this acceptance and fixed before the release build:
+the double activation (two requests; the second contradicted the first success)
+and the failed-delete path leaving a stale list row that could never be removed.
+
+### Root-cause fixes made after the first native attempt
+
+- **Double activation.** `deleteBusy` is a render behind, so two activations in
+  one burst both saw the pending target and both called `artifact_delete`. A
+  `deleteInFlightRef` is set synchronously before the first `await`; the second
+  activation is a no-op.
+- **Failure did not refresh.** The catch path only toasted. A row already deleted
+  elsewhere made Rust refuse the id and the stale row remained on screen forever.
+  The catch path now `await loadList()`s, so the screen matches what is stored.
+
+### Native acceptance (built binary)
+
+Harness: `.e2e-tauri/work-product-delete.mjs` — the established
+tauri-driver → msedgedriver → WebView2 chain via `openTauriSession`, one
+disposable `GUNNARS_DATA_DIR` under the system TEMP root, and a real process
+restart on the same database.
+
+- Isolated root: `%TEMP%\gn_wp_delete_13320` (database, library, photos and
+  WebView2 profile all inside it; production APPDATA never resolved).
+- **35/35 assertions, 0 failures.**
+- Fixtures: one-revision draft; three-revision draft; published artifact with
+  its own `knowledge_base_documents` row and library file; a row deleted
+  out-of-band; a decoy work product in another project.
+- Proved through the real controls: list delete icon and header delete icon;
+  confirmation names the row; cancel changes nothing; confirming the stale row
+  reports the failure and does not remove anything else; A1 deleted from the list
+  (revisions = 0, no collateral); A2 deleted while open (editor closed, its three
+  revisions gone, next real provider request no longer carries its id); A3
+  published deleted with a double activation (one deletion, no contradictory
+  toast, publication rows gone, library document row and file byte-identical);
+  list refresh after a page reload; restart keeps all deletions and the published
+  file; decoy untouched.
+- Production snapshot before/after: `dataChanged=false`, `localChanged=false`.
+- Boot 3,428 ms; the harness left no owned process or port behind.
+
+### Gates
+
+- `npx tsc --noEmit` — 0 errors.
+- `npm run test` — **7,045 passed / 22 skipped across 407 files** (7,066 total;
+  15 suites skipped).
+- `cargo test -- --skip export_bindings --test-threads=1` — **547 passed,
+  0 failed, 10 ignored**.
+- `npm run lint` — 0 errors (4,015 standing `no-explicit-any` warnings).
+- Native Work Product deletion acceptance — 35/35.
+
+### Release artifacts (GNU, not installed)
+
+| Artifact | Bytes | SHA-256 |
+|---|---:|---|
+| `gunnars-notebook.exe` | 27,409,004 | `F31E2748B55EE4373B20641974837FBB8B2B69EE1341A7D567D6355E7E4832AA` |
+| `Gunnars Notebook_3.79.28_x64-setup.exe` | 9,342,961 | `1CA344ECD9D46824C198A9D116A1B39A66A0C25BD7008CE8ADB0078E30A5804A` |
+
+Paths:
+`src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe` and
+`.../release/bundle/nsis/Gunnars Notebook_3.79.28_x64-setup.exe`.
+
+The installer was **not executed**. The installed Personal Pilot at
+`%LOCALAPPDATA%\Gunnars Notebook\gunnars-notebook.exe` is still **v3.79.27**
+(27,409,952 bytes, SHA-256
+`D9855EE02905FE7E09B3426CE4297BDB5E5B0EC257CFE6E3E7003F8BFFEE907A`,
+mtime 2026-10-20 12:56:16) and was not installed, uninstalled, updated or
+modified by this release.
 
 ---
 

@@ -2205,6 +2205,51 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_work_product_removes_its_history_and_keeps_published_documents() {
+        with_db("delete_chain", || {
+            seed_project("p1");
+            seed_kb("kb1");
+            let root = library_root("delete_chain");
+            let created = artifact_create(serde_json::json!({
+                "projectId": "p1", "title": "Plan", "blocks": blocks_fixture()
+            }))
+            .unwrap();
+            let second = artifact_update(serde_json::json!({
+                "id": created.summary.id,
+                "baseRevisionId": created.revision.id,
+                "blocks": [{ "id": "p1", "type": "paragraph", "text": "Second revision." }],
+                "changeSummary": "Second"
+            }))
+            .unwrap();
+            let published = commit(&root, &second, "01", "Plan", b"issued").unwrap();
+            assert_eq!(count("SELECT COUNT(*) FROM artifact_revisions"), 2);
+            assert_eq!(count("SELECT COUNT(*) FROM artifact_publications"), 1);
+
+            // Rows affected is the removal's proof — 1, never a silent no-op.
+            let removed = artifact_delete(created.summary.id.clone()).unwrap();
+            assert_eq!(removed, 1);
+            assert!(artifact_get(created.summary.id.clone()).unwrap().is_none());
+            assert_eq!(count("SELECT COUNT(*) FROM artifacts"), 0);
+            assert_eq!(
+                count("SELECT COUNT(*) FROM artifact_revisions"),
+                0,
+                "the revision history must not outlive the document"
+            );
+            assert_eq!(count("SELECT COUNT(*) FROM artifact_publications"), 0);
+
+            // A PUBLISHED document is a project record: the library row and its
+            // file stay, which is exactly what the delete confirmation says.
+            assert_eq!(count("SELECT COUNT(*) FROM knowledge_base_documents"), 1);
+            assert_eq!(std::fs::read(&published.library_path).unwrap(), b"issued");
+
+            // Deleting an id that no longer exists is REFUSED, not "0 rows = done".
+            let err = artifact_delete(created.summary.id).unwrap_err();
+            assert!(err.starts_with("No artifact with id"), "{}", err);
+            let _ = std::fs::remove_dir_all(&root);
+        });
+    }
+
+    #[test]
     fn migration_v40_is_idempotent_and_creates_the_tables() {
         let path = std::env::temp_dir().join(format!("gn_artifacts_mig_{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
