@@ -189,6 +189,7 @@ import {
   consumeHumanApprovalGrant,
   describeApproval,
   approvalFingerprint as _approvalFingerprint,
+  FILESYSTEM_APPROVAL_TOOLS,
   originRequiresHumanApproval,
   requiresHumanApproval,
 } from './humanApproval';
@@ -2330,6 +2331,21 @@ function trustedProjectScope(context?: ExecutionContext): { id: string; name: st
 }
 
 /**
+ * The project whose attached folder a `folder_*` call is confined to.
+ *
+ * Chat sets `context.projectId`. A non-chat executor (the autonomous loop, and
+ * a human-approved `approved-proposal` execution) sets `executionProjectId` and
+ * `lastCreatedProjectId` but deliberately not `projectId`; the folder handlers
+ * read only `projectId`, so every approved folder operation had no root and Rust
+ * refused with "No folder is attached to this project" even though the project
+ * had one. Resolve the execution's own project here, never a guess: this is the
+ * same project the authority is bound to.
+ */
+function folderContextProjectId(context?: ExecutionContext): string | undefined {
+  return context?.projectId || context?.executionProjectId || context?.lastCreatedProjectId;
+}
+
+/**
  * v3.79.20 HIGH-1 — is this execution an interactive USER turn, whose project
  * authority must be derived from the user's own message/selection?
  *
@@ -3971,7 +3987,20 @@ export class ToolExecutor {
     //
     // It reads ONLY `context.mutationAuthority`; any `origin`/`authority`/
     // `writeBasis`/`grant` key inside `toolCall.args` is inert.
-    if (isWriteOperationName(toolCall.name)) {
+    //
+    // One narrow exception: a chat-originated FILESYSTEM operation has no
+    // register row for the grant resolver to bind, so it has no grant. It is
+    // still a high-impact write, and the human approval gate below is exactly
+    // the authority it needs — the card names the resolved path and nothing
+    // runs without the click. Without this exception the gate was unreachable
+    // from chat and the refusal happened here instead. The approved execution
+    // runs under `approved-proposal` system authority, so this can never
+    // execute an unconfirmed filesystem change.
+    const filesystemApprovalOnly =
+      mutationAuthorityOrigin(context) === 'chat' &&
+      FILESYSTEM_APPROVAL_TOOLS.has(toolCall.name) &&
+      requiresHumanApproval(toolCall.name, toolCall.args);
+    if (isWriteOperationName(toolCall.name) && !filesystemApprovalOnly) {
       const authorization = authorizeMutation(toolCall, context);
       if (!authorization.allowed) {
         console.log(
@@ -12615,17 +12644,18 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           // If no path, try to get the attached folder from the current project context
           let dirPath = path;
           let rootFolder: string | undefined;
-          if (!dirPath && context?.projectId) {
+          const folderProjectId = folderContextProjectId(context);
+          if (!dirPath && folderProjectId) {
             const projects = await tauriAdapter.invoke<any[]>('project:list', undefined);
-            const proj = (projects || []).find((p: any) => p.id === context.projectId);
+            const proj = (projects || []).find((p: any) => p.id === folderProjectId);
             if (proj?.metadata?.attachedFolder) {
               dirPath = proj.metadata.attachedFolder;
               rootFolder = proj.metadata.attachedFolder;
             }
-          } else if (dirPath && context?.projectId) {
+          } else if (dirPath && folderProjectId) {
             // Resolve root_folder for sandboxing even when path is explicit
             const projects = await tauriAdapter.invoke<any[]>('project:list', undefined);
-            const proj = (projects || []).find((p: any) => p.id === context.projectId);
+            const proj = (projects || []).find((p: any) => p.id === folderProjectId);
             if (proj?.metadata?.attachedFolder) {
               rootFolder = proj.metadata.attachedFolder;
             }
@@ -12634,7 +12664,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             return { content: 'No folder path provided and no project folder attached. Use the Folder tab in a project to attach a folder first.' };
           }
           try {
-            const result = await tauriAdapter.invoke<{ entries: any[]; warning?: string }>('system_fs_list', { path: dirPath, root_folder: rootFolder || null });
+            const result = await tauriAdapter.invoke<{ entries: any[]; warning?: string }>('system_fs_list', { path: dirPath, rootFolder: rootFolder || null });
             const entries = result?.entries || [];
             if (!entries || entries.length === 0) {
               const warning = result?.warning ? `\n\n${result.warning}` : '';
@@ -12656,10 +12686,11 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (!path) return { content: 'Error: File path is required.' };
           // Resolve root_folder for sandboxing
           let rootFolder: string | undefined;
-          if (context?.projectId) {
+          const folderProjectId = folderContextProjectId(context);
+          if (folderProjectId) {
             try {
               const projects = await tauriAdapter.invoke<any[]>('project:list', undefined);
-              const proj = (projects || []).find((p: any) => p.id === context.projectId);
+              const proj = (projects || []).find((p: any) => p.id === folderProjectId);
               if (proj?.metadata?.attachedFolder) {
                 rootFolder = proj.metadata.attachedFolder;
               }
@@ -12679,7 +12710,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             };
           }
           try {
-            const result = await tauriAdapter.invoke<{ content: string; warning?: string }>('system_fs_read_text', { path, root_folder: rootFolder || null });
+            const result = await tauriAdapter.invoke<{ content: string; warning?: string }>('system_fs_read_text', { path, rootFolder: rootFolder || null });
             const text = result?.content ?? '';
             const maxLen = 10000;
             const truncated = text.length > maxLen;
@@ -12689,7 +12720,7 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           } catch (err: any) {
             // Fallback to binary read for non-text files
             try {
-              const result = await tauriAdapter.invoke<{ data: number[]; warning?: string }>('system_fs_read', { path, root_folder: rootFolder || null });
+              const result = await tauriAdapter.invoke<{ data: number[]; warning?: string }>('system_fs_read', { path, rootFolder: rootFolder || null });
               const byteData = result?.data || [];
               const text = new TextDecoder().decode(new Uint8Array(byteData));
               const maxLen = 10000;
@@ -12711,16 +12742,17 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           }
           // Resolve root_folder for sandboxing
           let rootFolder: string | undefined;
-          if (context?.projectId) {
+          const folderProjectId = folderContextProjectId(context);
+          if (folderProjectId) {
             try {
               const projects = await tauriAdapter.invoke<any[]>('project:list', undefined);
-              const proj = (projects || []).find((p: any) => p.id === context.projectId);
+              const proj = (projects || []).find((p: any) => p.id === folderProjectId);
               if (proj?.metadata?.attachedFolder) {                rootFolder = proj.metadata.attachedFolder;
               }
             } catch { /* best-effort: a failed cache write must not break the tool call */ }
           }
           try {
-            const result = await tauriAdapter.invoke<{ warning?: string }>('system_fs_write_text', { path, content: String(fileContent), root_folder: rootFolder || null });
+            const result = await tauriAdapter.invoke<{ warning?: string }>('system_fs_write_text', { path, content: String(fileContent), rootFolder: rootFolder || null });
             emitDataChanged({ type: 'folder', action: 'write', id: path });
             const warning = result?.warning ? `\n\n${result.warning}` : '';
             return { content: `Successfully wrote to "${path}".${warning}` };
@@ -12734,17 +12766,18 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (!path) return { content: 'Error: Directory path is required.' };
           // Resolve root_folder for sandboxing
           let rootFolder: string | undefined;
-          if (context?.projectId) {
+          const folderProjectId = folderContextProjectId(context);
+          if (folderProjectId) {
             try {
               const projects = await tauriAdapter.invoke<any[]>('project:list', undefined);
-              const proj = (projects || []).find((p: any) => p.id === context.projectId);
+              const proj = (projects || []).find((p: any) => p.id === folderProjectId);
               if (proj?.metadata?.attachedFolder) {
                 rootFolder = proj.metadata.attachedFolder;
               }
             } catch { /* best-effort: a failed cache write must not break the tool call */ }
           }
           try {
-            const result = await tauriAdapter.invoke<{ warning?: string }>('system_fs_mkdir', { path, root_folder: rootFolder || null });
+            const result = await tauriAdapter.invoke<{ warning?: string }>('system_fs_mkdir', { path, rootFolder: rootFolder || null });
             const warning = result?.warning ? `\n\n${result.warning}` : '';
             return { content: `Successfully created directory "${path}".${warning}` };
           } catch (err: any) {
@@ -12757,17 +12790,34 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (!path) return { content: 'Error: Path is required.' };
           // Resolve root_folder for sandboxing
           let rootFolder: string | undefined;
-          if (context?.projectId) {
+          let lookup: 'unresolved' | 'found-project' | 'lookup-failed' = 'unresolved';
+          const folderProjectId = folderContextProjectId(context);
+          if (folderProjectId) {
             try {
               const projects = await tauriAdapter.invoke<any[]>('project:list', undefined);
-              const proj = (projects || []).find((p: any) => p.id === context.projectId);
+              const proj = (projects || []).find((p: any) => p.id === folderProjectId);
+              if (proj) lookup = 'found-project';
               if (proj?.metadata?.attachedFolder) {
                 rootFolder = proj.metadata.attachedFolder;
               }
-            } catch { /* best-effort: a failed cache write must not break the tool call */ }
+            } catch { lookup = 'lookup-failed'; }
+          }
+          if (!rootFolder) {
+            const why =
+              !folderProjectId
+                ? 'the execution carried no project'
+                : lookup === 'lookup-failed'
+                  ? `the project folder lookup failed for ${folderProjectId}`
+                  : lookup === 'found-project'
+                    ? `project ${folderProjectId} has no attached folder`
+                    : `project ${folderProjectId} was not found`;
+            return {
+              content: `I cannot delete "${path}": ${why}. Nothing was changed.`,
+              metadata: { notApplied: true },
+            };
           }
           try {
-            const result = await tauriAdapter.invoke<{ warning?: string }>('system_fs_delete', { path, root_folder: rootFolder || null });
+            const result = await tauriAdapter.invoke<{ warning?: string }>('system_fs_delete', { path, rootFolder: rootFolder });
             emitDataChanged({ type: 'folder', action: 'delete', id: path });
             const warning = result?.warning ? `\n\n${result.warning}` : '';
             return { content: `Successfully deleted "${path}".${warning}` };
@@ -12781,17 +12831,18 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           if (!path) return { content: 'Error: Path is required.' };
           // Resolve root_folder for sandboxing
           let rootFolder: string | undefined;
-          if (context?.projectId) {
+          const folderProjectId = folderContextProjectId(context);
+          if (folderProjectId) {
             try {
               const projects = await tauriAdapter.invoke<any[]>('project:list', undefined);
-              const proj = (projects || []).find((p: any) => p.id === context.projectId);
+              const proj = (projects || []).find((p: any) => p.id === folderProjectId);
               if (proj?.metadata?.attachedFolder) {
                 rootFolder = proj.metadata.attachedFolder;
               }
             } catch { /* best-effort: a failed cache write must not break the tool call */ }
           }
           try {
-            const result = await tauriAdapter.invoke<{ exists: boolean; isDirectory: boolean; size: number; warning?: string }>('system_fs_exists', { path, root_folder: rootFolder || null });
+            const result = await tauriAdapter.invoke<{ exists: boolean; isDirectory: boolean; size: number; warning?: string }>('system_fs_exists', { path, rootFolder: rootFolder || null });
             if (result?.exists) {
               const typeStr = result.isDirectory ? 'directory' : 'file';
               const sizeStr = result.isDirectory ? '' : ` (${result.size < 1024 ? `${result.size} B` : `${(result.size / 1024).toFixed(1)} KB`})`;

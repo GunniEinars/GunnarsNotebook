@@ -133,7 +133,8 @@ handler.
 | `cargo test -- --skip export_bindings --test-threads=1` | 548 passed, 10 ignored |
 | `npx eslint` (changed files) | 0 errors |
 
-New suite: `src/renderer/tests/atlasMasterPhase01.test.ts` — 64 cases.
+New suite: `src/renderer/tests/atlasMasterPhase01.test.ts` — 66 cases (64 at first
+release, plus the chat-originated folder gate and approved-folder-resolution guards).
 
 ### Native (built binary, isolated data root)
 
@@ -157,13 +158,61 @@ tool selection, authority, execution, IPC, SQLite and the React DOM are real.
 
 ---
 
+## 5a. Final acceptance corrective pass (2026-10-21)
+
+The narrow final acceptance found three real defects, fixed here. No architecture
+or schema change was needed.
+
+1. **The human approval gate was unreachable for filesystem operations.** A
+   chat-originated `folder_delete` has no register row for the chat authority to
+   bind, so the mutation gate refused it before `requestHumanApproval` ran. The
+   executor now lets the gated filesystem verbs (`folder_delete`,
+   `folder_write_file`, `folder_create_directory`) reach the human gate from
+   chat. The approved execution runs under `approved-proposal` system authority;
+   nothing executes without the click. Register `delete_*` still requires the
+   app-resolved row grant.
+2. **Approved folder operations had no project root.** `_executeStep` sets
+   `executionProjectId`/`lastCreatedProjectId`, not `projectId`, and the folder
+   handlers read only `projectId`. The handlers now resolve the execution's own
+   project. The same acceptance also proved the renderer was sending
+   `root_folder` while Tauri binds the camelCase `rootFolder`; every folder tool
+   silently passed `None` to Rust. All renderer call sites now send `rootFolder`.
+3. **Notebook Atlas did not render the approval card.** It received
+   `metadata.approvalId` and rendered nothing, so an approval-required operation
+   started in the Notebook waited on the dashboard or disappeared. The card is
+   now the shared `InlineApproval` used by Global Atlas, resolving the same
+   pending request.
+
+Evidence (built v3.79.30 binary, isolated roots, synthetic data only):
+
+| Check | Result |
+|---|---|
+| `.e2e-tauri/atlas-master-final-approvals.mjs` | 41 assertions, 0 failures |
+| `.e2e-tauri/atlas-master-live-tools.mjs --openrouter-1017` | 26 assertions, 0 failures |
+| `atlasMasterPhase01` + source-encoding + oneAssistant + sandboxEnforcement | 100 passed |
+| `npx tsc --noEmit` | 0 errors |
+| eslint on changed files | 0 errors |
+
+The live run used the configured OpenRouter connection with
+`deepseek/deepseek-v4.1-flash-1017` in a fresh synthetic database. The production
+settings row was read only for its already-encrypted OpenRouter credential; the
+ciphertext was copied into the isolated DB and decrypted in place by the app. The
+harness never read, copied, inspected or hashed `.encryption_salt`, and the
+production database was never modified. `ai_performance_list` recorded seven
+successful requests from that exact provider/model. The model chose every tool
+itself; the persisted readiness rows and the minutes location were read back
+through IPC.
+
+---
+
 ## 6. Known limitations
 
 - Approval execution is bound per process. A restart keeps the pending request
   (durable) and requires a new human click; nothing auto-executes.
-- `folder_*` writes are gated but remain outside the chat single-record grant set,
-  so they are unreachable from chat (unchanged, fail-closed). The gate is proved at
-  the executor level.
+- `folder_*` writes from chat now reach the human approval gate (3.79.30 final
+  acceptance fix). The approved execution resolves the project folder from the
+  execution project, and the renderer sends the camelCase `rootFolder` that Tauri
+  actually binds. Register deletes still require their app-resolved row grant.
 - Coordination readiness is one discipline per call; a 40-discipline standup is
   still several calls. Deliberate — no batch write was added to the approved set.
 - The new tools are not in `AUTONOMOUS_TOOL_WHITELIST`: the unattended loop may not
@@ -174,10 +223,15 @@ tool selection, authority, execution, IPC, SQLite and the React DOM are real.
 
 ## 7. Release
 
-Build: Windows GNU (`x86_64-pc-windows-gnu`), `npx tauri build`. The build was run
-directly rather than through `build.ps1` because the script force-kills
+Build: Windows GNU (`x86_64-pc-windows-gnu`), `npx tauri build`. The first build was
+run directly rather than through `build.ps1` because the script force-kills
 `cargo`/`rustc`/`cc`/`gcc`/`ld` by image name and port owners, which the brief
-forbids; the app was not running, so no installed process was touched.
+forbids; the app was not running, so no installed process was touched. The final
+acceptance corrective rebuild used `.\build.ps1` with no app or build process
+running; its stale-build cleanup terminated nothing.
+
+Base commit for the release: `f7d39d8`. The final acceptance fixes are in the
+follow-up scoped commit whose message names the three defects above.
 
 Artifacts and hashes are recorded in the hand-off message and the Git commit.
 
@@ -187,12 +241,18 @@ Artifacts and hashes are recorded in the hand-off message and the Git commit.
 
 | Artifact | Size (bytes) | SHA-256 |
 |---|---|---|
-| `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe` | 27,422,322 | `CB773162A4F9EFC6A5037B90E9CC4BC00ACBF4F0A977002806F1C4FACDC67195` |
-| `.../release/bundle/nsis/Gunnars Notebook_3.79.30_x64-setup.exe` | 9,356,910 | `0676462A59D4B8440D94B35DE4B1FD56F7D7B5964D6F5DED0C960B21BF0E342A` |
+| `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe` | 27,422,834 | `FF3744B6A9189C17A72BDE97AF2A2782943B408044A405E5AD9800FF3C3C1FF2` |
+| `.../release/bundle/nsis/Gunnars Notebook_3.79.30_x64-setup.exe` | 9,353,706 | `02DD636C401CCB65B77EB5A2FF56C72B948172D9A3DD072F514232824883A1CB` |
+
+These are the **post-acceptance-fix** artifacts. The pre-fix v3.79.30 artifacts
+(`CB773162…` / `0676462A…`) are superseded and must not be installed.
 
 Installed Personal Pilot (unchanged, not re-installed): v3.79.28,
 `C:\Users\goe\AppData\Local\Gunnars Notebook\gunnars-notebook.exe`,
 SHA-256 `C895945F01A033754C315887ED932038ED629B53EC18A57279EE4580F25603CC`,
-last written 12:23 (before this session). Live database
-`%APPDATA%\com.gunnar.notebook\database\gunnars.db` last written 18:36, before the
-session; every acceptance run used an isolated `GUNNARS_DATA_DIR`.
+last written 12:23. Live database
+`%APPDATA%\com.gunnar.notebook\database\gunnars.db` was not modified by any
+acceptance run; it remains schema v42. The version-specific rollback backup is
+under `release-archive\rollback-v3.79.28-before-v3.79.30-20261021-234302`
+(1,465 files, manifest verified 1,465/1,465, database `integrity_check` ok,
+schema v42; no salt file is in the backup).

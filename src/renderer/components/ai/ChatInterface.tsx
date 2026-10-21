@@ -38,11 +38,10 @@ import type { ToolCall } from '@/shared/types';
 
 import { useAiConversationStore } from '../../store/useAiConversationStore';
 import { useAtlasProactiveStore } from '../../store/useAtlasProactiveStore';
-import { ApprovalCard } from './ApprovalCard';
+import { InlineApproval } from './InlineApproval';
 import { AtlasSourceLinks } from './AtlasSourceLinks';
 import { VerifiedConfirmations, ClaimCorrection } from './VerifiedConfirmations';
 import { ArtifactEditPreview } from '../artifacts/ArtifactEditPreview';
-import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { MODELS } from '../../lib/models';
 import { formatTime } from '../../lib/dateFormat';
 
@@ -86,22 +85,6 @@ const modelLabels: Record<string, string> = {
   'Ollama-Unified': 'Local AI',
   'OpenRouter-Fallback': 'Cloud Fallback',
 };
-
-/**
- * Renders the same ApprovalCard the dashboard uses, for a chat message that
- * carries an `approvalId`. Resolves through `useAutonomousAgentStore` live —
- * approving here, on the dashboard, or via Telegram are the same request, so
- * once it's gone (approved/rejected anywhere) the card just disappears.
- */
-function InlineApproval({ approvalId }: { approvalId: string }) {
-  const request = useAutonomousAgentStore((s) => s.pendingApprovals.find((r) => r.id === approvalId));
-  if (!request) return null;
-  return (
-    <div className="mt-3">
-      <ApprovalCard request={request} />
-    </div>
-  );
-}
 
 export function ChatInterface() {
   // ChatInterface is mounted once, globally, in Layout.tsx — OUTSIDE the

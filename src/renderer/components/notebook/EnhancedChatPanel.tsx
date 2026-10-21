@@ -48,6 +48,7 @@ import { useDebugStore, RequestRoute, RequestMode } from '../../store/useDebugSt
 import { KnowledgeBaseDocument } from '@/shared/types';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { AtlasSourceLinks } from '../ai/AtlasSourceLinks';
+import { InlineApproval } from '../ai/InlineApproval';
 import { VerifiedConfirmations, ClaimCorrection } from '../ai/VerifiedConfirmations';
 import { ArtifactEditPreview } from '../artifacts/ArtifactEditPreview';
 
@@ -1793,6 +1794,13 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
                         response metadata a model cannot write to. */}
                     {message.role === 'assistant' && (
                       <VerifiedConfirmations confirmations={message.metadata?.verifiedConfirmations} />
+                    )}
+
+                    {/* Atlas asked for a decision while the user was at their
+                        desk. This is the SAME ApprovalCard as Global Atlas and
+                        the dashboard, resolving the same pending request. */}
+                    {typeof message.metadata?.approvalId === 'string' && (
+                      <InlineApproval approvalId={message.metadata.approvalId} />
                     )}
 
                     {/* A large artifact edit that was PROPOSED, not applied. */}

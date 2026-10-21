@@ -875,7 +875,7 @@ ${input}${fileSection}
             try {
               const existsResult = await tauriAdapter.invoke<{ exists: boolean }>('system_fs_exists', {
                 path: filePath,
-                root_folder: attachedFolder,
+                rootFolder: attachedFolder,
               });
               if (existsResult?.exists) {
                 // Already exists for today — add a sequence number
@@ -884,7 +884,7 @@ ${input}${fileSection}
                   const altPath = `${attachedFolder.replace(/\\/g, '/')}/catch-up-${todayISO}-${seq}.md`;
                   const altExists = await tauriAdapter.invoke<{ exists: boolean }>('system_fs_exists', {
                     path: altPath,
-                    root_folder: attachedFolder,
+                    rootFolder: attachedFolder,
                   });
                   if (!altExists?.exists) {
                     filePath = altPath;
@@ -936,7 +936,7 @@ ${input}${fileSection}
             await tauriAdapter.invoke('system_fs_write_text', {
               path: filePath,
               content: md,
-              root_folder: attachedFolder,
+              rootFolder: attachedFolder,
             });
 
             // Notify FolderBrowser to refresh

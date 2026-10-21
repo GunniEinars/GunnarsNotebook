@@ -917,6 +917,15 @@ describe('Phase 0 — filesystem and publication gates', () => {
     // filesystem tool would run under.
     const authority = createSystemAuthority({ subsystem: 'autonomous', projectId: P1, tools: ['folder_delete'] });
     const args = { path: 'C:/data/project/old-drawings' };
+    db.projects = [
+      {
+        id: P1,
+        name: 'G9 - Ölgerðin',
+        lifecycle: 'active',
+        status: 'active',
+        metadata: { attachedFolder: 'C:/data/project' },
+      },
+    ];
 
     const blocked = await toolExecutor.execute({ id: 'f1', name: 'folder_delete', args }, {
       mutationAuthority: authority,
@@ -935,6 +944,65 @@ describe('Phase 0 — filesystem and publication gates', () => {
     });
     expect(allowed.metadata?.requiresApproval).toBeUndefined();
     expect(writeCalls('system_fs_delete')).toHaveLength(1);
+  });
+
+  it('a CHAT-origin folder operation reaches the human gate without a register grant', async () => {
+    const { createChatMutationAuthority } = await import('../lib/atlasRuntime/mutationAuthority');
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    const args = { path: 'C:/data/project/old-drawings' };
+
+    // The file-authority resolver has no row to bind for a filesystem path, so
+    // the chat authority carries no grant. Before the approval-gate exception
+    // this returned "not covered by the request's authority" and the card was
+    // unreachable; the human step is the authority for this class of write.
+    const res = await toolExecutor.execute({ id: 'f-chat', name: 'folder_delete', args }, {
+      mutationAuthority: createChatMutationAuthority({ projectBinding: P1, grants: [] }),
+      projectId: P1,
+      rawUserMessage: 'Delete the folder C:/data/project/old-drawings.',
+    });
+
+    expect(res.metadata?.requiresApproval).toBe(true);
+    expect(res.metadata?.notApplied).toBe(true);
+    expect(res.metadata?.approvalTarget).toBe(args.path);
+    expect(res.content).toMatch(/Nothing was changed/);
+    expect(writeCalls('system_fs_delete')).toHaveLength(0);
+  });
+
+  it('an APPROVED folder execution resolves the attached folder from the execution project', async () => {
+    const { createSystemAuthority } = await import('../lib/atlasRuntime/mutationAuthority');
+    const { createHumanApprovalGrant } = await import('../lib/humanApproval');
+    const { toolExecutor } = await import('../lib/toolExecutor');
+    db.projects = [
+      {
+        id: P1,
+        name: 'G9 - Ölgerðin',
+        lifecycle: 'active',
+        status: 'active',
+        metadata: { attachedFolder: 'C:/data/project' },
+      },
+    ];
+    const args = { path: 'C:/data/project/old-drawings' };
+    const grant = createHumanApprovalGrant({ approvalId: 'ap-f2', toolName: 'folder_delete', args });
+
+    const res = await toolExecutor.execute({ id: 'f3', name: 'folder_delete', args }, {
+      mutationAuthority: createSystemAuthority({
+        subsystem: 'approved-proposal',
+        projectId: P1,
+        tools: ['folder_delete'],
+        oneShot: true,
+        boundArgs: args,
+      }),
+      humanApproval: grant,
+      // The approved/autonomous executor sets the execution project, NOT the
+      // chat `projectId`; the folder must still be confined to P1's folder.
+      executionProjectId: P1,
+      isolateWorkingSet: true,
+      aiSource: 'autonomous_agent',
+    });
+
+    expect(res.metadata?.requiresApproval).toBeUndefined();
+    expect(writeCalls('system_fs_delete')).toHaveLength(1);
+    expect(writeCalls('system_fs_delete')[0].args.rootFolder).toBe('C:/data/project');
   });
 
   it('publish_artifact does not run without approval, and runs with the exact grant', async () => {

@@ -75,6 +75,28 @@ export const GATED_APPROVAL_TOOLS: ReadonlySet<string> = new Set([
   'publish_artifact',
 ]);
 
+/**
+ * The gated tools whose authority is the HUMAN step itself.
+ *
+ * Folder operations address a filesystem path, not a register row, so the
+ * chat write-authority resolver has no row to bind and returns no grant. The
+ * central mutation gate therefore refused the call before the human approval
+ * gate could ever be reached — the approval gate existed, was advertised, and
+ * was unreachable from chat. These tools reach the gate directly, and the
+ * approved call is executed through `approved-proposal` system authority. The
+ * card shows the exact path and consequence; nothing runs without the click.
+ *
+ * Deliberately NOT extended to `delete_*`: a register delete still requires the
+ * app-resolved row grant, so a model cannot raise an approval card for a row the
+ * user did not name.
+ */
+export const FILESYSTEM_APPROVAL_TOOLS: ReadonlySet<string> = new Set([
+  'folder_delete',
+  'folder_write_file',
+  'folder_create_directory',
+]);
+
+
 /** Tools gated by NAME pattern (`delete_*`), resolved at call time. */
 const GATED_NAME_PREFIXES: readonly string[] = ['delete_'];
 

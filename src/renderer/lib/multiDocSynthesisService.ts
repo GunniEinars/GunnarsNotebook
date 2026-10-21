@@ -1194,7 +1194,7 @@ async function scanAttachedFolder(
     // system_fs_list returns { entries: [...] }, not a bare array
     const result = await tauriAdapter.invoke<{ entries: Array<{ name: string; path: string; type: string; size?: number }>; warning?: string }>(
       'system_fs_list',
-      { path: rootPath, root_folder: rootPath }
+      { path: rootPath, rootFolder: rootPath }
     );
     const entries = result?.entries;
 
@@ -1234,7 +1234,7 @@ async function scanAttachedFolder(
       try {
         const content = await tauriAdapter.invoke<string>(
           'system_fs_read_text',
-          { path: entry.path, root_folder: rootPath }
+          { path: entry.path, rootFolder: rootPath }
         );
 
         if (content && content.trim().length > 50) {
