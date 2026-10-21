@@ -37,7 +37,7 @@ import {
   DELIVERABLE_PRIORITIES,
 } from './registerStatus';
 import { EMAIL_STATUSES, EMAIL_URGENCIES } from './emailStatus';
-import { INTERFACE_STATUSES, MILESTONE_STATUSES } from './coordination/types';
+import { INTERFACE_STATUSES, MILESTONE_STATUSES, READINESS_STATUSES } from './coordination/types';
 import { PACKAGE_STATUSES, BIDDER_STATUSES } from './procurement/types';
 import { listSkills } from './skills';
 import { ARTIFACT_TYPES } from './artifacts/blocks';
@@ -1894,6 +1894,51 @@ const CHAT_TOOLS: ToolSchema[] = [
   {
     type: 'function',
     function: {
+      name: 'list_coordination_readiness',
+      description:
+        'List design-coordination readiness self-reports (per discipline, per gate): percent complete, status, blockers and the date recorded. Use to answer "how ready is <discipline> for <gate>?" and to find the exact disciplineLabel / milestoneId before updating one. Read-only.',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Project id or exact name.' },
+          disciplineLabel: { type: 'string', description: 'Only this discipline (e.g. "Burður").' },
+          milestoneId: { type: 'string', description: 'Only this gate (id from list_coordination).' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'upsert_coordination_readiness',
+      description:
+        'Record ONE discipline readiness self-report for a gate on a date (default today). Idempotent within a day: re-recording the same discipline/gate/day updates that row, so a standup can be corrected. Supply only what the user stated — percent, status and blockers are never invented. Fields you omit keep their current value when a row for that day already exists. Read back the persisted row before reporting success.',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Project id or exact name.' },
+          disciplineLabel: { type: 'string', description: 'Discipline name, exactly as used in the readiness heatmap (e.g. "Burður").' },
+          milestoneId: {
+            type: 'string',
+            description: 'The coordination gate id (from list_coordination). It must belong to this project.',
+          },
+          percent: { type: 'number', description: 'Readiness 0-100.' },
+          status: { type: 'string', enum: [...READINESS_STATUSES], description: 'Readiness status.' },
+          blockers: { type: 'string', description: 'What is blocking, in the user\'s words.' },
+          recordedDate: { type: 'string', description: 'The day this snapshot is for (YYYY-MM-DD). Defaults to today.' },
+          baseUpdatedAt: {
+            type: 'number',
+            description:
+              'The updatedAt you saw for the existing row for that day. If it changed since, the write is refused as stale.',
+          },
+        },
+        required: ['disciplineLabel', 'milestoneId'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'list_contacts',
       description: 'List all contractor and consultant contacts. Use to answer questions like "who works with us at Ístak" or "show me all contacts for this project".',
       parameters: {
@@ -2023,6 +2068,84 @@ const CHAT_TOOLS: ToolSchema[] = [
           projectId: {
             type: 'string',
             description: 'Project id or exact name. Used when reading the latest record; never guessed.',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_meeting_minutes',
+      description:
+        'Correct an EXISTING meeting-minutes record (fundargerð): fix a factual or formatting error, update one header field, or update/add items, decisions and action points. It patches ONLY the fields you supply and leaves every other field, item and attendee untouched — it never replaces the whole document. Name the record by its id (from list_meeting_minutes / read_meeting_minutes), or by its exact title (add meetingDate when titles repeat); an ambiguous or unknown match is refused. Read the record first with read_meeting_minutes so you patch real item ids and values. Do NOT invent attendees, decisions, dates or action owners: only write what the user actually asked to change.',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Meeting-minutes id to update.' },
+          targetName: {
+            type: 'string',
+            description: 'Exact title of the minutes record, when you have no id. Resolves only if it matches exactly one record.',
+          },
+          meetingDate: {
+            type: 'string',
+            description: 'The meeting date (YYYY-MM-DD) of the record, to disambiguate a repeated title.',
+          },
+          projectId: { type: 'string', description: 'Project id or exact name to scope the lookup. The record itself never moves project.' },
+          baseUpdatedAt: {
+            type: 'number',
+            description:
+              'The updatedAt value you saw when you read the record. If the record has changed since, the write is refused as stale — re-read it and try again.',
+          },
+          title: { type: 'string', description: 'The record title (row heading).' },
+          summary: { type: 'string', description: 'The record summary.' },
+          meetingTitle: { type: 'string' },
+          meetingNo: { type: 'string' },
+          date: { type: 'string', description: 'The meeting date (YYYY-MM-DD) stored on the record. Only change it if the user said the date is wrong.' },
+          location: { type: 'string' },
+          timeStart: { type: 'string' },
+          timeEnd: { type: 'string' },
+          copiesTo: { type: 'string' },
+          nextMeeting: { type: 'string' },
+          minutedBy: { type: 'string' },
+          meetingEnded: { type: 'string' },
+          items: {
+            type: 'array',
+            description:
+              'Updates to EXISTING items, each selected by exactly one of id / itemNo / index. Only the fields you supply change.',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', description: 'Item id from read_meeting_minutes.' },
+                itemNo: { type: 'string', description: 'The item number as shown (e.g. "2.1.3").' },
+                index: { type: 'number', description: '1-based position in the item list.' },
+                topic: { type: 'string' },
+                content: { type: 'string', description: 'The item text.' },
+                actionBy: { type: 'string', description: 'Action owner — only when the user named one.' },
+                dateRequired: { type: 'string', description: 'Required-by date — only when the user gave one.' },
+                itemNoNew: { type: 'string', description: 'Re-number this item.' },
+                isNew: { type: 'boolean' },
+              },
+            },
+          },
+          addItems: {
+            type: 'array',
+            description: 'New items to append. Only when the user asked to add something.',
+            items: {
+              type: 'object',
+              properties: {
+                itemNo: { type: 'string' },
+                topic: { type: 'string' },
+                content: { type: 'string' },
+                actionBy: { type: 'string' },
+                dateRequired: { type: 'string' },
+              },
+            },
+          },
+          confirmSubstantial: {
+            type: 'boolean',
+            description:
+              'Set true ONLY after the user has seen the before/after preview of a substantial edit and asked to proceed.',
           },
         },
       },
@@ -3250,7 +3373,13 @@ const LOCAL_TOOL_NAMES = new Set([
   'list_meeting_minutes',
   'read_meeting_minutes',
   'create_meeting_minutes',
+  'update_meeting_minutes',
   'attach_meeting_minutes',
+  // Coordination readiness: reading a self-report offline is ordinary PM work,
+  // and recording one from a standup is the local stack's normal case. The
+  // status enum is the backend's own vocabulary, so a 4B cannot invent one.
+  'list_coordination_readiness',
+  'upsert_coordination_readiness',
   'update_contact',
   'create_contact',
   // ── Correspondence: Atlas's one inbound sense ────────────────────────────

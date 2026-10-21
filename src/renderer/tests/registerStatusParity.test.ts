@@ -49,7 +49,7 @@ import {
 import { TASK_STATUSES } from '../lib/taskStatus';
 import { EMAIL_STATUSES, EMAIL_URGENCIES } from '../lib/emailStatus';
 import { DELIVERABLE_STATUSES } from '@/shared/types';
-import { INTERFACE_STATUSES, MILESTONE_STATUSES } from '../lib/coordination/types';
+import { INTERFACE_STATUSES, MILESTONE_STATUSES, READINESS_STATUSES } from '../lib/coordination/types';
 import { PACKAGE_STATUSES, BIDDER_STATUSES } from '../lib/procurement/types';
 
 /** Which vocabulary each tool's `status` parameter must equal. */
@@ -85,6 +85,10 @@ const EXPECTED: Record<string, readonly string[]> = {
   create_interface: INTERFACE_STATUSES,
   update_interface: INTERFACE_STATUSES,
   create_coordination_milestone: MILESTONE_STATUSES,
+  // 3.79.30 — the readiness self-report's status is the heatmap's own
+  // vocabulary. The backend stores free text and defaults to `on_track`, so a
+  // schema that invented a word would be written verbatim.
+  upsert_coordination_readiness: READINESS_STATUSES,
   create_procurement_package: PACKAGE_STATUSES,
   add_bidder: BIDDER_STATUSES,
   update_bidder: BIDDER_STATUSES,

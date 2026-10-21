@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Autonomous Agent Types — "Atlas mode"
  *
  * Defines the type system for the autonomous observe → plan → execute → report loop.
@@ -269,6 +269,14 @@ export interface AgentPlan {
   steps: AgentStep[];
   reasoning: string;
   priority: number;
+  /**
+   * 3.79.30 — the RESOLVED target a human-approval request is about ("E2E-… —
+   * Steypa á plötu"), carried on the plan because `plan_json` is persisted
+   * verbatim by `agent_approval_save`. Without it a card restored after a
+   * restart could only show the id, and the card's target line is the whole
+   * point of asking. The executor never reads it.
+   */
+  targetLabel?: string;
   /** 'ask' when Atlas wants human confirmation before acting */
   action?: 'execute' | 'ask';
   /** The yes/no question to present when action === 'ask' */

@@ -205,7 +205,7 @@ export const REGISTERS: RegisterSpec[] = [
   R('submittal', ['submittal'], [/efnissamþykkt/iu, /\bsubmittals?\b/i]),
   R('transmittal', ['transmittal'], [/fylgibréf/iu, /útsending/iu, /\btransmittals?\b/i]),
   R('procurement', ['procurement_package', 'bidder', 'procurement'], [/(?<!\p{L})útboð/iu, /tilboðsgjaf/iu, /bjóðend/iu, /\bprocurement\b/i, /\btenders?\b/i, /\bbidders?\b/i]),
-  R('coordination', ['coordination_milestone', 'interface', 'coordination'], [/samræming/iu, /snertiflet/iu, /\bcoordination\b/i, /\binterfaces?\b/i, /\bhandoffs?\b/i]),
+  R('coordination', ['coordination_milestone', 'interface', 'coordination', 'coordination_readiness', 'upsert_coordination_readiness'], [/samræming/iu, /snertiflet/iu, /\bcoordination\b/i, /\binterfaces?\b/i, /\bhandoffs?\b/i, /readiness/iu, /(?<!\p{L})viðbúnað/iu, /(?<!\p{L})viðbún/iu]),
   R('contact', ['contact'], [/tengilið/iu, /\bcontacts?\b/i]),
   R('deliverable', ['deliverable'], [/afurð/iu, /teikningaskrá/iu, /\bdeliverables?\b/i]),
   R('meeting', ['meeting_minute', 'read_meeting_minute', 'read_communication'], [/fundargerð/iu, /\bmeeting\s*minutes?\b/i, /\bminutes\b/i]),
@@ -495,10 +495,10 @@ const CREATE_PATTERNS: RegExp[] = [
  * so an update verb can never legitimately reach a `create_*` tool.
  */
 const UPDATE_PATTERNS: RegExp[] = [
-  /(?<!\p{L})(?:loka|uppfær|breyt|merk|opna|enduropna|klára|ljúk|samþykk|hafna|hækk|lækk|hak)\p{L}*/iu,
+  /(?<!\p{L})(?:loka|uppfær|breyt|merk|opna|enduropna|klára|ljúk|samþykk|hafna|hækk|lækk|hak|leiðrétt|laga)\p{L}*/iu,
   /(?<!\p{L})set(?:ja|tu)(?!\p{L})/iu,
   /(?<!\p{L})taktu\s+\p{L}+.{0,20}\s+af(?!\p{L})/iu,
-  /\b(?:update|close|change|set|mark|move|reopen|resolve|approve|reject|complete|bump|tick)\b/i,
+  /\b(?:update|close|change|set|mark|move|reopen|resolve|approve|reject|complete|bump|tick|correct|fix|amend|edit)\b/i,
   /\bpush\s+(?:the\s+|it\s+|that\s+)?\p{L}+(?:\s+\p{L}+){0,2}\s+(?:out|back)\b/iu,
   /\btake\s+(?:it|this|that)\s+off\b/i,
 ];

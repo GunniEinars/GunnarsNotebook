@@ -30,7 +30,11 @@ const GROUP_LABELS: Record<string, string> = {
   bidder: 'Procurement (Útboð)',
   coordination: 'Design Coordination (Samræming)',
   coordination_milestone: 'Design Coordination (Samræming)',
+  coordination_readiness: 'Design Coordination (Samræming)',
+  // `upsert_` is not a stripped verb, so the derived key is the whole name.
+  upsert_coordination_readiness: 'Design Coordination (Samræming)',
   interface: 'Design Coordination (Samræming)',
+  meeting_minute: 'Meeting minutes (Fundargerð)',
   contact: 'Contacts',
   project: 'Projects',
   task: 'Tasks',
@@ -83,8 +87,11 @@ export function toolGroupKey(name: string): string {
     }
   }
   // list_* tools are plural; singularise so they group with their create_*.
+  // `readiness` is NOT plural: the old rule turned `coordination_readiness`
+  // into `coordination_readines`, so the readiness tools landed in no group at
+  // all and could never be reached by register subsetting.
   if (rest.endsWith('ies')) rest = `${rest.slice(0, -3)}y`;
-  else if (rest.endsWith('s') && !rest.endsWith('ss')) rest = rest.slice(0, -1);
+  else if (rest.endsWith('s') && !rest.endsWith('ss') && !rest.endsWith('ness')) rest = rest.slice(0, -1);
   return rest;
 }
 

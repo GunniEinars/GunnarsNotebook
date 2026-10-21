@@ -892,6 +892,16 @@ function documentOpsFor(target: CapabilityTarget, text: string, surface: Surface
   return [...ops];
 }
 
+/** The earliest index any of these patterns matches, or -1. Patterns must not be global. */
+function firstPatternIndex(patterns: readonly RegExp[], text: string): number {
+  let best = -1;
+  for (const re of patterns) {
+    const match = re.exec(text);
+    if (match && (best < 0 || match.index < best)) best = match.index;
+    re.lastIndex = 0;
+  }
+  return best;
+}
 export function routeCapability(
   message: string,
   intent: TurnIntent,
@@ -1073,7 +1083,48 @@ function routeCapabilityCore(
   // The noun alone is not enough: a QUESTION about a report ("hvað segir
   // skýrslan") must stay an answer, and a register write must stay canonical.
   // The verb decides which of the three this is.
-  if (durableNoun) {
+  // ── 3.79.30 — a CANONICAL register's own noun is not a work product ──────
+  //
+  // Two registers have nouns that also read as durable work products, and the
+  // durable-noun rule above captured both, sending the turn down the DOCUMENT
+  // authority:
+  //   • "Skráðu viðbúnað Burðar 70% á áætlun fyrir Verkhönnun." — "áætlun" is a
+  //     durable noun, so the readiness self-report routed to `create_artifact`
+  //     and the readiness grant was never issued.
+  //   • "Breyttu fundargerðinni X: …" — "fundargerð" is a work-product noun, so
+  //     a correction of an EXISTING minutes row routed to `edit_artifact`.
+  // Both are canonical writes, and both were refused for lack of authority.
+  //
+  // Deliberately narrow: readiness is canonical whenever its own noun is used
+  // (there is no readiness artifact). Minutes stay a DOCUMENT when the user is
+  // creating one or has one open — only a correction of a named, existing
+  // record with no document on screen is the canonical update.
+  const readinessNounAt = /readiness|(?<!\p{L})viðbúnað|(?<!\p{L})samræmingarstað/iu.exec(authorityText);
+  const readinessVerbAt = /(?<!\p{L})(?:skrá|fær|uppfær|set|breyt|lækk|hækk|leiðrétt|merkt)\p{L}*|\b(?:record|log|update|set|change|correct|mark)\b/iu.exec(authorityText);
+  // The readiness noun must be the OBJECT of its own write verb — a long
+  // project survey that merely lists "viðbúnaður"/"readiness" among many
+  // subjects is still the document its own verb asked for.
+  const readinessOwnNoun =
+    !!intent.registers?.has('coordination') &&
+    !!readinessNounAt &&
+    !!readinessVerbAt &&
+    Math.abs(readinessNounAt.index - readinessVerbAt.index) <= 40;
+  // The minutes noun must be the OBJECT of the edit verb, not merely mentioned
+  // elsewhere in a long request: a project survey that also lists "fundargerðir"
+  // must stay the document its own verb asked for. Proximity is what
+  // distinguishes "Breyttu fundargerðinni X" from "… og fundargerðir …".
+  const minutesAt = /fundargerð|meeting\s*minutes|\bminutes\b/iu.exec(authorityText);
+  const editAt = firstPatternIndex(EDIT_WORK_PRODUCT_PATTERNS, authorityText);
+  const minutesRecordEdit =
+    editAt >= 0 &&
+    !!minutesAt &&
+    minutesAt.index > editAt &&
+    minutesAt.index - editAt <= 40 &&
+    !createVerb &&
+    !hasOpenArtifact &&
+    !!intent.registers?.has('meeting');
+
+  if (durableNoun && !readinessOwnNoun && !minutesRecordEdit) {
     // 3.79.6 — an explicit request for TWO distinct work products. One artifact
     // per create, so the app does NOT collapse them into one freeform document
     // or pick one by keyword order: it asks which single one to create, and the

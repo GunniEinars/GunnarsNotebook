@@ -881,6 +881,8 @@ const EXEMPT_WRITE_GROUPS: Record<string, string> = {
   project: 'the container project has no parent project to scope to; project create/update/lifecycle are covered by projectScoping / projectLifecycleAuthority / projectLifecycleControls',
   project_profile: 'the operating profile is a sub-object of projects.metadata, covered by projectProfile.test.ts',
   project_alia: 'a project alias is assistant memory, covered by assistantProjectAliases.test.ts (toolGroupKey singularises add_project_alias to project_alia)',
+  upsert_coordination_readiness:
+    'a dated readiness self-report is keyed (project, discipline, gate, day) and has no id-addressed CRUD pair. atlasMasterPhase01.test.ts drives the real handler for create, update-in-place, no-op refusal, invalid status/percent, an out-of-project gate, a stale base and read-back verification',
   // Correspondence.
   email: 'correspondence is transport-bound; log_email/update_email are covered by communicationIntelligence.e2e.test.ts',
   log_email: 'correspondence is transport-bound; covered by communicationIntelligence.e2e.test.ts',

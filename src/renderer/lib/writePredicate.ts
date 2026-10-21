@@ -81,6 +81,10 @@ export function isWriteOperationName(name: string): boolean {
   return (
     n.startsWith('create_') ||
     n.startsWith('update_') ||
+    // `upsert_coordination_readiness` (3.79.30) creates-or-updates ONE dated
+    // readiness row. It carries no `create_`/`update_` prefix, so every gate
+    // read it as a read — the exact shape this predicate exists to catch.
+    n.startsWith('upsert_') ||
     n.startsWith('delete_') ||
     n.startsWith('rename_') ||
     // `edit_artifact` (3.69.0) appends an artifact revision. `edit_` is a write

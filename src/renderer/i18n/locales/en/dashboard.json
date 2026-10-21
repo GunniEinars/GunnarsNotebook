@@ -283,5 +283,9 @@
   "telegramRejectedDetail": "Atlas action dismissed: {{tool}}",
   "registerSummaryAriaLabel": "Register summary",
   "pmStatusBriefingAriaLabel": "PM status briefing",
-  "approvalFailedTitle": "Could not run that action"
+  "approvalFailedTitle": "Could not run that action",
+  "approvalRejectedTitle": "Rejected",
+  "approvalRejectedBody": "Nothing was changed.",
+  "approvalTargetLabel": "Target",
+  "approvalConsequenceLabel": "What happens"
 }

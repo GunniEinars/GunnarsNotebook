@@ -4798,3 +4798,128 @@ v3.79.14, before Stage 4.
   `telegramChatPath.test.ts` pins the real Telegram path (local-backend turn →
   `parse_action_blocks_rust` → `execute_via_renderer("telegram")`) and its
   documented absence of a renderer claim check.
+
+---
+
+## 3.79.30 — Atlas Master Capability, Phase 0 + Phase 1
+
+Two things were true before this release and neither was acceptable: a high-impact
+Atlas call could execute from an explicitly-worded request with no separate human
+step, and three backend capabilities — `meeting_minutes_update`,
+`coordination_readiness_list`, `coordination_readiness_upsert` — were implemented
+and unreachable. This release adds the gate and completes the workflows. **No new
+agent, executor, router or memory subsystem.**
+
+### Phase 0 — human approval for high-impact operations
+
+[`lib/humanApproval.ts`](src/renderer/lib/humanApproval.ts) is the ONE policy. The
+mutation authority still answers "did the request authorise this?"; the approval
+gate answers the second question — "did a PERSON confirm this specific act?" — and
+an explicitly-worded chat request is not an answer to it.
+
+- **Gated by name**: every `delete_*`, `folder_delete`, `folder_write_file`,
+  `folder_create_directory`, `publish_artifact`, and `sync_calendar` **only when
+  `preview: false`** (a preview changes nothing, and making it need approval would
+  train the user to click through the one safe call).
+- **The gate lives in the ONE executor**, after the sandbox/scope/lifecycle checks
+  and before the handler, so every surface inherits it: chat, the follow-up loop,
+  and Telegram's bridge. It applies to MODEL-originated calls (`chat`,
+  `autonomous`); the app's own deterministic paths are not "Atlas proposing".
+- **The target is resolved before the user is asked** — a delete goes through the
+  same `resolveDeleteTargetForConfirmation` the delete itself uses, a publication
+  through the same artifact resolution — and an unresolvable target REFUSES rather
+  than offering approval of nothing. The project lifecycle is checked first, so a
+  frozen project is refused with its own reason.
+- **The request is one durable row** in the existing `agent_approvals` table and
+  renders through the ONE `ApprovalCard`, in chat and on the dashboard. It names
+  the resolved record and the consequence, and **cannot be edited**: approving a
+  delete and then changing which row it names is exactly the re-aim this card
+  exists to stop.
+- **Approval is bound to the tool + canonical arguments**, one-shot, and
+  non-forgeable (`createHumanApprovalGrant` is a private WeakSet, like the
+  mutation authority). `executeApprovedAction` refuses a missing approval, a
+  different tool, changed arguments, and a replay; the executor then consumes the
+  grant atomically before any handler runs, so a double click cannot execute twice.
+  A failed execution does not burn the approval (a retry stays possible); an
+  applied one stays claimed for ever.
+- **The old chat "say yes" delete proposal is gone.** It was a text classification
+  of the model's own output, had no bound arguments and no button. Destructive
+  calls now reach this gate instead.
+- **Two pre-existing defects fixed because the gate depends on them**: the queue
+  was never actually persisted — `agent_approval_save` was called with a flat
+  object while Rust takes `approval: AgentApprovalInput`, and the rejection was
+  swallowed — and a delete by title had no authority target, because tasks/notes
+  were absent from entity preflight. Tasks and notes are now title-resolved **on a
+  DELETE turn only** (an update keeps `resolveWriteTarget`'s tiered matching).
+- **Human-only restrictions are unchanged**: Work Product deletion and project
+  lifecycle controls remain UI-only; no destructive tool was added to
+  `AUTONOMOUS_TOOL_WHITELIST`.
+
+### Phase 1a — `update_meeting_minutes`
+
+The Rust command replaces the whole `data` blob when one is supplied, so handing it
+a model-built document is how an agenda item or an attendee disappears and the
+loss is stored as success. [`lib/meetingMinutesEdit.ts`](src/renderer/lib/meetingMinutesEdit.ts)
+is the deterministic middle layer: resolve the ONE record, patch ONLY the fields
+supplied, report before/after, verify by reading back.
+
+- Resolves by id, or by exact title (+ date when titles repeat); an ambiguous or
+  unknown match is refused with the candidates, and a write never falls back to
+  "the latest".
+- Patches header fields, existing items (by `id` / `itemNo` / 1-based `index`, one
+  selector only), appended items, and a LEGACY `decisions`/`actionItems` record in
+  place. Everything else — including keys the module does not know — survives.
+- Never invents: no default date, no generated owner, no coerced text; a no-op is
+  reported as a no-op instead of an update.
+- Stale writes are refused twice: an optional `baseUpdatedAt` the caller read, and
+  a re-read immediately before the write that aborts if the row changed. Then the
+  row is read back and **every changed path must match** — otherwise the result is
+  `notApplied` and says the edit is unconfirmed.
+- A substantial edit (4+ changes, or a long rewritten body) is returned as a
+  before/after PREVIEW with nothing written; only a repeat carrying
+  `confirmSubstantial: true` applies it.
+- Authority: `update_meeting_minutes` is a single-record chat tool; the app
+  resolves the minutes row by title before inference and issues a grant bound to
+  that row **by id AND by the title the user typed**. The capability router no
+  longer sends "Breyttu fundargerðinni …" down the artifact path — a canonical
+  register's own noun is not a work product.
+- No `delete_meeting_minutes`, deliberately.
+
+### Phase 1b — coordination readiness
+
+- `list_coordination_readiness` reads the existing per-discipline/per-gate rows,
+  filters, names the gate, and says plainly when the result is a genuine empty
+  list. Read-only.
+- `upsert_coordination_readiness` records ONE self-report for one gate and day.
+  The Rust DO UPDATE would blank omitted fields to its defaults, so the handler
+  reads the same-day row and merges; it validates the status against
+  `READINESS_STATUSES` (the heatmap's own vocabulary), refuses a percent outside
+  0–100, refuses a gate that belongs to another project, refuses a frozen project,
+  refuses an identical repeat as a no-op, supports an optional `baseUpdatedAt`, and
+  reads the persisted row back — success is only reported when every field matches.
+- Authority: `upsert_` is now classified as a WRITE everywhere (`writePredicate`,
+  `mutationOperationOf`), which every gate had read as a read. A chat grant is
+  issued for an explicit readiness write on a trusted project, restricted to the
+  readiness field set.
+
+### Measurement / budget
+
+Local catalogue 6,782 → 7,093 chars (three tools). `LOCAL_DIRECTIVE_RESERVE_CHARS`
+22,500 → 23,000 and `DEFAULT_LOCAL_CONTEXT_CHARS` 24,500 → 25,000 **in lockstep**
+(the 2,000-char slack that IS the RAG budget is untouched); the slider floor rose to
+the reserve because a budget below the directive cannot hold it.
+
+### Guards
+
+`atlasMasterPhase01.test.ts` (64 cases): the gated set and the one conditional
+member; forged/cloned/replayed grants; reject preserves the target; approve removes
+exactly it; the durable queue's payload shape; filesystem/publication/sync gates;
+resolved-target labels; delete-preflight on delete turns only; every minutes patch
+path including legacy and ambiguity; stale, no-op, preview and read-back failures;
+readiness create/merge/validate/isolation/no-op/stale/read-back; capability routing
+for register nouns; and the two tools executed through a REAL chat grant.
+Native: `.e2e-tauri/atlas-master-acceptance.mjs` — 36 assertions through the built
+binary (card renders, target named, not editable, reject preserves, approve removes,
+**pending approval survives a restart without executing**, minutes correction with
+items/attendees byte-identical, ambiguous refusal, readiness upsert, invalid status
+refused).

@@ -72,6 +72,17 @@ import {
   minutesDay,
 } from './meetingMinutesService';
 import { newEmptyMeeting, type MeetingMinutesData } from '../components/meetings/meetingMinutesTypes';
+import {
+  ambiguousMinutesMessage,
+  applyMinutesPatch,
+  isSubstantialMinutesEdit,
+  minutesColumnChanges,
+  rawMinutesData,
+  renderMinutesPreview,
+  resolveMinutesTarget,
+  verifyMinutesPatch,
+  type MinutesPatch,
+} from './meetingMinutesEdit';
 import { encodeEvidenceValue } from './evidence/serialize';
 import { classifyStoredDocument } from './evidence/documentMetadata';
 import {
@@ -106,6 +117,10 @@ import {
   normalizeEmailStatus,
   normalizeEmailUrgency,
 } from './emailStatus';
+// 3.79.30 — deployment-coordination readiness vocabulary. Its status enum comes
+// from the module the heatmap itself reads, so the tool, the UI and the backend
+// default cannot disagree.
+import { READINESS_STATUSES } from './coordination/types';
 import {
   rescheduleFrom as rescheduleFromDependencies,
   findViolations as findScheduleViolations,
@@ -164,8 +179,20 @@ import {
   finalizeMutationAuthority,
   mutationReservationDepth,
   mutationAuthorityRefusal,
+  mutationAuthorityOrigin,
   type TurnMutationAuthority,
 } from './atlasRuntime/mutationAuthority';
+// 3.79.30 (Phase 0) â€” the second, independent question for a high-impact
+// operation: a person must confirm it. The module owns the gated set, the
+// canonical binding and the one-shot execution grant.
+import {
+  consumeHumanApprovalGrant,
+  describeApproval,
+  approvalFingerprint as _approvalFingerprint,
+  originRequiresHumanApproval,
+  requiresHumanApproval,
+} from './humanApproval';
+import type { AgentApprovalRequest, AgentPlan } from './autonomousAgent/types';
 import {
   emptyWorkflowState,
   recordProposalSet,
@@ -3331,6 +3358,17 @@ export interface ExecutionContext {
    */
   mutationAuthority?: TurnMutationAuthority;
   /**
+   * 3.79.30 (Phase 0) — the ONE-SHOT grant that a human approved this exact
+   * gated call. Supplied ONLY by `executeApprovedAction` from an approval the
+   * user clicked. It is a private-WeakSet branded object, is bound to the tool
+   * and the canonical arguments, and is consumed atomically by the gate in
+   * `_execute`. A gated call WITHOUT it is never executed: the executor returns
+   * `requiresApproval` and changes nothing. Like the mutation authority, it is
+   * read from this field only — a `humanApproval`/`approvalId` key inside
+   * `toolCall.args` is inert.
+   */
+  humanApproval?: unknown;
+  /**
    * The artifact workspace the user is standing in, when there is one
    * (3.69.0). CONTEXT, never authority: it resolves "edit this" when the call
    * names nothing, and it is ignored when the call names something else or
@@ -3479,6 +3517,16 @@ function executionProjectFor(toolCall: ToolCall, context?: ExecutionContext): st
     projectIdArg(context?.projectId)
   );
 }
+
+/**
+ * 3.79.30 — recently raised human-approval requests, keyed by the canonical
+ * tool+args binding. Purely a de-duplication window: a repeated identical call
+ * within `HUMAN_APPROVAL_REUSE_MS` reuses the card that is already on screen
+ * instead of stacking a second copy of the same decision. After the window a
+ * fresh card is raised, so a deliberate second attempt is never swallowed.
+ */
+const HUMAN_APPROVAL_REUSE_MS = 60_000;
+const recentHumanApprovals = new Map<string, { id: string; at: number }>();
 
 export class ToolExecutor {
   /**
@@ -3669,6 +3717,156 @@ export class ToolExecutor {
     }
     finalizeMutationAuthority(context, wasApplied(result.content, result.metadata), reservationDepth);
     return result;
+  }
+
+  /**
+   * 3.79.30 Phase 0 — raise the approval request for a gated call and change
+   * NOTHING.
+   *
+   * The target is resolved HERE, before the user is asked, so the card names
+   * the row that would actually be affected rather than what the model said:
+   * a delete goes through the same registry (`resolveDeleteTargetForConfirmation`)
+   * the delete itself uses, and a publication resolves the document through the
+   * same `resolveArtifactForTool`. An unresolvable target refuses outright —
+   * asking a person to approve "delete (something)" is worse than saying the
+   * row could not be found.
+   *
+   * The request is emitted on `agent:approval_required`, the SAME event the
+   * autonomous loop uses, so it lands in the one durable queue
+   * (`agent_approvals`) and renders through the ONE `ApprovalCard`. Approval
+   * executes it through `executeApprovedAction`; nothing here executes.
+   */
+  private async requestHumanApproval(
+    toolCall: ToolCall,
+    context?: ExecutionContext
+  ): Promise<ToolResult> {
+    const toolName = String(toolCall.name ?? '');
+    const args = (toolCall.args ?? {}) as Record<string, any>;
+
+    let resolvedTarget: { label?: string; projectId?: string; projectName?: string } | undefined;
+    if (toolName.startsWith('delete_')) {
+      const resolved = await resolveDeleteTargetForConfirmation(toolName, args, context);
+      if (!resolved.ok) {
+        if (!resolved.unknownTool) {
+          // The row is unresolvable (fabricated id, unknown or ambiguous name):
+          // say so now rather than storing an approval that cannot bind a row.
+          return { content: resolved.message, metadata: { notApplied: true } };
+        }
+      } else {
+        resolvedTarget = { label: resolved.target.label, projectId: resolved.target.projectId };
+      }
+    } else if (toolName === 'publish_artifact') {
+      const scope = await artifactProjectScope(args, context, 'read');
+      if (!scope.ok) return scope.result;
+      const resolution = await resolveArtifactForTool(
+        args,
+        scope.projectId,
+        context?.surfaceArtifactId,
+        context?.turnArtifactId
+      );
+      if (!resolution.ok) {
+        return { content: resolution.message, metadata: { notApplied: true } };
+      }
+      resolvedTarget = { label: resolution.title, projectId: resolution.projectId };
+    }
+
+    // The project/lifecycle scope is validated BEFORE the user is asked, so a
+    // frozen or closed project is refused with its own truthful reason instead
+    // of offering an approval that could never legitimately be executed. This
+    // also preserves the existing contract that a name-addressed publish on a
+    // frozen document reaches the LIFECYCLE guard, not the approval layer.
+    if (resolvedTarget?.projectId) {
+      const lifecycleRefusal =
+        toolName === 'publish_artifact'
+          ? await artifactLifecycleRefusal(resolvedTarget.projectId)
+          : await blockMutationForProjectId(resolvedTarget.projectId);
+      if (lifecycleRefusal) return lifecycleRefusal;
+    }
+
+    if (resolvedTarget?.projectId && !resolvedTarget.projectName) {
+      try {
+        const projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+        resolvedTarget.projectName = String(
+          projects.find((p) => p.id === resolvedTarget?.projectId)?.name ?? ''
+        ) || undefined;
+      } catch {
+        /* a project name is a nicety; the target label still answers */
+      }
+    }
+
+    const description = describeApproval(toolName, args, resolvedTarget);
+    const projectId =
+      resolvedTarget?.projectId || String(args.projectId ?? context?.projectId ?? '') || '';
+    const reasoning =
+      `${description.action} — ${description.target}. ${description.consequences}`;
+
+    // One card per identical burst. A model that repeats the same call inside
+    // one turn (or across two cycles within a minute) must not stack duplicates
+    // of the same decision; after that window a fresh card is raised, so a
+    // deliberate second attempt is never silently swallowed.
+    const fingerprint = _approvalFingerprint(toolName, args);
+    const now = Date.now();
+    for (const [key, entry] of recentHumanApprovals) {
+      if (now - entry.at > HUMAN_APPROVAL_REUSE_MS) recentHumanApprovals.delete(key);
+    }
+    let approvalId = recentHumanApprovals.get(fingerprint)?.id;
+    if (!approvalId) {
+      approvalId = `approval_${now}_${Math.random().toString(36).slice(2, 8)}`;
+      recentHumanApprovals.set(fingerprint, { id: approvalId, at: now });
+    }
+
+    const step = {
+      id: `step_${now}`,
+      toolName,
+      args,
+      status: 'pending' as const,
+    };
+    const plan: AgentPlan = {
+      goalId: '',
+      steps: [step],
+      reasoning,
+      priority: 10,
+      action: 'ask',
+      question: `Approve ${description.action}?`,
+      // Persisted inside plan_json, so a card restored after a restart still
+      // names the resolved record rather than only its id.
+      targetLabel: description.target,
+    };
+    const request: AgentApprovalRequest = {
+      id: approvalId,
+      goalId: '',
+      projectId,
+      projectName: resolvedTarget?.projectName ?? '',
+      toolName,
+      args,
+      reasoning,
+      requestedAt: now,
+      plan,
+    };
+
+    appLog('[Atlas]', `Human approval required for "${toolName}"`, {
+      approvalId,
+      target: description.target,
+      projectId,
+    });
+    eventBus.emit('agent:approval_required', { approvalRequest: request }, projectId);
+
+    return {
+      content:
+        `${toolName.replace(/_/g, ' ')} — ${description.action} on ${description.target}. ` +
+        `${description.consequences} ` +
+        'This needs your approval before anything happens: approve or reject the request in the chat (or the Atlas panel). ' +
+        'Nothing was changed.',
+      metadata: {
+        notApplied: true,
+        requiresApproval: true,
+        approvalId,
+        approvalTarget: description.target,
+        approvalAction: description.action,
+        approvalConsequences: description.consequences,
+        approvalBinding: fingerprint,
+      },
+    };
   }
 
   /**
@@ -3907,6 +4105,33 @@ export class ToolExecutor {
             `[ToolExecutor] BLOCKED "${toolCall.name}": project lifecycle is ${lifecycleBlock.reason}`
           );
           return { content: lifecycleBlock.content, metadata: lifecycleBlock.metadata };
+        }
+      }
+
+      // ── 3.79.30 Phase 0 — the HUMAN approval gate ─────────────────────────
+      //
+      // The mutation-authority gate above answers "did the request authorise
+      // this change?". For a high-impact operation that is not enough: a delete,
+      // a filesystem write, a formal publication or a calendar sync that writes
+      // must be confirmed by a person who is shown the RESOLVED target and the
+      // consequence. This runs AFTER the lifecycle check, so the project scope
+      // is already known to be writable, and BEFORE the handler, so nothing is
+      // touched until the user clicks Approve.
+      //
+      // It applies to MODEL-originated calls (`chat`, `autonomous`). A gated
+      // call that carries a grant field at all is checked strictly, so a forged,
+      // stale or already-used grant refuses instead of falling through.
+      if (isWriteOperationName(toolCall.name) && requiresHumanApproval(toolCall.name, toolCall.args)) {
+        const origin = mutationAuthorityOrigin(context);
+        const mustApprove = originRequiresHumanApproval(origin) || context?.humanApproval !== undefined;
+        if (mustApprove) {
+          const approved = consumeHumanApprovalGrant(context?.humanApproval, toolCall.name, toolCall.args);
+          if (!approved) {
+            console.log(
+              `[ToolExecutor] APPROVAL REQUIRED for "${toolCall.name}" (origin ${origin ?? 'none'}) — nothing executed`
+            );
+            return await this.requestHumanApproval(toolCall, context);
+          }
         }
       }
 
@@ -8677,6 +8902,281 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           };
         }
 
+        case 'update_meeting_minutes': {
+          // 3.79.30 (Phase 1) — correct one existing minutes record.
+          //
+          // The Rust command replaces the whole `data` blob when one is
+          // supplied, so this handler NEVER hands it a model-built blob: it
+          // reads the stored record, patches only the supplied fields
+          // (`meetingMinutesEdit.applyMinutesPatch`), re-reads immediately
+          // before writing, writes the merged blob, then reads back and proves
+          // every changed path persisted. It never moves the record's project,
+          // never invents a value, and refuses an ambiguous/unknown/stale
+          // target.
+          const umArgs = toolCall.args as Record<string, any>;
+          const umId = typeof umArgs.id === 'string' ? umArgs.id.trim() : '';
+          const umTargetName = typeof umArgs.targetName === 'string' ? umArgs.targetName.trim() : '';
+          const umMeetingDate = typeof umArgs.meetingDate === 'string' ? umArgs.meetingDate.trim() : '';
+
+          // Scope the lookup to the project the call/context named, when any.
+          const umScopeRef = umArgs.projectId || context?.namedProjectId || context?.projectId || undefined;
+          let umProjectId: string | undefined;
+          let umProjectName: string | undefined;
+          if (umScopeRef) {
+            const resolved = await resolveProjectReferenceStrict(umScopeRef, 'meeting minutes');
+            if (!resolved.ok) {
+              return {
+                content: resolved.content,
+                metadata: {
+                  notApplied: true,
+                  ...(resolved.code === 'TOOL_EXECUTION_FAILED' ? { isError: true } : {}),
+                  outcomeCode: resolved.code,
+                },
+              };
+            }
+            umProjectId = resolved.id;
+            umProjectName = resolved.name;
+          }
+
+          let umRecord: any = null;
+          if (umId) {
+            try {
+              umRecord = await tauriAdapter.invoke<any>('meetingMinutes:get', { id: umId });
+            } catch (error) {
+              return {
+                content: `The meeting minutes could not be read (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+                metadata: { isError: true, notApplied: true, outcomeCode: 'TOOL_EXECUTION_FAILED' },
+              };
+            }
+          } else {
+            let rows: any[];
+            try {
+              rows = (await tauriAdapter.invoke<any[]>(
+                'meetingMinutes:list',
+                umProjectId ? { projectId: umProjectId } : {},
+              )) || [];
+            } catch (error) {
+              return {
+                content: `The meeting minutes could not be read (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+                metadata: { isError: true, notApplied: true, outcomeCode: 'TOOL_EXECUTION_FAILED' },
+              };
+            }
+            const resolution = resolveMinutesTarget(rows, {
+              targetName: umTargetName,
+              meetingDate: umMeetingDate,
+            });
+            if (resolution.kind === 'ambiguous') {
+              return {
+                content: ambiguousMinutesMessage(resolution.candidates),
+                metadata: { notApplied: true, outcomeCode: 'TARGET_AMBIGUOUS' },
+              };
+            }
+            if (resolution.kind !== 'resolved') {
+              return {
+                content: resolution.reason,
+                metadata: { notApplied: true, outcomeCode: resolution.kind === 'missing-reference' ? 'TARGET_REQUIRED' : 'TARGET_NOT_FOUND' },
+              };
+            }
+            umRecord = resolution.record;
+          }
+
+          if (!umRecord?.id) {
+            const wrongType = umId ? await describeWrongRecordType(umId, 'meeting_minutes') : null;
+            return {
+              content:
+                wrongType ??
+                `No meeting-minutes record with id ${umId || '(none)'} exists. It may have been deleted, or the id may belong to ` +
+                  'another register. Nothing was changed.',
+              metadata: { notApplied: true, outcomeCode: 'TARGET_NOT_FOUND' },
+            };
+          }
+
+          // Cross-project isolation: a record the call scoped by project must
+          // belong to it. A record in another project is never edited.
+          if (umProjectId && umRecord.projectId && umRecord.projectId !== umProjectId) {
+            return {
+              content:
+                `That meeting-minutes record belongs to a different project (${umRecord.projectId}), not ${umProjectName ?? umProjectId}. ` +
+                'Nothing was changed.',
+              metadata: { notApplied: true, outcomeCode: 'PROJECT_MISMATCH' },
+            };
+          }
+
+          const umRecordProject = umRecord.projectId ?? undefined;
+          if (umRecordProject) {
+            const lifecycleBlock = await blockMutationForProjectId(umRecordProject);
+            if (lifecycleBlock) return lifecycleBlock;
+          }
+
+          // Stale-revision guard: the caller can bind the revision it read.
+          const umBase =
+            typeof umArgs.baseUpdatedAt === 'number' ? umArgs.baseUpdatedAt : Number(umArgs.baseUpdatedAt);
+          if (Number.isFinite(umBase) && umBase !== Number(umRecord.updatedAt)) {
+            return {
+              content:
+                'That meeting-minutes record has changed since you read it (updatedAt no longer matches), so your edit ' +
+                'would overwrite a newer change. Re-read it with read_meeting_minutes and apply the correction again. ' +
+                'Nothing was changed.',
+              metadata: { notApplied: true, outcomeCode: 'STALE_REVISION' },
+            };
+          }
+
+          const patch: MinutesPatch = {};
+          const patchable: Array<keyof MinutesPatch> = [
+            'title', 'summary', 'meetingTitle', 'meetingNo', 'date', 'location', 'timeStart',
+            'timeEnd', 'copiesTo', 'nextMeeting', 'minutedBy', 'meetingEnded', 'projectNo',
+            'projectName', 'package', 'nr',
+          ];
+          for (const key of patchable) {
+            if (umArgs[key] !== undefined) (patch as any)[key] = String(umArgs[key]);
+          }
+          if (Array.isArray(umArgs.items)) patch.items = umArgs.items;
+          if (Array.isArray(umArgs.addItems)) patch.addItems = umArgs.addItems;
+
+          const raw = rawMinutesData(umRecord);
+          const applied = applyMinutesPatch(raw, patch);
+          if (!applied.ok) {
+            return {
+              content:
+                `That edit could not be applied as written:\n${applied.errors.join('\n')}\n` +
+                'Read the record again with read_meeting_minutes and retry. Nothing was changed.',
+              metadata: { notApplied: true, outcomeCode: 'PATCH_INVALID' },
+            };
+          }
+          const columnChanges = minutesColumnChanges(umRecord, patch);
+          const changes = [...columnChanges, ...applied.changes];
+          if (changes.length === 0) {
+            return {
+              content:
+                `Nothing to change: the minutes "${umRecord.title || umRecord.id}" already hold those values. ` +
+                'Nothing was changed.',
+              metadata: { notApplied: true, outcomeCode: 'NO_OP' },
+            };
+          }
+
+          // Substantial edits are shown before they are made. The first call
+          // returns the exact before/after and writes nothing; only a repeat
+          // carrying `confirmSubstantial: true` applies it. `minute edits` are
+          // where a model paraphrases a decision, so the person sees the text.
+          if (isSubstantialMinutesEdit(changes) && umArgs.confirmSubstantial !== true) {
+            return {
+              content:
+                `This is a substantial edit to "${umRecord.title || umRecord.id}" (${changes.length} change(s)), so I have not ` +
+                `written it yet. Review the before/after below and confirm to apply:\n\n${renderMinutesPreview(changes)}\n\n` +
+                'Nothing was changed.',
+              metadata: {
+                notApplied: true,
+                outcomeCode: 'PREVIEW_REQUIRED',
+                minutesEditPreview: {
+                  meetingMinutesId: umRecord.id,
+                  changes: changes.map((c) => ({ path: c.path, before: c.before, after: c.after })),
+                },
+                targetResolution: { kind: 'meeting_minutes', id: umRecord.id },
+              },
+            };
+          }
+
+          // Re-read immediately before the write: a change between resolution
+          // and here must not be silently overwritten.
+          let fresh: any;
+          try {
+            fresh = await tauriAdapter.invoke<any>('meetingMinutes:get', { id: umRecord.id });
+          } catch (error) {
+            return {
+              content: `The meeting minutes could not be re-read (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+              metadata: { isError: true, notApplied: true, outcomeCode: 'TOOL_EXECUTION_FAILED' },
+            };
+          }
+          if (!fresh?.id) {
+            return {
+              content: 'The meeting-minutes record no longer exists. Nothing was changed.',
+              metadata: { notApplied: true, outcomeCode: 'TARGET_NOT_FOUND' },
+            };
+          }
+          if (Number(fresh.updatedAt) !== Number(umRecord.updatedAt)) {
+            return {
+              content:
+                'That meeting-minutes record changed while I was preparing the edit, so it was not saved over. ' +
+                'Re-read it and apply the correction again. Nothing was changed.',
+              metadata: { notApplied: true, outcomeCode: 'STALE_REVISION' },
+            };
+          }
+          // Re-apply against the FRESH blob so the merge cannot be built on a
+          // stale base.
+          const reApplied = applyMinutesPatch(rawMinutesData(fresh), patch);
+          if (!reApplied.ok || !reApplied.next) {
+            return {
+              content:
+                `That edit could not be applied to the current record:\n${(reApplied.errors || []).join('\n')}\n` +
+                'Nothing was changed.',
+              metadata: { notApplied: true, outcomeCode: 'PATCH_INVALID' },
+            };
+          }
+
+          const writePayload: Record<string, any> = { data: reApplied.next };
+          if (patch.title !== undefined) writePayload.title = patch.title;
+          if (patch.summary !== undefined) writePayload.summary = patch.summary;
+          let updated: any;
+          try {
+            updated = await tauriAdapter.invoke<any>('meetingMinutes:update', {
+              id: umRecord.id,
+              data: writePayload,
+            });
+          } catch (error) {
+            return {
+              content: `The meeting minutes could not be saved (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+              metadata: { isError: true, notApplied: true, outcomeCode: 'TOOL_EXECUTION_FAILED' },
+            };
+          }
+
+          // READ BACK the persisted row and prove each changed path landed.
+          let readBack: any;
+          try {
+            readBack = await tauriAdapter.invoke<any>('meetingMinutes:get', { id: umRecord.id });
+          } catch (error) {
+            return {
+              content:
+                `The edit was sent but could not be verified (${error instanceof Error ? error.message : String(error)}). ` +
+                'Treat it as UNCONFIRMED and read the record before relying on it.',
+              metadata: { isError: true, notApplied: true, outcomeCode: 'READBACK_FAILED' },
+            };
+          }
+          const missing = verifyMinutesPatch(readBack ?? updated ?? {}, reApplied.next, changes);
+          if (missing.length > 0) {
+            return {
+              content:
+                `The edit was sent but the read-back does not show ${missing.length} of the changes (${missing.slice(0, 5).join(', ')}). ` +
+                'Treat it as NOT applied and read the record. Nothing is being reported as changed.',
+              metadata: { isError: true, notApplied: true, outcomeCode: 'READBACK_MISMATCH', missing },
+            };
+          }
+
+          emitDataChanged({
+            type: 'meeting_minutes',
+            action: 'update',
+            id: umRecord.id,
+            projectId: umRecordProject,
+          });
+          return {
+            content:
+              `Updated ${changes.length} field(s) in "${readBack?.title || umRecord.title || umRecord.id}" ` +
+              `(ID: ${umRecord.id}).\n\n${renderMinutesPreview(changes)}\n\n` +
+              'Every other field, attendee and item was left exactly as it was, and the result was read back from the database.',
+            metadata: {
+              meetingMinutesId: umRecord.id,
+              projectId: umRecordProject,
+              changedPaths: changes.map((c) => c.path),
+              recordType: 'meeting_minutes',
+              previousState: { id: umRecord.id, title: umRecord.title, updatedAt: umRecord.updatedAt },
+              targetResolution: {
+                status: 'resolved',
+                kind: 'meeting_minutes',
+                id: umRecord.id,
+                resolutionSource: 'explicit',
+              },
+            },
+          };
+        }
         case 'attach_meeting_minutes': {
           const aa = toolCall.args as Record<string, any>;
           // Discovery window: a couple of years either side. A LATE attachment
@@ -11424,6 +11924,317 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           return { content: `Updated coordination interface ${ifName}${uiStatus ? ` → ${updatedIf?.status ?? uiStatus}` : ''}.` };
         }
 
+        case 'list_coordination_readiness': {
+          // 3.79.30 (Phase 1) — read the per-discipline, per-gate readiness
+          // self-reports. The Rust command exists and powers the heatmap; until
+          // now Atlas could not see it, so "how ready is Burður for gate 2?"
+          // was unanswerable from chat.
+          const lrArgs = toolCall.args as Record<string, any>;
+          let lrProjectId: string | undefined;
+          let lrProjectName: string | undefined;
+          const lrScopeRef = lrArgs.projectId || context?.namedProjectId || undefined;
+          if (lrScopeRef) {
+            const resolved = await resolveProjectReferenceStrict(lrScopeRef, 'coordination readiness');
+            if (!resolved.ok) {
+              return {
+                content: resolved.content,
+                metadata: {
+                  notApplied: true,
+                  ...(resolved.code === 'TOOL_EXECUTION_FAILED' ? { isError: true } : {}),
+                  outcomeCode: resolved.code,
+                },
+              };
+            }
+            lrProjectId = resolved.id;
+            lrProjectName = resolved.name;
+          }
+
+          let lrRows: any[];
+          try {
+            lrRows = (await ipc.coordination.readiness.list(lrProjectId)) || [];
+          } catch (error) {
+            return {
+              content: `The readiness records could not be read (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+              metadata: { isError: true, notApplied: true, outcomeCode: 'TOOL_EXECUTION_FAILED' },
+            };
+          }
+
+          const lrDiscipline = String(lrArgs.disciplineLabel ?? '').trim().toLowerCase();
+          const lrGate = String(lrArgs.milestoneId ?? '').trim();
+          const lrFiltered = (lrRows as any[]).filter(
+            (r) =>
+              (!lrDiscipline || String(r.disciplineLabel ?? '').trim().toLowerCase() === lrDiscipline) &&
+              (!lrGate || String(r.milestoneId ?? '') === lrGate)
+          );
+
+          const scope = lrProjectName ? ` for ${lrProjectName}` : '';
+          const filterNote = lrDiscipline || lrGate ? ' matching the filter' : '';
+          if (lrFiltered.length === 0) {
+            return {
+              content:
+                `No coordination readiness is recorded${scope}${filterNote}. This is a genuine empty result from the ` +
+                'readiness table — not a failed lookup. Nothing was changed.',
+              metadata: { projectId: lrProjectId, recordType: 'coordination_readiness' },
+            };
+          }
+
+          let gateNames = new Map<string, string>();
+          if (lrProjectId) {
+            try {
+              const gates = (await ipc.coordination.milestone.list(lrProjectId)) || [];
+              gateNames = new Map((gates as any[]).map((g: any) => [String(g.id), String(g.name ?? '')]));
+            } catch {
+              /* a gate label is a nicety; the id still identifies the row */
+            }
+          }
+
+          const lrLines = lrFiltered.slice(0, 60).map((r: any) => {
+            const status = READINESS_STATUSES.includes(r.status) ? r.status : `${r.status} (unrecognised)`;
+            const gate = gateNames.get(String(r.milestoneId)) || r.milestoneId || 'no gate';
+            const blockers = String(r.blockers ?? '').trim();
+            return (
+              `- ${r.disciplineLabel || '(no discipline)'} @ ${gate}: ${Number(r.percent) || 0}% [${status}]` +
+              ` — recorded ${r.recordedDate || 'unknown day'}` +
+              `${blockers ? ` — blockers: ${blockers}` : ''} (ID: ${r.id})`
+            );
+          });
+          return {
+            content:
+              `Found ${lrFiltered.length} readiness record(s)${scope}${filterNote}:\n${lrLines.join('\n')}` +
+              `\n\nValid readiness statuses: ${READINESS_STATUSES.join(', ')}. ` +
+              'The newest row per discipline/gate is the latest self-report; older rows are the trend.',
+            metadata: {
+              projectId: lrProjectId,
+              recordType: 'coordination_readiness',
+              readinessIds: lrFiltered.map((r: any) => r.id),
+            },
+          };
+        }
+
+        case 'upsert_coordination_readiness': {
+          // 3.79.30 (Phase 1) — record ONE discipline's readiness for one gate.
+          //
+          // The backend upsert is keyed (project, discipline, gate, day) and its
+          // DO UPDATE overwrites percent/status/blockers. Two consequences this
+          // handler must own, because the Rust command does not:
+          //   • an omitted field must KEEP its current value for that day, not
+          //     be blanked to the Rust default — so the existing row is read and
+          //     merged before the write;
+          //   • the status must come from the backend's own vocabulary, never a
+          //     model-invented word (the Rust default would silently store it).
+          const urArgs = toolCall.args as Record<string, any>;
+
+          const urProjRes = await resolveTargetProject(toolCall.args, context);
+          if (urProjRes.kind !== 'resolved') return projectResolutionError(urProjRes);
+          const urProjectId = urProjRes.id;
+
+          const urLifecycle = await blockMutationForProjectId(urProjectId);
+          if (urLifecycle) return urLifecycle;
+
+          const urDiscipline = String(urArgs.disciplineLabel ?? '').trim();
+          if (!urDiscipline) {
+            return { content: 'Error: disciplineLabel is required. Nothing was changed.', metadata: { notApplied: true } };
+          }
+          const urGate = String(urArgs.milestoneId ?? '').trim();
+          if (!urGate) {
+            return { content: 'Error: milestoneId is required. Nothing was changed.', metadata: { notApplied: true } };
+          }
+
+          // The gate must exist IN THIS PROJECT: a readiness row pointing at
+          // another project's gate is a cross-project leak, and the FK would
+          // happily accept any real gate id.
+          let urGateName = '';
+          try {
+            const gates = (await ipc.coordination.milestone.list(urProjectId)) || [];
+            const found = (gates as any[]).find((g: any) => String(g.id) === urGate);
+            if (!found) {
+              return {
+                content:
+                  `No coordination gate with id ${urGate} exists in this project. ` +
+                  'Use list_coordination to see this project\'s gates. Nothing was changed.',
+                metadata: { notApplied: true, outcomeCode: 'TARGET_NOT_FOUND' },
+              };
+            }
+            urGateName = String(found.name ?? '');
+          } catch (error) {
+            return {
+              content: `The coordination gates could not be read (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+              metadata: { isError: true, notApplied: true, outcomeCode: 'TOOL_EXECUTION_FAILED' },
+            };
+          }
+
+          // Status: the backend's vocabulary, or a refusal. Never coerced to the
+          // Rust default — that would write a status the user did not choose.
+          let urStatus: string | undefined;
+          if (urArgs.status !== undefined && urArgs.status !== null && String(urArgs.status).trim() !== '') {
+            const resolvedStatus = resolveStatus(String(urArgs.status), READINESS_STATUSES);
+            if (!resolvedStatus) {
+              return statusRefusal(String(urArgs.status), READINESS_STATUSES, 'coordination readiness');
+            }
+            urStatus = resolvedStatus;
+          }
+
+          // Percent: a real number 0-100. A readiness of "somewhere" is not a
+          // value, and one outside the scale corrupts the heatmap.
+          let urPercent: number | undefined;
+          if (urArgs.percent !== undefined && urArgs.percent !== null && String(urArgs.percent).trim() !== '') {
+            const n = Number(urArgs.percent);
+            if (!Number.isFinite(n) || n < 0 || n > 100) {
+              return {
+                content: `"${urArgs.percent}" is not a readiness percentage. Use a number from 0 to 100. Nothing was changed.`,
+                metadata: { notApplied: true, outcomeCode: 'INVALID_VALUE' },
+              };
+            }
+            urPercent = n;
+          }
+
+          const urBlockers = urArgs.blockers === undefined ? undefined : String(urArgs.blockers);
+          const urDate = String(urArgs.recordedDate ?? '').trim() || toIsoDate(new Date());
+          if (!parseIsoDay(urDate)) {
+            return {
+              content: `"${urDate}" is not a valid date (YYYY-MM-DD). Nothing was changed.`,
+              metadata: { notApplied: true, outcomeCode: 'INVALID_VALUE' },
+            };
+          }
+
+          // Merge with the existing row for the same day so an omitted field
+          // keeps its value (the Rust DO UPDATE would otherwise write defaults).
+          let urExisting: any = null;
+          try {
+            const existingRows = (await ipc.coordination.readiness.list(urProjectId)) || [];
+            urExisting =
+              (existingRows as any[]).find(
+                (r: any) =>
+                  String(r.disciplineLabel ?? '').trim().toLowerCase() === urDiscipline.toLowerCase() &&
+                  String(r.milestoneId ?? '') === urGate &&
+                  String(r.recordedDate ?? '') === urDate
+              ) ?? null;
+          } catch (error) {
+            return {
+              content: `The existing readiness record could not be read (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+              metadata: { isError: true, notApplied: true, outcomeCode: 'TOOL_EXECUTION_FAILED' },
+            };
+          }
+
+          const urBase =
+            urArgs.baseUpdatedAt === undefined ? undefined : Number(urArgs.baseUpdatedAt);
+          if (urBase !== undefined && Number.isFinite(urBase)) {
+            if (!urExisting) {
+              return {
+                content:
+                  'That readiness record no longer exists for this day, so the edit was not applied over a missing row. ' +
+                  'Re-read with list_coordination_readiness. Nothing was changed.',
+                metadata: { notApplied: true, outcomeCode: 'STALE_REVISION' },
+              };
+            }
+            if (Number(urExisting.updatedAt) !== urBase) {
+              return {
+                content:
+                  'That readiness record has changed since you read it, so your update would overwrite a newer value. ' +
+                  'Re-read with list_coordination_readiness. Nothing was changed.',
+                metadata: { notApplied: true, outcomeCode: 'STALE_REVISION' },
+              };
+            }
+          }
+
+          const urNextPercent = urPercent !== undefined ? urPercent : Number(urExisting?.percent ?? NaN);
+          const urNextStatus = urStatus !== undefined ? urStatus : String(urExisting?.status ?? '').trim();
+          const urNextBlockers = urBlockers !== undefined ? urBlockers : String(urExisting?.blockers ?? '');
+
+          if (urNextPercent === undefined || !Number.isFinite(urNextPercent)) {
+            return {
+              content:
+                'Error: percent is required when no readiness row exists for that discipline/gate/day — I will not invent one. ' +
+                'Nothing was changed.',
+              metadata: { notApplied: true, outcomeCode: 'INVALID_VALUE' },
+            };
+          }
+          if (!urNextStatus) {
+            return {
+              content:
+                'Error: status is required when no readiness row exists for that discipline/gate/day. ' +
+                `Valid values: ${READINESS_STATUSES.join(', ')}. Nothing was changed.`,
+              metadata: { notApplied: true, outcomeCode: 'INVALID_VALUE' },
+            };
+          }
+
+          // A no-op is not an update. Reporting it as applied would let a later
+          // turn claim a change that did not happen.
+          if (urExisting) {
+            const same =
+              Number(urExisting.percent) === urNextPercent &&
+              String(urExisting.status ?? '') === urNextStatus &&
+              String(urExisting.blockers ?? '') === urNextBlockers;
+            if (same) {
+              return {
+                content:
+                  `Readiness for ${urDiscipline} @ ${urGateName || urGate} on ${urDate} is already ` +
+                  `${urNextPercent}% [${urNextStatus}]${urNextBlockers ? ` with those blockers` : ''}. ` +
+                  'Nothing was changed.',
+                metadata: {
+                  notApplied: true,
+                  outcomeCode: 'NO_OP',
+                  coordinationReadinessId: urExisting.id,
+                  projectId: urProjectId,
+                },
+              };
+            }
+          }
+
+          let upserted: any;
+          try {
+            upserted = await ipc.coordination.readiness.upsert({
+              projectId: urProjectId,
+              disciplineLabel: urDiscipline,
+              milestoneId: urGate,
+              percent: urNextPercent,
+              status: urNextStatus,
+              blockers: urNextBlockers,
+              recordedDate: urDate,
+            });
+          } catch (error) {
+            return {
+              content: `The readiness record could not be saved (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+              metadata: { isError: true, notApplied: true, outcomeCode: 'TOOL_EXECUTION_FAILED' },
+            };
+          }
+
+          // READ BACK from the backend, not from the request: the upsert returns
+          // the persisted row, and every field must match what we asked for.
+          const readBack = upserted ?? null;
+          const verified =
+            !!readBack &&
+            String(readBack.projectId) === urProjectId &&
+            String(readBack.disciplineLabel ?? '') === urDiscipline &&
+            String(readBack.milestoneId ?? '') === urGate &&
+            String(readBack.recordedDate ?? '') === urDate &&
+            Number(readBack.percent) === urNextPercent &&
+            String(readBack.status ?? '') === urNextStatus &&
+            String(readBack.blockers ?? '') === urNextBlockers;
+          if (!verified) {
+            return {
+              content:
+                'The readiness record was sent but the read-back does not match what was requested. ' +
+                'Treat it as NOT applied and read the readiness list. Nothing is being reported as changed.',
+              metadata: { isError: true, notApplied: true, outcomeCode: 'READBACK_MISMATCH' },
+            };
+          }
+
+          emitDataChanged({ type: 'coordination', action: 'update', id: readBack.id, projectId: urProjectId });
+          return {
+            content:
+              `Recorded readiness for ${urDiscipline} @ ${urGateName || urGate} on ${urDate}: ` +
+              `${Number(readBack.percent)}% [${readBack.status}]${readBack.blockers ? ` — blockers: ${readBack.blockers}` : ''} ` +
+              `(ID: ${readBack.id}). Verified by reading the persisted row back.`,
+            metadata: {
+              coordinationReadinessId: readBack.id,
+              projectId: urProjectId,
+              previousState: urExisting
+                ? { id: urExisting.id, percent: urExisting.percent, status: urExisting.status, blockers: urExisting.blockers }
+                : undefined,
+            },
+          };
+        }
         case 'list_coordination': {
           const { projectId: lcProjId } = toolCall.args;
           const ifaces = (await ipc.coordination.interface.list(lcProjId ? { projectId: lcProjId } : undefined)) || [];

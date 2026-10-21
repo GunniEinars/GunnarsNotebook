@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Agent Controller — Single-Brain AI Architecture
  *
  * MODEL ROLES:
@@ -138,14 +138,11 @@ import {
   toolExecutor,
   isWriteOperationName,
   renderBlocksForModel,
-  resolveDeleteTargetForConfirmation,
 } from './toolExecutor';
 import {
   confirmedExecutionArgs,
-  type ConfirmationTarget,
   type PendingDestructiveProposal,
 } from './atlasRuntime/confirmationTarget';
-import type { ExecutionContext } from './toolExecutor';
 // v3.79.23 checkpoint 2b-1 — the trusted mutation authority. ONE chat-origin
 // authority is created per user turn (with EMPTY grants at 2b-1, so every
 // chat-origin write refuses) and threaded into every toolExecutor context this
@@ -3456,28 +3453,14 @@ export class AgentController {
           console.warn('[AgentController] Tool call missing name, skipping:', toolCall);
           continue;
         }
-        const toolNameLower = toolCall.name.toLowerCase();
 
-        // DELETE safety gate: always PROPOSE, never auto-execute destructive operations.
-        // Store as pending proposal so the user can confirm with "yes".
-        // Trust level 'autonomous' bypasses this gate.
+        // 3.79.30 (Phase 0) — destructive operations are no longer intercepted
+        // here with a text-only "say yes" proposal. They reach the ONE executor,
+        // whose human-approval gate resolves the target, refuses an unresolvable
+        // one, and raises the durable Approve/Reject card. One gate, every
+        // surface (chat, the follow-up loop, Telegram's bridge), and an approval
+        // bound to the exact tool and arguments.
         const { aiTrustLevel } = useAiSettingsStore.getState();
-        const isDestructiveOp = toolNameLower.startsWith('delete_') || toolNameLower === 'folder_delete';
-        if (isDestructiveOp && aiTrustLevel !== 'autonomous') {
-          const proposalLine = await this.proposeDestructiveDelete(convId, toolCall, {
-            projectId: context.projectId,
-            namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
-            namedProjectName: namedProject.kind === 'trusted' ? namedProject.projectName : undefined,
-            projectScope: namedProject,
-            groundedObjects: groundedObjectList,
-            namedTargets,
-          });
-          confirmParts.push(proposalLine);
-          console.log(
-            `[AgentController] DELETE action "${toolCall.name}" intercepted — proposing instead of executing.`
-          );
-          continue;
-        }
 
         // SANDBOX mode: block ALL write operations (create/update/delete/send).
         // toolExecutor.execute() now enforces this centrally too — every path
@@ -3845,21 +3828,10 @@ User's original request: "${message}"`;
           const followUpConfirmParts: string[] = [];
           for (const toolCall of followUpToolCalls) {
             if (!toolCall.name) continue;
-            const toolNameLower = toolCall.name.toLowerCase();
-
-            // DELETE safety gate
-            if (toolNameLower.startsWith('delete_')) {
-              const proposalLine = await this.proposeDestructiveDelete(convId, toolCall, {
-                projectId: context.projectId,
-                namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
-                namedProjectName: namedProject.kind === 'trusted' ? namedProject.projectName : undefined,
-                projectScope: namedProject,
-                groundedObjects: groundedObjectList,
-                namedTargets,
-              });
-              followUpConfirmParts.push(proposalLine);
-              continue;
-            }
+    
+            // 3.79.30 — deletes reach the executor's human-approval gate, the
+            // same one the main dispatch loop uses. Nothing destructive runs
+            // from this loop without the card.
 
             // The same dependent-document gate the main dispatch loop uses —
             // ONE rule, both exits (3.79.2).
@@ -4216,6 +4188,11 @@ User's original request: "${message}"`;
         // to "review the proposal" with nothing on screen to review.
         ...(latestArtifactEditPreview(executedToolCalls)
           ? { artifactEditPreview: latestArtifactEditPreview(executedToolCalls) }
+          : {}),
+        // A high-impact call this turn raised an approval request: carry its id
+        // so the chat renders the ONE ApprovalCard (3.79.30).
+        ...(latestApprovalRequest(executedToolCalls ?? [])
+          ? { approvalId: latestApprovalRequest(executedToolCalls ?? [])!.approvalId }
           : {}),
         // What the app verified, so a later turn can check a claim against it.
         ...(appliedWrites.length ? { appliedWrites } : {}),
@@ -5714,131 +5691,8 @@ User's original request: "${message}"`;
   // ============================================================================
 
   /**
-   * Build a human-readable description of a proposed action for confirmation UX.
-   */
-  /**
-   * Resolve a destructive request to its canonical target BEFORE it is offered
-   * for confirmation, and store that exact target. The confirmation line is
-   * built from the snapshot, so it names the row that will actually be removed,
-   * and a "yes" executes that id — never a re-resolved one.
-   *
-   * A target that cannot be resolved produces a refusal, not a proposal: a
-   * confirmation that cannot name the exact row must never be offered.
-   * `folder_delete` has no canonical row and keeps the legacy proposal path.
-   */
-  private async proposeDestructiveDelete(
-    convId: string,
-    toolCall: { name?: string; args: Record<string, any> },
-    context: ExecutionContext
-  ): Promise<string> {
-    const toolName = toolCall.name ?? '';
-    const actionKey = toolName.toUpperCase().replace(/-/g, '_');
-    const resolved = await resolveDeleteTargetForConfirmation(
-      toolName,
-      toolCall.args,
-      context
-    );
-
-    if (!resolved.ok) {
-      if (!resolved.unknownTool) {
-        // The target is unresolved (fabricated id, unknown or ambiguous name):
-        // say so now rather than storing a confirmation that cannot bind a row.
-        return resolved.message;
-      }
-      const description = this.buildProposalDescription(actionKey, toolCall.args);
-      this.pendingProposal.set(convId, {
-        action: actionKey,
-        parameters: toolCall.args,
-        proposedAt: Date.now(),
-        description,
-      });
-      return `Just to confirm — should I ${description.toLowerCase()}? Say yes to proceed.`;
-    }
-
-    const target: ConfirmationTarget = {
-      tool: resolved.target.tool,
-      id: resolved.target.id,
-      projectId: resolved.target.projectId,
-      label: resolved.target.label,
-      resolvedAt: Date.now(),
-    };
-    const description = `delete ${target.label}`;
-    this.pendingProposal.set(convId, {
-      action: actionKey,
-      parameters: toolCall.args,
-      proposedAt: Date.now(),
-      description,
-      resolvedTarget: target,
-    });
-    return `Just to confirm — should I delete "${target.label}"? Say yes to proceed.`;
-  }
-
-  private buildProposalDescription(action: string, parameters: any): string {
-    const p = parameters ?? {};
-    // The target the user/agent named, across every register's field naming. A
-    // destructive confirmation must say WHAT is being deleted — "should I delete
-    // rfi?" names nothing, and the user cannot tell which row is at stake.
-    const named =
-      p.targetName || p.title || p.subject || p.rfiNo || p.rfiNumber ||
-      p.coNumber || p.coNo || p.refNo || p.submittalNumber || p.packageNo ||
-      p.name || p.id || 'item';
-    // The project, when the call names one — so a delete confirmation is never
-    // ambiguous about WHICH project's row it will remove.
-    const project = p._projectName || p.projectName || '';
-    const projectSuffix = project ? ` from project "${project}"` : '';
-    switch (action) {
-      case 'CREATE_TASK':
-        return `create task "${parameters.title || 'Untitled'}"${parameters.dueDate ? ` due ${parameters.dueDate}` : ''}`;
-      case 'CREATE_PROJECT':
-        return `create project "${parameters.name || 'Untitled'}"`;
-      case 'CREATE_EVENT':
-        return `schedule "${parameters.title || 'Untitled'}"${parameters.startDate ? ` on ${parameters.startDate}` : ''}`;
-      case 'CREATE_NOTE':
-        return `create note "${parameters.title || 'Untitled'}"`;
-      case 'UPDATE_TASK':
-        return `update task "${parameters.targetName || parameters.taskId || 'recent task'}"`;
-      case 'UPDATE_PROJECT':
-        return `update project "${parameters.name || parameters.projectId || 'current project'}"`;
-      case 'UPDATE_EVENT':
-        return `update event "${parameters.title || parameters.eventId || 'recent event'}"`;
-      // Every destructive action names its target. The pending proposal stores
-      // the exact arguments it will execute; "yes" re-runs THOSE, never a new
-      // model target selection, and the executor re-resolves and verifies the
-      // row at execution time — so the confirmation cannot be redirected.
-      case 'DELETE_TASK':
-      case 'DELETE_NOTE':
-      case 'DELETE_EVENT':
-      case 'DELETE_PROJECT':
-      case 'DELETE_RFI':
-      case 'DELETE_RISK':
-      case 'DELETE_SUBMITTAL':
-      case 'DELETE_CHANGE_ORDER':
-      case 'DELETE_DELIVERABLE':
-      case 'DELETE_FINANCE_ROW':
-      case 'DELETE_TIME_ENTRY':
-      case 'DELETE_NOTEBOOK':
-      case 'DELETE_COST_ESTIMATE': {
-        const entity = action.replace(/^DELETE_/, '').toLowerCase().replace(/_/g, ' ');
-        return `delete ${entity} "${named}"${projectSuffix}`;
-      }
-      case 'ANALYZE_AND_CREATE_TASKS':
-        return `analyze project and create up to ${parameters.maxTasks || 5} suggested tasks`;
-      default:
-        return action.toLowerCase().replace(/_/g, ' ');
-    }
-  }
-
-  /**
-   * Extract the clean user question from an enhanced prompt.
-   * Strips document context, RAG results, and help content preambles.
-   * CRITICAL: This prevents document blobs from accumulating in history.
-   *
-   * 3.79.4 — the app's OWN instruction text is stripped last (the visual-evidence
-   * discipline block, and whatever a later layer appended after it on the same
-   * message). On the real Icelandic survey request that block's wording matched
-   * the EDIT vocabularies, so the router read a create request as an edit and the
-   * write envelope refused the model's correct `create_artifact`. The request is
-   * what the USER wrote — the same rule the 3.78.1 fix applies to source blocks.
+   * Strip UI preambles / visual-evidence instructions from the message, so the
+   * classifier and the write envelope judge the USER's own words.
    */
   private extractCleanMessage(message: string): string {
     return stripVisualEvidenceDiscipline(this.extractRawCleanMessage(message));
@@ -6486,6 +6340,8 @@ User's original request: "${message}"`;
       'create_interface',
       'update_interface',
       'list_coordination',
+      'list_coordination_readiness',
+      'upsert_coordination_readiness',
       'list_contacts',
       'list_photos',
       'list_finance_rows',
@@ -6548,6 +6404,7 @@ User's original request: "${message}"`;
       'list_meeting_minutes',
       'read_meeting_minutes',
       'create_meeting_minutes',
+      'update_meeting_minutes',
       'attach_meeting_minutes',
       'update_contact',
       'create_contact',
@@ -6941,6 +6798,30 @@ export function latestArtifactEditPreview(
     if (preview && typeof preview === 'object') return preview;
     // An applied edit of the same turn supersedes any earlier proposal.
     if (!call.resultMetadata?.notApplied) return undefined;
+  }
+  return undefined;
+}
+
+/**
+ * The human-approval request this turn RAISED, if any (3.79.30 Phase 0).
+ *
+ * A high-impact call is not executed: the executor returns `requiresApproval`
+ * with an approval id and emits the durable request. Without carrying that id
+ * onto the response metadata the chat never renders the `ApprovalCard`, and the
+ * user is told "approval is required" with nothing to click — the same delivery
+ * gap `latestArtifactEditPreview` exists to close.
+ *
+ * The LAST one wins: a turn that raises two cards shows the newest, and both
+ * remain in the durable queue/dashboard.
+ */
+export function latestApprovalRequest(
+  calls: Array<{ name: string; args?: any; resultMetadata?: any }>
+): { approvalId: string; request?: Record<string, any> } | undefined {
+  for (let i = calls.length - 1; i >= 0; i--) {
+    const meta = calls[i]?.resultMetadata;
+    if (meta?.requiresApproval && typeof meta.approvalId === 'string') {
+      return { approvalId: meta.approvalId };
+    }
   }
   return undefined;
 }

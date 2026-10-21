@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Reporting Layer — Surfaces autonomous agent results via eventBus + SQLite
  *
  * Every autonomous action is:
@@ -289,6 +289,10 @@ const ROUTINE_ACTION_VERBS: Record<string, string> = {
   create_contact: 'Added a contact',
   update_contact: 'Updated a contact',
   create_meeting_minutes: 'Recorded meeting minutes',
+  update_meeting_minutes: 'Corrected the meeting minutes',
+  // 3.79.30 — a readiness self-report is a real project record; without an
+  // entry here it narrates as "Ran upsert coordination readiness".
+  upsert_coordination_readiness: 'Recorded discipline readiness',
   schedule_reminder: 'Scheduled a follow-up',
   // Approval-gated, high-impact, and previously narrated as
   // "Ran scaffold project comprehensive".

@@ -283,5 +283,9 @@
   "telegramRejectedDetail": "Aðgerð Atlas hafnað: {{tool}}",
   "registerSummaryAriaLabel": "Samantekt skráa",
   "pmStatusBriefingAriaLabel": "Stöðuyfirlit verkefnisstjóra",
-  "approvalFailedTitle": "Ekki tókst að keyra aðgerðina"
+  "approvalFailedTitle": "Ekki tókst að keyra aðgerðina",
+  "approvalRejectedTitle": "Hafnað",
+  "approvalRejectedBody": "Engu var breytt.",
+  "approvalTargetLabel": "Viðfang",
+  "approvalConsequenceLabel": "Hvað gerist"
 }

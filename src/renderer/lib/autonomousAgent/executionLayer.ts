@@ -9,6 +9,11 @@
 
 import { toolExecutor, isWriteOperationName } from '../toolExecutor';
 import { createSystemAuthority } from '../atlasRuntime/mutationAuthority';
+import {
+  approvalFingerprint,
+  createHumanApprovalGrant,
+  requiresHumanApproval,
+} from '../humanApproval';
 import { eventBus } from '../eventBus';
 import type { AgentPlan, AgentApprovalRequest, StepResultData } from './types';
 import { APPROVAL_REQUIRED_TOOLS, STORAGE_KEYS } from './types';
@@ -187,28 +192,102 @@ export async function executePlan(
 
 /**
  * Execute a previously-approved plan (bypasses approval gate, not rate limit).
+ *
+ * `approval` is present when the request came from the human-approval queue
+ * (`ApprovalCard`). For a GATED tool it is mandatory and enforced here:
+ *   - the plan must be exactly the tool and arguments the card showed;
+ *   - the id must not already have been executed;
+ *   - the call receives a one-shot `HumanApprovalGrant` bound to those args,
+ *     which the executor consumes atomically before any handler runs.
+ * A mismatch, changed arguments or a replayed approval returns a refusal and
+ * changes nothing.
  */
+export interface ApprovedActionBinding {
+  approvalId: string;
+  toolName: string;
+  args: Record<string, unknown>;
+}
+
+/**
+ * Approval ids whose execution is in flight or has completed in this process.
+ * A double click, two chat surfaces, or the same card action racing itself must
+ * not execute one human approval twice. Released only when the execution did
+ * NOT apply, so a genuine retry after a failure stays possible.
+ */
+const claimedApprovals = new Set<string>();
+
 export async function executeApprovedAction(
   plan: AgentPlan,
-  projectId: string
+  projectId: string,
+  approval?: ApprovedActionBinding
 ): Promise<StepResultData> {
   if (plan.steps.length === 0) {
     return { success: false, content: 'No steps to execute' };
   }
 
-  // Still check daily limit — approval doesn't bypass per-day cap
+  const step = plan.steps[0];
+  const gated = requiresHumanApproval(step.toolName, step.args);
+  if (gated) {
+    if (!approval || !approval.approvalId) {
+      return {
+        success: false,
+        content:
+          `"${step.toolName}" needs a human approval, and no approval was presented. Nothing was changed.`,
+        metadata: { notApplied: true },
+      };
+    }
+    if (approval.toolName !== step.toolName) {
+      return {
+        success: false,
+        content:
+          'The approval was for a different action than the one being executed. Nothing was changed.',
+        metadata: { notApplied: true },
+      };
+    }
+    if (
+      approvalFingerprint(step.toolName, step.args) !==
+      approvalFingerprint(approval.toolName, approval.args)
+    ) {
+      return {
+        success: false,
+        content:
+          'The arguments changed after the approval was given, so it no longer covers this action. ' +
+          'Ask again so the new action can be approved. Nothing was changed.',
+        metadata: { notApplied: true },
+      };
+    }
+    if (claimedApprovals.has(approval.approvalId)) {
+      return {
+        success: false,
+        content: 'That approval has already been executed. Nothing was changed.',
+        metadata: { notApplied: true },
+      };
+    }
+    claimedApprovals.add(approval.approvalId);
+  }
+
   const dailyCount = getDailyActionCount();
   const maxPerDay = getMaxPerDay();
   if (dailyCount >= maxPerDay) {
+    if (gated && approval) claimedApprovals.delete(approval.approvalId);
     return { success: false, content: `Daily action limit reached (${maxPerDay})` };
   }
 
-  return _executeStep(plan, projectId);
+  const result = await _executeStep(plan, projectId, approval);
+  // A gated execution that did not apply must not burn the one human approval:
+  // the user is entitled to a retry after a transient failure. An applied one
+  // stays claimed, so it can never run twice.
+  if (gated && approval && !result.success) claimedApprovals.delete(approval.approvalId);
+  return result;
 }
 
 // ── Internal executor ────────────────────────────────────────────────────────────
 
-async function _executeStep(plan: AgentPlan, projectId: string): Promise<StepResultData> {
+async function _executeStep(
+  plan: AgentPlan,
+  projectId: string,
+  approval?: ApprovedActionBinding
+): Promise<StepResultData> {
   const step = plan.steps[0];
   step.status = 'running';
   lastExecutionTime = Date.now();
@@ -239,11 +318,28 @@ async function _executeStep(plan: AgentPlan, projectId: string): Promise<StepRes
         // project it manages and to THIS step's tool only. It is not a blanket
         // write permission: the central gate refuses any tool outside that
         // scope, and the lifecycle/approval/rate-limit gates still apply.
+        // 3.79.30 (Phase 0) — a human-approved execution is authorised as
+        // `approved-proposal` (the origin that already means "a person approved
+        // this exact action") and is bound to the approved arguments, so it can
+        // never be re-aimed. It carries the one-shot HumanApprovalGrant the
+        // executor's high-impact gate consumes; without a matching grant the
+        // gated call refuses and nothing runs. A non-gated approval (the loop's
+        // create_* cards) keeps the autonomous subsystem authority unchanged.
         mutationAuthority: createSystemAuthority({
-          subsystem: 'autonomous',
+          subsystem: approval ? 'approved-proposal' : 'autonomous',
           projectId,
           tools: [step.toolName],
+          ...(approval ? { oneShot: true, boundArgs: step.args } : {}),
         }),
+        ...(approval
+          ? {
+              humanApproval: createHumanApprovalGrant({
+                approvalId: approval.approvalId,
+                toolName: step.toolName,
+                args: step.args,
+              }),
+            }
+          : {}),
       }
     );
 

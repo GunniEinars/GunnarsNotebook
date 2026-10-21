@@ -23,6 +23,8 @@ import { executeApprovedAction } from '../../lib/autonomousAgent/executionLayer'
 import { reportResult } from '../../lib/autonomousAgent/reportingLayer';
 import { recordFeedback } from '../../lib/autonomousAgent/agentFeedbackService';
 import { appError } from '../../store/useLogStore';
+import { describeApproval, requiresHumanApproval } from '../../lib/humanApproval';
+import { wasApplied } from '../../lib/toolOutcome';
 import { toast } from '../ui/toast';
 import type { AgentApprovalRequest } from '../../lib/autonomousAgent/types';
 
@@ -33,6 +35,20 @@ export function ApprovalCard({ request }: { request: AgentApprovalRequest }) {
   const [approving, setApproving] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editedArgs, setEditedArgs] = useState<Record<string, unknown> | null>(null);
+
+  // 3.79.30 (Phase 0) — a high-impact operation is shown with its RESOLVED
+  // target and consequence, and is NOT editable: approving a delete and then
+  // changing which row it names is exactly the re-aim this card exists to stop.
+  // A different target needs a fresh request.
+  const gated = requiresHumanApproval(request.toolName, request.args);
+  // The app resolved the target BEFORE the user was asked (the executor's
+  // `describeApproval` had the row); the card must show THAT, not re-derive a
+  // name from arguments that may carry only an id. `plan.targetLabel` is the
+  // persisted copy, so this survives a restart.
+  const description = describeApproval(request.toolName, request.args);
+  const targetLabel =
+    String((request.plan as any)?.targetLabel || '').trim() || description.target;
+  const editable = !gated;
 
   const currentArgs =
     editedArgs ?? ((request.plan?.steps?.[0]?.args ?? request.args ?? {}) as Record<string, unknown>);
@@ -52,17 +68,35 @@ export function ApprovalCard({ request }: { request: AgentApprovalRequest }) {
   const handleApprove = useCallback(async () => {
     setApproving(true);
     try {
-      const planToExecute = editedArgs
-        ? {
-            ...request.plan,
-            steps: request.plan.steps.map((s, i) => (i === 0 ? { ...s, args: { ...s.args, ...editedArgs } } : s)),
-          }
-        : request.plan;
+      const planToExecute =
+        editable && editedArgs
+          ? {
+              ...request.plan,
+              steps: request.plan.steps.map((s, i) => (i === 0 ? { ...s, args: { ...s.args, ...editedArgs } } : s)),
+            }
+          : request.plan;
 
-      const result = await executeApprovedAction(planToExecute, request.projectId);
+      // The approval travels with the exact action it was shown for. The
+      // execution path compares it to the plan and refuses a changed-argument
+      // or replayed approval.
+      const result = await executeApprovedAction(planToExecute, request.projectId, {
+        approvalId: request.id,
+        toolName: request.toolName,
+        args: (request.args ?? {}) as Record<string, unknown>,
+      });
       reportResult(planToExecute, result, request.projectId, request.projectName ?? request.projectId);
-      removeApprovalRequest(request.id);
-      setEditing(false);
+      const applied = wasApplied(result.content, result.metadata);
+      if (applied) {
+        removeApprovalRequest(request.id);
+        setEditing(false);
+      } else {
+        // The operation refused or failed: keep the card so it can be retried,
+        // and say why. A failure is never removed as if it had succeeded.
+        toast.error(
+          t('dashboard:approvalFailedTitle'),
+          String(result.content ?? '').slice(0, 300) || t('dashboard:approvalFailedTitle')
+        );
+      }
       recordFeedback(
         request.toolName,
         JSON.stringify(request.args || {}).slice(0, 200),
@@ -89,10 +123,12 @@ export function ApprovalCard({ request }: { request: AgentApprovalRequest }) {
     } finally {
       setApproving(false);
     }
-  }, [editedArgs, request, removeApprovalRequest]);
+  }, [editable, editedArgs, request, removeApprovalRequest, t]);
 
   const handleReject = useCallback(() => {
     removeApprovalRequest(request.id);
+    // Explicit, so a rejection can never be mistaken for a silent failure.
+    toast.info(t('dashboard:approvalRejectedTitle'), t('dashboard:approvalRejectedBody'));
     recordFeedback(
       request.toolName,
       JSON.stringify(request.args || {}).slice(0, 200),
@@ -100,7 +136,7 @@ export function ApprovalCard({ request }: { request: AgentApprovalRequest }) {
       '',
       request.projectId
     ).catch(() => {});
-  }, [request, removeApprovalRequest]);
+  }, [request, removeApprovalRequest, t]);
 
   return (
     <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5 text-xs">
@@ -108,13 +144,25 @@ export function ApprovalCard({ request }: { request: AgentApprovalRequest }) {
         <div className="flex-1 min-w-0">
           <p className="font-semibold text-amber-300 truncate">{request.toolName.replace(/_/g, ' ')}</p>
           <p className="text-muted-foreground mt-0.5 line-clamp-2">{request.reasoning}</p>
+          {gated && (
+            <div className="mt-1.5 space-y-0.5" data-testid="approval-target">
+              <p className="text-[11px] text-amber-200/90">
+                <span className="font-medium">{t('dashboard:approvalTargetLabel')}:</span> {targetLabel}
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                <span className="font-medium">{t('dashboard:approvalConsequenceLabel')}:</span>{' '}
+                {description.consequences}
+              </p>
+            </div>
+          )}
         </div>
         <div className="flex gap-1 shrink-0">
           <Button
             variant="ghost"
             size="sm"
             onClick={() => (editing ? setEditing(false) : handleStartEdit())}
-            disabled={approving}
+            disabled={approving || !editable}
+            data-testid="approval-edit"
             className={cn(
               'h-6 w-6 p-0',
               editing
@@ -130,6 +178,7 @@ export function ApprovalCard({ request }: { request: AgentApprovalRequest }) {
             size="sm"
             onClick={handleApprove}
             disabled={approving}
+            data-testid="approval-approve"
             className="h-6 w-6 p-0 text-emerald-400 hover:text-emerald-300 hover:bg-emerald-400/10"
             title={editedArgs ? t('dashboard:approveWithEditsTooltip') : t('dashboard:approveTooltip')}
           >
@@ -140,6 +189,7 @@ export function ApprovalCard({ request }: { request: AgentApprovalRequest }) {
             size="sm"
             onClick={handleReject}
             disabled={approving}
+            data-testid="approval-reject"
             className="h-6 w-6 p-0 text-rose-400 hover:text-rose-300 hover:bg-rose-400/10"
             title={t('dashboard:rejectTooltip')}
           >
@@ -148,7 +198,7 @@ export function ApprovalCard({ request }: { request: AgentApprovalRequest }) {
         </div>
       </div>
 
-      {editing && (
+      {editing && editable && (
         <div className="mt-2.5 pt-2.5 border-t border-amber-500/20 space-y-2">
           <p className="text-[10px] text-amber-400/60 uppercase tracking-widest">Edit before approving</p>
           {Object.entries(currentArgs).map(([key, value]) => {

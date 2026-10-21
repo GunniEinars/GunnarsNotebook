@@ -146,21 +146,34 @@ export const useAutonomousAgentStore = create<AutonomousAgentState>((set, get) =
 
   // Fix C: persist approval to SQLite on add
   addApprovalRequest: (request) => {
+    // Idempotent by id: the tool executor re-emits a request it already raised
+    // within its de-duplication window (one card per identical burst), and a
+    // restored row must never be duplicated by a second boot read.
     set((state) => ({
-      pendingApprovals: [...state.pendingApprovals, request],
+      pendingApprovals: state.pendingApprovals.some((r) => r.id === request.id)
+        ? state.pendingApprovals.map((r) => (r.id === request.id ? request : r))
+        : [...state.pendingApprovals, request],
     }));
+    // The Rust command takes ONE named argument (`approval: AgentApprovalInput`),
+    // so the payload must be nested. It used to be sent flat, which Tauri
+    // rejected on every call — silently, because the rejection was swallowed.
+    // Nothing was ever persisted, so a pending approval vanished on restart.
     void tauriAdapter.invoke('agent_approval_save', {
-      id: request.id,
-      goalId: request.goalId,
-      projectId: request.projectId,
-      projectName: request.projectName ?? '',
-      toolName: request.toolName,
-      args: request.args,
-      reasoning: request.reasoning,
-      requestedAt: request.requestedAt,
-      plan: request.plan,
-    }).catch(() => {
-      // Non-critical — approval is still shown in-memory
+      approval: {
+        id: request.id,
+        goalId: request.goalId,
+        projectId: request.projectId,
+        projectName: request.projectName ?? '',
+        toolName: request.toolName,
+        args: request.args,
+        reasoning: request.reasoning,
+        requestedAt: request.requestedAt,
+        plan: request.plan,
+      },
+    }).catch((e) => {
+      // Still shown in-memory, but a failure here is why a restart would lose
+      // the decision — say so rather than leaving it invisible.
+      console.warn('[AutonomousAgentStore] Failed to persist approval request:', e);
     });
   },
 

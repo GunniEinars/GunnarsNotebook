@@ -331,7 +331,137 @@ export function resolveChatMutationAuthority(
     grants.push(...meetingMinutesGrants(input.userMessage ?? ''));
   }
 
+  // 3.79.30 (Phase 1) — EDITING an existing minutes record, and RECORDING a
+  // coordination readiness self-report. Both are content writes the app cannot
+  // derive field-by-field from the sentence (unlike "lokaðu RFI-004"), so the
+  // deterministic part is what the app CAN settle: the user explicitly asked to
+  // change exactly one identified object. The grant is bound to that object, to
+  // the single-cardinality rule, and to the tool's own field set; every write
+  // still passes lifecycle, the envelope, stale-revision revalidation and
+  // read-back.
+  if (!grants.some((g) => g.family === 'meeting_minute' && g.operation === 'update')) {
+    grants.push(...meetingMinutesEditGrants(input));
+  }
+  if (!grants.some((g) => g.family === 'upsert_coordination_readiness')) {
+    grants.push(...coordinationReadinessGrants(input));
+  }
+
   return grants;
+}
+
+// ── Meeting-minutes EDIT authority (3.79.30) ─────────────────────────────────
+
+/** A corrective/edit verb a minutes request uses. */
+const MINUTES_EDIT_VERB =
+  /(?<!\p{L})(?:leiðrétt|breytt|uppfær|laga|fær)\p{L}*(?!\p{L})|\b(?:correct|fix|amend|edit|update|change)\b/iu;
+
+/**
+ * The fields `update_meeting_minutes` writes. The grant restricts the call to
+ * exactly these, so an authorised minutes edit cannot smuggle a sibling field
+ * (a project move, a status, anything) through the same grant.
+ */
+const MINUTES_EDIT_FIELDS: readonly string[] = Object.freeze([
+  'title', 'summary', 'meetingTitle', 'meetingNo', 'date', 'location', 'timeStart',
+  'timeEnd', 'copiesTo', 'nextMeeting', 'minutedBy', 'meetingEnded', 'projectNo',
+  'projectName', 'package', 'nr', 'items', 'addItems', 'baseUpdatedAt',
+  'confirmSubstantial',
+  // lookup aliases the handler reads but never writes
+  'meetingDate',
+]);
+
+/**
+ * Is this message a request to CORRECT an existing minutes record?
+ *
+ * A question is not an instruction, and a no-write request is a prohibition —
+ * both earn nothing. The create/attach detector is deliberately not reused: it
+ * matches only verbs that bring minutes INTO existence.
+ */
+export function isMeetingMinutesEditRequest(message: string): boolean {
+  const text = String(message ?? '').trim();
+  if (!text) return false;
+  if (text.endsWith('?')) return false;
+  if (isNoWriteRequest(text)) return false;
+  if (!MINUTES_NOUN.test(text)) return false;
+  return MINUTES_EDIT_VERB.test(text);
+}
+
+function meetingMinutesEditGrants(input: ChatAuthorityResolutionInput): ResolvedWriteGrant[] {
+  if (!isMeetingMinutesEditRequest(input.userMessage ?? '')) return [];
+  // Exactly ONE minutes record, resolved by the app BEFORE inference.
+  const matches = (input.entityResolution ?? []).filter((e) => e.register === 'meeting');
+  if (matches.length !== 1) return [];
+  const entity = matches[0];
+  const binding = input.establishedProjectContext?.projectId;
+  if (binding && entity.projectId && entity.projectId !== binding) return [];
+  const text = String(input.userMessage ?? '').trim();
+  return [
+    {
+      operation: 'update',
+      family: 'meeting_minute',
+      register: 'meeting',
+      exactTargetId: entity.id,
+      // The app resolved the row by its TITLE, and the call may address it the
+      // same way (`targetName`) rather than by id. Bind that name too, so a
+      // name-addressed call is the authorised change — while any OTHER name or
+      // id still fails `grantMatches`.
+      targetName: entity.label,
+      cardinality: 'single',
+      allowedFields: MINUTES_EDIT_FIELDS,
+      clauseProvenance: { clause: text, instruction: text, start: 0, end: text.length },
+    },
+  ];
+}
+
+// ── Coordination readiness authority (3.79.30) ───────────────────────────────
+
+/** A noun that names the readiness self-report itself. */
+const READINESS_NOUN =
+  /readiness|(?<!\p{L})viðbúnað\p{L}*|(?<!\p{L})samræmingarstað\p{L}*|(?<!\p{L})áætlunarstað\p{L}*/iu;
+/** A verb that records or changes one. */
+const READINESS_WRITE_VERB =
+  /(?<!\p{L})(?:skrá|fær|uppfær|set|breyt|lækk|hækk|leiðrétt|merkt)\p{L}*(?!\p{L})|\b(?:record|log|update|set|change|correct|mark)\b/iu;
+
+/** The fields `upsert_coordination_readiness` writes. */
+const READINESS_FIELDS: readonly string[] = Object.freeze([
+  'disciplineLabel',
+  'milestoneId',
+  'percent',
+  'status',
+  'blockers',
+  'recordedDate',
+  'baseUpdatedAt',
+]);
+
+/**
+ * Is this message a request to record a readiness self-report? Requires a
+ * TRUSTED project: readiness is per-project data, and without a binding the
+ * handler's own resolution could fall back to whatever page is open.
+ */
+export function isCoordinationReadinessRequest(message: string): boolean {
+  const text = String(message ?? '').trim();
+  if (!text) return false;
+  if (text.endsWith('?')) return false;
+  if (isNoWriteRequest(text)) return false;
+  return READINESS_NOUN.test(text) && READINESS_WRITE_VERB.test(text);
+}
+
+function coordinationReadinessGrants(input: ChatAuthorityResolutionInput): ResolvedWriteGrant[] {
+  const binding = input.establishedProjectContext?.projectId;
+  if (!binding) return [];
+  if (!isCoordinationReadinessRequest(input.userMessage ?? '')) return [];
+  const text = String(input.userMessage ?? '').trim();
+  return [
+    {
+      operation: 'update',
+      // The exact tool name: `upsert_coordination_readiness` derives no register
+      // family, and an exact-name grant can be matched by nothing else.
+      family: 'upsert_coordination_readiness',
+      register: 'coordination',
+      cardinality: 'single',
+      allowedFields: READINESS_FIELDS,
+      clauseProvenance: { clause: text, instruction: text, start: 0, end: text.length },
+    },
+  ];
 }
 
 /** An attach verb — files a document against a meeting ("hengdu", "attach"). */

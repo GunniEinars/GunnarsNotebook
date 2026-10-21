@@ -1,4 +1,4 @@
-﻿/**
+/**
  * AutonomousAgentPanel — Dashboard widget for the Atlas autonomous agent
  *
  * Features:
@@ -48,6 +48,8 @@ import { ApprovalCard } from '../ai/ApprovalCard';
 import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { executeApprovedAction } from '../../lib/autonomousAgent/executionLayer';
 import { reportResult } from '../../lib/autonomousAgent/reportingLayer';
+import { wasApplied } from '../../lib/toolOutcome';
+import { appError } from '../../store/useLogStore';
 import { useToast } from '../ui/toast';
 import { getLastExecutionTime, getEffectiveRateLimits } from '../../lib/autonomousAgent/executionLayer';
 import { tauriAdapter } from '../../lib/tauriAdapter';
@@ -189,12 +191,24 @@ export function AutonomousAgentPanel() {
 
           if (approved) {
             try {
-              const result = await executeApprovedAction(req.plan, req.projectId);
+              // The approval is presented with the request's OWN tool and args,
+              // so a high-impact operation approved here is bound to exactly the
+              // action that was shown (3.79.30).
+              const result = await executeApprovedAction(req.plan, req.projectId, {
+                approvalId: req.id,
+                toolName: req.toolName,
+                args: req.args ?? {},
+              });
               reportResult(req.plan, result, req.projectId, req.projectName ?? req.projectId);
-              store.removeApprovalRequest(req.id);
-              toast.success(t('dashboard:telegramApprovedTitle'), t('dashboard:telegramApprovedDetail', { tool: req.toolName.replace(/_/g, ' ') }));
+              if (wasApplied(result.content, result.metadata)) {
+                store.removeApprovalRequest(req.id);
+                toast.success(t('dashboard:telegramApprovedTitle'), t('dashboard:telegramApprovedDetail', { tool: req.toolName.replace(/_/g, ' ') }));
+              } else {
+                // A refused/failed execution is never removed as if it succeeded.
+                toast.error(t('dashboard:approvalFailedTitle'), String(result.content ?? '').slice(0, 300));
+              }
             } catch (err) {
-              console.error('[TelegramApproval] Execution failed', err);
+              appError('[TelegramApproval]', 'Approval execution failed', { error: String(err) });
             }
           } else {
             store.removeApprovalRequest(req.id);

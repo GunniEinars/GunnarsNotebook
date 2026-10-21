@@ -1,6 +1,6 @@
 [package]
 name = "gunnars-notebook"
-version = "3.79.29"
+version = "3.79.30"
 edition = "2021"
 
 [build-dependencies]

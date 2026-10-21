@@ -125,6 +125,19 @@ export const REFERENCE_SOURCES: ReferenceSource[] = [
     refOf: (r) => String(r.submittalNumber ?? ''),
     labelOf: (r) => String(r.title ?? ''),
   },
+  // 3.79.30 — meeting minutes. Nobody types a minutes reference number, so this
+  // is title-only: the exact title the user typed IS the identifier, and the
+  // register is scanned only on a WRITE turn that names the meeting register.
+  // Without this entry a minutes EDIT could never bind a target before
+  // inference, so `update_meeting_minutes` was authorised by nobody and the
+  // model was thrown back to list-then-guess.
+  {
+    register: 'meeting',
+    channel: 'meetingMinutes:list',
+    prefixes: [],
+    refOf: (r) => String(r.meetingNo ?? ''),
+    labelOf: (r) => String(r.title || r.meetingTitle || ''),
+  },
 ];
 
 /**
@@ -198,6 +211,34 @@ export function normalizeRef(raw: string): string {
  * references that actually appeared. A preflight that lists nine registers on
  * every turn would cost more than the chain it saves.
  */
+/**
+ * Title-only sources used ONLY on a DELETE turn (3.79.30).
+ *
+ * Tasks and notes are excluded from `REFERENCE_SOURCES` on purpose: on an
+ * UPDATE their short, near-duplicate titles belong to `resolveWriteTarget`'s
+ * tiered matching, which runs in the handler with its own ambiguity refusal. A
+ * DELETE is different — the authority boundary must bind the exact row before
+ * the model runs, and without this the human-approval card could never be
+ * raised for "delete the task …". Resolved only when the turn's write kind is
+ * `delete`, so an update turn's authority is unchanged; an ambiguous title is
+ * still dropped (no grant), and the delete handler re-resolves and refuses.
+ */
+const TITLE_ONLY_DELETE_SOURCES: ReferenceSource[] = [
+  {
+    register: 'task',
+    channel: 'task:list',
+    prefixes: [],
+    refOf: () => '',
+    labelOf: (r) => String(r.title ?? ''),
+  },
+  {
+    register: 'note',
+    channel: 'note:list',
+    prefixes: [],
+    refOf: () => '',
+    labelOf: (r) => String(r.title ?? ''),
+  },
+];
 export async function preflightEntities(
   message: string,
   intent: TurnIntent,
@@ -234,9 +275,11 @@ export async function preflightEntities(
   // And only on a WRITE turn: that is where a missing id costs a whole re-plan
   // cycle (or an invented one), whereas a read turn can call `list_*` freely.
   const haystack = normalizeText(message);
+  const deleteSources = intent.verb === 'write' && intent.writeKind === 'delete' ? TITLE_ONLY_DELETE_SOURCES : [];
+  const allSources = [...REFERENCE_SOURCES, ...deleteSources];
   const titleRegisters =
     intent.verb === 'write'
-      ? [...intent.registers].filter((r) => REFERENCE_SOURCES.some((s) => s.register === r))
+      ? [...intent.registers].filter((r) => allSources.some((s) => s.register === r))
       : [];
 
   const registers = [...new Set<RegisterId>([...wanted.keys(), ...titleRegisters])].slice(
@@ -248,7 +291,7 @@ export async function preflightEntities(
   const resolved: ResolvedEntity[] = [];
 
   for (const register of registers) {
-    const src = REFERENCE_SOURCES.find((s) => s.register === register);
+    const src = allSources.find((s) => s.register === register);
     if (!src) continue;
     let rows: any[] = [];
     try {

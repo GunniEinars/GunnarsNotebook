@@ -139,6 +139,19 @@ export const WRITE_FORM_LEMMAS: readonly WriteFormLemma[] = [
     writeOperations: ['update'],
   },
   {
+    // "Leiðréttu fundargerðina …" — correcting a record is an edit, and without
+    // this lemma the imperative was invisible to the classifier, so a minutes
+    // correction read as no-write and never reached a tool. Accepted forms are
+    // the ones a PM types; the stem is evidence only (never acceptance).
+    lemma: 'leiðrétta',
+    occurrenceStems: ['leiðrétt'],
+    imperatives: ['leiðrétta', 'leiðréttu', 'leiðréttið'],
+    infinitives: ['leiðrétta'],
+    finiteRequestForms: ['leiðréttir'],
+    supines: ['leiðrétt'],
+    writeOperations: ['update'],
+  },
+  {
     lemma: 'loka',
     occurrenceStems: ['loka'],
     imperatives: ['loka', 'lokaðu', 'lokið'],

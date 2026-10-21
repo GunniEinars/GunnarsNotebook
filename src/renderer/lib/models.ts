@@ -292,8 +292,13 @@ export interface ModePolicy {
  * Raised 22000 -> 22500 for the meeting-minutes attachment pass: the local
  * catalogue gained `attach_meeting_minutes`, so the assembled directive measured
  * 22,062 and the guard named it. Lockstep again — the slack stays exactly 2,000.
+ *
+ * Raised 22500 -> 23000 for 3.79.30 (Atlas Master Phase 0+1): the local
+ * catalogue gained `update_meeting_minutes`, `list_coordination_readiness` and
+ * `upsert_coordination_readiness`, and the assembled directive measured 22,669.
+ * Lockstep again — the slack above the reserve is STILL exactly 2,000.
  */
-export const LOCAL_DIRECTIVE_RESERVE_CHARS = 22500;
+export const LOCAL_DIRECTIVE_RESERVE_CHARS = 23000;
 
 /**
  * Default local conversation budget. Must leave room for the directive above
@@ -304,11 +309,11 @@ export const LOCAL_DIRECTIVE_RESERVE_CHARS = 22500;
  * RAG/summary budget, and letting the catalogue eat it would trade the user's
  * documents for tool signatures.
  */
-export const DEFAULT_LOCAL_CONTEXT_CHARS = 24500;
+export const DEFAULT_LOCAL_CONTEXT_CHARS = 25000;
 
 /** Slider bounds in Settings -> AI. Below MIN the directive cannot fit. */
-export const LOCAL_CONTEXT_CHARS_MIN = 18000;
-export const LOCAL_CONTEXT_CHARS_MAX = 26000;
+export const LOCAL_CONTEXT_CHARS_MIN = 23000;
+export const LOCAL_CONTEXT_CHARS_MAX = 30000;
 
 /**
  * LOCAL MODE POLICY — qwen3.5:4b on CPU

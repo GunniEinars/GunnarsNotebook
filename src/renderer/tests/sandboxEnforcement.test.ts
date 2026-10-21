@@ -202,7 +202,7 @@ describe('isWriteOperationName — the shared predicate both callers now use', (
       'generate_infographic', 'generate_mind_map', 'generate_research_report', 'generate_slide_deck',
       'generate_template', 'get_dashboard_insights', 'get_knowledge_base',
       'get_project_context', 'global_search', 'list_atlas_activity', 'list_change_orders', 'list_communications',
-      'list_contacts', 'list_coordination', 'list_cost_estimates', 'list_deliverables', 'list_emails',
+      'list_contacts', 'list_coordination', 'list_coordination_readiness', 'list_cost_estimates', 'list_deliverables', 'list_emails',
       'list_events', 'list_finance_rows', 'list_knowledge_bases', 'list_links', 'list_meeting_minutes',
       'list_notes', 'list_open_loops', 'list_photos', 'list_procurement', 'list_projects', 'list_reminders',
       'list_rfis', 'list_risks', 'list_submittals', 'list_tasks', 'list_transmittals', 'reconcile_estimate',

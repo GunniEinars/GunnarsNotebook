@@ -388,6 +388,10 @@ export function mutationOperationOf(name: string): MutationOperation {
   if (n.startsWith('schedule_') || n.startsWith('sync_') || n.startsWith('send_') || n.startsWith('link_')) {
     return 'create';
   }
+  // An upsert targets an EXISTING identity (the unique key) and changes it;
+  // classified as an update so a create grant can never authorise it by
+  // accident. The dedicated readiness resolver issues the matching grant.
+  if (n.startsWith('upsert_')) return 'update';
   // Attaching a document to a meeting brings a durable association into
   // existence, exactly like `add_`/`link_` — so a meeting-register `create`
   // grant covers it. Classified as 'update' before this, which no chat grant
@@ -528,6 +532,18 @@ const CHAT_SINGLE_RECORD_TOOLS: ReadonlySet<string> = new Set([
   // a document against ONE resolved meeting and `create_meeting_minutes`
   // creates ONE record — both single-record, both in family `meeting_minute`.
   'create_meeting_minutes', 'attach_meeting_minutes',
+  // 3.79.30 (Phase 1) — meeting-minutes EDIT and coordination readiness.
+  //
+  // `update_meeting_minutes` patches ONE existing record by id (the app
+  // resolves the row before inference; a model-supplied id is never consulted
+  // here) and its handler patches only supplied fields. `upsert_coordination_
+  // readiness` writes ONE discipline's self-report for one gate/day; its
+  // identity is (project, discipline, gate, day) and the handler refuses an
+  // out-of-project gate and a no-op. Both are single-record operations, so a
+  // single-cardinality grant can cover them — but only an exact-tool grant
+  // (`family` = the tool name), because neither derives a register family.
+  'update_meeting_minutes',
+  'upsert_coordination_readiness',
   // Work products. `create_artifact` creates a durable document; `edit_artifact`
   // appends a revision to an EXISTING one and `publish_artifact` renders and
   // files a formal document FROM one. Each is a single-record operation on
@@ -908,6 +924,17 @@ export function mutationAuthorityRefusal(tool: string, reason: string): string {
 }
 
 // ── Testing surface (explicit, narrowly scoped) ──────────────────────────────
+
+/**
+ * The ORIGIN of a trusted authority, or `undefined` when the context carries
+ * none. Read from the private state, never from the exposed object, so a forged
+ * authority reports nothing and a present-but-invalid one cannot claim to be a
+ * trusted origin. Used by the human-approval gate (3.79.30) to decide whether a
+ * model-originated high-impact call needs a person's confirmation.
+ */
+export function mutationAuthorityOrigin(context: { mutationAuthority?: unknown } | undefined): MutationOrigin | undefined {
+  return stateOf(context?.mutationAuthority)?.origin;
+}
 
 /** A read-only snapshot of the PRIVATE state, for the guard tests only. */
 export function __authorityStateOf(authority: unknown): {
