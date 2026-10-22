@@ -3884,9 +3884,9 @@ build history only.
 | Installer | 9,378,236 bytes, SHA-256 `ABD1BCF2DA8B5CD615BB6F6676772A26C8BDDC20912525D88D518ED97C9316CB` |
 | Binary | 27,443,932 bytes, SHA-256 `968AA126F51245D38BE6D24DFE224A9540405CCF679C63B9FB5A47E37B2D64C0` |
 
-**Local commits:** `ebf0c2d` (initial implementation), `9d42768` (heartbeat supervision +
-acceptance harness), and the scoped corrective commit recorded in the Phase B release
-report. A documentation follow-up records these lines.
+**Local commits:** `ebf0c2d` (initial implementation), `9d42768` (heartbeat supervision),
+`796d44e` (corrective approval-state reconciliation, the binary above), and a documentation
+follow-up that records these lines. No push.
 **Not performed:** installation of the candidate, first launch, Git push, release publication
 and any live-database migration. All require separate authorization. The installed release
 remains v3.79.33 corrective.

@@ -33,7 +33,7 @@ alter the installed application).
 | Installer size | **9,378,236 bytes** |
 | Installer SHA-256 | **`ABD1BCF2DA8B5CD615BB6F6676772A26C8BDDC20912525D88D518ED97C9316CB`** |
 | Built (local) | 2026-10-22 21:09 local time |
-| Local commit | scoped corrective commit recorded in §9 (implementation commits `ebf0c2d`, `9d42768`, plus this corrective commit) |
+| Local commit | corrective implementation **`796d44e`** (this document commit follows); earlier Phase B commits `ebf0c2d`, `9d42768` |
 
 No installer was run. No existing installation was modified. No live database was opened or
 migrated by the build or the acceptance harness.
@@ -241,8 +241,9 @@ See `ATLAS_JARVIS_PHASE_B.md` §11. The load-bearing ones:
   harness pointed the app at a local fake OpenAI-compatible endpoint with a synthetic key.
 
 Initial implementation commit: **`ebf0c2d`** — `feat(atlas): JARVIS Phase B multi-worker
-engine and durable supervised workflows`. Final implementation commit (the binary/manifest above):
-**`9d42768`** — `fix(atlas): run JARVIS supervision on the existing minute heartbeat`, which
-starts the existing `eventBus` idempotently and carries the final native acceptance harness.
-The documentation commits that carry these lines are separate. None of these commits was
-pushed, and the repository's post-commit push hook was disabled for every commit command.
+engine and durable supervised workflows`. Heartbeat implementation commit: **`9d42768`** —
+`fix(atlas): run JARVIS supervision on the existing minute heartbeat`. Corrective approval-state
+commit (the source of the binary/manifest above): **`796d44e`** —
+`fix(atlas): reconcile JARVIS approval state with the persisted result`. The documentation
+commit that carries these lines is separate. None of these commits was pushed, and the
+repository's post-commit push hook was disabled for every commit command.
