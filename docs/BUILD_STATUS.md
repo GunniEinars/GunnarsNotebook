@@ -3873,6 +3873,6 @@ run. This section deliberately does not quote a hash from an earlier build.
 | Installer | 9,378,434 bytes, SHA-256 `4CF29BA1BBC75BA1A97CBF2590684508F492644EE767F5F7737DD05AF2A3DF53` |
 | Binary | 27,442,908 bytes, SHA-256 `300A01F3C7C33EDEB14F80AA2BEF9995B15F4D0F8983CDA4720BD7A91EB4F1D5` |
 
-**Not performed by this build:** installation of the candidate, first launch,
-Git commit/push, and any live-database migration. All require separate
-authorization.
+**Local commit:** `ebf0c2d` (implementation). A documentation follow-up commit records this
+line. **Not performed:** installation of the candidate, first launch, Git push, release
+publication and any live-database migration. All require separate authorization.

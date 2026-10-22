@@ -24,7 +24,7 @@ alter the installed application).
 | Installer size | **9,378,434 bytes** |
 | Installer SHA-256 | **`4CF29BA1BBC75BA1A97CBF2590684508F492644EE767F5F7737DD05AF2A3DF53`** |
 | Built (local) | 2026-10-22 18:50 local time |
-| Local commit | recorded in §9 after the working tree is committed |
+| Local commit | `ebf0c2d` (implementation; local only, no push) |
 
 No installer was run. No existing installation was modified. No live database was opened or
 migrated by the build or the acceptance harness.
@@ -186,4 +186,7 @@ See `ATLAS_JARVIS_PHASE_B.md` §11. The load-bearing ones:
 - **Credentials:** no key was read, exported, copied or logged by this work. The native
   harness pointed the app at a local fake OpenAI-compatible endpoint with a synthetic key.
 
-Local commit hash: _filled by the local commit in the working tree; no push_.
+Local implementation commit: **`ebf0c2d`** — `feat(atlas): JARVIS Phase B multi-worker
+engine and durable supervised workflows`. The documentation follow-up containing this line is a
+separate local commit; neither commit was pushed, and the repository's post-commit push hook was
+disabled for both commands.
