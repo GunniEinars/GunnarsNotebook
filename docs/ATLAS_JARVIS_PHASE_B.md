@@ -22,7 +22,7 @@ Phase B adds one internal workflow layer over the runtime that already exists:
 | Human approval | `humanApproval.ts`, `ApprovalCard.tsx`, `InlineApproval.tsx` | `publish_artifact` still waits for the same card |
 | Project lifecycle | `projectAuthority.ts`, `projectLifecycle.ts` | Re-checked at action time; frozen/closed projects refuse |
 | Persistence | `durableState.ts` → `app_state` | One bounded document for runs, checkpoints, recovery |
-| Heartbeat | `eventBus` `timer:minute` | Supervision only; no second scheduler |
+| Heartbeat | `eventBus` `timer:minute` | Supervision only; no second scheduler. JARVIS boot wiring starts the existing bus idempotently (no other module starts it, and it has no other timer listeners), so the subscription is live |
 | Cancellation | `autonomousAgent/cancellation.ts` | One token per run, checked before every model call and write |
 | Provider | DeepSeek Direct adapter / existing cloud factory | Workers use DeepSeek when configured, else the configured cloud |
 

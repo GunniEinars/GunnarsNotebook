@@ -1376,6 +1376,15 @@ export class JarvisEngine {
   startSupervisor(): void {
     if (this.supervisorBound) return;
     this.supervisorBound = true;
+    // `eventBus` is the application's existing heartbeat. Nothing else in the
+    // app currently starts it, and no other module listens to its timer events,
+    // so starting it here adds ONE shared minute tick rather than a second
+    // scheduler. `start()` is idempotent.
+    try {
+      eventBus.start();
+    } catch (e) {
+      appWarn('[Jarvis]', 'The application heartbeat could not be started', { error: String(e) });
+    }
     eventBus.on('timer:minute' as any, () => {
       void this.supervise();
     });

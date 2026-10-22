@@ -42,6 +42,12 @@ let capturedRequests = [];
 let jarvisWorkerDelayMs = 0;
 let jarvisSynthesisDelayMs = 0;
 let jarvisFailSourceIds = [];
+// A deterministic reply to ONE main-chat request identified by a marker. This
+// exists because auxiliary model calls (title, memory summary, proactive loop)
+// share the same provider; a FIFO queue cannot prove WHICH call received the
+// tool action. The marker makes the tool-start request unambiguous.
+let jarvisChatAction = null;
+let jarvisChatActionPending = false;
 const jarvisStats = {
   inFlight: 0,
   maxConcurrent: 0,
@@ -370,6 +376,17 @@ const server = createServer(async (req, res) => {
         }
       }
 
+      if (jarvisChatAction?.marker && jarvisChatActionPending) {
+        const users = (body.messages || [])
+          .filter((m) => m?.role === 'user')
+          .map((m) => String(m.content ?? ''));
+        if (users.some((text) => text.includes(jarvisChatAction.marker))) {
+          jarvisChatActionPending = false;
+          if (body.stream) return streamCompletion(res, jarvisChatAction.text);
+          return nonStreamCompletion(res, jarvisChatAction.text);
+        }
+      }
+
       if (isStatusProbe(body)) {
         console.log('[fake-model-server] status-dot probe answered without consuming the queue');
         if (body.stream) return streamCompletion(res, 'OK');
@@ -434,6 +451,16 @@ const server = createServer(async (req, res) => {
       if (typeof body.workerDelayMs === 'number') jarvisWorkerDelayMs = Math.max(0, body.workerDelayMs);
       if (typeof body.synthesisDelayMs === 'number') jarvisSynthesisDelayMs = Math.max(0, body.synthesisDelayMs);
       if (Array.isArray(body.failSourceIds)) jarvisFailSourceIds = body.failSourceIds.map(String);
+      if (body.chatAction === null) {
+        jarvisChatAction = null;
+        jarvisChatActionPending = false;
+      } else if (body.chatAction && typeof body.chatAction === 'object') {
+        jarvisChatAction = {
+          marker: String(body.chatAction.marker ?? ''),
+          text: String(body.chatAction.text ?? ''),
+        };
+        jarvisChatActionPending = Boolean(body.chatAction.marker && body.chatAction.text);
+      }
       if (body.resetStats === true) {
         jarvisStats.inFlight = 0;
         jarvisStats.maxConcurrent = 0;

@@ -197,12 +197,18 @@ async function sendChat(driver, text, timeoutMs = 45000) {
 async function startWorkflowThroughTool(driver, args) {
   const before = await panel(driver);
   const previousId = before?.runId ?? null;
+  // Never include "JARVIS" here: an explicit-marker chat turn would start a
+  // generic run before the model could call the tool, which is a different path.
+  const marker = `[[WF_START_${Date.now()}_${Math.random().toString(36).slice(2, 7)}]]`;
+  // The marker routes the ACTION to exactly this main-chat request, so auxiliary
+  // model calls (title, memory summary, proactive loop) cannot consume it.
+  await fakeConfig({
+    chatAction: { marker, text: action('start_jarvis_workflow', args) },
+  });
   await fakeQueue(action('start_jarvis_workflow', args), 'Byrjað.', 'Byrjað.');
-  await sendChat(driver, args.goal);
-  // The turn is finished; a leftover scripted reply must never be consumed by
-  // the NEXT scenario. The engine's own model calls are marker-routed and do
-  // not use this queue.
+  await sendChat(driver, `${args.goal} ${marker}`);
   await fakeClearQueue();
+  await fakeConfig({ chatAction: null });
   await driver.wait(async () => {
     try {
       const p = await panel(driver);
@@ -236,12 +242,17 @@ async function panel(driver) {
 }
 
 async function waitStatus(driver, statuses, timeoutMs = 90000) {
-  await driver.wait(async () => {
-    try {
-      const p = await panel(driver);
-      return !!p && statuses.includes(p.status);
-    } catch { return false; }
-  }, timeoutMs, `JARVIS panel did not reach ${statuses.join('|')}`);
+  try {
+    await driver.wait(async () => {
+      try {
+        const p = await panel(driver);
+        return !!p && statuses.includes(p.status);
+      } catch { return false; }
+    }, timeoutMs, `JARVIS panel did not reach ${statuses.join('|')}`);
+  } catch (e) {
+    const current = await panel(driver).catch(() => null);
+    throw new Error(`${e.message} — current panel: ${JSON.stringify(current)}`);
+  }
   return panel(driver);
 }
 
@@ -363,6 +374,12 @@ async function main() {
     const requests = await fakeRequests();
     const workers = workerRequests(requests);
     const synths = synthesisRequests(requests);
+    const workerTimings = stats.requests.filter((r) => r.kind === 'worker');
+    const workerBusyMs = workerTimings.reduce((sum, r) => sum + (r.end - r.start), 0);
+    const workerSpanMs =
+      workerTimings.length > 0
+        ? Math.max(...workerTimings.map((r) => r.end)) - Math.min(...workerTimings.map((r) => r.start))
+        : 0;
 
     check('B-plan', completedPanel.status === 'completed' && completedPanel.progress === 100,
       `plan completed every step (${completedPanel.progress}%)`);
@@ -370,8 +387,9 @@ async function main() {
       `three analysis workers ran (${workers.length})`);
     check('C-concurrent', stats.maxConcurrent >= 3,
       `measured ${stats.maxConcurrent} concurrent JARVIS model calls`);
-    check('C-latency', elapsed < 1500 + 15000,
-      `parallel workload finished in ${elapsed} ms (3 × 500 ms workers; sequential floor ≈ 1500 ms + orchestration)`);
+    check('C-latency', workerTimings.length === 3 && workerSpanMs < workerBusyMs * 0.75,
+      `the three 500 ms workers overlapped: ${workerSpanMs} ms wall span over ${workerBusyMs} ms of worker work` +
+        ` (sequential worker time alone would be ≥ ${workerBusyMs} ms; end-to-end ${elapsed} ms)`);
     check('B-workers-ui', completedPanel.workers.length === 3 && completedPanel.workers.every((w) => w.status === 'completed'),
       'the UI lists exactly three completed workers');
 

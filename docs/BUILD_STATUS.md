@@ -3870,8 +3870,8 @@ run. This section deliberately does not quote a hash from an earlier build.
 | Native Phase B acceptance A–N | 32/32 checks passed |
 | Native smoke | passed |
 | Native Phase A auto-pause | 18/18 passed |
-| Installer | 9,378,434 bytes, SHA-256 `4CF29BA1BBC75BA1A97CBF2590684508F492644EE767F5F7737DD05AF2A3DF53` |
-| Binary | 27,442,908 bytes, SHA-256 `300A01F3C7C33EDEB14F80AA2BEF9995B15F4D0F8983CDA4720BD7A91EB4F1D5` |
+| Installer | 9,376,299 bytes, SHA-256 `CF0E5D10620283ACA6BE1C1DA5AF6A0BAC26543313293AC801F669637152862F` |
+| Binary | 27,442,908 bytes, SHA-256 `78085487382FAAAFCBA7301B27BCDA41E7E79F847EFDD4843ABCED4E6B987C33` |
 
 **Local commit:** `ebf0c2d` (implementation). A documentation follow-up commit records this
 line. **Not performed:** installation of the candidate, first launch, Git push, release

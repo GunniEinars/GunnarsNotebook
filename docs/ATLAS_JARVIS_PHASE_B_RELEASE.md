@@ -19,12 +19,12 @@ alter the installed application).
 | Build command | `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1` |
 | Application binary | `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe` |
 | Binary size | **27,442,908 bytes** |
-| Binary SHA-256 | **`300A01F3C7C33EDEB14F80AA2BEF9995B15F4D0F8983CDA4720BD7A91EB4F1D5`** |
+| Binary SHA-256 | **`78085487382FAAAFCBA7301B27BCDA41E7E79F847EFDD4843ABCED4E6B987C33`** |
 | NSIS installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.34_x64-setup.exe` |
-| Installer size | **9,378,434 bytes** |
-| Installer SHA-256 | **`4CF29BA1BBC75BA1A97CBF2590684508F492644EE767F5F7737DD05AF2A3DF53`** |
-| Built (local) | 2026-10-22 18:50 local time |
-| Local commit | `ebf0c2d` (implementation; local only, no push) |
+| Installer size | **9,376,299 bytes** |
+| Installer SHA-256 | **`CF0E5D10620283ACA6BE1C1DA5AF6A0BAC26543313293AC801F669637152862F`** |
+| Built (local) | 2026-10-22 19:19 local time |
+| Local commit | final implementation commit recorded in §9; initial Phase B commit `ebf0c2d` |
 
 No installer was run. No existing installation was modified. No live database was opened or
 migrated by the build or the acceptance harness.
@@ -103,12 +103,15 @@ Identical synthetic workload: three workers, each given the **same** determinist
 delay of **500 ms** (`POST /__test__/jarvis-config { workerDelayMs: 500 }`).
 
 - observed `maxConcurrent`: **3**
-- wall clock from chat send to completed panel: **1,268 ms** (reported by the harness)
-- a strictly sequential schedule would spend **≥1,500 ms** in worker time alone before
+- worker wall span (first start → last end): **515 ms**
+- worker busy time (the sum of the three requests): **1,542 ms**
+- end-to-end from chat send to completed panel: **1,093 ms**
+- a strictly sequential schedule would spend **≥1,542 ms** in worker time alone before
   synthesis or action time
 - synthesis started only after the last worker ended (D-order)
 
-This is the release's measured concurrency improvement. It is a bounded deterministic
+This is the release's measured concurrency improvement: the three workers overlapped into a
+515 ms span instead of 1,542 ms of serial worker time. It is a bounded deterministic
 measurement of orchestration overlap, not a benchmark of provider throughput.
 
 ---
@@ -186,7 +189,9 @@ See `ATLAS_JARVIS_PHASE_B.md` §11. The load-bearing ones:
 - **Credentials:** no key was read, exported, copied or logged by this work. The native
   harness pointed the app at a local fake OpenAI-compatible endpoint with a synthetic key.
 
-Local implementation commit: **`ebf0c2d`** — `feat(atlas): JARVIS Phase B multi-worker
-engine and durable supervised workflows`. The documentation follow-up containing this line is a
-separate local commit; neither commit was pushed, and the repository's post-commit push hook was
-disabled for both commands.
+Initial implementation commit: **`ebf0c2d`** — `feat(atlas): JARVIS Phase B multi-worker
+engine and durable supervised workflows`. The final binary additionally contains the heartbeat
+supervision change (the existing `eventBus` is started idempotently), recorded in the follow-up
+implementation commit. The documentation commits that carry these lines are separate. None of
+these commits was pushed, and the repository's post-commit push hook was disabled for every
+commit command.
