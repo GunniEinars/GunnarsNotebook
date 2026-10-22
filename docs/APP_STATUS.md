@@ -1,26 +1,29 @@
 # App Status — Gunnars Notebook
 
-> **CANDIDATE STATUS: v3.79.33 corrective — verified proactive auto-pause and fail-closed
-> autonomy, built and committed, NOT installed (2026-10-22).**
+> **INSTALLED STATUS: v3.79.33 corrective — installed and first-launched, FIRST LAUNCH PASS (2026-10-22).**
 > The first v3.79.33 candidate failed preflight: Settings advertised an automatic
 > pause during interactive Atlas work, and no production code emitted the event
 > its listener waited for. This corrective build implements the pause, keeps
 > manual Pause/Stop/OFF authoritative over automatic resume, separates the
-> Dashboard states, and reconciles the documentation. The installed Personal
-> Pilot **was not installed, uninstalled, updated or modified**. Schema is
-> unchanged (v42; no migration). Evidence is in the **v3.79.33 corrective**
-> section below and in [`ATLAS_JARVIS_FOUNDATION.md`](ATLAS_JARVIS_FOUNDATION.md).
+> Dashboard states, and reconciles the documentation. It was installed through
+> the accepted controlled current-user NSIS installation and launched once through
+> the existing Start Menu shortcut. Schema is unchanged (v42; no migration), and
+> every production record count is unchanged. Evidence is in the **v3.79.33
+> corrective** section below and in
+> [`ATLAS_JARVIS_FOUNDATION.md`](ATLAS_JARVIS_FOUNDATION.md).
 >
 > The historical feature matrix below still describes the 3.70.0 line. The last
-> certified runtime remains v3.79.20 (runtime `71e1b77`, schema v41), as recorded in
+> full RC certification milestone is v3.79.20 (runtime `71e1b77`, schema v41);
+> the newest Git tags are `v3.79.22`, `v3.79.21` and `v3.79.20`, and the installed
+> release is v3.79.33, as recorded in
 > [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md).
 
 ---
 
 ## v3.79.33 corrective — proactive auto-pause that actually runs
 
-**Built and committed, NOT installed.** The installed Personal Pilot is unchanged;
-installation requires separate approval.
+**Installed 2026-10-22; first launch PASS.** Installation and first launch were
+separately authorized and accepted; the build-time evidence below is unchanged.
 
 The v3.79.33 preflight correctly failed on a release-truth blocker: the Settings
 copy promised that proactive monitoring pauses during interactive Atlas work,
@@ -45,6 +48,23 @@ Evidence: `atlasAutoPause.test.ts` (A–I, 10/10), the full unit suite
 (25/25) and the smoke suite on the built binary. The previous v3.79.33
 installer and its hashes are superseded; the corrected hashes are in
 `release-archive/v3.79.33/RELEASE_MANIFEST.md`.
+
+### First-launch observations (2026-10-22, 17:32 local)
+
+Version **3.79.33** — installed executable 27,426,101 bytes, SHA-256
+`36ABF5E45980281F6EC75272B6EADFEE36ECDE8971020CDDDF3ACF01F17A7035` — booted
+once through the Start Menu shortcut. Dashboard, Projects, Tasks, Notebook
+(including Notebook Chat), Global Atlas and Settings all loaded; the boot session
+log contains no error or warning lines. Schema stayed **v42** and every register,
+document and settings count matched the pre-launch baseline. The only writes were
+two durable-state adoptions (`app_state` 7 → 9) and four expected status-dot
+health checks during the verification window. DeepSeek Direct remained configured and answered. Proactive
+monitoring stayed **off**, matching the persisted choice; inbox and calendar
+watches stayed **on**; Settings and the Dashboard show the same state. Automatic
+Playbook execution remains quarantined, with 0 playbooks and 0 rules. Pause/resume
+remains covered by the isolated native acceptance (18/18); no pause was exercised
+on production with monitoring off. Full evidence table:
+[`BUILD_STATUS.md`](BUILD_STATUS.md).
 
 ## v3.79.30 – v3.79.32 in one paragraph
 

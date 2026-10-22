@@ -283,8 +283,11 @@ Stage 4 change, not a removal-release change.
 - Backup/restore of permission settings is proven by the `app_state` backup
   contract and restart acceptance; the full restore drill was not rerun in this
   phase.
-- The installed v3.79.32 Personal Pilot and live production data were not
-  modified. Installation is a separate authorization.
+- At build time the installed base was v3.79.32. v3.79.33 was installed on
+  2026-10-22 under separate authorization and passed its first launch (schema v42
+  unchanged, record counts unchanged, monitoring OFF per the persisted choice).
+  Live project/register data was not modified; the only writes were the
+  documented durable-state adoption and expected status-dot health checks.
 
 ## 14. v3.79.33 corrective — verified auto-pause and resume
 

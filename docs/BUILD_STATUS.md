@@ -1,19 +1,25 @@
 # Build Status — Gunnars Notebook
 
-> **CANDIDATE BUILD: v3.79.33 corrective — verified proactive auto-pause and fail-closed autonomy, 2026-10-22.**
+> **INSTALLED RELEASE: v3.79.33 corrective — installed and first-launched, FIRST LAUNCH PASS (2026-10-22).**
 > The first v3.79.33 installer failed preflight (advertised auto-pause had no
 > emitter). This corrective build implements the pause, makes manual Pause and
-> disabled monitoring outrank automatic resume, reconciles the documentation and
-> rebuilds the GNU executable + NSIS installer. **NOT installed** — installation
-> requires separate authorization. The installed v3.79.32 Personal Pilot is
-> unchanged.
-> See the v3.79.33 corrective section below and
+> disabled monitoring outrank automatic resume, and reconciles the documentation.
+> It was installed through the accepted controlled current-user NSIS installation
+> and launched once through the existing Start Menu shortcut at 17:32 local.
+> Installed executable: 27,426,101 bytes, SHA-256
+> `36ABF5E45980281F6EC75272B6EADFEE36ECDE8971020CDDDF3ACF01F17A7035`,
+> FileVersion/ProductVersion 3.79.33. Schema v42 before and after; no migration.
+> See the first-launch and v3.79.33 corrective sections below and
 > [`ATLAS_JARVIS_FOUNDATION.md`](ATLAS_JARVIS_FOUNDATION.md).
 >
-> This file is a historical build changelog. The last certified release remains
-> **v3.79.20** (runtime `71e1b77`, schema v41) — see
-> [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md) and
-> [`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md).
+> This file is a historical build changelog plus the installed-release record.
+> Newest Git tags are **v3.79.22** (`620324b`), **v3.79.21** (`9019cd3`) and
+> **v3.79.20** (`71e1b77`); v3.79.23–v3.79.33 are untagged builds. **v3.79.20**
+> remains the last full independently certified RC
+> ([`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md));
+> **v3.79.33 is the installed release**, verified by build gates, native
+> acceptance and the accepted first launch — not relabelled as an independently
+> certified release.
 
 **Build Date:** 2026-10-22
 **Version:** 3.79.33
@@ -21,6 +27,33 @@
 **Schema:** unchanged (v42; no migration)
 
 ---
+
+## v3.79.33 first launch — PASS (2026-10-22, 17:32 local)
+
+One normal launch through the existing Start Menu shortcut
+(`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Gunnars Notebook.lnk` →
+`%LOCALAPPDATA%\Gunnars Notebook\gunnars-notebook.exe`). No test writes, no
+provider or permission changes, no DPAPI/`.encryption_salt` access, no benchmark
+or full regression suite.
+
+| Check | Observed |
+|---|---|
+| Running version | Boot log `Version: 3.79.33`; exe `FileVersion` / `ProductVersion` 3.79.33 |
+| Installed hash | 27,426,101 bytes · SHA-256 `36ABF5E45980281F6EC75272B6EADFEE36ECDE8971020CDDDF3ACF01F17A7035` |
+| Provenance | Installed bytes equal the archived standalone binary except exactly 3 bytes at offset 19,459,661–63 (`__TAURI_BUNDLE_TYPE_VAR_NSS` vs `…_UNK`); archived installer SHA-256 `771A13A9…DF55A641` |
+| Pages loaded | Dashboard, Projects, Tasks (34 of 100 shown; 66 frozen/closed items set aside), Notebook (linked notebook, documents, Notebook Chat), Global Atlas panel, Settings |
+| Data integrity | Schema **v42** before and after; 82 tables (incl. `sqlite_sequence`). Projects 2 · tasks 100 · RFIs 36 · change orders 12 · risks 15 · transmittals 4 · contacts 21 · knowledge bases 6 · documents 124 · assets 110 · notes 39 · events 11 · communications 137 · proposals 17 · open loops 7 — all unchanged |
+| Settings | Row unchanged (`updated_at` 2026-10-22 01:01:54); AI provider `openrouter`, cloud provider `deepseek`, model `deepseek-flash` |
+| DeepSeek Direct | Configured and available; Settings connection “Svarar”; health check at 17:33:04 succeeded; Atlas panel reports `CLOUD AI LIVE` / `DEEPSEEK DIRECT` |
+| Proactive state | Persisted choice: autonomous **off**, inbox watch **on**, calendar watch **on**, trust `supervised`. The durable `gunnars_notebook_autonomy_permissions` record was created with exactly those values. Settings shows Off/On/On; the Dashboard shows Stopped/Inactive and 0 monitored |
+| Pause controls | Implemented and verified natively (18/18) on an isolated database. In the installed OFF state the Dashboard correctly offers Enable only; no pause was exercised on production |
+| Background activity | No new `agent_action_log`, `atlas_activity`, `communications` or register rows. Only the expected status-dot health checks during the verification window (+4 `ai_model_performance`: 2 local, 1 DeepSeek, 1 OpenRouter) and two durable-state adoptions (`app_state` 7 → 9). Automations reports automatic Playbook execution quarantined; 0 playbooks and 0 rules |
+| Log | Boot session contains no error, warning or fatal lines. `AI status: some systems offline` appeared briefly during warm-up and resolved to `all systems online` |
+
+Non-blocking observations: the Morning Brief card renders stored Markdown as
+literal text (`##`, `**`), and restored Atlas conversation messages with no
+stored timestamp display the session time. Neither changed data; database
+evidence confirms no new actions.
 
 ## v3.79.33 corrective — verified auto-pause, fail-closed defaults, documentation truth
 
@@ -392,8 +425,10 @@ read-path defect, and was not auto-imported.
 ---
 
 > **SUPERSEDED AS CURRENT STATUS (3.70.1).** This is a historical build changelog.
-> The last certified release is **v3.79.20** (runtime `71e1b77`, schema v41, tag
-> `v3.79.20`) — see [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md).
+> The last full RC certification milestone is **v3.79.20** (runtime `71e1b77`,
+> schema v41, tag `v3.79.20`); the newest Git tags are `v3.79.22`, `v3.79.21` and
+> `v3.79.20`, and the installed release is **v3.79.33** (see the top of this
+> file) — see [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md).
 
 **Build Date:** 2026-09-26
 **Version:** 3.70.1

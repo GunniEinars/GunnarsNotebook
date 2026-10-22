@@ -5345,7 +5345,8 @@ This file mirrors the release contract; the authoritative detail lives in
   `atlas:interactive_activity` at turn start; `AutonomousAgent` keeps a manual/automatic pause
   reason; automatic resume requires the inactivity delay AND explicit monitoring; manual
   Pause, Stop and OFF are never overridden; the Dashboard distinguishes running,
-  auto-paused, manually paused, cancelling and disabled.
+  auto-paused, manually paused, cancelling and disabled. Installed 2026-10-22; first launch
+  PASS (schema v42 unchanged, record counts unchanged).
 
 **Current defaults (authoritative):** `autonomousAgentEnabled`, `inboxWatchEnabled` and
 `calendarWatchEnabled` are `false` on a fresh install and after any missing/corrupt value.

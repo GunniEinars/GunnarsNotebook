@@ -5141,9 +5141,10 @@ Three different things, deliberately not collapsed:
   fail-closed defaults, durable permissions, cancellation contract, Playbook quarantine,
   Workflow Rules through the executor, model-permission removal. Its installer is NOT the
   corrected release.
-- **3.79.33 corrective (this build)** — the auto-pause implementation above, revision of the
-  Settings/Dashboard copy, the focused regression suite `atlasAutoPause.test.ts`, the native
-  `.e2e-tauri/atlas-auto-pause.mjs` acceptance, and this documentation reconciliation.
+- **3.79.33 corrective (installed 2026-10-22; first launch PASS)** — the auto-pause
+  implementation above, revision of the Settings/Dashboard copy, the focused regression suite
+  `atlasAutoPause.test.ts`, the native `.e2e-tauri/atlas-auto-pause.mjs` acceptance, and this
+  documentation reconciliation.
 
 ### Known limitations / next phase
 
@@ -5154,8 +5155,9 @@ Three different things, deliberately not collapsed:
 - Auto-pause is triggered by Atlas chat turns. Mere mouse/key activity only extends the
   inactivity window and does not pause the loop (pausing on every pointer move would suppress
   monitoring entirely).
-- The installed v3.79.32 Personal Pilot and live production data were not modified by the
-  corrective build.
+- At build time the installed base was v3.79.32. v3.79.33 was installed on 2026-10-22 under
+  separate authorization and passed its first launch (schema v42 unchanged, record counts
+  unchanged); live project/register data was not modified.
 
 Guards: `atlasAutoPause.test.ts` (A–I), `autonomySafety.test.ts`, `autonomyFailClosed.test.ts`,
 `autonomyStartFailClosed.test.ts`, `settingsCoverage.test.ts`, `i18nDiscipline.test.ts`,

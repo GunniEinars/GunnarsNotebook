@@ -2,11 +2,13 @@
 
 AI-Powered Project Management System with NotebookLM capabilities.
 
-> **Current candidate: v3.79.27 (QA remediation), built NOT installed.**
-> Repairs global Atlas task counts, Notebook Atlas meeting-minutes reads, the
-> Coordination page's Icelandic encoding, and the RFI `ai_op_log_list` session
-> argument; Settings' OpenRouter abort is classified as expected cancellation.
-> Last certified release remains v3.79.20. See
+> **Installed release: v3.79.33 corrective (2026-10-22) — FIRST LAUNCH PASS.**
+> Autonomy safety foundation plus verified proactive auto-pause. Installed
+> executable 27,426,101 bytes, SHA-256
+> `36ABF5E45980281F6EC75272B6EADFEE36ECDE8971020CDDDF3ACF01F17A7035`;
+> schema v42. Newest Git tags are `v3.79.22`, `v3.79.21` and `v3.79.20`;
+> v3.79.23–v3.79.33 are untagged builds, and v3.79.20 remains the last full RC
+> certification milestone. See
 > [`docs/APP_STATUS.md`](docs/APP_STATUS.md) and
 > [`docs/BUILD_STATUS.md`](docs/BUILD_STATUS.md) for evidence and hashes.
 

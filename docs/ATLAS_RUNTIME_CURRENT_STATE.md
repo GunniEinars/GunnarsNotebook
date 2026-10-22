@@ -1,43 +1,47 @@
 # ATLAS RUNTIME — CURRENT STATE
 
 > **This is the practical "how does Atlas work right now?" document.**
-> It describes the **current** system — the installed base, the current candidate and the
-> certified history behind them — not a target or a plan. If you want the frozen
+> It describes the **current** system — the installed base and the certified history behind
+> it — not a target or a plan. If you want the frozen
 > specification Stage 6 was built against, read
 > [`ATLAS_RUNTIME_STAGE6_TARGET_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_TARGET_ARCHITECTURE.md)
 > (normative, frozen) and the released-state companion
 > [`ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md).
 >
 > Do not reconstruct current state from the phase documents; this file is the entry point.
-> **Current-state pointer:** §0a (v3.79.33 candidate) is authoritative for "what is current".
+> **Current-state pointer:** §0a (v3.79.33 installed release) is authoritative for "what is current".
 > §0 and §§18–23 are chronological certification records, preserved as history.
 
 ---
 
-## 0a. v3.79.33 candidate — current state (2026-10-22)
+## 0a. v3.79.33 installed release — current state (2026-10-22)
 
-> **Built and verified; authorized for ONE controlled installation. NOT installed as of this
-> documentation correction.** This block is the current-state pointer. The certified v3.79.20
-> record in §0 and the v3.79.21 evidence in §§18–23 are preserved unchanged as history.
+> **Installed 2026-10-22 under the separately authorized controlled installation, and launched
+> once through the existing Start Menu shortcut: FIRST LAUNCH PASS.** This block is the
+> current-state pointer. The certified v3.79.20 record in §0 and the v3.79.21 evidence in §§18–23
+> are preserved unchanged as history.
 
 | Item | Value |
 |---|---|
-| Candidate | **v3.79.33 corrective — autonomy safety foundation + verified proactive auto-pause** |
-| Release line | v3.79.30 → v3.79.31 → v3.79.32 → v3.79.33 (untagged candidates) |
-| Last annotated release tags | `v3.79.21` (runtime `9019cd3`) and `v3.79.22` (runtime `620324b`); no later tag exists |
-| Installed base at documentation time | **v3.79.32 Personal Pilot** at `%LOCALAPPDATA%\Gunnars Notebook`; unchanged by the candidate build |
-| Source / built code | HEAD `84fc2e8`; the executable was built from the code state of `0c8c08c`, and `84fc2e8` differs from it only in `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `docs/ATLAS_JARVIS_FOUNDATION.md` |
-| Binary | `gunnars-notebook.exe` 27,426,101 bytes · SHA-256 `3841432EDDB6C2B77C6D2A427A9E4521AB065C336B3CFBC11E345651D05C3045` |
+| Installed release | **v3.79.33 corrective — autonomy safety foundation + verified proactive auto-pause** |
+| Release line | v3.79.30 → v3.79.31 → v3.79.32 → v3.79.33 (untagged builds) |
+| Release tags | Newest: `v3.79.22` (runtime `620324b`), `v3.79.21` (`9019cd3`), `v3.79.20` (`71e1b77`); no later tag exists |
+| Installed base | **v3.79.33** at `%LOCALAPPDATA%\Gunnars Notebook`; first launched 2026-10-22 17:32 local; `FileVersion` / `ProductVersion` 3.79.33 |
+| Source / built code | Installed binary built from the runtime code state `0c8c08c`; release commit `84fc2e8` differs from it only in `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `docs/ATLAS_JARVIS_FOUNDATION.md` |
+| Installed binary | `gunnars-notebook.exe` 27,426,101 bytes · SHA-256 `36ABF5E45980281F6EC75272B6EADFEE36ECDE8971020CDDDF3ACF01F17A7035` |
+| Archived standalone binary | 27,426,101 bytes · SHA-256 `3841432EDDB6C2B77C6D2A427A9E4521AB065C336B3CFBC11E345651D05C3045`; differs from the installed bytes only at the three-byte Tauri bundle marker (offset 19,459,661–63, `NSS` vs `UNK`) |
 | Installer | `Gunnars Notebook_3.79.33_x64-setup.exe` 9,360,766 bytes · SHA-256 `771A13A9BA93677184A1D82128C114D27512784E8DAA9DAF9F5E1B37DF55A641` |
-| Schema | **v42** — no migration in v3.79.30–v3.79.33; the live v3.79.32 database is already v42 |
-| Gates | tsc 0 · 7,195 unit passed / 22 skipped · Rust 548 passed / 10 ignored · ESLint 0 errors · native auto-pause 18/18 · autonomy safety 25/25 · smoke passed |
-| Installation | Separately authorized: ONE current-user `/S` install, no elevation, no automatic launch; first launch remains separately authorized |
-| Status | **CANDIDATE VERIFIED — READY FOR CONTROLLED INSTALLATION** |
+| Schema | **v42** — verified before and after first launch; no migration in v3.79.30–v3.79.33 |
+| Gates | tsc 0 · 7,195 unit passed / 22 skipped · Rust 548 passed / 10 ignored · ESLint 0 errors · native auto-pause 18/18 · autonomy safety 25/25 · smoke passed · **first launch PASS** (record counts unchanged) |
+| Installation | Completed 2026-10-22: ONE current-user NSIS install, no elevation, no automatic launch; one normal Start Menu launch at 17:32 |
+| Status | **INSTALLED — FIRST LAUNCH PASS** |
 
 **What "current" means here.** The product surfaces described in this document are those of the
-v3.79.33 candidate. The **installed** application remains v3.79.32 until the authorized
-installation completes; this document does not claim v3.79.33 is installed. The rollback evidence
-is the verified v3.79.32 backup
+installed v3.79.33. First launch verified schema v42 unchanged, every project/register/document
+count unchanged, DeepSeek Direct configured and answering, proactive monitoring **off** in line
+with the persisted choice, and automatic Playbook execution quarantined. This is an installed,
+first-launch-accepted release — not a claim of independent certification; v3.79.20 remains the
+last full RC certification milestone. The rollback evidence is the verified v3.79.32 backup
 `release-archive/rollback-v3.79.32-before-v3.79.33-20261022-135848/` (1,462 entries, 0 hash or
 size mismatches, installed exe `CF9BF2DD…`).
 
@@ -85,7 +89,7 @@ read-path defect.
 ## 0. Release identity — v3.79.20 (certified release record)
 
 > **Historical certification record.** v3.79.20 is the last release for which a full adversarial
-> certification record is retained in this repository. It is **not** the current candidate — see
+> certification record is retained in this repository. It is **not** the installed release — see
 > §0a for the current v3.79.33 state.
 
 | Item | Value |
@@ -752,7 +756,7 @@ deleted.
 |---|---|
 | How does Atlas work right now? | **this file** |
 | What did v3.79.20 change and how was it certified? | [`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md), [`ATLAS_3_79_20_OPERATOR_RELIABILITY.md`](ATLAS_3_79_20_OPERATOR_RELIABILITY.md) |
-| What is the **current candidate** (v3.79.33)? | §0a above, §24 below, and [`release-archive/v3.79.33/RELEASE_MANIFEST.md`](../release-archive/v3.79.33/RELEASE_MANIFEST.md) |
+| What is the **installed release** (v3.79.33)? | §0a above, §24 below, and [`release-archive/v3.79.33/RELEASE_MANIFEST.md`](../release-archive/v3.79.33/RELEASE_MANIFEST.md) |
 | What did v3.79.30–v3.79.33 implement, and what remains? | §24 below |
 | What is the **v3.79.21** certification record? | [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md), §23 below — released, annotated tag `v3.79.21` |
 | What did Stage 6 release vs target? | [`ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md) |
@@ -1022,10 +1026,10 @@ report path are recorded in the workstream doc.
 
 ---
 
-## 24. v3.79.30–v3.79.33 — current candidate features, limitations and roadmap
+## 24. v3.79.30–v3.79.33 — installed release features, limitations and roadmap
 
-> Current-state section for the candidate authorized for controlled installation. §0 and §§18–23
-> remain the historical certification record.
+> Current-state section for the installed v3.79.33 release. §0 and §§18–23 remain the historical
+> certification record.
 
 ### 24.1 Implemented in this release line
 
@@ -1046,15 +1050,16 @@ progressive mailbox search; assistant memory, working focus and open loops; sche
 
 ### 24.2 Current limitations (honest)
 
-- **Installation state.** v3.79.33 is a verified candidate, not installed as of this correction; the
-  installed base is v3.79.32. The installation and the first launch are separately authorized.
+- **Installation state.** v3.79.33 was installed on 2026-10-22 under separate authorization and
+  passed its first launch (schema v42 unchanged, record counts unchanged, monitoring OFF per the
+  persisted choice). It is installed; it is not claimed as an independently certified release.
 - **Telegram chat turn.** Generation still resolves the local backend and does not pass the renderer
   claim check; its tool execution is fully guarded through the renderer bridge. Pre-existing,
   deferred to Stage 4 / a dedicated change.
 - **Auto-pause scope.** Pauses are triggered by Atlas chat turns. Mere mouse/keyboard activity only
   extends the inactivity window; it does not pause monitoring.
 - **Scheduled Playbooks.** Automatic execution remains quarantined. Definitions, Run Now and the
-  approval flow are preserved; a redesigned scheduler is not part of this candidate.
+  approval flow are preserved; a redesigned scheduler is not part of this release.
 - **No supervised workflow tier yet.** There is no worker pool, queue or concurrent worker system.
   JARVIS Multi-Worker is planned, not implemented.
 - **Local 4B.** Tool selection remains weak; hybrid/cloud is the recommended interactive route.
@@ -1067,17 +1072,18 @@ progressive mailbox search; assistant memory, working focus and open loops; sche
 - **Artifacts.** No collaborative merge and no revision-per-keystroke; a verified publication is
   immutable.
 
-### 24.3 Roadmap (deliberately not in this candidate)
+### 24.3 Roadmap (deliberately not in this release)
 
-1. Complete the controlled v3.79.33 installation verification and keep first launch separately
-   authorized.
-2. **Supervised workflows** — proposed work queued for human approval, built on the existing
+The controlled v3.79.33 installation verification and first launch are **complete**
+(2026-10-22, FIRST LAUNCH PASS — see §0a).
+
+1. **Supervised workflows** — proposed work queued for human approval, built on the existing
    executor, approval and authority primitives. Not a second assistant or executor.
-3. **JARVIS Multi-Worker** — a planned concurrent worker tier gated behind the v3.79.33 safety
+2. **JARVIS Multi-Worker** — a planned concurrent worker tier gated behind the v3.79.33 safety
    foundation. Not present in this build.
-4. **Playbook scheduler redesign** before any automatic execution is re-enabled.
-5. **Telegram chat-turn claim verification** on the local path (deferred Stage 4 item).
-6. Re-run artifact compatibility and cloud-model benchmark arms when provider credentials and time
+3. **Playbook scheduler redesign** before any automatic execution is re-enabled.
+4. **Telegram chat-turn claim verification** on the local path (deferred Stage 4 item).
+5. Re-run artifact compatibility and cloud-model benchmark arms when provider credentials and time
    permit; the benchmark report refuses to fabricate numbers in their absence.
 
 None of the roadmap items exists in v3.79.33. They are recorded so the current state is not mistaken
