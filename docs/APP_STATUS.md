@@ -1,5 +1,16 @@
 # App Status — Gunnars Notebook
 
+> **SOURCE CANDIDATE: v3.79.34 — JARVIS Phase B (built, NOT installed).**
+> Adds one supervised multi-worker workflow engine over the installed v3.79.33
+> control plane: deterministic planner, up to three read-only DeepSeek workers,
+> verified findings, parent-only execution through the existing executor, durable
+> runs in `app_state` with restart recovery, and one progress surface in the
+> Atlas panel. It adds no second assistant, executor, approval system, scheduler
+> or memory store, and it performs no SQLite migration. Contract and limitations:
+> [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md). The installed release
+> remains v3.79.33; installation and release publication require separate
+> authorization.
+>
 > **INSTALLED STATUS: v3.79.33 corrective — installed and first-launched, FIRST LAUNCH PASS (2026-10-22).**
 > The first v3.79.33 candidate failed preflight: Settings advertised an automatic
 > pause during interactive Atlas work, and no production code emitted the event
@@ -908,3 +919,41 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 | Rust release compile | ✅ Clean (1 pre-existing warning in api_server.rs:1818 — unused `meta` var, unrelated to all recent changes) |
 | NSIS installer | ✅ packaged successfully |
 | Schema migrations | ✅ v17 + v18 confirmed, v17 runs before v18, all idempotent |
+
+---
+
+## v3.79.34 - JARVIS Phase B (source candidate, NOT installed)
+
+**Installed status unchanged:** v3.79.33 corrective is the installed release.
+This section describes the v3.79.34 source candidate only.
+
+**What it adds (implemented):**
+
+- one supervised workflow engine (src/renderer/lib/jarvis/);
+- deterministic direct / sequential / parallel planning with validated
+  dependencies, permitted tools, project scope, evidence requirements and hard
+  budgets;
+- up to three concurrent read-only DeepSeek workers (or the configured cloud),
+  each returning structured findings with supplied source ids and verbatim
+  quotes;
+- parent-only synthesis and action execution through the existing
+  `toolExecutor`, mutation authority, write envelope, lifecycle gate and human
+  approval;
+- durable runs in `app_state` with restart recovery, completed-work reuse and
+  no automatic retry of an in-flight write;
+- run-scoped Pause / Resume / Cancel, and cancellation removes a pending
+  approval card;
+- one progress surface in the Atlas side panel;
+- start_jarvis_workflow tool and explicit chat markers;
+- proposeJarvisWorkflow() as the only proactive integration point (a paused
+  proposal that executes nothing).
+
+**Not installed / not verified in this work:** candidate installation, first
+launch, live-database migration, Git commit/push, and long-running real-provider
+cost behaviour beyond the bounded acceptance. See
+docs/ATLAS_JARVIS_PHASE_B.md section 11 and the release report.
+
+**Known limitations:** no proactive trigger wired; workers cloud-only; no
+create-then-edit in one run; no workflow-level rollback; a resumed run re-runs an
+interrupted synthesis; the run list is bounded at 20; publication approval is
+filed by the existing flow while the run truthfully remains waiting_approval.

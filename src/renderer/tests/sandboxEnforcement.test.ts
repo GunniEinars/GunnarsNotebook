@@ -231,6 +231,13 @@ describe('isWriteOperationName — the shared predicate both callers now use', (
       // typed read half of a discovery result. Neither writes anything; the
       // artifact/register writes they might inform are separately classified.
       'read_meeting_minutes', 'read_communication',
+      // 3.79.34: starting a JARVIS workflow creates a durable RUN, then runs
+      // read-only workers. It changes no register row, artifact or file at call
+      // time. Every action the run later proposes is an ordinary write executed
+      // by the same executor, where sandbox mode, the write envelope, lifecycle
+      // and human approval all apply. Classifying the starter as a write would
+      // require a fabricated mutation grant for a tool that performs none.
+      'start_jarvis_workflow',
     ]);
 
     const unclassified = gated.filter((n) => !isWriteOperationName(n) && !KNOWN_READS.has(n));

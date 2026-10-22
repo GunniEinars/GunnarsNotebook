@@ -3137,6 +3137,40 @@ const CHAT_TOOLS: ToolSchema[] = [
   {
     type: 'function',
     function: {
+      name: 'start_jarvis_workflow',
+      description:
+        'Start ONE supervised, durable JARVIS workflow for a request that explicitly asks for background, parallel or multi-worker analysis ("JARVIS: …", "keyrðu verkflæði", "samhliða greiningu", "analyze these documents in parallel"). Up to three READ-ONLY workers examine separate sources or registers; the parent combines verified findings and only then proposes actions through the existing executor and approval gates. Do NOT use this for ordinary questions, a single lookup, or a simple create/update — answer or call the ordinary tool instead. Workers can never write, publish, delete, change permissions or spawn workers.',
+      parameters: {
+        type: 'object',
+        properties: {
+          goal: {
+            type: 'string',
+            description: 'The complete operator goal, in the user\'s own words. The workflow executes under the authority of this request.',
+          },
+          projectId: { type: 'string', description: 'Project ID or name the workflow is scoped to. Required for any action; analysis-only work may omit it.' },
+          sources: {
+            type: 'array',
+            maxItems: 3,
+            description: 'Up to three Notebook document ids to analyse, each by a separate worker. Omit to analyse project registers.',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', description: 'Notebook document id.' },
+                label: { type: 'string', description: 'The document name, for display.' },
+              },
+              required: ['id'],
+            },
+          },
+          artifactId: { type: 'string', description: 'An existing Work Product id when the request edits or publishes that document.' },
+          artifactTitle: { type: 'string', description: 'The existing Work Product title when the id is not known.' },
+        },
+        required: ['goal'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'extract_artifact_actions',
       description:
         "Read an artifact and report the action items it contains, split into those NOT yet represented by real project rows and those that already are. Deterministic and read-only: it creates nothing. Use it when the user asks what actions a document contains, or before creating tasks FROM a document. The matching is done by the application (title/reference overlap), never by you.",

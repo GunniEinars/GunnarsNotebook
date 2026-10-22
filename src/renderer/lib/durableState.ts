@@ -52,6 +52,17 @@ export const DURABLE_KEYS = {
    * `app_state`; localStorage stays the synchronous cache.
    */
   autonomousGoals: 'gunnars_notebook_autonomous_goals',
+  /**
+   * Atlas JARVIS workflow runs (Phase B). A run is a RECORD — its plan,
+   * completed steps, verified findings, approvals and estimated cost must
+   * survive a restart and a restore, or a resumed workflow repeats AI work it
+   * already paid for and may duplicate a write it already applied.
+   *
+   * Deliberately `app_state` rather than a new SQLite table: the value is a
+   * bounded document, `app_state` is already in the backup and replaced on
+   * restore, and this feature must not migrate the live database.
+   */
+  jarvisRuns: 'gunnars_notebook_jarvis_runs',
 } as const;
 
 export type DurableKey = (typeof DURABLE_KEYS)[keyof typeof DURABLE_KEYS];

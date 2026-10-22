@@ -625,6 +625,12 @@ describe('tool selection — coverage, so nothing goes silently unreachable', ()
     // register; being unclaimed keeps them undroppable in `selectTools`.
     'list_vision_assets',
     'reanalyze_image',
+    // v3.79.34 — a JARVIS workflow is a PLANNING act over whichever registers
+    // and documents the request names. It belongs to no single register, and
+    // being unclaimed keeps it undroppable on a narrowed turn. The actions it
+    // later proposes are ordinary register writes, executed by the same
+    // executor with their own authority.
+    'start_jarvis_workflow',
   ];
 
   it('every advertised tool is claimed by a register, in the floor, or knowingly cross-cutting', () => {

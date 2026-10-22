@@ -219,6 +219,16 @@ function App() {
     void agentController.ensureInitialized().catch((e) => {
       console.warn('[App] Agent controller initialization failed:', e);
     });
+
+    // Phase B — JARVIS boot wiring: load durable runs, pause any run that was
+    // interrupted by the last exit, and bind supervision to the existing
+    // `timer:minute` heartbeat. This is independent of proactive monitoring.
+    void import('./lib/jarvis')
+      .then(({ initializeJarvis }) => {
+        if (!deferredAllowed()) return undefined;
+        return initializeJarvis();
+      })
+      .catch((e) => console.warn('[App] JARVIS initialization failed:', e));
     void vectorStore.ensureLoaded().catch((e) => {
       console.warn('[App] Vector store initialization failed:', e);
     });

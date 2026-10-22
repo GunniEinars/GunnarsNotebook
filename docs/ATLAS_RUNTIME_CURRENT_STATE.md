@@ -1060,8 +1060,9 @@ progressive mailbox search; assistant memory, working focus and open loops; sche
   extends the inactivity window; it does not pause monitoring.
 - **Scheduled Playbooks.** Automatic execution remains quarantined. Definitions, Run Now and the
   approval flow are preserved; a redesigned scheduler is not part of this release.
-- **No supervised workflow tier yet.** There is no worker pool, queue or concurrent worker system.
-  JARVIS Multi-Worker is planned, not implemented.
+- **No supervised workflow tier yet (v3.79.33).** There is no worker pool, queue or concurrent
+  worker system in the INSTALLED build. **Superseded in the v3.79.34 source candidate** — see §25;
+  JARVIS Phase B implements the supervised multi-worker tier but is not installed by that work.
 - **Local 4B.** Tool selection remains weak; hybrid/cloud is the recommended interactive route.
   Artifact authoring and `publish_artifact` are cloud-only on local. The failure mode is safe
   (refusal/nothing), not silent corruption.
@@ -1088,3 +1089,46 @@ The controlled v3.79.33 installation verification and first launch are **complet
 
 None of the roadmap items exists in v3.79.33. They are recorded so the current state is not mistaken
 for them.
+
+---
+
+## 25. v3.79.34 source candidate — JARVIS Phase B (NOT installed)
+
+> This section describes the source candidate built from the v3.79.33 runtime. The installed
+> release remains v3.79.33 until a separately authorized installation. Nothing here is claimed
+> as installed behaviour.
+
+**What it adds.** One supervised workflow engine over the existing runtime
+(`src/renderer/lib/jarvis/`):
+
+- deterministic planner: direct / sequential / parallel, validated dependencies, permitted
+  tools, project scope, evidence requirement and hard budgets;
+- up to three concurrent **read-only** cloud workers (DeepSeek Direct preferred when
+  configured), each with structured findings, supplied source ids and verbatim quotes;
+- parent-only synthesis and action execution through the existing `toolExecutor`, mutation
+  authority, write envelope, lifecycle gate, human approval and read-back;
+- durable runs in `app_state` (`gunnars_notebook_jarvis_runs`), **no SQLite migration**;
+- restart recovery: in-flight runs pause, read-only steps retry, in-flight writes are never
+  retried automatically, completed work is reused;
+- run-scoped Pause / Resume / Cancel, independent of the proactive loop;
+- one progress surface in the Atlas panel, including the existing approval card and verified
+  output.
+
+**Integration rules.**
+
+- Proactive monitoring OFF does not disable JARVIS. Automatic proactive pause does not cancel a
+  JARVIS run. Proactive code may only **propose** a paused run via `proposeJarvisWorkflow()`.
+- `start_jarvis_workflow` is a planning read; every action it later proposes is an ordinary
+  write at the same gates.
+- Local-only installs refuse JARVIS rather than spending cloud credit silently.
+
+**Known limitations.** No proactive trigger is wired; workers are cloud-only; create-then-edit
+in one run is unsupported (revise as a second run); a failed later action does not roll back an
+earlier one; a resumed run re-runs an interrupted synthesis; the run list is bounded at 20;
+publication approval files the document through the existing flow while the run truthfully
+stays `awaiting_approval`.
+
+**Evidence.** `jarvisPhaseB.test.ts` (17 cases) plus native
+`.e2e-tauri/atlas-jarvis-phase-b.mjs` (scenarios A–N, real binary, isolated DB, deterministic
+provider). Exact results and the release manifest are in
+[`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md) and the Phase B release report.

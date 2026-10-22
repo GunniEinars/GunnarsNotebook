@@ -1,0 +1,305 @@
+/**
+ * One understandable workflow-progress surface.
+ *
+ * It renders the engine's own state: completed steps decide the percentage, a
+ * worker is listed only because its record says it is running, and an action is
+ * "applied" only after the parent read it back. The operator never has to
+ * manage individual workers — only Pause / Resume / Cancel on the run.
+ */
+import { useEffect } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  Coins,
+  Loader2,
+  Pause,
+  Play,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { Badge } from '../ui/badge';
+import { Button } from '../ui/button';
+import { Card, CardContent } from '../ui/card';
+import { Progress } from '../ui/progress';
+import { InlineApproval } from './InlineApproval';
+import { jarvisEngine } from '../../lib/jarvis/engine';
+import { planProgress } from '../../lib/jarvis/plan';
+import type { JarvisRun, JarvisStep } from '../../lib/jarvis/types';
+import { selectVisibleRun, useJarvisStore } from '../../store/useJarvisStore';
+import { formatTime } from '../../lib/dateFormat';
+
+const STATUS_LABEL: Record<JarvisRun['status'], string> = {
+  planning: 'Planning',
+  running: 'Running',
+  paused: 'Paused',
+  cancelling: 'Cancelling',
+  cancelled: 'Cancelled',
+  awaiting_approval: 'Awaiting approval',
+  completed: 'Completed',
+  failed: 'Failed',
+};
+
+const STATUS_TONE: Record<JarvisRun['status'], string> = {
+  planning: 'bg-slate-500/10 text-slate-600 border-slate-500/30 dark:text-slate-300',
+  running: 'bg-blue-500/10 text-blue-600 border-blue-500/30 dark:text-blue-300',
+  paused: 'bg-amber-500/10 text-amber-700 border-amber-500/30 dark:text-amber-300',
+  cancelling: 'bg-amber-500/10 text-amber-700 border-amber-500/30 dark:text-amber-300',
+  cancelled: 'bg-slate-500/10 text-slate-600 border-slate-500/30 dark:text-slate-300',
+  awaiting_approval: 'bg-amber-500/10 text-amber-700 border-amber-500/30 dark:text-amber-300',
+  completed: 'bg-green-500/10 text-green-700 border-green-500/30 dark:text-green-300',
+  failed: 'bg-red-500/10 text-red-700 border-red-500/30 dark:text-red-300',
+};
+
+function StepIcon({ status }: { status: JarvisStep['status'] }) {
+  if (status === 'running') return <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" />;
+  if (status === 'completed') return <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />;
+  if (status === 'failed') return <AlertCircle className="h-3.5 w-3.5 text-red-500" />;
+  if (status === 'awaiting_approval') return <ShieldCheck className="h-3.5 w-3.5 text-amber-500" />;
+  return <Clock className="h-3.5 w-3.5 text-muted-foreground" />;
+}
+
+function currentTask(run: JarvisRun): string {
+  const running = Object.values(run.steps).find((s) => s.status === 'running');
+  if (running) return running.title;
+  const ready = Object.values(run.steps).find((s) => s.status === 'pending');
+  if (ready) return `Next: ${ready.title}`;
+  if (run.status === 'awaiting_approval') return 'Waiting for your approval';
+  if (run.status === 'completed') return 'All steps completed';
+  if (run.status === 'failed') return run.error ?? 'The workflow failed';
+  return 'Idle';
+}
+
+function RunSurface({ run }: { run: JarvisRun }) {
+  const progress = planProgress(run.steps);
+  const analysisSteps = Object.values(run.steps).filter((s) => s.kind === 'analysis');
+  const actionSteps = Object.values(run.steps).filter((s) => s.kind === 'action');
+  const synthesis = Object.values(run.steps).find((s) => s.kind === 'synthesis');
+  const approvals = actionSteps.filter(
+    (s) => s.status === 'awaiting_approval' && run.actions.find((a) => a.stepId === s.id)?.approvalId
+  );
+  const terminal = ['completed', 'failed', 'cancelled'].includes(run.status);
+  const pauseable = run.status === 'running' || run.status === 'planning';
+
+  return (
+    <Card
+      className="border-primary/20 bg-primary/[0.02]"
+      data-jarvis-panel="true"
+      data-jarvis-run-id={run.id}
+      data-jarvis-status={run.status}
+      data-jarvis-progress={progress.percent}
+    >
+      <CardContent className="p-3 space-y-2.5">
+        <div className="flex items-start gap-2">
+          <div className="mt-0.5 h-6 w-6 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
+            <ShieldCheck className="h-3.5 w-3.5 text-primary" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-semibold">JARVIS workflow</span>
+              <Badge variant="outline" className={`text-[9px] uppercase tracking-wider ${STATUS_TONE[run.status]}`}>
+                {STATUS_LABEL[run.status]}
+              </Badge>
+              {run.plan.mode !== 'direct' && (
+                <span className="text-[10px] text-muted-foreground">{run.plan.mode}</span>
+              )}
+              <span className="ml-auto text-[10px] text-muted-foreground" data-jarvis-last-activity>
+                {formatTime(run.lastActivityAt)}
+              </span>
+            </div>
+            <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2" title={run.goal}>
+              {run.goal}
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+            <span data-jarvis-current>{currentTask(run)}</span>
+            <span data-jarvis-completed={`${progress.completed}/${progress.total}`}>
+              {progress.completed}/{progress.total}
+            </span>
+          </div>
+          <Progress value={progress.percent} className="h-1.5" />
+        </div>
+
+        <div className="grid grid-cols-1 gap-1" data-jarvis-workers>
+          {analysisSteps.map((step) => (
+            <div
+              key={step.id}
+              className="flex items-center gap-1.5 text-[11px]"
+              data-jarvis-worker={step.id}
+              data-jarvis-worker-status={step.status}
+            >
+              <StepIcon status={step.status} />
+              <span className="truncate flex-1">{step.title}</span>
+              <span className="text-muted-foreground">
+                {step.status === 'running'
+                  ? 'running'
+                  : step.status === 'completed'
+                    ? 'done'
+                    : step.status === 'failed'
+                      ? 'failed'
+                      : 'waiting'}
+              </span>
+              {step.provider && <span className="text-[9px] text-muted-foreground opacity-70">{step.provider}</span>}
+            </div>
+          ))}
+          {synthesis && (
+            <div className="flex items-center gap-1.5 text-[11px]" data-jarvis-synthesis-status={synthesis.status}>
+              <StepIcon status={synthesis.status} />
+              <span className="truncate flex-1">Combine verified findings</span>
+              <span className="text-muted-foreground">{synthesis.status}</span>
+            </div>
+          )}
+          {actionSteps.map((step) => (
+            <div
+              key={step.id}
+              className="flex items-center gap-1.5 text-[11px]"
+              data-jarvis-action={step.id}
+              data-jarvis-action-status={step.status}
+            >
+              <StepIcon status={step.status} />
+              <span className="truncate flex-1">{step.title}</span>
+              <span className="text-muted-foreground">{step.status === 'awaiting_approval' ? 'approval' : step.status}</span>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2 text-[10px] text-muted-foreground flex-wrap">
+          <span className="inline-flex items-center gap-1" data-jarvis-requests>
+            <Coins className="h-3 w-3" />
+            {run.usage.requests} request{run.usage.requests === 1 ? '' : 's'} · ${run.usage.estimatedCostUsd.toFixed(4)}
+          </span>
+          {run.restartRecovered && (
+            <span className="text-amber-600 dark:text-amber-400">paused after an application restart</span>
+          )}
+          {run.pauseReason === 'manual' && <span>paused by you</span>}
+          {run.pauseReason === 'proposed' && <span>proposed — nothing has run yet</span>}
+          {run.projectName && <span className="truncate">· {run.projectName}</span>}
+
+          <div className="ml-auto flex items-center gap-1">
+            {pauseable && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-[10px] gap-1"
+                data-jarvis-action="pause"
+                onClick={() => void jarvisEngine.pause(run.id)}
+              >
+                <Pause className="h-3 w-3" /> Pause
+              </Button>
+            )}
+            {run.status === 'paused' && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-[10px] gap-1"
+                data-jarvis-action="resume"
+                onClick={() => void jarvisEngine.resume(run.id)}
+              >
+                <Play className="h-3 w-3" /> Resume
+              </Button>
+            )}
+            {!terminal && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-[10px] gap-1 text-red-600 border-red-300 hover:bg-red-50 dark:hover:bg-red-950/20"
+                data-jarvis-action="cancel"
+                onClick={() => void jarvisEngine.cancel(run.id)}
+              >
+                <X className="h-3 w-3" /> Cancel
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {approvals.map((step) => {
+          const approvalId = run.actions.find((a) => a.stepId === step.id)?.approvalId;
+          return approvalId ? (
+            <div key={step.id} className="pt-1">
+              <InlineApproval approvalId={approvalId} />
+            </div>
+          ) : null;
+        })}
+
+        {run.actions.filter((a) => a.status !== 'pending').length > 0 && (
+          <div className="rounded-md border bg-background/60 p-2 space-y-1" data-jarvis-actions>
+            {run.actions
+              .filter((a) => a.status !== 'pending')
+              .map((action) => (
+                <div key={action.stepId} className="flex items-start gap-1.5 text-[10px]">
+                  <StepIcon
+                    status={
+                      action.status === 'applied'
+                        ? 'completed'
+                        : action.status === 'awaiting_approval'
+                          ? 'awaiting_approval'
+                          : 'failed'
+                    }
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="font-medium">{action.toolName.replace(/_/g, ' ')}</span>
+                    {action.status === 'applied' ? ' — applied and read back' : ''}
+                    {action.status === 'refused' ? ' — refused, nothing changed' : ''}
+                    {action.status === 'awaiting_approval' ? ' — waiting for approval' : ''}
+                    {action.status === 'failed' ? ' — did not verify' : ''}
+                    {action.readBack ? ` · ${action.readBack}` : ''}
+                  </span>
+                </div>
+              ))}
+          </div>
+        )}
+
+        {run.synthesis && (
+          <div className="rounded-md border bg-background/60 p-2 space-y-1" data-jarvis-result>
+            <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <CheckCircle2 className="h-3 w-3" /> Verified output
+              <span className="font-normal normal-case tracking-normal">
+                ({run.synthesis.verifiedEvidence} verified reference{run.synthesis.verifiedEvidence === 1 ? '' : 's'})
+              </span>
+            </div>
+            <p className="text-xs whitespace-pre-wrap" data-jarvis-answer>
+              {run.synthesis.answer}
+            </p>
+            {run.synthesis.contradictions.length > 0 && (
+              <div className="text-[10px] text-amber-700 dark:text-amber-300">
+                <span className="font-semibold">Contradictions: </span>
+                {run.synthesis.contradictions.join(' · ')}
+              </div>
+            )}
+            {run.synthesis.uncertainties.length > 0 && (
+              <div className="text-[10px] text-muted-foreground">
+                <span className="font-semibold">Uncertainty: </span>
+                {run.synthesis.uncertainties.join(' · ')}
+              </div>
+            )}
+          </div>
+        )}
+
+        {run.status === 'failed' && run.error && (
+          <div className="text-[10px] text-red-600 dark:text-red-400" data-jarvis-error>
+            {run.error}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+export function JarvisWorkflowPanel({ className = '' }: { className?: string }) {
+  const runs = useJarvisStore((s) => s.runs);
+  const activeRunId = useJarvisStore((s) => s.activeRunId);
+  const bind = useJarvisStore((s) => s.bind);
+
+  useEffect(() => bind(), [bind]);
+
+  const run = selectVisibleRun({ runs, activeRunId });
+  if (!run) return null;
+  return (
+    <div className={className} aria-live="polite">
+      <RunSurface run={run} />
+    </div>
+  );
+}

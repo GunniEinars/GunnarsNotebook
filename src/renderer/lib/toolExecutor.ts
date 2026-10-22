@@ -257,6 +257,9 @@ import { isPlaceholderArtifactReference, unwrapArtifactIdReference } from './atl
 import { shouldPersistModelDate, provenanceForDateArgument, shouldPersistMutationField, type MutationFieldKind } from './atlasRuntime/mutationProvenance';
 import { projectWriteAuthorityOf, verdictForProjectTarget } from './atlasRuntime/projectWriteAuthority';
 import { appLog, appWarn } from '../store/useLogStore';
+// Phase B — start a supervised workflow without creating a dependency cycle:
+// the engine imports the executor; this bridge only holds a registered handler.
+import { executeJarvisToolStart } from './jarvis/startBridge';
 
 // Re-export for backward compatibility with existing imports
 export { DATA_CHANGED_EVENT };
@@ -6166,6 +6169,15 @@ export class ToolExecutor {
               renderBlocksForModel(raDoc.document.blocks),
             metadata: { artifactId: raDoc.detail.summary.id, revisionId: raDoc.detail.revision.id },
           };
+        }
+
+        case 'start_jarvis_workflow': {
+          // Planning-only: this creates a durable run whose workers are
+          // read-only. Every write it later proposes is executed by THIS
+          // executor under the original request's authority. The handler lives
+          // in `jarvis/startBridge.ts` so the engine can import the executor
+          // without a cycle.
+          return executeJarvisToolStart(toolCall.args ?? {}, context);
         }
 
         case 'create_artifact': {

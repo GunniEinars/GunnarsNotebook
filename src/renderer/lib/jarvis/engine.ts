@@ -1,0 +1,1400 @@
+/**
+ * The JARVIS workflow engine.
+ *
+ * One engine, one executor. This module orchestrates work; it does not add a
+ * second assistant, a second tool layer or a second approval queue:
+ *
+ *   • analysis workers  — bounded cloud calls with NO tools, read-only by
+ *                         construction (`worker.ts`)
+ *   • synthesis         — one bounded parent call that may only write CONTENT
+ *                         for action steps the app already settled
+ *   • actions           — executed by the parent through `toolExecutor`, under
+ *                         the authority derived from the ORIGINAL user request,
+ *                         with the existing lifecycle, envelope, approval and
+ *                         read-back gates unchanged
+ *
+ * Durability: every checkpoint replaces one `app_state` document. A restart
+ * pauses in-flight runs; completed analysis and synthesis steps are reused. A
+ * write that was in flight is never retried automatically.
+ *
+ * Supervision: `eventBus`'s existing minute heartbeat calls `supervise()`. There
+ * is no second scheduler.
+ */
+
+import { appError, appLog, appWarn } from '../../store/useLogStore';
+import { useAiSettingsStore } from '../../store/useAiSettingsStore';
+import { eventBus } from '../eventBus';
+import { tauriAdapter } from '../tauriAdapter';
+import {
+  createCloudServiceFor,
+  getCloudServiceWithFallback,
+  type CloudService,
+} from '../cloudProviderFactory';
+import { toolExecutor, renderBlocksForModel, type ExecutionContext, type ToolResult } from '../toolExecutor';
+import { wasApplied } from '../toolOutcome';
+import { artifactService } from '../artifacts/service';
+import { classifyTurn } from '../atlasRuntime/intent';
+import { preflightEntities, preflightProject, type ResolvedEntity } from '../atlasRuntime/entityPreflight';
+import { resolveChatMutationAuthority, resolveArtifactMutationGrants } from '../atlasRuntime/chatAuthority';
+import { createChatMutationAuthority } from '../atlasRuntime/mutationAuthority';
+import { deriveWriteEnvelope } from '../atlasRuntime/writeEnvelope';
+import { deriveTurnMutationPolicy } from '../atlasRuntime/turnPolicy';
+import { findExplicitWriteCandidates } from '../atlasRuntime/writeBasis';
+import { CancellationToken } from '../autonomousAgent/cancellation';
+import { buildJarvisPlan, instantiateSteps, planProgress, validateJarvisPlan } from './plan';
+import { loadJarvisRuns, persistJarvisRuns, recoverJarvisRunsOnBoot } from './store';
+import { runAnalysisWorker } from './worker';
+import {
+  allowedSynthesisIds,
+  buildSynthesisPrompt,
+  parseSynthesisReply,
+  verifyAnswerReferences,
+} from './synthesis';
+import {
+  JARVIS_LIMITS,
+  type JarvisActionRecord,
+  type JarvisRun,
+  type JarvisRunStatus,
+  type JarvisRunSummary,
+  type JarvisSource,
+  type JarvisStep,
+  type JarvisUsage,
+  type StartJarvisWorkflowInput,
+  type JarvisStartResult,
+} from './types';
+
+export interface JarvisEngineDeps {
+  /** Returns the cloud service workers and synthesis use. */
+  cloud?: () => CloudService;
+  /** Whether a cloud provider is allowed for this install (explicit Local says no). */
+  cloudAllowed?: () => { ok: boolean; reason?: string };
+  executeTool?: (toolCall: { id: string; name: string; args: Record<string, unknown> }, context: ExecutionContext) => Promise<ToolResult>;
+  persist?: (runs: JarvisRun[]) => Promise<boolean>;
+  load?: () => Promise<JarvisRun[]>;
+  invoke?: (command: string, args?: Record<string, unknown>) => Promise<any>;
+  listArtifacts?: (projectId: string) => Promise<Array<{ id: string; title: string; projectId?: string }>>;
+  getArtifact?: (id: string) => Promise<any>;
+  listPublications?: (artifactId: string) => Promise<any[]>;
+  now?: () => number;
+  /** Injected for deterministic tests; defaults to a real CancellationToken. */
+  createToken?: (runId: string, onChange: (status: unknown) => void) => CancellationToken;
+}
+
+type Listener = (runs: JarvisRun[]) => void;
+
+function emptyUsage(): JarvisUsage {
+  return { requests: 0, inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 };
+}
+
+function mergeUsage(target: JarvisUsage, add: JarvisUsage): void {
+  target.requests += add.requests;
+  target.inputTokens += add.inputTokens;
+  target.outputTokens += add.outputTokens;
+  target.estimatedCostUsd += add.estimatedCostUsd;
+}
+
+function defaultCloudAllowed(): { ok: boolean; reason?: string } {
+  try {
+    const provider = useAiSettingsStore.getState().aiProvider;
+    if (provider === 'ollama') {
+      return {
+        ok: false,
+        reason:
+          'JARVIS multi-worker analysis needs a cloud provider. This install is set to Local only, so no cloud credit is spent behind your back. Switch to Hybrid or Cloud in Settings → AI.',
+      };
+    }
+  } catch {
+    /* no store: cloud policy is the caller's */
+  }
+  return { ok: true };
+}
+
+function defaultCloud(): CloudService {
+  // DeepSeek Direct is the documented initial preference for the worker fleet.
+  try {
+    const deepseek = createCloudServiceFor('deepseek');
+    if (deepseek.isConfigured()) return deepseek;
+  } catch {
+    /* fall through */
+  }
+  return getCloudServiceWithFallback();
+}
+
+function withTimeout<T>(
+  operation: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+  outer?: AbortSignal
+): Promise<T> {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  outer?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  if (outer?.aborted) controller.abort();
+  return operation(controller.signal).finally(() => {
+    clearTimeout(timer);
+    outer?.removeEventListener('abort', onAbort);
+  });
+}
+
+function textOf(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function rowExcerpt(row: Record<string, any>, keys: string[]): string {
+  const parts: string[] = [];
+  for (const key of keys) {
+    const v = row?.[key];
+    if (v == null || v === '') continue;
+    const text = typeof v === 'string' ? v : String(v);
+    if (!text.trim()) continue;
+    parts.push(`${key}: ${text.trim().slice(0, 900)}`);
+  }
+  return parts.join('\n');
+}
+
+export class JarvisEngine {
+  private readonly deps: Required<Pick<JarvisEngineDeps, 'persist' | 'load' | 'invoke'>> &
+    Omit<JarvisEngineDeps, 'persist' | 'load' | 'invoke'>;
+  private runs = new Map<string, JarvisRun>();
+  private listeners = new Set<Listener>();
+  private tokens = new Map<string, CancellationToken>();
+  private aborts = new Map<string, Set<AbortController>>();
+  private pauseRequested = new Set<string>();
+  private driving = new Set<string>();
+  private drivePromises = new Map<string, Promise<void>>();
+  private loading: Promise<void> | null = null;
+  private loaded = false;
+  private writeChain: Promise<boolean> = Promise.resolve(true);
+  private supervisorBound = false;
+  private now: () => number;
+
+  constructor(deps: JarvisEngineDeps = {}) {
+    this.deps = {
+      persist: deps.persist ?? persistJarvisRuns,
+      load: deps.load ?? loadJarvisRuns,
+      invoke: deps.invoke ?? ((command, args) => tauriAdapter.invoke(command, args)),
+      cloud: deps.cloud ?? defaultCloud,
+      cloudAllowed: deps.cloudAllowed ?? defaultCloudAllowed,
+      executeTool:
+        deps.executeTool ??
+        ((toolCall, context) => toolExecutor.execute(toolCall as any, context)),
+      listArtifacts: deps.listArtifacts ?? ((projectId) => artifactService.list(projectId)),
+      getArtifact: deps.getArtifact ?? ((id) => artifactService.getDocument(id)),
+      listPublications: deps.listPublications ?? ((artifactId) => artifactService.listPublications(artifactId)),
+      now: deps.now,
+      createToken: deps.createToken,
+    };
+    this.now = deps.now ?? (() => Date.now());
+  }
+
+  // ── Lifecycle / inspection ─────────────────────────────────────────────────
+
+  async ensureLoaded(): Promise<void> {
+    if (this.loaded) return;
+    if (this.loading) return this.loading;
+    this.loading = (async () => {
+      try {
+        const stored = await this.deps.load();
+        const { runs, recovered } = recoverJarvisRunsOnBoot(stored);
+        for (const run of runs) this.runs.set(run.id, run);
+        this.loaded = true;
+        // A surface may have subscribed before hydration finished; publish the
+        // restored state so a paused run does not look absent.
+        this.emit();
+        if (recovered.length > 0) {
+          appLog('[Jarvis]', `${recovered.length} workflow(s) paused after an application restart`, {
+            recovered,
+          });
+          await this.checkpoint();
+        }
+      } catch (e) {
+        this.loaded = true;
+        appError('[Jarvis]', 'Workflow store could not be loaded', { error: String(e) });
+      } finally {
+        this.loading = null;
+      }
+    })();
+    return this.loading;
+  }
+
+  list(): JarvisRun[] {
+    return Array.from(this.runs.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  get(runId: string): JarvisRun | undefined {
+    const run = this.runs.get(runId);
+    return run ? (JSON.parse(JSON.stringify(run)) as JarvisRun) : undefined;
+  }
+
+  summaries(): JarvisRunSummary[] {
+    return this.list().map((run) => {
+      const progress = planProgress(run.steps);
+      return {
+        id: run.id,
+        goal: run.goal,
+        status: run.status,
+        ...(run.projectId ? { projectId: run.projectId } : {}),
+        ...(run.projectName ? { projectName: run.projectName } : {}),
+        createdAt: run.createdAt,
+        updatedAt: run.updatedAt,
+        progress,
+        activeWorkers: Object.values(run.steps).filter((s) => s.kind === 'analysis' && s.status === 'running').length,
+        pendingApprovals: run.actions.filter((a) => a.status === 'awaiting_approval').length,
+        estimatedCostUsd: run.usage.estimatedCostUsd,
+        lastActivityAt: run.lastActivityAt,
+      };
+    });
+  }
+
+  subscribe(listener: Listener): () => void {
+    this.listeners.add(listener);
+    listener(this.list());
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit(): void {
+    const snapshot = this.list();
+    for (const listener of this.listeners) {
+      try {
+        listener(snapshot);
+      } catch {
+        /* a UI listener must never break the engine */
+      }
+    }
+  }
+
+  private touch(run: JarvisRun): void {
+    run.updatedAt = this.now();
+    run.lastActivityAt = run.updatedAt;
+  }
+
+  private checkpoint(): Promise<boolean> {
+    const snapshot = this.list()
+      .filter((run) => run.status !== 'cancelled' || run.completedAt)
+      .slice(0, JARVIS_LIMITS.maxRunsKept);
+    this.writeChain = this.writeChain
+      .then(() => this.deps.persist(snapshot))
+      .catch((e) => {
+        appError('[Jarvis]', 'Workflow checkpoint could not be persisted', { error: String(e) });
+        return false;
+      });
+    return this.writeChain;
+  }
+
+  private setStatus(run: JarvisRun, status: JarvisRunStatus, error?: string): void {
+    run.status = status;
+    if (error) run.error = error;
+    this.touch(run);
+    this.emit();
+  }
+
+  // ── Start ─────────────────────────────────────────────────────────────────
+
+  /**
+   * Start a supervised run. Returns after the plan is durable and the worker
+   * pool has been kicked off; it never waits for the whole workflow, because a
+   * workflow is a background object the user can pause or cancel.
+   */
+  async start(
+    input: StartJarvisWorkflowInput,
+    options: { startPaused?: boolean } = {}
+  ): Promise<JarvisStartResult> {
+    await this.ensureLoaded();
+    const allowed = this.deps.cloudAllowed?.() ?? { ok: true };
+    if (!allowed.ok) throw new Error(allowed.reason || 'Cloud access is not available.');
+
+    const cloud = this.deps.cloud?.();
+    if (!cloud || !cloud.isConfigured()) {
+      throw new Error(
+        'JARVIS needs a configured cloud provider for its read-only workers. Configure one in Settings → AI, or use ordinary Atlas chat with the local model.'
+      );
+    }
+
+    const goal = String(input.goal ?? '').trim();
+    if (!goal) throw new Error('A JARVIS workflow needs a goal.');
+    if (goal.length > 4000) throw new Error('The JARVIS goal is too long (4000 characters maximum).');
+
+    const intent = classifyTurn(goal);
+    let projectId = input.projectId?.trim() || undefined;
+    let projectName = input.projectName || input.projectNameHint;
+    if (!projectId) {
+      // The message may name the project. Resolve it deterministically, exactly
+      // as the chat turn does, so a workflow launched by the model cannot land
+      // on a different project than the one the user wrote.
+      try {
+        const scope = await preflightProject(goal, intent);
+        if (scope.kind === 'trusted') {
+          projectId = scope.projectId;
+          projectName = projectName || scope.projectName;
+        } else if (scope.kind === 'ambiguous') {
+          throw new Error(
+            `The workflow names more than one project (${scope.candidates.map((c) => c.name).join(', ')}). ` +
+              'Name one project explicitly. Nothing was started.'
+          );
+        }
+      } catch (e) {
+        if (e instanceof Error && e.message.includes('more than one project')) throw e;
+        // no project resolved: analysis-only workflows are still allowed
+      }
+    } else if (!projectName) {
+      try {
+        const row = await this.deps.invoke('project:get', { id: projectId });
+        projectName = row?.name;
+      } catch {
+        /* the name is a label, not authority */
+      }
+    }
+    const sources = await this.collectSources(input, projectId);
+    const plan = buildJarvisPlan({
+      input: { ...input, goal, projectId, ...(projectName ? { projectName } : {}) },
+      intent,
+      // Only the DOCUMENTS are handed to workers as analysis steps; register
+      // rows are supplied to every worker as evidence (below).
+      sources: sources.filter((s) => s.kind === 'document'),
+    });
+    const validation = validateJarvisPlan(plan);
+    if (!validation.ok) {
+      throw new Error(`The workflow plan was rejected before execution: ${validation.errors.join('; ')}`);
+    }
+
+    const now = this.now();
+    const run: JarvisRun = {
+      id: `jarvis_${now.toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+      version: 1,
+      conversationId: String(input.conversationId || 'default-main-chat'),
+      ...(projectId ? { projectId } : {}),
+      ...(projectName ? { projectName } : {}),
+      goal,
+      createdAt: now,
+      updatedAt: now,
+      lastActivityAt: now,
+      status: 'planning',
+      plan,
+      sources,
+      steps: instantiateSteps(plan),
+      findings: [],
+      actions: [],
+      usage: emptyUsage(),
+    };
+    this.runs.set(run.id, run);
+    this.prune();
+    if (options.startPaused) {
+      run.pauseReason = 'proposed';
+      this.setStatus(run, 'paused');
+    } else {
+      this.setStatus(run, 'running');
+    }
+    const persisted = await this.checkpoint();
+    if (!persisted) {
+      this.runs.delete(run.id);
+      throw new Error(
+        'The workflow could not be saved to durable storage. It was not started and no worker or action ran.'
+      );
+    }
+    appLog('[Jarvis]', `Workflow started ${run.id}`, {
+      mode: plan.mode,
+      steps: plan.steps.length,
+      workers: plan.steps.filter((s) => s.kind === 'analysis').length,
+    });
+    const counts =
+      `${plan.steps.filter((s) => s.kind === 'analysis').length} read-only worker(s), one synthesis, ` +
+      `${plan.steps.filter((s) => s.kind === 'action').length} authorised action(s).`;
+    const result: JarvisStartResult = {
+      runId: run.id,
+      plan,
+      message: options.startPaused
+        ? `JARVIS workflow proposed — ${plan.title}. ${counts} Nothing has run and nothing will run until you press Resume.`
+        : `JARVIS workflow started — ${plan.title}. ${counts} Workers cannot change records. Follow progress, pause, resume or cancel it in the workflow panel.`,
+    };
+    if (!options.startPaused) void this.drive(run.id);
+    return result;
+  }
+
+  /**
+   * Proactive integration point. A future watcher may PROPOSE a workflow, but a
+   * proposal is a durable paused run: no worker, model call or action executes
+   * until a person presses Resume. Proactive monitoring can therefore never
+   * acquire execution authority by proposing.
+   */
+  async proposeWorkflow(input: StartJarvisWorkflowInput): Promise<JarvisStartResult> {
+    return this.start(input, { startPaused: true });
+  }
+
+  private prune(): void {
+    if (this.runs.size <= JARVIS_LIMITS.maxRunsKept) return;
+    const sorted = this.list();
+    const removable = sorted
+      .slice(JARVIS_LIMITS.maxRunsKept)
+      .filter((r) => ['completed', 'failed', 'cancelled'].includes(r.status));
+    for (const run of removable) this.runs.delete(run.id);
+  }
+
+  // ── Control ───────────────────────────────────────────────────────────────
+
+  async pause(runId: string): Promise<boolean> {
+    await this.ensureLoaded();
+    const run = this.runs.get(runId);
+    if (!run || !['running', 'planning'].includes(run.status)) return false;
+    this.pauseRequested.add(runId);
+    run.pauseReason = 'manual';
+    this.setStatus(run, 'paused');
+    // Abort in-flight READ-ONLY model calls so Pause is prompt. An action is
+    // never aborted: interrupting a write mid-execution is unsafe.
+    for (const controller of this.aborts.get(runId) ?? []) {
+      try {
+        controller.abort();
+      } catch {
+        /* already gone */
+      }
+    }
+    await this.checkpoint();
+    return true;
+  }
+
+  async resume(runId: string): Promise<boolean> {
+    await this.ensureLoaded();
+    const run = this.runs.get(runId);
+    if (!run || run.status !== 'paused') return false;
+    this.pauseRequested.delete(runId);
+    delete run.pauseReason;
+    run.restartRecovered = false;
+    this.tokenFor(runId);
+    this.setStatus(run, 'running');
+    await this.checkpoint();
+    void this.drive(runId);
+    return true;
+  }
+
+  async cancel(runId: string, reason = 'cancelled by the user'): Promise<boolean> {
+    await this.ensureLoaded();
+    const run = this.runs.get(runId);
+    if (!run || ['completed', 'failed', 'cancelled'].includes(run.status)) return false;
+    run.cancelReason = reason;
+    this.pauseRequested.delete(runId);
+    const token = this.tokens.get(runId);
+    token?.cancel(reason);
+    for (const controller of this.aborts.get(runId) ?? []) {
+      try {
+        controller.abort();
+      } catch {
+        /* already gone */
+      }
+    }
+    if (this.driving.has(runId)) {
+      this.setStatus(run, 'cancelling');
+    } else {
+      await this.markCancelled(run);
+      await this.checkpoint();
+    }
+    return true;
+  }
+
+  private async markCancelled(run: JarvisRun): Promise<void> {
+    for (const step of Object.values(run.steps)) {
+      if (['pending', 'running', 'awaiting_approval'].includes(step.status)) {
+        step.status = 'cancelled';
+        step.completedAt = this.now();
+        step.error = 'Cancelled before this step completed — nothing from it was applied.';
+      }
+    }
+    // A pending approval is an execution path too. Cancel must remove it from
+    // the durable queue AND from the live card, or a later click could perform
+    // the very write this cancel refused.
+    for (const action of run.actions) {
+      if (action.status === 'awaiting_approval' && action.approvalId) {
+        action.status = 'refused';
+        action.summary = 'Cancelled before approval — nothing was published.';
+        try {
+          await this.deps.invoke('agent_approval_delete', { id: action.approvalId });
+        } catch (e) {
+          appWarn('[Jarvis]', 'A cancelled workflow could not remove its approval row', {
+            approvalId: action.approvalId,
+            error: String(e),
+          });
+        }
+        try {
+          const { useAutonomousAgentStore } = await import('../../store/useAutonomousAgentStore');
+          useAutonomousAgentStore.getState().removeApprovalRequest(action.approvalId);
+        } catch {
+          /* the card will disappear when the store next hydrates */
+        }
+      }
+    }
+    run.status = 'cancelled';
+    run.completedAt = this.now();
+    run.error = run.cancelReason;
+    this.touch(run);
+    this.emit();
+  }
+
+  private tokenFor(runId: string): CancellationToken {
+    let token = this.tokens.get(runId);
+    if (!token) {
+      token =
+        this.deps.createToken?.(runId, () => undefined) ??
+        new CancellationToken(`jarvis:${runId}`, {
+          onChange: (status) => {
+            if (status.phase === 'cancelled') {
+              const run = this.runs.get(runId);
+              if (run && run.status === 'cancelling') {
+                run.status = 'cancelled';
+                run.completedAt = this.now();
+                this.touch(run);
+                this.emit();
+                void this.checkpoint();
+              }
+            }
+          },
+        });
+      this.tokens.set(runId, token);
+    }
+    return token;
+  }
+
+  private registerAbort(runId: string, controller: AbortController): () => void {
+    const set = this.aborts.get(runId) ?? new Set<AbortController>();
+    set.add(controller);
+    this.aborts.set(runId, set);
+    return () => {
+      set.delete(controller);
+      if (set.size === 0) this.aborts.delete(runId);
+    };
+  }
+
+  // ── Drive ─────────────────────────────────────────────────────────────────
+
+  async drive(runId: string): Promise<void> {
+    const existing = this.drivePromises.get(runId);
+    if (existing) return existing;
+    const run = this.runs.get(runId);
+    if (!run) return;
+    if (!['running', 'planning', 'cancelling'].includes(run.status)) return;
+    const promise = this.runDrive(runId, run).finally(() => {
+      this.drivePromises.delete(runId);
+    });
+    this.drivePromises.set(runId, promise);
+    return promise;
+  }
+
+  private async runDrive(runId: string, run: JarvisRun): Promise<void> {
+    this.driving.add(runId);
+    try {
+      const token = this.tokenFor(runId);
+      for (;;) {
+        if (token.isCancelled()) {
+          await this.markCancelled(run);
+          await this.checkpoint();
+          return;
+        }
+        if (this.pauseRequested.has(runId)) {
+          run.status = 'paused';
+          run.pauseReason = 'manual';
+          for (const step of Object.values(run.steps)) {
+            if (step.status === 'running' && step.kind !== 'action') {
+              step.status = 'pending';
+              step.attempts = Math.max(0, step.attempts - 1);
+              step.error = 'Paused — the read-only step will be retried on resume.';
+            }
+          }
+          this.touch(run);
+          this.emit();
+          await this.checkpoint();
+          return;
+        }
+        if (run.status === 'cancelling') {
+          await this.markCancelled(run);
+          await this.checkpoint();
+          return;
+        }
+
+        run.status = 'running';
+        const readyAnalyses = Object.values(run.steps).filter(
+          (s) => s.kind === 'analysis' && s.status === 'pending' && s.dependsOn.every((d) => run.steps[d]?.status === 'completed')
+        );
+        if (readyAnalyses.length > 0) {
+          await Promise.all(readyAnalyses.map((step) => this.executeAnalysis(run, step, token)));
+          this.touch(run);
+          this.emit();
+          await this.checkpoint();
+          continue;
+        }
+
+        const synthesis = Object.values(run.steps).find(
+          (s) => s.kind === 'synthesis' && s.status === 'pending' && this.synthesisReady(run, s)
+        );
+        if (synthesis) {
+          await this.executeSynthesis(run, synthesis, token);
+          this.touch(run);
+          this.emit();
+          await this.checkpoint();
+          continue;
+        }
+
+        // A failed worker means the evidence is incomplete. The synthesis may
+        // still be shown as a partial answer, but NO action may execute on it:
+        // an incomplete picture must never cause a contractual write.
+        const failedAnalysis = Object.values(run.steps).some(
+          (s) => s.kind === 'analysis' && s.status === 'failed'
+        );
+        if (failedAnalysis) {
+          for (const step of Object.values(run.steps)) {
+            if (step.kind === 'action' && step.status === 'pending') {
+              step.status = 'skipped';
+              step.completedAt = this.now();
+              step.error =
+                'Withheld because at least one analysis worker failed. The evidence was incomplete, so no action was executed. Nothing was changed.';
+            }
+          }
+        }
+
+        const action = Object.values(run.steps).find(
+          (s) => s.kind === 'action' && s.status === 'pending' && s.dependsOn.every((d) => run.steps[d]?.status === 'completed')
+        );
+        if (action) {
+          await this.executeAction(run, action, token);
+          this.touch(run);
+          this.emit();
+          await this.checkpoint();
+          if ((run.status as JarvisRunStatus) === 'awaiting_approval') return;
+          continue;
+        }
+
+        this.finalize(run);
+        this.touch(run);
+        this.emit();
+        await this.checkpoint();
+        return;
+      }
+    } catch (e) {
+      const runNow = this.runs.get(runId);
+      if (runNow && !['completed', 'failed', 'cancelled', 'awaiting_approval'].includes(runNow.status)) {
+        runNow.status = 'failed';
+        runNow.error = `The workflow stopped unexpectedly: ${e instanceof Error ? e.message : String(e)}`;
+        runNow.completedAt = this.now();
+        this.touch(runNow);
+        this.emit();
+        await this.checkpoint();
+      }
+      appError('[Jarvis]', 'Workflow driver failed', { runId, error: String(e) });
+    } finally {
+      this.driving.delete(runId);
+    }
+  }
+
+  /**
+   * Synthesis may run once every analysis step is TERMINAL and at least one
+   * produced validated findings. A partial worker failure must not hide the
+   * evidence that DID arrive; the run still ends `failed` (see `finalize`).
+   */
+  private synthesisReady(run: JarvisRun, step: JarvisStep): boolean {
+    const deps = step.dependsOn.map((id) => run.steps[id]).filter(Boolean) as JarvisStep[];
+    const terminal = deps.every((s) =>
+      ['completed', 'failed', 'skipped', 'cancelled'].includes(s.status)
+    );
+    return terminal && deps.some((s) => s.status === 'completed') && run.findings.length > 0;
+  }
+
+  // ── Analysis ──────────────────────────────────────────────────────────────
+
+  private sourcesForStep(run: JarvisRun, step: JarvisStep): JarvisSource[] {
+    const focused = step.sourceId ? run.sources.find((s) => s.id === step.sourceId) : undefined;
+    const registerSources = run.sources.filter(
+      (s) => s.kind === 'task' || s.kind === 'rfi' || s.kind === 'risk' || s.kind === 'artifact'
+    );
+    if (focused) return [focused, ...registerSources];
+    const topic = String(step.topic ?? '');
+    if (topic === 'task' || topic === 'rfi' || topic === 'risk') {
+      return run.sources.filter((s) => s.kind === topic);
+    }
+    return run.sources.filter((s) => s.kind !== 'document' || !step.sourceId).slice(0, 40);
+  }
+
+  private async executeAnalysis(run: JarvisRun, step: JarvisStep, token: CancellationToken): Promise<void> {
+    if (token.isCancelled()) return;
+    step.status = 'running';
+    step.attempts += 1;
+    step.startedAt = this.now();
+    step.lastActivityAt = step.startedAt;
+    this.touch(run);
+    this.emit();
+
+    const controller = new AbortController();
+    const release = this.registerAbort(run.id, controller);
+    const cloud = this.deps.cloud?.() ?? defaultCloud();
+    const sources = this.sourcesForStep(run, step);
+    try {
+      if (run.usage.estimatedCostUsd >= run.plan.budget.maxCostUsd) {
+        throw new Error(`Cost budget reached ($${run.plan.budget.maxCostUsd.toFixed(2)}). The worker was not started.`);
+      }
+      const outcome = await runAnalysisWorker({
+        stepId: step.id,
+        goal: run.goal,
+        projectName: run.projectName,
+        instruction: step.instruction,
+        focus: step.title,
+        sources,
+        cloud,
+        signal: controller.signal,
+        maxAttempts: step.maxAttempts,
+        timeoutMs: step.timeoutMs,
+        maxTokens: step.maxTokens,
+      });
+      mergeUsage(run.usage, outcome.usage);
+      mergeUsage((step.usage ??= emptyUsage()), outcome.usage);
+      step.provider = outcome.provider;
+      step.model = outcome.model;
+      if (outcome.ok) {
+        step.status = 'completed';
+        step.completedAt = this.now();
+        step.findings = outcome.findings;
+        step.output = outcome.summary;
+        delete step.error;
+        run.findings = run.findings.filter((f) => f.stepId !== step.id).concat(outcome.findings);
+      } else if (this.pauseRequested.has(run.id)) {
+        step.status = 'pending';
+        step.attempts = Math.max(0, step.attempts - 1);
+        step.error = 'Paused — the read-only step will be retried on resume.';
+      } else if (token.isCancelled()) {
+        step.status = 'cancelled';
+        step.completedAt = this.now();
+        step.error = 'Cancelled — nothing from this worker was used.';
+      } else {
+        step.status = 'failed';
+        step.completedAt = this.now();
+        step.error = outcome.error || 'The worker produced no verified finding.';
+      }
+    } catch (e) {
+      if (this.pauseRequested.has(run.id)) {
+        step.status = 'pending';
+        step.attempts = Math.max(0, step.attempts - 1);
+        step.error = 'Paused — the read-only step will be retried on resume.';
+      } else if (token.isCancelled()) {
+        step.status = 'cancelled';
+        step.completedAt = this.now();
+        step.error = 'Cancelled — nothing from this worker was used.';
+      } else {
+        step.status = 'failed';
+        step.completedAt = this.now();
+        step.error = e instanceof Error ? e.message : String(e);
+      }
+    } finally {
+      release();
+    }
+  }
+
+  // ── Synthesis ─────────────────────────────────────────────────────────────
+
+  private async executeSynthesis(run: JarvisRun, step: JarvisStep, token: CancellationToken): Promise<void> {
+    if (token.isCancelled()) return;
+    step.status = 'running';
+    step.attempts += 1;
+    step.startedAt = this.now();
+    step.lastActivityAt = step.startedAt;
+    this.touch(run);
+    this.emit();
+
+    const controller = new AbortController();
+    const release = this.registerAbort(run.id, controller);
+    const cloud = this.deps.cloud?.() ?? defaultCloud();
+    const actionSteps = run.plan.steps.filter((s) => s.kind === 'action');
+    const artifactContext = await this.buildArtifactContext(run);
+    const prompt = buildSynthesisPrompt({
+      goal: run.goal,
+      projectName: run.projectName,
+      findings: run.findings,
+      actionSteps,
+      sources: run.sources,
+      artifactContext,
+    });
+
+    let lastError = '';
+    try {
+      for (let attempt = 1; attempt <= Math.max(1, step.maxAttempts); attempt += 1) {
+        if (run.usage.estimatedCostUsd >= run.plan.budget.maxCostUsd) {
+          lastError = `Cost budget reached ($${run.plan.budget.maxCostUsd.toFixed(2)}).`;
+          break;
+        }
+        const user =
+          lastError && attempt > 1
+            ? `${prompt.user}\n\nYOUR PREVIOUS REPLY WAS REJECTED: ${lastError}. Return the required JSON only.`
+            : prompt.user;
+        const response = await withTimeout(
+          (signal) =>
+            cloud.chat(user, prompt.system, {
+              maxTokens: step.maxTokens,
+              temperature: 0.1,
+              taskProfile: 'tool_use',
+              signal,
+            }),
+          step.timeoutMs,
+          controller.signal
+        );
+        const input = Number(response?.usage?.prompt_tokens) || 0;
+        const output = Number(response?.usage?.completion_tokens) || 0;
+        const usage: JarvisUsage = {
+          requests: 1,
+          inputTokens: input,
+          outputTokens: output,
+          estimatedCostUsd: 0,
+        };
+        if (input + output > 0) {
+          const { costForUsage } = await import('../aiPerformanceTracker');
+          usage.estimatedCostUsd = costForUsage(cloud.getProviderName(), response.model || cloud.getModel(), {
+            inputTokens: input,
+            outputTokens: output,
+            reported: true,
+          });
+        }
+        mergeUsage(run.usage, usage);
+        mergeUsage((step.usage ??= emptyUsage()), usage);
+
+        if (!response.response || !response.response.trim()) {
+          lastError = response.diagnostic || 'the provider returned an empty reply';
+          continue;
+        }
+        const parsed = parseSynthesisReply(response.response, actionSteps);
+        if (!parsed.ok) {
+          lastError = parsed.error;
+          continue;
+        }
+        const allowed = allowedSynthesisIds(run.findings, run.sources);
+        const verified = verifyAnswerReferences(parsed.reply.answer, allowed);
+        const droppedActions = parsed.dropped.length > 0 ? `Dropped ${parsed.dropped.length} unusable action(s).` : '';
+        run.synthesis = {
+          summary: parsed.reply.answer.slice(0, 500),
+          answer: verified.answer,
+          contradictions: parsed.reply.contradictions,
+          uncertainties: [
+            ...parsed.reply.uncertainties,
+            ...(verified.removed.length > 0
+              ? [`${verified.removed.length} cited id(s) were not part of the verified evidence and were removed.`]
+              : []),
+            ...(droppedActions ? [droppedActions] : []),
+          ],
+          verifiedEvidence: new Set(run.findings.flatMap((f) => f.evidence.map((e) => `${e.sourceId}|${e.quote ?? ''}`))).size,
+          provider: cloud.getProviderName(),
+          model: response.reportedModel || response.model || cloud.getModel(),
+        };
+        for (const proposal of parsed.reply.actions) {
+          const target = run.steps[proposal.stepId];
+          if (!target) continue;
+          // Content only. The tool, project and target are app-owned and cannot
+          // be changed by synthesis (`sanitizeSynthesisArgs` enforces the keys).
+          target.actionArgs = { ...(target.actionArgs ?? {}), ...proposal.args };
+        }
+        step.status = 'completed';
+        step.completedAt = this.now();
+        step.output = run.synthesis.answer;
+        step.provider = run.synthesis.provider;
+        step.model = run.synthesis.model;
+        delete step.error;
+        return;
+      }
+
+      if (this.pauseRequested.has(run.id)) {
+        step.status = 'pending';
+        step.attempts = Math.max(0, step.attempts - 1);
+        step.error = 'Paused — synthesis will run again on resume.';
+      } else if (token.isCancelled()) {
+        step.status = 'cancelled';
+        step.completedAt = this.now();
+        step.error = 'Cancelled before synthesis completed.';
+      } else {
+        step.status = 'failed';
+        step.completedAt = this.now();
+        step.error = lastError || 'Synthesis produced no valid result.';
+      }
+    } catch (e) {
+      if (this.pauseRequested.has(run.id)) {
+        step.status = 'pending';
+        step.attempts = Math.max(0, step.attempts - 1);
+        step.error = 'Paused — synthesis will run again on resume.';
+      } else if (token.isCancelled()) {
+        step.status = 'cancelled';
+        step.completedAt = this.now();
+        step.error = 'Cancelled before synthesis completed.';
+      } else {
+        step.status = 'failed';
+        step.completedAt = this.now();
+        step.error = e instanceof Error ? e.message : String(e);
+      }
+    } finally {
+      release();
+    }
+  }
+
+  private async buildArtifactContext(run: JarvisRun): Promise<string | undefined> {
+    const step = run.plan.steps.find((s) => s.kind === 'action' && (s.actionTool === 'edit_artifact' || s.actionTool === 'publish_artifact'));
+    if (!step) return undefined;
+    const targetId = String(step.actionArgs?.id ?? '');
+    const targetName = String(step.actionArgs?.targetName ?? '');
+    if (!targetId && !targetName) return undefined;
+    try {
+      let id = targetId;
+      if (!id && targetName && run.projectId) {
+        const list = await this.deps.listArtifacts?.(run.projectId);
+        id = list?.find((a) => a.title === targetName)?.id ?? '';
+      }
+      if (!id) return undefined;
+      const doc = await this.deps.getArtifact?.(id);
+      if (!doc?.document?.blocks) return undefined;
+      return `Document: "${doc.detail?.summary?.title ?? targetName}" (id: ${id}, revision ${doc.detail?.summary?.currentRevisionNumber ?? '?'})\n${renderBlocksForModel(doc.document.blocks)}`;
+    } catch {
+      return undefined;
+    }
+  }
+
+  // ── Actions (the ONLY writer) ─────────────────────────────────────────────
+
+  private async executeAction(run: JarvisRun, step: JarvisStep, token: CancellationToken): Promise<void> {
+    const tool = step.actionTool;
+    if (!tool) {
+      step.status = 'failed';
+      step.error = 'The action step has no app-authorised tool.';
+      return;
+    }
+    if (token.isCancelled()) {
+      step.status = 'cancelled';
+      step.completedAt = this.now();
+      return;
+    }
+    step.status = 'running';
+    step.attempts += 1;
+    step.startedAt = this.now();
+    step.lastActivityAt = step.startedAt;
+    this.touch(run);
+    this.emit();
+
+    const args: Record<string, unknown> = { ...(step.actionArgs ?? {}) };
+    // A publication that follows a create in THIS run targets the exact
+    // document this run created, never a same-titled one.
+    if (tool === 'publish_artifact') {
+      const created = run.actions.find((a) => a.toolName === 'create_artifact' && a.resultId);
+      if (created?.resultId) args.id = created.resultId;
+      else if (step.actionTarget === 'created' && !args.id && !args.targetName) {
+        step.status = 'failed';
+        step.completedAt = this.now();
+        step.error = 'The document this publication names was not created by this run. Nothing was published.';
+        return;
+      }
+    }
+    if (tool === 'edit_artifact' && !args.id && !args.targetName) {
+      step.status = 'failed';
+      step.completedAt = this.now();
+      step.error = 'No document was resolved for the requested edit. Nothing was changed.';
+      return;
+    }
+
+    const record: JarvisActionRecord = {
+      stepId: step.id,
+      toolName: tool,
+      status: 'pending',
+      summary: step.title,
+      ...(step.actionTarget ? { target: step.actionTarget } : {}),
+    };
+    run.actions = run.actions.filter((a) => a.stepId !== step.id).concat(record);
+
+    try {
+      const context = await this.buildExecutionContext(run, args);
+      // The executor's own pre-dispatch gate rechecks this; the token check
+      // here is what prevents the call from being MADE after a cancel.
+      token.throwIfCancelled();
+      // The cost budget governs MODEL calls. A write costs no provider tokens,
+      // so a reached budget must not silently block an already-authorised,
+      // evidence-backed action.
+      const executeTool = this.deps.executeTool!;
+      const result = await executeTool(
+        { id: `jarvis-${run.id}-${step.id}`, name: tool, args },
+        context
+      );
+      const metadata = result.metadata ?? {};
+
+      if (metadata.requiresApproval) {
+        step.status = 'awaiting_approval';
+        step.completedAt = this.now();
+        step.error = 'Waiting for the existing human approval card. Nothing was published or deleted.';
+        record.status = 'awaiting_approval';
+        record.approvalId = String(metadata.approvalId ?? '');
+        record.summary = textOf(result.content) || step.title;
+        run.status = 'awaiting_approval';
+        this.touch(run);
+        this.emit();
+        return;
+      }
+
+      if (!wasApplied(result.content, metadata)) {
+        step.status = 'failed';
+        step.completedAt = this.now();
+        step.error = textOf(result.content) || 'The executor refused the action.';
+        record.status = 'refused';
+        record.summary = step.error;
+        this.failDependents(run, step.id);
+        return;
+      }
+
+      const readBack = await this.readBack(tool, args, result, metadata);
+      if (!readBack.ok) {
+        step.status = 'failed';
+        step.completedAt = this.now();
+        step.error =
+          `The executor reported a change, but it did not read back as written (${readBack.reason}). ` +
+          'The target may contain a partial result — inspect it before retrying.';
+        record.status = 'failed';
+        record.summary = step.error;
+        this.failDependents(run, step.id);
+        return;
+      }
+
+      step.status = 'completed';
+      step.completedAt = this.now();
+      step.output = readBack.detail || textOf(result.content);
+      delete step.error;
+      record.status = 'applied';
+      record.appliedAt = this.now();
+      record.resultId = readBack.id;
+      record.readBack = readBack.detail;
+      record.summary = textOf(result.content) || step.title;
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (token.isCancelled()) {
+        step.status = 'cancelled';
+        record.status = 'refused';
+        record.summary = 'Cancelled before the action executed — nothing was changed.';
+      } else {
+        step.status = 'failed';
+        record.status = 'failed';
+        record.summary = message;
+      }
+      step.completedAt = this.now();
+      step.error = record.summary;
+      this.failDependents(run, step.id);
+    }
+  }
+
+  private failDependents(run: JarvisRun, failedId: string): void {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const step of Object.values(run.steps)) {
+        if (step.status !== 'pending') continue;
+        if (!step.dependsOn.includes(failedId) && !step.dependsOn.some((d) => run.steps[d]?.status === 'skipped')) continue;
+        step.status = 'skipped';
+        step.completedAt = this.now();
+        step.error = `Skipped because "${failedId}" did not complete. Nothing was changed by this step.`;
+        changed = true;
+      }
+    }
+  }
+
+  /** Read the persisted row/document back. Success is not claimed on the executor's word alone. */
+  private async readBack(
+    tool: string,
+    args: Record<string, unknown>,
+    result: ToolResult,
+    metadata: Record<string, any>
+  ): Promise<{ ok: true; id?: string; detail?: string } | { ok: false; reason: string }> {
+    try {
+      if (tool === 'create_task') {
+        const id = String(metadata.createdId ?? metadata.id ?? '');
+        if (!id) return { ok: false, reason: 'the executor returned no task id' };
+        const row = await this.deps.invoke('task:get', { id });
+        if (!row || row.id !== id) return { ok: false, reason: 'the task could not be read back' };
+        return { ok: true, id, detail: `Read back task "${row.title}" (${row.status}).` };
+      }
+      if (tool === 'create_artifact' || tool === 'edit_artifact') {
+        const id = String(metadata.artifactId ?? args.id ?? '');
+        if (!id) return { ok: false, reason: 'the executor returned no artifact id' };
+        const doc = await this.deps.getArtifact?.(id);
+        if (!doc?.detail?.summary) return { ok: false, reason: 'the document could not be read back' };
+        const revision = doc.detail.summary.currentRevisionNumber;
+        if (metadata.revisionId && doc.detail.revision?.id && metadata.revisionId !== doc.detail.revision.id) {
+          return { ok: false, reason: 'the current revision is not the one the executor reported' };
+        }
+        return {
+          ok: true,
+          id,
+          detail: `Read back "${doc.detail.summary.title}" at revision ${revision}.`,
+        };
+      }
+      if (tool === 'publish_artifact') {
+        const artifactId = String(metadata.artifactId ?? args.id ?? '');
+        const publicationId = String(metadata.publicationId ?? '');
+        if (!artifactId || !publicationId) return { ok: false, reason: 'the publication record was not returned' };
+        const pubs = (await this.deps.listPublications?.(artifactId).catch(() => [])) ?? [];
+        if (!pubs.some((p: any) => p.id === publicationId)) {
+          return { ok: false, reason: 'the publication is not on the document record' };
+        }
+        const pub: any = pubs.find((p: any) => p.id === publicationId);
+        return { ok: true, id: artifactId, detail: `Read back publication ${pub?.label ?? publicationId} (${pub?.fileName ?? 'file'}).` };
+      }
+      if (tool === 'update_task') {
+        const id = String(args.id ?? '');
+        if (!id) return { ok: false, reason: 'no task id to read back' };
+        const row = await this.deps.invoke('task:get', { id });
+        if (!row || row.id !== id) return { ok: false, reason: 'the task could not be read back' };
+        return { ok: true, id, detail: `Read back task "${row.title}" (${row.status}).` };
+      }
+      return { ok: true, detail: textOf(result.content) };
+    } catch (e) {
+      return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  // ── Authority (the original user request, not the workers) ────────────────
+
+  private async buildExecutionContext(run: JarvisRun, args: Record<string, unknown>): Promise<ExecutionContext> {
+    const goal = run.goal;
+    const intent = classifyTurn(goal);
+    let entities: ResolvedEntity[] = [];
+    try {
+      entities = await preflightEntities(goal, intent);
+    } catch {
+      entities = [];
+    }
+    const actionTools = run.plan.steps.filter((s) => s.kind === 'action').map((s) => s.actionTool).filter(Boolean);
+    const documentOps = actionTools
+      .map((tool) => (tool === 'create_artifact' ? 'create' : tool === 'edit_artifact' ? 'edit' : tool === 'publish_artifact' ? 'publish' : null))
+      .filter((op): op is 'create' | 'edit' | 'publish' => Boolean(op));
+    const canonicalAsks = actionTools
+      .map((tool) => (tool === 'create_task' || tool === 'update_task' ? ('task' as const) : null))
+      .filter((r): r is 'task' => Boolean(r));
+
+    const baseGrants = resolveChatMutationAuthority({
+      userMessage: goal,
+      writeBasisCandidates: findExplicitWriteCandidates(goal),
+      establishedProjectContext: { projectId: run.projectId },
+      entityResolution: entities,
+      turnIdentity: run.id,
+    });
+
+    let resolvedArtifactTarget: { artifactId: string; projectId?: string; title?: string } | undefined;
+    if (documentOps.length > 0) {
+      const action = run.plan.steps.find((s) => s.kind === 'action' && (s.actionTool === 'edit_artifact' || s.actionTool === 'publish_artifact'));
+      const id = String(action?.actionArgs?.id ?? '');
+      const name = String(action?.actionArgs?.targetName ?? '');
+      if (id) {
+        const doc = this.deps.getArtifact ? await this.deps.getArtifact(id).catch(() => null) : null;
+        if (doc?.detail?.summary) {
+          resolvedArtifactTarget = {
+            artifactId: id,
+            ...(run.projectId ? { projectId: run.projectId } : {}),
+            title: doc.detail.summary.title,
+          };
+        }
+      } else if (name && run.projectId) {
+        const list = await this.deps.listArtifacts?.(run.projectId).catch(() => []);
+        const match = list?.find((a) => a.title === name);
+        if (match) {
+          resolvedArtifactTarget = { artifactId: match.id, projectId: run.projectId, title: match.title };
+        }
+      }
+    }
+
+    const artifactGrants =
+      documentOps.length > 0
+        ? resolveArtifactMutationGrants({
+            resolvedArtifactTarget,
+            documentOps,
+            projectBinding: run.projectId,
+            userMessage: goal,
+          })
+        : [];
+
+    const authority = createChatMutationAuthority({
+      turnId: run.id,
+      projectBinding: run.projectId,
+      grants: [...baseGrants, ...artifactGrants],
+    });
+
+    const envelope = deriveWriteEnvelope(goal, intent, {
+      ...(documentOps.length > 0
+        ? { documentScope: true, documentOps, canonicalAsks }
+        : {}),
+      ...(actionTools.includes('create_artifact') ? { artifact: true } : {}),
+    });
+
+    return {
+      sessionId: run.conversationId,
+      projectId: run.projectId,
+      rawUserMessage: goal,
+      aiSource: 'jarvis',
+      isolateWorkingSet: true,
+      turnId: run.id,
+      projectScope: run.projectId
+        ? { kind: 'trusted', projectId: run.projectId, projectName: run.projectName ?? '' }
+        : { kind: 'none' },
+      ...(run.projectId ? { namedProjectId: run.projectId, namedProjectName: run.projectName ?? '' } : {}),
+      mutationAuthority: authority,
+      mutationPolicy: deriveTurnMutationPolicy(goal, intent),
+      writeEnvelope: envelope,
+      ...(documentOps.length > 0 && resolvedArtifactTarget
+        ? { surfaceArtifactId: resolvedArtifactTarget.artifactId, turnArtifactId: resolvedArtifactTarget.artifactId }
+        : {}),
+      // The action payload was built by the app from the original request; it is
+      // never a model-chosen target. Passing `args` is the tool call's payload.
+      ...(args.id ? { turnArtifactId: String(args.id) } : {}),
+    } as ExecutionContext;
+  }
+
+  // ── Finalisation ─────────────────────────────────────────────────────────
+
+  finalize(run: JarvisRun): void {
+    // Any still-pending step whose dependency did not complete is truthfully
+    // skipped, never left "pending" under a completed run.
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const step of Object.values(run.steps)) {
+        if (step.status !== 'pending') continue;
+        const blocked = step.dependsOn.some((d) =>
+          ['failed', 'skipped', 'cancelled'].includes(run.steps[d]?.status)
+        );
+        if (blocked) {
+          step.status = 'skipped';
+          step.completedAt = this.now();
+          step.error = 'Skipped because a dependency did not complete. Nothing was changed by this step.';
+          changed = true;
+        }
+      }
+    }
+
+    const steps = Object.values(run.steps);
+    const failed = steps.filter((s) => s.status === 'failed');
+    const awaiting = steps.filter((s) => s.status === 'awaiting_approval');
+    const pending = steps.filter((s) => s.status === 'pending' || s.status === 'running');
+    const cancelled = steps.filter((s) => s.status === 'cancelled');
+
+    if (run.cancelReason || cancelled.length > 0) {
+      run.status = 'cancelled';
+      run.completedAt = this.now();
+      run.error = run.cancelReason || 'Cancelled.';
+      return;
+    }
+    if (awaiting.length > 0) {
+      run.status = 'awaiting_approval';
+      return;
+    }
+    if (pending.length > 0) {
+      run.status = 'failed';
+      run.completedAt = this.now();
+      run.error = 'The workflow could not progress: work remains pending with no runnable step.';
+      return;
+    }
+    if (failed.length > 0) {
+      run.status = 'failed';
+      run.completedAt = this.now();
+      run.error =
+        `${failed.length} step(s) failed. ` +
+        failed.slice(0, 3).map((s) => `${s.title}: ${s.error ?? 'failed'}`).join(' | ');
+      return;
+    }
+    run.status = 'completed';
+    run.completedAt = this.now();
+  }
+
+  // ── Sources ───────────────────────────────────────────────────────────────
+
+  private async collectSources(input: StartJarvisWorkflowInput, projectId?: string): Promise<JarvisSource[]> {
+    const docs: JarvisSource[] = [];
+    const requested = input.sources ?? [];
+    for (const source of requested.slice(0, JARVIS_LIMITS.maxWorkers)) {
+      const id = String(source.id ?? '').trim();
+      if (!id) continue;
+      const label = String(source.label || source.name || id);
+      let text = '';
+      try {
+        const content = await this.deps.invoke('knowledgebase:getDocumentContent', { docId: id });
+        text = String(content?.content ?? content?.text ?? '');
+      } catch (e) {
+        appWarn('[Jarvis]', 'A source document could not be read', { id, error: String(e) });
+      }
+      docs.push({
+        id,
+        label: `Document: ${contentName(source, id)}`.replace(/^Document: Document: /, 'Document: '),
+        kind: 'document',
+        text: text || `(No extractable text for "${label}". The document is named but its content is unavailable.)`,
+      });
+    }
+
+    const registers: JarvisSource[] = [];
+    if (projectId) {
+      const list = async (command: string, kind: JarvisSource['kind'], keys: string[], label: (r: any) => string) => {
+        try {
+          const rows = (await this.deps.invoke(command, { projectId })) || [];
+          for (const row of Array.isArray(rows) ? rows : []) {
+            if (!row?.id) continue;
+            registers.push({
+              id: String(row.id),
+              label: label(row),
+              kind,
+              projectId,
+              text: rowExcerpt(row, keys),
+            });
+          }
+        } catch (e) {
+          appWarn('[Jarvis]', `Project ${kind} records could not be read`, { error: String(e) });
+        }
+      };
+      await Promise.all([
+        list('task:list', 'task', ['title', 'status', 'priority', 'dueDate', 'assignee', 'description'], (r) =>
+          `Task: ${r.title ?? r.id} [${r.status ?? '?'}]`
+        ),
+        list('rfi:list', 'rfi', ['rfiNo', 'subject', 'status', 'responseDue', 'question', 'answer'], (r) =>
+          `RFI ${r.rfiNo ?? ''}: ${r.subject ?? r.id} [${r.status ?? '?'}]`
+        ),
+        list('risk:list', 'risk', ['title', 'status', 'riskScore', 'probability', 'impact', 'description', 'mitigation'], (r) =>
+          `Risk: ${r.title ?? r.id} [${r.status ?? '?'}]`
+        ),
+      ]);
+      try {
+        const artifacts = (await this.deps.listArtifacts?.(projectId)) ?? [];
+        for (const a of artifacts.slice(0, 10)) {
+          registers.push({
+            id: a.id,
+            label: `Work product: ${a.title}`,
+            kind: 'artifact',
+            projectId,
+            text: `Work product "${a.title}" (id: ${a.id}) exists on this project.`,
+          });
+        }
+      } catch {
+        /* a failed artifact list narrows evidence; it does not fail the run */
+      }
+    }
+
+    // Bounded: never hand a worker the entire database.
+    return [...docs, ...registers].slice(0, 40);
+  }
+
+  // ── Supervision (the existing minute heartbeat) ───────────────────────────
+
+  /**
+   * Bind to the application's existing `timer:minute`. A run left `running`
+   * without a driver (for example after an exceptional exit) is resumed; a
+   * paused run is NOT auto-resumed, because Pause is a human decision.
+   */
+  startSupervisor(): void {
+    if (this.supervisorBound) return;
+    this.supervisorBound = true;
+    eventBus.on('timer:minute' as any, () => {
+      void this.supervise();
+    });
+  }
+
+  async supervise(): Promise<void> {
+    await this.ensureLoaded();
+    for (const run of this.list()) {
+      if (run.status === 'running' && !this.driving.has(run.id)) {
+        // It has a durable plan and completed steps; only unfinished work runs.
+        void this.drive(run.id);
+      }
+    }
+  }
+}
+
+function contentName(source: { id: string; label?: string; name?: string }, fallback: string): string {
+  return String(source.label || source.name || fallback);
+}
+
+/** The one production engine. Tests construct their own with injected deps. */
+export const jarvisEngine = new JarvisEngine();

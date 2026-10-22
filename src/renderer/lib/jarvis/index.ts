@@ -1,0 +1,119 @@
+/**
+ * JARVIS facade. This is the ONE entry point the rest of the app uses:
+ * boot recovery/supervision, the tool bridge, and the chat trigger.
+ */
+
+import type { ExecutionContext, ToolResult } from '../toolExecutor';
+import { jarvisEngine } from './engine';
+import { setJarvisStartHandler, type JarvisToolStartArgs } from './startBridge';
+import type { JarvisStartResult, StartJarvisWorkflowInput } from './types';
+
+export { JarvisEngine, jarvisEngine } from './engine';
+export type { JarvisEngineDeps } from './engine';
+export * from './types';
+export {
+  isJarvisWorkflowRequest,
+  describeJarvisRequest,
+  buildJarvisPlan,
+  validateJarvisPlan,
+  planProgress,
+} from './plan';
+export { runAnalysisWorker, parseWorkerReply, validateWorkerFindings, buildWorkerPrompt } from './worker';
+export { parseSynthesisReply, buildSynthesisPrompt, sanitizeSynthesisArgs, verifyAnswerReferences } from './synthesis';
+export { recoverJarvisRunsOnBoot, serializeJarvisRuns, parseJarvisRuns } from './store';
+
+let initialized: Promise<void> | null = null;
+
+function registerToolBridge(): void {
+  setJarvisStartHandler(async (args: JarvisToolStartArgs, context?: ExecutionContext): Promise<ToolResult> => {
+    try {
+      const goal = String(args.goal ?? '').trim();
+      if (!goal) {
+        return {
+          content: 'A JARVIS workflow needs a goal. Nothing was started and nothing was changed.',
+          metadata: { notApplied: true },
+        };
+      }
+      const sources = readToolSources(args.sources);
+      const result = await jarvisEngine.start({
+        goal,
+        conversationId: String(context?.sessionId || 'default-main-chat'),
+        projectId: String(args.projectId ?? context?.projectId ?? '') || undefined,
+        sources,
+        surfaceArtifactId: String(args.artifactId ?? '') || undefined,
+        surfaceArtifactTitle: String(args.artifactTitle ?? '') || undefined,
+      });
+      return {
+        content: result.message,
+        metadata: {
+          jarvisRunId: result.runId,
+          jarvisStarted: true,
+          jarvisMode: result.plan.mode,
+          jarvisSteps: result.plan.steps.length,
+        },
+      };
+    } catch (e) {
+      return {
+        content: `${e instanceof Error ? e.message : String(e)} Nothing was changed.`,
+        metadata: { notApplied: true },
+      };
+    }
+  });
+}
+
+function readToolSources(raw: unknown): Array<{ id: string; label?: string }> {
+  if (!Array.isArray(raw)) return [];
+  const out: Array<{ id: string; label?: string }> = [];
+  for (const item of raw.slice(0, 3)) {
+    if (typeof item === 'string' && item.trim()) {
+      out.push({ id: item.trim() });
+      continue;
+    }
+    if (!item || typeof item !== 'object') continue;
+    const record = item as Record<string, unknown>;
+    const id = String(record.id ?? record.docId ?? record.sourceId ?? '').trim();
+    if (!id) continue;
+    const label = String(record.label ?? record.name ?? '').trim();
+    out.push({ id, ...(label ? { label } : {}) });
+  }
+  return out;
+}
+
+/**
+ * Boot wiring. Idempotent; safe to call from the boot effect and again from a
+ * lazily-mounted surface. It NEVER starts proactive monitoring — JARVIS is
+ * independent of `autonomousAgentEnabled`.
+ */
+export function initializeJarvis(): Promise<void> {
+  if (initialized) return initialized;
+  initialized = (async () => {
+    try {
+      registerToolBridge();
+      await jarvisEngine.ensureLoaded();
+      jarvisEngine.startSupervisor();
+    } catch (e) {
+      // A failed initialization leaves the tool bridge registered; starting a
+      // workflow will then report the real failure instead of doing nothing.
+      console.warn('[Jarvis] Initialization failed:', e);
+    }
+  })();
+  return initialized;
+}
+
+/** Start a workflow from the chat surface. */
+export async function startJarvisFromChat(input: StartJarvisWorkflowInput): Promise<JarvisStartResult> {
+  await initializeJarvis();
+  return jarvisEngine.start(input);
+}
+
+/**
+ * The ONLY way a proactive trigger may involve JARVIS: propose a paused run.
+ * It executes nothing until the operator resumes it.
+ */
+export async function proposeJarvisWorkflow(input: StartJarvisWorkflowInput): Promise<JarvisStartResult> {
+  await initializeJarvis();
+  return jarvisEngine.proposeWorkflow(input);
+}
+
+/** The tool path (advertised to the model). */
+export { executeJarvisToolStart } from './startBridge';

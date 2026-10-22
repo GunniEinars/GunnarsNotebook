@@ -1,0 +1,323 @@
+/**
+ * JARVIS parent synthesis — the only step allowed to turn verified findings
+ * into a proposed action payload.
+ *
+ * The model writes CONTENT. It does not choose a tool, a project or a target:
+ * the action steps were settled by the deterministic planner before any model
+ * ran, and this parser accepts only the content keys each step already allows.
+ * A key outside that set is dropped, not merged.
+ */
+
+import type { JarvisFinding, JarvisPlanStep, JarvisSource } from './types';
+import { extractJsonObject } from './worker';
+import { buildAtlasAgentPrompt } from '../atlasPrompt';
+
+/**
+ * The CONTRACT only. The persona comes from `buildAtlasAgentPrompt`, because
+ * this stage's answer is shown to the user and identity fragmentation is exactly
+ * what `atlasIdentityCoverage.test.ts` exists to prevent.
+ */
+const SYNTHESIS_CONTRACT = `You are the JARVIS parent synthesis stage.
+
+You receive VALIDATED findings from read-only analysis workers. Every finding already cites a source the application supplied. Your job is to combine them for the user, name real disagreements and uncertainty, and — only where the plan shows an authorised action — write the CONTENT that action needs.
+
+Return exactly ONE JSON object:
+{
+  "answer": "the actionable answer, in the user's language",
+  "contradictions": ["a real disagreement between findings"],
+  "uncertainties": ["what the evidence does not establish"],
+  "actions": [
+    { "stepId": "the plan step id", "args": { ...only the content keys listed for that step... } }
+  ]
+}
+
+Rules:
+- Use ONLY the supplied findings. Do not add a fact, date, amount, owner or status they do not contain.
+- If two findings disagree, put the disagreement in contradictions and do not pick a winner silently.
+- Never claim that something was created, changed or published. Execution happens after you, and only the parent may do it.
+- Never invent a source id or a plan step id.
+- An action's args may contain ONLY the content keys listed for that step. Never supply a project id, a tool name, an approval or a permission.
+- If no action is needed, return an empty actions array.`;
+
+function findingsBlock(findings: readonly JarvisFinding[]): string {
+  if (findings.length === 0) return '(no findings)';
+  return findings
+    .map((f, i) => {
+      const refs = f.evidence
+        .map((e) => `${e.sourceId}${e.quote ? ` (“${e.quote.slice(0, 300)}”)` : ''}`)
+        .join('; ');
+      return `${i + 1}. [${f.stepId}] ${f.summary}\n   evidence: ${refs}\n   confidence: ${f.confidence}`;
+    })
+    .join('\n');
+}
+
+export function allowedActionContentKeys(step: JarvisPlanStep): string[] {
+  switch (step.actionTool) {
+    case 'create_artifact':
+      return ['title', 'artifactType', 'blocks'];
+    case 'edit_artifact':
+      return ['summary', 'ops'];
+    case 'create_task':
+      return ['title', 'description', 'dueDate'];
+    case 'update_task':
+      return ['status', 'dueDate', 'description'];
+    case 'publish_artifact':
+      return [];
+    default:
+      return [];
+  }
+}
+
+export function buildSynthesisPrompt(input: {
+  goal: string;
+  projectName?: string;
+  findings: readonly JarvisFinding[];
+  actionSteps: readonly JarvisPlanStep[];
+  sources: readonly JarvisSource[];
+  /** The current document (with block ids) when the plan edits an existing one. */
+  artifactContext?: string;
+}): { system: string; user: string } {
+  const actionSpecs = input.actionSteps
+    .map(
+      (step) =>
+        `- stepId "${step.id}": ${step.actionTool} on ${step.actionTarget || 'the app-resolved target'}. ` +
+        `Allowed content keys: ${allowedActionContentKeys(step).join(', ') || '(none — omit this step)'}.`
+    )
+    .join('\n');
+  const sourceIndex = input.sources
+    .map((s) => `- ${s.id} (${s.kind}): ${s.label}`)
+    .join('\n');
+  const user = [
+    `GOAL:\n${input.goal}`,
+    input.projectName ? `PROJECT: ${input.projectName}` : '',
+    `VERIFIED FINDINGS:\n${findingsBlock(input.findings)}`,
+    `AUTHORISED ACTION STEPS (the app settled these; you only write their content):\n${actionSpecs || '(none)'}`,
+    input.artifactContext
+      ? `CURRENT DOCUMENT (real block ids — an edit op MUST name one of them):\n${input.artifactContext}`
+      : '',
+    `SOURCE INDEX:\n${sourceIndex || '(none)'}`,
+    'Write the answer and, only if an action step is listed, its content.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  return {
+    system: `${buildAtlasAgentPrompt(SYNTHESIS_CONTRACT)}\n\n---\n\nJARVIS PARENT SYNTHESIS`,
+    user,
+  };
+}
+
+export interface SynthesisActionProposal {
+  stepId: string;
+  args: Record<string, unknown>;
+}
+
+export interface SynthesisReply {
+  answer: string;
+  contradictions: string[];
+  uncertainties: string[];
+  actions: SynthesisActionProposal[];
+}
+
+const ALLOWED_BLOCK_TYPES = new Set([
+  'heading',
+  'paragraph',
+  'bullet_list',
+  'numbered_list',
+  'callout',
+  'checklist',
+  'table',
+  'divider',
+  'entity_reference',
+]);
+
+const ALLOWED_EDIT_OPS = new Set([
+  'set_title',
+  'insert_blocks',
+  'replace_block',
+  'replace_section',
+  'move_block',
+  'delete_block',
+  'update_table',
+  'append_table_rows',
+  'update_checklist_item',
+  'update_list_item',
+  'link_entity',
+]);
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map((v) => v.trim())
+    : [];
+}
+
+function sanitizeBlocks(value: unknown): unknown[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 120) return null;
+  const out: unknown[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') return null;
+    const block = raw as Record<string, unknown>;
+    const type = typeof block.type === 'string' ? block.type : '';
+    if (!ALLOWED_BLOCK_TYPES.has(type)) return null;
+    // Structural validation proper belongs to the artifact domain; this is the
+    // bounded shape gate. Never pass an id: the app owns block identity.
+    const { id: _id, ...rest } = block;
+    if (type === 'heading') {
+      const text = typeof rest.text === 'string' ? rest.text.trim() : '';
+      if (!text) return null;
+      const level = Math.max(1, Math.min(3, Number(rest.level) || 1));
+      out.push({ type, level, text: text.slice(0, 500) });
+      continue;
+    }
+    if (type === 'paragraph' || type === 'callout') {
+      const text = typeof rest.text === 'string' ? rest.text.trim() : '';
+      if (!text) return null;
+      out.push({ ...rest, type, text: text.slice(0, 8000) });
+      continue;
+    }
+    if (type === 'divider') {
+      out.push({ type });
+      continue;
+    }
+    if (type === 'bullet_list' || type === 'numbered_list') {
+      const items = Array.isArray(rest.items)
+        ? rest.items
+            .map((i) => (typeof i === 'string' ? i : (i as Record<string, unknown>)?.text))
+            .filter((i): i is string => typeof i === 'string' && i.trim().length > 0)
+            .map((text) => ({ text: text.trim().slice(0, 1000) }))
+        : [];
+      if (items.length === 0) return null;
+      out.push({ type, items });
+      continue;
+    }
+    // Structured blocks (checklist/table/entity link) are accepted as-is but
+    // without ids; the artifact domain validates their structure and refuses
+    // the whole document if it is wrong.
+    out.push({ ...rest, type });
+  }
+  return out;
+}
+
+function sanitizeOps(value: unknown): unknown[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 25) return null;
+  const out: unknown[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') return null;
+    const op = raw as Record<string, unknown>;
+    const name = typeof op.op === 'string' ? op.op : '';
+    if (!ALLOWED_EDIT_OPS.has(name)) return null;
+    out.push({ ...op });
+  }
+  return out;
+}
+
+export function sanitizeSynthesisArgs(tool: string | undefined, args: unknown): Record<string, unknown> | null {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return null;
+  const a = args as Record<string, unknown>;
+  switch (tool) {
+    case 'create_artifact': {
+      const out: Record<string, unknown> = {};
+      if (typeof a.title === 'string' && a.title.trim()) out.title = a.title.trim().slice(0, 200);
+      if (typeof a.artifactType === 'string' && a.artifactType.trim()) out.artifactType = a.artifactType.trim();
+      const blocks = sanitizeBlocks(a.blocks);
+      if (blocks) out.blocks = blocks;
+      return Object.keys(out).length ? out : null;
+    }
+    case 'edit_artifact': {
+      const out: Record<string, unknown> = {};
+      if (typeof a.summary === 'string' && a.summary.trim()) out.summary = a.summary.trim().slice(0, 400);
+      const ops = sanitizeOps(a.ops);
+      if (ops) out.ops = ops;
+      return out.ops ? out : null;
+    }
+    case 'create_task': {
+      const out: Record<string, unknown> = {};
+      if (typeof a.title === 'string' && a.title.trim()) out.title = a.title.trim().slice(0, 200);
+      if (typeof a.description === 'string' && a.description.trim())
+        out.description = a.description.trim().slice(0, 4000);
+      if (typeof a.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(a.dueDate)) out.dueDate = a.dueDate;
+      return out.title ? out : null;
+    }
+    case 'update_task': {
+      const out: Record<string, unknown> = {};
+      if (typeof a.status === 'string' && a.status.trim()) out.status = a.status.trim();
+      if (typeof a.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(a.dueDate)) out.dueDate = a.dueDate;
+      if (typeof a.description === 'string' && a.description.trim())
+        out.description = a.description.trim().slice(0, 4000);
+      return Object.keys(out).length ? out : null;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * Parse a synthesis reply. A proposed action that names an unknown step, or
+ * supplies only content that the step does not allow, is dropped and reported.
+ * Content is never merged from an unvalidated shape.
+ */
+export function parseSynthesisReply(
+  text: string,
+  actionSteps: readonly JarvisPlanStep[]
+): { ok: true; reply: SynthesisReply; dropped: string[] } | { ok: false; error: string } {
+  const obj = extractJsonObject(text);
+  if (!obj) return { ok: false, error: 'the reply held no JSON object' };
+  const answer = typeof obj.answer === 'string' ? obj.answer.trim() : '';
+  if (!answer) return { ok: false, error: 'the JSON had no answer' };
+  const dropped: string[] = [];
+  const actions: SynthesisActionProposal[] = [];
+  const byId = new Map(actionSteps.map((s) => [s.id, s]));
+  for (const raw of Array.isArray(obj.actions) ? obj.actions : []) {
+    if (!raw || typeof raw !== 'object') continue;
+    const a = raw as Record<string, unknown>;
+    const stepId = typeof a.stepId === 'string' ? a.stepId.trim() : '';
+    const step = byId.get(stepId);
+    if (!step) {
+      dropped.push(`unknown action step "${stepId}"`);
+      continue;
+    }
+    const sanitized = sanitizeSynthesisArgs(step.actionTool, a.args);
+    if (!sanitized) {
+      dropped.push(`action ${stepId} had no usable content`);
+      continue;
+    }
+    actions.push({ stepId, args: sanitized });
+  }
+  return {
+    ok: true,
+    reply: {
+      answer,
+      contradictions: strings(obj.contradictions),
+      uncertainties: strings(obj.uncertainties),
+      actions,
+    },
+    dropped,
+  };
+}
+
+/** Every id a synthesis answer is allowed to mention in `[id:…]` form. */
+export function allowedSynthesisIds(findings: readonly JarvisFinding[], sources: readonly JarvisSource[]): Set<string> {
+  const ids = new Set<string>(sources.map((s) => s.id));
+  for (const finding of findings) for (const ev of finding.evidence) ids.add(ev.sourceId);
+  return ids;
+}
+
+/** Extract bracketed id mentions from prose, for reference verification. */
+export function citedIds(text: string): string[] {
+  const out: string[] = [];
+  const re = /\[id:\s*([^\]]{1,120})\]/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(String(text ?? '')))) out.push(m[1].trim());
+  return out;
+}
+
+/** Strip an id the app never supplied; never invent a replacement. */
+export function verifyAnswerReferences(answer: string, allowed: ReadonlySet<string>): { answer: string; removed: string[] } {
+  const removed: string[] = [];
+  const next = String(answer ?? '').replace(/\[id:\s*([^\]]{1,120})\]/gi, (whole, rawId) => {
+    const id = String(rawId).trim();
+    if (allowed.has(id)) return whole;
+    removed.push(id);
+    return '';
+  });
+  return { answer: next.replace(/[ \t]+\n/g, '\n').trim(), removed };
+}

@@ -4831,10 +4831,38 @@ This file mirrors the release contract; the authoritative detail lives in
 `calendarWatchEnabled` are `false` on a fresh install and after any missing/corrupt value.
 The v3.38.0 "defaults to live" section is superseded and labelled historical.
 
-**Modes:** on-demand Atlas is always available; supervised workflows are planned (JARVIS
-Multi-Worker) and do not exist yet; proactive monitoring is the opt-in background loop and
-the Outlook watchers it polls.
+**Modes:** on-demand Atlas is always available; **supervised JARVIS workflows exist as of
+v3.79.34**; proactive monitoring is the opt-in background loop and the Outlook watchers it
+polls. Proactive code may only PROPOSE a paused JARVIS run.
 
-**Known limitations:** no workers/queue/scheduler; Telegram's chat turn still uses the local
+**Known limitations:** no proactive JARVIS trigger is wired; workers are cloud-only; a failed
+later action does not roll back an earlier one; Telegram's chat turn still uses the local
 backend and does not run `checkTurnClaim`; mouse/key activity extends the inactivity window
 but does not pause the loop.
+
+---
+
+## v3.79.34 — JARVIS Phase B (mirror summary)
+
+Full contract: [`docs/ATLAS_JARVIS_PHASE_B.md`](docs/ATLAS_JARVIS_PHASE_B.md). Authoritative
+rules: [`AGENTS.md`](AGENTS.md) §"3.79.34 — JARVIS Phase B".
+
+- **One workflow interface**, `src/renderer/lib/jarvis/`: deterministic planner
+  (direct/sequential/parallel), up to three read-only cloud workers, one parent synthesis,
+  parent-only execution through the existing `toolExecutor`.
+- **Workers cannot write or choose tools.** Structured findings must cite a supplied source id
+  with a verbatim quote; invented references and absent quotes are dropped, and a worker with
+  no verifiable finding fails.
+- **Durable runs** live in `app_state` (`gunnars_notebook_jarvis_runs`); no SQLite migration.
+  Restart pauses in-flight runs, retries read-only steps, never retries an in-flight write,
+  and reuses completed analysis/synthesis.
+- **Pause/Resume/Cancel** are run-scoped and independent of proactive monitoring. Cancel
+  removes a pending approval row/card; a failed worker withholds every action (partial
+  synthesis may still be shown as information).
+- **Existing gates unchanged:** mutation authority from the original request, write envelope,
+  project lifecycle, human approval (publication waits on the same `ApprovalCard`) and
+  read-back before completion.
+- **One surface:** `JarvisWorkflowPanel` in the Atlas sidebar.
+- **Guards:** `jarvisPhaseB.test.ts`, `atlasRuntime.test.ts`, `sandboxEnforcement.test.ts`,
+  `atlasCapability.test.ts`, `toolInvariant.test.ts`, plus native
+  `.e2e-tauri/atlas-jarvis-phase-b.mjs` A–N.

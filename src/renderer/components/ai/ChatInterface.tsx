@@ -41,6 +41,7 @@ import { useAtlasProactiveStore } from '../../store/useAtlasProactiveStore';
 import { InlineApproval } from './InlineApproval';
 import { AtlasSourceLinks } from './AtlasSourceLinks';
 import { VerifiedConfirmations, ClaimCorrection } from './VerifiedConfirmations';
+import { JarvisWorkflowPanel } from './JarvisWorkflowPanel';
 import { ArtifactEditPreview } from '../artifacts/ArtifactEditPreview';
 import { MODELS } from '../../lib/models';
 import { formatTime } from '../../lib/dateFormat';
@@ -769,6 +770,9 @@ export function ChatInterface() {
       )}
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {/* The ONE workflow-progress surface. It renders only while a JARVIS
+            run exists, so ordinary chat is visually unchanged. */}
+        <JarvisWorkflowPanel />
         {messages.map((message, index) => {
           // A read-only tool's result is real data the model already received;
           // the bubble shows the synthesis and keeps the full result one click

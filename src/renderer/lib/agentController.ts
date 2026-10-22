@@ -175,6 +175,9 @@ import {
 } from './atlasRuntime/artifactTurnChain';
 import { isParkedProject, parkedProjectIds, partitionByProjectVisibility } from './projectVisibility';
 import { lifecycleOf } from './projectLifecycle';
+// Phase B — the ONE supervised-workflow entry point. Explicit operator markers
+// only; ordinary chat never becomes a workflow.
+import { isJarvisWorkflowRequest, startJarvisFromChat } from './jarvis';
 import { MODELS, calcTtfFromPolicy, getModePolicy, type ModePolicy } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -1398,6 +1401,61 @@ export class AgentController {
           })),
         }
       );
+    }
+
+    // ── Phase B — supervised JARVIS workflow ─────────────────────────────────
+    //
+    // An EXPLICIT operator request ("JARVIS: …", "keyrðu verkflæði", "samhliða
+    // greiningu") becomes a durable run. It is deliberately not inferred from
+    // complexity alone: a normal multi-part question must still be answered by
+    // the ordinary turn, and a workflow's workers are read-only while every
+    // write it later proposes goes through the same authority as chat.
+    //
+    // This path is independent of `autonomousAgentEnabled`, so an on-demand
+    // workflow works with proactive monitoring OFF.
+    if (isJarvisWorkflowRequest(cleanMessage)) {
+      const jarvisConversationId = String(conversationId ?? MAIN_CHAT_CONVERSATION_ID);
+      try {
+        const started = await startJarvisFromChat({
+          goal: cleanMessage,
+          conversationId: jarvisConversationId,
+          projectId: effectiveProjectId,
+          projectNameHint: undefined,
+          sources: Array.isArray(sourceDocuments) ? sourceDocuments : [],
+          surfaceArtifactId,
+          surfaceArtifactTitle,
+        });
+        appLog('[Atlas]', `JARVIS workflow started ${started.runId}`, {
+          mode: started.plan.mode,
+          steps: started.plan.steps.length,
+        });
+        const response: AgentResponse = {
+          content: started.message,
+          agentName: 'Atlas',
+          toolCalls: [],
+          metadata: {
+            model: 'System',
+            tier: 'ultraFast',
+            jarvisRunId: started.runId,
+            jarvisStarted: true,
+            jarvisMode: started.plan.mode,
+          },
+        };
+        yield response.content;
+        yield response;
+        return response;
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        const response: AgentResponse = {
+          content: `I could not start the workflow: ${reason}`,
+          agentName: 'Atlas',
+          toolCalls: [],
+          metadata: { model: 'System', tier: 'ultraFast', jarvisStarted: false, error: true },
+        };
+        yield response.content;
+        yield response;
+        return response;
+      }
     }
 
     // ── Stage 3 — structured working continuity ──────────────────────────────
@@ -6402,6 +6460,9 @@ User's original request: "${message}"`;
       'publish_artifact',
       'extract_artifact_actions',
       'create_artifact_tasks',
+      // Phase B — the supervised workflow starter. It changes no register row
+      // itself; every action it later proposes goes through this same executor.
+      'start_jarvis_workflow',
       // Scaffold tools
       'scaffold_project_comprehensive',
       'refine_scaffold',

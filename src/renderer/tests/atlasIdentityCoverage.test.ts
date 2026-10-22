@@ -29,6 +29,13 @@ const EXTRACTION_ONLY = new Set([
   'lib/toolExecutor.ts', // the date parser at the top of the file
   'pages/CatchUp.tsx',
   'lib/skills/rfiImpactReview.ts', // bounded-inference Skill — structured JSON only, never shown to the user verbatim (ATLAS_EVOLUTION_PLAN.md Delivery 3)
+  // v3.79.34 — a JARVIS analysis worker returns structured findings with source
+  // ids and verbatim quotes. The parent, not the worker, writes the user-visible
+  // answer; adding the full construction-PM identity would only cost worker
+  // tokens and cannot change what the supervisor accepts. The SYNTHESIS prompt
+  // is deliberately NOT here: its answer is shown, so it must not declare a
+  // separate persona.
+  'lib/jarvis/worker.ts',
 ]);
 
 /**

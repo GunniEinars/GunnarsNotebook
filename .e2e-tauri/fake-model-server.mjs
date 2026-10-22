@@ -31,6 +31,131 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** @type {Array<{ path: string, body: any, at: number }>} */
 let capturedRequests = [];
 
+/**
+ * Phase B — JARVIS worker/synthesis routing and concurrency telemetry.
+ *
+ * The production planner/engine validate every reference and parse every
+ * structure below; this server only supplies a deterministic reply. Routing on
+ * the SYSTEM MARKER (not on queue order) is what makes three concurrent workers
+ * deterministic even though they hit one HTTP server at the same instant.
+ */
+let jarvisWorkerDelayMs = 0;
+let jarvisSynthesisDelayMs = 0;
+let jarvisFailSourceIds = [];
+const jarvisStats = {
+  inFlight: 0,
+  maxConcurrent: 0,
+  workers: 0,
+  synthesis: 0,
+  requests: [],
+};
+
+function isJarvisWorker(body) {
+  const system = (body?.messages || []).find((m) => m?.role === 'system');
+  return typeof system?.content === 'string' &&
+    system.content.startsWith('You are a JARVIS read-only analysis worker');
+}
+
+function isJarvisSynthesis(body) {
+  const system = (body?.messages || []).find((m) => m?.role === 'system');
+  return typeof system?.content === 'string' &&
+    (system.content.includes('JARVIS PARENT SYNTHESIS') || system.content.includes('JARVIS parent synthesis stage'));
+}
+
+function jarvisUserText(body) {
+  return (body?.messages || [])
+    .filter((m) => m?.role === 'user')
+    .map((m) => String(m.content ?? ''))
+    .join('\n');
+}
+
+function jarvisWorkerResponse(body) {
+  const user = jarvisUserText(body);
+  const match = /<SOURCE id="([^"]+)"[^>]*>\n([\s\S]*?)\n<\/SOURCE>/.exec(user);
+  const sourceId = match?.[1] || 'unknown-source';
+  const text = (match?.[2] || '').replace(/\s+/g, ' ').trim();
+  const quote = text.slice(0, 80) || 'source';
+  return JSON.stringify({
+    summary: `Staðfest niðurstaða úr ${sourceId}.`,
+    findings: [
+      {
+        claim: `Heimildin ${sourceId} staðfestir það sem hún segir.`,
+        evidence: [{ sourceId, quote }],
+        confidence: 0.9,
+      },
+    ],
+    uncertainties: ['Aðeins er byggt á þeim heimildum sem voru lagðar fram.'],
+    contradictions: [],
+  });
+}
+
+function jarvisSynthesisResponse(body) {
+  const user = jarvisUserText(body);
+  const sourceId =
+    /SOURCE INDEX:\n- ([^\s]+)/.exec(user)?.[1] ||
+    /<SOURCE id="([^"]+)"/.exec(user)?.[1] ||
+    'source';
+  const actionSpecs = [];
+  const re = /stepId "([^"]+)": (create_artifact|edit_artifact|publish_artifact|create_task|update_task)/g;
+  let m;
+  while ((m = re.exec(user))) actionSpecs.push({ stepId: m[1], tool: m[2] });
+  const actions = actionSpecs.map(({ stepId, tool }) => {
+    if (tool === 'create_artifact') {
+      return {
+        stepId,
+        args: {
+          title: 'JARVIS framkvæmdaáætlun',
+          artifactType: 'execution_plan',
+          blocks: [
+            { type: 'heading', level: 1, text: 'JARVIS framkvæmdaáætlun' },
+            { type: 'paragraph', text: 'Byggt á staðfestum heimildum úr gögnunum.' },
+            { type: 'bullet_list', items: [{ text: 'Fara yfir burðarþol veggja.' }, { text: 'Staðfesta steypuframkvæmd.' }] },
+          ],
+        },
+      };
+    }
+    if (tool === 'edit_artifact') {
+      return {
+        stepId,
+        args: {
+          summary: 'Uppfært eftir endurskoðun',
+          ops: [{ op: 'set_title', title: 'JARVIS framkvæmdaáætlun (endurskoðuð)' }],
+        },
+      };
+    }
+    if (tool === 'create_task') {
+      return {
+        stepId,
+        args: {
+          title: 'Fylgja eftir JARVIS-niðurstöðum',
+          description: 'Byggt á staðfestum niðurstöðum JARVIS.',
+        },
+      };
+    }
+    return { stepId, args: {} };
+  });
+  return JSON.stringify({
+    answer: `Samantekt: gögnin styðja áætlunina. [id:${sourceId}]`,
+    contradictions: [],
+    uncertainties: ['Ekki er hægt að staðfesta tímasetningar úr gögnunum.'],
+    actions,
+  });
+}
+
+function beginJarvis(kind) {
+  const at = Date.now();
+  jarvisStats.inFlight += 1;
+  jarvisStats.maxConcurrent = Math.max(jarvisStats.maxConcurrent, jarvisStats.inFlight);
+  if (kind === 'worker') jarvisStats.workers += 1;
+  if (kind === 'synthesis') jarvisStats.synthesis += 1;
+  return at;
+}
+
+function endJarvis(kind, at) {
+  jarvisStats.inFlight = Math.max(0, jarvisStats.inFlight - 1);
+  jarvisStats.requests.push({ kind, start: at, end: Date.now() });
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let raw = '';
@@ -215,6 +340,36 @@ const server = createServer(async (req, res) => {
       capturedRequests.push({ path: url.pathname, body, at: Date.now() });
       console.log(`[fake-model-server] chat/completions hit: stream=${body.stream} nMsgs=${body.messages?.length} model=${body.model}`);
 
+      // Phase B — marker-routed, so three concurrent workers never depend on
+      // queue order. The delay is what lets a harness MEASURE real overlap.
+      if (isJarvisWorker(body)) {
+        const at = beginJarvis('worker');
+        try {
+          const user = jarvisUserText(body);
+          const sourceId = /<SOURCE id="([^"]+)"/.exec(user)?.[1] || '';
+          if (jarvisFailSourceIds.includes(sourceId)) {
+            return sendJson(res, 500, { error: `synthetic worker failure for ${sourceId}` });
+          }
+          if (jarvisWorkerDelayMs > 0) await sleep(jarvisWorkerDelayMs);
+          const text = jarvisWorkerResponse(body);
+          if (body.stream) return streamCompletion(res, text);
+          return nonStreamCompletion(res, text);
+        } finally {
+          endJarvis('worker', at);
+        }
+      }
+      if (isJarvisSynthesis(body)) {
+        const at = beginJarvis('synthesis');
+        try {
+          if (jarvisSynthesisDelayMs > 0) await sleep(jarvisSynthesisDelayMs);
+          const text = jarvisSynthesisResponse(body);
+          if (body.stream) return streamCompletion(res, text);
+          return nonStreamCompletion(res, text);
+        } finally {
+          endJarvis('synthesis', at);
+        }
+      }
+
       if (isStatusProbe(body)) {
         console.log('[fake-model-server] status-dot probe answered without consuming the queue');
         if (body.stream) return streamCompletion(res, 'OK');
@@ -253,6 +408,10 @@ const server = createServer(async (req, res) => {
     }
 
     // ── Test control plane ──────────────────────────────────────────
+    if (req.method === 'POST' && url.pathname === '/__test__/queue/clear') {
+      responseQueue = [];
+      return sendJson(res, 200, { ok: true });
+    }
     if (req.method === 'POST' && url.pathname === '/__test__/queue') {
       const body = await readBody(req);
       const items = Array.isArray(body.responses) ? body.responses : [body.response];
@@ -269,6 +428,31 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'GET' && url.pathname === '/__test__/pending') {
       return sendJson(res, 200, { pending: responseQueue.length });
+    }
+    if (req.method === 'POST' && url.pathname === '/__test__/jarvis-config') {
+      const body = await readBody(req);
+      if (typeof body.workerDelayMs === 'number') jarvisWorkerDelayMs = Math.max(0, body.workerDelayMs);
+      if (typeof body.synthesisDelayMs === 'number') jarvisSynthesisDelayMs = Math.max(0, body.synthesisDelayMs);
+      if (Array.isArray(body.failSourceIds)) jarvisFailSourceIds = body.failSourceIds.map(String);
+      if (body.resetStats === true) {
+        jarvisStats.inFlight = 0;
+        jarvisStats.maxConcurrent = 0;
+        jarvisStats.workers = 0;
+        jarvisStats.synthesis = 0;
+        jarvisStats.requests = [];
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        workerDelayMs: jarvisWorkerDelayMs,
+        synthesisDelayMs: jarvisSynthesisDelayMs,
+        failSourceIds: jarvisFailSourceIds,
+      });
+    }
+    if (req.method === 'GET' && url.pathname === '/__test__/jarvis-stats') {
+      return sendJson(res, 200, {
+        ...jarvisStats,
+        requests: jarvisStats.requests.slice(),
+      });
     }
 
     sendJson(res, 404, { error: `no route for ${req.method} ${url.pathname}` });

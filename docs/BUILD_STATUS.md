@@ -1,5 +1,13 @@
 # Build Status — Gunnars Notebook
 
+> **SOURCE CANDIDATE: v3.79.34 — JARVIS Phase B (built, NOT installed).**
+> The source candidate adds the supervised multi-worker execution plane over the
+> v3.79.33 control plane. Its contract is
+> [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md). Installation, release
+> publication and Git push require separate authorization; the installed release
+> remains v3.79.33 until then. The candidate's exact artifact size/hash and gate
+> counts are recorded in the v3.79.34 section at the end of this file.
+>
 > **INSTALLED RELEASE: v3.79.33 corrective — installed and first-launched, FIRST LAUNCH PASS (2026-10-22).**
 > The first v3.79.33 installer failed preflight (advertised auto-pause had no
 > emitter). This corrective build implements the pause, makes manual Pause and
@@ -3831,3 +3839,40 @@ All `registerChainService.ts` IPC calls confirmed against Rust signatures: `risk
 - v1.2.0: Change Order Register, PmBriefingWidget, GanttChart
 - v1.1.0: qwen3:4b migration, model architecture, useAiSettingsStore v12
 - v1.0.0: Phase 2 verification complete
+
+---
+
+## v3.79.34 — JARVIS Phase B source candidate (built, NOT installed)
+
+**Scope.** One supervised multi-worker execution plane over the v3.79.33 control
+plane. No new assistant, executor, approval system, scheduler or memory store.
+No SQLite migration.
+
+**Build.** Version 3.79.34 in `package.json`, `src-tauri/Cargo.toml` and
+`src-tauri/tauri.conf.json`. Release target `x86_64-pc-windows-gnu`, built with
+`build.ps1`. Installer:
+`src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.34_x64-setup.exe`.
+
+**Exact artifact hash/size and the gate counts are recorded in the Phase B
+release report** (`docs/ATLAS_JARVIS_PHASE_B_RELEASE.md`) after the acceptance
+run. This section deliberately does not quote a hash from an earlier build.
+
+**Verification performed for this candidate:**
+
+| Gate | Result |
+|---|---|
+| `npx tsc --noEmit` | 0 errors |
+| Focused JARVIS suite | 18/18 |
+| Full Vitest suite | 416 files passed / 15 skipped; 7,213 tests passed / 22 skipped |
+| Rust tests | 548 passed / 0 failed / 10 ignored / 59 filtered |
+| ESLint (changed files) | 0 errors |
+| `npm run lint:ps1` | clean |
+| Native Phase B acceptance A–N | 32/32 checks passed |
+| Native smoke | passed |
+| Native Phase A auto-pause | 18/18 passed |
+| Installer | 9,378,434 bytes, SHA-256 `4CF29BA1BBC75BA1A97CBF2590684508F492644EE767F5F7737DD05AF2A3DF53` |
+| Binary | 27,442,908 bytes, SHA-256 `300A01F3C7C33EDEB14F80AA2BEF9995B15F4D0F8983CDA4720BD7A91EB4F1D5` |
+
+**Not performed by this build:** installation of the candidate, first launch,
+Git commit/push, and any live-database migration. All require separate
+authorization.

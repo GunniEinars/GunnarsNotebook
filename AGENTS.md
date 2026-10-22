@@ -5148,8 +5148,11 @@ Three different things, deliberately not collapsed:
 
 ### Known limitations / next phase
 
-- No JARVIS Multi-Worker yet: no concurrent workers, queue, scheduler or worker pool.
-- Supervised workflows are a planned tier, not implemented.
+- **Superseded by v3.79.34 — JARVIS Multi-Worker exists** (§ below). The
+  autonomous PROACTIVE tier still does not auto-start a workflow; it may only
+  propose a paused run.
+- Supervised workflows are implemented in v3.79.34 (§ below); the earlier
+  "planned tier" statement describes v3.79.33 only.
 - Telegram's chat *turn* still resolves the local backend and does not run `checkTurnClaim`;
   its tool execution is fully guarded through the renderer bridge.
 - Auto-pause is triggered by Atlas chat turns. Mere mouse/key activity only extends the
@@ -5164,3 +5167,103 @@ Guards: `atlasAutoPause.test.ts` (A–I), `autonomySafety.test.ts`, `autonomyFai
 `sourceEncoding.test.ts`, and native `.e2e-tauri/atlas-auto-pause.mjs`.
 Corrective-build evidence: tsc 0; unit **7,195 passed / 22 skipped**; Rust **548 passed /
 10 ignored**; native auto-pause **18/18**, autonomy-safety **25/25**, smoke passed.
+
+---
+
+## 3.79.34 — JARVIS Phase B: multi-worker engine and durable supervised workflows
+
+The execution plane over the v3.79.33 control plane. **No second assistant,
+agent framework, executor, approval system, scheduler or memory store.** The
+full contract is [`docs/ATLAS_JARVIS_PHASE_B.md`](docs/ATLAS_JARVIS_PHASE_B.md);
+the Phase A record is [`docs/ATLAS_JARVIS_FOUNDATION.md`](docs/ATLAS_JARVIS_FOUNDATION.md) §15.
+
+### The one workflow interface
+
+`src/renderer/lib/jarvis/` is the whole feature:
+
+- `plan.ts` — deterministic planner. Chooses **direct / sequential / parallel**,
+  settles dependencies, permitted tools, project scope, evidence requirement and
+  budgets. Model calls never choose a tool at this layer.
+- `worker.ts` — up to **three read-only cloud workers**. A worker has no tools,
+  no executor, no approval path and no write credential. It returns structured
+  findings citing supplied source ids and verbatim quotes.
+- `synthesis.ts` — one parent call combines verified findings. The model may
+  write CONTENT for app-settled action steps only; a project id, tool name or
+  unknown step id in its payload is discarded.
+- `engine.ts` — concurrency, dependency scheduling, checkpoints, pause/resume/
+  cancel, and **parent-only** action execution through `toolExecutor`.
+- `store.ts` — one durable `app_state` document (`gunnars_notebook_jarvis_runs`).
+  **No SQLite migration.**
+- `startBridge.ts` — one-way bridge so the executor can start a run without the
+  engine importing the executor in reverse.
+- `index.ts` — boot wiring, chat trigger, tool start, proactive proposal.
+
+UI: `JarvisWorkflowPanel` at the top of the global Atlas panel; state mirror in
+`useJarvisStore`. It shows real completed-step progress, workers, actions,
+requests/cost, approvals, verified output, Pause/Resume/Cancel and the honest
+failure/restart reason.
+
+### Rules that must not be undone
+
+- **Only the parent writes.** A worker cannot modify, publish, delete, change
+  permissions, grant approval, spawn a worker or leave its project scope.
+- **References are verified.** Invented source ids and quotes absent from the
+  supplied text are dropped; a worker with no verifiable finding fails.
+- **Authority comes from the user's request**, not from worker output or
+  synthesis. The existing mutation authority, envelope, lifecycle gate, human
+  approval and read-back all apply unchanged.
+- **No completion while pending, failed or awaiting approval.** Applied writes
+  are read back; a read-back failure is a failure.
+- **A failed worker withholds every action.** The partial synthesis may still be
+  shown as information, but incomplete evidence never causes a write.
+- **Cancel removes a pending approval row and its card**, not only the run token;
+  otherwise a later click could perform the write the cancel refused.
+- **A plan is validated before execution AND on load** — `app_state` is
+  user-editable and travels in a backup.
+- **An in-flight write is never retried automatically after a restart.** A
+  read-only in-flight step may be retried.
+- **JARVIS is independent of proactive monitoring.** Proactive OFF does not
+  disable it; auto-pause does not cancel it; proactive code may only call
+  `proposeJarvisWorkflow()` (a paused run that executes nothing until Resume).
+- **No second scheduler.** Supervision uses `eventBus` `timer:minute`.
+- **Explicit Local refuses JARVIS** rather than spending cloud credit silently.
+  Workers are cloud-only; DeepSeek Direct is preferred when configured.
+
+### Entry points
+
+- Chat: an explicit marker (`JARVIS`, `keyrðu verkflæði`, `samhliða greining`,
+  `vinna í bakgrunni`, `run a workflow`) starts a run. Ordinary complexity does
+  not hijack a turn.
+- Model: the advertised `start_jarvis_workflow` tool.
+- Proactive (future integration, implemented but not wired to a watcher):
+  `proposeJarvisWorkflow()`.
+
+### Safety classification
+
+`start_jarvis_workflow` is a **planning read**: it changes no register row,
+artifact or file at call time. Every action the run later proposes is an
+ordinary write (`create_/update_/edit_/publish_`) executed by the same executor,
+where sandbox mode, write envelope, lifecycle and human approval apply. It is
+listed in `CROSS_CUTTING` in `atlasRuntime.test.ts` and in `KNOWN_READS` in
+`sandboxEnforcement.test.ts` with that reason.
+
+### Known limitations
+
+- No watcher calls `proposeJarvisWorkflow()` yet; proactive→JARVIS is an
+  integration point, not a live trigger.
+- Workers are cloud-only. Local mode refuses with a reason.
+- Create-then-edit in one run is not supported; revise as a second run.
+- A failed later action does not roll back an earlier applied action.
+- A resumed run re-runs an interrupted synthesis (one bounded call).
+- The run list is bounded at 20; history is one `app_state` document.
+- Publication approval is raised through the existing card, but the run stays
+  `awaiting_approval`; the approval flow files the document independently.
+
+### Guards
+
+`src/renderer/tests/jarvisPhaseB.test.ts` (planner, workers, concurrency,
+dependency order, pause/resume/cancel, approval, frozen project, recovery,
+tamper rejection), `atlasRuntime.test.ts` (the starter is cross-cutting),
+`sandboxEnforcement.test.ts`, `atlasCapability.test.ts`, `toolInvariant.test.ts`,
+`sourceEncoding.test.ts`, plus native
+`.e2e-tauri/atlas-jarvis-phase-b.mjs` (scenarios A–N).

@@ -72,8 +72,9 @@ Settings ───▶│ useAiSettingsStore.autonomousAgentEnabled   │◀─�
   Outlook watchers (which are polled by that loop) do.
 - **Three tiers, deliberately not collapsed.** *On-demand Atlas* (Global chat,
   Notebook Atlas, document authoring, explicitly requested actions) is always
-  available. *Supervised workflows* — queued/approved work under the planned
-  JARVIS Multi-Worker — do not exist in this build. *Proactive monitoring* is
+  available. *Supervised workflows* — the JARVIS multi-worker tier — were
+  **planned in v3.79.33 and are implemented in the v3.79.34 source candidate**
+  (§15); the installed v3.79.33 does not contain them. *Proactive monitoring* is
   the opt-in background observe → plan → act loop and its Outlook watchers; it is
   `false` by default and is the only tier automatic pause suspends.
 - **There is no second executor.** Workflow Rules build a tool call and pass it
@@ -320,3 +321,75 @@ The correction:
 Verification: `atlasAutoPause.test.ts` (A–I) plus the native
 `.e2e-tauri/atlas-auto-pause.mjs` on the built binary. The earlier
 `atlas-autonomy-safety.mjs` remains the Phase A control-plane acceptance.
+
+---
+
+## 15. Phase B — JARVIS multi-worker engine (v3.79.34)
+
+Phase A built the control plane. Phase B adds the **execution plane** on top of
+it, without a second assistant, executor, approval system, scheduler or memory
+store:
+
+- one internal workflow interface (`renderer/lib/jarvis/`) for on-demand,
+  supervised long-running and (future) proactively proposed work;
+- a deterministic planner that chooses direct / sequential / parallel, with
+  validated dependencies, permitted tools, project scope, evidence requirements
+  and hard budgets;
+- up to three concurrent **read-only** DeepSeek workers with structured findings
+  and verified source references;
+- parent-only synthesis and execution through the **existing** `toolExecutor`,
+  authority envelope, lifecycle gate, human approval and read-back;
+- durable runs and checkpoints in `app_state` (no SQLite migration), restart
+  recovery that reuses completed work and never retries an in-flight write;
+- explicit run-level Pause / Resume / Cancel, independent of the proactive loop;
+- one progress surface in the Atlas panel;
+- a native acceptance harness against the real built binary.
+
+The full contract, measured evidence and limitations are in
+[`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md). This section records the
+release-critical rules; the Phase B document is authoritative for detail.
+
+### Non-negotiable Phase B rules
+
+1. **The parent is the only writer.** Workers receive no tools and cannot reach
+   the executor, approval, lifecycle or permissions.
+2. **Evidence is verified, not asserted.** A finding with an invented source id
+   or a quote not present in the supplied text is dropped. A worker with no
+   verifiable finding fails.
+3. **The plan is app-owned.** The model never selects an action tool, project or
+   target; it may only write content for an app-settled step.
+4. **Authority comes from the original user request**, never from findings or
+   synthesis.
+5. **A plan is validated before execution and again on load** (`app_state` is
+   user-editable and travels in a backup).
+6. **No completion while work is pending, failed or awaiting approval.**
+7. **An interrupted write is not retried automatically.**
+8. **JARVIS is independent of proactive monitoring.** Proactive OFF does not
+   disable it; automatic proactive pause does not cancel it; a proactive trigger
+   may only *propose* a paused run.
+9. **There is no second scheduler.** Supervision subscribes to the existing
+   `timer:minute`.
+10. **No live database migration.** Run state lives in the existing durable
+    `app_state` document.
+
+### Key files
+
+| File | Purpose |
+|---|---|
+| `renderer/lib/jarvis/plan.ts` | Deterministic planner, cycle validation, progress |
+| `renderer/lib/jarvis/worker.ts` | Read-only worker contract + reference validation |
+| `renderer/lib/jarvis/synthesis.ts` | Content-only synthesis + action sanitisation |
+| `renderer/lib/jarvis/engine.ts` | Concurrency, checkpoints, pause/resume/cancel, parent execution |
+| `renderer/lib/jarvis/store.ts` | `app_state` persistence + restart recovery |
+| `renderer/lib/jarvis/startBridge.ts` | The one-way bridge from `toolExecutor` |
+| `renderer/store/useJarvisStore.ts` | UI mirror of engine state |
+| `renderer/components/ai/JarvisWorkflowPanel.tsx` | The one progress surface |
+| `.e2e-tauri/atlas-jarvis-phase-b.mjs` | Native acceptance A–N |
+
+Guards: `jarvisPhaseB.test.ts`, `atlasRuntime.test.ts` (cross-cutting claim),
+`sandboxEnforcement.test.ts` (the starter is a planning read; its actions are
+writes), `atlasCapability.test.ts`, `toolInvariant.test.ts`.
+
+**Limitations** are listed in `ATLAS_JARVIS_PHASE_B.md` §11. The most important:
+no proactive trigger is wired, workers are cloud-only, and a failed later action
+does not roll back an earlier applied action.

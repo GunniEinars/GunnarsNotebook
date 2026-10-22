@@ -1,0 +1,189 @@
+# Atlas JARVIS Phase B — release evidence (v3.79.34)
+
+**Status:** built and acceptance-tested source candidate. **NOT installed and NOT pushed.**
+Installation, release publication and Git push require separate authorization.
+
+**Contract:** [ATLAS_JARVIS_PHASE_B.md](ATLAS_JARVIS_PHASE_B.md)
+**Phase A record:** [ATLAS_JARVIS_FOUNDATION.md](ATLAS_JARVIS_FOUNDATION.md) §15
+**Installed release at the time of this work:** v3.79.33 corrective (the candidate does not
+alter the installed application).
+
+---
+
+## 1. Build manifest
+
+| Item | Value |
+|---|---|
+| Version | `3.79.34` in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` |
+| Rust target | `x86_64-pc-windows-gnu` (MSYS2 MingW64) |
+| Build command | `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1` |
+| Application binary | `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe` |
+| Binary size | **27,442,908 bytes** |
+| Binary SHA-256 | **`300A01F3C7C33EDEB14F80AA2BEF9995B15F4D0F8983CDA4720BD7A91EB4F1D5`** |
+| NSIS installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.34_x64-setup.exe` |
+| Installer size | **9,378,434 bytes** |
+| Installer SHA-256 | **`4CF29BA1BBC75BA1A97CBF2590684508F492644EE767F5F7737DD05AF2A3DF53`** |
+| Built (local) | 2026-10-22 18:50 local time |
+| Local commit | recorded in §9 after the working tree is committed |
+
+No installer was run. No existing installation was modified. No live database was opened or
+migrated by the build or the acceptance harness.
+
+---
+
+## 2. Architecture delivered
+
+One workflow interface, `src/renderer/lib/jarvis/`, over the existing runtime:
+
+- `plan.ts` — deterministic direct / sequential / parallel plan, dependencies, permitted
+  tools, project scope, evidence requirement, hard limits; cycle detection is iterative
+  (Kahn), and a plan is re-validated on load.
+- `worker.ts` — bounded read-only cloud worker. No tools, executor, approval or write
+  credential. Strict JSON findings; every source id and every quote is validated against the
+  exact source set supplied by the parent. One bounded retry.
+- `synthesis.ts` — one parent call. It may write only CONTENT for app-settled action steps.
+  Unknown step ids, project ids, tool names and unverifiable citations are dropped.
+- `engine.ts` — concurrency (max 3), dependency scheduling, checkpoints, pause/resume/cancel,
+  parent-only action execution through `toolExecutor`, `wasApplied()` + read-back, and
+  authority/envelope derived from the ORIGINAL user request.
+- `store.ts` — one `app_state` document (`gunnars_notebook_jarvis_runs`), restart recovery.
+  **No SQLite migration.**
+- `startBridge.ts` — one-way bridge so the executor can start a run without the engine
+  importing the executor in reverse.
+- `index.ts` — boot recovery/supervision, chat trigger, tool start, proactive proposal hook.
+- `useJarvisStore.ts` + `JarvisWorkflowPanel.tsx` — the one progress surface.
+
+No second assistant, agent framework, tool executor, approval queue, scheduler or memory
+subsystem was added.
+
+---
+
+## 3. Gates executed
+
+| Gate | Command | Result |
+|---|---|---|
+| TypeScript | `npx tsc --noEmit` | **0 errors** |
+| Full unit suite | `npm run test` | **416 files passed / 15 skipped; 7,213 tests passed / 22 skipped** |
+| JARVIS suite | `npx vitest run src/renderer/tests/jarvisPhaseB.test.ts` | **18/18** |
+| Rust | `cargo test --manifest-path src-tauri/Cargo.toml -- --skip export_bindings --test-threads=1` | **548 passed; 0 failed; 10 ignored; 59 filtered** |
+| ESLint (changed files) | `npx eslint …` | **0 errors** (warnings are the repository's standing `no-explicit-any` set) |
+| PowerShell lint | `npm run lint:ps1` | **clean** |
+| Native Phase B | `node .e2e-tauri/atlas-jarvis-phase-b.mjs` | **32 checks passed, 0 failed** |
+| Native smoke regression | `node .e2e-tauri/smoke.mjs` | **PASSED** |
+| Native Phase A auto-pause regression | `node .e2e-tauri/atlas-auto-pause.mjs` | **18/18 PASSED** |
+
+The native Phase B harness uses an isolated `GUNNARS_DB_PATH`, the built binary, the real
+chat control, the real `start_jarvis_workflow` tool, the real executor and real SQLite. The
+model is a deterministic local fake; no provider key or real project data was used.
+
+---
+
+## 4. Scenario evidence (A–N)
+
+| Scenario | Observed |
+|---|---|
+| A — simple chat is direct | A plain chat turn completed and created **no** `[data-jarvis-panel]`; the workflow path was not entered. |
+| B — valid dependency plan | Panel reached `completed`, progress **100%**; three analysis workers + synthesis + one action. |
+| C — three concurrent workers | Deterministic provider measured **`maxConcurrent: 3`**. |
+| D — dependent order | Every worker request ended before synthesis started; the artifact action ran after synthesis. |
+| E — workers cannot write / scope | The only executor call was the parent's action. No worker prompt contained the other project's task title. |
+| F — separate documents, combined answer | Each worker prompt contained exactly one of the three document markers. The final answer carried a verified `[id:…]` citation. |
+| G — create then revise | One Work Product created; a second run revised the **same** document to **revision 2** and changed its title. |
+| H — pause/restart/resume | Paused during synthesis with all three worker results preserved. After a real process restart the run was restored `paused`; Resume completed it with **3** total worker calls (no rerun) and one extra synthesis attempt. |
+| I — cancel | Run reached `cancelled`; artifacts **1 → 1** (nothing written). |
+| J — approval | Run reached `awaiting_approval`; the existing `ApprovalCard` rendered; publications **before = after** until the approve click; after approval the publication was filed; the run truthfully stayed `awaiting_approval`. |
+| K — frozen project | Run `failed`; artifact count unchanged; no write. |
+| L — proactive OFF | `autonomousAgentEnabled = false`; JARVIS completed normally. |
+| M — auto-pause independence | With proactive monitoring ON, an operator chat turn paused the proactive loop; the JARVIS run remained `running` and then completed. |
+| N — worker failure | One worker failed (synthetic 500); the run `failed`; **no action and no document**; the failure is shown on the surface. |
+
+### Measured concurrency
+
+Identical synthetic workload: three workers, each given the **same** deterministic provider
+delay of **500 ms** (`POST /__test__/jarvis-config { workerDelayMs: 500 }`).
+
+- observed `maxConcurrent`: **3**
+- wall clock from chat send to completed panel: **1,268 ms** (reported by the harness)
+- a strictly sequential schedule would spend **≥1,500 ms** in worker time alone before
+  synthesis or action time
+- synthesis started only after the last worker ended (D-order)
+
+This is the release's measured concurrency improvement. It is a bounded deterministic
+measurement of orchestration overlap, not a benchmark of provider throughput.
+
+---
+
+## 5. Durability and recovery evidence
+
+- The run document is one `app_state` value; every checkpoint is a whole-document replace
+  serialised through one write chain.
+- A real process restart (scenario H) restored the paused run with all three completed worker
+  results. Resume did not re-run any worker and re-ran only the interrupted synthesis.
+- Restart recovery unit tests additionally prove:
+  - analysis/synthesis `running` → `pending` (retryable),
+  - action `running` → `failed` with the explicit "NOT retried automatically" reason,
+  - completed findings and usage survive serialise/load,
+  - a tampered stored plan is rejected and never executed.
+- A create task executed once; re-driving the completed run produced no second call.
+- A plan is validated before execution and on load.
+
+---
+
+## 6. Safety guarantees exercised
+
+- **Only the parent writes.** Workers have no tools; the fake worker output was data only.
+- **References verified.** Fabricated source ids and absent quotes are dropped in unit tests;
+  the native harness's F-answer failed against an invented `[id:a1]` and passed only after
+  the fake provider cited a real supplied source — the guard is live.
+- **Authority from the original request**, not from findings: the action context carried the
+  original goal and a mutation authority; the executor still applied the envelope, lifecycle,
+  approval and read-back.
+- **Frozen project** refused the action.
+- **Publication** waited on the existing `ApprovalCard`; nothing was filed before the click.
+- **Cancel** prevented the write and, in unit tests, removes a pending approval row/card (an
+  approval is an execution path).
+- **Partial failure**: a failed worker withholds every action; the partial synthesis remains
+  as information (unit test).
+
+---
+
+## 7. Documentation updated
+
+- `AGENTS.md` / `CLAUDE.md` / `GEMINI.md` — Phase B section, rules, key files, limitations.
+- `docs/ATLAS_JARVIS_FOUNDATION.md` — §15 and the tier wording.
+- `docs/ATLAS_JARVIS_PHASE_B.md` — full contract, worker permissions, durability, recovery,
+  cancellation, budgets, approvals, tests, limitations, roadmap.
+- `docs/ATLAS_RUNTIME_CURRENT_STATE.md` — §25 (candidate, not installed).
+- `docs/BUILD_STATUS.md` and `docs/APP_STATUS.md` — v3.79.34 candidate sections.
+- `README.md` — installed-vs-candidate status and reading order.
+
+---
+
+## 8. Known limitations
+
+See `ATLAS_JARVIS_PHASE_B.md` §11. The load-bearing ones:
+
+1. no proactive trigger is wired; `proposeJarvisWorkflow()` creates a paused proposal only;
+2. workers are cloud-only (explicit Local refuses);
+3. create-then-edit in one run is unsupported — revise as a second run;
+4. no workflow-level rollback;
+5. a resumed run re-runs an interrupted synthesis;
+6. a failed worker withholds actions (partial synthesis shown as information);
+7. the run list is bounded at 20;
+8. publication approval is filed by the existing flow while the run stays `awaiting_approval`;
+9. native timeout recovery is unit-tested, not exercised as a 90-second native wait.
+
+---
+
+## 9. Installation / publication status
+
+- **Installed:** no. The installed release remains v3.79.33 corrective.
+- **Git commit:** local commit recorded below; **no push** (the repository's post-commit push
+  hook is disabled for this one command, and no remote operation was performed).
+- **Release publication/archiving:** not performed; the built installer remains under
+  `src-tauri/target/.../bundle/nsis/`.
+- **Live database:** untouched; all acceptance used an isolated `GUNNARS_DB_PATH`.
+- **Credentials:** no key was read, exported, copied or logged by this work. The native
+  harness pointed the app at a local fake OpenAI-compatible endpoint with a synthetic key.
+
+Local commit hash: _filled by the local commit in the working tree; no push_.
