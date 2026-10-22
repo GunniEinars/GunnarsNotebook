@@ -13,7 +13,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { geminiService } from '../lib/geminiService';
-import { openAiStyleChat, type OpenAiStyleProfile } from '../lib/openAiStyleCore';
+import { openAiStyleChat, openAiStyleStream, type OpenAiStyleProfile } from '../lib/openAiStyleCore';
 import { capabilityProviderIdentity, normalizeProviderModelId } from '../lib/atlasCapability/runner';
 
 function jsonResponse(body: unknown): Response {
@@ -79,7 +79,10 @@ describe('the OpenAI-compatible core reports what DeepSeek actually returned', (
     baseUrl: () => 'https://api.deepseek.com',
     apiKey: () => 'test-key-not-real',
     model: () => 'deepseek-flash',
-    extraBody: () => ({ thinking: { type: 'disabled' } }),
+    mapReasoning: (body, effort) => {
+      body.thinking = { type: effort && effort !== 'none' ? 'enabled' : 'disabled' };
+      if (effort && effort !== 'none') body.reasoning_effort = effort;
+    },
   };
 
   it('captures model and id from a non-streaming completion', async () => {
@@ -115,6 +118,39 @@ describe('the OpenAI-compatible core reports what DeepSeek actually returned', (
     expect(result.generationId).toBeUndefined();
     // The legacy field still names the REQUEST; identity is explicitly absent.
     expect(result.model).toBe('deepseek-flash');
+  });
+
+  it('captures model and id from a STREAMING completion frame', async () => {
+    const encoder = new TextEncoder();
+    const frames = [
+      'data: {"id":"gen-ds-1","model":"deepseek-flash","choices":[{"delta":{"content":"OK"},"finish_reason":null}]}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    const encoded = frames.map((f) => encoder.encode(f));
+    let cursor = 0;
+    const body = {
+      getReader: () => ({
+        read: async () =>
+          cursor < encoded.length ? { done: false, value: encoded[cursor++] } : { done: true, value: undefined },
+        releaseLock: () => {},
+      }),
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, status: 200, body, text: async () => '' }) as any),
+    );
+    const metadata: Array<{ model?: string; generationId?: string }> = [];
+    let text = '';
+    for await (const chunk of openAiStyleStream(profile, [{ role: 'user', content: 'halló' }], {
+      onProviderMetadata: (m) => metadata.push(m),
+    })) {
+      text += chunk;
+    }
+    expect(text).toBe('OK');
+    expect(metadata.at(-1)).toEqual({ model: 'deepseek-flash', generationId: 'gen-ds-1' });
+    // A DeepSeek request that is not thinking must SAY so on the wire.
+    const bodyInit = (vi.mocked(fetch).mock.calls[0][1] as any).body;
+    expect(JSON.parse(bodyInit).thinking).toEqual({ type: 'disabled' });
   });
 });
 

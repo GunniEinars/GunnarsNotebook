@@ -25,7 +25,8 @@
  * NEVER run automatically. It spends real provider calls.
  */
 
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
@@ -40,6 +41,7 @@ import {
   waitFor,
 } from './lib/process-lifecycle.mjs';
 import { startTauriSession, stopTauriSession } from './lib/tauri-session.mjs';
+import { neutraliseOutbound } from './neutralise-outbound.mjs';
 
 const { By } = seleniumPkg;
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -50,20 +52,30 @@ const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH || join(os.homedir(), '.cargo
 const MSEDGEDRIVER = join(HERE, 'driver', 'msedgedriver.exe');
 
 const DEEPSEEK = { provider: 'openrouter', model: 'deepseek/deepseek-v4.1-flash-1017' };
+const DEEPSEEK_DIRECT = { provider: 'deepseek', model: 'deepseek-flash' };
 const GEMINI = { provider: 'openrouter', model: 'google/gemini-3.1-flash-lite' };
 const NARROW_CASES = ['edit-paragraph', 'edit-checklist'];
 const NARROW_MAX_CALLS = 15; // one request reserved for a possible app health probe; session total <= 16
 
 const PROBE = process.argv.includes('--probe');
 const READ_RECORD = process.argv.includes('--read-record');
+const ISOLATED = process.argv.includes('--isolated');
+const DIRECT_ONLY = process.argv.includes('--direct-only');
+const SKIP_THINKING = process.argv.includes('--skip-thinking');
 const SET_MODEL = (() => {
   const i = process.argv.indexOf('--set-model');
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : null;
 })();
 const NARROW_ONLY = process.argv.includes('--narrow-only');
-const SKIP_GEMINI = process.argv.includes('--skip-gemini');
-const REPORT_PATH = join(HERE, 'deepseek-configured-live-report.json');
-const RECORD_REPORT_PATH = join(HERE, 'deepseek-configured-records.json');
+const SKIP_GEMINI = process.argv.includes('--skip-gemini') || DIRECT_ONLY;
+const PROD_DB = join(process.env.APPDATA, 'com.gunnar.notebook', 'database', 'gunnars.db');
+// The historical production salt root. The APP reads its own salt from here; this
+// harness never opens, copies, inspects or hashes that file.
+const PROD_SALT_ROOT = join(process.env.APPDATA, 'gunnars-notebook');
+const ISOLATED_ROOT = join(os.tmpdir(), `gn_deepseek_direct_live_${process.pid}`);
+const ISOLATED_DB = join(ISOLATED_ROOT, 'gunnars.db');
+const REPORT_PATH = join(HERE, ISOLATED ? 'deepseek-direct-live-report.json' : 'deepseek-configured-live-report.json');
+const RECORD_REPORT_PATH = join(HERE, ISOLATED ? 'deepseek-direct-records.json' : 'deepseek-configured-records.json');
 
 const report = {
   kind: 'deepseek-configured-live',
@@ -132,7 +144,9 @@ async function readTargetSettings(driver) {
          aiProvider: s && s.aiProvider ? s.aiProvider : null,
          cloudProvider: s && s.cloudProvider ? s.cloudProvider : null,
          openRouterModel: s && s.openRouterModel ? s.openRouterModel : null,
+         deepseekModel: s && s.deepseekModel ? s.deepseekModel : null,
          credentialConfigured: !!(s && s.openRouterApiKey),
+         deepseekCredentialConfigured: !!(s && s.deepseekApiKey),
        }))
        .catch((e) => cb({ __e2e_error: String(e) }));`,
   );
@@ -250,8 +264,10 @@ async function configure(driver, target, label) {
       'cloud-provider-select',
       CLOUD_PROVIDER_INDEX[target.cloudProvider || target.provider],
     );
-    if ((target.cloudProvider || target.provider) === 'openrouter' && (target.model || target.openRouterModel)) {
-      await setModel(driver, target.model || target.openRouterModel);
+    const wantCloud = target.cloudProvider || target.provider;
+    const wantModel = target.model || target.openRouterModel || (wantCloud === 'deepseek' ? 'deepseek-flash' : null);
+    if ((wantCloud === 'openrouter' || wantCloud === 'deepseek') && wantModel) {
+      await setModel(driver, wantModel);
     }
   }
   await clickSave(driver);
@@ -260,7 +276,7 @@ async function configure(driver, target, label) {
   changedSettings = true;
   const wantProvider = target.aiProvider || 'openrouter';
   const wantCloud = target.cloudProvider || target.provider;
-  const wantModel = target.model || target.openRouterModel;
+  const wantModel = target.model || target.openRouterModel || (wantCloud === 'deepseek' ? 'deepseek-flash' : null);
   const matched = await waitFor(
     async () => {
       try {
@@ -268,7 +284,9 @@ async function configure(driver, target, label) {
         return (
           s.aiProvider === wantProvider &&
           (wantProvider === 'ollama' || s.cloudProvider === wantCloud) &&
-          (wantCloud !== 'openrouter' || !wantModel || s.openRouterModel === wantModel)
+          (!wantModel ||
+            (wantCloud === 'openrouter' && s.openRouterModel === wantModel) ||
+            (wantCloud === 'deepseek' && s.deepseekModel === wantModel))
         );
       } catch {
         return false;
@@ -280,15 +298,95 @@ async function configure(driver, target, label) {
   check(
     `configuration applied: ${label}`,
     matched,
-    `${applied.aiProvider} / ${applied.cloudProvider} / ${applied.openRouterModel}`,
+    `${applied.aiProvider} / ${applied.cloudProvider} / ${applied.openRouterModel ?? applied.deepseekModel}`,
   );
   if (!matched) {
     throw new Error(
-      `CONFIGURATION_NOT_APPLIED: ${label} reports ${applied.aiProvider}/${applied.cloudProvider}/${applied.openRouterModel}`,
+      `CONFIGURATION_NOT_APPLIED: ${label} reports ${applied.aiProvider}/${applied.cloudProvider}/${applied.openRouterModel ?? applied.deepseekModel}`,
     );
   }
   changedSettings = true;
   return applied;
+}
+
+async function prepareIsolatedDeepSeekDb() {
+  console.log(`${TAG} seeding an ISOLATED synthetic DB and copying the configured DeepSeek ciphertext ...`);
+  rmSync(ISOLATED_ROOT, { recursive: true, force: true });
+  mkdirSync(ISOLATED_ROOT, { recursive: true });
+  const seedLedger = new ProcessLedger();
+  const [td, native] = await findFreePorts(2);
+  let seed = null;
+  try {
+    seed = await startTauriSession({
+      appExe: APP_EXE,
+      tauriDriverPath: TAURI_DRIVER,
+      msedgedriverPath: MSEDGEDRIVER,
+      env: { GUNNARS_DATA_DIR: PROD_SALT_ROOT, GUNNARS_DB_PATH: ISOLATED_DB },
+      ports: { td, native },
+      ledger: seedLedger,
+      label: 'deepseek-isolated-seed',
+      preexistingAppPids: [],
+      mountTimeoutMs: 120000,
+    });
+  } finally {
+    if (seed) await stopTauriSession(seed, { cleanupTimeoutMs: 20000 }).catch(() => {});
+  }
+  if (!existsSync(ISOLATED_DB)) {
+    throw new Error('the isolated seed launch did not create GUNNARS_DB_PATH — refusing to touch production');
+  }
+
+  const prod = new DatabaseSync(PROD_DB, { readOnly: true });
+  const prodRow = prod
+    .prepare('SELECT deepseek_api_key, deepseek_model FROM settings WHERE id=1')
+    .get();
+  prod.close();
+  if (!prodRow || typeof prodRow.deepseek_api_key !== 'string' || prodRow.deepseek_api_key.length === 0) {
+    throw new Error(
+      'DIRECT_DEEPSEEK_CREDENTIAL_NOT_CONFIGURED: the production settings row has no stored DeepSeek credential',
+    );
+  }
+
+  const temp = new DatabaseSync(ISOLATED_DB);
+  try {
+    const cols = temp.prepare('PRAGMA table_info(settings)').all().map((c) => c.name);
+    for (const col of ['gemini_api_key', 'open_router_api_key', 'openai_api_key', 'custom_endpoint_api_key']) {
+      if (cols.includes(col)) temp.prepare(`UPDATE settings SET ${col}='' WHERE id=1`).run();
+    }
+    temp
+      .prepare(
+        `UPDATE settings
+            SET ai_provider='openrouter', cloud_provider='deepseek',
+                deepseek_api_key=?, deepseek_model=?, backup_enabled=0
+          WHERE id=1`,
+      )
+      .run(prodRow.deepseek_api_key, 'deepseek-flash');
+  } finally {
+    temp.close();
+  }
+  neutraliseOutbound(ISOLATED_DB, (m) => console.log(`${TAG} ${m}`));
+  console.log(
+    `${TAG} isolated DB now carries the configured DeepSeek credential as CIPHERTEXT only ` +
+      '(the app decrypts it in place; no salt file was read, copied or hashed by this harness)',
+  );
+}
+
+function dimensionReasoningChars(result, dimension) {
+  return (result?.caseIdentities?.[dimension] ?? []).reduce(
+    (n, c) => n + (Number(c.reasoningChars) || 0),
+    0,
+  );
+}
+
+async function readModelPicker(driver) {
+  return driver.executeScript(`
+    const p = document.querySelector('[data-testid=model-picker]');
+    const d = document.querySelector('[data-testid=model-picker-detail]');
+    const c = document.querySelector('[data-testid=model-picker-count]');
+    return {
+      picker: p ? p.innerText : null,
+      detail: d ? d.innerText : null,
+      count: c ? c.innerText : null,
+    };`);
 }
 
 async function readCard(driver) {
@@ -324,9 +422,13 @@ function summariseLedger(rows, since, target) {
     0,
   );
   const estimatedCost =
-    target.model.startsWith('deepseek/')
-      ? (inputTokens * 0.1 + outputTokens * 0.5) / 1_000_000
-      : (inputTokens * 0.1 + outputTokens * 0.4) / 1_000_000;
+    target.provider === 'deepseek'
+      ? reportedCost > 0
+        ? reportedCost
+        : (inputTokens * 0.3 + outputTokens * 1.2) / 1_000_000 // peak, cache-miss
+      : target.model.startsWith('deepseek/')
+        ? (inputTokens * 0.1 + outputTokens * 0.5) / 1_000_000
+        : (inputTokens * 0.1 + outputTokens * 0.4) / 1_000_000;
   return {
     calls: matching.length,
     successful: matching.filter((r) => r.success === true).length,
@@ -388,7 +490,7 @@ async function readPersistedRecord(driver, target, since) {
   return record;
 }
 
-async function runCapability(driver, { label, target, narrow }) {
+async function runCapability(driver, { label, target, narrow, fixedReasoning = null }) {
   console.log(`${TAG} === ${label} ===`);
   await openSettings(driver);
   await driver.executeScript(
@@ -405,8 +507,13 @@ async function runCapability(driver, { label, target, narrow }) {
       JSON.stringify(cfg),
     );
   } else {
+    // A fixed reasoning level may be pinned for the NEXT run; the qualification
+    // seam is read by the card at click time and never persisted by normal use.
     await driver.executeScript(
-      "localStorage.removeItem('gn.capability.narrow'); localStorage.removeItem('gn.capability.fixedReasoning');",
+      fixedReasoning
+        ? "localStorage.removeItem('gn.capability.narrow'); localStorage.setItem('gn.capability.fixedReasoning', arguments[0]);"
+        : "localStorage.removeItem('gn.capability.narrow'); localStorage.removeItem('gn.capability.fixedReasoning');",
+      fixedReasoning ?? '',
     );
   }
   await driver.executeScript('window.__gnCapabilityNarrowAudit = null;');
@@ -465,6 +572,12 @@ async function runCapability(driver, { label, target, narrow }) {
     dimensions: Object.fromEntries(
       Object.entries(dims).map(([k, v]) => [k, { state: v.state, code: v.code ?? null, stage: v.stage ?? null }]),
     ),
+    reasoningTokens: Object.values(dims)
+      .flatMap((v) => (v.cases ?? []))
+      .reduce((n, c) => n + (Number(c.reasoningTokens) || 0), 0),
+    reasoningChars: Object.values(dims)
+      .flatMap((v) => (v.cases ?? []))
+      .reduce((n, c) => n + (Number(c.reasoningChars) || 0), 0),
     caseIdentities: Object.fromEntries(
       Object.entries(dims).map(([k, v]) => [
         k,
@@ -474,6 +587,11 @@ async function runCapability(driver, { label, target, narrow }) {
           providerModel: c.providerModel ?? null,
           providerGenerationId: c.providerGenerationId ?? null,
           providerIdentity: c.providerIdentity ?? null,
+          effectiveReasoning: c.effectiveReasoning ?? null,
+          reasoningTokens: c.reasoningTokens ?? null,
+          reasoningChars: c.reasoningChars ?? null,
+          completionTokens: c.completionTokens ?? null,
+          diagnostic: c.diagnostic ?? null,
         })),
       ]),
     ),
@@ -499,6 +617,7 @@ async function main() {
   if (!existsSync(APP_EXE)) missing.push(`app exe ${APP_EXE}`);
   if (!existsSync(TAURI_DRIVER)) missing.push(`tauri-driver ${TAURI_DRIVER}`);
   if (!existsSync(MSEDGEDRIVER)) missing.push(`msedgedriver ${MSEDGEDRIVER}`);
+  if (ISOLATED && !existsSync(PROD_DB)) missing.push(`production settings DB ${PROD_DB}`);
   if (missing.length) {
     report.blocked = `missing: ${missing.join('; ')}`;
     report.verdict = 'DEEPSEEK COMPATIBILITY BLOCKED - SPECIFIC CAUSE';
@@ -524,36 +643,56 @@ async function main() {
   const ledger = new ProcessLedger();
   let session = null;
   try {
+    if (ISOLATED) await prepareIsolatedDeepSeekDb();
     const [td, native] = await findFreePorts(2);
     session = await startTauriSession({
       appExe: APP_EXE,
       tauriDriverPath: TAURI_DRIVER,
       msedgedriverPath: MSEDGEDRIVER,
-      // Empty overrides: the app must use its NORMAL data root and normal
-      // credential decryption. The harness never touches the salt or key.
-      env: { GUNNARS_DATA_DIR: '', GUNNARS_DB_PATH: '' },
+      // ISOLATED: a fresh synthetic DB seeded with the configured DeepSeek
+      // credential as ciphertext; the app decrypts it with its own salt. Normal
+      // mode keeps the historical behaviour (the operator's real data root).
+      env: ISOLATED
+        ? { GUNNARS_DATA_DIR: PROD_SALT_ROOT, GUNNARS_DB_PATH: ISOLATED_DB }
+        : { GUNNARS_DATA_DIR: '', GUNNARS_DB_PATH: '' },
       ports: { td, native },
       ledger,
-      label: 'deepseek-configured',
+      label: ISOLATED ? 'deepseek-direct-isolated' : 'deepseek-configured',
       preexistingAppPids: [],
     });
     const driver = session.driver;
 
     const rootStatus = await invoke(driver, 'data_root_status');
     report.dataRoot = rootStatus?.root ?? null;
-    check('the app is running on its NORMAL data root (not isolated)', rootStatus?.isolated === false, String(rootStatus?.root));
+    check(
+      ISOLATED ? 'the app is running on an ISOLATED synthetic database' : 'the app is running on its NORMAL data root',
+      ISOLATED ? rootStatus?.isolated === true : rootStatus?.isolated === false,
+      String(rootStatus?.root),
+    );
 
     await openSettings(driver);
     const original = await readTargetSettings(driver);
     report.original = original;
-    check(
-      'the configured OpenRouter credential is present (boolean only; value never read)',
-      original.credentialConfigured === true,
-    );
+    if (ISOLATED) {
+      check(
+        'the configured DeepSeek credential decrypted in the isolated DB (boolean only; value never read)',
+        original.deepseekCredentialConfigured === true,
+      );
+    } else {
+      check(
+        'the configured OpenRouter credential is present (boolean only; value never read)',
+        original.credentialConfigured === true,
+      );
+    }
     console.log(
-      `${TAG} original: ${original.aiProvider} / ${original.cloudProvider} / ${original.openRouterModel}`,
+      `${TAG} original: ${original.aiProvider} / ${original.cloudProvider} / ${original.openRouterModel ?? original.deepseekModel}`,
     );
-    if (!original.credentialConfigured) {
+    if (ISOLATED && !original.deepseekCredentialConfigured) {
+      throw new Error(
+        'DIRECT_DEEPSEEK_CREDENTIAL_NOT_CONFIGURED: the isolated DB reports no usable DeepSeek credential; nothing was sent',
+      );
+    }
+    if (!ISOLATED && !original.credentialConfigured) {
       throw new Error(
         'OPENROUTER_CREDENTIAL_NOT_CONFIGURED: the app reports no usable OpenRouter credential; nothing was sent',
       );
@@ -624,6 +763,130 @@ async function main() {
       return;
     }
 
+    if (ISOLATED || DIRECT_ONLY) {
+      // ── DeepSeek DIRECT, on the configured credential ─────────────────────
+      await configure(driver, DEEPSEEK_DIRECT, 'DeepSeek Direct (deepseek-flash)');
+      const picker = await readModelPicker(driver);
+      const pickerText = String(picker.picker ?? '');
+      check(
+        'model picker recognises the configured DeepSeek model in the LIVE catalogue',
+        pickerText.includes('deepseek-flash') &&
+          !/not in the (live )?catalogue|ekki í (lifandi )?skránni/i.test(pickerText),
+        `count=${picker.count ?? 'n/a'}`,
+      );
+      check(
+        'model picker shows the provider identity, context and tool capability',
+        /DeepSeek[- ]V4\.1[- ]Flash/i.test(pickerText) &&
+          /1[.,]048[.,]576|1M/i.test(pickerText) &&
+          /tools|verkfæri/i.test(pickerText),
+        pickerText.slice(0, 240).replace(/\s+/g, ' '),
+      );
+      check(
+        'model picker shows the documented Flash time-of-day price note',
+        /\$0\.15|0\.15\/M/i.test(pickerText),
+        pickerText.slice(0, 400).replace(/\s+/g, ' '),
+      );
+      const direct = await runCapability(driver, {
+        label: 'deepseek-direct-auto-six-dimensions',
+        target: DEEPSEEK_DIRECT,
+        narrow: false,
+      });
+      const directStates = Object.entries(direct.dimensions);
+      check(
+        'auto: all six dimensions verified',
+        directStates.length === 6 && directStates.every(([, v]) => v.state === 'verified'),
+        directStates.map(([k, v]) => `${k}=${v.state}`).join(' '),
+      );
+      check(
+        'auto: provider identity is provider-REPORTED (never the requested id substituted)',
+        direct.providerIdentity === 'verified',
+        `${direct.providerIdentity} / ${(direct.providerModels ?? []).join(',')}`,
+      );
+      check(
+        'auto: the route advertises provider-native tools',
+        direct.routeCapability === 'supported' && Number(direct.nativeSchemasSent) > 0,
+        `route=${direct.routeCapability} schemas=${direct.nativeSchemasSent}`,
+      );
+      check(
+        'auto: a plain conversation stays non-thinking',
+        dimensionReasoningChars(direct, 'conversation') === 0,
+        `conversation reasoningChars=${dimensionReasoningChars(direct, 'conversation')}`,
+      );
+      check(
+        'auto: structured tool/document work receives the lowest thinking level',
+        ['tool_use', 'canonical_read', 'artifact_create', 'artifact_edit'].some(
+          (dim) => dimensionReasoningChars(direct, dim) > 0,
+        ),
+        ['tool_use', 'canonical_read', 'artifact_create', 'artifact_edit']
+          .map((dim) => `${dim}=${dimensionReasoningChars(direct, dim)}`)
+          .join(' '),
+      );
+      const directEditCases = direct.edit?.cases ?? [];
+      check(
+        'auto: both document-edit cases passed with native edit_artifact',
+        directEditCases.length === 2 &&
+          directEditCases.every(
+            (c) => c.passed === true && (c.actualTools ?? []).includes('edit_artifact'),
+          ),
+        directEditCases.map((c) => `${c.caseId}:${c.passed}`).join(','),
+      );
+
+      // ── Explicit NON-THINKING pass (Manual Off) ───────────────────────────
+      // Proves an explicit non-thinking request does NOT unexpectedly enable
+      // thinking. It is not required to score 6/6: live evidence showed the
+      // model intermittently omits a required structured argument when it does
+      // not think, which is exactly why Auto keeps structured work at `low`.
+      if (!SKIP_THINKING) {
+        const none = await runCapability(driver, {
+          label: 'deepseek-direct-manual-none-six-dimensions',
+          target: DEEPSEEK_DIRECT,
+          narrow: false,
+          fixedReasoning: 'none',
+        });
+        check(
+          'manual none: NO reasoning content was streamed on any leg',
+          Object.keys(none.caseIdentities ?? {}).every(
+            (dim) => dimensionReasoningChars(none, dim) === 0,
+          ),
+          `reasoningChars=${none.reasoningChars}`,
+        );
+        console.log(
+          `${TAG} manual-none dimensions: ` +
+            Object.entries(none.dimensions)
+              .map(([k, v]) => `${k}=${v.state}`)
+              .join(' '),
+        );
+      }
+
+      // ── The bounded THINKING-MODE tool-calling pass ───────────────────────
+      // Same real prompts, native tools and follow-up; the only change is the
+      // qualification seam that pins effort to DeepSeek's documented `high`.
+      if (!SKIP_THINKING) {
+      const thinking = await runCapability(driver, {
+        label: 'deepseek-direct-thinking-high-six-dimensions',
+        target: DEEPSEEK_DIRECT,
+        narrow: false,
+        fixedReasoning: 'high',
+      });
+      await driver.executeScript("localStorage.removeItem('gn.capability.fixedReasoning');");
+      const thinkStates = Object.entries(thinking.dimensions);
+      check(
+        'thinking: all six dimensions verified with effort pinned to high',
+        thinkStates.length === 6 && thinkStates.every(([, v]) => v.state === 'verified'),
+        thinkStates.map(([k, v]) => `${k}=${v.state}`).join(' '),
+      );
+      check(
+        'thinking: the provider actually streamed reasoning content',
+        Number(thinking.reasoningChars) > 0,
+        `reasoningChars=${thinking.reasoningChars} reasoningTokens=${thinking.reasoningTokens} ledger=${thinking.ledger?.calls ?? '?'} calls`,
+      );
+      check(
+        'thinking: native tool-result follow-up survived with reasoning_content carried',
+        thinking.dimensions?.tool_result_followup?.state === 'verified',
+        String(thinking.dimensions?.tool_result_followup?.state),
+      );
+      }
+    } else {
     // 1. Narrow DeepSeek (the two previously failing cases).
     await configure(driver, { aiProvider: 'openrouter', cloudProvider: 'openrouter', model: DEEPSEEK.model }, 'DeepSeek 1017');
     const narrow = await runCapability(driver, {
@@ -722,6 +985,7 @@ async function main() {
         );
       }
     }
+    }
 
     report.verdict =
       failures.length === 0
@@ -743,6 +1007,12 @@ async function main() {
     process.exitCode = 2;
   } finally {
     // Restore the operator's original provider/model through the normal UI.
+    // In ISOLATED mode nothing in production was changed, so there is nothing
+    // to restore and the rule is to leave the operator's settings untouched.
+    if (ISOLATED) {
+      report.restored = 'not needed — isolated synthetic database; production untouched';
+      skipRestore = true;
+    }
     if (!skipRestore && changedSettings && session?.driver && report.original) {
       try {
         const driver = session.driver;

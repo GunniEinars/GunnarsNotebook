@@ -1,24 +1,113 @@
 # Build Status — Gunnars Notebook
 
-> **CANDIDATE BUILD: v3.79.29 — DeepSeek V4.1 Flash 1017 document-edit compatibility, 2026-10-21.**
-> TypeScript 0 errors · unit suite **7,087 passed / 22 skipped (7,109 tests)** ·
+> **CANDIDATE BUILD: v3.79.31 — DeepSeek Direct: native tools, adaptive reasoning, live catalogue metadata, 2026-10-22.**
+> TypeScript 0 errors · unit suite **7,161 passed / 22 skipped (7,183 tests)** ·
 > Rust **548 passed / 0 failed / 10 ignored** (`--skip export_bindings
-> --test-threads=1`) · ESLint 0 errors · live narrow DeepSeek edit gate **both
-> cases passed, provider identity verified** · full six dimensions verified on
-> DeepSeek and Gemini · GNU x86_64 release + NSIS installer built, **NOT
-> installed**. The installed Personal Pilot is unchanged.
-> See the v3.79.29 section below and
-> [`ATLAS_3_79_29_DEEPSEEK_ACCEPTANCE.md`](ATLAS_3_79_29_DEEPSEEK_ACCEPTANCE.md).
+> --test-threads=1`) · ESLint 0 errors · native smoke passed · live DeepSeek
+> Direct **6/6 Auto · 6/6 explicit non-thinking · 6/6 pinned high**, provider
+> identity **verified**, 81 native schemas · GNU x86_64 release + NSIS
+> installer built, **NOT installed**. The installed v3.79.30 Personal Pilot is
+> unchanged.
+> See the v3.79.31 section below and
+> [`ATLAS_3_79_31_DEEPSEEK_DIRECT_ACCEPTANCE.md`](ATLAS_3_79_31_DEEPSEEK_DIRECT_ACCEPTANCE.md).
 >
 > This file is a historical build changelog. The last certified release remains
 > **v3.79.20** (runtime `71e1b77`, schema v41) — see
 > [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md) and
 > [`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md).
 
-**Build Date:** 2026-10-21
-**Version:** 3.79.29
+**Build Date:** 2026-10-22
+**Version:** 3.79.31
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
 **Schema:** unchanged (v42; no migration)
+
+---
+
+## v3.79.31 — DeepSeek Direct: native tools, adaptive reasoning, live catalogue metadata
+
+### What was already there
+
+DeepSeek was a first-class provider with encrypted credentials, the shared
+OpenAI-compatible transport, tiered cost accounting, the Settings test and the
+one Atlas executor/authority/approval stack.
+
+### What 3.79.31 fixed
+
+- **Model discovery.** `parseDeepSeekCatalog` now reads the live `/models`
+  name, context, max output, modalities and `effort` levels, and a live row is
+  `provider` provenance. The Settings card no longer tells the user a present
+  model is "not in the live catalogue"; a transient failure keeps the two
+  documented ids selectable.
+- **Native tools.** DeepSeek's documented function calling is in the verified
+  metadata map, so the route advertises **81 native schemas** instead of falling
+  back to the textual protocol.
+- **Reasoning.** `thinking: { type }` + `reasoning_effort: low|high|max` are
+  mapped from the ONE policy; `none`/no policy sends `thinking: disabled` with
+  no effort. `reasoning_content` is carried on the assistant tool-call message
+  of a native continuation, as the API requires when `tools` is present.
+- **Auto reasoning.** For a route with `none` + thinking levels, Auto follows
+  the task band: conversation/read stay non-thinking, tool work/edits use
+  `low`, document creation uses `high` (never `max` without a ceiling).
+- **Budget.** Direct is `shared_completion`; the DeepSeek reserve is larger
+  (low 1,024 · high 4,096 · max 8,192) because its structured-create reasoning
+  is longer than OpenRouter's at the same word.
+- **Pricing.** V4 Pro rates were added and `costForUsage` selects by model;
+  documented rates say so instead of "the provider published no usable pricing".
+- **Identity.** The capability runner records provider fields on conversation
+  and follow-up cases too; a run-level identity is `verified` only when every
+  reported leg agrees.
+- **Cancellation.** `AbortSignal` is plumbed through the OpenAI-compatible
+  transport and the chat call sites.
+
+### Live acceptance (release binary, isolated DB)
+
+Three passes × 13 requests on `deepseek-flash` (`https://api.deepseek.com`):
+
+| Pass | Dimensions | Requests | Input / output | Cost | Wall clock | Reasoning |
+|---|---|---:|---:|---:|---:|---|
+| Auto | **6/6** | 13 | 259,080 / 7,972 | $0.0559 | 61.6 s | conversation 0 chars; structured legs 106–8,425 |
+| Explicit none | **6/6** | 13 | 258,477 / 4,098 | $0.0510 | 36.5 s | **0 chars on every leg** |
+| Pinned high | **6/6** | 13 | 262,341 / 8,102 | $0.0572 | 60.6 s | 9,367 chars |
+
+Provider identity **verified** on all runs; route **supported**; no project or
+register row written. The configured credential was copied as ciphertext into a
+fresh synthetic DB and decrypted by the app; the harness never read, copied,
+inspected or hashed `.encryption_salt`.
+
+**Direct vs OpenRouter DeepSeek 1017 (3.79.28):** OpenRouter 6/6, 18 requests,
+271,354 / 7,450 tokens, **$0.02255**, identity unverified; Direct 6/6, 13
+requests, 259,080 / 7,972, **$0.0559**, identity verified. Direct is cheaper in
+requests and verified in identity but ~2.5× the list-price cost.
+
+### Regression evidence
+
+TypeScript 0 · unit **7,161 passed / 22 skipped** · Rust **548 passed / 0
+failed / 10 ignored** · ESLint **0 errors** · `lint:ps1` **19 clean** · native
+smoke **passed**. Gemini/OpenRouter transports were not modified and were not
+re-run live in this build; their transport/reasoning unit tests pass.
+
+### Artifacts
+
+| Artifact | Size | SHA-256 |
+|---|---:|---|
+| `gunnars-notebook.exe` | 27,424,389 | `3A809BBD8FD599A1568A4747037C76F31EF1E964149F9C435D757A234781839A` |
+| `Gunnars Notebook_3.79.31_x64-setup.exe` | 9,355,439 | `8727EA3D8FEA26A73FB9B67DA160CFE3792A77AAC94FD2DF7B157598F4367C7C` |
+
+Installed v3.79.30 unchanged: 27,422,834 bytes, SHA-256
+`6ACCD9B6D9C3C65DFD70B35079175485B40FBAB6DCE4C364A33CC9BE64F09A50`.
+**Not installed**; installation requires separate approval.
+
+Detailed report:
+[`ATLAS_3_79_31_DEEPSEEK_DIRECT_ACCEPTANCE.md`](ATLAS_3_79_31_DEEPSEEK_DIRECT_ACCEPTANCE.md).
+
+### Known limitation
+
+DeepSeek Direct can occasionally end a long document-create turn with an empty
+response after reasoning. The task-band Auto default and larger reserve passed
+2/2 subsequent Auto runs and the final high pass, but the model can still stop
+without a call. Production surfaces the empty answer; a configured fallback
+provider answers, and the user can retry. Direct is not certified for unattended
+document creation without a fallback provider.
 
 ---
 

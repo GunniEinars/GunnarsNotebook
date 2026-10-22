@@ -159,6 +159,14 @@ export interface ProbeCompletion {
   /** Provider-reported usage from a streamed leg, when the transport surfaced it. */
   usage?: { completionTokens?: number; reasoningTokens?: number };
   /**
+   * Thinking-mode content from a STREAMED leg (DeepSeek Direct). Needed only to
+   * echo `reasoning_content` on the native tool-call continuation; never shown,
+   * never stored in a record, never a diagnostic.
+   */
+  reasoningContent?: string;
+  /** Character count of the thinking content, content-free evidence it arrived. */
+  reasoningChars?: number;
+  /**
    * The provider's OWN reported response model, exactly as it stated it. OMITTED
    * when it stated none — never defaulted to the requested model, because a
    * compatibility result must not name a model the provider did not.

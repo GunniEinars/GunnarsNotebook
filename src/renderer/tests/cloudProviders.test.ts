@@ -36,10 +36,12 @@ import {
   modelCapabilityNote,
   modelDisplayName,
   modelMatchesQuery,
+  nativeToolCapabilityForRequest,
   parseDeepSeekCatalog,
   parseOpenRouterCatalog,
   parseOpenRouterModel,
   providerDisplayName,
+  reasoningProfileForRequest,
   redactForDisplay,
   searchCatalog,
   searchCloudCatalog,
@@ -81,10 +83,33 @@ const LIVE_GLM_RECORD = {
   pricing: { prompt: '0.00000015', completion: '0.0000005' },
 };
 
-/** DeepSeek's `/models` shape: ids only — no names, no pricing. */
+/** DeepSeek's LIVE `/models` shape (documented example, read 2026-10-22). */
 const DEEPSEEK_MODELS_FIXTURE = {
   object: 'list',
-  data: [{ id: 'deepseek-flash', object: 'model', owned_by: 'deepseek' }],
+  data: [
+    {
+      id: 'deepseek-flash',
+      object: 'model',
+      owned_by: 'deepseek',
+      name: 'DeepSeek-V4.1-Flash',
+      context_window: 1048576,
+      max_output_tokens: 393216,
+      input_modalities: ['text', 'image'],
+      output_modalities: ['text'],
+      effort: { supported_levels: ['low', 'high', 'max'], default_level: 'high' },
+    },
+    {
+      id: 'deepseek-v4-pro',
+      object: 'model',
+      owned_by: 'deepseek',
+      name: 'DeepSeek-V4-Pro',
+      context_window: 1048576,
+      max_output_tokens: 393216,
+      input_modalities: ['text'],
+      output_modalities: ['text'],
+      effort: { supported_levels: ['low', 'high', 'max'], default_level: 'high' },
+    },
+  ],
 };
 
 beforeEach(() => {
@@ -111,6 +136,32 @@ describe('DeepSeek Direct — the canonical contract', () => {
     const svc = createCloudServiceFor('deepseek');
     expect(svc.getProviderName()).toBe('deepseek');
     expect(svc.getModel()).toBe('deepseek-flash');
+  });
+
+  it('reads the LIVE /models metadata: identity, limits, modalities, effort and tool capability', async () => {
+    const fetcher = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => DEEPSEEK_MODELS_FIXTURE,
+    } as any);
+    const result = await fetchCloudCatalog('deepseek', { key: 'sk-test', fetcher });
+    expect(result.error).toBeNull();
+    const flash = result.models.find((m) => m.id === 'deepseek-flash')!;
+    expect(flash.label).toBe('DeepSeek-V4.1-Flash');
+    expect(flash.contextLength).toBe(1048576);
+    expect(flash.maxOutputTokens).toBe(393216);
+    expect(flash.inputModalities).toEqual(['text', 'image']);
+    expect(flash.reasoning).toEqual({
+      mandatory: false,
+      defaultEnabled: true,
+      supportedEfforts: ['none', 'low', 'high', 'max'],
+      defaultEffort: 'high',
+    });
+    // Documented and live-verified, not inferred from the endpoint's silence.
+    expect(flash.toolCalling).toBe(true);
+    expect(nativeToolCapabilityForRequest('deepseek', 'deepseek-flash')).toBe('supported');
+    const profile = await reasoningProfileForRequest('deepseek', 'deepseek-flash');
+    expect(profile?.supportedEfforts).toEqual(['none', 'low', 'high', 'max']);
+    expect(nativeToolCapabilityForRequest('deepseek', 'unverified-model')).toBe('unknown');
   });
 
   it('serializes a request with non-thinking mode, tools, and tool_choice auto', async () => {
@@ -147,6 +198,76 @@ describe('DeepSeek Direct — the canonical contract', () => {
     expect(call.body.tools).toHaveLength(1);
     expect(call.headers.Authorization).toBe('Bearer sk-test');
     expect(reply.response).toBe('OK');
+  });
+
+  it('sends the documented thinking/effort pair when the policy resolves a level', async () => {
+    setDeepSeekCredentials('sk-test', 'deepseek-flash');
+    await fetchCloudCatalog('deepseek', {
+      key: 'sk-test',
+      fetcher: vi.fn().mockResolvedValue({ ok: true, json: async () => DEEPSEEK_MODELS_FIXTURE } as any),
+    });
+    const calls: Array<{ body: any }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: any) => {
+        calls.push({ body: JSON.parse(init.body) });
+        return {
+          ok: true,
+          json: async () => ({
+            choices: [{ message: { content: 'OK', reasoning_content: 'considering the request' } }],
+            usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+            model: 'deepseek-flash',
+          }),
+        } as any;
+      }),
+    );
+    useAiSettingsStore.getState().updateSettings({ reasoningMode: 'manual', reasoningManualEffort: 'high' });
+    try {
+      const reply = await createCloudServiceFor('deepseek').chat('Say OK', undefined, { maxTokens: 64 });
+      const body = calls[0].body;
+      expect(body.thinking).toEqual({ type: 'enabled' });
+      expect(body.reasoning_effort).toBe('high');
+      // The OpenRouter-shaped `reasoning` object is never sent to the Direct API.
+      expect(body.reasoning).toBeUndefined();
+      expect(reply.reasoningEffort).toBe('high');
+      expect(reply.reasoningContent).toBe('considering the request');
+    } finally {
+      useAiSettingsStore.getState().updateSettings({
+        reasoningMode: 'auto',
+        reasoningAutoCeiling: null,
+        reasoningManualEffort: null,
+      });
+    }
+  });
+
+  it('maps the app vocabulary onto DeepSeek’s published levels, never inventing one', async () => {
+    setDeepSeekCredentials('sk-test', 'deepseek-flash');
+    await fetchCloudCatalog('deepseek', {
+      key: 'sk-test',
+      fetcher: vi.fn().mockResolvedValue({ ok: true, json: async () => DEEPSEEK_MODELS_FIXTURE } as any),
+    });
+    const bodies: any[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: any) => {
+        bodies.push(JSON.parse(init.body));
+        return { ok: true, json: async () => ({ choices: [{ message: { content: 'OK' } }], model: 'deepseek-flash' }) } as any;
+      }),
+    );
+    for (const effort of ['minimal', 'medium', 'xhigh', 'max', 'none'] as const) {
+      useAiSettingsStore.getState().updateSettings({ reasoningMode: 'manual', reasoningManualEffort: effort });
+      await createCloudServiceFor('deepseek').chat('Say OK', undefined, { maxTokens: 32 });
+    }
+    useAiSettingsStore.getState().updateSettings({
+      reasoningMode: 'auto',
+      reasoningAutoCeiling: null,
+      reasoningManualEffort: null,
+    });
+    // `minimal` selects the lowest reachable level, which on DeepSeek is `none`
+    // (thinking off). The medium/xhigh canonical words are mapped by the
+    // provider, not sent verbatim.
+    expect(bodies.map((b) => b.reasoning_effort ?? null)).toEqual([null, 'low', 'high', 'max', null]);
+    expect(bodies.map((b) => b.thinking.type)).toEqual(['disabled', 'enabled', 'enabled', 'enabled', 'disabled']);
   });
 
   it('reports provider errors verbatim, without the key', async () => {
@@ -506,7 +627,10 @@ describe('pricing and diagnostics labels', () => {
     const ds = getModelPricing('deepseek', 'deepseek-flash')!;
     expect(ds.inputPer1k).toBeCloseTo(0.0003, 6);
     expect(ds.outputPer1k).toBeCloseTo(0.0012, 6);
-    expect(ds.lastUpdated).toBe('2026-09-23');
+    expect(ds.lastUpdated).toBe('2026-10-22');
+    const pro = getModelPricing('deepseek', 'deepseek-v4-pro')!;
+    expect(pro.inputPer1k).toBeCloseTo(0.00132, 6);
+    expect(pro.outputPer1k).toBeCloseTo(0.00396, 6);
     const glm = getModelPricing('openrouter', 'z-ai/glm-5.3-flash')!;
     expect(glm.inputPer1k).toBeCloseTo(0.00015, 6);
     expect(glm.outputPer1k).toBeCloseTo(0.0005, 6);
@@ -549,14 +673,20 @@ describe('DeepSeek identity — API id and display name are two different things
     expect(DEEPSEEK_DEFAULT_MODEL).toBe('deepseek-flash');
   });
 
-  it('parses the real /models shape with no fabricated price and the known label', () => {
+  it('parses the real /models shape with no fabricated price and the live label', () => {
     const models = parseDeepSeekCatalog(DEEPSEEK_MODELS_FIXTURE);
-    expect(models).toHaveLength(1);
-    expect(models[0].id).toBe('deepseek-flash');
-    expect(models[0].label).toBe('DeepSeek V4.1 Flash');
+    expect(models).toHaveLength(2);
+    const flash = models.find((m) => m.id === 'deepseek-flash')!;
+    expect(flash.label).toBe('DeepSeek-V4.1-Flash');
+    // The row came FROM the live catalogue, so it is provider provenance — a
+    // `known` row here made the Settings card say a present model was missing.
+    expect(flash.metadataSource).toBe('provider');
     // DeepSeek's API publishes no pricing at all — the option must say so with
-    // null, which the UI renders as "Pricing unavailable", not with a number.
-    expect(models[0].promptPerM).toBeNull();
+    // null, which the UI explains with the documented time-of-day note.
+    expect(flash.promptPerM).toBeNull();
+    expect(flash.reasoning?.supportedEfforts).toEqual(['none', 'low', 'high', 'max']);
+    expect(flash.contextLength).toBe(1048576);
+    expect(flash.maxOutputTokens).toBe(393216);
   });
 
   it('still offers the known entry when the live catalogue returns nothing', async () => {
@@ -618,6 +748,17 @@ describe('DeepSeek time-of-day pricing (UTC, peak windows half-open)', () => {
   it('applies the documented rates per tier', () => {
     expect(deepseekRates(at('2026-09-23T12:00:00Z'))).toEqual({ inputPer1k: 0.00015, outputPer1k: 0.0006, cacheHitPer1k: 0.000003 });
     expect(deepseekRates(at('2026-09-23T02:00:00Z'))).toEqual({ inputPer1k: 0.0003, outputPer1k: 0.0012, cacheHitPer1k: 0.000006 });
+    // V4 Pro is a different price card, not the Flash card with a different id.
+    expect(deepseekRates(at('2026-09-23T12:00:00Z'), 'deepseek-v4-pro')).toEqual({
+      inputPer1k: 0.00066,
+      outputPer1k: 0.00198,
+      cacheHitPer1k: 0.000022,
+    });
+    expect(deepseekRates(at('2026-09-23T02:00:00Z'), 'deepseek-v4-pro')).toEqual({
+      inputPer1k: 0.00132,
+      outputPer1k: 0.00396,
+      cacheHitPer1k: 0.000044,
+    });
   });
 
   it('costs 1M input + 1M output at the tier that was actually in effect', () => {
@@ -648,6 +789,17 @@ describe('DeepSeek time-of-day pricing (UTC, peak windows half-open)', () => {
     });
     const direct = deepseekUsageCost(1_000, 500, Date.now()).costUsd;
     expect(viaHelper).toBeCloseTo(direct, 5);
+
+    // The model id must select its own price card: pricing Pro at Flash rates
+    // understates the bill by ~4.4x.
+    const viaPro = costForUsage('deepseek', 'deepseek-v4-pro', {
+      inputTokens: 1_000,
+      outputTokens: 500,
+      reported: true,
+    });
+    const directPro = deepseekUsageCost(1_000, 500, Date.now(), undefined, 'deepseek-v4-pro').costUsd;
+    expect(viaPro).toBeCloseTo(directPro, 5);
+    expect(viaPro).toBeGreaterThan(viaHelper * 3);
   });
 });
 

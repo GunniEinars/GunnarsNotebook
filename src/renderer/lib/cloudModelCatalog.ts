@@ -309,20 +309,38 @@ export function parseOpenRouterCatalog(json: any): CloudModelOption[] {
 //   • the canonical id remains the source of truth for calls, and an unavailable
 //     model still fails honestly at the API.
 //
-// DeepSeek's `/models` returns ids and nothing else — no display name, no
-// pricing — so without this the picker can only say "deepseek-flash" and can
-// only price it by inventing a number. Verified 2026-09-23 against
-// https://api-docs.deepseek.com (id `deepseek-flash` = DeepSeek-V4.1-Flash) and
-// https://openrouter.ai/api/v1/models (the two other entries' live names).
+// DeepSeek publishes display names and effort metadata on `/models` but no
+// pricing; this map supplies the human identity, the documented pricing
+// presentation, and the two verified capabilities the endpoint does not state:
+//
+//   • function calling — documented for both chat models at
+//     https://api-docs.deepseek.com/guides/tool_calls and verified live against
+//     the Direct route before this entry was added;
+//   • nothing about reasoning levels — those come from the LIVE `effort` block,
+//     never from this map.
+//
+// Verified 2026-10-22 against https://api-docs.deepseek.com (models
+// `deepseek-flash` = DeepSeek-V4.1-Flash-1017 and `deepseek-v4-pro`).
 export interface KnownModelMetadata {
   label: string;
   /** Which pricing presentation the UI should use, when the API publishes none. */
-  pricingSummary?: 'deepseekTiered';
+  pricingSummary?: 'deepseekTiered' | 'deepseekProTiered';
+  /** A capability the provider documents but does not state on `/models`. */
+  toolCalling?: boolean;
 }
 
 export const KNOWN_MODEL_METADATA: Record<string, Record<string, KnownModelMetadata>> = {
   deepseek: {
-    'deepseek-flash': { label: 'DeepSeek V4.1 Flash', pricingSummary: 'deepseekTiered' },
+    'deepseek-flash': {
+      label: 'DeepSeek V4.1 Flash',
+      pricingSummary: 'deepseekTiered',
+      toolCalling: true,
+    },
+    'deepseek-v4-pro': {
+      label: 'DeepSeek V4 Pro',
+      pricingSummary: 'deepseekProTiered',
+      toolCalling: true,
+    },
   },
   openrouter: {
     'z-ai/glm-5.3-flash': { label: 'Z.ai: GLM 5.3 Flash' },
@@ -369,21 +387,36 @@ export function placeholderModel(provider: CatalogProvider, id: string): CloudMo
 export function mergeKnownModels(provider: CatalogProvider, models: CloudModelOption[]): CloudModelOption[] {
   const merged = models.map((m) => {
     const known = knownModelMetadata(provider, m.id);
-    if (known && (!m.label || m.label === m.id)) return { ...m, label: known.label };
-    return m;
+    if (!known) return m;
+    const next: CloudModelOption = { ...m };
+    if (!m.label || m.label === m.id) next.label = known.label;
+    // A live record wins; known metadata only fills what the provider did not
+    // state. `null` is silence, never "does not support tools".
+    if (known.toolCalling !== undefined && m.toolCalling === null) {
+      next.toolCalling = known.toolCalling;
+    }
+    return next;
   });
   const present = new Set(merged.map((m) => m.id));
   for (const [id, known] of Object.entries(KNOWN_MODEL_METADATA[provider] ?? {})) {
     if (!present.has(id)) {
-      merged.push({ ...placeholderModel(provider, id), label: known.label });
+      const placeholder = { ...placeholderModel(provider, id), label: known.label };
+      if (known.toolCalling !== undefined) placeholder.toolCalling = known.toolCalling;
+      merged.push(placeholder);
     }
   }
   return sortCatalog(merged);
 }
 
 /**
- * One catalogue entry from DeepSeek's `/models` (OpenAI-compatible) response:
- * `{ data: [{ id, object, owned_by }] }` — ids only, no names, no pricing.
+ * DeepSeek's `/models` states more than ids: display name, context/output
+ * limits, modalities, and the effort levels available in thinking mode.
+ *
+ * The stored profile is the LIVE one. `none` is added only when the endpoint
+ * published levels, because the Chat Completions reference states that
+ * `reasoning_effort: "none"` disables thinking mode (the models endpoint lists
+ * only the levels available once thinking is on). That single documented value
+ * is what lets Atlas's policy express "do not think" without inventing a level.
  */
 export function parseDeepSeekCatalog(json: any): CloudModelOption[] {
   return sortCatalog(
@@ -391,16 +424,49 @@ export function parseDeepSeekCatalog(json: any): CloudModelOption[] {
       .map((m): CloudModelOption | null => {
         const id = String(m?.id ?? '').trim();
         if (!id) return null;
+        const known = knownModelMetadata('deepseek', id);
+        const effort = m?.effort && typeof m.effort === 'object' ? m.effort : null;
+        const published = Array.isArray(effort?.supported_levels)
+          ? effort.supported_levels.map(String).map((s: string) => s.trim()).filter(Boolean)
+          : [];
+        const reasoning: ReasoningProfile | null = published.length
+          ? {
+              // Thinking is the provider default but is explicitly switchable.
+              mandatory: false,
+              defaultEnabled: true,
+              supportedEfforts: ['none', ...published.filter((v: string) => v !== 'none')],
+              defaultEffort:
+                typeof effort?.default_level === 'string' && effort.default_level
+                  ? effort.default_level
+                  : null,
+            }
+          : null;
+        const context = Number(m?.context_window);
+        const maxOutput = Number(m?.max_output_tokens);
         return {
           ...placeholderModel('deepseek', id),
-          label: knownModelMetadata('deepseek', id)?.label || id,
-          // DeepSeek publishes time-of-day pricing in its docs, not in this
-          // endpoint; the UI shows the documented summary instead of a number
-          // derived from nothing.
-          metadataSource: knownModelMetadata('deepseek', id) ? 'known' : 'provider',
-          // `/models` states ids only — a model with no stated capability is not
-          // a model without tools, and DeepSeek's own models do call tools.
-          toolCalling: null,
+          label: String(m?.name || known?.label || id),
+          contextLength: Number.isFinite(context) && context > 0 ? context : null,
+          maxOutputTokens: Number.isFinite(maxOutput) && maxOutput > 0 ? maxOutput : null,
+          inputModalities: Array.isArray(m?.input_modalities)
+            ? m.input_modalities.map(String).filter(Boolean)
+            : [],
+          outputModalities: Array.isArray(m?.output_modalities)
+            ? m.output_modalities.map(String).filter(Boolean)
+            : [],
+          reasoning,
+          // This row CAME FROM the provider's live catalogue, so it is
+          // `provider` provenance even though the display label/tool capability
+          // come from the small verified map. Marking a live row `known` made
+          // the Settings card tell the user a present model was "not in the live
+          // catalogue" — the exact confusion this release fixes. The PRICE is
+          // still null (the endpoint publishes none) and is explained by the
+          // documented pricing note.
+          metadataSource: 'provider',
+          // `/models` does not state tool support. The two chat ids are
+          // documented and live-verified tool callers; any other id stays
+          // `null` (unknown) rather than being guessed.
+          toolCalling: known?.toolCalling ?? null,
         };
       })
       .filter((m): m is CloudModelOption => !!m),
@@ -684,6 +750,7 @@ export function modelDisplayName(provider: string, model: string): string {
   const id = String(model ?? '').trim();
   if (!id) return '(unknown model)';
   if (id === 'deepseek-flash') return 'DeepSeek V4.1 Flash';
+  if (id === 'deepseek-v4-pro') return 'DeepSeek V4 Pro';
   if (id === 'z-ai/glm-5.3-flash') return 'Z.ai GLM 5.3 Flash';
   if (id === 'google/gemini-3.1-flash-lite') return 'Gemini 3.1 Flash-Lite';
   if (id === 'gemini-3.1-flash-lite') return 'Gemini 3.1 Flash-Lite';
@@ -826,36 +893,62 @@ const REASONING_LOOKUP_RETRY_MS = 5 * 60 * 1000;
 const reasoningLookups = new Map<string, Promise<void>>();
 const reasoningLookupFailedAt = new Map<string, number>();
 
-function providerRecordFor(id: string): CloudModelOption | null {
-  const known = findCatalogModel(cache.get('openrouter')?.models ?? [], id);
-  return known && known.metadataSource === 'provider' ? known : null;
+function cachedRecordFor(provider: string, id: string): CloudModelOption | null {
+  const key = catalogProviderOf(provider);
+  if (!key) return null;
+  return findCatalogModel(cache.get(key)?.models ?? [], id);
+}
+
+function catalogProviderOf(provider: string): CatalogProvider | null {
+  return provider === 'openrouter' || provider === 'gemini' || provider === 'deepseek'
+    ? provider
+    : null;
 }
 
 /**
- * Start learning `model`'s reasoning profile — ONE model, from the public
- * catalogue, deduplicated, fire-and-forget. Called where cloud services are
- * initialised (boot and every page load), so the first requests find it. The
- * Settings picker fills the same cache whenever the user changes model. A
- * failed lookup is not retried for `REASONING_LOOKUP_RETRY_MS`.
+ * Start learning a route's reasoning profile — ONE model from OpenRouter's
+ * catalogue, or the whole (tiny) DeepSeek catalogue, deduplicated and
+ * fire-and-forget. Called where cloud services are initialised (boot and every
+ * page load), so the first requests find it. The Settings picker fills the same
+ * cache whenever the user changes model. A failed lookup is not retried for
+ * `REASONING_LOOKUP_RETRY_MS`.
  */
-export function prewarmReasoningProfile(model: string, options: { fetcher?: typeof fetch } = {}): Promise<void> {
+export function prewarmReasoningProfile(
+  model: string,
+  options: { fetcher?: typeof fetch; provider?: string; key?: string } = {},
+): Promise<void> {
+  const provider = catalogProviderOf(options.provider ?? 'openrouter');
   const id = String(model ?? '').trim();
-  if (!id || providerRecordFor(id)) return Promise.resolve();
-  const existing = reasoningLookups.get(id);
+  if (!provider || !id) return Promise.resolve();
+  if (provider === 'openrouter' && cachedRecordFor(provider, id)) return Promise.resolve();
+  const lookupKey = `${provider}|${id}`;
+  const existing = reasoningLookups.get(lookupKey);
   if (existing) return existing;
-  const failedAt = reasoningLookupFailedAt.get(id);
-  if (failedAt !== undefined && Date.now() - failedAt < REASONING_LOOKUP_RETRY_MS) return Promise.resolve();
-  const pending = hydrateModelFromProvider('openrouter', id, { fetcher: options.fetcher })
-    .then((found) => {
-      if (!found || found.metadataSource !== 'provider') reasoningLookupFailedAt.set(id, Date.now());
-    })
+  const failedAt = reasoningLookupFailedAt.get(lookupKey);
+  if (failedAt !== undefined && Date.now() - failedAt < REASONING_LOOKUP_RETRY_MS) {
+    return Promise.resolve();
+  }
+  // OpenRouter can answer for ONE id; DeepSeek's catalogue is two models and
+  // its `/models` call is the only way to learn the reasoning levels.
+  if (provider === 'deepseek' && !options.key) return Promise.resolve();
+  const pending = (
+    provider === 'openrouter'
+      ? hydrateModelFromProvider(provider, id, { fetcher: options.fetcher }).then((found) => {
+          if (!found || found.metadataSource !== 'provider') {
+            reasoningLookupFailedAt.set(lookupKey, Date.now());
+          }
+        })
+      : fetchCloudCatalog(provider, { key: options.key, fetcher: options.fetcher }).then((res) => {
+          if (res.error) reasoningLookupFailedAt.set(lookupKey, Date.now());
+        })
+  )
     .catch(() => {
-      reasoningLookupFailedAt.set(id, Date.now());
+      reasoningLookupFailedAt.set(lookupKey, Date.now());
     })
     .finally(() => {
-      reasoningLookups.delete(id);
+      reasoningLookups.delete(lookupKey);
     });
-  reasoningLookups.set(id, pending);
+  reasoningLookups.set(lookupKey, pending);
   return pending;
 }
 
@@ -886,9 +979,10 @@ export async function reasoningEffortForRequest(
 /**
  * The LIVE reasoning profile for an effective route, from the catalogue cache.
  *
- * A property of the ROUTE: OpenRouter is the only cloud route this app parses a
- * `reasoning` block for, so any other provider resolves to `null` (which the
- * capability layer renders as UNSUPPORTED or UNKNOWN — never as "no reasoning").
+ * A property of the ROUTE: OpenRouter publishes a `reasoning` block per model,
+ * and DeepSeek Direct publishes `effort.supported_levels` / `default_level` on
+ * `/models`. Gemini Direct and a custom endpoint resolve to `null`, which the
+ * capability layer renders as UNSUPPORTED or UNKNOWN — never as "no reasoning".
  * Never starts a fetch; waits at most `waitMs` for a prewarm already in flight.
  */
 export async function reasoningProfileForRequest(
@@ -896,12 +990,12 @@ export async function reasoningProfileForRequest(
   model: string,
   options: { waitMs?: number } = {},
 ): Promise<ReasoningProfile | null> {
-  if (provider !== 'openrouter') return null;
+  if (provider !== 'openrouter' && provider !== 'deepseek') return null;
   const id = String(model ?? '').trim();
   if (!id) return null;
-  const cached = providerRecordFor(id);
+  const cached = cachedRecordFor(provider, id);
   if (cached) return cached.reasoning ?? null;
-  const pending = reasoningLookups.get(id);
+  const pending = reasoningLookups.get(`${provider}|${id}`);
   if (!pending) return null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
@@ -911,7 +1005,7 @@ export async function reasoningProfileForRequest(
     }),
   ]);
   if (timer !== undefined) clearTimeout(timer);
-  const hydrated = providerRecordFor(id);
+  const hydrated = cachedRecordFor(provider, id);
   return hydrated ? hydrated.reasoning ?? null : null;
 }
 
@@ -922,10 +1016,10 @@ export async function reasoningProfileForRequest(
  * "not known", and the resolver then does not clamp (it never guesses a cap).
  */
 export function modelMaxOutputTokens(provider: string, model: string): number | null {
-  if (provider !== 'openrouter') return null;
+  if (provider !== 'openrouter' && provider !== 'deepseek') return null;
   const id = String(model ?? '').trim();
   if (!id) return null;
-  const record = providerRecordFor(id);
+  const record = cachedRecordFor(provider, id);
   return record?.maxOutputTokens ?? null;
 }
 
@@ -933,20 +1027,19 @@ export function modelMaxOutputTokens(provider: string, model: string): number | 
 
 /**
  * Whether the EFFECTIVE ROUTE (provider + model) can be sent provider-native
- * tool schemas, from the provider's OWN published metadata.
+ * tool schemas, from the provider's OWN published metadata and the small
+ * verified map where the provider documents a capability it does not state on
+ * its model endpoint (DeepSeek's function calling).
  *
- * This is deliberately NOT a second capability system: it reads the SAME live
- * catalogue record the model picker and the reasoning profile read, and the SAME
- * `toolCalling` field those already derive from OpenRouter's
- * `supported_parameters` (`tools`). Three states, and silence is never a
- * capability:
+ * This is deliberately NOT a second capability system: it reads the SAME
+ * catalogue record the model picker and the reasoning profile read. Three
+ * states, and silence is never a capability:
  *
- *   • `supported`   — the provider says this model accepts tools. Send schemas.
+ *   • `supported`   — the provider says (or documents) this model accepts tools.
  *   • `unsupported` — the provider says it does not. Never send schemas.
- *   • `unknown`     — no record, no stated parameter, or a route this app does
- *                     not read a tools declaration for (Gemini Direct, DeepSeek
- *                     Direct, a custom endpoint). Do NOT fabricate support;
- *                     retain the textual action protocol.
+ *   • `unknown`     — no record and no verified statement (Gemini Direct, a
+ *                     custom endpoint, an unverified DeepSeek id). Do NOT
+ *                     fabricate support; retain the textual action protocol.
  *
  * READS the cache only — never starts a fetch, exactly like
  * `reasoningProfileForRequest`. A miss is `unknown`, which keeps the existing
@@ -955,13 +1048,13 @@ export function modelMaxOutputTokens(provider: string, model: string): number | 
 export type NativeToolCapability = 'supported' | 'unsupported' | 'unknown';
 
 export function nativeToolCapabilityForRequest(provider: string, model: string): NativeToolCapability {
-  if (String(provider ?? '') !== 'openrouter') return 'unknown';
+  if (provider !== 'openrouter' && provider !== 'deepseek') return 'unknown';
   const id = String(model ?? '').trim();
   if (!id) return 'unknown';
-  const record = providerRecordFor(id);
-  if (!record) return 'unknown';
-  if (record.toolCalling === true) return 'supported';
-  if (record.toolCalling === false) return 'unsupported';
+  const record = cachedRecordFor(provider, id);
+  const stated = record?.toolCalling ?? knownModelMetadata(provider, id)?.toolCalling ?? null;
+  if (stated === true) return 'supported';
+  if (stated === false) return 'unsupported';
   return 'unknown';
 }
 

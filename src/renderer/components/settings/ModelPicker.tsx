@@ -84,7 +84,7 @@ export interface ModelPickerProps {
  * provider's own numbers, and an honest statement when they were never
  * published — never "unavailable" for a row that was simply not hydrated.
  */
-function PriceRow({ model }: { model: CloudModelOption }) {
+function PriceRow({ model, documented = false }: { model: CloudModelOption; documented?: boolean }) {
   const { t } = useTranslation('settings');
   if (model.pricingStated && model.promptPerM !== null && model.completionPerM !== null) {
     return (
@@ -112,6 +112,13 @@ function PriceRow({ model }: { model: CloudModelOption }) {
   // it appearing on a `known` row (after leaving Settings and coming back) is
   // how the built app reproduced it.
   const hydrated = model.metadataSource === 'provider';
+  // DeepSeek's model endpoint publishes no numbers, but its documented
+  // time-of-day rates ARE shown directly below. Saying "the provider published
+  // no usable pricing" there reads as missing metadata when the answer is on
+  // the next line.
+  if (documented) {
+    return <p className="text-[11px] text-muted-foreground">{t('settings:modelPricingDocumented')}</p>;
+  }
   const prose = hydrated
     ? t('settings:modelPricingNotPublished')
     : t('settings:modelPricingNotHydrated');
@@ -394,7 +401,7 @@ export function ModelPicker(props: ModelPickerProps) {
           <span className="text-[10px] uppercase tracking-wide text-muted-foreground/70">
             {t('settings:modelDetailPriceLabel')}
           </span>
-          <PriceRow model={selected} />
+          <PriceRow model={selected} documented={!!pricingNote} />
           {pricingNote && <p className="text-[10px] leading-snug text-muted-foreground">{pricingNote}</p>}
         </div>
 

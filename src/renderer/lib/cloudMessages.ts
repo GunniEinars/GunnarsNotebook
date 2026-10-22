@@ -30,4 +30,11 @@ export interface CloudChatMessage {
   tool_calls?: CloudToolCallWire[];
   /** Tool-role turns that answer one assistant tool call. */
   tool_call_id?: string;
+  /**
+   * Thinking-mode content on an assistant turn (DeepSeek Direct). When the
+   * request carries `tools`, the API requires the reasoning_content of every
+   * previous turn to be passed back; omitting it is a 400. It is context for
+   * the provider, never a message shown to the user.
+   */
+  reasoning_content?: string;
 }

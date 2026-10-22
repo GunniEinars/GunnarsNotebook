@@ -76,6 +76,8 @@ import {
   fetchCloudCatalog,
   findCatalogModel,
   mergeCatalogOptions,
+  mergeKnownModels,
+  prewarmReasoningProfile,
   type CatalogProvider,
   type CloudModelOption,
 } from '../lib/cloudModelCatalog';
@@ -236,6 +238,15 @@ export function Settings() {
     try {
       const result = await fetchCloudCatalog(provider, { key, force });
       if (result.models.length > 0) setCloudModelOptions(result.models);
+      else if (provider === 'deepseek') {
+        // DeepSeek's catalogue is the only way to learn its live metadata, but a
+        // transient failure must not make the CONFIGURED model look absent. The
+        // small verified map keeps its two documented ids selectable; the row
+        // still says it was not read from the live catalogue.
+        setCloudModelOptions((prev) =>
+          mergeCatalogOptions(prev, mergeKnownModels('deepseek', [])),
+        );
+      }
       if (result.retained) {
         // The fetch failed but the previous list is still on screen. Saying so
         // is the difference between "the catalogue is old" and "this model does
@@ -290,13 +301,14 @@ export function Settings() {
   };
 
   // Adaptive-reasoning capability of the model ON SCREEN — a property of the
-  // effective route (provider + model). Gemini/DeepSeek Direct expose no effort
-  // control on this app's transport, a custom endpoint is unknown, and
-  // OpenRouter publishes per-model levels. The controls render only what the
-  // route actually supports; nothing is fabricated from silence.
+  // effective route (provider + model). OpenRouter publishes per-model levels
+  // and DeepSeek Direct publishes them on `/models`; Gemini Direct exposes no
+  // effort control on this app's transport and a custom endpoint is unknown.
+  // The controls render only what the route actually supports; nothing is
+  // fabricated from silence.
   const reasoningCapability = useMemo<ReasoningCapability>(() => {
     const profile =
-      cloudProvider === 'openrouter'
+      cloudProvider === 'openrouter' || cloudProvider === 'deepseek'
         ? findCatalogModel(cloudModelOptions, currentCloudModel)?.reasoning ?? null
         : null;
     return describeReasoningCapability({ provider: cloudProvider, profile });
@@ -907,6 +919,12 @@ export function Settings() {
         }
         if (deepseekApiKey) {
           setDeepSeekCredentials(deepseekApiKey, deepseekModel || DEEPSEEK_DEFAULT_MODEL);
+          // Learn the route's live effort levels/tool capability now, so the
+          // first chat turn after Save does not need the conservative fallback.
+          void prewarmReasoningProfile(deepseekModel || DEEPSEEK_DEFAULT_MODEL, {
+            provider: 'deepseek',
+            key: deepseekApiKey,
+          });
         } else {
           setDeepSeekCredentials(undefined, deepseekModel || DEEPSEEK_DEFAULT_MODEL);
         }
@@ -1535,8 +1553,12 @@ export function Settings() {
                         apiKey={cloudModelApiKey}
                         onModelsDiscovered={mergeDiscoveredModels}
                         pricingNote={
-                          cloudProvider === 'deepseek' && currentCloudModel.trim() === DEEPSEEK_DEFAULT_MODEL
-                            ? t('settings:deepseekPricingSummary')
+                          cloudProvider === 'deepseek'
+                            ? currentCloudModel.trim() === DEEPSEEK_DEFAULT_MODEL
+                              ? t('settings:deepseekPricingSummary')
+                              : currentCloudModel.trim() === 'deepseek-v4-pro'
+                                ? t('settings:deepseekProPricingSummary')
+                                : null
                             : null
                         }
                       />

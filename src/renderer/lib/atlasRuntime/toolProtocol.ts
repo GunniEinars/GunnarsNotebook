@@ -198,12 +198,20 @@ export function buildNativeContinuationMessages(
   baseMessages: CloudChatMessage[],
   results: NativeToolResult[],
   followUpPrompt: string,
+  assistantReasoningContent?: string,
 ): CloudChatMessage[] {
   return [
     ...baseMessages,
     {
       role: 'assistant',
       content: '',
+      // DeepSeek Direct requires the reasoning_content of the assistant turn
+      // that asked for a tool call to be echoed back whenever the continuation
+      // still carries `tools`; omitting it is a 400. Empty/absent means the
+      // turn was not a thinking turn and no field is invented.
+      ...(assistantReasoningContent && assistantReasoningContent.length > 0
+        ? { reasoning_content: assistantReasoningContent }
+        : {}),
       tool_calls: results.map((r) => ({
         id: r.id,
         type: 'function' as const,

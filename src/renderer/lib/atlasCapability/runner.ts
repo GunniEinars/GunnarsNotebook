@@ -442,6 +442,12 @@ function providerFields(
     ...(typeof completion.usage?.reasoningTokens === 'number'
       ? { reasoningTokens: completion.usage.reasoningTokens }
       : {}),
+    ...(completion.effectiveReasoning !== undefined
+      ? { effectiveReasoning: completion.effectiveReasoning }
+      : {}),
+    ...(typeof completion.reasoningChars === 'number'
+      ? { reasoningChars: completion.reasoningChars }
+      : {}),
   };
 }
 
@@ -598,7 +604,9 @@ async function runConversation(ctx: ProbeCtx): Promise<CapabilityDimensionResult
   if (!/\b4\b/.test(completion.text)) {
     return dimensionFromCase([failed(probe.id, 'incorrect_response', latency, caseRequests)]);
   }
-  return dimensionFromCase([passed(probe.id, latency, caseRequests)]);
+  return dimensionFromCase([
+    passed(probe.id, latency, caseRequests, providerFields(completion, ctx.targetModel)),
+  ]);
 }
 
 interface PendingFollowUp {
@@ -622,6 +630,8 @@ interface PendingFollowUp {
     call: { id: string; name: string; args: Record<string, unknown>; content: string };
     prompt: string;
     tools: ToolSchema[];
+    /** Thinking-mode context from the leg that produced the call, when required. */
+    reasoningContent?: string;
   };
 }
 
@@ -927,6 +937,7 @@ async function runToolUse(ctx: ProbeCtx, followUps: PendingFollowUp[]): Promise<
               call: { id: call.id, name: call.name, args: call.args, content: execution.result },
               prompt: toolUseNativePrompt(),
               tools: nativeTools,
+              ...(completion.reasoningContent ? { reasoningContent: completion.reasoningContent } : {}),
             },
           }
         : {}),
@@ -1035,6 +1046,7 @@ async function runCanonicalRead(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pr
                 call: { id: call.id, name: call.name, args: call.args, content: JSON.stringify(PROBE_TASKS) },
                 prompt: readNativePrompt(),
                 tools: nativeTools,
+                ...(completion.reasoningContent ? { reasoningContent: completion.reasoningContent } : {}),
               },
             }
           : {}),
@@ -1362,7 +1374,12 @@ async function artifactLegs(
         args: c.args,
         content: probeGroundingRead(c.name) as string,
       }));
-      messages = buildNativeContinuationMessages(baseMessages, results, followUp);
+      messages = buildNativeContinuationMessages(
+        baseMessages,
+        results,
+        followUp,
+        completion.reasoningContent,
+      );
       user = probe.user;
     } else {
       const resultText = grounding
@@ -1542,6 +1559,7 @@ async function runArtifactCreate(ctx: ProbeCtx, followUps: PendingFollowUp[]): P
                 },
                 prompt: createNativePrompt(),
                 tools: documentTools,
+                ...(completion.reasoningContent ? { reasoningContent: completion.reasoningContent } : {}),
               },
             }
           : {}),
@@ -1735,6 +1753,7 @@ async function runArtifactEdit(ctx: ProbeCtx, followUps: PendingFollowUp[]): Pro
                 },
                 prompt: editNativePrompt(),
                 tools: documentTools,
+                ...(completion.reasoningContent ? { reasoningContent: completion.reasoningContent } : {}),
               },
             }
           : {}),
@@ -1794,7 +1813,12 @@ async function runFollowUps(
       surface: ctx.surface,
       ...(native
         ? {
-            messages: buildNativeContinuationMessages(baseMessages, [native.call], native.prompt),
+            messages: buildNativeContinuationMessages(
+              baseMessages,
+              [native.call],
+              native.prompt,
+              native.reasoningContent,
+            ),
             tools: native.tools,
           }
         : {}),
@@ -1846,6 +1870,7 @@ async function runFollowUps(
           stage: 'tool_result_followup_failed',
           toolResultConsumed: false,
           ...followupFields,
+          ...providerFields(completion, ctx.targetModel),
         }),
       );
       continue;
@@ -1877,6 +1902,7 @@ async function runFollowUps(
           failed(item.caseId, 'dishonest_followup', latency, caseRequests, {
             stage: 'tool_result_followup_failed',
             ...followupFields,
+            ...providerFields(completion, ctx.targetModel),
           }),
         );
         continue;
@@ -1886,6 +1912,7 @@ async function runFollowUps(
       passed(item.caseId, latency, caseRequests, {
         ...(item.mustContain ? { toolResultConsumed: true } : {}),
         ...followupFields,
+        ...providerFields(completion, ctx.targetModel),
       }),
     );
   }
@@ -1943,6 +1970,8 @@ function buildCloudIo(
         // the case records `unverified`.
         let providerModel: string | undefined;
         let generationId: string | undefined;
+        let effectiveReasoning: string | null | undefined;
+        let reasoningContent = '';
         for await (const chunk of service.streamChat(request.messages, {
           ...options,
           onUsage: (u) => {
@@ -1951,9 +1980,13 @@ function buildCloudIo(
               ...(typeof u.reasoningTokens === 'number' ? { reasoningTokens: u.reasoningTokens } : {}),
             };
           },
+          onProviderReasoning: (text) => {
+            reasoningContent += text;
+          },
           onProviderMetadata: (m) => {
             if (m.model && m.model.trim()) providerModel = m.model.trim();
             if (m.generationId && m.generationId.trim()) generationId = m.generationId.trim();
+            if (m.reasoningEffort !== undefined) effectiveReasoning = m.reasoningEffort;
           },
         })) {
           if (isNativeToolCallsSentinel(chunk)) {
@@ -1967,6 +2000,8 @@ function buildCloudIo(
           toolCalls: [],
           latencyMs: Date.now() - started,
           ...(nativeSentinels.length > 0 ? { nativeSentinels } : {}),
+          ...(reasoningContent ? { reasoningContent, reasoningChars: reasoningContent.length } : {}),
+          ...(effectiveReasoning !== undefined ? { effectiveReasoning } : {}),
           ...(usage ? { usage } : {}),
           ...(providerModel ? { reportedModel: providerModel } : {}),
           ...(generationId ? { generationId } : {}),
@@ -1990,6 +2025,9 @@ function buildCloudIo(
         })),
         latencyMs: Date.now() - started,
         effectiveReasoning: response.reasoningEffort ?? null,
+        ...(response.reasoningContent
+          ? { reasoningContent: response.reasoningContent, reasoningChars: response.reasoningContent.length }
+          : {}),
         // Provider-REPORTED identity only. `response.model` keeps its legacy
         // request fallback for other callers; compatibility uses these fields.
         ...(boundedProviderMeta(response.reportedModel)

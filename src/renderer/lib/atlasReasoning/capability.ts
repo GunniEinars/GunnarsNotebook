@@ -21,7 +21,7 @@
  * THREE STATES, NOT TWO. UNKNOWN is not UNSUPPORTED:
  *
  *   • `unsupported` — the route is known not to expose an effort control in
- *     this app (Gemini Direct, DeepSeek Direct, the local stack).
+ *     this app (Gemini Direct, the local stack).
  *   • `unknown` — the route COULD expose one and we have no evidence (a custom
  *     endpoint, or an OpenRouter model whose record published no `reasoning`
  *     block). We must not fabricate controls from silence.
@@ -48,17 +48,18 @@ export type ReasoningTransportSupport = 'yes' | 'no' | 'unknown';
  * direct route may expose nothing this app is wired to send.
  *
  *   openrouter        → yes   (the `reasoning` body field, per-model)
+ *   deepseek          → yes   (Direct: `thinking` + `reasoning_effort`, per-model
+ *                              levels published on `/models`)
  *   gemini            → no    (our Gemini Direct adapter sends no effort field)
- *   deepseek          → no    (the adapter explicitly disables thinking)
  *   local/ollama/llamacpp → no (a separate `<think>` mechanism, not this scale)
  *   openai-compatible → unknown (an arbitrary endpoint could do anything)
  */
 export function reasoningTransportSupport(provider: string): ReasoningTransportSupport {
   switch (String(provider ?? '')) {
     case 'openrouter':
+    case 'deepseek':
       return 'yes';
     case 'gemini':
-    case 'deepseek':
     case 'ollama':
     case 'llamacpp':
     case 'local':

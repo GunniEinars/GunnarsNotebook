@@ -162,12 +162,21 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
     // it carries the PEAK, CACHE-MISS rates — the highest the model can cost,
     // so an un-timestamped estimate can only ever be an over-estimate.
     //
-    // Source: https://api-docs.deepseek.com/quick_start/pricing, read 2026-09-23.
+    // Source: https://api-docs.deepseek.com/quick_start/pricing, read 2026-10-22.
     'deepseek:deepseek-flash': {
         inputPer1k: 0.0003,   // peak, cache miss
         outputPer1k: 0.0012,  // peak
         currency: 'USD',
-        lastUpdated: '2026-09-23'
+        lastUpdated: '2026-10-22'
+    },
+    // DeepSeek-V4-Pro-0813. Same time-of-day split and the same cache-hit
+    // treatment; this static entry carries the PEAK, CACHE-MISS rates (the
+    // highest possible cost) for callers with no timestamp.
+    'deepseek:deepseek-v4-pro': {
+        inputPer1k: 0.00132,  // peak, cache miss
+        outputPer1k: 0.00396, // peak
+        currency: 'USD',
+        lastUpdated: '2026-10-22'
     },
 
     // ── Z.ai GLM on OpenRouter ───────────────────────────────────────────────
@@ -277,16 +286,17 @@ export function calculateCost(
 // ── DeepSeek Direct — time-of-day pricing ────────────────────────────────────
 //
 // DeepSeek publishes PEAK / OFF-PEAK rates, not one price. Peak is 01:00–04:00
-// and 06:00–10:00 UTC, Monday–Friday; everything else — including all weekend —
-// is off-peak at half the peak rate. The three rates below are the documented
-// values, per 1k tokens:
+// and 06:00–10:00 UTC, Monday–Friday (Chinese public holidays are off-peak);
+// everything else — including all weekend — is off-peak at half the peak rate.
+// Cache-hit input is its own rate. Both current models have the same shape:
 //
-//                    off-peak     peak
-//   cache-hit input  $0.000003    $0.000006
-//   cache-miss input $0.00015     $0.0003
-//   output           $0.0006      $0.0012
+//                   flash off-peak / peak      v4-pro off-peak / peak
+//   cache-hit input  $0.003 / $0.006           $0.022 / $0.044
+//   cache-miss input $0.15  / $0.30            $0.66  / $1.32
+//   output           $0.60  / $1.20            $1.98  / $3.96
+//                 (per 1M tokens, USD)
 //
-// Source: https://api-docs.deepseek.com/quick_start/pricing, read 2026-09-23.
+// Source: https://api-docs.deepseek.com/quick_start/pricing, read 2026-10-22.
 // A single fixed rate would be a false statement about one half of every week.
 
 export interface DeepSeekRates {
@@ -307,8 +317,19 @@ export function deepseekTier(atMs: number): 'peak' | 'off-peak' {
     return inWindow(60, 240) || inWindow(360, 600) ? 'peak' : 'off-peak';
 }
 
-export function deepseekRates(atMs: number): DeepSeekRates {
-    return deepseekTier(atMs) === 'peak'
+/** The canonical priced models. An unrecognised id is refused, never guessed. */
+export function isDeepSeekProModel(model: string | undefined | null): boolean {
+    return String(model ?? '').trim() === 'deepseek-v4-pro';
+}
+
+export function deepseekRates(atMs: number, model: string = 'deepseek-flash'): DeepSeekRates {
+    const peak = deepseekTier(atMs) === 'peak';
+    if (isDeepSeekProModel(model)) {
+        return peak
+            ? { inputPer1k: 0.00132, outputPer1k: 0.00396, cacheHitPer1k: 0.000044 }
+            : { inputPer1k: 0.00066, outputPer1k: 0.00198, cacheHitPer1k: 0.000022 };
+    }
+    return peak
         ? { inputPer1k: 0.0003, outputPer1k: 0.0012, cacheHitPer1k: 0.000006 }
         : { inputPer1k: 0.00015, outputPer1k: 0.0006, cacheHitPer1k: 0.000003 };
 }
@@ -334,8 +355,9 @@ export function deepseekUsageCost(
     outputTokens: number,
     atMs: number,
     cacheHitInputTokens?: number,
+    model: string = 'deepseek-flash',
 ): DeepSeekCostBreakdown {
-    const rates = deepseekRates(atMs);
+    const rates = deepseekRates(atMs, model);
     const input = Math.max(0, Number(inputTokens) || 0);
     const output = Math.max(0, Number(outputTokens) || 0);
     const hasCacheInfo = Number.isFinite(cacheHitInputTokens as number);

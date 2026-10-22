@@ -260,6 +260,24 @@ describe('native tool-result continuation', () => {
     expect(messages[messages.length - 1]).toMatchObject({ role: 'user' });
     expect(messages[messages.length - 1].tool_call_id).toBeUndefined();
   });
+
+  it('echoes DeepSeek reasoning_content on the assistant tool-call message', () => {
+    const messages = buildNativeContinuationMessages(
+      [{ role: 'system', content: 'sys' }],
+      [{ id: 'call_ds', name: 'list_tasks', args: {}, content: '[]' }],
+      'Answer now.',
+      'I should look at the tasks first.',
+    );
+    const assistant = messages.find((m) => m.tool_calls);
+    expect(assistant?.reasoning_content).toBe('I should look at the tasks first.');
+    // No thinking turn ⇒ no invented field.
+    const without = buildNativeContinuationMessages(
+      [{ role: 'system', content: 'sys' }],
+      [{ id: 'call_x', name: 'list_tasks', args: {}, content: '[]' }],
+      'Answer now.',
+    );
+    expect(without.find((m) => m.tool_calls)?.reasoning_content).toBeUndefined();
+  });
 });
 
 // ── STREAMING + REQUEST + REASONING (5, 26–32) ───────────────────────────────
@@ -541,7 +559,7 @@ describe('regression — non-native routes and one identity are untouched', () =
 
   it('the capability gate keeps local and custom routes on the textual protocol', () => {
     const catalog = read('cloudModelCatalog.ts');
-    expect(catalog).toMatch(/if \(String\(provider \?\? ''\) !== 'openrouter'\) return 'unknown';/);
+    expect(catalog).toMatch(/if \(provider !== 'openrouter' && provider !== 'deepseek'\) return 'unknown';/);
   });
 
   it('Test Model still probes a real native round trip', () => {

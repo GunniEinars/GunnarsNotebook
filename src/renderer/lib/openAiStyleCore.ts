@@ -41,11 +41,20 @@ export interface OpenAiStyleProfile {
   /** Model id sent as `model`. */
   model: () => string;
   /**
-   * Extra top-level body fields. DeepSeek needs
-   * `{ thinking: { type: 'disabled' } }` for the low-latency assistant path —
-   * set explicitly here rather than left to an upstream default.
+   * Extra top-level body fields. Kept for a static provider requirement; the
+   * per-request reasoning mapping belongs in `mapReasoning`.
    */
   extraBody?: () => Record<string, unknown>;
+  /**
+   * Map the reasoning policy's resolved effort onto THIS provider's native
+   * fields. DeepSeek Direct sends `thinking: { type }` plus `reasoning_effort`;
+   * the default (OpenRouter-compatible) sends `reasoning: { effort }`.
+   *
+   * The hook runs for EVERY request, including one where the policy resolved
+   * nothing, so a provider whose default is thinking-mode-on can be told
+   * explicitly to stay off rather than relying on an upstream default.
+   */
+  mapReasoning?: (body: Record<string, unknown>, effort: string | null) => void;
 }
 
 function buildMessages(
@@ -73,6 +82,15 @@ function errorText(status: number, body: string): string {
   return `HTTP ${status}${body ? ` — ${body.slice(0, 400)}` : ''}`;
 }
 
+/** Throw the standard abort error before doing any work after a cancellation. */
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) {
+    const err = new Error('Request aborted');
+    err.name = 'AbortError';
+    throw err;
+  }
+}
+
 /**
  * Ask the ONE reasoning policy what effort this route should carry, and put it
  * on the body. For DeepSeek Direct (unsupported) and a custom endpoint (unknown)
@@ -80,12 +98,12 @@ function errorText(status: number, body: string): string {
  */
 async function applyReasoning(
   body: Record<string, unknown>,
-  provider: string,
+  profile: OpenAiStyleProfile,
   model: string,
   options?: CloudChatOptions,
 ): Promise<string | null> {
   const resolution = await resolveReasoningForRequest({
-    provider,
+    provider: profile.provider,
     model,
     signals: {
       ...(options?.reasoning ?? {}),
@@ -93,8 +111,12 @@ async function applyReasoning(
       override: options?.reasoning?.override ?? null,
     },
   });
-  if (resolution.effort) body.reasoning = { effort: resolution.effort };
-  applyCompletionBudget(body, provider, model, resolution.effort);
+  if (profile.mapReasoning) {
+    profile.mapReasoning(body, resolution.effort);
+  } else if (resolution.effort) {
+    body.reasoning = { effort: resolution.effort };
+  }
+  applyCompletionBudget(body, profile.provider, model, resolution.effort);
   return resolution.effort;
 }
 
@@ -178,8 +200,9 @@ export async function openAiStyleChat(
     body.tools = options.tools;
     body.tool_choice = 'auto';
   }
-  const reasoningEffort = await applyReasoning(body, profile.provider, model, options);
+  const reasoningEffort = await applyReasoning(body, profile, model, options);
 
+  throwIfAborted(options?.signal);
   const res = await fetch(`${profile.baseUrl()}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -187,6 +210,7 @@ export async function openAiStyleChat(
       Authorization: `Bearer ${profile.apiKey() || 'no-key'}`,
     },
     body: JSON.stringify(body),
+    signal: options?.signal,
   });
   if (!res.ok) throw new Error(errorText(res.status, await res.text().catch(() => res.statusText)));
 
@@ -194,6 +218,8 @@ export async function openAiStyleChat(
     choices?: Array<{
       message?: {
         content?: string | null;
+        /** Thinking-mode content (DeepSeek). Never the answer. */
+        reasoning_content?: string | null;
         tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
       };
     }>;
@@ -236,6 +262,9 @@ export async function openAiStyleChat(
       : {}),
     ...(typeof data.id === 'string' && data.id.trim() ? { generationId: data.id.trim() } : {}),
     reasoningEffort,
+    ...(typeof message?.reasoning_content === 'string' && message.reasoning_content
+      ? { reasoningContent: message.reasoning_content }
+      : {}),
     ...(toolCalls.length ? { toolCalls } : {}),
     usage: data.usage,
   };
@@ -273,8 +302,12 @@ export async function* openAiStyleStream(
     requestBody.tools = options.tools;
     requestBody.tool_choice = 'auto';
   }
-  await applyReasoning(requestBody, profile.provider, model, options);
+  const reasoningEffort = await applyReasoning(requestBody, profile, model, options);
+  // Report the effort the transport actually resolved. The compatibility
+  // record must state EFFECTIVE reasoning, not echo the request.
+  options?.onProviderMetadata?.({ reasoningEffort });
 
+  throwIfAborted(options?.signal);
   const res = await fetch(`${profile.baseUrl()}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -282,6 +315,7 @@ export async function* openAiStyleStream(
       Authorization: `Bearer ${profile.apiKey() || 'no-key'}`,
     },
     body: JSON.stringify(requestBody),
+    signal: options?.signal,
   });
   if (!res.ok || !res.body) {
     throw new Error(errorText(res.status, await res.text().catch(() => res.statusText)));
@@ -299,6 +333,7 @@ export async function* openAiStyleStream(
 
   try {
     while (true) {
+      throwIfAborted(options?.signal);
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
@@ -366,11 +401,13 @@ export async function* openAiStyleStream(
           textYielded = true;
           yield delta.content as string;
         }
-        // Thinking-mode deltas are counted as activity but never shown as the
-        // answer; a reasoning-only stream with no content still fails the guard
-        // below rather than rendering an empty reply.
+        // Thinking-mode deltas are provider CONTEXT, never the answer. They are
+        // reported to the caller (DeepSeek requires them echoed on a tool-call
+        // continuation) but do NOT count as a yielded answer: a reasoning-only
+        // stream that produces no content and no tool call is a failure, not an
+        // empty reply.
         if (delta?.reasoning_content) {
-          textYielded = true;
+          options?.onProviderReasoning?.(String(delta.reasoning_content));
         }
         if (delta?.tool_calls) {
           hasToolCalls = true;

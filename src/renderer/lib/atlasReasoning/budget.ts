@@ -38,10 +38,14 @@
  *   server-side limit independent of `num_predict`). No reserve — and none was
  *   ever needed, which is why local inference is untouched.
  * `none`              — the route exposes no reasoning this app controls and
- *   spends no completion tokens on it (Gemini Direct and DeepSeek Direct here;
- *   DeepSeek's `thinking` is explicitly disabled).
+ *   spends no completion tokens on it (Gemini Direct here).
  * `unknown`           — the route might share and we have no evidence (a custom
  *   OpenAI-compatible endpoint). We must NOT invent headroom from silence.
+ *
+ * DeepSeek Direct is `shared_completion`: its documented `completion_tokens`
+ * includes `completion_tokens_details.reasoning_tokens`, and the adapter now
+ * sends `thinking`/`reasoning_effort`, so reasoning really does share the
+ * `max_tokens` allowance.
  *
  * UNKNOWN is deliberately distinct from `none` and from `shared_completion`.
  *
@@ -69,9 +73,9 @@ export type ReasoningBudgetSemantics = 'shared_completion' | 'separate' | 'none'
 export function semanticsForProvider(provider: string): ReasoningBudgetSemantics {
   switch (String(provider ?? '')) {
     case 'openrouter':
+    case 'deepseek':
       return 'shared_completion';
     case 'gemini':
-    case 'deepseek':
       return 'none';
     case 'ollama':
     case 'llamacpp':
@@ -119,15 +123,39 @@ export const REASONING_RESERVE_BY_EFFORT: Readonly<Record<string, number>> = Obj
 export const RESERVE_FOR_UNKNOWN_EFFORT = REASONING_RESERVE_BY_EFFORT.medium;
 
 /** The reserve for one effective effort word. `null`/empty ⇒ no reasoning ⇒ 0. */
-export function reserveTokensForEffort(effort: string | null | undefined): number {
+export function reserveTokensForEffort(
+  effort: string | null | undefined,
+  provider: string = 'openrouter',
+): number {
   const word = String(effort ?? '').trim().toLowerCase();
   if (!word) return 0;
+  // DeepSeek Direct reasons substantially longer on a structured create than
+  // OpenRouter's models did at the same word. LIVE 2026-10-22: a `create-plan`
+  // probe at `high` streamed ~9.3k reasoning characters and produced NO tool
+  // call at the generic 2,048 reserve; the same case completed once given room.
+  // Reserve is headroom, not a promise, and the model's own maximum still
+  // clamps it (`max_output_tokens` = 393,216).
+  if (provider === 'deepseek') {
+    const deepseekReserve: Record<string, number> = {
+      none: 0,
+      minimal: 512,
+      low: 1024,
+      medium: 2048,
+      high: 4096,
+      xhigh: 6144,
+      max: 8192,
+    };
+    const known = deepseekReserve[word];
+    return typeof known === 'number' ? known : 2048;
+  }
   const known = REASONING_RESERVE_BY_EFFORT[word];
   return typeof known === 'number' ? known : RESERVE_FOR_UNKNOWN_EFFORT;
 }
 
 export interface ReasoningBudgetInput {
   semantics: ReasoningBudgetSemantics;
+  /** The route, for the provider-specific reserve table. Omitted ⇒ OpenRouter. */
+  provider?: string;
   /** The effective provider effort word actually transmitted, or `null`. */
   effort: string | null;
   /** The desired VISIBLE output budget, in tokens. */
@@ -175,7 +203,9 @@ export function resolveReasoningBudget(input: ReasoningBudgetInput): ReasoningBu
   const visibleBudget = Math.max(0, Math.floor(Number(input.visibleBudget) || 0));
   const effort = input.effort ?? null;
   const requestedReserve =
-    input.semantics === 'shared_completion' ? reserveTokensForEffort(effort) : 0;
+    input.semantics === 'shared_completion'
+      ? reserveTokensForEffort(effort, input.provider)
+      : 0;
 
   const modelMaxOutput =
     typeof input.modelMaxOutput === 'number' && Number.isFinite(input.modelMaxOutput) && input.modelMaxOutput > 0

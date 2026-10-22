@@ -23,8 +23,14 @@
  * ── PRESERVING PRIOR SEMANTICS ───────────────────────────────────────────────
  *
  * Default settings are Auto with no ceiling. In that state the policy returns the
- * model's SAFE FLOOR — byte-identical to the pre-3.79.23 bound. An upgrading
- * user's requests change only when they deliberately set a ceiling or pin a level.
+ * model's SAFE FLOOR — byte-identical to the pre-3.79.23 bound — except on a
+ * route that can switch thinking off AND offers thinking levels (DeepSeek
+ * Direct): there, Auto follows the task band — conversation/read stay off,
+ * tool work/edits use the lowest thinking level, and document creation uses the
+ * level the band calls for — because non-thinking intermittently omitted
+ * required tool arguments and a low-effort create could end empty. An upgrading
+ * user's requests otherwise change only when they deliberately set a ceiling or
+ * pin a level.
  */
 
 import {
@@ -77,6 +83,40 @@ export interface ReasoningResolution {
 }
 
 /**
+ * The Auto-with-no-ceiling floor for a TASK.
+ *
+ * For almost every route this is `safeFloorEffort` unchanged. The exception is
+ * a route whose lowest level is `none` (thinking off) AND which offers real
+ * thinking levels — DeepSeek Direct today. Live acceptance on 2026-10-22:
+ *
+ *   • non-thinking intermittently omitted a required structured argument
+ *     (`create_artifact` without `blocks`) or a tool-result follow-up;
+ *   • the lowest thinking level fixed tool use and edits, but a document CREATE
+ *     once ended as an empty response after reasoning without producing a call;
+ *   • the same create cases completed at `high`.
+ *
+ * The Auto default therefore follows the app's own task BAND on such a route:
+ * a plain conversation/read stays off, ordinary tool work and edits use the
+ * lowest thinking level, and document creation / synthesis use the provider's
+ * next real level — never an assumed "max", and never above the band's intent.
+ * An explicit Manual/ceiling choice still wins in every case.
+ */
+function autoFloorForTask(capability: ReasoningCapability, taskClass: ReasoningTaskClass): string | null {
+  const floor = safeFloorEffort(capability);
+  if (floor !== 'none') return floor;
+  if (capability.kind !== 'configurable') return floor;
+  const band = bandForTaskClass(taskClass);
+  if (band === 'minimal' || band === 'low') return floor;
+  const lowestThinking = capability.ranked.find((level) => level.value !== 'none')?.value ?? floor;
+  if (band === 'medium') return lowestThinking;
+  // `high`/`maximal`: use the highest reachable level AT OR BELOW high. On a
+  // low/high/max route that is `high`; on a route that only offers low it is
+  // `low` rather than an invented value. `max` remains a deliberate choice.
+  const atHigh = selectAtOrBelowRank(capability, BAND_TARGET_RANK.high, null);
+  return atHigh.value ?? lowestThinking;
+}
+
+/**
  * The PURE policy core. Given a capability, the user's settings, the task class
  * and an optional override, decide the provider effort. No I/O, no clock, no
  * settings read — which is what makes the ceiling contract exhaustively testable.
@@ -109,10 +149,18 @@ export function resolveReasoningEffort(input: {
     return { effort: sel.value, source: 'manual', ceiling: null, floored: sel.floored, ...base };
   }
 
-  // 3. Auto with no ceiling: the model's safe floor, exactly as before.
+  // 3. Auto with no ceiling: the model's safe floor, task-aware for a route
+  //    that can turn thinking off. Simple conversation stays off; structured
+  //    work starts at the lowest thinking level (see autoFloorForTask).
   const ceilingValue = settings.mode === 'auto' ? settings.autoCeiling : null;
   if (!ceilingValue) {
-    return { effort: safeFloorEffort(capability), source: 'auto_floor', ceiling: null, floored: false, ...base };
+    return {
+      effort: autoFloorForTask(capability, taskClass),
+      source: 'auto_floor',
+      ceiling: null,
+      floored: false,
+      ...base,
+    };
   }
 
   // 4. Auto with a ceiling: pick the band, clamped to the ceiling, never above.

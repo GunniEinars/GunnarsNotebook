@@ -219,6 +219,16 @@ export interface CapabilityCaseDiagnostic {
   completionTokens?: number;
   /** Provider-reported reasoning tokens inside `completionTokens`, when surfaced. */
   reasoningTokens?: number;
+  /**
+   * The effort the transport ACTUALLY sent for this leg (3.79.31), after the
+   * ONE policy resolved it. `null`/absent means the route sent no effort field.
+   */
+  effectiveReasoning?: string | null;
+  /**
+   * Character count of thinking-mode content the provider streamed. Content-free
+   * evidence that a thinking request really thought; never the text itself.
+   */
+  reasoningChars?: number;
   /** The exact `RepairCode` the ONE bounded structural repair returned, if it ran. */
   repairCode?: RepairCode;
   /** Did the probe EXECUTE the parsed action against its synthetic world? */

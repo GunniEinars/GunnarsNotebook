@@ -192,7 +192,26 @@ export interface CloudChatOptions {
    * actually answered. Absent entirely when the provider sent no metadata —
    * callers must treat that as unverified, never infer the requested model.
    */
-  onProviderMetadata?: (metadata: { model?: string; generationId?: string }) => void;
+  onProviderMetadata?: (metadata: {
+    model?: string;
+    generationId?: string;
+    /** The effort this request ACTUALLY carried after policy resolution. */
+    reasoningEffort?: string | null;
+  }) => void;
+  /**
+   * Thinking-mode text from a STREAM, delivered as the provider emits it. Used
+   * by DeepSeek Direct to echo `reasoning_content` on the assistant tool-call
+   * message of a provider-native continuation — the API requires it when the
+   * request carries `tools`. It is NEVER rendered as the answer and never
+   * logged. Other transports simply do not call it.
+   */
+  onProviderReasoning?: (text: string) => void;
+  /**
+   * Cancellation. The OpenAI-compatible transport aborts the in-flight fetch
+   * and stops reading when this fires; the caller sees an AbortError rather
+   * than a silent partial answer. Omitted ⇒ unchanged behaviour.
+   */
+  signal?: AbortSignal;
 }
 
 export interface CloudResponse {
@@ -213,6 +232,13 @@ export interface CloudResponse {
    * harness report the EFFECTIVE effort, not merely the requested one.
    */
   reasoningEffort?: string | null;
+  /**
+   * Thinking-mode content returned by a NON-STREAMING request (DeepSeek
+   * Direct). It is neither the answer nor a confirmable claim; it exists so a
+   * native tool-call continuation can echo it back exactly as the provider
+   * requires. Absent on every non-reasoning route.
+   */
+  reasoningContent?: string;
   toolCalls?: Array<{
     id?: string;
     name: string;
@@ -658,24 +684,66 @@ class OpenAICompatibleAdapter implements CloudService {
  * The canonical id is `deepseek-flash`; the legacy `deepseek-v4-flash` alias is
  * accepted upstream but maps onto the same model and is deliberately NOT sent,
  * because the app must control which model it talks to (and billing follows).
- * Verified against https://api-docs.deepseek.com/quick_start/pricing, 2026-09-23.
+ * Verified against https://api-docs.deepseek.com/quick_start/pricing, 2026-10-22.
  *
- * THINKING MODE — explicit, non-thinking, by design:
- *   DeepSeek's API defaults to thinking mode with effort `high`, which produces
- *   reasoning tokens before every answer. That is wrong for the interactive
- *   assistant path: Atlas pays latency on every turn, and a reasoning preamble
- *   adds nothing to a tool call the deterministic layer already resolved. The
- *   request therefore sends `thinking: { type: 'disabled' }` explicitly rather
- *   than relying on an upstream default that may change. It also sidesteps the
- *   one real compatibility trap in thinking mode: with `tools` present, DeepSeek
- *   requires the prior turns' `reasoning_content` to be passed back or the API
- *   returns 400 — and this app's tool continuation does not carry it.
- *   Thinking is NOT exposed as a user setting for now; if benchmark evidence
- *   shows a materially better tool-call rate with it on, that becomes a
- *   deliberate one-line change here, not a settings toggle.
+ * THINKING MODE — adaptive, explicit, never left to an upstream default:
+ *   The API defaults to thinking mode at effort `high`, which is wrong for a
+ *   latency-budgeted interactive turn. Atlas's reasoning policy decides per
+ *   request: a plain conversation resolves to `none` (thinking DISABLED), while
+ *   structured tool/document work starts at a low/high level from the task band
+ *   even under Auto with no ceiling. A user ceiling or Manual level can pin it.
+ *   The wire mapping is explicit in both directions — `thinking: { type:
+ *   'disabled' }` when the policy resolved no thinking, otherwise `thinking:
+ *   { type: 'enabled' }` plus `reasoning_effort`. A non-thinking request
+ *   therefore cannot silently start thinking because the provider's default
+ *   changed.
+ *
+ *   With `tools` present, the API requires the previous assistant turns'
+ *   `reasoning_content` to be echoed back or it returns 400. The transport
+ *   captures it (`onProviderReasoning`) and the native continuation carries it.
  */
 const DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
 export const DEEPSEEK_DEFAULT_MODEL = 'deepseek-flash';
+
+/**
+ * DeepSeek's documented effort vocabulary is `low | high | max` (plus `none` to
+ * disable). The policy's canonical words are mapped onto it; an unranked word
+ * never reaches this function (the capability layer refuses it), but if one did
+ * the safe move is to leave thinking OFF rather than send a value the route has
+ * not published.
+ */
+function deepSeekWireEffort(effort: string | null): 'low' | 'high' | 'max' | null {
+  switch (String(effort ?? '').trim().toLowerCase()) {
+    case 'low':
+    case 'minimal':
+      return 'low';
+    case 'medium':
+    case 'high':
+    case 'xhigh':
+      return 'high';
+    case 'max':
+    case 'maximal':
+      return 'max';
+    default:
+      return null;
+  }
+}
+
+function applyDeepSeekReasoning(body: Record<string, unknown>, effort: string | null): void {
+  const wire = deepSeekWireEffort(effort);
+  if (wire === null) {
+    // Includes `none` and an unresolved policy. Explicit non-thinking mode.
+    body.thinking = { type: 'disabled' };
+    delete body.reasoning;
+    delete body.reasoning_effort;
+    return;
+  }
+  body.thinking = { type: 'enabled' };
+  body.reasoning_effort = wire;
+  // The OpenAI-compatible `reasoning` object is an OpenRouter field; never send
+  // it to the Direct API.
+  delete body.reasoning;
+}
 
 let deepSeekApiKey = '';
 let deepSeekModel = DEEPSEEK_DEFAULT_MODEL;
@@ -700,7 +768,7 @@ class DeepSeekAdapter implements CloudService {
       baseUrl: () => DEEPSEEK_BASE_URL,
       apiKey: () => deepSeekApiKey,
       model: () => deepSeekModel,
-      extraBody: () => ({ thinking: { type: 'disabled' } }),
+      mapReasoning: applyDeepSeekReasoning,
     };
   }
 
@@ -1070,7 +1138,21 @@ export async function initCloudServicesFromDB(): Promise<void> {
     // Durable home: the encrypted `deepseek_api_key` column. In-memory only in
     // the renderer — never localStorage, never logs.
     hydrateProviderCredential('deepseek', settings.deepseekApiKey, (k) => setDeepSeekCredentials(String(k)));
-    setDeepSeekCredentials(undefined, String(settings.deepseekModel || DEEPSEEK_DEFAULT_MODEL));
+    const deepSeekModelId = String(settings.deepseekModel || DEEPSEEK_DEFAULT_MODEL);
+    setDeepSeekCredentials(undefined, deepSeekModelId);
+    // Learn the route's LIVE effort levels and tool capability before the first
+    // turn needs them. `/models` is two entries; without this the first requests
+    // would keep the conservative textual/tool-off fallback until Settings was
+    // opened. Fire-and-forget, and a failure simply degrades to that fallback.
+    if (
+      typeof settings.deepseekApiKey === 'string' &&
+      credentialStateOf(settings.deepseekApiKey) === 'usable'
+    ) {
+      void prewarmReasoningProfile(deepSeekModelId, {
+        provider: 'deepseek',
+        key: settings.deepseekApiKey,
+      });
+    }
 
     // --- Custom OpenAI-compatible endpoint key ---
     // Durable home is the encrypted `openai_api_key` column (the dormant column

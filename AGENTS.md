@@ -4923,3 +4923,65 @@ binary (card renders, target named, not editable, reject preserves, approve remo
 **pending approval survives a restart without executing**, minutes correction with
 items/attendees byte-identical, ambiguous refusal, readiness upsert, invalid status
 refused).
+
+---
+
+## 3.79.31 — DeepSeek Direct: native tools, adaptive reasoning, live metadata
+
+DeepSeek was already a first-class provider with encrypted credentials, the
+shared `openAiStyleCore` transport, tiered cost accounting and the ONE Atlas
+executor/authority/approval stack. This release closes the Direct-specific gaps
+and does **not** add a second executor, agent, router or credential system.
+
+- **Discovery.** `parseDeepSeekCatalog` reads the LIVE `/models` name, context,
+  max output, modalities and `effort` levels; a live row is `provider`
+  provenance, so the Settings card no longer says a present model is "not in the
+  live catalogue". A failed catalogue keeps the two documented ids selectable.
+- **Native tools.** DeepSeek's documented function calling is in the verified
+  metadata map; the route advertises **81 native schemas**.
+- **Reasoning.** `thinking: { type }` + `reasoning_effort: low|high|max` are
+  mapped from the ONE policy; `none`/no policy sends `thinking: disabled` with
+  no effort. `reasoning_content` is echoed on the assistant tool-call message of
+  a native continuation (the API returns 400 without it when `tools` is sent).
+- **Adaptive Auto.** On a route with `none` + thinking levels (DeepSeek), Auto
+  follows the task band: conversation/read stay off, tool work/edits use `low`,
+  document creation uses `high`; `max` remains a deliberate choice. An explicit
+  Manual choice still wins.
+- **Budget.** Direct is `shared_completion` with a DeepSeek reserve (low 1,024 ·
+  high 4,096 · max 8,192), because structured-create reasoning is longer than
+  OpenRouter's at the same word.
+- **Pricing.** V4 Pro rates added; `costForUsage` selects by model; documented
+  rows say "Documented provider rates are shown below" instead of claiming the
+  provider published nothing.
+- **Identity.** The capability runner records provider fields on conversation
+  and follow-up cases; a run-level identity is `verified` only when every
+  reported leg agrees. The requested id is never substituted.
+- **Cancellation.** `AbortSignal` is plumbed through the OpenAI-compatible
+  transport and the chat call sites.
+
+**Live acceptance (release binary, isolated synthetic DB):** three passes × 13
+requests on `deepseek-flash` — Auto **6/6**, explicit none **6/6 with 0 reasoning
+chars**, pinned high **6/6 with 9,367 reasoning chars**; identity **verified**,
+81 native schemas, no project/register row written. Wall clock 61.6 / 36.5 /
+60.6 s; costs $0.0559 / $0.0510 / $0.0572. The configured credential was copied
+as ciphertext only; the app decrypted it. The harness never read, copied or
+hashed `.encryption_salt`.
+
+**Direct vs OpenRouter DeepSeek 1017 (3.79.28):** OpenRouter 6/6, 18 requests,
+271,354 / 7,450 tokens, $0.02255, identity unverified; Direct 6/6, 13 requests,
+259,080 / 7,972, $0.0559, identity verified. Direct costs ~2.5× because Direct's
+list rates are higher.
+
+**Gates:** tsc 0 · unit **7,161 passed / 22 skipped** · Rust **548 passed / 0
+failed / 10 ignored** · ESLint 0 errors · `lint:ps1` 19 clean · native smoke
+passed. Gemini/OpenRouter transports were not modified and were not re-run live
+in this build; their unit/transport tests pass.
+
+**Known limitation:** Direct can occasionally end a long document-create turn
+with an empty response after reasoning. The task-band default and larger reserve
+passed 2/2 subsequent Auto runs and the final high pass, but the model can still
+stop without a call. Production surfaces the empty answer; a configured fallback
+provider answers, and the user can retry. Not certified for unattended document
+creation without a fallback provider.
+
+Full report: `docs/ATLAS_3_79_31_DEEPSEEK_DIRECT_ACCEPTANCE.md`.

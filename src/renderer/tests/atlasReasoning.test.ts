@@ -26,6 +26,7 @@ import {
   bandForTaskClass,
   classForSignals,
   type ReasoningSettings,
+  type ReasoningTaskClass,
 } from '../lib/atlasReasoning/bands';
 import {
   __resetReasoningDeps,
@@ -116,13 +117,15 @@ afterEach(() => {
 
 describe('1–6. model capability is a property of the route', () => {
   it('1. a route with no effort control is UNSUPPORTED, even if a profile exists', () => {
-    // Gemini Direct and DeepSeek Direct expose no effort field on this app's
+    // Gemini Direct and the local stack expose no effort field on this app's
     // transport, so the route is unsupported whatever the model could do.
     expect(cap(GLM_PROFILE, 'gemini').kind).toBe('unsupported');
-    expect(cap(GLM_PROFILE, 'deepseek').kind).toBe('unsupported');
     expect(reasoningTransportSupport('gemini')).toBe('no');
-    expect(reasoningTransportSupport('deepseek')).toBe('no');
     expect(reasoningTransportSupport('local')).toBe('no');
+    // DeepSeek Direct DOES carry the documented thinking/effort control, so a
+    // published profile is configurable there rather than dismissed.
+    expect(reasoningTransportSupport('deepseek')).toBe('yes');
+    expect(cap(GLM_PROFILE, 'deepseek').kind).toBe('configurable');
   });
 
   it('2. UNKNOWN is not UNSUPPORTED — silence is not a capability', () => {
@@ -153,7 +156,61 @@ describe('1–6. model capability is a property of the route', () => {
 
   it('5. the OpenRouter route differs from a direct route for the same model', () => {
     expect(describeReasoningCapability({ provider: 'openrouter', profile: GLM_PROFILE }).kind).toBe('configurable');
-    expect(describeReasoningCapability({ provider: 'deepseek', profile: GLM_PROFILE }).kind).toBe('unsupported');
+    // Gemini Direct carries no effort field even for a model OpenRouter can
+    // direct — the transport support, not the model name, decides.
+    expect(describeReasoningCapability({ provider: 'gemini', profile: GLM_PROFILE }).kind).toBe('unsupported');
+  });
+
+  it('5b. DeepSeek Direct publishes its own levels and can be told NOT to think', () => {
+    const deepseek = describeReasoningCapability({
+      provider: 'deepseek',
+      profile: {
+        mandatory: false,
+        defaultEnabled: true,
+        supportedEfforts: ['none', 'low', 'high', 'max'],
+        defaultEffort: 'high',
+      },
+    });
+    expect(deepseek.kind).toBe('configurable');
+    if (deepseek.kind !== 'configurable') return;
+    expect(deepseek.levels.map((l) => l.value)).toEqual(['none', 'low', 'high', 'max']);
+    expect(deepseek.mandatory).toBe(false);
+    // Auto with no ceiling = the pre-existing non-thinking behaviour for a
+    // plain conversation, because `none` is the lowest published level here.
+    expect(safeFloorEffort(deepseek)).toBe('none');
+  });
+
+  it('5c. Auto keeps a conversation off but gives structured tool work the lowest thinking level', () => {
+    const capability = describeReasoningCapability({
+      provider: 'deepseek',
+      profile: {
+        mandatory: false,
+        defaultEnabled: true,
+        supportedEfforts: ['none', 'low', 'high', 'max'],
+        defaultEffort: 'high',
+      },
+    });
+    const at = (taskClass: ReasoningTaskClass) =>
+      resolveReasoningEffort({ capability, settings: DEFAULT_REASONING_SETTINGS, taskClass });
+    expect(at('conversation').effort).toBe('none');
+    expect(at('read').effort).toBe('none');
+    expect(at('tool_workflow').effort).toBe('low');
+    expect(at('document_edit').effort).toBe('low');
+    // A create needs the level its band calls for: live evidence showed a
+    // low-effort create could end empty, while high completed it.
+    expect(at('document_create').effort).toBe('high');
+    expect(at('multi_source').effort).toBe('high');
+    expect(at('complex_analysis').effort).toBe('high');
+    expect(at('critical').effort).toBe('high');
+    // Manual off is still respected: the task-aware floor is ONLY the Auto
+    // default, never a floor the user cannot choose under.
+    expect(
+      resolveReasoningEffort({
+        capability,
+        settings: { mode: 'manual', autoCeiling: null, manualEffort: 'none' },
+        taskClass: 'document_create',
+      }).effort,
+    ).toBe('none');
   });
 
   it('6. only supported levels are exposed, and unknown words are NOT ordered', () => {

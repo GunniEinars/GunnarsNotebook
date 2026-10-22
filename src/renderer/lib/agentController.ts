@@ -2668,6 +2668,29 @@ export class AgentController {
     // Kept generic on the RECEIVE side (harmless if nothing ever sends native
     // schemas) even though nothing currently does — see below.
     let nativeToolCallsFromStream: string | null = null;
+    // Thinking-mode context from the turn's first streamed leg. DeepSeek Direct
+    // requires it echoed on the assistant tool-call message when the follow-up
+    // still carries `tools`; it is never rendered or logged. Empty on routes
+    // that do not think.
+    let nativeReasoningContent = '';
+    // Provider-reported identity, captured for the app log. A missing value
+    // stays missing: the requested model is never substituted for evidence.
+    let providerReportedModel: string | undefined;
+    let providerGenerationId: string | undefined;
+    let providerIdentityLogged = false;
+    const captureProviderMetadata = (metadata: { model?: string; generationId?: string }) => {
+      if (metadata?.model?.trim()) providerReportedModel = metadata.model.trim();
+      if (metadata?.generationId?.trim()) providerGenerationId = metadata.generationId.trim();
+      if (!providerIdentityLogged && (providerReportedModel || providerGenerationId)) {
+        providerIdentityLogged = true;
+        appLog('[Atlas]', 'Provider reported identity', {
+          provider: providerName,
+          requested: cloudService.getModel(),
+          ...(providerReportedModel ? { reportedModel: providerReportedModel } : {}),
+          ...(providerGenerationId ? { generationId: providerGenerationId } : {}),
+        });
+      }
+    };
     // A document turn that also ASKS FOR A WRITE is not a read-only analysis:
     // the `<RESULT>`-only instruction and the Results-panel fallback below would
     // forbid the very tool call the capability line requests.
@@ -2819,9 +2842,11 @@ export class AgentController {
         const name =
           providerName === 'gemini'
             ? 'Google Gemini'
-            : providerName === 'openai-compatible'
-              ? 'Custom Endpoint'
-              : 'OpenRouter';
+            : providerName === 'deepseek'
+              ? 'DeepSeek'
+              : providerName === 'openai-compatible'
+                ? 'Custom Endpoint'
+                : 'OpenRouter';
         const model = cloudService.getModel();
         // The raw failure goes to the app's own log viewer, not just the browser
         // console the user never opens. "Check your API key" sent a user hunting
@@ -2855,6 +2880,14 @@ export class AgentController {
             // Native image parts (cloud native vision only). Undefined on every
             // text turn, where the adapters are byte-for-byte unchanged.
             images,
+            // Cancellation and provider thinking context. The reasoning text is
+            // carried ONLY on the native continuation below; it is never shown,
+            // stored as prose or logged.
+            signal,
+            onProviderReasoning: (text) => {
+              nativeReasoningContent += text;
+            },
+            onProviderMetadata: captureProviderMetadata,
           })) {
             if (signal?.aborted) break;
             if (isHeavyTier) {
@@ -3037,6 +3070,11 @@ export class AgentController {
                 taskProfile: hasInlineDocContext ? 'document_generation' : 'conversation',
                 tools: cloudNativeTools, // capability-gated, same as the primary cloud path
                 images, // native image parts for a cloud vision turn
+                signal,
+                onProviderReasoning: (text) => {
+                  nativeReasoningContent += text;
+                },
+                onProviderMetadata: captureProviderMetadata,
               })) {
                 if (signal?.aborted) break;
                 if (isHeavyTier) {
@@ -3171,6 +3209,11 @@ export class AgentController {
                 taskProfile: hasInlineDocContext ? 'document_generation' : 'conversation',
                 tools: cloudNativeTools, // capability-gated, same as the primary cloud path
                 images, // native image parts for a cloud vision turn
+                signal,
+                onProviderReasoning: (text) => {
+                  nativeReasoningContent += text;
+                },
+                onProviderMetadata: captureProviderMetadata,
               })) {
             if (signal?.aborted) break;
             if (isHeavyTier) {
@@ -3732,6 +3775,7 @@ User's original request: "${message}"`;
                       buildCloudMessages(preparedMessages, false) as CloudChatMessage[],
                       providerToolResults,
                       followUpPrompt,
+                      nativeReasoningContent,
                     )
                   : ([
                       { role: 'system', content: followUpSystemPrompt },
@@ -3743,6 +3787,8 @@ User's original request: "${message}"`;
                 maxTokens: 1200,
                 taskProfile: 'tool_use',
                 tools: cloudNativeTools,
+                signal,
+                onProviderMetadata: captureProviderMetadata,
               })) {
                 if (signal?.aborted) break;
                 if (isNativeToolCallsSentinel(chunk)) {

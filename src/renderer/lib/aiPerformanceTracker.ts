@@ -283,6 +283,7 @@ export function costForUsage(provider: string, model: string, usage: ProviderUsa
             usage.outputTokens,
             Date.now(),
             usage.reported ? usage.cacheHitInputTokens : undefined,
+            model,
         ).costUsd;
     }
     const pricing = getModelPricing(provider, model);

@@ -267,14 +267,22 @@ describe('24–27. the policy chooses the effort; the budget is derived from it'
 // ── 28–31. routes that must NOT change ───────────────────────────────────────
 
 describe('28–31. unsupported / separate routes are unchanged', () => {
-  it('28 & 29. Gemini Direct and DeepSeek Direct are "none" — no reserve, no field', () => {
+  it('28 & 29. Gemini Direct is "none"; DeepSeek Direct shares the completion allowance', () => {
     expect(semanticsForProvider('gemini')).toBe('none');
-    expect(semanticsForProvider('deepseek')).toBe('none');
+    // DeepSeek's documented completion_tokens includes reasoning_tokens, and the
+    // adapter now sends thinking/reasoning_effort.
+    expect(semanticsForProvider('deepseek')).toBe('shared_completion');
     expect(completionBudgetForRequest({ provider: 'gemini', model: 'gemini-3.1-flash-lite', effort: 'high', visibleBudget: 2048 }).effectiveBudget).toBe(2048);
-    expect(completionBudgetForRequest({ provider: 'deepseek', model: 'deepseek-flash', effort: 'max', visibleBudget: 900 }).effectiveBudget).toBe(900);
+    // DeepSeek's structured-create reasoning is longer than OpenRouter's at the
+    // same word, so its reserve table is larger (live 2026-10-22).
+    expect(completionBudgetForRequest({ provider: 'deepseek', model: 'deepseek-flash', effort: 'max', visibleBudget: 900 }).effectiveBudget).toBe(900 + 8192);
+    expect(completionBudgetForRequest({ provider: 'deepseek', model: 'deepseek-flash', effort: 'high', visibleBudget: 1024 }).effectiveBudget).toBe(1024 + 4096);
+    expect(completionBudgetForRequest({ provider: 'deepseek', model: 'deepseek-flash', effort: 'low', visibleBudget: 1024 }).effectiveBudget).toBe(1024 + 1024);
+    // OpenRouter's tuned reserves are unchanged.
+    expect(reserveTokensForEffort('high')).toBe(2048);
   });
 
-  it('30. DeepSeek Direct receives an unchanged body (no reasoning field, unchanged max_tokens)', async () => {
+  it('30. DeepSeek Direct sends nothing when the route profile is unknown (safe fallback)', async () => {
     const { openAiStyleChat } = await import('../lib/openAiStyleCore');
     const bodies: any[] = [];
     vi.stubGlobal('fetch', vi.fn(async (_u: string, init: any) => {
@@ -288,7 +296,10 @@ describe('28–31. unsupported / separate routes are unchanged', () => {
       'sys',
       { maxTokens: 900, reasoning: { override: 'high' } },
     );
+    // No learned profile ⇒ an unsupported override is not transmitted, and the
+    // completion budget stays exactly as the caller asked.
     expect(bodies[0].reasoning).toBeUndefined();
+    expect(bodies[0].reasoning_effort).toBeUndefined();
     expect(bodies[0].max_tokens).toBe(900);
   });
 
