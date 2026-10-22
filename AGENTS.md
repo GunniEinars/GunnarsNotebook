@@ -5191,7 +5191,10 @@ the Phase A record is [`docs/ATLAS_JARVIS_FOUNDATION.md`](docs/ATLAS_JARVIS_FOUN
   write CONTENT for app-settled action steps only; a project id, tool name or
   unknown step id in its payload is discarded.
 - `engine.ts` — concurrency, dependency scheduling, checkpoints, pause/resume/
-  cancel, and **parent-only** action execution through `toolExecutor`.
+  cancel, **parent-only** action execution through `toolExecutor`, and approval
+  reconciliation against the persisted result.
+- `approvalBridge.ts` — one-way result notification from the ONE existing
+  approval path. It executes nothing; the engine verifies the publication.
 - `store.ts` — one durable `app_state` document (`gunnars_notebook_jarvis_runs`).
   **No SQLite migration.**
 - `startBridge.ts` — one-way bridge so the executor can start a run without the
@@ -5214,6 +5217,15 @@ failure/restart reason.
   approval and read-back all apply unchanged.
 - **No completion while pending, failed or awaiting approval.** Applied writes
   are read back; a read-back failure is a failure.
+- **An approval is verified into the run, never assumed.** A gated action waits on
+  the ONE existing `ApprovalCard`; on resolution the engine re-reads the persisted
+  publication (same document revision, after the card was raised) before the step
+  is `completed`. Rejection, cancellation and a vanished request stop the run
+  truthfully. A run may remain `awaiting_approval` only while its request genuinely
+  exists. Boot recovery and the minute heartbeat reconcile the two states.
+- **Reconciliation is idempotent and never executes the tool.** Duplicate
+  callbacks, heartbeat runs and restarts cannot repeat a write; the one-shot
+  `HumanApprovalGrant` remains the execution boundary.
 - **A failed worker withholds every action.** The partial synthesis may still be
   shown as information, but incomplete evidence never causes a write.
 - **Cancel removes a pending approval row and its card**, not only the run token;
@@ -5256,14 +5268,17 @@ listed in `CROSS_CUTTING` in `atlasRuntime.test.ts` and in `KNOWN_READS` in
 - A failed later action does not roll back an earlier applied action.
 - A resumed run re-runs an interrupted synthesis (one bounded call).
 - The run list is bounded at 20; history is one `app_state` document.
-- Publication approval is raised through the existing card, but the run stays
-  `awaiting_approval`; the approval flow files the document independently.
+- Approval resolution depends on the persisted publication record. If that record
+  cannot be read (for example the artifact was deleted), the run fails truthfully
+  instead of completing. A run stored by a pre-corrective build has no
+  target-revision/time hint and falls back to a publication of the same revision.
 
 ### Guards
 
 `src/renderer/tests/jarvisPhaseB.test.ts` (planner, workers, concurrency,
-dependency order, pause/resume/cancel, approval, frozen project, recovery,
-tamper rejection), `atlasRuntime.test.ts` (the starter is cross-cutting),
-`sandboxEnforcement.test.ts`, `atlasCapability.test.ts`, `toolInvariant.test.ts`,
-`sourceEncoding.test.ts`, plus native
-`.e2e-tauri/atlas-jarvis-phase-b.mjs` (scenarios A–N).
+dependency order, pause/resume/cancel, approval verification/rejection/cancel/
+restart, frozen project, recovery, tamper rejection), `atlasRuntime.test.ts`
+(the starter is cross-cutting), `sandboxEnforcement.test.ts`,
+`atlasCapability.test.ts`, `toolInvariant.test.ts`, `sourceEncoding.test.ts`, plus
+native `.e2e-tauri/atlas-jarvis-phase-b.mjs` (scenarios A–N, including the full
+approval lifecycle and duplicate-callback safety).

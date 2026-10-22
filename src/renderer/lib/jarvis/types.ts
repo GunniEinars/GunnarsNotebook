@@ -137,9 +137,30 @@ export interface JarvisActionRecord {
   /** The persisted row/document the executor reported (read back before completion). */
   resultId?: string;
   approvalId?: string;
+  /** When the existing human-approval card was raised for this action. */
+  approvalRequestedAt?: number;
+  /**
+   * The document revision the approval was raised against, when the app could
+   * read it. Reconciliation matches the persisted publication to THIS revision,
+   * so a later manual publication cannot be mistaken for the approved action.
+   */
+  approvalTargetRevisionId?: string;
   appliedAt?: number;
   readBack?: string;
 }
+
+/**
+ * The outcome of the ONE existing human-approval queue for a JARVIS action.
+ *
+ * An approval is a separate state machine from a workflow run. This type is the
+ * narrow contract between them: the approval path says what happened; the engine
+ * verifies the persisted result and advances, or records a truthful terminal
+ * state. It never executes anything itself.
+ */
+export type JarvisApprovalOutcome =
+  | { status: 'applied'; content?: string; metadata?: Record<string, unknown> }
+  | { status: 'rejected'; reason?: string }
+  | { status: 'cancelled'; reason?: string };
 
 export interface JarvisStep {
   id: string;

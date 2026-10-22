@@ -15,7 +15,9 @@
  *   G  a Work Product is created and then revised
  *   H  pause survives a restart and reuses completed worker work
  *   I  cancel prevents the write
- *   J  publication waits for the existing ApprovalCard
+ *   J  publication waits for the existing ApprovalCard, then the approved
+ *      action is verified and the run advances (rejection, cancel, restart and
+ *      duplicate callbacks included)
  *   K  a frozen project is protected
  *   L  proactive monitoring OFF does not disable JARVIS
  *   M  automatic proactive pause does not interrupt a JARVIS run
@@ -269,6 +271,24 @@ async function artifactList(driver, projectId) {
   return (await invoke(driver, 'artifact_list', { projectId })) || [];
 }
 
+/** A fresh, unpublished document for one approval-lifecycle scenario. */
+async function createApprovalArtifact(driver, projectId, title) {
+  const detail = await invoke(driver, 'artifact_create', {
+    data: {
+      projectId,
+      title,
+      artifactType: 'freeform_professional',
+      blocks: [
+        { id: 'h1', type: 'heading', level: 1, text: title },
+        { id: 'p1', type: 'paragraph', text: 'Approval lifecycle fixture.' },
+      ],
+    },
+  });
+  const id = detail?.summary?.id ?? detail?.id;
+  if (!id) throw new Error(`artifact_create returned no id: ${JSON.stringify(detail)}`);
+  return { id, title };
+}
+
 async function publicationList(driver, artifactId) {
   return (await invoke(driver, 'artifact_publication_list', { artifactId })) || [];
 }
@@ -502,7 +522,7 @@ async function main() {
     check('I-cancel', cancelled.status === 'cancelled' && artifactsAfterCancel === artifactsBeforeCancel,
       `cancel wrote nothing (artifacts ${artifactsBeforeCancel} → ${artifactsAfterCancel})`);
 
-    // ── J. Publication waits for the existing approval card ────────────────
+    // ── J. Publication waits for the existing approval card, then reconciles ─
     await fakeReset();
     await fakeConfig({ workerDelayMs: 20, synthesisDelayMs: 0 });
     const publicationsBefore = await publicationList(driver, createdArtifact.id);
@@ -526,9 +546,94 @@ async function main() {
       catch { return false; }
     }, 60000, 'approval did not publish the document');
     check('J-approved', true, 'the approved publication was filed');
-    const stayAwaiting = await panel(driver);
-    check('J-no-auto-claim', stayAwaiting.status === 'awaiting_approval',
-      'the workflow itself still reports awaiting approval rather than claiming the publication');
+    // The run must learn the outcome and verify the persisted publication. It
+    // must NEVER stay `awaiting_approval` once its approved action is verified.
+    const reconciledPanel = await waitStatus(driver, ['completed'], 60000);
+    const approvedAction = reconciledPanel.actions.find((a) => a.id === awaiting.actions[0]?.id);
+    check('J-reconciled', reconciledPanel.status === 'completed' && approvedAction?.status === 'completed',
+      'the workflow verified the publication and completed the action step');
+    const approvalsAfter = await driver.executeScript(`return document.querySelectorAll('[data-testid="approval-approve"]').length;`);
+    check('J-card-cleared', approvalsAfter === 0, 'the resolved ApprovalCard was removed');
+    await sleep(1500);
+    const publicationsAfterDelay = await publicationList(driver, createdArtifact.id);
+    check('J-no-duplicate', publicationsAfterDelay.length === publicationsBefore.length + 1,
+      `duplicate callbacks/heartbeat did not publish again (${publicationsBefore.length} → ${publicationsAfterDelay.length})`);
+
+    // ── J2. Rejection is truthful and writes nothing ────────────────────────
+    await fakeReset();
+    await fakeConfig({ workerDelayMs: 20, synthesisDelayMs: 0 });
+    const rejectArtifact = await createApprovalArtifact(driver, project.id, 'Approval rejection fixture');
+    const beforeReject = await publicationList(driver, rejectArtifact.id);
+    await startWorkflowThroughTool(driver, {
+      goal: 'Publish the plan document.',
+      projectId: project.id,
+      artifactId: rejectArtifact.id,
+      sources: [{ id: docs[0].id, label: docs[0].name }],
+    });
+    await waitStatus(driver, ['awaiting_approval'], 90000);
+    const reject = await driver.wait(until.elementLocated(By.css('[data-testid="approval-reject"]')), 10000);
+    await driver.executeScript('arguments[0].click();', reject);
+    const rejected = await waitStatus(driver, ['cancelled'], 60000);
+    const afterReject = await publicationList(driver, rejectArtifact.id);
+    check('J2-rejected', rejected.status === 'cancelled' && afterReject.length === beforeReject.length,
+      'a rejected approval stops the run truthfully and publishes nothing');
+    const rejectCard = await driver.executeScript(`return document.querySelectorAll('[data-testid="approval-approve"]').length;`);
+    check('J2-card-cleared', rejectCard === 0, 'the rejected ApprovalCard was removed');
+
+    // ── J3. Cancelling while waiting removes the card and writes nothing ────
+    await fakeReset();
+    await fakeConfig({ workerDelayMs: 20, synthesisDelayMs: 0 });
+    const cancelArtifact = await createApprovalArtifact(driver, project.id, 'Approval cancel fixture');
+    const beforeCancelApproval = await publicationList(driver, cancelArtifact.id);
+    await startWorkflowThroughTool(driver, {
+      goal: 'Publish the plan document.',
+      projectId: project.id,
+      artifactId: cancelArtifact.id,
+      sources: [{ id: docs[0].id, label: docs[0].name }],
+    });
+    await waitStatus(driver, ['awaiting_approval'], 90000);
+    await clickPanelAction(driver, 'cancel');
+    const cancelledWaiting = await waitStatus(driver, ['cancelled'], 60000);
+    const afterCancelApproval = await publicationList(driver, cancelArtifact.id);
+    check('J3-cancel', cancelledWaiting.status === 'cancelled' && afterCancelApproval.length === beforeCancelApproval.length,
+      'cancelling a waiting approval wrote nothing');
+    const cancelCard = await driver.executeScript(`return document.querySelectorAll('[data-testid="approval-approve"]').length;`);
+    check('J3-card-cleared', cancelCard === 0, 'cancel removed the pending ApprovalCard');
+
+    // ── J4. Restart while awaiting; approve after restart; verify once ──────
+    await fakeReset();
+    await fakeConfig({ workerDelayMs: 20, synthesisDelayMs: 0 });
+    const restartArtifact = await createApprovalArtifact(driver, project.id, 'Approval restart fixture');
+    const beforeRestartApproval = await publicationList(driver, restartArtifact.id);
+    await startWorkflowThroughTool(driver, {
+      goal: 'Publish the plan document.',
+      projectId: project.id,
+      artifactId: restartArtifact.id,
+      sources: [{ id: docs[0].id, label: docs[0].name }],
+    });
+    const waitingRun = await waitStatus(driver, ['awaiting_approval'], 90000);
+    await session.stop();
+    await sleep(1200);
+    session = await startSession('jarvis-phase-b-approval-restart');
+    driver = session.driver;
+    await driver.wait(async () => {
+      try { return await driver.executeScript("const r=document.getElementById('root'); return !!r && r.innerText.trim().length>0;"); }
+      catch { return false; }
+    }, 60000, 'UI did not remount on restart');
+    await useCloudFake(driver, { proactive: false });
+    await openAtlas(driver);
+    await driver.wait(async () => {
+      try {
+        const p = await panel(driver);
+        return !!p && p.runId === waitingRun.runId && p.status === 'awaiting_approval';
+      } catch { return false; }
+    }, 60000, 'the awaiting run was not restored after restart');
+    const restartApprove = await driver.wait(until.elementLocated(By.css('[data-testid="approval-approve"]')), 20000);
+    await driver.executeScript('arguments[0].click();', restartApprove);
+    const restartedRun = await waitStatus(driver, ['completed'], 60000);
+    const afterRestartApproval = await publicationList(driver, restartArtifact.id);
+    check('J4-restart', restartedRun.status === 'completed' && afterRestartApproval.length === beforeRestartApproval.length + 1,
+      'restart preserved the pending approval; approving it published exactly once and completed the run');
 
     // ── K. Frozen project protection ───────────────────────────────────────
     await invoke(driver, 'project_lifecycle_set', {

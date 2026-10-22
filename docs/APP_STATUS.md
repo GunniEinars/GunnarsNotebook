@@ -1,14 +1,16 @@
 # App Status — Gunnars Notebook
 
-> **SOURCE CANDIDATE: v3.79.34 — JARVIS Phase B (built, NOT installed).**
+> **SOURCE CANDIDATE: v3.79.34 — JARVIS Phase B, corrective approval state (built, NOT installed).**
 > Adds one supervised multi-worker workflow engine over the installed v3.79.33
 > control plane: deterministic planner, up to three read-only DeepSeek workers,
 > verified findings, parent-only execution through the existing executor, durable
 > runs in `app_state` with restart recovery, and one progress surface in the
-> Atlas panel. It adds no second assistant, executor, approval system, scheduler
-> or memory store, and it performs no SQLite migration. Contract and limitations:
-> [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md). The installed release
-> remains v3.79.33; installation and release publication require separate
+> Atlas panel. An approved action is verified on the persisted record before the
+> run advances; rejection, cancellation, restart and duplicate callbacks are
+> truthful and idempotent. It adds no second assistant, executor, approval system,
+> scheduler or memory store, and it performs no SQLite migration. Contract and
+> limitations: [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md). The installed
+> release remains v3.79.33; installation and release publication require separate
 > authorization.
 >
 > **INSTALLED STATUS: v3.79.33 corrective — installed and first-launched, FIRST LAUNCH PASS (2026-10-22).**
@@ -939,6 +941,9 @@ This section describes the v3.79.34 source candidate only.
 - parent-only synthesis and action execution through the existing
   `toolExecutor`, mutation authority, write envelope, lifecycle gate and human
   approval;
+- approval resolution is verified on the persisted publication before the step
+  completes; rejection, cancellation, restart and duplicate callbacks are truthful
+  and idempotent; boot and the minute heartbeat reconcile;
 - durable runs in `app_state` with restart recovery, completed-work reuse and
   no automatic retry of an in-flight write;
 - run-scoped Pause / Resume / Cancel, and cancellation removes a pending
@@ -955,5 +960,6 @@ docs/ATLAS_JARVIS_PHASE_B.md section 11 and the release report.
 
 **Known limitations:** no proactive trigger wired; workers cloud-only; no
 create-then-edit in one run; no workflow-level rollback; a resumed run re-runs an
-interrupted synthesis; the run list is bounded at 20; publication approval is
-filed by the existing flow while the run truthfully remains waiting_approval.
+interrupted synthesis; the run list is bounded at 20; approval resolution depends
+on the persisted publication record, and if that record cannot be read (for
+example the artifact was deleted) the run fails truthfully instead of completing.

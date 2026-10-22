@@ -1,7 +1,16 @@
 # Atlas JARVIS Phase B — release evidence (v3.79.34)
 
-**Status:** built and acceptance-tested source candidate. **NOT installed and NOT pushed.**
-Installation, release publication and Git push require separate authorization.
+**Status:** rebuilt and acceptance-tested source candidate (approval-state corrective).
+**NOT installed and NOT pushed.** Installation, release publication and Git push require
+separate authorization.
+
+**Superseded artifacts:** both earlier builds of this candidate are **superseded** and must not be
+installed. They are retained only as build history.
+
+| Superseded build | Binary | Installer |
+|---|---|---|
+| First build | 27,442,908 bytes / `78085487382FAAAFCBA7301B27BCDA41E7E79F847EFDD4843ABCED4E6B987C33` | 9,376,299 bytes / `CF0E5D10620283ACA6BE1C1DA5AF6A0BAC26543313293AC801F669637152862F` |
+| Intermediate corrective rebuild | 27,444,444 bytes / `00DB37E3A2DF90613F8210364236D69FE31056B31AB8883E1F4C0FCEF1F6DDCD` | 9,378,513 bytes / `8DA169CF3EAE1B733BE8A9263E3099CE3C719AF1B20BA7E6541FB3915951CF30` |
 
 **Contract:** [ATLAS_JARVIS_PHASE_B.md](ATLAS_JARVIS_PHASE_B.md)
 **Phase A record:** [ATLAS_JARVIS_FOUNDATION.md](ATLAS_JARVIS_FOUNDATION.md) §15
@@ -18,13 +27,13 @@ alter the installed application).
 | Rust target | `x86_64-pc-windows-gnu` (MSYS2 MingW64) |
 | Build command | `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1` |
 | Application binary | `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe` |
-| Binary size | **27,442,908 bytes** |
-| Binary SHA-256 | **`78085487382FAAAFCBA7301B27BCDA41E7E79F847EFDD4843ABCED4E6B987C33`** |
+| Binary size | **27,443,932 bytes** |
+| Binary SHA-256 | **`968AA126F51245D38BE6D24DFE224A9540405CCF679C63B9FB5A47E37B2D64C0`** |
 | NSIS installer | `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.34_x64-setup.exe` |
-| Installer size | **9,376,299 bytes** |
-| Installer SHA-256 | **`CF0E5D10620283ACA6BE1C1DA5AF6A0BAC26543313293AC801F669637152862F`** |
-| Built (local) | 2026-10-22 19:19 local time |
-| Local commit | final implementation commit **`9d42768`** (heartbeat supervision); initial Phase B commit `ebf0c2d` |
+| Installer size | **9,378,236 bytes** |
+| Installer SHA-256 | **`ABD1BCF2DA8B5CD615BB6F6676772A26C8BDDC20912525D88D518ED97C9316CB`** |
+| Built (local) | 2026-10-22 21:09 local time |
+| Local commit | scoped corrective commit recorded in §9 (implementation commits `ebf0c2d`, `9d42768`, plus this corrective commit) |
 
 No installer was run. No existing installation was modified. No live database was opened or
 migrated by the build or the acceptance harness.
@@ -58,17 +67,41 @@ subsystem was added.
 
 ---
 
+## 2b. Corrective release — approval state is verified, not assumed
+
+The first `3.79.34` native run showed the publication completing through the existing
+`ApprovalCard` while the JARVIS run stayed `awaiting_approval`. The approval and the workflow
+were two state machines with no return path. This build closes that gap without adding a second
+approval mechanism:
+
+- `src/renderer/lib/jarvis/approvalBridge.ts` is a one-way result notification from the ONE
+  approval execution/rejection path. It executes nothing.
+- `JarvisEngine.reconcileApproval()` verifies the persisted publication against the revision
+  and time the card was raised, then completes the step; an unverifiable execution fails.
+- Rejection, cancellation and a vanished approval stop the run truthfully.
+- Boot recovery and the minute heartbeat run `reconcileAwaitingApprovals()`, so a restart
+  cannot leave a resolved run waiting and a genuine pending request keeps waiting.
+- Reconciliation is idempotent: duplicate callbacks, heartbeats and restarts cannot repeat the
+  write. The one-shot `HumanApprovalGrant` remains the execution boundary.
+- Cancel removes a waiting card from the queue and the UI, but records an already-applied
+  publication instead of claiming nothing happened.
+
+Durability adds only optional fields on the existing durable action record
+(`approvalRequestedAt`, `approvalTargetRevisionId`). **No schema migration and no new table.**
+
+---
+
 ## 3. Gates executed
 
 | Gate | Command | Result |
 |---|---|---|
 | TypeScript | `npx tsc --noEmit` | **0 errors** |
-| Full unit suite | `npm run test` | **416 files passed / 15 skipped; 7,213 tests passed / 22 skipped** |
-| JARVIS suite | `npx vitest run src/renderer/tests/jarvisPhaseB.test.ts` | **18/18** |
-| Rust | `cargo test --manifest-path src-tauri/Cargo.toml -- --skip export_bindings --test-threads=1` | **548 passed; 0 failed; 10 ignored; 59 filtered** |
+| Full unit suite | `npm run test` | **416 files passed / 15 skipped; 7,220 tests passed / 22 skipped** |
+| JARVIS suite | `npx vitest run src/renderer/tests/jarvisPhaseB.test.ts` | **25/25** |
+| Rust | `cargo test --manifest-path src-tauri/Cargo.toml -- --skip export_bindings --test-threads=1` (MSYS2 PATH) | **548 passed; 0 failed; 10 ignored; 59 filtered** |
 | ESLint (changed files) | `npx eslint …` | **0 errors** (warnings are the repository's standing `no-explicit-any` set) |
-| PowerShell lint | `npm run lint:ps1` | **clean** |
-| Native Phase B | `node .e2e-tauri/atlas-jarvis-phase-b.mjs` | **32 checks passed, 0 failed** |
+| PowerShell lint | `npm run lint:ps1` | **19 scripts clean** |
+| Native Phase B | `node .e2e-tauri/atlas-jarvis-phase-b.mjs` | **39 checks passed, 0 failed** |
 | Native smoke regression | `node .e2e-tauri/smoke.mjs` | **PASSED** |
 | Native Phase A auto-pause regression | `node .e2e-tauri/atlas-auto-pause.mjs` | **18/18 PASSED** |
 
@@ -91,7 +124,10 @@ model is a deterministic local fake; no provider key or real project data was us
 | G — create then revise | One Work Product created; a second run revised the **same** document to **revision 2** and changed its title. |
 | H — pause/restart/resume | Paused during synthesis with all three worker results preserved. After a real process restart the run was restored `paused`; Resume completed it with **3** total worker calls (no rerun) and one extra synthesis attempt. |
 | I — cancel | Run reached `cancelled`; artifacts **1 → 1** (nothing written). |
-| J — approval | Run reached `awaiting_approval`; the existing `ApprovalCard` rendered; publications **before = after** until the approve click; after approval the publication was filed; the run truthfully stayed `awaiting_approval`. |
+| J — approval lifecycle | Run reached `awaiting_approval`; the existing `ApprovalCard` rendered; publications **before = after** until the click. After approval the publication was filed **once**, read back from the document record, the action step became `completed` and the run reached `completed`. The card was removed. A further 1.5 s produced no second publication. |
+| J2 — rejection | A fresh unpublished document waited on the card; rejection moved the run to `cancelled`, published nothing, and removed the card. |
+| J3 — cancel while waiting | Cancel moved the run to `cancelled`, published nothing, and removed the pending card. |
+| J4 — restart while waiting | The run and its card survived a real process restart still `awaiting_approval`; approving after the restart published exactly once and completed the run. |
 | K — frozen project | Run `failed`; artifact count unchanged; no write. |
 | L — proactive OFF | `autonomousAgentEnabled = false`; JARVIS completed normally. |
 | M — auto-pause independence | With proactive monitoring ON, an operator chat turn paused the proactive loop; the JARVIS run remained `running` and then completed. |
@@ -123,10 +159,14 @@ measurement of orchestration overlap, not a benchmark of provider throughput.
 - A real process restart (scenario H) restored the paused run with all three completed worker
   results. Resume did not re-run any worker and re-ran only the interrupted synthesis.
 - Restart recovery unit tests additionally prove:
-  - analysis/synthesis `running` → `pending` (retryable),
-  - action `running` → `failed` with the explicit "NOT retried automatically" reason,
+  - analysis/synthesis `running` â†’ `pending` (retryable),
+  - action `running` â†’ `failed` with the explicit "NOT retried automatically" reason,
+  - `awaiting_approval` is reconciled against the persisted publication (completes when the
+    result exists, keeps waiting for a genuine request, stops truthfully when it vanished),
   - completed findings and usage survive serialise/load,
   - a tampered stored plan is rejected and never executed.
+- Approval reconciliation is idempotent and is also run on the existing minute heartbeat, so a
+  resolution that happened in another surface cannot leave a run waiting.
 - A create task executed once; re-driving the completed run produced no second call.
 - A plan is validated before execution and on load.
 
@@ -143,6 +183,11 @@ measurement of orchestration overlap, not a benchmark of provider throughput.
   approval and read-back.
 - **Frozen project** refused the action.
 - **Publication** waited on the existing `ApprovalCard`; nothing was filed before the click.
+  The approved execution was verified on the document record before the step completed, and a
+  duplicate callback did not publish again.
+- **Rejection, cancellation and restart** while waiting were each exercised natively: rejection
+  and cancellation wrote nothing and removed the card; a restart preserved the genuine pending
+  decision and approving it afterwards published exactly once.
 - **Cancel** prevented the write and, in unit tests, removes a pending approval row/card (an
   approval is an execution path).
 - **Partial failure**: a failed worker withholds every action; the partial synthesis remains
@@ -155,7 +200,10 @@ measurement of orchestration overlap, not a benchmark of provider throughput.
 - `AGENTS.md` / `CLAUDE.md` / `GEMINI.md` — Phase B section, rules, key files, limitations.
 - `docs/ATLAS_JARVIS_FOUNDATION.md` — §15 and the tier wording.
 - `docs/ATLAS_JARVIS_PHASE_B.md` — full contract, worker permissions, durability, recovery,
-  cancellation, budgets, approvals, tests, limitations, roadmap.
+  cancellation, budgets, approvals (including the corrective approval-state reconciliation),
+  tests, limitations, roadmap.
+- `docs/ATLAS_JARVIS_PHASE_B_RELEASE.md` — this report: superseded artifacts, new hashes and
+  the corrective evidence.
 - `docs/ATLAS_RUNTIME_CURRENT_STATE.md` — §25 (candidate, not installed).
 - `docs/BUILD_STATUS.md` and `docs/APP_STATUS.md` — v3.79.34 candidate sections.
 - `README.md` — installed-vs-candidate status and reading order.
@@ -173,7 +221,10 @@ See `ATLAS_JARVIS_PHASE_B.md` §11. The load-bearing ones:
 5. a resumed run re-runs an interrupted synthesis;
 6. a failed worker withholds actions (partial synthesis shown as information);
 7. the run list is bounded at 20;
-8. publication approval is filed by the existing flow while the run stays `awaiting_approval`;
+8. approval resolution is verified from the persisted publication record; if that record cannot
+   be read (for example the artifact was deleted), the run fails truthfully instead of
+   completing. A run stored by a pre-corrective build has no target-revision/time hint and its
+   reconciliation falls back to a publication of the same revision;
 9. native timeout recovery is unit-tested, not exercised as a 90-second native wait.
 
 ---

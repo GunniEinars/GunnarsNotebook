@@ -363,13 +363,18 @@ release-critical rules; the Phase B document is authoritative for detail.
 5. **A plan is validated before execution and again on load** (`app_state` is
    user-editable and travels in a backup).
 6. **No completion while work is pending, failed or awaiting approval.**
-7. **An interrupted write is not retried automatically.**
-8. **JARVIS is independent of proactive monitoring.** Proactive OFF does not
+7. **An approval is verified into the run, never assumed.** The existing card and
+   `agent_approvals` queue remain the only approval mechanism; on resolution the
+   engine re-reads the persisted publication before completing the step.
+   Rejection/cancellation stop the run truthfully; boot and the minute heartbeat
+   reconcile; duplicate callbacks cannot repeat the write.
+8. **An interrupted write is not retried automatically.**
+9. **JARVIS is independent of proactive monitoring.** Proactive OFF does not
    disable it; automatic proactive pause does not cancel it; a proactive trigger
    may only *propose* a paused run.
-9. **There is no second scheduler.** Supervision subscribes to the existing
-   `timer:minute`.
-10. **No live database migration.** Run state lives in the existing durable
+10. **There is no second scheduler.** Supervision subscribes to the existing
+    `timer:minute`.
+11. **No live database migration.** Run state lives in the existing durable
     `app_state` document.
 
 ### Key files
@@ -379,7 +384,8 @@ release-critical rules; the Phase B document is authoritative for detail.
 | `renderer/lib/jarvis/plan.ts` | Deterministic planner, cycle validation, progress |
 | `renderer/lib/jarvis/worker.ts` | Read-only worker contract + reference validation |
 | `renderer/lib/jarvis/synthesis.ts` | Content-only synthesis + action sanitisation |
-| `renderer/lib/jarvis/engine.ts` | Concurrency, checkpoints, pause/resume/cancel, parent execution |
+| `renderer/lib/jarvis/engine.ts` | Concurrency, checkpoints, pause/resume/cancel, parent execution, approval reconciliation |
+| `renderer/lib/jarvis/approvalBridge.ts` | One-way result notification from the existing approval path |
 | `renderer/lib/jarvis/store.ts` | `app_state` persistence + restart recovery |
 | `renderer/lib/jarvis/startBridge.ts` | The one-way bridge from `toolExecutor` |
 | `renderer/store/useJarvisStore.ts` | UI mirror of engine state |

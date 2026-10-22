@@ -1,7 +1,10 @@
 # Atlas JARVIS — Phase B: unified multi-worker engine and durable supervised workflows
 
-**Version:** 3.79.34 (source release candidate; not installed by this work)
-**Status:** implemented in the working tree. Installation and Git push require separate authorization.
+**Version:** 3.79.34 (source release candidate; not installed by this work). This document
+describes the corrective build that closes the approval-state gap found by the first native
+acceptance run.
+**Status:** implemented in the working tree. Installation and Git push require separate
+authorization.
 **Predecessor:** [ATLAS_JARVIS_FOUNDATION.md](ATLAS_JARVIS_FOUNDATION.md) (Phase A, v3.79.33).
 
 > This document describes what the code DOES. Planned capabilities are marked as
@@ -19,7 +22,7 @@ Phase B adds one internal workflow layer over the runtime that already exists:
 | Chat turn, routing, prompt | `agentController.ts`, `atlasRuntime/` | Explicit marker or `start_jarvis_workflow` tool starts a run |
 | Tool execution and read-back | `toolExecutor.ts` | The **parent** executes every action; workers never receive it |
 | Write authority | `atlasRuntime/mutationAuthority.ts`, `chatAuthority.ts`, `writeEnvelope.ts` | Derived from the **original user request**, not from worker output |
-| Human approval | `humanApproval.ts`, `ApprovalCard.tsx`, `InlineApproval.tsx` | `publish_artifact` still waits for the same card |
+| Human approval | `humanApproval.ts`, `ApprovalCard.tsx`, `InlineApproval.tsx`, `agent_approvals` | `publish_artifact` waits for the same card; the resolution is verified against the persisted publication and reconciled into the run |
 | Project lifecycle | `projectAuthority.ts`, `projectLifecycle.ts` | Re-checked at action time; frozen/closed projects refuse |
 | Persistence | `durableState.ts` → `app_state` | One bounded document for runs, checkpoints, recovery |
 | Heartbeat | `eventBus` `timer:minute` | Supervision only; no second scheduler. JARVIS boot wiring starts the existing bus idempotently (no other module starts it, and it has no other timer listeners), so the subscription is live |
@@ -38,7 +41,9 @@ src/renderer/lib/jarvis/
   worker.ts       read-only worker prompt, parse, reference validation, retry
   synthesis.ts    parent synthesis prompt, content-only action sanitisation
   store.ts        app_state persistence, startup recovery
-  engine.ts       scheduler-free run driver, concurrency, pause/resume/cancel
+  engine.ts       scheduler-free run driver, concurrency, pause/resume/cancel,
+                  approval reconciliation against the persisted result
+  approvalBridge.ts  ONE-way result notification from the existing approval path
   startBridge.ts  one-way bridge so toolExecutor can start a run without a cycle
   index.ts        boot wiring + chat/tool/proactive entry points
 src/renderer/store/useJarvisStore.ts
@@ -165,6 +170,43 @@ Execution order in `engine.ts`:
 A write that the executor reports as applied but that does not read back becomes
 a truthful failure, not a success. A refused write ends the run `failed`.
 
+### Human approval is a separate state machine, reconciled into the run
+
+`publish_artifact` (and every other gated operation) still waits on the **existing**
+`humanApproval` policy, the existing `agent_approvals` queue and the existing
+`ApprovalCard`. There is no second approval mechanism. Before this corrective build the two
+state machines were not connected: the card executed the publication and deleted its request,
+while the run kept reporting `awaiting_approval` for ever. The native harness had asserted
+that behaviour as correct; it was not.
+
+The connection is a one-way result notification plus deterministic verification:
+
+- when the action is raised, the run records `approvalRequestedAt` and the target document
+  revision (`approvalTargetRevisionId`) on its durable action record;
+- the ONE approval execution path (`executionLayer.executeApprovedAction`) notifies the
+  engine through `src/renderer/lib/jarvis/approvalBridge.ts` only
+  when the execution **applied**. The bridge never executes a tool;
+- `JarvisEngine.reconcileApproval()` re-reads the persisted result. A step becomes
+  `completed` only when the publication exists on the document record and was created for
+  the revision the approval named, after the card was raised. The executor's word alone is
+  not enough;
+- an approval that ran but cannot be verified makes the step **failed**, never completed;
+- rejection, cancellation and an approval that left the queue without a persisted result
+  stop the run truthfully (`cancelled`, action `refused`); nothing further executes;
+- if a publication is already on the record, a concurrent or repeated rejection cannot
+  erase that fact — the applied result wins and is recorded;
+- boot recovery and the existing minute heartbeat call `reconcileAwaitingApprovals()`.
+  A run is left `awaiting_approval` only while its approval request genuinely still exists.
+  A stale request whose action already applied is removed from the queue;
+- every transition is idempotent. A duplicate callback, heartbeat or restart cannot repeat
+  the write: the engine never executes the action, and a resolved record is a no-op. The
+  one-shot `HumanApprovalGrant` and the executor's claimed-approval set remain the write
+  boundary.
+
+Cancelling a run while a card is waiting removes that approval from the durable queue and the
+live card. If the publication had already landed before the cancel, the run records that it
+was applied and verified instead of claiming "nothing was published".
+
 ### Authority
 
 `buildExecutionContext()` derives:
@@ -196,7 +238,7 @@ Recovery (`recoverJarvisRunsOnBoot`):
 | `running` / `planning` / `cancelling` | `paused`, `pauseReason: 'application-restart'` |
 | analysis/synthesis step `running` | `pending`, one attempt returned, retried on resume |
 | action step `running` | `failed` with an explicit warning that a write is **not** retried automatically |
-| `awaiting_approval` | unchanged; the approval card remains the authority |
+| `awaiting_approval` | reconciled on load: a persisted publication completes the step; a request that still exists keeps waiting; a request that is gone without a result stops the run truthfully |
 | `completed` / `failed` / `cancelled` | unchanged |
 
 Completed steps keep their findings and usage. Resume starts from the first
@@ -225,7 +267,9 @@ A tampered stored plan is re-validated; if invalid, the run becomes `failed` wit
 - **Cancel** cancels the run token, aborts read-only calls, refuses every future
   model call and write, and marks unfinished steps `cancelled`. If an action is
   already in flight it is allowed to settle, then the run is cancelled. A
-  cancellation never claims that an in-flight write did not happen.
+  cancellation never claims that an in-flight write did not happen: a waiting
+  approval is removed from the durable queue and the live card, while an action
+  that had already applied is recorded as applied and verified.
 - A `proposed` run is paused from creation. This is the **only** proactive
   integration point: a watcher may propose, but nothing executes until a human
   presses Resume.
@@ -301,7 +345,7 @@ The operator never manages individual workers.
 
 ### Automated unit/integration
 
-`src/renderer/tests/jarvisPhaseB.test.ts` (18 cases) covers:
+`src/renderer/tests/jarvisPhaseB.test.ts` (25 cases) covers:
 
 - ordinary chat is not a workflow;
 - a 3-worker plan has correct dependencies and validates;
@@ -314,6 +358,13 @@ The operator never manages individual workers.
 - pause aborts read-only work and resume reuses the completed worker;
 - cancel prevents further model work and writes;
 - publication waits for approval;
+- an approved publication is verified on the record before the step completes, and a
+  duplicate reconciliation never re-runs the tool;
+- an approval that ran but did not read back fails truthfully;
+- rejection and cancellation stop the run truthfully and apply nothing;
+- a rejection for an action that had already applied records the publication;
+- restart recovery reconciles a waiting run against the persisted publication, while a
+  genuine pending request keeps waiting;
 - a frozen-project refusal ends the run `failed`;
 - a failed worker withholds every action even when a partial synthesis is available;\n- every worker inventing references fails with no synthesis;
 - restart recovery (completed reuse, read-only retry, write never retried);
@@ -325,8 +376,10 @@ The operator never manages individual workers.
 `.e2e-tauri/atlas-jarvis-phase-b.mjs` drives the real chat control, the real
 `start_jarvis_workflow` tool, the real executor and real SQLite. It asserts
 scenarios A–N from the Phase B brief, including measured concurrent model calls,
-parallel elapsed time, worker prompt isolation, restart/resume, approval
-boundary, frozen project and worker failure.
+parallel elapsed time, worker prompt isolation, restart/resume, the approval lifecycle
+(waiting → approve → verified completion; rejection; cancel while waiting; restart while
+waiting; duplicate callback safety), frozen project and worker failure. Every approval
+scenario uses a fresh, unpublished document so an approve/reject decision is unambiguous.
 
 **Measured results are recorded in the release report for the built binary**
 (`docs/ATLAS_JARVIS_PHASE_B_RELEASE.md`) after the acceptance run. No number in
@@ -352,9 +405,13 @@ this document is inferred.
    shown as information, but incomplete evidence never causes a write.
 7. **The provider request is not streamed.** Correctness over latency; the panel
    shows running state from the step record.
-8. **The publication approval is not auto-linked back into the run.** The run
-   truthfully stays `awaiting_approval`; the existing approval flow files the
-   document independently.
+8. **Approval resolution depends on the persisted publication record.** The engine verifies a
+   publication by document revision and creation time, not by the executor's prose. If that
+   record cannot be read (for example the artifact was deleted), the run fails truthfully
+   instead of completing; a person must inspect it. A run created before this corrective build
+   has no target-revision/timestamp hint, so its reconciliation falls back to any publication
+   of the same revision — there are no such installed runs in this release line, but the
+   fallback is recorded rather than hidden.
 9. **The run list is bounded at 20** and stored as one document; very large
    historical run archives are not kept.
 10. **No new SQLite table.** This is a deliberate constraint, not an omission:
@@ -372,6 +429,9 @@ this document is inferred.
 - **3.79.33** — autonomy safety foundation and verified auto-pause.
 - **3.79.34** — Phase B: unified multi-worker engine, durable supervised
   workflows, worker reference verification, parent-only execution, progress
-  surface, native acceptance.
+  surface, native acceptance. Rebuilt after the corrective approval-state fix:
+  an approved action is verified on the project record before the step completes;
+  rejection, cancellation, restart and duplicate callbacks are truthful and
+  idempotent.
 - **Next** — a proactive trigger that calls `proposeJarvisWorkflow`; broader
   action composition; optional run history archival. None is implemented here.

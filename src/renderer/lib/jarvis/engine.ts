@@ -53,6 +53,7 @@ import {
 import {
   JARVIS_LIMITS,
   type JarvisActionRecord,
+  type JarvisApprovalOutcome,
   type JarvisRun,
   type JarvisRunStatus,
   type JarvisRunSummary,
@@ -206,6 +207,13 @@ export class JarvisEngine {
             recovered,
           });
           await this.checkpoint();
+        }
+        // An approval is a separate durable state machine. A restart must
+        // reconcile a run that was waiting on one against what actually landed:
+        // a publication that exists proves the approved action applied even if
+        // the process died before the run checkpoint was written.
+        if (runs.some((run) => run.status === 'awaiting_approval')) {
+          await this.reconcileAwaitingApprovals();
         }
       } catch (e) {
         this.loaded = true;
@@ -489,7 +497,18 @@ export class JarvisEngine {
     return true;
   }
 
+  /**
+   * Cancel a run truthfully.
+   *
+   * A pending approval is an execution path too: it is removed from the durable
+   * queue AND from the live card, because a later click could otherwise perform
+   * the very write this cancel refused. But "cancel" must not turn an approval
+   * that ALREADY applied into a false "nothing was published": the persisted
+   * publication is checked first, and the run records that the write had landed
+   * before the cancel.
+   */
   private async markCancelled(run: JarvisRun): Promise<void> {
+    let appliedBeforeCancel = false;
     for (const step of Object.values(run.steps)) {
       if (['pending', 'running', 'awaiting_approval'].includes(step.status)) {
         step.status = 'cancelled';
@@ -497,34 +516,332 @@ export class JarvisEngine {
         step.error = 'Cancelled before this step completed — nothing from it was applied.';
       }
     }
-    // A pending approval is an execution path too. Cancel must remove it from
-    // the durable queue AND from the live card, or a later click could perform
-    // the very write this cancel refused.
     for (const action of run.actions) {
-      if (action.status === 'awaiting_approval' && action.approvalId) {
-        action.status = 'refused';
-        action.summary = 'Cancelled before approval — nothing was published.';
-        try {
-          await this.deps.invoke('agent_approval_delete', { id: action.approvalId });
-        } catch (e) {
-          appWarn('[Jarvis]', 'A cancelled workflow could not remove its approval row', {
-            approvalId: action.approvalId,
-            error: String(e),
-          });
-        }
-        try {
-          const { useAutonomousAgentStore } = await import('../../store/useAutonomousAgentStore');
-          useAutonomousAgentStore.getState().removeApprovalRequest(action.approvalId);
-        } catch {
-          /* the card will disappear when the store next hydrates */
-        }
+      if (action.status !== 'awaiting_approval') continue;
+      const step = run.steps[action.stepId];
+      const verified = step ? await this.verifyApprovedEffect(run, step, action) : { ok: false as const, reason: 'the step is missing' };
+      if (verified.ok && step) {
+        this.markActionApplied(step, action, verified, '');
+        appliedBeforeCancel = true;
+        continue;
       }
+      action.status = 'refused';
+      action.summary = 'Cancelled before approval — nothing was published.';
+      await this.removeApproval(action.approvalId);
     }
     run.status = 'cancelled';
     run.completedAt = this.now();
-    run.error = run.cancelReason;
+    run.error = appliedBeforeCancel
+      ? `${run.cancelReason || 'Cancelled.'} One approved action had already been applied and was verified on the project record before the cancel.`
+      : run.cancelReason;
     this.touch(run);
     this.emit();
+  }
+
+  /** Remove a resolved approval from the durable queue and the live card. */
+  private async removeApproval(approvalId: string | undefined): Promise<void> {
+    if (!approvalId) return;
+    try {
+      await this.deps.invoke('agent_approval_delete', { id: approvalId });
+    } catch (e) {
+      appWarn('[Jarvis]', 'An approval row could not be removed', {
+        approvalId,
+        error: String(e),
+      });
+    }
+    try {
+      const { useAutonomousAgentStore } = await import('../../store/useAutonomousAgentStore');
+      useAutonomousAgentStore.getState().removeApprovalRequest(approvalId);
+    } catch {
+      /* the card will disappear when the store next hydrates */
+    }
+  }
+
+  /**
+   * Reconcile a JARVIS action with the outcome of the ONE human-approval card.
+   *
+   * This is the bridge that was missing in the first v3.79.34 build: the card
+   * executed the publication and removed its approval row, while the run kept
+   * reporting `awaiting_approval` for ever. This method NEVER executes a tool —
+   * the approval path already did that — and it is idempotent, so a duplicate
+   * callback, the minute heartbeat or a boot recovery can call it repeatedly
+   * without repeating the write.
+   *
+   * A completed step always requires PERSISTED evidence: a publication on the
+   * document record for the revision the approval named. An approval that ran
+   * but cannot be verified is a failure, never a completion.
+   */
+  async reconcileApproval(approvalId: string, outcome: JarvisApprovalOutcome): Promise<boolean> {
+    await this.ensureLoaded();
+    const approval = String(approvalId ?? '');
+    if (!approval) return false;
+    const run = this.list().find((r) => r.actions.some((a) => a.approvalId === approval));
+    if (!run) return false;
+    const record = run.actions.find((a) => a.approvalId === approval);
+    if (!record) return false;
+    const step = run.steps[record.stepId];
+    if (!step) return false;
+    // Already resolved: a second callback, heartbeat or restart is a no-op.
+    if (['applied', 'refused', 'failed'].includes(record.status)) return true;
+
+    const verified = await this.verifyApprovedEffect(
+      run,
+      step,
+      record,
+      outcome.status === 'applied' ? outcome : undefined
+    );
+
+    if (verified.ok) {
+      this.markActionApplied(
+        step,
+        record,
+        verified,
+        outcome.status === 'applied' ? outcome.content ?? '' : ''
+      );
+      if (run.status === 'cancelled') {
+        // The run was cancelled, but the write had already landed. Record that
+        // truth rather than letting the refusal summary claim nothing happened.
+        run.error = `${run.error || 'Cancelled.'} The approved action had already been applied and was verified on the project record.`;
+        this.touch(run);
+        this.emit();
+        await this.checkpoint();
+        return true;
+      }
+      run.status = 'running';
+      this.touch(run);
+      this.emit();
+      await this.checkpoint();
+      // The next step may be another distinct approval; `drive` raises that
+      // card truthfully. If nothing remains, it finalises the run.
+      void this.drive(run.id);
+      return true;
+    }
+
+    if (outcome.status === 'applied') {
+      // The approval ran, but its effect is not on the record. Never claim a
+      // completion, and never run anything that depended on it.
+      step.status = 'failed';
+      step.completedAt = this.now();
+      step.error =
+        `The approval was granted and the action ran, but its result could not be verified (${verified.reason}). ` +
+        'The target may contain a partial result — inspect it before retrying.';
+      record.status = 'failed';
+      record.summary = step.error;
+      this.failDependents(run, step.id);
+      this.finalize(run);
+      this.touch(run);
+      this.emit();
+      await this.checkpoint();
+      return true;
+    }
+
+    const reason =
+      outcome.status === 'rejected'
+        ? outcome.reason || 'The action was rejected in the approval card. Nothing was applied.'
+        : outcome.reason || 'The action was cancelled before approval. Nothing was applied.';
+    await this.stopAfterUnappliedApproval(run, step, record, reason);
+    await this.checkpoint();
+    return true;
+  }
+
+  /**
+   * Reconcile every `awaiting_approval` run against the durable approval queue
+   * AND the persisted result of the action.
+   *
+   * Three honest outcomes, in this order of authority:
+   *   1. the effect is on the project record  → the step completed;
+   *   2. the approval is still queued         → the run genuinely still waits;
+   *   3. the approval left the queue and no effect exists → rejected, expired or
+   *      cancelled elsewhere; the run stops truthfully instead of waiting for a
+   *      decision that no longer exists.
+   */
+  async reconcileAwaitingApprovals(): Promise<void> {
+    await this.ensureLoaded();
+    const awaitingRuns = this.list().filter((run) => run.status === 'awaiting_approval');
+    if (awaitingRuns.length === 0) return;
+
+    let rows: unknown;
+    try {
+      rows = await this.deps.invoke('agent_approval_list', undefined);
+    } catch (e) {
+      // Without the queue we cannot tell "still pending" from "resolved", and
+      // guessing either way would be a lie. Leave the run waiting; retry next tick.
+      appWarn('[Jarvis]', 'Approval state could not be read during reconciliation', { error: String(e) });
+      return;
+    }
+    const pending = new Set(
+      (Array.isArray(rows) ? rows : []).map((row: any) => String(row?.id ?? '')).filter(Boolean)
+    );
+
+    for (const run of awaitingRuns) {
+      if (run.status !== 'awaiting_approval') continue;
+      let changed = false;
+      let appliedAny = false;
+      const awaiting = run.actions.filter((action) => action.status === 'awaiting_approval');
+      for (const record of awaiting) {
+        const step = run.steps[record.stepId];
+        if (!step) continue;
+        const verified = await this.verifyApprovedEffect(run, step, record);
+        if (verified.ok) {
+          this.markActionApplied(step, record, verified, '');
+          changed = true;
+          appliedAny = true;
+          // The write landed but the queue still holds the card: a partial
+          // failure between commit and deletion. Resolve the stale row now, so
+          // a later click cannot attempt the same publication again.
+          if (record.approvalId && pending.has(record.approvalId)) {
+            pending.delete(record.approvalId);
+            await this.removeApproval(record.approvalId);
+          }
+          continue;
+        }
+        if (record.approvalId && !pending.has(record.approvalId)) {
+          await this.stopAfterUnappliedApproval(
+            run,
+            step,
+            record,
+            'The approval is no longer pending and no applied result was found on the project record. ' +
+              'This action was not performed; nothing was changed by it.'
+          );
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) continue;
+      if (appliedAny && run.status === 'awaiting_approval') {
+        const stillWaiting = run.actions.some((action) => action.status === 'awaiting_approval');
+        if (!stillWaiting) run.status = 'running';
+      }
+      this.touch(run);
+      this.emit();
+      await this.checkpoint();
+      if (run.status === 'running' && !this.driving.has(run.id)) void this.drive(run.id);
+    }
+  }
+
+  /** A rejected/expired approval: terminal, truthful, and nothing else runs. */
+  private async stopAfterUnappliedApproval(
+    run: JarvisRun,
+    step: JarvisStep,
+    record: JarvisActionRecord,
+    reason: string
+  ): Promise<void> {
+    step.status = 'cancelled';
+    step.completedAt = this.now();
+    step.error = reason;
+    record.status = 'refused';
+    record.summary = reason;
+    for (const other of Object.values(run.steps)) {
+      if (other.id === step.id) continue;
+      if (['pending', 'running', 'awaiting_approval'].includes(other.status)) {
+        other.status = 'skipped';
+        other.completedAt = this.now();
+        other.error = `Skipped because the approval was not granted: ${reason}`;
+      }
+    }
+    for (const other of run.actions) {
+      if (other === record || other.status !== 'awaiting_approval') continue;
+      other.status = 'refused';
+      other.summary = reason;
+      await this.removeApproval(other.approvalId);
+    }
+    run.status = 'cancelled';
+    run.completedAt = this.now();
+    run.cancelReason = reason;
+    run.error = reason;
+    this.touch(run);
+    this.emit();
+  }
+
+  private markActionApplied(
+    step: JarvisStep,
+    record: JarvisActionRecord,
+    verified: { ok: true; id?: string; detail?: string },
+    content: string
+  ): void {
+    step.status = 'completed';
+    step.completedAt = this.now();
+    step.output = verified.detail || content || step.title;
+    delete step.error;
+    record.status = 'applied';
+    record.appliedAt = this.now();
+    record.resultId = verified.id;
+    record.readBack = verified.detail;
+    record.summary = content || record.summary || step.title;
+  }
+
+  /**
+   * Verify that the approved action is on the project record.
+   *
+   * `outcome` carries the executor's metadata when the approval ran in this
+   * process. After a restart there is no metadata, so a publication is matched
+   * by the revision the approval was raised against (or, when that could not be
+   * read, by a publication created after the card was raised).
+   */
+  private async verifyApprovedEffect(
+    run: JarvisRun,
+    step: JarvisStep,
+    record: JarvisActionRecord,
+    outcome?: { status: 'applied'; content?: string; metadata?: Record<string, unknown> }
+  ): Promise<{ ok: true; id?: string; detail?: string } | { ok: false; reason: string }> {
+    const args = this.actionArgsFor(run, step);
+    const metadata = outcome?.metadata ?? {};
+    if (record.toolName === 'publish_artifact') {
+      const artifactId = String(metadata.artifactId ?? args.id ?? record.resultId ?? '');
+      if (!artifactId) return { ok: false, reason: 'the document is not known' };
+      const publicationId = String(metadata.publicationId ?? '');
+      const publications = this.deps.listPublications
+        ? await this.deps.listPublications(artifactId).catch(() => [])
+        : [];
+      const match: any = publicationId
+        ? publications.find((p: any) => p.id === publicationId)
+        : publications.find((p: any) => {
+            // A publication that predates the card is NOT evidence that this
+            // approval applied: the same revision may already have been
+            // published by an earlier, unrelated action. The timestamp bound
+            // is what makes the match this run's own result.
+            if (
+              typeof p.createdAt === 'number' &&
+              typeof record.approvalRequestedAt === 'number' &&
+              p.createdAt < record.approvalRequestedAt
+            ) {
+              return false;
+            }
+            if (record.approvalTargetRevisionId) {
+              return p.revisionId === record.approvalTargetRevisionId;
+            }
+            return typeof p.createdAt === 'number' && p.createdAt >= (record.approvalRequestedAt ?? 0);
+          });
+      if (!match) {
+        return {
+          ok: false,
+          reason: publicationId
+            ? 'the publication is not on the document record'
+            : 'no publication was filed for this document after the approval was raised',
+        };
+      }
+      return {
+        ok: true,
+        id: artifactId,
+        detail: `Read back publication ${match.documentRevision ?? match.label ?? match.id} (${match.fileName ?? 'file'}).`,
+      };
+    }
+    return this.readBack(
+      record.toolName,
+      args,
+      { content: outcome?.content ?? '', metadata } as ToolResult,
+      metadata
+    );
+  }
+
+  /** The exact arguments the approved execution used, re-derived from the run. */
+  private actionArgsFor(run: JarvisRun, step: JarvisStep): Record<string, unknown> {
+    const args: Record<string, unknown> = { ...(step.actionArgs ?? {}) };
+    if (step.actionTool === 'publish_artifact') {
+      const created = run.actions.find((a) => a.toolName === 'create_artifact' && a.resultId);
+      if (created?.resultId) args.id = created.resultId;
+    }
+    return args;
   }
 
   private tokenFor(runId: string): CancellationToken {
@@ -965,13 +1282,11 @@ export class JarvisEngine {
     this.touch(run);
     this.emit();
 
-    const args: Record<string, unknown> = { ...(step.actionArgs ?? {}) };
+    const args: Record<string, unknown> = this.actionArgsFor(run, step);
     // A publication that follows a create in THIS run targets the exact
     // document this run created, never a same-titled one.
     if (tool === 'publish_artifact') {
-      const created = run.actions.find((a) => a.toolName === 'create_artifact' && a.resultId);
-      if (created?.resultId) args.id = created.resultId;
-      else if (step.actionTarget === 'created' && !args.id && !args.targetName) {
+      if (step.actionTarget === 'created' && !args.id && !args.targetName) {
         step.status = 'failed';
         step.completedAt = this.now();
         step.error = 'The document this publication names was not created by this run. Nothing was published.';
@@ -1015,7 +1330,19 @@ export class JarvisEngine {
         step.error = 'Waiting for the existing human approval card. Nothing was published or deleted.';
         record.status = 'awaiting_approval';
         record.approvalId = String(metadata.approvalId ?? '');
+        record.approvalRequestedAt = this.now();
         record.summary = textOf(result.content) || step.title;
+        // Pin the document revision the card names, so reconciliation can tell
+        // THIS publication from a later manual one.
+        if (tool === 'publish_artifact' && args.id) {
+          try {
+            const doc = await this.deps.getArtifact?.(String(args.id));
+            const revisionId = doc?.detail?.summary?.currentRevisionId;
+            if (revisionId) record.approvalTargetRevisionId = String(revisionId);
+          } catch {
+            /* the revision is a precision aid; createdAt still bounds the match */
+          }
+        }
         run.status = 'awaiting_approval';
         this.touch(run);
         this.emit();
@@ -1392,6 +1719,11 @@ export class JarvisEngine {
 
   async supervise(): Promise<void> {
     await this.ensureLoaded();
+    // A resolved approval is a durable fact even when the click happened in
+    // another surface (or the process was killed before the checkpoint). Check
+    // it before driving, so a run cannot wait on a decision that no longer
+    // exists.
+    await this.reconcileAwaitingApprovals();
     for (const run of this.list()) {
       if (run.status === 'running' && !this.driving.has(run.id)) {
         // It has a durable plan and completed steps; only unfinished work runs.

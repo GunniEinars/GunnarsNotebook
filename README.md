@@ -12,13 +12,15 @@ AI-Powered Project Management System with NotebookLM capabilities.
 > [`docs/APP_STATUS.md`](docs/APP_STATUS.md) and
 > [`docs/BUILD_STATUS.md`](docs/BUILD_STATUS.md) for evidence and hashes.
 >
-> **v3.79.34 source candidate — JARVIS Phase B (not installed by this work).**
+> **v3.79.34 source candidate — JARVIS Phase B, corrective approval state (not installed by this work).**
 > Adds one supervised multi-worker workflow engine over the v3.79.33 control
 > plane: a deterministic planner, up to three read-only DeepSeek workers,
 > verified findings, parent-only execution through the existing executor, durable
 > runs in `app_state` with restart recovery, and one progress surface in the
-> Atlas panel. No second assistant, executor, approval system, scheduler or
-> memory store. Contract and limitations:
+> Atlas panel. An approved action is verified on the persisted record before the
+> run advances; rejection, cancellation, restart and duplicate callbacks are
+> truthful and idempotent. No second assistant, executor, approval system,
+> scheduler or memory store. Contract and limitations:
 > [`docs/ATLAS_JARVIS_PHASE_B.md`](docs/ATLAS_JARVIS_PHASE_B.md). Installation,
 > release publication and Git push require separate authorization.
 

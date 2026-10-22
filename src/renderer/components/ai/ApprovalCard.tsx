@@ -24,6 +24,7 @@ import { reportResult } from '../../lib/autonomousAgent/reportingLayer';
 import { recordFeedback } from '../../lib/autonomousAgent/agentFeedbackService';
 import { appError } from '../../store/useLogStore';
 import { describeApproval, requiresHumanApproval } from '../../lib/humanApproval';
+import { reconcileJarvisApproval } from '../../lib/jarvis/approvalBridge';
 import { wasApplied } from '../../lib/toolOutcome';
 import { toast } from '../ui/toast';
 import type { AgentApprovalRequest } from '../../lib/autonomousAgent/types';
@@ -125,7 +126,14 @@ export function ApprovalCard({ request }: { request: AgentApprovalRequest }) {
     }
   }, [editable, editedArgs, request, removeApprovalRequest, t]);
 
-  const handleReject = useCallback(() => {
+  const handleReject = useCallback(async () => {
+    // A rejection is an outcome the durable run must learn. The engine verifies
+    // whether the action had somehow already landed; only then does it record a
+    // truthful terminal state, and it never executes anything.
+    await reconcileJarvisApproval(request.id, {
+      status: 'rejected',
+      reason: 'The action was rejected in the approval card. Nothing was applied.',
+    });
     removeApprovalRequest(request.id);
     // Explicit, so a rejection can never be mistaken for a silent failure.
     toast.info(t('dashboard:approvalRejectedTitle'), t('dashboard:approvalRejectedBody'));

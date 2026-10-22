@@ -1107,6 +1107,9 @@ for them.
   configured), each with structured findings, supplied source ids and verbatim quotes;
 - parent-only synthesis and action execution through the existing `toolExecutor`, mutation
   authority, write envelope, lifecycle gate, human approval and read-back;
+- approval resolution is reconciled into the run: the persisted publication is verified before
+  the step completes; rejection, cancellation, restart and duplicate callbacks are truthful and
+  idempotent; boot and the minute heartbeat reconcile;
 - durable runs in `app_state` (`gunnars_notebook_jarvis_runs`), **no SQLite migration**;
 - restart recovery: in-flight runs pause, read-only steps retry, in-flight writes are never
   retried automatically, completed work is reused;
@@ -1124,11 +1127,12 @@ for them.
 
 **Known limitations.** No proactive trigger is wired; workers are cloud-only; create-then-edit
 in one run is unsupported (revise as a second run); a failed later action does not roll back an
-earlier one; a resumed run re-runs an interrupted synthesis; the run list is bounded at 20;
-publication approval files the document through the existing flow while the run truthfully
-stays `awaiting_approval`.
+earlier one; a resumed run re-runs an interrupted synthesis; the run list is bounded at 20.
+Approval resolution depends on the persisted publication record: if it cannot be read (for
+example the artifact was deleted), the run fails truthfully instead of completing.
 
-**Evidence.** `jarvisPhaseB.test.ts` (17 cases) plus native
-`.e2e-tauri/atlas-jarvis-phase-b.mjs` (scenarios A–N, real binary, isolated DB, deterministic
-provider). Exact results and the release manifest are in
-[`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md) and the Phase B release report.
+**Evidence.** `jarvisPhaseB.test.ts` (25 cases) plus native
+`.e2e-tauri/atlas-jarvis-phase-b.mjs` (scenarios A–N incl. approve/reject/cancel/restart and
+duplicate-callback safety; real binary, isolated DB, deterministic provider). Exact results and
+the release manifest are in [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md) and the Phase B
+release report.

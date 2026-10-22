@@ -47,6 +47,7 @@ import { AtlasActivitySection } from './AtlasActivitySection';
 import { ApprovalCard } from '../ai/ApprovalCard';
 import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
 import { executeApprovedAction } from '../../lib/autonomousAgent/executionLayer';
+import { reconcileJarvisApproval } from '../../lib/jarvis/approvalBridge';
 import { reportResult } from '../../lib/autonomousAgent/reportingLayer';
 import { wasApplied } from '../../lib/toolOutcome';
 import { appError } from '../../store/useLogStore';
@@ -213,6 +214,10 @@ export function AutonomousAgentPanel() {
               appError('[TelegramApproval]', 'Approval execution failed', { error: String(err) });
             }
           } else {
+            await reconcileJarvisApproval(req.id, {
+              status: 'rejected',
+              reason: 'The action was rejected from the Telegram approval prompt. Nothing was applied.',
+            });
             store.removeApprovalRequest(req.id);
             toast.success(t('dashboard:telegramRejectedTitle'), t('dashboard:telegramRejectedDetail', { tool: req.toolName.replace(/_/g, ' ') }));
           }

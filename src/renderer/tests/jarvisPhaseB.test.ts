@@ -145,6 +145,9 @@ function fakeEngine(options: {
   executed?: Array<{ name: string; args: Record<string, unknown>; context: any }>;
   artifactTitles?: string[];
   executor?: (name: string, args: Record<string, unknown>) => Promise<any>;
+  initialRuns?: JarvisRun[];
+  approvalRows?: Array<{ id: string }>;
+  publications?: Array<Record<string, any>>;
 }) {
   const executed = options.executed ?? [];
   const tasks: Record<string, any> = {};
@@ -172,6 +175,13 @@ function fakeEngine(options: {
     }
     if (command === 'project:get') {
       return { id: String(args.id), name: 'Test project' };
+    }
+    if (command === 'agent_approval_list') {
+      return options.approvalRows ?? [];
+    }
+    if (command === 'agent_approval_delete') {
+      options.approvalRows = (options.approvalRows ?? []).filter((row) => row.id !== String(args.id));
+      return null;
     }
     return [];
   });
@@ -214,20 +224,36 @@ function fakeEngine(options: {
     cloudAllowed: () => ({ ok: true }),
     executeTool,
     invoke,
-    load: async () => [],
+    load: async () => (options.initialRuns ? JSON.parse(JSON.stringify(options.initialRuns)) : []),
     persist: async (runs) => {
       persisted.push(JSON.parse(JSON.stringify(runs)));
       return true;
     },
     listArtifacts: async () =>
-      (options.artifactTitles ?? ['ÃÃ¦tlun']).map((title, i) => ({ id: `art-${i + 1}`, title, projectId: 'p-1' })),
+      (options.artifactTitles ?? ['ÃÆtlun']).map((title, i) => ({ id: `art-${i + 1}`, title, projectId: 'p-1' })),
     getArtifact: async (id: string) => ({
       detail: {
-        summary: { id, title: options.artifactTitles?.[0] ?? 'ÃÃ¦tlun', currentRevisionNumber: Math.max(1, artifactRevision) },
+        summary: {
+          id,
+          title: options.artifactTitles?.[0] ?? 'ÃÆtlun',
+          currentRevisionNumber: Math.max(1, artifactRevision),
+          currentRevisionId: `rev-${Math.max(1, artifactRevision)}`,
+        },
         revision: { id: `rev-${Math.max(1, artifactRevision)}` },
       },
-      document: { blocks: [{ id: 'blk-1', type: 'heading', level: 1, text: 'ÃÃ¦tlun' }] },
+      document: { blocks: [{ id: 'blk-1', type: 'heading', level: 1, text: 'ÃÆtlun' }] },
     }),
+    listPublications: async (artifactId: string) =>
+      (options.publications ?? [
+        {
+          id: 'pub-1',
+          artifactId,
+          revisionId: 'rev-1',
+          documentRevision: '01',
+          fileName: 'plan.docx',
+          createdAt: Date.now(),
+        },
+      ]).filter((publication) => publication.artifactId === artifactId),
     now: () => Date.now(),
   });
   return { engine, executed, invoke, persisted };
@@ -481,6 +507,232 @@ describe('JARVIS engine', () => {
     expect(run.status).toBe('awaiting_approval');
     expect(run.actions[0].approvalId).toBe('approval-1');
     expect(executed.map((e) => e.name)).toEqual(['publish_artifact']);
+  });
+
+  it('an approved publication is verified on the record before the step completes', async () => {
+    const cloud = new FakeCloud();
+    const { engine, executed } = fakeEngine({
+      cloud,
+      executor: async (name) => {
+        if (name === 'publish_artifact') {
+          return {
+            content: 'This needs your approval before anything happens. Nothing was changed.',
+            metadata: { notApplied: true, requiresApproval: true, approvalId: 'approval-1' },
+          };
+        }
+        return { content: 'unexpected', metadata: { notApplied: true } };
+      },
+      artifactTitles: ['ÃÆtlun'],
+    });
+    const started = await engine.start({
+      goal: 'JARVIS: analyze these documents and publish the plan',
+      conversationId: 'c',
+      projectId: 'p-1',
+      sources: [THREE_DOCS[0]],
+      surfaceArtifactId: 'art-1',
+    });
+    await engine.drive(started.runId);
+    expect(engine.get(started.runId)!.status).toBe('awaiting_approval');
+
+    const handled = await engine.reconcileApproval('approval-1', {
+      status: 'applied',
+      content: 'Publication 01 filed.',
+      metadata: { artifactId: 'art-1', publicationId: 'pub-1' },
+    });
+    expect(handled).toBe(true);
+    await waitFor(() => engine.get(started.runId)!.status === 'completed');
+    const run = engine.get(started.runId)!;
+    expect(run.status).toBe('completed');
+    expect(run.actions[0].status).toBe('applied');
+    expect(run.actions[0].readBack).toContain('publication 01');
+    // Reconciliation never re-runs the approved tool.
+    expect(executed.filter((e) => e.name === 'publish_artifact')).toHaveLength(1);
+
+    // A duplicate callback (heartbeat, double click, recovery) is a no-op.
+    await engine.reconcileApproval('approval-1', {
+      status: 'applied',
+      content: 'Publication 01 filed.',
+      metadata: { artifactId: 'art-1', publicationId: 'pub-1' },
+    });
+    expect(executed.filter((e) => e.name === 'publish_artifact')).toHaveLength(1);
+    expect(engine.get(started.runId)!.actions[0].status).toBe('applied');
+  });
+
+  it('an approval that ran but did not read back fails truthfully instead of completing', async () => {
+    const cloud = new FakeCloud();
+    const { engine } = fakeEngine({
+      cloud,
+      executor: async () => ({
+        content: 'This needs your approval before anything happens. Nothing was changed.',
+        metadata: { notApplied: true, requiresApproval: true, approvalId: 'approval-1' },
+      }),
+      artifactTitles: ['ÃÆtlun'],
+      publications: [],
+    });
+    const started = await engine.start({
+      goal: 'JARVIS: analyze these documents and publish the plan',
+      conversationId: 'c',
+      projectId: 'p-1',
+      sources: [THREE_DOCS[0]],
+      surfaceArtifactId: 'art-1',
+    });
+    await engine.drive(started.runId);
+    await engine.reconcileApproval('approval-1', {
+      status: 'applied',
+      content: 'Publication filed.',
+      metadata: { artifactId: 'art-1', publicationId: 'pub-1' },
+    });
+    const run = engine.get(started.runId)!;
+    expect(run.status).toBe('failed');
+    expect(run.status).not.toBe('completed');
+    expect(run.actions[0].status).toBe('failed');
+    expect(run.actions[0].summary).toContain('could not be verified');
+  });
+
+  it('cancelling while an approval is waiting removes the card and applies nothing', async () => {
+    const cloud = new FakeCloud();
+    const { engine, invoke } = fakeEngine({
+      cloud,
+      executor: async () => ({
+        content: 'This needs your approval before anything happens. Nothing was changed.',
+        metadata: { notApplied: true, requiresApproval: true, approvalId: 'approval-1' },
+      }),
+      artifactTitles: ['ÃÆtlun'],
+      publications: [],
+    });
+    const started = await engine.start({
+      goal: 'JARVIS: analyze these documents and publish the plan',
+      conversationId: 'c',
+      projectId: 'p-1',
+      sources: [THREE_DOCS[0]],
+      surfaceArtifactId: 'art-1',
+    });
+    await engine.drive(started.runId);
+    expect(await engine.cancel(started.runId, 'cancelled while waiting')).toBe(true);
+    const run = engine.get(started.runId)!;
+    expect(run.status).toBe('cancelled');
+    expect(run.actions[0].status).toBe('refused');
+    expect(invoke.mock.calls.some(([command, args]) =>
+      command === 'agent_approval_delete' && (args as any)?.id === 'approval-1'
+    )).toBe(true);
+  });
+
+  it('a rejected approval stops the run truthfully and changes nothing', async () => {
+    const cloud = new FakeCloud();
+    const { engine, executed } = fakeEngine({
+      cloud,
+      executor: async () => ({
+        content: 'This needs your approval before anything happens. Nothing was changed.',
+        metadata: { notApplied: true, requiresApproval: true, approvalId: 'approval-1' },
+      }),
+      artifactTitles: ['ÃÆtlun'],
+      publications: [],
+    });
+    const started = await engine.start({
+      goal: 'JARVIS: analyze these documents and publish the plan',
+      conversationId: 'c',
+      projectId: 'p-1',
+      sources: [THREE_DOCS[0]],
+      surfaceArtifactId: 'art-1',
+    });
+    await engine.drive(started.runId);
+    await engine.reconcileApproval('approval-1', { status: 'rejected' });
+    const run = engine.get(started.runId)!;
+    expect(run.status).toBe('cancelled');
+    expect(run.actions[0].status).toBe('refused');
+    expect(run.error).toContain('rejected');
+    expect(executed.filter((e) => e.name === 'publish_artifact')).toHaveLength(1);
+  });
+
+  it('a rejection for an action that had already applied records the publication instead', async () => {
+    const cloud = new FakeCloud();
+    const { engine } = fakeEngine({
+      cloud,
+      executor: async () => ({
+        content: 'This needs your approval before anything happens. Nothing was changed.',
+        metadata: { notApplied: true, requiresApproval: true, approvalId: 'approval-1' },
+      }),
+      artifactTitles: ['ÃÆtlun'],
+    });
+    const started = await engine.start({
+      goal: 'JARVIS: analyze these documents and publish the plan',
+      conversationId: 'c',
+      projectId: 'p-1',
+      sources: [THREE_DOCS[0]],
+      surfaceArtifactId: 'art-1',
+    });
+    await engine.drive(started.runId);
+    await engine.reconcileApproval('approval-1', { status: 'rejected' });
+    const run = engine.get(started.runId)!;
+    // The persisted publication is the stronger evidence: report it.
+    expect(run.actions[0].status).toBe('applied');
+  });
+
+  it('restart recovery reconciles a waiting run against the persisted publication', async () => {
+    const cloud = new FakeCloud();
+    const first = fakeEngine({
+      cloud,
+      executor: async () => ({
+        content: 'This needs your approval before anything happens. Nothing was changed.',
+        metadata: { notApplied: true, requiresApproval: true, approvalId: 'approval-1' },
+      }),
+      artifactTitles: ['ÃÆtlun'],
+    });
+    const started = await first.engine.start({
+      goal: 'JARVIS: analyze these documents and publish the plan',
+      conversationId: 'c',
+      projectId: 'p-1',
+      sources: [THREE_DOCS[0]],
+      surfaceArtifactId: 'art-1',
+    });
+    await first.engine.drive(started.runId);
+    const stored = first.engine.get(started.runId)!;
+    expect(stored.status).toBe('awaiting_approval');
+
+    // After a restart the approval row is gone and the publication is on the
+    // document record. The run must not stay `awaiting_approval`.
+    const restarted = fakeEngine({
+      cloud,
+      initialRuns: [stored],
+      approvalRows: [],
+      artifactTitles: ['ÃÆtlun'],
+    });
+    await restarted.engine.ensureLoaded();
+    await waitFor(() => restarted.engine.get(stored.id)?.status === 'completed');
+    const run = restarted.engine.get(stored.id)!;
+    expect(run.status).toBe('completed');
+    expect(run.actions[0].status).toBe('applied');
+  });
+
+  it('restart recovery keeps a genuine pending approval waiting', async () => {
+    const cloud = new FakeCloud();
+    const first = fakeEngine({
+      cloud,
+      executor: async () => ({
+        content: 'This needs your approval before anything happens. Nothing was changed.',
+        metadata: { notApplied: true, requiresApproval: true, approvalId: 'approval-1' },
+      }),
+      artifactTitles: ['ÃÆtlun'],
+    });
+    const started = await first.engine.start({
+      goal: 'JARVIS: analyze these documents and publish the plan',
+      conversationId: 'c',
+      projectId: 'p-1',
+      sources: [THREE_DOCS[0]],
+      surfaceArtifactId: 'art-1',
+    });
+    await first.engine.drive(started.runId);
+    const stored = first.engine.get(started.runId)!;
+
+    const restarted = fakeEngine({
+      cloud,
+      initialRuns: [stored],
+      approvalRows: [{ id: 'approval-1' }],
+      artifactTitles: ['ÃÆtlun'],
+      publications: [],
+    });
+    await restarted.engine.ensureLoaded();
+    expect(restarted.engine.get(stored.id)!.status).toBe('awaiting_approval');
   });
 
   it('a frozen project refuses the write and the run does not claim completion', async () => {

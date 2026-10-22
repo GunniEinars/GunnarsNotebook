@@ -23,6 +23,7 @@ import { tauriAdapter } from '../tauriAdapter';
 import { wasApplied } from '../toolOutcome';
 import { getCurrentPresence } from './presenceTracking';
 import { deliverToChat } from './atlasMessenger';
+import { reconcileJarvisApproval } from '../jarvis/approvalBridge';
 import {
   cancellationRefusal,
   type CancellationToken,
@@ -301,6 +302,17 @@ export async function executeApprovedAction(
   // the user is entitled to a retry after a transient failure. An applied one
   // stays claimed, so it can never run twice.
   if (gated && approval && !result.success) claimedApprovals.delete(approval.approvalId);
+  // If this approval belongs to a durable JARVIS run, tell the engine the
+  // outcome. This is notification only: the engine re-reads the persisted
+  // publication and never executes the tool again, so a duplicate callback
+  // cannot repeat the write.
+  if (approval?.approvalId && result.success) {
+    await reconcileJarvisApproval(approval.approvalId, {
+      status: 'applied',
+      content: result.content,
+      metadata: (result.metadata ?? {}) as Record<string, unknown>,
+    });
+  }
   return result;
 }
 

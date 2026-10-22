@@ -4862,6 +4862,11 @@ rules: [`AGENTS.md`](AGENTS.md) §"3.79.34 — JARVIS Phase B".
 - **Existing gates unchanged:** mutation authority from the original request, write envelope,
   project lifecycle, human approval (publication waits on the same `ApprovalCard`) and
   read-back before completion.
+- **Approval state is reconciled, not assumed:** on resolution the engine re-reads the
+  persisted publication (same revision, after the card was raised) before completing the
+  step; rejection/cancellation stop the run truthfully; boot and the minute heartbeat
+  reconcile; duplicate callbacks cannot repeat the write. A verified approval never leaves
+  the run `awaiting_approval`; a genuine pending request still waits.
 - **One surface:** `JarvisWorkflowPanel` in the Atlas sidebar.
 - **Guards:** `jarvisPhaseB.test.ts`, `atlasRuntime.test.ts`, `sandboxEnforcement.test.ts`,
   `atlasCapability.test.ts`, `toolInvariant.test.ts`, plus native

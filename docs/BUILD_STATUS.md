@@ -1,12 +1,14 @@
 # Build Status — Gunnars Notebook
 
-> **SOURCE CANDIDATE: v3.79.34 — JARVIS Phase B (built, NOT installed).**
+> **SOURCE CANDIDATE: v3.79.34 — JARVIS Phase B, corrective approval state (built, NOT installed).**
 > The source candidate adds the supervised multi-worker execution plane over the
 > v3.79.33 control plane. Its contract is
-> [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md). Installation, release
-> publication and Git push require separate authorization; the installed release
-> remains v3.79.33 until then. The candidate's exact artifact size/hash and gate
-> counts are recorded in the v3.79.34 section at the end of this file.
+> [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md). The corrective build makes
+> an approved action verified on the project record before the run advances; rejection,
+> cancellation, restart and duplicate callbacks are truthful and idempotent.
+> Installation, release publication and Git push require separate authorization; the
+> installed release remains v3.79.33 until then. The candidate's exact artifact
+> size/hash and gate counts are recorded in the v3.79.34 section at the end of this file.
 >
 > **INSTALLED RELEASE: v3.79.33 corrective — installed and first-launched, FIRST LAUNCH PASS (2026-10-22).**
 > The first v3.79.33 installer failed preflight (advertised auto-pause had no
@@ -3842,38 +3844,49 @@ All `registerChainService.ts` IPC calls confirmed against Rust signatures: `risk
 
 ---
 
-## v3.79.34 — JARVIS Phase B source candidate (built, NOT installed)
+## v3.79.34 — JARVIS Phase B source candidate (corrective approval state; built, NOT installed)
 
 **Scope.** One supervised multi-worker execution plane over the v3.79.33 control
 plane. No new assistant, executor, approval system, scheduler or memory store.
-No SQLite migration.
+No SQLite migration. The corrective build connects the existing approval card to the
+durable run: the approved action is verified on the project record before the step
+completes; rejection, cancellation, restart and duplicate callbacks are truthful and
+idempotent.
 
 **Build.** Version 3.79.34 in `package.json`, `src-tauri/Cargo.toml` and
 `src-tauri/tauri.conf.json`. Release target `x86_64-pc-windows-gnu`, built with
 `build.ps1`. Installer:
 `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.34_x64-setup.exe`.
 
-**Exact artifact hash/size and the gate counts are recorded in the Phase B
-release report** (`docs/ATLAS_JARVIS_PHASE_B_RELEASE.md`) after the acceptance
-run. This section deliberately does not quote a hash from an earlier build.
+**Superseded artifacts (do not install):** first build binary 27,442,908 bytes /
+`78085487382FAAAFCBA7301B27BCDA41E7E79F847EFDD4843ABCED4E6B987C33`, installer
+9,376,299 bytes /
+`CF0E5D10620283ACA6BE1C1DA5AF6A0BAC26543313293AC801F669637152862F`; intermediate
+corrective binary 27,444,444 bytes /
+`00DB37E3A2DF90613F8210364236D69FE31056B31AB8883E1F4C0FCEF1F6DDCD`, installer
+9,378,513 bytes /
+`8DA169CF3EAE1B733BE8A9263E3099CE3C719AF1B20BA7E6541FB3915951CF30`. They are
+build history only.
 
 **Verification performed for this candidate:**
 
 | Gate | Result |
 |---|---|
 | `npx tsc --noEmit` | 0 errors |
-| Focused JARVIS suite | 18/18 |
-| Full Vitest suite | 416 files passed / 15 skipped; 7,213 tests passed / 22 skipped |
+| Focused JARVIS suite | 25/25 (approval verification, rejection, cancel, restart, duplicate callback) |
+| Full Vitest suite | 416 files passed / 15 skipped; 7,220 tests passed / 22 skipped |
 | Rust tests | 548 passed / 0 failed / 10 ignored / 59 filtered |
 | ESLint (changed files) | 0 errors |
-| `npm run lint:ps1` | clean |
-| Native Phase B acceptance A–N | 32/32 checks passed |
+| `npm run lint:ps1` | 19 scripts clean |
+| Native Phase B acceptance A–N (with J2/J3/J4 approval lifecycle) | 39/39 checks passed |
 | Native smoke | passed |
 | Native Phase A auto-pause | 18/18 passed |
-| Installer | 9,376,299 bytes, SHA-256 `CF0E5D10620283ACA6BE1C1DA5AF6A0BAC26543313293AC801F669637152862F` |
-| Binary | 27,442,908 bytes, SHA-256 `78085487382FAAAFCBA7301B27BCDA41E7E79F847EFDD4843ABCED4E6B987C33` |
+| Installer | 9,378,236 bytes, SHA-256 `ABD1BCF2DA8B5CD615BB6F6676772A26C8BDDC20912525D88D518ED97C9316CB` |
+| Binary | 27,443,932 bytes, SHA-256 `968AA126F51245D38BE6D24DFE224A9540405CCF679C63B9FB5A47E37B2D64C0` |
 
-**Local commits:** `ebf0c2d` (initial implementation) and `9d42768` (final: heartbeat
-supervision + final acceptance harness). A documentation follow-up records these lines.
+**Local commits:** `ebf0c2d` (initial implementation), `9d42768` (heartbeat supervision +
+acceptance harness), and the scoped corrective commit recorded in the Phase B release
+report. A documentation follow-up records these lines.
 **Not performed:** installation of the candidate, first launch, Git push, release publication
-and any live-database migration. All require separate authorization.
+and any live-database migration. All require separate authorization. The installed release
+remains v3.79.33 corrective.
