@@ -24,7 +24,7 @@ alter the installed application).
 | Installer size | **9,376,299 bytes** |
 | Installer SHA-256 | **`CF0E5D10620283ACA6BE1C1DA5AF6A0BAC26543313293AC801F669637152862F`** |
 | Built (local) | 2026-10-22 19:19 local time |
-| Local commit | final implementation commit recorded in §9; initial Phase B commit `ebf0c2d` |
+| Local commit | final implementation commit **`9d42768`** (heartbeat supervision); initial Phase B commit `ebf0c2d` |
 
 No installer was run. No existing installation was modified. No live database was opened or
 migrated by the build or the acceptance harness.
@@ -190,8 +190,8 @@ See `ATLAS_JARVIS_PHASE_B.md` §11. The load-bearing ones:
   harness pointed the app at a local fake OpenAI-compatible endpoint with a synthetic key.
 
 Initial implementation commit: **`ebf0c2d`** — `feat(atlas): JARVIS Phase B multi-worker
-engine and durable supervised workflows`. The final binary additionally contains the heartbeat
-supervision change (the existing `eventBus` is started idempotently), recorded in the follow-up
-implementation commit. The documentation commits that carry these lines are separate. None of
-these commits was pushed, and the repository's post-commit push hook was disabled for every
-commit command.
+engine and durable supervised workflows`. Final implementation commit (the binary/manifest above):
+**`9d42768`** — `fix(atlas): run JARVIS supervision on the existing minute heartbeat`, which
+starts the existing `eventBus` idempotently and carries the final native acceptance harness.
+The documentation commits that carry these lines are separate. None of these commits was
+pushed, and the repository's post-commit push hook was disabled for every commit command.
