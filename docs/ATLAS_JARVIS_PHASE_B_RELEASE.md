@@ -33,7 +33,7 @@ alter the installed application).
 | Installer size | **9,378,236 bytes** |
 | Installer SHA-256 | **`ABD1BCF2DA8B5CD615BB6F6676772A26C8BDDC20912525D88D518ED97C9316CB`** |
 | Built (local) | 2026-10-22 21:09 local time |
-| Local commits | corrective implementation **`796d44e`**; earlier Phase B commits `ebf0c2d`, `9d42768`; final HEAD **`192adce`** (documentation) |
+| Local commits | corrective implementation **`796d44e`**; earlier Phase B commits `ebf0c2d`, `9d42768`; preflight documentation baseline **`192adce`** (this correction commit follows) |
 
 No installer was run. No existing installation was modified. No live database was opened or
 migrated by the build or the acceptance harness.
@@ -244,9 +244,9 @@ Initial implementation commit: **`ebf0c2d`** — `feat(atlas): JARVIS Phase B mu
 engine and durable supervised workflows`. Heartbeat implementation commit: **`9d42768`** —
 `fix(atlas): run JARVIS supervision on the existing minute heartbeat`. Corrective approval-state
 commit (the source of the binary/manifest above): **`796d44e`** —
-`fix(atlas): reconcile JARVIS approval state with the persisted result`. Final documentation
-HEAD: **`192adce`**. None of these commits was pushed, and the repository's post-commit push hook
-was disabled for every commit command.
+`fix(atlas): reconcile JARVIS approval state with the persisted result`. Preflight documentation
+baseline: **`192adce`** (a documentation-only correction commit follows). None of these commits
+was pushed, and the repository's post-commit push hook was disabled for every commit command.
 
 ---
 
@@ -257,7 +257,7 @@ installed or launched**, and no project, document or register was modified.
 
 | Gate | Result |
 |---|---|
-| Repository HEAD | `192adce` (documentation) on top of `796d44e`; `ebf0c2d` and `9d42768` are ancestors; Phase A commits `d6e7454` / `84fc2e8` are ancestors |
+| Preflight baseline | `192adce` (documentation) on top of `796d44e`; `ebf0c2d` and `9d42768` are ancestors; Phase A commits `d6e7454` / `84fc2e8` are ancestors; the documentation-only correction commit is a child |
 | Version declarations | `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`, and both artifact `FileVersion` / `ProductVersion` = **3.79.34** |
 | NSIS installer | **9,378,236 bytes** · SHA-256 `ABD1BCF2DA8B5CD615BB6F6676772A26C8BDDC20912525D88D518ED97C9316CB` (64 hex characters, matches) |
 | Standalone binary | **27,443,932 bytes** · SHA-256 `968AA126F51245D38BE6D24DFE224A9540405CCF679C63B9FB5A47E37B2D64C0` (64 hex characters, matches) |

@@ -3891,8 +3891,9 @@ commits `944862a` / `192adce`. No push.
 and any live-database migration. All require separate authorization. The installed release
 remains v3.79.33 corrective.
 
-**Final release preflight (2026-10-22):** HEAD `192adce`; every Phase A/B commit is an
-ancestor; version 3.79.34 in all four declarations; installer and binary re-hashed to the values
+**Final release preflight (2026-10-22):** baseline HEAD `192adce` (a documentation-only
+correction commit follows); every Phase A/B commit is an ancestor; version 3.79.34 in all four
+declarations; installer and binary re-hashed to the values
 above (both 64-character SHA-256); installed v3.79.33 executable 27,426,101 bytes /
 `36ABF5E45980281F6EC75272B6EADFEE36ECDE8971020CDDDF3ACF01F17A7035`, registry
 `DisplayVersion 3.79.33`; live database schema 42, `quick_check=ok`, 82 tables, no migration;

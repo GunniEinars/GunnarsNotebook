@@ -3,8 +3,9 @@
 **Version:** 3.79.34 (source release candidate; not installed by this work). This document
 describes the corrective build that closes the approval-state gap found by the first native
 acceptance run.
-**Status:** committed locally (`796d44e`, with documentation at `192adce`); not installed and
-not pushed. Installation, release publication and Git push require separate authorization.
+**Status:** committed locally (`796d44e`, with the preflight documentation baseline at
+`192adce`); not installed and not pushed. Installation, release publication and Git push require
+separate authorization.
 **Predecessor:** [ATLAS_JARVIS_FOUNDATION.md](ATLAS_JARVIS_FOUNDATION.md) (Phase A, v3.79.33).
 
 > This document describes what the code DOES. Planned capabilities are marked as

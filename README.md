@@ -138,8 +138,8 @@ multi-worker execution plane. Read in this order:
 v3.79.33 carries the documented boundaries recorded in the current-state doc §24 (Telegram
 chat-turn claim boundary, local 4B tool selection, and the Phase A/B split). v3.79.34 adds
 JARVIS Phase B; it is **not installed** by this work and its installer/push require separate
-authorization. The final release preflight passed on 2026-10-22 (HEAD `192adce`,
-artifacts re-hashed, fresh v3.79.33 rollback verified); installation and
+authorization. The final release preflight passed on 2026-10-22 (baseline HEAD
+`192adce`, artifacts re-hashed, fresh v3.79.33 rollback verified); installation and
 independent review still require separate authorization. Phase C remains
 unimplemented; the remaining roadmap is recorded in `ATLAS_JARVIS_PHASE_B.md` §12.
 
