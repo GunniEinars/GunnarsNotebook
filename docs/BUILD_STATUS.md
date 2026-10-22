@@ -2,8 +2,8 @@
 
 > **INSTALLED RELEASE: v3.79.34 — JARVIS Phase B — installed and first-launched, FIRST LAUNCH PASS (2026-10-22).**
 > The supervised multi-worker execution plane over the v3.79.33 control plane: one
-> workflow interface (`src/renderer/lib/jarvis/`), deterministic direct/sequential/
-> parallel planning, up to three read-only cloud workers, verified findings,
+> workflow interface (`src/renderer/lib/jarvis/`), direct ordinary chat plus
+> sequential/parallel workflow planning, up to three read-only cloud workers, verified findings,
 > parent-only execution through the existing `toolExecutor`, durable runs in
 > `app_state` with restart recovery, and approval reconciliation against the
 > persisted result. Contract: [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md).

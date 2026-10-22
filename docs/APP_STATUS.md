@@ -936,9 +936,9 @@ monitoring stayed OFF, Playbooks stayed quarantined, and no workflow was started
 **What it adds (implemented):**
 
 - one supervised workflow engine (src/renderer/lib/jarvis/);
-- deterministic direct / sequential / parallel planning with validated
-  dependencies, permitted tools, project scope, evidence requirements and hard
-  budgets;
+- deterministic planning: ordinary chat is direct and bypasses the planner; workflow
+  plans are sequential or parallel, with validated dependencies, permitted tools,
+  project scope, evidence requirements and hard budgets;
 - up to three concurrent read-only cloud workers (DeepSeek Direct preferred,
   otherwise the configured cloud), each returning structured findings with
   supplied source ids and verbatim quotes;

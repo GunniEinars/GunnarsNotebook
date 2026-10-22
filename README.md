@@ -3,11 +3,11 @@
 AI-Powered Project Management System with NotebookLM capabilities.
 
 > **Installed release: v3.79.34 — JARVIS Phase B (2026-10-22) — FIRST LAUNCH PASS.**
-> Supervised multi-worker workflow engine over the v3.79.33 control plane: deterministic
-> direct/sequential/parallel planning, up to three read-only cloud workers, verified
-> findings, parent-only execution through the existing executor, durable runs in
-> `app_state` with restart recovery, and approval reconciliation. Installed executable
-> 27,443,932 bytes, SHA-256
+> Supervised multi-worker workflow engine over the v3.79.33 control plane: direct ordinary
+> chat, sequential/parallel workflow planning for explicit JARVIS runs, up to three read-only
+> cloud workers, verified findings, parent-only execution through the existing executor,
+> durable runs in `app_state` with restart recovery, and approval reconciliation. Installed
+> executable 27,443,932 bytes, SHA-256
 > `2B929C5B1B24DF034F42F6D16C42F78CDF60DF3541ED41585922F20B8A0920CC`;
 > schema v42; installed and launched once through the existing Start Menu shortcut at
 > 21:45 local. The previous installed release, v3.79.33 corrective, is superseded.

@@ -1110,8 +1110,9 @@ Items 3–5 remain open after v3.79.34; Phase C remains unimplemented (§25).
 **What it adds.** One supervised workflow engine over the existing runtime
 (`src/renderer/lib/jarvis/`):
 
-- deterministic planner: direct / sequential / parallel, validated dependencies, permitted
-  tools, project scope, evidence requirement and hard budgets;
+- deterministic planner: an ordinary chat turn is answered directly and bypasses the planner;
+  a workflow plan is sequential or parallel, with validated dependencies, permitted tools,
+  project scope, evidence requirement and hard budgets;
 - up to three concurrent **read-only** cloud workers (DeepSeek Direct preferred when
   configured), each with structured findings, supplied source ids and verbatim quotes;
 - parent-only synthesis and action execution through the existing `toolExecutor`, mutation

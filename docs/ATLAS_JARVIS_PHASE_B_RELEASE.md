@@ -44,8 +44,9 @@ migrated by the build or the acceptance harness.
 
 One workflow interface, `src/renderer/lib/jarvis/`, over the existing runtime:
 
-- `plan.ts` — deterministic direct / sequential / parallel plan, dependencies, permitted
-  tools, project scope, evidence requirement, hard limits; cycle detection is iterative
+- `plan.ts` — deterministic plan. An ordinary chat turn is answered directly and bypasses the
+  planner; a workflow plan is sequential or parallel. Dependencies, permitted tools, project
+  scope, evidence requirement and hard limits are settled here; cycle detection is iterative
   (Kahn), and a plan is re-validated on load.
 - `worker.ts` — bounded read-only cloud worker. No tools, executor, approval or write
   credential. Strict JSON findings; every source id and every quote is validated against the

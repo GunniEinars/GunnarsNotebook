@@ -74,7 +74,7 @@ the first-launch session; no run was started and no provider benchmark was run.
 The isolated native acceptance (`.e2e-tauri/atlas-jarvis-phase-b.mjs`,
 deterministic provider, isolated `GUNNARS_DB_PATH`, real WebView2 controls and the
 real `toolExecutor`) ran on this exact build: **39 checks passed, 0 failed**,
-including direct/sequential/parallel planning, three concurrent read-only workers,
+including direct ordinary chat, sequential/parallel workflow planning, three concurrent read-only workers,
 dependency ordering, restart/resume, cancel, frozen-project refusal, the full
 approval lifecycle and duplicate-callback safety. The built frontend asset that
 this binary embeds contains the JARVIS runtime (`start_jarvis_workflow`,

@@ -5185,9 +5185,11 @@ monitoring OFF, no workflow started). Live multi-worker provider performance rem
 
 `src/renderer/lib/jarvis/` is the whole feature:
 
-- `plan.ts` — deterministic planner. Chooses **direct / sequential / parallel**,
-  settles dependencies, permitted tools, project scope, evidence requirement and
-  budgets. Model calls never choose a tool at this layer.
+- `plan.ts` — deterministic planner. An ordinary chat turn is answered **directly** and
+  never enters the workflow planner; a workflow plan is **sequential or parallel**
+  (`jarvisModeFor`), with settled dependencies, permitted tools, project scope, evidence
+  requirement and budgets. The `mode` union retains `direct` for the direct path.
+  Model calls never choose a tool at this layer.
 - `worker.ts` — up to **three read-only cloud workers**. A worker has no tools,
   no executor, no approval path and no write credential. It returns structured
   findings citing supplied source ids and verbatim quotes.

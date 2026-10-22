@@ -5373,7 +5373,7 @@ Full contract: [`docs/ATLAS_JARVIS_PHASE_B.md`](docs/ATLAS_JARVIS_PHASE_B.md). A
 rules: [`AGENTS.md`](AGENTS.md) §"3.79.34 — JARVIS Phase B".
 
 - **One workflow interface**, `src/renderer/lib/jarvis/`: deterministic planner
-  (direct/sequential/parallel), up to three read-only cloud workers, one parent synthesis,
+  (direct chat path; sequential/parallel plans), up to three read-only cloud workers, one parent synthesis,
   parent-only execution through the existing `toolExecutor`.
 - **Workers cannot write or choose tools.** They return structured findings with a supplied
   source id and a verbatim quote; invented references and absent quotes are dropped. A worker

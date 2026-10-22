@@ -50,7 +50,7 @@ No workflow was started and no provider benchmark was run in this task.
 
 | Required capability | Evidence |
 |---|---|
-| Direct / sequential / parallel planning | `src/renderer/lib/jarvis/plan.ts` (`jarvisModeFor`, direct/sequential/parallel), included in the v3.79.34 build; frontend bundle `dist/renderer/assets/index-DfO02Zf2.js` contains the JARVIS runtime |
+| Direct / sequential / parallel planning | `plan.ts`: an ordinary chat turn is answered directly and bypasses the planner (native scenario A); a workflow plan is sequential or parallel (`jarvisModeFor`); the `mode` union retains `direct`. Included in the v3.79.34 build; the built frontend bundle contains the JARVIS runtime |
 | Maximum three read-only workers | `JARVIS_LIMITS.maxWorkers = 3` and `JARVIS_LIMITS.maxAnalysisSteps = 3` in `types.ts`; workers have no tools, executor, approval path or write credential |
 | Durable run storage and restart recovery | `store.ts` → one `app_state` document (`gunnars_notebook_jarvis_runs`); `recoverJarvisRunsOnBoot`; no SQLite migration |
 | Pause / Resume / Cancel | `engine.ts` `pause`, `resume`, `cancel`; `JarvisWorkflowPanel` controls; cancellation removes a pending approval card |
