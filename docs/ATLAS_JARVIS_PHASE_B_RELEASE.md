@@ -1,8 +1,8 @@
 # Atlas JARVIS Phase B — release evidence (v3.79.34)
 
-**Status:** rebuilt and acceptance-tested source candidate (approval-state corrective).
-**NOT installed and NOT pushed.** The final release preflight passed on 2026-10-22.
-Installation, release publication and Git push require separate authorization.
+**Status:** rebuilt, acceptance-tested, **installed 2026-10-22, and first-launched successfully
+(FIRST LAUNCH PASS)**. **NOT pushed.** Release publication is the local
+`release-archive/v3.79.34/`; Git push still requires separate authorization.
 
 **Superseded artifacts:** both earlier builds of this candidate are **superseded** and must not be
 installed. They are retained only as build history.
@@ -14,8 +14,8 @@ installed. They are retained only as build history.
 
 **Contract:** [ATLAS_JARVIS_PHASE_B.md](ATLAS_JARVIS_PHASE_B.md)
 **Phase A record:** [ATLAS_JARVIS_FOUNDATION.md](ATLAS_JARVIS_FOUNDATION.md) §15
-**Installed release at the time of this work:** v3.79.33 corrective (the candidate does not
-alter the installed application).
+**Installed release:** v3.79.34 since 2026-10-22 21:45 local (previous v3.79.33 corrective
+superseded). First-launch acceptance: [`release-archive/v3.79.34/ACCEPTANCE.md`](../release-archive/v3.79.34/ACCEPTANCE.md).
 
 ---
 
@@ -204,8 +204,8 @@ measurement of orchestration overlap, not a benchmark of provider throughput.
   tests, limitations, roadmap.
 - `docs/ATLAS_JARVIS_PHASE_B_RELEASE.md` — this report: superseded artifacts, new hashes and
   the corrective evidence.
-- `docs/ATLAS_RUNTIME_CURRENT_STATE.md` — §25 (candidate, not installed).
-- `docs/BUILD_STATUS.md` and `docs/APP_STATUS.md` — v3.79.34 candidate sections.
+- `docs/ATLAS_RUNTIME_CURRENT_STATE.md` — §0a and §25 (installed release, first launch PASS).
+- `docs/BUILD_STATUS.md` and `docs/APP_STATUS.md` — v3.79.34 installed sections and first-launch record.
 - `README.md` — installed-vs-candidate status and reading order.
 
 ---
@@ -231,29 +231,34 @@ See `ATLAS_JARVIS_PHASE_B.md` §11. The load-bearing ones:
 
 ## 9. Installation / publication status
 
-- **Installed:** no. The installed release remains v3.79.33 corrective.
+- **Installed:** **yes** — v3.79.34 since 2026-10-22 21:45 local; first launch **PASS**. The
+  previous v3.79.33 corrective is superseded.
 - **Git commits:** local commits recorded below; **no push** (the repository's post-commit
   push hook was disabled for every commit command, and no remote operation was performed).
-- **Release publication/archiving:** not performed; the built installer remains under
-  `src-tauri/target/.../bundle/nsis/`.
-- **Live database:** untouched; all acceptance used an isolated `GUNNARS_DB_PATH`.
-- **Credentials:** no key was read, exported, copied or logged by this work. The native
-  harness pointed the app at a local fake OpenAI-compatible endpoint with a synthetic key.
+- **Release publication/archiving:** local `release-archive/v3.79.34/` holds the installer, the
+  standalone binary, `ACCEPTANCE.md` and `RELEASE_MANIFEST.md`; both archived artifacts were
+  re-hashed after copying and match.
+- **Live database:** first launch opened the production database as normal — schema v42,
+  `quick_check=ok`, 82 tables, every project/register/document/Work Product/settings count
+  unchanged, and no migration. The native acceptance used an isolated `GUNNARS_DB_PATH`.
+- **Credentials:** no key was read, exported, copied or logged by the operator. The native
+  harness pointed the app at a local fake OpenAI-compatible endpoint with a synthetic key; first
+  launch used the configured provider only for the app's own $0 health probes.
 
 Initial implementation commit: **`ebf0c2d`** — `feat(atlas): JARVIS Phase B multi-worker
 engine and durable supervised workflows`. Heartbeat implementation commit: **`9d42768`** —
 `fix(atlas): run JARVIS supervision on the existing minute heartbeat`. Corrective approval-state
 commit (the source of the binary/manifest above): **`796d44e`** —
-`fix(atlas): reconcile JARVIS approval state with the persisted result`. Preflight documentation
-baseline: **`192adce`** (a documentation-only correction commit follows). None of these commits
-was pushed, and the repository's post-commit push hook was disabled for every commit command.
+`fix(atlas): reconcile JARVIS approval state with the persisted result`. Documentation commits:
+**`192adce`**, **`940b1f7`**, **`ce8450d`**. None of these commits was pushed, and the
+repository's post-commit push hook was disabled for every commit command.
 
 ---
 
 ## 10. Final release preflight (2026-10-22)
 
-Focused, read-only preflight of the final source and artifacts. The new build was **not
-installed or launched**, and no project, document or register was modified.
+Focused, read-only preflight of the final source and artifacts, performed **before** installation.
+No project, document or register was modified by the preflight.
 
 | Gate | Result |
 |---|---|
@@ -271,5 +276,27 @@ installed or launched**, and no project, document or register was modified.
 The preflight also corrected documentation-only staleness (local-commit wording, worker
 provider wording, and an explicit Phase C/roadmap statement). No binary was rebuilt for these
 changes. The final artifacts remain under
-`src-tauri/target/x86_64-pc-windows-gnu/release/`; installation of the candidate remains a
-separate authorization.
+`src-tauri/target/x86_64-pc-windows-gnu/release/`; the candidate was subsequently installed and
+first-launched under separate authorization (see §11).
+
+---
+
+## 11. Installation and first-launch acceptance (2026-10-22)
+
+ONE controlled current-user NSIS installation (no elevation, no automatic launch) followed by ONE
+normal launch through the existing Start Menu shortcut at 21:45 local.
+
+| Item | Observed |
+|---|---|
+| Installed executable | 27,443,932 bytes · SHA-256 `2B929C5B1B24DF034F42F6D16C42F78CDF60DF3541ED41585922F20B8A0920CC` · FileVersion/ProductVersion/registry 3.79.34 |
+| Provenance | Installed bytes equal the archived standalone binary except 3 bytes at offset 19,476,557–59 (`__TAURI_BUNDLE_TYPE_VAR_NSS` vs `…_UNK`); installer `ABD1BCF2…C9316CB` |
+| Boot | `Version: 3.79.34`; no error, warning, fatal or migration line |
+| Pages | Dashboard, Projects, Tasks, Notebook + Notebook Chat / Notebook Atlas, Work Products, Global Atlas, Settings, Automations, RFI Log all loaded |
+| Schema / integrity | `user_version = 42`; `quick_check = ok`; `foreign_key_check` empty; 82 tables; no migration |
+| Data / settings | All project/register/document/Work Products counts unchanged; settings row unchanged; `openrouter` / `deepseek` / `deepseek-flash` |
+| Proactive state | Master switch **OFF** retained; watchers unchanged but not polled; Playbooks quarantined; no autonomous writes |
+| JARVIS | Present in the installed build; **no run started**, so the panel renders nothing. Native acceptance on the same build: **39/39** |
+| Background AI | Three $0 provider health probes only; no new `agent_action_log`, `atlas_activity`, `communications` or proposal rows |
+
+**Not verified:** live multi-worker provider performance and cost. Phase C remains unimplemented.
+Full evidence: [`release-archive/v3.79.34/ACCEPTANCE.md`](../release-archive/v3.79.34/ACCEPTANCE.md).

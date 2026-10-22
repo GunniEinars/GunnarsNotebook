@@ -1,7 +1,7 @@
 # App Status — Gunnars Notebook
 
-> **SOURCE CANDIDATE: v3.79.34 — JARVIS Phase B, corrective approval state (built, NOT installed).**
-> Adds one supervised multi-worker workflow engine over the installed v3.79.33
+> **INSTALLED RELEASE: v3.79.34 — JARVIS Phase B — installed and first-launched, FIRST LAUNCH PASS (2026-10-22).**
+> Adds one supervised multi-worker workflow engine over the v3.79.33
 > control plane: deterministic planner, up to three read-only cloud workers
 > (DeepSeek Direct preferred), verified findings, parent-only execution through the existing executor, durable
 > runs in `app_state` with restart recovery, and one progress surface in the
@@ -9,34 +9,35 @@
 > run advances; rejection, cancellation, restart and duplicate callbacks are
 > truthful and idempotent. It adds no second assistant, executor, approval system,
 > scheduler or memory store, and it performs no SQLite migration. Contract and
-> limitations: [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md). The installed
-> release remains v3.79.33; installation and release publication require separate
-> authorization.
+> limitations: [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md).
+> It was installed through the accepted controlled current-user NSIS installation
+> and launched once through the existing Start Menu shortcut at 21:45 local.
+> Schema is unchanged (v42; no migration), every production record count is
+> unchanged, proactive monitoring stayed OFF, and no workflow was started. Live
+> multi-worker provider performance remains unverified. Evidence:
+> [`release-archive/v3.79.34/ACCEPTANCE.md`](../release-archive/v3.79.34/ACCEPTANCE.md).
 >
-> **INSTALLED STATUS: v3.79.33 corrective — installed and first-launched, FIRST LAUNCH PASS (2026-10-22).**
-> The first v3.79.33 candidate failed preflight: Settings advertised an automatic
-> pause during interactive Atlas work, and no production code emitted the event
-> its listener waited for. This corrective build implements the pause, keeps
-> manual Pause/Stop/OFF authoritative over automatic resume, separates the
-> Dashboard states, and reconciles the documentation. It was installed through
-> the accepted controlled current-user NSIS installation and launched once through
-> the existing Start Menu shortcut. Schema is unchanged (v42; no migration), and
-> every production record count is unchanged. Evidence is in the **v3.79.33
-> corrective** section below and in
-> [`ATLAS_JARVIS_FOUNDATION.md`](ATLAS_JARVIS_FOUNDATION.md).
+> **PREVIOUS INSTALLED STATUS: v3.79.33 corrective — installed and first-launched
+> (2026-10-22, 17:32 local), superseded by v3.79.34.** The first v3.79.33 candidate
+> failed preflight because Settings advertised an automatic pause that no
+> production code emitted. The corrective build implemented the pause, kept manual
+> Pause/Stop/OFF authoritative over automatic resume, separated the Dashboard
+> states, and reconciled the documentation. Its record is retained below and in
+> [`release-archive/v3.79.33/RELEASE_MANIFEST.md`](../release-archive/v3.79.33/RELEASE_MANIFEST.md).
 >
 > The historical feature matrix below still describes the 3.70.0 line. The last
 > full RC certification milestone is v3.79.20 (runtime `71e1b77`, schema v41);
 > the newest Git tags are `v3.79.22`, `v3.79.21` and `v3.79.20`, and the installed
-> release is v3.79.33, as recorded in
+> release is v3.79.34, as recorded in
 > [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md).
 
 ---
 
-## v3.79.33 corrective — proactive auto-pause that actually runs
+## v3.79.33 corrective — proactive auto-pause that actually runs (previous installed release)
 
-**Installed 2026-10-22; first launch PASS.** Installation and first launch were
-separately authorized and accepted; the build-time evidence below is unchanged.
+**Installed 2026-10-22; first launch PASS. Superseded by v3.79.34 on the same day.**
+Installation and first launch were separately authorized and accepted; the build-time
+evidence below is unchanged.
 
 The v3.79.33 preflight correctly failed on a release-truth blocker: the Settings
 copy promised that proactive monitoring pauses during interactive Atlas work,
@@ -924,10 +925,13 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 
 ---
 
-## v3.79.34 - JARVIS Phase B (source candidate, NOT installed)
+## v3.79.34 - JARVIS Phase B (installed 2026-10-22; first launch PASS)
 
-**Installed status unchanged:** v3.79.33 corrective is the installed release.
-This section describes the v3.79.34 source candidate only.
+**Installed status:** v3.79.34 is the installed release. It was installed with the
+accepted controlled current-user NSIS installation and launched once through the
+existing Start Menu shortcut at 21:45 local. Schema stayed v42, every production
+record count was unchanged, DeepSeek Direct remained configured, proactive
+monitoring stayed OFF, Playbooks stayed quarantined, and no workflow was started.
 
 **What it adds (implemented):**
 
@@ -953,11 +957,16 @@ This section describes the v3.79.34 source candidate only.
 - proposeJarvisWorkflow() as the only proactive integration point (a paused
   proposal that executes nothing).
 
-**Not installed / not verified in this work:** candidate installation, first
-launch, live-database migration, Git push, release publication, and long-running
-real-provider cost behaviour beyond the bounded acceptance. Local commits
-`ebf0c2d`, `9d42768`, `796d44e` and `192adce` exist; none was pushed. See
-docs/ATLAS_JARVIS_PHASE_B.md section 11 and the release report.
+**Verified at installation:** installation, first launch (21:45 local), schema v42
+unchanged, every production record count unchanged, DeepSeek Direct configured,
+proactive monitoring OFF, Playbooks quarantined, and no JARVIS run started.
+**Not performed / not verified:** Git push, release publication outside the local
+archive, live-database migration (none was needed), live multi-worker provider
+performance or cost, and long-running real-provider behaviour. No provider
+benchmark was run at first launch. Local commits `ebf0c2d`, `9d42768`, `796d44e`,
+`192adce`, `940b1f7`, `ce8450d` exist; none was pushed. See
+docs/ATLAS_JARVIS_PHASE_B.md section 11, the release report, and
+[`release-archive/v3.79.34/ACCEPTANCE.md`](../release-archive/v3.79.34/ACCEPTANCE.md).
 
 **Phase C / remaining roadmap (not implemented):** a proactive trigger that
 calls `proposeJarvisWorkflow()` (a paused proposal only), broader action

@@ -5148,20 +5148,19 @@ Three different things, deliberately not collapsed:
 
 ### Known limitations / next phase
 
-- **Superseded by v3.79.34 — JARVIS Multi-Worker exists in the source candidate**
-  (§ below), not in the installed v3.79.33. The autonomous PROACTIVE tier still
-  does not auto-start a workflow; it may only propose a paused run.
-- Supervised workflows are implemented in the v3.79.34 source candidate (§ below);
-  the earlier "planned tier" statement describes v3.79.33 only. No Phase C code
-  exists in this build.
+- **Superseded by v3.79.34 — JARVIS Multi-Worker is installed** (§ below). The autonomous
+  PROACTIVE tier still does not auto-start a workflow; it may only propose a paused run.
+- Supervised workflows are implemented and installed in v3.79.34; the earlier "planned tier"
+  statement describes v3.79.33 only. No Phase C code exists in this build.
 - Telegram's chat *turn* still resolves the local backend and does not run `checkTurnClaim`;
   its tool execution is fully guarded through the renderer bridge.
 - Auto-pause is triggered by Atlas chat turns. Mere mouse/key activity only extends the
   inactivity window and does not pause the loop (pausing on every pointer move would suppress
   monitoring entirely).
-- At build time the installed base was v3.79.32. v3.79.33 was installed on 2026-10-22 under
-  separate authorization and passed its first launch (schema v42 unchanged, record counts
-  unchanged); live project/register data was not modified.
+- At build time the installed base was v3.79.32. v3.79.33 was installed on 2026-10-22 and passed
+  its first launch, then was superseded by v3.79.34, which was installed the same day and passed
+  its first launch at 21:45 (schema v42 unchanged, record counts unchanged, proactive OFF, no
+  JARVIS workflow started). Live project/register data was not modified.
 
 Guards: `atlasAutoPause.test.ts` (A–I), `autonomySafety.test.ts`, `autonomyFailClosed.test.ts`,
 `autonomyStartFailClosed.test.ts`, `settingsCoverage.test.ts`, `i18nDiscipline.test.ts`,
@@ -5177,6 +5176,10 @@ The execution plane over the v3.79.33 control plane. **No second assistant,
 agent framework, executor, approval system, scheduler or memory store.** The
 full contract is [`docs/ATLAS_JARVIS_PHASE_B.md`](docs/ATLAS_JARVIS_PHASE_B.md);
 the Phase A record is [`docs/ATLAS_JARVIS_FOUNDATION.md`](docs/ATLAS_JARVIS_FOUNDATION.md) §15.
+
+**Installed 2026-10-22; first launch PASS** (ONE current-user NSIS installation, one normal
+Start Menu launch at 21:45 local; schema v42 unchanged, record counts unchanged, proactive
+monitoring OFF, no workflow started). Live multi-worker provider performance remains unverified.
 
 ### The one workflow interface
 

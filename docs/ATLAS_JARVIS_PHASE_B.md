@@ -1,11 +1,12 @@
 # Atlas JARVIS — Phase B: unified multi-worker engine and durable supervised workflows
 
-**Version:** 3.79.34 (source release candidate; not installed by this work). This document
-describes the corrective build that closes the approval-state gap found by the first native
-acceptance run.
+**Version:** 3.79.34 (**installed 2026-10-22; first launch PASS**). This document describes the
+corrective build that closed the approval-state gap found by the first native acceptance run.
 **Status:** committed locally (`796d44e`, with the preflight documentation baseline at
-`192adce`); not installed and not pushed. Installation, release publication and Git push require
-separate authorization.
+`192adce` and docs-only `940b1f7` / `ce8450d`); installed through the accepted controlled
+current-user NSIS installation and launched once through the existing Start Menu shortcut.
+**Not pushed**; release publication is the local `release-archive/v3.79.34/`. Live multi-worker
+provider performance remains unverified, and Phase C is unimplemented.
 **Predecessor:** [ATLAS_JARVIS_FOUNDATION.md](ATLAS_JARVIS_FOUNDATION.md) (Phase A, v3.79.33).
 
 > This document describes what the code DOES. Planned capabilities are marked as

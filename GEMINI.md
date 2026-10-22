@@ -4831,8 +4831,8 @@ This file mirrors the release contract; the authoritative detail lives in
 `calendarWatchEnabled` are `false` on a fresh install and after any missing/corrupt value.
 The v3.38.0 "defaults to live" section is superseded and labelled historical.
 
-**Modes:** on-demand Atlas is always available; **supervised JARVIS workflows exist in the
-v3.79.34 source candidate** (not installed); proactive monitoring is the opt-in background loop
+**Modes:** on-demand Atlas is always available; **supervised JARVIS workflows are installed in
+v3.79.34** (first launch PASS, 2026-10-22); proactive monitoring is the opt-in background loop
 and the Outlook watchers it polls. Proactive code may only PROPOSE a paused JARVIS run.
 Phase C is not implemented; the remaining roadmap is in `ATLAS_JARVIS_PHASE_B.md` §12.
 
@@ -4844,6 +4844,9 @@ but does not pause the loop.
 ---
 
 ## v3.79.34 — JARVIS Phase B (mirror summary)
+
+**Installed 2026-10-22; first launch PASS.** No workflow was started at launch; live
+multi-worker provider performance remains unverified.
 
 Full contract: [`docs/ATLAS_JARVIS_PHASE_B.md`](docs/ATLAS_JARVIS_PHASE_B.md). Authoritative
 rules: [`AGENTS.md`](AGENTS.md) §"3.79.34 — JARVIS Phase B".

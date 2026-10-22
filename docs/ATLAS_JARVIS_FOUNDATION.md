@@ -73,8 +73,8 @@ Settings ───▶│ useAiSettingsStore.autonomousAgentEnabled   │◀─�
 - **Three tiers, deliberately not collapsed.** *On-demand Atlas* (Global chat,
   Notebook Atlas, document authoring, explicitly requested actions) is always
   available. *Supervised workflows* — the JARVIS multi-worker tier — were
-  **planned in v3.79.33 and are implemented in the v3.79.34 source candidate**
-  (§15); the installed v3.79.33 does not contain them. *Proactive monitoring* is
+  **planned in v3.79.33, implemented in v3.79.34, and installed there on 2026-10-22**
+  (§15); the v3.79.33 build does not contain them. *Proactive monitoring* is
   the opt-in background observe → plan → act loop and its Outlook watchers; it is
   `false` by default and is the only tier automatic pause suspends.
 - **There is no second executor.** Workflow Rules build a tool call and pass it
@@ -287,8 +287,11 @@ Stage 4 change, not a removal-release change.
 - At build time the installed base was v3.79.32. v3.79.33 was installed on
   2026-10-22 under separate authorization and passed its first launch (schema v42
   unchanged, record counts unchanged, monitoring OFF per the persisted choice).
-  Live project/register data was not modified; the only writes were the
-  documented durable-state adoption and expected status-dot health checks.
+  It was superseded the same day by v3.79.34, which was installed and first-launched
+  at 21:45 local (schema v42 unchanged, record counts unchanged, proactive OFF, no
+  JARVIS workflow started). Live project/register data was not modified; the only
+  writes were the documented durable-state adoption and expected status-dot health
+  checks.
 
 ## 14. v3.79.33 corrective — verified auto-pause and resume
 

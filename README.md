@@ -2,27 +2,24 @@
 
 AI-Powered Project Management System with NotebookLM capabilities.
 
-> **Installed release: v3.79.33 corrective (2026-10-22) — FIRST LAUNCH PASS.**
-> Autonomy safety foundation plus verified proactive auto-pause. Installed
-> executable 27,426,101 bytes, SHA-256
-> `36ABF5E45980281F6EC75272B6EADFEE36ECDE8971020CDDDF3ACF01F17A7035`;
-> schema v42. Newest Git tags are `v3.79.22`, `v3.79.21` and `v3.79.20`;
+> **Installed release: v3.79.34 — JARVIS Phase B (2026-10-22) — FIRST LAUNCH PASS.**
+> Supervised multi-worker workflow engine over the v3.79.33 control plane: deterministic
+> direct/sequential/parallel planning, up to three read-only cloud workers, verified
+> findings, parent-only execution through the existing executor, durable runs in
+> `app_state` with restart recovery, and approval reconciliation. Installed executable
+> 27,443,932 bytes, SHA-256
+> `2B929C5B1B24DF034F42F6D16C42F78CDF60DF3541ED41585922F20B8A0920CC`;
+> schema v42; installed and launched once through the existing Start Menu shortcut at
+> 21:45 local. The previous installed release, v3.79.33 corrective, is superseded.
+> Newest Git tags are `v3.79.22`, `v3.79.21` and `v3.79.20`;
 > v3.79.23–v3.79.34 are untagged builds, and v3.79.20 remains the last full RC
 > certification milestone. See
 > [`docs/APP_STATUS.md`](docs/APP_STATUS.md) and
 > [`docs/BUILD_STATUS.md`](docs/BUILD_STATUS.md) for evidence and hashes.
 >
-> **v3.79.34 source candidate — JARVIS Phase B, corrective approval state (not installed by this work).**
-> Adds one supervised multi-worker workflow engine over the v3.79.33 control
-> plane: a deterministic planner, up to three read-only cloud workers (DeepSeek
-> Direct preferred), verified findings, parent-only execution through the existing executor, durable
-> runs in `app_state` with restart recovery, and one progress surface in the
-> Atlas panel. An approved action is verified on the persisted record before the
-> run advances; rejection, cancellation, restart and duplicate callbacks are
-> truthful and idempotent. No second assistant, executor, approval system,
-> scheduler or memory store. Contract and limitations:
-> [`docs/ATLAS_JARVIS_PHASE_B.md`](docs/ATLAS_JARVIS_PHASE_B.md). Installation,
-> release publication and Git push require separate authorization.
+> **JARVIS is installed but was not exercised at first launch.** No workflow was
+> started and live multi-worker provider performance remains unverified. Contract and
+> limitations: [`docs/ATLAS_JARVIS_PHASE_B.md`](docs/ATLAS_JARVIS_PHASE_B.md).
 
 ## Prerequisites
 
@@ -112,9 +109,8 @@ npm run build:tauri
 
 ## Where to start (Atlas)
 
-Atlas is the assistant. The installed release is **v3.79.33 corrective** (Phase A autonomy
-safety). The current source candidate is **v3.79.34** — **JARVIS Phase B**, the supervised
-multi-worker execution plane. Read in this order:
+Atlas is the assistant. The installed release is **v3.79.34** — **JARVIS Phase B**, the
+supervised multi-worker execution plane (first launch PASS, 2026-10-22). Read in this order:
 
 1. [`docs/ATLAS_RUNTIME_CURRENT_STATE.md`](docs/ATLAS_RUNTIME_CURRENT_STATE.md) — how Atlas works
    right now: architecture, memory, context, project isolation, delete integrity, project write
@@ -137,11 +133,12 @@ multi-worker execution plane. Read in this order:
 
 v3.79.33 carries the documented boundaries recorded in the current-state doc §24 (Telegram
 chat-turn claim boundary, local 4B tool selection, and the Phase A/B split). v3.79.34 adds
-JARVIS Phase B; it is **not installed** by this work and its installer/push require separate
-authorization. The final release preflight passed on 2026-10-22 (baseline HEAD
-`192adce`, artifacts re-hashed, fresh v3.79.33 rollback verified); installation and
-independent review still require separate authorization. Phase C remains
-unimplemented; the remaining roadmap is recorded in `ATLAS_JARVIS_PHASE_B.md` §12.
+JARVIS Phase B and is **installed and first-launch accepted** (2026-10-22, 21:45 local);
+its installer and standalone binary are archived in `release-archive/v3.79.34/`. No workflow
+was started at first launch, and live multi-worker provider performance remains unverified.
+The release preflight passed on 2026-10-22 (baseline HEAD `192adce`, artifacts re-hashed, fresh
+v3.79.33 rollback verified). Independent review still requires separate authorization. Phase C
+remains unimplemented; the remaining roadmap is recorded in `ATLAS_JARVIS_PHASE_B.md` §12.
 
 ## Project Structure
 

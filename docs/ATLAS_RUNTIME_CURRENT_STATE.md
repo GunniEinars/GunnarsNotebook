@@ -9,12 +9,12 @@
 > [`ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md).
 >
 > Do not reconstruct current state from the phase documents; this file is the entry point.
-> **Current-state pointer:** §0a (v3.79.33 installed release) is authoritative for "what is current".
+> **Current-state pointer:** §0a (v3.79.34 installed release) is authoritative for "what is current".
 > §0 and §§18–23 are chronological certification records, preserved as history.
 
 ---
 
-## 0a. v3.79.33 installed release — current state (2026-10-22)
+## 0a. v3.79.34 installed release — current state (2026-10-22)
 
 > **Installed 2026-10-22 under the separately authorized controlled installation, and launched
 > once through the existing Start Menu shortcut: FIRST LAUNCH PASS.** This block is the
@@ -23,34 +23,42 @@
 
 | Item | Value |
 |---|---|
-| Installed release | **v3.79.33 corrective — autonomy safety foundation + verified proactive auto-pause** |
-| Release line | v3.79.30 → v3.79.31 → v3.79.32 → v3.79.33 (untagged builds) |
+| Installed release | **v3.79.34 — JARVIS Phase B: multi-worker engine and durable supervised workflows** |
+| Release line | v3.79.30 → v3.79.31 → v3.79.32 → v3.79.33 corrective → v3.79.34 (untagged builds) |
 | Release tags | Newest: `v3.79.22` (runtime `620324b`), `v3.79.21` (`9019cd3`), `v3.79.20` (`71e1b77`); no later tag exists |
-| Installed base | **v3.79.33** at `%LOCALAPPDATA%\Gunnars Notebook`; first launched 2026-10-22 17:32 local; `FileVersion` / `ProductVersion` 3.79.33 |
-| Source / built code | Installed binary built from the runtime code state `0c8c08c`; release commit `84fc2e8` differs from it only in `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `docs/ATLAS_JARVIS_FOUNDATION.md` |
-| Installed binary | `gunnars-notebook.exe` 27,426,101 bytes · SHA-256 `36ABF5E45980281F6EC75272B6EADFEE36ECDE8971020CDDDF3ACF01F17A7035` |
-| Archived standalone binary | 27,426,101 bytes · SHA-256 `3841432EDDB6C2B77C6D2A427A9E4521AB065C336B3CFBC11E345651D05C3045`; differs from the installed bytes only at the three-byte Tauri bundle marker (offset 19,459,661–63, `NSS` vs `UNK`) |
-| Installer | `Gunnars Notebook_3.79.33_x64-setup.exe` 9,360,766 bytes · SHA-256 `771A13A9BA93677184A1D82128C114D27512784E8DAA9DAF9F5E1B37DF55A641` |
-| Schema | **v42** — verified before and after first launch; no migration in v3.79.30–v3.79.33 |
-| Gates | tsc 0 · 7,195 unit passed / 22 skipped · Rust 548 passed / 10 ignored · ESLint 0 errors · native auto-pause 18/18 · autonomy safety 25/25 · smoke passed · **first launch PASS** (record counts unchanged) |
-| Installation | Completed 2026-10-22: ONE current-user NSIS install, no elevation, no automatic launch; one normal Start Menu launch at 17:32 |
+| Installed base | **v3.79.34** at `%LOCALAPPDATA%\Gunnars Notebook`; first launched 2026-10-22 21:45 local; `FileVersion` / `ProductVersion` 3.79.34 |
+| Source / built code | Installed binary built from runtime commit `796d44e`; HEAD `ce8450d` differs from it only in documentation (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `README.md` and six `docs/` files) |
+| Installed binary | `gunnars-notebook.exe` 27,443,932 bytes · SHA-256 `2B929C5B1B24DF034F42F6D16C42F78CDF60DF3541ED41585922F20B8A0920CC` |
+| Archived standalone binary | 27,443,932 bytes · SHA-256 `968AA126F51245D38BE6D24DFE224A9540405CCF679C63B9FB5A47E37B2D64C0`; differs from the installed bytes only at the three-byte Tauri bundle marker (offset 19,476,557–59, `NSS` vs `UNK`) |
+| Installer | `Gunnars Notebook_3.79.34_x64-setup.exe` 9,378,236 bytes · SHA-256 `ABD1BCF2DA8B5CD615BB6F6676772A26C8BDDC20912525D88D518ED97C9316CB` |
+| Schema | **v42** — verified before and after first launch; no migration in v3.79.30–v3.79.34; Phase B adds no table and no column |
+| Gates | tsc 0 · 7,220 unit passed / 22 skipped · Rust 548 passed / 10 ignored · ESLint 0 errors · native Phase B 39/39 · auto-pause 18/18 · smoke passed · **first launch PASS** (record counts unchanged) |
+| Installation | Completed 2026-10-22: ONE current-user NSIS install, no elevation, no automatic launch; one normal Start Menu launch at 21:45 |
 | Status | **INSTALLED — FIRST LAUNCH PASS** |
 
 **What "current" means here.** The product surfaces described in this document are those of the
-installed v3.79.33. First launch verified schema v42 unchanged, every project/register/document
-count unchanged, DeepSeek Direct configured and answering, proactive monitoring **off** in line
-with the persisted choice, and automatic Playbook execution quarantined. This is an installed,
-first-launch-accepted release — not a claim of independent certification; v3.79.20 remains the
-last full RC certification milestone. The rollback evidence is the verified v3.79.32 backup
-`release-archive/rollback-v3.79.32-before-v3.79.33-20261022-135848/` (1,462 entries, 0 hash or
-size mismatches, installed exe `CF9BF2DD…`).
+installed v3.79.34. First launch verified schema v42 unchanged, every project/register/document
+and Work Product count unchanged, DeepSeek Direct configured and answering, proactive monitoring
+**off** in line with the persisted choice, and automatic Playbook execution quarantined. JARVIS is
+present in the installed build but was not exercised: no run exists, and live multi-worker provider
+performance remains unverified. This is an installed, first-launch-accepted release — not a claim
+of independent certification; v3.79.20 remains the last full RC certification milestone. The
+rollback evidence is the verified v3.79.33 backup
+`release-archive/rollback-v3.79.33-before-v3.79.34-20261022-212626/` (1,462 entries, 0 hash or
+size mismatches).
+
+**Previous installed release.** v3.79.33 corrective was installed and first-launched on
+2026-10-22 at 17:32 local (installed exe 27,426,101 bytes / `36ABF5E4…`, schema v42), and is
+superseded by v3.79.34. Its full record is preserved in
+[`release-archive/v3.79.33/RELEASE_MANIFEST.md`](../release-archive/v3.79.33/RELEASE_MANIFEST.md)
+and §24.
 
 **Superseded first candidate.** The first v3.79.33 build failed preflight because it advertised an
 automatic pause that no production code emitted. It was never installed; its artifacts are under
 `release-archive/v3.79.33-preflight-failed-20261022/`, and its hashes are recorded as superseded in
 the release manifest. The corrected build implements and proves the pause (§24).
 
-**Implemented features, limitations and roadmap: §24.**
+**Historical release-line features, limitations and roadmap: §24. Installed v3.79.34 (JARVIS Phase B): §25.**
 
 ### Historical candidate — v3.79.27 (superseded)
 
@@ -106,7 +114,7 @@ read-path defect.
 | Release date | 2026-10-06 |
 | Binary SHA-256 | `3C2B349AE680E0C2006B50B6254F32ADEC7DEBA108038A34F7C95013EFF6D9BC` (27,235,863 bytes) |
 | Installer SHA-256 | `8DC2DA8BA3D3B8140859323467743F9F036B047768793448BA561D2AEF1E688A` (9,250,270 bytes) |
-| Schema | **v41 at this release**; schema **v42** arrived with the v3.79.21 line and is unchanged through the current v3.79.33 candidate (§0a) |
+| Schema | **v41 at this release**; schema **v42** arrived with the v3.79.21 line and is unchanged through the current v3.79.34 release (§0a) |
 | Production DB hash | `2D85888D218A5F07937C4F18103D692E8F0AB6D8B72787A7801E9CC7FD85A5E1` (untouched) |
 | Configured live provider / model | **Gemini Direct** / `gemini-3.1-flash-lite` |
 | Final adversarial review | **PASSED — GLM 5.3 Flash** |
@@ -135,7 +143,7 @@ written; the certification evidence below is preserved as history, and the v3.79
 | Tag | **`v3.79.21`** (annotated; tag object `7fe15acf…`) |
 | Schema | **v42** (adds append-only vision analysis history; the prior v3.79.20 release was v41) |
 | Evidence | §18–§23 below and [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md) |
-| Later release | **`v3.79.22`** tagged 2026-10-07 at `620324b90853dc30c76c167d249e12a8d8af156d`; v3.79.23–v3.79.33 are untagged candidates |
+| Later release | **`v3.79.22`** tagged 2026-10-07 at `620324b90853dc30c76c167d249e12a8d8af156d`; v3.79.23–v3.79.34 are untagged builds |
 
 All deterministic, native and required live gates PASS for this release (see §23). At the time the
 table above was first written the tag was pending the independent GLM 5.3 Flash review; the tag was
@@ -756,7 +764,7 @@ deleted.
 |---|---|
 | How does Atlas work right now? | **this file** |
 | What did v3.79.20 change and how was it certified? | [`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md), [`ATLAS_3_79_20_OPERATOR_RELIABILITY.md`](ATLAS_3_79_20_OPERATOR_RELIABILITY.md) |
-| What is the **installed release** (v3.79.33)? | §0a above, §24 below, and [`release-archive/v3.79.33/RELEASE_MANIFEST.md`](../release-archive/v3.79.33/RELEASE_MANIFEST.md) |
+| What is the **installed release** (v3.79.34)? | §0a above, §25 below, and [`release-archive/v3.79.34/RELEASE_MANIFEST.md`](../release-archive/v3.79.34/RELEASE_MANIFEST.md) |
 | What did v3.79.30–v3.79.33 implement, and what remains? | §24 below |
 | What is the **v3.79.21** certification record? | [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md), §23 below — released, annotated tag `v3.79.21` |
 | What did Stage 6 release vs target? | [`ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md) |
@@ -1026,10 +1034,10 @@ report path are recorded in the workstream doc.
 
 ---
 
-## 24. v3.79.30–v3.79.33 — installed release features, limitations and roadmap
+## 24. v3.79.30–v3.79.33 — prior release-line features, limitations and roadmap
 
-> Current-state section for the installed v3.79.33 release. §0 and §§18–23 remain the historical
-> certification record.
+> Historical section for the v3.79.30–v3.79.33 line, superseded as the installed release by
+> v3.79.34 (§25). §0 and §§18–23 remain the historical certification record.
 
 ### 24.1 Implemented in this release line
 
@@ -1052,7 +1060,8 @@ progressive mailbox search; assistant memory, working focus and open loops; sche
 
 - **Installation state.** v3.79.33 was installed on 2026-10-22 under separate authorization and
   passed its first launch (schema v42 unchanged, record counts unchanged, monitoring OFF per the
-  persisted choice). It is installed; it is not claimed as an independently certified release.
+  persisted choice). It has since been superseded by the installed v3.79.34 (§0a, §25). Neither is
+  claimed as an independently certified release.
 - **Telegram chat turn.** Generation still resolves the local backend and does not pass the renderer
   claim check; its tool execution is fully guarded through the renderer bridge. Pre-existing,
   deferred to Stage 4 / a dedicated change.
@@ -1060,9 +1069,9 @@ progressive mailbox search; assistant memory, working focus and open loops; sche
   extends the inactivity window; it does not pause monitoring.
 - **Scheduled Playbooks.** Automatic execution remains quarantined. Definitions, Run Now and the
   approval flow are preserved; a redesigned scheduler is not part of this release.
-- **No supervised workflow tier yet (v3.79.33).** There is no worker pool, queue or concurrent
-  worker system in the INSTALLED build. **Superseded in the v3.79.34 source candidate** — see §25;
-  JARVIS Phase B implements the supervised multi-worker tier but is not installed by that work.
+- **No supervised workflow tier in v3.79.33.** There was no worker pool, queue or concurrent
+  worker system in that build. **Superseded by the installed v3.79.34** (§25); JARVIS Phase B is
+  present in the installed application and was accepted natively on the same build.
 - **Local 4B.** Tool selection remains weak; hybrid/cloud is the recommended interactive route.
   Artifact authoring and `publish_artifact` are cloud-only on local. The failure mode is safe
   (refusal/nothing), not silent corruption.
@@ -1075,28 +1084,28 @@ progressive mailbox search; assistant memory, working focus and open loops; sche
 
 ### 24.3 Roadmap (deliberately not in this release)
 
-The controlled v3.79.33 installation verification and first launch are **complete**
-(2026-10-22, FIRST LAUNCH PASS — see §0a).
+The controlled v3.79.33 installation verification and first launch are **historical**
+(2026-10-22, FIRST LAUNCH PASS); v3.79.34 is the installed release since 21:45 local
+(§0a, §25).
 
-1. **Supervised workflows** — proposed work queued for human approval, built on the existing
-   executor, approval and authority primitives. Not a second assistant or executor.
-2. **JARVIS Multi-Worker** — a planned concurrent worker tier gated behind the v3.79.33 safety
-   foundation. Not present in this build.
+1. **Supervised workflows** — implemented and installed in v3.79.34 as JARVIS Phase B (§25).
+   Not a second assistant or executor.
+2. **JARVIS Multi-Worker** — implemented and installed in v3.79.34 (§25), gated behind the
+   v3.79.33 safety foundation.
 3. **Playbook scheduler redesign** before any automatic execution is re-enabled.
 4. **Telegram chat-turn claim verification** on the local path (deferred Stage 4 item).
 5. Re-run artifact compatibility and cloud-model benchmark arms when provider credentials and time
    permit; the benchmark report refuses to fabricate numbers in their absence.
 
-None of the roadmap items exists in v3.79.33. They are recorded so the current state is not mistaken
-for them.
+Items 3–5 remain open after v3.79.34; Phase C remains unimplemented (§25).
 
 ---
 
-## 25. v3.79.34 source candidate — JARVIS Phase B (NOT installed)
+## 25. v3.79.34 — JARVIS Phase B (installed 2026-10-22; first launch PASS)
 
-> This section describes the source candidate built from the v3.79.33 runtime. The installed
-> release remains v3.79.33 until a separately authorized installation. Nothing here is claimed
-> as installed behaviour.
+> This section describes the installed release. It was built from the v3.79.33 runtime, installed
+> under separate authorization, and launched once through the existing Start Menu shortcut at
+> 21:45 local on 2026-10-22. The installed identity is recorded in §0a.
 
 **What it adds.** One supervised workflow engine over the existing runtime
 (`src/renderer/lib/jarvis/`):
@@ -1137,13 +1146,26 @@ duplicate-callback safety; real binary, isolated DB, deterministic provider). Ex
 the release manifest are in [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md) and the Phase B
 release report.
 
-**Final preflight (2026-10-22).** Baseline HEAD `192adce` (a documentation-only correction
-commit follows); installer 9,378,236 bytes / SHA-256
-`ABD1BCF2DA8B5CD615BB6F6676772A26C8BDDC20912525D88D518ED97C9316CB`; binary 27,443,932 bytes /
-SHA-256 `968AA126F51245D38BE6D24DFE224A9540405CCF679C63B9FB5A47E37B2D64C0`. Installed v3.79.33
-(27,426,101 bytes / `36ABF5E4…`) and its registry identity were verified; the live database is
-schema v42, `quick_check=ok`, 82 tables, with no migration. A fresh rollback backup exists at
-`release-archive/rollback-v3.79.33-before-v3.79.34-20261022-212626/` (1,462 entries, 0
-mismatches); all earlier backups and release archives were preserved. Nothing was installed or
-launched. **Phase C is not implemented**; its remaining scope is listed in
+**Installed and first-launched (2026-10-22).** ONE current-user NSIS installation (no elevation,
+no automatic launch), then one normal launch through the existing Start Menu shortcut at 21:45
+local. Installed executable 27,443,932 bytes / SHA-256
+`2B929C5B1B24DF034F42F6D16C42F78CDF60DF3541ED41585922F20B8A0920CC`; installer 9,378,236 bytes /
+`ABD1BCF2DA8B5CD615BB6F6676772A26C8BDDC20912525D88D518ED97C9316CB`; archived standalone
+27,443,932 bytes / `968AA126F51245D38BE6D24DFE224A9540405CCF679C63B9FB5A47E37B2D64C0`, which
+differs from the installed bytes only at the three-byte Tauri bundle marker (offset
+19,476,557–59). Boot log reports `Version: 3.79.34` with no error, warning or migration line.
+Schema v42, `quick_check=ok`, 82 tables; all project/register/document/Work Product/settings counts
+unchanged; proactive monitoring OFF (master switch) retained; Playbooks quarantined; no new
+`agent_action_log`, `atlas_activity`, `communications` or proposal rows. The only post-launch AI
+calls were three $0 provider health probes (local qwen, DeepSeek, OpenRouter/Gemini). DeepSeek
+Direct is configured and available. Full record:
+[`release-archive/v3.79.34/ACCEPTANCE.md`](../release-archive/v3.79.34/ACCEPTANCE.md).
+
+**JARVIS in the installed build.** Present in the bundled runtime and accepted natively on this
+exact build (`atlas-jarvis-phase-b.mjs` 39/39, isolated DB, deterministic provider). First launch
+did not start a workflow: no `gunnars_notebook_jarvis_runs` document exists, and
+`JarvisWorkflowPanel` renders only while a run exists, so nothing is displayed. Live multi-worker
+provider performance and cost remain **unverified**.
+
+**Phase C is not implemented**; its remaining scope is listed in
 `ATLAS_JARVIS_PHASE_B.md` §12.

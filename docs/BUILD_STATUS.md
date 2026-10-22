@@ -1,44 +1,71 @@
 # Build Status — Gunnars Notebook
 
-> **SOURCE CANDIDATE: v3.79.34 — JARVIS Phase B, corrective approval state (built, NOT installed).**
-> The source candidate adds the supervised multi-worker execution plane over the
-> v3.79.33 control plane. Its contract is
-> [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md). The corrective build makes
-> an approved action verified on the project record before the run advances; rejection,
-> cancellation, restart and duplicate callbacks are truthful and idempotent.
-> Installation, release publication and Git push require separate authorization; the
-> installed release remains v3.79.33 until then. The candidate's exact artifact
-> size/hash and gate counts are recorded in the v3.79.34 section at the end of this file.
->
-> **INSTALLED RELEASE: v3.79.33 corrective — installed and first-launched, FIRST LAUNCH PASS (2026-10-22).**
-> The first v3.79.33 installer failed preflight (advertised auto-pause had no
-> emitter). This corrective build implements the pause, makes manual Pause and
-> disabled monitoring outrank automatic resume, and reconciles the documentation.
+> **INSTALLED RELEASE: v3.79.34 — JARVIS Phase B — installed and first-launched, FIRST LAUNCH PASS (2026-10-22).**
+> The supervised multi-worker execution plane over the v3.79.33 control plane: one
+> workflow interface (`src/renderer/lib/jarvis/`), deterministic direct/sequential/
+> parallel planning, up to three read-only cloud workers, verified findings,
+> parent-only execution through the existing `toolExecutor`, durable runs in
+> `app_state` with restart recovery, and approval reconciliation against the
+> persisted result. Contract: [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md).
 > It was installed through the accepted controlled current-user NSIS installation
-> and launched once through the existing Start Menu shortcut at 17:32 local.
-> Installed executable: 27,426,101 bytes, SHA-256
-> `36ABF5E45980281F6EC75272B6EADFEE36ECDE8971020CDDDF3ACF01F17A7035`,
-> FileVersion/ProductVersion 3.79.33. Schema v42 before and after; no migration.
-> See the first-launch and v3.79.33 corrective sections below and
-> [`ATLAS_JARVIS_FOUNDATION.md`](ATLAS_JARVIS_FOUNDATION.md).
+> and launched once through the existing Start Menu shortcut at 21:45 local.
+> Installed executable: 27,443,932 bytes, SHA-256
+> `2B929C5B1B24DF034F42F6D16C42F78CDF60DF3541ED41585922F20B8A0920CC`,
+> FileVersion/ProductVersion 3.79.34. Schema v42 before and after; no migration.
+> The archived standalone binary differs only at the three-byte Tauri bundle marker.
+> See the first-launch and v3.79.34 sections below and
+> [`release-archive/v3.79.34/ACCEPTANCE.md`](../release-archive/v3.79.34/ACCEPTANCE.md).
+>
+> **PREVIOUS INSTALLED RELEASE: v3.79.33 corrective — installed and first-launched
+> (2026-10-22, 17:32 local), superseded by v3.79.34.** Its record is retained below
+> and in [`release-archive/v3.79.33/RELEASE_MANIFEST.md`](../release-archive/v3.79.33/RELEASE_MANIFEST.md).
 >
 > This file is a historical build changelog plus the installed-release record.
 > Newest Git tags are **v3.79.22** (`620324b`), **v3.79.21** (`9019cd3`) and
-> **v3.79.20** (`71e1b77`); v3.79.23–v3.79.33 are untagged builds. **v3.79.20**
+> **v3.79.20** (`71e1b77`); v3.79.23–v3.79.34 are untagged builds. **v3.79.20**
 > remains the last full independently certified RC
 > ([`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md));
-> **v3.79.33 is the installed release**, verified by build gates, native
+> **v3.79.34 is the installed release**, verified by build gates, native
 > acceptance and the accepted first launch — not relabelled as an independently
 > certified release.
 
 **Build Date:** 2026-10-22
-**Version:** 3.79.33
+**Version:** 3.79.34
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
 **Schema:** unchanged (v42; no migration)
 
 ---
 
-## v3.79.33 first launch — PASS (2026-10-22, 17:32 local)
+## v3.79.34 first launch — PASS (2026-10-22, 21:45 local)
+
+One normal launch through the existing Start Menu shortcut
+(`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Gunnars Notebook.lnk` →
+`%LOCALAPPDATA%\Gunnars Notebook\gunnars-notebook.exe`). No test writes, no
+provider or permission changes, no DPAPI/`.encryption_salt` access, no benchmark,
+no workflow started.
+
+| Check | Observed |
+|---|---|
+| Running version | Boot log `Version: 3.79.34`; exe `FileVersion` / `ProductVersion` 3.79.34; registry `DisplayVersion` 3.79.34 |
+| Installed hash | 27,443,932 bytes · SHA-256 `2B929C5B1B24DF034F42F6D16C42F78CDF60DF3541ED41585922F20B8A0920CC` |
+| Provenance | Installed bytes equal the archived standalone binary except exactly 3 bytes at offset 19,476,557–59 (`__TAURI_BUNDLE_TYPE_VAR_NSS` vs `…_UNK`); archived installer SHA-256 `ABD1BCF2…C9316CB` |
+| Pages loaded | Dashboard, Projects (2: 1 active, 1 frozen), Tasks (34 of 100 shown; 66 parked items set aside), Notebook (6 notebooks, 124 documents, Notebook Chat / Notebook Atlas), Work Products (`Vinnslur`, empty), Global Atlas, Settings, Automations (quarantine notice; 0 of 0), RFI Log (36 RFIs) |
+| Data integrity | Schema **v42** before and after; `quick_check=ok`; `foreign_key_check` empty; 82 tables (incl. `sqlite_sequence`). Projects 2 · tasks 100 · notes 39 · events 11 · RFIs 36 · change orders 12 · transmittals 4 · risks 15 · contacts 21 · coordination milestones 14 · knowledge bases 6 · documents 124 · communications 137 · proposals 17 · open loops 7 · memory 3 · activity 71 · app_state 9 · settings 1 — all unchanged |
+| Settings | Row unchanged (`updated_at` 2026-10-22 01:01:54); AI provider `openrouter`, cloud provider `deepseek`, model `deepseek-flash` |
+| DeepSeek Direct | Configured and available; Settings capability card “Tenging í lagi — verkfærakall staðfest”; health probe at 21:46:29 succeeded (6 tokens, $0) |
+| Proactive state | Persisted master switch **OFF** (`autonomousAgentEnabled = false`); inbox/calendar watcher flags unchanged (ON) but not polled because the loop is disabled; Dashboard reports stopped/inactive |
+| JARVIS | Present in the installed build (bundled runtime, module identity); no run exists (`gunnars_notebook_jarvis_runs` absent), so the panel correctly renders nothing. Native Phase B acceptance on the same build: **39/39**. No workflow started |
+| Approvals / controls | Existing ApprovalCard, workflow controls and status displays load; `agent_approvals = 0`; no pending card |
+| Background activity | No new `agent_action_log`, `atlas_activity`, `communications`, proposal or register rows. Only three expected `$0` status-dot health probes (local qwen 21:45:30, DeepSeek 21:46:29, OpenRouter/Gemini 21:47:43) |
+| Playbooks | Automatic execution quarantined; 0 playbooks and 0 rules executed |
+| Log | Boot session contains no error, warning, fatal or migration line; in-app log filtered to errors shows none |
+
+Non-blocking observations: the existing Morning Brief card renders stored briefing
+state older than this launch and displays its stored Markdown literally (`##`,
+`**`), a pre-existing rendering issue also observed in the v3.79.33 acceptance;
+stored Atlas conversation history is displayed as before. Neither created a row.
+
+## v3.79.33 first launch — PASS (2026-10-22, 17:32 local) — previous installed release
 
 One normal launch through the existing Start Menu shortcut
 (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Gunnars Notebook.lnk` →
@@ -3844,7 +3871,7 @@ All `registerChainService.ts` IPC calls confirmed against Rust signatures: `risk
 
 ---
 
-## v3.79.34 — JARVIS Phase B source candidate (corrective approval state; built, NOT installed)
+## v3.79.34 — JARVIS Phase B (installed 2026-10-22; first launch PASS)
 
 **Scope.** One supervised multi-worker execution plane over the v3.79.33 control
 plane. No new assistant, executor, approval system, scheduler or memory store.
@@ -3858,6 +3885,15 @@ idempotent.
 `build.ps1`. Installer:
 `src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/Gunnars Notebook_3.79.34_x64-setup.exe`.
 
+**Installed and first-launched.** ONE controlled current-user NSIS installation (no elevation,
+no automatic launch) on 2026-10-22, then one normal launch through the existing Start Menu
+shortcut at 21:45 local. Installed executable 27,443,932 bytes / SHA-256
+`2B929C5B1B24DF034F42F6D16C42F78CDF60DF3541ED41585922F20B8A0920CC` (FileVersion /
+ProductVersion / registry 3.79.34); archived standalone `968AA126…D64C0` differs only at the
+three-byte Tauri bundle marker (offset 19,476,557–59). Schema v42, `quick_check=ok`, 82 tables,
+all record counts unchanged, proactive monitoring OFF retained, Playbooks quarantined, no JARVIS
+run started. Release archive: `release-archive/v3.79.34/`.
+
 **Superseded artifacts (do not install):** first build binary 27,442,908 bytes /
 `78085487382FAAAFCBA7301B27BCDA41E7E79F847EFDD4843ABCED4E6B987C33`, installer
 9,376,299 bytes /
@@ -3868,7 +3904,7 @@ corrective binary 27,444,444 bytes /
 `8DA169CF3EAE1B733BE8A9263E3099CE3C719AF1B20BA7E6541FB3915951CF30`. They are
 build history only.
 
-**Verification performed for this candidate:**
+**Verification performed for this build:**
 
 | Gate | Result |
 |---|---|
@@ -3886,18 +3922,17 @@ build history only.
 
 **Local commits:** `ebf0c2d` (initial implementation), `9d42768` (heartbeat supervision),
 `796d44e` (corrective approval-state reconciliation, the binary above), and documentation
-commits `944862a` / `192adce`. No push.
-**Not performed:** installation of the candidate, first launch, Git push, release publication
-and any live-database migration. All require separate authorization. The installed release
-remains v3.79.33 corrective.
+commits `944862a` / `192adce` / `940b1f7` / `ce8450d`. **No push.**
+**Not performed:** Git push and release publication outside this local archive. Installation and
+first launch are complete. No live-database migration was needed or performed.
 
-**Final release preflight (2026-10-22):** baseline HEAD `192adce` (a documentation-only
-correction commit follows); every Phase A/B commit is an ancestor; version 3.79.34 in all four
-declarations; installer and binary re-hashed to the values
-above (both 64-character SHA-256); installed v3.79.33 executable 27,426,101 bytes /
+**Final release preflight (2026-10-22):** baseline HEAD `192adce` (documentation-only commits
+follow); every Phase A/B commit is an ancestor; version 3.79.34 in all four declarations;
+installer and binary re-hashed to the values above (both 64-character SHA-256). At preflight the
+installed base was v3.79.33 (27,426,101 bytes /
 `36ABF5E45980281F6EC75272B6EADFEE36ECDE8971020CDDDF3ACF01F17A7035`, registry
-`DisplayVersion 3.79.33`; live database schema 42, `quick_check=ok`, 82 tables, no migration;
-fresh rollback backup
-`release-archive/rollback-v3.79.33-before-v3.79.34-20261022-212626/` (1,462 entries, 0
-mismatches); all earlier backups and release archives preserved. Not installed or launched.
+`DisplayVersion 3.79.33`); the candidate was installed afterwards under separate authorization and
+passed its first launch. Live database schema 42, `quick_check=ok`, 82 tables, no migration; fresh
+rollback backup `release-archive/rollback-v3.79.33-before-v3.79.34-20261022-212626/` (1,462
+entries, 0 mismatches); all earlier backups and release archives preserved.
 **Phase C is not implemented**; the remaining roadmap is in `ATLAS_JARVIS_PHASE_B.md` §12.
