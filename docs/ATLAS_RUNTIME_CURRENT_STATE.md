@@ -1,20 +1,57 @@
 # ATLAS RUNTIME — CURRENT STATE
 
 > **This is the practical "how does Atlas work right now?" document.**
-> It describes the **released** system, not a target or a plan. If you want the frozen
+> It describes the **current** system — the installed base, the current candidate and the
+> certified history behind them — not a target or a plan. If you want the frozen
 > specification Stage 6 was built against, read
 > [`ATLAS_RUNTIME_STAGE6_TARGET_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_TARGET_ARCHITECTURE.md)
 > (normative, frozen) and the released-state companion
 > [`ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md).
 >
 > Do not reconstruct current state from the phase documents; this file is the entry point.
+> **Current-state pointer:** §0a (v3.79.33 candidate) is authoritative for "what is current".
+> §0 and §§18–23 are chronological certification records, preserved as history.
 
 ---
 
-## 0a. v3.79.27 candidate — QA remediation (2026-10-20)
+## 0a. v3.79.33 candidate — current state (2026-10-22)
 
-> **Built, NOT installed.** This block supersedes the release identity below for
-> this candidate only. The certified v3.79.20 record is preserved unchanged.
+> **Built and verified; authorized for ONE controlled installation. NOT installed as of this
+> documentation correction.** This block is the current-state pointer. The certified v3.79.20
+> record in §0 and the v3.79.21 evidence in §§18–23 are preserved unchanged as history.
+
+| Item | Value |
+|---|---|
+| Candidate | **v3.79.33 corrective — autonomy safety foundation + verified proactive auto-pause** |
+| Release line | v3.79.30 → v3.79.31 → v3.79.32 → v3.79.33 (untagged candidates) |
+| Last annotated release tags | `v3.79.21` (runtime `9019cd3`) and `v3.79.22` (runtime `620324b`); no later tag exists |
+| Installed base at documentation time | **v3.79.32 Personal Pilot** at `%LOCALAPPDATA%\Gunnars Notebook`; unchanged by the candidate build |
+| Source / built code | HEAD `84fc2e8`; the executable was built from the code state of `0c8c08c`, and `84fc2e8` differs from it only in `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `docs/ATLAS_JARVIS_FOUNDATION.md` |
+| Binary | `gunnars-notebook.exe` 27,426,101 bytes · SHA-256 `3841432EDDB6C2B77C6D2A427A9E4521AB065C336B3CFBC11E345651D05C3045` |
+| Installer | `Gunnars Notebook_3.79.33_x64-setup.exe` 9,360,766 bytes · SHA-256 `771A13A9BA93677184A1D82128C114D27512784E8DAA9DAF9F5E1B37DF55A641` |
+| Schema | **v42** — no migration in v3.79.30–v3.79.33; the live v3.79.32 database is already v42 |
+| Gates | tsc 0 · 7,195 unit passed / 22 skipped · Rust 548 passed / 10 ignored · ESLint 0 errors · native auto-pause 18/18 · autonomy safety 25/25 · smoke passed |
+| Installation | Separately authorized: ONE current-user `/S` install, no elevation, no automatic launch; first launch remains separately authorized |
+| Status | **CANDIDATE VERIFIED — READY FOR CONTROLLED INSTALLATION** |
+
+**What "current" means here.** The product surfaces described in this document are those of the
+v3.79.33 candidate. The **installed** application remains v3.79.32 until the authorized
+installation completes; this document does not claim v3.79.33 is installed. The rollback evidence
+is the verified v3.79.32 backup
+`release-archive/rollback-v3.79.32-before-v3.79.33-20261022-135848/` (1,462 entries, 0 hash or
+size mismatches, installed exe `CF9BF2DD…`).
+
+**Superseded first candidate.** The first v3.79.33 build failed preflight because it advertised an
+automatic pause that no production code emitted. It was never installed; its artifacts are under
+`release-archive/v3.79.33-preflight-failed-20261022/`, and its hashes are recorded as superseded in
+the release manifest. The corrected build implements and proves the pause (§24).
+
+**Implemented features, limitations and roadmap: §24.**
+
+### Historical candidate — v3.79.27 (superseded)
+
+> **Historical record.** v3.79.27 was built as QA remediation, later installed, and has since been
+> superseded by v3.79.28 → v3.79.33. The table below records that candidate as it stood.
 
 | Item | Value |
 |---|---|
@@ -27,7 +64,7 @@
 | Gates | tsc 0 · 7,039 unit passed / 22 skipped · native QA 20/20 · native smoke passed |
 | Binary | `gunnars-notebook.exe` 27,409,952 bytes · SHA-256 `284423DE970331CA1D5351FC3257CA3547E15959D803B7D6B53BCBB035545C28` |
 | Installer | `Gunnars Notebook_3.79.27_x64-setup.exe` 9,343,781 bytes · SHA-256 `8EB55296E7638D26E0B198E7CDB7699357810F24F42C4998CF5557DA9B7CD823` |
-| Installed app | **Unchanged; installer NOT run** |
+| Installed app at the time | Unchanged; installer not run at that time (later installed, now superseded) |
 
 **Why the P1s mattered.** Global chat answered “zero open tasks” for a project
 with 26, because a refused project-name resolution was passed through as a
@@ -38,17 +75,22 @@ error named no alternative. Both are now application-enforced result contracts,
 not prompt requests. Full evidence: [`BUILD_STATUS.md`](BUILD_STATUS.md) →
 v3.79.27 and [`APP_STATUS.md`](APP_STATUS.md) → v3.79.27.
 
-**Remaining limits.** No live Gemini turn was made for this candidate (no paid
-provider call); deterministic executor tests and native IPC/UI acceptance are
-the evidence. Meeting minutes 004 is missing user data, not a read-path defect.
+**Remaining limits (as recorded then).** No live Gemini turn was made for that
+candidate (no paid provider call); deterministic executor tests and native IPC/UI
+acceptance were the evidence. Meeting minutes 004 is missing user data, not a
+read-path defect.
 
 ---
 
-## 0. Release identity
+## 0. Release identity — v3.79.20 (certified release record)
+
+> **Historical certification record.** v3.79.20 is the last release for which a full adversarial
+> certification record is retained in this repository. It is **not** the current candidate — see
+> §0a for the current v3.79.33 state.
 
 | Item | Value |
 |---|---|
-| Current release | **Gunnars Notebook / Atlas — v3.79.20 (Operator Reliability Hardening)** |
+| Release (this record) | **Gunnars Notebook / Atlas — v3.79.20 (Operator Reliability Hardening)** |
 | Release class | Maintenance release on the frozen Stage-6 runtime (Stage 6 remains closed) |
 | Status | **RELEASED AND FROZEN** |
 | Certified runtime commit | `71e1b77ea159f89bcb4e5fa73a8a40b6b756a31a` |
@@ -60,7 +102,7 @@ the evidence. Meeting minutes 004 is missing user data, not a read-path defect.
 | Release date | 2026-10-06 |
 | Binary SHA-256 | `3C2B349AE680E0C2006B50B6254F32ADEC7DEBA108038A34F7C95013EFF6D9BC` (27,235,863 bytes) |
 | Installer SHA-256 | `8DC2DA8BA3D3B8140859323467743F9F036B047768793448BA561D2AEF1E688A` (9,250,270 bytes) |
-| Schema | **v41** (released v3.79.20; the unreleased v3.79.21 candidate adds v42 — see the candidate block below) |
+| Schema | **v41 at this release**; schema **v42** arrived with the v3.79.21 line and is unchanged through the current v3.79.33 candidate (§0a) |
 | Production DB hash | `2D85888D218A5F07937C4F18103D692E8F0AB6D8B72787A7801E9CC7FD85A5E1` (untouched) |
 | Configured live provider / model | **Gemini Direct** / `gemini-3.1-flash-lite` |
 | Final adversarial review | **PASSED — GLM 5.3 Flash** |
@@ -75,25 +117,26 @@ is a **docs-only descendant** (the certification closure `06155e4` and the relea
 commits). The binary was **not** rebuilt from the docs-only head; do not read the docs head as the
 build source.
 
-### Unreleased candidate — v3.79.21 (NOT yet released)
+### Historical candidate — v3.79.21 (released and tagged after this record)
 
-v3.79.20 above remains the released, frozen release. A **v3.79.21 RC** is fully certified but
-**NOT released and NOT tagged**:
+The **v3.79.21** workstream is fully certified. It was **released and tagged** after this record was
+written; the certification evidence below is preserved as history, and the v3.79.22 record follows it.
 
 | Item | Value |
 |---|---|
-| Candidate | **v3.79.21 (Operator Reliability / vision reliability)** |
-| Runtime candidate commit | `9019cd3` |
+| Release | **v3.79.21 (Operator Reliability / vision reliability)** |
+| Runtime commit | `9019cd3` (`9019cd365c6fa64ac6c0b7e83634761a7413d08f`) |
 | Harness / test head | `ff7c81f47785bfb6379e4d23a93ab2784631bc65` |
-| Status | **RC CERTIFICATION EVIDENCE COMPLETE — AWAITING FINAL INDEPENDENT GLM 5.3 FLASH REVIEW** |
-| Tag | **NOT CREATED** (`v3.79.21` does not exist) |
-| Schema | **v42** (adds append-only vision analysis history; the released v3.79.20 is v41) |
+| Status | **RELEASED — annotated tag created 2026-10-06** |
+| Tag | **`v3.79.21`** (annotated; tag object `7fe15acf…`) |
+| Schema | **v42** (adds append-only vision analysis history; the prior v3.79.20 release was v41) |
 | Evidence | §18–§23 below and [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md) |
+| Later release | **`v3.79.22`** tagged 2026-10-07 at `620324b90853dc30c76c167d249e12a8d8af156d`; v3.79.23–v3.79.33 are untagged candidates |
 
-All deterministic, native and required live gates PASS (see §23). The **only** remaining gate is
-the independent GLM 5.3 Flash adversarial release review; after it APPROVES, and only then, the
-operator may create the annotated `v3.79.21` tag on runtime commit `9019cd3`. Do **not** read this
-candidate as a release.
+All deterministic, native and required live gates PASS for this release (see §23). At the time the
+table above was first written the tag was pending the independent GLM 5.3 Flash review; the tag was
+subsequently created on runtime commit `9019cd3`. Do not read the RC hash rows in §21 as current —
+they are superseded release history.
 
 ---
 
@@ -303,8 +346,8 @@ Budgets are a **character-based deterministic proxy**:
 | Local outside-bundle Stage-6 head | ≤ 350 chars (`OUTSIDE_BUNDLE_CAP`) |
 | Local Stage-6 combined envelope | ≤ 1,950 chars |
 | Cloud ContextBundle proxy | 4,000 chars (`CLOUD_CONTEXT_BUNDLE_CAP`) |
-| Local directive reserve | 22,000 chars (`LOCAL_DIRECTIVE_RESERVE_CHARS`) |
-| Local total context | 24,000 chars (`DEFAULT_LOCAL_CONTEXT_CHARS`) |
+| Local directive reserve | 23,000 chars (`LOCAL_DIRECTIVE_RESERVE_CHARS`, raised in v3.79.30) |
+| Local total context | 25,000 chars (`DEFAULT_LOCAL_CONTEXT_CHARS`) |
 
 The slack above the directive reserve (2,000 chars) is the RAG/summary budget. Raising the
 reserve requires raising the total in lockstep.
@@ -709,7 +752,9 @@ deleted.
 |---|---|
 | How does Atlas work right now? | **this file** |
 | What did v3.79.20 change and how was it certified? | [`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md), [`ATLAS_3_79_20_OPERATOR_RELIABILITY.md`](ATLAS_3_79_20_OPERATOR_RELIABILITY.md) |
-| What is the **v3.79.21 candidate**'s certification status? | [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md), §23 below — RC evidence complete, **tag pending independent GLM review** |
+| What is the **current candidate** (v3.79.33)? | §0a above, §24 below, and [`release-archive/v3.79.33/RELEASE_MANIFEST.md`](../release-archive/v3.79.33/RELEASE_MANIFEST.md) |
+| What did v3.79.30–v3.79.33 implement, and what remains? | §24 below |
+| What is the **v3.79.21** certification record? | [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md), §23 below — released, annotated tag `v3.79.21` |
 | What did Stage 6 release vs target? | [`ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md) |
 | What was the frozen Stage-6 spec? | [`ATLAS_RUNTIME_STAGE6_TARGET_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_TARGET_ARCHITECTURE.md) (frozen) |
 | How was the previous release (v3.79.19) certified? | [`ATLAS_RUNTIME_STAGE6_CERTIFICATION.md`](ATLAS_RUNTIME_STAGE6_CERTIFICATION.md) |
@@ -758,23 +803,30 @@ invocation cannot silently verify a different release.
 
 ---
 
-## 19. Settings intent, autonomy defaults and fail-closed start (v3.79.21)
+## 19. Settings intent and fail-closed autonomy defaults (v3.79.33)
 
-The autonomous loop and both Outlook watchers default **ON** (`autonomousAgentEnabled`,
-`inboxWatchEnabled`, `calendarWatchEnabled` — v3.38.0). These are renderer-localStorage
-settings; the DB `settings` row carries none of them. The rule:
+**Current behaviour (v3.79.33).** The autonomous loop and both Outlook watchers default **OFF**
+(`autonomousAgentEnabled`, `inboxWatchEnabled`, `calendarWatchEnabled`). Background autonomy is
+opt-in: only an explicit boolean `true` enables a surface.
 
-- **a MISSING key** on a genuine fresh install → the intended default (`true`) applies;
-- **an EXPLICIT persisted value** (`true` *or* `false`) → preserved as the user's intent;
-- **an unreadable/corrupt store** → fail closed (autonomy does not start);
-- **isolated test-provider mode** → external side effects suppressed (autonomy does not start).
+- **An EXPLICIT persisted value** (`true` *or* `false`) is the user's intent and is preserved.
+- **A corrupt, missing or unrecognised permission value** becomes `false` — fail closed.
+- **An unknown trust level** becomes `supervised`, never `autonomous`.
+- **An unreadable store / failed hydration** refuses a start.
+- **Isolated test-provider mode** suppresses external side effects (autonomy does not start).
 
-The v27 migration used to rewrite a persisted `false` to `true` for all three toggles. That was a
-default overriding user intent and is **removed** (v3.79.21): `DEFAULT VALUE != PERMISSION TO
-OVERRIDE STORED FALSE`. The autonomy start decision
-(`lib/autonomousAgent/startDecision.ts`, `decideAutonomyStart`) refuses when hydration failed or
-the store could not be read, or when the store reads disabled — and never starts on the `true`
-default alone while hydration is unresolved. Full detail: [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md) §F.
+The durable permission subset is mirrored to the existing `app_state` record
+`gunnars_notebook_autonomy_permissions` (backed up, replaced on restore, sanitised before use). The
+autonomy start decision (`lib/autonomousAgent/startDecision.ts`, `decideAutonomyStart`) refuses when
+hydration failed, the store could not be read, or the store reads disabled — and it never starts on
+the default alone. `DEFAULT VALUE != PERMISSION TO OVERRIDE STORED FALSE`.
+
+**Historical (v3.79.21 line).** v3.38.0 had all three defaults set to `true`, with a MISSING key on a
+fresh install meaning the intended `true` default. The v27 migration used to rewrite a persisted
+`false` to `true` for all three toggles; that was a default overriding user intent and was **removed**
+in v3.79.21. v3.79.33 then completed the reversal by restoring **fail-closed false** defaults and
+durable, sanitised permissions. Full detail: [`ATLAS_3_79_21_WORKSTREAM.md`](ATLAS_3_79_21_WORKSTREAM.md) §F
+and [`ATLAS_JARVIS_FOUNDATION.md`](ATLAS_JARVIS_FOUNDATION.md).
 
 ---
 
@@ -949,7 +1001,7 @@ instance is configured `aiProvider=openrouter` / `cloudProvider=gemini` before s
 provider `gemini`, actual model `gemini-3.1-flash-lite`. The exact proof lines and the operator-local
 report path are recorded in the workstream doc.
 
-**State facts.**
+**State facts (as recorded while the RC was open).**
 
 - **Production database:** untouched — every live gate uses an isolated data root or a COPY; the
   test-provider override is memory-only (never persisted, never logged).
@@ -959,9 +1011,74 @@ report path are recorded in the workstream doc.
   decrypt failure; Google rejects the plaintext; historical origin UNKNOWN). Post-release operator
   action is to enter a new valid production Gemini key through Settings; do not replace unrelated
   healthy provider credentials.
-- **v3.79.21 tag:** **NOT CREATED.**
-- **Remaining release blocker:** the FINAL INDEPENDENT GLM 5.3 FLASH ADVERSARIAL RELEASE REVIEW.
-  Until it APPROVES, v3.79.21 is not released and the annotated tag must not be created.
+- **v3.79.21 tag:** **NOT CREATED at RC time; subsequently created 2026-10-06** on runtime commit
+  `9019cd3` (§0, §17).
+- **Remaining release blocker at RC time:** the FINAL INDEPENDENT GLM 5.3 FLASH ADVERSARIAL RELEASE
+  REVIEW. It was subsequently cleared and the annotated tag was created; this sentence is preserved
+  as the RC gate record, not as the current state.
 
 **Harness/test corrections** (no runtime change, no product fix): `fa35ee6`, `9acf9d6`, `21df155`,
 `ff7c81f` — see the workstream doc's "Harness/test history" table.
+
+---
+
+## 24. v3.79.30–v3.79.33 — current candidate features, limitations and roadmap
+
+> Current-state section for the candidate authorized for controlled installation. §0 and §§18–23
+> remain the historical certification record.
+
+### 24.1 Implemented in this release line
+
+| Version | Change | Evidence |
+|---|---|---|
+| v3.79.30 | **Human approval for high-impact operations.** `delete_*`, filesystem writes/deletes, `publish_artifact`, and `sync_calendar` only when `preview: false`, require a one-shot human approval bound to the tool and normalized arguments. The target is resolved before the user is asked (an unresolvable target refuses); the queue is durable in `agent_approvals`; the card cannot be edited to re-aim the action; the grant is non-forgeable, single-use, and consumed atomically in the ONE executor. | `atlasMasterPhase01.test.ts` (64); native `atlas-master-acceptance.mjs` (36) |
+| v3.79.30 | **`update_meeting_minutes`.** Deterministic patch of an existing minutes record: resolve by id or exact title/date, patch only supplied fields, preserve unknown keys and legacy shapes, refuse ambiguity, preview substantial edits, refuse stale bases, and verify the persisted row by read-back. | `meetingMinutesEdit` tests |
+| v3.79.30 | **Coordination readiness.** `list_coordination_readiness` (read) and `upsert_coordination_readiness` (merge one self-report for one gate/day, validate the heatmap vocabulary and 0–100 percent, enforce project isolation, refuse a frozen project, refuse an identical repeat as a no-op, refuse a stale base, verify by read-back). | `atlasMasterPhase01.test.ts` |
+| v3.79.31 | **DeepSeek Direct.** Live `/models` discovery (name, context, max output, modalities, effort levels), 81 native tool schemas, adaptive reasoning (`thinking` + `reasoning_effort`, task-band Auto), `reasoning_content` echoed on native continuations, a larger Direct completion reserve, tiered/cached pricing, and `AbortSignal` cancellation. | `cloudProviders` tests; live 3 × 13 passes |
+| v3.79.32 | **Document reasoning band.** Document creation/editing turns use the higher reasoning band; ordinary conversation and register reads stay on the cheaper band. No schema or provider change. | build record |
+| v3.79.33 | **Autonomy safety foundation.** Fail-closed OFF defaults and sanitised permissions (§19), durable permission mirror in `app_state`, automatic Playbook execution quarantined, dormant `autopilotService`, ONE proactive switch shared by Settings and Dashboard, a cancellation contract (`active` / `cancelling-in-flight` / `cancelled`), Workflow Rules routed through the ONE executor, and removal of model-side autonomy management. | `autonomySafety`, `autonomyFailClosed`, `sandboxEnforcement` |
+| v3.79.33 corrective | **Verified proactive auto-pause.** `atlasInteractionSignal.ts` emits `atlas:interactive_activity` from the two operator chat surfaces at turn START; `AutonomousAgent` records `manual \| automatic`, cancels with `auto-pause`, extends the inactivity window on repeated turns, and never lets automatic resume override a manual Pause or disabled monitoring. `getRuntimeStatus()` and the Dashboard expose the state and reason. | `atlasAutoPause.test.ts` 10/10; native `atlas-auto-pause.mjs` 18/18 |
+
+Still current from earlier releases: one Atlas identity and executor; app-owned write authority,
+claim honesty and verified confirmations; artifacts with revisions, publications and
+app-owned professional rendering; project lifecycle authority; the communications ledger and
+progressive mailbox search; assistant memory, working focus and open loops; schema **v42**.
+
+### 24.2 Current limitations (honest)
+
+- **Installation state.** v3.79.33 is a verified candidate, not installed as of this correction; the
+  installed base is v3.79.32. The installation and the first launch are separately authorized.
+- **Telegram chat turn.** Generation still resolves the local backend and does not pass the renderer
+  claim check; its tool execution is fully guarded through the renderer bridge. Pre-existing,
+  deferred to Stage 4 / a dedicated change.
+- **Auto-pause scope.** Pauses are triggered by Atlas chat turns. Mere mouse/keyboard activity only
+  extends the inactivity window; it does not pause monitoring.
+- **Scheduled Playbooks.** Automatic execution remains quarantined. Definitions, Run Now and the
+  approval flow are preserved; a redesigned scheduler is not part of this candidate.
+- **No supervised workflow tier yet.** There is no worker pool, queue or concurrent worker system.
+  JARVIS Multi-Worker is planned, not implemented.
+- **Local 4B.** Tool selection remains weak; hybrid/cloud is the recommended interactive route.
+  Artifact authoring and `publish_artifact` are cloud-only on local. The failure mode is safe
+  (refusal/nothing), not silent corruption.
+- **DeepSeek Direct.** A long document-create turn can still end with an empty response after
+  reasoning. A configured fallback provider answers, and the user can retry; unattended document
+  creation without a fallback is not certified.
+- **Outlook.** Classic Outlook COM only, read-only. Graph and New Outlook remain unsupported.
+- **Artifacts.** No collaborative merge and no revision-per-keystroke; a verified publication is
+  immutable.
+
+### 24.3 Roadmap (deliberately not in this candidate)
+
+1. Complete the controlled v3.79.33 installation verification and keep first launch separately
+   authorized.
+2. **Supervised workflows** — proposed work queued for human approval, built on the existing
+   executor, approval and authority primitives. Not a second assistant or executor.
+3. **JARVIS Multi-Worker** — a planned concurrent worker tier gated behind the v3.79.33 safety
+   foundation. Not present in this build.
+4. **Playbook scheduler redesign** before any automatic execution is re-enabled.
+5. **Telegram chat-turn claim verification** on the local path (deferred Stage 4 item).
+6. Re-run artifact compatibility and cloud-model benchmark arms when provider credentials and time
+   permit; the benchmark report refuses to fabricate numbers in their absence.
+
+None of the roadmap items exists in v3.79.33. They are recorded so the current state is not mistaken
+for them.
