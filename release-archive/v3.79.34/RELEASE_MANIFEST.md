@@ -118,7 +118,8 @@ release-archive documentation; no runtime source changed after the build.
 ## Release handling
 
 - Scoped local commits `ebf0c2d`, `9d42768`, `796d44e`, `192adce`, `940b1f7`,
-  `ce8450d`; documentation-only commit for this archive follows. **No push.**
+  `ce8450d`; this archive's documentation commits are `8fc672a` (installation and
+  first-launch record) and `cfd7468` (JARVIS direct-path clarification). **No push.**
 - Rollback source: `release-archive/rollback-v3.79.33-before-v3.79.34-20261022-212626/`
   (1,462 manifest entries, 0 mismatches).
 - Phase C remains unimplemented; its roadmap is in
