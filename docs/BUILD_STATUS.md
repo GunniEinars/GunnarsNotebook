@@ -1,15 +1,14 @@
 # Build Status — Gunnars Notebook
 
-> **CANDIDATE BUILD: v3.79.31 — DeepSeek Direct: native tools, adaptive reasoning, live catalogue metadata, 2026-10-22.**
-> TypeScript 0 errors · unit suite **7,161 passed / 22 skipped (7,183 tests)** ·
-> Rust **548 passed / 0 failed / 10 ignored** (`--skip export_bindings
-> --test-threads=1`) · ESLint 0 errors · native smoke passed · live DeepSeek
-> Direct **6/6 Auto · 6/6 explicit non-thinking · 6/6 pinned high**, provider
-> identity **verified**, 81 native schemas · GNU x86_64 release + NSIS
-> installer built, **NOT installed**. The installed v3.79.30 Personal Pilot is
+> **CANDIDATE BUILD: v3.79.33 corrective — verified proactive auto-pause and fail-closed autonomy, 2026-10-22.**
+> The first v3.79.33 installer failed preflight (advertised auto-pause had no
+> emitter). This corrective build implements the pause, makes manual Pause and
+> disabled monitoring outrank automatic resume, reconciles the documentation and
+> rebuilds the GNU executable + NSIS installer. **NOT installed** — installation
+> requires separate authorization. The installed v3.79.32 Personal Pilot is
 > unchanged.
-> See the v3.79.31 section below and
-> [`ATLAS_3_79_31_DEEPSEEK_DIRECT_ACCEPTANCE.md`](ATLAS_3_79_31_DEEPSEEK_DIRECT_ACCEPTANCE.md).
+> See the v3.79.33 corrective section below and
+> [`ATLAS_JARVIS_FOUNDATION.md`](ATLAS_JARVIS_FOUNDATION.md).
 >
 > This file is a historical build changelog. The last certified release remains
 > **v3.79.20** (runtime `71e1b77`, schema v41) — see
@@ -17,11 +16,59 @@
 > [`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md).
 
 **Build Date:** 2026-10-22
-**Version:** 3.79.31
+**Version:** 3.79.33
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
 **Schema:** unchanged (v42; no migration)
 
 ---
+
+## v3.79.33 corrective — verified auto-pause, fail-closed defaults, documentation truth
+
+The first v3.79.33 installer failed preflight. The Settings copy promised an
+automatic pause during interactive Atlas work; `AutonomousAgent` waited for
+`ai:action_taken`, which no production code emitted. `pause()` also had one
+boolean and always scheduled an auto-resume, so a manual Dashboard Pause would
+have been silently undone.
+
+### What changed
+
+- `lib/atlasInteractionSignal.ts` emits `atlas:interactive_activity` from a
+  runtime-allowlisted operator surface only (`global_chat`, `notebook_chat`).
+- `ChatInterface.handleSend` and `EnhancedChatPanel.sendMessage` signal at turn
+  START, before any model call or document load. Background Atlas messages,
+  Telegram, the loop and the Rust tool bridge do not.
+- `AutonomousAgent` records `pauseReason: manual | automatic`. Automatic pause
+  cancels with `auto-pause`; repeated turns extend the inactivity window; manual
+  Pause clears the timer and is never downgraded or auto-resumed.
+- `resume('automatic')` re-checks `decideAutonomyStart()`; if monitoring is no
+  longer explicitly enabled it stops instead of restarting.
+- `getRuntimeStatus()` reports `disabled | stopped | running | auto-paused |
+  manual-paused | cancelling`; the Dashboard shows the reason and native
+  attributes.
+- Settings copy corrected in English and Icelandic.
+
+### Gates (corrective build)
+
+- `npx tsc --noEmit` → 0 errors.
+- Unit suite: **7,195 passed / 22 skipped (7,217 tests, 415 files)**.
+- Rust: **548 passed / 0 failed / 10 ignored** (`--skip export_bindings
+  --test-threads=1`).
+- Focused unit: `atlasAutoPause.test.ts` 10/10; related autonomy/settings/i18n/
+  encoding guards 57/57.
+- Native on the corrected binary: `.e2e-tauri/atlas-auto-pause.mjs`
+  **18/18** (Global + Notebook pause, both auto-resumes, manual priority, OFF),
+  `.e2e-tauri/atlas-autonomy-safety.mjs` **25/25**, and the full smoke suite
+  passed (including the opt-in Mission-evaluation window the harness now opens
+  through the real Dashboard switch).
+- GNU x86_64 executable and NSIS installer rebuilt after the change; the old
+  v3.79.33 hashes are superseded and the corrected hashes are recorded in
+  `release-archive/v3.79.33/RELEASE_MANIFEST.md`.
+
+## v3.79.32 — document work uses the document reasoning band
+
+Commit `df07ea2`. Document creation/editing turns select the higher reasoning
+band while ordinary conversation and register reads stay on the cheaper band.
+No schema or provider change.
 
 ## v3.79.31 — DeepSeek Direct: native tools, adaptive reasoning, live catalogue metadata
 

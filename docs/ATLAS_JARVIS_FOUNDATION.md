@@ -70,6 +70,12 @@ Settings ───▶│ useAiSettingsStore.autonomousAgentEnabled   │◀─�
 - **Chat, Notebook Atlas, user-requested actions and document workflows do not
   depend on `autonomousAgentEnabled`.** Only the background loop and the
   Outlook watchers (which are polled by that loop) do.
+- **Three tiers, deliberately not collapsed.** *On-demand Atlas* (Global chat,
+  Notebook Atlas, document authoring, explicitly requested actions) is always
+  available. *Supervised workflows* — queued/approved work under the planned
+  JARVIS Multi-Worker — do not exist in this build. *Proactive monitoring* is
+  the opt-in background observe → plan → act loop and its Outlook watchers; it is
+  `false` by default and is the only tier automatic pause suspends.
 - **There is no second executor.** Workflow Rules build a tool call and pass it
   to the same `toolExecutor.execute()` that chat and the Telegram bridge use.
 
@@ -203,8 +209,11 @@ Corrected to match the code:
 - Project autopilot does **not** authorise destructive operations.
 - Watchers run only while proactive monitoring is on.
 - On-demand Global / Notebook Atlas remains available when proactive is off.
-- Auto-pause is described as what it is: a pause after an interactive Atlas
-  action with a configured auto-resume delay.
+- Auto-pause is verified, not advertised: a Global or Notebook Atlas turn emits
+  `atlas:interactive_activity` at turn START, and `AutonomousAgent` pauses with a
+  recorded `automatic` reason. Automatic resume needs the configured inactivity
+  delay AND an explicitly enabled monitoring permission; a manual Pause, Stop or
+  OFF is never overridden. See §14.
 
 ## 10. Telegram and legacy automation
 
@@ -253,10 +262,13 @@ Stage 4 change, not a removal-release change.
   sanitizer, durable parser, model-permission removal, scheduler quarantine,
   rule-engine routing and cancellation, Settings↔Dashboard sync).
 - Native: `.e2e-tauri/atlas-autonomy-safety.mjs` against the built v3.79.33
-  binary, isolated synthetic DB, fake model (see the final report for the
-  assertion count). It proves A/B/C/D/E/G/H/I/J/K; F is covered by the
-  rule-engine unit test and the executor's lifecycle/authority gates.
-- Rust: existing suite rerun; no Rust behaviour was changed.
+  binary, isolated synthetic DB, fake model — **25/25 passed**. The focused
+  `.e2e-tauri/atlas-auto-pause.mjs` — **18/18 passed** — proves a Global and a
+  Notebook turn pause at turn start, automatic resume after the configured
+  delay, manual Pause surviving that delay, Disabled staying off, and no register
+  row written. The full smoke suite also passed on the corrected binary.
+- Unit: **7,195 passed / 22 skipped**. Rust: **548 passed / 0 failed / 10
+  ignored** (`--skip export_bindings --test-threads=1`).
 
 ## 13. Known limitations / deferred to JARVIS Multi-Worker
 
@@ -273,3 +285,35 @@ Stage 4 change, not a removal-release change.
   phase.
 - The installed v3.79.32 Personal Pilot and live production data were not
   modified. Installation is a separate authorization.
+
+## 14. v3.79.33 corrective — verified auto-pause and resume
+
+The first v3.79.33 preflight failed because the automatic pause was only copy.
+`AutonomousAgent.subscribeToUserActivity()` listened for `ai:action_taken`, which
+no production code emitted, and `pause()` always scheduled an auto-resume — so a
+manual Dashboard Pause would have been silently undone.
+
+The correction:
+
+- `renderer/lib/atlasInteractionSignal.ts` is the one operator signal. It has a
+  runtime allowlist (`global_chat`, `notebook_chat`), carries `origin:
+  'operator'`, and emits `atlas:interactive_activity`.
+- `ChatInterface.handleSend` and `EnhancedChatPanel.sendMessage` emit it at turn
+  START, before any document load or model call. Background messages, Telegram,
+  the autonomous loop and the Rust tool bridge do not.
+- `AutonomousAgent` stores `pauseReason: 'manual' | 'automatic' | null`.
+  Automatic pause cancels the run token with `auto-pause`; repeated operator
+  turns re-arm the inactivity timer; a manual pause clears it.
+- `resume('automatic')` refuses unless the pause is automatic AND
+  `decideAutonomyStart()` still permits a start. If monitoring is disabled it
+  stops; it never restarts. Stop and app shutdown clear the reason and timer.
+- `getRuntimeStatus()` reports `disabled | stopped | running | auto-paused |
+  manual-paused | cancelling`; the Dashboard renders `data-proactive-status` and
+  `data-pause-reason` with distinct labels.
+- No second scheduler or timer framework: the existing event bus,
+  `CancellationToken`, `executePlan` and `toolExecutor` checks are reused. The
+  interactive turn has no cancellation token and is never paused.
+
+Verification: `atlasAutoPause.test.ts` (A–I) plus the native
+`.e2e-tauri/atlas-auto-pause.mjs` on the built binary. The earlier
+`atlas-autonomy-safety.mjs` remains the Phase A control-plane acceptance.

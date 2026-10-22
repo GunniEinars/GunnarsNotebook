@@ -1992,9 +1992,9 @@ export function Settings() {
               checked={aiDraft.autonomousAgentEnabled}
               onCheckedChange={(v) => patchAiDraft({ autonomousAgentEnabled: v })}
             />
-            {/* Inbox watcher — the one inbound sense. On by default (v3.38.0):
-                a PM who does not read the mail is not doing the job. Still a
-                real toggle — turning it off here stays off. */}
+            {/* Inbox watcher — the one inbound sense. Opt-in and default OFF
+                since v3.79.33 (the v3.38.0 default-on behaviour is superseded):
+                a watcher that reads a mailbox is a permission, not a default. */}
             <SettingsToggleRow
               id="watch-inbox"
               divided

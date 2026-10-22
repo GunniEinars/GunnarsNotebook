@@ -73,6 +73,13 @@ export type AppEventType =
   | 'ai:suggestion_made'
   | 'ai:action_taken'
   | 'ai:notification'
+  /**
+   * Operator-initiated Atlas work has STARTED (a Global or Notebook chat turn).
+   * Emitted only by the UI surfaces through `atlasInteractionSignal.ts`, never
+   * by background workers, the autonomous loop or a delivery channel — the
+   * proactive loop uses it to pause before it can spend a model call.
+   */
+  | 'atlas:interactive_activity'
   | 'ai:cloud_consent_required'
   // Notification events
   | 'task:due_soon'

@@ -75,6 +75,8 @@
   "loopStateExecuting": "Framkvæmir",
   "loopStateReporting": "Skilar skýrslu",
   "loopStatePaused": "Í bið",
+  "loopStateAutoPaused": "Sjálfvirkt hlé (Atlas í notkun)",
+  "loopStateManualPaused": "Í bið — sett af notanda",
   "loopStateStopped": "Stöðvað",
   "loopStateDisabled": "Óvirkt",
   "todayLabel": "Í dag",

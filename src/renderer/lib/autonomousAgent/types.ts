@@ -299,6 +299,30 @@ export type AgentLoopState =
   | 'paused'
   | 'stopped';
 
+/**
+ * Why the proactive loop is paused.
+ *
+ *  - `manual`    the operator pressed Pause. It NEVER auto-resumes.
+ *  - `automatic` Atlas observed a real operator chat turn. It auto-resumes only
+ *                after `autonomousAutoResumeMinutes` of inactivity AND while
+ *                proactive monitoring is still explicitly enabled.
+ */
+export type ProactivePauseReason = 'manual' | 'automatic';
+
+/**
+ * The truthful runtime state the Dashboard and native acceptance read. It keeps
+ * `disabled` (the permission), `stopped` (no run), the two pause reasons and the
+ * cancellation phase separate, because collapsing them is what let the UI say
+ * "Paused" for a manual pause that the old code would silently auto-resume.
+ */
+export type ProactiveRuntimeStatus =
+  | 'disabled'
+  | 'stopped'
+  | 'running'
+  | 'auto-paused'
+  | 'manual-paused'
+  | 'cancelling';
+
 // ── Action Log ───────────────────────────────────────────────────────────────
 
 export interface AgentActionLogEntry {

@@ -60,6 +60,7 @@ import { tauriAdapter } from '../../lib/tauriAdapter';
 import { MODELS } from '../../lib/models';
 import { ragService } from '../../lib/ragService';
 import { formatTime } from '../../lib/dateFormat';
+import { notifyOperatorAtlasInteraction } from '../../lib/atlasInteractionSignal';
 import { documentSizeLabel } from '../../lib/documentSize';
 import { hasVisualSource, VISUAL_EVIDENCE_DISCIPLINE } from '../../lib/vision/evidenceDiscipline';
 import { appWarn } from '../../store/useLogStore';
@@ -726,6 +727,11 @@ export function EnhancedChatPanel({
   const sendMessage = async (overrideQuery?: string, forceCloudOverride?: boolean) => {
     const query = overrideQuery || input;
     if (!query.trim() || !knowledgeBaseId) return;
+
+    // Notebook Atlas is the second operator surface. Signal at the very start,
+    // before document loading or any model call, so proactive work stands down
+    // promptly. Background Atlas messages never pass through this handler.
+    notifyOperatorAtlasInteraction('notebook_chat');
 
     // TIMING: Start of message handling
     const timingStart = Date.now();

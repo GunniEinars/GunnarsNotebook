@@ -44,6 +44,7 @@ import { VerifiedConfirmations, ClaimCorrection } from './VerifiedConfirmations'
 import { ArtifactEditPreview } from '../artifacts/ArtifactEditPreview';
 import { MODELS } from '../../lib/models';
 import { formatTime } from '../../lib/dateFormat';
+import { notifyOperatorAtlasInteraction } from '../../lib/atlasInteractionSignal';
 
 interface Message {
   role: 'user' | 'assistant' | 'system';
@@ -455,6 +456,12 @@ export function ChatInterface() {
     // If only images were attached with no text, use a sensible default ask
     const effectiveQuery =
       query.trim() || (imagesToSend.length > 0 ? 'Please analyze the attached image(s).' : '');
+
+    // A real operator turn has begun. Announce it BEFORE any model call so the
+    // proactive loop stands down before it can plan or write — pausing after a
+    // tool finished would be too late to prevent one. This never cancels or
+    // delays the interactive turn itself.
+    notifyOperatorAtlasInteraction('global_chat');
 
     // Displayed/persisted user message: original text + a lightweight image marker.
     // Raw image bytes are NEVER stored — only this text marker survives.

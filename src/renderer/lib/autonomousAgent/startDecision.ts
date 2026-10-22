@@ -2,10 +2,11 @@
  * A11 (v3.79.21) — the autonomy start decision, isolated from the heavy
  * autonomous-agent barrel so it is trivially testable and cannot be bypassed.
  *
- * The autonomous loop and both Outlook watchers are ON by default (v3.38.0), so
- * a FRESH install starts them. An unreadable persisted settings value leaves the
- * store at those same `true` defaults, which is why the two cases must be told
- * apart here: `hydrationFailed` refuses regardless of what the toggle reads.
+ * The autonomous loop and both Outlook watchers are OFF by default (v3.79.33
+ * reversed the v3.38.0 opt-out default). A FRESH install starts them only after
+ * an explicit toggle, and an unreadable persisted settings value must never be
+ * mistaken for that permission — which is why hydration failure is tested FIRST
+ * here, regardless of what the toggle happens to read.
  */
 export type AutonomyStartBlockReason = 'hydration_failed' | 'disabled' | 'external_suppressed';
 

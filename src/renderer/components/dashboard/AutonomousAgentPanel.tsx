@@ -55,7 +55,7 @@ import { getLastExecutionTime, getEffectiveRateLimits } from '../../lib/autonomo
 import { tauriAdapter } from '../../lib/tauriAdapter';
 import { isAnyCloudConfigured } from '../../lib/cloudProviderFactory';
 import { useAiSettingsStore } from '../../store/useAiSettingsStore';
-import type { AgentLoopState } from '../../lib/autonomousAgent/types';
+import type { AgentLoopState, ProactiveRuntimeStatus } from '../../lib/autonomousAgent/types';
 import { getSnoozedTasks, unsnoozeTask, type SnoozedTask } from '../../lib/autonomousAgent/snoozeService';
 import { getPendingQuestions, answerQuestion, type AgentQuestion } from '../../lib/autonomousAgent/agentQuestionService';
 import { cn } from '@/shared/utils/cn';
@@ -108,6 +108,7 @@ export function AutonomousAgentPanel() {
   const { t } = useTranslation(['dashboard', 'common']);
   const {
     loopState,
+    pauseReason,
     activeGoals,
     pendingApprovals,
     isEnabled,
@@ -232,8 +233,27 @@ export function AutonomousAgentPanel() {
 
   const activeGoalList = activeGoals.filter((g) => g.status === 'active');
   const completedGoalList = activeGoals.filter((g) => g.status === 'completed');
-  const stateMeta = LOOP_STATE_META[loopState] ?? LOOP_STATE_META.stopped;
+  // Distinguish the two pauses. A single "Paused" badge cannot tell the
+  // operator whether Atlas will resume on its own — the exact ambiguity that
+  // made a manual Pause look like it would stay put while the old timer resumed it.
+  const stateMeta =
+    loopState === 'paused'
+      ? pauseReason === 'automatic'
+        ? { labelKey: 'dashboard:loopStateAutoPaused', color: 'text-amber-400', dot: 'bg-amber-400' }
+        : { labelKey: 'dashboard:loopStateManualPaused', color: 'text-orange-400', dot: 'bg-orange-400' }
+      : LOOP_STATE_META[loopState] ?? LOOP_STATE_META.stopped;
   const stateInfo = { label: t(stateMeta.labelKey), color: stateMeta.color, dot: stateMeta.dot };
+  const runtimeStatus: ProactiveRuntimeStatus = !isEnabled
+    ? 'disabled'
+    : loopState === 'stopped'
+      ? 'stopped'
+      : cancellationState.phase === 'cancelling-in-flight'
+        ? 'cancelling'
+        : loopState === 'paused'
+          ? pauseReason === 'automatic'
+            ? 'auto-paused'
+            : 'manual-paused'
+          : 'running';
   const cloudAvailable = providerUsesCloud(aiProvider) && isAnyCloudConfigured();
 
   const handleAddGoal = useCallback(() => {
@@ -280,6 +300,8 @@ export function AutonomousAgentPanel() {
       className="rounded-xl border bg-card"
       data-cancellation-state={cancellationState.phase}
       data-cancellation-reason={cancellationState.reason ?? ''}
+      data-proactive-status={runtimeStatus}
+      data-pause-reason={pauseReason ?? ''}
     >
       {/* Header — always visible */}
       <div

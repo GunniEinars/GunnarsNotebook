@@ -17,7 +17,7 @@
  */
 
 import { create } from 'zustand';
-import type { AgentGoal, AgentLoopState, AgentActionLogEntry, AgentApprovalRequest } from '../lib/autonomousAgent/types';
+import type { AgentGoal, AgentLoopState, AgentActionLogEntry, AgentApprovalRequest, ProactivePauseReason } from '../lib/autonomousAgent/types';
 import { getActionLog } from '../lib/autonomousAgent/reportingLayer';
 import { getCurrentDailyActionCount, getCurrentSessionActionCount } from '../lib/autonomousAgent/executionLayer';
 import { STORAGE_KEYS } from '../lib/autonomousAgent/types';
@@ -39,6 +39,13 @@ interface AgentErrorState {
 interface AutonomousAgentState {
   // State
   loopState: AgentLoopState;
+  /**
+   * Why the loop is paused, or null when it is not. The Dashboard must show
+   * "automatically paused" (will resume after inactivity) differently from
+   * "manually paused" (will not), or the operator cannot tell which one Atlas
+   * will honour.
+   */
+  pauseReason: ProactivePauseReason | null;
   activeGoals: AgentGoal[];
   actionLog: AgentActionLogEntry[];
   pendingApprovals: AgentApprovalRequest[];
@@ -84,6 +91,7 @@ interface AutonomousAgentState {
 export const useAutonomousAgentStore = create<AutonomousAgentState>((set, get) => ({
   // Initial state — isEnabled derived from AiSettingsStore (the canonical source)
   loopState: 'stopped',
+  pauseReason: null,
   activeGoals: loadPersistedGoals(),
   actionLog: getActionLog(),
   pendingApprovals: [],
@@ -277,6 +285,9 @@ import { eventBus } from '../lib/eventBus';
 
 eventBus.on('agent:loop_state_changed', (event) => {
   useAutonomousAgentStore.getState().setLoopState(event.data.state as AgentLoopState);
+  useAutonomousAgentStore.setState({
+    pauseReason: (event.data.pauseReason as ProactivePauseReason | null | undefined) ?? null,
+  });
 });
 
 eventBus.on('agent:goal_created', (event) => {

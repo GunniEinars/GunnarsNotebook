@@ -1574,7 +1574,13 @@ Production Local remains `deterministic → Qwen3.5-4B on llama.cpp`, unchanged 
 - **Fallback:** cloud failure → the OTHER configured cloud provider → local (v3.39.0, see "Cloud
   backs up cloud," below); TTF timeout → consent dialog or auto-fallback.
 
-### Atlas defaults to live (v3.38.0)
+### Atlas defaults to live (v3.38.0) — SUPERSEDED by v3.79.33
+
+> **HISTORICAL — do not implement from this section.** v3.79.33 restored the fail-closed
+> defaults: utonomousAgentEnabled, inboxWatchEnabled and calendarWatchEnabled are
+> alse on a fresh install and after any missing/corrupt permission value. The text below
+> records what the 3.38.0 line did and why; it is not the current behaviour. The v3.79.33
+> corrective section at the end of this file is authoritative.
 
 The autonomous loop and both Outlook watchers were opt-in since they were built, each behind its
 own switch in Settings. That made Atlas capable of being a live, watching PM and dormant by
@@ -4798,3 +4804,36 @@ v3.79.14, before Stage 4.
   `telegramChatPath.test.ts` pins the real Telegram path (local-backend turn →
   `parse_action_blocks_rust` → `execute_via_renderer("telegram")`) and its
   documented absence of a renderer claim check.
+
+---
+
+## Release history through v3.79.33 (mirror summary)
+
+This file mirrors the release contract; the authoritative detail lives in
+[`AGENTS.md`](AGENTS.md) and [`docs/ATLAS_JARVIS_FOUNDATION.md`](docs/ATLAS_JARVIS_FOUNDATION.md).
+
+- **3.79.30** — human approval for high-impact operations; `update_meeting_minutes`;
+  coordination readiness tools.
+- **3.79.31** — DeepSeek Direct native tools, adaptive reasoning and live catalogue metadata.
+- **3.79.32** — document work uses the document reasoning band.
+- **3.79.33** — autonomy safety foundation: fail-closed defaults, durable permissions,
+  cooperative cancellation, Playbook quarantine, Workflow Rules through the one executor,
+  model-permission removal. **The first 3.79.33 installer failed preflight and is not a
+  release.**
+- **3.79.33 corrective** — proactive auto-pause is now REAL: Global and Notebook Atlas signal
+  `atlas:interactive_activity` at turn start; `AutonomousAgent` keeps a manual/automatic pause
+  reason; automatic resume requires the inactivity delay AND explicit monitoring; manual
+  Pause, Stop and OFF are never overridden; the Dashboard distinguishes running,
+  auto-paused, manually paused, cancelling and disabled.
+
+**Current defaults (authoritative):** `autonomousAgentEnabled`, `inboxWatchEnabled` and
+`calendarWatchEnabled` are `false` on a fresh install and after any missing/corrupt value.
+The v3.38.0 "defaults to live" section is superseded and labelled historical.
+
+**Modes:** on-demand Atlas is always available; supervised workflows are planned (JARVIS
+Multi-Worker) and do not exist yet; proactive monitoring is the opt-in background loop and
+the Outlook watchers it polls.
+
+**Known limitations:** no workers/queue/scheduler; Telegram's chat turn still uses the local
+backend and does not run `checkTurnClaim`; mouse/key activity extends the inactivity window
+but does not pause the loop.

@@ -916,6 +916,23 @@ async function main() {
       await driver.wait(async () => (await driver.findElements(By.css('[data-testid="deliverable-status-select"]'))).length === 0, 10000, 'the edit dialog did not close');
     };
 
+    const setProactive = async (enabled) => {
+      await driver.executeScript("window.location.hash = '#/';");
+      const sw = await driver.wait(
+        until.elementLocated(By.css('[data-proactive-status] button[role="switch"]')),
+        20000,
+        'the Dashboard proactive switch did not render',
+      );
+      const checked = (await sw.getAttribute('aria-checked')) === 'true';
+      if (checked !== enabled) await sw.click();
+      await driver.wait(async () => {
+        const status = await driver.executeScript(
+          "const r=document.querySelector('[data-proactive-status]'); return r && r.getAttribute('data-proactive-status');",
+        );
+        return status === (enabled ? 'running' : 'disabled');
+      }, 20000, `proactive monitoring did not become ${enabled ? 'running' : 'disabled'}`);
+    };
+
     const waitForMissionStatus = async (expected) => {
       await driver.wait(async () => {
         const row = (await afMissions()).find((m) => m.id === mission.id);
@@ -923,8 +940,13 @@ async function main() {
       }, 30000, `the Mission never reached "${expected}"`);
     };
 
+    // Mission evaluation is part of the OPT-IN proactive loop. v3.79.33 made
+    // that permission fail-closed, so the harness enables it through the real
+    // Dashboard switch for the escalation window only.
+    await setProactive(true);
     await changeDeliverableStatus('internal_review');
     await waitForMissionStatus('needs_attention');
+    await setProactive(false);
 
     // The Inbox is a query over the Activity ledger; the sentence must name how
     // close the date is and the deliverable's REAL state, and carry a proposal.
@@ -995,8 +1017,10 @@ async function main() {
     console.log('[e2e]   approval ✓ (exactly one follow-up task; panel still expanded; Mission still needs attention)');
 
     // The deliverable's own status is the completion authority.
+    await setProactive(true);
     await changeDeliverableStatus('delivered');
     await waitForMissionStatus('completed');
+    await setProactive(false);
     await driver.wait(async () => {
       const rows = (await invoke(driver, 'atlas_activity_list', { projectId: project.id, includeResolved: true, limit: 60 })) || [];
       const attention = rows.find((r) => r.eventType === 'mission.needs_attention' && r.sourceId === mission.id);

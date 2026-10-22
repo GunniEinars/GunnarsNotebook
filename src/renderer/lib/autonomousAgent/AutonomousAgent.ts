@@ -33,7 +33,13 @@ import { deliverAtlasMessage } from './atlasMessenger';
 import { eventBus } from '../eventBus';
 import { ollamaService } from '../ollamaService';
 import { DATA_CHANGED_EVENT } from '../toolExecutor';
-import type { AgentGoal, AgentLoopState, AgentPlan } from './types';
+import type {
+  AgentGoal,
+  AgentLoopState,
+  AgentPlan,
+  ProactivePauseReason,
+  ProactiveRuntimeStatus,
+} from './types';
 import { STORAGE_KEYS } from './types';
 import { appLog, appError, appWarn } from '../../store/useLogStore';
 import { validateAlertMessage } from './alertQuality';
@@ -86,6 +92,13 @@ class AutonomousAgent {
   private loopIntervalId: ReturnType<typeof setTimeout> | null = null;
   private goals: AgentGoal[] = [];
   private isPaused = false;
+  /**
+   * WHICH pause this is. `manual` is an operator decision and must survive any
+   * inactivity timer; `automatic` is the proactive loop standing down while the
+   * operator works in Atlas. The old single boolean could not tell them apart,
+   * so a Dashboard Pause silently auto-resumed after the configured delay.
+   */
+  private pauseReason: ProactivePauseReason | null = null;
   private lastUserActivityTime = Date.now();
   private autoResumeTimerId: ReturnType<typeof setTimeout> | null = null;
   private isLoopRunning = false;
@@ -201,6 +214,29 @@ class AutonomousAgent {
   getGoals(): AgentGoal[] { return [...this.goals]; }
   isActive(): boolean { return this.loopState !== 'stopped' && this.loopState !== 'paused'; }
   getSessionOverride(): string | null { return this.sessionOverride; }
+  getPauseReason(): ProactivePauseReason | null { return this.pauseReason; }
+
+  /**
+   * The one runtime status the Dashboard renders and the native harness reads.
+   * `disabled` comes from the ONE permission (`autonomousAgentEnabled`), never
+   * from this object's own guess, and an in-flight cancellation is reported
+   * ahead of a paused label so "still finishing" is never shown as "settled".
+   */
+  getRuntimeStatus(): ProactiveRuntimeStatus {
+    let enabled = false;
+    try {
+      enabled = useAiSettingsStore.getState().autonomousAgentEnabled === true;
+    } catch {
+      enabled = false;
+    }
+    if (!enabled) return 'disabled';
+    if (this.loopState === 'stopped') return 'stopped';
+    if (this.getCancellationStatus().phase === 'cancelling-in-flight') return 'cancelling';
+    if (this.isPaused) {
+      return this.pauseReason === 'automatic' ? 'auto-paused' : 'manual-paused';
+    }
+    return 'running';
+  }
 
   /** Fix G: Set a directive that is prepended to every planning prompt this session. */
   setSessionOverride(text: string | null): void {
@@ -232,6 +268,8 @@ class AutonomousAgent {
     appLog('[AutonomousAgent]', 'Starting autonomous agent (Atlas mode)');
     this.subscribeToSettings();
     this.loopState = 'idle';
+    this.isPaused = false;
+    this.pauseReason = null;
     this.beginCancellationRun();
     resetSessionCount();
     this.subscribeToUserActivity();
@@ -281,30 +319,104 @@ class AutonomousAgent {
 
     this.loopState = 'stopped';
     this.isPaused = false;
-    eventBus.emit('agent:loop_state_changed', { state: this.loopState });
+    this.pauseReason = null;
+    eventBus.emit('agent:loop_state_changed', { state: this.loopState, pauseReason: null });
   }
 
-  pause(): void {
+  /**
+   * Stand the proactive loop down.
+   *
+   * `reason` is REQUIRED to be explicit at the call site. A manual Pause never
+   * schedules a resume, and an automatic pause never overwrites a manual one —
+   * an operator decision outranks Atlas observing its own UI.
+   */
+  pause(reason: ProactivePauseReason = 'manual'): void {
     if (this.loopState === 'stopped') return;
+
+    if (this.isPaused) {
+      if (reason === 'automatic') {
+        // The loop is already down. Record the activity (which extends the
+        // inactivity window) but do not touch a manual decision.
+        this.lastUserActivityTime = Date.now();
+        if (this.pauseReason === 'automatic') this.scheduleAutoResume();
+        return;
+      }
+      // Upgrading an automatic pause to a manual one is an operator decision.
+      this.pauseReason = 'manual';
+      this.cancelAutoResume();
+      eventBus.emit('agent:loop_state_changed', {
+        state: this.loopState,
+        pauseReason: this.pauseReason,
+      });
+      return;
+    }
+
     this.isPaused = true;
+    this.pauseReason = reason;
     this.loopState = 'paused';
     // A pause is a cancellation of THIS cycle. The loop keeps scheduling ticks
     // (so auto-resume works), but no new model/tool operation from the paused
     // cycle may start.
-    this.cycleCancellation?.cancel('pause');
-    appLog('[AutonomousAgent]', 'Paused — user activity detected');
-    this.scheduleAutoResume();
-    eventBus.emit('agent:loop_state_changed', { state: this.loopState });
+    this.cycleCancellation?.cancel(reason === 'manual' ? 'manual-pause' : 'auto-pause');
+    if (reason === 'manual') {
+      this.cancelAutoResume();
+      appLog('[AutonomousAgent]', 'Paused manually — will stay paused until resumed');
+    } else {
+      this.scheduleAutoResume();
+      appLog('[AutonomousAgent]', 'Paused automatically for an interactive Atlas turn');
+    }
+    eventBus.emit('agent:loop_state_changed', {
+      state: this.loopState,
+      pauseReason: this.pauseReason,
+    });
   }
 
-  resume(): void {
+  /**
+   * Resume proactive work.
+   *
+   * Automatic resume is deliberately narrow: it applies only to an AUTOMATIC
+   * pause, and only when `decideAutonomyStart()` still permits a start (the
+   * permission is explicitly on, settings are readable, no isolated provider).
+   * A manual pause, Stop or OFF is never overridden.
+   */
+  resume(trigger: 'manual' | 'automatic' = 'manual'): void {
     if (!this.isPaused) return;
+
+    if (trigger === 'automatic') {
+      if (this.pauseReason !== 'automatic') {
+        appLog('[AutonomousAgent]', 'Automatic resume refused — the pause was manual');
+        return;
+      }
+      let decision: ReturnType<typeof decideAutonomyStart>;
+      try {
+        decision = decideAutonomyStart(
+          useAiSettingsStore.getState().autonomousAgentEnabled,
+          hasAiSettingsHydrationFailed(),
+          isTestProviderActive(),
+        );
+      } catch {
+        decision = { start: false, reason: 'hydration_failed' };
+      }
+      if (!decision.start) {
+        appLog(
+          '[AutonomousAgent]',
+          `Automatic resume refused — monitoring is not explicitly enabled (${decision.reason ?? 'disabled'})`,
+        );
+        this.stop();
+        return;
+      }
+    }
+
     this.isPaused = false;
+    this.pauseReason = null;
     this.loopState = 'idle';
     this.beginCancellationRun();
-    if (this.autoResumeTimerId) { clearTimeout(this.autoResumeTimerId); this.autoResumeTimerId = null; }
-    appLog('[AutonomousAgent]', 'Resumed after inactivity');
-    eventBus.emit('agent:loop_state_changed', { state: this.loopState });
+    this.cancelAutoResume();
+    appLog(
+      '[AutonomousAgent]',
+      trigger === 'automatic' ? 'Resumed after inactivity' : 'Resumed manually',
+    );
+    eventBus.emit('agent:loop_state_changed', { state: this.loopState, pauseReason: null });
   }
 
   addGoal(projectId: string, description: string): AgentGoal {
@@ -1172,14 +1284,19 @@ class AutonomousAgent {
   // ── User activity pause/resume ────────────────────────────────────────────
 
   private subscribeToUserActivity(): void {
-    const unsubChat = eventBus.on('ai:action_taken' as any, () => {
-      this.lastUserActivityTime = Date.now();
-      if (!this.isPaused && this.loopState !== 'stopped') this.pause();
+    // THE signal: a real operator turn in Global or Notebook Atlas. Emitted at
+    // turn START by the two UI surfaces through `atlasInteractionSignal.ts`.
+    // This replaces the old `ai:action_taken` listener, which waited for an
+    // event no production code ever emitted.
+    const unsubInteractive = eventBus.on('atlas:interactive_activity', () => {
+      this.noteInteractiveAtlasActivity();
     });
+    // Any real mouse/key activity only extends the inactivity window. It must
+    // NOT pause the loop: otherwise moving the mouse would suppress monitoring.
     const unsubActive = eventBus.on('app:user_active', () => {
       this.lastUserActivityTime = Date.now();
     });
-    this.activityUnsubscribers = [unsubChat, unsubActive];
+    this.activityUnsubscribers = [unsubInteractive, unsubActive];
   }
 
   private unsubscribeFromUserActivity(): void {
@@ -1187,15 +1304,52 @@ class AutonomousAgent {
     this.activityUnsubscribers = [];
   }
 
-  private scheduleAutoResume(): void {
-    if (this.autoResumeTimerId) clearTimeout(this.autoResumeTimerId);
-    const delay = this.getAutoResumeDelayMs();
+  /**
+   * A genuine interactive Atlas turn began. Stand the loop down promptly (before
+   * any planned model call or write) and, if it is already automatically paused,
+   * push the resume horizon out so a long conversation keeps it paused.
+   */
+  private noteInteractiveAtlasActivity(): void {
+    this.lastUserActivityTime = Date.now();
+
+    if (this.loopState === 'stopped') return;
+
+    if (this.isPaused) {
+      // Manual pause is the operator's decision and is left exactly as it is.
+      if (this.pauseReason === 'automatic') this.scheduleAutoResume();
+      return;
+    }
+
+    this.pause('automatic');
+  }
+
+  private scheduleAutoResume(waitMs?: number): void {
+    this.cancelAutoResume();
+    if (!this.isPaused || this.pauseReason !== 'automatic' || this.loopState === 'stopped') return;
+    const configuredDelay = this.getAutoResumeDelayMs();
+    const delay = waitMs ?? configuredDelay;
     this.autoResumeTimerId = setTimeout(() => {
-      if (Date.now() - this.lastUserActivityTime >= delay && this.isPaused) {
-        appLog('[AutonomousAgent]', 'Auto-resuming after inactivity');
-        this.resume();
+      this.autoResumeTimerId = null;
+      // Re-check the pause identity: a manual Pause may have arrived after this
+      // timer was scheduled, and it must never be overridden.
+      if (!this.isPaused || this.pauseReason !== 'automatic') return;
+      const idleFor = Date.now() - this.lastUserActivityTime;
+      if (idleFor < configuredDelay) {
+        // Activity arrived without an interactive turn (e.g. mouse/key events);
+        // wait out exactly the remainder, never a fresh full delay.
+        this.scheduleAutoResume(configuredDelay - idleFor);
+        return;
       }
+      appLog('[AutonomousAgent]', 'Auto-resuming after inactivity');
+      this.resume('automatic');
     }, delay);
+  }
+
+  private cancelAutoResume(): void {
+    if (this.autoResumeTimerId) {
+      clearTimeout(this.autoResumeTimerId);
+      this.autoResumeTimerId = null;
+    }
   }
 
   private getAutoResumeDelayMs(): number {

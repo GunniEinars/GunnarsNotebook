@@ -1,22 +1,58 @@
 # App Status — Gunnars Notebook
 
-> **CANDIDATE STATUS: v3.79.29 — DeepSeek V4.1 Flash 1017 document-edit compatibility,
-> built and committed, NOT installed (2026-10-21).**
-> The document-edit compatibility probe omitted production's `documentTurn` flag,
-> so `edit_artifact` was not advertised; DeepSeek correctly used the tools it was
-> given, and the runner misread its tool-only reply as `empty_response`. The probe
-> now advertises `edit_artifact`, tool-only replies are valid, provider identity is
-> captured and disclosed, and OpenRouter attribution headers are consistent across
-> renderer and Rust. The installed Personal Pilot **was not installed,
-> uninstalled, updated or modified**. Schema is unchanged. Evidence is in the
-> **v3.79.29** section below and in
-> [`ATLAS_3_79_29_DEEPSEEK_ACCEPTANCE.md`](ATLAS_3_79_29_DEEPSEEK_ACCEPTANCE.md).
+> **CANDIDATE STATUS: v3.79.33 corrective — verified proactive auto-pause and fail-closed
+> autonomy, built and committed, NOT installed (2026-10-22).**
+> The first v3.79.33 candidate failed preflight: Settings advertised an automatic
+> pause during interactive Atlas work, and no production code emitted the event
+> its listener waited for. This corrective build implements the pause, keeps
+> manual Pause/Stop/OFF authoritative over automatic resume, separates the
+> Dashboard states, and reconciles the documentation. The installed Personal
+> Pilot **was not installed, uninstalled, updated or modified**. Schema is
+> unchanged (v42; no migration). Evidence is in the **v3.79.33 corrective**
+> section below and in [`ATLAS_JARVIS_FOUNDATION.md`](ATLAS_JARVIS_FOUNDATION.md).
 >
 > The historical feature matrix below still describes the 3.70.0 line. The last
 > certified runtime remains v3.79.20 (runtime `71e1b77`, schema v41), as recorded in
 > [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md).
 
 ---
+
+## v3.79.33 corrective — proactive auto-pause that actually runs
+
+**Built and committed, NOT installed.** The installed Personal Pilot is unchanged;
+installation requires separate approval.
+
+The v3.79.33 preflight correctly failed on a release-truth blocker: the Settings
+copy promised that proactive monitoring pauses during interactive Atlas work,
+but `AutonomousAgent` listened for `ai:action_taken` — an event no production
+code emitted. Its `pause()` also had no reason, so a manual Dashboard Pause
+would have auto-resumed after the configured delay.
+
+The correction adds one operator signal (`atlas:interactive_activity`) emitted at
+turn START by Global Atlas (`ChatInterface`) and Notebook Atlas
+(`EnhancedChatPanel`); a runtime allowlist rejects background callers. The agent
+now tracks `manual | automatic` pause reasons. Automatic resume requires the
+inactivity delay AND an explicitly enabled monitoring permission; manual Pause,
+Stop and OFF are never overridden. The Dashboard renders a distinct badge and
+`data-proactive-status` / `data-pause-reason`; the Settings copy is corrected in
+both languages. No second scheduler or timer framework was introduced: the
+existing event bus, cancellation token and executor write-boundary checks are
+reused.
+
+Evidence: `atlasAutoPause.test.ts` (A–I, 10/10), the full unit suite
+(7,195 passed / 22 skipped), Rust (548 passed / 10 ignored), and native
+`.e2e-tauri/atlas-auto-pause.mjs` (**18/18**), `atlas-autonomy-safety.mjs`
+(25/25) and the smoke suite on the built binary. The previous v3.79.33
+installer and its hashes are superseded; the corrected hashes are in
+`release-archive/v3.79.33/RELEASE_MANIFEST.md`.
+
+## v3.79.30 – v3.79.32 in one paragraph
+
+**3.79.30** added the human approval gate for high-impact operations,
+`update_meeting_minutes` and coordination readiness tools. **3.79.31** made
+DeepSeek Direct a first-class provider with native tools, adaptive reasoning and
+live catalogue metadata. **3.79.32** routed document work to the higher reasoning
+band. None changed the schema.
 
 ## v3.79.29 — DeepSeek document editing works in the real application
 

@@ -371,6 +371,8 @@ describe('canonical harness lifecycle contract (3.79.6 consolidation)', () => {
     'project-library-journey.mjs',
     // 3.79.28 — Work Product deletion acceptance (isolated root, canonical lifecycle).
     'work-product-delete.mjs',
+    // 3.79.33 corrective — proactive auto-pause acceptance (isolated root, canonical lifecycle).
+    'atlas-auto-pause.mjs',
   ];
 
   // Known developer/one-off harnesses still on the old lifecycle — recorded so
@@ -510,6 +512,8 @@ describe('canonical harness lifecycle contract (3.79.6 consolidation)', () => {
     'atlas-acceptance-chat-image-fallback.mjs',
     'day-in-the-life.mjs',
     'lifecycle-ui.mjs',
+    // 3.79.33 corrective — drives the GLOBAL chat to prove turn-start auto-pause.
+    'atlas-auto-pause.mjs',
   ];
 
   it('every global-chat canonical harness uses the durable readiness wait', () => {

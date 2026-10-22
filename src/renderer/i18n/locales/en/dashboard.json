@@ -75,6 +75,8 @@
   "loopStateExecuting": "Executing",
   "loopStateReporting": "Reporting",
   "loopStatePaused": "Paused",
+  "loopStateAutoPaused": "Auto-paused (interactive Atlas)",
+  "loopStateManualPaused": "Paused manually",
   "loopStateStopped": "Stopped",
   "loopStateDisabled": "Disabled",
   "todayLabel": "Today",
