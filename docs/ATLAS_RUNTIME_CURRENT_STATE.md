@@ -1136,3 +1136,13 @@ example the artifact was deleted), the run fails truthfully instead of completin
 duplicate-callback safety; real binary, isolated DB, deterministic provider). Exact results and
 the release manifest are in [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md) and the Phase B
 release report.
+
+**Final preflight (2026-10-22).** HEAD `192adce`; installer 9,378,236 bytes / SHA-256
+`ABD1BCF2DA8B5CD615BB6F6676772A26C8BDDC20912525D88D518ED97C9316CB`; binary 27,443,932 bytes /
+SHA-256 `968AA126F51245D38BE6D24DFE224A9540405CCF679C63B9FB5A47E37B2D64C0`. Installed v3.79.33
+(27,426,101 bytes / `36ABF5E4…`) and its registry identity were verified; the live database is
+schema v42, `quick_check=ok`, 82 tables, with no migration. A fresh rollback backup exists at
+`release-archive/rollback-v3.79.33-before-v3.79.34-20261022-212626/` (1,462 entries, 0
+mismatches); all earlier backups and release archives were preserved. Nothing was installed or
+launched. **Phase C is not implemented**; its remaining scope is listed in
+`ATLAS_JARVIS_PHASE_B.md` §12.

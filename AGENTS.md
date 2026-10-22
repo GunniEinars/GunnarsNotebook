@@ -5148,11 +5148,12 @@ Three different things, deliberately not collapsed:
 
 ### Known limitations / next phase
 
-- **Superseded by v3.79.34 — JARVIS Multi-Worker exists** (§ below). The
-  autonomous PROACTIVE tier still does not auto-start a workflow; it may only
-  propose a paused run.
-- Supervised workflows are implemented in v3.79.34 (§ below); the earlier
-  "planned tier" statement describes v3.79.33 only.
+- **Superseded by v3.79.34 — JARVIS Multi-Worker exists in the source candidate**
+  (§ below), not in the installed v3.79.33. The autonomous PROACTIVE tier still
+  does not auto-start a workflow; it may only propose a paused run.
+- Supervised workflows are implemented in the v3.79.34 source candidate (§ below);
+  the earlier "planned tier" statement describes v3.79.33 only. No Phase C code
+  exists in this build.
 - Telegram's chat *turn* still resolves the local backend and does not run `checkTurnClaim`;
   its tool execution is fully guarded through the renderer bridge.
 - Auto-pause is triggered by Atlas chat turns. Mere mouse/key activity only extends the
@@ -5272,6 +5273,9 @@ listed in `CROSS_CUTTING` in `atlasRuntime.test.ts` and in `KNOWN_READS` in
   cannot be read (for example the artifact was deleted), the run fails truthfully
   instead of completing. A run stored by a pre-corrective build has no
   target-revision/time hint and falls back to a publication of the same revision.
+- **Phase C is not implemented.** The remaining roadmap is a proactive trigger
+  that calls `proposeJarvisWorkflow()` (a paused proposal only), broader action
+  composition and optional run-history archival.
 
 ### Guards
 

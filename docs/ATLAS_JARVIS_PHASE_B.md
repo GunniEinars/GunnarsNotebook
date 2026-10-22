@@ -3,8 +3,8 @@
 **Version:** 3.79.34 (source release candidate; not installed by this work). This document
 describes the corrective build that closes the approval-state gap found by the first native
 acceptance run.
-**Status:** implemented in the working tree. Installation and Git push require separate
-authorization.
+**Status:** committed locally (`796d44e`, with documentation at `192adce`); not installed and
+not pushed. Installation, release publication and Git push require separate authorization.
 **Predecessor:** [ATLAS_JARVIS_FOUNDATION.md](ATLAS_JARVIS_FOUNDATION.md) (Phase A, v3.79.33).
 
 > This document describes what the code DOES. Planned capabilities are marked as
@@ -433,5 +433,7 @@ this document is inferred.
   an approved action is verified on the project record before the step completes;
   rejection, cancellation, restart and duplicate callbacks are truthful and
   idempotent.
-- **Next** — a proactive trigger that calls `proposeJarvisWorkflow`; broader
-  action composition; optional run history archival. None is implemented here.
+- **Phase C (not implemented)** — the remaining roadmap: a proactive trigger that
+  calls `proposeJarvisWorkflow` (a paused proposal only), broader action
+  composition, and optional run history archival. No Phase C code exists in this
+  build.

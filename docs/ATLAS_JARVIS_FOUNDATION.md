@@ -335,8 +335,8 @@ store:
 - a deterministic planner that chooses direct / sequential / parallel, with
   validated dependencies, permitted tools, project scope, evidence requirements
   and hard budgets;
-- up to three concurrent **read-only** DeepSeek workers with structured findings
-  and verified source references;
+- up to three concurrent **read-only** cloud workers (DeepSeek Direct preferred)
+  with structured findings and verified source references;
 - parent-only synthesis and execution through the **existing** `toolExecutor`,
   authority envelope, lifecycle gate, human approval and read-back;
 - durable runs and checkpoints in `app_state` (no SQLite migration), restart

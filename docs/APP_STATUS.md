@@ -2,8 +2,8 @@
 
 > **SOURCE CANDIDATE: v3.79.34 — JARVIS Phase B, corrective approval state (built, NOT installed).**
 > Adds one supervised multi-worker workflow engine over the installed v3.79.33
-> control plane: deterministic planner, up to three read-only DeepSeek workers,
-> verified findings, parent-only execution through the existing executor, durable
+> control plane: deterministic planner, up to three read-only cloud workers
+> (DeepSeek Direct preferred), verified findings, parent-only execution through the existing executor, durable
 > runs in `app_state` with restart recovery, and one progress surface in the
 > Atlas panel. An approved action is verified on the persisted record before the
 > run advances; rejection, cancellation, restart and duplicate callbacks are
@@ -935,9 +935,9 @@ This section describes the v3.79.34 source candidate only.
 - deterministic direct / sequential / parallel planning with validated
   dependencies, permitted tools, project scope, evidence requirements and hard
   budgets;
-- up to three concurrent read-only DeepSeek workers (or the configured cloud),
-  each returning structured findings with supplied source ids and verbatim
-  quotes;
+- up to three concurrent read-only cloud workers (DeepSeek Direct preferred,
+  otherwise the configured cloud), each returning structured findings with
+  supplied source ids and verbatim quotes;
 - parent-only synthesis and action execution through the existing
   `toolExecutor`, mutation authority, write envelope, lifecycle gate and human
   approval;
@@ -954,9 +954,15 @@ This section describes the v3.79.34 source candidate only.
   proposal that executes nothing).
 
 **Not installed / not verified in this work:** candidate installation, first
-launch, live-database migration, Git commit/push, and long-running real-provider
-cost behaviour beyond the bounded acceptance. See
+launch, live-database migration, Git push, release publication, and long-running
+real-provider cost behaviour beyond the bounded acceptance. Local commits
+`ebf0c2d`, `9d42768`, `796d44e` and `192adce` exist; none was pushed. See
 docs/ATLAS_JARVIS_PHASE_B.md section 11 and the release report.
+
+**Phase C / remaining roadmap (not implemented):** a proactive trigger that
+calls `proposeJarvisWorkflow()` (a paused proposal only), broader action
+composition, and optional run-history archival. No Phase C code exists in this
+build.
 
 **Known limitations:** no proactive trigger wired; workers cloud-only; no
 create-then-edit in one run; no workflow-level rollback; a resumed run re-runs an

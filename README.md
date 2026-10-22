@@ -14,8 +14,8 @@ AI-Powered Project Management System with NotebookLM capabilities.
 >
 > **v3.79.34 source candidate — JARVIS Phase B, corrective approval state (not installed by this work).**
 > Adds one supervised multi-worker workflow engine over the v3.79.33 control
-> plane: a deterministic planner, up to three read-only DeepSeek workers,
-> verified findings, parent-only execution through the existing executor, durable
+> plane: a deterministic planner, up to three read-only cloud workers (DeepSeek
+> Direct preferred), verified findings, parent-only execution through the existing executor, durable
 > runs in `app_state` with restart recovery, and one progress surface in the
 > Atlas panel. An approved action is verified on the persisted record before the
 > run advances; rejection, cancellation, restart and duplicate callbacks are
@@ -138,8 +138,10 @@ multi-worker execution plane. Read in this order:
 v3.79.33 carries the documented boundaries recorded in the current-state doc §24 (Telegram
 chat-turn claim boundary, local 4B tool selection, and the Phase A/B split). v3.79.34 adds
 JARVIS Phase B; it is **not installed** by this work and its installer/push require separate
-authorization. The next step is installation and independent review of the v3.79.34 candidate,
-then a separately approved follow-up.
+authorization. The final release preflight passed on 2026-10-22 (HEAD `192adce`,
+artifacts re-hashed, fresh v3.79.33 rollback verified); installation and
+independent review still require separate authorization. Phase C remains
+unimplemented; the remaining roadmap is recorded in `ATLAS_JARVIS_PHASE_B.md` §12.
 
 ## Project Structure
 

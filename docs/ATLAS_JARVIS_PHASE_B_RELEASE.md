@@ -1,8 +1,8 @@
 # Atlas JARVIS Phase B — release evidence (v3.79.34)
 
 **Status:** rebuilt and acceptance-tested source candidate (approval-state corrective).
-**NOT installed and NOT pushed.** Installation, release publication and Git push require
-separate authorization.
+**NOT installed and NOT pushed.** The final release preflight passed on 2026-10-22.
+Installation, release publication and Git push require separate authorization.
 
 **Superseded artifacts:** both earlier builds of this candidate are **superseded** and must not be
 installed. They are retained only as build history.
@@ -33,7 +33,7 @@ alter the installed application).
 | Installer size | **9,378,236 bytes** |
 | Installer SHA-256 | **`ABD1BCF2DA8B5CD615BB6F6676772A26C8BDDC20912525D88D518ED97C9316CB`** |
 | Built (local) | 2026-10-22 21:09 local time |
-| Local commit | corrective implementation **`796d44e`** (this document commit follows); earlier Phase B commits `ebf0c2d`, `9d42768` |
+| Local commits | corrective implementation **`796d44e`**; earlier Phase B commits `ebf0c2d`, `9d42768`; final HEAD **`192adce`** (documentation) |
 
 No installer was run. No existing installation was modified. No live database was opened or
 migrated by the build or the acceptance harness.
@@ -232,8 +232,8 @@ See `ATLAS_JARVIS_PHASE_B.md` §11. The load-bearing ones:
 ## 9. Installation / publication status
 
 - **Installed:** no. The installed release remains v3.79.33 corrective.
-- **Git commit:** local commit recorded below; **no push** (the repository's post-commit push
-  hook is disabled for this one command, and no remote operation was performed).
+- **Git commits:** local commits recorded below; **no push** (the repository's post-commit
+  push hook was disabled for every commit command, and no remote operation was performed).
 - **Release publication/archiving:** not performed; the built installer remains under
   `src-tauri/target/.../bundle/nsis/`.
 - **Live database:** untouched; all acceptance used an isolated `GUNNARS_DB_PATH`.
@@ -244,6 +244,32 @@ Initial implementation commit: **`ebf0c2d`** — `feat(atlas): JARVIS Phase B mu
 engine and durable supervised workflows`. Heartbeat implementation commit: **`9d42768`** —
 `fix(atlas): run JARVIS supervision on the existing minute heartbeat`. Corrective approval-state
 commit (the source of the binary/manifest above): **`796d44e`** —
-`fix(atlas): reconcile JARVIS approval state with the persisted result`. The documentation
-commit that carries these lines is separate. None of these commits was pushed, and the
-repository's post-commit push hook was disabled for every commit command.
+`fix(atlas): reconcile JARVIS approval state with the persisted result`. Final documentation
+HEAD: **`192adce`**. None of these commits was pushed, and the repository's post-commit push hook
+was disabled for every commit command.
+
+---
+
+## 10. Final release preflight (2026-10-22)
+
+Focused, read-only preflight of the final source and artifacts. The new build was **not
+installed or launched**, and no project, document or register was modified.
+
+| Gate | Result |
+|---|---|
+| Repository HEAD | `192adce` (documentation) on top of `796d44e`; `ebf0c2d` and `9d42768` are ancestors; Phase A commits `d6e7454` / `84fc2e8` are ancestors |
+| Version declarations | `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`, and both artifact `FileVersion` / `ProductVersion` = **3.79.34** |
+| NSIS installer | **9,378,236 bytes** · SHA-256 `ABD1BCF2DA8B5CD615BB6F6676772A26C8BDDC20912525D88D518ED97C9316CB` (64 hex characters, matches) |
+| Standalone binary | **27,443,932 bytes** · SHA-256 `968AA126F51245D38BE6D24DFE224A9540405CCF679C63B9FB5A47E37B2D64C0` (64 hex characters, matches) |
+| Superseded candidates | Both earlier v3.79.34 builds remain explicitly marked superseded above and in `BUILD_STATUS.md`; neither is installable |
+| Installed base | v3.79.33 corrective, executable 27,426,101 bytes / `36ABF5E45980281F6EC75272B6EADFEE36ECDE8971020CDDDF3ACF01F17A7035`; FileVersion/ProductVersion and registry `DisplayVersion` 3.79.33 |
+| Database compatibility | Live database `user_version = 42`, `quick_check = ok`, 82 tables, WAL. Phase B adds only the `app_state` document `gunnars_notebook_jarvis_runs`; no SQLite migration or schema change |
+| Rollback backup | `release-archive/rollback-v3.79.33-before-v3.79.34-20261022-212626/` — 1,462 manifest entries, 0 re-hash or source mismatches; earlier rollback backups and release archives preserved |
+| Architecture review | Phase A auto-pause files unchanged; no Rust source or provider transport changed; one `toolExecutor` and one approval queue; read-only workers; durable checkpoints; parent-only writes with read-back; verified approval reconciliation; idempotent recovery; frozen/closed refusal; proactive-toggle independence; Playbooks still quarantined |
+| Phase C | **Not implemented.** Remaining roadmap: proactive trigger (paused proposal only), broader action composition, optional run-history archival |
+
+The preflight also corrected documentation-only staleness (local-commit wording, worker
+provider wording, and an explicit Phase C/roadmap statement). No binary was rebuilt for these
+changes. The final artifacts remain under
+`src-tauri/target/x86_64-pc-windows-gnu/release/`; installation of the candidate remains a
+separate authorization.

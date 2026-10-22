@@ -5352,9 +5352,10 @@ This file mirrors the release contract; the authoritative detail lives in
 `calendarWatchEnabled` are `false` on a fresh install and after any missing/corrupt value.
 The v3.38.0 "defaults to live" section is superseded and labelled historical.
 
-**Modes:** on-demand Atlas is always available; **supervised JARVIS workflows exist as of
-v3.79.34**; proactive monitoring is the opt-in background loop and the Outlook watchers it
-polls. Proactive code may only PROPOSE a paused JARVIS run.
+**Modes:** on-demand Atlas is always available; **supervised JARVIS workflows exist in the
+v3.79.34 source candidate** (not installed); proactive monitoring is the opt-in background loop
+and the Outlook watchers it polls. Proactive code may only PROPOSE a paused JARVIS run.
+Phase C is not implemented; the remaining roadmap is in `ATLAS_JARVIS_PHASE_B.md` §12.
 
 **Known limitations:** no proactive JARVIS trigger is wired; workers are cloud-only; a failed
 later action does not roll back an earlier one; Telegram's chat turn still uses the local

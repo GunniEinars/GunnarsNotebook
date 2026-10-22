@@ -3885,8 +3885,18 @@ build history only.
 | Binary | 27,443,932 bytes, SHA-256 `968AA126F51245D38BE6D24DFE224A9540405CCF679C63B9FB5A47E37B2D64C0` |
 
 **Local commits:** `ebf0c2d` (initial implementation), `9d42768` (heartbeat supervision),
-`796d44e` (corrective approval-state reconciliation, the binary above), and a documentation
-follow-up that records these lines. No push.
+`796d44e` (corrective approval-state reconciliation, the binary above), and documentation
+commits `944862a` / `192adce`. No push.
 **Not performed:** installation of the candidate, first launch, Git push, release publication
 and any live-database migration. All require separate authorization. The installed release
 remains v3.79.33 corrective.
+
+**Final release preflight (2026-10-22):** HEAD `192adce`; every Phase A/B commit is an
+ancestor; version 3.79.34 in all four declarations; installer and binary re-hashed to the values
+above (both 64-character SHA-256); installed v3.79.33 executable 27,426,101 bytes /
+`36ABF5E45980281F6EC75272B6EADFEE36ECDE8971020CDDDF3ACF01F17A7035`, registry
+`DisplayVersion 3.79.33`; live database schema 42, `quick_check=ok`, 82 tables, no migration;
+fresh rollback backup
+`release-archive/rollback-v3.79.33-before-v3.79.34-20261022-212626/` (1,462 entries, 0
+mismatches); all earlier backups and release archives preserved. Not installed or launched.
+**Phase C is not implemented**; the remaining roadmap is in `ATLAS_JARVIS_PHASE_B.md` §12.
