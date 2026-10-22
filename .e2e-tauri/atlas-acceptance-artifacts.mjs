@@ -66,9 +66,12 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
 const TAG = '[live-artifacts]';
 const MSEDGEDRIVER = join(HERE, 'driver', 'msedgedriver.exe');
-const APP_EXE = join(REPO, 'src-tauri', 'target', 'x86_64-pc-windows-gnu', 'release', 'gunnars-notebook.exe');
+const APP_EXE = process.env.GNN_ARTIFACT_APP_EXE || join(REPO, 'src-tauri', 'target', 'x86_64-pc-windows-gnu', 'release', 'gunnars-notebook.exe');
 const TAURI_DRIVER = process.env.TAURI_DRIVER_PATH || join(os.homedir(), '.cargo', 'bin', 'tauri-driver.exe');
 const REAL_DB = join(process.env.APPDATA || '', 'com.gunnar.notebook', 'database', 'gunnars.db');
+// Benchmark overrides: a disposable synthetic source DB and an isolated library root.
+const SOURCE_DB = process.env.GNN_ARTIFACT_SOURCE_DB || REAL_DB;
+const DATA_DIR = process.env.GNN_ARTIFACT_DATA_DIR || null;
 const WORK_DB = join(os.tmpdir(), `gn_live_artifacts_${process.pid}.db`);
 const OUT_DIR = process.env.GNN_LIVE_OUT || join(os.tmpdir(), `gn_live_artifacts_out_${process.pid}`);
 const argv = process.argv.slice(2);
@@ -171,7 +174,7 @@ async function startSession() {
     msedgedriverPath: MSEDGEDRIVER,
     // The app is a grandchild (tauri-driver -> msedgedriver -> app) and inherits
     // this env, so the isolated DB path reaches the app process.
-    env: { GUNNARS_DB_PATH: WORK_DB },
+    env: { GUNNARS_DB_PATH: WORK_DB, ...(DATA_DIR ? { GUNNARS_DATA_DIR: DATA_DIR } : {}) },
     ports: { td, native },
     ledger: suite.ledger,
     label: String(report.mode),
@@ -197,9 +200,9 @@ async function waitMount(driver) {
 
 /** Copy the live database files (read-only on the originals), neutralise, cold-start. */
 function prepareCopy() {
-  if (!existsSync(REAL_DB)) throw new Error(`no live database at ${REAL_DB}`);
+  if (!existsSync(SOURCE_DB)) throw new Error(`no source database at ${SOURCE_DB}`);
   for (const suffix of ['', '-wal', '-shm']) {
-    if (existsSync(REAL_DB + suffix)) copyFileSync(REAL_DB + suffix, WORK_DB + suffix);
+    if (existsSync(SOURCE_DB + suffix)) copyFileSync(SOURCE_DB + suffix, WORK_DB + suffix);
   }
   neutraliseOutbound(WORK_DB, (m) => console.log(`${TAG} ${m}`));
   const db = new DatabaseSync(WORK_DB);
@@ -209,16 +212,40 @@ function prepareCopy() {
   } finally { db.close(); }
 }
 
-/** Provider facts WITHOUT secrets: model ids and booleans are all that leave the webview. */
+/**
+ * Provider facts WITHOUT secrets: model ids, booleans and a credential STATE
+ * are all that leave the webview.
+ *
+ * The STATE matters and a truthiness check hid a real failure mode: a
+ * decryption-failure sentinel is a non-empty string, so `!!key` reports
+ * "configured" while the runtime store correctly refuses to install it and the
+ * turn silently falls back to the LOCAL model — a benchmark then attributes a
+ * local-model answer to the cloud arm it claims to be measuring. The prefix is
+ * the cross-boundary contract in `credentialState.ts`; only the classification
+ * leaves the page, never the value.
+ */
 async function providerFacts(driver) {
   return driver.executeAsyncScript(`
     const cb = arguments[arguments.length - 1];
+    const state = (v) => !v ? 'unset'
+      : String(v).startsWith('__DECRYPTION_FAILED__:') ? 'decrypt_failed'
+      : String(v).startsWith('__ENCRYPTION_FAILED__:') ? 'encrypt_failed'
+      : 'usable';
+    let store = {};
+    try {
+      const raw = JSON.parse(localStorage.getItem('gunnars-ai-settings') || '{}');
+      store = { aiProvider: raw.state?.aiProvider, cloudProvider: raw.state?.cloudProvider };
+    } catch {}
     const inv = (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) || (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke);
     Promise.resolve(inv('settings_get')).then((s) => cb({
       aiProvider: s && s.aiProvider, cloudProvider: s && s.cloudProvider,
       openRouterModel: s && s.openRouterModel, geminiModel: s && s.geminiModel,
-      hasOpenRouterKey: !!(s && s.openRouterApiKey), hasGeminiKey: !!(s && s.geminiApiKey),
-      hasDeepSeekKey: !!(s && s.deepseekApiKey), deepseekModel: s && s.deepseekModel,
+      openRouterKeyState: state(s && s.openRouterApiKey), geminiKeyState: state(s && s.geminiApiKey),
+      deepseekKeyState: state(s && s.deepseekApiKey), deepseekModel: s && s.deepseekModel,
+      hasOpenRouterKey: state(s && s.openRouterApiKey) === 'usable',
+      hasGeminiKey: state(s && s.geminiApiKey) === 'usable',
+      hasDeepSeekKey: state(s && s.deepseekApiKey) === 'usable',
+      storeProvider: store.aiProvider || null, storeCloudProvider: store.cloudProvider || null,
     })).catch((e) => cb({ error: String(e) }));`);
 }
 
@@ -355,7 +382,7 @@ async function step(driver, name, fn) {
  * leaves no document behind in the user's library.
  */
 function removeLibraryFolders(kbIds, tag) {
-  const root = join(process.env.APPDATA || '', 'com.gunnar.notebook', 'library');
+  const root = DATA_DIR ? join(DATA_DIR, 'library') : join(process.env.APPDATA || '', 'com.gunnar.notebook', 'library');
   for (const id of kbIds) {
     if (!/^[0-9a-f-]{36}$/i.test(String(id))) continue;
     const dir = join(root, id);
@@ -572,6 +599,9 @@ async function runCompatMatrix(driver, P, ids) {
     `the artifact belongs to the EXACT seeded project id (${plan ? plan.projectId : 'none'})`);
   if (!plan) {
     check('compat', false, 'no plan artifact to run the edit operations on');
+    // An early exit must still report the operations it ran (see
+    // `finalizeCompatReport`): the failing create's answer is the evidence.
+    finalizeCompatReport(ops);
     return;
   }
   ids.art = plan.id;
@@ -633,7 +663,24 @@ async function runCompatMatrix(driver, P, ids) {
     request: 'Þetta er tilbúið. Gefðu út formlegt Verkís skjal.',
   });
   const publications = (await invoke(driver, 'artifact_publication_list', { artifactId: ids.art })) || [];
-  check('compat-publish', publications.length > 0, `publishing produced ${publications.length} formal document(s)`);
+  // 3.79.30 made publish_artifact a HUMAN-APPROVAL operation. A pending card is
+  // the correct, designed outcome of one unapproved request — the same run must
+  // not be scored as "publishing produced 0 documents", which read as a model or
+  // application failure. The approval itself is covered by
+  // `atlas-master-acceptance.mjs`; this matrix scores structure, so a hold is an
+  // honest outcome. Recognise the card's own wording, not a generic "approve".
+  const approvalPending =
+    /needs your approval|þarf samþykki|approve or reject|samþykkja eða hafna/i.test(
+      `${pub.answerHead} ${pub.answerTail}`
+    );
+  check(
+    'compat-publish',
+    publications.length > 0 || approvalPending,
+    approvalPending
+      ? 'publishing was held for the required human approval (nothing was published yet)'
+      : `publishing produced ${publications.length} formal document(s)`
+  );
+  if (approvalPending) pub.approvalPending = true;
   const latest = publications.sort((a, b) => b.createdAt - a.createdAt)[0];
   if (latest) {
     const buf = readFileSync(latest.libraryPath);
@@ -648,6 +695,22 @@ async function runCompatMatrix(driver, P, ids) {
   }
 
   // ── The matrix report ───────────────────────────────────────────────────
+  finalizeCompatReport(ops);
+}
+
+/**
+ * Write what the matrix ACTUALLY observed.
+ *
+ * WHY THIS IS A FUNCTION, NOT AN INLINE BLOCK
+ *
+ * The create failing ended the matrix early (`return` in the "no plan artifact"
+ * branch) BEFORE this report was built, so the per-operation answers, model
+ * calls and structure telemetry were discarded — and a later investigation
+ * could only see "0 artifacts" with no way to tell a model that never called
+ * the tool from a call the app refused. A matrix that cannot continue still
+ * has to say what happened in the operations it ran. Both exits now call this.
+ */
+function finalizeCompatReport(ops) {
   const normalizedCount = ops.filter((o) => o.normalizationUsed).length;
   const repairCount = ops.filter((o) => o.repairUsed).length;
   const refusals = ops.filter((o) => o.honestyNotice).length;
@@ -672,6 +735,15 @@ async function runCompatMatrix(driver, P, ids) {
         `, normalization=${op.normalizationUsed}, repair=${op.repairUsed}` +
         `${op.structureEvents.length ? `, classes=[${op.structureEvents.map((e) => e.classification).join(',')}]` : ''}`
     );
+    // The answer is the only evidence of WHY a create produced nothing: an
+    // empty reply, a refusal sentence and a clarifying question all look the
+    // same in a count. Kept short; this is a diagnosis line, not a transcript.
+    console.log(`${TAG}   ${op.id} answer: ${JSON.stringify(`${op.answerHead} … ${op.answerTail}`)}`);
+    if (op.modelCalls.length) {
+      console.log(
+        `${TAG}   ${op.id} calls: ${op.modelCalls.map((c) => `${c.provider}/${c.model} ${c.ms}ms`).join(', ')}`
+      );
+    }
   }
 }
 

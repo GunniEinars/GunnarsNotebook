@@ -64,6 +64,45 @@ export interface ResolvedRequestOptions {
 }
 
 /**
+ * The task profile for ONE Atlas turn, from what the APPLICATION already knows.
+ *
+ * `hasInlineDocContext` was the only input before, so a work product created
+ * from the project's own registers — which has no attached document — was sent
+ * as `conversation`. On a route whose reasoning can be switched off (DeepSeek
+ * Direct) that is the band that turns thinking OFF, and the model then made
+ * grounding reads without ever emitting `create_artifact`. Measured in the
+ * JARVIS document workflow; the capability probe, which declares
+ * `document_generation`, created the same plan every time.
+ *
+ * The router has already settled what the turn IS, so it decides:
+ *   • a CREATE is document generation (large output floor, document band);
+ *   • an edit / publish / tasks-from-document is tool work (bounded, low
+ *     reasoning — the band its structured patch needs);
+ *   • an attached document keeps document generation for analysis;
+ *   • everything else is a conversation and changes nothing.
+ *
+ * Pure: no text inspection, no store, no provider.
+ */
+export interface TurnTaskProfileInput {
+  /** A document is attached to the turn (the existing analysis signal). */
+  hasInlineDocument: boolean;
+  /** The capability router's settled target, when it settled one. */
+  capabilityTarget?: string;
+  /** The router settled `create_artifact_tasks` for this turn. */
+  tasksFromDocument?: boolean;
+  /** `isDocumentWriteCapability(capability)` — create, edit or publish. */
+  documentWrite: boolean;
+}
+
+export function taskProfileForTurn(input: TurnTaskProfileInput): TaskProfile {
+  if (input.hasInlineDocument || input.capabilityTarget === 'create_artifact') {
+    return 'document_generation';
+  }
+  if (input.documentWrite || input.tasksFromDocument === true) return 'tool_use';
+  return 'conversation';
+}
+
+/**
  * Apply a profile to a caller's options. Pure and total: an absent profile
  * returns the caller's values untouched, byte-for-byte.
  */

@@ -287,9 +287,10 @@ describe('the follow-up loop can actually act', () => {
   const loop = src.slice(src.indexOf('PHASE 3: ITERATIVE TOOL LOOP'));
   // 3.67.0 added the insufficiency branch and the time budget ahead of the
   // call, so the window grew with the code. 3.79.27 added the two typed read
-  // triggers (`read_communication`, `read_meeting_minutes`) to the same set.
-  // It is a window, not a position.
-  const LOOP_WINDOW = 8000;
+  // triggers (`read_communication`, `read_meeting_minutes`) to the same set,
+  // and 3.79.32 adds the outstanding-document obligation beside them. It is a
+  // window, not a position.
+  const LOOP_WINDOW = 10000;
 
   it('gives the follow-up the turn\'s real tool catalogue', () => {
     // buildAtlasAgentPrompt is identity + a role string and carries no tools at

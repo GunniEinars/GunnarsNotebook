@@ -476,6 +476,9 @@ describe('canonical harness lifecycle contract (3.79.6 consolidation)', () => {
     'atlas-cloud-certify.mjs',
     'atlas-fallback-hybrid.mjs',
     'atlas-final-certify.mjs',
+    // The JARVIS cloud benchmark is a one-off measurement harness; it drives the
+    // global chat through the older readiness wait and is not a product gate.
+    'atlas-jarvis-benchmark.mjs',
     'attachment-journey.mjs',
     'claim-boundary.mjs',
     'evidence-boundary-siblings.mjs',

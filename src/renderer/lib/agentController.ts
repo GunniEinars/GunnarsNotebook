@@ -166,6 +166,7 @@ import {
   renderNotebookSourceIdsForPrompt,
   rewriteReadOnlyDocumentInstruction,
 } from './atlasRuntime/documentWriteTurn';
+import { taskProfileForTurn } from './atlasRuntime/taskProfile';
 import {
   boundArtifactArgs,
   dependentArtifactVerdict,
@@ -1853,6 +1854,29 @@ export class AgentController {
     // envelope explicitly authorised, and a textual fallback for that write would
     // be read as a conflict beside the native document call. Never starve.
     const pureDocumentTurn = documentCapabilityTurn && (capability.canonicalAsks?.length ?? 0) === 0;
+    // ── The reasoning TASK PROFILE must describe the WORK, not the attachment ──
+    //
+    // It used to be `hasInlineDocContext ? document_generation : conversation`.
+    // A work product created from the project's own registers has NO attached
+    // document, so exactly the create turn that needs the document band was
+    // sent as `conversation` — and on a route whose reasoning is switchable
+    // (DeepSeek Direct), `conversation` is the band that turns thinking OFF.
+    // Measured live in the JARVIS document workflow: asked for an execution
+    // plan, the model made grounding reads and never emitted `create_artifact`;
+    // the six-dimension probe, which passes `document_generation` explicitly,
+    // created it every time. The same misclassification made an artifact EDIT a
+    // conversation instead of tool work.
+    //
+    // The capability router already settled what this turn IS, so it is the
+    // signal: a create is document generation (its own large output floor and
+    // the document band), an edit/publish/tasks-from-document is tool work, and
+    // anything else keeps the existing attachment-aware behaviour.
+    const primaryTaskProfile = taskProfileForTurn({
+      hasInlineDocument: hasInlineDocContext,
+      capabilityTarget: capability.target,
+      tasksFromDocument: capability.tasksFromDocument === true,
+      documentWrite: documentCapabilityTurn,
+    });
     const routeUsesCloud = useCloud || forceCloud;
     const nativeRouteCapability: NativeToolCapability = routeUsesCloud
       ? nativeToolCapabilityForRequest(providerName, cloudService.getModel())
@@ -2868,7 +2892,7 @@ export class AgentController {
             // output floor so a plan/minutes action block cannot be cut off
             // mid-JSON (a truncated document is a refused document). Ordinary
             // turns are explicit `conversation` — byte-for-byte what shipped.
-            taskProfile: hasInlineDocContext ? 'document_generation' : 'conversation',
+            taskProfile: primaryTaskProfile,
             // Capability-driven (3.79.23): `cloudNativeTools` is non-empty ONLY
             // when the effective route's live metadata says it supports native
             // tools AND this is an ordinary chat turn. Every other route/turn
@@ -3067,7 +3091,7 @@ export class AgentController {
               const _deepNumPredict2 = useAiSettingsStore.getState().deepNumPredict ?? 4000;
               for await (const chunk of cloudService.streamChat(orMessages, {
                 maxTokens: isHeavyTier ? _deepNumPredict2 * 2 : 4096,
-                taskProfile: hasInlineDocContext ? 'document_generation' : 'conversation',
+                taskProfile: primaryTaskProfile,
                 tools: cloudNativeTools, // capability-gated, same as the primary cloud path
                 images, // native image parts for a cloud vision turn
                 signal,
@@ -3206,7 +3230,7 @@ export class AgentController {
           const _deepNumPredict3 = useAiSettingsStore.getState().deepNumPredict ?? 4000;
           for await (const chunk of cloudService.streamChat(orMessages, {
                 maxTokens: isHeavyTier ? _deepNumPredict3 * 2 : 4096,
-                taskProfile: hasInlineDocContext ? 'document_generation' : 'conversation',
+                taskProfile: primaryTaskProfile,
                 tools: cloudNativeTools, // capability-gated, same as the primary cloud path
                 images, // native image parts for a cloud vision turn
                 signal,
@@ -3706,6 +3730,31 @@ export class AgentController {
         iteration++;
         console.log(`[AgentController] Tool iteration ${iteration}: checking for follow-up`);
 
+        // A document turn that has not produced its work product owes the user
+        // an ACTION, not a summary. Measured live in the JARVIS document
+        // workflow (DeepSeek Direct): after ONE grounding read the follow-up
+        // answered "I only looked things up" and never called `create_artifact`,
+        // because the generic prompt below says "answer ... otherwise reply
+        // with a brief summary" — directly countermanding the document-write
+        // instruction in the system prompt. The obligation is the app's own
+        // decision (the router settled this turn as a document write), never the
+        // model's, and it grants nothing: the write still passes the envelope,
+        // the grant, the project/lifecycle gate and `wasApplied()`.
+        const outstandingDocumentObligation = documentCapabilityTurn
+          ? capability.target === 'create_artifact'
+            ? '\n\nThe durable work product the user asked for has NOT been created yet. Do NOT answer with a summary of the records you read. Call `create_artifact` NOW with the complete `blocks` — every requested section, in order — and then report what was created.'
+            : capability.target === 'edit_artifact'
+              ? '\n\nThe requested document change has NOT been applied yet. Do NOT answer with a summary. Call `edit_artifact` NOW with a patch naming the real block ids you were shown, then report the revision.'
+              : capability.target === 'publish_artifact'
+                ? '\n\nThe requested document has NOT been published yet. Do NOT answer with a summary. Call `publish_artifact` NOW with the document id you were shown.'
+                : ''
+          : '';
+        // The follow-up performs the WRITE when the first leg only grounded, so
+        // it carries the document profile (and its large output floor) for a
+        // create. A tool-turn bound of 1,200 tokens truncated exactly the
+        // document this loop exists to produce.
+        const followUpTaskProfile: 'tool_use' | 'document_generation' =
+          capability.target === 'create_artifact' ? 'document_generation' : 'tool_use';
         // Build a follow-up prompt asking the model what to do with the results
         const followUpPrompt = `Based on the results above, answer the user's question in your own words. If a further action is genuinely needed, use the appropriate tool; otherwise reply with a brief summary.
 Do NOT paste or repeat the tool result blocks — quote at most the one excerpt you rely on, then say what it means.
@@ -3717,7 +3766,7 @@ The last search reported INSUFFICIENT EVIDENCE. Its result text states exactly w
   2. say what was searched and ask the user ONE useful question (a project, a person, or a rough date).
 If the tool result already names strong candidates, answer from them instead.`
     : ''
-}
+}${outstandingDocumentObligation}
 Tool results so far:
 ${toolResultsForLoop.join('\n')}
 
@@ -3785,7 +3834,7 @@ User's original request: "${message}"`;
               for await (const chunk of cloudService.streamChat(continuationMessages, {
                 temperature: 0.2,
                 maxTokens: 1200,
-                taskProfile: 'tool_use',
+                taskProfile: followUpTaskProfile,
                 tools: cloudNativeTools,
                 signal,
                 onProviderMetadata: captureProviderMetadata,
@@ -3806,7 +3855,7 @@ User's original request: "${message}"`;
               const followUpCloud = await cloudService.chat(followUpPrompt, followUpSystemPrompt, {
                 temperature: 0.2,
                 maxTokens: 1200,
-                taskProfile: 'tool_use',
+                taskProfile: followUpTaskProfile,
                 tools: cloudNativeTools,
               });
               followUpRaw = followUpCloud.response || '';
