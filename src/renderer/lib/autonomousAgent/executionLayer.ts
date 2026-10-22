@@ -23,6 +23,10 @@ import { tauriAdapter } from '../tauriAdapter';
 import { wasApplied } from '../toolOutcome';
 import { getCurrentPresence } from './presenceTracking';
 import { deliverToChat } from './atlasMessenger';
+import {
+  cancellationRefusal,
+  type CancellationToken,
+} from './cancellation';
 
 let lastExecutionTime = 0;
 let sessionActionCount = 0;
@@ -75,10 +79,16 @@ export async function executePlan(
   plan: AgentPlan,
   projectId: string,
   autopilot = false,
-  isWithinCycle = false
+  isWithinCycle = false,
+  cancellation?: CancellationToken
 ): Promise<StepResultData> {
   if (plan.steps.length === 0) {
     return { success: false, content: 'No steps to execute' };
+  }
+
+  if (cancellation?.isCancelled()) {
+    const refusal = cancellationRefusal('action');
+    return { success: false, content: refusal.content, metadata: refusal.metadata };
   }
 
   const step = plan.steps[0];
@@ -137,10 +147,16 @@ export async function executePlan(
       metadata: { notApplied: true },
     };
   }
-  // autonomous trust level bypasses approval gate (like per-project autopilot)
-  const effectiveAutopilot = autopilot || aiTrustLevel === 'autonomous';
+  // The per-project autopilot flag and the global "autonomous" trust level
+  // bypass the LOW-STAKES register-creation card only. They never bypass the
+  // human approval gate for a high-impact operation (delete / publication /
+  // filesystem / calendar sync); `toolExecutor` enforces that gate itself, and
+  // this condition makes the intent explicit so a future addition cannot slip
+  // through here.
+  const highImpact = requiresHumanApproval(step.toolName, step.args);
+  const effectiveAutopilot = (autopilot || aiTrustLevel === 'autonomous') && !highImpact;
 
-  // ── Approval gate ─────────────────────────────────────────────────────────────
+  // ── Approval gate ──────────────────────────────────────────────────────────
   if (!effectiveAutopilot && APPROVAL_REQUIRED_TOOLS.has(step.toolName)) {
     appLog('[ExecutionLayer]', `Approval required for ${step.toolName}`);
 
@@ -187,7 +203,14 @@ export async function executePlan(
     };
   }
 
-  return _executeStep(plan, projectId);
+  // Recheck immediately before the write: an approval card may have been
+  // displayed while stop/pause was pressed.
+  if (cancellation?.isCancelled()) {
+    const refusal = cancellationRefusal('action');
+    return { success: false, content: refusal.content, metadata: refusal.metadata };
+  }
+
+  return _executeStep(plan, projectId, undefined, cancellation);
 }
 
 /**
@@ -286,9 +309,14 @@ export async function executeApprovedAction(
 async function _executeStep(
   plan: AgentPlan,
   projectId: string,
-  approval?: ApprovedActionBinding
+  approval?: ApprovedActionBinding,
+  cancellation?: CancellationToken
 ): Promise<StepResultData> {
   const step = plan.steps[0];
+  if (cancellation?.isCancelled()) {
+    const refusal = cancellationRefusal('action');
+    return { success: false, content: refusal.content, metadata: refusal.metadata };
+  }
   step.status = 'running';
   lastExecutionTime = Date.now();
   // A real execution attempt is happening now — count it against the session guard
@@ -331,6 +359,10 @@ async function _executeStep(
           tools: [step.toolName],
           ...(approval ? { oneShot: true, boundArgs: step.args } : {}),
         }),
+        // The tool boundary rechecks this immediately before the handler runs.
+        // A lease is held by the caller's cycle token, so a committed
+        // transaction completes even if cancellation arrived mid-call.
+        ...(cancellation ? { cancellation } : {}),
         ...(approval
           ? {
               humanApproval: createHumanApprovalGrant({

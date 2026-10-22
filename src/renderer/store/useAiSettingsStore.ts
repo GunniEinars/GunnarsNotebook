@@ -147,13 +147,11 @@ export interface AiSettings {
   // ── Inbox watcher (the one inbound sense, on a timer) ─────────────────────
   /**
    * Whether Atlas checks Outlook on a schedule for mail concerning a live
-   * project. ON by default as of v3.38.0 — Atlas is meant to be a live PM
-   * while the app is open, and a PM who does not read the mail is not doing
-   * the job. Requires CLASSIC Outlook (new Outlook exposes no COM interface);
-   * a closed/missing Outlook is handled as a normal "skipped" case, not an
-   * error. The watcher never files mail by itself; it only surfaces what
-   * looks relevant to the planning cycle, which then decides what to do.
-   * Still a real toggle — a user who turns it off stays off.
+   * project. OFF by default (v3.79.33) and only effective while proactive
+   * monitoring is ON — the watcher is polled from the autonomous loop. Requires
+   * CLASSIC Outlook (new Outlook exposes no COM interface); a closed/missing
+   * Outlook is a normal "skipped" case, not an error. The watcher never files
+   * mail by itself; it only surfaces what looks relevant to the planning cycle.
    */
   inboxWatchEnabled: boolean;
   /** How often to look, in minutes (default 30, min 10). */
@@ -161,10 +159,10 @@ export interface AiSettings {
 
   // ── Calendar watcher (the forward-looking half of the inbound sense) ──────
   /**
-   * Whether Atlas checks Outlook Calendar on a schedule for upcoming meetings
-   * concerning a live project. ON by default as of v3.38.0, same reasoning as
-   * the inbox watcher. Matched meetings are surfaced to the planning cycle to
-   * decide `create_event` on — the watcher never writes to Dagatal by itself.
+   * Whether Atlas checks Outlook Calendar on a schedule for upcoming meetings.
+   * OFF by default (v3.79.33), same rule as the inbox watcher: effective only
+   * while proactive monitoring is ON. The watcher never writes to Dagatal by
+   * itself; it surfaces matches to the planning cycle.
    */
   calendarWatchEnabled: boolean;
   /** How often to look, in minutes (default 60, min 15 — meetings change less often than mail). */
@@ -172,11 +170,12 @@ export interface AiSettings {
 
   // ── Autonomous Agent (v1.7.0 Atlas mode) ──────────────────────────────────
   /**
-   * Whether the autonomous agent is enabled. ON by default as of v3.38.0 —
-   * Atlas is the resident PM and is meant to actually run, observe and act
-   * while the app is open, not sit dormant behind a switch nobody finds.
-   * Every safety rail (approval gate, rate limits, repeatGuard, wasApplied)
-   * applies regardless of this default; turning it off is still one toggle.
+   * Whether proactive monitoring may run at all. OFF by default as of
+   * v3.79.33: background autonomy is an explicit permission, not something the
+   * app does merely because it is open. Turning it ON starts the loop through
+   * `decideAutonomyStart()`; turning it OFF stops it immediately and cancels the
+   * current cycle. Interactive chat, Notebook Atlas and user-requested actions
+   * never depend on this switch.
    */
   autonomousAgentEnabled: boolean;
   /** Max autonomous actions per hour (default: 2, max: 10). */
@@ -225,6 +224,86 @@ export interface AiSettings {
  */
 let _aiSettingsHydrationFailed = false;
 
+const VALID_TRUST_LEVELS = new Set(['sandbox', 'supervised', 'autonomous']);
+const VALID_LOOP_ENGINES = new Set(['local', 'cloud', 'inherit']);
+const VALID_PRESENCE = new Set(['auto', 'atDesk', 'away']);
+
+function booleanOr(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function boundedNumber(value: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+/**
+ * Fail CLOSED on every permission-relevant setting.
+ *
+ * Used by `persist.merge`, so it applies to a fresh install, a legacy value and
+ * a restored/corrupt store alike. Only an explicit boolean `true` can enable a
+ * monitoring surface; an unrecognised trust level falls back to `supervised`
+ * (never `autonomous`), and invalid numbers use the conservative defaults.
+ */
+export function sanitizeAutonomySettings(input: Partial<AiSettings> | null | undefined): AiSettings {
+  const raw = (input ?? {}) as Partial<AiSettings>;
+  const state: AiSettings = { ...AI_SETTINGS_DEFAULTS, ...raw };
+
+  state.autonomousAgentEnabled = booleanOr(raw.autonomousAgentEnabled, false);
+  state.inboxWatchEnabled = booleanOr(raw.inboxWatchEnabled, false);
+  state.calendarWatchEnabled = booleanOr(raw.calendarWatchEnabled, false);
+
+  state.aiTrustLevel = VALID_TRUST_LEVELS.has(raw.aiTrustLevel as string)
+    ? (raw.aiTrustLevel as AiSettings['aiTrustLevel'])
+    : 'supervised';
+  state.autonomousAgentEngine = VALID_LOOP_ENGINES.has(raw.autonomousAgentEngine as string)
+    ? (raw.autonomousAgentEngine as AiSettings['autonomousAgentEngine'])
+    : 'local';
+  state.userPresence = VALID_PRESENCE.has(raw.userPresence as string)
+    ? (raw.userPresence as AiSettings['userPresence'])
+    : 'auto';
+
+  state.autonomousActionsPerHour = boundedNumber(
+    raw.autonomousActionsPerHour,
+    AI_SETTINGS_DEFAULTS.autonomousActionsPerHour,
+    1,
+    10,
+  );
+  state.autonomousActionsPerDay = boundedNumber(
+    raw.autonomousActionsPerDay,
+    AI_SETTINGS_DEFAULTS.autonomousActionsPerDay,
+    10,
+    100,
+  );
+  state.autonomousAutoResumeMinutes = boundedNumber(
+    raw.autonomousAutoResumeMinutes,
+    AI_SETTINGS_DEFAULTS.autonomousAutoResumeMinutes,
+    1,
+    10,
+  );
+  state.inboxWatchMinutes = boundedNumber(
+    raw.inboxWatchMinutes,
+    AI_SETTINGS_DEFAULTS.inboxWatchMinutes,
+    10,
+    1440,
+  );
+  state.calendarWatchMinutes = boundedNumber(
+    raw.calendarWatchMinutes,
+    AI_SETTINGS_DEFAULTS.calendarWatchMinutes,
+    15,
+    1440,
+  );
+  state.autonomousCloudUrgencyThreshold = boundedNumber(
+    raw.autonomousCloudUrgencyThreshold,
+    AI_SETTINGS_DEFAULTS.autonomousCloudUrgencyThreshold,
+    1,
+    99,
+  );
+
+  return state;
+}
+
 export const AI_SETTINGS_DEFAULTS: AiSettings = {
   aiProvider: 'ollama',
   cloudProvider: 'openrouter', // Default to OpenRouter for backward compatibility
@@ -247,11 +326,15 @@ export const AI_SETTINGS_DEFAULTS: AiSettings = {
   aiTrustLevel: 'supervised' as const, // Default: AI can create/update, deletes need confirmation
   morningBriefEnabled: true, // Phase 8C: Show morning brief on Dashboard by default
   morningBriefAiSynthesis: false, // Risk 2: AI synthesis off by default (adds latency)
-  inboxWatchEnabled: true, // v3.38.0: Atlas watches Outlook by default — see AiSettings.inboxWatchEnabled
+  // v3.79.33 — background autonomy is EXPLICITLY enabled by the user. The
+  // audit found the app doing AI work merely because it was open; these three
+  // are the permission switches that decide whether that may happen at all.
+  // A missing/corrupt value therefore means OFF, never a hidden default-on.
+  inboxWatchEnabled: false, // v3.79.33: watchers run only inside the enabled loop
   inboxWatchMinutes: 30,
-  calendarWatchEnabled: true, // v3.38.0: same reasoning as inboxWatchEnabled
+  calendarWatchEnabled: false, // v3.79.33: same
   calendarWatchMinutes: 60,
-  autonomousAgentEnabled: true, // v3.38.0: Atlas runs live by default — see AiSettings.autonomousAgentEnabled
+  autonomousAgentEnabled: false, // v3.79.33: no proactive loop unless the user turns it on
   autonomousActionsPerHour: 2, // Conservative default
   autonomousActionsPerDay: 50, // Matches RATE_LIMITS.maxPerDay
   autonomousAutoResumeMinutes: 2, // 2 minutes of inactivity → resume
@@ -317,7 +400,17 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
     }),
     {
       name: 'gunnars-ai-settings',
-      version: 33, // v33 (3.79.23): adaptive reasoning fields (mode + ceiling + manual effort)
+      version: 34, // v34 (3.79.33): autonomy permissions fail closed; durable mirror
+      /**
+       * Runs on EVERY rehydrate (not only a version bump), so a corrupt or
+       * hand-edited permission value can never be trusted merely because its
+       * stored version is current.
+       */
+      merge: (persistedState: unknown, currentState: AiSettingsStore) =>
+        sanitizeAutonomySettings({
+          ...currentState,
+          ...((persistedState as Partial<AiSettings>) ?? {}),
+        }) as AiSettingsStore,
       migrate: (persistedState: any, version: number) => {
         const state = { ...AI_SETTINGS_DEFAULTS, ...persistedState };
 
@@ -590,18 +683,28 @@ export const useAiSettingsStore = create<AiSettingsStore>()(
           if (state.reasoningManualEffort === undefined) state.reasoningManualEffort = null;
         }
 
+        // v34 (3.79.33): autonomy permission defaults are now OFF. This is a
+        // NO-OP rewrite on purpose: an EXPLICIT stored `true` is the user's
+        // permission and is preserved; a missing/corrupt value falls to the
+        // fail-closed defaults supplied by `sanitizeAutonomySettings` in merge.
+        // Never turn monitoring on during migration.
+        if (version < 34) {
+          console.log(
+            '[AiSettings] Migrated to v34: autonomy permissions fail closed (explicit values preserved)',
+          );
+        }
+
         return state;
       },
       /**
        * Fail CLOSED when the persisted settings cannot be read.
        *
-       * The defaults below are intentionally `true` for the autonomous loop and
-       * both watchers (v3.38.0 product decision), so they must apply to a FRESH
-       * install. But an unreadable/corrupt localStorage value must NOT be
-       * indistinguishable from "the user turned it on": this app's side effects
-       * (register writes, Outlook reads, Telegram) deserve an explicit on.
-       * On a hydration error we record it and the autonomy start site refuses
-       * to run (see hasAiSettingsHydrationFailed()).
+       * The defaults are OFF for the autonomous loop and both watchers
+       * (v3.79.33), so a fresh install does no background AI work until the
+       * user turns it on. An unreadable/corrupt localStorage value must NOT be
+       * indistinguishable from "the user turned it on": the start site refuses
+       * to run (see hasAiSettingsHydrationFailed()) and `merge` sanitises every
+       * permission field fail-closed.
        */
       onRehydrateStorage: () => (_state, error) => {
         if (error) {

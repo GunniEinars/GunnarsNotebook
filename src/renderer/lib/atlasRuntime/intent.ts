@@ -283,7 +283,12 @@ export const REGISTERS: RegisterSpec[] = [
   ),
   R(
     'autonomous',
-    ['autonomous_add_goal', 'autonomous_list_goal', 'autonomous_complete_goal', 'autonomous_enable'],
+    // `toolGroupKey('autonomous_list_goals')` is `autonomous_list_goal`: the
+    // verb is not at the START of the name, so it is not stripped. The GROUP
+    // KEY is what the coverage guard checks, not the register id.
+    ['autonomous_list_goal'],
+    // READ only: proactive enablement and goal management are human controls,
+    // so the model's subset must never contain a tool that changes them.
     [/sjálfvirk/iu, /\bautonomous\b/i, /\bgoals?\b/i]
   ),
   // "Hvað hefur þú gert í dag?" — the assistant's own record. Its own register

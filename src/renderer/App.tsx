@@ -197,6 +197,16 @@ function App() {
     // than whatever this machine happened to have.
     hydrateAllDurableState();
 
+    // Permission-relevant AI settings (trust, proactive enablement, watchers)
+    // are mirrored to app_state so a backup/restore carries them. The
+    // autonomous start site awaits the same single-flight reconciliation.
+    void import('./lib/autonomyPermissions')
+      .then(({ initializeAutonomyPermissionPersistence }) => {
+        if (!deferredAllowed()) return undefined;
+        return initializeAutonomyPermissionPersistence();
+      })
+      .catch((e) => console.warn('[App] Autonomy permission hydration failed:', e));
+
     initRendererToolBridge();
 
     // 2b-3B0-N3B-2B1A-R2 — deferred operational initialization. Module

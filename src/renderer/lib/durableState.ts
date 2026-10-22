@@ -37,6 +37,21 @@ export const DURABLE_KEYS = {
    * `lib/atlasCapability/`.
    */
   capabilityResults: 'gunnars_notebook_capability_results',
+  /**
+   * Permission-relevant AI settings (trust level, proactive enablement, watcher
+   * controls, rate limits). These are not cosmetic: losing them on a restore
+   * silently re-enables or disables background autonomy. A dedicated durable
+   * subset is backed up in `app_state`, while localStorage remains the
+   * synchronous zustand cache.
+   */
+  autonomyPermissions: 'gunnars_notebook_autonomy_permissions',
+  /**
+   * The autonomous agent's goal definitions. These are monitoring instructions
+   * the user wrote/kept, not a collapsed group: losing them on a reinstall or a
+   * restore silently changes what Atlas is allowed to work on. Mirrored to
+   * `app_state`; localStorage stays the synchronous cache.
+   */
+  autonomousGoals: 'gunnars_notebook_autonomous_goals',
 } as const;
 
 export type DurableKey = (typeof DURABLE_KEYS)[keyof typeof DURABLE_KEYS];

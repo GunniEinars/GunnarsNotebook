@@ -974,29 +974,12 @@ export function checkDirectCRUD(input: string): DirectCRUDMatch | null {
   }
 
   // ─── AUTONOMOUS AGENT PATTERNS ────────────────────────────────────────────
-  // "start autonomous mode" / "let the agent handle this" / "enable autonomous agent"
-  const autonomousEnablePatterns = [
-    /^(?:start|enable|turn\s+on)\s+(?:the\s+)?(?:autonomous|agent|atlas)\s*(?:mode)?$/i,
-    /^let\s+(?:the\s+)?agent\s+handle\s+(?:this|everything|it)/i,
-    /^(?:autonomous|atlas)\s+mode/i,
-  ];
-  for (const pattern of autonomousEnablePatterns) {
-    if (pattern.test(raw)) {
-      return { action: 'AUTONOMOUS_ENABLE', parameters: {} };
-    }
-  }
-
-  // "add goal: X" / "agent goal: X"
-  const addGoalMatch = raw.match(
-    /^(?:add|create|set)\s+(?:a\s+)?(?:agent\s+)?goal\s*[:-]?\s*(.{1,200})$/i
-  );
-  if (addGoalMatch) {
-    return {
-      action: 'AUTONOMOUS_ADD_GOAL',
-      parameters: { description: addGoalMatch[1].trim() },
-    };
-  }
-
+  //
+  // Proactive enablement and goal management are HUMAN controls (Settings and
+  // the Dashboard). A chat phrase must not be able to turn monitoring on or add
+  // a goal on the model's behalf, so only the read-only "what is the agent
+  // doing?" question is routed here.
+  //
   // "what is the agent doing?" / "show agent goals"
   const listGoalPatterns = [
     /^(?:what\s+is|what('s|is))\s+(?:the\s+)?agent\s+doing/i,

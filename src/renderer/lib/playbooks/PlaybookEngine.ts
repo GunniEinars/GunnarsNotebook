@@ -38,6 +38,17 @@ import type {
 
 const LOG_PREFIX = '[PlaybookEngine]';
 
+/**
+ * v3.79.33 — automatic Playbook execution is QUARANTINED.
+ *
+ * The scheduler ran every enabled `scheduled` playbook once a minute and never
+ * evaluated `trigger.config.schedule` (the built-ins say weekdays 08:00 and
+ * Monday 08:00). That is background AI work with no user request behind it.
+ * Definitions, Run Now and the approval flow are preserved; only the automatic
+ * trigger paths are closed until the unified JARVIS scheduler exists.
+ */
+export const AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED = true;
+
 export class PlaybookEngine {
   private static instance: PlaybookEngine | null = null;
 
@@ -1103,6 +1114,13 @@ export class PlaybookEngine {
   // ─────────────────────────────────────────────────────────────────────────
 
   startScheduler(): void {
+    if (AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED) {
+      console.warn(
+        `${LOG_PREFIX} Automatic scheduled execution is quarantined in this build — ` +
+          `playbooks run only when the user presses Run Now`,
+      );
+      return;
+    }
     if (this.schedulerInterval) {
       console.log(`${LOG_PREFIX} Scheduler already running`);
       return;
@@ -1127,6 +1145,7 @@ export class PlaybookEngine {
   }
 
   private async runScheduledChecks(): Promise<void> {
+    if (AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED) return;
     const playbooks = this.listPlaybooks();
     const scheduledPlaybooks = playbooks.filter((p) => p.enabled && p.trigger.type === 'scheduled');
 
@@ -1203,6 +1222,12 @@ export class PlaybookEngine {
   }
 
   onEvent(eventType: string, data: any, projectId?: string): void {
+    // Event-triggered playbooks are automatic AI work too. Manual execution is
+    // the only path in this build.
+    if (AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED) {
+      console.log(`${LOG_PREFIX} Automatic event execution is quarantined — ignoring ${eventType}`);
+      return;
+    }
     console.log(`${LOG_PREFIX} Event received: ${eventType}`, { projectId });
 
     const context: PlaybookContext = {
@@ -1227,6 +1252,7 @@ export class PlaybookEngine {
   }
 
   private onTimerEvent(_timerType: string): void {
+    if (AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED) return;
     console.log(`${LOG_PREFIX} Timer event received, running scheduled checks`);
     this.runScheduledChecks().catch((error) => {
       console.error(`${LOG_PREFIX} Timer-triggered checks failed:`, error);

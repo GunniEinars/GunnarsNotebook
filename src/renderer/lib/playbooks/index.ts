@@ -139,6 +139,7 @@ let PlaybookEngineClass: typeof import('./PlaybookEngine').PlaybookEngine | null
  * PlaybookModelRouter class - re-exported from modelRouter.ts
  * Routes playbook AI calls based on user AI mode settings
  */
+export { AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED } from './PlaybookEngine';
 export { PlaybookModelRouter } from './modelRouter';
 
 /**

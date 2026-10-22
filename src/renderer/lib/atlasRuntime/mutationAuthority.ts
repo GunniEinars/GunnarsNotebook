@@ -80,6 +80,10 @@ export type MutationOrigin =
   | 'chat'
   | 'autonomous'
   | 'playbook'
+  // A user-enabled Workflow Rule. It carries only the rule's own tool and its
+  // project, and is treated like autonomous work by the approval policy: a
+  // high-impact action still requires a person.
+  | 'workflow-rule'
   | 'scaffold'
   | 'approved-proposal'
   | 'deterministic'

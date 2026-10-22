@@ -73,8 +73,24 @@ export function initializeAutonomousAgent(): void {
   void Promise.all([
     import('../../store/useAiSettingsStore'),
     import('../testProviderOverride'),
-  ]).then(async ([storeMod, tp]) => {
+    import('../autonomyPermissions'),
+  ]).then(async ([storeMod, tp, permissions]) => {
     await tp.initTestProviderOverride();
+    // Permission settings are durable (app_state / backup). Reconcile them
+    // BEFORE the start decision: a restored record is the user's explicit
+    // choice, and a corrupt one must fail closed rather than inherit a `true`
+    // left in this machine's localStorage.
+    const permissionsOk = await permissions.initializeAutonomyPermissionPersistence();
+    if (!permissionsOk) {
+      console.error(
+        '[AutonomousAgent] Permission settings could not be reconciled — refusing to start (fail closed)',
+      );
+      return;
+    }
+    // Goals are durable too (app_state). Hydrate them regardless of whether
+    // proactive monitoring is on, so the Dashboard shows the user's definitions
+    // after a restart even while the loop is disabled.
+    await autonomousAgent.hydrateGoalsFromDurable();
     const decision = decideAutonomyStart(
       storeMod.useAiSettingsStore.getState().autonomousAgentEnabled,
       storeMod.hasAiSettingsHydrationFailed(),

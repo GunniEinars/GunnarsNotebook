@@ -109,6 +109,8 @@
   "scanEveryLabel": "skannar á {{interval}} fresti",
   "lastActionPrefix": "Síðast",
   "disabledEnableHint": "Óvirkt — kveiktu til að virkja sjálfvirka verkefnastjórnun",
+  "cancellationInFlight": "Stoppar eftir núverandi aðgerð",
+  "cancellationComplete": "Hætt við — ekkert nýtt hefst",
   "enableAgentAriaLabel": "Kveikja á sjálfvirkum umboðsmanni",
   "resumeButton": "Halda áfram",
   "pauseButton": "Setja í bið",

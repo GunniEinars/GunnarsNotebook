@@ -109,6 +109,8 @@
   "scanEveryLabel": "scan every {{interval}}",
   "lastActionPrefix": "Last",
   "disabledEnableHint": "Disabled — enable to activate autonomous project management",
+  "cancellationInFlight": "Stopping after current operation",
+  "cancellationComplete": "Cancellation complete — nothing new will start",
   "enableAgentAriaLabel": "Enable autonomous agent",
   "resumeButton": "Resume",
   "pauseButton": "Pause",

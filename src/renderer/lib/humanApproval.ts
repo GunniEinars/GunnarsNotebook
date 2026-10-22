@@ -134,7 +134,7 @@ export function requiresHumanApproval(
  * the executor actually checks.
  */
 export function originRequiresHumanApproval(origin: MutationOrigin | undefined): boolean {
-  return origin === 'chat' || origin === 'autonomous';
+  return origin === 'chat' || origin === 'autonomous' || origin === 'workflow-rule';
 }
 
 // ── Canonical binding ─────────────────────────────────────────────────────────

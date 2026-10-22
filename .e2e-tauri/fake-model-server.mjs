@@ -238,12 +238,17 @@ const server = createServer(async (req, res) => {
       const next = responseQueue.shift();
       const text = typeof next === 'string' ? next : next?.text;
       const chunkDelayMs = typeof next === 'object' && next ? next.chunkDelayMs : 0;
+      // v3.79.33 — the autonomous planner uses the NON-streaming seam, so a
+      // delay there is what gives a native harness a real in-flight window to
+      // press Pause/Stop in. Streaming keeps its existing chunkDelayMs.
+      const delayMs = typeof next === 'object' && next ? Number(next.delayMs) || 0 : 0;
       if (next === undefined) {
         console.error(`[fake-model-server] chat/completions called with an EMPTY queue — test setup bug. ` +
           `Returning a marker string instead of hanging.`);
       }
 
       if (body.stream) return streamCompletion(res, text ?? '__NO_SCRIPTED_RESPONSE_QUEUED__', chunkDelayMs);
+      if (delayMs > 0) await sleep(delayMs);
       return nonStreamCompletion(res, text ?? '__NO_SCRIPTED_RESPONSE_QUEUED__');
     }
 

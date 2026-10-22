@@ -3010,68 +3010,21 @@ const CHAT_TOOLS: ToolSchema[] = [
   },
 
   // ── Autonomous Agent Tools ─────────────────────────────────────────────────
-  {
-    type: 'function',
-    function: {
-      name: 'autonomous_add_goal',
-      description:
-        'Add a goal for the autonomous agent to work on. The agent will observe the project and take actions to achieve the goal.',
-      parameters: {
-        type: 'object',
-        properties: {
-          projectId: {
-            type: 'string',
-            description: 'Project ID to associate the goal with (or "global" for all projects)',
-          },
-          description: {
-            type: 'string',
-            description: 'Description of the goal the agent should work towards',
-          },
-        },
-        required: ['description'],
-      },
-    },
-  },
+  //
+  // Deliberately READ-ONLY. `autonomous_enable`, `autonomous_add_goal` and
+  // `autonomous_complete_goal` are human-controlled management actions and are
+  // NOT advertised to the model: Atlas must never be able to turn proactive
+  // monitoring on, add its own goals, or mark them complete. The Dashboard and
+  // Settings own those actions. The list is safe (it changes nothing) and lets
+  // Atlas explain what it is already working on.
   {
     type: 'function',
     function: {
       name: 'autonomous_list_goals',
-      description: 'List all active goals for the autonomous agent',
+      description: 'List all active goals for the autonomous agent (read-only)',
       parameters: {
         type: 'object',
         properties: {},
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'autonomous_complete_goal',
-      description: 'Mark an autonomous agent goal as completed',
-      parameters: {
-        type: 'object',
-        properties: {
-          goalId: { type: 'string', description: 'The goal ID to mark as completed' },
-        },
-        required: ['goalId'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'autonomous_enable',
-      description:
-        'Enable or disable the autonomous agent. When enabled, the agent observes projects and takes actions to achieve its goals autonomously.',
-      parameters: {
-        type: 'object',
-        properties: {
-          enabled: {
-            type: 'boolean',
-            description: 'Set true to enable the autonomous agent, false to disable it',
-          },
-        },
-        required: ['enabled'],
       },
     },
   },

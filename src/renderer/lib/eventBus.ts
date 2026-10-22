@@ -110,6 +110,7 @@ export type AppEventType =
   | 'agent:goal_completed'
   | 'agent:approval_required'
   | 'agent:loop_state_changed'
+  | 'agent:cancellation_state'
   | 'agent:notification';
 
 /**

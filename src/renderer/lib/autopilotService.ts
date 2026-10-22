@@ -32,6 +32,18 @@ export interface AutopilotAlert {
   dismissed: boolean;
 }
 
+/**
+ * v3.79.33 — this service is DORMANT.
+ *
+ * A consumer audit found: `getAlerts()` and `subscribe()` have no caller, the
+ * `autopilot:overdue_tasks` event has no listener, and `aiMonitor` already does
+ * the same read-only overdue/deadline/stalled checks for the Dashboard. Starting
+ * it was therefore duplicate monitoring with no user-visible effect. The service
+ * is kept (and `stop()` still works) but it does NOT start on boot. Re-enable by
+ * deciding what unique signal it would add, not by flipping this constant.
+ */
+export const AUTOPILOT_DUPLICATE_MONITORING_DISABLED = true;
+
 const CHECK_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const STALLED_THRESHOLD_DAYS = 7;
 const LAST_CHECK_KEY = 'autopilot_last_check';
@@ -52,6 +64,13 @@ class AutopilotService {
    * Start the autopilot — runs periodic checks.
    */
   start(): void {
+    if (AUTOPILOT_DUPLICATE_MONITORING_DISABLED) {
+      appLog(
+        '[Autopilot]',
+        'Not starting — aiMonitor owns the same read-only checks and nothing consumes this service',
+      );
+      return;
+    }
     if (this.intervalId) return; // Already running
 
     appLog('[Autopilot]', 'Starting autopilot service');

@@ -711,6 +711,18 @@ describe('2b-3B0-N3B-2B1A — the App shell mounts ONLY for a native NORMAL resu
       shutdownPresenceTracking: () => {},
     }));
     vi.doMock('../lib/durableState', () => ({
+      // App's autonomy-permission reconciliation imports the key names and the
+      // read/write helpers; the mock must mirror the module it replaces rather
+      // than only the one function this harness counts.
+      DURABLE_KEYS: {
+        decisionsActions: 'gunnars_notebook_decisions_actions',
+        projectState: 'gunnars_notebook_projects',
+        capabilityResults: 'gunnars_notebook_capability_results',
+        autonomyPermissions: 'gunnars_notebook_autonomy_permissions',
+      },
+      readDurable: () => null,
+      writeDurable: async () => true,
+      hydrateDurable: async () => {},
       hydrateAllDurableState: () => bump('hydrateAllDurableState'),
     }));
     vi.doMock('../lib/ollamaService', () => ({

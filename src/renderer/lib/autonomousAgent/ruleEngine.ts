@@ -6,12 +6,13 @@
  * Each rule is rate-limited to one execution per 24 hours per project.
  */
 
-import { tauriAdapter } from '../tauriAdapter';
 import { ipc } from '../ipc';
 import type { AgentObservation } from './types';
-import { appLog } from '../../store/useLogStore';
-import { v4 as uuidv4 } from 'uuid';
-import { deliverAtlasMessage } from './atlasMessenger';
+import { appLog, appWarn } from '../../store/useLogStore';
+import { toolExecutor } from '../toolExecutor';
+import { createSystemAuthority } from '../atlasRuntime/mutationAuthority';
+import { wasApplied } from '../toolOutcome';
+import type { CancellationToken } from './cancellation';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -155,58 +156,118 @@ function interpolate(template: string, obs: AgentObservation): string {
     .replace(/\{\{variancePercent\}\}/g, String(Math.round(obs.financeHealth?.variancePercent ?? 0)));
 }
 
-async function executeRuleAction(rule: WorkflowRule, obs: AgentObservation): Promise<void> {
+/**
+ * Convert a configured rule action into ONE tool call.
+ *
+ * The rule's own action configuration IS the user's intent. It is not a second
+ * executor and it never touches Tauri directly: the action is carried out by
+ * the SAME `toolExecutor` every chat/Telegram write uses, with a bounded,
+ * project-scoped system authority. That means lifecycle, mutation authority,
+ * approval policy, validation and read-back all apply, and a refusal is a
+ * refusal rather than a direct row write.
+ */
+function ruleToolCall(rule: WorkflowRule, obs: AgentObservation): {
+  name: string;
+  args: Record<string, unknown>;
+} | null {
   const args = rule.actionArgs;
   switch (rule.actionType) {
     case 'create_task': {
       const title = interpolate((args['title'] as string) || 'Follow-up task', obs);
-      await tauriAdapter.invoke('task:create', {
-        title,
-        projectId: obs.projectId,
-        priority: (args['priority'] as string) ?? 'medium',
-        status: 'todo',
-        description: `Auto-created by workflow rule: ${rule.name}`,
-      });
-      break;
+      return {
+        name: 'create_task',
+        args: {
+          title,
+          projectId: obs.projectId,
+          priority: (args['priority'] as string) ?? 'medium',
+          status: 'todo',
+          description: `Auto-created by workflow rule: ${rule.name}`,
+        },
+      };
     }
     case 'create_note': {
       const title = interpolate((args['title'] as string) || 'Workflow Note', obs);
       const content = interpolate((args['content'] as string) || '', obs);
-      await tauriAdapter.invoke('note:create', {
-        title,
-        content: `${content}\n\n_Auto-created by workflow rule: ${rule.name}_`,
-        projectId: obs.projectId,
-      });
-      break;
+      return {
+        name: 'create_note',
+        args: {
+          title,
+          content: `${content}\n\n_Auto-created by workflow rule: ${rule.name}_`,
+          projectId: obs.projectId,
+        },
+      };
     }
     case 'create_risk': {
       const title = interpolate((args['title'] as string) || 'Auto-detected risk', obs);
-      await tauriAdapter.invoke('risk:create', {
-        id: uuidv4(),
-        projectId: obs.projectId,
-        title,
-        description: `Auto-created by workflow rule: ${rule.name}`,
-        likelihood: 3,
-        impact: 3,
-        status: 'open',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      });
-      break;
+      return {
+        name: 'create_risk',
+        args: {
+          projectId: obs.projectId,
+          title,
+          description: `Auto-created by workflow rule: ${rule.name}`,
+          likelihood: 3,
+          impact: 3,
+          status: 'open',
+        },
+      };
     }
     case 'send_telegram': {
-      const message = interpolate((args['message'] as string) || `Workflow rule triggered: ${rule.name} in ${obs.projectName}`, obs);
-      await deliverAtlasMessage({ text: message, project: obs.projectName });
-      break;
+      const message = interpolate(
+        (args['message'] as string) ||
+          `Workflow rule triggered: ${rule.name} in ${obs.projectName}`,
+        obs,
+      );
+      return {
+        name: 'send_telegram_message',
+        args: { message, project: obs.projectName },
+      };
     }
+    default:
+      return null;
   }
+}
+
+async function executeRuleAction(
+  rule: WorkflowRule,
+  obs: AgentObservation,
+  cancellation?: CancellationToken,
+): Promise<string> {
+  const call = ruleToolCall(rule, obs);
+  if (!call) return `Rule "${rule.name}" has an unsupported action type.`;
+  if (!obs.projectId) return `Rule "${rule.name}" refused: the observation has no project.`;
+
+  const result = await toolExecutor.execute(
+    { id: `rule_${rule.id}_${Date.now()}`, name: call.name, args: call.args },
+    {
+      projectId: obs.projectId,
+      executionProjectId: obs.projectId,
+      isolateWorkingSet: true,
+      aiSource: 'workflow_rule',
+      // Bounded: exactly this project and exactly this tool. It is not a
+      // blanket write permission, and the lifecycle/approval gates still run.
+      mutationAuthority: createSystemAuthority({
+        subsystem: 'workflow-rule',
+        projectId: obs.projectId,
+        tools: [call.name],
+      }),
+      ...(cancellation ? { cancellation } : {}),
+    },
+  );
+
+  if (!wasApplied(result.content, result.metadata)) {
+    return `Rule "${rule.name}" did not apply: ${result.content}`;
+  }
+  return `Rule "${rule.name}" applied: ${result.content}`;
 }
 
 /**
  * Evaluate all enabled workflow rules against the latest observations.
  * Called by AutonomousAgent after every observation cycle.
  */
-export async function evaluateRules(observations: AgentObservation[]): Promise<void> {
+export async function evaluateRules(
+  observations: AgentObservation[],
+  cancellation?: CancellationToken,
+): Promise<void> {
   const rules = await loadEnabledRules();
   if (rules.length === 0) return;
 
@@ -214,6 +275,10 @@ export async function evaluateRules(observations: AgentObservation[]): Promise<v
 
   for (const obs of observations) {
     for (const rule of rules) {
+      // A stop/pause must prevent every remaining rule action. The token is
+      // rechecked per rule because a rule action may itself have awaited.
+      if (cancellation?.isCancelled()) return;
+
       // Skip if rule is scoped to a different project
       if (rule.projectId && rule.projectId !== obs.projectId) continue;
 
@@ -231,10 +296,11 @@ export async function evaluateRules(observations: AgentObservation[]): Promise<v
       ruleCooldowns.set(cooldownKey, now);
 
       try {
-        await executeRuleAction(rule, obs);
+        const outcome = await executeRuleAction(rule, obs, cancellation);
+        appLog('[RuleEngine]', outcome);
         await ipc.rule.recordTrigger(rule.id as string, now);
       } catch (err) {
-        appLog('[RuleEngine]', `Rule action failed: ${err}`);
+        appWarn('[RuleEngine]', `Rule action failed: ${err}`);
       }
     }
   }

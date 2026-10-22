@@ -510,9 +510,10 @@ const ROUTE_REGISTRY: Record<string, RouteConfig> = {
   LINK_NOTEBOOK: { tool: 'link_notebook_to_project', isWrite: true },
   SCAFFOLD_PROJECT: { tool: 'scaffold_project_comprehensive', isWrite: true },
   CREATE_PROJECT_FROM_DOCUMENTS: { tool: 'create_project_from_documents', isWrite: true },
-  AUTONOMOUS_ADD_GOAL: { tool: 'autonomous_add_goal', isWrite: true },
+  // Autonomous goals / proactive enablement are HUMAN-controlled (Dashboard +
+  // Settings). They are deliberately not routable actions: a model request can
+  // never enable monitoring or grant itself a goal.
   AUTONOMOUS_LIST_GOALS: { tool: 'autonomous_list_goals' },
-  AUTONOMOUS_ENABLE: { tool: 'autonomous_enable', isWrite: true },
   UPDATE_PROJECT: { tool: 'update_project', isWrite: true },
   UPDATE_TASK: { tool: 'update_task', isWrite: true },
   UPDATE_EVENT: { tool: 'update_event', isWrite: true },
@@ -4785,12 +4786,11 @@ User's original request: "${message}"`;
         return `Project scaffolded from documents. ${toolResultText}`.trim();
       case 'CREATE_PROJECT_FROM_DOCUMENTS':
         return `Project created and scaffolded from documents. ${toolResultText}`.trim();
-      case 'AUTONOMOUS_ADD_GOAL':
-        return `Goal added to the autonomous agent. ${toolResultText}`.trim();
+      // Proactive enablement and goal management are human controls. There is
+      // deliberately no confirmation sentence for them, because no chat route
+      // can perform them.
       case 'AUTONOMOUS_LIST_GOALS':
         return toolResultText;
-      case 'AUTONOMOUS_ENABLE':
-        return `Autonomous agent enabled. The agent will observe your projects and take proactive actions. ${toolResultText}`.trim();
       // Updates say nothing here on purpose. These handlers already read the
       // WRITTEN row back — `Updated "Stálvirki og útveggir" — status todo, due
       // 30.11.2026` — so composing a second sentence from the request only
@@ -6511,10 +6511,9 @@ User's original request: "${message}"`;
       'folder_create_directory',
       'folder_delete',
       'folder_file_exists',
-      // Autonomous-agent control tools (advertised in toolSchemas + implemented in toolExecutor)
-      'autonomous_enable',
-      'autonomous_add_goal',
-      'autonomous_complete_goal',
+      // Autonomous-agent READ-ONLY surface. The three management tools
+      // (enable / add goal / complete goal) are deliberately absent: they are
+      // not advertised and cannot be dispatched by a model.
       'autonomous_list_goals',
       // Stage 3 — structured working continuity
       'propose_canonical_records',

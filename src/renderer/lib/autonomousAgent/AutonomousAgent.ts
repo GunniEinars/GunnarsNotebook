@@ -39,8 +39,15 @@ import { appLog, appError, appWarn } from '../../store/useLogStore';
 import { validateAlertMessage } from './alertQuality';
 import { useProjectHealthStore } from '../../store/useProjectHealthStore';
 import { tauriAdapter } from '../tauriAdapter';
-import { useAiSettingsStore } from '../../store/useAiSettingsStore';
+import { useAiSettingsStore, hasAiSettingsHydrationFailed } from '../../store/useAiSettingsStore';
 import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
+import { isTestProviderActive } from '../testProviderOverride';
+import { decideAutonomyStart } from './startDecision';
+import {
+  CancellationToken,
+  AutonomyCancelledError,
+  type CancellationStatus,
+} from './cancellation';
 import { checkRepeat } from './repeatGuard';
 import { runDueIntents, runDueMissions } from './intentRunner';
 import { isManageableProject, lifecycleOf } from '../projectLifecycle';
@@ -60,6 +67,12 @@ import {
   type CalendarMatch,
 } from '../calendarWatcher';
 import { runCommunicationIntelligence } from '../communications/pipeline';
+import {
+  DURABLE_KEYS,
+  hydrateDurable,
+  readDurable,
+  writeDurable,
+} from '../durableState';
 
 const STARTUP_DELAY_MS = 15_000;
 const REACTIVE_DEBOUNCE_MS = 5_000;
@@ -121,8 +134,58 @@ class AutonomousAgent {
   private lastAtlasActionByProject = new Map<string, number>();
   private readonly SELF_TRIGGER_COOLDOWN_MS = 90_000;
 
+  /**
+   * One cancellation token per run generation. Stop/pause cancels it; a new
+   * start/resume creates a fresh one. In-flight work keeps its lease so a
+   * committed database transaction is never interrupted unsafely, while every
+   * NEW model/tool operation is refused at the boundary.
+   */
+  private cycleCancellation: CancellationToken | null = null;
+  private cancellationStatus: CancellationStatus = {
+    phase: 'cancelled',
+    reason: 'not-running',
+    requestedAt: null,
+    cancelledAt: null,
+    inFlight: 0,
+  };
+  private settingsUnsubscribe: (() => void) | null = null;
+
   private constructor() {
     this.loadGoals();
+    // Durable goal hydration is started by `initializeAutonomousAgent()`, never
+    // here: a module-level DB read would make importing the App graph perform
+    // operational IPC before the startup gate resolves.
+  }
+
+  /**
+   * Goals are a user-authored monitoring definition, not a view preference.
+   * Mirror them to app_state so a restart/reinstall/restore cannot silently
+   * change what Atlas works on. The database wins on read.
+   */
+  async hydrateGoalsFromDurable(): Promise<void> {
+    try {
+      await hydrateDurable(DURABLE_KEYS.autonomousGoals);
+      const raw = readDurable(DURABLE_KEYS.autonomousGoals);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          this.goals = parsed.filter(
+            (g: any) => g && typeof g.id === 'string' && typeof g.description === 'string',
+          ) as AgentGoal[];
+          localStorage.setItem(STORAGE_KEYS.goals, JSON.stringify(this.goals));
+          eventBus.emit('agent:goal_created', { goals: this.goals.length });
+          return;
+        }
+      }
+      // First run after the upgrade: adopt the existing localStorage goals.
+      if (this.goals.length > 0) {
+        await writeDurable(DURABLE_KEYS.autonomousGoals, JSON.stringify(this.goals));
+      }
+    } catch (e) {
+      // A failed hydration must not delete the local cache; the next save
+      // retries the mirror.
+      appWarn('[AutonomousAgent]', 'Could not hydrate durable goals', { error: String(e) });
+    }
   }
 
   static getInstance(): AutonomousAgent {
@@ -152,13 +215,24 @@ class AutonomousAgent {
   start(): void {
     if (this.loopState !== 'stopped') return;
 
-    if (!useAiSettingsStore.getState().autonomousAgentEnabled) {
-      appLog('[AutonomousAgent]', 'Not starting — disabled in settings');
+    // EVERY start request passes the one decision function — a direct caller,
+    // the settings subscription, the Dashboard toggle and App boot all get the
+    // same fail-closed answer (unreadable settings, test-provider suppression,
+    // or an explicit OFF).
+    const decision = decideAutonomyStart(
+      useAiSettingsStore.getState().autonomousAgentEnabled,
+      hasAiSettingsHydrationFailed(),
+      isTestProviderActive(),
+    );
+    if (!decision.start) {
+      appLog('[AutonomousAgent]', `Not starting — ${decision.reason ?? 'disabled'}`);
       return;
     }
 
     appLog('[AutonomousAgent]', 'Starting autonomous agent (Atlas mode)');
+    this.subscribeToSettings();
     this.loopState = 'idle';
+    this.beginCancellationRun();
     resetSessionCount();
     this.subscribeToUserActivity();
     this.subscribeToDataChanges();
@@ -181,6 +255,12 @@ class AutonomousAgent {
     if (this.loopState === 'stopped') return;
 
     appLog('[AutonomousAgent]', 'Stopping autonomous agent');
+
+    // Request cancellation FIRST, before clearing timers: an already-running
+    // cycle may be between await points, and its next tool/model operation must
+    // be refused. Its lease keeps the token at `cancelling-in-flight` until the
+    // current database operation has settled.
+    this.cycleCancellation?.cancel('stop');
 
     if (this.loopIntervalId) { clearTimeout(this.loopIntervalId); this.loopIntervalId = null; }
     if (this.autoResumeTimerId) { clearTimeout(this.autoResumeTimerId); this.autoResumeTimerId = null; }
@@ -208,6 +288,10 @@ class AutonomousAgent {
     if (this.loopState === 'stopped') return;
     this.isPaused = true;
     this.loopState = 'paused';
+    // A pause is a cancellation of THIS cycle. The loop keeps scheduling ticks
+    // (so auto-resume works), but no new model/tool operation from the paused
+    // cycle may start.
+    this.cycleCancellation?.cancel('pause');
     appLog('[AutonomousAgent]', 'Paused — user activity detected');
     this.scheduleAutoResume();
     eventBus.emit('agent:loop_state_changed', { state: this.loopState });
@@ -217,15 +301,20 @@ class AutonomousAgent {
     if (!this.isPaused) return;
     this.isPaused = false;
     this.loopState = 'idle';
+    this.beginCancellationRun();
     if (this.autoResumeTimerId) { clearTimeout(this.autoResumeTimerId); this.autoResumeTimerId = null; }
     appLog('[AutonomousAgent]', 'Resumed after inactivity');
     eventBus.emit('agent:loop_state_changed', { state: this.loopState });
   }
 
   addGoal(projectId: string, description: string): AgentGoal {
+    // The Dashboard's wildcard is `*`; the old model tool sent `global`, which
+    // the loop then tried to observe as a project id. One canonical spelling,
+    // and it does not widen project scope (`*` is the existing portfolio goal).
+    const canonicalProjectId = !projectId || projectId === 'global' ? '*' : projectId;
     const goal: AgentGoal = {
       id: `goal_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-      projectId, description,
+      projectId: canonicalProjectId, description,
       status: 'active',
       createdAt: Date.now(), updatedAt: Date.now(),
       steps: [],
@@ -255,6 +344,60 @@ class AutonomousAgent {
   setEnabled(enabled: boolean): void {
     if (enabled && this.loopState === 'stopped') this.start();
     else if (!enabled && this.loopState !== 'stopped') this.stop();
+  }
+
+  /** The live cancellation contract, for the Dashboard and native acceptance. */
+  getCancellationStatus(): CancellationStatus {
+    return this.cycleCancellation?.getStatus() ?? this.cancellationStatus;
+  }
+
+  /**
+   * Settings are one source of truth: an OFF from Settings must stop the runtime
+   * as surely as an OFF from the Dashboard. Subscribe once, when the loop first
+   * starts, so a module loaded late still observes later changes.
+   */
+  private subscribeToSettings(): void {
+    if (this.settingsUnsubscribe) return;
+    this.settingsUnsubscribe = useAiSettingsStore.subscribe((state, prev) => {
+      if (state.autonomousAgentEnabled === prev.autonomousAgentEnabled) return;
+      try {
+        useAutonomousAgentStore.setState({ isEnabled: state.autonomousAgentEnabled });
+      } catch {
+        // Store may not be ready during teardown; the runtime decision below
+        // is the authoritative one.
+      }
+      if (!state.autonomousAgentEnabled) {
+        appLog('[AutonomousAgent]', 'Proactive monitoring turned off in Settings — stopping');
+        this.stop();
+      } else if (this.loopState === 'stopped') {
+        this.start();
+      }
+    });
+  }
+
+  private beginCancellationRun(): void {
+    this.cycleCancellation = new CancellationToken('autonomous-cycle', {
+      onChange: (status) => this.publishCancellationStatus(status),
+    });
+    this.publishCancellationStatus(this.cycleCancellation.getStatus());
+  }
+
+  private publishCancellationStatus(status: CancellationStatus): void {
+    this.cancellationStatus = status;
+    try {
+      useAutonomousAgentStore.getState().setCancellationState?.(status);
+    } catch {
+      // Store may not be ready; the token remains the source of truth.
+    }
+    eventBus.emit('agent:cancellation_state', status);
+  }
+
+  /** A refusal for the loop's own checkpoints (not a tool result). */
+  private cycleBlocked(token: CancellationToken | null): boolean {
+    if (!token) return true;
+    if (this.loopState === 'stopped' || this.isPaused) return true;
+    if (token.isCancelled()) return true;
+    return false;
   }
 
   // ── Interval tick ──────────────────────────────────────────────────────────
@@ -302,6 +445,14 @@ class AutonomousAgent {
   private async tickInterval(): Promise<void> {
     if (this.loopState === 'stopped') return;
 
+    const token = this.cycleCancellation;
+    if (!token || token.isCancelled()) {
+      // Paused (or cancelled) but not stopped: keep the cadence so auto-resume
+      // gets a tick. A stopped loop has already cleared its timer.
+      this.scheduleNextTick();
+      return;
+    }
+
     // Due reminders run BEFORE the rate-limit check and before planning.
     // A commitment the user asked Atlas to keep ("chase this Friday if it is
     // still open") must not be skipped because the planning budget happens to
@@ -318,6 +469,10 @@ class AutonomousAgent {
       }
     } catch (e) {
       appError('[AutonomousAgent]', 'Intent runner failed', { error: String(e) });
+    }
+    if (this.cycleBlocked(token)) {
+      this.scheduleNextTick();
+      return;
     }
 
     // Delivery 6 — the Mission fallback sweep. A Mission is a persistent
@@ -340,6 +495,10 @@ class AutonomousAgent {
     } catch (e) {
       appError('[AutonomousAgent]', 'Mission fallback sweep failed', { error: String(e) });
     }
+    if (this.cycleBlocked(token)) {
+      this.scheduleNextTick();
+      return;
+    }
 
     // Look for new mail and upcoming meetings before planning, so anything
     // that just arrived is part of THIS cycle's reasoning rather than next
@@ -347,7 +506,15 @@ class AutonomousAgent {
     // already has — so it runs on its own cadence independently of the
     // planning rate limit.
     await this.pollInboxIfDue();
+    if (this.cycleBlocked(token)) {
+      this.scheduleNextTick();
+      return;
+    }
     await this.pollCalendarIfDue();
+    if (this.cycleBlocked(token)) {
+      this.scheduleNextTick();
+      return;
+    }
 
     // …then turn what they read into durable evidence, project associations and
     // (only then) bounded analysis with proposals. This runs BEFORE the
@@ -355,6 +522,11 @@ class AutonomousAgent {
     // already been paid for, and a lane that spends no planning budget must not
     // be dropped for one.
     await this.runCommunicationIntelligence();
+
+    if (this.cycleBlocked(token)) {
+      this.scheduleNextTick();
+      return;
+    }
 
     if (!canExecuteNow() || this.isPaused) {
       this.scheduleNextTick();
@@ -525,6 +697,19 @@ class AutonomousAgent {
 
     if (!canExecuteNow()) return;
 
+    if (!this.cycleCancellation) this.beginCancellationRun();
+    const cancellation = this.cycleCancellation;
+    if (!cancellation || cancellation.isCancelled()) return;
+    // Reserve this cycle as ONE in-flight operation. Stop/pause keeps the token
+    // at `cancelling-in-flight` until the current tool transaction has settled.
+    let cycleLease: ReturnType<CancellationToken['begin']> | null = null;
+    try {
+      cycleLease = cancellation.begin('loop-cycle');
+    } catch (err) {
+      if (err instanceof AutonomyCancelledError) return;
+      throw err;
+    }
+
     // Engine for the loop is governed by autonomousAgentEngine (independent of chat).
     const cloudMode = autonomousUsesCloud();
 
@@ -569,6 +754,8 @@ class AutonomousAgent {
         appError('[AutonomousAgent]', 'Failed to process answered questions', { error: String(qErr) });
       }
 
+      if (this.cycleBlocked(cancellation)) return;
+
       const hasWildcard = activeGoals.some((g) => g.projectId === '*');
 
       // Single observeAllProjects() call (shared for project-id resolution + portfolio context)
@@ -580,6 +767,7 @@ class AutonomousAgent {
       } else if (hasWildcard) {
         // One call — used for both ordering and portfolio context summary
         const allObs = await observeAllProjects();
+        if (this.cycleBlocked(cancellation)) return;
 
         // Push health scores to store for Dashboard visibility
         useProjectHealthStore.getState().updateAll(
@@ -606,7 +794,7 @@ class AutonomousAgent {
         // Evaluate custom workflow rules
         try {
           const { evaluateRules } = await import('./ruleEngine');
-          void evaluateRules(allObs);
+          void evaluateRules(allObs, cancellation);
         } catch (ruleErr) {
           appLog('[AutonomousAgent]', 'Rule engine evaluation skipped: ' + String(ruleErr));
         }
@@ -661,7 +849,7 @@ class AutonomousAgent {
       let maxUrgencyThisCycle = 0;
 
       for (const projectId of projectIds) {
-        if (this.isPaused) break;
+        if (this.cycleBlocked(cancellation)) break;
 
         // ── 0. Lifecycle authority ────────────────────────────────────────
         // The loop's own gate. A goal or a watcher trigger can name a project
@@ -692,6 +880,7 @@ class AutonomousAgent {
         this.loopState = 'observing';
         eventBus.emit('agent:loop_state_changed', { state: this.loopState });
         const observation = await observeProject(projectId);
+        if (this.cycleBlocked(cancellation)) break;
 
         // Fix F: bump max if urgency is high
         if (observation.urgencyScore > 9) maxActionsThisCycle = 2;
@@ -714,6 +903,7 @@ class AutonomousAgent {
           renderInboxMatchesForPrompt(this.inboxMatches, projectId, this.interpretedCommunicationExternalIds) +
             renderCalendarMatchesForPrompt(this.calendarMatches, projectId)
         );
+        if (this.cycleBlocked(cancellation)) break;
         if (!plan) continue;
 
         // ── 3. Execute (or ask for confirmation) ─────────────────────────
@@ -813,6 +1003,9 @@ class AutonomousAgent {
         let rateLimitHit = false;
         for (const planStep of uniqueSteps) {
           if (actionsThisCycle >= maxActionsThisCycle) break;
+          // Re-check immediately before every write step: a stop/pause that
+          // landed during planning must not let one more tool call start.
+          if (this.cycleBlocked(cancellation)) break;
 
           // Cross-cycle repeat guard. `uniqueSteps` above only collapses
           // duplicates WITHIN one plan; nothing stopped the next cycle from
@@ -845,7 +1038,13 @@ class AutonomousAgent {
           // Steps 2+ are within an authorized multi-action cycle — skip the
           // inter-cycle rate limit so the second action actually executes.
           const isWithinCycle = actionsThisCycle > 0;
-          const result = await executePlan(singleStepPlan, projectId, autopilotEnabled, isWithinCycle);
+          const result = await executePlan(
+            singleStepPlan,
+            projectId,
+            autopilotEnabled,
+            isWithinCycle,
+            cancellation,
+          );
 
           // ── 4. Report ─────────────────────────────────────────────────
           this.loopState = 'reporting';
@@ -883,7 +1082,14 @@ class AutonomousAgent {
         });
       }
     } finally {
-      this.loopState = this.isPaused ? 'paused' : 'idle';
+      // Completing the lease is what turns `cancelling-in-flight` into
+      // `cancelled`; it never rolls back or interrupts the transaction that is
+      // already committed, it only declares that no further work may start.
+      cycleLease?.complete();
+      // `stop()` may have set the state while this cycle was awaiting; TS's
+      // narrowing from the entry guard cannot see that, so compare on string.
+      this.loopState =
+        (this.loopState as string) === 'stopped' ? 'stopped' : this.isPaused ? 'paused' : 'idle';
       this.isLoopRunning = false;
       eventBus.emit('agent:loop_state_changed', { state: this.loopState });
     }
@@ -1006,6 +1212,7 @@ class AutonomousAgent {
   private loadGoals(): void {
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.goals);
+      // (Durable reconciliation is async; see hydrateGoalsFromDurable.)
       this.goals = raw ? (JSON.parse(raw) as AgentGoal[]) : [];
     } catch {
       this.goals = [];
@@ -1013,10 +1220,19 @@ class AutonomousAgent {
   }
 
   private persistGoals(): void {
+    let serialized = '';
     try {
-      localStorage.setItem(STORAGE_KEYS.goals, JSON.stringify(this.goals));
+      serialized = JSON.stringify(this.goals);
+      localStorage.setItem(STORAGE_KEYS.goals, serialized);
     } catch {
-      // Non-critical
+      // Non-critical as a CACHE; the durable mirror below is the record.
+    }
+    if (serialized) {
+      void writeDurable(DURABLE_KEYS.autonomousGoals, serialized).catch((e) => {
+        appWarn('[AutonomousAgent]', 'Could not persist goals to the durable record', {
+          error: String(e),
+        });
+      });
     }
   }
 }

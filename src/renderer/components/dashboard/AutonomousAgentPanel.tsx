@@ -118,6 +118,7 @@ export function AutonomousAgentPanel() {
     actionLog,
     currentIntervalMs,
     lastUrgencyScore,
+    cancellationState,
     toggleEnabled,
     removeGoal,
     completeGoal,
@@ -267,8 +268,19 @@ export function AutonomousAgentPanel() {
     setSessionOverride(overrideDraft.trim() || null);
   }, [overrideDraft, setSessionOverride]);
 
+  const cancelLabel =
+    cancellationState.phase === 'cancelling-in-flight'
+      ? t('dashboard:cancellationInFlight')
+      : cancellationState.phase === 'cancelled' && cancellationState.reason && cancellationState.reason !== 'not-running'
+        ? t('dashboard:cancellationComplete')
+        : null;
+
   return (
-    <div className="rounded-xl border bg-card">
+    <div
+      className="rounded-xl border bg-card"
+      data-cancellation-state={cancellationState.phase}
+      data-cancellation-reason={cancellationState.reason ?? ''}
+    >
       {/* Header — always visible */}
       <div
         className="flex items-center justify-between p-4 cursor-pointer select-none"
@@ -295,6 +307,11 @@ export function AutonomousAgentPanel() {
                 <Globe className="h-3 w-3 text-sky-400" aria-label={t('dashboard:cloudAiActiveAriaLabel')} />
               ) : (
                 <Cpu className="h-3 w-3 text-slate-400" aria-label={t('dashboard:localAiOnlyAriaLabel')} />
+              )}
+              {cancelLabel && (
+                <Badge variant="outline" className="text-[10px] h-5 px-1.5 text-amber-400 border-amber-500/30">
+                  {cancelLabel}
+                </Badge>
               )}
               {pendingApprovals.length > 0 && (
                 <Badge variant="destructive" className="text-[10px] h-5 px-1.5 animate-pulse">

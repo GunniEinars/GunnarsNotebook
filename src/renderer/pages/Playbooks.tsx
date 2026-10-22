@@ -587,6 +587,16 @@ export default function Playbooks() {
 
       <div className="flex-1 px-6 py-6 space-y-6 max-w-4xl mx-auto w-full">
 
+        {/* ── Automatic execution quarantine (v3.79.33) ── */}
+        <Card className="border-amber-500/30 bg-amber-500/5">
+          <CardContent className="p-4 flex items-start gap-3">
+            <AlertCircle className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />
+            <p className="text-xs text-white/70 leading-relaxed">
+              {t('misc:playbooksSchedulePausedNotice')}
+            </p>
+          </CardContent>
+        </Card>
+
         {/* ── Pending Approvals ── */}
         {pendingApprovals.length > 0 && (
           <section>

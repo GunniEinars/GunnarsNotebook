@@ -4985,3 +4985,56 @@ provider answers, and the user can retry. Not certified for unattended document
 creation without a fallback provider.
 
 Full report: `docs/ATLAS_3_79_31_DEEPSEEK_DIRECT_ACCEPTANCE.md`.
+
+---
+
+## 3.79.33 — Atlas autonomy safety foundation
+
+A focused control-plane release before JARVIS Multi-Worker. It does not add
+workers; it makes the existing autonomous paths safe and observable. Full
+record: `docs/ATLAS_JARVIS_FOUNDATION.md`.
+
+- **Background autonomy is opt-in.** `autonomousAgentEnabled`,
+  `inboxWatchEnabled` and `calendarWatchEnabled` default `false`. `persist.merge`
+  sanitises every permission field on every load: only an explicit boolean true
+  enables a surface; corrupt/unknown values become false, and an unknown trust
+  level becomes `supervised`, never `autonomous`.
+- **Scheduled Playbooks are quarantined.** The 60-second scheduler ignored the
+  cron expressions and ran the three built-in scheduled playbooks every minute.
+  `AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED` closes scheduler, timer and event
+  triggers; definitions, Run Now and the approval flow are preserved and the
+  page says so.
+- **`autopilotService` is dormant.** Consumer audit found no caller for
+  `getAlerts`/`subscribe`, no listener for `autopilot:overdue_tasks`, and
+  `aiMonitor` already does the same read-only checks.
+- **One proactive switch.** Settings and Dashboard share
+  `autonomousAgentEnabled`; a subscription updates both and starts/stops the one
+  runtime through `decideAutonomyStart()`. The Dashboard has no independent copy.
+- **One cancellation contract.**
+  `lib/autonomousAgent/cancellation.ts` distinguishes `active`,
+  `cancelling-in-flight` and `cancelled`. Stop/pause/Settings-off/shutdown
+  cancel the run token; `executePlan` and `toolExecutor` recheck it at the tool
+  boundary and immediately before a write handler. A committed transaction is
+  allowed to settle, never interrupted. Interactive chat has no token and is
+  unchanged.
+- **Workflow Rules no longer call Tauri directly.** `ruleEngine` builds a tool
+  call and runs it through `toolExecutor` with a bounded project+tool system
+  authority, so mutation authority, lifecycle, approval, validation and
+  read-back all apply. A frozen/closed project refuses the write; a rule that
+  cannot establish authority is refused, not silently executed.
+- **The model cannot manage autonomy.** `autonomous_enable`,
+  `autonomous_add_goal` and `autonomous_complete_goal` are removed from the tool
+  catalog and the model gate; the executor refuses a direct call. Only the
+  read-only `autonomous_list_goals` remains. `global` is canonicalised to the
+  loop's existing `*` wildcard.
+- **Permissions are durable.** `autonomyPermissions.ts` mirrors the permission
+  subset to `app_state` (backed up, replaced on restore) and adopts current
+  localStorage values on first run. A corrupt record fails closed.
+- **Ask the module, not the string.** Any future background path must take a
+  `CancellationToken` and pass it into the executor; a tool that writes must be
+  classified by `writePredicate.ts`.
+
+Guards: `autonomySafety.test.ts`, `autonomyFailClosed.test.ts` (updated to the
+new fail-closed defaults), `sandboxEnforcement`, `toolInvariant`,
+`atlasRuntime`, `settingsCoverage`, and native
+`.e2e-tauri/atlas-autonomy-safety.mjs`.

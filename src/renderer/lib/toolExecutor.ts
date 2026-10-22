@@ -32,6 +32,7 @@ import {
   type WriteAuthorityEnvelope,
 } from './atlasRuntime/writeEnvelope';
 import { isWriteOperationName } from './writePredicate';
+import { cancellationRefusal, type CancellationToken } from './autonomousAgent/cancellation';
 import { blockMutationForProjectId, blockMutationForRow, reportLifecycleDiagnostics } from './projectAuthority';
 import { rowsOnLiveProjects } from './projectVisibility';
 import { manageableProjects, lifecycleOf, isManageableProject, isTerminalProjectStatus } from './projectLifecycle';
@@ -3385,6 +3386,14 @@ export interface ExecutionContext {
    */
   humanApproval?: unknown;
   /**
+   * Cooperative cancellation from a background run generation. When present,
+   * cancellation is rechecked at the tool boundary and again immediately before
+   * any handler runs, so stop/pause/disable cannot start one more model or tool
+   * operation. ABSENT means no cancellation contract (interactive chat), which
+   * keeps the bounded chat behaviour unchanged.
+   */
+  cancellation?: CancellationToken;
+  /**
    * The artifact workspace the user is standing in, when there is one
    * (3.69.0). CONTEXT, never authority: it resolves "edit this" when the call
    * names nothing, and it is ignored when the call names something else or
@@ -3925,6 +3934,16 @@ export class ToolExecutor {
     // [ToolExecutor] line for one turn without guessing from timestamps alone.
     console.log(`[ToolExecutor] ${context?.turnId ?? 'no-turn-id'} executing "${toolCall.name}"`);
 
+    // Cancellation is checked BEFORE any gate or handler: once a background run
+    // is cancelled, no NEW read or write may start. An operation already inside
+    // its handler keeps its lease and completes; the token reports
+    // `cancelling-in-flight` until it does.
+    if (context?.cancellation?.isCancelled()) {
+      const refusal = cancellationRefusal('tool call');
+      console.log(`[ToolExecutor] CANCELLED "${toolCall.name}" — the run was stopped before it started`);
+      return refusal;
+    }
+
     // Sandbox mode — the central boundary. Every path into this function
     // gets this check now, not just the two that used to ask. A tool the
     // model decided to call is not authorization; this is.
@@ -4162,6 +4181,14 @@ export class ToolExecutor {
             return await this.requestHumanApproval(toolCall, context);
           }
         }
+      }
+
+      // The LAST cancellation check before a handler can touch durable state.
+      // Everything above is policy; this is the write boundary itself.
+      if (isWriteOperationName(toolCall.name) && context?.cancellation?.isCancelled()) {
+        const refusal = cancellationRefusal('write');
+        console.log(`[ToolExecutor] CANCELLED write "${toolCall.name}" before the handler ran`);
+        return refusal;
       }
 
       let result: any;
@@ -13056,16 +13083,23 @@ Analyze the current project state and suggest concrete, actionable tasks to move
           }
 
           // ── Autonomous Agent Tools ──────────────────────────────────────
-          if (toolCall.name === 'autonomous_add_goal') {
-            try {
-              const { autonomousAgent } = await import('./autonomousAgent/AutonomousAgent');
-              const description = toolCall.args.description as string;
-              const projectId = (toolCall.args.projectId as string) || 'global';
-              const goal = autonomousAgent.addGoal(projectId, description);
-              return { content: `Goal added: "${description}" (ID: ${goal.id}). The autonomous agent will work on this.` };
-            } catch (err: any) {
-              return { content: `Failed to add goal: ${err.message || err}` };
-            }
+          //
+          // READ ONLY. The three management tools are refused even if a caller
+          // reaches this handler directly: turning proactive monitoring on,
+          // adding a goal or completing one is a HUMAN action owned by the
+          // Dashboard/Settings, never by the model. Refusing here means a stale
+          // prompt, a Telegram action block or any future second surface cannot
+          // quietly regain the authority.
+          if (
+            toolCall.name === 'autonomous_add_goal' ||
+            toolCall.name === 'autonomous_complete_goal' ||
+            toolCall.name === 'autonomous_enable'
+          ) {
+            return {
+              content:
+                'Autonomous-agent management is human-only. Change proactive monitoring or goals in the Dashboard or Settings. Nothing was changed.',
+              metadata: { notApplied: true },
+            };
           }
 
           if (toolCall.name === 'autonomous_list_goals') {
@@ -13074,38 +13108,12 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               const goals = autonomousAgent.getGoals();
               const activeGoals = goals.filter((g: any) => g.status === 'active');
               if (activeGoals.length === 0) {
-                return { content: 'No active goals. Use `autonomous_add_goal` to add one.' };
+                return { content: 'No active goals. Goals are managed by the user in the Dashboard.' };
               }
               const list = activeGoals.map((g: any) => `- [${g.id}] ${g.description} (project: ${g.projectId})`).join('\n');
               return { content: `Active goals:\n${list}` };
             } catch (err: any) {
               return { content: `Failed to list goals: ${err.message || err}` };
-            }
-          }
-
-          if (toolCall.name === 'autonomous_complete_goal') {
-            try {
-              const { autonomousAgent } = await import('./autonomousAgent/AutonomousAgent');
-              const goalId = toolCall.args.goalId as string;
-              autonomousAgent.completeGoal(goalId);
-              return { content: `Goal ${goalId} marked as completed.` };
-            } catch (err: any) {
-              return { content: `Failed to complete goal: ${err.message || err}` };
-            }
-          }
-
-          if (toolCall.name === 'autonomous_enable') {
-            const enableValue = toolCall.args.enabled as boolean;
-            try {
-              const { useAutonomousAgentStore } = await import('../store/useAutonomousAgentStore');
-              useAutonomousAgentStore.getState().setEnabled(enableValue);
-              return {
-                content: enableValue
-                  ? 'Autonomous agent enabled. It will observe your projects and work towards its goals.'
-                  : 'Autonomous agent disabled. It will no longer take any autonomous actions.',
-              };
-            } catch (err: any) {
-              return { content: `Failed to ${enableValue ? 'enable' : 'disable'} autonomous agent: ${err.message || err}` };
             }
           }
 

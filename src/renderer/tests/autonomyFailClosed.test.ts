@@ -2,12 +2,12 @@
  * A11 (v3.79.21) — autonomy fails CLOSED on an unreadable settings store, AND
  * an explicit persisted `false` survives the one-time migration.
  *
- * The v3.38.0 product decision is that the autonomous loop and both Outlook
- * watchers default ON, so a FRESH install (no persisted key) must keep them on.
- * But an unreadable/corrupt persisted value must NOT be indistinguishable from
- * "the user turned it on": zustand's persist middleware leaves the store at its
- * defaults (all true) and swallows the parse error, which used to silently start
- * autonomous work with real side effects. The store now records the failure.
+ * As of v3.79.33 the autonomous loop and both Outlook watchers default OFF: a
+ * fresh install (no persisted key) must do no background AI work until the user
+ * turns it on. An unreadable/corrupt persisted value must be indistinguishable
+ * from "not permitted", and zustand's persist middleware swallowing the parse
+ * error used to leave a permissive default in place. The store records the
+ * failure AND the merge sanitises every permission field fail-closed.
  *
  * Separately, the original v27 migration rewrote a stored `false` to `true` for
  * these three toggles. That is a DEFAULT overriding USER INTENT and is not
@@ -32,13 +32,13 @@ describe('the settings store reports an unreadable persisted value', () => {
     expect(mod.hasAiSettingsHydrationFailed()).toBe(true);
   });
 
-  it('a fresh install (no stored key) uses the intended defaults and does NOT fail closed', async () => {
+  it('a fresh install (no stored key) starts with background autonomy OFF', async () => {
     const mod = await import('../store/useAiSettingsStore');
     expect(mod.hasAiSettingsHydrationFailed()).toBe(false);
-    // Intended product defaults (v3.38.0) are unchanged.
-    expect(mod.AI_SETTINGS_DEFAULTS.autonomousAgentEnabled).toBe(true);
-    expect(mod.AI_SETTINGS_DEFAULTS.inboxWatchEnabled).toBe(true);
-    expect(mod.AI_SETTINGS_DEFAULTS.calendarWatchEnabled).toBe(true);
+    expect(mod.AI_SETTINGS_DEFAULTS.autonomousAgentEnabled).toBe(false);
+    expect(mod.AI_SETTINGS_DEFAULTS.inboxWatchEnabled).toBe(false);
+    expect(mod.AI_SETTINGS_DEFAULTS.calendarWatchEnabled).toBe(false);
+    expect(mod.useAiSettingsStore.getState().aiTrustLevel).toBe('supervised');
   });
 
   it('a valid persisted value is honoured (an explicit off stays off)', async () => {
@@ -117,13 +117,35 @@ describe('v27 migration preserves an explicit persisted false', () => {
     expect(st.calendarWatchEnabled).toBe(true);
   });
 
-  it('a pre-v27 install MISSING the keys is initialised to the intended default', async () => {
+  it('a pre-v27 install MISSING the keys initialises them fail-closed (OFF)', async () => {
     localStorage.setItem(KEY, JSON.stringify({ state: { aiProvider: 'hybrid' }, version: 26 }));
     const mod = await import('../store/useAiSettingsStore');
     const st = mod.useAiSettingsStore.getState();
-    expect(st.autonomousAgentEnabled).toBe(true);
-    expect(st.inboxWatchEnabled).toBe(true);
-    expect(st.calendarWatchEnabled).toBe(true);
+    expect(st.autonomousAgentEnabled).toBe(false);
+    expect(st.inboxWatchEnabled).toBe(false);
+    expect(st.calendarWatchEnabled).toBe(false);
+    expect(st.aiTrustLevel).toBe('supervised');
+  });
+
+  it('a corrupt/corruptly-typed permission value can never grant autonomy', async () => {
+    localStorage.setItem(
+      KEY,
+      JSON.stringify({
+        state: {
+          autonomousAgentEnabled: 'true',
+          inboxWatchEnabled: 1,
+          calendarWatchEnabled: {},
+          aiTrustLevel: 'omnipotent',
+        },
+        version: 34,
+      })
+    );
+    const mod = await import('../store/useAiSettingsStore');
+    const st = mod.useAiSettingsStore.getState();
+    expect(st.autonomousAgentEnabled).toBe(false);
+    expect(st.inboxWatchEnabled).toBe(false);
+    expect(st.calendarWatchEnabled).toBe(false);
+    expect(st.aiTrustLevel).toBe('supervised');
   });
 
   it('a corrupt store fails closed rather than starting autonomy', async () => {
@@ -147,6 +169,8 @@ describe('v27 migration preserves an explicit persisted false', () => {
     expect(src).not.toContain('Migrated to v27: autonomousAgentEnabled');
     expect(src).not.toContain('Migrated to v27: inboxWatchEnabled');
     expect(src).not.toContain('Migrated to v27: calendarWatchEnabled');
-    expect(src).toMatch(/autonomousAgentEnabled:\s*true/); // the default itself is unchanged
+    // The fail-closed default, and the validator that enforces it on every load.
+    expect(src).toMatch(/autonomousAgentEnabled:\s*false/);
+    expect(src).toContain('sanitizeAutonomySettings');
   });
 });

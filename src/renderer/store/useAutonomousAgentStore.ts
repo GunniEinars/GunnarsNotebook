@@ -24,6 +24,7 @@ import { STORAGE_KEYS } from '../lib/autonomousAgent/types';
 import { useAiSettingsStore } from './useAiSettingsStore';
 import { tauriAdapter } from '../lib/tauriAdapter';
 import { autonomousAgent } from '../lib/autonomousAgent/AutonomousAgent';
+import type { CancellationStatus } from '../lib/autonomousAgent/cancellation';
 
 function getAgent() {
   return autonomousAgent;
@@ -49,6 +50,12 @@ interface AutonomousAgentState {
   sessionOverride: string | null;
   /** Dynamic loop interval in ms — updated after each cycle based on urgency */
   currentIntervalMs: number;
+  /**
+   * The live cancellation contract: active | cancelling-in-flight | cancelled.
+   * The Dashboard renders it, and the native acceptance harness reads it, so
+   * "stopped" is never confused with "still finishing one operation".
+   */
+  cancellationState: CancellationStatus;
 
   // Actions
   addGoal: (projectId: string, description: string) => void;
@@ -71,6 +78,7 @@ interface AutonomousAgentState {
   /** Last urgency score computed by the observation layer */
   lastUrgencyScore: number;
   setLastUrgencyScore: (score: number) => void;
+  setCancellationState: (status: CancellationStatus) => void;
 }
 
 export const useAutonomousAgentStore = create<AutonomousAgentState>((set, get) => ({
@@ -86,6 +94,13 @@ export const useAutonomousAgentStore = create<AutonomousAgentState>((set, get) =
   sessionOverride: null,
   currentIntervalMs: 60_000,
   lastUrgencyScore: 0,
+  cancellationState: {
+    phase: 'cancelled',
+    reason: 'not-running',
+    requestedAt: null,
+    cancelledAt: null,
+    inFlight: 0,
+  },
 
   // Actions
   addGoal: (projectId, description) => {
@@ -200,7 +215,22 @@ export const useAutonomousAgentStore = create<AutonomousAgentState>((set, get) =
 
   setCurrentInterval: (ms) => set({ currentIntervalMs: ms }),
   setLastUrgencyScore: (score) => set({ lastUrgencyScore: score }),
+  setCancellationState: (status) => set({ cancellationState: status }),
 }));
+
+// ── One authoritative proactive switch ───────────────────────────────────────
+//
+// `useAiSettingsStore.autonomousAgentEnabled` is the canonical setting. The
+// Dashboard's derived `isEnabled` must follow it even when the change came from
+// Settings (the old store only synced its own toggle OUTWARD, so the Dashboard
+// could show ON while the runtime was stopped). This subscription is also the
+// runtime reaction: Settings OFF stops the agent immediately, Settings ON uses
+// the same `decideAutonomyStart()` gate as every other start request.
+useAiSettingsStore.subscribe((state, prev) => {
+  if (state.autonomousAgentEnabled === prev.autonomousAgentEnabled) return;
+  useAutonomousAgentStore.setState({ isEnabled: state.autonomousAgentEnabled });
+  autonomousAgent.setEnabled(state.autonomousAgentEnabled);
+});
 
 // ── Fix C: Bootstrap approvals from SQLite on authorized init ─────────────────
 //

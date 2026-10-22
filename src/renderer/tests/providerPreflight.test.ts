@@ -617,8 +617,10 @@ describe('release harness source contract (3.79.6 preflight fix)', () => {
     // Quiet mode is a harness-time transform of the persisted store, never a
     // change to the application's own defaults.
     const store = fs.readFileSync(join(process.cwd(), 'src', 'renderer', 'store', 'useAiSettingsStore.ts'), 'utf8');
-    expect(store).toMatch(/inboxWatchEnabled:\s*true/);
-    expect(store).toMatch(/calendarWatchEnabled:\s*true/);
-    expect(store).toMatch(/autonomousAgentEnabled:\s*true/);
+    // v3.79.33 — the application's own permission defaults are OFF; quiet mode
+    // must still be a harness-time transform, not the reason they are off.
+    expect(store).toMatch(/inboxWatchEnabled:\s*false/);
+    expect(store).toMatch(/calendarWatchEnabled:\s*false/);
+    expect(store).toMatch(/autonomousAgentEnabled:\s*false/);
   });
 });
