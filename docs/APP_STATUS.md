@@ -13,9 +13,23 @@
 > It was installed through the accepted controlled current-user NSIS installation
 > and launched once through the existing Start Menu shortcut at 21:45 local.
 > Schema is unchanged (v42; no migration), every production record count is
-> unchanged, proactive monitoring stayed OFF, and no workflow was started. Live
-> multi-worker provider performance remains unverified. Evidence:
-> [`release-archive/v3.79.34/ACCEPTANCE.md`](../release-archive/v3.79.34/ACCEPTANCE.md).
+> unchanged, proactive monitoring stayed OFF, and no workflow was started at launch. **Live
+> DeepSeek Direct three-worker acceptance PASS on 2026-10-23** — one isolated read-only workflow,
+> 3/3 workers on `deepseek-flash`, peak 3 concurrent, 2.496× fair end-to-end, estimated
+> $0.01661, 15/15 ground truth, no production writes; one bounded retry is recorded as a
+> reliability limitation. Evidence:
+> [`release-archive/v3.79.34/ACCEPTANCE.md`](../release-archive/v3.79.34/ACCEPTANCE.md) and
+> [`ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md`](ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md).
+>
+> **CANDIDATE BUILT AND VERIFIED, NOT INSTALLED: v3.79.35 — JARVIS worker structured-output
+> reliability.** The worker now decides its reasoning task (extraction vs analysis) instead of
+> asking for the structured-work band on a pure extraction turn; the visible JSON allowance is
+> 2,400 tokens with the reasoning reserve on top; a truncated reply is classified and one bounded
+> retry escalates the visible budget with a compact instruction. A live DeepSeek Direct run on the
+> candidate binary preserved **15/15** ground truth with **0 retries, 0 truncated attempts**, 4
+> requests and estimated **$0.008300** (v3.79.34: 5 requests, $0.01661, one truncation) — separate
+> runs, not simultaneous. Native smoke and JARVIS phase-b A–N passed on the built binary. The
+> installed v3.79.34 and all live data are untouched; v3.79.35 is not installed or pushed.
 >
 > **PREVIOUS INSTALLED STATUS: v3.79.33 corrective — installed and first-launched
 > (2026-10-22, 17:32 local), superseded by v3.79.34.** The first v3.79.33 candidate
@@ -961,11 +975,13 @@ monitoring stayed OFF, Playbooks stayed quarantined, and no workflow was started
 unchanged, every production record count unchanged, DeepSeek Direct configured,
 proactive monitoring OFF, Playbooks quarantined, and no JARVIS run started.
 **Not performed / not verified:** Git push, release publication outside the local
-archive, live-database migration (none was needed), live multi-worker provider
-performance or cost, and long-running real-provider behaviour. No provider
-benchmark was run at first launch. Local commits `ebf0c2d`, `9d42768`, `796d44e`,
-`192adce`, `940b1f7`, `ce8450d` exist; none was pushed. See
-docs/ATLAS_JARVIS_PHASE_B.md section 11, the release report, and
+archive, live-database migration (none was needed), an actual provider invoice amount (tokens and
+an estimated cost were measured live on 2026-10-23), a sequential control run, unattended JARVIS
+document creation, and long-running real-provider behaviour. No provider benchmark was run at
+first launch; the post-install 2026-10-23 acceptance is the live-provider evidence. Local commits
+`ebf0c2d`, `9d42768`, `796d44e`, `192adce`, `940b1f7`, `ce8450d` exist; none was pushed. See
+docs/ATLAS_JARVIS_PHASE_B.md section 11, the release report,
+[`ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md`](ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md), and
 [`release-archive/v3.79.34/ACCEPTANCE.md`](../release-archive/v3.79.34/ACCEPTANCE.md).
 
 **Phase C / remaining roadmap (not implemented):** a proactive trigger that

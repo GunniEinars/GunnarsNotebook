@@ -5,8 +5,11 @@ corrective build that closed the approval-state gap found by the first native ac
 **Status:** committed locally (`796d44e`, with the preflight documentation baseline at
 `192adce` and docs-only `940b1f7` / `ce8450d`); installed through the accepted controlled
 current-user NSIS installation and launched once through the existing Start Menu shortcut.
-**Not pushed**; release publication is the local `release-archive/v3.79.34/`. Live multi-worker
-provider performance remains unverified, and Phase C is unimplemented.
+**Not pushed**; release publication is the local `release-archive/v3.79.34/`. **Live DeepSeek
+Direct three-worker acceptance PASS (2026-10-23)** — one read-only workflow, 3/3 workers on
+`deepseek-flash`, peak 3 concurrent requests, estimated $0.01661, no production writes. One bounded
+worker retry was observed and is recorded as a reliability limitation. Phase C is unimplemented.
+Evidence: [ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md](ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md).
 **Predecessor:** [ATLAS_JARVIS_FOUNDATION.md](ATLAS_JARVIS_FOUNDATION.md) (Phase A, v3.79.33).
 
 > This document describes what the code DOES. Planned capabilities are marked as
@@ -141,6 +144,47 @@ Workers cannot:
 
 The native harness asserts that no worker prompt contained the other project's
 task title (scenario E).
+
+### Task-aware reasoning and the structured-output budget (v3.79.35)
+
+A read-only worker's failure mode is not only a wrong answer — it is a JSON object
+that never closes. On a route where reasoning and visible output share one
+completion allowance, reasoning can consume the JSON's room. The worker now decides
+its reasoning task from what the step IS, using the existing reasoning policy
+(`atlasReasoning/`); it never names a model or a provider field.
+
+- **`JarvisWorkerMode`** is `extraction` or `analysis`, app-decided by the planner
+  (`plan.ts`) and persisted on the step.
+  - **`extraction`** — one supplied document, pull the facts out. Signals:
+    `{ taskProfile: 'tool_use', readOnly: true }` → task class `read` → the route's
+    safe floor. On DeepSeek Direct that is `none`, and the transport sends
+    `thinking: { type: 'disabled' }`.
+  - **`analysis`** — several register rows, status/dates/relationships. Signals:
+    `{ taskProfile: 'tool_use' }` → task class `tool_workflow` → the structured-work
+    band (`low` on DeepSeek Direct), exactly what these workers carried before the
+    split.
+  - **Parent synthesis is unchanged.** It keeps its own `tool_use` profile and its
+    separate, larger output budget; it is never reclassified as extraction.
+- **Visible budget, not total.** `maxWorkerTokens` is the JSON's own allowance
+  (2,400). The reasoning reserve is added ON TOP at the provider boundary
+  (`atlasReasoning/budget.ts`), so a reasoning route's visible room is the same
+  number. `WORKER_VISIBLE_TOKEN_FLOOR`/`CEILING` bound one attempt.
+- **Truncation is classified, not guessed.** A reply is cut off when the provider
+  says `finish_reason: "length"` OR the JSON scanner finds an opening brace that
+  never closes. A closed-but-malformed object is a different failure and does not
+  grow the budget.
+- **One bounded retry only, and it is not "more tokens therefore fixed".** On a
+  cut-off reply the single retry gets a larger visible allowance (up to 4,096) AND
+  a compact-output instruction. At the ceiling the step fails with the named
+  limit; it does not loop and does not accept a partial object.
+- **The cause is recorded on the run.** Each analysis step stores
+  `reasoningMode` (the effort the provider actually carried, or `null` when the
+  route has no control), `reasoningTokens`, `parseFailures`, `truncatedAttempts` and `retries`; the run
+  usage aggregates `reasoningTokens`. A future truncation is attributable without
+  replaying the workflow.
+
+Evidence validation is untouched: a retry can only produce findings the parent still
+verifies against the exact supplied source set.
 
 ---
 
@@ -387,6 +431,39 @@ scenario uses a fresh, unpublished document so an approve/reject decision is una
 (`docs/ATLAS_JARVIS_PHASE_B_RELEASE.md`) after the acceptance run. No number in
 this document is inferred.
 
+### Live provider (installed v3.79.34, isolated DB, DeepSeek Direct)
+
+`.e2e-tauri/atlas-jarvis-live-deepseek.mjs` ran ONE read-only workflow with three
+independent meeting-minute documents, live workers and a live parent synthesis. The
+synthetic ground truth and the full evidence are in
+[ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md](ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md).
+
+- **Provider route:** 3/3 intended workers used `https://api.deepseek.com/chat/completions`
+  (HTTP 200, `deepseek-flash`); run steps and the AI ledger agree; the deterministic
+  chat trigger's fake endpoint recorded 0 worker/synthesis requests; 0 OpenRouter,
+  Gemini or unknown-host requests.
+- **Concurrency:** peak **3** concurrent worker requests. The three primary calls
+  total **36.596 s** of app-measured work in a **14.660 s** wall span
+  (**2.496×**, fair end-to-end); header-only ratio 3.000. One a3 retry ran
+  sequentially and is not counted as a fourth worker.
+- **Budget:** **5** DeepSeek completion requests; **9,698** input / **11,423**
+  completion tokens (4,138 reasoning); estimated **$0.01661** (actual invoice not
+  available; the app's estimate is conservative by ~$0.00038 because the retry's
+  1,280 cache-hit tokens were priced as a miss).
+- **Quality:** 25 validated findings, 29 references verified / 0 rejected,
+  **15/15** expected findings, **2/2** planted contradictions, **4/4** follow-up
+  actions, **6/6** synthesis coverage.
+- **Isolation:** production DB and WAL byte-identical; production WebView2 profile
+  had zero writes at or after the run start; all isolated register counts unchanged;
+  zero action steps; the decoy project never reached a worker.
+- **One retry:** the first a3/M3 reply was truncated mid-JSON after 1,533 reasoning
+  tokens consumed the shared completion budget. The bounded second attempt parsed and
+  was used. See §11.12; the correction is implemented in v3.79.35, which was built and
+  live-measured separately (see below and §12) but is NOT installed.
+
+**Verdict:** infrastructure PASS; model quality PASS; overall PASS. This is the
+builder's live acceptance from stored evidence, not an independent certification.
+
 ---
 
 ## 11. Known limitations
@@ -420,6 +497,29 @@ this document is inferred.
     `app_state` is backed up and restored, and the live database is not migrated.
 11. **Native timeout recovery is unit-tested, not exercised as a 90-second
     native wait.** The harness exercises provider failure and process restart.
+12. **The worker completion budget is shared with reasoning tokens on a reasoning
+    route.** In the live acceptance, one a3 attempt spent 1,533 of 2,624 completion
+    tokens on reasoning and was cut off mid-JSON; the engine's bounded retry parsed
+    and completed the step. This is a reliability limitation, not a workflow
+    failure. **Corrected and verified in v3.79.35 (built + live-tested; NOT
+    installed):** pure extraction asks for thinking disabled where the route supports
+    it, the visible JSON allowance is 2,400 (reasoning reserve on top), and a
+    truncation retry is bounded and explicitly classified. On the v3.79.35 candidate
+    the same three-document workflow produced **0 truncated attempts, 0 retries, 0
+    parse failures** and every inish_reason: stop, with 15/15 ground truth
+    preserved. The installed v3.79.34 build is unchanged.
+13. **Live measurement limits.** The DeepSeek Direct API returned tokens and the
+    model id, not an invoice amount, so the cost is an estimate. The harness proves
+    client-side concurrent requests, not provider-side queueing, and it did not run
+    a sequential control; the 2.496× (v3.79.34) and 2.70× (v3.79.35) figures are
+    arithmetic comparisons of measured durations. Exactly one live workflow was run
+    per build.
+14. **The reasoning policy is a floor, not a guarantee.** A route that exposes no
+    effort control (Gemini Direct, a custom endpoint) ignores the worker's signals;
+    the worker records `reasoningMode: null` and runs exactly as before. A route
+    that *claims* a control but rejects the documented field still fails with the
+    provider's own error after the bounded retry — the app does not invent a second
+    request shape to guess around it.
 
 ---
 
@@ -435,7 +535,35 @@ this document is inferred.
   an approved action is verified on the project record before the step completes;
   rejection, cancellation, restart and duplicate callbacks are truthful and
   idempotent.
+- **2026-10-23 — live DeepSeek Direct three-worker acceptance PASS** on the
+  installed v3.79.34 build: 3/3 workers on `deepseek-flash`, peak 3 concurrent,
+  2.496× fair end-to-end, $0.01661 estimated, 15/15 ground truth, 2/2
+  contradictions, 6/6 synthesis coverage, no production writes. One bounded
+  retry and the §11.12 reliability limitation are recorded. Phase C is now
+  unblocked for its planned paused-proposal scope.
+- **3.79.35 (built + verified; NOT installed)** — worker structured-output
+  reliability: task-aware worker reasoning (extraction thinking-off where
+  supported, analysis and synthesis unchanged), a 2,400-token visible JSON
+  budget with the reasoning reserve on top, truncation classification by
+  `finish_reason`/unclosed JSON, one bounded escalation retry with a compact
+  instruction, and per-step recording of `reasoningMode` / `reasoningTokens` /
+  `parseFailures` / `truncatedAttempts` / `retries`.
+  - Native: release build 3.79.35 (`gunnars-notebook.exe` 27,443,905 bytes, SHA-256
+    `06F8D4E144C8FDBE44950C9657DA0BEFCE972497B658F2D6D09EFA1C51FBD4FA`; NSIS
+    9,377,113 bytes, SHA-256
+    `D8421C91D6BEB03992F79373087DCF56583FA9F7DBE29CEAEB84546BCD0B6A02`); smoke and
+    phase-b A–N passed on the built binary.
+  - Live (same synthetic ground truth, real DeepSeek Direct, isolated DB): 3/3 workers
+    with `thinking: {type:'disabled'}` / no `reasoning_effort` / `max_tokens` 2,400;
+    synthesis unchanged (`enabled`, `low`, 3,224); 4 requests, 0 retries, 0 truncated
+    attempts, 0 parse failures, all `finish_reason: stop`; 7,922 input / 4,942 output
+    (576 reasoning, all synthesis); estimated **$0.008300**; 19.8 s workflow wall;
+    2.70× fair end-to-end; 15/15 findings, 2/2 contradictions, 4/4 actions, 6/6
+    coverage; production DB/profile untouched.
+  - Separate runs, not simultaneous: v3.79.34 was 5 requests / $0.01661 / 53.4 s with
+    one truncated extraction attempt. v3.79.35 is NOT installed and NOT pushed.
 - **Phase C (not implemented)** — the remaining roadmap: a proactive trigger that
   calls `proposeJarvisWorkflow` (a paused proposal only), broader action
   composition, and optional run history archival. No Phase C code exists in this
-  build.
+  build. Phase C may proceed; the §11.12 correction is implemented in source, and
+  a live v3.79.35 run should confirm it before unattended document creation.

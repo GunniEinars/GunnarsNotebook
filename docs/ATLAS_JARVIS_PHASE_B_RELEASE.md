@@ -299,5 +299,66 @@ normal launch through the existing Start Menu shortcut at 21:45 local.
 | JARVIS | Present in the installed build; **no run started**, so the panel renders nothing. Native acceptance on the same build: **39/39** |
 | Background AI | Three $0 provider health probes only; no new `agent_action_log`, `atlas_activity`, `communications` or proposal rows |
 
-**Not verified:** live multi-worker provider performance and cost. Phase C remains unimplemented.
-Full evidence: [`release-archive/v3.79.34/ACCEPTANCE.md`](../release-archive/v3.79.34/ACCEPTANCE.md).
+**Launch-time not verified:** this release task did not run a live multi-worker workflow; the
+first-launch record above is unchanged. **Post-install live acceptance (2026-10-23): PASS** — one
+isolated, read-only three-worker workflow on this installed build, live DeepSeek Direct: 3/3
+workers on `deepseek-flash`, peak 3 concurrent, 2.496× fair end-to-end, 5 completion requests,
+estimated **$0.01661**, 15/15 expected findings, 2/2 contradictions, 6/6 synthesis coverage, no
+production writes. One bounded a3 retry (reasoning consumed the shared completion budget) is
+recorded as a reliability limitation with a focused correction that was not applied in v3.79.34;
+it is implemented and verified in v3.79.35 (built + live-tested; NOT installed — §12). Phase C
+remains unimplemented; it is unblocked for its planned paused-proposal scope.
+Full evidence: [`release-archive/v3.79.34/ACCEPTANCE.md`](../release-archive/v3.79.34/ACCEPTANCE.md),
+[`ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md`](ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md).
+
+---
+
+## 12. Patch release v3.79.35 (built + verified; NOT installed)
+
+The v3.79.34 live evidence above is historical and unchanged. The worker reliability correction it
+recorded is now implemented in source as **v3.79.35**:
+
+- `JarvisWorkerMode` (`extraction` | `analysis`) is app-decided by the planner; pure extraction
+  resolves to thinking disabled where the route supports it (DeepSeek Direct), while analysis and
+  parent synthesis keep their existing reasoning profile.
+- The worker's visible JSON allowance is **2,400** tokens (the reasoning reserve is added on top at
+  the provider boundary); a truncated reply is classified by `finish_reason: "length"` or an
+  unclosed JSON object, and the single bounded retry escalates to at most **4,096** visible tokens
+  with a compact-output instruction. At the ceiling the failure is named, never looped.
+- Each analysis step records `workerMode`, `reasoningMode`, `reasoningTokens`, `parseFailures`,
+  `truncatedAttempts` and `retries`; run usage aggregates reasoning tokens.
+
+**Native build and native acceptance (verified).** Windows GNU release build 3.79.35:
+`gunnars-notebook.exe` **27,443,905 bytes**, SHA-256
+`06F8D4E144C8FDBE44950C9657DA0BEFCE972497B658F2D6D09EFA1C51FBD4FA`; NSIS installer
+`Gunnars Notebook_3.79.35_x64-setup.exe` **9,377,113 bytes**, SHA-256
+`D8421C91D6BEB03992F79373087DCF56583FA9F7DBE29CEAEB84546BCD0B6A02`. `smoke.mjs` passed on the
+built binary; `.e2e-tauri/atlas-jarvis-phase-b.mjs` passed every scenario A–N (approvals, worker
+isolation, pause/resume/cancel, restart recovery, frozen project, duplicate-callback safety and
+worker failure unchanged).
+
+**Live DeepSeek Direct acceptance (2026-10-23, candidate binary).** ONE bounded three-worker
+workflow on the same synthetic ground truth as the v3.79.34 run. Request bodies proved
+`thinking: {type:'disabled'}`, no `reasoning_effort`, `max_tokens` 2,400 on all 3 workers;
+parent synthesis unchanged (`thinking: enabled`, `reasoning_effort: low`, `max_tokens` 3,224).
+Result: **4 completion requests, 0 retries, 0 truncated attempts, 0 parse failures**, every
+`finish_reason: stop`; 7,922 input / 4,942 output tokens (576 reasoning, all synthesis);
+estimated **$0.008300**; total workflow wall **19.8 s**; peak concurrency 3 with a fair
+end-to-end ratio of **2.70**. Quality on the unchanged ground truth: **15/15** findings cited,
+**2/2** contradictions, **4/4** follow-up actions, **6/6** synthesis coverage; 24 validated
+findings and 24 references verified / 0 rejected. Production database and WAL byte-identical,
+production WebView2 profile untouched, isolated register counts unchanged, zero action steps,
+decoy project never reached a worker.
+
+**Comparison (separate runs, not a controlled simultaneous experiment).** v3.79.34: 5 requests,
+9,698 / 11,423 tokens, $0.01661, 53.4 s workflow wall (9.5 s workers + 12.4 s retry, 23.2 s
+synthesis), one truncated extraction attempt. v3.79.35: 4 requests, $0.008300, 19.8 s workflow
+wall, 5.3 s workers, 11.2 s synthesis, no truncation, same 15/15 quality. No ground truth or
+source-evidence validation was relaxed.
+
+**Status:** version fields are 3.79.35 and the candidate is built and verified; **not installed,
+not pushed.** The installed v3.79.34 and its evidence are untouched. Unit evidence:
+`src/renderer/tests/jarvisWorkerReliability.test.ts` (16 cases) and `jarvisPhaseB.test.ts`
+(25 cases). Live evidence:
+[`ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md`](ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md) and
+`.e2e-tauri/atlas-jarvis-live-deepseek-report.json`.

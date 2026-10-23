@@ -77,3 +77,24 @@ No production project/document/register write. No provider, autonomy or permissi
 setting changed. No benchmark and no expensive provider test. No DPAPI,
 `.encryption_salt` or credential operation. No process termination, rebuild or
 reinstall. All rollback backups and release archives preserved.
+
+## 4. Post-install live acceptance (2026-10-23)
+
+The §2 "not verified here" statement describes the first-launch task only. A separate, bounded,
+read-only live acceptance was run later on this same installed build:
+
+- **ONE** JARVIS workflow, three read-only analysis workers, synthetic project and isolated DB.
+- **Infrastructure PASS / model-quality PASS.** 3/3 intended workers on
+  `https://api.deepseek.com/chat/completions` (`deepseek-flash`); peak 3 concurrent; fair
+  end-to-end 2.496×; 5 completion requests; 9,698 input / 11,423 completion tokens (4,138
+  reasoning); estimated **$0.01661**; 15/15 expected findings, 2/2 contradictions, 6/6 synthesis
+  coverage; no production DB, WAL or WebView2-profile writes; zero action steps.
+- One a3/M3 attempt was cut off mid-JSON after 1,533 of 2,624 completion tokens went to reasoning;
+  the engine's bounded retry parsed and completed the step. This is recorded as a reliability
+  limitation with a focused proposed correction (not applied). No application code, build,
+  installer or release was changed.
+- Evidence: [`docs/ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md`](../../docs/ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md).
+  The exact stored report from this run is preserved beside this file as
+  [`atlas-jarvis-live-deepseek-report-baseline.json`](atlas-jarvis-live-deepseek-report-baseline.json);
+  `.e2e-tauri/atlas-jarvis-live-deepseek-report.json` is overwritten by each subsequent candidate run
+  and now holds the v3.79.35 candidate evidence.

@@ -5265,6 +5265,35 @@ where sandbox mode, write envelope, lifecycle and human approval apply. It is
 listed in `CROSS_CUTTING` in `atlasRuntime.test.ts` and in `KNOWN_READS` in
 `sandboxEnforcement.test.ts` with that reason.
 
+### Live DeepSeek Direct three-worker acceptance (2026-10-23)
+
+ONE read-only workflow on the installed v3.79.34 build, isolated database, three synthetic
+meeting-minute documents. **Infrastructure PASS; model quality PASS; overall PASS.** Evidence:
+[`ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md`](docs/ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md).
+
+- **Route:** 3/3 intended workers on `https://api.deepseek.com/chat/completions` (HTTP 200,
+  `deepseek-flash`); run steps and the AI ledger agree; the deterministic chat trigger's fake
+  endpoint recorded 0 worker/synthesis requests; 0 OpenRouter/Gemini/unknown-host traffic.
+- **Concurrency:** peak **3** worker requests. Fair end-to-end **2.496×** (36.596 s of
+  app-measured worker work in a 14.660 s primary wall span); header-only ratio 3.000. One a3
+  retry ran sequentially and is not counted as a fourth worker.
+- **Budget:** 5 DeepSeek completion requests; 9,698 input / 11,423 completion tokens
+  (4,138 reasoning); estimated **$0.01661** (no invoice available; conservative).
+- **Quality:** 25 validated findings; 29 references verified / 0 rejected; **15/15** expected
+  findings, **2/2** contradictions, **4/4** follow-up actions, **6/6** synthesis coverage.
+- **Isolation:** production DB + WAL byte-identical; production WebView2 profile untouched;
+  every isolated register count unchanged; zero action steps; decoy project never reached a
+  worker.
+- **Reliability limitation:** the first a3/M3 attempt spent 1,533 of 2,624 completion tokens on
+  reasoning and was cut off mid-JSON; the bounded second attempt parsed and was used. **Corrected
+  and verified in v3.79.35** (built, native-tested and live-tested; NOT installed): pure extraction
+  asks for thinking disabled where supported, the visible JSON allowance is 2,400 with the
+  reasoning reserve on top, and truncation is classified and bounded — see the v3.79.35 section
+  below. The installed build is unchanged.
+- **Phase C:** unblocked for the planned paused-proposal trigger; no Phase C code exists in
+  v3.79.34. The worker correction is verified in v3.79.35 with a live DeepSeek Direct run (zero
+  truncated attempts, zero retries, 15/15 quality); v3.79.35 remains uninstalled.
+
 ### Known limitations
 
 - No watcher calls `proposeJarvisWorkflow()` yet; proactive→JARVIS is an
@@ -5291,3 +5320,88 @@ restart, frozen project, recovery, tamper rejection), `atlasRuntime.test.ts`
 `atlasCapability.test.ts`, `toolInvariant.test.ts`, `sourceEncoding.test.ts`, plus
 native `.e2e-tauri/atlas-jarvis-phase-b.mjs` (scenarios A–N, including the full
 approval lifecycle and duplicate-callback safety).
+
+---
+
+## v3.79.35 — JARVIS worker structured-output reliability (built + verified; NOT installed)
+
+The v3.79.34 live DeepSeek acceptance exposed ONE reliability defect: a pure-extraction worker
+(a3/M3) spent 1,533 of its 2,624 completion tokens on reasoning, was cut off mid-JSON, and only
+the bounded retry parsed. The cause was two-fold: the worker asked for the STRUCTURED-WORK
+reasoning band on a task that only copies facts out of one source, and truncation was
+indistinguishable from any other parse failure.
+
+**Task-aware worker reasoning** (`jarvis/types.ts`, `jarvis/worker.ts`, `jarvis/plan.ts`):
+`JarvisWorkerMode = 'extraction' | 'analysis'`, app-decided by the planner. Extraction declares
+`{ taskProfile: 'tool_use', readOnly: true }` → task class `read` → the route's safe floor; on
+DeepSeek Direct that is `none`, and the transport sends `thinking: { type: 'disabled' }`.
+Analysis keeps `{ taskProfile: 'tool_use' }` → `tool_workflow` → the `low` band it had. Parent
+synthesis is untouched and keeps its own profile. A route with no effort control records
+`reasoningMode: null` and runs exactly as before.
+
+**Visible JSON budget** (`jarvis/types.ts`, `jarvis/worker.ts`): `maxWorkerTokens` is the visible
+allowance (1,600 → 2,400); the reasoning reserve is added on top at the provider boundary, so a
+reasoning route's visible room is the same number. `WORKER_VISIBLE_TOKEN_FLOOR/CEILING`
+(2,400/4,096) bound one attempt. A reply is classified as truncated when the provider reports
+`finish_reason: "length"` OR the JSON scanner finds an unclosed object; a closed-but-malformed
+object is a different failure and does not grow the budget. The single bounded retry gets a larger
+visible allowance AND a compact-output instruction. At the ceiling the step fails with the named
+limit — a bigger total is never assumed to fix JSON.
+
+**Recording:** each analysis step persists `workerMode`, `reasoningMode`, `reasoningTokens`,
+`parseFailures`, `truncatedAttempts` and `retries`; run usage aggregates `reasoningTokens`; `openAiStyleChat` now
+reports `finishReason` and lifts `completion_tokens_details.reasoning_tokens` to the generic
+`reasoning_tokens`, matching the OpenRouter transport.
+
+**Unchanged:** strict schema validation, verbatim evidence verification, project isolation, the
+two-attempt cap, timeouts, the no-tools worker, parent-only writes, and human approval.
+
+**Guards:** `jarvisWorkerReliability.test.ts` — 16 focused cases: extraction resolves `none` and
+analysis `low` on DeepSeek; synthesis keeps its band; unsupported routes resolve no effort; the
+planner writes the mode; a truncated object grows the budget once and the retry is used; an
+empty reply at the limit is treated as truncation; an exhausted budget is reported with its limit
+and not looped; a malformed (closed) object does not
+grow the budget; provider-failure recovery; an invented source is still rejected on retry; the
+transport reports `finishReason` and reasoning tokens and sends `thinking: disabled` for
+extraction versus `enabled/low` plus the 1,024-token reserve for analysis. `jarvisPhaseB.test.ts`
+passes unchanged.
+
+**Native build and acceptance (verified on the candidate binary).** Windows GNU release build
+from HEAD after this patch: `gunnars-notebook.exe` 27,443,905 bytes, SHA-256
+`06F8D4E144C8FDBE44950C9657DA0BEFCE972497B658F2D6D09EFA1C51FBD4FA`; NSIS
+`Gunnars Notebook_3.79.35_x64-setup.exe` 9,377,113 bytes, SHA-256
+`D8421C91D6BEB03992F79373087DCF56583FA9F7DBE29CEAEB84546BCD0B6A02`. `smoke.mjs` passed on the
+built binary, and `.e2e-tauri/atlas-jarvis-phase-b.mjs` passed every scenario A–N (direct-path,
+parallel workers, concurrency, dependency order, worker scope/isolation, Work Product create and
+revise, pause/restart/reuse/resynthesis, cancel, approve/reject/restart approval, frozen project,
+proactive OFF, operator turn not interrupting, worker failure). Approvals, worker isolation and
+durable-run behaviour are unchanged.
+
+**Live DeepSeek Direct acceptance (v3.79.35 candidate, 2026-10-23).** ONE bounded three-worker
+workflow on the same synthetic three-meeting-minute ground truth, real provider, isolated
+database. Evidence: [docs/ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md](docs/ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md)
+and `.e2e-tauri/atlas-jarvis-live-deepseek-report.json`.
+
+- **Route / reasoning verified from the request body:** 3/3 workers
+  `https://api.deepseek.com/chat/completions`, HTTP 200, `deepseek-flash`,
+  `thinking: {type:'disabled'}`, no `reasoning_effort`, `max_tokens` 2,400; steps recorded
+  `reasoningMode: none`. Parent synthesis unchanged: `thinking: {type:'enabled'}`,
+  `reasoning_effort: low`, `max_tokens` 3,224.
+- **Result:** 4 completion requests, **0 retries**, **0 truncated attempts**, **0 parse
+  failures**, every `finish_reason: stop`. 7,922 input / 4,942 output tokens (576 reasoning, all
+  synthesis); estimated **$0.008300**. Peak concurrency 3; fair end-to-end ratio 2.70.
+- **Quality vs the same ground truth:** **15/15** findings cited, **2/2** contradictions,
+  **4/4** follow-up actions, **6/6** synthesis coverage; 24 validated findings and 24 references
+  verified / 0 rejected (v3.79.34: 25 findings, 29 references). No ground truth or source
+  validation was relaxed.
+- **Baseline comparison (separate runs, not simultaneous):** v3.79.34 had 5 requests, 9,698 /
+  11,423 tokens, $0.01661, 53.4 s workflow wall, 9.5 s workers plus a 12.4 s retry, 23.2 s
+  synthesis, and one truncated extraction attempt. v3.79.35: 4 requests, $0.008300, 19.8 s
+  workflow wall, 5.3 s workers, 11.2 s synthesis, no truncation.
+- **Isolation:** production DB and WAL byte-identical before/after, production WebView2 profile
+  untouched, isolated register counts unchanged, zero action steps, decoy project never reached a
+  worker; the isolated temp root was deleted.
+
+**Still not done:** v3.79.35 was NOT installed and NOT pushed. Installed v3.79.34 and live
+Settings/data are untouched. Unattended document creation remains uncertified without a configured
+fallback provider (the v3.79.31 limitation is unchanged by this patch).
