@@ -748,7 +748,7 @@ manufactured or auto-imported here.**
 
 Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust backend) for project management, AI-assisted workflows, and document intelligence. It targets Verkís hf. engineering project workflows and is optimized for Icelandic-language content.
 
-**AI Mode:** Cloud-primary (Gemini 2.5 Flash Lite via OpenRouter). Local fallback via llama.cpp (qwen3:4b). Atlas autonomous agent runs continuous observe→plan→execute loop.
+**AI Mode:** Cloud-primary (`gemini-3.1-flash-lite` via OpenRouter). Local fallback via llama.cpp (**Qwen3.5-4B Q4_K_M**; app id `qwen3.5:4b`). The Atlas autonomous loop exists but proactive monitoring is **off by default** (v3.79.33 fail-closed); Playbooks are quarantined.
 
 ---
 
@@ -810,9 +810,9 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 | New Project with AI (Kickoff Wizard) | ✅ | **v3.12.00:** "New Project with AI" button on the Projects page. Two-mode dialog: (A) From Documents → redirects to CatchUp/Scaffold (existing path), (B) From Description → collects project name/type/description/deadline/team members/language → Atlas generates phased structure → creates project → opens ScaffoldReviewModal for review + apply (reuses existing review pipeline). `kickoffWizardService.ts` + `NewProjectWithAI.tsx`. `ScaffoldReviewModal` enhanced with optional `sourceLabel` prop. |
 | Atlas Memory spam fix | ✅ | **v3.11.24:** `extractMemory` completely rewritten with 4-layer spam prevention: (1) TOOL GATE — only `create_*` + `send_telegram_message` extract memories; `update_task`, list tools, `whats_next` are all excluded; (2) KEYWORD GATE — reasoning must contain past-tense completion words ("created", "submitted", "escalated" …) not situational words ("urgent", "overdue") which matched every cycle; (3) DEDUP GATE — session-level title fingerprint cache (seeded from SQLite on first extraction) + Jaccard word-overlap check (≥ 0.5 skips) against all memories from last 7 days; (4) DAILY CAP — max 5 new atlas_memory notes per 24 hours across all projects. Root cause: `update_task` on the same overdue task fired every cycle, reasoning always matched old broad keywords, zero dedup → unbounded note spam. |
 | Dashboard redesign | ✅ | **v3.11.23:** KPI stat cards moved above Atlas; Notes card → Open RFIs; RegisterSummaryRow (permanent RFI/CO/Risk/Submittal/Transmittal totals strip); AtlasBriefingCard+AtlasTodayCard merged into one reactive card (fixes yesterday-always-blank bug caused by useMemo+[]); "Needs Attention" projects sorted by health score worst-first with completion %, health label, open task count; TasksByPriority chart has semantic colors (slate/amber/orange/red); ProjectCompletion replaces line chart with horizontal stacked progress bars per project. |
-| Cloud AI (Gemini) | ✅ | `gemini-2.5-flash-lite` default via OpenRouter |
-| Local AI (llama.cpp) | ✅ | qwen3:4b on llama-server :8080. `--threads`=physical cores, `--mlock`, keep_alive=∞. Both streaming + non-streaming text route via BackendRouter. |
-| Vision / OCR | ✅ | qwen3-vl:4b + LightOnOCR via Ollama :11434. Mode-aware in chat + photos: cloud-native vision (Gemini/OpenRouter) in cloud mode, qwen3-vl fallback. |
+| Cloud AI (Gemini) | ✅ | `gemini-3.1-flash-lite` default via OpenRouter (retired 2.x ids are auto-migrated) |
+| Local AI (llama.cpp) | ✅ | **Qwen3.5-4B Q4_K_M** on llama-server :8080; 16,384 context, 8 threads, `--jinja`, `--reasoning off`, one parallel slot, `mmap`. Both streaming + non-streaming text route via BackendRouter. |
+| Vision / OCR | ✅ | **qwen3-vl:4b-instruct** via Ollama :11434 for image understanding **and** scanned-PDF OCR. LightOnOCR is installed but the document OCR path does not call it (`performOCR` sends no image). Mode-aware in chat + photos: cloud-native vision in cloud mode, qwen3-vl local fallback. OCR limits: JPEG/DCTDecode pages only, max 20 images, 1024 px. See [`ATLAS_OFFLINE_CAPABILITY_AUDIT.md`](ATLAS_OFFLINE_CAPABILITY_AUDIT.md). |
 | Chat image input | ✅ | Paste/attach images in AI Assistant (`visionInput.ts` pre-pass). Ephemeral (never persisted). Works across all 4 cloud providers + local + hybrid. |
 | Embeddings / RAG | ✅ | nomic-embed-text (Ollama, always local — vector-dimension integrity), hybrid search (cosine+BM25+recency+freq) |
 | TokenJuice compression | ✅ | Context compression before LLM injection |
@@ -895,13 +895,14 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 
 | Role | Model | Backend | Port |
 |------|-------|---------|------|
-| Primary text (cloud) | `google/gemini-2.5-flash-lite` | OpenRouter | — |
-| Primary text (local) | `qwen3:4b-instruct-2507-q4_K_M` | **llama.cpp / llama-server** | **8080** |
+| Primary text (cloud) | `google/gemini-3.1-flash-lite` (OpenRouter) / `gemini-3.1-flash-lite` (Gemini Direct) | OpenRouter / Google | — |
+| Primary text (local) | `Qwen3.5-4B-Q4_K_M.gguf` — app id `qwen3.5:4b` | **llama.cpp / llama-server** | **8080** |
 | Vision | `qwen3-vl:4b-instruct` | Ollama | 11434 |
-| OCR | `maternion/LightOnOCR-2:1b` | Ollama | 11434 |
+| OCR (document pipeline) | **`qwen3-vl:4b-instruct`** — the ingest path hardcodes it | Ollama | 11434 |
+| OCR (installed, not used by ingest) | `maternion/LightOnOCR-2:1b` | Ollama | 11434 |
 | Embeddings | `nomic-embed-text:latest` | Ollama | 11434 |
 
-**Backend split:** `AI_BACKEND="llamacpp"` (constants.rs). ALL local text — streaming (`ai_stream_chat`) AND non-streaming (`ai_text_chat_blocking`) — routes through `BackendRouter` to llama-server :8080. Ollama :11434 serves ONLY vision, OCR, embeddings. The "Local — Private" provider uses this split.
+**Backend split:** `AI_BACKEND="llamacpp"` (constants.rs). ALL local text — streaming (`ai_stream_chat`) AND non-streaming (`ai_text_chat_blocking`) — routes through `BackendRouter` to llama-server :8080. Ollama :11434 serves vision, embeddings and the legacy OCR tier; the document OCR path uses `qwen3-vl`. The "Local — Private" provider uses this split. Offline capability and the OCR/vision findings are recorded in [`ATLAS_OFFLINE_CAPABILITY_AUDIT.md`](ATLAS_OFFLINE_CAPABILITY_AUDIT.md).
 
 **Routing:** `aiProvider === 'openrouter'` → cloud; `'ollama'` → local (llama.cpp text + Ollama vision/embed); `'hybrid'` → task-dependent
 
@@ -913,7 +914,7 @@ Gunnars Notebook is a Tauri v2 desktop app (React/TypeScript frontend + Rust bac
 |------|--------|
 | App UI language | **Done (v3.36.0).** Full English/Icelandic UI-language toggle shipped. |
 | Scaffold | Not extensively tested with real Icelandic PDF docs at scale — verify on real documents before relying on it |
-| OCR ingest → cloud | Intentionally NOT done — local LightOnOCR is right for bulk ingest; cloud-grade OCR available on-demand via Photos document/receipt modes |
+| OCR ingest → cloud | Intentionally NOT done — bulk ingest uses local `qwen3-vl:4b-instruct` OCR (not LightOnOCR); cloud-grade vision is available on-demand via Photos document/receipt modes. JPEG-only/20-page/1024 px limits are recorded in [`ATLAS_OFFLINE_CAPABILITY_AUDIT.md`](ATLAS_OFFLINE_CAPABILITY_AUDIT.md). |
 | Chat-tier vision path | `executeOllamaTask` vision/OCR tier still uses Ollama in cloud mode (minor; main image flows — chat paste, CatchUp, Photos — are mode-aware) |
 | Local mode throughput | Inherent to CPU 4B inference; single-queue serialization is by design. See `docs/LOCAL_MODE_GUIDE.md` |
 | Photo storage | **Records in SQLite `site_photos` (v27)**, files still on disk under `photos/<projectId>/` — only the raw images are outside the DB now, so they ride in the backup as a companion file folder. |
@@ -982,7 +983,10 @@ docs/ATLAS_JARVIS_PHASE_B.md section 11, the release report,
 calls `proposeJarvisWorkflow()` (a paused proposal only), broader action
 composition, and optional run-history archival. No Phase C code exists in this
 build. The read-only architecture audit and milestone plan are in
-[`ATLAS_JARVIS_PHASE_C.md`](ATLAS_JARVIS_PHASE_C.md) — **PLANNED, not implemented**.
+[`ATLAS_JARVIS_PHASE_C.md`](ATLAS_JARVIS_PHASE_C.md) — **PLANNED, not implemented**. The threshold
+Playbook quarantine bypass and the missing `playbook` approval origin are a **P0 M0 safety hotfix
+that must ship before M1**. The offline/local-AI audit, model/runtime assessment and benchmark
+contract are in [`ATLAS_OFFLINE_CAPABILITY_AUDIT.md`](ATLAS_OFFLINE_CAPABILITY_AUDIT.md).
 
 **Known limitations:** no proactive trigger wired; workers cloud-only; no
 create-then-edit in one run; no workflow-level rollback; a resumed run re-runs an

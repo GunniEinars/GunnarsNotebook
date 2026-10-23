@@ -8,7 +8,8 @@ live workflow was run.
 | | |
 |---|---|
 | Base build | **v3.79.35** (installed, first launch PASS 2026-10-23) |
-| Base commit | `2a39151` — `docs(release): record v3.79.35 installation and first-launch acceptance` |
+| Base commit | `6f40bfe` — `docs(atlas): record Phase C architecture audit and milestone plan` |
+| Offline companion | [`ATLAS_OFFLINE_CAPABILITY_AUDIT.md`](ATLAS_OFFLINE_CAPABILITY_AUDIT.md) — read-only offline/local-AI audit; M0 safety hotfix and offline JARVIS lane |
 | Branch | `feat/v3.79.23-atlas-adaptive-reasoning` |
 | Phase A | [`ATLAS_JARVIS_FOUNDATION.md`](ATLAS_JARVIS_FOUNDATION.md) (v3.79.33 + corrective) |
 | Phase B | [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md) (v3.79.34/35) |
@@ -232,6 +233,7 @@ tick.
 |---|---|---|
 | **Automatic Playbook execution is not fully quarantined.** `AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED` guards `startScheduler`, `runScheduledChecks`, `onEvent` and `onTimerEvent`, but **not `evaluateThresholds`** (`PlaybookEngine.ts:1039-1086`), which is called fire-and-forget from the loop (`AutonomousAgent.ts:900`). | source above | With proactive monitoring ON, a threshold playbook can execute tool calls automatically — including writes — while the Playbooks page says *"nothing runs in the background unless you start it"* (`locales/en/misc.json:247`). This contradicts the v3.79.33 quarantine and is a competing proactive writer. |
 | **Second approval surface.** Playbook `requiresApproval` steps use `usePlaybookStore.pendingApprovals` + `engine.approveStep/rejectStep`, not `agent_approvals` + `ApprovalCard` + `humanApproval`. It is in-memory, so it does not survive restart. | `PlaybookEngine.ts:454-485`, `945-975`, `usePlaybookStore.ts` | Two approval vocabularies; a playbook approval can never be reconciled after a restart. Currently latent because automatic execution is quarantined — but the threshold path above can reach it. |
+| **Playbook origin is outside the human-approval policy.** `executeToolCall` creates `subsystem: 'playbook'` (`PlaybookEngine.ts:396`), while `originRequiresHumanApproval()` covers only `chat`, `autonomous` and `workflow-rule` (`humanApproval.ts:136`). Playbook steps also bypass `executionLayer`'s `APPROVAL_REQUIRED_TOOLS` set. | source above | A threshold playbook can create a register row or reach `delete_*` / `publish_artifact` / a folder write without the one approval card. M0 adds `'playbook'` to the approval origins and keeps automatic execution quarantined; automatic creations must use the same approval policy when the quarantine is ever lifted. |
 | **Two read-only proactive monitors.** `aiMonitor` (30 min, read-only alerts) and `autonomousAgent` overlap on overdue/deadline detection. `autopilotService` is the third, disabled by flag. | `aiMonitor.ts:69-82`; `autopilotService.ts:66-86`; `POST_READY_BACKLOG.md` ("Predate Skills/Missions… review before new automation") | Not a defect, but Phase C must not make it a fourth. Phase C leaves `aiMonitor` read-only and out of the runtime. |
 | **Two "provider routing" paths.** `PlaybookEngine.executeAiAnalysis` calls `getCloudService()` directly and its own `playbookModelRouter`, bypassing `getCloudServiceWithFallback()` and `aiRouting`. | `PlaybookEngine.ts:24-25`, `320-366` | A playbook AI step is the only model call in the app that can silently fail without a cloud→cloud→local chain. Out of Phase C scope except: no new path may copy it. |
 
@@ -484,9 +486,45 @@ not Phase C's default.
 Each milestone is independently reviewable, releasable and revertible. Ordering principle, learned
 from v3.79.30's Phase 0: **close authority before widening it.**
 
-### M1 — Proposal contract and a reachable manual "Propose" entry  ← RECOMMENDED FIRST
+### M0 — Playbook automatic-execution safety hotfix  ← SHIP BEFORE M1
 
-**Why first.** It is the only piece every later milestone depends on, it adds no behaviour (a
+**Why first.** `evaluateThresholds()` (`PlaybookEngine.ts:1039`) calls `executePlaybook()` without
+`AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED`, while `startScheduler`, `runScheduledChecks`, `onEvent`
+and `onTimerEvent` are guarded. The call is fire-and-forget from `AutonomousAgent.ts:900` and
+receives no cancellation token. A threshold playbook can therefore execute tool calls - including
+register creates and the gated delete/publish class - from the loop. Playbook tool calls also carry
+`subsystem: 'playbook'`, which `originRequiresHumanApproval()` does not include, and they bypass
+`executionLayer`'s `APPROVAL_REQUIRED_TOOLS` set. This is a second automatic writer beside the loop
+and it contradicts the Playbooks UI statement.
+
+**Scope.** One automatic-execution gate (quarantine + master switch + hydration/test-provider +
+runtime pause status), applied at every automatic entry point and inside `executePlaybook` for any
+non-manual trigger; fail closed when the trigger is missing rather than defaulting to `manual`;
+cancellation checks between playbooks and immediately before a tool call; and `'playbook'` added to
+`originRequiresHumanApproval()`. The quarantine stays `true`; this grants nothing. Manual Run Now and
+approved continuations remain allowed. Full patch, tests and native acceptance are specified in
+[`ATLAS_OFFLINE_CAPABILITY_AUDIT.md`](ATLAS_OFFLINE_CAPABILITY_AUDIT.md) §2.
+
+**Tests.** A pure gate test proves every block reason and one allowed case (so it cannot go
+vacuous); `evaluateThresholds` under the closed gate executes zero playbooks and zero tool calls;
+cancellation between two eligible playbooks executes only the first; a gated delete/publish from a
+playbook raises the one approval card and writes nothing until approved; manual Run Now still runs.
+The native autonomy-safety scenario uses an isolated DB.
+
+**Release shape.** Prefer a standalone patch release. If release policy forbids that, M0 is the
+first commit on the Phase C branch and must merge before M1; do not bundle it into the M1 feature
+commit. Keep autonomy and Playbooks off during the investigation.
+
+**Migration / compatibility.** None. No schema, no settings, no new timer.
+
+**DoD.** The UI statement and the code agree; the guard fails against `6f40bfe`; the existing
+quarantine tests pass; no new scheduler or approval surface.
+
+---
+
+### M1 — Proposal contract and a reachable manual "Propose" entry
+
+**Why next.** It is the contract every later milestone depends on, it adds no behaviour (a
 proposal runs nothing), it is provable without a live trigger, and it avoids the
 "built but nothing reaches it" failure by exposing the exact path through a real control.
 
@@ -534,15 +572,20 @@ has no `origin` and reads as `operator`.
 
 ---
 
-### M2 — Close the automatic Playbook execution hole
+### M2 — Broader automatic-entrypoint and approval hardening
 
-**Files** — `src/renderer/lib/playbooks/PlaybookEngine.ts` (guard `evaluateThresholds` at entry and
-per playbook), `src/renderer/lib/autonomousAgent/AutonomousAgent.ts` (do not evaluate thresholds
-while quarantined; log once), `src/renderer/tests/autonomySafety.test.ts` (source + behaviour
-assertions), locale copy if the notice needs a qualifier.
+M0 already closes the live threshold path and adds the `playbook` approval origin. M2 completes
+the hardening for any future automatic path.
 
-**Behaviour** — One quarantine predicate governs every automatic path: scheduler, timer, event,
-**threshold**. Manual Run Now is untouched.
+**Files** — `src/renderer/lib/playbooks/PlaybookEngine.ts` (shared gate and approval predicate),
+`src/renderer/lib/autonomousAgent/AutonomousAgent.ts` (runtime-status provider, cancellation),
+`src/renderer/lib/humanApproval.ts` (shared approval origins), `src/renderer/lib/autonomousAgent/
+executionLayer.ts` (shared `APPROVAL_REQUIRED_TOOLS` predicate), `src/renderer/tests/
+autonomySafety.test.ts` (source + behaviour assertions), locale copy if the notice needs a
+qualifier.
+
+**Behaviour** — One gate governs every automatic path: scheduler, timer, event, **threshold**.
+Automatic register creates use the same approval policy as the loop. Manual Run Now is untouched.
 
 **Security boundary** — This removes an automatic writer; it grants nothing.
 
@@ -634,21 +677,28 @@ stays read + approval, which is already a coherent product surface.
 
 ## 6. Recommendation
 
-**Implement M1 first.** Reasons, in order of weight:
+**Implement M0 first, then M1.** Reasons, in order of weight:
 
-1. **It is the contract, not a feature.** Every later milestone calls the gate; getting its ordered
-   block reasons wrong is how Phase A's single boolean became a manual pause that auto-resumed.
-2. **It changes no behaviour.** A proposal runs nothing, so it can be released with zero risk to
-   production data and with all existing Phase B guarantees untouched.
-3. **It is reachable.** The manual Propose control exercises the same code path a proactive trigger
-   will, so the first milestone cannot become another `proposeJarvisWorkflow` — present, exported,
-   tested, and called by nothing.
-4. **It proves the two properties the brief cares most about**: a proposal performs no model call,
-   and it survives a restart without resuming.
+1. **M0 removes an existing automatic writer.** M1 adds a proposal contract; it does not close the
+   threshold path. Shipping M1 first would leave a known automatic writer live beside the new
+   contract.
+2. **M0 is small and grants nothing.** It keeps the quarantine `true`, applies one gate to every
+   automatic entry point, and adds the one missing approval origin. It can be reviewed and released
+   as a patch with no feature risk.
+3. **M1 is still the contract, not a feature.** Every later milestone calls its gate; getting the
+   ordered block reasons wrong is how Phase A's single boolean became a manual pause that
+   auto-resumed. It changes no behaviour, so it can follow immediately.
+4. **M1 is reachable.** The manual Propose control exercises the same code path a proactive trigger
+   will, so it cannot become another `proposeJarvisWorkflow` — present, exported, tested, and
+   called by nothing.
+5. **Together they prove the two properties the brief cares most about**: a proposal performs no
+   model call and survives a restart, and no automatic path can execute without the one gate.
 
-M2 should ship alongside or immediately after M1, and must ship **before** M3: enabling a live
-trigger while a second automatic writer (threshold playbooks) exists would contradict the single
-runtime Phase C is meant to establish.
+M2 should ship immediately after M0 (or as the remaining part of M0 if the patch is split), and
+must ship **before** M3: enabling a live trigger while a second automatic writer exists would
+contradict the single runtime Phase C is meant to establish. The offline companion audit's
+recommended order is M0 → offline capability foundation (parallel, no Phase C dependency) → M1 →
+offline JARVIS transport → M2/M3.
 
 ---
 
@@ -689,12 +739,16 @@ Phase C is the ingress layer; none of these is implemented or authorised here.
 Documentation-only, committed locally. No push. No code, Settings, database, binary, credential or
 quarantine change.
 
-- `docs/ATLAS_JARVIS_PHASE_C.md` (this file) — new, marked **PLANNED — NOT IMPLEMENTED**.
+- `docs/ATLAS_JARVIS_PHASE_C.md` (this file) — Phase C architecture audit, now with the **M0**
+  pre-M1 safety hotfix and the `playbook` approval-origin finding.
+- `docs/ATLAS_OFFLINE_CAPABILITY_AUDIT.md` — new read-only offline/local-AI capability audit,
+  model/runtime assessment, OCR/vision inventory, offline JARVIS plan and benchmark contract.
 - `docs/ATLAS_JARVIS_PHASE_B.md` — §12 roadmap points here and states the audit is complete.
-- `docs/ATLAS_RUNTIME_CURRENT_STATE.md` — Phase C status points here.
-- `docs/APP_STATUS.md` — Phase C roadmap points here.
-- `POST_READY_BACKLOG.md` — Phase C planning rows, including the two confirmed defects found by the
-  audit (threshold-playbook quarantine gap; playbook approval surface).
+- `docs/ATLAS_RUNTIME_CURRENT_STATE.md` — Phase C status points here; offline audit status added.
+- `docs/APP_STATUS.md` — Phase C roadmap points here; local model/OCR rows corrected to source.
+- `POST_READY_BACKLOG.md` — Phase C planning rows, including the threshold-playbook quarantine gap
+  and the missing `playbook` approval origin, promoted to a P0 pre-M1 safety hotfix, plus the
+  offline capability rows.
 
 **Not certified:** this is a builder's architecture audit of source code, not an independent review.
 No runtime acceptance was performed for Phase C because no Phase C code exists.

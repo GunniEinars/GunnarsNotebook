@@ -578,6 +578,10 @@ builder's live acceptance from stored evidence, not an independent certification
   the final v3.79.35 live run before unattended document creation.
   **The read-only architecture audit and the milestone plan are now recorded in
   [ATLAS_JARVIS_PHASE_C.md](ATLAS_JARVIS_PHASE_C.md) — marked PLANNED, not
-  implemented.** It also records two audit findings to close before a live trigger
-  is wired: threshold-triggered Playbooks are not covered by the automatic-execution
-  quarantine, and Playbook step approvals use a second, in-memory approval surface.
+  implemented.** It also records the findings to close before a live trigger is wired:
+  threshold-triggered Playbooks are not covered by the automatic-execution quarantine,
+  `playbook` is outside the human-approval origin policy, and Playbook step approvals
+  use a second, in-memory approval surface. The threshold/approval findings are now a
+  **P0 M0 safety hotfix that must ship before M1**. The read-only offline/local-AI
+  audit, model/runtime assessment and benchmark contract are in
+  [ATLAS_OFFLINE_CAPABILITY_AUDIT.md](ATLAS_OFFLINE_CAPABILITY_AUDIT.md).

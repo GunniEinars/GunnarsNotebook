@@ -1231,6 +1231,58 @@ proceed on its planned paused-proposal scope.
 
 The read-only architecture audit and milestone plan are recorded in
 [`ATLAS_JARVIS_PHASE_C.md`](ATLAS_JARVIS_PHASE_C.md) — **PLANNED, not implemented**. The audit found
-that threshold-triggered Playbooks are not covered by the automatic-execution quarantine and that
-Playbook step approvals use a second, in-memory approval surface; both should be closed before a live
-proactive trigger is wired.
+that threshold-triggered Playbooks are not covered by the automatic-execution quarantine, that
+Playbook calls are outside the human-approval origin policy (`playbook` is absent from
+`originRequiresHumanApproval`) and that Playbook step approvals use a second, in-memory approval
+surface. The threshold/approval findings are now a **P0 M0 safety hotfix that must ship before M1**;
+the second approval surface remains M2 debt. The offline/local-AI companion audit is
+[`ATLAS_OFFLINE_CAPABILITY_AUDIT.md`](ATLAS_OFFLINE_CAPABILITY_AUDIT.md).
+
+---
+
+## 27. Offline capability audit (read-only, 2026-10-23)
+
+**Status: READ-ONLY — no application, Settings, database, model or installed-build change.**
+Full record: [`ATLAS_OFFLINE_CAPABILITY_AUDIT.md`](ATLAS_OFFLINE_CAPABILITY_AUDIT.md).
+
+**Installed runtime, observed.** v3.79.35 executable 27,443,905 bytes / SHA-256 `1C732B77…99A6F50`
+(not launched by the audit). llama.cpp is a **CPU-only** build (no Vulkan/SYCL/CUDA backend DLLs;
+`--list-devices` reports none). The configured local model is **Qwen3.5-4B Q4_K_M**, 2.55 GiB, GGUF `qwen35`,
+native context 262,144, **runtime 16,384**, `--jinja`, `--reasoning off`, `--reasoning-budget 512`,
+8 threads, one parallel slot, `mmap`, batch 512 / ubatch 256. The previous log shows ~33–44 tok/s
+prefill and ~7.6–9.8 tok/s generation for short warm prompts; this was not re-benchmarked.
+
+**Offline chat.** Supported on an explicit local route (`aiProvider='ollama'`, or Hybrid with no
+cloud credentials) through `agentController` → `textAiService` → `ai_stream_chat` → llama-server.
+**Not reliable** in Hybrid/Cloud with stored keys but no internet: `routeTurn` treats
+`isConfigured()` as available, and the streaming cloud path reports the failure without retrying
+local. The non-streaming `processMessage` path does retry local; the two paths disagree. This is
+recorded as a P1 offline-foundation item, not fixed here.
+
+**Offline JARVIS.** Not possible today. `engine.start` requires a configured cloud,
+`defaultCloudAllowed` refuses explicit Local, and `worker.ts`/`synthesis.ts` call `CloudService.chat`.
+The deterministic planner, strict evidence verification, durable `app_state` runs, restart recovery,
+pause/resume/cancel and the parent-only executor are provider-agnostic and reusable behind one
+transport seam. A local mode must be sequential (`maxWorkers: 1`) because llama-server runs one
+parallel slot; the cloud 90 s/120 s timeouts are too short for CPU 9B work.
+
+**Ollama / OCR / vision, observed.** Ollama 0.40.9 is healthy; `qwen3-vl:4b-instruct` (Q4_K_M, 4.4B,
+vision+tools), `maternion/LightOnOCR-2:1b` (Q8_0, 596M), `qwen3:4b-instruct-2507` and
+`nomic-embed-text` are installed; no model loaded while idle. The document OCR path uses
+**`qwen3-vl:4b-instruct`**, not LightOnOCR. OCR extracts **JPEG/DCTDecode page images only**, at most
+20 images, resized to 1024 px, and skips pages with no JPEG. Image interpretation uses the adaptive
+overview+tiles path; local drawings still receive a construction-site prompt rather than a
+drawing-specific one. LightOnOCR is installed/advertised but not called with an image by the OCR
+tier; `performOCR` calls `completion` without image data. The "Ollama fannst ekki" warning means the
+Ollama service is unreachable and affects OCR, vision and embeddings; Atlas text chat and ordinary
+text extraction keep working because they use llama-server.
+
+**Model direction (proposed, not installed).** Keep Qwen3.5-4B as the interactive baseline. Benchmark
+Qwen3.5-9B Q4_K_M as the first **offline background JARVIS** candidate; it is ~2.2× the weights and
+estimated at ~3.5–4.5 tok/s decode on this CPU, so it is not an interactive default. 12B only if 9B
+leaves measured headroom; 20B-class models are experimental on 32 GB CPU-only. The installed iGPU
+supports Vulkan 1.4, but the current llama.cpp build has no Vulkan backend; a separate Vulkan build is
+a later experiment, not a configuration change.
+
+**Not verified.** No local chat turn, OCR run, candidate model load or Vulkan build was executed. The
+synthetic benchmark in the companion audit is the required next evidence.
