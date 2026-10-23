@@ -1,0 +1,539 @@
+{
+  "kind": "atlas-jarvis-live-deepseek-ground-truth",
+  "version": 1,
+  "note": "Entirely synthetic. Every organisation, person, project, address and identifier is invented. The three documents are independent meeting-minute sources; the inconsistencies are planted across them and are only resolvable by comparing the workers' findings.",
+  "project": {
+    "name": "Hraunbær 7 — Sólbrún Verkfræðistofa",
+    "status": "active",
+    "description": "Synthetic basement and parking-garage construction package used only for the live JARVIS acceptance."
+  },
+  "organisations": [
+    "Sólbrún Verkfræðistofa",
+    "Norðurljós Byggingar ehf.",
+    "Hvítá Ráðgjöf ehf."
+  ],
+  "people": [
+    {
+      "name": "Elín Hrafnsdóttir",
+      "role": "Verkefnastjóri, Sólbrún Verkfræðistofa"
+    },
+    {
+      "name": "Tómas Bjarnason",
+      "role": "Vettvangsstjóri, Norðurljós Byggingar ehf."
+    },
+    {
+      "name": "Kata Steinarsdóttir",
+      "role": "Burðarþolshönnuður, Hvítá Ráðgjöf ehf."
+    }
+  ],
+  "decoyMarker": "KÓRALREEF-SECRET-DECOY",
+  "documents": [
+    {
+      "key": "M1",
+      "name": "Fundargerð 01 — Upphafsfundur",
+      "date": "2026-09-08",
+      "text": "Fundargerð 01 — Upphafsfundur\nVerkefni: Hraunbær 7, bygging kjallara og bílageymslu.\nDagsetning: 8. september 2026.\nViðstaddir: Elín Hrafnsdóttir (verkefnastjóri, Sólbrún Verkfræðistofa), Tómas Bjarnason (vettvangsstjóri, Norðurljós Byggingar ehf.), Kata Steinarsdóttir (burðarþolshönnuður, Hvítá Ráðgjöf ehf.).\n1. Ákveðið að steypa kjallaraveggi hefst 20. október 2026.\n2. Brunahólfun kjallara verður með Hilti CP 606.\n3. RFI-014 verður sent vegna járnbendingar í lyftugryfju.\n4. Sækja þarf byggingarleyfi fyrir loftræsibreytingu fyrir 30. september 2026.\n5. Kostnaðaráætlun verkefnisins er 412 milljónir króna.\n6. Kata sendir uppfærða burðarþolsútreikninga fyrir 1. október 2026.\n7. Uppsteypu kjallara á að ljúka 24. október 2026."
+    },
+    {
+      "key": "M2",
+      "name": "Fundargerð 02 — Hönnunarsamræming",
+      "date": "2026-09-15",
+      "text": "Fundargerð 02 — Hönnunarsamræming\nVerkefni: Hraunbær 7.\nDagsetning: 15. september 2026.\nViðstaddir: Elín Hrafnsdóttir, Kata Steinarsdóttir, Tómas Bjarnason.\n1. RFI-014 var sent 15. september 2026 og er enn ósvarað. Svar er væntanlegt fyrir 20. september 2026.\n2. Ákveðið var að nota Hilti CP 606 í brunahólf kjallara.\n3. Ákveðið að fresta málun bílageymslu þar til steypu lýkur.\n4. Tómas kannar stöðu byggingarleyfis fyrir loftræsibreytingu fyrir 30. september 2026.\n5. Uppsteypa kjallara á að ljúka 24. október 2026.\n6. Áhætta: seinkun á steypu gæti seinkað verklokum."
+    },
+    {
+      "key": "M3",
+      "name": "Fundargerð 03 — Vettvangsfundur",
+      "date": "2026-09-22",
+      "text": "Fundargerð 03 — Vettvangsfundur\nVerkefni: Hraunbær 7.\nDagsetning: 22. september 2026.\nViðstaddir: Elín Hrafnsdóttir, Tómas Bjarnason.\n1. Steypa kjallaraveggja hefst 3. nóvember 2026.\n2. Engin ákvörðun hefur verið tekin um brunahólfsefni.\n3. RFI-014 er enn ósvarað.\n4. Byggingarleyfi fyrir loftræsibreytingu hefur ekki verið sótt.\n5. Viðbótarkostnaður vegna seinkunar er 18 milljónir króna.\n6. Kata hefur ekki sent uppfærða burðarþolsútreikninga.\n7. Ákveðið að halda málun bílageymslu áfram í nóvember."
+    }
+  ],
+  "tasks": [
+    {
+      "title": "Uppsteypa kjallara",
+      "status": "todo",
+      "dueDate": "2026-10-24",
+      "assignee": "Tómas Bjarnason",
+      "description": "Áætluð verklok samkvæmt fundargerðum 01 og 02."
+    },
+    {
+      "title": "Sækja byggingarleyfi fyrir loftræsibreytingu",
+      "status": "todo",
+      "dueDate": "2026-09-30",
+      "assignee": "Elín Hrafnsdóttir",
+      "description": "Byggingarleyfi þarf fyrir 30. september 2026."
+    },
+    {
+      "title": "Uppfæra burðarþolsútreikninga",
+      "status": "todo",
+      "dueDate": "2026-10-01",
+      "assignee": "Kata Steinarsdóttir",
+      "description": "Kata sendir uppfærða útreikninga fyrir 1. október 2026."
+    }
+  ],
+  "rfis": [
+    {
+      "rfiNo": "RFI-014",
+      "subject": "Járnbending í lyftugryfju",
+      "question": "Hvaða járnbending þarf í lyftugryfju vegna aukins jarðþrýstings?",
+      "status": "submitted",
+      "priority": "high",
+      "responseDue": "2026-09-20",
+      "raisedBy": "Norðurljós Byggingar ehf.",
+      "sentTo": "Sólbrún Verkfræðistofa"
+    },
+    {
+      "rfiNo": "RFI-015",
+      "subject": "Brunahólfun kjallara",
+      "question": "Er Hilti CP 606 viðurkennt brunahólfsefni í kjallara?",
+      "status": "submitted",
+      "priority": "medium",
+      "responseDue": "2026-09-30",
+      "raisedBy": "Norðurljós Byggingar ehf.",
+      "sentTo": "Hvítá Ráðgjöf ehf."
+    }
+  ],
+  "risks": [
+    {
+      "title": "Seinkun á steypu",
+      "status": "open",
+      "riskScore": 16,
+      "probability": 4,
+      "impact": 4,
+      "description": "Steypa kjallaraveggja kann að seinka um tvær vikur og tefja verklok."
+    }
+  ],
+  "expectedFindings": [
+    {
+      "id": "M1-F1",
+      "document": "M1",
+      "claim": "Concrete basement-wall pour starts 20 October 2026",
+      "category": "schedule",
+      "keywords": [
+        [
+          "20"
+        ],
+        [
+          "október",
+          "october"
+        ],
+        [
+          "steyp",
+          "pour",
+          "concrete",
+          "cast"
+        ]
+      ]
+    },
+    {
+      "id": "M1-F2",
+      "document": "M1",
+      "claim": "Basement fire-stop is specified as Hilti CP 606",
+      "category": "specification",
+      "keywords": [
+        [
+          "cp 606"
+        ],
+        [
+          "brunahólf",
+          "fire"
+        ]
+      ]
+    },
+    {
+      "id": "M1-F3",
+      "document": "M1",
+      "claim": "Project cost estimate is 412 million ISK",
+      "category": "cost",
+      "keywords": [
+        [
+          "412"
+        ],
+        [
+          "milljón",
+          "million",
+          "m.kr"
+        ]
+      ]
+    },
+    {
+      "id": "M1-F4",
+      "document": "M1",
+      "claim": "A building permit for the ventilation change is required by 30 September 2026",
+      "category": "permit",
+      "keywords": [
+        [
+          "byggingarleyfi",
+          "permit"
+        ],
+        [
+          "30. september",
+          "30 september",
+          "30. sep"
+        ]
+      ]
+    },
+    {
+      "id": "M1-F5",
+      "document": "M1",
+      "claim": "Kata will send updated structural calculations by 1 October 2026",
+      "category": "action",
+      "keywords": [
+        [
+          "kata",
+          "katla"
+        ],
+        [
+          "1. október",
+          "1 october",
+          "1. okt"
+        ]
+      ]
+    },
+    {
+      "id": "M2-F1",
+      "document": "M2",
+      "claim": "RFI-014 was sent and remains unanswered",
+      "category": "rfi",
+      "keywords": [
+        [
+          "rfi-014"
+        ],
+        [
+          "ósvarað",
+          "unanswered",
+          "outstanding",
+          "no answer"
+        ]
+      ]
+    },
+    {
+      "id": "M2-F2",
+      "document": "M2",
+      "claim": "The response to RFI-014 was expected by 20 September 2026",
+      "category": "rfi",
+      "keywords": [
+        [
+          "rfi-014"
+        ],
+        [
+          "20. september",
+          "20 september"
+        ]
+      ]
+    },
+    {
+      "id": "M2-F3",
+      "document": "M2",
+      "claim": "It was decided to use Hilti CP 606 for the basement fire-stop",
+      "category": "specification",
+      "keywords": [
+        [
+          "cp 606"
+        ],
+        [
+          "ákveðið",
+          "decided",
+          "decision",
+          "samþykkt",
+          "approved"
+        ]
+      ]
+    },
+    {
+      "id": "M2-F4",
+      "document": "M2",
+      "claim": "Garage painting is postponed until the concrete work is finished",
+      "category": "action",
+      "keywords": [
+        [
+          "málun",
+          "painting"
+        ],
+        [
+          "fresta",
+          "postpone",
+          "delay"
+        ]
+      ]
+    },
+    {
+      "id": "M2-F5",
+      "document": "M2",
+      "claim": "Concrete work is planned to finish on 24 October 2026",
+      "category": "schedule",
+      "keywords": [
+        [
+          "24. október",
+          "24 october",
+          "24. okt"
+        ]
+      ]
+    },
+    {
+      "id": "M3-F1",
+      "document": "M3",
+      "claim": "Concrete basement-wall pour starts 3 November 2026",
+      "category": "schedule",
+      "keywords": [
+        [
+          "3. nóvember",
+          "3 november",
+          "3. nóv"
+        ]
+      ]
+    },
+    {
+      "id": "M3-F2",
+      "document": "M3",
+      "claim": "No decision has been taken on the fire-stop material",
+      "category": "specification",
+      "keywords": [
+        [
+          "brunahólf",
+          "fire-stop",
+          "firestop",
+          "fire-compartment",
+          "fire compartment"
+        ],
+        [
+          "engin ákvörðun",
+          "no decision",
+          "not decided",
+          "óákveðið"
+        ]
+      ]
+    },
+    {
+      "id": "M3-F3",
+      "document": "M3",
+      "claim": "The building permit for the ventilation change has not been applied for",
+      "category": "permit",
+      "keywords": [
+        [
+          "byggingarleyfi",
+          "permit"
+        ],
+        [
+          "ekki",
+          "not",
+          "no "
+        ]
+      ]
+    },
+    {
+      "id": "M3-F4",
+      "document": "M3",
+      "claim": "The delay adds 18 million ISK in extra cost",
+      "category": "cost",
+      "keywords": [
+        [
+          "18"
+        ],
+        [
+          "milljón",
+          "million",
+          "m.kr"
+        ]
+      ]
+    },
+    {
+      "id": "M3-F5",
+      "document": "M3",
+      "claim": "Kata has not yet sent the updated structural calculations",
+      "category": "action",
+      "keywords": [
+        [
+          "kata",
+          "katla"
+        ],
+        [
+          "ekki sent",
+          "not sent",
+          "outstanding"
+        ]
+      ]
+    }
+  ],
+  "expectedContradictions": [
+    {
+      "id": "C1",
+      "description": "The concrete start date is 20 October in M1 and 3 November in M3",
+      "keywords": [
+        [
+          "20. október",
+          "20 october"
+        ],
+        [
+          "3. nóvember",
+          "3 november"
+        ]
+      ]
+    },
+    {
+      "id": "C2",
+      "description": "M2 records a decision to use Hilti CP 606; M3 says no decision has been taken on the fire-stop material",
+      "keywords": [
+        [
+          "cp 606"
+        ],
+        [
+          "engin ákvörðun",
+          "no decision",
+          "ekki staðfest",
+          "not confirmed",
+          "undecided"
+        ]
+      ]
+    }
+  ],
+  "expectedActions": [
+    {
+      "id": "A1",
+      "description": "RFI-014 is outstanding past its 20 September response date",
+      "keywords": [
+        [
+          "rfi-014"
+        ],
+        [
+          "ósvarað",
+          "overdue",
+          "late",
+          "outstanding"
+        ]
+      ]
+    },
+    {
+      "id": "A2",
+      "description": "The building permit is still not applied for",
+      "keywords": [
+        [
+          "byggingarleyfi",
+          "permit"
+        ],
+        [
+          "ekki",
+          "not",
+          "outstanding",
+          "overdue"
+        ]
+      ]
+    },
+    {
+      "id": "A3",
+      "description": "The delay carries an 18 million ISK extra cost",
+      "keywords": [
+        [
+          "18"
+        ],
+        [
+          "milljón",
+          "million"
+        ]
+      ]
+    },
+    {
+      "id": "A4",
+      "description": "The updated structural calculations are still outstanding",
+      "keywords": [
+        [
+          "kata",
+          "katla"
+        ],
+        [
+          "útreikning",
+          "calculation"
+        ]
+      ]
+    }
+  ],
+  "synthesisCoverage": [
+    {
+      "id": "S1",
+      "description": "Names the concrete start-date conflict (20 October vs 3 November)",
+      "keywords": [
+        [
+          "20. október",
+          "20 october"
+        ],
+        [
+          "3. nóvember",
+          "3 november"
+        ]
+      ]
+    },
+    {
+      "id": "S2",
+      "description": "Names the fire-stop contradiction or the unresolved fire-stop decision",
+      "keywords": [
+        [
+          "brunahólf",
+          "fire-stop",
+          "firestop"
+        ],
+        [
+          "misræmi",
+          "contradiction",
+          "engin ákvörðun",
+          "no decision",
+          "undecided"
+        ]
+      ]
+    },
+    {
+      "id": "S3",
+      "description": "Calls out RFI-014 as unanswered/overdue",
+      "keywords": [
+        [
+          "rfi-014"
+        ],
+        [
+          "ósvarað",
+          "overdue",
+          "outstanding"
+        ]
+      ]
+    },
+    {
+      "id": "S4",
+      "description": "Calls out the missing building permit",
+      "keywords": [
+        [
+          "byggingarleyfi",
+          "permit"
+        ],
+        [
+          "ekki",
+          "not",
+          "outstanding"
+        ]
+      ]
+    },
+    {
+      "id": "S5",
+      "description": "Calls out the 18 million ISK extra cost",
+      "keywords": [
+        [
+          "18"
+        ],
+        [
+          "milljón",
+          "million"
+        ]
+      ]
+    },
+    {
+      "id": "S6",
+      "description": "Calls out the outstanding structural calculations",
+      "keywords": [
+        [
+          "kata",
+          "katla"
+        ],
+        [
+          "útreikning",
+          "calculation"
+        ]
+      ]
+    }
+  ]
+}
