@@ -1577,8 +1577,8 @@ Production Local remains `deterministic → Qwen3.5-4B on llama.cpp`, unchanged 
 ### Atlas defaults to live (v3.38.0) — SUPERSEDED by v3.79.33
 
 > **HISTORICAL — do not implement from this section.** v3.79.33 restored the fail-closed
-> defaults: utonomousAgentEnabled, inboxWatchEnabled and calendarWatchEnabled are
-> alse on a fresh install and after any missing/corrupt permission value. The text below
+> defaults: autonomousAgentEnabled, inboxWatchEnabled and calendarWatchEnabled are
+> false on a fresh install and after any missing/corrupt permission value. The text below
 > records what the 3.38.0 line did and why; it is not the current behaviour. The v3.79.33
 > corrective section at the end of this file is authoritative.
 

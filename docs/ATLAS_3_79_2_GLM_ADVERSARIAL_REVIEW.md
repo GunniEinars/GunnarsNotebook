@@ -142,7 +142,7 @@ all still caught.
 
 SEVERITY: LOW (build hygiene; reproduced by this review's own tooling mistake)
 REPRODUCTION: rewriting `package.json` via PowerShell 5.1 `Set-Content -Encoding utf8` (a BOM
-writer) made `build.ps1` fail inside PostCSS ("Unexpected token '﻿'"). `sourceEncoding.test.ts`
+writer) made `build.ps1` fail inside PostCSS ("Unexpected token '<U+FEFF>'"). `sourceEncoding.test.ts`
 scans only `src/`, `src-tauri/src`, `docs/`, `.e2e-tauri/`, `scripts/` — not the root manifests —
 and its `TextDecoder(fatal)` check passes a BOM anyway (BOM is valid UTF-8).
 FIX: a manifest-BOM byte-prefix guard added to `sourceEncoding.test.ts` for `package.json`,

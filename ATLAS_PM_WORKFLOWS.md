@@ -649,7 +649,7 @@ WebView2 harness additions, and the live-cloud measurement.
 ## Adding a workflow
 
 1. Check the foundation already owns the semantics (Mission type? domain event? status predicate?).
-2. If yes: the workflow is setup UX + display UX + tests. If no: **stop** and reconsider â€” do not
+2. If yes: the workflow is setup UX + display UX + tests. If no: **stop** and reconsider — do not
    extend the foundation to fit a workflow.
 3. Keep setup deterministic. A UI action that holds canonical state must never become an LLM
    request.

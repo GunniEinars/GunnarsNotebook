@@ -2118,7 +2118,7 @@ implemented **and** in the `isValidToolName` gate but advertised in no catalogue
 nobody. The only remaining path was `ragService.detectRAGQuery`, whose every pattern was English,
 in an app whose sources are Icelandic: *"Hvað segir útboðsskjalið um steypu?"* retrieved nothing and
 had nothing to fall back on. Both tools are now advertised on cloud **and** local; Icelandic
-patterns added (loose stem suffixes for declension/compounding, `p{L}` not ``, and the
+patterns added (loose stem suffixes for declension/compounding, `p{L}` not `\b`, and the
 possessive trails the noun — `gögnunum okkar`).
 
 **`global_search` returned a list of `undefined`.** It read `r.title`/`r.projectId`; Rust

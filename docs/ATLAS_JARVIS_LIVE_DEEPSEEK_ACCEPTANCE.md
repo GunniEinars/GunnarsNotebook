@@ -12,7 +12,7 @@ Pilot and its data is untouched.
 **3.79.35**, 27,443,905 bytes, SHA-256
 `06F8D4E144C8FDBE44950C9657DA0BEFCE972497B658F2D6D09EFA1C51FBD4FA`; installed from nothing (run
 directly, isolated data root and database). NSIS candidate: 9,377,113 bytes, SHA-256
-`D8421C91D6BEB03992F73087DCF56583FA9F7DBE29CEAEB84546BCD0B6A02`.
+`D8421C91D6BEB03992F79373087DCF56583FA9F7DBE29CEAEB84546BCD0B6A02`.
 
 **Purpose:** verify the worker structured-output correction on the same three-meeting-minute ground
 truth: task-aware extraction reasoning (thinking disabled where supported), the visible JSON
