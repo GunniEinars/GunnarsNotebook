@@ -576,3 +576,8 @@ builder's live acceptance from stored evidence, not an independent certification
   composition, and optional run history archival. No Phase C code exists in this
   build. Phase C may proceed; the §11.12 correction is installed and confirmed by
   the final v3.79.35 live run before unattended document creation.
+  **The read-only architecture audit and the milestone plan are now recorded in
+  [ATLAS_JARVIS_PHASE_C.md](ATLAS_JARVIS_PHASE_C.md) — marked PLANNED, not
+  implemented.** It also records two audit findings to close before a live trigger
+  is wired: threshold-triggered Playbooks are not covered by the automatic-execution
+  quarantine, and Playbook step approvals use a second, in-memory approval surface.

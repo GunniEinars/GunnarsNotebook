@@ -1228,3 +1228,9 @@ $0.008300, no production writes. Evidence:
 `proposeJarvisWorkflow()` proposal, broader action composition, and optional bounded run-history
 archival. The worker correction removes the v3.79.34 reliability blocker; Phase C is ready to
 proceed on its planned paused-proposal scope.
+
+The read-only architecture audit and milestone plan are recorded in
+[`ATLAS_JARVIS_PHASE_C.md`](ATLAS_JARVIS_PHASE_C.md) — **PLANNED, not implemented**. The audit found
+that threshold-triggered Playbooks are not covered by the automatic-execution quarantine and that
+Playbook step approvals use a second, in-memory approval surface; both should be closed before a live
+proactive trigger is wired.

@@ -51,6 +51,18 @@ Legend: **FIXED** · **DEFER** (real, not urgent) · **HISTORICAL** (kept for co
 | **Over-caution on the turn immediately after an ambiguity refusal** | P3 | **DEFER (product polish)** | Observed once on `3.58.3`: one turn after the ambiguity veto, a plain `Create a task titled …` was refused with "you haven't specified which project". **Zero mutation**, and the active-project default is proven intact in isolation and when probed before the refusal. **SAFE · NON-BLOCKING.** |
 | `rulesEngine` / `PlaybookEngine` / `snoozeService` predate Skills/Missions/events | P3 | **DEFER (review)** | Live and reachable; not superseded in function, but they overlap conceptually with Routines/Missions and should be reviewed before new automation is added. |
 
+## Phase C — unified proactive runtime (PLANNED, not implemented)
+
+Read-only architecture audit: [`docs/ATLAS_JARVIS_PHASE_C.md`](docs/ATLAS_JARVIS_PHASE_C.md).
+No Phase C code exists. Ordered so authority is closed before it is widened.
+
+| Item | Severity | State | Consequence / disposition |
+|---|---|---|---|
+| Threshold-triggered Playbooks bypass `AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED` | **P1** | **PLANNED (Phase C M2)** | `evaluateThresholds` (called fire-and-forget from the loop, `AutonomousAgent.ts:900`) is not guarded, while the Playbooks page says nothing runs in the background unless started. With proactive monitoring ON a threshold playbook can execute tool calls automatically — a second proactive writer beside the loop. Guard the predicate at every automatic entry point and prove it with a failing-before test. |
+| Playbook step approvals are a second, in-memory approval surface | P2 | **PLANNED (Phase C M2, review)** | `PlaybookEngine.approveStep/rejectStep` + `usePlaybookStore.pendingApprovals`, not `agent_approvals` + `humanApproval`/`ApprovalCard`; lost on restart. Latent while automatic execution is quarantined, reachable through the threshold path above. |
+| `proposeJarvisWorkflow()` is exported with no caller | P2 | **PLANNED (Phase C M1)** | The Phase B paused-proposal integration point is unreachable. M1 adds the eligibility gate (master OFF, hydration, manual/auto pause, Local-only, lifecycle, duplicate, budget) and a reachable manual Propose control that uses the same path. |
+| A proactive JARVIS proposal cannot record origin/trigger, expire, or be revalidated | P2 | **PLANNED (Phase C M1/M4)** | `JarvisRun` has no such fields, `normalizeRun` would drop them, and `resume()` only checks `status === 'paused'`. Add optional durable fields, a pending cap (history is bounded at 20 runs), TTL and basis revalidation at Resume. |
+
 ## Real-life readiness pass (3.64.0)
 
 Every row below was found by tracing the code for this pass, fixed, and guarded — not a wish list.

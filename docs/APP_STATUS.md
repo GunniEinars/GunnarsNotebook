@@ -981,7 +981,8 @@ docs/ATLAS_JARVIS_PHASE_B.md section 11, the release report,
 **Phase C / remaining roadmap (not implemented):** a proactive trigger that
 calls `proposeJarvisWorkflow()` (a paused proposal only), broader action
 composition, and optional run-history archival. No Phase C code exists in this
-build.
+build. The read-only architecture audit and milestone plan are in
+[`ATLAS_JARVIS_PHASE_C.md`](ATLAS_JARVIS_PHASE_C.md) — **PLANNED, not implemented**.
 
 **Known limitations:** no proactive trigger wired; workers cloud-only; no
 create-then-edit in one run; no workflow-level rollback; a resumed run re-runs an
