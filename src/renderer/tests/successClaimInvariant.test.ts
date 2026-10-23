@@ -22,6 +22,7 @@ const updated: any[] = [];
 
 const invoke = vi.fn(async (channel: string, args: any) => {
   if (channel === 'project:list') return [{ id: 'p1', name: 'Project', updatedAt: 1 }];
+  if (channel === 'task:list' && args?.projectId === 'boom') throw new Error('boom');
   if (channel === 'task:list') return args?.projectId ? rows.filter((r) => r.projectId === args.projectId) : [...rows];
   if (channel === 'task:update') {
     updated.push(args);
@@ -45,11 +46,11 @@ beforeEach(() => {
   rows = [];
 });
 
-describe('PlaybookEngine no longer records a refused write as a completed step', () => {
-  it('a resolveWriteTarget refusal ("No task matching …") is status=failed, not completed', async () => {
-    // No tasks at all — update_task will refuse to resolve a target and
-    // return a message starting with "No task matching …", the exact prefix
-    // shape that a startsWith('Error:') check cannot see.
+describe('PlaybookEngine records a write honestly and never runs it before approval', () => {
+  it('a Playbook write pauses for the durable card instead of executing', async () => {
+    // v3.79.36 — a Playbook is a queued/unattended writer. Every write raises
+    // the one durable card; the handler must not run and the step must never be
+    // recorded as completed before approval.
     const { PlaybookEngine } = await import('../lib/playbooks/PlaybookEngine');
     const engine = PlaybookEngine.getInstance();
 
@@ -64,36 +65,45 @@ describe('PlaybookEngine no longer records a refused write as a completed step',
           toolArgs: { targetName: 'Nonexistent Task Zzz', status: 'done' },
         },
       },
-      { projectId: 'p1' },
+      { projectId: 'p1', trigger: 'manual' },
       'exec-1'
     );
 
-    expect(result.status).toBe('failed');
+    expect(result.status).toBe('waiting_approval');
+    expect(result.approvalId).toBeTruthy();
     expect(updated).toHaveLength(0);
   });
 
-  it('a real, applied write is still recorded as completed', async () => {
+  it('a read tool result still goes through wasApplied (error fails, success completes)', async () => {
     rows = [{ id: 't1', title: 'Real task', projectId: 'p1' }];
     const { PlaybookEngine } = await import('../lib/playbooks/PlaybookEngine');
     const engine = PlaybookEngine.getInstance();
 
-    const result = await engine.executeStep(
+    const ok = await engine.executeStep(
       {
-        id: 'step-2',
-        name: 'Update the task',
+        id: 'step-read-ok',
+        name: 'Read tasks',
         type: 'tool_call',
         requiresApproval: false,
-        config: {
-          toolName: 'update_task',
-          toolArgs: { targetName: 'Real task', status: 'done' },
-        },
+        config: { toolName: 'list_tasks', toolArgs: {} },
       },
-      { projectId: 'p1' },
-      'exec-2'
+      { projectId: 'p1', trigger: 'manual' },
+      'exec-read-ok'
     );
+    expect(ok.status).toBe('completed');
 
-    expect(result.status).toBe('completed');
-    expect(updated).toHaveLength(1);
+    const failed = await engine.executeStep(
+      {
+        id: 'step-read-error',
+        name: 'Read tasks (error)',
+        type: 'tool_call',
+        requiresApproval: false,
+        config: { toolName: 'list_tasks', toolArgs: { projectId: 'boom' } },
+      },
+      { projectId: 'p1', trigger: 'manual' },
+      'exec-read-error'
+    );
+    expect(failed.status).toBe('failed');
   });
 });
 

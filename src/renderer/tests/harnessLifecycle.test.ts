@@ -373,6 +373,8 @@ describe('canonical harness lifecycle contract (3.79.6 consolidation)', () => {
     'work-product-delete.mjs',
     // 3.79.33 corrective — proactive auto-pause acceptance (isolated root, canonical lifecycle).
     'atlas-auto-pause.mjs',
+    // 3.79.36 — Playbook durable-approval acceptance (isolated root, canonical lifecycle).
+    'atlas-playbook-approval.mjs',
   ];
 
   // Known developer/one-off harnesses still on the old lifecycle — recorded so

@@ -244,7 +244,7 @@
   "playbooksRegisteredHeader": "Skráð sjálfvirkniferli",
   "playbooksNoneRegistered": "Engin sjálfvirkniferli skráð ennþá.",
   "playbooksInitHint": "Sjálfvirkniferli frumstillast 12 sekúndum eftir ræsingu.",
-  "playbooksSchedulePausedNotice": "Sjálfvirkar tímasettar og atburðastýrðar keyrslur sjálfvirkniferla eru í bið í þessari útgáfu. Skilgreiningar og „Keyra núna“ eru varðveitt; ekkert keyrir í bakgrunni nema þú ræsir það.",
+  "playbooksSchedulePausedNotice": "Allar sjálfvirkar kveikjur sjálfvirkniferla (tímasettar, atburðastýrðar og þröskuldsstýrðar) eru í bið í þessari útgáfu. Skilgreiningar og „Keyra núna“ eru varðveitt; ekkert keyrir í bakgrunni nema þú ræsir það.",
   "playbooksWorkflowRulesHeader": "Verkflæðisreglur",
   "playbooksNewRule": "Ný regla",
   "playbooksNoRulesYet": "Engar sérsniðnar reglur ennþá.",

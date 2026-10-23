@@ -257,15 +257,39 @@ let _approvalsLoadPromise: Promise<void> | null = null;
  * `agent_approval_list` read; every later or concurrent caller shares the SAME
  * promise. Importing this module does NOT call it (2b-3B0-N3B-2B1A-R2).
  */
+// The process start boundary. A Playbook card created AFTER this instant
+// belongs to a live in-memory run and must never be mistaken for a pre-restart
+// orphan by a slow/retried load.
+const APPROVALS_BOOT_AT = Date.now();
+
 export function ensureAutonomousApprovalsLoaded(): Promise<void> {
   if (_approvalsLoaded) return Promise.resolve();
   if (!_approvalsLoadPromise) {
     _approvalsLoadPromise = tauriAdapter
       .invoke<AgentApprovalRequest[]>('agent_approval_list', undefined)
       .then((rows) => {
-        if (Array.isArray(rows) && rows.length > 0) {
-          useAutonomousAgentStore.setState({ pendingApprovals: rows });
+        const all = Array.isArray(rows) ? rows : [];
+        // v3.79.36 — a Playbook run lives in memory only. A card that PREDATES
+        // this process cannot be resumed and must be discarded. A card created
+        // after boot belongs to a live run and is kept.
+        const isPreBootPlaybook = (r: AgentApprovalRequest) =>
+          String(r.goalId ?? '').startsWith('playbook:') &&
+          Number(r.requestedAt ?? 0) < APPROVALS_BOOT_AT;
+        const playbookOwned = all.filter(isPreBootPlaybook);
+        for (const request of playbookOwned) {
+          void tauriAdapter
+            .invoke('agent_approval_delete', { id: request.id })
+            .catch(() => {});
         }
+        const live = all.filter((r) => !isPreBootPlaybook(r));
+        // Merge, never replace: a card created while the read was in flight is
+        // already in the store and must survive this load.
+        const current = useAutonomousAgentStore
+          .getState()
+          .pendingApprovals.filter((r) => !isPreBootPlaybook(r));
+        const merged = new Map<string, AgentApprovalRequest>();
+        for (const request of [...current, ...live]) merged.set(request.id, request);
+        useAutonomousAgentStore.setState({ pendingApprovals: [...merged.values()] });
         _approvalsLoaded = true;
       })
       .catch(() => {

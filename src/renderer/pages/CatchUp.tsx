@@ -1273,8 +1273,12 @@ ${input}${fileSection}
                         className="h-6 px-2.5 text-[10px]"
                         onClick={() => {
                           const engine = getPlaybookEngine();
-                          if (engine)
-                            engine.resumeExecution(approval.executionId, { approved: true });
+                          if (engine) {
+                            // Resume from the VERIFIED pending step. Calling
+                            // resumeExecution directly without the approval id
+                            // restarted the run at step 0 and repeated writes.
+                            engine.approveStep(approval.executionId, approval.step.id);
+                          }
                         }}
                       >
                         {t('misc:playbooksApprove')}
@@ -1285,7 +1289,7 @@ ${input}${fileSection}
                         className="h-6 px-2.5 text-[10px] text-muted-foreground"
                         onClick={() => {
                           const engine = getPlaybookEngine();
-                          if (engine) engine.cancelExecution(approval.executionId);
+                          if (engine) engine.rejectStep(approval.executionId, approval.step.id);
                         }}
                       >
                         {t('misc:playbookActionDismiss')}

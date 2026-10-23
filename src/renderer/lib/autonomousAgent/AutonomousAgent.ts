@@ -58,6 +58,7 @@ import { checkRepeat } from './repeatGuard';
 import { runDueIntents, runDueMissions } from './intentRunner';
 import { isManageableProject, lifecycleOf } from '../projectLifecycle';
 import { startEventTriggers, stopEventTriggers } from './eventTriggers';
+import { setPlaybookRuntimeStatusProvider } from '../playbooks/automaticExecutionGate';
 import {
   pollInbox,
   renderInboxMatchesForPrompt,
@@ -284,6 +285,12 @@ class AutonomousAgent {
       appLog('[AutonomousAgent]', 'Auto-created default "Monitor all" goal');
     }
 
+    // v3.79.36 — automatic Playbook execution asks THIS runtime for its status.
+    // Published only after start-up succeeded, so a throw above cannot leave a
+    // provider claiming `running`. No provider (agent never started, acceptance
+    // boot) reads as unknown and fails closed. Cleared in `stop()`.
+    setPlaybookRuntimeStatusProvider(() => this.getRuntimeStatus());
+
     // Startup: first cycle after 15s, then dynamic self-scheduling via tickInterval
     setTimeout(() => void this.tickInterval(), STARTUP_DELAY_MS);
     eventBus.emit('agent:loop_state_changed', { state: this.loopState });
@@ -316,6 +323,8 @@ class AutonomousAgent {
     this.unsubscribeFromUserActivity();
     this.unsubscribeFromDataChanges();
     stopEventTriggers();
+    // v3.79.36 — no running provider means no automatic Playbook execution.
+    setPlaybookRuntimeStatusProvider(null);
 
     this.loopState = 'stopped';
     this.isPaused = false;
@@ -892,12 +901,19 @@ class AutonomousAgent {
           }))
         );
 
-        // Evaluate playbook threshold triggers against fresh observation data
+        // Evaluate playbook threshold triggers against fresh observation data.
+        // v3.79.36 — the cycle's cancellation token reaches the gate and the
+        // tool boundary, so a pause/stop after this call starts stops the
+        // fire-and-forget evaluation instead of letting it write.
         try {
           const { getPlaybookEngine } = await import('../playbooks');
           const engine = getPlaybookEngine();
           if (engine) {
-            void engine.evaluateThresholds(allObs);
+            void engine.evaluateThresholds(allObs, cancellation).catch((pbErr) => {
+              appWarn('[AutonomousAgent]', 'Playbook threshold evaluation failed', {
+                error: String(pbErr),
+              });
+            });
           }
         } catch (pbErr) {
           appLog('[AutonomousAgent]', 'PlaybookEngine threshold evaluation skipped: ' + String(pbErr));

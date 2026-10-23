@@ -201,6 +201,7 @@ export function AutonomousAgentPanel() {
                 approvalId: req.id,
                 toolName: req.toolName,
                 args: req.args ?? {},
+                goalId: req.goalId,
               });
               reportResult(req.plan, result, req.projectId, req.projectName ?? req.projectId);
               if (wasApplied(result.content, result.metadata)) {

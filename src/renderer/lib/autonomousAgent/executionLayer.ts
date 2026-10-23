@@ -12,6 +12,7 @@ import { createSystemAuthority } from '../atlasRuntime/mutationAuthority';
 import {
   approvalFingerprint,
   createHumanApprovalGrant,
+  requiresBoundHumanApproval,
   requiresHumanApproval,
 } from '../humanApproval';
 import { eventBus } from '../eventBus';
@@ -24,6 +25,7 @@ import { wasApplied } from '../toolOutcome';
 import { getCurrentPresence } from './presenceTracking';
 import { deliverToChat } from './atlasMessenger';
 import { reconcileJarvisApproval } from '../jarvis/approvalBridge';
+import { isPlaybookApprovalLive, notifyPlaybookApproval } from '../playbooks/approvalBridge';
 import {
   cancellationRefusal,
   type CancellationToken,
@@ -230,6 +232,13 @@ export interface ApprovedActionBinding {
   approvalId: string;
   toolName: string;
   args: Record<string, unknown>;
+  /**
+   * The durable request's owner tag (`playbook:<executionId>` for a Playbook
+   * card). A Playbook card is only executable while its in-memory run is still
+   * paused on that exact approval; a stale card that survived a cancellation,
+   * a rejection, a restart or a consumed approval must not write.
+   */
+  goalId?: string;
 }
 
 /**
@@ -250,7 +259,25 @@ export async function executeApprovedAction(
   }
 
   const step = plan.steps[0];
-  const gated = requiresHumanApproval(step.toolName, step.args);
+
+  // A Playbook approval is bound to a LIVE in-memory run. If the run is gone
+  // (cancelled, rejected, restarted, already continued) the card is stale and
+  // must not execute its write, whatever surface still holds it.
+  if (approval?.goalId?.startsWith('playbook:') && !isPlaybookApprovalLive(approval.approvalId)) {
+    return {
+      success: false,
+      content:
+        'The Playbook run that raised this approval is no longer live, so this card cannot execute it. ' +
+        'Nothing was changed.',
+      metadata: { notApplied: true },
+    };
+  }
+
+  // v3.79.36 — the ONE bound-approval predicate, shared with ApprovalCard.
+  // A Playbook register create is in APPROVAL_REQUIRED_TOOLS, not the narrow
+  // high-impact set; without this it would execute with no fingerprint check,
+  // no replay guard and an editable card.
+  const gated = requiresBoundHumanApproval(step.toolName, step.args);
   if (gated) {
     if (!approval || !approval.approvalId) {
       return {
@@ -307,6 +334,16 @@ export async function executeApprovedAction(
   // publication and never executes the tool again, so a duplicate callback
   // cannot repeat the write.
   if (approval?.approvalId && result.success) {
+    // A Playbook waiting on this durable card learns that its step applied.
+    // Notification only: the engine verifies the live execution, step and
+    // status before continuing, and a repeated callback finds no continuation.
+    // Sent before the JARVIS reconciliation so a JARVIS-side failure cannot
+    // strand an already-applied Playbook step.
+    notifyPlaybookApproval(approval.approvalId, {
+      status: 'applied',
+      content: result.content,
+      metadata: (result.metadata ?? {}) as Record<string, unknown>,
+    });
     await reconcileJarvisApproval(approval.approvalId, {
       status: 'applied',
       content: result.content,

@@ -487,7 +487,7 @@ async function main() {
     await fakeReset();
     await go(d1, '#/playbooks');
     await waitUntil(d1, async () => {
-      try { return /automatic scheduled and event-triggered|sjálfvirkar tímasettar/i.test(await d1.executeScript('return document.body.innerText;')); }
+      try { return /automatic scheduled and event-triggered|sjálfvirkar tímasettar|all automatic playbook triggers|allar sjálfvirkar kveikjur/i.test(await d1.executeScript('return document.body.innerText;')); }
       catch { return false; }
     }, 30000, 'the Playbooks quarantine notice did not render');
     check('E1', true, 'the Playbooks page states automatic execution is paused');

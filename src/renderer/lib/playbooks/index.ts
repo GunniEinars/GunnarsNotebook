@@ -13,6 +13,18 @@
 
 import { usePlaybookStore } from '../../store/usePlaybookStore';
 import type { Playbook } from './types';
+// v3.79.36 corrective — STATIC imports. The previous loader built a table of
+// string paths and called `import(/* @vite-ignore */ path)`. Rollup cannot see
+// a runtime-variable specifier, emitted no chunks, and every built-in failed at
+// boot in the packaged app — the Playbooks page was empty. Static imports put
+// the definitions in the bundle and make registration deterministic.
+import { registerMeetingMinutesPlaybook } from './meetingMinutes';
+import { registerOverdueChasePlaybook } from './overdueChase';
+import { registerSubmittalChasePlaybook } from './submittalChase';
+import { registerRFIWorkflowPlaybook } from './rfiWorkflow';
+import { registerProjectHealthCheckPlaybook } from './projectHealthCheck';
+import { registerNewDocumentScaffoldPlaybook } from './newDocumentScaffold';
+import { registerWeeklyDigestPlaybook } from './weeklyDigest';
 
 // ============================================================================
 // Types - Re-exported from types.ts for convenience
@@ -239,6 +251,10 @@ export async function initializePlaybookEngine(): Promise<void> {
   }
 
   const engine = PlaybookEngineClass.getInstance();
+  // Wire event/timer subscriptions. The gate decides whether they may act; with
+  // the quarantine in place every one of them is refused. Without this call the
+  // onEvent/onTimerEvent ingress existed only in tests.
+  engine.initialize();
   engine.startScheduler();
 
   // Register built-in playbooks (async — uses proper import() not require())
@@ -269,27 +285,22 @@ export async function registerBuiltInPlaybooks(): Promise<void> {
 
   const register = (playbook: Playbook) => PlaybookEngineClass!.getInstance().registerPlaybook(playbook);
 
-  const modules: Array<{ path: string; name: string; fn: string }> = [
-    { path: './meetingMinutes',      name: 'Meeting Minutes',       fn: 'registerMeetingMinutesPlaybook' },
-    { path: './overdueChase',        name: 'Overdue Chase',         fn: 'registerOverdueChasePlaybook' },
-    { path: './submittalChase',      name: 'Submittal Chase',       fn: 'registerSubmittalChasePlaybook' },
-    { path: './rfiWorkflow',         name: 'RFI Workflow',          fn: 'registerRFIWorkflowPlaybook' },
-    { path: './projectHealthCheck',  name: 'Project Health Check',  fn: 'registerProjectHealthCheckPlaybook' },
-    { path: './newDocumentScaffold', name: 'New Document Scaffold', fn: 'registerNewDocumentScaffoldPlaybook' },
-    { path: './weeklyDigest',        name: 'Weekly Digest',         fn: 'registerWeeklyDigestPlaybook' },
+  const modules: Array<{ name: string; fn: (registerFn: (playbook: Playbook) => void) => void }> = [
+    { name: 'Meeting Minutes',       fn: registerMeetingMinutesPlaybook },
+    { name: 'Overdue Chase',         fn: registerOverdueChasePlaybook },
+    { name: 'Submittal Chase',       fn: registerSubmittalChasePlaybook },
+    { name: 'RFI Workflow',          fn: registerRFIWorkflowPlaybook },
+    { name: 'Project Health Check',  fn: registerProjectHealthCheckPlaybook },
+    { name: 'New Document Scaffold', fn: registerNewDocumentScaffoldPlaybook },
+    { name: 'Weekly Digest',         fn: registerWeeklyDigestPlaybook },
   ];
 
-  for (const { path, name, fn } of modules) {
+  for (const { name, fn } of modules) {
     try {
-      const mod = await import(/* @vite-ignore */ path);
-      if (typeof mod[fn] === 'function') {
-        mod[fn](register);
-        console.log(`[PlaybookEngine] ${name} playbook registered`);
-      } else {
-        console.warn(`[PlaybookEngine] ${name}: export '${fn}' not found`);
-      }
+      fn(register);
+      console.log(`[PlaybookEngine] ${name} playbook registered`);
     } catch (err) {
-      console.warn(`[PlaybookEngine] ${name} playbook failed to load:`, err);
+      console.warn(`[PlaybookEngine] ${name} playbook failed to register:`, err);
     }
   }
 

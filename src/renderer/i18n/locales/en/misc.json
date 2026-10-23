@@ -244,7 +244,7 @@
   "playbooksRegisteredHeader": "Registered Playbooks",
   "playbooksNoneRegistered": "No playbooks registered yet.",
   "playbooksInitHint": "Playbooks initialize 12 seconds after startup.",
-  "playbooksSchedulePausedNotice": "Automatic scheduled and event-triggered playbook runs are paused in this build. Playbook definitions and Run Now are preserved; nothing runs in the background unless you start it.",
+  "playbooksSchedulePausedNotice": "All automatic playbook triggers (scheduled, event and threshold) are paused in this build. Playbook definitions and Run Now are preserved; nothing runs in the background unless you start it.",
   "playbooksWorkflowRulesHeader": "Workflow Rules",
   "playbooksNewRule": "New Rule",
   "playbooksNoRulesYet": "No custom rules yet.",

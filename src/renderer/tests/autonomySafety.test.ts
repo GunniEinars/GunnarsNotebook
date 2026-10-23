@@ -184,17 +184,36 @@ describe('the model cannot manage autonomy or its own permissions', () => {
 });
 
 describe('automatic playbook execution is quarantined', () => {
-  it('the scheduler refuses to start and timer/event paths are closed', () => {
+  it('the quarantine stays true and every automatic entry point asks the ONE gate', () => {
     const src = read(join(LIB, 'playbooks', 'PlaybookEngine.ts'));
     expect(src).toContain('AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED = true');
-    expect(src).toMatch(/startScheduler\(\): void \{\s*if \(AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED\)/);
-    expect(src).toMatch(/runScheduledChecks\(\): Promise<void> \{\s*if \(AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED\) return;/);
-    expect(src).toMatch(/onEvent\([\s\S]{0,200}AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED/);
+    // v3.79.36 — the four direct constant checks became one fail-closed gate,
+    // also covering `evaluateThresholds` (the confirmed bypass), the public
+    // `executePlaybook` boundary and the step/tool boundaries.
+    for (const signature of [
+      'startScheduler(): void {',
+      'runScheduledChecks(): Promise<void> {',
+      'onEvent(eventType: string',
+      'onTimerEvent(_timerType: string): void {',
+      'async evaluateThresholds(',
+      'async executePlaybook(',
+      'async executeStep(',
+      'private async executeToolCall(',
+    ]) {
+      const start = src.indexOf(signature);
+      expect(start, `${signature} missing`).toBeGreaterThan(-1);
+      expect(src.slice(start, start + 2200), `${signature} is not gated`).toContain(
+        'automaticExecutionDecision',
+      );
+    }
+    // A missing trigger may never be mistaken for a user action.
+    expect(src).not.toMatch(/trigger:\s*context\.trigger\s*\|\|/);
   });
 
   it('manual execution is preserved', () => {
     const src = read(join(LIB, 'playbooks', 'PlaybookEngine.ts'));
     expect(src).toContain('async executePlaybook(');
+    expect(src).toContain("isManualPlaybookTrigger(context.trigger)");
   });
 });
 

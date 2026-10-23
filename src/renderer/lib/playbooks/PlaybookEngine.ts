@@ -24,7 +24,30 @@ import { ollamaService, type OllamaChatMessage } from '../ollamaService';
 import { getCloudService, type CloudResponse } from '../cloudProviderFactory';
 import { playbookModelRouter } from './modelRouter';
 import { usePlaybookStore, type PlaybookStore } from '../../store/usePlaybookStore';
-import { useAiSettingsStore } from '../../store/useAiSettingsStore';
+import {
+  useAiSettingsStore,
+  hasAiSettingsHydrationFailed,
+} from '../../store/useAiSettingsStore';
+import { isTestProviderActive } from '../testProviderOverride';
+import { requiresBoundHumanApproval } from '../humanApproval';
+import { decideAutonomyStart } from '../autonomousAgent/startDecision';
+import type { CancellationToken } from '../autonomousAgent/cancellation';
+import { useAutonomousAgentStore } from '../../store/useAutonomousAgentStore';
+import {
+  AutomaticPlaybookRefusedError,
+  PLAYBOOK_NOT_APPLIED,
+  decideAutomaticPlaybookExecution,
+  isManualPlaybookTrigger,
+  playbookApprovalStepRefusal,
+  playbookRefusalMessage,
+  readPlaybookRuntimeStatus,
+  type AutomaticPlaybookGateDecision,
+} from './automaticExecutionGate';
+import {
+  setPlaybookApprovalHandler,
+  setPlaybookApprovalValidator,
+  type PlaybookApprovalOutcome,
+} from './approvalBridge';
 import type {
   Playbook,
   PlaybookStep,
@@ -66,12 +89,27 @@ export class PlaybookEngine {
   /** Cooldown tracker: key = `${playbookId}:${projectId}`, value = last-triggered timestamp */
   private thresholdCooldowns: Map<string, number> = new Map();
   private readonly THRESHOLD_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours
+  /** In-flight threshold keys, so two concurrent evaluations never double-run one playbook. */
+  private thresholdInFlight: Set<string> = new Set();
+  /** One log line per denial reason, so a closed gate cannot spam the console. */
+  private loggedGateRefusals: Set<string> = new Set();
+  /**
+   * Durable approval id -> the Playbook step it belongs to. The engine NEVER
+   * executes the approved action; the card did that. This only lets a verified
+   * completion continue the run AFTER the step. Runtime-only: a restart loses
+   * the map, so a stale card cannot resume a run that no longer exists.
+   */
+  private durableContinuations: Map<string, { executionId: string; stepId: string }> = new Map();
 
   private constructor() {
     this.modelRouter = playbookModelRouter;
     this.toolExecutor = new ToolExecutor();
     this.eventBus = eventBus;
     this.store = usePlaybookStore.getState();
+    setPlaybookApprovalHandler((approvalId, outcome) =>
+      this.handleDurableApproval(approvalId, outcome),
+    );
+    setPlaybookApprovalValidator((approvalId) => this.isDurableApprovalLive(approvalId));
   }
 
   static getInstance(): PlaybookEngine {
@@ -91,6 +129,10 @@ export class PlaybookEngine {
     }
 
     console.log(`${LOG_PREFIX} Initializing...`);
+    setPlaybookApprovalHandler((approvalId, outcome) =>
+      this.handleDurableApproval(approvalId, outcome),
+    );
+    setPlaybookApprovalValidator((approvalId) => this.isDurableApprovalLive(approvalId));
     this.subscribeToEvents();
     this.isInitialized = true;
     console.log(`${LOG_PREFIX} Initialized successfully`);
@@ -102,6 +144,9 @@ export class PlaybookEngine {
   destroy(): void {
     this.stopScheduler();
     this.unsubscribeFromEvents();
+    setPlaybookApprovalHandler(null);
+    setPlaybookApprovalValidator(null);
+    this.durableContinuations.clear();
     this.isInitialized = false;
     console.log(`${LOG_PREFIX} Destroyed`);
   }
@@ -129,6 +174,138 @@ export class PlaybookEngine {
   }
 
   // ─────────────────────────────────────────────────────────────────────────
+  // Automatic-execution gate (v3.79.36 / Phase C M0)
+  // ─────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Build the live gate input from the ONE authority sources.
+   *
+   * Every field is read at CALL time, never cached: the user may freeze, pause
+   * or disable proactive work while a step is awaiting a model reply. Any read
+   * failure is a denial, not a default.
+   */
+  private automaticExecutionDecision(
+    context: Pick<PlaybookContext, 'trigger' | 'cancellation'>,
+  ): AutomaticPlaybookGateDecision {
+    // ONE autonomy-start decision. Hydration failure, isolated test-provider
+    // suppression and the proactive master switch are NOT re-implemented here;
+    // a condition added to `decideAutonomyStart` reaches Playbooks too.
+    let enabled = false;
+    let hydrationFailed = true;
+    let testProviderActive = true;
+    try {
+      enabled = useAiSettingsStore.getState().autonomousAgentEnabled === true;
+      hydrationFailed = hasAiSettingsHydrationFailed();
+      testProviderActive = isTestProviderActive();
+    } catch {
+      // An unreadable settings/test-provider state cannot prove a production run.
+      hydrationFailed = true;
+      testProviderActive = true;
+    }
+
+    return decideAutomaticPlaybookExecution({
+      quarantined: AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED,
+      trigger: context.trigger,
+      autonomy: decideAutonomyStart(enabled, hydrationFailed, testProviderActive),
+      runtimeStatus: readPlaybookRuntimeStatus(),
+      cancellationRequested: context.cancellation?.isCancelled() === true,
+    });
+  }
+
+  /** Log a closed gate once per reason. Denial is an outcome, never a silent skip. */
+  private logGateRefusal(
+    decision: AutomaticPlaybookGateDecision,
+    source: string,
+  ): void {
+    if (this.loggedGateRefusals.has(decision.reason)) return;
+    this.loggedGateRefusals.add(decision.reason);
+    console.warn(
+      `${LOG_PREFIX} Automatic execution refused in ${source}: ${decision.reason} — ${PLAYBOOK_NOT_APPLIED}`,
+    );
+  }
+
+  /**
+   * The CURRENT execution record.
+   *
+   * `this.store` is the zustand state object captured at construction; every
+   * `set()` produces a NEW object, so reading `this.store.activeExecutions`
+   * returned the initial empty map. Ask the live store instead — the public
+   * actions already did.
+   */
+  private currentExecution(executionId: string): PlaybookExecution {
+    return usePlaybookStore.getState().activeExecutions[executionId]!;
+  }
+
+  /**
+   * Is this durable approval still the verified pause of a LIVE Playbook run?
+   *
+   * The approval card executes the action itself; this predicate is the
+   * execution boundary's second question: is there still a run that raised this
+   * card and is waiting on it? A consumed approval, a cancelled or rejected run,
+   * a restart (the continuation map is in memory) and a completed run all
+   * answer NO, so a stale card cannot execute a write for a dead run.
+   *
+   * Pure/read-only, so it may be called from `executeApprovedAction` through
+   * the dependency-free bridge.
+   */
+  private isDurableApprovalLive(approvalId: string): boolean {
+    const pending = this.durableContinuations.get(approvalId);
+    if (!pending) return false;
+    const execution = usePlaybookStore.getState().activeExecutions[pending.executionId];
+    if (!execution || execution.status !== 'paused') return false;
+    const playbook = this.getPlaybook(execution.playbookId);
+    const step = playbook?.steps.find((candidate) => candidate.id === pending.stepId);
+    return Boolean(step && step.type === 'tool_call');
+  }
+
+  /**
+   * Stop an execution that lost its authority mid-run. The status is
+   * `cancelled` (not `failed`): the user's pause is not a defect in the playbook.
+   */
+  private stopExecution(
+    executionId: string,
+    decision: AutomaticPlaybookGateDecision,
+  ): PlaybookExecution {
+    console.warn(
+      `${LOG_PREFIX} Stopping execution ${executionId}: ${decision.reason} — ${PLAYBOOK_NOT_APPLIED}`,
+    );
+    this.store.updateExecutionStatus(executionId, 'cancelled');
+    // A stopped run must not leave a card that could write after the stop.
+    this.withdrawExecutionApprovals(executionId);
+    this.eventBus.emit('playbook:cancelled', {
+      executionId,
+      reason: decision.reason,
+    });
+    return this.currentExecution(executionId);
+  }
+
+  /** Remove every in-memory AND durable approval belonging to an execution. */
+  private withdrawExecutionApprovals(executionId: string): void {
+    for (const approval of usePlaybookStore
+      .getState()
+      .pendingApprovals.filter((a) => a.executionId === executionId)) {
+      this.store.removeApprovalRequest(approval.id);
+    }
+    for (const [approvalId, pending] of Array.from(this.durableContinuations.entries())) {
+      if (pending.executionId !== executionId) continue;
+      this.durableContinuations.delete(approvalId);
+      // Removes the card from the ONE durable queue and its SQLite row, so a
+      // cancelled/rejected execution cannot be executed by a stale approval.
+      useAutonomousAgentStore.getState().removeApprovalRequest(approvalId);
+    }
+  }
+
+  /** A refused step is a failure with the shared not-applied contract sentence. */
+  private refusedStep(step: PlaybookStep, decision: AutomaticPlaybookGateDecision): StepResult {
+    return {
+      stepId: step.id,
+      status: 'failed',
+      error: playbookRefusalMessage(decision.reason),
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
   // Execution
   // ─────────────────────────────────────────────────────────────────────────
 
@@ -143,11 +320,25 @@ export class PlaybookEngine {
       throw new Error(`Playbook is disabled: ${playbook.name}`);
     }
 
+    // FAIL CLOSED ON PROVENANCE. The old code defaulted a missing trigger to
+    // `manual`, so a future programmatic caller (or the threshold path) that
+    // omitted it was silently treated as a user running it. A missing trigger is
+    // now an automatic attempt with unknown provenance and is refused.
+    const trigger = typeof context.trigger === 'string' ? context.trigger.trim() : '';
+
     const enrichedContext: PlaybookContext = {
       ...context,
-      trigger: context.trigger || 'manual',
+      trigger,
       executionId: `exec_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
     };
+
+    // INGRESS BOUNDARY: refuse before `startExecution`, so a closed gate cannot
+    // leave an execution record that looks like something ran.
+    const decision = this.automaticExecutionDecision(enrichedContext);
+    if (!decision.allowed) {
+      this.logGateRefusal(decision, 'executePlaybook');
+      throw new AutomaticPlaybookRefusedError(decision.reason, trigger);
+    }
 
     console.log(`${LOG_PREFIX} Executing playbook: ${playbook.name}`, { context: enrichedContext });
 
@@ -181,14 +372,31 @@ export class PlaybookEngine {
   private async runExecution(
     playbook: Playbook,
     context: PlaybookContext,
-    executionId: string
+    executionId: string,
+    startIndex = 0
   ): Promise<PlaybookExecution> {
     const steps = playbook.steps;
     let stepCount = 0;
+    let stoppedAtStepLimit = false;
 
-    for (let i = 0; i < steps.length; i++) {
+    for (let i = startIndex; i < steps.length; i++) {
+      // A CANCELLED run is terminal. `cancelExecution` sets this status and
+      // removes every approval; a callback or stale card must never restart it.
+      const live = usePlaybookStore.getState().activeExecutions[executionId];
+      if (!live) throw new Error(`Execution not found: ${executionId}`);
+      if (live.status === 'cancelled') return live;
+
+      // EXECUTION BOUNDARY: the gate is re-read between steps. A pause/stop or
+      // the loop leaving `running` after the first step refuses the next one,
+      // and a cancelled token stops a fire-and-forget threshold run.
+      const decision = this.automaticExecutionDecision(context);
+      if (!decision.allowed) {
+        return this.stopExecution(executionId, decision);
+      }
+
       if (stepCount >= this.maxStepsPerExecution) {
         console.warn(`${LOG_PREFIX} Max steps reached, stopping execution`);
+        stoppedAtStepLimit = true;
         break;
       }
 
@@ -200,12 +408,51 @@ export class PlaybookEngine {
       try {
         const result = await this.executeStep(step, context, executionId);
 
-        if (result.status === 'waiting_approval') {
-          console.log(`${LOG_PREFIX} Step paused for approval: ${step.name}`);
-          return this.store.activeExecutions[executionId]!;
+        // A cancel that landed WHILE the step was awaited is terminal. Without
+        // this re-read, a step returning `completed`/`failed`/`paused` would
+        // overwrite `cancelled` and the run could report success after a pause.
+        const afterStep = usePlaybookStore.getState().activeExecutions[executionId];
+        if (afterStep?.status === 'cancelled') {
+          this.store.addStepResult(executionId, { ...result, cancelled: true });
+          // A card raised during the step may not have existed when cancel ran.
+          this.withdrawExecutionApprovals(executionId);
+          return afterStep;
+        }
+
+        // A cancellation observed inside the step (the executor's own
+        // `metadata.cancelled`) is NOT a playbook defect. Record the step, but
+        // settle the run as `cancelled` so the user's pause is truthful.
+        if (result.cancelled) {
+          this.store.addStepResult(executionId, result);
+          return this.stopExecution(executionId, { allowed: false, reason: 'cancelled' });
         }
 
         this.store.addStepResult(executionId, result);
+
+        // Step outputs are the declared `{{steps.<id>.<field>}}` vocabulary.
+        // A later tool step (create_rfi, create_reminder) reads them through
+        // `getFieldValue`; without this the arguments were literal placeholders.
+        if (result.status === 'completed' && result.result !== undefined) {
+          const steps = {
+            ...((context.metadata?.steps as Record<string, unknown> | undefined) ?? {}),
+          };
+          steps[step.id] = result.result;
+          context.metadata = { ...context.metadata, steps };
+        }
+
+        if (result.status === 'waiting_approval') {
+          console.log(`${LOG_PREFIX} Step paused for approval: ${step.name}`);
+          // `paused` is the terminal-for-now state; `approveStep` or the durable
+          // approval bridge is the ONLY way back to `running`.
+          this.store.updateExecutionStatus(executionId, 'paused');
+          this.eventBus.emit('playbook:waiting_approval', {
+            executionId,
+            stepId: step.id,
+            stepName: step.name,
+            approvalId: result.approvalId,
+          });
+          return this.currentExecution(executionId);
+        }
 
         this.eventBus.emit('playbook:step_completed', {
           executionId,
@@ -221,22 +468,36 @@ export class PlaybookEngine {
             stepId: step.id,
             error: result.error,
           });
-          return this.store.activeExecutions[executionId]!;
+          return this.currentExecution(executionId);
         }
 
         stepCount++;
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
-        console.error(`${LOG_PREFIX} Step failed: ${step.name}`, errorMessage);
+        // A manual run has no cancellation token. If the user cancelled while
+        // the step was throwing, the live status is the only truthful signal;
+        // without this re-read the catch wrote `failed` over `cancelled`.
+        const afterError = usePlaybookStore.getState().activeExecutions[executionId];
+        const cancelled =
+          afterError?.status === 'cancelled' ||
+          (error instanceof AutomaticPlaybookRefusedError && error.reason === 'cancelled') ||
+          context.cancellation?.isCancelled() === true;
 
         const failResult: StepResult = {
           stepId: step.id,
           status: 'failed',
           error: errorMessage,
+          cancelled,
           timestamp: new Date().toISOString(),
         };
 
         this.store.addStepResult(executionId, failResult);
+
+        if (cancelled) {
+          return this.stopExecution(executionId, { allowed: false, reason: 'cancelled' });
+        }
+
+        console.error(`${LOG_PREFIX} Step failed: ${step.name}`, errorMessage);
         this.store.updateExecutionStatus(executionId, 'failed');
 
         this.eventBus.emit('playbook:failed', {
@@ -245,14 +506,30 @@ export class PlaybookEngine {
           error: errorMessage,
         });
 
-        return this.store.activeExecutions[executionId]!;
+        return this.currentExecution(executionId);
       }
+    }
+
+    // A bounded run that stopped BEFORE its last step is not a completion.
+    // Reporting `completed` here was a false success: earlier steps may have
+    // applied while the remaining ones never ran.
+    if (stoppedAtStepLimit) {
+      const error =
+        `Playbook stopped after ${this.maxStepsPerExecution} steps; ` +
+        `the remaining ${steps.length - startIndex - stepCount} step(s) were not executed.`;
+      this.store.updateExecutionStatus(executionId, 'failed');
+      this.eventBus.emit('playbook:failed', {
+        executionId,
+        playbookId: playbook.id,
+        error,
+      });
+      return this.currentExecution(executionId);
     }
 
     this.store.updateExecutionStatus(executionId, 'completed');
     this.eventBus.emit('playbook:completed', { executionId, playbookId: playbook.id });
 
-    return this.store.activeExecutions[executionId]!;
+    return this.currentExecution(executionId);
   }
 
   async executeStep(
@@ -260,9 +537,38 @@ export class PlaybookEngine {
     context: PlaybookContext,
     executionId: string
   ): Promise<StepResult> {
+    // Defence in depth for a direct/internal caller of this public method. The
+    // provenance rule is the same one `executePlaybook` applies: no trigger is
+    // not a manual run.
+    const gate = this.automaticExecutionDecision(context);
+    if (!gate.allowed) {
+      this.logGateRefusal(gate, 'executeStep');
+      return {
+        ...this.refusedStep(step, gate),
+        ...(gate.reason === 'cancelled' ? { cancelled: true } : {}),
+      };
+    }
+
     try {
       if (step.requiresApproval && step.type !== 'approval') {
-        return await this.handleApprovalRequired(step, context, executionId);
+        // The in-memory approval store is a MANUAL workflow pause. It is not an
+        // authorization: every sensitive tool call still hits the durable
+        // executor gate. An automatic execution cannot satisfy it durably, so
+        // it refuses rather than pausing on state that will not survive.
+        if (!isManualPlaybookTrigger(context.trigger)) {
+          return {
+            stepId: step.id,
+            status: 'failed',
+              error: playbookApprovalStepRefusal(),
+            timestamp: new Date().toISOString(),
+          };
+        }
+        // A resumed manual run carries the exact step id the user approved.
+        // Only THAT step skips the pause, so approving cannot re-run an earlier
+        // step or grant a later one.
+        if (context.metadata?.approvedStepId !== step.id) {
+          return await this.handleApprovalRequired(step, context, executionId);
+        }
       }
 
       switch (step.type) {
@@ -270,10 +576,28 @@ export class PlaybookEngine {
           return await this.executeAiAnalysis(step, context);
 
         case 'tool_call':
-          return await this.executeToolCall(step, context);
+          return await this.executeToolCall(step, context, executionId);
 
         case 'approval':
-          return await this.createApprovalRequest(step, context, context.metadata);
+          if (!isManualPlaybookTrigger(context.trigger)) {
+            return {
+              stepId: step.id,
+              status: 'failed',
+            error: playbookApprovalStepRefusal(),
+              timestamp: new Date().toISOString(),
+            };
+          }
+          // Resumed after this exact approval: a pure approval step has no
+          // action of its own, so it is complete and the run continues.
+          if (context.metadata?.approvedStepId === step.id) {
+            return {
+              stepId: step.id,
+              status: 'completed',
+              result: { approved: true },
+              timestamp: new Date().toISOString(),
+            };
+          }
+          return await this.createApprovalRequest(step, context, context.metadata, executionId);
 
         case 'notification':
           return await this.sendNotification(step, context);
@@ -288,6 +612,20 @@ export class PlaybookEngine {
           return await this.executeDocumentScanStep(step, context);
 
         case 'brief_update':
+          // The living brief is a transient PROJECTION, not a canonical row,
+          // so it cannot carry a durable approval card. An automatic run must
+          // still not mutate it: background work may only READ. A manual Run
+          // Now is a human action, and the handler below re-checks the project
+          // lifecycle before touching the projection.
+          if (!isManualPlaybookTrigger(context.trigger)) {
+            return {
+              stepId: step.id,
+              status: 'failed',
+              error:
+                `An automatic Playbook cannot update the living brief — ${PLAYBOOK_NOT_APPLIED}`,
+              timestamp: new Date().toISOString(),
+            };
+          }
           return await this.executeBriefUpdateStep(step, context);
 
         case 'parallel':
@@ -366,7 +704,11 @@ export class PlaybookEngine {
     }
   }
 
-  private async executeToolCall(step: PlaybookStep, context: PlaybookContext): Promise<StepResult> {
+  private async executeToolCall(
+    step: PlaybookStep,
+    context: PlaybookContext,
+    executionId: string,
+  ): Promise<StepResult> {
     const toolName = step.config.toolName;
     if (!toolName) {
       return {
@@ -377,7 +719,48 @@ export class PlaybookEngine {
       };
     }
 
+    // A cancelled run is terminal, even if the cancellation landed after the
+    // step's own gate check. Nothing may be written.
+    if (this.currentExecution(executionId)?.status === 'cancelled') {
+      return {
+        stepId: step.id,
+        status: 'failed',
+        cancelled: true,
+        error: `Cancelled before the ${toolName} step — ${PLAYBOOK_NOT_APPLIED}`,
+        timestamp: new Date().toISOString(),
+      };
+    }
+
+    // The last check before the tool boundary. The gate includes the execution's
+    // cancellation token, so a pause during an AI step cannot let this write run.
+    const decision = this.automaticExecutionDecision(context);
+    if (!decision.allowed) {
+      this.logGateRefusal(decision, 'executeToolCall');
+      return {
+        ...this.refusedStep(step, decision),
+        ...(decision.reason === 'cancelled' ? { cancelled: true } : {}),
+      };
+    }
+
     const resolvedArgs = this.resolveToolArgs(step.config.toolArgs || {}, context);
+
+    // A template that cannot resolve must NOT become a literal argument. A
+    // Playbook that would write `projectId: "{{context.projectId}}"` (or a
+    // nested/legacy `{steps.x.y}`) is refused before the tool boundary. Walk
+    // the whole arg tree: `resolveToolArgs` recurses into objects, so checking
+    // only top-level strings let nested placeholders through.
+    const unresolvedKeys: string[] = [];
+    this.collectUnresolvedArgs(resolvedArgs, '', unresolvedKeys);
+    if (unresolvedKeys.length > 0) {
+      return {
+        stepId: step.id,
+        status: 'failed',
+        error:
+          `Could not resolve ${unresolvedKeys.join(', ')} for ${toolName}. ` +
+          `Refusing to write literal placeholders — ${PLAYBOOK_NOT_APPLIED}`,
+        timestamp: new Date().toISOString(),
+      };
+    }
 
     const toolCall = {
       id: `playbook_${Date.now()}`,
@@ -390,16 +773,89 @@ export class PlaybookEngine {
     const execContext = {
       lastCreatedProjectId: context.projectId,
       lastCreatedNoteId: context.noteId,
+      aiSource: 'playbook',
+      // Tags a durable card as belonging to THIS in-memory run; boot discards
+      // untracked Playbook cards so a restart cannot execute a write for a run
+      // that no longer exists.
+      playbookExecutionId: executionId,
+      playbookStepId: step.id,
       // v3.79.23 2b-1 — a playbook the user chose to run is a separately
       // authorized pathway. Scoped to the playbook's project and to the ONE
       // tool this declared step uses; it grants no general write authority.
+      //
+      // v3.79.36 — `playbook` is now an approval origin, and a register create
+      // additionally uses the loop's shared APPROVAL_REQUIRED_TOOLS policy.
+      // The executor therefore raises the ONE durable ApprovalCard for every
+      // sensitive step; this path never mints a HumanApprovalGrant.
       mutationAuthority: createSystemAuthority({
         subsystem: 'playbook',
         projectId: context.projectId,
         tools: [toolName],
       }),
+      // Cancellation reaches the executor's own last-moment write check.
+      ...(context.cancellation ? { cancellation: context.cancellation } : {}),
     };
     const result: ToolResult = await this.toolExecutor.execute(toolCall, execContext);
+
+    // The executor's own last-moment cancellation check. It is a cancellation,
+    // not a playbook failure; `runExecution` settles the run as `cancelled`.
+    if (result.metadata?.cancelled === true) {
+      return {
+        stepId: step.id,
+        status: 'failed',
+        cancelled: true,
+        result: result.content,
+        error: result.content,
+        timestamp: new Date().toISOString(),
+      };
+    }
+
+    // A sensitive step was NOT executed; the ONE durable ApprovalCard was
+    // raised. Pause the run and record the exact approval id. The card executes
+    // the action through `executeApprovedAction`; this engine only continues
+    // AFTER the step when that verified completion arrives. Resuming the step
+    // itself would raise a second card for the same write.
+    if (result.metadata?.requiresApproval === true) {
+      const approvalId = typeof result.metadata.approvalId === 'string'
+        ? result.metadata.approvalId.trim()
+        : '';
+
+      if (!isManualPlaybookTrigger(context.trigger)) {
+        // The executor persisted the request BEFORE returning. An automatic run
+        // cannot pause for it, so withdraw it: a card must never outlive a run
+        // that will not resume.
+        if (approvalId) {
+          this.durableContinuations.delete(approvalId);
+          useAutonomousAgentStore.getState().removeApprovalRequest(approvalId);
+        }
+        return {
+          stepId: step.id,
+          status: 'failed',
+          result: result.content,
+          error: `An automatic Playbook cannot pause for the shared ApprovalCard — ${PLAYBOOK_NOT_APPLIED}`,
+          timestamp: new Date().toISOString(),
+        };
+      }
+
+      if (!approvalId) {
+        return {
+          stepId: step.id,
+          status: 'failed',
+          result: result.content,
+          error: `The approval request did not return its id, so the run cannot be reconciled — ${PLAYBOOK_NOT_APPLIED}`,
+          timestamp: new Date().toISOString(),
+        };
+      }
+
+      this.durableContinuations.set(approvalId, { executionId, stepId: step.id });
+      return {
+        stepId: step.id,
+        status: 'waiting_approval',
+        result: result.content,
+        approvalId,
+        timestamp: new Date().toISOString(),
+      };
+    }
 
     // Delegates to the shared predicate rather than a prefix-only check — the
     // same bug executionLayer.ts had (see its isErrorContent): a
@@ -419,13 +875,17 @@ export class PlaybookEngine {
   private async createApprovalRequest(
     step: PlaybookStep,
     context: PlaybookContext,
-    data: unknown
+    data: unknown,
+    executionId: string,
   ): Promise<StepResult> {
     const approvalId = `approval_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 
     const request: ApprovalRequest = {
       id: approvalId,
-      executionId: context.executionId || '',
+      // Use the execution id the store actually created. `context.executionId`
+      // is the pre-store value; the two can differ, and an orphaned approval
+      // could never be approved or rejected.
+      executionId,
       step,
       context,
       data,
@@ -438,7 +898,7 @@ export class PlaybookEngine {
       approvalId,
       stepId: step.id,
       stepName: step.name,
-      executionId: context.executionId,
+      executionId,
       context,
     });
 
@@ -553,11 +1013,50 @@ export class PlaybookEngine {
     }
   }
 
+  /** Collect every path whose value is still an unresolved template. */
+  private collectUnresolvedArgs(value: unknown, path: string, out: string[]): void {
+    if (typeof value === 'string') {
+      // Double-brace anywhere, or the whole-string single-brace form the
+      // resolver accepts. A resolved value cannot contain either shape.
+      if (/\{\{[^}]+\}\}/.test(value) || /^\{[^{}]+\}$/.test(value.trim())) {
+        out.push(path || 'value');
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach((item, index) =>
+        this.collectUnresolvedArgs(item, path ? `${path}[${index}]` : `[${index}]`, out),
+      );
+      return;
+    }
+    if (value && typeof value === 'object') {
+      for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+        this.collectUnresolvedArgs(child, path ? `${path}.${key}` : key, out);
+      }
+    }
+  }
+
   private getFieldValue(field: string, context: PlaybookContext): unknown {
-    const parts = field.split('.');
+    // The declared template vocabulary is `{{context.x}}` and
+    // `{{steps.<stepId>.<field>}}`. The old reader treated the leading word as a
+    // property OF the context, so every `context.projectId` resolved to
+    // undefined and create_rfi received a literal placeholder as its project.
+    let parts = field.split('.');
     let value: unknown = context;
+    if (parts[0] === 'context') parts = parts.slice(1);
+    if (parts[0] === 'steps') {
+      value = context.metadata?.steps;
+      parts = parts.slice(1);
+    }
 
     for (const part of parts) {
+      if (typeof value === 'string') {
+        try {
+          value = JSON.parse(value);
+        } catch {
+          return undefined;
+        }
+      }
       if (value && typeof value === 'object') {
         value = (value as Record<string, unknown>)[part];
       } else {
@@ -573,82 +1072,30 @@ export class PlaybookEngine {
   // ─────────────────────────────────────────────────────────────────────────
 
   /**
-   * Scaffold step — runs scaffold extraction on a project.
-   * Auto-applies items with confidence > autoApplyThreshold (default 0.7).
+   * Scaffold step — REFUSED in a Playbook (v3.79.36 corrective).
+   *
+   * A scaffold write is not one tool call: `applyScaffoldItems` runs a LOOP of
+   * `create_task` / `create_event` / `create_note` / `create_risk` / `create_rfi`
+   * / `create_submittal` under its own `scaffold` authority. A Playbook cannot
+   * bind that loop to one origin, one argument set or one durable card, and it
+   * cannot safely resume half-applied items after an approval.
+   *
+   * Refuse BEFORE any session or item is created. The user reviews and applies
+   * the scaffold in the project Notebook, where each item is visible; a Playbook
+   * must not become a second, bulk register writer.
    */
   private async executeScaffoldStep(
     step: PlaybookStep,
-    context: PlaybookContext
+    _context: PlaybookContext
   ): Promise<StepResult> {
-    const projectId = step.config.projectId || context.projectId || '';
-    const projectName = step.config.projectName || 'Project';
-    const templateId = step.config.templateId;
-    const autoApplyThreshold = step.config.autoApplyThreshold ?? 0.7;
-
-    if (!projectId) {
-      return {
-        stepId: step.id,
-        status: 'failed',
-        error: 'No projectId specified for scaffold step',
-        timestamp: new Date().toISOString(),
-      };
-    }
-
-    try {
-      const { createAndExtractSession, applyScaffoldItems } = await import('../scaffoldSessionService');
-
-      const session = await createAndExtractSession(
-        projectId,
-        projectName,
-        { templateId: templateId as string | undefined },
-        (msg) => console.log(`${LOG_PREFIX} [ScaffoldStep] ${msg}`)
-      );
-
-      if (session.error) {
-        return {
-          stepId: step.id,
-          status: 'failed',
-          error: session.error,
-          timestamp: new Date().toISOString(),
-        };
-      }
-
-      // Auto-apply items above threshold
-      const highConfidenceItems = session.pendingItems.filter(
-        (item) => item.confidence >= autoApplyThreshold
-      );
-
-      let applyResult = null;
-      if (highConfidenceItems.length > 0) {
-        applyResult = await applyScaffoldItems(
-          session,
-          highConfidenceItems,
-          (msg) => console.log(`${LOG_PREFIX} [ScaffoldStep] ${msg}`)
-        );
-      }
-
-      const totalItems = session.synthesisResult?.synthesis.allItems.length || 0;
-      const appliedCount = highConfidenceItems.length;
-
-      return {
-        stepId: step.id,
-        status: 'completed',
-        result: {
-          sessionId: session.id,
-          totalItems,
-          appliedCount,
-          applyResult,
-        },
-        timestamp: new Date().toISOString(),
-      };
-    } catch (err) {
-      return {
-        stepId: step.id,
-        status: 'failed',
-        error: `Scaffold step failed: ${err instanceof Error ? err.message : String(err)}`,
-        timestamp: new Date().toISOString(),
-      };
-    }
+    return {
+      stepId: step.id,
+      status: 'failed',
+      error:
+        'Scaffold steps are not supported in Playbook execution: they write multiple ' +
+        `register rows that cannot be bound to one approval. Run the scaffold from the project Notebook. ${PLAYBOOK_NOT_APPLIED}`,
+      timestamp: new Date().toISOString(),
+    };
   }
 
   /**
@@ -721,15 +1168,28 @@ export class PlaybookEngine {
     }
 
     try {
+      // The brief is a projection, but it is still project-keyed work: a
+      // Frozen/Closed project must not be managed by a manual Playbook either.
+      const { blockMutationForProjectId } = await import('../projectAuthority');
+      const lifecycleBlock = await blockMutationForProjectId(projectId);
+      if (lifecycleBlock) {
+        return {
+          stepId: step.id,
+          status: 'failed',
+          error: lifecycleBlock.content,
+          timestamp: new Date().toISOString(),
+        };
+      }
+
       const { updateBriefWithScaffold, updateBriefWithMeeting } = await import('../livingProjectBrief');
 
       // If scaffold data exists in context, update with scaffold
       if (context.metadata?.scaffoldData) {
-        updateBriefWithScaffold(projectId, context.metadata.scaffoldData as any);
+        await updateBriefWithScaffold(projectId, context.metadata.scaffoldData as any);
       }
       // If meeting data exists in context, update with meeting
       else if (context.metadata?.meetingAnalysis) {
-        updateBriefWithMeeting(projectId, context.metadata.meetingAnalysis as any);
+        await updateBriefWithMeeting(projectId, context.metadata.meetingAnalysis as any);
       } else {
         // No relevant metadata to update the brief with — skip rather than falsely report success
         return {
@@ -754,6 +1214,21 @@ export class PlaybookEngine {
         timestamp: new Date().toISOString(),
       };
     }
+  }
+
+  /**
+   * A write or approval sub-step cannot be reconciled inside a composite step.
+   * Returns the offending step so the parent can refuse before execution.
+   */
+  private nestedApprovalSubStep(subSteps: PlaybookStep[]): PlaybookStep | undefined {
+    return subSteps.find((subStep) => {
+      if (subStep.requiresApproval || subStep.type === 'approval') return true;
+      if (subStep.type !== 'tool_call') return false;
+      return requiresBoundHumanApproval(
+        String(subStep.config.toolName ?? ''),
+        (subStep.config.toolArgs ?? {}) as Record<string, unknown>,
+      );
+    });
   }
 
   /**
@@ -782,6 +1257,19 @@ export class PlaybookEngine {
       console.warn(
         `${LOG_PREFIX} Parallel step capped from ${rawSubSteps.length} to ${MAX_PARALLEL_SUB_STEPS} sub-steps`
       );
+    }
+
+    // A write inside a parallel group cannot be reconciled: its card pauses a
+    // sub-step, the parent still reports completed, and the card outlives the
+    // run. Refuse before executing anything.
+    const unsupported = this.nestedApprovalSubStep(subSteps);
+    if (unsupported) {
+      return {
+        stepId: step.id,
+        status: 'failed',
+        error: `Parallel sub-step "${unsupported.name}" changes data or needs approval; approval-gated sub-steps are not supported — ${PLAYBOOK_NOT_APPLIED}`,
+        timestamp: new Date().toISOString(),
+      };
     }
 
     const results = await Promise.allSettled(
@@ -822,6 +1310,16 @@ export class PlaybookEngine {
         stepId: step.id,
         status: 'completed',
         result: { message: 'No sub-steps to execute', iterations: 0 },
+        timestamp: new Date().toISOString(),
+      };
+    }
+
+    const unsupported = this.nestedApprovalSubStep(subSteps);
+    if (unsupported) {
+      return {
+        stepId: step.id,
+        status: 'failed',
+        error: `Loop sub-step "${unsupported.name}" changes data or needs approval; approval-gated sub-steps are not supported — ${PLAYBOOK_NOT_APPLIED}`,
         timestamp: new Date().toISOString(),
       };
     }
@@ -881,35 +1379,214 @@ export class PlaybookEngine {
   // Resume / Cancel Execution
   // ─────────────────────────────────────────────────────────────────────────
 
+  /**
+   * Resume a MANUAL execution that paused on the Playbook's own in-memory
+   * approval. The pending approval is the verified resume point; the caller
+   * cannot choose a start index. CatchUp and the Playbooks page both go through
+   * `approveStep`, which delegates here after removing the approval.
+   */
   async resumeExecution(executionId: string, approvalData?: unknown): Promise<PlaybookExecution> {
     const execution = usePlaybookStore.getState().activeExecutions[executionId];
+    if (!execution) throw new Error(`Execution not found: ${executionId}`);
 
-    if (!execution) {
-      throw new Error(`Execution not found: ${executionId}`);
+    const playbook = this.getPlaybook(execution.playbookId);
+    if (!playbook) throw new Error(`Playbook not found for execution: ${executionId}`);
+
+    const approval = usePlaybookStore
+      .getState()
+      .pendingApprovals.find((a) => a.executionId === executionId);
+    if (!approval) {
+      throw new Error(
+        `No verified pending step for execution ${executionId}; refusing to guess a resume point. ${PLAYBOOK_NOT_APPLIED}`,
+      );
+    }
+
+    const stepIndex = playbook.steps.findIndex((s) => s.id === approval.step.id);
+    if (stepIndex < 0) {
+      throw new Error(
+        `The pending step is not in playbook ${playbook.id}; refusing to resume. ${PLAYBOOK_NOT_APPLIED}`,
+      );
+    }
+
+    const startIndex =
+      playbook.steps[stepIndex].type === 'approval' ? stepIndex + 1 : stepIndex;
+
+    // Consume the verified pause. A resumed run must not leave its approval
+    // behind (a card outliving a completed run) or be resumable twice.
+    this.store.removeApprovalRequest(approval.id);
+
+    return this.continueWithApproval(
+      executionId,
+      playbook,
+      execution.context,
+      startIndex,
+      approval.step.id,
+      approvalData ?? approval.data,
+    );
+  }
+
+  /**
+   * The ONE continuation path for an in-memory approval. The step id is
+   * supplied from the verified pending approval, never from a caller.
+   */
+  private async continueWithApproval(
+    executionId: string,
+    playbook: Playbook,
+    context: PlaybookContext,
+    startIndex: number,
+    approvedStepId: string,
+    approvalData: unknown,
+  ): Promise<PlaybookExecution> {
+    const execution = usePlaybookStore.getState().activeExecutions[executionId];
+    if (!execution || !this.isResumableStatus(execution.status)) {
+      throw new Error(
+        `Execution ${executionId} is ${execution?.status ?? 'missing'} and cannot be resumed. ${PLAYBOOK_NOT_APPLIED}`,
+      );
+    }
+
+    const enrichedContext: PlaybookContext = {
+      ...context,
+      metadata: {
+        ...context.metadata,
+        ...(approvalData !== undefined ? { approvalData } : {}),
+        // Only the exact approved step may skip its pause.
+        approvedStepId,
+      },
+    };
+
+    return this.enterRunningAndContinue(executionId, playbook, enrichedContext, startIndex);
+  }
+
+  private isResumableStatus(status: PlaybookExecution['status']): boolean {
+    return status === 'running' || status === 'paused';
+  }
+
+  private async enterRunningAndContinue(
+    executionId: string,
+    playbook: Playbook,
+    enrichedContext: PlaybookContext,
+    startIndex: number,
+  ): Promise<PlaybookExecution> {
+    // A resumed execution is still bound by the gate. A manual approval is a
+    // human decision, but a cancelled token or a closed automatic gate must not
+    // let the continuation write.
+    const decision = this.automaticExecutionDecision(enrichedContext);
+    if (!decision.allowed) {
+      this.logGateRefusal(decision, 'resumeExecution');
+      this.store.updateExecutionStatus(executionId, 'cancelled');
+      this.withdrawExecutionApprovals(executionId);
+      throw new AutomaticPlaybookRefusedError(decision.reason, enrichedContext.trigger ?? '');
+    }
+
+    // The resumed context is the ONE the run mutates with step outputs. Without
+    // persisting it, a later durable card would resume from the ORIGINAL
+    // context and lose every step executed since the in-memory approval, so
+    // `{{steps.*}}` in the next tool call would be unresolved.
+    this.store.updateExecution(executionId, { context: enrichedContext });
+    this.store.updateExecutionStatus(executionId, 'running');
+    return this.runExecution(playbook, enrichedContext, executionId, startIndex);
+  }
+
+  /**
+   * The ONE durable-approval callback. It never executes the action; the card
+   * already did through `executeApprovedAction`. It resumes AFTER the completed
+   * step only when the live execution is still paused and the step matches.
+   * Duplicate callbacks, cancellation, rejection and a restart find no valid
+   * continuation and perform no write.
+   */
+  private handleDurableApproval(
+    approvalId: string,
+    outcome: PlaybookApprovalOutcome,
+  ): void {
+    const pending = this.durableContinuations.get(approvalId);
+    if (!pending) return;
+    this.durableContinuations.delete(approvalId);
+
+    const execution = usePlaybookStore.getState().activeExecutions[pending.executionId];
+    if (!execution || execution.status !== 'paused') {
+      // Cancelled, rejected, completed or lost to a restart: never resume.
+      return;
     }
 
     const playbook = this.getPlaybook(execution.playbookId);
-    if (!playbook) {
-      throw new Error(`Playbook not found for execution: ${executionId}`);
+    const stepIndex = playbook
+      ? playbook.steps.findIndex((s) => s.id === pending.stepId)
+      : -1;
+
+    if (!playbook || stepIndex < 0 || playbook.steps[stepIndex].type !== 'tool_call') {
+      this.store.updateExecutionStatus(pending.executionId, 'failed');
+      this.eventBus.emit('playbook:failed', {
+        executionId: pending.executionId,
+        stepId: pending.stepId,
+        error: `The approved step is no longer resolvable — ${PLAYBOOK_NOT_APPLIED}`,
+      });
+      return;
     }
 
-    console.log(`${LOG_PREFIX} Resuming execution: ${executionId}`);
+    const step = playbook.steps[stepIndex];
+    const requiresBoundApproval =
+      requiresBoundHumanApproval(
+        String(step.config.toolName ?? ''),
+        (step.config.toolArgs ?? {}) as Record<string, unknown>,
+      );
+    if (!requiresBoundApproval) {
+      // The step no longer needs a bound card; do not invent a continuation.
+      return;
+    }
 
-    const enrichedContext: PlaybookContext = {
-      ...execution.context,
-      ...(approvalData ? { metadata: { ...execution.context.metadata, approvalData } } : {}),
+    if (outcome.status === 'rejected') {
+      this.store.updateExecutionStatus(pending.executionId, 'cancelled');
+      this.eventBus.emit('playbook:rejected', {
+        executionId: pending.executionId,
+        stepId: pending.stepId,
+      });
+      return;
+    }
+
+    this.store.addStepResult(pending.executionId, {
+      stepId: pending.stepId,
+      status: 'completed',
+      result: outcome.content,
+      approvalId,
+      timestamp: new Date().toISOString(),
+    });
+
+    // The approved step's output is the declared `{{steps.<id>.*}}` source for
+    // later steps. Prefer structured tool metadata; fall back to the content.
+    const stepOutput =
+      outcome.metadata && Object.keys(outcome.metadata).length > 0
+        ? outcome.metadata
+        : outcome.content;
+    const steps = {
+      ...((execution.context.metadata?.steps as Record<string, unknown> | undefined) ?? {}),
+      [pending.stepId]: stepOutput,
     };
+    execution.context.metadata = { ...execution.context.metadata, steps };
 
-    this.store.updateExecutionStatus(executionId, 'running');
+    this.store.updateExecutionStatus(pending.executionId, 'running');
 
-    return this.runExecution(playbook, enrichedContext, executionId);
+    void this.enterRunningAndContinue(
+      pending.executionId,
+      playbook,
+      execution.context,
+      stepIndex + 1,
+    ).catch((error) => {
+      console.error(`${LOG_PREFIX} Durable-approved continuation failed:`, error);
+    });
   }
 
-  cancelExecution(executionId: string): void {
+  cancelExecution(executionId: string): boolean {
+    const execution = usePlaybookStore.getState().activeExecutions[executionId];
+    if (!execution || execution.status === 'completed') return false;
+
     this.store.cancelExecution(executionId);
-    console.log(`${LOG_PREFIX} Cancelled execution: ${executionId}`);
+    // Removes in-memory approvals AND the durable card for this run. A stale
+    // approval must never be able to write after the user cancelled.
+    this.withdrawExecutionApprovals(executionId);
+    console.log(`${LOG_PREFIX} Cancelled execution: ${executionId} — ${PLAYBOOK_NOT_APPLIED}`);
 
     this.eventBus.emit('playbook:cancelled', { executionId });
+    return true;
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -918,10 +1595,14 @@ export class PlaybookEngine {
 
   requestApproval(step: PlaybookStep, context: PlaybookContext, data: unknown): string {
     const approvalId = `approval_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+    // Prefer the LIVE store-created execution id; `context.executionId` is the
+    // pre-store value and an orphaned approval could never be resolved.
+    const executionId =
+      usePlaybookStore.getState().currentExecutionId || context.executionId || '';
 
     const request: ApprovalRequest = {
       id: approvalId,
-      executionId: context.executionId || '',
+      executionId,
       step,
       context,
       data,
@@ -934,7 +1615,7 @@ export class PlaybookEngine {
       approvalId,
       stepId: step.id,
       stepName: step.name,
-      executionId: context.executionId,
+      executionId,
     });
 
     console.log(`${LOG_PREFIX} Approval requested: ${approvalId}`);
@@ -942,36 +1623,88 @@ export class PlaybookEngine {
     return approvalId;
   }
 
-  approveStep(executionId: string, stepId: string, modifiedData?: unknown): void {
+  approveStep(executionId: string, stepId: string, modifiedData?: unknown): boolean {
     const approvals = usePlaybookStore.getState().pendingApprovals;
     const approval = approvals.find((a) => a.executionId === executionId && a.step.id === stepId);
 
     if (!approval) {
       console.warn(`${LOG_PREFIX} No approval found for step: ${stepId}`);
-      return;
+      return false;
     }
+
+    const execution = usePlaybookStore.getState().activeExecutions[executionId];
+    const playbook = execution ? this.getPlaybook(execution.playbookId) : undefined;
+    const stepIndex = playbook
+      ? playbook.steps.findIndex((s) => s.id === stepId)
+      : -1;
+
+    if (!execution || !this.isResumableStatus(execution.status)) {
+      // The run was cancelled, completed or failed. Remove the stale pause and
+      // never write.
+      this.store.removeApprovalRequest(approval.id);
+      console.warn(
+        `${LOG_PREFIX} Execution ${executionId} is ${execution?.status ?? 'missing'}; approval ignored. ${PLAYBOOK_NOT_APPLIED}`,
+      );
+      return false;
+    }
+
+    if (!playbook || stepIndex < 0) {
+      // Without the exact step, the only safe continuation is none: restarting
+      // at 0 could re-run a completed tool step.
+      this.store.removeApprovalRequest(approval.id);
+      console.warn(`${LOG_PREFIX} Cannot resume ${executionId}: the approved step is not in the playbook`);
+      return false;
+    }
+
+    // A pure approval step has no action, so continue after it. An action step
+    // marked `requiresApproval` still has to run, so continue AT it; the
+    // `approvedStepId` marker skips only its pause.
+    const startIndex = playbook.steps[stepIndex].type === 'approval' ? stepIndex + 1 : stepIndex;
 
     this.store.removeApprovalRequest(approval.id);
     console.log(`${LOG_PREFIX} Approved step: ${stepId}`);
 
-    this.resumeExecution(executionId, modifiedData || approval.data);
+    void this.continueWithApproval(
+      executionId,
+      playbook,
+      execution.context,
+      startIndex,
+      stepId,
+      modifiedData ?? approval.data,
+    ).catch((error) => {
+      // `continueWithApproval` has already set the truthful status (cancelled
+      // on a closed gate, failed from `runExecution`); this only makes the
+      // cause visible instead of an unhandled rejection.
+      console.error(`${LOG_PREFIX} Approved continuation failed:`, error);
+    });
+    return true;
   }
 
-  rejectStep(executionId: string, stepId: string): void {
+  rejectStep(executionId: string, stepId: string): boolean {
     const approvals = usePlaybookStore.getState().pendingApprovals;
     const approval = approvals.find((a) => a.executionId === executionId && a.step.id === stepId);
 
     if (!approval) {
       console.warn(`${LOG_PREFIX} No approval found for step: ${stepId}`);
-      return;
+      return false;
     }
 
-    this.store.removeApprovalRequest(approval.id);
-    this.store.updateExecutionStatus(executionId, 'cancelled');
-
-    console.log(`${LOG_PREFIX} Rejected step: ${stepId}`);
+    // Rejection is a terminal cancellation for this run: remove every approval
+    // (in-memory and durable) so nothing can resume it. If the run was already
+    // terminal (a stale card), `cancelExecution` returns false — still remove
+    // THIS approval, otherwise it remains approvable after its run is over.
+    const cancelled = this.cancelExecution(executionId);
+    if (!cancelled) {
+      this.store.removeApprovalRequest(approval.id);
+      console.warn(
+        `${LOG_PREFIX} Rejected a stale approval for ${executionId}; the run was already terminal. ${PLAYBOOK_NOT_APPLIED}`,
+      );
+      return false;
+    }
+    console.log(`${LOG_PREFIX} Rejected step: ${stepId} — ${PLAYBOOK_NOT_APPLIED}`);
 
     this.eventBus.emit('playbook:rejected', { executionId, stepId });
+    return true;
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -1035,8 +1768,26 @@ export class PlaybookEngine {
   /**
    * Evaluate threshold triggers against fresh observation data from the autonomous agent.
    * Called by AutonomousAgent after every observeAllProjects() cycle.
+   *
+   * v3.79.36 — this path is now INSIDE the one automatic-execution gate. It used
+   * to call `executePlaybook()` directly, making it a second automatic writer
+   * beside the loop while the Playbooks page promised nothing ran in the
+   * background. The gate is checked at entry and again before EACH playbook, so
+   * a pause/stop that arrives mid-evaluation stops the remaining work, and the
+   * loop's cancellation token is passed all the way into the tool boundary.
    */
-  async evaluateThresholds(observations: import('../autonomousAgent/types').AgentObservation[]): Promise<void> {
+  async evaluateThresholds(
+    observations: import('../autonomousAgent/types').AgentObservation[],
+    cancellation?: CancellationToken,
+  ): Promise<void> {
+    if (cancellation?.isCancelled()) return;
+
+    const entryDecision = this.automaticExecutionDecision({ trigger: 'threshold', cancellation });
+    if (!entryDecision.allowed) {
+      this.logGateRefusal(entryDecision, 'evaluateThresholds');
+      return;
+    }
+
     const thresholdPlaybooks = this.listPlaybooks().filter(
       (p) => p.enabled && p.trigger.type === 'threshold' && p.trigger.config.threshold
     );
@@ -1047,9 +1798,21 @@ export class PlaybookEngine {
 
     for (const observation of observations) {
       for (const playbook of thresholdPlaybooks) {
-        const cooldownKey = `${playbook.id}:${observation.projectId}`;
-        const lastTriggered = this.thresholdCooldowns.get(cooldownKey) ?? 0;
+        // Pause/cancel between playbooks: nothing further may start.
+        if (cancellation?.isCancelled()) return;
+        const decision = this.automaticExecutionDecision({ trigger: 'threshold', cancellation });
+        if (!decision.allowed) {
+          this.logGateRefusal(decision, 'evaluateThresholds');
+          return;
+        }
 
+        const cooldownKey = `${playbook.id}:${observation.projectId}`;
+        // Two concurrent evaluations (or a repeated event) must never run the
+        // same playbook/project twice. The in-flight set is checked and claimed
+        // synchronously, before the first await.
+        if (this.thresholdInFlight.has(cooldownKey)) continue;
+
+        const lastTriggered = this.thresholdCooldowns.get(cooldownKey) ?? 0;
         if (now - lastTriggered < this.THRESHOLD_COOLDOWN_MS) continue;
 
         const threshold = playbook.trigger.config.threshold!;
@@ -1065,6 +1828,7 @@ export class PlaybookEngine {
           `(${threshold.field}=${fieldValue} ${threshold.operator} ${threshold.value})`
         );
 
+        this.thresholdInFlight.add(cooldownKey);
         this.thresholdCooldowns.set(cooldownKey, now);
 
         try {
@@ -1077,9 +1841,19 @@ export class PlaybookEngine {
               triggeredValue: fieldValue,
               observation,
             },
+            ...(cancellation ? { cancellation } : {}),
           });
         } catch (err) {
-          console.error(`${LOG_PREFIX} Threshold-triggered execution failed: ${playbook.name}`, err);
+          if (err instanceof AutomaticPlaybookRefusedError) {
+            // The gate closed between the pre-check and the call. Log once with
+            // the real reason; the cooldown stays set so a closed gate cannot
+            // turn into a retry storm.
+            this.logGateRefusal({ allowed: false, reason: err.reason }, 'evaluateThresholds');
+          } else {
+            console.error(`${LOG_PREFIX} Threshold-triggered execution failed: ${playbook.name}`, err);
+          }
+        } finally {
+          this.thresholdInFlight.delete(cooldownKey);
         }
       }
     }
@@ -1114,9 +1888,10 @@ export class PlaybookEngine {
   // ─────────────────────────────────────────────────────────────────────────
 
   startScheduler(): void {
-    if (AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED) {
+    const decision = this.automaticExecutionDecision({ trigger: 'scheduled' });
+    if (!decision.allowed) {
       console.warn(
-        `${LOG_PREFIX} Automatic scheduled execution is quarantined in this build — ` +
+        `${LOG_PREFIX} Automatic scheduled execution is closed (${decision.reason}) — ` +
           `playbooks run only when the user presses Run Now`,
       );
       return;
@@ -1145,7 +1920,11 @@ export class PlaybookEngine {
   }
 
   private async runScheduledChecks(): Promise<void> {
-    if (AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED) return;
+    const decision = this.automaticExecutionDecision({ trigger: 'scheduled' });
+    if (!decision.allowed) {
+      this.logGateRefusal(decision, 'runScheduledChecks');
+      return;
+    }
     const playbooks = this.listPlaybooks();
     const scheduledPlaybooks = playbooks.filter((p) => p.enabled && p.trigger.type === 'scheduled');
 
@@ -1223,9 +2002,11 @@ export class PlaybookEngine {
 
   onEvent(eventType: string, data: any, projectId?: string): void {
     // Event-triggered playbooks are automatic AI work too. Manual execution is
-    // the only path in this build.
-    if (AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED) {
-      console.log(`${LOG_PREFIX} Automatic event execution is quarantined — ignoring ${eventType}`);
+    // the only path in this build, and the ONE gate decides it — never a local
+    // constant that a future entry point could forget.
+    const decision = this.automaticExecutionDecision({ trigger: eventType });
+    if (!decision.allowed) {
+      this.logGateRefusal(decision, 'onEvent');
       return;
     }
     console.log(`${LOG_PREFIX} Event received: ${eventType}`, { projectId });
@@ -1252,7 +2033,11 @@ export class PlaybookEngine {
   }
 
   private onTimerEvent(_timerType: string): void {
-    if (AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED) return;
+    const decision = this.automaticExecutionDecision({ trigger: 'scheduled' });
+    if (!decision.allowed) {
+      this.logGateRefusal(decision, 'onTimerEvent');
+      return;
+    }
     console.log(`${LOG_PREFIX} Timer event received, running scheduled checks`);
     this.runScheduledChecks().catch((error) => {
       console.error(`${LOG_PREFIX} Timer-triggered checks failed:`, error);
@@ -1270,10 +2055,29 @@ export class PlaybookEngine {
     const resolved: Record<string, unknown> = {};
 
     for (const [key, value] of Object.entries(args)) {
-      if (typeof value === 'string' && value.startsWith('{') && value.endsWith('}')) {
-        const fieldName = value.slice(1, -1);
-        const contextValue = this.getFieldValue(fieldName, context);
-        resolved[key] = contextValue !== undefined ? contextValue : value;
+      // The declared vocabulary is `{{context.x}}` / `{{steps.id.field}}`.
+      // Stripping only one brace pair left `{context.x}` as the field name, so
+      // every declared template resolved to undefined and was passed through
+      // literally. A single-brace form is still read for older definitions.
+      if (typeof value === 'string') {
+        const doubleBraced = value.startsWith('{{') && value.endsWith('}}');
+        const singleBraced = value.startsWith('{') && value.endsWith('}');
+        if (doubleBraced || singleBraced) {
+          const fieldName = doubleBraced
+            ? value.slice(2, -2).trim()
+            : value.slice(1, -1).trim();
+          const contextValue = this.getFieldValue(fieldName, context);
+          resolved[key] = contextValue !== undefined ? contextValue : value;
+        } else if (value.includes('{{')) {
+          // Embedded templates (`"RFI Follow-up: {{steps.x.rfiNumber}}"`) must
+          // interpolate; the whole-string branch above cannot see them.
+          resolved[key] = value.replace(/\{\{([^}]+)\}\}/g, (match, field) => {
+            const contextValue = this.getFieldValue(String(field).trim(), context);
+            return contextValue === undefined ? match : String(contextValue);
+          });
+        } else {
+          resolved[key] = value;
+        }
       } else if (typeof value === 'object' && value !== null) {
         resolved[key] = this.resolveToolArgs(value as Record<string, unknown>, context);
       } else {

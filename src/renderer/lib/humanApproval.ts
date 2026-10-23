@@ -38,6 +38,8 @@
  */
 
 import type { MutationOrigin } from './atlasRuntime/mutationAuthority';
+import { APPROVAL_REQUIRED_TOOLS } from './autonomousAgent/types';
+import { isWriteOperationName } from './writePredicate';
 
 // ── The gated set ─────────────────────────────────────────────────────────────
 
@@ -134,7 +136,76 @@ export function requiresHumanApproval(
  * the executor actually checks.
  */
 export function originRequiresHumanApproval(origin: MutationOrigin | undefined): boolean {
-  return origin === 'chat' || origin === 'autonomous' || origin === 'workflow-rule';
+  return (
+    origin === 'chat' ||
+    origin === 'autonomous' ||
+    // A Playbook step is model-originated work the user may have started hours
+    // ago (or, once the quarantine is lifted, automatic work they never saw).
+    // Treated exactly like autonomous work, with the stricter every-write policy
+    // below. Added in v3.79.36.
+    origin === 'playbook' ||
+    origin === 'workflow-rule'
+  );
+}
+
+/**
+ * The approval requirement for a call from a SPECIFIC origin.
+ *
+ * The high-impact set (`requiresHumanApproval`) applies to every origin above.
+ * A PLAYBOOK origin is narrower in trust than interactive chat: it is queued
+ * or unattended work, so EVERY write it performs needs the one durable card.
+ * `requiresBoundHumanApproval` (the card + execution predicate) mirrors that
+ * for every write, so a create/update/delete that is not on the loop's
+ * shortlist cannot slip through.
+ *
+ * Deliberately scoped to `playbook`: widening it to every origin would put a
+ * second card in front of the loop's already-gated creates and interactive
+ * task/note updates.
+ */
+/**
+ * The set of actions whose approval card MUST be treated as a bound, one-shot
+ * authorization: every WRITE, plus the high-impact set.
+ *
+ * `executeApprovedAction` and `ApprovalCard` both use THIS predicate. Widening
+ * only the executor (as v3.79.36 first did) produced a card for a Playbook
+ * register create that was still editable and still outside the
+ * fingerprint/replay guard — a card that was not the one-shot authorization it
+ * appeared to be. One predicate, both consumers.
+ */
+function isPreviewSync(toolName: string, args: Record<string, unknown> | undefined): boolean {
+  // `sync_calendar` previews change nothing; only `preview: false` writes.
+  return String(toolName ?? '') === 'sync_calendar' && args?.preview !== false;
+}
+
+export function requiresBoundHumanApproval(
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+): boolean {
+  if (isPreviewSync(toolName, args)) return false;
+  return (
+    requiresHumanApproval(toolName, args) ||
+    APPROVAL_REQUIRED_TOOLS.has(String(toolName ?? '')) ||
+    // Every write is bound. A Playbook register CREATE that is not on the
+    // loop's shortlist (create_interface, create_deliverable, create_contact,
+    // add_bidder, apply_workflow_proposals, analyze_and_create_tasks, …) was
+    // the gap the second security review found; deriving from the ONE write
+    // predicate means a new write tool is covered the day it exists.
+    isWriteOperationName(String(toolName ?? ''))
+  );
+}
+
+export function requiresHumanApprovalForOrigin(
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+  origin: MutationOrigin | undefined,
+): boolean {
+  if (isPreviewSync(toolName, args)) return false;
+  if (requiresHumanApproval(toolName, args)) return true;
+  // A Playbook is an unattended/queued writer: EVERY write it performs needs
+  // the one durable, argument-bound, one-shot card. The parent Atlas chat
+  // keeps its existing narrower policy for interactive writes.
+  if (origin === 'playbook') return isWriteOperationName(String(toolName ?? ''));
+  return false;
 }
 
 // ── Canonical binding ─────────────────────────────────────────────────────────

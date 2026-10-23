@@ -10,6 +10,8 @@
  * ```
  */
 
+import type { CancellationToken } from '../autonomousAgent/cancellation';
+
 /**
  * Playbook trigger types - what starts a playbook execution
  */
@@ -189,6 +191,14 @@ export interface PlaybookContext {
   trigger?: string;
   /** Additional execution metadata */
   metadata?: Record<string, unknown>;
+  /**
+   * The cancellation generation this execution belongs to (v3.79.36).
+   *
+   * Runtime-only and never serialized. An automatic run passes the loop's cycle
+   * token so a pause/stop between playbooks — or immediately before a tool call
+   * — refuses the next step instead of letting fire-and-forget work continue.
+   */
+  cancellation?: CancellationToken;
 }
 
 /**
@@ -203,6 +213,13 @@ export interface StepResult {
   result?: unknown;
   /** Error message (if failed) */
   error?: string;
+  /** Durable approval this step is waiting on, if any */
+  approvalId?: string;
+  /**
+   * True when the step stopped because the execution was cancelled. The run
+   * settles as `cancelled`, never `failed` — a user pause is not a defect.
+   */
+  cancelled?: boolean;
   /** When this step completed/failed */
   timestamp: string;
 }

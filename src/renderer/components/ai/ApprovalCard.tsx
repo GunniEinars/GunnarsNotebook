@@ -23,7 +23,8 @@ import { executeApprovedAction } from '../../lib/autonomousAgent/executionLayer'
 import { reportResult } from '../../lib/autonomousAgent/reportingLayer';
 import { recordFeedback } from '../../lib/autonomousAgent/agentFeedbackService';
 import { appError } from '../../store/useLogStore';
-import { describeApproval, requiresHumanApproval } from '../../lib/humanApproval';
+import { describeApproval, requiresBoundHumanApproval } from '../../lib/humanApproval';
+import { notifyPlaybookApproval } from '../../lib/playbooks/approvalBridge';
 import { reconcileJarvisApproval } from '../../lib/jarvis/approvalBridge';
 import { wasApplied } from '../../lib/toolOutcome';
 import { toast } from '../ui/toast';
@@ -41,7 +42,10 @@ export function ApprovalCard({ request }: { request: AgentApprovalRequest }) {
   // target and consequence, and is NOT editable: approving a delete and then
   // changing which row it names is exactly the re-aim this card exists to stop.
   // A different target needs a fresh request.
-  const gated = requiresHumanApproval(request.toolName, request.args);
+  // v3.79.36 corrective — the SAME bound predicate the execution path uses.
+  // A Playbook register create is a one-shot, argument-bound authorization; it
+  // must not render as an editable card while executionLayer enforces binding.
+  const gated = requiresBoundHumanApproval(request.toolName, request.args);
   // The app resolved the target BEFORE the user was asked (the executor's
   // `describeApproval` had the row); the card must show THAT, not re-derive a
   // name from arguments that may carry only an id. `plan.targetLabel` is the
@@ -84,6 +88,7 @@ export function ApprovalCard({ request }: { request: AgentApprovalRequest }) {
         approvalId: request.id,
         toolName: request.toolName,
         args: (request.args ?? {}) as Record<string, unknown>,
+        goalId: request.goalId,
       });
       reportResult(planToExecute, result, request.projectId, request.projectName ?? request.projectId);
       const applied = wasApplied(result.content, result.metadata);
@@ -134,6 +139,12 @@ export function ApprovalCard({ request }: { request: AgentApprovalRequest }) {
       status: 'rejected',
       reason: 'The action was rejected in the approval card. Nothing was applied.',
     });
+    // A Playbook waiting on this card must become truthfully cancelled rather
+    // than remaining paused for ever. A rejection never executes anything.
+    notifyPlaybookApproval(request.id, {
+      status: 'rejected',
+      reason: 'The action was rejected in the approval card. Nothing was applied.',
+    });
     removeApprovalRequest(request.id);
     // Explicit, so a rejection can never be mistaken for a silent failure.
     toast.info(t('dashboard:approvalRejectedTitle'), t('dashboard:approvalRejectedBody'));
@@ -165,22 +176,24 @@ export function ApprovalCard({ request }: { request: AgentApprovalRequest }) {
           )}
         </div>
         <div className="flex gap-1 shrink-0">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => (editing ? setEditing(false) : handleStartEdit())}
-            disabled={approving || !editable}
-            data-testid="approval-edit"
-            className={cn(
-              'h-6 w-6 p-0',
-              editing
-                ? 'text-amber-400 hover:text-amber-300 hover:bg-amber-400/10'
-                : 'text-slate-400 hover:text-slate-300 hover:bg-slate-400/10'
-            )}
-            title={editing ? t('dashboard:cancelEditTooltip') : t('dashboard:editBeforeApprovingTooltip')}
-          >
-            <Pencil className="h-3 w-3" />
-          </Button>
+          {editable && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => (editing ? setEditing(false) : handleStartEdit())}
+              disabled={approving}
+              data-testid="approval-edit"
+              className={cn(
+                'h-6 w-6 p-0',
+                editing
+                  ? 'text-amber-400 hover:text-amber-300 hover:bg-amber-400/10'
+                  : 'text-slate-400 hover:text-slate-300 hover:bg-slate-400/10'
+              )}
+              title={editing ? t('dashboard:cancelEditTooltip') : t('dashboard:editBeforeApprovingTooltip')}
+            >
+              <Pencil className="h-3 w-3" />
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="sm"

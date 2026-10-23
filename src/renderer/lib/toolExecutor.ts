@@ -193,6 +193,7 @@ import {
   FILESYSTEM_APPROVAL_TOOLS,
   originRequiresHumanApproval,
   requiresHumanApproval,
+  requiresHumanApprovalForOrigin,
 } from './humanApproval';
 import type { AgentApprovalRequest, AgentPlan } from './autonomousAgent/types';
 import {
@@ -3260,6 +3261,19 @@ export interface ExecutionContext {
   activeUserMessageId?: string;
   /** Which AI feature triggered this execution — recorded in the AI audit log. */
   aiSource?: string;
+  /**
+   * v3.79.36 — set ONLY by a Playbook step. The approval request records
+   * `goalId: playbook:<executionId>` so a pending card can be identified as
+   * belonging to an in-memory run and discarded on restart. A Playbook run does
+   * not survive a process restart, so its card must not either.
+   */
+  playbookExecutionId?: string;
+  /**
+   * The declared step id. Playbook approval de-duplication is scoped to the
+   * step, so two identical tool calls in one run cannot share an approval id
+   * (which would let a late callback continue the wrong step).
+   */
+  playbookStepId?: string;
   /** Current project context — used by folder tools to resolve attachedFolder. */
   projectId?: string;
   /**
@@ -3833,14 +3847,20 @@ export class ToolExecutor {
     // of the same decision; after that window a fresh card is raised, so a
     // deliberate second attempt is never silently swallowed.
     const fingerprint = _approvalFingerprint(toolName, args);
+    // A Playbook step gets its own de-duplication identity. Reusing one
+    // approval id across two steps of the same run would let a late callback
+    // for the first step continue past the second, whose write never happened.
+    const dedupeKey = context?.playbookExecutionId
+      ? `${fingerprint}|${context.playbookExecutionId}|${context.playbookStepId ?? ''}`
+      : fingerprint;
     const now = Date.now();
     for (const [key, entry] of recentHumanApprovals) {
       if (now - entry.at > HUMAN_APPROVAL_REUSE_MS) recentHumanApprovals.delete(key);
     }
-    let approvalId = recentHumanApprovals.get(fingerprint)?.id;
+    let approvalId = recentHumanApprovals.get(dedupeKey)?.id;
     if (!approvalId) {
       approvalId = `approval_${now}_${Math.random().toString(36).slice(2, 8)}`;
-      recentHumanApprovals.set(fingerprint, { id: approvalId, at: now });
+      recentHumanApprovals.set(dedupeKey, { id: approvalId, at: now });
     }
 
     const step = {
@@ -3862,7 +3882,12 @@ export class ToolExecutor {
     };
     const request: AgentApprovalRequest = {
       id: approvalId,
-      goalId: '',
+      // A Playbook-origin card is owned by an in-memory execution. The tag lets
+      // boot discard it (the run is gone), so a stale card cannot write after a
+      // restart. A chat/loop card keeps the empty goal id it always had.
+      goalId: context?.playbookExecutionId
+        ? `playbook:${context.playbookExecutionId}`
+        : '',
       projectId,
       projectName: resolvedTarget?.projectName ?? '',
       toolName,
@@ -4169,11 +4194,20 @@ export class ToolExecutor {
       // is already known to be writable, and BEFORE the handler, so nothing is
       // touched until the user clicks Approve.
       //
-      // It applies to MODEL-originated calls (`chat`, `autonomous`). A gated
-      // call that carries a grant field at all is checked strictly, so a forged,
-      // stale or already-used grant refuses instead of falling through.
-      if (isWriteOperationName(toolCall.name) && requiresHumanApproval(toolCall.name, toolCall.args)) {
-        const origin = mutationAuthorityOrigin(context);
+      // It applies to MODEL-originated calls (`chat`, `autonomous`, `playbook`).
+      // A gated call that carries a grant field at all is checked strictly, so a
+      // forged, stale or already-used grant refuses instead of falling through.
+      //
+      // v3.79.36 — a Playbook step also inherits the loop's
+      // `APPROVAL_REQUIRED_TOOLS` policy through the ONE shared predicate in
+      // `humanApproval.ts` (register creates, scaffold). It is the same list
+      // `executionLayer` uses; a playbook cannot reach a register create without
+      // the durable human card the equivalent Atlas action requires.
+      const origin = mutationAuthorityOrigin(context);
+      if (
+        isWriteOperationName(toolCall.name) &&
+        requiresHumanApprovalForOrigin(toolCall.name, toolCall.args, origin)
+      ) {
         const mustApprove = originRequiresHumanApproval(origin) || context?.humanApproval !== undefined;
         if (mustApprove) {
           const approved = consumeHumanApprovalGrant(context?.humanApproval, toolCall.name, toolCall.args);

@@ -14,6 +14,7 @@ export type AppEventType =
   | 'playbook:cancelled'
   | 'playbook:rejected'
   | 'playbook:approval_required'
+  | 'playbook:waiting_approval'
   | 'playbook:step_completed'
   | 'playbook:scheduler_started'
   | 'playbook:scheduler_stopped'

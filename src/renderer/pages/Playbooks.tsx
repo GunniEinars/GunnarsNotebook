@@ -117,7 +117,7 @@ function PlaybookCard({ playbook, executions }: {
   playbook: import('../lib/playbooks').Playbook;
   executions: PlaybookExecution[];
 }) {
-  const { t } = useTranslation(['misc']);
+  const { t } = useTranslation(['misc', 'common']);
   const { success, error } = useToast();
   const [running, setRunning] = useState(false);
   const [showSteps, setShowSteps] = useState(false);
@@ -128,6 +128,16 @@ function PlaybookCard({ playbook, executions }: {
 
   const lastExec = executions
     .filter((e) => e.playbookId === playbook.id)
+    .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())[0];
+
+  // Cancel targets a LIVE execution, not merely the newest one. A later
+  // completed run must not hide an older run that is still paused on a card.
+  const activeExec = executions
+    .filter(
+      (e) =>
+        e.playbookId === playbook.id &&
+        (e.status === 'running' || e.status === 'paused'),
+    )
     .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())[0];
 
   const handleToggle = useCallback(() => {
@@ -178,6 +188,21 @@ function PlaybookCard({ playbook, executions }: {
             <button onClick={handleToggle} className="text-white/50 hover:text-white/80 transition-colors" title={playbook.enabled ? t('misc:playbooksDisable') : t('misc:playbooksEnable')}>
               {playbook.enabled ? <ToggleRight className="w-5 h-5 text-emerald-400" /> : <ToggleLeft className="w-5 h-5" />}
             </button>
+            {activeExec && (
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid="playbook-cancel"
+                onClick={() => {
+                  if (getPlaybookEngine()?.cancelExecution(activeExec.id)) {
+                    success(t('misc:playbooksStatusCancelled'));
+                  }
+                }}
+                className="h-7 px-2 text-xs text-red-400/80 hover:text-red-300"
+              >
+                {t('common:cancel')}
+              </Button>
+            )}
             <Button size="sm" variant="outline" onClick={handleRunNow} disabled={running || !playbook.enabled} className="h-7 px-2 text-xs border-white/15 hover:border-white/30">
               {running ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
               <span className="ml-1">{running ? t('misc:playbooksRunning') : t('misc:playbooksRunNow')}</span>
@@ -618,7 +643,11 @@ export default function Playbooks() {
                       </div>
                       <div className="flex gap-2 shrink-0">
                         <Button size="sm" variant="outline" className="h-7 text-xs border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10"
-                          onClick={() => { engine?.approveStep(approval.executionId, approval.step.id); success(t('misc:playbooksStepApproved')); }}>
+                          onClick={() => {
+                            if (engine?.approveStep(approval.executionId, approval.step.id)) {
+                              success(t('misc:playbooksStepApproved'));
+                            }
+                          }}>
                           {t('misc:playbooksApprove')}
                         </Button>
                         <Button size="sm" variant="outline" className="h-7 text-xs border-red-500/30 text-red-400 hover:bg-red-500/10"
