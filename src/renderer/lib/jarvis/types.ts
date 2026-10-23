@@ -43,6 +43,21 @@ export type JarvisActionTool =
 
 export type JarvisSourceKind = 'document' | 'task' | 'rfi' | 'risk' | 'artifact';
 
+/**
+ * What a read-only analysis step is doing, for REASONING purposes only.
+ *
+ * `extraction` — pull the facts out of one supplied source and quote them. This
+ * is a bounded reading task, so on a route that can switch thinking off it asks
+ * for exactly that: reasoning tokens are billed inside the completion budget and
+ * can otherwise consume the JSON it was supposed to write.
+ *
+ * `analysis`  — inspect a register / several records and reason about status,
+ * dates and relationships. It keeps the structured-work thinking band it had
+ * before this split. The parent synthesis is deliberately NOT this type: it
+ * keeps its own separate profile (see `synthesis.ts`).
+ */
+export type JarvisWorkerMode = 'extraction' | 'analysis';
+
 export interface JarvisSource {
   id: string;
   label: string;
@@ -57,6 +72,11 @@ export interface JarvisUsage {
   inputTokens: number;
   outputTokens: number;
   estimatedCostUsd: number;
+  /**
+   * Reasoning tokens the provider broke out of `outputTokens`, when it reports
+   * the split. Absent means the provider stated no split — never zero.
+   */
+  reasoningTokens?: number;
 }
 
 export interface JarvisEvidenceRef {
@@ -92,6 +112,12 @@ export interface JarvisPlanStep {
   /** Analysis focus (register or document id). */
   topic?: string;
   sourceId?: string;
+  /**
+   * App-decided reasoning task for a read-only analysis step. Omitted on an
+   * older stored plan; the engine then infers it from `sourceId` (document →
+   * extraction, register → analysis).
+   */
+  workerMode?: JarvisWorkerMode;
   /** Action steps carry an app-decided tool; the model never selects it. */
   actionTool?: JarvisActionTool;
   /** App-resolved action target (artifact title/id, task id when updating). */
@@ -175,6 +201,8 @@ export interface JarvisStep {
   evidenceRequirement: string;
   topic?: string;
   sourceId?: string;
+  /** How much reasoning this analysis step needs (see `JarvisWorkerMode`). */
+  workerMode?: JarvisWorkerMode;
   actionTool?: JarvisActionTool;
   actionTarget?: string;
   actionArgs?: Record<string, unknown>;
@@ -192,6 +220,20 @@ export interface JarvisStep {
   usage?: JarvisUsage;
   provider?: string;
   model?: string;
+  /**
+   * The reasoning mode the provider ACTUALLY carried on the last worker attempt
+   * (`none`, `low`, …), or `null` when the route exposes no such control.
+   * Recorded so a reliability failure is attributable without replaying a run.
+   */
+  reasoningMode?: string | null;
+  /** Reasoning tokens the provider reported for the completed worker step. */
+  reasoningTokens?: number;
+  /** How many worker attempts returned unparseable / incomplete JSON. */
+  parseFailures?: number;
+  /** Worker attempts cut off at the visible output budget. */
+  truncatedAttempts?: number;
+  /** Provider requests beyond the first (bounded retries actually used). */
+  retries?: number;
 }
 
 export interface JarvisRun {
@@ -257,14 +299,24 @@ export interface JarvisStartResult {
 }
 
 export const JARVIS_RUN_VERSION = 1 as const;
-/** Hard ceilings. The planner cannot exceed these and a stored plan is re-validated. */
+/** Plan-level ceilings. The planner cannot exceed these and a stored plan is re-validated.
+ *  One deliberate exception sits inside the worker: a truncation retry may raise its
+ *  VISIBLE budget up to `WORKER_VISIBLE_TOKEN_CEILING` (worker.ts). */
 export const JARVIS_LIMITS = {
   maxWorkers: 3,
   maxAnalysisSteps: 3,
   maxSteps: 6,
   maxModelCalls: 5,
   maxCostUsd: 0.5,
-  maxWorkerTokens: 1600,
+  /**
+   * Visible (non-reasoning) content budget for one worker reply. The reasoning
+   * reserve is added ON TOP of this at the provider boundary, so this number is
+   * the JSON's own allowance. 2,400 rather than the previous 1,600: a worker
+   * quoting several findings verbatim needs the room, and a reply cut off
+   * mid-JSON is a wasted request. The worker raises it further (bounded) on a
+   * truncation retry — see `nextTruncationBudget`.
+   */
+  maxWorkerTokens: 2400,
   maxSynthesisTokens: 2200,
   workerTimeoutMs: 90_000,
   synthesisTimeoutMs: 120_000,

@@ -43,7 +43,7 @@ import { findExplicitWriteCandidates } from '../atlasRuntime/writeBasis';
 import { CancellationToken } from '../autonomousAgent/cancellation';
 import { buildJarvisPlan, instantiateSteps, planProgress, validateJarvisPlan } from './plan';
 import { loadJarvisRuns, persistJarvisRuns, recoverJarvisRunsOnBoot } from './store';
-import { runAnalysisWorker } from './worker';
+import { runAnalysisWorker, workerModeForStep } from './worker';
 import {
   allowedSynthesisIds,
   buildSynthesisPrompt,
@@ -92,6 +92,11 @@ function mergeUsage(target: JarvisUsage, add: JarvisUsage): void {
   target.inputTokens += add.inputTokens;
   target.outputTokens += add.outputTokens;
   target.estimatedCostUsd += add.estimatedCostUsd;
+  // Only when the provider actually reported the split — an unknown split is
+  // not zero, and a zero here would claim reasoning was measured.
+  if (add.reasoningTokens !== undefined) {
+    target.reasoningTokens = (target.reasoningTokens ?? 0) + add.reasoningTokens;
+  }
 }
 
 function defaultCloudAllowed(): { ok: boolean; reason?: string } {
@@ -1055,11 +1060,19 @@ export class JarvisEngine {
         maxAttempts: step.maxAttempts,
         timeoutMs: step.timeoutMs,
         maxTokens: step.maxTokens,
+        mode: workerModeForStep(step),
       });
       mergeUsage(run.usage, outcome.usage);
       mergeUsage((step.usage ??= emptyUsage()), outcome.usage);
       step.provider = outcome.provider;
       step.model = outcome.model;
+      // Record what actually happened, so a truncated reply is attributable
+      // from the run itself rather than only from a provider log.
+      step.reasoningMode = outcome.reasoningMode;
+      step.reasoningTokens = outcome.reasoningTokens ?? undefined;
+      step.parseFailures = outcome.parseFailures;
+      step.truncatedAttempts = outcome.truncatedAttempts;
+      step.retries = outcome.retries;
       if (outcome.ok) {
         step.status = 'completed';
         step.completedAt = this.now();
@@ -1148,11 +1161,17 @@ export class JarvisEngine {
         );
         const input = Number(response?.usage?.prompt_tokens) || 0;
         const output = Number(response?.usage?.completion_tokens) || 0;
+        const reasoningRaw = response?.usage?.reasoning_tokens;
+        const reasoningTokens =
+          reasoningRaw !== undefined && reasoningRaw !== null && Number.isFinite(Number(reasoningRaw))
+            ? Number(reasoningRaw)
+            : undefined;
         const usage: JarvisUsage = {
           requests: 1,
           inputTokens: input,
           outputTokens: output,
           estimatedCostUsd: 0,
+          ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
         };
         if (input + output > 0) {
           const { costForUsage } = await import('../aiPerformanceTracker');

@@ -222,6 +222,12 @@ export async function openAiStyleChat(
         reasoning_content?: string | null;
         tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
       };
+      /**
+       * The provider's own stop reason. `length` means the completion budget
+       * was exhausted — the fact a caller needs to tell truncation from a
+       * malformed reply without guessing from the text.
+       */
+      finish_reason?: string | null;
     }>;
     usage?: {
       prompt_tokens: number;
@@ -230,6 +236,9 @@ export async function openAiStyleChat(
       /** DeepSeek reports the cache split; other providers may not. */
       prompt_cache_hit_tokens?: number;
       prompt_cache_miss_tokens?: number;
+      /** Reasoning counted INSIDE `completion_tokens`, when the provider splits it. */
+      completion_tokens_details?: { reasoning_tokens?: number };
+      prompt_tokens_details?: { cached_tokens?: number };
     };
     model?: string;
     /** OpenAI-compatible completion id (the provider's own generation id). */
@@ -251,6 +260,22 @@ export async function openAiStyleChat(
       })(),
     }));
 
+  // Normalise the provider's usage ONCE, exactly as the OpenRouter transport
+  // does: reasoning tokens the provider counted inside `completion_tokens` are
+  // lifted to the generic `reasoning_tokens` field. An absent split is left
+  // absent — it means "not stated", never zero.
+  const reasoningRaw = data.usage?.completion_tokens_details?.reasoning_tokens;
+  const reasoningTokens =
+    reasoningRaw !== undefined && reasoningRaw !== null && Number.isFinite(Number(reasoningRaw))
+      ? Number(reasoningRaw)
+      : undefined;
+  const usage = data.usage
+    ? {
+        ...data.usage,
+        ...(reasoningTokens !== undefined ? { reasoning_tokens: reasoningTokens } : {}),
+      }
+    : undefined;
+
   return {
     response: message?.content ?? '',
     model: data.model || options?.model || profile.model(),
@@ -266,7 +291,10 @@ export async function openAiStyleChat(
       ? { reasoningContent: message.reasoning_content }
       : {}),
     ...(toolCalls.length ? { toolCalls } : {}),
-    usage: data.usage,
+    ...(data.choices?.[0]?.finish_reason
+      ? { finishReason: String(data.choices[0].finish_reason) }
+      : {}),
+    ...(usage ? { usage } : {}),
   };
 }
 

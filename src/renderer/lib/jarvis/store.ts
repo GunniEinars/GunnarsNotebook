@@ -67,6 +67,9 @@ function normalizeStep(raw: unknown): JarvisStep | null {
     evidenceRequirement: asString(s.evidenceRequirement),
     ...(s.topic ? { topic: asString(s.topic) } : {}),
     ...(s.sourceId ? { sourceId: asString(s.sourceId) } : {}),
+    ...(s.workerMode === 'extraction' || s.workerMode === 'analysis'
+      ? { workerMode: s.workerMode }
+      : {}),
     ...(s.actionTool ? { actionTool: s.actionTool } : {}),
     ...(s.actionTarget ? { actionTarget: asString(s.actionTarget) } : {}),
     ...(s.actionArgs && typeof s.actionArgs === 'object' ? { actionArgs: { ...s.actionArgs } } : {}),
@@ -81,6 +84,23 @@ function normalizeStep(raw: unknown): JarvisStep | null {
     ...(s.usage && typeof s.usage === 'object' ? { usage: s.usage } : {}),
     ...(s.provider ? { provider: asString(s.provider) } : {}),
     ...(s.model ? { model: asString(s.model) } : {}),
+    // Reliability record. `null` is a real value here (the route exposes no
+    // reasoning control), so it is preserved rather than dropped as absent.
+    ...(s.reasoningMode === null || typeof s.reasoningMode === 'string'
+      ? { reasoningMode: s.reasoningMode }
+      : {}),
+    ...(typeof s.reasoningTokens === 'number' && Number.isFinite(s.reasoningTokens)
+      ? { reasoningTokens: Math.max(0, s.reasoningTokens) }
+      : {}),
+    ...(typeof s.parseFailures === 'number' && Number.isFinite(s.parseFailures)
+      ? { parseFailures: Math.max(0, Math.floor(s.parseFailures)) }
+      : {}),
+    ...(typeof s.truncatedAttempts === 'number' && Number.isFinite(s.truncatedAttempts)
+      ? { truncatedAttempts: Math.max(0, Math.floor(s.truncatedAttempts)) }
+      : {}),
+    ...(typeof s.retries === 'number' && Number.isFinite(s.retries)
+      ? { retries: Math.max(0, Math.floor(s.retries)) }
+      : {}),
   };
 }
 
@@ -132,6 +152,9 @@ function normalizeRun(raw: unknown): JarvisRun | null {
       inputTokens: Math.max(0, asNumber(r.usage?.inputTokens, 0)),
       outputTokens: Math.max(0, asNumber(r.usage?.outputTokens, 0)),
       estimatedCostUsd: Math.max(0, asNumber(r.usage?.estimatedCostUsd, 0)),
+      ...(typeof r.usage?.reasoningTokens === 'number' && Number.isFinite(r.usage.reasoningTokens)
+        ? { reasoningTokens: Math.max(0, r.usage.reasoningTokens) }
+        : {}),
     },
     ...(r.error ? { error: asString(r.error) } : {}),
   };

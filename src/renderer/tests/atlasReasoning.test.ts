@@ -496,7 +496,7 @@ describe('30–33. provider translation at the transport boundary', () => {
     expect(bodies[0].reasoning).toEqual({ effort: 'high' });
   });
 
-  it('31. an unsupported provider (DeepSeek Direct) receives NO reasoning field', async () => {
+  it('31. a route with no resolved profile (DeepSeek Direct here) receives NO reasoning field', async () => {
     const { openAiStyleChat } = await import('../lib/openAiStyleCore');
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const bodies = captureFetch();

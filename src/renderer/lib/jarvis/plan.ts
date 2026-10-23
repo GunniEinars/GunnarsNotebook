@@ -274,6 +274,9 @@ export function buildJarvisPlan(params: BuildJarvisPlanInput): JarvisPlan {
           'quote them verbatim, and state uncertainty instead of filling gaps.',
         topic: source.kind,
         sourceId: source.id,
+        // One supplied document, copy the facts out of it. Extraction is the
+        // task; the comparison across documents belongs to synthesis.
+        workerMode: 'extraction',
       });
     });
   } else {
@@ -287,6 +290,9 @@ export function buildJarvisPlan(params: BuildJarvisPlanInput): JarvisPlan {
         title: t.title,
         instruction: t.instruction,
         topic: t.topic,
+        // Several register rows at once: status, dates and relationships are
+        // reasoned about, so this keeps the structured-work thinking band.
+        workerMode: 'analysis',
       });
     });
   }
@@ -297,6 +303,7 @@ export function buildJarvisPlan(params: BuildJarvisPlanInput): JarvisPlan {
       title: 'Project evidence',
       instruction: 'Analyse the supplied project evidence and report only what it supports.',
       topic: 'project',
+      workerMode: 'analysis',
     });
   }
 
@@ -523,6 +530,7 @@ export function instantiateSteps(plan: JarvisPlan): Record<string, JarvisStep> {
       evidenceRequirement: step.evidenceRequirement,
       topic: step.topic,
       sourceId: step.sourceId,
+      workerMode: step.workerMode,
       actionTool: step.actionTool,
       actionTarget: step.actionTarget,
       actionArgs: step.actionArgs ? { ...step.actionArgs } : undefined,
