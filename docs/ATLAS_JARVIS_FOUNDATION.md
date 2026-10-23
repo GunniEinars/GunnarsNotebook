@@ -152,10 +152,23 @@ cancelled
 
 ## 6. Background execution quarantine
 
-- `PlaybookEngine.startScheduler()` refuses to start
-  (`AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED = true`).
-- `onTimerEvent()` and automatic event-triggered execution are closed.
-- `runScheduledChecks()` returns before selecting anything.
+- `AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED = true` remains, but the four direct
+  constant checks were replaced in v3.79.36 by ONE fail-closed gate
+  (`playbooks/automaticExecutionGate.ts`).
+- The gate governs `startScheduler()`, `runScheduledChecks()`, `onTimerEvent()`,
+  `onEvent()`, **`evaluateThresholds()`** (the confirmed v3.79.35 bypass),
+  `executePlaybook()`, `executeStep()`, `executeToolCall()` and
+  `resumeExecution()`. A trigger other than an explicit `manual` is automatic and
+  requires quarantine lifted, the SHARED `decideAutonomyStart()` decision (not a
+  second copy of its checks), runtime `running`, a present trigger and no
+  cancellation.
+- The threshold path carries the loop's cancellation token and is checked between
+  playbooks and immediately before a tool call. A missing trigger is refused; it
+  is no longer defaulted to `manual`.
+- A sensitive Playbook step pauses on the ONE durable `ApprovalCard`; the card is
+  bound/one-shot, and a verified completion continues AFTER the step. Scaffold
+  steps are refused before any write. Cancel/reject/stop withdraws the approvals;
+  restart discards `playbook:`-tagged cards because the in-memory run is gone.
 - Playbook definitions, the Playbooks page, `executePlaybook()` and the approval
   flow remain. The page carries a visible banner saying automatic runs are
   paused in this build.
@@ -166,6 +179,7 @@ cancelled
   the same read-only overdue/deadline/stalled checks. Useful monitoring
   (`aiMonitor`, the morning brief, reminders, Missions, watcher state) is
   preserved.
+- Full M0 record: `docs/ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`.
 
 ## 7. Workflow Rules authority
 

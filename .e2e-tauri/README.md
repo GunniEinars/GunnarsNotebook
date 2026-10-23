@@ -52,6 +52,16 @@ code 0 = pass. A Gunnars Notebook window will appear and close during the run.
 > Note: the harness starts its own app instance on an isolated DB; if your day-to-day app is
 > also open, the test instance may fail to bind port 9001 (non-fatal — the UI still drives).
 
+### Playbook durable-approval acceptance (v3.79.36)
+
+`node .e2e-tauri/atlas-playbook-approval.mjs` drives a manual **RFI Management** Playbook through
+CatchUp on an isolated database and proves: the in-memory pause is separate from the durable card;
+the card is tagged `playbook:<execId>`, non-editable and one-shot; approval writes at most once and
+a repeated callback cannot duplicate it; a stale card whose run is gone is refused at the execution
+boundary; a pending Playbook card is discarded on restart with no write; cancelling a paused run
+withdraws the card and writes nothing; and the automatic-execution quarantine notice remains on the
+Playbooks page. Re-run it on the **rebuilt** binary after the final review corrections.
+
 ## Extending
 
 `smoke.mjs` is intentionally a single self-contained script. Add flows by:

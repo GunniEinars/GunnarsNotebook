@@ -3351,7 +3351,7 @@ The benchmark could not start on untrustworthy identity/pricing, so this landed 
 | `src/renderer/lib/smartRouter.ts` | Fast-path/CRUD routing. `checkNavigationIntent` derives its patterns from `NAV_ITEMS` + `NAV_ALIASES` (Icelandic included) — never hand-list routes here again |
 | `src/renderer/pages/ProjectDetail.tsx` | 19 project tabs, all register embeds |
 | `src/renderer/components/dashboard/AutonomousAgentPanel.tsx` | Approval panel (renders `ApprovalCard` per pending request), Telegram polling |
-| `src/renderer/components/ai/ApprovalCard.tsx` | Approve/reject/edit-before-approve for ONE request. Shared verbatim between the dashboard and an inline chat bubble |
+| `src/renderer/components/ai/ApprovalCard.tsx` | Approve/reject for ONE **bound, one-shot** request. Every card is a write, so edit-before-approve is retired (v3.79.36). Shared verbatim between the dashboard and an inline chat bubble |
 | `src/renderer/components/ai/PresenceToggle.tsx` | Header quick-toggle for `userPresence` — writes straight to the settings store, no draft/save step |
 | `src/renderer/components/changeorder/ChangeNotificationDocx.ts` | Tilkynning → editable .docx (hours col must be a plain number) |
 | `src-tauri/src/commands/` | 8 domain modules — see `src-tauri/CLAUDE.md` |
@@ -4962,3 +4962,66 @@ read-only turns returned `OK` on DeepSeek Direct. **Not pushed.** Full record:
 [`docs/GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md`](docs/GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md).
 Unattended document creation remains uncertified without a configured fallback provider (the
 v3.79.31 limitation is unchanged by this patch).
+
+---
+
+## v3.79.36 — Phase C M0 Playbook automatic-execution safety hotfix (M0 REVIEW PASS — PATCH CANDIDATE, NOT INSTALLED)
+
+**Status: M0 security review PASS; patch candidate only.** The installed and protected Personal Pilot remains **v3.79.35**.
+Not installed, not launched, not pushed; no production Settings, credentials, `.encryption_salt`,
+DPAPI state, database or monitoring state was touched. The quarantine stays `true`; this grants
+nothing. Full report:
+[`docs/ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](docs/ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md).
+
+The Phase C / offline audits confirmed two P0 defects: `evaluateThresholds()` called
+`executePlaybook()` without the quarantine, master switch, hydration/test-provider, runtime-pause or
+cancellation checks (a second automatic writer beside the loop), and Playbook tool calls carried
+`subsystem: 'playbook'`, absent from `originRequiresHumanApproval()`, bypassing the loop's
+`APPROVAL_REQUIRED_TOOLS` policy.
+
+- **ONE fail-closed gate** — `src/renderer/lib/playbooks/automaticExecutionGate.ts` decides from
+  trigger provenance, cancellation, quarantine, the SHARED `decideAutonomyStart()` decision
+  (hydration, test-provider suppression, master switch) and the runtime status. A missing trigger,
+  an absent runtime provider or a stopped/disabled provider denies.
+- **Ingress + execution boundaries** — `startScheduler`, `runScheduledChecks`, `onEvent`,
+  `onTimerEvent`, `evaluateThresholds`, `executePlaybook`, `executeStep`, `executeToolCall` and
+  `resumeExecution` all consult the gate. `executePlaybook` refuses before `startExecution`, so a
+  refused run leaves no execution record. `context.trigger || 'manual'` is gone.
+- **Cancellation** — `PlaybookContext.cancellation` carries the loop's cycle token, checked between
+  threshold playbooks, before each step and immediately before the tool boundary.
+- **No duplicates** — a synchronous per-`playbook:project` in-flight set plus the 24 h cooldown.
+- **Bound shared approval** — `'playbook'` is in `originRequiresHumanApproval()`; **every Playbook
+  TOOL write** (derived from the ONE `isWriteOperationName()` predicate, not a hand-list) raises
+  the card. The card and `executeApprovedAction` share `requiresBoundHumanApproval()`, so it is
+  non-editable, argument-fingerprinted and one-shot. The run pauses (`paused`) and a VERIFIED
+  completion continues AFTER the step; the approved write never runs twice. A stale card for a run
+  that is no longer paused on that exact step is refused at `executeApprovedAction` through
+  `isPlaybookApprovalLive`.
+- **In-memory approval is not authority** — an automatic execution refuses an approval step; the
+  queue remains a manual workflow pause only, and its resume point is the verified pending step.
+  Cancel/reject/stop withdraws both the in-memory pause and the durable card. A restart discards
+  `playbook:`-tagged cards and has no run to continue, so a stale approval cannot write. A run
+  stopped at the 50-step cap is `failed`, not `completed`; a `brief_update` projection is refused
+  in automatic execution and lifecycle-checked in a manual run.
+- **Scaffold steps are refused** before any session or register write — a bulk scaffold cannot be
+  bound to one card; it stays in the project Notebook.
+- **Built-ins are statically imported** in `playbooks/index.ts`; the old runtime-variable
+  `import(/* @vite-ignore */ path)` emitted no chunks, so the packaged Playbooks page was empty.
+  `initializePlaybookEngine()` also calls `engine.initialize()` so event/timer ingress is wired.
+- **CatchUp uses the verified step** — Approve/Dismiss call `approveStep`/`rejectStep`; they can no
+  longer call `resumeExecution` without a step and restart at 0. A cancelled in-flight tool call
+  settles as `cancelled`, not `failed`.
+- **Restart discards PRE-BOOT Playbook cards** — the durable request is tagged
+  `goalId: playbook:<execId>`; boot removes only rows whose `requestedAt` predates the process and
+  merges the rest, because a card created after boot belongs to a live run. Chat/loop/JARVIS cards
+  are untouched; JARVIS reconciliation simply finds no matching run.
+- A latent stale-store read in `PlaybookEngine` (returning the constructor snapshot's always-empty
+  `activeExecutions`) was fixed by reading the live store.
+
+**Verification (PASS, rebuilt after the final independent review):** tsc 0 · full unit suite
+**7,294 passed / 22 skipped / 0 failed** (421 files passed, 15 skipped) · ESLint **0 errors**
+(4,194 standing warnings) · dedicated `playbookQuarantine` 31/31, `playbookApproval` 7/7 and
+`playbookResume` 16/16 · updated `autonomySafety` 17/17. **Native (PASS, rebuilt binary):** smoke ·
+autonomy-safety 26/26 · JARVIS Phase B all checks · Playbook approval 17/17. The threshold route
+has no native UI and is unit/source-proven only. Not installed, not launched, not pushed. Do not
+begin Phase C M1 or activate proactive monitoring without separate authorization.

@@ -142,9 +142,9 @@ human decision → one executor**.
 | Ownership | `lib/playbooks/PlaybookEngine.ts`, with its own `usePlaybookStore` |
 | Persistent state | Playbook definitions in SQLite; **executions and playbook approvals are in-memory only** (`usePlaybookStore.ts` has no persistence) |
 | Scheduling | Its own 60 s `setInterval` (`PlaybookEngine.ts:1116-1136`), plus event subscriptions and a timer listener — all three quarantined |
-| Authorization | Tool calls go through the one executor under `subsystem: 'playbook'` (`PlaybookEngine.ts:397`); a step marked `requiresApproval` returns `waiting_approval` and uses the engine's **own** `pendingApprovals` list and `approveStep`/`rejectStep` (`PlaybookEngine.ts:454-485`, `945-975`) |
-| Execution | Same executor, but a **second approval surface** |
-| Known limits | See §3.3 — the threshold path is not covered by the quarantine predicate, and playbook approvals are a parallel mechanism |
+| Authorization | Tool calls go through the one executor under `subsystem: 'playbook'`. A step marked `requiresApproval` pauses on the engine's in-memory `pendingApprovals` (manual workflow pause only). A sensitive tool call also raises the ONE durable `ApprovalCard`, which is bound/one-shot through the shared predicate; the run continues AFTER a verified completion. |
+| Execution | Same executor, but a second, non-authorizing approval PAUSE surface for manual Playbooks |
+| Known limits | See §3.3 — the threshold path was outside the quarantine before v3.79.36; the in-memory step queue remains M2 debt, but it is never authorization and is refused for automatic execution. |
 
 ### 2.7 Telegram ingestion, model resolution, tools, approvals
 
@@ -231,9 +231,9 @@ tick.
 
 | Item | Evidence | Risk |
 |---|---|---|
-| **Automatic Playbook execution is not fully quarantined.** `AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED` guards `startScheduler`, `runScheduledChecks`, `onEvent` and `onTimerEvent`, but **not `evaluateThresholds`** (`PlaybookEngine.ts:1039-1086`), which is called fire-and-forget from the loop (`AutonomousAgent.ts:900`). | source above | With proactive monitoring ON, a threshold playbook can execute tool calls automatically — including writes — while the Playbooks page says *"nothing runs in the background unless you start it"* (`locales/en/misc.json:247`). This contradicts the v3.79.33 quarantine and is a competing proactive writer. |
-| **Second approval surface.** Playbook `requiresApproval` steps use `usePlaybookStore.pendingApprovals` + `engine.approveStep/rejectStep`, not `agent_approvals` + `ApprovalCard` + `humanApproval`. It is in-memory, so it does not survive restart. | `PlaybookEngine.ts:454-485`, `945-975`, `usePlaybookStore.ts` | Two approval vocabularies; a playbook approval can never be reconciled after a restart. Currently latent because automatic execution is quarantined — but the threshold path above can reach it. |
-| **Playbook origin is outside the human-approval policy.** `executeToolCall` creates `subsystem: 'playbook'` (`PlaybookEngine.ts:396`), while `originRequiresHumanApproval()` covers only `chat`, `autonomous` and `workflow-rule` (`humanApproval.ts:136`). Playbook steps also bypass `executionLayer`'s `APPROVAL_REQUIRED_TOOLS` set. | source above | A threshold playbook can create a register row or reach `delete_*` / `publish_artifact` / a folder write without the one approval card. M0 adds `'playbook'` to the approval origins and keeps automatic execution quarantined; automatic creations must use the same approval policy when the quarantine is ever lifted. |
+| **Automatic Playbook execution is not fully quarantined — CLOSED in v3.79.36 (patch candidate).** `AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED` guarded `startScheduler`, `runScheduledChecks`, `onEvent` and `onTimerEvent`, but **not `evaluateThresholds`**, which was called fire-and-forget from the loop. | source above; fixed by `playbooks/automaticExecutionGate.ts` | With proactive monitoring ON, a threshold playbook could execute tool calls automatically — including writes — while the Playbooks page said *"nothing runs in the background unless you start it"*. The ONE fail-closed gate now governs the scheduler, timer, event, threshold, `executePlaybook`, `executeStep` and `executeToolCall`, and the threshold path carries the loop's cancellation token. |
+| **Second approval surface — LIMITED in v3.79.36 (patch candidate).** Playbook `requiresApproval` steps still use `usePlaybookStore.pendingApprovals` + `engine.approveStep/rejectStep`, not `agent_approvals` + `ApprovalCard` + `humanApproval`. It is in-memory, so it does not survive restart. | `PlaybookEngine.ts`, `usePlaybookStore.ts` | It is explicitly a MANUAL workflow pause only: an automatic execution refuses an approval step. Its resume point is the VERIFIED pending step; CatchUp calls `approveStep`/`rejectStep`. Cancel/reject/stop withdraws it and any durable card. Migrating the step queue to `agent_approvals` remains M2 debt. |
+| **Playbook origin is outside the human-approval policy — CLOSED in v3.79.36 (patch candidate).** `executeToolCall` creates `subsystem: 'playbook'`, while `originRequiresHumanApproval()` covered only `chat`, `autonomous` and `workflow-rule`; Playbook steps also bypassed `executionLayer`'s `APPROVAL_REQUIRED_TOOLS` set. | source above; fixed by `humanApproval.ts` + `toolExecutor.ts` | A threshold playbook could create a register row or reach `delete_*` / `publish_artifact` / a folder write without the one approval card. `'playbook'` is now an approval origin; `requiresBoundHumanApproval()` drives BOTH the card and `executeApprovedAction`, so register creates are non-editable, argument-bound and one-shot. A verified completion continues AFTER the step. Scaffold steps are refused before any write. |
 | **Two read-only proactive monitors.** `aiMonitor` (30 min, read-only alerts) and `autonomousAgent` overlap on overdue/deadline detection. `autopilotService` is the third, disabled by flag. | `aiMonitor.ts:69-82`; `autopilotService.ts:66-86`; `POST_READY_BACKLOG.md` ("Predate Skills/Missions… review before new automation") | Not a defect, but Phase C must not make it a fourth. Phase C leaves `aiMonitor` read-only and out of the runtime. |
 | **Two "provider routing" paths.** `PlaybookEngine.executeAiAnalysis` calls `getCloudService()` directly and its own `playbookModelRouter`, bypassing `getCloudServiceWithFallback()` and `aiRouting`. | `PlaybookEngine.ts:24-25`, `320-366` | A playbook AI step is the only model call in the app that can silently fail without a cloud→cloud→local chain. Out of Phase C scope except: no new path may copy it. |
 
@@ -487,6 +487,17 @@ Each milestone is independently reviewable, releasable and revertible. Ordering 
 from v3.79.30's Phase 0: **close authority before widening it.**
 
 ### M0 — Playbook automatic-execution safety hotfix  ← SHIP BEFORE M1
+
+> **IMPLEMENTED — v3.79.36 PATCH CANDIDATE (not installed; M0 review PASS).** The one gate
+> (sharing `decideAutonomyStart`), both boundaries, cancellation propagation, bound/one-shot durable
+> cards for **every Playbook tool write** with verified continuation, stale-card execution refusal,
+> scaffold and automatic `brief_update` refusal, a step-cap stop reported as `failed`, CatchUp's
+> verified-step resume, restart discard, static built-in registration and the restored event/timer
+> wiring are in place.
+> Full evidence and remaining limitations:
+> [`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md).
+> The quarantine remains `true`. M1 must not start until this candidate is separately authorised,
+> built, natively verified and installed.
 
 **Why first.** `evaluateThresholds()` (`PlaybookEngine.ts:1039`) calls `executePlaybook()` without
 `AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED`, while `startScheduler`, `runScheduledChecks`, `onEvent`

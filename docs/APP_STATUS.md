@@ -1,5 +1,16 @@
 # App Status — Gunnars Notebook
 
+> **M0 SECURITY REVIEW PASS — PATCH CANDIDATE: v3.79.36 — Phase C M0 Playbook automatic-execution
+> safety hotfix.**
+> **NOT INSTALLED.** The installed application remains **v3.79.35** (below). Automatic Playbook
+> execution is still quarantined; no background Playbook ran. The candidate closes the confirmed
+> threshold bypass, makes every automatic entrypoint fail closed, propagates cancellation, puts
+> Playbook tool writes and high-impact actions behind the ONE durable non-editable/one-shot
+> `ApprovalCard`, continues only AFTER verified approval, refuses a stale card whose run is gone,
+> refuses scaffold and automatic brief-update steps before mutation, reports a step-cap stop as
+> `failed`, fixes CatchUp's resume point, and discards Playbook cards on restart.
+> Full record: [`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md). Native PASS on the rebuilt candidate: smoke, autonomy-safety 26/26, JARVIS Phase B all checks, Playbook approval 17/17; full unit 7,294/0; not installed.
+>
 > **INSTALLED RELEASE: v3.79.35 — JARVIS worker structured-output reliability — installed and
 > first-launched, FIRST LAUNCH PASS (2026-10-23).**
 > The structured-output correction over v3.79.34's supervised multi-worker engine: task-aware
@@ -983,9 +994,9 @@ docs/ATLAS_JARVIS_PHASE_B.md section 11, the release report,
 calls `proposeJarvisWorkflow()` (a paused proposal only), broader action
 composition, and optional run-history archival. No Phase C code exists in this
 build. The read-only architecture audit and milestone plan are in
-[`ATLAS_JARVIS_PHASE_C.md`](ATLAS_JARVIS_PHASE_C.md) — **PLANNED, not implemented**. The threshold
-Playbook quarantine bypass and the missing `playbook` approval origin are a **P0 M0 safety hotfix
-that must ship before M1**. The offline/local-AI audit, model/runtime assessment and benchmark
+[`ATLAS_JARVIS_PHASE_C.md`](ATLAS_JARVIS_PHASE_C.md) — **M1+ PLANNED, not implemented**. The M0
+safety hotfix (threshold bypass, every-Playbook-write durable approval, cancellation/restart
+reconciliation) is **implemented in the v3.79.36 patch candidate, not installed**. The offline/local-AI audit, model/runtime assessment and benchmark
 contract are in [`ATLAS_OFFLINE_CAPABILITY_AUDIT.md`](ATLAS_OFFLINE_CAPABILITY_AUDIT.md).
 
 **Known limitations:** no proactive trigger wired; workers cloud-only; no

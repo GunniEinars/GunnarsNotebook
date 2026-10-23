@@ -1,6 +1,53 @@
-﻿# Implementation Log - Gunnars Notebook
+# Implementation Log - Gunnars Notebook
 
-**Last Updated:** 2026-05-20
+**Last Updated:** 2026-10-23
+
+---
+
+## 2026-10-23: v3.79.36 (patch candidate) — Phase C M0 Playbook automatic-execution safety
+
+**Status: M0 security review PASS; patch candidate only — not installed, not launched, not
+pushed.** The quarantine stays `true`.
+
+Closed the confirmed Phase C / offline-audit P0s:
+
+- `src/renderer/lib/playbooks/automaticExecutionGate.ts` (new) — ONE pure, fail-closed decision
+  (trigger provenance, cancellation, quarantine, the shared `decideAutonomyStart` decision, runtime
+  status). Missing trigger/provider denies.
+- `PlaybookEngine` — the gate governs `startScheduler`, `runScheduledChecks`, `onEvent`,
+  `onTimerEvent`, **`evaluateThresholds`** (the bypass), `executePlaybook`, `executeStep`,
+  `executeToolCall` and `resumeExecution`. `executePlaybook` refuses before `startExecution`; the
+  `context.trigger || 'manual'` default is gone. Threshold work is cancellation-aware; an in-flight
+  set plus the 24 h cooldown prevents duplicates. A durable-approval step pauses the run and a
+  verified completion continues AFTER it. Scaffold steps are refused before any write.
+- `PlaybookContext.cancellation` carries the loop's cycle token; `AutonomousAgent` passes it and
+  registers/clears the runtime-status provider. A cancellation inside a tool call settles as
+  `cancelled`, not `failed`.
+- `humanApproval.ts` — `'playbook'` added to `originRequiresHumanApproval()`; new
+  `requiresBoundHumanApproval()` is shared by `ApprovalCard` and `executeApprovedAction`, so
+  Playbook register cards are non-editable, argument-bound and one-shot.
+  `requiresHumanApprovalForOrigin()` applies the imported loop list to Playbook creates.
+- `playbooks/approvalBridge.ts` + `toolExecutor.goalId: playbook:<execId>` — verified continuation,
+  per-step approval identity, cancel/reject withdrawal and restart discard.
+- CatchUp now calls `approveStep`/`rejectStep`; it can no longer restart at step 0.
+- Fixed a latent stale-store read in `PlaybookEngine` (`this.store.activeExecutions` was the
+  constructor snapshot, not the live store).
+
+The final independent adversarial review of the whole change set found and fixed four further
+defects: a stale `playbook:` card could still execute its write (now refused at
+`executeApprovedAction` unless `isPlaybookApprovalLive` proves the run is paused on that exact
+step); a run stopped at the 50-step cap was reported as `completed` (now `failed`); automatic
+`brief_update` was an unapproved indirect projection mutation (now refused automatically and
+lifecycle-checked/awaited manually); and `rejectStep` could leave an approval on a terminal run
+(now always removed). The candidate was rebuilt after these corrections.
+
+Guards: `playbookQuarantine.test.ts` (31), `playbookApproval.test.ts` (7), `playbookResume.test.ts`
+(16), updated `autonomySafety.test.ts` (17); `successClaimInvariant.test.ts` now supplies the
+explicit `trigger: 'manual'`. tsc 0; full suite 7,294 passed / 22 skipped / 0 failed (421 files);
+ESLint 0 errors. Native on the rebuilt binary: smoke, `atlas-autonomy-safety` 26/26,
+`atlas-jarvis-phase-b` all checks, `atlas-playbook-approval` 17/17. The threshold route has no
+native UI and is unit/source-proven only.
+Release report: `ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`.
 
 ---
 

@@ -276,7 +276,8 @@ its cycle token: `void engine.evaluateThresholds(allObs, cancellation)`. This cl
      register write appears;
    - the Playbooks page notice remains true;
    - manual Run Now still works;
-   - a gated step shows the one approval card and nothing is written until it is approved.
+   - a sensitive step shows the one bound/one-shot approval card, writes nothing until approved,
+     and continues AFTER the verified approval without re-running the step.
    Use an isolated database and the existing outbound-neutralisation helper.
 
 ### 2.5 Hotfix recommendation
@@ -298,6 +299,43 @@ release policy forbids a standalone patch, M0 must be the first commit on the Ph
 must merge before M1; do not bundle it into the M1 feature commit. In either shape, keep autonomy
 and Playbooks disabled during the investigation (as they are now), and prove the guard with tests
 that fail against 6f40bfe.
+
+### 2.6 Status — IMPLEMENTED in v3.79.36 (patch candidate, not installed)
+
+The confirmed defects in §2.1–§2.2 are closed in the v3.79.36 candidate:
+
+- `playbooks/automaticExecutionGate.ts` is the one pure, fail-closed decision. It checks trigger
+  provenance, cancellation, quarantine, the SHARED `decideAutonomyStart()` decision and the runtime
+  status; a missing trigger, an absent provider or a stopped/disabled provider denies.
+- Every automatic ingress (`startScheduler`, `runScheduledChecks`, `onEvent`, `onTimerEvent`) and
+  both execution boundaries (`executePlaybook`, `executeStep`, `executeToolCall`, plus
+  `evaluateThresholds` and `resumeExecution`) consult it. A refused automatic run creates no
+  execution record, and the old missing-trigger → `manual` default is gone.
+- `PlaybookContext.cancellation` carries the loop's cycle token; cancellation is checked between
+  threshold playbooks, before each step and immediately before the tool boundary. A synchronous
+  in-flight set plus the 24 h cooldown prevents duplicate concurrent runs. A cancelled in-flight
+  tool call settles as `cancelled`, not `failed`.
+- A manual run resumes only from the VERIFIED pending step. CatchUp calls `approveStep`/`rejectStep`
+  instead of `resumeExecution`, so it cannot restart at 0; a previously completed write step is
+  never repeated.
+- `'playbook'` is in `originRequiresHumanApproval()`, and `requiresBoundHumanApproval()` — derived
+  from the ONE `isWriteOperationName()` predicate — drives both the `ApprovalCard` and
+  `executeApprovedAction`, so **every Playbook TOOL write** is non-editable, argument-fingerprinted
+  and one-shot. A verified completion continues AFTER the step; a stale card is refused unless its
+  run is still paused on that exact step. Built-ins are statically imported so the packaged page is
+  populated; `initialize()` wires the event/timer ingress. Automatic `brief_update` (a transient
+  projection, not a durable row) is refused; a run stopped at the step cap is `failed`, never
+  `completed`.
+- A Playbook durable card is tagged `goalId: playbook:<executionId>` and discarded at boot; cancel,
+  rejection and stop withdraw both the in-memory pause and the card. Scaffold steps are refused
+  before any write.
+- The quarantine remains `true`. Manual Run Now and approved continuations remain allowed; the
+  in-memory Playbook approval queue is a manual pause only and is refused for automatic execution.
+
+Tests: `playbookQuarantine.test.ts` (31), `playbookApproval.test.ts` (7), `playbookResume.test.ts` (16), updated
+`autonomySafety.test.ts` (17). Native build and native regression results are recorded in
+[`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md) §6. **This
+candidate is not installed, not launched and not pushed.**
 
 ---
 

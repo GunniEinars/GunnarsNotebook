@@ -1052,6 +1052,7 @@ report path are recorded in the workstream doc.
 | v3.79.32 | **Document reasoning band.** Document creation/editing turns use the higher reasoning band; ordinary conversation and register reads stay on the cheaper band. No schema or provider change. | build record |
 | v3.79.33 | **Autonomy safety foundation.** Fail-closed OFF defaults and sanitised permissions (§19), durable permission mirror in `app_state`, automatic Playbook execution quarantined, dormant `autopilotService`, ONE proactive switch shared by Settings and Dashboard, a cancellation contract (`active` / `cancelling-in-flight` / `cancelled`), Workflow Rules routed through the ONE executor, and removal of model-side autonomy management. | `autonomySafety`, `autonomyFailClosed`, `sandboxEnforcement` |
 | v3.79.33 corrective | **Verified proactive auto-pause.** `atlasInteractionSignal.ts` emits `atlas:interactive_activity` from the two operator chat surfaces at turn START; `AutonomousAgent` records `manual \| automatic`, cancels with `auto-pause`, extends the inactivity window on repeated turns, and never lets automatic resume override a manual Pause or disabled monitoring. `getRuntimeStatus()` and the Dashboard expose the state and reason. | `atlasAutoPause.test.ts` 10/10; native `atlas-auto-pause.mjs` 18/18 |
+| v3.79.36 (M0 review PASS; patch candidate, **not installed**) | **Phase C M0 Playbook safety.** ONE fail-closed gate sharing `decideAutonomyStart` (quarantine, trigger provenance, cancellation, runtime status), applied at scheduler/timer/event/**threshold** ingress and at `executePlaybook`/`executeStep`/`executeToolCall`/`resumeExecution`; loop cancellation propagated; duplicate suppression; `playbook` added to `originRequiresHumanApproval()`; **every Playbook TOOL write** derived from the ONE `isWriteOperationName()` predicate raises the bound/one-shot card (register creates, task/note updates, interfaces, deliverables, contacts, bidders, proposal application), and a verified completion continues AFTER the step; a stale card is refused at `executeApprovedAction` unless its run is still paused on that exact step; built-ins are statically imported so the packaged page is populated; the resumed context and `{{steps.*}}` survive an in-memory approval; unresolved templates and approval-gated parallel/loop sub-steps are refused; CatchUp uses `approveStep`/`rejectStep`; cancel/reject/stop withdraw in-memory and durable approvals; a cancel during an awaited step settles `cancelled`; restart discards PRE-BOOT `playbook:`-tagged cards and keeps ones created after boot; scaffold steps and automatic `brief_update` refused; a run stopped at the 50-step cap is `failed`, not `completed`. Quarantine remains `true`. | `playbookQuarantine` 31 / `playbookApproval` 7 / `playbookResume` 16 + `autonomySafety` 17; full suite 7,294/0; native rebuilt-binary PASS; report `ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md` |
 
 Still current from earlier releases: one Atlas identity and executor; app-owned write authority,
 claim honesty and verified confirmations; artifacts with revisions, publications and
@@ -1070,7 +1071,9 @@ progressive mailbox search; assistant memory, working focus and open loops; sche
 - **Auto-pause scope.** Pauses are triggered by Atlas chat turns. Mere mouse/keyboard activity only
   extends the inactivity window; it does not pause monitoring.
 - **Scheduled Playbooks.** Automatic execution remains quarantined. Definitions, Run Now and the
-  approval flow are preserved; a redesigned scheduler is not part of this release.
+  approval flow are preserved; a redesigned scheduler is not part of this release. The v3.79.36
+  patch candidate (not installed) also closes the threshold ingress and both execution boundaries
+  behind the one gate.
 - **No supervised workflow tier in v3.79.33.** There was no worker pool, queue or concurrent
   worker system in that build. **Superseded by the installed v3.79.34** (§25); JARVIS Phase B is
   present in the installed application and was accepted natively on the same build.
@@ -1230,12 +1233,15 @@ archival. The worker correction removes the v3.79.34 reliability blocker; Phase 
 proceed on its planned paused-proposal scope.
 
 The read-only architecture audit and milestone plan are recorded in
-[`ATLAS_JARVIS_PHASE_C.md`](ATLAS_JARVIS_PHASE_C.md) — **PLANNED, not implemented**. The audit found
-that threshold-triggered Playbooks are not covered by the automatic-execution quarantine, that
-Playbook calls are outside the human-approval origin policy (`playbook` is absent from
-`originRequiresHumanApproval`) and that Playbook step approvals use a second, in-memory approval
-surface. The threshold/approval findings are now a **P0 M0 safety hotfix that must ship before M1**;
-the second approval surface remains M2 debt. The offline/local-AI companion audit is
+[`ATLAS_JARVIS_PHASE_C.md`](ATLAS_JARVIS_PHASE_C.md) — **M1+ PLANNED, not implemented**. The audit found
+that threshold-triggered Playbooks were not covered by the automatic-execution quarantine, that
+Playbook calls were outside the human-approval origin policy and that Playbook step approvals use a
+second, in-memory approval surface. **M0 is implemented in the v3.79.36 patch candidate (not
+installed):** the one gate covers every automatic path including threshold, `playbook` is an
+approval origin, and register creates use the bound/one-shot durable card with verified
+continuation. The second approval surface is explicitly a manual pause only and remains M2 debt;
+CatchUp resumes the verified step, cancel/reject withdraw the durable card, and restart discards a
+Playbook card because its in-memory run is gone. The offline/local-AI companion audit is
 [`ATLAS_OFFLINE_CAPABILITY_AUDIT.md`](ATLAS_OFFLINE_CAPABILITY_AUDIT.md).
 
 ---

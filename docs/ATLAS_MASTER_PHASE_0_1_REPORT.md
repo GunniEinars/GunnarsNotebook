@@ -36,10 +36,13 @@ fix, because the guarantee depends on them:
 - `requiresHumanApproval(tool, args)`: every `delete_*`, `folder_delete`,
   `folder_write_file`, `folder_create_directory`, `publish_artifact`, and
   `sync_calendar` **only** when `preview === false`.
-- `originRequiresHumanApproval(origin)`: `chat` and `autonomous` are
-  model-originated. Deterministic app paths (`dev-seed`, `scaffold`, `playbook`)
-  are not "Atlas proposing an action"; `approved-proposal` is an approval already
-  granted through a proposal card.
+- `originRequiresHumanApproval(origin)`: `chat`, `autonomous`, `workflow-rule` — and, since the
+  v3.79.36 patch candidate, `playbook` — are
+  model-originated. Deterministic app paths (`dev-seed`, `scaffold`) are not
+  "Atlas proposing an action"; `playbook` is a queued/unattended writer and,
+  since v3.79.36, every one of its TOOL writes raises the bound/one-shot card.
+  Its transient `brief_update` projection is refused in automatic execution.
+  `approved-proposal` is an approval already granted through a proposal card.
 - `approvalFingerprint(tool, args)`: tool + canonical (key-sorted) JSON.
 - `createHumanApprovalGrant` / `consumeHumanApprovalGrant`: a private WeakSet +
   WeakMap brand, one-shot, consumed synchronously before any handler `await`.
