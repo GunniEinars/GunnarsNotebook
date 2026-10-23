@@ -44,7 +44,8 @@ git-ignored by repository policy; this manifest and `ACCEPTANCE.md` are the trac
 | `npm run test:e2e:tauri` (`smoke.mjs`) | **PASS** — native boot → IPC → SQLite → DOM, register vocabularies, project isolation, document library, search IPC contracts, entity-preflight columns, communications ledger, commitments/routines, deliverable issuance, Pulse, onboarding, lifecycle (freeze/reactivate/close/reopen + unknown-state fail-closed), recovery |
 | `.e2e-tauri/atlas-jarvis-phase-b.mjs` | **PASS** — every scenario A–N: direct path, parallel workers, measured concurrency, dependency order, worker scope/isolation, Work Product create and revise, pause/restart/reuse/resynthesis, cancel, approve/reject/restart approval, frozen project, proactive OFF, operator turn not interrupting, worker failure |
 | `npm run lint` | 0 errors (4,148 pre-existing `no-explicit-any` warnings) |
-| Full unit suite (`npm run test`, default parallelism) | 416 files passed / 1 failed / 15 skipped. The one failure is `acceptanceIsolation.test.ts`'s cold-import test, which passes **44/44 alone** and is the repository's documented cold-import timeout under high parallelism (its App.tsx import alone takes 10 s). No product assertion failed. |
+| Full unit suite, reduced concurrency | **417 files passed / 15 skipped; 7,236 tests passed / 22 skipped / 0 failed** (`npx vitest run --maxWorkers=2`, 108 s) |
+| Full unit suite, default parallelism | 416 files passed / 1 failed / 15 skipped. The one failure is `acceptanceIsolation.test.ts`'s cold-import test, which passes **44/44 alone** and is the repository's documented cold-import timeout under high parallelism (its App.tsx import alone takes 10 s). No product assertion failed. |
 | Focused suites | `jarvisWorkerReliability` + `jarvisPhaseB` + `atlasReasoning` = **79/79** |
 
 Approvals, worker isolation, parent-only writes and durable run behaviour are unchanged; the

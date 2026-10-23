@@ -3998,13 +3998,14 @@ the live build; its first-launch and live-acceptance records above are unchanged
   two-attempt cap, timeouts, the no-tools worker, parent-only writes, human approval.
 - **Guards:** `src/renderer/tests/jarvisWorkerReliability.test.ts` (16 focused cases), with
   `jarvisPhaseB.test.ts` passing unchanged. `npx tsc --noEmit` clean.
-- **Verification:** targeted `jarvisWorkerReliability` + `jarvisPhaseB` + `atlasReasoning` +
-  `reasoningBudget` = **112/112** across 4 files. Full suite with reduced concurrency
+- **Verification (re-run on this candidate build):** targeted `jarvisWorkerReliability` +
+  `jarvisPhaseB` + `atlasReasoning` = **79/79** across 3 files (the earlier preparation pass also
+  ran `reasoningBudget`, 112/112 across 4). Full suite with reduced concurrency
   (`npx vitest run --maxWorkers=2`): **7,236 passed / 0 failed / 22 skipped (417 files passed,
-  15 skipped)**. The default high-parallel `npm run test` on this Windows host intermittently hits
-  30 s cold-import timeouts (`acceptanceIsolation`, `sourceEncoding`) and one `toolExecutor`
-  dynamic-import race; every affected file passes alone and the failure set changes between runs,
-  so it is load flakiness, not a product assertion. Renderer `npm run build` succeeds.
+  15 skipped)**. The default high-parallel `npm run test` on this Windows host hit the known
+  30 s cold-import timeout in `acceptanceIsolation` (416 files passed / 1 failed / 15 skipped);
+  that file passes **44/44 alone**, so it is load flakiness, not a product assertion.
+  `sourceEncoding` passes after the documentation edits. Renderer `npm run build` succeeds.
 - **Native build and acceptance (verified on the candidate binary):** Windows GNU release build
   3.79.35 — `gunnars-notebook.exe` **27,443,905 bytes**, SHA-256
   `06F8D4E144C8FDBE44950C9657DA0BEFCE972497B658F2D6D09EFA1C51FBD4FA`; NSIS

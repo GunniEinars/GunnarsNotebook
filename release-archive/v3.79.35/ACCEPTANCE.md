@@ -21,7 +21,8 @@ Candidate installer: `Gunnars Notebook_3.79.35_x64-setup.exe` · **9,377,113 byt
 | Version consistency | `Cargo.toml`, `Cargo.lock`, `tauri.conf.json`, `package.json`, binary `FileVersion` all **3.79.35** |
 | `npx tsc --noEmit` | 0 errors |
 | Focused unit suites | `jarvisWorkerReliability` + `jarvisPhaseB` + `atlasReasoning` = **79/79** |
-| Full unit suite | 416 passed / 1 failed / 15 skipped (432 files). The single failure is the documented `acceptanceIsolation` cold-import timeout under default high parallelism; the same file passes **44/44 alone**. No product assertion failed |
+| Full unit suite (reduced concurrency) | **417 files passed / 15 skipped; 7,236 tests passed / 22 skipped / 0 failed** (`npx vitest run --maxWorkers=2`, 108 s) |
+| Full unit suite (default parallelism) | 416 passed / 1 failed / 15 skipped. The single failure is the documented `acceptanceIsolation` cold-import timeout under high parallelism; the same file passes **44/44 alone**. No product assertion failed |
 | `npm run lint` | 0 errors (4,148 pre-existing warnings) |
 
 ## 2. Native acceptance on the built binary
