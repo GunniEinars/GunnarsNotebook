@@ -337,6 +337,13 @@ then `completed`).
 - **The exact per-run WebView profile directory.** WebDriver used a temporary scoped profile under
   `%TEMP%`; the production profile is proven untouched, but the ephemeral profile was not audited
   beyond the run.
+- **The legacy salt root as an isolation boundary.** The isolated app is booted with
+  `GUNNARS_DATA_DIR=%APPDATA%\gunnars-notebook`, so **the app** reads its own salt there to decrypt
+  the copied DeepSeek ciphertext; the harness itself never reads, copies or hashes the salt. That
+  directory is the app's data root, not a sandbox. The run audits the production database, WAL and
+  the real `%LOCALAPPDATA%/com.gunnar.notebook/EBWebView` profile, but it does **not** audit the
+  legacy root for incidental writes. The claim proved is "production database and normal WebView
+  profile untouched", not "the app was prevented from reading its data root".
 - **v3.79.35 live behaviour (resolved by section 0, recorded here for the baseline).** The
   worker-reasoning/visible-budget correction was NOT part of the v3.79.34 run above; it was
   measured separately on the v3.79.35 candidate, where the same three documents produced 0

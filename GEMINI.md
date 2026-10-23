@@ -4926,11 +4926,11 @@ extraction versus `enabled/low` plus the 1,024-token reserve for analysis. `jarv
 passes unchanged.
 
 **Native build and acceptance (verified on the candidate binary).** Windows GNU release build:
-gunnars-notebook.exe 27,443,905 bytes, SHA-256
- 6F8D4E144C8FDBE44950C9657DA0BEFCE972497B658F2D6D09EFA1C51FBD4FA; NSIS
-Gunnars Notebook_3.79.35_x64-setup.exe 9,377,113 bytes, SHA-256
-D8421C91D6BEB03992F79373087DCF56583FA9F7DBE29CEAEB84546BCD0B6A02. smoke.mjs passed on the
-built binary, and .e2e-tauri/atlas-jarvis-phase-b.mjs passed every scenario A–N: direct path,
+`gunnars-notebook.exe` 27,443,905 bytes, SHA-256
+`06F8D4E144C8FDBE44950C9657DA0BEFCE972497B658F2D6D09EFA1C51FBD4FA`; NSIS
+`Gunnars Notebook_3.79.35_x64-setup.exe` 9,377,113 bytes, SHA-256
+`D8421C91D6BEB03992F79373087DCF56583FA9F7DBE29CEAEB84546BCD0B6A02`. `smoke.mjs` passed on the
+built binary, and `.e2e-tauri/atlas-jarvis-phase-b.mjs` passed every scenario A–N: direct path,
 parallel workers, concurrency, dependency order, worker scope/isolation, Work Product create and
 revise, pause/restart/reuse/resynthesis, cancel, approve/reject/restart approval, frozen project,
 proactive OFF, operator turn not interrupting, worker failure. Approvals, worker isolation and
@@ -4938,19 +4938,19 @@ durable-run behaviour are unchanged.
 
 **Live DeepSeek Direct acceptance (v3.79.35 candidate, 2026-10-23).** ONE bounded three-worker
 workflow on the same synthetic three-meeting-minute ground truth, real provider, isolated
-database. 3/3 workers on https://api.deepseek.com/chat/completions, HTTP 200, deepseek-flash,
-request body 	hinking: {type:'disabled'} with no easoning_effort and max_tokens 2,400;
-steps recorded easoningMode: none. Parent synthesis unchanged (	hinking: enabled,
-easoning_effort: low, max_tokens 3,224). 4 completion requests, **0 retries**, **0 truncated
-attempts**, **0 parse failures**, every inish_reason: stop; 7,922 input / 4,942 output tokens
-(576 reasoning, all synthesis); estimated **.008300**; peak concurrency 3, fair end-to-end ratio
+database. 3/3 workers on `https://api.deepseek.com/chat/completions`, HTTP 200, `deepseek-flash`,
+request body `thinking: {type:'disabled'}` with no `reasoning_effort` and `max_tokens` 2,400;
+steps recorded `reasoningMode: none`. Parent synthesis unchanged (`thinking: enabled`,
+`reasoning_effort: low`, `max_tokens` 3,224). 4 completion requests, **0 retries**, **0 truncated
+attempts**, **0 parse failures**, every `finish_reason: stop`; 7,922 input / 4,942 output tokens
+(576 reasoning, all synthesis); estimated **$0.008300**; peak concurrency 3, fair end-to-end ratio
 2.70. Quality on the same ground truth: **15/15** findings cited, **2/2** contradictions, **4/4**
 follow-up actions, **6/6** synthesis coverage; 24 validated findings, 24 references verified /
 0 rejected. Baseline comparison is separate runs, not simultaneous: v3.79.34 had 5 requests,
-.01661, 53.4 s workflow wall and one truncated extraction attempt. Isolation: production DB and
+$0.01661, 53.4 s workflow wall and one truncated extraction attempt. Isolation: production DB and
 WAL byte-identical, production WebView2 profile untouched, isolated counts unchanged, zero action
 steps, decoy project never reached a worker. Evidence:
-[docs/ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md](docs/ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md).
+[`docs/ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md`](docs/ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md).
 
 **Not done:** v3.79.35 was NOT installed and NOT pushed. Installed v3.79.34 and live Settings/data
 are untouched. Unattended document creation remains uncertified without a configured fallback

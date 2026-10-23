@@ -17,7 +17,10 @@
  *
  * What this harness does NOT do
  *   • it never reads, prints, hashes, decrypts or logs an API key;
- *   • it never reads, copies, hashes or modifies `.encryption_salt`;
+ *   • the HARNESS never reads, copies, hashes or modifies `.encryption_salt`.
+ *     The APP under test reads its own salt from its normal location in order
+ *     to decrypt the copied ciphertext (see Isolation); that directory is the
+ *     app's data root and is not a sandbox;
  *   • it never opens, copies or modifies the production database or the
  *     production WebView2 profile;
  *   • it never writes a production project, document, note, register, Work
@@ -27,10 +30,14 @@
  * Isolation
  *   The app is booted with `GUNNARS_DATA_DIR=<legacy salt root>` and
  *   `GUNNARS_DB_PATH=<temp copy>.db`. The app therefore reads its own salt from
- *   its normal location (the harness never touches it), writes its SQLite data
- *   to the temp DB, and creates its WebView2 profile under
- *   `<legacy salt root>/webview2` — NOT the production
- *   `%APPDATA%/com.gunnar.notebook/webview2`.
+ *   its normal location — the HARNESS never touches the salt — and writes its
+ *   SQLite data to the temp DB. The legacy root is the app's data root, not a
+ *   sandbox: this harness proves the production database, WAL and the real
+ *   `%LOCALAPPDATA%/com.gunnar.notebook/EBWebView` profile are untouched, but it
+ *   does NOT audit the legacy root for incidental writes and does not claim the
+ *   app is prevented from reading that directory. WebDriver launches the app
+ *   with a per-run WebView2 profile under `%TEMP%` (tauri-driver), not the
+ *   production profile.
  *
  *   The one provider credential the isolated app needs is copied as the
  *   ENCRYPTED ciphertext column, entirely inside SQLite (`ATTACH ... mode=ro`
@@ -559,6 +566,7 @@ function session(label) {
     appExe: APP_EXE,
     tauriDriverPath: TAURI_DRIVER,
     msedgedriverPath: MSEDGEDRIVER,
+    // The app reads its own salt from this root; the harness never reads it.
     env: { GUNNARS_DATA_DIR: LEGACY_SALT_ROOT, GUNNARS_DB_PATH: ISO_DB },
     label,
     mountTimeoutMs: 90000,
@@ -991,10 +999,21 @@ function keywordsMatch(text, groups) {
   return groups.every((alternatives) => alternatives.some((a) => value.includes(normalise(a))));
 }
 
-function parseJsonObject(text) {
+/**
+ * Scan the first object in `text` and report how it ENDED.
+ *
+ *   closed   — a balanced object was found (it may still be malformed JSON)
+ *   unclosed — an opening brace was found but never closed: the truncation
+ *              signal the product reads from `finish_reason: "length"` OR the
+ *              JSON scanner, never from a text suffix
+ *   none     — no object at all
+ *
+ * Bounded; never evaluates text.
+ */
+function scanJsonObject(text) {
   const raw = String(text ?? '').trim();
   const start = raw.indexOf('{');
-  if (start < 0) return null;
+  if (start < 0) return { state: 'none', value: null };
   let depth = 0;
   let inString = false;
   let escaped = false;
@@ -1016,14 +1035,21 @@ function parseJsonObject(text) {
       if (depth === 0) {
         try {
           const parsed = JSON.parse(raw.slice(start, i + 1));
-          return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+          return {
+            state: 'closed',
+            value: parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null,
+          };
         } catch {
-          return null;
+          return { state: 'closed', value: null };
         }
       }
     }
   }
-  return null;
+  return { state: 'unclosed', value: null };
+}
+
+function parseJsonObject(text) {
+  return scanJsonObject(text).value;
 }
 
 function sourceBlocksFromPrompt(userText) {
@@ -1516,8 +1542,7 @@ function rescoreReport(saved) {
   const truncated = (saved.provider.requests || []).filter(
     (r) =>
       r.kind === 'worker' &&
-      (r.finishReason === 'length' ||
-        (r.responseText && !r.responseText.trim().endsWith('}')))
+      (r.finishReason === 'length' || scanJsonObject(r.responseText).state === 'unclosed')
   );
   const analysisStepsSaved = (saved.workflow.steps || []).filter((s) => s.kind === 'analysis');
   const stepReliability = analysisStepsSaved.map((s) => ({
@@ -1586,7 +1611,7 @@ function rescoreReport(saved) {
       completionTokens: r.usage?.completion_tokens ?? null,
       reasoningTokens: r.usage?.completion_tokens_details?.reasoning_tokens ?? null,
       finishReason: r.finishReason ?? null,
-      endedWithBalancedJson: !!r.responseText && String(r.responseText).trim().endsWith('}'),
+      endedWithBalancedJson: scanJsonObject(r.responseText).state === 'closed',
     })),
     finding:
       truncated.length > 0
@@ -2032,10 +2057,11 @@ async function main() {
           : 'no synthesis request was observed'
       );
 
+      // The product's own truncation rule: the provider stopped at its limit, or
+      // the JSON object never closed. A complete object followed by prose is NOT
+      // truncation — the app parses it.
       const truncatedWorkerAttempts = workers.filter(
-        (r) =>
-          r.finishReason === 'length' ||
-          (!!r.responseText && !String(r.responseText).trim().endsWith('}'))
+        (r) => r.finishReason === 'length' || scanJsonObject(r.responseText).state === 'unclosed'
       );
       check(
         'R3-no-truncated-worker-reply',

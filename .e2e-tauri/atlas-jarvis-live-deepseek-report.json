@@ -2233,7 +2233,7 @@
     "pushed": false
   },
   "rescore": {
-    "at": "2026-10-23T07:16:55.298Z",
+    "at": "2026-10-23T10:00:11.260Z",
     "reason": "Re-adjudication from the SAME stored evidence; no provider call was made. The checks and ground truth are unchanged from the live pass; this pass only (re)computes the concurrency and reliability detail sections from the stored evidence (provider request bodies, finish reasons, usage and per-step counters)."
   }
 }

@@ -506,7 +506,7 @@ builder's live acceptance from stored evidence, not an independent certification
     it, the visible JSON allowance is 2,400 (reasoning reserve on top), and a
     truncation retry is bounded and explicitly classified. On the v3.79.35 candidate
     the same three-document workflow produced **0 truncated attempts, 0 retries, 0
-    parse failures** and every inish_reason: stop, with 15/15 ground truth
+    parse failures** and every `finish_reason: stop`, with 15/15 ground truth
     preserved. The installed v3.79.34 build is unchanged.
 13. **Live measurement limits.** The DeepSeek Direct API returned tokens and the
     model id, not an invoice amount, so the cost is an estimate. The harness proves
