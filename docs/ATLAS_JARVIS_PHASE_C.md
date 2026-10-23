@@ -1,14 +1,16 @@
 # Atlas JARVIS — Phase C: unified proactive runtime
 
-**Status: PLANNED — NOT IMPLEMENTED.** This document is a read-only architecture audit and an
-implementation plan. No application code, Settings, database, binary, approval, provider
-configuration or Playbook quarantine was changed to produce it. No provider was called and no
-live workflow was run.
+**Status: PLANNED — Phase C M0 is IMPLEMENTED in the v3.79.36 patch candidate (NOT installed);
+M1 and later are NOT IMPLEMENTED.** This document began as a read-only architecture audit and
+remains the implementation plan; M0 is recorded separately in
+[`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md). No provider
+was called and no live workflow was run for this plan.
 
 | | |
 |---|---|
 | Base build | **v3.79.35** (installed, first launch PASS 2026-10-23) |
 | Base commit | `6f40bfe` — `docs(atlas): record Phase C architecture audit and milestone plan` |
+| M0 implementation | **v3.79.36 patch candidate** — commit `183ea97` (`fix(playbooks): quarantine automatic execution and require bound approval for every tool write`); rebuilt, reviewed and tested, **NOT installed** |
 | Offline companion | [`ATLAS_OFFLINE_CAPABILITY_AUDIT.md`](ATLAS_OFFLINE_CAPABILITY_AUDIT.md) — read-only offline/local-AI audit; M0 safety hotfix and offline JARVIS lane |
 | Branch | `feat/v3.79.23-atlas-adaptive-reasoning` |
 | Phase A | [`ATLAS_JARVIS_FOUNDATION.md`](ATLAS_JARVIS_FOUNDATION.md) (v3.79.33 + corrective) |

@@ -9,7 +9,7 @@ credentials. The Playbook quarantine, autonomy state and installed v3.79.35 rema
 |---|---|
 | Audit base | `6f40bfe` — `docs(atlas): record Phase C architecture audit and milestone plan` |
 | Installed application | **v3.79.35**, `%LOCALAPPDATA%\Gunnars Notebook\gunnars-notebook.exe`, 27,443,905 bytes, SHA-256 `1C732B77…99A6F50`; **not running**, not launched by this audit |
-| Phase C architecture | [`ATLAS_JARVIS_PHASE_C.md`](ATLAS_JARVIS_PHASE_C.md) — PLANNED, not implemented |
+| Phase C architecture | [`ATLAS_JARVIS_PHASE_C.md`](ATLAS_JARVIS_PHASE_C.md) — planned; M0 implemented in the v3.79.36 patch candidate (not installed), M1 and later not implemented |
 | Phase A / B | [`ATLAS_JARVIS_FOUNDATION.md`](ATLAS_JARVIS_FOUNDATION.md), [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md) |
 | Hardware | HP EliteBook 6 G1i 14" AI PC; Intel Core Ultra 7 255U, 12 cores / 14 threads; 32 GB DDR5-5600; integrated Intel Graphics; Windows 11 Enterprise 25H2 |
 | Method | Source inspection, installed-runtime inspection, read-only local API queries, existing logs and release evidence. **No model inference was executed.** |

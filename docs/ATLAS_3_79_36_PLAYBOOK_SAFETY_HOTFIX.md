@@ -1,10 +1,10 @@
 # Atlas v3.79.36 — Phase C M0 Playbook automatic-execution safety hotfix
 
-**Status: M0 SECURITY REVIEW PASS — READY FOR RELEASE PREFLIGHT. PATCH CANDIDATE — NOT INSTALLED,
+**Status: M0 SECURITY REVIEW PASS — FINAL RELEASE PREFLIGHT PASS. PATCH CANDIDATE — NOT INSTALLED,
 NOT LAUNCHED, NOT PUSHED.**
 The installed and protected Personal Pilot remains **v3.79.35**. This candidate grants nothing and
 lifts no quarantine. No production Settings, credentials, `.encryption_salt`, DPAPI state,
-database or monitoring state were read, changed or installed.
+database or monitoring state were changed or installed.
 
 - Date: 2026-10-23
 - Base: v3.79.35 installed build (`5751475` + documentation)
@@ -50,7 +50,7 @@ in-memory workflow pause, not a durable authorization. It cannot survive a resta
 | `src/renderer/lib/autonomousAgent/AutonomousAgent.ts` | Registers the runtime-status provider on start, clears it on stop; passes the cycle cancellation token to `evaluateThresholds` and reports a rejection via `appWarn`. |
 | `src/renderer/store/useAutonomousAgentStore.ts` | Boot discards a durable card tagged `playbook:` — the in-memory run it belongs to cannot survive a restart, so the card must not execute a write for a dead run. Chat, loop and JARVIS cards are untouched. |
 | `src/renderer/lib/eventBus.ts` | `playbook:waiting_approval` is a declared app event. |
-| Tests | New `playbookQuarantine.test.ts` (30), `playbookApproval.test.ts` (6) and `playbookResume.test.ts` (14); `autonomySafety.test.ts` guard updated to the one gate; `successClaimInvariant.test.ts` now supplies the explicit `trigger: 'manual'` and uses the new write-gate reality. |
+| Tests | New `playbookQuarantine.test.ts` (31), `playbookApproval.test.ts` (7) and `playbookResume.test.ts` (16); `autonomySafety.test.ts` guard updated to the one gate; `successClaimInvariant.test.ts` now supplies the explicit `trigger: 'manual'` and uses the new write-gate reality. |
 | Version | `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` → **3.79.36** (candidate only). |
 
 ### Corrective pass after the native run and second independent review
@@ -209,6 +209,12 @@ The earlier candidate hashes (`FA082A00…` / `7A624E87…`) are **obsolete** an
 for this corrective build. The build was produced from the reviewed source in this report; no
 source changed after it.
 
+The verified artifacts are archived under
+[`release-archive/v3.79.36/`](../release-archive/v3.79.36/RELEASE_MANIFEST.md) with re-hashed copies,
+a release manifest, the artifact `SHA256SUMS.txt` and the final preflight acceptance record.
+**Final release preflight PASS (2026-10-23) — ready for separate installation authorization.**
+No installer was executed and no candidate was launched against production data.
+
 ---
 
 ## 5. Remaining security limitations
@@ -254,6 +260,7 @@ source changed after it.
 | Item | State |
 |---|---|
 | Independent adversarial review of the whole change set | **PASS** — four further defects found and fixed; rebuilt |
+| Final release preflight (2026-10-23) | **PASS** — source HEAD and artifact identity verified; installed v3.79.35 and database integrity verified; fresh rollback backup verified 0 mismatches; targeted 100/100; release archive finalized |
 | Focused patch candidate built | **PASS** — final exe + NSIS installer, hashes in §4 |
 | Source type-check | **PASS** — `tsc --noEmit`, 0 errors |
 | Full unit suite | **PASS** — 7,294 passed / 22 skipped / 0 failed |
@@ -266,7 +273,7 @@ source changed after it.
 | Proactive monitoring / Playbooks automatic execution | **OFF / QUARANTINED** |
 | DPAPI / `.encryption_salt` / credentials | **UNTOUCHED** |
 
-**Verdict: M0 SECURITY REVIEW PASS — READY FOR RELEASE PREFLIGHT.** The definitive rebuilt
-candidate and every unit/static/native gate pass; the candidate is not installed, launched or
-pushed. Phase C M1 and the local model upgrade remain blocked until this candidate is separately
-authorised and accepted.
+**Verdict: M0 SECURITY REVIEW PASS — FINAL RELEASE PREFLIGHT PASS — READY FOR SEPARATE INSTALL
+AUTHORIZATION.** The definitive rebuilt candidate and every unit/static/native gate pass; the
+candidate is not installed, launched or pushed. Phase C M1 and the local model upgrade remain
+blocked until this candidate is separately authorised and accepted.
