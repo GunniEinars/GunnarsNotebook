@@ -1,8 +1,10 @@
-# Atlas JARVIS Phase B — release evidence (v3.79.34)
+# Atlas JARVIS Phase B — release evidence (v3.79.34) and v3.79.35 worker-reliability patch
 
-**Status:** rebuilt, acceptance-tested, **installed 2026-10-22, and first-launched successfully
-(FIRST LAUNCH PASS)**. **NOT pushed.** Release publication is the local
-`release-archive/v3.79.34/`; Git push still requires separate authorization.
+**Status:** v3.79.34 Phase B was rebuilt, acceptance-tested, **installed 2026-10-22 and
+first-launched successfully (FIRST LAUNCH PASS)**; its post-install live three-worker acceptance
+passed on 2026-10-23. **v3.79.35 is the current installed release** (installed 2026-10-23, FIRST
+LAUNCH PASS). **NOT pushed.** Release publication is the local `release-archive/v3.79.34/` and
+`release-archive/v3.79.35/`; Git push still requires separate authorization.
 
 **Superseded artifacts:** both earlier builds of this candidate are **superseded** and must not be
 installed. They are retained only as build history.
@@ -14,8 +16,10 @@ installed. They are retained only as build history.
 
 **Contract:** [ATLAS_JARVIS_PHASE_B.md](ATLAS_JARVIS_PHASE_B.md)
 **Phase A record:** [ATLAS_JARVIS_FOUNDATION.md](ATLAS_JARVIS_FOUNDATION.md) §15
-**Installed release:** v3.79.34 since 2026-10-22 21:45 local (previous v3.79.33 corrective
-superseded). First-launch acceptance: [`release-archive/v3.79.34/ACCEPTANCE.md`](../release-archive/v3.79.34/ACCEPTANCE.md).
+**Installed release:** v3.79.35 since 2026-10-23 10:36 local (v3.79.34 superseded; v3.79.33
+corrective historical). First-launch acceptance:
+[`GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md) and
+[`release-archive/v3.79.35/ACCEPTANCE.md`](../release-archive/v3.79.35/ACCEPTANCE.md).
 
 ---
 
@@ -306,14 +310,14 @@ workers on `deepseek-flash`, peak 3 concurrent, 2.496× fair end-to-end, 5 compl
 estimated **$0.01661**, 15/15 expected findings, 2/2 contradictions, 6/6 synthesis coverage, no
 production writes. One bounded a3 retry (reasoning consumed the shared completion budget) is
 recorded as a reliability limitation with a focused correction that was not applied in v3.79.34;
-it is implemented and verified in v3.79.35 (built + live-tested; NOT installed — §12). Phase C
-remains unimplemented; it is unblocked for its planned paused-proposal scope.
+it is implemented and verified in v3.79.35, which is the current installed release (2026-10-23 —
+§12). Phase C remains unimplemented; it is unblocked for its planned paused-proposal scope.
 Full evidence: [`release-archive/v3.79.34/ACCEPTANCE.md`](../release-archive/v3.79.34/ACCEPTANCE.md),
 [`ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md`](ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md).
 
 ---
 
-## 12. Patch release v3.79.35 (built + verified; NOT installed)
+## 12. Patch release v3.79.35 (installed 2026-10-23; first launch PASS)
 
 The v3.79.34 live evidence above is historical and unchanged. The worker reliability correction it
 recorded is now implemented in source as **v3.79.35**:
@@ -337,7 +341,7 @@ built binary; `.e2e-tauri/atlas-jarvis-phase-b.mjs` passed every scenario A–N 
 isolation, pause/resume/cancel, restart recovery, frozen project, duplicate-callback safety and
 worker failure unchanged).
 
-**Live DeepSeek Direct acceptance (2026-10-23, candidate binary).** ONE bounded three-worker
+**Live DeepSeek Direct acceptance (2026-10-23, final build binary).** ONE bounded three-worker
 workflow on the same synthetic ground truth as the v3.79.34 run. Request bodies proved
 `thinking: {type:'disabled'}`, no `reasoning_effort`, `max_tokens` 2,400 on all 3 workers;
 parent synthesis unchanged (`thinking: enabled`, `reasoning_effort: low`, `max_tokens` 3,224).
@@ -356,8 +360,22 @@ synthesis), one truncated extraction attempt. v3.79.35: 4 requests, $0.008300, 1
 wall, 5.3 s workers, 11.2 s synthesis, no truncation, same 15/15 quality. No ground truth or
 source-evidence validation was relaxed.
 
-**Status:** version fields are 3.79.35 and the candidate is built and verified; **not installed,
-not pushed.** The installed v3.79.34 and its evidence are untouched. Unit evidence:
+**Installation and first launch (2026-10-23).** ONE current-user NSIS installation (no elevation,
+no automatic launch), then one normal launch through the existing Start Menu shortcut at 10:36
+local. Installed executable 27,443,905 bytes / SHA-256
+`1C732B777CF8B615C860344D856A33E9B939155F4156553B6918801CB99A6F50`; the archived standalone
+binary differs only at the three-byte Tauri bundle marker. Boot reported `Version: 3.79.35`;
+schema v42, `integrity_check=ok`, 82 tables, 0 foreign-key violations. 78 of 82 tables were
+byte-identical; only `ai_conversations`, `ai_model_performance`, `ai_telemetry` and
+`sqlite_sequence` changed (three startup health probes and the deliberate read-only chat turns).
+Project/register/document/Work Product/settings counts were unchanged; proactive monitoring was
+OFF; Playbooks remained quarantined; no workflow was started and no synthetic Work Product was
+created. Full record:
+[`GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md) and
+[`release-archive/v3.79.35/ACCEPTANCE.md`](../release-archive/v3.79.35/ACCEPTANCE.md).
+
+**Status:** version fields are 3.79.35; **installed and first-launch accepted 2026-10-23; not
+pushed.** v3.79.34 is historical. Unit evidence:
 `src/renderer/tests/jarvisWorkerReliability.test.ts` (16 cases) and `jarvisPhaseB.test.ts`
 (25 cases). Live evidence:
 [`ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md`](ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md) and

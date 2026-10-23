@@ -2,23 +2,26 @@
 
 AI-Powered Project Management System with NotebookLM capabilities.
 
-> **Installed release: v3.79.34 — JARVIS Phase B (2026-10-22) — FIRST LAUNCH PASS.**
-> Supervised multi-worker workflow engine over the v3.79.33 control plane: direct ordinary
-> chat, sequential/parallel workflow planning for explicit JARVIS runs, up to three read-only
-> cloud workers, verified findings, parent-only execution through the existing executor,
-> durable runs in `app_state` with restart recovery, and approval reconciliation. Installed
-> executable 27,443,932 bytes, SHA-256
-> `2B929C5B1B24DF034F42F6D16C42F78CDF60DF3541ED41585922F20B8A0920CC`;
-> schema v42; installed and launched once through the existing Start Menu shortcut at
-> 21:45 local. The previous installed release, v3.79.33 corrective, is superseded.
+> **Installed release: v3.79.35 — JARVIS worker structured-output reliability (2026-10-23) —
+> FIRST LAUNCH PASS.** The structured-output correction over v3.79.34's supervised multi-worker
+> workflow engine: task-aware worker reasoning (pure extraction thinking-off where supported;
+> analysis and parent synthesis unchanged), a 2,400-token visible JSON budget with the reasoning
+> reserve on top, truncation classification, one bounded escalation retry, and per-step
+> reasoning/truncation recording. Installed executable 27,443,905 bytes, SHA-256
+> `1C732B777CF8B615C860344D856A33E9B939155F4156553B6918801CB99A6F50`; FileVersion/ProductVersion
+> 3.79.35; schema v42; installed and launched once through the existing Start Menu shortcut at
+> 10:36 local. The previous installed release, v3.79.34, is superseded.
 > Newest Git tags are `v3.79.22`, `v3.79.21` and `v3.79.20`;
-> v3.79.23–v3.79.34 are untagged builds, and v3.79.20 remains the last full RC
+> v3.79.23–v3.79.35 are untagged builds, and v3.79.20 remains the last full RC
 > certification milestone. See
+> [`docs/GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md`](docs/GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md),
 > [`docs/APP_STATUS.md`](docs/APP_STATUS.md) and
 > [`docs/BUILD_STATUS.md`](docs/BUILD_STATUS.md) for evidence and hashes.
 >
-> **JARVIS is installed but was not exercised at first launch.** No workflow was
-> started and live multi-worker provider performance remains unverified. Contract and
+> **JARVIS is installed but was not exercised at first launch.** No workflow was started and no
+> synthetic Work Product was created in production. The final candidate native/live acceptance is
+> reused: three read-only cloud workers, DeepSeek Direct, 15/15 ground truth, no production
+> writes. Live provider performance was not re-benchmarked at first launch. Contract and
 > limitations: [`docs/ATLAS_JARVIS_PHASE_B.md`](docs/ATLAS_JARVIS_PHASE_B.md).
 
 ## Prerequisites
@@ -109,8 +112,9 @@ npm run build:tauri
 
 ## Where to start (Atlas)
 
-Atlas is the assistant. The installed release is **v3.79.34** — **JARVIS Phase B**, the
-supervised multi-worker execution plane (first launch PASS, 2026-10-22). Read in this order:
+Atlas is the assistant. The installed release is **v3.79.35** — **JARVIS worker structured-output
+reliability**, the correction over the v3.79.34 supervised multi-worker execution plane (first
+launch PASS, 2026-10-23). Read in this order:
 
 1. [`docs/ATLAS_RUNTIME_CURRENT_STATE.md`](docs/ATLAS_RUNTIME_CURRENT_STATE.md) — how Atlas works
    right now: architecture, memory, context, project isolation, delete integrity, project write
@@ -132,13 +136,15 @@ supervised multi-worker execution plane (first launch PASS, 2026-10-22). Read in
 9. [`POST_READY_BACKLOG.md`](POST_READY_BACKLOG.md) — the live backlog.
 
 v3.79.33 carries the documented boundaries recorded in the current-state doc §24 (Telegram
-chat-turn claim boundary, local 4B tool selection, and the Phase A/B split). v3.79.34 adds
-JARVIS Phase B and is **installed and first-launch accepted** (2026-10-22, 21:45 local);
-its installer and standalone binary are archived in `release-archive/v3.79.34/`. No workflow
-was started at first launch, and live multi-worker provider performance remains unverified.
-The release preflight passed on 2026-10-22 (baseline HEAD `192adce`, artifacts re-hashed, fresh
-v3.79.33 rollback verified). Independent review still requires separate authorization. Phase C
-remains unimplemented; the remaining roadmap is recorded in `ATLAS_JARVIS_PHASE_B.md` §12.
+chat-turn claim boundary, local 4B tool selection, and the Phase A/B split). v3.79.34 added
+JARVIS Phase B; v3.79.35 corrects its worker structured-output reliability and is **installed and
+first-launch accepted** (2026-10-23, 10:36 local). Its installer and standalone binary are archived
+in `release-archive/v3.79.35/`; the first-launch record is
+[`docs/GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md`](docs/GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md).
+No workflow was started at first launch and no synthetic Work Product was created in production;
+the candidate's native/live acceptance is reused, and live provider performance was not
+re-benchmarked. Independent review still requires separate authorization. Phase C remains
+unimplemented; the remaining roadmap is recorded in `ATLAS_JARVIS_PHASE_B.md` §12.
 
 ## Project Structure
 

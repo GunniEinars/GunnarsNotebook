@@ -5286,13 +5286,14 @@ meeting-minute documents. **Infrastructure PASS; model quality PASS; overall PAS
   worker.
 - **Reliability limitation:** the first a3/M3 attempt spent 1,533 of 2,624 completion tokens on
   reasoning and was cut off mid-JSON; the bounded second attempt parsed and was used. **Corrected
-  and verified in v3.79.35** (built, native-tested and live-tested; NOT installed): pure extraction
+  and verified in v3.79.35** (installed and first-launch accepted 2026-10-23): pure extraction
   asks for thinking disabled where supported, the visible JSON allowance is 2,400 with the
   reasoning reserve on top, and truncation is classified and bounded — see the v3.79.35 section
-  below. The installed build is unchanged.
+  below. The installed build is v3.79.35.
 - **Phase C:** unblocked for the planned paused-proposal trigger; no Phase C code exists in
-  v3.79.34. The worker correction is verified in v3.79.35 with a live DeepSeek Direct run (zero
-  truncated attempts, zero retries, 15/15 quality); v3.79.35 remains uninstalled.
+  v3.79.35. The worker correction is verified in v3.79.35 with a live DeepSeek Direct run (zero
+  truncated attempts, zero retries, 15/15 quality); v3.79.35 is installed and first-launch
+  accepted.
 
 ### Known limitations
 
@@ -5323,7 +5324,7 @@ approval lifecycle and duplicate-callback safety).
 
 ---
 
-## v3.79.35 — JARVIS worker structured-output reliability (built + verified; NOT installed)
+## v3.79.35 — JARVIS worker structured-output reliability (installed 2026-10-23; first launch PASS)
 
 The v3.79.34 live DeepSeek acceptance exposed ONE reliability defect: a pure-extraction worker
 (a3/M3) spent 1,533 of its 2,624 completion tokens on reasoning, was cut off mid-JSON, and only
@@ -5366,7 +5367,7 @@ transport reports `finishReason` and reasoning tokens and sends `thinking: disab
 extraction versus `enabled/low` plus the 1,024-token reserve for analysis. `jarvisPhaseB.test.ts`
 passes unchanged.
 
-**Native build and acceptance (verified on the candidate binary).** Windows GNU release build
+**Native build and acceptance (verified on the final build binary).** Windows GNU release build
 from HEAD after this patch: `gunnars-notebook.exe` 27,443,905 bytes, SHA-256
 `06F8D4E144C8FDBE44950C9657DA0BEFCE972497B658F2D6D09EFA1C51FBD4FA`; NSIS
 `Gunnars Notebook_3.79.35_x64-setup.exe` 9,377,113 bytes, SHA-256
@@ -5377,7 +5378,7 @@ revise, pause/restart/reuse/resynthesis, cancel, approve/reject/restart approval
 proactive OFF, operator turn not interrupting, worker failure). Approvals, worker isolation and
 durable-run behaviour are unchanged.
 
-**Live DeepSeek Direct acceptance (v3.79.35 candidate, 2026-10-23).** ONE bounded three-worker
+**Live DeepSeek Direct acceptance (v3.79.35 final build, 2026-10-23).** ONE bounded three-worker
 workflow on the same synthetic three-meeting-minute ground truth, real provider, isolated
 database. Evidence: [docs/ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md](docs/ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md)
 and `.e2e-tauri/atlas-jarvis-live-deepseek-report.json`.
@@ -5402,6 +5403,13 @@ and `.e2e-tauri/atlas-jarvis-live-deepseek-report.json`.
   untouched, isolated register counts unchanged, zero action steps, decoy project never reached a
   worker; the isolated temp root was deleted.
 
-**Still not done:** v3.79.35 was NOT installed and NOT pushed. Installed v3.79.34 and live
-Settings/data are untouched. Unattended document creation remains uncertified without a configured
-fallback provider (the v3.79.31 limitation is unchanged by this patch).
+**Installed and first-launched (2026-10-23).** ONE current-user NSIS install (no elevation, no
+automatic launch), then one normal launch through the existing Start Menu shortcut at 10:36 local.
+Installed executable 27,443,905 bytes / SHA-256
+`1C732B777CF8B615C860344D856A33E9B939155F4156553B6918801CB99A6F50`; schema v42 unchanged; 78 of
+82 tables byte-identical; project/register/document/Work Product/settings counts unchanged;
+proactive monitoring OFF; Playbooks quarantined; no workflow started. Global and Notebook Atlas
+read-only turns returned `OK` on DeepSeek Direct. **Not pushed.** Full record:
+[`docs/GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md`](docs/GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md).
+Unattended document creation remains uncertified without a configured fallback provider (the
+v3.79.31 limitation is unchanged by this patch).

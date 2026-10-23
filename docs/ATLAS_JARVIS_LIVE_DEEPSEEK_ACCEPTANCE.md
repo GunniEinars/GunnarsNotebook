@@ -1,18 +1,22 @@
 # Atlas JARVIS — live DeepSeek Direct three-worker acceptance
 
 This document holds **two separate runs**: the installed **v3.79.34** baseline (sections 1–12, the
-historical record) and the **v3.79.35 candidate** re-measurement (section 0). They are independent
-runs on the same synthetic ground truth, not a controlled simultaneous experiment. The v3.79.35
-candidate is **built and verified but NOT installed**; v3.79.34 remains the installed Personal
-Pilot and its data is untouched.
+historical record) and the **v3.79.35** re-measurement (section 0). They are independent runs on
+the same synthetic ground truth, not a controlled simultaneous experiment. **v3.79.35 is the
+current installed release**, installed and first-launched on 2026-10-23. The live run below was
+performed on the final candidate binary from the same build and was **not repeated at first
+launch**; v3.79.34 is historical.
 
-## 0. v3.79.35 candidate acceptance (2026-10-23) — PASS
+## 0. v3.79.35 (installed 2026-10-23; first launch PASS) — live acceptance (2026-10-23) — PASS
 
 **Build:** `src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe`, version
-**3.79.35**, 27,443,905 bytes, SHA-256
-`06F8D4E144C8FDBE44950C9657DA0BEFCE972497B658F2D6D09EFA1C51FBD4FA`; installed from nothing (run
-directly, isolated data root and database). NSIS candidate: 9,377,113 bytes, SHA-256
-`D8421C91D6BEB03992F79373087DCF56583FA9F7DBE29CEAEB84546BCD0B6A02`.
+**3.79.35**, 27,443,905 bytes, standalone SHA-256
+`06F8D4E144C8FDBE44950C9657DA0BEFCE972497B658F2D6D09EFA1C51FBD4FA`; the live run used the
+final candidate directly with an isolated data root and database. Installed executable SHA-256
+`1C732B777CF8B615C860344D856A33E9B939155F4156553B6918801CB99A6F50` (same size; differs only at
+the three-byte Tauri bundle marker). NSIS candidate: 9,377,113 bytes, SHA-256
+`D8421C91D6BEB03992F79373087DCF56583FA9F7DBE29CEAEB84546BCD0B6A02`. First-launch record:
+[`GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md).
 
 **Purpose:** verify the worker structured-output correction on the same three-meeting-minute ground
 truth: task-aware extraction reasoning (thinking disabled where supported), the visible JSON
@@ -32,7 +36,7 @@ budget, unchanged parent synthesis, and strict evidence verification.
 
 **Comparison (separate runs, not simultaneous).**
 
-| Measure | v3.79.34 (installed) | v3.79.35 (candidate) |
+| Measure | v3.79.34 (baseline) | v3.79.35 (final build) |
 |---|---|---|
 | Completion requests | 5 | **4** |
 | Input / output tokens | 9,698 / 11,423 | **7,922 / 4,942** |
@@ -295,7 +299,7 @@ otherwise give the JSON a dedicated content floor so reasoning cannot consume th
 Re-run this same harness once after the change and expect at most three worker requests with no
 retry. This is a reliability hardening, not a blocker for the Phase C pause-and-propose path.
 
-> **Correction implemented and live-verified in v3.79.35 (built + verified; NOT installed).** The
+> **Correction implemented and live-verified in v3.79.35 (installed 2026-10-23; first launch PASS).** The
 > v3.79.34 evidence above is kept verbatim as the historical record. Section 0 records the
 > candidate re-measurement. The source now:
 >
@@ -310,7 +314,7 @@ retry. This is a reliability hardening, not a blocker for the Phase C pause-and-
 >   is named and returned — a larger total is not assumed to fix JSON.
 > - records `reasoningMode`, `reasoningTokens`, `parseFailures`, `truncatedAttempts` and `retries` on
 >   the step (and reasoning tokens on the run usage) so the cause is attributable from the run itself.
-> - was live-measured on the v3.79.35 candidate (section 0): 3/3 workers with thinking disabled,
+> - was live-measured on the v3.79.35 final build that is now installed (section 0): 3/3 workers with thinking disabled,
 >   0 retries, 0 truncated attempts, and the **same 15/15** ground truth. Unit evidence for the
 >   policy, the wire body, truncation classification and retry recovery is in
 >   `jarvisWorkerReliability.test.ts`.
@@ -346,7 +350,7 @@ then `completed`).
   profile untouched", not "the app was prevented from reading its data root".
 - **v3.79.35 live behaviour (resolved by section 0, recorded here for the baseline).** The
   worker-reasoning/visible-budget correction was NOT part of the v3.79.34 run above; it was
-  measured separately on the v3.79.35 candidate, where the same three documents produced 0
+  measured separately on the v3.79.35 final build, where the same three documents produced 0
   truncated attempts and the same 15/15 ground truth. The installed v3.79.34 build is unchanged.
 - **Independent review.** This report is the builder's acceptance from the stored evidence.
 
@@ -389,11 +393,12 @@ Before relying on JARVIS workers for unattended document creation, apply the foc
 completion-budget correction in §8 and re-run this acceptance. No Phase C code exists in
 v3.79.34; this acceptance does not implement it.
 
-**Update (v3.79.35, built + verified; NOT installed):** the worker correction was live-measured on
-the candidate (section 0) and preserved 15/15 quality with 0 retries and 0 truncated attempts. The
-installed v3.79.34 Personal Pilot is unchanged. Unattended document creation still requires a
-configured fallback provider (the v3.79.31 limitation); the worker-reliability blocker recorded in
-this baseline is closed.
+**Update (v3.79.35, installed 2026-10-23; first launch PASS):** the worker correction was
+live-measured on the final build (section 0) and preserved 15/15 quality with 0 retries and 0
+truncated attempts. The installed binary is that v3.79.35 build; v3.79.34 is historical. First
+launch did not re-run this paid acceptance. Unattended document creation still requires a configured
+fallback provider (the v3.79.31 limitation); the worker-reliability blocker recorded in this
+baseline is closed.
 
 ---
 

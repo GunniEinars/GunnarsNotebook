@@ -1,40 +1,38 @@
 # Build Status — Gunnars Notebook
 
-> **INSTALLED RELEASE: v3.79.34 — JARVIS Phase B — installed and first-launched, FIRST LAUNCH PASS (2026-10-22).**
-> The supervised multi-worker execution plane over the v3.79.33 control plane: one
-> workflow interface (`src/renderer/lib/jarvis/`), direct ordinary chat plus
-> sequential/parallel workflow planning, up to three read-only cloud workers, verified findings,
-> parent-only execution through the existing `toolExecutor`, durable runs in
-> `app_state` with restart recovery, and approval reconciliation against the
-> persisted result. Contract: [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md).
-> It was installed through the accepted controlled current-user NSIS installation
-> and launched once through the existing Start Menu shortcut at 21:45 local.
-> Installed executable: 27,443,932 bytes, SHA-256
-> `2B929C5B1B24DF034F42F6D16C42F78CDF60DF3541ED41585922F20B8A0920CC`,
-> FileVersion/ProductVersion 3.79.34. Schema v42 before and after; no migration.
-> The archived standalone binary differs only at the three-byte Tauri bundle marker.
-> See the first-launch and v3.79.34 sections below and
-> [`release-archive/v3.79.34/ACCEPTANCE.md`](../release-archive/v3.79.34/ACCEPTANCE.md).
+> **INSTALLED RELEASE: v3.79.35 — JARVIS worker structured-output reliability — installed and
+> first-launched, FIRST LAUNCH PASS (2026-10-23).**
+> The structured-output correction over v3.79.34's supervised multi-worker engine: task-aware
+> worker reasoning (pure extraction thinking-off where supported; analysis and parent synthesis
+> unchanged), a 2,400-token visible JSON budget with the reasoning reserve on top, truncation
+> classification (`finish_reason: "length"` / unclosed JSON), one bounded escalation retry with a
+> compact instruction, and per-step `reasoningMode` / `reasoningTokens` / `parseFailures` /
+> `truncatedAttempts` / `retries` recording. Installed through the accepted controlled current-user
+> NSIS installation and launched once through the existing Start Menu shortcut at 10:36 local.
+> Installed executable: 27,443,905 bytes, SHA-256
+> `1C732B777CF8B615C860344D856A33E9B939155F4156553B6918801CB99A6F50`,
+> FileVersion/ProductVersion 3.79.35. Schema v42 before and after; no migration; every
+> project/register/document/Work Product count unchanged; settings unchanged; proactive monitoring
+> OFF; no workflow started. The archived standalone binary (SHA-256
+> `06F8D4E144C8FDBE44950C9657DA0BEFCE972497B658F2D6D09EFA1C51FBD4FA`) differs only at the
+> three-byte Tauri bundle marker. See
+> [`GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md) and
+> [`release-archive/v3.79.35/ACCEPTANCE.md`](../release-archive/v3.79.35/ACCEPTANCE.md).
 >
-> **POST-INSTALL LIVE ACCEPTANCE (2026-10-23): PASS** — ONE isolated, read-only three-worker
-> JARVIS workflow on this installed build, live DeepSeek Direct: 3/3 workers on `deepseek-flash`,
-> peak 3 concurrent, 2.496× fair end-to-end, 5 requests / 9,698 input / 11,423 completion tokens,
-> estimated **$0.01661**, 15/15 ground truth, 2/2 contradictions, 6/6 synthesis coverage, no
-> production writes. One bounded a3 retry (reasoning consumed the shared completion budget) is
-> recorded as a reliability limitation with a focused proposed correction. Evidence:
+> **FINAL CANDIDATE ACCEPTANCE (reused at first launch, not re-run): PASS** — native `smoke.mjs`
+> and JARVIS phase-b A–N passed on the built binary; ONE isolated, read-only three-worker workflow
+> on live DeepSeek Direct: 3/3 workers on `deepseek-flash`, peak 3 concurrent, 2.70× fair
+> end-to-end, 4 requests, 0 retries, 0 truncated attempts, 0 parse failures, 15/15 ground truth,
+> 2/2 contradictions, 4/4 follow-up actions, 6/6 synthesis coverage, estimated **$0.008300**, no
+> production writes. Evidence:
 > [`ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md`](ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md),
 > [`.e2e-tauri/atlas-jarvis-live-deepseek-report.json`](../.e2e-tauri/atlas-jarvis-live-deepseek-report.json).
 >
-> **CANDIDATE BUILT AND VERIFIED, NOT INSTALLED: v3.79.35 — JARVIS worker structured-output
-> reliability.** Task-aware worker reasoning (pure extraction thinking-off where supported; analysis
-> and parent synthesis unchanged), a 2,400-token visible JSON budget with the reasoning reserve on
-> top, truncation classification (`finish_reason: "length"` / unclosed JSON), one bounded escalation
-> retry with a compact instruction, and per-step `reasoningMode` / `reasoningTokens` /
-> `parseFailures` / `truncatedAttempts` / `retries` recording. The release binary was built and
-> passed native smoke + JARVIS phase-b A–N; a live DeepSeek Direct run preserved 15/15 ground truth
-> with 0 retries and 0 truncated attempts (4 requests, estimated $0.008300). The installed v3.79.34
-> and live data are untouched; v3.79.35 is NOT installed and NOT pushed. See the v3.79.35 section
-> below.
+> **PREVIOUS INSTALLED RELEASE: v3.79.34 — JARVIS Phase B — installed and first-launched
+> (2026-10-22), superseded by v3.79.35.** Its post-install live acceptance (3/3 workers,
+> 2.496× fair end-to-end, 5 requests, estimated $0.01661, one bounded retry) remains historical
+> evidence. Record retained below and in
+> [`release-archive/v3.79.34/ACCEPTANCE.md`](../release-archive/v3.79.34/ACCEPTANCE.md).
 >
 > **PREVIOUS INSTALLED RELEASE: v3.79.33 corrective — installed and first-launched
 > (2026-10-22, 17:32 local), superseded by v3.79.34.** Its record is retained below
@@ -42,15 +40,15 @@
 >
 > This file is a historical build changelog plus the installed-release record.
 > Newest Git tags are **v3.79.22** (`620324b`), **v3.79.21** (`9019cd3`) and
-> **v3.79.20** (`71e1b77`); v3.79.23–v3.79.34 are untagged builds. **v3.79.20**
+> **v3.79.20** (`71e1b77`); v3.79.23–v3.79.35 are untagged builds. **v3.79.20**
 > remains the last full independently certified RC
 > ([`ATLAS_3_79_20_RC_CERTIFICATION.md`](ATLAS_3_79_20_RC_CERTIFICATION.md));
-> **v3.79.34 is the installed release**, verified by build gates, native
+> **v3.79.35 is the installed release**, verified by build gates, native
 > acceptance and the accepted first launch — not relabelled as an independently
 > certified release.
 
-**Build Date:** 2026-10-22
-**Version:** 3.79.34
+**Build Date:** 2026-10-23
+**Version:** 3.79.35
 **Build Type:** Tauri GNU (x86_64-pc-windows-gnu)
 **Schema:** unchanged (v42; no migration)
 
@@ -3965,7 +3963,7 @@ findings, **2/2** contradictions, **4/4** follow-up actions, **6/6** synthesis c
 production writes and no provider fallback. One a3/M3 attempt was truncated mid-JSON after 1,533
 of 2,624 completion tokens went to reasoning; the bounded retry parsed and was used (recorded as a
 reliability limitation with a focused, NOT-applied correction at the time; implemented and verified
-in v3.79.35, which is built and live-tested but NOT installed). Full evidence:
+in v3.79.35, which is installed and first-launch accepted 2026-10-23). Full evidence:
 [`ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md`](ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md).
 **Phase C may proceed** for its planned paused-proposal scope; no Phase C code exists in this
 build.
@@ -3974,10 +3972,14 @@ build.
 
 ---
 
-## v3.79.35 — JARVIS worker structured-output reliability (built + verified; NOT installed)
+## v3.79.35 — JARVIS worker structured-output reliability (installed 2026-10-23; first launch PASS)
 
-Candidate patch built from source. **Not installed, not pushed.** The installed v3.79.34 remains
-the live build; its first-launch and live-acceptance records above are unchanged.
+Installed patch. **Installed and first-launch accepted 2026-10-23; not pushed.** The installed
+v3.79.34 record above is historical. First launch: schema v42 unchanged; 78 of 82 tables
+byte-identical; project/register/document/Work Product/settings counts unchanged; proactive
+monitoring OFF; Playbooks quarantined; no workflow started. Global and Notebook Atlas read-only
+turns returned `OK` on DeepSeek Direct. Full record:
+[`GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md).
 
 - **Measured defect (v3.79.34 live acceptance, a3/M3):** 1,533 of 2,624 completion tokens went to
   reasoning on a pure-extraction worker, the JSON was cut off mid-object, and only the bounded
@@ -4006,7 +4008,7 @@ the live build; its first-launch and live-acceptance records above are unchanged
   30 s cold-import timeout in `acceptanceIsolation` (416 files passed / 1 failed / 15 skipped);
   that file passes **44/44 alone**, so it is load flakiness, not a product assertion.
   `sourceEncoding` passes after the documentation edits. Renderer `npm run build` succeeds.
-- **Native build and acceptance (verified on the candidate binary):** Windows GNU release build
+- **Native build and acceptance (verified on the final build binary):** Windows GNU release build
   3.79.35 — `gunnars-notebook.exe` **27,443,905 bytes**, SHA-256
   `06F8D4E144C8FDBE44950C9657DA0BEFCE972497B658F2D6D09EFA1C51FBD4FA`; NSIS
   `Gunnars Notebook_3.79.35_x64-setup.exe` **9,377,113 bytes**, SHA-256
@@ -4014,7 +4016,7 @@ the live build; its first-launch and live-acceptance records above are unchanged
   (smoke) passed on the built binary; `.e2e-tauri/atlas-jarvis-phase-b.mjs` passed every scenario
   A–N (approvals, worker isolation, pause/resume/cancel, restart recovery, frozen project,
   duplicate-callback safety, worker failure).
-- **Live DeepSeek Direct re-measurement (2026-10-23, candidate binary, isolated DB):** ONE bounded
+- **Live DeepSeek Direct re-measurement (2026-10-23, final build binary, isolated DB):** ONE bounded
   three-worker workflow on the same synthetic ground truth. Request bodies proved
   `thinking: {type:'disabled'}` / no `reasoning_effort` / `max_tokens` 2,400 on all three workers;
   parent synthesis unchanged (`thinking: enabled`, `reasoning_effort: low`, `max_tokens` 3,224).
@@ -4029,5 +4031,9 @@ the live build; its first-launch and live-acceptance records above are unchanged
   $0.01661, 53.4 s workflow wall, 9.5 s workers + 12.4 s retry, 23.2 s synthesis, one truncated
   extraction attempt. v3.79.35 — 4 requests, $0.008300, 19.8 s, 5.3 s workers, 11.2 s synthesis,
   no truncation, same 15/15 quality. No ground truth or source validation was relaxed.
-- **Still not installed / not pushed.** Unattended document creation remains uncertified without a
-  configured fallback provider (the v3.79.31 limitation is unchanged).
+- **Installed and first-launch accepted 2026-10-23; not pushed.** Unattended document creation
+  remains uncertified without a configured fallback provider (the v3.79.31 limitation is unchanged).
+  The installed executable is 27,443,905 bytes / SHA-256
+  `1C732B777CF8B615C860344D856A33E9B939155F4156553B6918801CB99A6F50`; the installed bytes differ from
+  the archived standalone only at the three-byte Tauri bundle marker. The live provider benchmark
+  was not repeated at first launch.

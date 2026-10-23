@@ -1,15 +1,18 @@
 # Atlas JARVIS — Phase B: unified multi-worker engine and durable supervised workflows
 
-**Version:** 3.79.34 (**installed 2026-10-22; first launch PASS**). This document describes the
-corrective build that closed the approval-state gap found by the first native acceptance run.
-**Status:** committed locally (`796d44e`, with the preflight documentation baseline at
-`192adce` and docs-only `940b1f7` / `ce8450d`); installed through the accepted controlled
-current-user NSIS installation and launched once through the existing Start Menu shortcut.
-**Not pushed**; release publication is the local `release-archive/v3.79.34/`. **Live DeepSeek
-Direct three-worker acceptance PASS (2026-10-23)** — one read-only workflow, 3/3 workers on
-`deepseek-flash`, peak 3 concurrent requests, estimated $0.01661, no production writes. One bounded
-worker retry was observed and is recorded as a reliability limitation. Phase C is unimplemented.
-Evidence: [ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md](ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md).
+**Version:** 3.79.35 (**installed 2026-10-23; first launch PASS**). This document describes the
+Phase B multi-worker engine and the v3.79.35 worker structured-output correction over it.
+**Status:** installed through the accepted controlled current-user NSIS installation and launched
+once through the existing Start Menu shortcut; the installed build is from HEAD
+`57514751336f02c7ecba172e51e1eb2ff2d5e40a` (Phase B baseline `796d44e`). **Not pushed**; release
+publication is the local `release-archive/v3.79.35/`. The final candidate native/live acceptance
+passed on the same code: native smoke + JARVIS A–N; live DeepSeek Direct three-worker with 3/3
+workers on `deepseek-flash`, peak 3 concurrent, 0 retries, 0 truncated attempts, 15/15 ground truth,
+estimated $0.008300, no production writes. It was not re-run at first launch. Phase C is
+unimplemented. Evidence:
+[GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md](GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md),
+[ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md](ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md), and
+[`release-archive/v3.79.35/ACCEPTANCE.md`](../release-archive/v3.79.35/ACCEPTANCE.md).
 **Predecessor:** [ATLAS_JARVIS_FOUNDATION.md](ATLAS_JARVIS_FOUNDATION.md) (Phase A, v3.79.33).
 
 > This document describes what the code DOES. Planned capabilities are marked as
@@ -458,8 +461,8 @@ synthetic ground truth and the full evidence are in
   zero action steps; the decoy project never reached a worker.
 - **One retry:** the first a3/M3 reply was truncated mid-JSON after 1,533 reasoning
   tokens consumed the shared completion budget. The bounded second attempt parsed and
-  was used. See §11.12; the correction is implemented in v3.79.35, which was built and
-  live-measured separately (see below and §12) but is NOT installed.
+  was used. See §11.12; the correction is implemented in v3.79.35, which was live-measured
+  separately (see below and §12) and is now installed and first-launch accepted (2026-10-23).
 
 **Verdict:** infrastructure PASS; model quality PASS; overall PASS. This is the
 builder's live acceptance from stored evidence, not an independent certification.
@@ -501,13 +504,13 @@ builder's live acceptance from stored evidence, not an independent certification
     route.** In the live acceptance, one a3 attempt spent 1,533 of 2,624 completion
     tokens on reasoning and was cut off mid-JSON; the engine's bounded retry parsed
     and completed the step. This is a reliability limitation, not a workflow
-    failure. **Corrected and verified in v3.79.35 (built + live-tested; NOT
-    installed):** pure extraction asks for thinking disabled where the route supports
-    it, the visible JSON allowance is 2,400 (reasoning reserve on top), and a
-    truncation retry is bounded and explicitly classified. On the v3.79.35 candidate
-    the same three-document workflow produced **0 truncated attempts, 0 retries, 0
-    parse failures** and every `finish_reason: stop`, with 15/15 ground truth
-    preserved. The installed v3.79.34 build is unchanged.
+   failure. **Corrected and verified in v3.79.35 (installed 2026-10-23; first
+   launch PASS):** pure extraction asks for thinking disabled where the route supports
+   it, the visible JSON allowance is 2,400 (reasoning reserve on top), and a
+   truncation retry is bounded and explicitly classified. On the v3.79.35 final build
+   the same three-document workflow produced **0 truncated attempts, 0 retries, 0
+   parse failures** and every `finish_reason: stop`, with 15/15 ground truth
+   preserved. v3.79.35 is the installed build; v3.79.34 remains historical.
 13. **Live measurement limits.** The DeepSeek Direct API returned tokens and the
     model id, not an invoice amount, so the cost is an estimate. The harness proves
     client-side concurrent requests, not provider-side queueing, and it did not run
@@ -541,7 +544,7 @@ builder's live acceptance from stored evidence, not an independent certification
   contradictions, 6/6 synthesis coverage, no production writes. One bounded
   retry and the §11.12 reliability limitation are recorded. Phase C is now
   unblocked for its planned paused-proposal scope.
-- **3.79.35 (built + verified; NOT installed)** — worker structured-output
+- **3.79.35 (installed 2026-10-23; first launch PASS)** — worker structured-output
   reliability: task-aware worker reasoning (extraction thinking-off where
   supported, analysis and synthesis unchanged), a 2,400-token visible JSON
   budget with the reasoning reserve on top, truncation classification by
@@ -560,10 +563,16 @@ builder's live acceptance from stored evidence, not an independent certification
     (576 reasoning, all synthesis); estimated **$0.008300**; 19.8 s workflow wall;
     2.70× fair end-to-end; 15/15 findings, 2/2 contradictions, 4/4 actions, 6/6
     coverage; production DB/profile untouched.
+  - First launch (installed binary, 2026-10-23): schema v42 unchanged; project/register/
+    document/Work Product/settings counts unchanged; proactive OFF; Playbooks quarantined;
+    no workflow started. Installed exe 27,443,905 bytes / SHA-256
+    `1C732B777CF8B615C860344D856A33E9B939155F4156553B6918801CB99A6F50`.
   - Separate runs, not simultaneous: v3.79.34 was 5 requests / $0.01661 / 53.4 s with
-    one truncated extraction attempt. v3.79.35 is NOT installed and NOT pushed.
+    one truncated extraction attempt. v3.79.35 is installed and first-launch accepted;
+    it is not pushed. Full record:
+    [`GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md).
 - **Phase C (not implemented)** — the remaining roadmap: a proactive trigger that
   calls `proposeJarvisWorkflow` (a paused proposal only), broader action
   composition, and optional run history archival. No Phase C code exists in this
-  build. Phase C may proceed; the §11.12 correction is implemented in source, and
-  a live v3.79.35 run should confirm it before unattended document creation.
+  build. Phase C may proceed; the §11.12 correction is installed and confirmed by
+  the final v3.79.35 live run before unattended document creation.

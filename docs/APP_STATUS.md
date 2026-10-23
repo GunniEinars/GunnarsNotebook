@@ -1,48 +1,42 @@
 # App Status — Gunnars Notebook
 
-> **INSTALLED RELEASE: v3.79.34 — JARVIS Phase B — installed and first-launched, FIRST LAUNCH PASS (2026-10-22).**
-> Adds one supervised multi-worker workflow engine over the v3.79.33
-> control plane: deterministic planner, up to three read-only cloud workers
-> (DeepSeek Direct preferred), verified findings, parent-only execution through the existing executor, durable
-> runs in `app_state` with restart recovery, and one progress surface in the
-> Atlas panel. An approved action is verified on the persisted record before the
-> run advances; rejection, cancellation, restart and duplicate callbacks are
-> truthful and idempotent. It adds no second assistant, executor, approval system,
-> scheduler or memory store, and it performs no SQLite migration. Contract and
-> limitations: [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md).
-> It was installed through the accepted controlled current-user NSIS installation
-> and launched once through the existing Start Menu shortcut at 21:45 local.
-> Schema is unchanged (v42; no migration), every production record count is
-> unchanged, proactive monitoring stayed OFF, and no workflow was started at launch. **Live
-> DeepSeek Direct three-worker acceptance PASS on 2026-10-23** — one isolated read-only workflow,
-> 3/3 workers on `deepseek-flash`, peak 3 concurrent, 2.496× fair end-to-end, estimated
-> $0.01661, 15/15 ground truth, no production writes; one bounded retry is recorded as a
-> reliability limitation. Evidence:
-> [`release-archive/v3.79.34/ACCEPTANCE.md`](../release-archive/v3.79.34/ACCEPTANCE.md) and
+> **INSTALLED RELEASE: v3.79.35 — JARVIS worker structured-output reliability — installed and
+> first-launched, FIRST LAUNCH PASS (2026-10-23).**
+> The structured-output correction over v3.79.34's supervised multi-worker engine: task-aware
+> worker reasoning (pure extraction thinking-off where supported; analysis and parent synthesis
+> unchanged), a 2,400-token visible JSON budget with the reasoning reserve on top, truncation
+> classification, one bounded escalation retry, and per-step `reasoningMode` / `reasoningTokens` /
+> `parseFailures` / `truncatedAttempts` / `retries` recording. The v3.79.34 multi-worker contract
+> is unchanged; see [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md).
+> It was installed through the accepted controlled current-user NSIS installation and launched
+> once through the existing Start Menu shortcut at 10:36 local.
+> Installed executable 27,443,905 bytes, SHA-256
+> `1C732B777CF8B615C860344D856A33E9B939155F4156553B6918801CB99A6F50`,
+> FileVersion/ProductVersion 3.79.35. Schema is unchanged (v42; no migration), every production
+> record count is unchanged, Settings are unchanged, proactive monitoring stayed OFF, and no
+> workflow was started at launch. The final candidate native/live acceptance is reused, not
+> re-run at first launch: native smoke and JARVIS phase-b A–N passed; one isolated read-only
+> live DeepSeek Direct workflow had 3/3 workers on `deepseek-flash`, peak 3 concurrent, 2.70×
+> fair end-to-end, 0 retries, 0 truncated attempts, 15/15 ground truth, estimated **$0.008300**,
+> and no production writes. Evidence:
+> [`GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md),
+> [`release-archive/v3.79.35/ACCEPTANCE.md`](../release-archive/v3.79.35/ACCEPTANCE.md), and
 > [`ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md`](ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md).
 >
-> **CANDIDATE BUILT AND VERIFIED, NOT INSTALLED: v3.79.35 — JARVIS worker structured-output
-> reliability.** The worker now decides its reasoning task (extraction vs analysis) instead of
-> asking for the structured-work band on a pure extraction turn; the visible JSON allowance is
-> 2,400 tokens with the reasoning reserve on top; a truncated reply is classified and one bounded
-> retry escalates the visible budget with a compact instruction. A live DeepSeek Direct run on the
-> candidate binary preserved **15/15** ground truth with **0 retries, 0 truncated attempts**, 4
-> requests and estimated **$0.008300** (v3.79.34: 5 requests, $0.01661, one truncation) — separate
-> runs, not simultaneous. Native smoke and JARVIS phase-b A–N passed on the built binary. The
-> installed v3.79.34 and all live data are untouched; v3.79.35 is not installed or pushed.
+> **PREVIOUS INSTALLED RELEASE: v3.79.34 — JARVIS Phase B — installed and first-launched
+> (2026-10-22), superseded by v3.79.35.** Its post-install live acceptance (3/3 workers,
+> 2.496× fair end-to-end, 5 requests, estimated $0.01661, one bounded retry) remains historical
+> evidence and is retained below and in
+> [`release-archive/v3.79.34/ACCEPTANCE.md`](../release-archive/v3.79.34/ACCEPTANCE.md).
 >
 > **PREVIOUS INSTALLED STATUS: v3.79.33 corrective — installed and first-launched
-> (2026-10-22, 17:32 local), superseded by v3.79.34.** The first v3.79.33 candidate
-> failed preflight because Settings advertised an automatic pause that no
-> production code emitted. The corrective build implemented the pause, kept manual
-> Pause/Stop/OFF authoritative over automatic resume, separated the Dashboard
-> states, and reconciled the documentation. Its record is retained below and in
+> (2026-10-22, 17:32 local), superseded by v3.79.34.** Its record is retained below and in
 > [`release-archive/v3.79.33/RELEASE_MANIFEST.md`](../release-archive/v3.79.33/RELEASE_MANIFEST.md).
 >
 > The historical feature matrix below still describes the 3.70.0 line. The last
 > full RC certification milestone is v3.79.20 (runtime `71e1b77`, schema v41);
 > the newest Git tags are `v3.79.22`, `v3.79.21` and `v3.79.20`, and the installed
-> release is v3.79.34, as recorded in
+> release is v3.79.35, as recorded in
 > [`ATLAS_RUNTIME_CURRENT_STATE.md`](ATLAS_RUNTIME_CURRENT_STATE.md).
 
 ---

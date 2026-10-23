@@ -5,7 +5,9 @@
 **Scope:** ONE Windows GNU release build, ONE NSIS installer build, native acceptance on the built
 binary, ONE focused live DeepSeek Direct three-worker workflow on the same synthetic ground truth
 as the v3.79.34 baseline.
-**Installation:** none. **Push:** none. The installed v3.79.34 and all live data are untouched.
+**Installation:** none at build time; subsequently installed under separate authorization on
+2026-10-23 (see §6). **Push:** none. The v3.79.34 baseline and its live data were untouched by the
+candidate live run.
 
 Candidate standalone binary: `gunnars-notebook.exe` · **27,443,905 bytes** · SHA-256
 `06F8D4E144C8FDBE44950C9657DA0BEFCE972497B658F2D6D09EFA1C51FBD4FA` · `FileVersion` **3.79.35**.
@@ -71,7 +73,7 @@ production database, WAL and WebView2 profile before/after. **One workflow; no e
 
 ### Baseline comparison — separate runs, not simultaneous
 
-| Measure | v3.79.34 (installed) | v3.79.35 (candidate) |
+| Measure | v3.79.34 (baseline) | v3.79.35 (final build) |
 |---|---|---|
 | Completion requests | 5 | **4** |
 | Input / output tokens | 9,698 / 11,423 | **7,922 / 4,942** |
@@ -104,10 +106,30 @@ source-evidence rule was relaxed.
 
 ## 5. What is not verified
 
-- **Installer installation / first launch** — the installer was built and hashed, not executed.
+- **Installer installation / first launch** — **verified in §6** (installed 2026-10-23, FIRST
+  LAUNCH PASS).
 - **Provider-side queueing** — the harness proves concurrent client requests, not provider
   scheduling; 2.70× is arithmetic over measured durations.
 - **A sequential control run** — none was performed; exactly one live workflow was run.
 - **Unattended document creation** — remains uncertified without a configured fallback provider
   (v3.79.31 limitation, unchanged).
 - **Independent review / certification** — this is the builder's acceptance from stored evidence.
+
+## 6. Installation and first launch (2026-10-23) — PASS
+
+The accepted candidate was installed under separate authorization: ONE current-user NSIS install (no
+elevation, no automatic launch), then ONE normal launch through the existing Start Menu shortcut at
+10:36 local. Installed executable 27,443,905 bytes / SHA-256
+`1C732B777CF8B615C860344D856A33E9B939155F4156553B6918801CB99A6F50`, `FileVersion` /
+`ProductVersion` 3.79.35; the archived standalone binary differs only at the three-byte Tauri bundle
+marker. Boot reported `Version: 3.79.35`; schema v42, `integrity_check=ok`, 82 tables, 0 foreign-key
+violations. Every project/register/document/Work Product/settings count was unchanged; 78 of 82
+tables were byte-identical; only `ai_conversations`, `ai_model_performance`, `ai_telemetry` and
+`sqlite_sequence` changed (three startup health probes and deliberate read-only chat turns).
+Proactive monitoring was OFF, Playbooks remained quarantined, and no workflow was started; no
+synthetic Work Product was created. Global Atlas and Notebook Atlas each returned `OK` on a read-only
+turn using DeepSeek Direct. One contaminated Global Atlas test turn produced an empty bubble after a
+DeepSeek abort and a Gemini fallback; the clean retry succeeded and the anomaly was not reproduced.
+Full record: [`docs/GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md`](../../docs/GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md).
+The build and live evidence in §§1–4 is unchanged. This is an installed and first-launch-accepted
+record, not independent certification.

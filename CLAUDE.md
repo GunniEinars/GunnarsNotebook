@@ -5369,8 +5369,8 @@ but does not pause the loop.
 **Installed 2026-10-22; first launch PASS.** **Live DeepSeek Direct three-worker acceptance
 PASS 2026-10-23**: 3/3 workers on `deepseek-flash`, peak 3 concurrent, 2.496× fair end-to-end,
 estimated $0.01661, 15/15 ground truth, 2/2 contradictions, no production writes. One bounded
-worker retry is recorded as a reliability limitation; **corrected and verified in v3.79.35** (built and
-live-tested, not installed — see the v3.79.35 section below). Evidence:
+worker retry is recorded as a reliability limitation; **corrected and verified in v3.79.35**
+(installed and first-launch accepted 2026-10-23 — see the v3.79.35 section below). Evidence:
 [`docs/ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md`](docs/ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md).
 
 Full contract: [`docs/ATLAS_JARVIS_PHASE_B.md`](docs/ATLAS_JARVIS_PHASE_B.md). Authoritative
@@ -5405,7 +5405,7 @@ rules: [`AGENTS.md`](AGENTS.md) §"3.79.34 — JARVIS Phase B".
 
 ---
 
-## v3.79.35 — JARVIS worker structured-output reliability (built + verified; NOT installed)
+## v3.79.35 — JARVIS worker structured-output reliability (installed 2026-10-23; first launch PASS)
 
 The v3.79.34 live DeepSeek acceptance exposed ONE reliability defect: a pure-extraction worker
 (a3/M3) spent 1,533 of its 2,624 completion tokens on reasoning, was cut off mid-JSON, and only
@@ -5448,7 +5448,7 @@ transport reports `finishReason` and reasoning tokens and sends `thinking: disab
 extraction versus `enabled/low` plus the 1,024-token reserve for analysis. `jarvisPhaseB.test.ts`
 passes unchanged.
 
-**Native build and acceptance (verified on the candidate binary).** Windows GNU release build:
+**Native build and acceptance (verified on the final build binary).** Windows GNU release build:
 `gunnars-notebook.exe` 27,443,905 bytes, SHA-256
 `06F8D4E144C8FDBE44950C9657DA0BEFCE972497B658F2D6D09EFA1C51FBD4FA`; NSIS
 `Gunnars Notebook_3.79.35_x64-setup.exe` 9,377,113 bytes, SHA-256
@@ -5459,7 +5459,7 @@ revise, pause/restart/reuse/resynthesis, cancel, approve/reject/restart approval
 proactive OFF, operator turn not interrupting, worker failure. Approvals, worker isolation and
 durable-run behaviour are unchanged.
 
-**Live DeepSeek Direct acceptance (v3.79.35 candidate, 2026-10-23).** ONE bounded three-worker
+**Live DeepSeek Direct acceptance (v3.79.35 final build, 2026-10-23).** ONE bounded three-worker
 workflow on the same synthetic three-meeting-minute ground truth, real provider, isolated
 database. 3/3 workers on `https://api.deepseek.com/chat/completions`, HTTP 200, `deepseek-flash`,
 request body `thinking: {type:'disabled'}` with no `reasoning_effort` and `max_tokens` 2,400;
@@ -5475,6 +5475,13 @@ WAL byte-identical, production WebView2 profile untouched, isolated counts uncha
 steps, decoy project never reached a worker. Evidence:
 [`docs/ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md`](docs/ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md).
 
-**Not done:** v3.79.35 was NOT installed and NOT pushed. Installed v3.79.34 and live Settings/data
-are untouched. Unattended document creation remains uncertified without a configured fallback
-provider (the v3.79.31 limitation is unchanged by this patch).
+**Installed and first-launched (2026-10-23).** ONE current-user NSIS install (no elevation, no
+automatic launch), then one normal launch through the existing Start Menu shortcut at 10:36 local.
+Installed executable 27,443,905 bytes / SHA-256
+`1C732B777CF8B615C860344D856A33E9B939155F4156553B6918801CB99A6F50`; schema v42 unchanged; 78 of
+82 tables byte-identical; project/register/document/Work Product/settings counts unchanged;
+proactive monitoring OFF; Playbooks quarantined; no workflow started. Global and Notebook Atlas
+read-only turns returned `OK` on DeepSeek Direct. **Not pushed.** Full record:
+[`docs/GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md`](docs/GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md).
+Unattended document creation remains uncertified without a configured fallback provider (the
+v3.79.31 limitation is unchanged by this patch).
