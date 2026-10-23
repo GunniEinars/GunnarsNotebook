@@ -44,7 +44,7 @@ in-memory workflow pause, not a durable authorization. It cannot survive a resta
 | `src/renderer/lib/playbooks/approvalBridge.ts` (new) | One-way notification from `executeApprovedAction`/`ApprovalCard` into the engine. It executes nothing; the engine verifies the live paused execution and the exact step before continuing. Duplicate callbacks, rejection, cancellation and restart find no continuation. |
 | `src/renderer/lib/playbooks/types.ts` | `PlaybookContext.cancellation`, `StepResult.approvalId` and `StepResult.cancelled`. |
 | `src/renderer/lib/playbooks/index.ts` | **Built-ins are now STATIC imports.** The previous runtime-variable `import(/* @vite-ignore */ path)` emitted no chunks, so every built-in failed at boot in the packaged app and the Playbooks page was empty. It also calls `engine.initialize()`, wiring the event/timer ingress that had existed only in tests. |
-| `src/renderer/lib/humanApproval.ts` | `'playbook'` added to `originRequiresHumanApproval()`; new shared `requiresBoundHumanApproval()` is used by BOTH `ApprovalCard` and `executeApprovedAction`. **Every Playbook write** is non-editable, argument-bound and one-shot, derived from the ONE `isWriteOperationName()` predicate (not a hand-list, so `create_interface`, `create_deliverable`, `create_contact`, `add_bidder`, `apply_workflow_proposals`, `analyze_and_create_tasks` are covered). A `sync_calendar` preview remains exempt. |
+| `src/renderer/lib/humanApproval.ts` | `'playbook'` added to `originRequiresHumanApproval()`; new shared `requiresBoundHumanApproval()` is used by BOTH `ApprovalCard` and `executeApprovedAction`. **Every Playbook TOOL write** is non-editable, argument-bound and one-shot, derived from the ONE `isWriteOperationName()` predicate (not a hand-list, so `create_interface`, `create_deliverable`, `create_contact`, `add_bidder`, `apply_workflow_proposals`, `analyze_and_create_tasks` are covered). A `sync_calendar` preview remains exempt. |
 | `src/renderer/lib/toolExecutor.ts` | The human-approval gate calls the shared origin-aware predicate. A Playbook card is tagged `goalId: playbook:<executionId>` and its approval de-duplication is scoped to `(execution, step)`; delete, publication, folder mutation and a writing `sync_calendar` remain covered. |
 | `src/renderer/pages/CatchUp.tsx` | Approve/Dismiss now call `approveStep`/`rejectStep`. It can no longer call `resumeExecution` without the verified step and restart at 0. |
 | `src/renderer/lib/autonomousAgent/AutonomousAgent.ts` | Registers the runtime-status provider on start, clears it on stop; passes the cycle cancellation token to `evaluateThresholds` and reports a rejection via `appWarn`. |
@@ -65,7 +65,7 @@ automatic trigger).
 
 The second review also found and this candidate fixes:
 
-- **Every Playbook write** — not just the loop's short list — now raises the bound/one-shot card,
+- **Every Playbook TOOL write** — not just the loop's short list — now raises the bound/one-shot card,
   derived from `isWriteOperationName()` so `create_interface`, `create_deliverable`,
   `create_contact`, `add_bidder`, `apply_workflow_proposals` and `analyze_and_create_tasks` cannot
   slip through. `sync_calendar` previews remain exempt.
