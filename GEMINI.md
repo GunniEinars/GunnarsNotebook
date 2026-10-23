@@ -4965,12 +4965,19 @@ v3.79.31 limitation is unchanged by this patch).
 
 ---
 
-## v3.79.36 — Phase C M0 Playbook automatic-execution safety hotfix (M0 REVIEW PASS — PATCH CANDIDATE, NOT INSTALLED)
+## v3.79.36 — Phase C M0 Playbook automatic-execution safety hotfix (INSTALLED — FIRST LAUNCH PASS)
 
-**Status: M0 security review PASS; patch candidate only.** The installed and protected Personal Pilot remains **v3.79.35**.
-Not installed, not launched, not pushed; no production Settings, credentials, `.encryption_salt`,
-DPAPI state, database or monitoring state was touched. The quarantine stays `true`; this grants
-nothing. Full report:
+**Status: M0 implemented, installed and first-launch accepted (2026-10-23).** The installed
+Personal Pilot is **v3.79.36** (27,451,415 bytes, SHA-256
+`49A48593541869C181A6358ECB1A4CD845859ABF5D0E08F9C4D96BFE1541410F`). One launch through the
+existing Start Menu shortcut passed all focused checks: schema 42 unchanged, 78 of 81 tables
+byte-identical, every business register unchanged, proactive monitoring OFF, automatic Playbooks
+quarantined with `7 of 7` built-ins visible after the static-import correction, no Playbook execution
+or tool write, no approval raised, and one read-only Atlas turn answered by DeepSeek Direct. Phase C
+M1 and later remain planned; offline JARVIS and local-model benchmarking remain planned; the
+quarantine stays `true`. No push was made. First-launch record:
+[`docs/GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](docs/GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md);
+M0 report:
 [`docs/ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](docs/ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md).
 
 The Phase C / offline audits confirmed two P0 defects: `evaluateThresholds()` called

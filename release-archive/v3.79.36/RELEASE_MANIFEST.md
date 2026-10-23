@@ -1,8 +1,14 @@
 # Gunnars Notebook v3.79.36 — release archive (patch candidate, NOT installed)
 
+> **HISTORICAL PRE-INSTALL RECORD.** The status lines below describe the state when this archive was
+> written on 2026-10-23. v3.79.36 was subsequently installed and first-launched successfully the
+> same day — see
+> [`docs/GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](../../docs/GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md).
+> The artifacts, hashes and preflight evidence in this file are unchanged.
+
 Archived: 2026-10-23
 Status: **BUILT, REVIEWED, TESTED AND ARCHIVED — NOT INSTALLED, NOT LAUNCHED, NOT PUSHED.**
-Installed Personal Pilot: **v3.79.35** (unchanged).
+Installed Personal Pilot at archive time: **v3.79.35** (unchanged).
 
 Review base: source HEAD `967f1d0951937f551118c28cbf3c377eb9140234`.
 M0 implementation commit: `183ea97` — `fix(playbooks): quarantine automatic execution and require

@@ -1,5 +1,9 @@
 # v3.79.36 — final release preflight acceptance
 
+> **HISTORICAL PRE-INSTALL RECORD.** "Not performed: installation, launch" below is true of this
+> preflight. v3.79.36 was installed and first-launched afterwards on 2026-10-23 — see
+> [`docs/GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](../../docs/GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md).
+
 **Date:** 2026-10-23
 **Scope:** source and artifact identity, installed-baseline integrity, fresh rollback backup,
 targeted security regression, documentation/archive consistency, installation safety.

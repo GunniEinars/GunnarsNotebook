@@ -1,24 +1,31 @@
 # Build Status — Gunnars Notebook
 
-> **M0 SECURITY REVIEW PASS — PATCH CANDIDATE: v3.79.36 — Phase C M0 Playbook automatic-execution
-> safety hotfix.**
-> **NOT INSTALLED, NOT LAUNCHED, NOT PUSHED.** The installed and protected Personal Pilot remains
-> **v3.79.35** (below). The candidate adds ONE fail-closed automatic-execution gate sharing
-> `decideAutonomyStart` and covering the scheduler, timer, event and **threshold** paths plus the
-> `executePlaybook` / `executeStep` / `executeToolCall` boundaries, propagates the loop's
-> cancellation token, adds `'playbook'` to the human-approval origins, makes Playbook tool writes
-> bound/one-shot with verified continuation, refuses scaffold steps before writes, refuses
-> automatic `brief_update`, fails a run that hits the step cap instead of reporting completion,
-> refuses a stale Playbook card at the execution boundary, fixes CatchUp to resume the verified
-> pending step, discards `playbook:`-tagged cards on restart, and keeps
+> **INSTALLED RELEASE: v3.79.36 — Phase C M0 Playbook automatic-execution safety hotfix —
+> installed and first-launched, FIRST LAUNCH PASS (2026-10-23).**
+> Installed executable 27,451,415 bytes, SHA-256
+> `49A48593541869C181A6358ECB1A4CD845859ABF5D0E08F9C4D96BFE1541410F`,
+> FileVersion/ProductVersion 3.79.36; NSIS installer 9,386,190 bytes, SHA-256 `4E17569D…`. The
+> release adds ONE fail-closed automatic-execution gate sharing `decideAutonomyStart` and covering
+> the scheduler, timer, event and **threshold** paths plus the `executePlaybook` / `executeStep` /
+> `executeToolCall` boundaries, propagates the loop's cancellation token, adds `'playbook'` to the
+> human-approval origins, makes Playbook tool writes bound/one-shot with verified continuation,
+> refuses scaffold steps before writes, refuses automatic `brief_update`, fails a run that hits the
+> step cap instead of reporting completion, refuses a stale Playbook card at the execution boundary,
+> fixes CatchUp to resume the verified pending step, discards `playbook:`-tagged cards on restart,
+> statically imports the built-ins (the packaged page now lists `7 of 7`), and keeps
 > `AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED = true`.
 > Unit/static PASS: tsc 0, full suite 7,294 passed / 22 skipped / 0 failed (421 files), ESLint 0 errors
 > (dedicated `playbookQuarantine` 31, `playbookApproval` 7, `playbookResume` 16, `autonomySafety` 17).
 > Native PASS on the rebuilt binary: smoke, `atlas-autonomy-safety` 26/26, `atlas-jarvis-phase-b`
-> all checks, `atlas-playbook-approval` 17/17. exe SHA-256 `746F257B…` / NSIS `4E17569D…`. Full
-> evidence: [`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md).
+> all checks, `atlas-playbook-approval` 17/17.
+> First launch: schema 42 unchanged, 78 of 81 tables byte-identical, every business register
+> unchanged, Settings and autonomy permissions unchanged, proactive monitoring OFF, all Playbooks
+> `Never run`, no Playbook execution or tool write, no approval raised, one read-only Atlas turn
+> (`OK`, DeepSeek Direct). Not pushed. Evidence:
+> [`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md),
+> [`GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md).
 >
-> **INSTALLED RELEASE: v3.79.35 — JARVIS worker structured-output reliability — installed and
+> **PREVIOUS INSTALLED RELEASE: v3.79.35 — JARVIS worker structured-output reliability — installed and
 > first-launched, FIRST LAUNCH PASS (2026-10-23).**
 > The structured-output correction over v3.79.34's supervised multi-worker engine: task-aware
 > worker reasoning (pure extraction thinking-off where supported; analysis and parent synthesis

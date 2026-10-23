@@ -1,17 +1,26 @@
 # App Status — Gunnars Notebook
 
-> **M0 SECURITY REVIEW PASS — PATCH CANDIDATE: v3.79.36 — Phase C M0 Playbook automatic-execution
-> safety hotfix.**
-> **NOT INSTALLED.** The installed application remains **v3.79.35** (below). Automatic Playbook
-> execution is still quarantined; no background Playbook ran. The candidate closes the confirmed
-> threshold bypass, makes every automatic entrypoint fail closed, propagates cancellation, puts
-> Playbook tool writes and high-impact actions behind the ONE durable non-editable/one-shot
-> `ApprovalCard`, continues only AFTER verified approval, refuses a stale card whose run is gone,
-> refuses scaffold and automatic brief-update steps before mutation, reports a step-cap stop as
-> `failed`, fixes CatchUp's resume point, and discards Playbook cards on restart.
-> Full record: [`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md). Native PASS on the rebuilt candidate: smoke, autonomy-safety 26/26, JARVIS Phase B all checks, Playbook approval 17/17; full unit 7,294/0; not installed.
+> **INSTALLED RELEASE: v3.79.36 — Phase C M0 Playbook automatic-execution safety hotfix —
+> installed and first-launched, FIRST LAUNCH PASS (2026-10-23).**
+> 27,451,415 bytes, SHA-256 `49A48593541869C181A6358ECB1A4CD845859ABF5D0E08F9C4D96BFE1541410F`,
+> FileVersion/ProductVersion 3.79.36. Automatic Playbook execution remains quarantined; no
+> background Playbook ran. The release closes the confirmed threshold bypass, makes every automatic
+> entrypoint fail closed, propagates cancellation, puts Playbook tool writes and high-impact actions
+> behind the ONE durable non-editable/one-shot `ApprovalCard`, continues only AFTER verified
+> approval, refuses a stale card whose run is gone, refuses scaffold and automatic brief-update
+> steps before mutation, reports a step-cap stop as `failed`, fixes CatchUp's resume point, and
+> discards Playbook cards on restart. The packaged Automations page now lists **7 of 7 built-in
+> Playbooks** after the static-import correction.
+> First launch: one launch through the existing Start Menu shortcut; schema 42 unchanged, 78 of 81
+> tables byte-identical (only AI conversation/telemetry/probe rows changed), every business register
+> unchanged, Settings and autonomy permissions unchanged, proactive monitoring OFF, all Playbooks
+> `Never run`, no Playbook execution or tool write, no approval raised, and one read-only Atlas turn
+> answered by DeepSeek Direct (`OK`). No push was made.
+> Records: [`GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md),
+> [`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md). Phase C M1
+> and later remain planned; offline JARVIS and local-model benchmarking remain planned.
 >
-> **INSTALLED RELEASE: v3.79.35 — JARVIS worker structured-output reliability — installed and
+> **PREVIOUS INSTALLED RELEASE: v3.79.35 — JARVIS worker structured-output reliability — installed and
 > first-launched, FIRST LAUNCH PASS (2026-10-23).**
 > The structured-output correction over v3.79.34's supervised multi-worker engine: task-aware
 > worker reasoning (pure extraction thinking-off where supported; analysis and parent synthesis
@@ -996,7 +1005,7 @@ composition, and optional run-history archival. No Phase C code exists in this
 build. The read-only architecture audit and milestone plan are in
 [`ATLAS_JARVIS_PHASE_C.md`](ATLAS_JARVIS_PHASE_C.md) — **M1+ PLANNED, not implemented**. The M0
 safety hotfix (threshold bypass, every-Playbook-write durable approval, cancellation/restart
-reconciliation) is **implemented in the v3.79.36 patch candidate, not installed**. The offline/local-AI audit, model/runtime assessment and benchmark
+reconciliation) is **implemented and installed in v3.79.36, first-launch accepted**. The offline/local-AI audit, model/runtime assessment and benchmark
 contract are in [`ATLAS_OFFLINE_CAPABILITY_AUDIT.md`](ATLAS_OFFLINE_CAPABILITY_AUDIT.md).
 
 **Known limitations:** no proactive trigger wired; workers cloud-only; no

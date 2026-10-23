@@ -1,16 +1,17 @@
 # Atlas JARVIS — Phase C: unified proactive runtime
 
-**Status: PLANNED — Phase C M0 is IMPLEMENTED in the v3.79.36 patch candidate (NOT installed);
+**Status: PLANNED — Phase C M0 is IMPLEMENTED, INSTALLED AND FIRST-LAUNCH ACCEPTED in v3.79.36;
 M1 and later are NOT IMPLEMENTED.** This document began as a read-only architecture audit and
 remains the implementation plan; M0 is recorded separately in
-[`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md). No provider
+[`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md) and
+[`GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md). No provider
 was called and no live workflow was run for this plan.
 
 | | |
 |---|---|
-| Base build | **v3.79.35** (installed, first launch PASS 2026-10-23) |
+| Base build | **v3.79.35** (first launch PASS 2026-10-23; superseded by the installed **v3.79.36**) |
 | Base commit | `6f40bfe` — `docs(atlas): record Phase C architecture audit and milestone plan` |
-| M0 implementation | **v3.79.36 patch candidate** — commit `183ea97` (`fix(playbooks): quarantine automatic execution and require bound approval for every tool write`); rebuilt, reviewed and tested, **NOT installed** |
+| M0 implementation | **v3.79.36, installed and first-launch accepted 2026-10-23** — commit `183ea97` (`fix(playbooks): quarantine automatic execution and require bound approval for every tool write`); the Automations page lists `7 of 7` built-ins and the first launch created no execution or write |
 | Offline companion | [`ATLAS_OFFLINE_CAPABILITY_AUDIT.md`](ATLAS_OFFLINE_CAPABILITY_AUDIT.md) — read-only offline/local-AI audit; M0 safety hotfix and offline JARVIS lane |
 | Branch | `feat/v3.79.23-atlas-adaptive-reasoning` |
 | Phase A | [`ATLAS_JARVIS_FOUNDATION.md`](ATLAS_JARVIS_FOUNDATION.md) (v3.79.33 + corrective) |
@@ -490,16 +491,17 @@ from v3.79.30's Phase 0: **close authority before widening it.**
 
 ### M0 — Playbook automatic-execution safety hotfix  ← SHIP BEFORE M1
 
-> **IMPLEMENTED — v3.79.36 PATCH CANDIDATE (not installed; M0 review PASS).** The one gate
+> **DONE — IMPLEMENTED, INSTALLED AND FIRST-LAUNCH ACCEPTED (v3.79.36, 2026-10-23).** The one gate
 > (sharing `decideAutonomyStart`), both boundaries, cancellation propagation, bound/one-shot durable
 > cards for **every Playbook tool write** with verified continuation, stale-card execution refusal,
 > scaffold and automatic `brief_update` refusal, a step-cap stop reported as `failed`, CatchUp's
 > verified-step resume, restart discard, static built-in registration and the restored event/timer
-> wiring are in place.
+> wiring are in place. First launch showed `7 of 7` built-ins, all `Never run`, with no execution and
+> no tool write.
 > Full evidence and remaining limitations:
-> [`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md).
-> The quarantine remains `true`. M1 must not start until this candidate is separately authorised,
-> built, natively verified and installed.
+> [`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md);
+> [`GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md).
+> The quarantine remains `true`. **M1 and later remain planned and not started.**
 
 **Why first.** `evaluateThresholds()` (`PlaybookEngine.ts:1039`) calls `executePlaybook()` without
 `AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED`, while `startScheduler`, `runScheduledChecks`, `onEvent`

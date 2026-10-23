@@ -8,8 +8,8 @@ credentials. The Playbook quarantine, autonomy state and installed v3.79.35 rema
 | | |
 |---|---|
 | Audit base | `6f40bfe` — `docs(atlas): record Phase C architecture audit and milestone plan` |
-| Installed application | **v3.79.35**, `%LOCALAPPDATA%\Gunnars Notebook\gunnars-notebook.exe`, 27,443,905 bytes, SHA-256 `1C732B77…99A6F50`; **not running**, not launched by this audit |
-| Phase C architecture | [`ATLAS_JARVIS_PHASE_C.md`](ATLAS_JARVIS_PHASE_C.md) — planned; M0 implemented in the v3.79.36 patch candidate (not installed), M1 and later not implemented |
+| Installed application | **v3.79.35 at audit time** (27,443,905 bytes, SHA-256 `1C732B77…99A6F50`; not running, not launched by this audit). Since 2026-10-23 the installed build is **v3.79.36** — see [`GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md) |
+| Phase C architecture | [`ATLAS_JARVIS_PHASE_C.md`](ATLAS_JARVIS_PHASE_C.md) — planned; M0 implemented, installed and first-launch accepted in v3.79.36; M1 and later not implemented |
 | Phase A / B | [`ATLAS_JARVIS_FOUNDATION.md`](ATLAS_JARVIS_FOUNDATION.md), [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md) |
 | Hardware | HP EliteBook 6 G1i 14" AI PC; Intel Core Ultra 7 255U, 12 cores / 14 threads; 32 GB DDR5-5600; integrated Intel Graphics; Windows 11 Enterprise 25H2 |
 | Method | Source inspection, installed-runtime inspection, read-only local API queries, existing logs and release evidence. **No model inference was executed.** |
@@ -300,9 +300,9 @@ must merge before M1; do not bundle it into the M1 feature commit. In either sha
 and Playbooks disabled during the investigation (as they are now), and prove the guard with tests
 that fail against 6f40bfe.
 
-### 2.6 Status — IMPLEMENTED in v3.79.36 (patch candidate, not installed)
+### 2.6 Status — IMPLEMENTED AND INSTALLED in v3.79.36 (first-launch accepted 2026-10-23)
 
-The confirmed defects in §2.1–§2.2 are closed in the v3.79.36 candidate:
+The confirmed defects in §2.1–§2.2 are closed in the installed v3.79.36:
 
 - `playbooks/automaticExecutionGate.ts` is the one pure, fail-closed decision. It checks trigger
   provenance, cancellation, quarantine, the SHARED `decideAutonomyStart()` decision and the runtime
@@ -334,8 +334,9 @@ The confirmed defects in §2.1–§2.2 are closed in the v3.79.36 candidate:
 
 Tests: `playbookQuarantine.test.ts` (31), `playbookApproval.test.ts` (7), `playbookResume.test.ts` (16), updated
 `autonomySafety.test.ts` (17). Native build and native regression results are recorded in
-[`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md) §6. **This
-candidate is not installed, not launched and not pushed.**
+[`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md) §6. **v3.79.36 is
+installed and first-launch accepted (2026-10-23); first launch showed `7 of 7` built-ins, all
+`Never run`, with no execution and no tool write. It was not pushed.**
 
 ---
 

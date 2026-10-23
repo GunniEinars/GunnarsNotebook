@@ -1,15 +1,20 @@
 # Atlas v3.79.36 — Phase C M0 Playbook automatic-execution safety hotfix
 
-**Status: M0 SECURITY REVIEW PASS — FINAL RELEASE PREFLIGHT PASS. PATCH CANDIDATE — NOT INSTALLED,
-NOT LAUNCHED, NOT PUSHED.**
-The installed and protected Personal Pilot remains **v3.79.35**. This candidate grants nothing and
-lifts no quarantine. No production Settings, credentials, `.encryption_salt`, DPAPI state,
-database or monitoring state were changed or installed.
+**Status: M0 IMPLEMENTED, INSTALLED AND FIRST-LAUNCH ACCEPTED (2026-10-23) — FIRST LAUNCH PASS.**
+The installed Personal Pilot is **v3.79.36** (27,451,415 bytes, SHA-256
+`49A48593541869C181A6358ECB1A4CD845859ABF5D0E08F9C4D96BFE1541410F`). This release grants nothing
+and lifts no quarantine; automatic Playbook execution remains quarantined. No production Settings,
+credentials, `.encryption_salt`, DPAPI state, database or monitoring state were changed beyond the
+normal conversation/telemetry rows of one read-only Atlas turn. First-launch record:
+[`GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md).
 
 - Date: 2026-10-23
 - Base: v3.79.35 installed build (`5751475` + documentation)
 - Scope: Phase C M0 (confirmed P0 safety defect) plus the approval hardening M2 already specified
   for the same boundary
+- Installed: one controlled current-user NSIS installation, then one launch through the existing
+  Start Menu shortcut; schema 42 unchanged, every business register byte-identical, proactive
+  monitoring OFF, `7 of 7` built-in Playbooks visible, no Playbook execution or tool write
 - Not done: Phase C M1, local-model upgrade, proactive activation, automatic Playbook execution
 
 ---
@@ -250,8 +255,12 @@ No installer was executed and no candidate was launched against production data.
    edited arguments anyway.
 8. **A run that hits the 50-step cap is `failed`, not `completed`.** That is truthful but means a
    very long Playbook still cannot finish; it is a bound, not a scheduler feature.
-9. **No production validation.** This candidate was not installed or launched. The installed
-   v3.79.35 remains the Personal Pilot.
+9. **Production validation is limited to first launch.** v3.79.36 was installed and launched once
+   on 2026-10-23 with proactive monitoring OFF. The Automations page showed `7 of 7` built-in
+   Playbooks and `Never run` for each, no automatic execution record was created, no Playbook tool
+   write occurred and no approval was raised. The only scheduled window is `0 8 * * 1-5`, which was
+   not reached during the observation, so the scheduler's refusal is covered by the isolated
+   `playbookQuarantine` / `autonomySafety` evidence rather than by a production 08:00 run.
 
 ---
 
@@ -269,11 +278,12 @@ No installer was executed and no candidate was launched against production data.
 | Native smoke | **PASS** |
 | Native Playbook approval harness | **PASS** — 17/17 |
 | Threshold-trigger route | **UNIT/SOURCE ONLY** — no threshold UI exists; not claimed natively |
-| Installed / launched / pushed | **NO — requires separate authorization** |
+| Installed / launched / pushed | **INSTALLED AND FIRST-LAUNCH ACCEPTED (2026-10-23); NOT PUSHED** |
 | Proactive monitoring / Playbooks automatic execution | **OFF / QUARANTINED** |
 | DPAPI / `.encryption_salt` / credentials | **UNTOUCHED** |
 
-**Verdict: M0 SECURITY REVIEW PASS — FINAL RELEASE PREFLIGHT PASS — READY FOR SEPARATE INSTALL
-AUTHORIZATION.** The definitive rebuilt candidate and every unit/static/native gate pass; the
-candidate is not installed, launched or pushed. Phase C M1 and the local model upgrade remain
-blocked until this candidate is separately authorised and accepted.
+**Verdict: M0 IMPLEMENTED, INSTALLED AND FIRST-LAUNCH ACCEPTED — FIRST LAUNCH PASS.** The
+installed v3.79.36 passed every unit/static/native gate recorded above, and its first launch kept
+schema 42, every business register, Settings, credentials and monitoring state unchanged: proactive
+monitoring OFF, `7 of 7` Playbooks visible, all `Never run`, no execution, no tool write, no
+approval. Phase C M1 and the local model upgrade remain planned and were not started.

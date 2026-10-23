@@ -36,8 +36,8 @@ fix, because the guarantee depends on them:
 - `requiresHumanApproval(tool, args)`: every `delete_*`, `folder_delete`,
   `folder_write_file`, `folder_create_directory`, `publish_artifact`, and
   `sync_calendar` **only** when `preview === false`.
-- `originRequiresHumanApproval(origin)`: `chat`, `autonomous`, `workflow-rule` — and, since the
-  v3.79.36 patch candidate, `playbook` — are
+- `originRequiresHumanApproval(origin)`: `chat`, `autonomous`, `workflow-rule` — and, since
+  v3.79.36 (installed), `playbook` — are
   model-originated. Deterministic app paths (`dev-seed`, `scaffold`) are not
   "Atlas proposing an action"; `playbook` is a queued/unattended writer and,
   since v3.79.36, every one of its TOOL writes raises the bound/one-shot card.

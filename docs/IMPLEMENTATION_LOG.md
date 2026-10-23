@@ -4,10 +4,13 @@
 
 ---
 
-## 2026-10-23: v3.79.36 (patch candidate) — Phase C M0 Playbook automatic-execution safety
+## 2026-10-23: v3.79.36 — Phase C M0 Playbook automatic-execution safety (INSTALLED — FIRST LAUNCH PASS)
 
-**Status: M0 security review PASS; patch candidate only — not installed, not launched, not
-pushed.** The quarantine stays `true`.
+**Status: M0 implemented, installed and first-launch accepted — FIRST LAUNCH PASS; not pushed.** The
+quarantine stays `true`. One launch through the existing Start Menu shortcut kept schema 42, every
+business register, Settings, autonomy permissions and monitoring state unchanged; the Automations
+page listed `7 of 7` built-ins, all `Never run`, with no execution, no Playbook tool write and no
+approval. Record: [`GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md).
 
 Closed the confirmed Phase C / offline-audit P0s:
 
