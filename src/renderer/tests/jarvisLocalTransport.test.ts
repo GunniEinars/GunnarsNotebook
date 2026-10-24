@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { JarvisEngine } from '../lib/jarvis/engine';
 import {
   buildJarvisPlan,
+  digestUserMessage,
   isExplicitOfflineRequest,
   resolveRequestedWorkerRuntime,
   validateJarvisPlan,
@@ -194,6 +195,8 @@ function makeEngine(options: {
     if (command === 'knowledgebase:getDocumentContent') return { content: DOC_TEXT };
     if (command === 'task:list' || command === 'rfi:list' || command === 'risk:list') return [];
     if (command === 'project:get') return { id: String(args.id ?? ''), name: 'Synthetic project' };
+    if (command === 'project:getLinkedKnowledgeBases') return [{ id: 'kb-1', name: 'Synthetic notebook' }];
+    if (command === 'knowledgebase:listDocuments') return [{ id: DOC_ID, name: 'synthetic site note' }];
     if (command === 'agent_approval_list') return [];
     return null;
   });
@@ -232,15 +235,20 @@ async function waitFor(predicate: () => boolean, timeoutMs = 2_000): Promise<voi
 async function startLocal(
   engine: JarvisEngine,
   overrides: Partial<Parameters<JarvisEngine['start']>[0]> = {},
-  projectId?: string
+  projectId = 'project-1'
 ) {
+  const userMessage =
+    (overrides.userMessage as string | undefined) ??
+    (overrides.goal as string | undefined) ??
+    'JARVIS offline: greindu skjalið og segðu mér hvað það segir.';
   return engine.start({
-    goal: 'JARVIS offline: greindu skjalið og segðu mér hvað það segir.',
     conversationId: 'synthetic-local-conversation',
     workerRuntime: 'local',
     sources: [{ id: DOC_ID }],
-    ...(projectId ? { projectId } : {}),
+    projectId,
     ...overrides,
+    userMessage,
+    goal: userMessage,
   });
 }
 
@@ -251,8 +259,10 @@ describe('offline JARVIS transport foundation', () => {
     const { engine, executed } = makeEngine({ local, cloud });
 
     const started = await engine.start({
+      userMessage: 'JARVIS: greindu skjalið í þremur hlutum.',
       goal: 'JARVIS: greindu skjalið í þremur hlutum.',
       conversationId: 'cloud-conversation',
+      projectId: 'project-1',
       sources: [{ id: DOC_ID }],
     });
 
@@ -284,7 +294,8 @@ describe('offline JARVIS transport foundation', () => {
     await waitFor(() => engine.get(started.runId)?.status === 'completed');
     const run = engine.get(started.runId)!;
 
-    expect(local.preflights).toBe(1);
+    // One preflight at creation and one immediately before the worker.
+    expect(local.preflights).toBe(2);
     expect(local.calls).toHaveLength(1);
     expect(cloud.calls).toBe(0);
     expect(run.workerRuntime).toBe('local');
@@ -505,13 +516,15 @@ describe('offline JARVIS transport foundation', () => {
   });
 
   it('persists the runtime and stages across a checkpoint and keeps a restart honest', () => {
+    const goal = 'JARVIS offline: greindu skjalið.';
     const plan: JarvisPlan = buildJarvisPlan({
       input: {
-        goal: 'JARVIS offline: greindu skjalið.',
+        userMessage: goal,
+        goal,
         conversationId: 'restart',
         workerRuntime: 'local',
       },
-      intent: classifyTurn('JARVIS offline: greindu skjalið.'),
+      intent: classifyTurn(goal),
       sources: [SOURCE],
     });
     expect(validateJarvisPlan(plan).ok).toBe(true);
@@ -519,12 +532,18 @@ describe('offline JARVIS transport foundation', () => {
       id: 'jarvis_restart',
       version: 1,
       conversationId: 'restart',
-      goal: 'JARVIS offline: greindu skjalið.',
+      goal,
       createdAt: 1,
       updatedAt: 2,
       lastActivityAt: 2,
       status: 'running',
       workerRuntime: 'local',
+      runtimeIntent: {
+        requested: 'local',
+        offlineRequested: true,
+        userMessageDigest: digestUserMessage(goal),
+        createdAt: 1,
+      },
       plan,
       sources: [SOURCE],
       steps: {

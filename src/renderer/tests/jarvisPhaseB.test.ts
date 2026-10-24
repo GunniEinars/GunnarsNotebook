@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Atlas JARVIS Phase B â€” the actual guarantees, not the architecture diagram.
  *
  * These tests drive the REAL engine and planner with an injected cloud and an
@@ -156,6 +156,12 @@ function fakeEngine(options: {
     if (command === 'knowledgebase:getDocumentContent') {
       return { content: `Content for ${String(args.docId)}: the wall requires reinforcement.` };
     }
+    if (command === 'project:getLinkedKnowledgeBases') {
+      return [{ id: 'kb-1', name: 'Test notebook' }];
+    }
+    if (command === 'knowledgebase:listDocuments') {
+      return [{ id: 'doc-1' }, { id: 'doc-2' }, { id: 'doc-3' }];
+    }
     if (command === 'task:list') {
       return [{ id: 'task-1', title: 'Existing task', status: 'todo', dueDate: 1 }];
     }
@@ -235,6 +241,7 @@ function fakeEngine(options: {
       detail: {
         summary: {
           id,
+          projectId: 'p-1',
           title: options.artifactTitles?.[0] ?? 'ÃÆtlun',
           currentRevisionNumber: Math.max(1, artifactRevision),
           currentRevisionId: `rev-${Math.max(1, artifactRevision)}`,
@@ -372,6 +379,7 @@ describe('JARVIS engine', () => {
     const started = await engine.start({
       goal: 'JARVIS: analyze these three documents in parallel',
       conversationId: 'c',
+      projectId: 'p-1',
       sources: THREE_DOCS,
     });
     await engine.drive(started.runId);
@@ -442,6 +450,7 @@ describe('JARVIS engine', () => {
     const started = await engine.start({
       goal: 'JARVIS: analyze these three documents in parallel',
       conversationId: 'c',
+      projectId: 'p-1',
       sources: THREE_DOCS,
     });
     await waitFor(() => cloud.calls.some((c) => c === 'worker:doc-1'));
@@ -795,6 +804,7 @@ describe('JARVIS engine', () => {
     const started = await engine.start({
       goal: 'JARVIS: analyze these three documents in parallel',
       conversationId: 'c',
+      projectId: 'p-1',
       sources: THREE_DOCS,
     });
     await engine.drive(started.runId);
