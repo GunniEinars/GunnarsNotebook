@@ -621,6 +621,7 @@
             "sizeBytes": 18462729,
             "sha256": "e8b4c50125e9f51d4a27eefbe74c89aca2ddee221fb42e421ec5bd4d4b4fbaa8",
             "metadataSource": "GitHub release asset metadata (asset digest) read 2026-10-24; not a local download hash because no runtime was downloaded.",
+            "metadataUrl": "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/b11059",
             "releaseIsPrerelease": true
           },
           "completeArchiveRequired": true,

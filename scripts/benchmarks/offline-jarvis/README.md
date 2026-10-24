@@ -327,8 +327,10 @@ Read from the GitHub release asset API on 2026-10-24:
 | SHA-256 | **`e8b4c50125e9f51d4a27eefbe74c89aca2ddee221fb42e421ec5bd4d4b4fbaa8`** |
 | Metadata source | GitHub release asset `digest` (publisher metadata) |
 
-This is **publisher asset metadata**, not a hash of a local download. Nothing was downloaded. A
-future authorized download must recompute SHA-256 locally and match this value before extraction.
+Metadata read from `https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/b11059` on
+2026-10-24. This is **publisher asset metadata**, not a hash of a local download. Nothing was
+downloaded. A future authorized download must recompute SHA-256 locally and match this value before
+extraction.
 
 ### Isolated runtime — complete archive, working directory, loaded modules
 
