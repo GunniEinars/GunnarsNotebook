@@ -5582,3 +5582,48 @@ What changed, and what must not be undone:
 
 Evidence: `docs/ATLAS_OFFLINE_JARVIS_SECURITY_REMEDIATION.md` (matrix, test counts, limitations and
 the preserved FAIL verdict). Native acceptance and a live `/props` build check remain **NOT RUN**.
+
+---
+
+## Offline JARVIS third-gate remediation (development tree, 2026-10-24)
+
+**Installed release remains v3.79.36.** The offline JARVIS read-only transport and
+the Phase A/B control plane were remediated after a second independent
+**FAIL - REMEDIATION REQUIRED** review (N1-N9). This is development-tree work:
+**not installed, not launched, not native-accepted, not pushed and not
+production-certified.**
+
+- N1: the exact production model path
+  `C:\Users\goe\Llama.cpp\models\Qwen3.5-4B-Q4_K_M.gguf` is now required and
+  normalised; a basename, traversal, encoded separators, alternate filename or
+  legacy name is refused.
+- N2: a structural instruction/content boundary means pasted or quoted material
+  never authorises a runtime, project, document operation, task or action.
+- N3/N4: every loaded run is reconciled against its validated plan; restored
+  write-capable runs fail closed with `reauthorization-required`, and restored
+  read-only cloud runs require a fresh explicit re-authorisation.
+- N5/N7: stored evidence is revalidated against its sources, local synthesis and
+  coverage are recomputed, and unread documents are disclosed rather than counted
+  as supplied evidence.
+- N6: a worker deadline is `local_timeout`; operator cancellation remains
+  `cancelled`.
+- N8: `samhliða greiningu`, `analyze ... in parallel` and
+  `analyze ... separately` are accepted, but not from pasted content.
+- N9: stored actions/stages/text are bounded, usage is recomputed conservatively,
+  the 16,000-token local ceiling is enforced, malformed and oversized responses
+  have distinct codes, and the UI says "Matched runtime identity
+  (server-reported)".
+
+Evidence and the per-finding matrix:
+[`docs/ATLAS_OFFLINE_JARVIS_THIRD_GATE_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_THIRD_GATE_REMEDIATION.md).
+Both independent FAIL reports are preserved:
+[`docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL.md`](docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL.md)
+and
+[`docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_2.md`](docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_2.md).
+
+Gates for this development pass: `npx tsc --noEmit` 0 errors; full TypeScript
+unit suite **7,382 passed / 22 skipped / 0 failed** (424 files); full Rust suite
+**569 passed / 0 failed / 10 ignored**; ESLint 0 errors; native and live
+provider 'props' acceptance **NOT RUN**. No installer, application launch,
+Settings mutation, credential/DPAPI operation, model download, cloud AI call or
+Git push was performed.

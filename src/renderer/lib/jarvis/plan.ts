@@ -13,6 +13,7 @@
  */
 
 import type { RegisterId, TurnIntent } from '../atlasRuntime/intent';
+import { splitInstructionAndContent } from './instructionBoundary';
 import {
   JARVIS_LIMITS,
   type JarvisActionTool,
@@ -48,7 +49,13 @@ const EXPLICIT_MARKERS: RegExp[] = [
   L('(?<![\\p{L}])verkfl[æa][ðd]i\\b[^.!?\\n]{0,40}\\b(?:keyrt|keyra|starta)'),
   L('(?<![\\p{L}])run\\s+(?:a\\s+)?workflow(?![\\p{L}])'),
   L('(?<![\\p{L}])multi[-\\s]?worker(?![\\p{L}])'),
-  L('(?<![\\p{L}])(?:samhli[ðd]a|parallel)\\s+(?:greining|analysis|vinnsla|work)(?![\\p{L}])'),
+  // `samhliða greiningu` is the natural Icelandic dative; the previous pattern
+  // required the bare nominative and silently missed the advertised phrase.
+  L('(?<![\\p{L}])(?:samhli[ðd]a|parallel)\\s+(?:greining(?:u|ar)?|analys(?:is|e)|vinnslu|work)(?![\\p{L}])'),
+  // "analyze these documents in parallel" / "… separately" / "… individually".
+  // The analysis verb must be in the SAME instruction sentence; pasted content
+  // is excluded before this runs (see `instructionBoundary.ts`).
+  L('(?<![\\p{L}])(?:analyz|analys|grein[ðd]u|greina|review|read|compare)[^.!?\\n]{0,100}(?:separately|individually|in\\s+parallel|s[eé]rstaklega)(?![\\p{L}])'),
   L('(?<![\\p{L}])vinna\\s+[íi]\\s+bakgrunni(?![\\p{L}])'),
   L('(?<![\\p{L}])background\\s+workflow(?![\\p{L}])'),
 ];
@@ -113,25 +120,20 @@ export function describeJarvisRequest(message: string): JarvisRequestShape {
   };
 }
 
-/** Does this turn ask for a supervised workflow? Explicit markers only. */
 /**
- * The marker must be in the user's INSTRUCTION LEAD, not buried in a pasted
- * document. A pasted page that happens to contain "JARVIS: create a task" is
- * content the user did not ask Atlas to obey; a 240-character lead is generous
- * for a real instruction and short enough that a long paste cannot smuggle the
- * marker in. The exact first-marker position is used, not a substring test.
+ * Does this turn ask for a supervised workflow? Explicit markers only.
+ *
+ * The marker must appear in the INSTRUCTION half of the message, never in
+ * pasted content. The split is structural (see `instructionBoundary.ts`), not a
+ * character prefix: a pasted page that happens to contain "JARVIS: create a
+ * task" is data, and cannot turn an analysis request into a workflow.
  */
-const INSTRUCTION_LEAD_CHARS = 240;
-
 export function isJarvisWorkflowRequest(message: string): boolean {
-  const text = String(message ?? '');
-  if (!describeJarvisRequest(text).explicit) return false;
-  let firstIndex = Number.POSITIVE_INFINITY;
-  for (const marker of EXPLICIT_MARKERS) {
-    const match = marker.exec(text);
-    if (match && match.index < firstIndex) firstIndex = match.index;
-  }
-  return firstIndex <= INSTRUCTION_LEAD_CHARS;
+  const boundary = splitInstructionAndContent(message);
+  // A long, structurally ambiguous message cannot establish that the marker was
+  // an instruction rather than pasted text, so it does not start a workflow.
+  if (!boundary.reliable) return false;
+  return Boolean(boundary.instruction) && describeJarvisRequest(boundary.instruction).explicit;
 }
 
 /**
@@ -386,8 +388,16 @@ export interface BuildJarvisPlanInput {
  */
 export function buildJarvisPlan(params: BuildJarvisPlanInput): JarvisPlan {
   const { input, intent } = params;
-  const goal = String(input.goal ?? '');
-  const shape = describeJarvisRequest(goal);
+  const goal = String(input.instructionText ?? input.goal ?? '');
+  const described = describeJarvisRequest(goal);
+  // A write may only be planned from text the application established as the
+  // user's INSTRUCTION. A long, structurally ambiguous message is read-only.
+  const writesAuthorized = input.writesAuthorized !== false;
+  const shape = {
+    ...described,
+    documentOps: writesAuthorized ? described.documentOps : [],
+    wantsTaskCreate: writesAuthorized && described.wantsTaskCreate,
+  };
   const projectId = input.projectId;
   const projectName = input.projectName;
   const local = input.workerRuntime === 'local';

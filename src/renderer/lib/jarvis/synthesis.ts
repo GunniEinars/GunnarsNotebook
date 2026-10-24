@@ -387,6 +387,17 @@ export function composeLocalEvidenceSummary(input: {
     : `Offline analysis${identity ? ` on ${identity}` : ''}. No action was executed and nothing was written.`;
   const evidenceLabel = is ? 'Staðfestar tilvísanir (líkan skrifaði textann)' : 'Reference-validated (model-authored)';
   const coverage = input.coverage;
+  const unreadLine = coverage
+    ? (coverage.unreadDocuments ?? 0) > 0 || (coverage.refusedDocuments ?? 0) > 0
+      ? is
+        ? `Athugið: ${
+            (coverage.unreadDocuments ?? 0) + (coverage.refusedDocuments ?? 0)
+          } skjal/skjöl voru ekki lesin og eru ekki með í greiningunni (sjá ástæður í skýrslunni).`
+        : `Note: ${
+            (coverage.unreadDocuments ?? 0) + (coverage.refusedDocuments ?? 0)
+          } document(s) were NOT read and are not part of this analysis; their content was not supplied to any worker.`
+      : ''
+    : '';
   const coverageLine = coverage
     ? coverage.potentiallyRelevant == null
       ? is
@@ -413,6 +424,8 @@ export function composeLocalEvidenceSummary(input: {
     '',
     coverageLine,
     coverageLine ? '' : null,
+    unreadLine,
+    unreadLine ? '' : null,
     `${evidenceLabel}: ${evidenceCount}`,
     '',
     ...(lines.length > 0 ? lines : [is ? '(engin staðfest niðurstaða)' : '(no verified finding)']),

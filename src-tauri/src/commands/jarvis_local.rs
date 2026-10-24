@@ -57,6 +57,13 @@ pub const EXPECTED_LOCAL_BUILD: &str = "10453";
 /// legacy GGUF files, and a legacy model must never satisfy the offline gate.
 pub const EXPECTED_LOCAL_MODEL_ALIAS: &str = "qwen3.5:4b";
 pub const EXPECTED_LOCAL_MODEL_FILE: &str = "Qwen3.5-4B-Q4_K_M.gguf";
+/// The exact production file build 10453 reports through `/props.model_path`,
+/// `/v1/models` and the chat response `model`. This is deliberately a full path,
+/// not a basename: a listener may report any basename, and a basename is not
+/// evidence that the expected file was loaded. Comparison normalises separators
+/// and Windows drive-letter case, then requires EXACT equality.
+pub const EXPECTED_LOCAL_MODEL_PATH: &str =
+    r"C:\Users\goe\Llama.cpp\models\Qwen3.5-4B-Q4_K_M.gguf";
 
 /// Maximum completion tokens a local worker may ask for. The worker's own
 /// budget is lower; this is the transport's hard ceiling.
@@ -273,8 +280,80 @@ pub fn validate_local_endpoint(raw: &str, expected_port: u16) -> Result<Validate
     })
 }
 
+/// Normalise an absolute Windows or POSIX file path into comparable components.
+///
+/// Returns `None` for anything that is not a plain absolute file path:
+/// relative paths, UNC/device paths, traversal (`..`), `.` segments, empty
+/// segments, percent-encoded separators, NUL bytes and extra drive-letter
+/// colons. This is deliberately stricter than Windows accepts, because the
+/// production path is a fixed constant and no caller needs a clever path.
+fn path_components(raw: &str) -> Option<Vec<String>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') || trimmed.contains('%') {
+        return None;
+    }
+    // A URL or a UNC/device path is never the production file.
+    if trimmed.contains("://") || trimmed.starts_with("\\\\") {
+        return None;
+    }
+    let looks_like_drive = trimmed.len() >= 2
+        && trimmed.as_bytes()[1] == b':'
+        && trimmed.as_bytes()[0].is_ascii_alphabetic();
+    // A colon is only legal as the drive marker; anywhere else it is an
+    // alternate data stream or a malformed path.
+    if trimmed.contains(':') && !looks_like_drive {
+        return None;
+    }
+    let unified = trimmed.replace('\\', "/");
+    if unified.contains("//") || unified.ends_with('/') {
+        return None;
+    }
+    let bytes = unified.as_bytes();
+    let (prefix, rest) = if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+        (unified[..2].to_ascii_lowercase(), &unified[2..])
+    } else if unified.starts_with('/') {
+        ("/".to_string(), unified.as_str())
+    } else {
+        return None;
+    };
+    let rest = rest.trim_start_matches('/');
+    let mut parts: Vec<String> = Vec::new();
+    if prefix != "/" {
+        parts.push(prefix);
+    }
+    for segment in rest.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return None;
+        }
+        // A colon beyond the drive prefix is an alternate stream or a second
+        // drive, not a component of the production path.
+        if segment.contains(':') {
+            return None;
+        }
+        parts.push(segment.to_ascii_lowercase());
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts)
+    }
+}
+
+/// Does a reported path name EXACTLY the configured production model file?
+fn model_path_matches(reported: &str, expected: &str) -> bool {
+    match (path_components(reported), path_components(expected)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
 /// Exact model identity. No substring match, no alias guessing.
-fn model_id_matches(value: &str, expected_alias: &str, expected_file: &str) -> bool {
+fn model_id_matches(
+    value: &str,
+    expected_alias: &str,
+    expected_file: &str,
+    expected_path: &str,
+) -> bool {
     let candidate = value.trim();
     if candidate.is_empty() {
         return false;
@@ -286,30 +365,34 @@ fn model_id_matches(value: &str, expected_alias: &str, expected_file: &str) -> b
     candidate.eq_ignore_ascii_case(expected_alias)
         || candidate.eq_ignore_ascii_case(expected_file)
         || candidate.eq_ignore_ascii_case(expected_stem)
-}
-
-fn file_name_of(path: &str) -> String {
-    path.rsplit(['\\', '/']).next().unwrap_or(path).to_string()
+        || model_path_matches(candidate, expected_path)
 }
 
 /// Does the reported identity name the PINNED production Qwen3.5-4B model?
 ///
-/// `/props.model_path` is the strongest evidence (it is the file the server
-/// actually loaded). When it is present it must match exactly; a mismatch is a
-/// refusal even if `/v1/models` reports the expected alias. When it is absent,
-/// every reported id must be an exact alias/file/stem match.
+/// `/props.model_path` is REQUIRED and must be the exact production path. A
+/// missing path is a refusal: `/v1/models` alone is a self-reported list and a
+/// basename there proves nothing about which file was loaded. When the path
+/// agrees, `/v1/models` must also contain an exact identity for the same model.
 pub(crate) fn model_identity_matches(
     reported_models: &[String],
     model_path: Option<&str>,
     expected_alias: &str,
     expected_file: &str,
+    expected_path: &str,
 ) -> bool {
-    if let Some(path) = model_path {
-        return file_name_of(path).eq_ignore_ascii_case(expected_file);
+    let Some(path) = model_path else {
+        return false;
+    };
+    if !model_path_matches(path, expected_path) {
+        return false;
     }
-    reported_models
-        .iter()
-        .any(|id| model_id_matches(id, expected_alias, expected_file))
+    if reported_models.is_empty() {
+        return false;
+    }
+    reported_models.iter().any(|id| {
+        model_id_matches(id, expected_alias, expected_file, expected_path)
+    })
 }
 
 /// `Some(true)` when a reported build matches production, `Some(false)` when a
@@ -616,6 +699,7 @@ async fn inspect_validated(
         identity.model_path.as_deref(),
         EXPECTED_LOCAL_MODEL_ALIAS,
         EXPECTED_LOCAL_MODEL_FILE,
+        EXPECTED_LOCAL_MODEL_PATH,
     );
     identity.build_verified = build_identity(identity.build_info.as_deref(), EXPECTED_LOCAL_BUILD);
     // The preflight snapshot is internally consistent when the pinned model and
@@ -813,7 +897,12 @@ pub(crate) async fn local_worker_chat_at(
     // accepting an arbitrary string would make the persisted run describe a
     // model the application never verified.
     if let Some(requested) = model.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
-        if !model_id_matches(requested, EXPECTED_LOCAL_MODEL_ALIAS, EXPECTED_LOCAL_MODEL_FILE) {
+        if !model_id_matches(
+            requested,
+            EXPECTED_LOCAL_MODEL_ALIAS,
+            EXPECTED_LOCAL_MODEL_FILE,
+            EXPECTED_LOCAL_MODEL_PATH,
+        ) {
             identity.identity_consistent = false;
             return Ok(failure(
                 "local_identity_mismatch",
@@ -960,9 +1049,13 @@ pub(crate) async fn local_worker_chat_at(
     let data: Value = match serde_json::from_slice(&body) {
         Ok(value) => value,
         Err(e) => {
+            // A body that arrived but is not JSON is MALFORMED, not oversized
+            // and not a transport failure. Keeping the three distinct is what
+            // lets the renderer retry the right thing (nothing) and report the
+            // real cause.
             return Ok(failure(
-                "local_transport_error",
-                &format!("The local response was not valid JSON: {e}"),
+                "local_malformed_response",
+                &format!("The local response body was not valid JSON: {e}"),
                 &identity,
             ));
         }
@@ -986,6 +1079,7 @@ pub(crate) async fn local_worker_chat_at(
         &reported_model,
         EXPECTED_LOCAL_MODEL_ALIAS,
         EXPECTED_LOCAL_MODEL_FILE,
+        EXPECTED_LOCAL_MODEL_PATH,
     );
     identity.identity_consistent = identity.model_identity_verified
         && identity.build_verified == Some(true)
@@ -1127,50 +1221,71 @@ mod tests {
     fn expected_model_identity_is_exact_and_pinned() {
         let alias = EXPECTED_LOCAL_MODEL_ALIAS;
         let file = EXPECTED_LOCAL_MODEL_FILE;
-        assert!(model_identity_matches(&[alias.to_string()], None, alias, file));
+        let path = EXPECTED_LOCAL_MODEL_PATH;
+        // The ACTUAL production response fixture (llama.cpp build 10453):
+        // /props.model_path, /v1/models[0].id and the chat response `model` all
+        // carry this full Windows path. It must be accepted.
+        assert!(model_identity_matches(&[path.to_string()], Some(path), alias, file, path));
+        assert!(model_id_matches(path, alias, file, path));
+        // Windows and POSIX separator forms of the SAME path are equivalent.
         assert!(model_identity_matches(
-            &[],
+            &["C:/Users/goe/Llama.cpp/models/Qwen3.5-4B-Q4_K_M.gguf".to_string()],
+            Some("c:/Users/goe/Llama.cpp/models/Qwen3.5-4B-Q4_K_M.gguf"),
+            alias,
+            file,
+            path
+        ));
+        // An exact alias or basename is still a NAME, not proof of the file.
+        // `/v1/models` alone is a refusal; `/props.model_path` is required.
+        assert!(!model_identity_matches(&[alias.to_string()], None, alias, file, path));
+        assert!(!model_identity_matches(&[file.to_string()], None, alias, file, path));
+        // A basename at another location is not the production file.
+        assert!(!model_identity_matches(
+            &[file.to_string()],
             Some("C:\\models\\Qwen3.5-4B-Q4_K_M.gguf"),
             alias,
-            file
+            file,
+            path
         ));
-        assert!(model_identity_matches(
+        assert!(!model_identity_matches(
             &[file.to_string()],
-            None,
+            Some("/tmp/Qwen3.5-4B-Q4_K_M.gguf"),
             alias,
-            file
+            file,
+            path
         ));
-        // No substring and no legacy fallback.
-        assert!(!model_identity_matches(
-            &["qwen3.5:4b-cloud".to_string()],
-            None,
+        // Traversal, encoded separators, alternate filenames and legacy names.
+        for hostile in [
+            "C:\\Users\\goe\\Llama.cpp\\models\\..\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+            "C:\\Users\\goe\\Llama.cpp\\models\\%2e%2e\\Qwen3.5-4B-Q4_K_M.gguf",
+            "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B.gguf",
+            "C:\\Users\\goe\\Llama.cpp\\models\\qwen3-4b-instruct-2507-q4_k_m.gguf",
+            "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf:stream",
+            "\\\\server\\share\\Qwen3.5-4B-Q4_K_M.gguf",
+            "llama.cpp/models/Qwen3.5-4B-Q4_K_M.gguf",
+        ] {
+            assert!(
+                !path_components(hostile).is_some_and(|parts| {
+                    parts == path_components(path).unwrap()
+                }),
+                "hostile path was accepted: {hostile}"
+            );
+        }
+        assert!(!model_id_matches("qwen3.5:4b-cloud", alias, file, path));
+        assert!(!model_id_matches("Qwen3.5-4B", alias, file, path));
+        assert!(!model_id_matches(
+            "qwen3-4b-instruct-2507-q4_k_m.gguf",
             alias,
-            file
-        ));
-        assert!(!model_identity_matches(
-            &["Qwen3.5-4B".to_string()],
-            None,
-            alias,
-            file
-        ));
-        assert!(!model_identity_matches(
-            &["qwen3-4b-instruct-2507-q4_k_m.gguf".to_string()],
-            None,
-            alias,
-            file
-        ));
-        assert!(!model_identity_matches(
-            &["gemma-4-12b".to_string()],
-            Some("C:\\models\\gemma-4-12b.gguf"),
-            alias,
-            file
+            file,
+            path
         ));
         // A mismatching model_path refuses even when an id looks right.
         assert!(!model_identity_matches(
             &[alias.to_string()],
             Some("C:\\models\\gemma-4-12b.gguf"),
             alias,
-            file
+            file,
+            path
         ));
     }
 
@@ -1197,6 +1312,18 @@ mod tests {
 
     fn fake_model() -> String {
         EXPECTED_LOCAL_MODEL_FILE.to_string()
+    }
+
+    /// The path a fake server reports. For the pinned model this is the REAL
+    /// production path fixture, so the identity fixture exercises the shape the
+    /// installed build 10453 actually returns. Any other model gets a different
+    /// path, which must be refused.
+    fn fake_model_path(model_file: &str) -> String {
+        if model_file.eq_ignore_ascii_case(EXPECTED_LOCAL_MODEL_FILE) {
+            EXPECTED_LOCAL_MODEL_PATH.to_string()
+        } else {
+            format!("C:\\models\\{model_file}")
+        }
     }
 
     struct FakeServer {
@@ -1238,7 +1365,7 @@ mod tests {
                         let (model_file, build, _, _, _, _) = state.clone();
                         async move {
                             axum::Json(json!({
-                                "model_path": format!("C:\\\\models\\\\{}", model_file),
+                                "model_path": fake_model_path(&model_file),
                                 "build_info": build,
                             }))
                         }
@@ -1670,7 +1797,7 @@ mod tests {
                         let (model, _) = state.clone();
                         async move {
                             axum::Json(json!({
-                                "model_path": format!("C:\\\\models\\\\{}", model),
+                                "model_path": fake_model_path(&model),
                                 "build_info": "b10453",
                             }))
                         }
@@ -1751,7 +1878,7 @@ mod tests {
                         let (model, _) = state.clone();
                         async move {
                             axum::Json(json!({
-                                "model_path": format!("C:\\\\models\\\\{}", model),
+                                "model_path": fake_model_path(&model),
                                 "build_info": "b10453",
                             }))
                         }
@@ -1875,7 +2002,7 @@ mod tests {
                         let (model, _) = state.clone();
                         async move {
                             axum::Json(json!({
-                                "model_path": format!("C:\\\\models\\\\{}", model),
+                                "model_path": fake_model_path(&model),
                                 "build_info": "b10453",
                             }))
                         }
@@ -1906,6 +2033,68 @@ mod tests {
             .unwrap();
         assert_eq!(result["ok"], false);
         assert_eq!(result["errorCode"], "local_response_too_large");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn malformed_response_body_is_distinct_from_oversized() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let state = (fake_model(), calls.clone());
+        let app = Router::new()
+            .route("/health", get(|| async { axum::Json(json!({"status": "ok"})) }))
+            .route(
+                "/v1/models",
+                get({
+                    let state = state.clone();
+                    move || {
+                        let (model, _) = state.clone();
+                        async move { axum::Json(json!({ "data": [{ "id": model }] })) }
+                    }
+                }),
+            )
+            .route(
+                "/props",
+                get({
+                    let state = state.clone();
+                    move || {
+                        let (model, _) = state.clone();
+                        async move {
+                            axum::Json(json!({
+                                "model_path": fake_model_path(&model),
+                                "build_info": "b10453",
+                            }))
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/v1/chat/completions",
+                post({
+                    let state = state.clone();
+                    move || {
+                        let (_, calls) = state.clone();
+                        async move {
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            (axum::http::StatusCode::OK, "{\"choices\":")
+                        }
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let base = format!("http://127.0.0.1:{}", addr.port());
+        let result = local_worker_chat_at(&base, addr.port(), messages(), None, 100, 0.1, 5_000, None)
+            .await
+            .unwrap();
+        assert_eq!(result["ok"], false);
+        assert_eq!(
+            result["errorCode"], "local_malformed_response",
+            "a body that arrived but is not JSON must be malformed, not oversized"
+        );
+        assert_ne!(result["errorCode"], "local_response_too_large");
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }

@@ -1,10 +1,15 @@
 # Offline JARVIS — P0/P1 Security Remediation
 
-**Status:** remediation implemented in the development tree. **Not installed, not launched, not pushed.**
+**Status:** P0/P1 remediation and the later third-gate remediation are implemented
+in the development tree. **Not installed, not launched, not pushed.**
 Installed production remains **v3.79.36** and was not modified.
 
-- Implementation under review: `9bd8b8c8319c8097faf003edcb8a2dd86b587755`
-- Independent review verdict: **FAIL — REMEDIATION REQUIRED** (preserved below)
+- Implementation under the first review: `9bd8b8c8319c8097faf003edcb8a2dd86b587755`
+- First independent review verdict: **FAIL — REMEDIATION REQUIRED** (preserved below)
+- Second independent review verdict: **FAIL — REMEDIATION REQUIRED** (N1–N9),
+  preserved in [`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_2.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_2.md)
+- Third-gate remediation matrix and evidence:
+  [`ATLAS_OFFLINE_JARVIS_THIRD_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_THIRD_GATE_REMEDIATION.md)
 - This document is the builder's remediation report, not an independent review.
   It does not claim PASS.
 
@@ -172,3 +177,46 @@ Local commits (no push):
 - Rollback backups and benchmark evidence under `release-archive/` were not
   modified.
 - No Git push was performed.
+
+---
+
+## 8. Third-gate remediation (N1-N9, 2026-10-24)
+
+A second independent review returned **FAIL - REMEDIATION REQUIRED** with nine
+findings: production model path identity (N1), instruction/content separation
+(N2), persisted step/plan reconciliation (N3), unauthenticated durable intent
+(N4), stored evidence revalidation (N5), timeout versus cancellation (N6),
+unread document coverage (N7), legitimate workflow phrases (N8), and remaining
+accounting/bounds/UI corrections (N9).
+
+The implementation is recorded in
+[`ATLAS_OFFLINE_JARVIS_THIRD_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_THIRD_GATE_REMEDIATION.md)
+with the per-finding source fix, adversarial test and result. The second review is
+preserved in
+[`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_2.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_2.md).
+The first review remains preserved in this document and in
+[`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL.md).
+
+Changed in the third-gate pass:
+
+- `jarvis_local.rs` now requires the exact production model path and reports
+  malformed response bodies separately from oversized bodies.
+- `instructionBoundary.ts` separates the instruction from pasted content; only the
+  instruction authorises a runtime, project, document operation, task or action.
+- `runIntegrity.ts` reconciles every stored run with its validated plan,
+  revalidates stored evidence, recomputes coverage/usage and applies a fail-closed
+  restoration authority policy.
+- `engine.ts`, `store.ts`, `worker.ts`, `transport.ts`, `plan.ts`,
+  `toolAuthority.ts`, `synthesis.ts` and `JarvisWorkflowPanel.tsx` implement N2-N9.
+- Tests: `jarvisThirdGateRemediation.test.ts` (32 cases), updated Phase A/B
+  suites, and 21 Rust `jarvis_local` tests.
+
+Verification for this pass: tsc 0; full TypeScript suite **7,382 passed / 22
+skipped / 0 failed** (424 files); full Rust suite **569 passed / 0 failed / 10
+ignored**; ESLint 0 errors; native and live `/props` acceptance NOT RUN. Installed
+v3.79.36 was preserved; no installer, launch, Settings mutation, credential/DPAPI
+operation, model download, cloud AI call or push was performed.
+
+**The earlier test counts in sections 4-5 of this document are historical.** Use
+the counts in this section and in
+`ATLAS_OFFLINE_JARVIS_THIRD_GATE_REMEDIATION.md` for the current development tree.

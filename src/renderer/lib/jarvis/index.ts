@@ -21,11 +21,15 @@ export {
   validateJarvisPlan,
   planProgress,
 } from './plan';
+export { splitInstructionAndContent } from './instructionBoundary';
+export { planIntegrityDigest, reconcilePlanAndSteps, revalidateStoredRun } from './runIntegrity';
 export { runAnalysisWorker, parseWorkerReply, validateWorkerFindings, buildWorkerPrompt } from './worker';
 export {
   createCloudWorkerTransport,
   createLocalWorkerTransport,
   resolveWorkerTransport,
+  localModelIdMatches,
+  localModelPathMatches,
   JarvisTransportError,
 } from './transport';
 export type {

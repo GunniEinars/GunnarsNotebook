@@ -107,7 +107,7 @@ function RunSurface({ run }: { run: JarvisRun }) {
                 <span
                   className="text-[9px] uppercase tracking-wider text-emerald-700 dark:text-emerald-300"
                   data-jarvis-runtime="local"
-                  title="Explicit offline read-only analysis on the verified local model. No cloud request and no action."
+                  title="Explicit offline read-only analysis on a local runtime whose identity matched the pinned model and build as reported by the server. No cloud request and no action."
                 >
                   explicit offline · read-only · sequential
                 </span>
@@ -209,10 +209,21 @@ function RunSurface({ run }: { run: JarvisRun }) {
                 size="sm"
                 variant="outline"
                 className="h-6 px-2 text-[10px] gap-1"
-                data-jarvis-action="resume"
-                onClick={() => void jarvisEngine.resume(run.id)}
+                data-jarvis-action={run.requiresReauthorization ? 'reauthorize' : 'resume'}
+                title={
+                  run.requiresReauthorization
+                    ? run.authorizationInvalidationReason ||
+                      'This restored workflow needs an explicit operator re-authorisation before it can resume.'
+                    : undefined
+                }
+                onClick={() =>
+                  void jarvisEngine.resume(run.id, {
+                    reauthorize: run.requiresReauthorization === true,
+                  })
+                }
               >
-                <Play className="h-3 w-3" /> Resume
+                <Play className="h-3 w-3" />{' '}
+                {run.requiresReauthorization ? 'Re-authorize & resume' : 'Resume'}
               </Button>
             )}
             {!terminal && (
@@ -266,6 +277,15 @@ function RunSurface({ run }: { run: JarvisRun }) {
           </div>
         )}
 
+        {run.requiresReauthorization && run.authorizationInvalidationReason && (
+          <div
+            className="rounded-md border border-amber-300 bg-amber-50/60 p-2 text-[10px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-200"
+            data-jarvis-reauthorization
+          >
+            {run.authorizationInvalidationReason} Nothing has been sent or changed.
+          </div>
+        )}
+
         {run.coverage && (
           <div
             className="rounded-md border bg-background/60 p-2 text-[10px] text-muted-foreground"
@@ -286,8 +306,19 @@ function RunSurface({ run }: { run: JarvisRun }) {
               </>
             )}{' '}
             · excerpts clipped at {run.coverage.truncationChars} characters
+            {(run.coverage.unreadDocuments ?? 0) > 0
+              ? ` · ${run.coverage.unreadDocuments} document(s) NOT read`
+              : ''}
+            {(run.coverage.refusedDocuments ?? 0) > 0
+              ? ` · ${run.coverage.refusedDocuments} document(s) refused (out of project scope)`
+              : ''}
             {run.coverage.partial ? ' · analysis is PARTIAL' : ''}
             {run.coverage.unknownReason ? ` · ${run.coverage.unknownReason}` : ''}
+            {run.coverage.unreadReasons && run.coverage.unreadReasons.length > 0 ? (
+              <div className="mt-1" data-jarvis-unread-reasons>
+                {run.coverage.unreadReasons.join(' · ')}
+              </div>
+            ) : null}
           </div>
         )}
 
@@ -304,7 +335,7 @@ function RunSurface({ run }: { run: JarvisRun }) {
             </p>
             {run.workerRuntime === 'local' && (
               <div className="text-[10px] text-muted-foreground" data-jarvis-model-identity>
-                Verified runtime: {(() => {
+                Matched runtime identity (server-reported): {(() => {
                   const identity = Object.values(run.steps).find(
                     (s) => s.kind === 'analysis' && s.stages?.transport.identity?.modelIdentityVerified
                   )?.stages?.transport.identity;

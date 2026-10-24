@@ -51,6 +51,8 @@ import {
   runtimeIntegrityIssue,
   validateJarvisPlan,
 } from './plan';
+import { splitInstructionAndContent } from './instructionBoundary';
+import { planIntegrityDigest } from './runIntegrity';
 import { loadJarvisRuns, persistJarvisRuns, recoverJarvisRunsOnBoot } from './store';
 import { runAnalysisWorker, workerModeForStep } from './worker';
 import {
@@ -259,6 +261,20 @@ export class JarvisEngine {
           });
           await this.checkpoint();
         }
+        // A restored write-capable run cannot be re-authorised from its own
+        // record. Its pending approval must be withdrawn too: leaving the card
+        // would let a later click perform the write the recovery refused.
+        let withdrewApproval = false;
+        for (const run of runs) {
+          if (run.recoveryStatus !== 'reauthorization-required') continue;
+          for (const action of run.actions) {
+            if (action.approvalId) {
+              await this.removeApproval(action.approvalId);
+              withdrewApproval = true;
+            }
+          }
+        }
+        if (withdrewApproval) await this.checkpoint();
         // An approval is a separate durable state machine. A restart must
         // reconcile a run that was waiting on one against what actually landed:
         // a publication that exists proves the approved action applied even if
@@ -266,6 +282,10 @@ export class JarvisEngine {
         if (runs.some((run) => run.status === 'awaiting_approval')) {
           await this.reconcileAwaitingApprovals();
         }
+        // If a restored approval was GENUINELY still pending after that
+        // reconciliation, the stored record is not authority for it. Invalidate
+        // the run and withdraw the card before any surface can act on it.
+        await this.finalizeRestoredAuthority();
       } catch (e) {
         this.loaded = true;
         appError('[Jarvis]', 'Workflow store could not be loaded', { error: String(e) });
@@ -274,6 +294,43 @@ export class JarvisEngine {
       }
     })();
     return this.loading;
+  }
+
+  private async finalizeRestoredAuthority(): Promise<void> {
+    let changed = false;
+    for (const run of this.runs.values()) {
+      if (!run.requiresReauthorization) continue;
+      if (['completed', 'failed', 'cancelled'].includes(run.status)) continue;
+      const writeCapable =
+        run.plan.steps.some((step) => step.kind === 'action') ||
+        Object.values(run.steps).some((step) => step.kind === 'action');
+      if (!writeCapable) continue;
+      run.status = 'failed';
+      run.completedAt = this.now();
+      run.recoveryStatus = 'reauthorization-required';
+      run.error =
+        `${run.authorizationInvalidationReason || 'Restored write authority was not re-established.'} ` +
+        'Nothing was executed by this recovery.';
+      for (const step of Object.values(run.steps)) {
+        if (['pending', 'running', 'awaiting_approval'].includes(step.status)) {
+          step.status = 'failed';
+          step.completedAt = this.now();
+          step.error = 'Not resumed: restored write authority was not re-established. Nothing was executed.';
+        }
+      }
+      for (const action of run.actions) {
+        if (action.status === 'awaiting_approval' || action.status === 'pending') {
+          action.status = 'refused';
+          action.summary = 'Not resumed after restart: the stored approval is not authority. Nothing was executed.';
+          await this.removeApproval(action.approvalId);
+        }
+      }
+      changed = true;
+    }
+    if (changed) {
+      this.emit();
+      await this.checkpoint();
+    }
   }
 
   list(): JarvisRun[] {
@@ -467,7 +524,11 @@ export class JarvisEngine {
     // model's `goal` is descriptive only; it never selects the runtime, the
     // project, or an action the user did not ask for.
     const userMessage = String(input.userMessage ?? input.goal ?? '').trim();
-    const goal = userMessage;
+    // Separate the instruction from pasted/quoted/attached material BEFORE any
+    // authority decision. Only `instruction` may authorise a runtime, project,
+    // document operation or task; `content` is read-only data.
+    const boundary = splitInstructionAndContent(userMessage);
+    const goal = boundary.instruction.trim();
     if (!goal) throw new Error('A JARVIS workflow needs a goal.');
     if (goal.length > 4000) throw new Error('The JARVIS goal is too long (4000 characters maximum).');
     const userAskedOffline = isExplicitOfflineRequest(goal);
@@ -489,11 +550,16 @@ export class JarvisEngine {
     // a prompt-injected document or a model-authored tool call from turning a
     // read-only user request into a write workflow.
     const requestedGoal = String(input.goal ?? '').trim();
-    if (requestedGoal && requestedGoal !== goal) {
+    // On the direct chat path `goal` and `userMessage` are the same text, so the
+    // model-goal comparison does not apply. It exists for the TOOL path, where
+    // `goal` is model-authored and `userMessage` is the operator's turn.
+    if (requestedGoal && requestedGoal !== userMessage && requestedGoal !== goal) {
       const userShape = describeJarvisRequest(goal);
       const modelShape = describeJarvisRequest(requestedGoal);
-      const addedOps = modelShape.documentOps.filter((op) => !userShape.documentOps.includes(op));
-      if (addedOps.length > 0 || (modelShape.wantsTaskCreate && !userShape.wantsTaskCreate)) {
+      const userOps = boundary.writesAllowed ? userShape.documentOps : [];
+      const userTask = boundary.writesAllowed && userShape.wantsTaskCreate;
+      const addedOps = modelShape.documentOps.filter((op) => !userOps.includes(op));
+      if (addedOps.length > 0 || (modelShape.wantsTaskCreate && !userTask)) {
         throw new Error(
           'The proposed workflow adds an action the user did not request. Nothing was started and nothing was changed.'
         );
@@ -575,25 +641,32 @@ export class JarvisEngine {
         );
       }
     }
-    const collected = await this.collectSources(input, projectId, runtime);
+    const collected = await this.collectSources(input, projectId, runtime, boundary.content);
     const sources = collected.sources;
     const plan = buildJarvisPlan({
       input: {
         ...input,
         userMessage: goal,
         goal,
+        instructionText: goal,
+        writesAuthorized: boundary.writesAllowed,
         projectId,
         ...(runtime === 'local' ? { workerRuntime: 'local' as const } : {}),
         ...(projectName ? { projectName } : {}),
       },
       intent,
-      // Only the DOCUMENTS are handed to workers as analysis steps; register
-      // rows are supplied to every worker as evidence (below).
-      sources: sources.filter((s) => s.kind === 'document'),
+      // Only READABLE documents become analysis steps. An unread document is a
+      // named gap in coverage, not a thing a worker was asked to analyse.
+      sources: sources.filter((s) => s.kind === 'document' && s.unread !== true),
     });
     const validation = validateJarvisPlan(plan);
     if (!validation.ok) {
       throw new Error(`The workflow plan was rejected before execution: ${validation.errors.join('; ')}`);
+    }
+    if (!boundary.writesAllowed) {
+      plan.summary =
+        `${plan.summary} The message's instruction and pasted content could not be reliably separated, ` +
+        'so no action was planned.';
     }
 
     const now = this.now();
@@ -621,6 +694,7 @@ export class JarvisEngine {
       lastActivityAt: now,
       status: 'planning',
       plan,
+      planDigest: planIntegrityDigest(plan),
       ...(runtime === 'local' ? { workerRuntime: 'local' as const } : {}),
       runtimeIntent,
       coverage,
@@ -711,10 +785,28 @@ export class JarvisEngine {
     return true;
   }
 
-  async resume(runId: string): Promise<boolean> {
+  async resume(runId: string, options: { reauthorize?: boolean } = {}): Promise<boolean> {
     await this.ensureLoaded();
     const run = this.runs.get(runId);
     if (!run || run.status !== 'paused') return false;
+    // A restored CLOUD run carries no independently established authority. A
+    // fresh, explicit operator action is required; for write-capable runs the
+    // load policy has already made that impossible (status failed).
+    if (run.requiresReauthorization) {
+      if (!options.reauthorize) {
+        run.error =
+          run.authorizationInvalidationReason ||
+          'This restored workflow needs an explicit operator re-authorisation before it can resume. Nothing was sent.';
+        this.touch(run);
+        this.emit();
+        await this.checkpoint();
+        return false;
+      }
+      delete run.requiresReauthorization;
+      delete run.authorizationInvalidationReason;
+      delete run.recoveryStatus;
+      run.restartRecovered = false;
+    }
     try {
       this.assertRuntimeIntegrity(run);
       if (run.workerRuntime === 'local') {
@@ -1326,6 +1418,9 @@ export class JarvisEngine {
     } else {
       selected = run.sources.filter((s) => s.kind !== 'document' || !step.sourceId);
     }
+    // An unread document is a NAME, not evidence. It never reaches a worker and
+    // therefore can never become a finding or inflate the supplied count.
+    selected = selected.filter((source) => source.unread !== true);
     // Local prefill is the bottleneck. The 4B gets a bounded slice, not the
     // whole source set; the worker is told when its source text was clipped.
     return selected.slice(0, run.workerRuntime === 'local' ? JARVIS_LIMITS.localMaxSources : 40);
@@ -2154,9 +2249,24 @@ export class JarvisEngine {
   private async collectSources(
     input: StartJarvisWorkflowInput,
     projectId: string | undefined,
-    runtime: JarvisWorkerRuntime
+    runtime: JarvisWorkerRuntime,
+    pastedContent = ''
   ): Promise<{ sources: JarvisSource[]; coverage: JarvisSourceCoverage }> {
     const docs: JarvisSource[] = [];
+    // Pasted content is DATA the user supplied, not a project document. It has
+    // no notebook id to resolve; it is bounded here and supplied to read-only
+    // workers only. It never authorises anything.
+    const pasted = pastedContent.trim()
+      ? [
+          {
+            id: 'pasted-content',
+            label: 'Pasted content (user-supplied, not a project document)',
+            kind: 'document' as const,
+            ...(projectId ? { projectId } : {}),
+            text: pastedContent.trim().slice(0, JARVIS_LIMITS.cloudMaxSourceChars),
+          },
+        ]
+      : [];
     const requestedAll = input.sources ?? [];
     const requested = requestedAll.slice(0, JARVIS_LIMITS.maxWorkers);
     // A document beyond the worker cap is a KNOWN omission and must be counted,
@@ -2169,6 +2279,8 @@ export class JarvisEngine {
       );
     }
     let refusedDocuments = 0;
+    let unreadDocuments = 0;
+    const unreadReasons: string[] = [];
     if (requested.length > 0 && projectId) {
       let allowed: Set<string>;
       try {
@@ -2183,26 +2295,43 @@ export class JarvisEngine {
         const id = String(source.id ?? '').trim();
         if (!id) continue;
         if (!allowed.has(id)) {
+          // Refused, but the rest of a mixed collection may still be analysed.
+          // The refusal is reported, never silently dropped and never read.
           refusedDocuments += 1;
-          throw new Error(
-            `Document ${id} is not part of this project's linked notebooks, so its content was not read. ` +
-              'Nothing was started and nothing was changed.'
-          );
+          unreadReasons.push(`Document ${id} was refused: it is not part of this project's linked notebooks.`);
+          continue;
         }
         const label = String(source.label || source.name || id);
         let text = '';
+        let reason = '';
         try {
           const content = await this.deps.invoke('knowledgebase:getDocumentContent', { docId: id });
           text = String(content?.content ?? content?.text ?? '');
+          if (!text.trim()) reason = 'the document returned no extractable text';
         } catch (e) {
+          reason = `the document could not be read (${e instanceof Error ? e.message : String(e)})`;
           appWarn('[Jarvis]', 'A source document could not be read', { id, error: String(e) });
+        }
+        const safeLabel = `Document: ${contentName(source, id)}`.replace(/^Document: Document: /, 'Document: ');
+        if (!text.trim()) {
+          unreadDocuments += 1;
+          unreadReasons.push(`Document "${label}" was not read: ${reason || 'no extractable text'}.`);
+          docs.push({
+            id,
+            label: safeLabel,
+            kind: 'document',
+            projectId,
+            unread: true,
+            unreadReason: reason || 'no extractable text',
+          });
+          continue;
         }
         docs.push({
           id,
-          label: `Document: ${contentName(source, id)}`.replace(/^Document: Document: /, 'Document: '),
+          label: safeLabel,
           kind: 'document',
           projectId,
-          text: text || `(No extractable text for "${label}". The document is named but its content is unavailable.)`,
+          text,
         });
       }
     }
@@ -2256,7 +2385,7 @@ export class JarvisEngine {
       }
     }
 
-    const all = [...docs, ...registers];
+    const all = [...pasted, ...docs, ...registers];
     const bounded = all.slice(0, JARVIS_LIMITS.maxCollectedSources);
     const potentiallyRelevant = unknownReason ? null : all.length + collectorOmitted;
     return {
@@ -2269,9 +2398,14 @@ export class JarvisEngine {
         collectorLimit: JARVIS_LIMITS.maxCollectedSources,
         perWorkerSourceLimit: runtime === 'local' ? JARVIS_LIMITS.localMaxSources : 40,
         truncationChars: runtime === 'local' ? JARVIS_LIMITS.localMaxSourceChars : JARVIS_LIMITS.cloudMaxSourceChars,
+        // Unread or refused documents are a known gap even when the total is
+        // otherwise established.
         partial: true,
         ...(unknownReason ? { unknownReason } : {}),
         ...(refusedDocuments > 0 ? { refusedDocuments } : {}),
+        ...(unreadDocuments > 0
+          ? { unreadDocuments, unreadReasons: unreadReasons.slice(0, 10) }
+          : {}),
       },
     };
   }

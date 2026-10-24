@@ -162,3 +162,15 @@ The remaining rows are the honest limits a real user will meet.
   check would be a separate capability, not a stronger wording for the current one.
 - **Coverage totals.** Register list commands return full row sets today; if an upstream command
   gains its own cap, coverage must report `unknownReason` rather than assuming completeness.
+
+---
+
+**Offline JARVIS third-gate remediation (development tree, 2026-10-24).** A
+second independent **FAIL - REMEDIATION REQUIRED** review (N1-N9) was addressed:
+exact production model path identity, instruction/content authority separation,
+stored step/plan reconciliation, fail-closed restored-run authority, evidence and
+coverage revalidation, timeout-vs-cancellation, unread-document disclosure,
+workflow phrase coverage, and bounded accounting/UI corrections. **Installed
+release remains v3.79.36; this work is not installed, native-accepted, pushed or
+production-certified.** Full record:
+[`docs/ATLAS_OFFLINE_JARVIS_THIRD_GATE_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_THIRD_GATE_REMEDIATION.md).

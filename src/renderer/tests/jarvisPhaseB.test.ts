@@ -34,6 +34,7 @@ const DOC = (id: string, text: string): JarvisSource => ({
   label: `Document: ${id}`,
   kind: 'document',
   text,
+  projectId: 'p-1',
 });
 
 function sourceIdFromPrompt(prompt: string): string {
@@ -741,7 +742,12 @@ describe('JARVIS engine', () => {
       publications: [],
     });
     await restarted.engine.ensureLoaded();
-    expect(restarted.engine.get(stored.id)!.status).toBe('awaiting_approval');
+    // N4: a genuinely unresolved approval cannot be resumed from the stored
+    // record. The run fails closed and the card is withdrawn.
+    const recovered = restarted.engine.get(stored.id)!;
+    expect(recovered.status).toBe('failed');
+    expect(recovered.recoveryStatus).toBe('reauthorization-required');
+    expect(recovered.error).toMatch(/not authorised|not re-established|restored/i);
   });
 
   it('a frozen project refuses the write and the run does not claim completion', async () => {
@@ -821,7 +827,9 @@ describe('JARVIS restart recovery', () => {
     return {
       stepId,
       summary: 'verified',
-      evidence: [{ sourceType: 'document', sourceId: 'doc-1', label: 'Doc', quote: 'wall' }],
+      evidence: [
+        { sourceType: 'document', sourceId: 'doc-1', label: 'Doc', quote: 'the wall requires reinforcement' },
+      ],
       confidence: 0.9,
       contradictions: [],
     };
@@ -832,7 +840,11 @@ describe('JARVIS restart recovery', () => {
     const plan = buildJarvisPlan({
       input: { goal, conversationId: 'c', projectId: 'p-1' },
       intent: classifyTurn(goal),
-      sources: [DOC('doc-1', 'a'), DOC('doc-2', 'b'), DOC('doc-3', 'c')],
+      sources: [
+        DOC('doc-1', 'the wall requires reinforcement'),
+        DOC('doc-2', 'b'),
+        DOC('doc-3', 'c'),
+      ],
     });
     const steps: any = {};
     for (const step of plan.steps) {
@@ -854,7 +866,11 @@ describe('JARVIS restart recovery', () => {
       lastActivityAt: 2,
       status: 'running',
       plan,
-      sources: [DOC('doc-1', 'a'), DOC('doc-2', 'b'), DOC('doc-3', 'c')],
+      sources: [
+        DOC('doc-1', 'the wall requires reinforcement'),
+        DOC('doc-2', 'b'),
+        DOC('doc-3', 'c'),
+      ],
       steps,
       findings: [finding('a1')],
       actions: [],
@@ -862,21 +878,22 @@ describe('JARVIS restart recovery', () => {
     };
   }
 
-  it('pauses in-flight runs, retries read-only steps and never retries an in-flight write', () => {
+  it('invalidates a restored write-capable run instead of resuming it', () => {
     const source = run();
     const { runs, recovered } = recoverJarvisRunsOnBoot([source]);
     expect(recovered).toEqual(['jarvis_test']);
     const recoveredRun = runs[0];
-    expect(recoveredRun.status).toBe('paused');
-    expect(recoveredRun.pauseReason).toBe('application-restart');
-    expect(recoveredRun.restartRecovered).toBe(true);
+    // N4: a stored action step is not authority after a restart.
+    expect(recoveredRun.status).toBe('failed');
+    expect(recoveredRun.recoveryStatus).toBe('reauthorization-required');
+    expect(recoveredRun.requiresReauthorization).toBe(true);
     expect(recoveredRun.steps.a1.status).toBe('completed');
     expect(recoveredRun.findings).toHaveLength(1);
-    expect(recoveredRun.steps.a2.status).toBe('pending');
-    expect(recoveredRun.steps.s1.status).toBe('pending');
+    expect(recoveredRun.steps.a2.status).toBe('failed');
+    expect(recoveredRun.steps.s1.status).toBe('failed');
     const action = Object.values(recoveredRun.steps).find((s) => s.kind === 'action')!;
     expect(action.status).toBe('failed');
-    expect(action.error).toContain('NOT retried automatically');
+    expect(action.error).toMatch(/NOT retried automatically|restored write authority/i);
   });
 
   it('serialises completed work and rejects a tampered plan on load', () => {

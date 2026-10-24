@@ -124,6 +124,12 @@ export interface JarvisSource {
   /** Bounded excerpt. Never the whole file; workers see only what is handed to them. */
   text?: string;
   projectId?: string;
+  /**
+   * A document whose content could not be read. It is NAMED for disclosure but
+   * is never supplied to a worker and never counted as evidence.
+   */
+  unread?: boolean;
+  unreadReason?: string;
 }
 
 export interface JarvisUsage {
@@ -195,6 +201,10 @@ export interface JarvisSourceCoverage {
   unknownReason?: string;
   /** Requested documents whose project membership was refused. */
   refusedDocuments?: number;
+  /** Documents named by the request whose content could NOT be read. */
+  unreadDocuments?: number;
+  /** One bounded reason per unread document, for disclosure. */
+  unreadReasons?: string[];
 }
 
 export interface JarvisEvidenceRef {
@@ -387,6 +397,18 @@ export interface JarvisRun {
   cancelReason?: string;
   /** True when a restart found this run mid-flight. */
   restartRecovered?: boolean;
+  /** Deterministic structure digest of `plan`, written at creation. */
+  planDigest?: string;
+  /** Persisted step/plan mismatches found while loading. Evidence, not repair. */
+  integrityIssues?: string[];
+  /**
+   * A fail-closed recovery result. `reauthorization-required` means the stored
+   * record cannot establish authority after a restart.
+   */
+  recoveryStatus?: 'reauthorization-required';
+  /** True when a restored run must be explicitly re-authorised before resume. */
+  requiresReauthorization?: boolean;
+  authorizationInvalidationReason?: string;
   plan: JarvisPlan;
   /** Omitted on a Phase B run = cloud (the default). */
   workerRuntime?: JarvisWorkerRuntime;
@@ -433,6 +455,16 @@ export interface StartJarvisWorkflowInput {
   userMessage?: string;
   /** A descriptive goal. It never authorises a scope the user did not ask for. */
   goal: string;
+  /**
+   * App-derived instruction half of `userMessage`. The planner reads THIS for
+   * document/task operations; absence falls back to `goal` for legacy callers.
+   */
+  instructionText?: string;
+  /**
+   * App-derived authority: false when the message was too ambiguous to separate
+   * instruction from pasted content. The planner then plans no action at all.
+   */
+  writesAuthorized?: boolean;
   conversationId: string;
   projectId?: string;
   projectName?: string;
@@ -462,6 +494,14 @@ export const JARVIS_RUN_VERSION = 1 as const;
 /** The PINNED production local model. Mirrors `jarvis_local.rs`; never a fallback. */
 export const LOCAL_EXPECTED_MODEL_ALIAS = 'qwen3.5:4b';
 export const LOCAL_EXPECTED_MODEL_FILE = 'Qwen3.5-4B-Q4_K_M.gguf';
+/**
+ * The full file path production llama.cpp build 10453 reports through
+ * `/props.model_path`, `/v1/models` and the chat response `model`. A basename is
+ * a name, not evidence of which file was loaded, so the full absolute path is
+ * required and compared after normalising separators only.
+ */
+export const LOCAL_EXPECTED_MODEL_PATH =
+  'C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf';
 /** Plan-level ceilings. The planner cannot exceed these and a stored plan is re-validated.
  *  One deliberate exception sits inside the worker: a truncation retry may raise its
  *  VISIBLE budget up to `WORKER_VISIBLE_TOKEN_CEILING` (worker.ts). */

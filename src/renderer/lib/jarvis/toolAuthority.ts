@@ -15,6 +15,7 @@
  * when it builds and resumes the run.
  */
 
+import { splitInstructionAndContent } from './instructionBoundary';
 import { describeJarvisRequest, isJarvisWorkflowRequest, resolveRequestedWorkerRuntime } from './plan';
 import type { JarvisWorkerRuntime } from './types';
 
@@ -44,6 +45,7 @@ const NOT_APPLIED = 'Nothing was started and nothing was changed.';
 export function authorizeJarvisToolStart(input: JarvisToolAuthorityInput): JarvisToolAuthority {
   const goal = String(input.goal ?? '').trim();
   const userMessage = String(input.userMessage ?? '').trim();
+  const boundary = splitInstructionAndContent(userMessage);
 
   if (!isJarvisWorkflowRequest(userMessage)) {
     return {
@@ -56,10 +58,13 @@ export function authorizeJarvisToolStart(input: JarvisToolAuthorityInput): Jarvi
   }
 
   // A model-supplied goal may describe the work; it may not add an action.
-  const userShape = describeJarvisRequest(userMessage);
+  // Only the INSTRUCTION half of the user's message is authority.
+  const userShape = describeJarvisRequest(boundary.instruction);
   const modelShape = describeJarvisRequest(goal);
-  const addedOps = modelShape.documentOps.filter((op) => !userShape.documentOps.includes(op));
-  if (addedOps.length > 0 || (modelShape.wantsTaskCreate && !userShape.wantsTaskCreate)) {
+  const userOps = boundary.writesAllowed ? userShape.documentOps : [];
+  const userTask = boundary.writesAllowed && userShape.wantsTaskCreate;
+  const addedOps = modelShape.documentOps.filter((op) => !userOps.includes(op));
+  if (addedOps.length > 0 || (modelShape.wantsTaskCreate && !userTask)) {
     return {
       ok: false,
       reason: `The workflow request added an action the user did not ask for, so it was refused. ${NOT_APPLIED}`,
@@ -77,7 +82,7 @@ export function authorizeJarvisToolStart(input: JarvisToolAuthorityInput): Jarvi
     };
   }
 
-  const selection = resolveRequestedWorkerRuntime(userMessage, input.workerRuntime, input.offline);
+  const selection = resolveRequestedWorkerRuntime(boundary.instruction, input.workerRuntime, input.offline);
   if (selection.error) {
     return { ok: false, reason: selection.error };
   }

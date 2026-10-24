@@ -18,6 +18,7 @@ import type { ReasoningRequestSignals } from '../atlasReasoning/bands';
 import { detectChangeClaims } from '../atlasRuntime/claims';
 import {
   resolveWorkerTransport,
+  JarvisTransportError,
   type JarvisTransportResponse,
   type JarvisWorkerTransport,
 } from './transport';
@@ -542,22 +543,63 @@ export interface RunWorkerInput extends WorkerPromptInput {
   beforeRequest?: (system: string, user: string, attempt: number) => void;
 }
 
+/**
+ * A worker deadline is a TIMEOUT, not an operator cancellation. Both abort the
+ * in-flight request, but they are different facts and must not share a code:
+ * one is retryable/attributable, the other is a decision by the user.
+ */
 async function withTimeout<T>(
   operation: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number,
   outer?: AbortSignal
 ): Promise<T> {
   const controller = new AbortController();
-  const onAbort = () => controller.abort();
-  outer?.addEventListener('abort', onAbort, { once: true });
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    if (outer?.aborted) controller.abort();
-    return await operation(controller.signal);
-  } finally {
-    clearTimeout(timer);
-    outer?.removeEventListener('abort', onAbort);
-  }
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      outer?.removeEventListener('abort', onOuterAbort);
+    };
+    const succeed = (value: T) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+    const fail = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+    function onOuterAbort() {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      controller.abort();
+      reject(new JarvisTransportError('cancelled', 'The local worker was cancelled.'));
+    }
+    if (outer?.aborted) {
+      onOuterAbort();
+      return;
+    }
+    outer?.addEventListener('abort', onOuterAbort, { once: true });
+    timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      // Stop waiting AND stop the client request.
+      controller.abort();
+      reject(
+        new JarvisTransportError(
+          'local_timeout',
+          `The local worker did not answer within ${timeoutMs} ms. The request was abandoned; nothing from it was used.`
+        )
+      );
+    }, timeoutMs);
+    operation(controller.signal).then(succeed, fail);
+  });
 }
 
 function emptyUsage(): JarvisUsage {
@@ -821,7 +863,12 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
           error: 'cancelled',
         };
       }
-      lastError = error instanceof Error ? error.message : String(error);
+      lastError =
+        code === 'local_timeout'
+          ? `local_timeout: ${error instanceof Error ? error.message : String(error)}`
+          : error instanceof Error
+            ? error.message
+            : String(error);
     }
   }
 

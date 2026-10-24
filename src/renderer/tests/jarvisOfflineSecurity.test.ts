@@ -61,7 +61,7 @@ function identity(overrides: Partial<JarvisLocalIdentity> = {}): JarvisLocalIden
     expectedModelFile: 'Qwen3.5-4B-Q4_K_M.gguf',
     expectedBuild: '10453',
     reportedModels: ['qwen3.5:4b'],
-    modelPath: 'C:\\models\\Qwen3.5-4B-Q4_K_M.gguf',
+    modelPath: 'C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf',
     buildInfo: 'b10453-3cb7ffb1a',
     modelIdentityVerified: true,
     buildVerified: true,
@@ -596,17 +596,20 @@ describe('offline JARVIS — project-scoped sources and coverage', () => {
       local,
       invoke: invokeFor([], 'some-other-document'),
     });
-    await expect(
-      engine.start({
-        userMessage: 'JARVIS offline: analyse the document.',
-        goal: 'JARVIS offline: analyse the document.',
-        conversationId: 'security',
-        projectId: 'project-1',
-        workerRuntime: 'local',
-        sources: [{ id: DOC_ID }],
-      })
-    ).rejects.toThrow(/not part of this project/i);
-    expect(local.calls).toHaveLength(0);
+    const started = await engine.start({
+      userMessage: 'JARVIS offline: analyse the document.',
+      goal: 'JARVIS offline: analyse the document.',
+      conversationId: 'security',
+      projectId: 'project-1',
+      workerRuntime: 'local',
+      sources: [{ id: DOC_ID }],
+    });
+    await waitFor(() => ['completed', 'failed'].includes(engine.get(started.runId)!.status));
+    const run = engine.get(started.runId)!;
+    // The foreign document is refused: not read, not supplied, and disclosed.
+    expect(run.coverage?.refusedDocuments).toBe(1);
+    expect(run.sources.some((s) => s.id === DOC_ID && !s.unread)).toBe(false);
+    for (const call of local.calls) expect(call.user).not.toContain(DOC_ID);
     expect(cloud.calls).toBe(0);
   });
 

@@ -178,6 +178,7 @@ import { lifecycleOf } from './projectLifecycle';
 // Phase B — the ONE supervised-workflow entry point. Explicit operator markers
 // only; ordinary chat never becomes a workflow.
 import { isExplicitOfflineRequest, isJarvisWorkflowRequest, startJarvisFromChat } from './jarvis';
+import { splitInstructionAndContent } from './jarvis/instructionBoundary';
 import { MODELS, calcTtfFromPolicy, getModePolicy, type ModePolicy } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -1415,6 +1416,9 @@ export class AgentController {
     // workflow works with proactive monitoring OFF.
     if (isJarvisWorkflowRequest(cleanMessage)) {
       const jarvisConversationId = String(conversationId ?? MAIN_CHAT_CONVERSATION_ID);
+      // Offline authority comes from the INSTRUCTION half only, never from an
+      // "offline" word inside a pasted document.
+      const jarvisInstruction = splitInstructionAndContent(cleanMessage).instruction;
       try {
         const started = await startJarvisFromChat({
           // The user's own message is the authoritative scope on both paths.
@@ -1425,7 +1429,7 @@ export class AgentController {
           projectNameHint: undefined,
           // Offline is selected from the USER's own words, never inferred from
           // a provider setting or a stored credential.
-          ...(isExplicitOfflineRequest(cleanMessage) ? { workerRuntime: 'local' as const } : {}),
+          ...(isExplicitOfflineRequest(jarvisInstruction) ? { workerRuntime: 'local' as const } : {}),
           sources: Array.isArray(sourceDocuments) ? sourceDocuments : [],
           surfaceArtifactId,
           surfaceArtifactTitle,

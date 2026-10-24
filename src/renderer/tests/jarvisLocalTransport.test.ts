@@ -11,6 +11,7 @@ import { JarvisEngine } from '../lib/jarvis/engine';
 import {
   buildJarvisPlan,
   digestUserMessage,
+  instantiateSteps,
   isExplicitOfflineRequest,
   resolveRequestedWorkerRuntime,
   validateJarvisPlan,
@@ -53,7 +54,7 @@ function identity(overrides: Partial<JarvisLocalIdentity> = {}): JarvisLocalIden
     expectedModelFile: 'Qwen3.5-4B-Q4_K_M.gguf',
     expectedBuild: '10453',
     reportedModels: ['qwen3.5:4b'],
-    modelPath: 'C:\\models\\Qwen3.5-4B-Q4_K_M.gguf',
+    modelPath: 'C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf',
     buildInfo: 'b10453-3cb7ffb1a',
     modelIdentityVerified: true,
     buildVerified: true,
@@ -312,7 +313,7 @@ describe('offline JARVIS transport foundation', () => {
     });
     expect(run.synthesis?.provider).toBe('local');
     expect(run.synthesis?.answer).toContain('The wall requires reinforcement.');
-    expect(run.synthesis?.answer).toMatch(/Nothing was executed|Engin aðgerð var framkvæmd/);
+    expect(run.synthesis?.answer).toMatch(/No action was executed|Engin aðgerð var framkvæmd/);
     expect(executed).toHaveLength(0);
 
     // The prompt the local model received was clipped and carried NO tools.
@@ -528,6 +529,18 @@ describe('offline JARVIS transport foundation', () => {
       sources: [SOURCE],
     });
     expect(validateJarvisPlan(plan).ok).toBe(true);
+    const steps = instantiateSteps(plan);
+    steps.a1 = {
+      ...steps.a1,
+      status: 'running',
+      attempts: 1,
+      runtime: 'local',
+      stages: {
+        transport: { ok: true, attempts: 1, latencyMs: 5, runtime: 'local' },
+        parse: { ok: true, attempts: 1 },
+        evidence: { ok: true, acceptedFindings: 1, rejectedReferences: 0, rejectedCompletionClaims: 0 },
+      },
+    };
     const run: JarvisRun = {
       id: 'jarvis_restart',
       version: 1,
@@ -546,30 +559,7 @@ describe('offline JARVIS transport foundation', () => {
       },
       plan,
       sources: [SOURCE],
-      steps: {
-        a1: {
-          ...{
-            id: 'a1',
-            kind: 'analysis' as const,
-            title: 'Analyse',
-            instruction: 'Analyse',
-            dependsOn: [],
-            permittedTools: [],
-            maxAttempts: 1,
-            timeoutMs: 180000,
-            maxTokens: 2400,
-            evidenceRequirement: 'evidence',
-          },
-          status: 'running',
-          attempts: 1,
-          runtime: 'local',
-          stages: {
-            transport: { ok: true, attempts: 1, latencyMs: 5, runtime: 'local' },
-            parse: { ok: true, attempts: 1 },
-            evidence: { ok: true, acceptedFindings: 1, rejectedReferences: 0, rejectedCompletionClaims: 0 },
-          },
-        },
-      },
+      steps,
       findings: [],
       actions: [],
       usage: { requests: 1, inputTokens: 120, outputTokens: 60, estimatedCostUsd: 0 },

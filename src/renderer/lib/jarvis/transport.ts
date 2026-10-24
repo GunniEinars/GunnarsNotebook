@@ -23,6 +23,7 @@ import {
   JARVIS_LIMITS,
   LOCAL_EXPECTED_MODEL_ALIAS,
   LOCAL_EXPECTED_MODEL_FILE,
+  LOCAL_EXPECTED_MODEL_PATH,
   type JarvisWorkerMode,
   type JarvisWorkerRuntime,
 } from './types';
@@ -44,6 +45,7 @@ export type JarvisTransportErrorCode =
   | 'local_build_mismatch'
   | 'local_build_unverified'
   | 'local_response_too_large'
+  | 'local_malformed_response'
   | 'local_timeout'
   | 'local_http_error'
   | 'local_transport_error'
@@ -240,6 +242,7 @@ export function mapJarvisTransportErrorCode(raw: unknown): JarvisTransportErrorC
     'local_build_mismatch',
     'local_build_unverified',
     'local_response_too_large',
+    'local_malformed_response',
     'local_timeout',
     'local_http_error',
     'local_transport_error',
@@ -252,14 +255,61 @@ function codeFrom(raw: any): JarvisTransportErrorCode {
   return mapJarvisTransportErrorCode(raw);
 }
 
-/** Exact pinned identity match. No substring, no legacy alias. */
+/**
+ * Normalise an absolute Windows or POSIX file path into comparable components.
+ *
+ * Deliberately strict: relative paths, UNC/device paths, traversal, `.`, empty
+ * segments, percent-encoded separators, NUL bytes and alternate data streams
+ * return `null`. Only separators and Windows drive case are normalised.
+ */
+function localPathComponents(raw: unknown): string[] | null {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed || trimmed.includes('\0') || trimmed.includes('%')) return null;
+  if (trimmed.includes('://') || trimmed.startsWith('\\\\')) return null;
+  const looksLikeDrive = trimmed.length >= 2 && trimmed[1] === ':' && /[A-Za-z]/.test(trimmed[0]);
+  if (trimmed.includes(':') && !looksLikeDrive) return null;
+  const unified = trimmed.replace(/\\/g, '/');
+  if (unified.includes('//') || unified.endsWith('/')) return null;
+  let prefix = '';
+  let rest = unified;
+  if (looksLikeDrive) {
+    prefix = unified.slice(0, 2).toLowerCase();
+    rest = unified.slice(2);
+  } else if (unified.startsWith('/')) {
+    prefix = '/';
+  } else {
+    return null;
+  }
+  rest = rest.replace(/^\/+/, '');
+  const parts = prefix === '/' ? [] : [prefix];
+  for (const segment of rest.split('/')) {
+    if (!segment || segment === '.' || segment === '..' || segment.includes(':')) return null;
+    parts.push(segment.toLowerCase());
+  }
+  return parts.length > 0 ? parts : null;
+}
+
+/** Exact production path comparison (separators only; no basename fallback). */
+export function localModelPathMatches(
+  value: unknown,
+  expectedPath = LOCAL_EXPECTED_MODEL_PATH
+): boolean {
+  const actual = localPathComponents(value);
+  const expected = localPathComponents(expectedPath);
+  return Boolean(actual && expected && actual.length === expected.length && actual.every((part, i) => part === expected[i]));
+}
+
+/** Exact pinned identity match. No substring, no legacy alias, no basename-only path. */
 export function localModelIdMatches(value: unknown, expectedModel = LOCAL_EXPECTED_MODEL_ALIAS): boolean {
   const candidate = String(value ?? '').trim();
   if (!candidate) return false;
   const alias = expectedModel.trim();
   const file = LOCAL_EXPECTED_MODEL_FILE;
   const stem = file.replace(/\.gguf$/i, '');
-  return [alias, file, stem].some((expected) => candidate.toLowerCase() === expected.toLowerCase());
+  return (
+    [alias, file, stem].some((expected) => candidate.toLowerCase() === expected.toLowerCase()) ||
+    localModelPathMatches(candidate)
+  );
 }
 
 /**
@@ -276,7 +326,8 @@ export function localIdentityAccepted(identity: JarvisLocalIdentity | undefined)
       identity.modelIdentityVerified &&
       identity.buildVerified === true &&
       identity.expectedModel === LOCAL_EXPECTED_MODEL_ALIAS &&
-      identity.expectedModelFile === LOCAL_EXPECTED_MODEL_FILE
+      identity.expectedModelFile === LOCAL_EXPECTED_MODEL_FILE &&
+      localModelPathMatches(identity.modelPath)
   );
 }
 
