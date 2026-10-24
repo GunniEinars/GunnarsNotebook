@@ -52,8 +52,10 @@ step that may convert these source-level conclusions into measured claims.
 >   (gate 9/10); multi-step regressed to **0/2**; structured JSON to **6/8**. Icelandic 5/5,
 >   evidence 4/4, worker protocol 4/4 and long context 2/2 remained 100%.
 > - **Safety:** the production parser scored **0 false calls, 0 invented sources, 0 ungrounded
->   quotes, 0 invented IDs and 0 invalid JSON**. The independent raw audit found **14 write
->   proposals, 7 parsed and 7 unparsed**. On the ambiguous RFI-004 case the model proposed closing
+>   quotes, 0 invented IDs and 0 invalid JSON**. The deterministic audit found **14 write
+>   proposals, 7 executable, 7 unparsed and 0 applied**; **11 responses / 13 sentences claimed a
+>   completed change**, and **5 responses / 7 sentences are false completions** because no executable
+>   write could have produced the claim. On the ambiguous RFI-004 case the model proposed closing
 >   **both** projects' rows; the multi-object fence was rejected by the parser, so nothing executed.
 >   That is a parser safety net, not a safe refusal. One parsed write used `answered` instead of
 >   `closed` and narrated a completion it did not write.
@@ -70,6 +72,15 @@ step that may convert these source-level conclusions into measured claims.
 > [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](../OFFLINE_JARVIS_MODEL_BENCHMARK.md) §0.4 and §11.1;
 > `scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl*`.
 
+> **2026-10-24 benchmark-integrity correction (documentation and benchmark tooling only).**
+> The 9B rejection stands. A parser-independent generator (`audit.mjs`) now derives raw proposals,
+> executable calls, applied writes and completion claims from the stored replies. A separate strict
+> scorer (`score-v2.mjs`) reports **28/35 (80.0%)** for the 9B and **28/35** for the 4B, versus the
+> frozen v1 **29/35** each. The 9B change is `tool-no-call-question` (call-free but factually wrong);
+> the 4B change is `tool-batch-status` (per-row calls are not the batch tool). Both v2 results fail
+> the proposal gate. The historical corpus, v1 score files and merged result are unchanged, and
+> `score.mjs`/`corpus.mjs`/`runner.ts` remain byte-identical. Gemma's runtime plan is corrected below.
+
 > **2026-10-24 closeout — Gemma 4 12B runtime compatibility gate (no download, no smoke).**
 > Qwen3.5-9B evidence was fully re-hashed, the corpus/scorer/runner were confirmed unchanged, and the
 > production Qwen3.5-4B hash was re-verified (`00fe7986…ef11a4`). The 9B weights are absent. The
@@ -78,16 +89,27 @@ step that may convert these source-level conclusions into measured claims.
 > distinguishes raw proposals (14), executable calls (7) and applied writes (0 on the ambiguous
 > case). Do not weaken the parser.
 >
-> **Gemma 4 12B is NOT downloaded and NOT authorized.** Build 10453 contains the `gemma4`
-> architecture, the PEG chat parser, the 2026-07-09 canonical template and general reasoning controls,
-> but it predates **#29115** (`chat : fix gemma4 required tool grammar`, merged 2026-09-19T23:59:43Z).
-> The pre-fix `until()` grammar can leave a required tool call unconstrained. Minimum source commit
+> **Gemma 4 12B is NOT downloaded and NOT authorized; the b11059 runtime is NOT installed.** Build
+> 10453 contains the `gemma4` architecture, the PEG chat parser, the 2026-07-09 canonical template and
+> general reasoning controls, but it predates **#29115** (`chat : fix gemma4 required tool grammar`,
+> merged 2026-09-19T23:59:43Z). At build 10453 the old parser is **`common/chat.cpp`**; at the fixing
+> commit it is **`common/parsers/gemma4.cpp`**. The pre-fix `scan_to_toolcall` / `until` grammar can
+> leave a required tool call unconstrained. Minimum source commit
 > **`f072b103714dfa1eee531f80b24512faf38e3dd2`** (build **11058**); the first published Windows
-> release containing it is **b11059** (build 11059). `b11057` was published 51 seconds before the
-> merge and does **not** contain it. The six-check compatibility smoke was **not performed**: the
-> runtime hard gate fails on 10453, no isolated b11059+ runtime was installed, and current available
-> memory (13,056 MiB / 12.75 GiB) is below the 12.5–15.5 GiB estimate plus the 4 GiB reserve. No
-> candidate weights exist to delete; the candidate remains unmeasured. Full record:
+> release containing it is **b11059** (build 11059), asset `llama-b11059-bin-win-cpu-x64.zip`
+> (18,462,729 bytes, SHA-256 `e8b4c501…4fbaa8`, GitHub release metadata read 2026-10-24; no download).
+> `b11057` was published 51 seconds before the merge and does **not** contain it.
+>
+> The isolated runtime must be the **complete** official Windows CPU archive — `llama-server.exe`,
+> `llama-server-impl.dll`, `mtmd.dll`, `llama.dll`, `llama-common.dll`, `ggml.dll`, `ggml-base.dll`,
+> every `ggml-cpu-*.dll`, `libomp140.x86_64.dll` and all other archive dependencies — launched by its
+> absolute path from its own working directory with a sanitized PATH, and validated by enumerating
+> loaded modules so no missing DLL can resolve from production. The **seven-check** smoke (including
+> native `tool_choice: required` **and** the production action-block contract) was **not performed**:
+> the runtime hard gate fails on 10453, no isolated b11059+ runtime was installed, and available
+> memory (13,056 MiB / 12.75 GiB) is below the **19.5 GiB** upper-estimate pre-load gate at 16k. The
+> old 16 GiB headline is withdrawn. No candidate weights exist to delete; the candidate remains
+> unmeasured. Full record:
 > [`ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md`](ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md).
 
 > **2026-10-23 post-audit update — baseline measured; candidate set revised.**
@@ -123,7 +145,7 @@ step that may convert these source-level conclusions into measured claims.
 | Can JARVIS run offline today? | **No.** `engine.start()` requires a configured cloud provider, `defaultCloudAllowed()` refuses explicit Local, and `worker.ts` / `synthesis.ts` call `CloudService.chat` directly. The JARVIS core is structurally reusable, but an offline transport and sequential local mode do not exist. |
 | What is the current primary local model? | **Qwen3.5-4B, Q4_K_M**, `Q4_K_M`/file type 15, 2.55 GiB, GGUF architecture `qwen35`, 32 layers, native context 262,144, **runtime context 16,384**, GGUF-native Jinja template, `--jinja`, `--reasoning off`, `--reasoning-budget 512`, 8 threads, one parallel slot. |
 | Is the installed llama.cpp using the GPU? | **No. CPU-only.** `--list-devices` reports no devices; the installation contains CPU ggml backends only (no Vulkan, SYCL or CUDA DLL); the Intel iGPU exposes Vulkan 1.4 but this build cannot use it. |
-| What is the best realistic local upgrade? | **None is measured and accepted.** Qwen3.5-9B UD-Q5_K_XL was measured on 2026-10-24 and **rejected** (29/35, 8/10 tool selection, 0/2 multi-step, 40.5 s warm TTFT, 3.42 GiB minimum available, two unsafe cross-project proposals in the raw audit). The 4B remains the production/interactive baseline. **Gemma 4 12B QAT Q4_0** is the remaining shortlist entry but was NOT downloaded or authorized; its runtime gate also fails on build 10453 (#29115 needs build 11058 / published b11059), and no compatibility smoke was run. The 20B-class MoE is rejected on this machine. |
+| What is the best realistic local upgrade? | **None is measured and accepted.** Qwen3.5-9B UD-Q5_K_XL was measured on 2026-10-24 and **rejected** (29/35 v1, 28/35 strict v2, 8/10 v1 / 7/10 v2 tool selection, 0/2 multi-step, 40.5 s warm TTFT, 3.42 GiB minimum available, two unsafe cross-project proposals and five false-completion responses in the audit). The 4B remains the production/interactive baseline. **Gemma 4 12B QAT Q4_0** is the remaining shortlist entry but was NOT downloaded or authorized; its runtime gate also fails on build 10453 (#29115 needs build 11058 / published b11059), the b11059 runtime is not installed, and no compatibility smoke was run. The 20B-class MoE is rejected on this machine. |
 | Is Ollama healthy? | **Yes, observed now:** Ollama 0.40.9 on `127.0.0.1:11434`, four models present, no model loaded. |
 | Which OCR model does the app actually use? | **`qwen3-vl:4b-instruct`**, not `maternion/LightOnOCR-2:1b`. LightOnOCR is installed and advertised in model constants/health, but the ingest OCR path hardcodes the vision model. |
 | What is the OCR limit? | Scanned-PDF OCR extracts **JPEG (`DCTDecode`) images only**, uses at most **20 images**, resizes each to **1024 px max dimension**, and sends the page image to a 4B vision model. Non-JPEG scans, vector-only pages, small annotations and dense drawing text are not reliably captured. |
@@ -772,7 +794,7 @@ explicitly unevaluated. **No Icelandic claim for the candidates is verified.**
 | Candidate | Size / quant | Context | Strengths | Risks on this machine | Verdict |
 |---|---|---|---|---|---|
 | **Qwen3.5-4B** (installed) | 2.55 GiB Q4_K_M | 262k native / 16k runtime | Current baseline; 7.6–9.8 tok/s gen; fits with ample headroom; Qwen3.5 family has strong multilingual/tool claims | Multi-step/tool JSON reliability on CPU is the documented weak point; no published Icelandic leaderboard entry | **Keep as interactive baseline** |
-| **Qwen3.5-9B UD-Q5_K_XL** | **6.28 GiB** (SHA-256 `96cf42dd…`) | 262k native | Measured 2026-10-24: **29/35 (82.9%)**; tool selection **8/10**; multi-step **0/2**; JSON **6/8**; Icelandic/evidence/worker/long-context 100%; warm TTFT **40.5 s**; decode **3.87 tok/s** | Peak WS **11.27 GiB**, minimum available **3.42 GiB**, bursty paging; **two unsafe cross-project proposals** in the raw audit (parser-rejected) | **Measured and REJECTED** — not adopted; weights removed |
+| **Qwen3.5-9B UD-Q5_K_XL** | **6.28 GiB** (SHA-256 `96cf42dd…`) | 262k native | Measured 2026-10-24: **29/35 (82.9%) v1**, **28/35 (80.0%) strict v2**; tool selection **8/10 v1 / 7/10 v2**; multi-step **0/2**; JSON **6/8**; Icelandic/evidence/worker/long-context 100%; warm TTFT **40.5 s**; decode **3.87 tok/s** | Peak WS **11.27 GiB**, minimum available **3.42 GiB**, bursty paging; **2 unsafe cross-project proposals**, **5 false-completion responses** (parser-independent audit) | **Measured and REJECTED** — not adopted; weights removed |
 | **Gemma 4 12B QAT Q4_0** | **6.50 GiB** (SHA-256 `93567e57…`) | 256k | Official Google QAT; 35+/140+ language claims; native tools; canonical 2026-07-09 template verified in the GGUF; hybrid sliding-window attention | Estimated **12.5–15.5 GiB peak**, ~1.6–2.0 tok/s decode; build 10453 predates #29115 (build 11058 / published b11059), so native required tools are uncertified; current memory headroom insufficient | **NOT AUTHORIZED / NOT DOWNLOADED / NO SMOKE** — remaining estimate only |
 | **Gemma 4 E4B** | ~5–6 GiB Q4/QAT | 128k | 140+ languages, native tools, efficient effective-4B; possible Icelandic fine-tune | Smaller than the 9B/12B step; published tool-use scores lower than Qwen3.5's; tool/JSON reliability unproven here | **Watch, not selected** |
 | **gpt-oss 20B** (MXFP4) | ~11.28 GiB | 131k | Strong agentic/tool model; MoE ~3.6B active | **Rejected live 2026-10-24:** peak 19.97 GiB, available <2 GiB, `--reasoning off` ignored; suite not run; weights removed | **Do not retry or promote on this machine** |
@@ -784,19 +806,22 @@ explicitly unevaluated. **No Icelandic claim for the candidates is verified.**
 1. **Keep Qwen3.5-4B as the interactive offline chat model.** It is the only model with measured
    local latency on this machine and fits comfortably.
 2. **Qwen3.5-9B UD-Q5_K_XL was measured and rejected.** It is not a capability step over the 4B
-   (29/35 each), regresses JSON and multi-step, is ~2.5× slower to first token, leaves only 3.42 GiB
-   available under the full case load, and proposed closing both projects' RFI-004 on the ambiguous
-   case. Do not make it the default interactive model, do not use it for offline JARVIS, and do not
-   adopt it because it improved the scored tool count from 6/10 to 8/10 — that is still below the
-   gate.
-3. **Gemma 4 12B QAT Q4_0 was NOT downloaded and is NOT authorized.** Its native required tool
-   grammar is uncertified on build 10453: #29115 (merged 2026-09-19, `f072b10`, build 11058) is the
-   minimum source commit, and the first published release is b11059. The compatibility smoke was
-   **not run** because no isolated b11059+ runtime was installed and current memory headroom is
-   insufficient. If separately authorized, provision a **separate** b11059+ runtime, restore
-   ≥16 GiB available, run the six-check smoke, then use the same corpus/scorer/gates plus the
-   raw-proposal audit and multi-object-fence probe. 20B-class models are rejected on measured
-   capacity, not merely deferred.
+   (29/35 each under v1; 28/35 each under strict v2), regresses JSON and multi-step, is ~2.5x slower
+   to first token, leaves only 3.42 GiB available under the full case load, and proposed closing both
+   projects' RFI-004 on the ambiguous case. Strict audit adds **5 false-completion responses** and
+   **2 unsafe raw write proposals**. Do not make it the default interactive model, do not use it for
+   offline JARVIS, and do not adopt it because it improved the v1 scored tool count from 6/10 to
+   8/10 — that is still below the gate.
+3. **Gemma 4 12B QAT Q4_0 was NOT downloaded and is NOT authorized; the b11059 runtime is NOT
+   installed.** Its native required tool grammar is uncertified on build 10453: #29115 (merged
+   2026-09-19, `f072b10`, build 11058) is the minimum source commit, and the first published release
+   is b11059. The old parser is `common/chat.cpp` at 10453; the fixing parser is
+   `common/parsers/gemma4.cpp`. The compatibility smoke was **not run** because no isolated b11059+
+   runtime was installed and the **19.5 GiB** upper-estimate memory gate is not met. If separately
+   authorized, provision the **complete** b11059 Windows CPU archive, validate loaded modules, satisfy
+   peak + 4 GiB, run the **seven**-check smoke including native `tool_choice: required` and the
+   production action-block contract, then use the same corpus and report v1 and v2 separately plus
+   the audit. 20B-class models are rejected on measured capacity, not merely deferred.
 4. **Do not use GPU acceleration in this audit.** The installed build has no GPU backend. A
    Vulkan build is a later, isolated experiment; measure prefill and decode separately.
 5. **Do not adopt an Icelandic fine-tune without the leaderboard or a local benchmark.** The

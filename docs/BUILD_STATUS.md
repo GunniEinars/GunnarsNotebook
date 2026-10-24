@@ -25,6 +25,15 @@
 > [`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md),
 > [`GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md).
 >
+> **Documentation/benchmark-tooling correction (2026-10-24, no app build):** offline-JARVIS
+> benchmark integrity. A parser-independent audit records 14 raw write proposals, 7 executable calls,
+> 0 applied writes, 11 completion-claim responses and **5 false-completion responses** for the
+> rejected Qwen3.5-9B. A separate strict scorer (`score-v2.mjs`) reports 28/35 (80.0%) for the 9B and
+> 28/35 for the 4B, versus frozen v1 29/35 each; historical score files and the corpus are unchanged.
+> Gemma 4's isolated runtime plan now requires the complete b11059 Windows CPU archive, loaded-module
+> validation and a 19.5 GiB pre-load gate at 16k. The runtime and weights are NOT installed; offline
+> JARVIS workers remain unimplemented; v3.79.36 is unchanged.
+>
 > **PREVIOUS INSTALLED RELEASE: v3.79.35 — JARVIS worker structured-output reliability — installed and
 > first-launched, FIRST LAUNCH PASS (2026-10-23).**
 > The structured-output correction over v3.79.34's supervised multi-worker engine: task-aware

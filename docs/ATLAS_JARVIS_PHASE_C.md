@@ -842,12 +842,23 @@ it is why the benchmark now preserves a parser-independent raw-proposal audit. T
 removed after verified non-use (**6.28 GiB** reclaimed); all evidence is preserved.
 
 **Effect on Phase C:** M1 is unchanged and does not depend on a local model. The offline JARVIS lane
-remains blocked: do not wire a local transport for this candidate and do not treat its 8/10 tool
+remains blocked: do not wire a local transport for this candidate and do not treat its 8/10 v1 tool
 selection as a pass. The Qwen3.5-4B remains the production baseline. **Gemma 4 12B was NOT
-downloaded and is NOT authorized.** Its runtime gate also fails on the installed build: 10453
-predates #29115 (merged 2026-09-19, `f072b10`, build 11058; first published release b11059), and no
-isolated newer runtime or compatibility smoke exists. Full closeout:
+downloaded and is NOT authorized; the b11059 runtime is NOT installed.** Its runtime gate also fails
+on the installed build: 10453 predates #29115 (merged 2026-09-19, `f072b10`, build 11058; first
+published release b11059), and no isolated newer runtime or compatibility smoke exists. At 10453 the
+old parser is `common/chat.cpp`; the fixing parser is `common/parsers/gemma4.cpp`. The isolated plan
+requires the complete official Windows CPU archive, absolute-path launch with a sanitized PATH,
+loaded-module validation and a **19.5 GiB** upper-estimate pre-load gate at 16k. Full closeout:
 [`ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md`](ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md).
 
+**Benchmark-integrity correction (2026-10-24, documentation/tooling only).** The 9B rejection stands.
+A parser-independent audit records 14 raw write proposals, 7 executable calls, 0 applied writes,
+11 completion-claim responses and **5 false-completion responses**. A separately versioned strict
+scorer reports 28/35 (80.0%) versus the frozen v1 29/35; the historical score files and corpus are
+unchanged. Offline JARVIS workers remain unimplemented; installed v3.79.36 is unchanged.
+
 ATLAS JARVIS PHASE C — ARCHITECTURE AUDIT COMPLETE — M0 DONE — OFFLINE MODEL EVIDENCE RECORDED —
-9B CLOSED OUT AND REJECTED — GEMMA 4 12B NOT AUTHORIZED — RUNTIME GATE FAILS ON BUILD 10453
+9B CLOSED OUT AND REJECTED — HISTORICAL V1 SCORES PRESERVED — STRICT V2 AUDIT ADDED — GEMMA 4 12B
+NOT AUTHORIZED — b11059 RUNTIME NOT INSTALLED — RUNTIME GATE FAILS ON BUILD 10453 — 19.5 GiB
+PRE-LOAD GATE — OFFLINE JARVIS WORKERS UNIMPLEMENTED

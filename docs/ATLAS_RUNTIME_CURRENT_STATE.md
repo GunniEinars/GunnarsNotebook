@@ -1288,16 +1288,19 @@ gpt-oss on this machine.
 
 **Qwen3.5-9B measured and rejected (2026-10-24).** The pinned `unsloth/Qwen3.5-9B-GGUF` artifact
 (`Qwen3.5-9B-UD-Q5_K_XL.gguf`, 6,743,680,224 bytes, SHA-256 `96cf42dd…9f673`, `qwen35`) was
-downloaded, hash-verified, loaded at ctx 4,096 and 16,384, and run through the full 35-case corpus
-plus probes. It scored **29/35 (82.9%)**, equal to the 4B: tool selection improved to **8/10** but
-multi-step fell to **0/2** and JSON to **6/8**. Warm TTFT was **40.5 s** at 429 tokens; the
-production local prompt took **298.6 s**; decode was **3.87 tok/s**. Peak working set was
-**11.27 GiB** but minimum available fell to **3.42 GiB**, below the 4 GiB gate, with bursty paging.
-The parser counted zero false calls, but the raw audit found **14 write proposals (7 unparsed)** and,
+downloaded, hash-verified (the hash was computed after the measurements, not at download time),
+loaded at ctx 4,096 and 16,384, and run through the full 35-case corpus plus probes. It scored
+**29/35 (82.9%) under frozen v1**, equal to the 4B: tool selection improved to **8/10** but multi-step
+fell to **0/2** and JSON to **6/8**. Warm TTFT was **40.5 s** at 429 tokens; the production local
+prompt took **298.6 s**; decode was **3.87 tok/s**. Peak working set was **11.27 GiB** but minimum
+available fell to **3.42 GiB**, below the 4 GiB gate, with bursty paging. The parser counted zero
+false calls, but the deterministic audit found **14 raw write proposals (7 executable, 7 unparsed,
+0 applied)**, **11 completion-claim responses / 13 sentences**, **5 false-completion responses** and,
 on the ambiguous RFI-004 case, proposals to close **both** projects' rows; the parser rejected the
-multi-object fence so nothing executed. **Rejected on the fixed adoption gates; weights removed
-after verification (6.28 GiB reclaimed); all evidence preserved.** Do not adopt, install or promote
-it. Full record: [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](../OFFLINE_JARVIS_MODEL_BENCHMARK.md) §0.4.
+multi-object fence so nothing executed. Strict v2 is **28/35 (80.0%)**, tool selection **7/10**,
+proposal gate **FAIL**. **Rejected under both; weights removed after verification (6.28 GiB
+reclaimed); all evidence preserved.** Do not adopt, install or promote it. Full record:
+[`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](../OFFLINE_JARVIS_MODEL_BENCHMARK.md) §0.4.
 
 **Ollama / OCR / vision, observed.** Ollama 0.40.9 is healthy; `qwen3-vl:4b-instruct` (Q4_K_M, 4.4B,
 vision+tools), `maternion/LightOnOCR-2:1b` (Q8_0, 596M), `qwen3:4b-instruct-2507` and
@@ -1315,18 +1318,24 @@ baseline. Two candidates have been tested and rejected: gpt-oss-20b MXFP4 on hos
 reasoning control, and Qwen3.5-9B UD-Q5_K_XL on capability, latency, memory and proposal safety.
 Neither is installed. The only remaining shortlist entry is **Gemma 4 12B QAT Q4_0** (6.50 GiB,
 official Google QAT, verified canonical tool template; estimated 12.5–15.5 GiB peak, ~1.6–2.0 tok/s).
-It is **NOT downloaded and NOT authorized**, and its runtime gate fails on the installed build:
-10453 predates #29115 (merged 2026-09-19, `f072b10`, build **11058**; first published release
-**b11059**), so native required tool calls are uncertified. The six-check compatibility smoke was
-**not performed** because no isolated b11059+ runtime was installed and current memory headroom is
-insufficient. No modern 6–10 GiB MoE cleared the band with Icelandic coverage. The installed iGPU
+It is **NOT downloaded and NOT authorized; the b11059 runtime is NOT installed**, and its runtime gate
+fails on the installed build: 10453 predates #29115 (merged 2026-09-19, `f072b10`, build **11058**;
+first published release **b11059**), so native required tool calls are uncertified. At 10453 the old
+parser is `common/chat.cpp`; the fixing parser is `common/parsers/gemma4.cpp`. The seven-check
+compatibility smoke was **not performed** because no isolated b11059+ runtime was installed and the
+**19.5 GiB** upper-estimate pre-load gate at 16k is not met. A future isolated runtime must use the
+complete official Windows CPU archive (including `llama-server-impl.dll`, `mtmd.dll`, `llama.dll`,
+`llama-common.dll`, `ggml.dll`, `ggml-base.dll`, every `ggml-cpu-*.dll` and `libomp140.x86_64.dll`),
+launch by absolute path from its own working directory with a sanitized PATH, and validate loaded
+modules. No modern 6–10 GiB MoE cleared the band with Icelandic coverage. The installed iGPU
 supports Vulkan 1.4, but the current llama.cpp build has no Vulkan backend; a separate Vulkan build
 is a later experiment, not a configuration change.
 
 **Not verified.** The audit executed no local chat turn, OCR run or Vulkan build. Later benchmark
 work measured the 4B baseline and the 9B candidate on an isolated server; the 9B was rejected and
-removed. Gemma 4 12B (including its runtime compatibility), the full 16k prompt, an offline JARVIS
-transport and a real synthesis call remain unmeasured. The fixed corpus/scorer evidence in the
-companion benchmark is the required evidence for candidate quality and safety; do not adopt a model
-without it. Full closeout:
+removed. Gemma 4 12B (including its runtime compatibility), the b11059 runtime, the full 16k prompt,
+an offline JARVIS transport and a real synthesis call remain unmeasured. The deterministic
+proposal/completion audit and the separately versioned strict scorer are additional evidence, not a
+replacement for the frozen v1 score; report both. Do not adopt a model without the fixed corpus, the
+audit and both scorers. Full closeout:
 [`ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md`](ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md).
