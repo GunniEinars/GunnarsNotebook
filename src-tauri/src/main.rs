@@ -1036,6 +1036,7 @@ fn main() {
             // identity, never call cloud/Ollama, and never write anything.
             commands::jarvis_local_worker_status,
             commands::jarvis_local_worker_chat,
+            commands::jarvis_local_worker_cancel,
         ])
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Focused(focused) => {

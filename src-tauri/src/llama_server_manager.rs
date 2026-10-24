@@ -381,6 +381,22 @@ pub fn is_llama_server_running() -> bool {
     LLAMA_SERVER_STARTED.load(Ordering::Relaxed)
 }
 
+/// The pid of the llama-server child THIS process spawned, when it is still
+/// considered running.
+///
+/// This is a lifecycle signal for the offline JARVIS identity report, NOT an
+/// authentication mechanism: an unowned listener from a previous session is
+/// legitimate, and this function returns `None` for it rather than guessing.
+pub fn owned_child_pid() -> Option<u32> {
+    let pid = LLAMA_SERVER_PID.load(Ordering::Relaxed);
+    let started = LLAMA_SERVER_STARTED.load(Ordering::Relaxed);
+    if started && pid > 0 {
+        Some(pid as u32)
+    } else {
+        None
+    }
+}
+
 // ============================================================================
 // LlamaServerManager — Internal Process Management
 // ============================================================================
