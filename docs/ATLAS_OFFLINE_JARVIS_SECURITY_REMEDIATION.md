@@ -153,7 +153,8 @@ Local commits (no push):
 - `bafb380` — Rust loopback boundary, identity, cancellation, limits.
 - `4686573` — renderer runtime intent, authority, evidence, coverage.
 - `fe37db3` — adversarial tests and Phase B fixture updates.
-- The documentation commit that contains this file.
+- `65b0ae5` — remediation record, preserved FAIL review and documentation updates.
+- `da4bc87` — instruction-lead marker rule, pasted-document test and count updates.
 
 ## 7. Preserved evidence and restrictions honoured
 
