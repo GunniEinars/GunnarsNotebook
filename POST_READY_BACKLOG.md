@@ -141,3 +141,24 @@ The remaining rows are the honest limits a real user will meet.
 | A third Mission type | No requested use case; two prove the registry. |
 | Durable event queue / replay ledger | Ephemeral by design; the fallback sweep is the recovery mechanism. |
 | Multi-user inbox (assignees, read receipts, ACLs) | Single-user desktop product. |
+
+---
+
+## Backlog — Offline JARVIS after P0/P1 remediation (2026-10-24)
+
+- **Live build-identity check (blocking native acceptance).** Confirm production llama.cpp build
+  10453 exposes a build string via `/props` that contains `10453`, and that
+  `/props.model_path` names `Qwen3.5-4B-Q4_K_M.gguf`. If not, the transport refuses by design and
+  the identity policy must be re-scoped with evidence — do not relax the gate silently.
+- **Native offline acceptance harness.** A scripted stand-in for `/health`, `/v1/models`,
+  `/props` and `/v1/chat/completions` must report the pinned model/build; the existing fake model
+  server is deliberately not a production identity.
+- **Cancellation at the server slot.** The client request is aborted; the shared llama-server may
+  finish an accepted slot. A future server-side cancellation (without killing the shared process)
+  is a separate change.
+- **Offline intent binding.** `app_state` is not authenticated. A run-bound MAC/key would make the
+  intent tamper-proof; it does not exist today and must not be claimed.
+- **Semantic evidence.** Quote presence is textual, not entailment. A future grounded-entailment
+  check would be a separate capability, not a stronger wording for the current one.
+- **Coverage totals.** Register list commands return full row sets today; if an upstream command
+  gains its own cap, coverage must report `unknownReason` rather than assuming completeness.

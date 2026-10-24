@@ -186,3 +186,20 @@ src-tauri/
 - File system access scoped to app data and model directories
 - Shell commands restricted to whitelisted executables
 - CSP prevents XSS and injection attacks
+
+---
+
+## Offline JARVIS security status (development, 2026-10-24)
+
+The installed release is **v3.79.36**. The offline JARVIS read-only transport in the working tree
+was remediated after an independent **FAIL — REMEDIATION REQUIRED** review (1 BLOCKER, 4 HIGH,
+4 MEDIUM). The remediation is implemented and unit/Rust tested, but **not installed, not
+native-accepted and not independently re-reviewed**.
+
+Highlights: structured loopback-only endpoint parsing with redirects and proxies disabled; pinned
+Qwen3.5-4B and production build identity (a missing build is refused); durable, non-downgradable
+offline intent; user-message-only workflow authority; meaningful-quote evidence with
+"Reference-validated — model-authored" wording; project-scoped document collection; disclosed
+source coverage; request-id cancellation; and counted attempts with bounded payloads.
+
+Full matrix and limitations: [`docs/ATLAS_OFFLINE_JARVIS_SECURITY_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_SECURITY_REMEDIATION.md).

@@ -159,3 +159,19 @@ Add visual indicator when AI models are missing or Ollama is offline.
 2. Replace all `alert()` calls with Toast
 3. Test the complete flow
 4. Rebuild installer
+
+---
+
+## Offline JARVIS P0/P1 remediation (2026-10-24)
+
+The offline JARVIS local transport was remediated after an independent FAIL review. The new
+adversarial suite is `src/renderer/tests/jarvisOfflineSecurity.test.ts` (38 cases), alongside the
+Rust `commands::jarvis_local::tests` (19 cases). Covered: URL userinfo/redirect/proxy refusal,
+build-null refusal, legacy/wrong model rejection, chat model mismatch, bare/weak evidence,
+cross-project documents, coverage disclosure, persisted local-to-cloud downgrade, model-supplied
+goal/project authority, native cancel/timeout classification, oversized bodies, attempt accounting
+and post-cancel late responses.
+
+Verification this pass: tsc 0; JARVIS targeted 96/96; full unit 7,348 passed / 22 skipped / 0
+failed; Rust 568 passed / 0 failed / 10 ignored; ESLint 0 errors; `lint:ps1` 19 clean.
+Native acceptance was not run (no build/install/launch authorized).

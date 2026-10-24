@@ -5081,3 +5081,53 @@ proactive master switch and the automatic Playbook quarantine.
 - Guard: `src/renderer/tests/jarvisLocalTransport.test.ts` (17 cases) plus
   `commands::jarvis_local` Rust tests (10). Existing Phase A/B, autonomy-safety,
   Playbook-quarantine and Atlas-runtime suites must stay green.
+
+---
+
+## Offline JARVIS P0/P1 security remediation (development working tree, 2026-10-24)
+
+**Installed production remains v3.79.36. Not installed, not launched, not pushed.**
+The offline JARVIS local transport at `9bd8b8c8319c8097faf003edcb8a2dd86b587755` received an
+independent **FAIL — REMEDIATION REQUIRED** review (1 BLOCKER, 4 HIGH, 4 MEDIUM, plus LOW
+corrections). The remediation is implemented in the working tree; it has **not** been
+independently re-reviewed, native-accepted or installed.
+
+What changed, and what must not be undone:
+
+- **Structured loopback boundary.** `commands/jarvis_local.rs` parses the endpoint with
+  `reqwest::Url`: HTTP only, exact `127.0.0.1` / `[::1]` / validated `localhost` (normalised to
+  `127.0.0.1`), no userinfo, query, fragment or path beyond `/`, configured port only. The client
+  uses `redirect(Policy::none())` and `no_proxy()`; request and response bodies are byte-bounded.
+  A redirected POST is never forwarded.
+- **Pinned identity.** The expected model is pinned to `qwen3.5:4b` /
+  `Qwen3.5-4B-Q4_K_M.gguf`; matching is exact (no substring, no legacy fallback).
+  `buildVerified: null` is a REFUSAL. The preflight identity and the chat-response model must
+  agree. `/props` is self-reported: this is configuration agreement, not cryptographic
+  authentication.
+- **Offline intent is durable and non-downgradable.** A run persists its originating intent and
+  a consistency digest. Any local marker (including the goal's own offline wording) keeps the run
+  local; load, resume, each drive iteration and every worker revalidate it. Conflicting, missing
+  or edited state fails closed. `app_state` is not authenticated: a full record rewrite cannot be
+  detected, and this is documented rather than claimed tamper-proof.
+- **Goal/project authority is the user's, not the model's.** `start_jarvis_workflow` requires an
+  explicit JARVIS marker in the user's own turn; a model-supplied goal cannot add a write, and a
+  model-supplied project cannot create or conflict with the app-resolved scope.
+- **Evidence and truthfulness.** A verified finding requires a quote that is present in the
+  supplied source and is meaningful (not a bare id or one word). Completion claims are scanned in
+  the claim, summary, contradictions and uncertainties. The output says
+  **“Reference-validated — model-authored”**; quote presence is not semantic entailment.
+- **Project-scoped documents.** Document text is read only when the document belongs to a
+  knowledge base linked to the resolved project; no project means no document text.
+- **Coverage disclosure.** The run persists and renders potentially relevant / retrieved /
+  supplied / omitted counts, the collector and per-worker caps, the clipping limit, and a PARTIAL
+  flag; an unestablished total is reported as UNKNOWN.
+- **Cancellation and accounting.** A request id cancels the Rust HTTP request; the shared
+  llama-server is never killed or restarted. Attempts (including failures/timeouts) are counted
+  and checkpointed, so repeated resumes cannot bypass the local ceiling. Request/response bytes,
+  messages, findings, evidence and quotes are bounded; measured and estimated tokens are
+  recorded separately.
+- **No global offline mode.** Explicit Offline JARVIS is still selected only by the user's own
+  words; ordinary chat routing is unchanged.
+
+Evidence: `docs/ATLAS_OFFLINE_JARVIS_SECURITY_REMEDIATION.md` (matrix, test counts, limitations and
+the preserved FAIL verdict). Native acceptance and a live `/props` build check remain **NOT RUN**.
