@@ -172,6 +172,6 @@ cross-project documents, coverage disclosure, persisted local-to-cloud downgrade
 goal/project authority, native cancel/timeout classification, oversized bodies, attempt accounting
 and post-cancel late responses.
 
-Verification this pass: tsc 0; JARVIS targeted 97/97; full unit 7,348 passed / 22 skipped / 0
+Verification this pass: tsc 0; JARVIS targeted 97/97; full unit 7,350 passed / 22 skipped / 0
 failed; Rust 568 passed / 0 failed / 10 ignored; ESLint 0 errors; `lint:ps1` 19 clean.
 Native acceptance was not run (no build/install/launch authorized).
