@@ -4136,7 +4136,7 @@ What changed, and what must not be undone:
 Evidence: `docs/ATLAS_OFFLINE_JARVIS_SECURITY_REMEDIATION.md` (matrix, test counts, limitations and
 the preserved FAIL verdict). Native acceptance and a live `/props` build check remain **NOT RUN**.
 **Verification for this development pass (2026-10-24):** tsc 0; JARVIS targeted 97/97;
-full renderer unit suite 7,348 passed / 22 skipped / 0 failed (423 files passed, 15 skipped);
+full renderer unit suite 7,350 passed / 22 skipped / 0 failed (423 files passed, 15 skipped);
 Rust 568 passed / 0 failed / 10 ignored; ESLint 0 errors; `lint:ps1` 19 clean.
 Native acceptance and the live production `/props` build check were **NOT RUN**.
 No installer was built, nothing was installed or launched, and no Git push was made.
