@@ -174,3 +174,34 @@ workflow phrase coverage, and bounded accounting/UI corrections. **Installed
 release remains v3.79.36; this work is not installed, native-accepted, pushed or
 production-certified.** Full record:
 [`docs/ATLAS_OFFLINE_JARVIS_THIRD_GATE_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_THIRD_GATE_REMEDIATION.md).
+
+---
+
+**Offline JARVIS fourth-gate targeted remediation (development tree, 2026-10-24).**
+The third independent review's BLOCKER — Notebook document text becoming the
+authoritative `User request:` / JARVIS instruction — and the restored-state
+findings (synthesis truthfulness, write attribution, usage accounting, project
+consistency) are addressed. **Installed production remains v3.79.36; not
+installed, launched, native/live accepted or pushed; no independent PASS is
+claimed.** Full record:
+[`docs/ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md).
+
+Remaining / explicitly deferred:
+
+- **Native and live acceptance** of this fourth-gate pass. No installer build,
+  launch or provider call was performed.
+- **Durable execution attestations live in `agent_action_log`**, the existing
+  SQLite execution ledger. That is outside editable `app_state`, but it is not
+  tamper-proof against a user who edits the database file; no DPAPI or new
+  secret store was added.
+- **Runs written before this change** with an `applied` action but no attestation
+  are revalidated as failed after restart. This is fail-closed and intentionally
+  preserves history rather than trusting it.
+- **Legacy `processRequest`** has no production caller; it is fail-closed for
+  writes and retained rather than removed in this focused remediation.
+- **Telegram's chat turn** still does not run the renderer claim check (its tool
+  execution does). This pre-existing limitation is unchanged and remains Stage 4
+  work.
+- **A record and a write can still diverge if the SQLite ledger itself is
+  corrupted**; the engine then refuses to credit the write and requires a fresh
+  operator-authorised workflow.

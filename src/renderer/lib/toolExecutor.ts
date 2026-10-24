@@ -183,7 +183,7 @@ import {
   mutationAuthorityOrigin,
   type TurnMutationAuthority,
 } from './atlasRuntime/mutationAuthority';
-// 3.79.30 (Phase 0) â€” the second, independent question for a high-impact
+// 3.79.30 (Phase 0) — the second, independent question for a high-impact
 // operation: a person must confirm it. The module owns the gated set, the
 // canonical binding and the one-shot execution grant.
 import {
@@ -3250,6 +3250,20 @@ export interface ExecutionContext {
   lastCreatedNoteId?: string;
   knowledgeBaseId?: string;
   rawUserMessage?: string;
+  /**
+   * The operator's ACTUAL message for this turn, when the surface could supply
+   * it separately from the composed model prompt. `start_jarvis_workflow`
+   * reads THIS and refuses when it is absent: a concatenated Notebook prompt
+   * (document bodies + instruction) is not user authority, and no delimiter
+   * inside it can become authority.
+   */
+  trustedUserMessage?: string;
+  /**
+   * Set only by the JARVIS engine for an action it executes. The human-approval
+   * card records `goalId: jarvis:<runId>` so a later execution can refuse a
+   * stale card whose run is no longer waiting on that exact approval.
+   */
+  jarvisRunId?: string;
   sessionId?: string;
   /**
    * STAGE 6 (B2) — the STABLE id of THIS turn's user message, threaded from the
@@ -3885,9 +3899,14 @@ export class ToolExecutor {
       // A Playbook-origin card is owned by an in-memory execution. The tag lets
       // boot discard it (the run is gone), so a stale card cannot write after a
       // restart. A chat/loop card keeps the empty goal id it always had.
-      goalId: context?.playbookExecutionId
-        ? `playbook:${context.playbookExecutionId}`
-        : '',
+      // The durable owner tag. A JARVIS card is bound to its run so a stale
+      // card can be refused even when its queue row could not be deleted; a
+      // Playbook card is bound to its in-memory execution for the same reason.
+      goalId: context?.jarvisRunId
+        ? `jarvis:${context.jarvisRunId}`
+        : context?.playbookExecutionId
+          ? `playbook:${context.playbookExecutionId}`
+          : '',
       projectId,
       projectName: resolvedTarget?.projectName ?? '',
       toolName,

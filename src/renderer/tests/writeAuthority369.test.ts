@@ -327,10 +327,12 @@ describe('a bare confirmation carries the scope of the request it confirms (foun
 
   it('is wired into the chat turn: only a RESTRICTED previous envelope is inherited, within a window', () => {
     const src = readFileSync(join(__dirname, '../lib/agentController.ts'), 'utf8');
-    const at = src.indexOf('let writeEnvelope = deriveWriteEnvelope(');
+    const at = src.indexOf('let writeEnvelope = applyProvenanceToWriteEnvelope(');
     expect(at).toBeGreaterThan(0);
-    const block = src.slice(at, at + 1200);
-    expect(block).toContain('isBareConfirmation(cleanMessage, turnIntent)');
+    const block = src.slice(at, at + 1400);
+    // Fourth-gate: a bare "yes" may only inherit the previous scope when the
+    // turn has a trusted operator message; a legacy composed prompt is noWrite.
+    expect(block).toContain('isBareConfirmation(authorityMessage, turnIntent)');
     expect(block).toContain('!previousEnvelope.envelope.unrestricted');
     expect(block).toContain('CONFIRMATION_SCOPE_MS');
     expect(block).toContain('lastTurnEnvelopes.set(envelopeKey');

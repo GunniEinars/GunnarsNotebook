@@ -5627,3 +5627,50 @@ unit suite **7,382 passed / 22 skipped / 0 failed** (424 files); full Rust suite
 provider 'props' acceptance **NOT RUN**. No installer, application launch,
 Settings mutation, credential/DPAPI operation, model download, cloud AI call or
 Git push was performed.
+
+---
+
+## Offline JARVIS fourth-gate targeted remediation (development working tree, 2026-10-24)
+
+**Installed production remains v3.79.36. This work is not installed, launched,
+native-accepted, live-provider accepted or pushed, and no independent review
+PASS is claimed.** The third review verdict is preserved verbatim in
+[`docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_3.md`](docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_3.md);
+the full record is
+[`docs/ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md).
+
+- **P0 — the Notebook document can no longer become the instruction.**
+  `src/renderer/lib/atlasRuntime/turnAuthorityInput.ts` is the ONE provenance
+  decision. Notebook Atlas (`userMessage: query.trim()`), Global Atlas
+  (`userMessage: currentInput`) and the renderer/Telegram bridge pass the
+  operator's actual turn separately from the composed model prompt. With no
+  `userMessage`, the authority message is EMPTY: JARVIS cannot start, no grants
+  resolve, and `applyProvenanceToWriteEnvelope` forces `noWrite`. No
+  first/last-marker selection is an authority boundary. `start_jarvis_workflow`
+  reads only `context.trustedUserMessage`; document text, titles, ids and
+  pasted markers are untrusted input.
+- **M1 — restored synthesis is truthful.** The live completion-claim rule is
+  applied to a restored answer, contradictions and uncertainties; a completed
+  cloud run without a valid synthesis cannot remain completed.
+- **M2 — restored writes need durable attribution.** `agent_action_log`
+  attestations (`jarvis-exec:<approvalId>` / `jarvis-action:<runId>:<stepId>`)
+  bind run, step, tool, argument fingerprint and persisted result ids. Editable
+  `approvalRequestedAt`, `approvalTargetRevisionId`, an existing publication or
+  an existing artifact is NOT evidence. Stale cards are refused by
+  `isApprovalLive`, approval deletion reports failure, and untrusted restored
+  pending writes fail closed.
+- **M3 — usage cannot be reset or double-counted.** Recompute uses
+  `max(stored, summed steps)`, clamps malformed/negative values, never lowers a
+  consumed budget, and stops automatic continuation when a completed model
+  step has no usage record.
+- **M4 — project scope agrees before content leaves.** `run.projectId`,
+  `plan.projectId` and source scope must agree; a cross-project source is
+  excluded before a worker request is built and fails a restored run closed.
+
+Gates for this fourth-gate pass: `npx tsc --noEmit` 0 errors; renderer unit
+suite **7,400 passed / 22 skipped / 0 failed** (440 files); Rust suite
+**570 passed / 0 failed / 10 ignored**; ESLint **0 errors** (4,242 standing
+warnings); `lint:ps1` **19 clean**; the new fourth-gate suite **18/18**. Native
+WebView2 and live-provider acceptance are **NOT RUN**. No installer build,
+installation, application launch, production DB/Settings/credential operation,
+DPAPI/encryption operation, model download or cloud inference was performed.

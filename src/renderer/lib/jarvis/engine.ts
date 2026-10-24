@@ -40,6 +40,7 @@ import { createChatMutationAuthority } from '../atlasRuntime/mutationAuthority';
 import { deriveWriteEnvelope } from '../atlasRuntime/writeEnvelope';
 import { deriveTurnMutationPolicy } from '../atlasRuntime/turnPolicy';
 import { findExplicitWriteCandidates } from '../atlasRuntime/writeBasis';
+import { approvalFingerprint } from '../humanApproval';
 import { CancellationToken } from '../autonomousAgent/cancellation';
 import {
   buildJarvisPlan,
@@ -100,6 +101,7 @@ export interface JarvisEngineDeps {
   listArtifacts?: (projectId: string) => Promise<Array<{ id: string; title: string; projectId?: string }>>;
   getArtifact?: (id: string) => Promise<any>;
   listPublications?: (artifactId: string) => Promise<any[]>;
+  listRevisions?: (artifactId: string) => Promise<any[]>;
   now?: () => number;
   /** Injected for deterministic tests; defaults to a real CancellationToken. */
   createToken?: (runId: string, onChange: (status: unknown) => void) => CancellationToken;
@@ -109,6 +111,34 @@ type Listener = (runs: JarvisRun[]) => void;
 
 function emptyUsage(): JarvisUsage {
   return { requests: 0, inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 };
+}
+
+/**
+ * What a persisted read-back established. The ids are EVIDENCE: a restored run
+ * may credit a write only when its durable execution attestation names the same
+ * ids and those records still exist.
+ */
+interface VerifiedEffect {
+  ok: true;
+  id?: string;
+  detail?: string;
+  artifactId?: string;
+  publicationId?: string;
+  revisionId?: string;
+  resultId?: string;
+}
+
+interface ActionAttestation {
+  runId: string;
+  /** Present on the engine's own record; the approval execution row binds by run+tool+fingerprint. */
+  stepId?: string;
+  tool: string;
+  fingerprint: string;
+  resultId?: string;
+  artifactId?: string;
+  publicationId?: string;
+  revisionId?: string;
+  at: number;
 }
 
 function mergeUsage(target: JarvisUsage, add: JarvisUsage): void {
@@ -235,6 +265,7 @@ export class JarvisEngine {
       listArtifacts: deps.listArtifacts ?? ((projectId) => artifactService.list(projectId)),
       getArtifact: deps.getArtifact ?? ((id) => artifactService.getDocument(id)),
       listPublications: deps.listPublications ?? ((artifactId) => artifactService.listPublications(artifactId)),
+      listRevisions: deps.listRevisions ?? ((artifactId) => artifactService.listRevisions(artifactId)),
       now: deps.now,
       createToken: deps.createToken,
     };
@@ -255,6 +286,10 @@ export class JarvisEngine {
         // A surface may have subscribed before hydration finished; publish the
         // restored state so a paused run does not look absent.
         this.emit();
+        // M2 — a stored `applied` action is a CLAIM, not proof. Verify it
+        // against the application's durable execution ledger before any surface
+        // can render it as done. This runs before approval reconciliation.
+        await this.revalidateRestoredWriteAttribution();
         if (recovered.length > 0) {
           appLog('[Jarvis]', `${recovered.length} workflow(s) paused after an application restart`, {
             recovered,
@@ -269,16 +304,21 @@ export class JarvisEngine {
           if (run.recoveryStatus !== 'reauthorization-required') continue;
           for (const action of run.actions) {
             if (action.approvalId) {
-              await this.removeApproval(action.approvalId);
+              const removal = await this.removeApproval(action.approvalId);
+              if (!removal.ok) {
+                run.error =
+                  `${run.error ?? ''} The approval row could not be removed from the queue; ` +
+                  'it cannot execute because the run is no longer waiting on it.'.trim();
+              }
               withdrewApproval = true;
             }
           }
         }
         if (withdrewApproval) await this.checkpoint();
-        // An approval is a separate durable state machine. A restart must
-        // reconcile a run that was waiting on one against what actually landed:
-        // a publication that exists proves the approved action applied even if
-        // the process died before the run checkpoint was written.
+        // An approval is a separate durable state machine. A restored run that
+        // was waiting on one is reconciled ONLY against its durable execution
+        // attestation: an existing publication is not proof that THIS approval
+        // applied, and the editable card fields are not evidence.
         if (runs.some((run) => run.status === 'awaiting_approval')) {
           await this.reconcileAwaitingApprovals();
         }
@@ -294,6 +334,276 @@ export class JarvisEngine {
       }
     })();
     return this.loading;
+  }
+
+  /**
+   * M2 — restored write attribution.
+   *
+   * `app_state` is editable. `approvalRequestedAt`, `approvalTargetRevisionId`,
+   * `resultId` and an action's `applied` status are therefore CLAIMS. A write is
+   * credited after a restart only when the application's durable execution
+   * ledger (`agent_action_log`, written by the approval execution path or by
+   * this engine after a verified read-back) contains a matching attestation AND
+   * the persisted record it names still exists in the run's project.
+   *
+   * No cryptographic provenance is introduced: the ledger is the existing
+   * SQLite record, not an editable app_state field.
+   */
+  private async revalidateRestoredWriteAttribution(): Promise<void> {
+    let changed = false;
+    for (const run of this.runs.values()) {
+      const applied = run.actions.filter((action) => action.status === 'applied');
+      if (applied.length === 0) continue;
+      let unverified = false;
+      for (const record of applied) {
+        const step = run.steps[record.stepId];
+        const verified = step
+          ? await this.verifyFromAttestation(run, step, record)
+          : { ok: false as const, reason: 'the action step is missing' };
+        if (verified.ok) {
+          // Refresh the read-back with what the durable evidence establishes;
+          // the stored read-back text is not authority.
+          record.resultId = verified.resultId ?? verified.id ?? record.resultId;
+          record.readBack = verified.detail;
+          continue;
+        }
+        unverified = true;
+        record.status = 'refused';
+        record.summary =
+          `This restored write could not be attributed to a durable execution record (${verified.reason}). ` +
+          'It is not presented as applied. Nothing was executed by this recovery.';
+        if (step) {
+          step.status = 'failed';
+          step.completedAt = this.now();
+          step.error = record.summary;
+        }
+      }
+      if (!unverified) continue;
+      run.status = 'failed';
+      run.completedAt = this.now();
+      run.error =
+        'The stored workflow claimed a write that its durable execution record cannot establish. ' +
+        'Nothing was executed by this recovery; inspect the target before retrying.';
+      run.integrityIssues = [
+        ...(run.integrityIssues ?? []),
+        'a restored applied action has no matching durable execution attestation',
+      ].slice(0, 20);
+      // A synthesis written before execution must not keep claiming a result
+      // the application cannot verify.
+      if (run.synthesis) {
+        run.synthesis = {
+          ...run.synthesis,
+          summary: '',
+          answer:
+            'This stored workflow claimed a write that could not be verified after restart, so its stored summary is not presented as verified. Nothing was executed by this recovery.',
+          contradictions: [],
+          uncertainties: [],
+          verifiedEvidence: 0,
+        };
+      }
+      changed = true;
+    }
+    if (changed) {
+      this.emit();
+      await this.checkpoint();
+    }
+  }
+
+  private async readAttestationRow(id: string): Promise<Record<string, any> | null> {
+    try {
+      const rows = await this.deps.invoke('agent_log_list', { id, limit: 1 });
+      if (!Array.isArray(rows) || rows.length === 0) return null;
+      return (rows[0] ?? null) as Record<string, any> | null;
+    } catch (e) {
+      appWarn('[Jarvis]', 'A durable execution record could not be read', { id, error: String(e) });
+      return null;
+    }
+  }
+
+  private parseAttestation(row: Record<string, any> | null): ActionAttestation | null {
+    if (!row || typeof row.argsSummary !== 'string') return null;
+    try {
+      const parsed = JSON.parse(row.argsSummary) as Partial<ActionAttestation>;
+      if (!parsed || typeof parsed !== 'object') return null;
+      if (typeof parsed.runId !== 'string') return null;
+      if (typeof parsed.tool !== 'string' || typeof parsed.fingerprint !== 'string') return null;
+      return {
+        runId: parsed.runId,
+        ...(typeof parsed.stepId === 'string' ? { stepId: parsed.stepId } : {}),
+        tool: parsed.tool,
+        fingerprint: parsed.fingerprint,
+        ...(typeof parsed.resultId === 'string' ? { resultId: parsed.resultId } : {}),
+        ...(typeof parsed.artifactId === 'string' ? { artifactId: parsed.artifactId } : {}),
+        ...(typeof parsed.publicationId === 'string' ? { publicationId: parsed.publicationId } : {}),
+        ...(typeof parsed.revisionId === 'string' ? { revisionId: parsed.revisionId } : {}),
+        at: Number(parsed.at) || 0,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The durable attestation for THIS action. The approval execution path writes
+   * `jarvis-exec:<approvalId>`; this engine writes
+   * `jarvis-action:<runId>:<stepId>`. Either is authoritative when its tool,
+   * argument fingerprint, run, step and persisted result all agree.
+   */
+  private async findActionAttestation(
+    run: JarvisRun,
+    step: JarvisStep,
+    record: JarvisActionRecord
+  ): Promise<ActionAttestation | null> {
+    const keys = [
+      ...(record.approvalId ? [`jarvis-exec:${record.approvalId}`] : []),
+      `jarvis-action:${run.id}:${step.id}`,
+    ];
+    const expectedFingerprint = approvalFingerprint(record.toolName, this.actionArgsFor(run, step));
+    for (const key of keys) {
+      const approvalKey = key.startsWith('jarvis-exec:');
+      const row = await this.readAttestationRow(key);
+      if (row && row.result !== 'applied') continue;
+      const attestation = this.parseAttestation(row);
+      if (!attestation) continue;
+      if (attestation.runId !== run.id) continue;
+      // The engine record names its step; the approval execution row is bound
+      // by run + tool + argument fingerprint (it cannot know the step id).
+      if (approvalKey ? attestation.stepId && attestation.stepId !== step.id : attestation.stepId !== step.id) {
+        continue;
+      }
+      if (attestation.tool !== record.toolName) continue;
+      if (attestation.fingerprint !== expectedFingerprint) continue;
+      if (row && row.toolName && String(row.toolName) !== record.toolName) continue;
+      return attestation;
+    }
+    return null;
+  }
+
+  /** Verify a persisted effect against its durable attestation and the record. */
+  private async verifyFromAttestation(
+    run: JarvisRun,
+    step: JarvisStep,
+    record: JarvisActionRecord
+  ): Promise<VerifiedEffect | { ok: false; reason: string }> {
+    const attestation = await this.findActionAttestation(run, step, record);
+    if (!attestation) {
+      return {
+        ok: false,
+        reason: 'no durable execution attestation matches this action',
+      };
+    }
+    if (record.toolName === 'publish_artifact') {
+      const artifactId = attestation.artifactId ?? '';
+      const publicationId = attestation.publicationId ?? '';
+      if (!artifactId || !publicationId) {
+        return { ok: false, reason: 'the execution record did not name the publication' };
+      }
+      const doc = this.deps.getArtifact ? await this.deps.getArtifact(artifactId).catch(() => null) : null;
+      if (!doc?.detail?.summary?.id) return { ok: false, reason: 'the document is not on record' };
+      if (run.projectId && doc.detail.summary.projectId !== run.projectId) {
+        return { ok: false, reason: 'the document belongs to another project' };
+      }
+      const publications = this.deps.listPublications
+        ? await this.deps.listPublications(artifactId).catch(() => [])
+        : [];
+      const match: any = publications.find((p: any) => String(p?.id ?? '') === publicationId);
+      if (!match) return { ok: false, reason: 'the publication is not on the document record' };
+      if (attestation.revisionId && String(match.revisionId ?? '') !== attestation.revisionId) {
+        return { ok: false, reason: 'the publication was made from a different revision' };
+      }
+      return {
+        ok: true,
+        id: artifactId,
+        artifactId,
+        publicationId,
+        revisionId: String(match.revisionId ?? ''),
+        resultId: artifactId,
+        detail: `Read back publication ${match.documentRevision ?? match.label ?? match.id} (${match.fileName ?? 'file'}).`,
+      };
+    }
+    if (record.toolName === 'create_artifact' || record.toolName === 'edit_artifact') {
+      const artifactId = attestation.artifactId ?? '';
+      const revisionId = attestation.revisionId ?? '';
+      if (!artifactId || !revisionId) {
+        return { ok: false, reason: 'the execution record did not name the document revision' };
+      }
+      const doc = this.deps.getArtifact ? await this.deps.getArtifact(artifactId).catch(() => null) : null;
+      if (!doc?.detail?.summary?.id) return { ok: false, reason: 'the document is not on record' };
+      if (run.projectId && doc.detail.summary.projectId !== run.projectId) {
+        return { ok: false, reason: 'the document belongs to another project' };
+      }
+      const revisions = this.deps.listRevisions
+        ? await this.deps.listRevisions(artifactId).catch(() => [])
+        : [];
+      if (!revisions.some((revision: any) => String(revision?.id ?? '') === revisionId)) {
+        return { ok: false, reason: 'the named revision does not exist on the document record' };
+      }
+      return {
+        ok: true,
+        id: artifactId,
+        artifactId,
+        revisionId,
+        resultId: artifactId,
+        detail: `Read back "${doc.detail.summary.title}" at revision ${doc.detail.summary.currentRevisionNumber ?? '?'}.`,
+      };
+    }
+    if (record.toolName === 'create_task' || record.toolName === 'update_task') {
+      const resultId = attestation.resultId ?? '';
+      if (!resultId) return { ok: false, reason: 'the execution record did not name the task' };
+      const row = await this.deps.invoke('task:get', { id: resultId }).catch(() => null);
+      if (!row || row.id !== resultId) return { ok: false, reason: 'the task is not on record' };
+      if (run.projectId && row.projectId && row.projectId !== run.projectId) {
+        return { ok: false, reason: 'the task belongs to another project' };
+      }
+      return { ok: true, id: resultId, resultId, detail: `Read back task "${row.title}" (${row.status}).` };
+    }
+    return { ok: false, reason: 'the tool has no persisted effect to verify' };
+  }
+
+  /**
+   * Write the engine's own durable evidence after a verified read-back. The id
+   * is deterministic so a retry/restart REPLACES it rather than accumulating.
+   */
+  private async recordActionAttestation(
+    run: JarvisRun,
+    step: JarvisStep,
+    record: JarvisActionRecord,
+    verified: VerifiedEffect
+  ): Promise<void> {
+    const payload: ActionAttestation = {
+      runId: run.id,
+      stepId: step.id,
+      tool: record.toolName,
+      fingerprint: approvalFingerprint(record.toolName, this.actionArgsFor(run, step)),
+      ...(verified.resultId ? { resultId: verified.resultId } : {}),
+      ...(verified.artifactId ? { artifactId: verified.artifactId } : {}),
+      ...(verified.publicationId ? { publicationId: verified.publicationId } : {}),
+      ...(verified.revisionId ? { revisionId: verified.revisionId } : {}),
+      at: this.now(),
+    };
+    try {
+      await this.deps.invoke('agent_log_add', {
+        entry: {
+          id: `jarvis-action:${run.id}:${step.id}`,
+          timestamp: this.now(),
+          projectId: run.projectId ?? '',
+          projectName: run.projectName ?? '',
+          goalId: `jarvis:${run.id}`,
+          toolName: record.toolName,
+          argsSummary: JSON.stringify(payload),
+          result: 'applied',
+          resultSummary: String(verified.detail ?? '').slice(0, 500),
+          relatedTaskId: verified.resultId ?? null,
+          reasoning: 'JARVIS action executed by the parent after a verified read-back.',
+        },
+      });
+    } catch (e) {
+      appError('[Jarvis]', 'A durable action attestation could not be written', {
+        runId: run.id,
+        stepId: step.id,
+        error: String(e),
+      });
+    }
   }
 
   private async finalizeRestoredAuthority(): Promise<void> {
@@ -322,7 +632,11 @@ export class JarvisEngine {
         if (action.status === 'awaiting_approval' || action.status === 'pending') {
           action.status = 'refused';
           action.summary = 'Not resumed after restart: the stored approval is not authority. Nothing was executed.';
-          await this.removeApproval(action.approvalId);
+          const removal = await this.removeApproval(action.approvalId);
+          if (!removal.ok) {
+            run.error =
+              `${run.error} The approval row could not be removed; it remains non-executable because the run is failed.`.trim();
+          }
         }
       }
       changed = true;
@@ -428,6 +742,18 @@ export class JarvisEngine {
   private assertRuntimeIntegrity(run: JarvisRun): void {
     const issue = runtimeIntegrityIssue(run);
     if (issue) throw new Error(issue);
+    // M4 — the run, its validated plan and the source scope must name the SAME
+    // project. A stored `run.projectId` is editable; when it disagrees with the
+    // plan the record cannot say which project it is authorised for, so nothing
+    // is sent to a provider.
+    if (run.projectId && run.plan.projectId && run.projectId !== run.plan.projectId) {
+      throw new Error(
+        'The stored workflow project disagrees with its validated plan. Nothing was sent and nothing was changed.'
+      );
+    }
+    if (!run.projectId && run.plan.steps.some((step) => step.kind === 'action')) {
+      throw new Error('A write-capable workflow has no established project. Nothing was sent.');
+    }
     if (run.workerRuntime === 'local' && run.plan.workerRuntime !== 'local') {
       throw new Error('The offline plan does not declare the local runtime. Nothing was sent.');
     }
@@ -520,15 +846,30 @@ export class JarvisEngine {
   ): Promise<JarvisStartResult> {
     await this.ensureLoaded();
     const requestedRuntime: JarvisWorkerRuntime = input.workerRuntime === 'local' ? 'local' : 'cloud';
+    // LEGACY FAIL-CLOSED: a caller that cannot prove it holds the operator's own
+    // message (only a concatenated prompt) may not start a workflow at all. A
+    // document body can contain any marker we might search for; the answer is
+    // not a better regex, it is refusing the authority.
+    if (input.userMessageTrusted === false) {
+      throw new Error(
+        'This workflow request came from a composed prompt without the operator’s own message, so it could not be authorised. ' +
+          'Nothing was started and nothing was changed.'
+      );
+    }
     // The AUTHORITATIVE message is the user's own text. On the tool path the
     // model's `goal` is descriptive only; it never selects the runtime, the
     // project, or an action the user did not ask for.
     const userMessage = String(input.userMessage ?? input.goal ?? '').trim();
-    // Separate the instruction from pasted/quoted/attached material BEFORE any
-    // authority decision. Only `instruction` may authorise a runtime, project,
-    // document operation or task; `content` is read-only data.
+    // Separate the instruction from pasted/quoted material WITHIN the trusted
+    // user message BEFORE any authority decision. Only `instruction` may
+    // authorise a runtime, project, document operation or task; `content` is
+    // read-only data. The trusted FIELD is the boundary; this splitter is a
+    // conservative content heuristic applied inside it, never a delimiter
+    // search over the composed prompt.
     const boundary = splitInstructionAndContent(userMessage);
-    const goal = boundary.instruction.trim();
+    const goal = String(input.instructionText ?? boundary.instruction).trim() || boundary.instruction.trim();
+    const writesAuthorized =
+      input.writesAuthorized !== false && boundary.writesAllowed;
     if (!goal) throw new Error('A JARVIS workflow needs a goal.');
     if (goal.length > 4000) throw new Error('The JARVIS goal is too long (4000 characters maximum).');
     const userAskedOffline = isExplicitOfflineRequest(goal);
@@ -556,8 +897,8 @@ export class JarvisEngine {
     if (requestedGoal && requestedGoal !== userMessage && requestedGoal !== goal) {
       const userShape = describeJarvisRequest(goal);
       const modelShape = describeJarvisRequest(requestedGoal);
-      const userOps = boundary.writesAllowed ? userShape.documentOps : [];
-      const userTask = boundary.writesAllowed && userShape.wantsTaskCreate;
+      const userOps = writesAuthorized ? userShape.documentOps : [];
+      const userTask = writesAuthorized && userShape.wantsTaskCreate;
       const addedOps = modelShape.documentOps.filter((op) => !userOps.includes(op));
       if (addedOps.length > 0 || (modelShape.wantsTaskCreate && !userTask)) {
         throw new Error(
@@ -649,7 +990,7 @@ export class JarvisEngine {
         userMessage: goal,
         goal,
         instructionText: goal,
-        writesAuthorized: boundary.writesAllowed,
+        writesAuthorized,
         projectId,
         ...(runtime === 'local' ? { workerRuntime: 'local' as const } : {}),
         ...(projectName ? { projectName } : {}),
@@ -663,7 +1004,7 @@ export class JarvisEngine {
     if (!validation.ok) {
       throw new Error(`The workflow plan was rejected before execution: ${validation.errors.join('; ')}`);
     }
-    if (!boundary.writesAllowed) {
+    if (!writesAuthorized) {
       plan.summary =
         `${plan.summary} The message's instruction and pasted content could not be reliably separated, ` +
         'so no action was planned.';
@@ -888,13 +1229,17 @@ export class JarvisEngine {
       const step = run.steps[action.stepId];
       const verified = step ? await this.verifyApprovedEffect(run, step, action) : { ok: false as const, reason: 'the step is missing' };
       if (verified.ok && step) {
-        this.markActionApplied(step, action, verified, '');
+        await this.markActionApplied(run, step, action, verified, '');
         appliedBeforeCancel = true;
         continue;
       }
       action.status = 'refused';
       action.summary = 'Cancelled before approval — nothing was published.';
-      await this.removeApproval(action.approvalId);
+      const removal = await this.removeApproval(action.approvalId);
+      if (!removal.ok) {
+        run.error =
+          `${run.error ?? ''} The approval row could not be removed; it cannot execute because the run is cancelled.`.trim();
+      }
     }
     run.status = 'cancelled';
     run.completedAt = this.now();
@@ -906,14 +1251,26 @@ export class JarvisEngine {
   }
 
   /** Remove a resolved approval from the durable queue and the live card. */
-  private async removeApproval(approvalId: string | undefined): Promise<void> {
-    if (!approvalId) return;
+  /**
+   * Remove a durable approval card. Returns the truth: a failed deletion is
+   * NOT success. The execution path independently checks `isApprovalLive`, so a
+   * surviving stale card cannot write, but the user is told the row remains.
+   */
+  private async removeApproval(
+    approvalId: string | undefined
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!approvalId) return { ok: true };
+    let ok = true;
+    let error: string | undefined;
     try {
       await this.deps.invoke('agent_approval_delete', { id: approvalId });
     } catch (e) {
-      appWarn('[Jarvis]', 'An approval row could not be removed', {
+      ok = false;
+      error = String(e);
+      // A discrete safety cleanup that failed is not a debug detail.
+      appError('[Jarvis]', 'An approval row could not be removed from the queue', {
         approvalId,
-        error: String(e),
+        error,
       });
     }
     try {
@@ -922,6 +1279,7 @@ export class JarvisEngine {
     } catch {
       /* the card will disappear when the store next hydrates */
     }
+    return { ok, ...(error ? { error } : {}) };
   }
 
   /**
@@ -938,6 +1296,43 @@ export class JarvisEngine {
    * document record for the revision the approval named. An approval that ran
    * but cannot be verified is a failure, never a completion.
    */
+  /**
+   * Synchronous liveness check for the execution path. `ensureLoaded()` runs at
+   * boot before any card can be clicked; if a run is not in memory, this is
+   * false (fail closed).
+   */
+  async isApprovalLive(approvalId: string): Promise<boolean> {
+    const approval = String(approvalId ?? '');
+    if (!approval) return false;
+    await this.ensureLoaded();
+    let live = false;
+    for (const run of this.runs.values()) {
+      const record = run.actions.find((action) => action.approvalId === approval);
+      if (!record) continue;
+      const step = run.steps[record.stepId];
+      live =
+        run.status === 'awaiting_approval' &&
+        record.status === 'awaiting_approval' &&
+        step?.status === 'awaiting_approval';
+      break;
+    }
+    if (!live) return false;
+    // And the durable request must still exist. A card whose row was deleted
+    // (applied, rejected, expired or withdrawn) is no longer a decision point,
+    // even if a stale surface still holds it. A failed read fails closed.
+    try {
+      const rows = await this.deps.invoke('agent_approval_list', undefined);
+      if (!Array.isArray(rows)) return false;
+      return rows.some((row: any) => String(row?.id ?? '') === approval);
+    } catch (e) {
+      appWarn('[Jarvis]', 'Approval queue could not be read for a liveness check', {
+        approvalId: approval,
+        error: String(e),
+      });
+      return false;
+    }
+  }
+
   async reconcileApproval(approvalId: string, outcome: JarvisApprovalOutcome): Promise<boolean> {
     await this.ensureLoaded();
     const approval = String(approvalId ?? '');
@@ -959,7 +1354,8 @@ export class JarvisEngine {
     );
 
     if (verified.ok) {
-      this.markActionApplied(
+      await this.markActionApplied(
+        run,
         step,
         record,
         verified,
@@ -1050,7 +1446,7 @@ export class JarvisEngine {
         if (!step) continue;
         const verified = await this.verifyApprovedEffect(run, step, record);
         if (verified.ok) {
-          this.markActionApplied(step, record, verified, '');
+          await this.markActionApplied(run, step, record, verified, '');
           changed = true;
           appliedAny = true;
           // The write landed but the queue still holds the card: a partial
@@ -1058,7 +1454,11 @@ export class JarvisEngine {
           // a later click cannot attempt the same publication again.
           if (record.approvalId && pending.has(record.approvalId)) {
             pending.delete(record.approvalId);
-            await this.removeApproval(record.approvalId);
+            const removal = await this.removeApproval(record.approvalId);
+            if (!removal.ok) {
+              run.error =
+                `${run.error ?? ''} The approval row could not be removed; it cannot execute because the action is already applied.`.trim();
+            }
           }
           continue;
         }
@@ -1110,31 +1510,39 @@ export class JarvisEngine {
       if (other === record || other.status !== 'awaiting_approval') continue;
       other.status = 'refused';
       other.summary = reason;
-      await this.removeApproval(other.approvalId);
+      const removal = await this.removeApproval(other.approvalId);
+      if (!removal.ok) {
+        run.error =
+          `${run.error ?? reason} The approval row could not be removed; it cannot execute because the run is cancelled.`.trim();
+      }
     }
     run.status = 'cancelled';
     run.completedAt = this.now();
     run.cancelReason = reason;
-    run.error = reason;
+    run.error = run.error || reason;
     this.touch(run);
     this.emit();
   }
 
-  private markActionApplied(
+  private async markActionApplied(
+    run: JarvisRun,
     step: JarvisStep,
     record: JarvisActionRecord,
-    verified: { ok: true; id?: string; detail?: string },
+    verified: VerifiedEffect,
     content: string
-  ): void {
+  ): Promise<void> {
     step.status = 'completed';
     step.completedAt = this.now();
     step.output = verified.detail || content || step.title;
     delete step.error;
     record.status = 'applied';
     record.appliedAt = this.now();
-    record.resultId = verified.id;
+    record.resultId = verified.resultId ?? verified.id;
     record.readBack = verified.detail;
     record.summary = content || record.summary || step.title;
+    // Durable evidence for restore. Written BEFORE the checkpoint that records
+    // `applied`, so a crash cannot leave a claimed write with no record.
+    await this.recordActionAttestation(run, step, record, verified);
   }
 
   /**
@@ -1150,54 +1558,54 @@ export class JarvisEngine {
     step: JarvisStep,
     record: JarvisActionRecord,
     outcome?: { status: 'applied'; content?: string; metadata?: Record<string, unknown> }
-  ): Promise<{ ok: true; id?: string; detail?: string } | { ok: false; reason: string }> {
+  ): Promise<VerifiedEffect | { ok: false; reason: string }> {
+    // RESTORED: there is no in-process executor metadata and no live approval.
+    // Editable app_state fields (`approvalRequestedAt`,
+    // `approvalTargetRevisionId`, `resultId`) are NOT evidence, and an existing
+    // publication/revision is not evidence that THIS action produced it. Only
+    // the durable execution attestation is.
+    if (!outcome) {
+      return this.verifyFromAttestation(run, step, record);
+    }
+
     const args = this.actionArgsFor(run, step);
-    const metadata = outcome?.metadata ?? {};
+    const metadata = outcome.metadata ?? {};
     if (record.toolName === 'publish_artifact') {
-      const artifactId = String(metadata.artifactId ?? args.id ?? record.resultId ?? '');
-      if (!artifactId) return { ok: false, reason: 'the document is not known' };
+      const artifactId = String(metadata.artifactId ?? args.id ?? '');
+      // The executor names the publication it created. Without that id a
+      // candidate publication could be an unrelated earlier one.
       const publicationId = String(metadata.publicationId ?? '');
+      if (!artifactId || !publicationId) {
+        return { ok: false, reason: 'the executor did not return the document and publication ids' };
+      }
+      const doc = this.deps.getArtifact ? await this.deps.getArtifact(artifactId).catch(() => null) : null;
+      if (!doc?.detail?.summary?.id) return { ok: false, reason: 'the document is not on record' };
+      if (run.projectId && doc.detail.summary.projectId !== run.projectId) {
+        return { ok: false, reason: 'the document belongs to another project' };
+      }
       const publications = this.deps.listPublications
         ? await this.deps.listPublications(artifactId).catch(() => [])
         : [];
-      const match: any = publicationId
-        ? publications.find((p: any) => p.id === publicationId)
-        : publications.find((p: any) => {
-            // A publication that predates the card is NOT evidence that this
-            // approval applied: the same revision may already have been
-            // published by an earlier, unrelated action. The timestamp bound
-            // is what makes the match this run's own result.
-            if (
-              typeof p.createdAt === 'number' &&
-              typeof record.approvalRequestedAt === 'number' &&
-              p.createdAt < record.approvalRequestedAt
-            ) {
-              return false;
-            }
-            if (record.approvalTargetRevisionId) {
-              return p.revisionId === record.approvalTargetRevisionId;
-            }
-            return typeof p.createdAt === 'number' && p.createdAt >= (record.approvalRequestedAt ?? 0);
-          });
+      const match: any = publications.find((p: any) => String(p?.id ?? '') === publicationId);
       if (!match) {
-        return {
-          ok: false,
-          reason: publicationId
-            ? 'the publication is not on the document record'
-            : 'no publication was filed for this document after the approval was raised',
-        };
+        return { ok: false, reason: 'the publication is not on the document record' };
       }
       return {
         ok: true,
         id: artifactId,
+        artifactId,
+        publicationId,
+        revisionId: String(match.revisionId ?? ''),
+        resultId: artifactId,
         detail: `Read back publication ${match.documentRevision ?? match.label ?? match.id} (${match.fileName ?? 'file'}).`,
       };
     }
     return this.readBack(
       record.toolName,
       args,
-      { content: outcome?.content ?? '', metadata } as ToolResult,
-      metadata
+      { content: outcome.content ?? '', metadata } as ToolResult,
+      metadata,
+      run.projectId
     );
   }
 
@@ -1421,6 +1829,12 @@ export class JarvisEngine {
     // An unread document is a NAME, not evidence. It never reaches a worker and
     // therefore can never become a finding or inflate the supplied count.
     selected = selected.filter((source) => source.unread !== true);
+    // M4 — a source from another project (or one with no project provenance on
+    // a project-scoped run) must not be sent to a provider at all. Evidence
+    // rejection after the fact is too late: the content has already left.
+    if (run.projectId) {
+      selected = selected.filter((source) => source.projectId === run.projectId);
+    }
     // Local prefill is the bottleneck. The 4B gets a bounded slice, not the
     // whole source set; the worker is told when its source text was clipped.
     return selected.slice(0, run.workerRuntime === 'local' ? JARVIS_LIMITS.localMaxSources : 40);
@@ -1952,7 +2366,7 @@ export class JarvisEngine {
         return;
       }
 
-      const readBack = await this.readBack(tool, args, result, metadata);
+      const readBack = await this.readBack(tool, args, result, metadata, run.projectId);
       if (!readBack.ok) {
         step.status = 'failed';
         step.completedAt = this.now();
@@ -1965,15 +2379,7 @@ export class JarvisEngine {
         return;
       }
 
-      step.status = 'completed';
-      step.completedAt = this.now();
-      step.output = readBack.detail || textOf(result.content);
-      delete step.error;
-      record.status = 'applied';
-      record.appliedAt = this.now();
-      record.resultId = readBack.id;
-      record.readBack = readBack.detail;
-      record.summary = textOf(result.content) || step.title;
+      await this.markActionApplied(run, step, record, readBack, textOf(result.content));
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       if (token.isCancelled()) {
@@ -2011,28 +2417,43 @@ export class JarvisEngine {
     tool: string,
     args: Record<string, unknown>,
     result: ToolResult,
-    metadata: Record<string, any>
-  ): Promise<{ ok: true; id?: string; detail?: string } | { ok: false; reason: string }> {
+    metadata: Record<string, any>,
+    projectId?: string
+  ): Promise<VerifiedEffect | { ok: false; reason: string }> {
     try {
       if (tool === 'create_task') {
         const id = String(metadata.createdId ?? metadata.id ?? '');
         if (!id) return { ok: false, reason: 'the executor returned no task id' };
         const row = await this.deps.invoke('task:get', { id });
         if (!row || row.id !== id) return { ok: false, reason: 'the task could not be read back' };
-        return { ok: true, id, detail: `Read back task "${row.title}" (${row.status}).` };
+        if (projectId && row.projectId && row.projectId !== projectId) {
+          return { ok: false, reason: 'the task belongs to another project' };
+        }
+        return { ok: true, id, resultId: id, detail: `Read back task "${row.title}" (${row.status}).` };
       }
       if (tool === 'create_artifact' || tool === 'edit_artifact') {
         const id = String(metadata.artifactId ?? args.id ?? '');
+        // A revision id is REQUIRED. Without it "the document exists" would
+        // credit any pre-existing artifact, which is the restored-attribution
+        // defect the fourth-gate review found.
+        const revisionId = String(metadata.revisionId ?? '');
         if (!id) return { ok: false, reason: 'the executor returned no artifact id' };
+        if (!revisionId) return { ok: false, reason: 'the executor returned no revision id' };
         const doc = await this.deps.getArtifact?.(id);
         if (!doc?.detail?.summary) return { ok: false, reason: 'the document could not be read back' };
+        if (projectId && doc.detail.summary.projectId !== projectId) {
+          return { ok: false, reason: 'the document belongs to another project' };
+        }
         const revision = doc.detail.summary.currentRevisionNumber;
-        if (metadata.revisionId && doc.detail.revision?.id && metadata.revisionId !== doc.detail.revision.id) {
+        if (doc.detail.revision?.id && revisionId !== doc.detail.revision.id) {
           return { ok: false, reason: 'the current revision is not the one the executor reported' };
         }
         return {
           ok: true,
           id,
+          artifactId: id,
+          revisionId,
+          resultId: id,
           detail: `Read back "${doc.detail.summary.title}" at revision ${revision}.`,
         };
       }
@@ -2040,19 +2461,35 @@ export class JarvisEngine {
         const artifactId = String(metadata.artifactId ?? args.id ?? '');
         const publicationId = String(metadata.publicationId ?? '');
         if (!artifactId || !publicationId) return { ok: false, reason: 'the publication record was not returned' };
+        const doc = await this.deps.getArtifact?.(artifactId).catch(() => null);
+        if (!doc?.detail?.summary?.id) return { ok: false, reason: 'the document could not be read back' };
+        if (projectId && doc.detail.summary.projectId !== projectId) {
+          return { ok: false, reason: 'the document belongs to another project' };
+        }
         const pubs = (await this.deps.listPublications?.(artifactId).catch(() => [])) ?? [];
         if (!pubs.some((p: any) => p.id === publicationId)) {
           return { ok: false, reason: 'the publication is not on the document record' };
         }
         const pub: any = pubs.find((p: any) => p.id === publicationId);
-        return { ok: true, id: artifactId, detail: `Read back publication ${pub?.label ?? publicationId} (${pub?.fileName ?? 'file'}).` };
+        return {
+          ok: true,
+          id: artifactId,
+          artifactId,
+          publicationId,
+          revisionId: String(pub?.revisionId ?? ''),
+          resultId: artifactId,
+          detail: `Read back publication ${pub?.label ?? publicationId} (${pub?.fileName ?? 'file'}).`,
+        };
       }
       if (tool === 'update_task') {
         const id = String(args.id ?? '');
         if (!id) return { ok: false, reason: 'no task id to read back' };
         const row = await this.deps.invoke('task:get', { id });
         if (!row || row.id !== id) return { ok: false, reason: 'the task could not be read back' };
-        return { ok: true, id, detail: `Read back task "${row.title}" (${row.status}).` };
+        if (projectId && row.projectId && row.projectId !== projectId) {
+          return { ok: false, reason: 'the task belongs to another project' };
+        }
+        return { ok: true, id, resultId: id, detail: `Read back task "${row.title}" (${row.status}).` };
       }
       return { ok: true, detail: textOf(result.content) };
     } catch (e) {
@@ -2144,6 +2581,11 @@ export class JarvisEngine {
       sessionId: run.conversationId,
       projectId: run.projectId,
       rawUserMessage: goal,
+      // The run's goal was derived from the operator's own message at creation
+      // (a restored write-capable run is failed before it can execute). It is
+      // still the one trusted text a nested capability may read.
+      trustedUserMessage: goal,
+      jarvisRunId: run.id,
       aiSource: 'jarvis',
       isolateWorkingSet: true,
       turnId: run.id,

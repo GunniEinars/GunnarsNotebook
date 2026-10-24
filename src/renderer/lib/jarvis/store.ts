@@ -1,5 +1,5 @@
 /**
- * Durable JARVIS run store â€” `app_state`, written idempotently.
+ * Durable JARVIS run store — `app_state`, written idempotently.
  *
  * The whole run document is replaced on every checkpoint. That is deliberately
  * a compare-and-replace of one bounded value rather than a row-level ledger:
@@ -352,7 +352,7 @@ function normalizeRun(raw: unknown): JarvisRun | null {
     r.workerRuntime === 'cloud' ||
     r.plan?.workerRuntime === 'cloud' ||
     runtimeIntent?.requested === 'cloud';
-  // When any local marker exists â€” including the goal's own offline wording â€”
+  // When any local marker exists — including the goal's own offline wording —
   // the effective runtime is LOCAL, even if a field was flipped to cloud: a
   // stored offline run can never become an online run. The integrity check below
   // then decides whether it may execute at all.
@@ -470,7 +470,7 @@ function normalizeRun(raw: unknown): JarvisRun | null {
   };
   if (integrityIssue) {
     run.status = 'failed';
-    run.error = `Stored runtime intent rejected â€” ${integrityIssue}`;
+    run.error = `Stored runtime intent rejected — ${integrityIssue}`;
     // Keep the local runtime, never the flipped cloud one, so even a direct
     // engine call cannot execute this record online.
     if (anyLocal) run.workerRuntime = 'local';
@@ -482,7 +482,7 @@ function normalizeRun(raw: unknown): JarvisRun | null {
   }
   if (!planCheck.ok) {
     run.status = 'failed';
-    run.error = `Stored plan rejected â€” ${planCheck.errors.slice(0, 3).join('; ')}`;
+    run.error = `Stored plan rejected — ${planCheck.errors.slice(0, 3).join('; ')}`;
     for (const step of Object.values(run.steps)) {
       if (step.status === 'pending' || step.status === 'running') step.status = 'failed';
     }

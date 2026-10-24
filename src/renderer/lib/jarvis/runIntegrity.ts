@@ -20,7 +20,7 @@ import {
   composeLocalEvidenceSummary,
   verifyAnswerReferences,
 } from './synthesis';
-import { validateWorkerFindings, type WorkerReply } from './worker';
+import { containsUnsupportedCompletionClaim, validateWorkerFindings, type WorkerReply } from './worker';
 import {
   JARVIS_LIMITS,
   type JarvisFinding,
@@ -350,30 +350,125 @@ function recomputeCoverage(run: JarvisRun): JarvisSourceCoverage {
   };
 }
 
-/** Recompute usage from step records, never trusting a lower stored total. */
-function recomputeUsage(run: JarvisRun): void {
-  let requests = run.usage.requests;
-  let input = run.usage.inputTokens;
-  let output = run.usage.outputTokens;
-  let cost = run.usage.estimatedCostUsd;
-  let reasoning = run.usage.reasoningTokens ?? 0;
-  let stepAttempts = 0;
+/** A stored usage field is trusted only when it is a finite, non-negative number. */
+function usageNumber(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  return value;
+}
+
+/**
+ * Recompute usage WITHOUT double counting and WITHOUT ever lowering a consumed
+ * budget.
+ *
+ * The previous version started from the stored run totals and ADDED every step
+ * total to them. `run.usage` already contains those steps, so every load added
+ * the same consumption again — three restores tripled a real 900-token call and
+ * inflated the estimated cost. The invariant now is:
+ *
+ *   reported = clamp( max(storedTotal, sum(step totals)) )
+ *
+ * `max` is deliberate: a stored total that is HIGHER than its steps is kept
+ * (conservative — a failed attempt may not have a step), and a stored total that
+ * was edited DOWN is restored from the steps. Negative / non-finite step values
+ * are clamped to zero and can therefore never reduce a consumed budget.
+ *
+ * Returns issues that make an UNFINISHED run non-resumable: when a completed
+ * model step has no usage record, the remaining budget cannot be established,
+ * and automatic continuation must stop rather than treating it as zero.
+ */
+function recomputeUsage(run: JarvisRun): string[] {
+  const issues: string[] = [];
+  let sumRequests = 0;
+  let sumInput = 0;
+  let sumOutput = 0;
+  let sumCost = 0;
+  let sumReasoning = 0;
+  let sumStepAttempts = 0;
+  let malformed = false;
+  let completedStepWithoutUsage = false;
+
   for (const step of Object.values(run.steps)) {
-    stepAttempts += step.attempts;
-    if (!step.usage) continue;
-    requests = Math.max(requests, step.usage.requests);
-    input += step.usage.inputTokens;
-    output += step.usage.outputTokens;
-    cost += step.usage.estimatedCostUsd;
-    reasoning += step.usage.reasoningTokens ?? 0;
+    sumStepAttempts += Math.max(0, Math.floor(step.attempts || 0));
+    if (!step.usage) {
+      if (
+        step.status === 'completed' &&
+        (step.kind === 'analysis' || step.kind === 'synthesis')
+      ) {
+        completedStepWithoutUsage = true;
+      }
+      continue;
+    }
+    const requests = usageNumber(step.usage.requests);
+    const input = usageNumber(step.usage.inputTokens);
+    const output = usageNumber(step.usage.outputTokens);
+    const cost = usageNumber(step.usage.estimatedCostUsd);
+    const reasoning =
+      step.usage.reasoningTokens === undefined ? 0 : usageNumber(step.usage.reasoningTokens);
+    if (
+      requests === null ||
+      input === null ||
+      output === null ||
+      cost === null ||
+      reasoning === null
+    ) {
+      malformed = true;
+      // Keep every valid component; the malformed one contributes zero.
+      sumRequests += requests ?? 0;
+      sumInput += input ?? 0;
+      sumOutput += output ?? 0;
+      sumCost += cost ?? 0;
+      sumReasoning += reasoning ?? 0;
+      continue;
+    }
+    sumRequests += requests;
+    sumInput += input;
+    sumOutput += output;
+    sumCost += cost;
+    sumReasoning += reasoning;
   }
-  // A stored total lower than the sum of its own steps is a budget bypass.
-  run.usage.requests = Math.min(MAX_STORED_TOKENS, Math.max(requests, 0));
-  run.usage.inputTokens = Math.min(MAX_STORED_TOKENS, Math.max(input, 0));
-  run.usage.outputTokens = Math.min(MAX_STORED_TOKENS, Math.max(output, 0));
-  run.usage.estimatedCostUsd = Math.min(MAX_STORED_COST_USD, Math.max(cost, 0));
-  run.usage.attempts = Math.max(run.usage.attempts ?? 0, stepAttempts);
-  if (reasoning > 0) run.usage.reasoningTokens = reasoning;
+
+  const terminal = ['completed', 'failed', 'cancelled'].includes(run.status);
+  run.usage.requests = Math.min(
+    MAX_STORED_TOKENS,
+    Math.max(0, Math.floor(run.usage.requests || 0), Math.floor(sumRequests))
+  );
+  run.usage.inputTokens = Math.min(
+    MAX_STORED_TOKENS,
+    Math.max(0, run.usage.inputTokens || 0, sumInput)
+  );
+  run.usage.outputTokens = Math.min(
+    MAX_STORED_TOKENS,
+    Math.max(0, run.usage.outputTokens || 0, sumOutput)
+  );
+  run.usage.estimatedCostUsd = Math.min(
+    MAX_STORED_COST_USD,
+    Math.max(0, run.usage.estimatedCostUsd || 0, sumCost)
+  );
+  run.usage.attempts = Math.max(0, Math.floor(run.usage.attempts || 0), sumStepAttempts);
+  if (sumReasoning > 0 || (run.usage.reasoningTokens ?? 0) > 0) {
+    run.usage.reasoningTokens = Math.max(0, run.usage.reasoningTokens ?? 0, sumReasoning);
+  }
+  // Estimated prompt/completion values are pre-call estimates, not measured
+  // usage. They are never re-added here (which is what inflated on each load);
+  // malformed values are clamped so they cannot go negative.
+  if (typeof run.usage.estimatedPromptTokens === 'number') {
+    run.usage.estimatedPromptTokens = Math.max(0, run.usage.estimatedPromptTokens);
+  }
+  if (typeof run.usage.estimatedCompletionTokens === 'number') {
+    run.usage.estimatedCompletionTokens = Math.max(0, run.usage.estimatedCompletionTokens);
+  }
+
+  if (!terminal && malformed) {
+    issues.push(
+      'stored usage contains a negative or malformed step value, so the remaining budget cannot be established'
+    );
+  }
+  if (!terminal && completedStepWithoutUsage) {
+    issues.push(
+      'a completed model step has no usage record, so the remaining budget cannot be established; automatic continuation was stopped'
+    );
+  }
+  return issues;
 }
 
 function recomposeLocalSynthesis(run: JarvisRun): void {
@@ -410,20 +505,53 @@ function recomposeLocalSynthesis(run: JarvisRun): void {
   }
 }
 
-function revalidateCloudSynthesis(run: JarvisRun): void {
-  if (!run.synthesis) return;
+/**
+ * Revalidate a restored CLOUD synthesis with the SAME truthfulness rule the
+ * live path applies (`parseSynthesisReply`). A synthesis is written BEFORE any
+ * action executes, so a completion claim in it is unsupported by construction —
+ * even if an action later happened to apply. On restore the answer, the
+ * contradictions and the uncertainties are all inspected; an unsupported claim
+ * invalidates the synthesis and the run must not remain `completed`.
+ */
+function revalidateCloudSynthesis(run: JarvisRun): string[] {
+  const issues: string[] = [];
+  if (!run.synthesis) return issues;
+  const answer = String(run.synthesis.answer ?? '').trim();
+  if (!answer) {
+    issues.push('the stored cloud synthesis has no answer');
+    return issues;
+  }
+  if (containsUnsupportedCompletionClaim(answer)) {
+    issues.push(
+      'the stored cloud synthesis asserts a completed change it cannot have made (synthesis runs before execution)'
+    );
+    return issues;
+  }
+  const safeList = (values: readonly string[] | undefined): string[] =>
+    (values ?? [])
+      .filter((value) => typeof value === 'string' && value.trim().length > 0)
+      .filter((value) => !containsUnsupportedCompletionClaim(value))
+      .slice(0, JARVIS_LIMITS.maxListItems)
+      .map((value) => value.slice(0, 1000));
+
   run.synthesis.verifiedEvidence = new Set(
     run.findings.flatMap((finding) => finding.evidence.map((ev) => `${ev.sourceId}|${ev.quote ?? ''}`))
   ).size;
   const allowed = allowedSynthesisIds(run.findings, run.sources);
-  const verified = verifyAnswerReferences(run.synthesis.answer, allowed);
-  if (verified.removed.length > 0) {
-    run.synthesis.answer = verified.answer;
-    run.synthesis.uncertainties = [
-      ...(run.synthesis.uncertainties ?? []),
-      `${verified.removed.length} cited id(s) were not part of the revalidated evidence and were removed.`,
-    ].slice(0, JARVIS_LIMITS.maxListItems);
+  const verified = verifyAnswerReferences(answer, allowed);
+  run.synthesis.answer = verified.answer;
+  run.synthesis.summary = verified.answer.slice(0, 500);
+  run.synthesis.contradictions = safeList(run.synthesis.contradictions);
+  run.synthesis.uncertainties = safeList([
+    ...(run.synthesis.uncertainties ?? []),
+    ...(verified.removed.length > 0
+      ? [`${verified.removed.length} cited id(s) were not part of the revalidated evidence and were removed.`]
+      : []),
+  ]);
+  if (!run.synthesis.answer.trim()) {
+    issues.push('the stored cloud synthesis has no answer after reference revalidation');
   }
+  return issues;
 }
 
 function completedStateIssue(run: JarvisRun): string | null {
@@ -435,6 +563,11 @@ function completedStateIssue(run: JarvisRun): string | null {
   }
   if (!Object.values(run.steps).some((step) => step.kind === 'synthesis' && step.status === 'completed')) {
     return 'the run is marked completed but its synthesis did not complete';
+  }
+  // A completed run must carry the synthesis it claims to have completed. A
+  // missing synthesis is not an empty answer; it is a false completion.
+  if (!run.synthesis || !String(run.synthesis.answer ?? '').trim()) {
+    return 'the run is marked completed but has no valid synthesis';
   }
   return null;
 }
@@ -518,6 +651,25 @@ export function withholdStoredSynthesis(run: JarvisRun): void {
   };
 }
 
+/** M4 — run, validated plan and source scope must agree before content leaves. */
+function projectConsistencyIssues(run: JarvisRun): string[] {
+  const issues: string[] = [];
+  if (run.projectId && run.plan.projectId && run.projectId !== run.plan.projectId) {
+    issues.push(
+      'the stored run project differs from the validated plan project, so its source scope cannot be trusted'
+    );
+  }
+  if (run.projectId) {
+    for (const source of run.sources) {
+      if (!source.projectId) continue;
+      if (source.projectId !== run.projectId) {
+        issues.push(`source ${source.id} belongs to another project`);
+      }
+    }
+  }
+  return issues;
+}
+
 export interface StoredRunRevalidation {
   issues: string[];
 }
@@ -532,12 +684,13 @@ export function revalidateStoredRun(run: JarvisRun, now = Date.now()): StoredRun
     issues.push('the stored plan structure digest does not match the stored plan');
   }
   issues.push(...reconcilePlanAndSteps(run.plan, run.steps));
+  issues.push(...projectConsistencyIssues(run));
   issues.push(...revalidateEvidence(run).issues);
 
   run.coverage = recomputeCoverage(run);
-  recomputeUsage(run);
+  issues.push(...recomputeUsage(run));
   if (run.workerRuntime === 'local') recomposeLocalSynthesis(run);
-  else revalidateCloudSynthesis(run);
+  else issues.push(...revalidateCloudSynthesis(run));
 
   const completionIssue = completedStateIssue(run);
   if (completionIssue) issues.push(completionIssue);

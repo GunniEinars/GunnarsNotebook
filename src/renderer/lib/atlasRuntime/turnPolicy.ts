@@ -145,7 +145,12 @@ export interface TurnMutationPolicy {
   /** May this turn perform project-scoped writes at all? */
   projectWritesAllowed: boolean;
   /** Why not, when it may not. */
-  reason?: 'review-turn';
+  /**
+   * `review-turn`: the operator asked to review/analyse, not to change.
+   * `untrusted-provenance`: the caller supplied only a concatenated prompt, so
+   * no operator message exists to authorise a change. Both fail closed.
+   */
+  reason?: 'review-turn' | 'untrusted-provenance';
   /** One truthful sentence for the refusal, naming what to do instead. */
   detail?: string;
 }

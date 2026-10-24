@@ -17,6 +17,28 @@
 import { appLog, appWarn } from '../../store/useLogStore';
 import type { JarvisApprovalOutcome } from './types';
 
+/**
+ * Is this approval still the one its run is waiting on?
+ *
+ * Read by the execution path immediately before a gated write. A stale card
+ * (cancelled, rejected, already continued, or restored without authority) must
+ * not execute even when deleting its durable row failed. No state is changed by
+ * this check, and it fails closed on any error.
+ */
+export async function isJarvisApprovalLive(approvalId: string): Promise<boolean> {
+  if (!approvalId) return false;
+  try {
+    const { jarvisEngine } = await import('./engine');
+    return jarvisEngine.isApprovalLive(approvalId);
+  } catch (e) {
+    appWarn('[Jarvis]', 'Could not establish whether an approval is live', {
+      approvalId,
+      error: String(e),
+    });
+    return false;
+  }
+}
+
 export async function reconcileJarvisApproval(
   approvalId: string,
   outcome: JarvisApprovalOutcome

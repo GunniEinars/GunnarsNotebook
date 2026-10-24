@@ -4185,3 +4185,38 @@ unit suite **7,382 passed / 22 skipped / 0 failed** (424 files); full Rust suite
 provider 'props' acceptance **NOT RUN**. No installer, application launch,
 Settings mutation, credential/DPAPI operation, model download, cloud AI call or
 Git push was performed.
+
+---
+
+## Offline JARVIS — fourth-gate targeted remediation (development tree, 2026-10-24)
+
+**Status: implemented and unit/Rust-tested in the development working tree.
+Installed production remains v3.79.36. NOT installed, launched, native-accepted,
+live-provider accepted or pushed. No independent review PASS is claimed.**
+
+Third review verdict preserved verbatim:
+[`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_3.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_3.md).
+Full record:
+[`ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md).
+
+- **P0** — Notebook document text can no longer become the authoritative user
+  message. The trusted surface supplies `userMessage` separately; a legacy
+  composed prompt has no authority, forces `noWrite`, resolves no grants and
+  cannot start JARVIS. `start_jarvis_workflow` reads only
+  `context.trustedUserMessage`.
+- **M1** — restored cloud synthesis applies the live completion-claim rule; a
+  completed run without a valid synthesis cannot remain completed.
+- **M2** — restored writes are credited only from durable
+  `agent_action_log` attestations, never from editable `app_state`, an existing
+  publication or an existing artifact. Stale approvals are refused and deletion
+  failures are reported.
+- **M3** — usage is `max(stored, summed steps)`, clamped and never lowered; a
+  completed model step without usage stops automatic continuation.
+- **M4** — run, plan and source project scope must agree before a provider
+  request.
+
+Gates: `npx tsc --noEmit` 0 errors; renderer **7,400 passed / 22 skipped**;
+Rust **570 passed / 10 ignored**; ESLint 0 errors; `lint:ps1` 19 clean; the
+fourth-gate suite 18/18. Native, live-provider and installer acceptance
+**NOT RUN**. No production DB/Settings/credential/DPAPI/model/cloud operation
+and no push.

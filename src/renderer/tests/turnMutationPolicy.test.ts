@@ -334,7 +334,10 @@ describe('the deterministic create fast path cannot swallow a sentence', () => {
     // One helper, derived from the user's message exactly once per turn…
     expect(src).toMatch(/private async deriveTurnWriteAuthority\(/);
     // …and used by every deterministic write path, not just the LLM one.
-    const uses = src.match(/deriveTurnWriteAuthority\(\s*userInput/g) ?? [];
+    // `userInput` inside executeAction, `authorityInput` on the deterministic
+    // processRequest paths. Both are the OPERATOR message; the composed prompt
+    // is never passed here.
+    const uses = src.match(/deriveTurnWriteAuthority\(\s*(?:userInput|authorityInput)/g) ?? [];
     expect(uses.length).toBeGreaterThanOrEqual(3); // executeAction + proactive + directTool
     // v3.79.23 2b-1 — each deterministic path also threads the SAME chat
     // mutation authority (empty grants) as the model path, so no deterministic

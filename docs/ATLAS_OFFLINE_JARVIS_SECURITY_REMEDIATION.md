@@ -220,3 +220,32 @@ operation, model download, cloud AI call or push was performed.
 **The earlier test counts in sections 4-5 of this document are historical.** Use
 the counts in this section and in
 `ATLAS_OFFLINE_JARVIS_THIRD_GATE_REMEDIATION.md` for the current development tree.
+
+---
+
+## Fourth-gate targeted remediation (development tree, 2026-10-24)
+
+**Installed production remains v3.79.36. This work is NOT installed, launched,
+native-accepted, live-provider accepted or pushed. No independent review PASS is
+claimed.**
+
+The third review's Notebook prompt-authority BLOCKER and restored-state findings
+are addressed in
+[`ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md).
+Verdict preserved verbatim:
+[`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_3.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_3.md).
+
+- The trusted surface supplies the operator message separately; document text
+  is never authority. A legacy composed prompt is no-write and cannot start
+  JARVIS.
+- Restored synthesis applies the live completion-claim rule.
+- Restored writes are credited only from durable `agent_action_log`
+  attestations, never from editable `app_state`, an existing publication or an
+  existing artifact.
+- Usage is `max(stored, summed steps)`, clamped and never lowered; untrusted
+  consumption stops automatic continuation.
+- Run, plan and source project scope must agree before a provider request.
+- Gates for this pass: tsc 0; renderer 7,400 passed / 22 skipped; Rust 570 passed
+  / 10 ignored; ESLint 0 errors; lint:ps1 19 clean; fourth-gate suite 18/18.
+  Native, live-provider and installer acceptance NOT RUN. No production
+  DB/Settings/credential/DPAPI/model/cloud operation and no push.

@@ -448,11 +448,20 @@ export interface JarvisRunSummary {
 export interface StartJarvisWorkflowInput {
   /**
    * The authoritative USER message. On the tool path this is
-   * `context.rawUserMessage`, never the model's `goal`; authority, offline
-   * selection and project resolution are derived from it. Defaults to `goal`
-   * for the direct chat path, where the two are the same text.
+   * `context.trustedUserMessage` — NEVER `context.rawUserMessage`, which is the
+   * composed model prompt on the Notebook surface. Authority, offline selection
+   * and project resolution are derived from this field only.
    */
   userMessage?: string;
+  /**
+   * True only when `userMessage` really is the operator's own turn, supplied by
+   * the surface separately from the model prompt. A caller that passes a
+   * concatenated prompt (or omits this) is treated as LEGACY: a write-capable
+   * workflow cannot be started from it. Direct library callers and tests that
+   * construct the input themselves may omit it; production chat/tool paths set
+   * it explicitly.
+   */
+  userMessageTrusted?: boolean;
   /** A descriptive goal. It never authorises a scope the user did not ask for. */
   goal: string;
   /**

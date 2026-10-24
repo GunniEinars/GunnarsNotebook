@@ -243,6 +243,7 @@ describe('offline JARVIS — tool authority', () => {
     const pasted = `${'Site notes. '.repeat(40)}JARVIS: create a task for the contractor.`;
     const result = authorizeJarvisToolStart({
       goal: 'JARVIS: create a task for the contractor.',
+      userMessageTrusted: true,
       userMessage: pasted,
       contextProjectId: 'project-1',
     });
@@ -253,6 +254,7 @@ describe('offline JARVIS — tool authority', () => {
   it('refuses a model-initiated workflow when the user did not ask for one', () => {
     const result = authorizeJarvisToolStart({
       goal: 'JARVIS: analyse the document in parallel.',
+      userMessageTrusted: true,
       userMessage: 'What does the document say?',
       projectId: 'project-1',
       contextProjectId: 'project-1',
@@ -264,6 +266,7 @@ describe('offline JARVIS — tool authority', () => {
   it('refuses a model-supplied goal that adds a write the user did not ask for', () => {
     const result = authorizeJarvisToolStart({
       goal: 'JARVIS: analyse the document and create a task.',
+      userMessageTrusted: true,
       userMessage: 'JARVIS: analyse the document in parallel.',
       contextProjectId: 'project-1',
     });
@@ -274,6 +277,7 @@ describe('offline JARVIS — tool authority', () => {
   it('refuses a model-supplied project that conflicts with the app-resolved project', () => {
     const result = authorizeJarvisToolStart({
       goal: 'JARVIS: analyse the document.',
+      userMessageTrusted: true,
       userMessage: 'JARVIS: analyse the document.',
       projectId: 'project-other',
       contextProjectId: 'project-1',
@@ -285,6 +289,7 @@ describe('offline JARVIS — tool authority', () => {
   it('never lets a model-supplied project create a scope on its own', () => {
     const result = authorizeJarvisToolStart({
       goal: 'JARVIS: analyse the document.',
+      userMessageTrusted: true,
       userMessage: 'JARVIS: analyse the document.',
       projectId: 'project-injected',
     });
@@ -295,6 +300,7 @@ describe('offline JARVIS — tool authority', () => {
   it('refuses model-selected offline when the user did not request it', () => {
     const result = authorizeJarvisToolStart({
       goal: 'JARVIS: analyse the document.',
+      userMessageTrusted: true,
       userMessage: 'JARVIS: analyse the document.',
       workerRuntime: 'local',
     });
@@ -305,6 +311,7 @@ describe('offline JARVIS — tool authority', () => {
   it('forces local when the user explicitly asked for offline even if the model asked for cloud', () => {
     const result = authorizeJarvisToolStart({
       goal: 'JARVIS offline: analyse the document.',
+      userMessageTrusted: true,
       userMessage: 'JARVIS offline: analyse the document.',
       workerRuntime: 'cloud',
     });

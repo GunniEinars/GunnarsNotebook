@@ -1484,6 +1484,11 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
       }
 
       const stream = agentController.processMessageStream(enhancedPrompt, {
+        // 4th-gate P0 — the operator's ACTUAL message, separate from the
+        // composed prompt above. `enhancedPrompt` carries document bodies,
+        // retrieved passages and visual instructions; none of that is
+        // authority, and an embedded "User request:" is just document text.
+        userMessage: query.trim(),
         conversationId: agentConversationId,
         projectId,
         knowledgeBaseId,

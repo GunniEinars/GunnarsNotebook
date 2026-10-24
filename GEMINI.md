@@ -5176,3 +5176,41 @@ unit suite **7,382 passed / 22 skipped / 0 failed** (424 files); full Rust suite
 provider 'props' acceptance **NOT RUN**. No installer, application launch,
 Settings mutation, credential/DPAPI operation, model download, cloud AI call or
 Git push was performed.
+
+---
+
+## Offline JARVIS fourth-gate targeted remediation (development working tree, 2026-10-24)
+
+**Installed production remains v3.79.36. This work is not installed, launched,
+native-accepted, live-provider accepted or pushed, and no independent review
+PASS is claimed.** The third review verdict is preserved verbatim in
+[`docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_3.md`](docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_3.md);
+the full record is
+[`docs/ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md).
+
+- **P0 — the Notebook document can no longer become the instruction.**
+  `src/renderer/lib/atlasRuntime/turnAuthorityInput.ts` is the ONE provenance
+  decision. Notebook Atlas, Global Atlas and the renderer/Telegram bridge pass
+  the operator's actual turn separately from the composed model prompt. With no
+  `userMessage`, the authority message is EMPTY: JARVIS cannot start, no grants
+  resolve, and `applyProvenanceToWriteEnvelope` forces `noWrite`. No
+  first/last-marker selection is an authority boundary. `start_jarvis_workflow`
+  reads only `context.trustedUserMessage`.
+- **M1** — the live completion-claim rule is applied to a restored synthesis
+  answer, contradictions and uncertainties; a completed cloud run without a
+  valid synthesis cannot remain completed.
+- **M2** — restored writes are credited only from durable `agent_action_log`
+  attestations, never from editable `app_state`, an existing publication or an
+  existing artifact. Stale cards are refused by `isApprovalLive`; approval
+  deletion failure is reported.
+- **M3** — usage is `max(stored, summed steps)`, malformed/negative values are
+  clamped, a consumed budget is never lowered, and a completed model step with
+  no usage record stops automatic continuation.
+- **M4** — run, plan and source project scope must agree before a provider
+  request; a cross-project source is excluded before it is sent.
+
+Gates: `npx tsc --noEmit` 0 errors; renderer **7,400 passed / 22 skipped**;
+Rust **570 passed / 10 ignored**; ESLint 0 errors; `lint:ps1` 19 clean; the new
+fourth-gate suite 18/18. Native and live acceptance **NOT RUN**. No installer,
+launch, production DB/Settings/credential operation, DPAPI, model download,
+cloud inference or push.

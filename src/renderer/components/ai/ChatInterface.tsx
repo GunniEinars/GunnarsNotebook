@@ -531,6 +531,10 @@ export function ChatInterface() {
       setMessages((prev) => [...prev, placeholderMessage]);
 
       const stream = agentController.processMessageStream(currentInput, {
+        // 4th-gate P0 — the user's own turn. Global chat composes no document
+        // context into `currentInput` today, but the field is what makes the
+        // authority contract explicit rather than inferred from the prompt.
+        userMessage: currentInput,
         signal: controller.signal,
         conversationId,
         projectId: params.id || undefined,

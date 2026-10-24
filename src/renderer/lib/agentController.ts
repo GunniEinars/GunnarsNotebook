@@ -179,6 +179,11 @@ import { lifecycleOf } from './projectLifecycle';
 // only; ordinary chat never becomes a workflow.
 import { isExplicitOfflineRequest, isJarvisWorkflowRequest, startJarvisFromChat } from './jarvis';
 import { splitInstructionAndContent } from './jarvis/instructionBoundary';
+import {
+  applyProvenanceToWriteEnvelope,
+  resolveTurnAuthorityInput,
+  untrustedTurnMutationPolicy,
+} from './atlasRuntime/turnAuthorityInput';
 import { MODELS, calcTtfFromPolicy, getModePolicy, type ModePolicy } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -1150,7 +1155,9 @@ export class AgentController {
         break;
     }
 
-    return this.processRequest(enhancedMessage, convId, projectId, knowledgeBaseId, signal);
+    // `message` is the operator's own turn; the interface prefix is display
+    // only. It is the trustworthy authority input for this legacy entry point.
+    return this.processRequest(enhancedMessage, convId, projectId, knowledgeBaseId, signal, message);
   }
 
   /**
@@ -1210,6 +1217,34 @@ export class AgentController {
       images,
     } = options;
 
+    // ── 4th-gate P0: the authoritative user message has ONE provenance ───────
+    //
+    // `message` is the MODEL PROMPT. On the Notebook surface it is a
+    // concatenation of selected document bodies, retrieved passages and visual
+    // instructions followed by the user's own words. Document text is data; it
+    // must never classify the turn, select a workflow, choose a project, or
+    // authorise a write. The trusted surfaces pass the user's actual message as
+    // `options.userMessage`; a legacy caller that supplies only a concatenated
+    // prompt is recognised as UNTRUSTED and its authority message is empty.
+    //
+    // There is no delimiter search here. A `User request:` string inside a
+    // document is just text, and no first/last-marker rule can make it
+    // authority.
+    const turnAuthorityInput = resolveTurnAuthorityInput(message, options);
+    const hasTrustedUserMessage = turnAuthorityInput.trusted;
+    // The user's own words. For a trusted caller this is the supplied message;
+    // for a legacy caller it is still the best READ-ONLY classification input,
+    // but it is never used as authority (see `authorityMessage`).
+    const cleanMessage = hasTrustedUserMessage
+      ? this.extractCleanMessage(turnAuthorityInput.authorityMessage)
+      : this.extractCleanMessage(message);
+    // The ONLY string write authority / workflow intent / project preflight
+    // may read. Empty for a legacy concatenated prompt.
+    const authorityMessage = hasTrustedUserMessage ? cleanMessage : '';
+    const jarvisInstruction = hasTrustedUserMessage
+      ? splitInstructionAndContent(authorityMessage)
+      : { instruction: '', content: '', separated: false, reliable: false, writesAllowed: false, reason: 'no trusted user message' };
+
     // Stage 2G — a per-turn correlation id. `conversationId`/`sessionId` is a
     // constant for the whole main chat panel (MAIN_CHAT_CONVERSATION_ID), so
     // it cannot tell two different turns apart — there was previously no way
@@ -1230,8 +1265,10 @@ export class AgentController {
     // path can widen it.
 
     // 0. Check for autopilot commands first
-    if (projectId) {
-      const autopilotResponse = await this.processAutopilotCommand(message, projectId);
+    if (projectId && hasTrustedUserMessage) {
+      // A command must come from the operator's own message, never from a
+      // document body that happens to say "enable autopilot".
+      const autopilotResponse = await this.processAutopilotCommand(authorityMessage, projectId);
       if (autopilotResponse) {
         yield autopilotResponse.content;
         yield autopilotResponse;
@@ -1286,7 +1323,6 @@ export class AgentController {
     // pins the call count, and the deterministic paths classify separately
     // because they run before this variable exists and return before it is
     // used — two consumers over an identical pure input).
-    const cleanMessage = this.extractCleanMessage(message);
     const turnIntent = classifyTurn(cleanMessage);
 
     // Stage 2 — assemble the turn's current-object context ONCE, from
@@ -1341,11 +1377,14 @@ export class AgentController {
     let preflightAppend = '';
     let resolvedTargets: ResolvedEntity[] = [];
     if (
-      turnIntent.references.length > 0 ||
-      (turnIntent.verb === 'write' && turnIntent.registers.size > 0)
+      hasTrustedUserMessage &&
+      (turnIntent.references.length > 0 ||
+        (turnIntent.verb === 'write' && turnIntent.registers.size > 0))
     ) {
       try {
-        resolvedTargets = await preflightEntities(cleanMessage, turnIntent);
+        // Row resolution is an AUTHORITY input (a grant binds the row it finds).
+        // It may only read the user's own message, never a document body.
+        resolvedTargets = await preflightEntities(authorityMessage, turnIntent);
       } catch (err) {
         console.warn('[AgentController] Entity preflight failed (non-fatal):', err);
       }
@@ -1367,10 +1406,15 @@ export class AgentController {
     // The turn's own deterministically-established project scope (never collapsed
     // to a bare id/null — `ProjectScopeState` preserves ambiguous/unresolved).
     let namedProject: ProjectScopeState = { kind: 'none' };
-    try {
-      namedProject = await preflightProject(cleanMessage, turnIntent);
-    } catch (err) {
-      console.warn('[AgentController] Project preflight failed (non-fatal):', err);
+    if (hasTrustedUserMessage) {
+      try {
+        // A project named inside a document is not the operator choosing a
+        // project. Only the user's own message and the app-resolved surface
+        // scope may establish this binding.
+        namedProject = await preflightProject(authorityMessage, turnIntent);
+      } catch (err) {
+        console.warn('[AgentController] Project preflight failed (non-fatal):', err);
+      }
     }
 
     // The project the authority is bound to: the one the user NAMED (trusted),
@@ -1383,8 +1427,11 @@ export class AgentController {
       turnId,
       projectBinding: authorityProjectBinding,
       grants: resolveChatMutationAuthority({
-        userMessage: cleanMessage,
-        writeBasisCandidates: findExplicitWriteCandidates(cleanMessage),
+        // Empty for a legacy concatenated prompt: an empty message grants
+        // nothing, which is the fail-closed answer the fourth-gate review asks
+        // for.
+        userMessage: authorityMessage,
+        writeBasisCandidates: findExplicitWriteCandidates(authorityMessage),
         establishedProjectContext: { projectId: authorityProjectBinding },
         entityResolution: resolvedTargets,
         turnIdentity: turnId,
@@ -1414,22 +1461,26 @@ export class AgentController {
     //
     // This path is independent of `autonomousAgentEnabled`, so an on-demand
     // workflow works with proactive monitoring OFF.
-    if (isJarvisWorkflowRequest(cleanMessage)) {
+    if (hasTrustedUserMessage && isJarvisWorkflowRequest(cleanMessage)) {
       const jarvisConversationId = String(conversationId ?? MAIN_CHAT_CONVERSATION_ID);
       // Offline authority comes from the INSTRUCTION half only, never from an
       // "offline" word inside a pasted document.
-      const jarvisInstruction = splitInstructionAndContent(cleanMessage).instruction;
       try {
         const started = await startJarvisFromChat({
           // The user's own message is the authoritative scope on both paths.
-          userMessage: cleanMessage,
-          goal: cleanMessage,
+          userMessage: authorityMessage,
+          goal: jarvisInstruction.instruction,
+          instructionText: jarvisInstruction.instruction,
+          writesAuthorized: jarvisInstruction.writesAllowed,
+          userMessageTrusted: true,
           conversationId: jarvisConversationId,
           projectId: effectiveProjectId,
           projectNameHint: undefined,
           // Offline is selected from the USER's own words, never inferred from
           // a provider setting or a stored credential.
-          ...(isExplicitOfflineRequest(jarvisInstruction) ? { workerRuntime: 'local' as const } : {}),
+          ...(isExplicitOfflineRequest(jarvisInstruction.instruction)
+            ? { workerRuntime: 'local' as const }
+            : {}),
           sources: Array.isArray(sourceDocuments) ? sourceDocuments : [],
           surfaceArtifactId,
           surfaceArtifactTitle,
@@ -1482,12 +1533,16 @@ export class AgentController {
     // approval is never carried over.
     const continuityConversationId = String(conversationId ?? MAIN_CHAT_CONVERSATION_ID);
     const workflowState: WorkflowContinuityState | null = await loadWorkflowState(continuityConversationId);
-    const continuityDecision = decideContinuityTurn({
-      message: cleanMessage,
-      intent: turnIntent,
-      state: workflowState,
-      activeProjectId: effectiveProjectId,
-    });
+    // Continuity "apply" is a WRITE. A legacy concatenated prompt cannot
+    // establish that the operator said "apply", so it gets no continuity route.
+    const continuityDecision = hasTrustedUserMessage
+      ? decideContinuityTurn({
+          message: authorityMessage,
+          intent: turnIntent,
+          state: workflowState,
+          activeProjectId: effectiveProjectId,
+        })
+      : ({ mode: 'none' } as const);
     const continuityResponse = (content: string, meta: Record<string, unknown>): AgentResponse => ({
       content,
       agentName: 'Atlas',
@@ -1580,8 +1635,11 @@ export class AgentController {
           projectId: effectiveProjectId,
           turnId,
           rawUserMessage: cleanMessage,
-          writeEnvelope: deriveWriteEnvelope(cleanMessage, turnIntent),
-          mutationPolicy: deriveTurnMutationPolicy(cleanMessage, turnIntent),
+          trustedUserMessage: hasTrustedUserMessage ? authorityMessage : undefined,
+          writeEnvelope: deriveWriteEnvelope(authorityMessage, turnIntent),
+          mutationPolicy: hasTrustedUserMessage
+            ? deriveTurnMutationPolicy(authorityMessage, turnIntent)
+            : untrustedTurnMutationPolicy(),
           mutationAuthority: chatMutationAuthority,
           workflowSelection: { setId: continuityDecision.setId, itemIds: continuityDecision.itemIds },
         } as any
@@ -1623,7 +1681,9 @@ export class AgentController {
       message.includes('[CATCH-UP CONTENT]') || // CatchUp page
       message.includes('[DOCUMENT ANALYSIS MODE]') || // Notebook document analysis
       message.includes('[ATTACHED FILE:'); // CatchUp file attachments
-    const capability = routeCapability(cleanMessage, turnIntent, {
+    // Routing reads the AUTHORITATIVE message only. A document body cannot turn
+    // a read-only question into a document write or a canonical create.
+    const capability = routeCapability(authorityMessage, turnIntent, {
       projectId,
       artifactId: surfaceArtifactId,
       artifactTitle: surfaceArtifactTitle,
@@ -1645,11 +1705,11 @@ export class AgentController {
     const directCRUD =
       capabilityNeedsModel || capability.target === 'propose_canonical_records'
         ? null
-        : checkDirectCRUD(message);
+        : checkDirectCRUD(authorityMessage);
     if (directCRUD) {
       console.log(`[AgentController] Direct CRUD: ${directCRUD.action}`, directCRUD.parameters);
       const crudContext = await this.getContext(conversationId, projectId);
-      const crudCleanMsg = this.extractCleanMessage(message);
+      const crudCleanMsg = authorityMessage;
       const crudMessageId = newConversationMessageId();
       crudContext.activeUserMessageId = crudMessageId;
       crudContext.history.push({ role: 'user' as const, kind: 'user', content: crudCleanMsg, messageId: crudMessageId });
@@ -1658,7 +1718,7 @@ export class AgentController {
         directCRUD.action,
         directCRUD.parameters,
         crudContext,
-        message,
+        authorityMessage,
         signal,
         conversationId,
         turnId,
@@ -1670,9 +1730,13 @@ export class AgentController {
 
     // 2. Check for confirmation/rejection of a pending proposal
     const convId = conversationId || 'default';
-    const cleanForCheck = this.extractCleanMessage(message);
+    // A "yes" must be the operator's own answer. A document body containing
+    // "yes" cannot confirm a pending write from a legacy concatenated prompt.
+    const cleanForCheck = hasTrustedUserMessage
+      ? this.extractCleanMessage(authorityMessage)
+      : '';
 
-    if (checkConfirmation(cleanForCheck)) {
+    if (cleanForCheck && checkConfirmation(cleanForCheck)) {
       const proposal = this.pendingProposal.get(convId);
       if (proposal && Date.now() - proposal.proposedAt < this.PROPOSAL_TTL_MS) {
         console.log('[AgentController] Executing confirmed proposal:', proposal.action);
@@ -1685,7 +1749,7 @@ export class AgentController {
           proposal.action,
           confirmedExecutionArgs(proposal),
           context,
-          message,
+          authorityMessage,
           signal,
           convId,
           turnId,
@@ -1696,7 +1760,7 @@ export class AgentController {
       }
     }
 
-    if (checkRejection(cleanForCheck)) {
+    if (cleanForCheck && checkRejection(cleanForCheck)) {
       const proposal = this.pendingProposal.get(convId);
       if (proposal) {
         this.pendingProposal.delete(convId);
@@ -1790,7 +1854,9 @@ export class AgentController {
     // What this turn may change, derived from the user's own message — never
     // from the model. Threaded into every tool call the turn makes so a
     // review/analysis request cannot silently mutate the project.
-    const turnMutationPolicy = deriveTurnMutationPolicy(cleanMessage, turnIntent);
+    const turnMutationPolicy = hasTrustedUserMessage
+      ? deriveTurnMutationPolicy(authorityMessage, turnIntent)
+      : untrustedTurnMutationPolicy();
     if (!turnMutationPolicy.projectWritesAllowed) {
       appLog(
         '[Atlas]',
@@ -1812,14 +1878,18 @@ export class AgentController {
     // The capability decided above informs it: an artifact operation is inside
     // the request's authority, and "tasks from the document" means TASKS (never
     // a project, whatever "verkefni" reads as on its own).
-    let writeEnvelope = deriveWriteEnvelope(cleanMessage, turnIntent, envelopeHintFor(capability));
+    let writeEnvelope = applyProvenanceToWriteEnvelope(
+      deriveWriteEnvelope(authorityMessage, turnIntent, envelopeHintFor(capability)),
+      hasTrustedUserMessage
+    );
     // A bare "yes" confirms the previous request and carries ITS scope — found
     // live: "Já, búðu þau til." after a tasks request created an RFI too.
     const envelopeKey = String(conversationId ?? MAIN_CHAT_CONVERSATION_ID);
     const previousEnvelope = lastTurnEnvelopes.get(envelopeKey);
     if (
+      hasTrustedUserMessage &&
       writeEnvelope.unrestricted &&
-      isBareConfirmation(cleanMessage, turnIntent) &&
+      isBareConfirmation(authorityMessage, turnIntent) &&
       previousEnvelope &&
       !previousEnvelope.envelope.unrestricted &&
       Date.now() - previousEnvelope.at < CONFIRMATION_SCOPE_MS
@@ -1829,7 +1899,9 @@ export class AgentController {
         registers: [...writeEnvelope.registers],
       });
     }
-    lastTurnEnvelopes.set(envelopeKey, { envelope: writeEnvelope, at: Date.now() });
+    if (hasTrustedUserMessage) {
+      lastTurnEnvelopes.set(envelopeKey, { envelope: writeEnvelope, at: Date.now() });
+    }
 
     // ── What does the user want ACCOMPLISHED? (3.69.0) ──────────────────────
     //
@@ -2482,8 +2554,8 @@ export class AgentController {
     let modelMutationAuthority: TurnMutationAuthority = chatMutationAuthority;
     if ((capability.documentOps?.length ?? 0) > 0) {
       const documentGrants = resolveDocumentTurnAuthority({
-        userMessage: cleanMessage,
-        writeBasisCandidates: findExplicitWriteCandidates(cleanMessage),
+        userMessage: authorityMessage,
+        writeBasisCandidates: findExplicitWriteCandidates(authorityMessage),
         establishedProjectContext: { projectId: authorityProjectBinding },
         entityResolution: resolvedTargets,
         turnIdentity: turnId,
@@ -3463,7 +3535,9 @@ export class AgentController {
         try {
           const toolCallObj = { id: `fallback-${Date.now()}`, name: toolName, args: toolArgs };
           const toolResult = await toolExecutor.execute(toolCallObj, {
-            rawUserMessage: message,
+            // The user's own message, never the concatenated model prompt.
+            rawUserMessage: cleanMessage,
+            trustedUserMessage: hasTrustedUserMessage ? authorityMessage : undefined,
             sessionId: convId,
             turnId,
             activeUserMessageId: context.activeUserMessageId,
@@ -3629,7 +3703,9 @@ export class AgentController {
           // not the one the user had open — because THIS is the path a normal
           // "create a task" chat turn actually runs through.
           const toolResult = await toolExecutor.execute(toolCallObj, {
-            rawUserMessage: message,
+            // The user's own message, never the concatenated model prompt.
+            rawUserMessage: cleanMessage,
+            trustedUserMessage: hasTrustedUserMessage ? authorityMessage : undefined,
             sessionId: convId,
             turnId,
             activeUserMessageId: context.activeUserMessageId,
@@ -4007,7 +4083,9 @@ User's original request: "${message}"`;
             };
             try {
               const toolResult = await toolExecutor.execute(toolCallObj, {
-                rawUserMessage: message,
+                // The user's own message, never the concatenated model prompt.
+                rawUserMessage: cleanMessage,
+                trustedUserMessage: hasTrustedUserMessage ? authorityMessage : undefined,
                 sessionId: convId,
                 turnId,
                 activeUserMessageId: context.activeUserMessageId,
@@ -4933,11 +5011,26 @@ User's original request: "${message}"`;
     conversationId: string,
     projectId?: string,
     _knowledgeBaseId?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    /**
+     * The operator's own message, when the caller has it. `userInput` here is
+     * the composed request text; a caller that passes only that is LEGACY and
+     * gets no write authority. `sendMessage` supplies this from its `message`
+     * argument, which is the real user turn.
+     */
+    trustedUserMessage?: string
   ): Promise<AgentResponse> {
     // 1. Get persistent context
     const context = await this.getContext(conversationId, projectId);
-    const cleanInput = userInput.replace(/^\[.*?\]\s*/, '');
+    const turnAuthority = resolveTurnAuthorityInput(userInput, {
+      userMessage: trustedUserMessage,
+    });
+    const cleanInput = (turnAuthority.trusted ? turnAuthority.authorityMessage : userInput).replace(
+      /^\[.*?\]\s*/,
+      ''
+    );
+    // Empty for a legacy caller: no grants, no write policy, no direct write.
+    const authorityInput = turnAuthority.trusted ? cleanInput : '';
     const sessionId = conversationId; // For operation logging
 
     // v3.79.23 checkpoint 2b-2 — resolve this request's trusted write grants
@@ -4947,20 +5040,23 @@ User's original request: "${message}"`;
     const chatIntent = classifyTurn(cleanInput);
     let chatEntities: ResolvedEntity[] = [];
     if (
-      chatIntent.references.length > 0 ||
-      (chatIntent.verb === 'write' && chatIntent.registers.size > 0)
+      turnAuthority.trusted &&
+      (chatIntent.references.length > 0 ||
+        (chatIntent.verb === 'write' && chatIntent.registers.size > 0))
     ) {
-      chatEntities = await preflightEntities(cleanInput, chatIntent).catch(() => []);
+      chatEntities = await preflightEntities(authorityInput, chatIntent).catch(() => []);
     }
-    const chatProject = await preflightProject(cleanInput, chatIntent).catch(
-      () => ({ kind: 'none' }) as ProjectScopeState
-    );
+    const chatProject = turnAuthority.trusted
+      ? await preflightProject(authorityInput, chatIntent).catch(
+          () => ({ kind: 'none' }) as ProjectScopeState
+        )
+      : ({ kind: 'none' } as ProjectScopeState);
     const chatProjectBinding = chatProject.kind === 'trusted' ? chatProject.projectId : projectId;
     const chatMutationAuthority = createChatMutationAuthority({
       projectBinding: chatProjectBinding,
       grants: resolveChatMutationAuthority({
-        userMessage: cleanInput,
-        writeBasisCandidates: findExplicitWriteCandidates(cleanInput),
+        userMessage: authorityInput,
+        writeBasisCandidates: findExplicitWriteCandidates(authorityInput),
         establishedProjectContext: { projectId: chatProjectBinding },
         entityResolution: chatEntities,
       }),
@@ -5003,7 +5099,7 @@ User's original request: "${message}"`;
     // =========================================================================
     // PROACTIVE: Human-like project management suggestions
     // =========================================================================
-    const proactiveMatch = checkProactivePatterns(userInput);
+    const proactiveMatch = checkProactivePatterns(authorityInput);
     if (proactiveMatch) {
       console.log('[AgentController] Proactive pattern match:', proactiveMatch.name);
 
@@ -5015,12 +5111,13 @@ User's original request: "${message}"`;
 
       // A deterministic write obeys the same turn authority as a model-issued one.
       const proactiveAuthority = isWriteOperationName(toolCall.name)
-        ? await this.deriveTurnWriteAuthority(userInput, chatMutationAuthority)
+        ? await this.deriveTurnWriteAuthority(authorityInput, chatMutationAuthority)
         : null;
 
       try {
         const toolResult = await toolExecutor.execute(toolCall, {
-          rawUserMessage: userInput,
+          rawUserMessage: authorityInput,
+          trustedUserMessage: turnAuthority.trusted ? authorityInput : undefined,
           sessionId: sessionId || 'system',
           projectId: context.projectId,
           ...(proactiveAuthority
@@ -5066,7 +5163,7 @@ User's original request: "${message}"`;
     // =========================================================================
     // DIRECT TOOL: Regex-based tool detection (instant)
     // =========================================================================
-    const directToolMatch = checkDirectTool(cleanInput);
+    const directToolMatch = checkDirectTool(authorityInput);
     if (directToolMatch) {
       console.log('[AgentController] Direct tool match:', directToolMatch.name);
 
@@ -5078,11 +5175,13 @@ User's original request: "${message}"`;
 
       // A deterministic write obeys the same turn authority as a model-issued one.
       const directAuthority = isWriteOperationName(toolCall.name)
-        ? await this.deriveTurnWriteAuthority(userInput, chatMutationAuthority)
+        ? await this.deriveTurnWriteAuthority(authorityInput, chatMutationAuthority)
         : null;
 
       try {
         const toolResult = await toolExecutor.execute(toolCall, {
+          rawUserMessage: authorityInput,
+          trustedUserMessage: turnAuthority.trusted ? authorityInput : undefined,
           sessionId: sessionId || 'system',
           projectId: context.projectId,
           ...(directAuthority
@@ -5137,7 +5236,7 @@ User's original request: "${message}"`;
     // =========================================================================
     // DIRECT CRUD: Regex-matched create commands with explicit names (no LLM)
     // =========================================================================
-    const directCRUDMatch = checkDirectCRUD(cleanInput);
+    const directCRUDMatch = checkDirectCRUD(authorityInput);
     if (directCRUDMatch) {
       console.log(
         '[AgentController] Direct CRUD match:',
@@ -5148,7 +5247,7 @@ User's original request: "${message}"`;
         directCRUDMatch.action,
         directCRUDMatch.parameters,
         context,
-        userInput,
+        authorityInput,
         signal,
         sessionId,
         undefined,

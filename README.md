@@ -215,3 +215,19 @@ workflow phrase coverage, and bounded accounting/UI corrections. **Installed
 release remains v3.79.36; this work is not installed, native-accepted, pushed or
 production-certified.** Full record:
 [`docs/ATLAS_OFFLINE_JARVIS_THIRD_GATE_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_THIRD_GATE_REMEDIATION.md).
+
+---
+
+**Offline JARVIS fourth-gate targeted remediation (development tree,
+2026-10-24).** The third independent review returned **FAIL — REMEDIATION
+REQUIRED** for a Notebook prompt-authority BLOCKER plus restored-state
+truthfulness/integrity defects. The working tree now has a structured,
+surface-supplied authoritative user message (documents can never provide the
+instruction), restored-synthesis claim validation, durable execution
+attestations for restored writes, non-inflating/fail-closed usage accounting, and
+project-scope agreement before any provider request. **Installed production
+remains v3.79.36; this work is not installed, launched, native/live-accepted or
+pushed, and no independent PASS is claimed.** Verdict:
+[`docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_3.md`](docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_3.md).
+Full record:
+[`docs/ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md).

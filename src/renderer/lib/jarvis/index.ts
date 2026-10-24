@@ -53,7 +53,11 @@ function registerToolBridge(): void {
         projectId: args.projectId,
         workerRuntime: args.workerRuntime,
         offline: args.offline,
-        userMessage: String(context?.rawUserMessage ?? ''),
+        // NEVER `rawUserMessage`: on the Notebook surface that is the composed
+        // model prompt (documents + instruction). Only the separately supplied
+        // operator message is authority.
+        userMessage: String(context?.trustedUserMessage ?? ''),
+        userMessageTrusted: Boolean(context?.trustedUserMessage?.trim()),
         contextProjectId: context?.projectId,
       });
       if (!authority.ok) {
@@ -66,6 +70,9 @@ function registerToolBridge(): void {
       const result = await jarvisEngine.start({
         userMessage: authority.userMessage,
         goal: authority.goal,
+        instructionText: authority.instructionText,
+        writesAuthorized: authority.writesAuthorized,
+        userMessageTrusted: true,
         conversationId: String(context?.sessionId || 'default-main-chat'),
         ...(authority.projectId ? { projectId: authority.projectId } : {}),
         ...(authority.workerRuntime ? { workerRuntime: authority.workerRuntime } : {}),

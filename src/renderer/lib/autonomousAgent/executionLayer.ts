@@ -18,13 +18,13 @@ import {
 import { eventBus } from '../eventBus';
 import type { AgentPlan, AgentApprovalRequest, StepResultData } from './types';
 import { APPROVAL_REQUIRED_TOOLS, STORAGE_KEYS } from './types';
-import { appLog, appWarn } from '../../store/useLogStore';
+import { appError, appLog, appWarn } from '../../store/useLogStore';
 import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import { tauriAdapter } from '../tauriAdapter';
 import { wasApplied } from '../toolOutcome';
 import { getCurrentPresence } from './presenceTracking';
 import { deliverToChat } from './atlasMessenger';
-import { reconcileJarvisApproval } from '../jarvis/approvalBridge';
+import { isJarvisApprovalLive, reconcileJarvisApproval } from '../jarvis/approvalBridge';
 import { isPlaybookApprovalLive, notifyPlaybookApproval } from '../playbooks/approvalBridge';
 import {
   cancellationRefusal,
@@ -273,6 +273,20 @@ export async function executeApprovedAction(
     };
   }
 
+  // The JARVIS equivalent (M2). A card whose run is cancelled, failed, already
+  // continued or restored-without-authority must not execute its write — even
+  // if its queue row could not be deleted. The check is by approval id, so a
+  // crafted `app_state` cannot point a live card at another run's action.
+  if (approval?.goalId?.startsWith('jarvis:') && !(await isJarvisApprovalLive(approval.approvalId))) {
+    return {
+      success: false,
+      content:
+        'The JARVIS workflow that raised this approval is no longer waiting on it, so this card cannot execute. ' +
+        'Nothing was changed.',
+      metadata: { notApplied: true },
+    };
+  }
+
   // v3.79.36 — the ONE bound-approval predicate, shared with ApprovalCard.
   // A Playbook register create is in APPROVAL_REQUIRED_TOOLS, not the narrow
   // high-impact set; without this it would execute with no fingerprint check,
@@ -334,6 +348,51 @@ export async function executeApprovedAction(
   // publication and never executes the tool again, so a duplicate callback
   // cannot repeat the write.
   if (approval?.approvalId && result.success) {
+    // M2 — durable execution evidence, written by the AUTHORITATIVE execution
+    // path (not from editable app_state). A restored JARVIS run credits this
+    // action only when this row's tool, argument fingerprint and result ids
+    // match the action. `jarvis-action:` is written later by the engine after
+    // its own verified read-back; either is sufficient, and both use the same
+    // shape.
+    if (approval.goalId?.startsWith('jarvis:')) {
+      const jarvisRunId = approval.goalId.slice('jarvis:'.length);
+      const metadata = (result.metadata ?? {}) as Record<string, any>;
+      const payload = {
+        runId: jarvisRunId,
+        // The approval row is keyed by the approval itself; the run id + tool +
+        // fingerprint bind it to exactly one action.
+        tool: step.toolName,
+        fingerprint: approvalFingerprint(step.toolName, step.args),
+        ...(typeof metadata.createdId === 'string' ? { resultId: metadata.createdId } : {}),
+        ...(typeof metadata.artifactId === 'string' ? { artifactId: metadata.artifactId } : {}),
+        ...(typeof metadata.publicationId === 'string' ? { publicationId: metadata.publicationId } : {}),
+        ...(typeof metadata.revisionId === 'string' ? { revisionId: metadata.revisionId } : {}),
+        at: Date.now(),
+      };
+      tauriAdapter
+        .invoke('agent_log_add', {
+          entry: {
+            id: `jarvis-exec:${approval.approvalId}`,
+            timestamp: Date.now(),
+            projectId: projectId ?? '',
+            projectName: String((plan as any)?.projectName ?? ''),
+            goalId: approval.goalId,
+            toolName: step.toolName,
+            argsSummary: JSON.stringify(payload),
+            result: 'applied',
+            resultSummary: String(result.content ?? '').slice(0, 500),
+            relatedTaskId:
+              typeof metadata.createdId === 'string' ? metadata.createdId : null,
+            reasoning: 'JARVIS approved action executed through the human approval card.',
+          },
+        })
+        .catch((e) =>
+          appError('[Jarvis]', 'The approval execution record could not be written', {
+            approvalId: approval.approvalId,
+            error: String(e),
+          })
+        );
+    }
     // A Playbook waiting on this durable card learns that its step applied.
     // Notification only: the engine verifies the live execution, step and
     // status before continuing, and a repeated callback finds no continuation.

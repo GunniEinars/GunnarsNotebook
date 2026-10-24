@@ -2985,6 +2985,42 @@ pub async fn knowledgebase_semantic_search(
 mod tests {
     use super::*;
 
+    /// Fourth-gate M2 — a durable execution attestation is looked up by its
+    /// own id. Reading only the newest N rows would report an older, valid
+    /// record as absent and fail a legitimate restore closed for the wrong
+    /// reason.
+    #[test]
+    fn an_execution_attestation_is_read_by_id_not_only_by_recency() {
+        let path = std::env::temp_dir().join(format!(
+            "gn_agent_log_{}_{}.db",
+            "by_id",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        crate::database::init_database(path.to_str().unwrap()).expect("init db");
+        {
+            let guard = crate::database::get_connection();
+            let conn = guard.as_ref().expect("connection");
+            conn.execute(
+                "INSERT INTO agent_action_log
+                   (id, timestamp, project_id, project_name, goal_id, tool_name,
+                    args_summary, result, result_summary, related_task_id, reasoning)
+                 VALUES (?1, 1, 'p-1', 'Project', 'jarvis:run-1', 'publish_artifact',
+                         '{\"runId\":\"run-1\"}', 'applied', 'ok', NULL, '')",
+                rusqlite::params!["jarvis-exec:approval-1"],
+            )
+            .expect("insert");
+        }
+        let found = agent_log_list(None, Some(10), Some("jarvis-exec:approval-1".into()))
+            .expect("lookup by id");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0]["id"], "jarvis-exec:approval-1");
+        assert!(agent_log_list(None, Some(10), Some("jarvis-exec:other".into()))
+            .expect("miss")
+            .is_empty());
+        let _ = std::fs::remove_file(&path);
+    }
+
     /// The relevance sort in `knowledgebase_query`, pinned.
     ///
     /// It read `as_i64()` on a field holding a cosine similarity, which returns
@@ -3852,6 +3888,10 @@ pub fn agent_log_add(entry: AgentLogEntryInput) -> Result<(), String> {
 pub fn agent_log_list(
     project_id: Option<String>,
     limit: Option<i64>,
+    // A deterministic execution record (JARVIS restore attribution) is looked
+    // up by its own id. Without this filter a record older than the newest 200
+    // rows would be reported as absent, turning "verified" into "unknown".
+    id: Option<String>,
 ) -> Result<Vec<serde_json::Value>, String> {
     let guard = database::get_connection();
     let conn = guard.as_ref().ok_or("Database not initialized")?;
@@ -3873,7 +3913,21 @@ pub fn agent_log_list(
         }))
     };
 
-    if let Some(pid) = project_id {
+    if let Some(log_id) = id {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, timestamp, project_id, project_name, goal_id, tool_name,
+                        args_summary, result, result_summary, related_task_id, reasoning
+                 FROM agent_action_log
+                 WHERE id = ?1
+                 LIMIT 1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(rusqlite::params![log_id], map_row)
+            .map_err(|e| e.to_string())?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    } else if let Some(pid) = project_id {
         let mut stmt = conn
             .prepare(
                 "SELECT id, timestamp, project_id, project_name, goal_id, tool_name,

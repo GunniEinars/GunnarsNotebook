@@ -26,6 +26,12 @@ export interface JarvisToolAuthorityInput {
   offline: unknown;
   /** The user's own message for this turn. */
   userMessage: string;
+  /**
+   * True only when the caller holds the operator's actual message, not a
+   * concatenated Notebook prompt. Absent/false fails closed: a model-originated
+   * workflow start cannot be authorised from composed source text.
+   */
+  userMessageTrusted?: boolean;
   /** The project the application already resolved for this turn. */
   contextProjectId?: string;
 }
@@ -35,6 +41,8 @@ export type JarvisToolAuthority =
       ok: true;
       userMessage: string;
       goal: string;
+      instructionText: string;
+      writesAuthorized: boolean;
       projectId?: string;
       workerRuntime?: JarvisWorkerRuntime;
     }
@@ -45,6 +53,17 @@ const NOT_APPLIED = 'Nothing was started and nothing was changed.';
 export function authorizeJarvisToolStart(input: JarvisToolAuthorityInput): JarvisToolAuthority {
   const goal = String(input.goal ?? '').trim();
   const userMessage = String(input.userMessage ?? '').trim();
+  // LEGACY / COMPOSED PROMPT: refuse before looking for a marker. A document
+  // body can contain "JARVIS: …" and any delimiter, so the only safe answer is
+  // that this caller cannot establish the operator asked for a workflow.
+  if (input.userMessageTrusted !== true) {
+    return {
+      ok: false,
+      reason:
+        'The workflow request could not be tied to the operator’s own message (only a composed prompt was available), so none was started. ' +
+        NOT_APPLIED,
+    };
+  }
   const boundary = splitInstructionAndContent(userMessage);
 
   if (!isJarvisWorkflowRequest(userMessage)) {
@@ -91,6 +110,8 @@ export function authorizeJarvisToolStart(input: JarvisToolAuthorityInput): Jarvi
     ok: true,
     userMessage,
     goal,
+    instructionText: boundary.instruction,
+    writesAuthorized: boundary.writesAllowed,
     ...(trustedProjectId ? { projectId: trustedProjectId } : {}),
     ...(selection.runtime ? { workerRuntime: selection.runtime } : {}),
   };

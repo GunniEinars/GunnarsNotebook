@@ -330,6 +330,10 @@ async function handleTurnRequest(req: TurnRequest): Promise<void> {
   const conversationId = req.conversationId || `operator:${req.requestId}`;
   try {
     const iterator = agentController.processMessageStream(String(req.message ?? ''), {
+      // The endpoint carries the operator's own message, not a composed
+      // document prompt. Stating that here is the provenance contract; a
+      // future caller that concatenates sources must not reuse this field.
+      userMessage: String(req.message ?? ''),
       conversationId,
       projectId: req.projectId,
       source: req.source || 'operator',

@@ -311,7 +311,9 @@ describe('the deterministic fast path cannot hijack a work product', () => {
     // skipped for a document WRITE and for a PROPOSAL turn (Stage 3) — a
     // proposal's content can only come from the model.
     expect(src).toContain("capability.target === 'propose_canonical_records'");
-    expect(src).toContain('checkDirectCRUD(message)');
+    // Fourth-gate: the fast path reads the OPERATOR message, never the composed
+    // Notebook prompt (document bodies are not user authority).
+    expect(src).toContain('checkDirectCRUD(authorityMessage)');
     // And the router must be consulted with the surface, so an OPEN artifact is
     // what makes "add a column" an edit rather than a create.
     expect(src).toContain('surfaceArtifactId');

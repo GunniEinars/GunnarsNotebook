@@ -20,6 +20,7 @@ import {
 } from '../lib/jarvis';
 import { classifyTurn } from '../lib/atlasRuntime/intent';
 import { parseWorkerReply, validateWorkerFindings } from '../lib/jarvis/worker';
+import { approvalFingerprint } from '../lib/humanApproval';
 import { parseSynthesisReply } from '../lib/jarvis/synthesis';
 import type {
   JarvisFinding,
@@ -149,6 +150,11 @@ function fakeEngine(options: {
   initialRuns?: JarvisRun[];
   approvalRows?: Array<{ id: string }>;
   publications?: Array<Record<string, any>>;
+  /**
+   * Durable execution records, keyed by `agent_log_list` id. A restored write is
+   * credited only when one of these matches; a publication alone is not proof.
+   */
+  attestations?: Record<string, Record<string, any>>;
 }) {
   const executed = options.executed ?? [];
   const tasks: Record<string, any> = {};
@@ -189,6 +195,10 @@ function fakeEngine(options: {
     if (command === 'agent_approval_delete') {
       options.approvalRows = (options.approvalRows ?? []).filter((row) => row.id !== String(args.id));
       return null;
+    }
+    if (command === 'agent_log_list') {
+      const row = options.attestations?.[String(args.id)];
+      return row ? [row] : [];
     }
     return [];
   });
@@ -654,7 +664,7 @@ describe('JARVIS engine', () => {
     expect(executed.filter((e) => e.name === 'publish_artifact')).toHaveLength(1);
   });
 
-  it('a rejection for an action that had already applied records the publication instead', async () => {
+  it('a rejection is not turned into an applied write by an existing publication', async () => {
     const cloud = new FakeCloud();
     const { engine } = fakeEngine({
       cloud,
@@ -662,7 +672,7 @@ describe('JARVIS engine', () => {
         content: 'This needs your approval before anything happens. Nothing was changed.',
         metadata: { notApplied: true, requiresApproval: true, approvalId: 'approval-1' },
       }),
-      artifactTitles: ['ÃÆtlun'],
+      artifactTitles: ['Synthetic plan'],
     });
     const started = await engine.start({
       goal: 'JARVIS: analyze these documents and publish the plan',
@@ -674,8 +684,10 @@ describe('JARVIS engine', () => {
     await engine.drive(started.runId);
     await engine.reconcileApproval('approval-1', { status: 'rejected' });
     const run = engine.get(started.runId)!;
-    // The persisted publication is the stronger evidence: report it.
-    expect(run.actions[0].status).toBe('applied');
+    // Fourth-gate M2: the publication that already existed on the document is
+    // NOT evidence that THIS approval applied. Without a durable execution
+    // attestation the action stays refused.
+    expect(run.actions[0].status).toBe('refused');
   });
 
   it('restart recovery reconciles a waiting run against the persisted publication', async () => {
@@ -698,14 +710,33 @@ describe('JARVIS engine', () => {
     await first.engine.drive(started.runId);
     const stored = first.engine.get(started.runId)!;
     expect(stored.status).toBe('awaiting_approval');
+    const action = stored.actions[0];
+    const step = stored.steps[action.stepId];
+    // The approval execution path wrote this before the process died. It is the
+    // ONLY evidence that credits the restored write.
+    const attestation = {
+      id: 'jarvis-exec:approval-1',
+      toolName: 'publish_artifact',
+      result: 'applied',
+      argsSummary: JSON.stringify({
+        runId: stored.id,
+        tool: 'publish_artifact',
+        fingerprint: approvalFingerprint('publish_artifact', step.actionArgs ?? {}),
+        artifactId: 'art-1',
+        publicationId: 'pub-1',
+        revisionId: 'rev-1',
+        at: 1,
+      }),
+    };
 
-    // After a restart the approval row is gone and the publication is on the
-    // document record. The run must not stay `awaiting_approval`.
+    // After a restart the approval row is gone and the durable execution record
+    // proves the approved write landed.
     const restarted = fakeEngine({
       cloud,
       initialRuns: [stored],
       approvalRows: [],
-      artifactTitles: ['ÃÆtlun'],
+      artifactTitles: ['Synthetic plan'],
+      attestations: { 'jarvis-exec:approval-1': attestation },
     });
     await restarted.engine.ensureLoaded();
     await waitFor(() => restarted.engine.get(stored.id)?.status === 'completed');
