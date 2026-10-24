@@ -10,11 +10,16 @@
  *   - top-level `resources` is the CASE run (worst observed peak); the probe
  *     run is nested as `resources.probesRun`.
  *
+ * Measurement notes are DERIVED from the inputs.  A baseline-specific note must
+ * never be copied into a different candidate's merged file.  The SHA-256 note is
+ * derived from the recorded `sha256Mode`; it does not claim a download-time
+ * verification or a manifest match that the run did not record.
+ *
  * Usage:
  *   node scripts/benchmarks/offline-jarvis/merge.mjs \
  *     --cases results/qwen3.5-4b-cases.json \
  *     --probes results/qwen3.5-4b-probes.json \
- *     --out results/qwen3.5-4b-baseline.json
+ *     --out results/qwen3.5-4b-baseline.merged-v2.json
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -29,7 +34,7 @@ const casesPath = resolve(arg('--cases') ?? '');
 const probesPath = resolve(arg('--probes') ?? '');
 const outPath = resolve(arg('--out') ?? '');
 if (!arg('--cases') || !arg('--probes') || !arg('--out')) {
-  console.error('usage: merge.mjs --cases <file> --probes <file> --out <file>');
+  console.error('usage: merge.mjs --cases <file> --probes <file> --out <file> [--note <text>]');
   process.exit(2);
 }
 
@@ -48,16 +53,36 @@ const stripTimeline = (resources) => {
   return rest;
 };
 
+function shaNote(caseRun, probeRun) {
+  const mode = caseRun.model?.sha256Mode ?? probeRun.model?.sha256Mode ?? 'unknown';
+  if (mode === 'computed-after-measurement') {
+    return 'The model SHA-256 was computed AFTER the measurements (post-measurement), not at download time. It is the hash of the same bytes that were measured.';
+  }
+  if (mode === 'computed-at-download') {
+    return 'The model SHA-256 was computed at download time.';
+  }
+  if (mode === 'skipped') {
+    return 'No model SHA-256 was computed in the run that supplied this field.';
+  }
+  return 'The model SHA-256 timing was not recorded; do not describe it as a download-time verification.';
+}
+
+const extraNotes = [];
+for (let i = 0; i < argv.length; i += 1) {
+  if (argv[i] === '--note') extraNotes.push(String(argv[i + 1] ?? ''));
+}
+
 const merged = {
   ...cases,
   schema: 'gn-offline-jarvis-benchmark/1',
   label: cases.label,
   measurementNotes: [
-    ...(cases.measurementNotes ?? []),
     'Capability cases and performance probes were run in separate isolated llama-server processes with identical model bytes, launch arguments and host state.',
     'Top-level resources are the full case run (worst observed peak); resources.probesRun is the probe run.',
-    'longctx-6k in the raw case run failed at 300 s because Node global fetch enforces a 5-minute headers timeout; it was rerun with node:http and replaced. That failure was a harness defect, not a model result.',
-    'The model SHA-256 was computed after the measurements; it matches scripts/models.manifest.json.',
+    ...(cases.measurementNotes ?? []),
+    ...(probes.measurementNotes ?? []),
+    shaNote(cases, probes),
+    ...extraNotes.filter(Boolean),
   ],
   startup: probes.startup,
   probes: probes.probes,
