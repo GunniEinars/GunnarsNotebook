@@ -38,8 +38,8 @@ step that may convert these source-level conclusions into measured claims.
 > the small MoEs need 2-bit quantisation, publish no sub-10 GiB file, or are edge-class.
 >
 > Full evidence and the retention policy:
-> [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](OFFLINE_JARVIS_MODEL_BENCHMARK.md) §0.2–§0.3, §4.4–§4.6,
-> §11 and [`scripts/benchmarks/offline-jarvis/`](scripts/benchmarks/offline-jarvis/).
+> [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](../OFFLINE_JARVIS_MODEL_BENCHMARK.md) §0.2–§0.3, §4.4–§4.6,
+> §11 and [`scripts/benchmarks/offline-jarvis/`](../scripts/benchmarks/offline-jarvis/).
 
 > **2026-10-24 late update — Qwen3.5-9B measured and REJECTED.**
 > The authorized 9B benchmark ran. The pinned `unsloth/Qwen3.5-9B-GGUF` revision
@@ -67,7 +67,7 @@ step that may convert these source-level conclusions into measured claims.
 >   **Gemma 4 12B was NOT downloaded and is NOT authorized.**
 >
 > Full measurements and the four suitability distinctions:
-> [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](OFFLINE_JARVIS_MODEL_BENCHMARK.md) §0.4 and §11.1;
+> [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](../OFFLINE_JARVIS_MODEL_BENCHMARK.md) §0.4 and §11.1;
 > `scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl*`.
 
 > **2026-10-24 closeout — Gemma 4 12B runtime compatibility gate (no download, no smoke).**
@@ -106,8 +106,8 @@ step that may convert these source-level conclusions into measured claims.
 >   with exact file, hash and template verification. It was later measured and **rejected** — see the
 >   2026-10-24 late update at the top.
 > - **RAM is one DDR5-5600 module as reported**, so the planning bandwidth is ~44.8 GB/s, not ~90.
-> - Full evidence: [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](OFFLINE_JARVIS_MODEL_BENCHMARK.md) and
->   [`scripts/benchmarks/offline-jarvis/`](scripts/benchmarks/offline-jarvis/).
+> - Full evidence: [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](../OFFLINE_JARVIS_MODEL_BENCHMARK.md) and
+>   [`scripts/benchmarks/offline-jarvis/`](../scripts/benchmarks/offline-jarvis/).
 
 ---
 
