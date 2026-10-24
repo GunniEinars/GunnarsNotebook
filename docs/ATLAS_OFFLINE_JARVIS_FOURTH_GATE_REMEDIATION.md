@@ -64,7 +64,7 @@ parse the composed prompt.
 | Global Atlas (`ChatInterface.tsx`) | passes `userMessage: currentInput` |
 | Renderer/Telegram bridge (`rendererToolBridge.ts`) | passes the raw turn text as `userMessage` |
 | CatchUp | does not use the chat authority pipeline; it already binds writes to a bounded `system` authority and user-selected items (audited, unchanged) |
-| `processRequest`/`sendMessage` (legacy, no production caller) | `sendMessage` supplies the operator message; a direct call without it is legacy and receives no write authority |
+| `processRequest`/`sendMessage` (legacy, no production caller) | `sendMessage` forwards `options.userMessage`; a call without it is legacy and receives no write authority |
 
 ### Tool context
 
@@ -165,7 +165,7 @@ with a zero budget. Repeated load/save/load cycles are stable.
 | Direct `startJarvisFromChat` | `userMessageTrusted: true` from the trusted chat path |
 | `proposeJarvisWorkflow` | same `StartJarvisWorkflowInput` contract |
 | Workflow resume/retry/restart | validated plan + run + project + durable attestations |
-| `processRequest`/`sendMessage` | `sendMessage` supplies the operator message; a direct legacy call receives no writes |
+| `processRequest`/`sendMessage` | `sendMessage` forwards `options.userMessage`; a call without it receives no writes |
 | CatchUp | bounded `system` authority + user-selected items; never parsed from a document prompt |
 | Autopilot command | trusted operator message only |
 | Pending confirmation/rejection | trusted operator message only |

@@ -1135,6 +1135,12 @@ export class AgentController {
       conversationId?: string;
       projectId?: string;
       knowledgeBaseId?: string;
+      /**
+       * The operator's own turn, when this legacy caller has it separately
+       * from `message`. Absent means `message` is a composed prompt and no
+       * write/JARVIS authority may be derived from it.
+       */
+      userMessage?: string;
     } = {}
   ): Promise<AgentResponse> {
     await this.ensureInitialized();
@@ -1155,9 +1161,17 @@ export class AgentController {
         break;
     }
 
-    // `message` is the operator's own turn; the interface prefix is display
-    // only. It is the trustworthy authority input for this legacy entry point.
-    return this.processRequest(enhancedMessage, convId, projectId, knowledgeBaseId, signal, message);
+    // The interface prefix is display only. `options.userMessage` is the
+    // operator's own turn; a caller that does not supply it is LEGACY and gets
+    // no write authority (the composed `message` may contain document text).
+    return this.processRequest(
+      enhancedMessage,
+      convId,
+      projectId,
+      knowledgeBaseId,
+      signal,
+      options.userMessage
+    );
   }
 
   /**
@@ -5085,7 +5099,7 @@ User's original request: "${message}"`;
     // =========================================================================
     // FAST-PATH: Identity, greetings - bypass AI entirely (instant)
     // =========================================================================
-    const fastPathResponse = checkFastPath(cleanInput);
+    const fastPathResponse = turnAuthority.trusted ? checkFastPath(cleanInput) : null;
     if (fastPathResponse) {
       console.log('[AgentController] Fast-path match');
       const response: AgentResponse = {

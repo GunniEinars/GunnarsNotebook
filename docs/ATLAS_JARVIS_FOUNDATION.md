@@ -416,3 +416,11 @@ writes), `atlasCapability.test.ts`, `toolInvariant.test.ts`.
 **Limitations** are listed in `ATLAS_JARVIS_PHASE_B.md` §11. The most important:
 no proactive trigger is wired, workers are cloud-only, and a failed later action
 does not roll back an earlier applied action.
+---
+
+**Fourth-gate note (2026-10-24, development tree).** The third independent
+review's Notebook prompt-authority BLOCKER and restored-state findings are
+addressed in
+[`ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md).
+Installed production remains v3.79.36; this work is not installed, launched,
+native/live accepted or pushed. No independent PASS is claimed.

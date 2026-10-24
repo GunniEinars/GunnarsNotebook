@@ -380,3 +380,12 @@ pushed.** v3.79.34 is historical. Unit evidence:
 (25 cases). Live evidence:
 [`ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md`](ATLAS_JARVIS_LIVE_DEEPSEEK_ACCEPTANCE.md) and
 `.e2e-tauri/atlas-jarvis-live-deepseek-report.json`.
+
+---
+
+**Fourth-gate note (2026-10-24, development tree).** The third independent
+review's Notebook prompt-authority BLOCKER and restored-state findings are
+addressed in
+[`ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md).
+Installed production remains v3.79.36; this work is not installed, launched,
+native/live accepted or pushed. No independent PASS is claimed.
