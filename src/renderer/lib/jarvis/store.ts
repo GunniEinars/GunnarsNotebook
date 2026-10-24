@@ -14,13 +14,19 @@
 
 import { DURABLE_KEYS, hydrateDurable, readDurable, writeDurable } from '../durableState';
 import { appError } from '../../store/useLogStore';
-import { validateJarvisPlan } from './plan';
+import { isExplicitOfflineRequest, runtimeIntegrityIssue, validateJarvisPlan } from './plan';
 import {
   JARVIS_LIMITS,
   JARVIS_RUN_VERSION,
   type JarvisRun,
+  type JarvisRuntimeIntent,
+  type JarvisSourceCoverage,
   type JarvisStep,
 } from './types';
+
+const MAX_STORED_SOURCE_CHARS = 20_000;
+const MAX_STORED_FINDINGS = JARVIS_LIMITS.maxFindings;
+const MAX_STORED_EVIDENCE = JARVIS_LIMITS.maxEvidencePerFinding;
 
 export const JARVIS_STORE_KEY = DURABLE_KEYS.jarvisRuns;
 
@@ -39,6 +45,89 @@ function asString(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
 }
 
+function normalizeRuntimeIntent(raw: unknown): JarvisRuntimeIntent | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const intent = raw as Partial<JarvisRuntimeIntent>;
+  const requested = intent.requested === 'local' ? 'local' : intent.requested === 'cloud' ? 'cloud' : undefined;
+  if (!requested) return undefined;
+  if (typeof intent.userMessageDigest !== 'string' || !intent.userMessageDigest) return undefined;
+  return {
+    requested,
+    offlineRequested: intent.offlineRequested === true,
+    userMessageDigest: intent.userMessageDigest,
+    createdAt: asNumber(intent.createdAt, 0),
+  };
+}
+
+function normalizeCoverage(raw: unknown): JarvisSourceCoverage | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const c = raw as Partial<JarvisSourceCoverage>;
+  const total = c.potentiallyRelevant === null ? null : Math.max(0, asNumber(c.potentiallyRelevant, 0));
+  return {
+    potentiallyRelevant: total,
+    retrieved: Math.max(0, asNumber(c.retrieved, 0)),
+    supplied: Math.max(0, asNumber(c.supplied, 0)),
+    omittedByCap: Math.max(0, asNumber(c.omittedByCap, 0)),
+    collectorLimit: Math.max(1, asNumber(c.collectorLimit, JARVIS_LIMITS.maxCollectedSources)),
+    perWorkerSourceLimit: Math.max(1, asNumber(c.perWorkerSourceLimit, JARVIS_LIMITS.localMaxSources)),
+    truncationChars: Math.max(0, asNumber(c.truncationChars, 0)),
+    partial: c.partial === true,
+    ...(typeof c.unknownReason === 'string' && c.unknownReason ? { unknownReason: c.unknownReason } : {}),
+    ...(typeof c.refusedDocuments === 'number' && c.refusedDocuments > 0
+      ? { refusedDocuments: Math.max(0, Math.floor(c.refusedDocuments)) }
+      : {}),
+  };
+}
+
+function normalizeSource(raw: unknown): JarvisRun['sources'][number] | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const s = raw as JarvisRun['sources'][number];
+  if (typeof s.id !== 'string' || !s.id.trim()) return null;
+  const kind = ['document', 'task', 'rfi', 'risk', 'artifact'].includes(String(s.kind))
+    ? (s.kind as JarvisRun['sources'][number]['kind'])
+    : 'document';
+  return {
+    id: s.id.trim(),
+    label: asString(s.label, s.id).slice(0, 500),
+    kind,
+    ...(typeof s.text === 'string' ? { text: s.text.slice(0, MAX_STORED_SOURCE_CHARS) } : {}),
+    ...(typeof s.projectId === 'string' && s.projectId ? { projectId: s.projectId } : {}),
+  };
+}
+
+function normalizeFinding(raw: unknown): JarvisRun['findings'][number] | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const f = raw as JarvisRun['findings'][number];
+  if (typeof f.summary !== 'string' || !f.summary.trim()) return null;
+  if (!Array.isArray(f.evidence) || f.evidence.length === 0) return null;
+  const evidence = f.evidence
+    .slice(0, MAX_STORED_EVIDENCE)
+    .filter((ev) => ev && typeof ev.sourceId === 'string' && ev.sourceId.trim())
+    // A stored finding is untrusted input. A reference without a quote is a
+    // bare id, not evidence, and must not be re-rendered as reference-validated
+    // after a restore or a hand-edited backup.
+    .filter((ev) => typeof ev.quote === 'string' && ev.quote.trim().length > 0)
+    .map((ev) => ({
+      sourceType: ev.sourceType,
+      sourceId: ev.sourceId,
+      label: asString(ev.label, ev.sourceId).slice(0, 500),
+      quote: ev.quote!.trim().slice(0, JARVIS_LIMITS.maxQuoteChars),
+    }));
+  if (evidence.length === 0) return null;
+  return {
+    stepId: asString(f.stepId),
+    summary: f.summary.slice(0, 2000),
+    evidence,
+    confidence: Math.max(0, Math.min(1, asNumber(f.confidence, 0.5))),
+    contradictions: Array.isArray(f.contradictions)
+      ? f.contradictions.filter((v): v is string => typeof v === 'string').slice(0, JARVIS_LIMITS.maxListItems)
+      : [],
+    ...(typeof f.uncertainty === 'string' && f.uncertainty.trim() ? { uncertainty: f.uncertainty.slice(0, 1000) } : {}),
+    ...(typeof f.provider === 'string' ? { provider: f.provider } : {}),
+    ...(typeof f.model === 'string' ? { model: f.model } : {}),
+  };
+}
+
 function normalizeStep(raw: unknown): JarvisStep | null {
   if (!raw || typeof raw !== 'object') return null;
   const s = raw as Partial<JarvisStep>;
@@ -55,16 +144,18 @@ function normalizeStep(raw: unknown): JarvisStep | null {
     ? (s.status as JarvisStep['status'])
     : 'pending';
   return {
-    id: asString(s.id),
+    id: asString(s.id).slice(0, 200),
     kind: s.kind,
-    title: asString(s.title, asString(s.id)),
-    instruction: asString(s.instruction),
-    dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn.map(String) : [],
-    permittedTools: Array.isArray(s.permittedTools) ? (s.permittedTools as JarvisStep['permittedTools']) : [],
-    maxAttempts: Math.max(1, asNumber(s.maxAttempts, 1)),
-    timeoutMs: Math.max(1000, asNumber(s.timeoutMs, JARVIS_LIMITS.workerTimeoutMs)),
-    maxTokens: Math.max(0, asNumber(s.maxTokens, JARVIS_LIMITS.maxWorkerTokens)),
-    evidenceRequirement: asString(s.evidenceRequirement),
+    title: asString(s.title, asString(s.id)).slice(0, 500),
+    instruction: asString(s.instruction).slice(0, 8000),
+    dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn.map(String).slice(0, 16) : [],
+    permittedTools: Array.isArray(s.permittedTools)
+      ? (s.permittedTools.slice(0, 8) as JarvisStep['permittedTools'])
+      : [],
+    maxAttempts: Math.max(1, Math.min(3, asNumber(s.maxAttempts, 1))),
+    timeoutMs: Math.max(1000, Math.min(600_000, asNumber(s.timeoutMs, JARVIS_LIMITS.workerTimeoutMs))),
+    maxTokens: Math.max(0, Math.min(4096, asNumber(s.maxTokens, JARVIS_LIMITS.maxWorkerTokens))),
+    evidenceRequirement: asString(s.evidenceRequirement).slice(0, 2000),
     ...(s.topic ? { topic: asString(s.topic) } : {}),
     ...(s.sourceId ? { sourceId: asString(s.sourceId) } : {}),
     ...(s.workerMode === 'extraction' || s.workerMode === 'analysis'
@@ -72,15 +163,31 @@ function normalizeStep(raw: unknown): JarvisStep | null {
       : {}),
     ...(s.actionTool ? { actionTool: s.actionTool } : {}),
     ...(s.actionTarget ? { actionTarget: asString(s.actionTarget) } : {}),
-    ...(s.actionArgs && typeof s.actionArgs === 'object' ? { actionArgs: { ...s.actionArgs } } : {}),
+    ...(s.actionArgs && typeof s.actionArgs === 'object'
+      ? { actionArgs: JSON.stringify(s.actionArgs).length <= 20_000 ? { ...s.actionArgs } : {} }
+      : {}),
     status,
-    attempts: Math.max(0, asNumber(s.attempts, 0)),
+    attempts: Math.max(0, Math.min(100, asNumber(s.attempts, 0))),
     ...(s.startedAt ? { startedAt: asNumber(s.startedAt) } : {}),
     ...(s.completedAt ? { completedAt: asNumber(s.completedAt) } : {}),
     ...(s.lastActivityAt ? { lastActivityAt: asNumber(s.lastActivityAt) } : {}),
-    ...(s.error ? { error: asString(s.error) } : {}),
-    ...(Array.isArray(s.findings) ? { findings: s.findings } : {}),
-    ...(typeof s.output === 'string' ? { output: s.output } : {}),
+    ...(s.error ? { error: asString(s.error).slice(0, 4000) } : {}),
+    ...(Array.isArray(s.findings)
+      ? {
+          findings: s.findings
+            .slice(0, MAX_STORED_FINDINGS)
+            .map(normalizeFinding)
+            .filter((f): f is JarvisRun['findings'][number] => Boolean(f)),
+        }
+      : {}),
+    ...(Array.isArray(s.uncertainties)
+      ? {
+          uncertainties: s.uncertainties
+            .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+            .slice(0, JARVIS_LIMITS.maxListItems),
+        }
+      : {}),
+    ...(typeof s.output === 'string' ? { output: s.output.slice(0, 20_000) } : {}),
     ...(s.usage && typeof s.usage === 'object' ? { usage: s.usage } : {}),
     ...(s.provider ? { provider: asString(s.provider) } : {}),
     ...(s.model ? { model: asString(s.model) } : {}),
@@ -120,13 +227,41 @@ function normalizeRun(raw: unknown): JarvisRun | null {
   // A plan is executable only if it passes the same validation as a new one.
   // The runtime is read from the RUN first, then the plan; an old stored run has
   // neither and is therefore cloud (the Phase B default).
-  const workerRuntime: JarvisRun['workerRuntime'] =
-    r.workerRuntime === 'local' || r.plan?.workerRuntime === 'local'
-      ? 'local'
-      : r.workerRuntime === 'cloud' || r.plan?.workerRuntime === 'cloud'
-        ? 'cloud'
-        : undefined;
+  const runtimeIntent = normalizeRuntimeIntent(r.runtimeIntent);
+  const goalSaysOffline = isExplicitOfflineRequest(asString(r.goal));
+  const anyLocal =
+    r.workerRuntime === 'local' ||
+    r.plan?.workerRuntime === 'local' ||
+    runtimeIntent?.requested === 'local' ||
+    runtimeIntent?.offlineRequested === true ||
+    goalSaysOffline;
+  const anyCloud =
+    r.workerRuntime === 'cloud' ||
+    r.plan?.workerRuntime === 'cloud' ||
+    runtimeIntent?.requested === 'cloud';
+  // When any local marker exists — including the goal's own offline wording —
+  // the effective runtime is LOCAL, even if a field was flipped to cloud: a
+  // stored offline run can never become an online run. The integrity check below
+  // then decides whether it may execute at all.
+  const workerRuntime: JarvisRun['workerRuntime'] = anyLocal ? 'local' : anyCloud ? 'cloud' : undefined;
+  const integrityIssue = runtimeIntegrityIssue({
+    goal: asString(r.goal),
+    ...(workerRuntime ? { workerRuntime } : {}),
+    plan: r.plan as JarvisRun['plan'],
+    ...(runtimeIntent ? { runtimeIntent } : {}),
+  });
   const planCheck = validateJarvisPlan(r.plan as JarvisRun['plan'], workerRuntime);
+  const storedFindings = Array.isArray(r.findings)
+    ? r.findings
+        .slice(0, MAX_STORED_FINDINGS)
+        .map(normalizeFinding)
+        .filter((f): f is JarvisRun['findings'][number] => Boolean(f))
+    : [];
+  // The displayed "reference-validated" count is DERIVED from the findings that
+  // survived validation, never read from the stored number.
+  const storedEvidenceCount = new Set(
+    storedFindings.flatMap((finding) => finding.evidence.map((ev) => `${ev.sourceId}|${ev.quote ?? ''}`))
+  ).size;
   const run: JarvisRun = {
     id: asString(r.id),
     version: JARVIS_RUN_VERSION,
@@ -148,10 +283,32 @@ function normalizeRun(raw: unknown): JarvisRun | null {
     ...(r.restartRecovered ? { restartRecovered: true } : {}),
     plan: r.plan as JarvisRun['plan'],
     ...(workerRuntime ? { workerRuntime } : {}),
-    sources: Array.isArray(r.sources) ? (r.sources as JarvisRun['sources']) : [],
+    ...(runtimeIntent ? { runtimeIntent } : {}),
+    ...(normalizeCoverage(r.coverage) ? { coverage: normalizeCoverage(r.coverage) } : {}),
+    sources: Array.isArray(r.sources)
+      ? r.sources
+          .slice(0, JARVIS_LIMITS.maxCollectedSources)
+          .map(normalizeSource)
+          .filter((s): s is JarvisRun['sources'][number] => Boolean(s))
+      : [],
     steps,
-    findings: Array.isArray(r.findings) ? r.findings : [],
-    ...(r.synthesis && typeof r.synthesis === 'object' ? { synthesis: r.synthesis } : {}),
+    findings: storedFindings,
+    ...(r.synthesis && typeof r.synthesis === 'object'
+      ? {
+          synthesis: {
+            ...(r.synthesis as JarvisRun['synthesis']),
+            answer: String(r.synthesis.answer ?? '').slice(0, 20_000),
+            summary: String(r.synthesis.summary ?? '').slice(0, 1000),
+            contradictions: Array.isArray(r.synthesis.contradictions)
+              ? r.synthesis.contradictions.filter((v): v is string => typeof v === 'string').slice(0, JARVIS_LIMITS.maxListItems)
+              : [],
+            uncertainties: Array.isArray(r.synthesis.uncertainties)
+              ? r.synthesis.uncertainties.filter((v): v is string => typeof v === 'string').slice(0, JARVIS_LIMITS.maxListItems)
+              : [],
+            verifiedEvidence: storedEvidenceCount,
+          } as JarvisRun['synthesis'],
+        }
+      : {}),
     actions: Array.isArray(r.actions)
       ? (r.actions as JarvisRun['actions']).map((a) => ({
           ...a,
@@ -162,15 +319,35 @@ function normalizeRun(raw: unknown): JarvisRun | null {
       : [],
     usage: {
       requests: Math.max(0, asNumber(r.usage?.requests, 0)),
+      ...(typeof r.usage?.attempts === 'number' && Number.isFinite(r.usage.attempts)
+        ? { attempts: Math.max(0, r.usage.attempts) }
+        : {}),
       inputTokens: Math.max(0, asNumber(r.usage?.inputTokens, 0)),
       outputTokens: Math.max(0, asNumber(r.usage?.outputTokens, 0)),
       estimatedCostUsd: Math.max(0, asNumber(r.usage?.estimatedCostUsd, 0)),
       ...(typeof r.usage?.reasoningTokens === 'number' && Number.isFinite(r.usage.reasoningTokens)
         ? { reasoningTokens: Math.max(0, r.usage.reasoningTokens) }
         : {}),
+      ...(typeof r.usage?.estimatedPromptTokens === 'number' && Number.isFinite(r.usage.estimatedPromptTokens)
+        ? { estimatedPromptTokens: Math.max(0, r.usage.estimatedPromptTokens) }
+        : {}),
+      ...(typeof r.usage?.estimatedCompletionTokens === 'number' && Number.isFinite(r.usage.estimatedCompletionTokens)
+        ? { estimatedCompletionTokens: Math.max(0, r.usage.estimatedCompletionTokens) }
+        : {}),
     },
-    ...(r.error ? { error: asString(r.error) } : {}),
+    ...(r.error ? { error: asString(r.error).slice(0, 4000) } : {}),
   };
+  if (integrityIssue) {
+    run.status = 'failed';
+    run.error = `Stored runtime intent rejected — ${integrityIssue}`;
+    // Keep the local runtime, never the flipped cloud one, so even a direct
+    // engine call cannot execute this record online.
+    if (anyLocal) run.workerRuntime = 'local';
+    for (const step of Object.values(run.steps)) {
+      if (step.status === 'pending' || step.status === 'running') step.status = 'failed';
+    }
+    return run;
+  }
   if (!planCheck.ok) {
     run.status = 'failed';
     run.error = `Stored plan rejected — ${planCheck.errors.slice(0, 3).join('; ')}`;

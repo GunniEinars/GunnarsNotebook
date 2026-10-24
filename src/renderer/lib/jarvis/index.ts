@@ -6,8 +6,8 @@
 import type { ExecutionContext, ToolResult } from '../toolExecutor';
 import { jarvisEngine } from './engine';
 import { setJarvisStartHandler, type JarvisToolStartArgs } from './startBridge';
-import { resolveRequestedWorkerRuntime } from './plan';
-import type { JarvisStartResult, JarvisWorkerRuntime, StartJarvisWorkflowInput } from './types';
+import { authorizeJarvisToolStart } from './toolAuthority';
+import type { JarvisStartResult, StartJarvisWorkflowInput } from './types';
 
 export { JarvisEngine, jarvisEngine } from './engine';
 export type { JarvisEngineDeps } from './engine';
@@ -37,37 +37,34 @@ export type {
 } from './transport';
 export { parseSynthesisReply, buildSynthesisPrompt, sanitizeSynthesisArgs, verifyAnswerReferences } from './synthesis';
 export { recoverJarvisRunsOnBoot, serializeJarvisRuns, parseJarvisRuns } from './store';
+export { authorizeJarvisToolStart } from './toolAuthority';
 
 let initialized: Promise<void> | null = null;
 
 function registerToolBridge(): void {
   setJarvisStartHandler(async (args: JarvisToolStartArgs, context?: ExecutionContext): Promise<ToolResult> => {
     try {
-      const goal = String(args.goal ?? '').trim();
-      if (!goal) {
+      const authority = authorizeJarvisToolStart({
+        goal: args.goal,
+        projectId: args.projectId,
+        workerRuntime: args.workerRuntime,
+        offline: args.offline,
+        userMessage: String(context?.rawUserMessage ?? ''),
+        contextProjectId: context?.projectId,
+      });
+      if (!authority.ok) {
         return {
-          content: 'A JARVIS workflow needs a goal. Nothing was started and nothing was changed.',
+          content: authority.reason,
           metadata: { notApplied: true },
         };
       }
       const sources = readToolSources(args.sources);
-      const selection = resolveRequestedWorkerRuntime(
-        String(context?.rawUserMessage ?? ''),
-        args.workerRuntime,
-        args.offline
-      );
-      if (selection.error) {
-        return {
-          content: selection.error,
-          metadata: { notApplied: true },
-        };
-      }
-      const workerRuntime: JarvisWorkerRuntime | undefined = selection.runtime;
       const result = await jarvisEngine.start({
-        goal,
+        userMessage: authority.userMessage,
+        goal: authority.goal,
         conversationId: String(context?.sessionId || 'default-main-chat'),
-        projectId: String(args.projectId ?? context?.projectId ?? '') || undefined,
-        ...(workerRuntime ? { workerRuntime } : {}),
+        ...(authority.projectId ? { projectId: authority.projectId } : {}),
+        ...(authority.workerRuntime ? { workerRuntime: authority.workerRuntime } : {}),
         sources,
         surfaceArtifactId: String(args.artifactId ?? '') || undefined,
         surfaceArtifactTitle: String(args.artifactTitle ?? '') || undefined,

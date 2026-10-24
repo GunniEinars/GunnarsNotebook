@@ -41,7 +41,16 @@ import { deriveWriteEnvelope } from '../atlasRuntime/writeEnvelope';
 import { deriveTurnMutationPolicy } from '../atlasRuntime/turnPolicy';
 import { findExplicitWriteCandidates } from '../atlasRuntime/writeBasis';
 import { CancellationToken } from '../autonomousAgent/cancellation';
-import { buildJarvisPlan, instantiateSteps, planProgress, validateJarvisPlan } from './plan';
+import {
+  buildJarvisPlan,
+  describeJarvisRequest,
+  digestUserMessage,
+  instantiateSteps,
+  isExplicitOfflineRequest,
+  planProgress,
+  runtimeIntegrityIssue,
+  validateJarvisPlan,
+} from './plan';
 import { loadJarvisRuns, persistJarvisRuns, recoverJarvisRunsOnBoot } from './store';
 import { runAnalysisWorker, workerModeForStep } from './worker';
 import {
@@ -62,7 +71,9 @@ import {
   type JarvisRun,
   type JarvisRunStatus,
   type JarvisRunSummary,
+  type JarvisRuntimeIntent,
   type JarvisSource,
+  type JarvisSourceCoverage,
   type JarvisStep,
   type JarvisUsage,
   type JarvisWorkerRuntime,
@@ -160,11 +171,19 @@ function textOf(value: unknown): string {
 /**
  * A cheap, deliberately conservative prompt-size estimate for the LOCAL budget.
  * It is computed before prefill so a run cannot exceed its persisted token
- * ceiling by discovering the answer. Four characters per token is the usual
- * English/Icelandic rough ratio; the extra 16 covers message framing.
+ * ceiling by discovering the answer. Three characters per token is deliberate:
+ * Icelandic compounds tokenise worse than English, and an estimate that is
+ * lower than reality would let the run exceed its ceiling before the measured
+ * count arrives. The extra 16 covers message framing. Measured provider counts
+ * are recorded separately in `usage.inputTokens`.
  */
 function estimatePromptTokens(system: string, user: string): number {
-  return Math.ceil((String(system ?? '').length + String(user ?? '').length) / 4) + 16;
+  return (
+    Math.ceil(
+      (String(system ?? '').length + String(user ?? '').length) /
+        JARVIS_LIMITS.localPromptCharsPerToken
+    ) + 16
+  );
 }
 
 function rowExcerpt(row: Record<string, any>, keys: string[]): string {
@@ -343,6 +362,94 @@ export class JarvisEngine {
     return transport;
   }
 
+  /**
+   * Revalidate a stored run's runtime declaration against its own originating
+   * intent. Applied on load (store.ts), on resume, at the top of every drive
+   * iteration and immediately before every worker. A tampered plan cannot
+   * silently turn an offline run into a cloud run.
+   */
+  private assertRuntimeIntegrity(run: JarvisRun): void {
+    const issue = runtimeIntegrityIssue(run);
+    if (issue) throw new Error(issue);
+    if (run.workerRuntime === 'local' && run.plan.workerRuntime !== 'local') {
+      throw new Error('The offline plan does not declare the local runtime. Nothing was sent.');
+    }
+    if (run.workerRuntime !== 'local' && isExplicitOfflineRequest(run.goal)) {
+      throw new Error(
+        'The run goal asked for offline processing but the run is not local. Nothing was sent to a cloud provider.'
+      );
+    }
+  }
+
+  /**
+   * Defense in depth over the transport's own check: a preflight is usable only
+   * when it reports the pinned model AND the production build. `buildVerified:
+   * null` is a refusal, never a pass.
+   */
+  private localPreflightOk(preflight: { ok?: boolean; identity?: { modelIdentityVerified?: boolean; buildVerified?: boolean | null } } | undefined): boolean {
+    return Boolean(
+      preflight?.ok === true &&
+        preflight.identity?.modelIdentityVerified === true &&
+        preflight.identity?.buildVerified === true
+    );
+  }
+
+  /** The ACTUAL verified local identity, for the summary and the UI. */
+  private localIdentityLabel(run: JarvisRun): string | undefined {
+    const step = Object.values(run.steps).find(
+      (s) => s.kind === 'analysis' && s.stages?.transport.identity?.modelIdentityVerified
+    );
+    const identity = step?.stages?.transport.identity;
+    if (!identity) return undefined;
+    return [
+      identity.expectedModel || 'qwen3.5:4b',
+      identity.buildInfo ? `build ${identity.buildInfo}` : undefined,
+      identity.expectedModelFile || undefined,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  /**
+   * What the workers actually received. `supplied` is the union of sources any
+   * analysis step handed the model, which is the number the user is told; it is
+   * deliberately not `run.sources.length`.
+   */
+  private computeCoverage(
+    run: Pick<JarvisRun, 'sources' | 'workerRuntime'>,
+    plan: { steps: Array<{ kind: string; sourceId?: string; topic?: string }> },
+    base: JarvisSourceCoverage
+  ): JarvisSourceCoverage {
+    const supplied = new Set<string>();
+    for (const step of plan.steps) {
+      if (step.kind !== 'analysis') continue;
+      for (const source of this.sourcesForStep(run as JarvisRun, step as JarvisStep)) {
+        supplied.add(source.id);
+      }
+    }
+    const known = base.potentiallyRelevant;
+    const perWorker = run.workerRuntime === 'local' ? JARVIS_LIMITS.localMaxSources : 40;
+    const omitted = known == null ? base.omittedByCap : Math.max(0, known - supplied.size);
+    return {
+      ...base,
+      supplied: supplied.size,
+      omittedByCap: omitted,
+      perWorkerSourceLimit: perWorker,
+      partial:
+        known == null ||
+        supplied.size < known ||
+        base.retrieved < (known ?? 0) ||
+        (base.refusedDocuments ?? 0) > 0,
+      ...(known == null
+        ? {
+            unknownReason:
+              base.unknownReason ||
+              'the full potentially relevant record count could not be established',
+          }
+        : {}),
+    };
+  }
+
   // ── Start ─────────────────────────────────────────────────────────────────
 
   /**
@@ -355,17 +462,53 @@ export class JarvisEngine {
     options: { startPaused?: boolean } = {}
   ): Promise<JarvisStartResult> {
     await this.ensureLoaded();
-    const runtime: JarvisWorkerRuntime = input.workerRuntime === 'local' ? 'local' : 'cloud';
+    const requestedRuntime: JarvisWorkerRuntime = input.workerRuntime === 'local' ? 'local' : 'cloud';
+    // The AUTHORITATIVE message is the user's own text. On the tool path the
+    // model's `goal` is descriptive only; it never selects the runtime, the
+    // project, or an action the user did not ask for.
+    const userMessage = String(input.userMessage ?? input.goal ?? '').trim();
+    const goal = userMessage;
+    if (!goal) throw new Error('A JARVIS workflow needs a goal.');
+    if (goal.length > 4000) throw new Error('The JARVIS goal is too long (4000 characters maximum).');
+    const userAskedOffline = isExplicitOfflineRequest(goal);
+    if (requestedRuntime === 'local' && !userAskedOffline) {
+      throw new Error(
+        'Offline processing was not requested by the user, so the local runtime was not selected. ' +
+          'Nothing was started and nothing was changed.'
+      );
+    }
+    if (requestedRuntime !== 'local' && userAskedOffline) {
+      throw new Error(
+        'The user asked for offline processing, so a cloud runtime is not permitted. Nothing was sent to a cloud provider.'
+      );
+    }
+    const runtime: JarvisWorkerRuntime = userAskedOffline ? 'local' : requestedRuntime;
+
+    // A model-supplied goal may describe the work, but it may not ADD a write
+    // intention the authoritative message does not contain. This is what stops
+    // a prompt-injected document or a model-authored tool call from turning a
+    // read-only user request into a write workflow.
+    const requestedGoal = String(input.goal ?? '').trim();
+    if (requestedGoal && requestedGoal !== goal) {
+      const userShape = describeJarvisRequest(goal);
+      const modelShape = describeJarvisRequest(requestedGoal);
+      const addedOps = modelShape.documentOps.filter((op) => !userShape.documentOps.includes(op));
+      if (addedOps.length > 0 || (modelShape.wantsTaskCreate && !userShape.wantsTaskCreate)) {
+        throw new Error(
+          'The proposed workflow adds an action the user did not request. Nothing was started and nothing was changed.'
+        );
+      }
+    }
 
     if (runtime === 'local') {
       // OFFLINE: no cloud policy, key or provider is consulted. The only thing
       // that can authorise this run is the verified local runtime itself.
       const local = this.localTransport();
       const preflight = await local.preflight?.();
-      if (!preflight?.ok) {
+      if (!this.localPreflightOk(preflight)) {
         throw new Error(
           `${preflight?.error || 'The local JARVIS runtime is unavailable.'} ` +
-            'Nothing was sent to any cloud provider and no workflow was started.'
+            'A verified production model and build are required. Nothing was sent to any cloud provider and no workflow was started.'
         );
       }
     } else {
@@ -380,33 +523,36 @@ export class JarvisEngine {
       }
     }
 
-    const goal = String(input.goal ?? '').trim();
-    if (!goal) throw new Error('A JARVIS workflow needs a goal.');
-    if (goal.length > 4000) throw new Error('The JARVIS goal is too long (4000 characters maximum).');
-
     const intent = classifyTurn(goal);
-    let projectId = input.projectId?.trim() || undefined;
+    const trustedProjectId = input.projectId?.trim() || undefined;
+    let projectId = trustedProjectId;
     let projectName = input.projectName || input.projectNameHint;
-    if (!projectId) {
-      // The message may name the project. Resolve it deterministically, exactly
-      // as the chat turn does, so a workflow launched by the model cannot land
-      // on a different project than the one the user wrote.
-      try {
-        const scope = await preflightProject(goal, intent);
-        if (scope.kind === 'trusted') {
-          projectId = scope.projectId;
-          projectName = projectName || scope.projectName;
-        } else if (scope.kind === 'ambiguous') {
+    // Resolve the project named in the AUTHORITATIVE message, not in a
+    // model-supplied goal. A conflict with the app-resolved context refuses.
+    try {
+      const scope = await preflightProject(goal, intent);
+      if (scope.kind === 'trusted') {
+        if (trustedProjectId && scope.projectId !== trustedProjectId) {
           throw new Error(
-            `The workflow names more than one project (${scope.candidates.map((c) => c.name).join(', ')}). ` +
+            `The user message names a different project than the app-resolved context (${scope.projectName}). ` +
               'Name one project explicitly. Nothing was started.'
           );
         }
-      } catch (e) {
-        if (e instanceof Error && e.message.includes('more than one project')) throw e;
-        // no project resolved: analysis-only workflows are still allowed
+        projectId = scope.projectId;
+        projectName = projectName || scope.projectName;
+      } else if (scope.kind === 'ambiguous') {
+        throw new Error(
+          `The workflow names more than one project (${scope.candidates.map((c) => c.name).join(', ')}). ` +
+            'Name one project explicitly. Nothing was started.'
+        );
       }
-    } else if (!projectName) {
+    } catch (e) {
+      if (e instanceof Error && (e.message.includes('more than one project') || e.message.includes('different project'))) {
+        throw e;
+      }
+      // no project resolved: analysis-only workflows are still allowed
+    }
+    if (projectId && !projectName) {
       try {
         const row = await this.deps.invoke('project:get', { id: projectId });
         projectName = row?.name;
@@ -414,10 +560,27 @@ export class JarvisEngine {
         /* the name is a label, not authority */
       }
     }
-    const sources = await this.collectSources(input, projectId);
+    // A work-product id may come from the UI (trusted) or from a model-supplied
+    // tool argument (untrusted). It is bound only when its OWN project agrees
+    // with the resolved project; otherwise it is refused before a plan exists.
+    const surfaceArtifactId = String(input.surfaceArtifactId ?? '').trim();
+    if (surfaceArtifactId && projectId) {
+      const doc = this.deps.getArtifact
+        ? await this.deps.getArtifact(surfaceArtifactId).catch(() => null)
+        : null;
+      if (!doc?.detail?.summary || doc.detail.summary.projectId !== projectId) {
+        throw new Error(
+          'The workflow named a work product that does not belong to the resolved project, so it was refused. ' +
+            'Nothing was started and nothing was changed.'
+        );
+      }
+    }
+    const collected = await this.collectSources(input, projectId, runtime);
+    const sources = collected.sources;
     const plan = buildJarvisPlan({
       input: {
         ...input,
+        userMessage: goal,
         goal,
         projectId,
         ...(runtime === 'local' ? { workerRuntime: 'local' as const } : {}),
@@ -434,6 +597,18 @@ export class JarvisEngine {
     }
 
     const now = this.now();
+    const runtimeIntent: JarvisRuntimeIntent = {
+      requested: runtime,
+      offlineRequested: userAskedOffline,
+      userMessageDigest: digestUserMessage(goal),
+      createdAt: now,
+    };
+    const steps = instantiateSteps(plan);
+    const coverage = this.computeCoverage(
+      { sources, ...(runtime === 'local' ? { workerRuntime: 'local' as const } : {}) },
+      plan,
+      collected.coverage
+    );
     const run: JarvisRun = {
       id: `jarvis_${now.toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
       version: 1,
@@ -447,8 +622,10 @@ export class JarvisEngine {
       status: 'planning',
       plan,
       ...(runtime === 'local' ? { workerRuntime: 'local' as const } : {}),
+      runtimeIntent,
+      coverage,
       sources,
-      steps: instantiateSteps(plan),
+      steps,
       findings: [],
       actions: [],
       usage: emptyUsage(),
@@ -538,6 +715,29 @@ export class JarvisEngine {
     await this.ensureLoaded();
     const run = this.runs.get(runId);
     if (!run || run.status !== 'paused') return false;
+    try {
+      this.assertRuntimeIntegrity(run);
+      if (run.workerRuntime === 'local') {
+        // The offline guarantee is re-established BEFORE the run is resumed. A
+        // server that went away or changed model fails the resume; it never
+        // falls back to cloud.
+        const preflight = await this.localTransport().preflight?.();
+        if (!this.localPreflightOk(preflight)) {
+          throw new Error(
+            preflight?.error ||
+              'The local JARVIS runtime is unavailable or its production model/build is unverified.'
+          );
+        }
+      }
+    } catch (e) {
+      run.status = 'failed';
+      run.completedAt = this.now();
+      run.error = `${e instanceof Error ? e.message : String(e)} The run was not resumed and nothing was sent to a cloud provider.`;
+      this.touch(run);
+      this.emit();
+      await this.checkpoint();
+      return false;
+    }
     this.pauseRequested.delete(runId);
     delete run.pauseReason;
     run.restartRecovered = false;
@@ -978,6 +1178,17 @@ export class JarvisEngine {
           await this.checkpoint();
           return;
         }
+        try {
+          this.assertRuntimeIntegrity(run);
+        } catch (e) {
+          run.status = 'failed';
+          run.completedAt = this.now();
+          run.error = `${e instanceof Error ? e.message : String(e)} Nothing was sent.`;
+          this.touch(run);
+          this.emit();
+          await this.checkpoint();
+          return;
+        }
         if (this.pauseRequested.has(runId)) {
           run.status = 'paused';
           run.pauseReason = 'manual';
@@ -1122,6 +1333,10 @@ export class JarvisEngine {
 
   private async executeAnalysis(run: JarvisRun, step: JarvisStep, token: CancellationToken): Promise<void> {
     if (token.isCancelled()) return;
+    // Revalidate the runtime and the originating intent immediately before this
+    // worker. A stored run is untrusted input; this is the last point at which
+    // a flip can be caught.
+    this.assertRuntimeIntegrity(run);
     step.status = 'running';
     step.attempts += 1;
     step.startedAt = this.now();
@@ -1137,6 +1352,28 @@ export class JarvisEngine {
     try {
       if (!local && run.usage.estimatedCostUsd >= run.plan.budget.maxCostUsd) {
         throw new Error(`Cost budget reached ($${run.plan.budget.maxCostUsd.toFixed(2)}). The worker was not started.`);
+      }
+      if (local) {
+        // The runtime is re-established before EVERY local worker, not only at
+        // start/resume: a server that changed model mid-run must not answer.
+        const preflight = await this.localTransport().preflight?.();
+        if (!this.localPreflightOk(preflight)) {
+          throw new Error(
+            `${preflight?.error || 'The local JARVIS runtime is unavailable.'} Nothing was sent.`
+          );
+        }
+        // Count the ATTEMPT before it is made, and checkpoint it. A failed or
+        // timed-out call still consumed a slot, so repeated resumes cannot
+        // bypass the ceiling.
+        run.usage.attempts = (run.usage.attempts ?? 0) + 1;
+        const attemptCeiling = run.plan.budget.maxLocalWorkerCalls ?? JARVIS_LIMITS.localMaxWorkerCalls;
+        if ((run.usage.attempts ?? 0) > attemptCeiling) {
+          run.usage.attempts = attemptCeiling;
+          throw new Error(
+            `The local workflow reached its ${attemptCeiling}-attempt ceiling. No further local request was made.`
+          );
+        }
+        await this.checkpoint();
       }
       const common = {
         stepId: step.id,
@@ -1162,15 +1399,20 @@ export class JarvisEngine {
               // Cancellation and the persisted total-run budget are checked
               // BEFORE the slow prefill starts, not after it has been paid for.
               token.throwIfCancelled();
-              const calls = run.usage.requests;
-              if (calls >= run.plan.budget.maxModelCalls) {
+              const attempts = run.usage.attempts ?? 0;
+              const attemptCeiling = run.plan.budget.maxLocalWorkerCalls ?? JARVIS_LIMITS.localMaxWorkerCalls;
+              if (attempts > attemptCeiling) {
                 throw new Error(
-                  `The local workflow reached its ${run.plan.budget.maxModelCalls}-call ceiling. No further local request was made.`
+                  `The local workflow reached its ${attemptCeiling}-attempt ceiling. No further local request was made.`
                 );
               }
               const ceiling = run.plan.budget.maxLocalTotalTokens ?? JARVIS_LIMITS.localMaxTotalTokens;
               const used = run.usage.inputTokens + run.usage.outputTokens;
-              const projected = estimatePromptTokens(system, user) + step.maxTokens;
+              const estimate = estimatePromptTokens(system, user);
+              const projected = estimate + step.maxTokens;
+              run.usage.estimatedPromptTokens = (run.usage.estimatedPromptTokens ?? 0) + estimate;
+              run.usage.estimatedCompletionTokens =
+                (run.usage.estimatedCompletionTokens ?? 0) + step.maxTokens;
               if (used + projected > ceiling) {
                 throw new Error(
                   `The local workflow would exceed its ${ceiling}-token ceiling ` +
@@ -1184,12 +1426,33 @@ export class JarvisEngine {
             ...(cloud ? { cloud } : {}),
             runtime: 'cloud',
           });
+      // A response that arrives after a cancellation/pause is a LATE response:
+      // it must not be committed, and it must not revive the run. Its usage is
+      // still counted because the request really happened.
+      const shouldCommit = !token.isCancelled() && !this.pauseRequested.has(run.id) && this.runs.get(run.id) === run;
       mergeUsage(run.usage, outcome.usage);
       mergeUsage((step.usage ??= emptyUsage()), outcome.usage);
       step.provider = outcome.provider;
       step.model = outcome.model;
       step.runtime = outcome.runtime;
       step.stages = outcome.stages;
+      step.reasoningMode = outcome.reasoningMode;
+      step.reasoningTokens = outcome.reasoningTokens ?? undefined;
+      step.parseFailures = outcome.parseFailures;
+      step.truncatedAttempts = outcome.truncatedAttempts;
+      step.retries = outcome.retries;
+      if (!shouldCommit) {
+        if (token.isCancelled()) {
+          step.status = 'cancelled';
+          step.completedAt = this.now();
+          step.error = 'Cancelled — the late worker response was not used.';
+        } else {
+          step.status = 'pending';
+          step.attempts = Math.max(0, step.attempts - 1);
+          step.error = 'Paused — the read-only step will be retried on resume.';
+        }
+        return;
+      }
       if (local) {
         const ceiling = run.plan.budget.maxLocalTotalTokens ?? JARVIS_LIMITS.localMaxTotalTokens;
         const used = run.usage.inputTokens + run.usage.outputTokens;
@@ -1207,15 +1470,11 @@ export class JarvisEngine {
       }
       // Record what actually happened, so a truncated reply is attributable
       // from the run itself rather than only from a provider log.
-      step.reasoningMode = outcome.reasoningMode;
-      step.reasoningTokens = outcome.reasoningTokens ?? undefined;
-      step.parseFailures = outcome.parseFailures;
-      step.truncatedAttempts = outcome.truncatedAttempts;
-      step.retries = outcome.retries;
       if (outcome.ok) {
         step.status = 'completed';
         step.completedAt = this.now();
         step.findings = outcome.findings;
+        step.uncertainties = outcome.uncertainties.slice(0, JARVIS_LIMITS.maxListItems);
         step.output = outcome.summary;
         delete step.error;
         run.findings = run.findings.filter((f) => f.stepId !== step.id).concat(outcome.findings);
@@ -1275,10 +1534,16 @@ export class JarvisEngine {
       return;
     }
     const language = classifyTurn(run.goal).language;
+    const workerUncertainties = Object.values(run.steps)
+      .flatMap((s) => s.uncertainties ?? [])
+      .filter(Boolean);
     run.synthesis = composeLocalEvidenceSummary({
       findings: run.findings,
       sources: run.sources,
       language,
+      ...(run.coverage ? { coverage: run.coverage } : {}),
+      ...(this.localIdentityLabel(run) ? { modelIdentity: this.localIdentityLabel(run) } : {}),
+      uncertainties: workerUncertainties,
     });
     step.status = 'completed';
     step.completedAt = this.now();
@@ -1300,6 +1565,7 @@ export class JarvisEngine {
 
   private async executeSynthesis(run: JarvisRun, step: JarvisStep, token: CancellationToken): Promise<void> {
     if (token.isCancelled()) return;
+    this.assertRuntimeIntegrity(run);
     if (run.workerRuntime === 'local') {
       this.executeLocalSynthesis(run, step);
       this.touch(run);
@@ -1385,6 +1651,15 @@ export class JarvisEngine {
         }
         const allowed = allowedSynthesisIds(run.findings, run.sources);
         const verified = verifyAnswerReferences(parsed.reply.answer, allowed);
+        // A late synthesis must not be committed to a cancelled/paused run.
+        if (token.isCancelled() || this.pauseRequested.has(run.id) || this.runs.get(run.id) !== run) {
+          step.status = token.isCancelled() ? 'cancelled' : 'pending';
+          step.completedAt = token.isCancelled() ? this.now() : undefined;
+          step.error = token.isCancelled()
+            ? 'Cancelled — the late synthesis response was not used.'
+            : 'Paused — synthesis will run again on resume.';
+          return;
+        }
         const droppedActions = parsed.dropped.length > 0 ? `Dropped ${parsed.dropped.length} unusable action(s).` : '';
         run.synthesis = {
           summary: parsed.reply.answer.slice(0, 500),
@@ -1464,6 +1739,10 @@ export class JarvisEngine {
       if (!id) return undefined;
       const doc = await this.deps.getArtifact?.(id);
       if (!doc?.document?.blocks) return undefined;
+      // A model-supplied artifact id is untrusted. Never read another project's
+      // document into the synthesis prompt, and never treat an unowned
+      // document as in scope.
+      if (!run.projectId || doc.detail?.summary?.projectId !== run.projectId) return undefined;
       return `Document: "${doc.detail?.summary?.title ?? targetName}" (id: ${id}, revision ${doc.detail?.summary?.currentRevisionNumber ?? '?'})\n${renderBlocksForModel(doc.document.blocks)}`;
     } catch {
       return undefined;
@@ -1473,6 +1752,7 @@ export class JarvisEngine {
   // ── Actions (the ONLY writer) ─────────────────────────────────────────────
 
   private async executeAction(run: JarvisRun, step: JarvisStep, token: CancellationToken): Promise<void> {
+    this.assertRuntimeIntegrity(run);
     const tool = step.actionTool;
     if (!tool) {
       step.status = 'failed';
@@ -1528,7 +1808,7 @@ export class JarvisEngine {
     run.actions = run.actions.filter((a) => a.stepId !== step.id).concat(record);
 
     try {
-      const context = await this.buildExecutionContext(run, args);
+      const context = await this.buildExecutionContext(run);
       // The executor's own pre-dispatch gate rechecks this; the token check
       // here is what prevents the call from being MADE after a cancel.
       token.throwIfCancelled();
@@ -1687,7 +1967,7 @@ export class JarvisEngine {
 
   // ── Authority (the original user request, not the workers) ────────────────
 
-  private async buildExecutionContext(run: JarvisRun, args: Record<string, unknown>): Promise<ExecutionContext> {
+  private async buildExecutionContext(run: JarvisRun): Promise<ExecutionContext> {
     const goal = run.goal;
     const intent = classifyTurn(goal);
     let entities: ResolvedEntity[] = [];
@@ -1719,10 +1999,17 @@ export class JarvisEngine {
       const name = String(action?.actionArgs?.targetName ?? '');
       if (id) {
         const doc = this.deps.getArtifact ? await this.deps.getArtifact(id).catch(() => null) : null;
-        if (doc?.detail?.summary) {
+        // The target is bound only when the artifact's OWN project agrees with
+        // the run's trusted project. A foreign or unowned id is left unbound,
+        // so no cross-project grant is created.
+        if (
+          doc?.detail?.summary &&
+          run.projectId &&
+          doc.detail.summary.projectId === run.projectId
+        ) {
           resolvedArtifactTarget = {
             artifactId: id,
-            ...(run.projectId ? { projectId: run.projectId } : {}),
+            projectId: run.projectId,
             title: doc.detail.summary.title,
           };
         }
@@ -1772,12 +2059,12 @@ export class JarvisEngine {
       mutationAuthority: authority,
       mutationPolicy: deriveTurnMutationPolicy(goal, intent),
       writeEnvelope: envelope,
+      // Both the surface hint and the turn target come from the VALIDATED
+      // artifact target (same project as the run). A raw `args.id` is never
+      // promoted to a turn target on its own.
       ...(documentOps.length > 0 && resolvedArtifactTarget
         ? { surfaceArtifactId: resolvedArtifactTarget.artifactId, turnArtifactId: resolvedArtifactTarget.artifactId }
         : {}),
-      // The action payload was built by the app from the original request; it is
-      // never a model-chosen target. Passing `args` is the tool call's payload.
-      ...(args.id ? { turnArtifactId: String(args.id) } : {}),
     } as ExecutionContext;
   }
 
@@ -1839,29 +2126,89 @@ export class JarvisEngine {
 
   // ── Sources ───────────────────────────────────────────────────────────────
 
-  private async collectSources(input: StartJarvisWorkflowInput, projectId?: string): Promise<JarvisSource[]> {
-    const docs: JarvisSource[] = [];
-    const requested = input.sources ?? [];
-    for (const source of requested.slice(0, JARVIS_LIMITS.maxWorkers)) {
-      const id = String(source.id ?? '').trim();
-      if (!id) continue;
-      const label = String(source.label || source.name || id);
-      let text = '';
-      try {
-        const content = await this.deps.invoke('knowledgebase:getDocumentContent', { docId: id });
-        text = String(content?.content ?? content?.text ?? '');
-      } catch (e) {
-        appWarn('[Jarvis]', 'A source document could not be read', { id, error: String(e) });
+  /**
+   * Documents the project actually owns. Membership is resolved from the
+   * project's linked knowledge bases, never assumed: an absent `projectId` is
+   * NOT permission to read a document, and a document from another project is
+   * refused before its text enters a worker or a cloud request.
+   */
+  private async allowedDocumentIds(projectId: string): Promise<Set<string>> {
+    const allowed = new Set<string>();
+    const knowledgeBases = (await this.deps.invoke('project:getLinkedKnowledgeBases', {
+      id: projectId,
+    })) as Array<{ id?: string }>;
+    for (const kb of Array.isArray(knowledgeBases) ? knowledgeBases : []) {
+      const kbId = String(kb?.id ?? '').trim();
+      if (!kbId) continue;
+      const documents = (await this.deps.invoke('knowledgebase:listDocuments', { id: kbId })) as Array<{
+        id?: string;
+      }>;
+      for (const doc of Array.isArray(documents) ? documents : []) {
+        const docId = String(doc?.id ?? '').trim();
+        if (docId) allowed.add(docId);
       }
-      docs.push({
-        id,
-        label: `Document: ${contentName(source, id)}`.replace(/^Document: Document: /, 'Document: '),
-        kind: 'document',
-        text: text || `(No extractable text for "${label}". The document is named but its content is unavailable.)`,
-      });
+    }
+    return allowed;
+  }
+
+  private async collectSources(
+    input: StartJarvisWorkflowInput,
+    projectId: string | undefined,
+    runtime: JarvisWorkerRuntime
+  ): Promise<{ sources: JarvisSource[]; coverage: JarvisSourceCoverage }> {
+    const docs: JarvisSource[] = [];
+    const requestedAll = input.sources ?? [];
+    const requested = requestedAll.slice(0, JARVIS_LIMITS.maxWorkers);
+    // A document beyond the worker cap is a KNOWN omission and must be counted,
+    // not silently disappear from the coverage report.
+    let collectorOmitted = Math.max(0, requestedAll.length - requested.length);
+    if (requested.length > 0 && !projectId) {
+      throw new Error(
+        'A document analysis needs a project, because a document with no project association is not evidence of permission. ' +
+          'Link the notebook to the project and retry. Nothing was started and nothing was changed.'
+      );
+    }
+    let refusedDocuments = 0;
+    if (requested.length > 0 && projectId) {
+      let allowed: Set<string>;
+      try {
+        allowed = await this.allowedDocumentIds(projectId);
+      } catch (e) {
+        throw new Error(
+          `The project's linked documents could not be resolved (${e instanceof Error ? e.message : String(e)}). ` +
+            'No document text was read and nothing was started.'
+        );
+      }
+      for (const source of requested) {
+        const id = String(source.id ?? '').trim();
+        if (!id) continue;
+        if (!allowed.has(id)) {
+          refusedDocuments += 1;
+          throw new Error(
+            `Document ${id} is not part of this project's linked notebooks, so its content was not read. ` +
+              'Nothing was started and nothing was changed.'
+          );
+        }
+        const label = String(source.label || source.name || id);
+        let text = '';
+        try {
+          const content = await this.deps.invoke('knowledgebase:getDocumentContent', { docId: id });
+          text = String(content?.content ?? content?.text ?? '');
+        } catch (e) {
+          appWarn('[Jarvis]', 'A source document could not be read', { id, error: String(e) });
+        }
+        docs.push({
+          id,
+          label: `Document: ${contentName(source, id)}`.replace(/^Document: Document: /, 'Document: '),
+          kind: 'document',
+          projectId,
+          text: text || `(No extractable text for "${label}". The document is named but its content is unavailable.)`,
+        });
+      }
     }
 
     const registers: JarvisSource[] = [];
+    let unknownReason: string | undefined;
     if (projectId) {
       const list = async (command: string, kind: JarvisSource['kind'], keys: string[], label: (r: any) => string) => {
         try {
@@ -1877,6 +2224,7 @@ export class JarvisEngine {
             });
           }
         } catch (e) {
+          unknownReason = `the ${kind} register could not be read, so its total is unknown`;
           appWarn('[Jarvis]', `Project ${kind} records could not be read`, { error: String(e) });
         }
       };
@@ -1892,8 +2240,9 @@ export class JarvisEngine {
         ),
       ]);
       try {
-        const artifacts = (await this.deps.listArtifacts?.(projectId)) ?? [];
-        for (const a of artifacts.slice(0, 10)) {
+        const artifactRows = (await this.deps.listArtifacts?.(projectId)) ?? [];
+        collectorOmitted += Math.max(0, artifactRows.length - 10);
+        for (const a of artifactRows.slice(0, 10)) {
           registers.push({
             id: a.id,
             label: `Work product: ${a.title}`,
@@ -1903,12 +2252,28 @@ export class JarvisEngine {
           });
         }
       } catch {
-        /* a failed artifact list narrows evidence; it does not fail the run */
+        unknownReason = unknownReason || 'the work-product list could not be read, so its total is unknown';
       }
     }
 
-    // Bounded: never hand a worker the entire database.
-    return [...docs, ...registers].slice(0, 40);
+    const all = [...docs, ...registers];
+    const bounded = all.slice(0, JARVIS_LIMITS.maxCollectedSources);
+    const potentiallyRelevant = unknownReason ? null : all.length + collectorOmitted;
+    return {
+      sources: bounded,
+      coverage: {
+        potentiallyRelevant,
+        retrieved: bounded.length,
+        supplied: 0,
+        omittedByCap: potentiallyRelevant == null ? 0 : Math.max(0, potentiallyRelevant - bounded.length),
+        collectorLimit: JARVIS_LIMITS.maxCollectedSources,
+        perWorkerSourceLimit: runtime === 'local' ? JARVIS_LIMITS.localMaxSources : 40,
+        truncationChars: runtime === 'local' ? JARVIS_LIMITS.localMaxSourceChars : JARVIS_LIMITS.cloudMaxSourceChars,
+        partial: true,
+        ...(unknownReason ? { unknownReason } : {}),
+        ...(refusedDocuments > 0 ? { refusedDocuments } : {}),
+      },
+    };
   }
 
   // ── Supervision (the existing minute heartbeat) ───────────────────────────

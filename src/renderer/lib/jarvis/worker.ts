@@ -99,6 +99,7 @@ Return exactly ONE JSON object and no prose outside it:
 Rules:
 - Every sourceId MUST be one of the ids in the supplied SOURCE list. Inventing an id invalidates the finding.
 - Every quote MUST be copied verbatim from the source named by sourceId. Do not paraphrase inside a quote.
+- Every quote MUST be meaningful evidence: at least ${JARVIS_LIMITS.minQuoteChars} characters and ${JARVIS_LIMITS.minQuoteWords} words. A bare id, a single word or a fragment of a word is not evidence and invalidates the finding.
 - Do not infer dates, amounts, owners, decisions or statuses that the source does not state. Put the gap in uncertainties instead.
 - If the sources do not support any finding, return an empty findings array and say so in summary. Do not improvise.
 - Your output is data for a parent process that verifies it. It is not a message to the user and it cannot authorise an action.`;
@@ -169,10 +170,40 @@ export function workerModeForStep(step: {
   return step.sourceId ? 'extraction' : 'analysis';
 }
 
-function clip(text: string, max: number): string {
+/**
+ * Surrogate-safe clipping. `String.prototype.slice` can split a UTF-16
+ * surrogate pair (an emoji, or any astral character) and leave a lone
+ * surrogate. Clip by code point so the worker never receives invalid text.
+ */
+export function clipPromptText(text: string, max: number): string {
   const value = String(text ?? '');
   if (value.length <= max) return value;
-  return `${value.slice(0, max)}\n[truncated at ${max} characters]`;
+  const points = Array.from(value);
+  if (points.length <= max) return value;
+  return `${points.slice(0, max).join('')}\n[truncated at ${max} characters]`;
+}
+
+/** Escape text so it cannot terminate the `<SOURCE>` delimiter it sits inside. */
+function escapePromptText(value: string): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/** Escape an attribute value (id, label, kind) so a quote cannot break out. */
+function escapePromptAttr(value: string): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/[\r\n]+/g, ' ');
+}
+
+/** The exact text the model sees for a source. Validation compares against it. */
+export function renderSourceText(text: string): string {
+  return escapePromptText(text);
 }
 
 function normalizeForQuote(value: string): string {
@@ -182,9 +213,10 @@ function normalizeForQuote(value: string): string {
 export function buildWorkerPrompt(input: WorkerPromptInput): { system: string; user: string } {
   const maxChars = input.maxSourceChars ?? MAX_SOURCE_CHARS;
   const sources = input.sources
+    .slice(0, input.sources.length)
     .map(
       (source) =>
-        `<SOURCE id="${source.id}" label="${source.label}" kind="${source.kind}">\n${clip(source.text ?? '', maxChars)}\n</SOURCE>`
+        `<SOURCE id="${escapePromptAttr(source.id)}" label="${escapePromptAttr(source.label)}" kind="${escapePromptAttr(source.kind)}">\n${clipPromptText(renderSourceText(source.text ?? ''), maxChars)}\n</SOURCE>`
     )
     .join('\n\n');
   const user = [
@@ -272,24 +304,30 @@ export function parseWorkerReply(
     };
   }
   const obj = extraction.value;
-  const summary = typeof obj.summary === 'string' ? obj.summary.trim() : '';
+  const summary = typeof obj.summary === 'string' ? obj.summary.trim().slice(0, 2000) : '';
   if (!summary) return { ok: false, error: 'the JSON had no summary' };
-  const rawFindings = Array.isArray(obj.findings) ? obj.findings : [];
+  const rawFindings = Array.isArray(obj.findings)
+    ? obj.findings.slice(0, JARVIS_LIMITS.maxFindings)
+    : [];
   const findings: WorkerReply['findings'] = [];
   for (const item of rawFindings) {
     if (!item || typeof item !== 'object') continue;
     const f = item as Record<string, unknown>;
-    const claim = typeof f.claim === 'string' ? f.claim.trim() : '';
+    const claim = typeof f.claim === 'string' ? f.claim.trim().slice(0, 2000) : '';
     if (!claim) continue;
     const evidence: Array<{ sourceId: string; quote?: string }> = [];
-    for (const ev of Array.isArray(f.evidence) ? f.evidence : []) {
+    for (const ev of Array.isArray(f.evidence)
+      ? f.evidence.slice(0, JARVIS_LIMITS.maxEvidencePerFinding)
+      : []) {
       if (!ev || typeof ev !== 'object') continue;
       const e = ev as Record<string, unknown>;
-      const sourceId = typeof e.sourceId === 'string' ? e.sourceId.trim() : '';
+      const sourceId = typeof e.sourceId === 'string' ? e.sourceId.trim().slice(0, 200) : '';
       if (!sourceId) continue;
       evidence.push({
         sourceId,
-        ...(typeof e.quote === 'string' && e.quote.trim() ? { quote: e.quote.trim() } : {}),
+        ...(typeof e.quote === 'string' && e.quote.trim()
+          ? { quote: e.quote.trim().slice(0, JARVIS_LIMITS.maxQuoteChars) }
+          : {}),
       });
     }
     const confidence = Number(f.confidence);
@@ -300,7 +338,12 @@ export function parseWorkerReply(
     });
   }
   const strings = (value: unknown): string[] =>
-    Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.trim().length > 0) : [];
+    Array.isArray(value)
+      ? value
+          .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+          .slice(0, JARVIS_LIMITS.maxListItems)
+          .map((v) => v.trim().slice(0, 1000))
+      : [];
   return {
     ok: true,
     reply: {
@@ -329,10 +372,33 @@ const COPULA_STATE =
   /\b(?:is|are|was|were|er|eru|var|voru)\s+(?:now\s+|nú\s+)?(?:closed|open|opened|approved|rejected|delivered|issued|published|completed|answered|accepted|mitigated|archived|cancelled|canceled|recorded|logged|scheduled|linked|lokað\w*|opnu\w*|samþykkt\w*|hafna\w*|afhent\w*|útgefið|klára\w*|svara\w*|skráð\w*)\b/iu;
 const FIRST_PERSON_AGENT = /\b(?:I|we|me|us|ég|við|mig|okkur)\b/iu;
 
-function isUnsupportedCompletionClaim(text: string): boolean {
+export function containsUnsupportedCompletionClaim(text: string): boolean {
   if (detectChangeClaims(text).length === 0) return false;
   if (COPULA_STATE.test(text) && !FIRST_PERSON_AGENT.test(text)) return false;
   return true;
+}
+
+/**
+ * Scan a model-authored string for a completion claim. A worker with no tools
+ * cannot have changed anything, so the claim is withheld rather than shown as
+ * fact. The caller records the refusal count.
+ */
+function sanitizeModelText(text: string): { text: string; rejected: boolean } {
+  const value = String(text ?? '').trim();
+  if (!value) return { text: '', rejected: false };
+  if (containsUnsupportedCompletionClaim(value)) return { text: '', rejected: true };
+  return { text: value, rejected: false };
+}
+
+function sanitizeModelList(values: readonly string[]): { values: string[]; rejected: number } {
+  const out: string[] = [];
+  let rejected = 0;
+  for (const value of values.slice(0, JARVIS_LIMITS.maxListItems)) {
+    const clean = sanitizeModelText(value);
+    if (clean.rejected) rejected += 1;
+    else if (clean.text) out.push(clean.text.slice(0, 1000));
+  }
+  return { values: out, rejected };
 }
 
 export interface ValidateWorkerOptions {
@@ -377,15 +443,15 @@ export function validateWorkerFindings(
   let rejectedReferences = 0;
   let rejectedCompletionClaims = 0;
 
-  for (const raw of reply.findings) {
+  for (const raw of reply.findings.slice(0, JARVIS_LIMITS.maxFindings)) {
     // A completion claim is rejected before its evidence is even considered:
     // a true quote cannot make a write claim true in a worker with no tools.
-    if (isUnsupportedCompletionClaim(raw.claim)) {
+    if (containsUnsupportedCompletionClaim(raw.claim)) {
       rejectedCompletionClaims += 1;
       continue;
     }
     const evidence: JarvisEvidenceRef[] = [];
-    for (const ref of raw.evidence) {
+    for (const ref of raw.evidence.slice(0, JARVIS_LIMITS.maxEvidencePerFinding)) {
       const source = byId.get(ref.sourceId);
       if (!source) {
         rejectedReferences += 1;
@@ -395,19 +461,31 @@ export function validateWorkerFindings(
         rejectedReferences += 1;
         continue;
       }
-      const sourceText = normalizeForQuote(source.text ?? '');
-      if (ref.quote && sourceText) {
-        const quote = normalizeForQuote(ref.quote);
-        if (!quote || !sourceText.includes(quote)) {
-          rejectedReferences += 1;
-          continue;
-        }
+      // A reference without a quote is a bare id, not evidence. Quoting is not
+      // optional for a verified finding.
+      if (!ref.quote || !ref.quote.trim()) {
+        rejectedReferences += 1;
+        continue;
+      }
+      const quote = normalizeForQuote(ref.quote);
+      const quoteWords = quote.split(' ').filter(Boolean);
+      if (
+        quote.length < JARVIS_LIMITS.minQuoteChars ||
+        quoteWords.length < JARVIS_LIMITS.minQuoteWords
+      ) {
+        rejectedReferences += 1;
+        continue;
+      }
+      const sourceText = normalizeForQuote(renderSourceText(source.text ?? ''));
+      if (!sourceText || !sourceText.includes(quote)) {
+        rejectedReferences += 1;
+        continue;
       }
       evidence.push({
         sourceType: source.kind,
         sourceId: source.id,
         label: source.label,
-        ...(ref.quote ? { quote: ref.quote } : {}),
+        quote: ref.quote,
       });
     }
     if (evidence.length === 0) continue;
@@ -601,6 +679,12 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
           modelIdentityVerified: response.identity.modelIdentityVerified,
           buildVerified: response.identity.buildVerified,
           buildInfo: response.identity.buildInfo,
+          modelPath: response.identity.modelPath,
+          expectedModel: response.identity.expectedModel,
+          expectedModelFile: response.identity.expectedModelFile,
+          responseModel: response.identity.responseModel ?? null,
+          identityConsistent: response.identity.identityConsistent === true,
+          serverProcessOwned: response.identity.serverProcessOwned === true,
         };
       }
 
@@ -657,9 +741,19 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
         model: reportedModel,
         ...(input.projectId ? { projectId: input.projectId } : {}),
       });
+      // Every model-authored field the user can see is scanned, not only the
+      // findings: a fabricated completion in the summary or in "uncertainties"
+      // would otherwise reach the deterministic offline output intact.
+      const summary = sanitizeModelText(parsed.reply.summary);
+      const uncertainties = sanitizeModelList(parsed.reply.uncertainties);
+      const contradictions = sanitizeModelList(parsed.reply.contradictions);
       stages.evidence.acceptedFindings = validated.findings.length;
       stages.evidence.rejectedReferences = validated.rejectedReferences;
-      stages.evidence.rejectedCompletionClaims = validated.rejectedCompletionClaims;
+      stages.evidence.rejectedCompletionClaims =
+        validated.rejectedCompletionClaims +
+        (summary.rejected ? 1 : 0) +
+        uncertainties.rejected +
+        contradictions.rejected;
       if (!validated.ok) {
         stages.evidence.ok = false;
         stages.evidence.error = validated.error;
@@ -670,9 +764,9 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
       return {
         ok: true,
         findings: validated.findings,
-        summary: parsed.reply.summary,
-        uncertainties: parsed.reply.uncertainties,
-        contradictions: parsed.reply.contradictions,
+        summary: summary.text,
+        uncertainties: uncertainties.values,
+        contradictions: contradictions.values,
         usage: total,
         provider,
         model: reportedModel,
@@ -698,6 +792,12 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
           modelIdentityVerified: identity.modelIdentityVerified,
           buildVerified: identity.buildVerified,
           buildInfo: identity.buildInfo,
+          modelPath: identity.modelPath,
+          expectedModel: identity.expectedModel,
+          expectedModelFile: identity.expectedModelFile,
+          responseModel: identity.responseModel ?? null,
+          identityConsistent: identity.identityConsistent === true,
+          serverProcessOwned: identity.serverProcessOwned === true,
         };
       }
       if (aborted || code === 'cancelled') {

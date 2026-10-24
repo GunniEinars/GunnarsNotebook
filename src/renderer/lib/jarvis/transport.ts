@@ -19,15 +19,31 @@
 
 import type { CloudService } from '../cloudProviderFactory';
 import type { ReasoningRequestSignals } from '../atlasReasoning/bands';
-import type { JarvisWorkerMode, JarvisWorkerRuntime } from './types';
+import {
+  JARVIS_LIMITS,
+  LOCAL_EXPECTED_MODEL_ALIAS,
+  LOCAL_EXPECTED_MODEL_FILE,
+  type JarvisWorkerMode,
+  type JarvisWorkerRuntime,
+} from './types';
 
 export type { JarvisWorkerRuntime } from './types';
 
 export type JarvisTransportErrorCode =
   | 'cancelled'
+  | 'endpoint_malformed'
+  | 'endpoint_not_loopback'
+  | 'endpoint_not_http'
+  | 'endpoint_userinfo_rejected'
+  | 'endpoint_query_rejected'
+  | 'endpoint_fragment_rejected'
+  | 'endpoint_path_rejected'
+  | 'endpoint_port_rejected'
   | 'local_unavailable'
   | 'local_identity_mismatch'
   | 'local_build_mismatch'
+  | 'local_build_unverified'
+  | 'local_response_too_large'
   | 'local_timeout'
   | 'local_http_error'
   | 'local_transport_error'
@@ -60,6 +76,14 @@ export interface JarvisLocalIdentity {
   modelIdentityVerified: boolean;
   /** `true` = production build reported; `false` = a different build answered; `null` = not reported. */
   buildVerified: boolean | null;
+  /** True only when THIS process still owns the child on the port (a signal, not auth). */
+  serverProcessOwned?: boolean;
+  /** The `model` field the chat response reported. */
+  responseModel?: string | null;
+  /** True when the chat-response model agreed with the pinned identity. */
+  responseModelVerified?: boolean;
+  /** True when preflight and chat-response identities agreed. */
+  identityConsistent?: boolean;
 }
 
 export interface JarvisTransportPreflight {
@@ -165,7 +189,16 @@ export interface LocalWorkerTransportOptions {
   expectedModel?: string;
 }
 
-const DEFAULT_LOCAL_MODEL = 'qwen3.5:4b';
+function createRequestId(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `jarvis-local-${crypto.randomUUID()}`;
+    }
+  } catch {
+    /* fall through */
+  }
+  return `jarvis-local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 function identityFrom(raw: any): JarvisLocalIdentity | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -183,15 +216,30 @@ function identityFrom(raw: any): JarvisLocalIdentity | undefined {
     modelIdentityVerified: raw.modelIdentityVerified === true,
     buildVerified:
       raw.buildVerified === true ? true : raw.buildVerified === false ? false : null,
+    serverProcessOwned: raw.serverProcessOwned === true,
+    responseModel: raw.responseModel == null ? null : String(raw.responseModel),
+    responseModelVerified: raw.responseModelVerified === true,
+    identityConsistent: raw.identityConsistent === true,
   };
 }
 
-function codeFrom(raw: any): JarvisTransportErrorCode {
+export function mapJarvisTransportErrorCode(raw: unknown): JarvisTransportErrorCode {
   const value = String(raw ?? '');
   const known: JarvisTransportErrorCode[] = [
+    'cancelled',
+    'endpoint_malformed',
+    'endpoint_not_loopback',
+    'endpoint_not_http',
+    'endpoint_userinfo_rejected',
+    'endpoint_query_rejected',
+    'endpoint_fragment_rejected',
+    'endpoint_path_rejected',
+    'endpoint_port_rejected',
     'local_unavailable',
     'local_identity_mismatch',
     'local_build_mismatch',
+    'local_build_unverified',
+    'local_response_too_large',
     'local_timeout',
     'local_http_error',
     'local_transport_error',
@@ -200,13 +248,56 @@ function codeFrom(raw: any): JarvisTransportErrorCode {
   return (known as string[]).includes(value) ? (value as JarvisTransportErrorCode) : 'local_transport_error';
 }
 
-async function withAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+function codeFrom(raw: any): JarvisTransportErrorCode {
+  return mapJarvisTransportErrorCode(raw);
+}
+
+/** Exact pinned identity match. No substring, no legacy alias. */
+export function localModelIdMatches(value: unknown, expectedModel = LOCAL_EXPECTED_MODEL_ALIAS): boolean {
+  const candidate = String(value ?? '').trim();
+  if (!candidate) return false;
+  const alias = expectedModel.trim();
+  const file = LOCAL_EXPECTED_MODEL_FILE;
+  const stem = file.replace(/\.gguf$/i, '');
+  return [alias, file, stem].some((expected) => candidate.toLowerCase() === expected.toLowerCase());
+}
+
+/**
+ * The identity is usable ONLY when the pinned model, the production build and a
+ * consistent chat-response identity are all established. `buildVerified: null`
+ * is a refusal, not a pass.
+ */
+export function localIdentityAccepted(identity: JarvisLocalIdentity | undefined): boolean {
+  return Boolean(
+    identity &&
+      identity.loopback &&
+      identity.reachable &&
+      identity.modelLoaded &&
+      identity.modelIdentityVerified &&
+      identity.buildVerified === true &&
+      identity.expectedModel === LOCAL_EXPECTED_MODEL_ALIAS &&
+      identity.expectedModelFile === LOCAL_EXPECTED_MODEL_FILE
+  );
+}
+
+async function withAbort<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal,
+  onCancel?: () => void
+): Promise<T> {
   if (!signal) return promise;
   if (signal.aborted) {
+    onCancel?.();
     throw new JarvisTransportError('cancelled', 'The local worker was cancelled before it started.');
   }
   return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new JarvisTransportError('cancelled', 'The local worker was cancelled.'));
+    const onAbort = () => {
+      // Ask Rust to stop the underlying HTTP request. The client is already
+      // racing the invoke promise; this is what actually aborts the request
+      // instead of only ignoring its eventual answer.
+      onCancel?.();
+      reject(new JarvisTransportError('cancelled', 'The local worker was cancelled.'));
+    };
     signal.addEventListener('abort', onAbort, { once: true });
     promise.then(
       (value) => {
@@ -226,7 +317,7 @@ async function withAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<
  * verifies loopback + model identity + build, and never falls back.
  */
 export function createLocalWorkerTransport(options: LocalWorkerTransportOptions): JarvisWorkerTransport {
-  const expectedModel = options.expectedModel || DEFAULT_LOCAL_MODEL;
+  const expectedModel = options.expectedModel || LOCAL_EXPECTED_MODEL_ALIAS;
 
   return {
     kind: 'local',
@@ -235,23 +326,24 @@ export function createLocalWorkerTransport(options: LocalWorkerTransportOptions)
       try {
         const result = await options.invoke('jarvis_local_worker_status');
         const verified = identityFrom(result?.identity);
-        if (result?.ok === true && verified?.modelIdentityVerified === true) {
+        if (result?.ok === true && localIdentityAccepted(verified)) {
           return { ok: true, identity: verified };
         }
         if (result?.ok === true) {
           return {
             ok: false,
-            errorCode: 'local_identity_mismatch',
-            error: 'The local runtime answered without a verified model identity.',
+            errorCode: verified?.buildVerified === false ? 'local_build_mismatch' : 'local_build_unverified',
+            error:
+              'The local runtime answered without a verified production model identity and build. ' +
+              'A missing build is not accepted as verified.',
             ...(verified ? { identity: verified } : {}),
           };
         }
-        const identity = verified;
         return {
           ok: false,
           errorCode: codeFrom(result?.errorCode),
           error: String(result?.error ?? 'The configured local runtime is unavailable.'),
-          ...(identity ? { identity } : {}),
+          ...(verified ? { identity: verified } : {}),
         };
       } catch (e) {
         return {
@@ -265,7 +357,26 @@ export function createLocalWorkerTransport(options: LocalWorkerTransportOptions)
       if (request.signal?.aborted) {
         throw new JarvisTransportError('cancelled', 'The local worker was cancelled before it started.');
       }
+      // Reject an oversized payload BEFORE it crosses IPC. Rust enforces the
+      // same bound in bytes; this stops the slow path earlier.
+      if (
+        String(request.system ?? '').length + String(request.user ?? '').length >
+        JARVIS_LIMITS.localMaxRequestChars
+      ) {
+        throw new JarvisTransportError(
+          'local_request_too_large',
+          `The local worker prompt exceeds ${JARVIS_LIMITS.localMaxRequestChars} characters. Nothing was sent.`
+        );
+      }
       const startedAt = Date.now();
+      const requestId = createRequestId();
+      const cancel = () => {
+        // Fire-and-forget: cancellation must not throw, and it must not turn a
+        // transport failure into a different failure.
+        void options
+          .invoke('jarvis_local_worker_cancel', { requestId })
+          .catch(() => undefined);
+      };
       const call = options.invoke('jarvis_local_worker_chat', {
         messages: [
           { role: 'system', content: request.system },
@@ -275,8 +386,9 @@ export function createLocalWorkerTransport(options: LocalWorkerTransportOptions)
         maxTokens: request.maxTokens,
         temperature: request.temperature ?? 0.1,
         timeoutMs: request.timeoutMs,
+        requestId,
       });
-      const raw = await withAbort(call, request.signal);
+      const raw = await withAbort(call, request.signal, cancel);
       if (raw?.ok !== true) {
         const identity = identityFrom(raw?.identity);
         throw new JarvisTransportError(
@@ -286,10 +398,27 @@ export function createLocalWorkerTransport(options: LocalWorkerTransportOptions)
         );
       }
       const identity = identityFrom(raw?.identity);
-      if (!identity || identity.modelIdentityVerified !== true) {
+      if (!identity || !localIdentityAccepted(identity)) {
+        throw new JarvisTransportError(
+          identity?.buildVerified === false ? 'local_build_mismatch' : 'local_build_unverified',
+          identity?.buildVerified == null
+            ? 'The local worker answered without a verified build identity. An unverified build is refused.'
+            : 'The local worker answered without a verified production model identity.',
+          identity
+        );
+      }
+      // The preflight identity and the chat-response identity must agree. Rust
+      // refuses this before returning content; this is the independent renderer
+      // check of the same contract.
+      if (
+        identity.identityConsistent !== true ||
+        identity.responseModelVerified !== true ||
+        !localModelIdMatches(raw?.model, expectedModel) ||
+        (identity.responseModel != null && !localModelIdMatches(identity.responseModel, expectedModel))
+      ) {
         throw new JarvisTransportError(
           'local_identity_mismatch',
-          'The local worker answered without a verified model identity.',
+          'The local chat response model did not agree with the verified runtime identity. Its content was refused.',
           identity
         );
       }

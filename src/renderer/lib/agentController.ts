@@ -1417,6 +1417,8 @@ export class AgentController {
       const jarvisConversationId = String(conversationId ?? MAIN_CHAT_CONVERSATION_ID);
       try {
         const started = await startJarvisFromChat({
+          // The user's own message is the authoritative scope on both paths.
+          userMessage: cleanMessage,
           goal: cleanMessage,
           conversationId: jarvisConversationId,
           projectId: effectiveProjectId,

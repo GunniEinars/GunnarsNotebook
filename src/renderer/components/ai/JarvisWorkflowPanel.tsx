@@ -107,9 +107,9 @@ function RunSurface({ run }: { run: JarvisRun }) {
                 <span
                   className="text-[9px] uppercase tracking-wider text-emerald-700 dark:text-emerald-300"
                   data-jarvis-runtime="local"
-                  title="Read-only analysis on the local Qwen3.5-4B. No cloud request and no action."
+                  title="Explicit offline read-only analysis on the verified local model. No cloud request and no action."
                 >
-                  offline · read-only
+                  explicit offline · read-only · sequential
                 </span>
               )}
               <span className="ml-auto text-[10px] text-muted-foreground" data-jarvis-last-activity>
@@ -178,8 +178,12 @@ function RunSurface({ run }: { run: JarvisRun }) {
         <div className="flex items-center gap-2 text-[10px] text-muted-foreground flex-wrap">
           <span className="inline-flex items-center gap-1" data-jarvis-requests>
             <Coins className="h-3 w-3" />
-            {run.usage.requests} request{run.usage.requests === 1 ? '' : 's'} ·{' '}
-            {run.workerRuntime === 'local' ? 'local · $0.0000' : `$${run.usage.estimatedCostUsd.toFixed(4)}`}
+            {run.usage.attempts ?? run.usage.requests} attempt
+            {(run.usage.attempts ?? run.usage.requests) === 1 ? '' : 's'} · {run.usage.requests} response
+            {run.usage.requests === 1 ? '' : 's'} ·{' '}
+            {run.workerRuntime === 'local'
+              ? `local · $0.0000${run.usage.estimatedPromptTokens != null ? ` · est. ${run.usage.estimatedPromptTokens}+${run.usage.estimatedCompletionTokens ?? 0} tok` : ''}`
+              : `$${run.usage.estimatedCostUsd.toFixed(4)}`}
           </span>
           {run.restartRecovered && (
             <span className="text-amber-600 dark:text-amber-400">paused after an application restart</span>
@@ -262,17 +266,60 @@ function RunSurface({ run }: { run: JarvisRun }) {
           </div>
         )}
 
+        {run.coverage && (
+          <div
+            className="rounded-md border bg-background/60 p-2 text-[10px] text-muted-foreground"
+            data-jarvis-coverage
+            data-jarvis-coverage-partial={run.coverage.partial ? 'true' : 'false'}
+          >
+            <span className="font-semibold">Source coverage: </span>
+            {run.coverage.potentiallyRelevant == null ? (
+              <>
+                {run.coverage.supplied} record{run.coverage.supplied === 1 ? '' : 's'} supplied · the
+                full relevant count is UNKNOWN
+              </>
+            ) : (
+              <>
+                {run.coverage.supplied} of {run.coverage.potentiallyRelevant} potentially relevant
+                record{run.coverage.potentiallyRelevant === 1 ? '' : 's'} supplied ·{' '}
+                {run.coverage.omittedByCap} omitted by caps
+              </>
+            )}{' '}
+            · excerpts clipped at {run.coverage.truncationChars} characters
+            {run.coverage.partial ? ' · analysis is PARTIAL' : ''}
+            {run.coverage.unknownReason ? ` · ${run.coverage.unknownReason}` : ''}
+          </div>
+        )}
+
         {run.synthesis && (
           <div className="rounded-md border bg-background/60 p-2 space-y-1" data-jarvis-result>
             <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              <CheckCircle2 className="h-3 w-3" /> Verified output
+              <CheckCircle2 className="h-3 w-3" /> Reference-validated — model-authored
               <span className="font-normal normal-case tracking-normal">
-                ({run.synthesis.verifiedEvidence} verified reference{run.synthesis.verifiedEvidence === 1 ? '' : 's'})
+                ({run.synthesis.verifiedEvidence} reference{run.synthesis.verifiedEvidence === 1 ? '' : 's'} present in the supplied sources)
               </span>
             </div>
             <p className="text-xs whitespace-pre-wrap" data-jarvis-answer>
               {run.synthesis.answer}
             </p>
+            {run.workerRuntime === 'local' && (
+              <div className="text-[10px] text-muted-foreground" data-jarvis-model-identity>
+                Verified runtime: {(() => {
+                  const identity = Object.values(run.steps).find(
+                    (s) => s.kind === 'analysis' && s.stages?.transport.identity?.modelIdentityVerified
+                  )?.stages?.transport.identity;
+                  return identity
+                    ? [
+                        identity.expectedModel || 'qwen3.5:4b',
+                        identity.buildInfo ? `build ${identity.buildInfo}` : undefined,
+                        identity.expectedModelFile || undefined,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : 'identity not reported';
+                })()}
+              </div>
+            )}
             {run.synthesis.contradictions.length > 0 && (
               <div className="text-[10px] text-amber-700 dark:text-amber-300">
                 <span className="font-semibold">Contradictions: </span>

@@ -1,0 +1,92 @@
+/**
+ * The authority decision for a MODEL-originated `start_jarvis_workflow` call.
+ *
+ * A model may ask for a workflow; it may not create the authority for one. All
+ * of this is derived from the AUTHORITATIVE user message and the
+ * application-resolved project context:
+ *
+ *   • the user's own turn must carry an explicit JARVIS marker;
+ *   • a model-supplied goal may not ADD a write intention;
+ *   • a model-supplied project may not conflict with the resolved project, and
+ *     may never create a project scope on its own;
+ *   • offline/local selection is decided from the user's words only.
+ *
+ * Pure: no IPC, no engine, no model call. The engine re-checks the same facts
+ * when it builds and resumes the run.
+ */
+
+import { describeJarvisRequest, isJarvisWorkflowRequest, resolveRequestedWorkerRuntime } from './plan';
+import type { JarvisWorkerRuntime } from './types';
+
+export interface JarvisToolAuthorityInput {
+  goal: unknown;
+  projectId: unknown;
+  workerRuntime: unknown;
+  offline: unknown;
+  /** The user's own message for this turn. */
+  userMessage: string;
+  /** The project the application already resolved for this turn. */
+  contextProjectId?: string;
+}
+
+export type JarvisToolAuthority =
+  | {
+      ok: true;
+      userMessage: string;
+      goal: string;
+      projectId?: string;
+      workerRuntime?: JarvisWorkerRuntime;
+    }
+  | { ok: false; reason: string };
+
+const NOT_APPLIED = 'Nothing was started and nothing was changed.';
+
+export function authorizeJarvisToolStart(input: JarvisToolAuthorityInput): JarvisToolAuthority {
+  const goal = String(input.goal ?? '').trim();
+  const userMessage = String(input.userMessage ?? '').trim();
+
+  if (!isJarvisWorkflowRequest(userMessage)) {
+    return {
+      ok: false,
+      reason: `The user did not ask for a JARVIS workflow, so none was started. ${NOT_APPLIED}`,
+    };
+  }
+  if (!goal) {
+    return { ok: false, reason: `A JARVIS workflow needs a goal. ${NOT_APPLIED}` };
+  }
+
+  // A model-supplied goal may describe the work; it may not add an action.
+  const userShape = describeJarvisRequest(userMessage);
+  const modelShape = describeJarvisRequest(goal);
+  const addedOps = modelShape.documentOps.filter((op) => !userShape.documentOps.includes(op));
+  if (addedOps.length > 0 || (modelShape.wantsTaskCreate && !userShape.wantsTaskCreate)) {
+    return {
+      ok: false,
+      reason: `The workflow request added an action the user did not ask for, so it was refused. ${NOT_APPLIED}`,
+    };
+  }
+
+  // The project is the app-resolved context. A model-supplied id may only agree
+  // with it; it never establishes a new data scope.
+  const trustedProjectId = String(input.contextProjectId ?? '').trim();
+  const modelProjectId = String(input.projectId ?? '').trim();
+  if (modelProjectId && trustedProjectId && modelProjectId !== trustedProjectId) {
+    return {
+      ok: false,
+      reason: `The workflow named a different project than the app-resolved context, so it was refused. ${NOT_APPLIED}`,
+    };
+  }
+
+  const selection = resolveRequestedWorkerRuntime(userMessage, input.workerRuntime, input.offline);
+  if (selection.error) {
+    return { ok: false, reason: selection.error };
+  }
+
+  return {
+    ok: true,
+    userMessage,
+    goal,
+    ...(trustedProjectId ? { projectId: trustedProjectId } : {}),
+    ...(selection.runtime ? { workerRuntime: selection.runtime } : {}),
+  };
+}

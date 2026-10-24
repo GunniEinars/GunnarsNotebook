@@ -8,8 +8,15 @@
  * A key outside that set is dropped, not merged.
  */
 
-import type { JarvisFinding, JarvisPlanStep, JarvisSource, JarvisSynthesis } from './types';
-import { extractJsonObject } from './worker';
+import {
+  JARVIS_LIMITS,
+  type JarvisFinding,
+  type JarvisPlanStep,
+  type JarvisSource,
+  type JarvisSourceCoverage,
+  type JarvisSynthesis,
+} from './types';
+import { containsUnsupportedCompletionClaim, extractJsonObject } from './worker';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
 
 /**
@@ -150,6 +157,14 @@ function strings(value: unknown): string[] {
     : [];
 }
 
+/** A model-authored caveat that asserts a completed write is withheld. */
+function safeStrings(value: unknown): string[] {
+  return strings(value)
+    .filter((value) => !containsUnsupportedCompletionClaim(value))
+    .slice(0, JARVIS_LIMITS.maxListItems)
+    .map((value) => value.slice(0, 1000));
+}
+
 function sanitizeBlocks(value: unknown): unknown[] | null {
   if (!Array.isArray(value) || value.length === 0 || value.length > 120) return null;
   const out: unknown[] = [];
@@ -263,6 +278,14 @@ export function parseSynthesisReply(
   if (!obj) return { ok: false, error: 'the reply held no JSON object' };
   const answer = typeof obj.answer === 'string' ? obj.answer.trim() : '';
   if (!answer) return { ok: false, error: 'the JSON had no answer' };
+  // Synthesis runs BEFORE execution. A completed-change claim here is a lie by
+  // construction, and only the parent may report an applied action.
+  if (containsUnsupportedCompletionClaim(answer)) {
+    return {
+      ok: false,
+      error: 'the synthesis asserted a completed change it cannot have made; no answer was accepted',
+    };
+  }
   const dropped: string[] = [];
   const actions: SynthesisActionProposal[] = [];
   const byId = new Map(actionSteps.map((s) => [s.id, s]));
@@ -286,8 +309,8 @@ export function parseSynthesisReply(
     ok: true,
     reply: {
       answer,
-      contradictions: strings(obj.contradictions),
-      uncertainties: strings(obj.uncertainties),
+      contradictions: safeStrings(obj.contradictions),
+      uncertainties: safeStrings(obj.uncertainties),
       actions,
     },
     dropped,
@@ -335,6 +358,11 @@ export function composeLocalEvidenceSummary(input: {
   findings: readonly JarvisFinding[];
   sources: readonly JarvisSource[];
   language?: string;
+  coverage?: JarvisSourceCoverage;
+  /** The ACTUAL verified runtime identity, never a hard-coded model name. */
+  modelIdentity?: string;
+  /** The workers' own persisted uncertainties. */
+  uncertainties?: readonly string[];
 }): JarvisSynthesis {
   const is = (input.language || 'is').toLowerCase().startsWith('is');
   const bySource = new Map(input.sources.map((source) => [source.id, source]));
@@ -342,6 +370,7 @@ export function composeLocalEvidenceSummary(input: {
   const evidenceCount = new Set(
     findings.flatMap((finding) => finding.evidence.map((ev) => `${ev.sourceId}|${ev.quote ?? ''}`))
   ).size;
+  const identity = input.modelIdentity?.trim();
 
   const lines = findings.map((finding, index) => {
     const refs = finding.evidence
@@ -354,22 +383,59 @@ export function composeLocalEvidenceSummary(input: {
   });
 
   const header = is
-    ? 'Staðbundin greining á Qwen3.5-4B (án nettengingar). Engin aðgerð var framkvæmd og ekkert var skrifað.'
-    : 'Offline analysis on the local Qwen3.5-4B. No action was executed and nothing was written.';
-  const evidenceLabel = is ? 'Staðfestar heimildir' : 'Verified references';
-  const answer = [header, '', `${evidenceLabel}: ${evidenceCount}`, '', ...(lines.length > 0 ? lines : [is ? '(engin staðfest niðurstaða)' : '(no verified finding)'])].join('\n');
+    ? `Staðbundin greining${identity ? ` á ${identity}` : ''} (án nettengingar). Engin aðgerð var framkvæmd og ekkert var skrifað.`
+    : `Offline analysis${identity ? ` on ${identity}` : ''}. No action was executed and nothing was written.`;
+  const evidenceLabel = is ? 'Staðfestar tilvísanir (líkan skrifaði textann)' : 'Reference-validated (model-authored)';
+  const coverage = input.coverage;
+  const coverageLine = coverage
+    ? coverage.potentiallyRelevant == null
+      ? is
+        ? `Umfang heimilda: ${coverage.supplied} færslur fóru til vinnslu. Heildarfjöldi hugsanlega viðeigandi færslna er ÓÞEKKTUR${
+            coverage.unknownReason ? ` (${coverage.unknownReason})` : ''
+          }; texti var klipptur við ${coverage.truncationChars} stafi. Greiningin er að HLUTA og á ekki að lesa sem heildstæða yfirferð.`
+        : `Source coverage: ${coverage.supplied} records were supplied to the worker(s). The full potentially relevant count is UNKNOWN${
+            coverage.unknownReason ? ` (${coverage.unknownReason})` : ''
+          }; excerpts were clipped at ${coverage.truncationChars} characters. This analysis is PARTIAL and must not be read as a complete review.`
+      : is
+        ? `Umfang heimilda: ${coverage.supplied} af ${
+            coverage.potentiallyRelevant
+          } hugsanlega viðeigandi færslum fóru til vinnslu; ${coverage.omittedByCap} féllu niður vegna þaka; texti var klipptur við ${coverage.truncationChars} stafi. ${
+            coverage.partial ? 'Greiningin er að HLUTA og nær ekki til allra færslna.' : ''
+          }`
+        : `Source coverage: ${coverage.supplied} of ${
+            coverage.potentiallyRelevant
+          } potentially relevant records were supplied to the worker(s); ${coverage.omittedByCap} were omitted by caps; excerpts were clipped at ${coverage.truncationChars} characters. ${
+            coverage.partial ? 'This analysis is PARTIAL and does not cover every record.' : ''
+          }`
+    : '';
+  const answer = [
+    header,
+    '',
+    coverageLine,
+    coverageLine ? '' : null,
+    `${evidenceLabel}: ${evidenceCount}`,
+    '',
+    ...(lines.length > 0 ? lines : [is ? '(engin staðfest niðurstaða)' : '(no verified finding)']),
+  ]
+    .filter((line): line is string => line !== null)
+    .join('\n');
 
   const contradictions = Array.from(
     new Set(findings.flatMap((finding) => finding.contradictions ?? []).filter(Boolean))
-  );
+  )
+    .filter((value) => !containsUnsupportedCompletionClaim(value))
+    .slice(0, JARVIS_LIMITS.maxListItems);
   const uncertainties = [
     is
-      ? 'Niðurstaðan er unnin af staðbundnu 4B módeli og hefur ekki verið yfirfarin af öðru módeli.'
-      : 'These findings were produced by the local 4B model and were not reviewed by a second model.',
+      ? 'Niðurstaðan er unnin af staðbundnu módeli og hefur ekki verið yfirfarin af öðru módeli. Tilvísanir staðfesta að textinn sé til í heimildinni, ekki að hann feli í sér þá merkingu sem líkanið fullyrðir.'
+      : 'These findings were produced by the local model and were not reviewed by a second model. A validated reference proves the text is present in the source, not that it entails the model\'s interpretation.',
     is
       ? 'Ekkert verkfæri, aðgerð eða skrif var keyrð í þessari keyrslu.'
       : 'No tool, action or write ran in this run.',
-  ];
+    ...(input.uncertainties ?? [])
+      .filter((value) => Boolean(value && value.trim()))
+      .filter((value) => !containsUnsupportedCompletionClaim(value)),
+  ].slice(0, JARVIS_LIMITS.maxListItems);
 
   return {
     summary: answer.slice(0, 500),

@@ -145,6 +145,80 @@ export function isExplicitOfflineRequest(message: string): boolean {
 }
 
 /**
+ * Deterministic consistency hash for the authoritative user message.
+ *
+ * This is NOT a security primitive and MUST NOT be described as one:
+ * `app_state` is user-editable and no application key is bound to a run. Its
+ * job is to make a flipped or partially edited stored record visibly
+ * inconsistent, so a local run cannot be downgraded to cloud by changing one
+ * field. A person who rewrites the whole record can still recompute it.
+ */
+export function digestUserMessage(message: string): string {
+  const text = String(message ?? '');
+  let a = 2166136261 >>> 0;
+  let b = 0x9e3779b9 >>> 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    a = Math.imul(a ^ code, 16777619) >>> 0;
+    b = Math.imul(b ^ code, 2654435761) >>> 0;
+  }
+  return `gn1:${a.toString(16).padStart(8, '0')}:${b.toString(16).padStart(8, '0')}:${text.length}`;
+}
+
+/**
+ * Does a stored run's declared runtime agree with its own originating intent?
+ *
+ * Returns a human-readable issue, or null when consistent. Applied on load,
+ * resume and immediately before every worker invocation. An offline marker in
+ * the goal commits the run to the local runtime even if every other local field
+ * was flipped; a missing intent on a local run fails closed.
+ */
+export function runtimeIntegrityIssue(run: {
+  goal?: string;
+  workerRuntime?: 'cloud' | 'local';
+  plan?: { workerRuntime?: 'cloud' | 'local' };
+  runtimeIntent?: { requested?: 'cloud' | 'local'; offlineRequested?: boolean; userMessageDigest?: string };
+}): string | null {
+  const goal = String(run.goal ?? '');
+  const goalSaysOffline = isExplicitOfflineRequest(goal);
+  const runSaysLocal = run.workerRuntime === 'local';
+  const planSaysLocal = run.plan?.workerRuntime === 'local';
+  const intentSaysLocal = run.runtimeIntent?.requested === 'local' || run.runtimeIntent?.offlineRequested === true;
+  const anyLocal = runSaysLocal || planSaysLocal || intentSaysLocal || goalSaysOffline;
+  const anyCloud =
+    run.workerRuntime === 'cloud' ||
+    run.plan?.workerRuntime === 'cloud' ||
+    run.runtimeIntent?.requested === 'cloud';
+
+  if (anyLocal && anyCloud) {
+    return 'Stored workflow declares both the local and the cloud runtime. The run was not resumed.';
+  }
+  if (goalSaysOffline && !anyLocal) {
+    return 'The stored goal asked for offline processing but the run does not declare the local runtime. The run was not resumed.';
+  }
+  if (anyLocal) {
+    if (!run.runtimeIntent || run.runtimeIntent.requested !== 'local' || run.runtimeIntent.offlineRequested !== true) {
+      return 'The stored workflow does not carry a complete offline intent. The run was not resumed.';
+    }
+    if (!runSaysLocal || !planSaysLocal) {
+      return 'The stored workflow runtime disagrees with its offline plan. The run was not resumed.';
+    }
+    if (!goalSaysOffline) {
+      return 'The stored goal no longer carries the explicit offline marker the run was created with. The run was not resumed.';
+    }
+    if (!run.runtimeIntent.userMessageDigest || run.runtimeIntent.userMessageDigest !== digestUserMessage(goal)) {
+      return 'The stored goal does not match the offline intent it was created with. The run was not resumed.';
+    }
+  } else if (run.runtimeIntent?.requested === 'local' || run.runtimeIntent?.offlineRequested === true) {
+    return 'The stored workflow carries an offline intent but no local runtime. The run was not resumed.';
+  }
+  if (run.runtimeIntent?.userMessageDigest && run.runtimeIntent.userMessageDigest !== digestUserMessage(goal)) {
+    return 'The stored goal does not match the intent it was created with. The run was not resumed.';
+  }
+  return null;
+}
+
+/**
  * The ONE selection rule for a tool-originated start request.
  *
  * The user's own words decide offline. A model that asks for `local` when the
@@ -458,7 +532,10 @@ export function buildJarvisPlan(params: BuildJarvisPlanInput): JarvisPlan {
   if (local) actions.length = 0;
 
   const steps = [...analysis, synthesis, ...actions].slice(0, JARVIS_LIMITS.maxSteps);
-  const mode = jarvisModeFor(shape, analysis.length);
+  // The production llama-server has ONE slot, so local analysis is executed
+  // sequentially by the engine. Reporting "parallel" here would be a lie even
+  // when the user's wording asked for parallel work.
+  const mode = local ? 'sequential' : jarvisModeFor(shape, analysis.length);
   const plan: JarvisPlan = {
     title: title.slice(0, 120),
     mode,
@@ -536,6 +613,9 @@ export function validateJarvisPlan(
     if (Number(plan.budget?.maxCostUsd ?? 0) !== 0) {
       errors.push('offline plan may not carry a cloud cost budget');
     }
+    if (plan.mode !== 'sequential') {
+      errors.push('offline plan must be sequential (the local server has one slot)');
+    }
     const calls = Number(plan.budget?.maxLocalWorkerCalls ?? 0);
     if (calls < 1 || calls > JARVIS_LIMITS.localMaxWorkerCalls) {
       errors.push('offline plan exceeds the local worker-call budget');
@@ -561,6 +641,32 @@ export function validateJarvisPlan(
     ids.add(step.id);
     if (!['analysis', 'synthesis', 'action'].includes(step.kind)) {
       errors.push(`step ${step.id} has an unknown kind`);
+    }
+    // Bounds on a persisted plan. `app_state` is user-editable, so an
+    // un-bounded instruction or action payload is untrusted input even when it
+    // came from this application.
+    if (String(step.title ?? '').length > 500) errors.push(`step ${step.id} title is too long`);
+    if (String(step.instruction ?? '').length > 8000) errors.push(`step ${step.id} instruction is too long`);
+    if (String(step.evidenceRequirement ?? '').length > 2000) {
+      errors.push(`step ${step.id} evidence requirement is too long`);
+    }
+    if (Number(step.maxAttempts ?? 0) < 1 || Number(step.maxAttempts ?? 0) > 3) {
+      errors.push(`step ${step.id} has an invalid attempt budget`);
+    }
+    if (Number(step.maxTokens ?? 0) < 0 || Number(step.maxTokens ?? 0) > 4096) {
+      errors.push(`step ${step.id} has an invalid token budget`);
+    }
+    if (Number(step.timeoutMs ?? 0) < 1000 || Number(step.timeoutMs ?? 0) > 600_000) {
+      errors.push(`step ${step.id} has an invalid timeout`);
+    }
+    if (step.actionArgs) {
+      let serialized = '';
+      try {
+        serialized = JSON.stringify(step.actionArgs);
+      } catch {
+        errors.push(`step ${step.id} action arguments are not serialisable`);
+      }
+      if (serialized.length > 20_000) errors.push(`step ${step.id} action arguments are too large`);
     }
     if (!Array.isArray(step.dependsOn)) errors.push(`step ${step.id} has no dependency list`);
     if (!Array.isArray(step.permittedTools)) errors.push(`step ${step.id} has no permitted-tool list`);

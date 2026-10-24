@@ -65,6 +65,12 @@ export interface JarvisWorkerStages {
       modelIdentityVerified: boolean;
       buildVerified: boolean | null;
       buildInfo: string | null;
+      modelPath?: string | null;
+      expectedModel?: string;
+      expectedModelFile?: string;
+      responseModel?: string | null;
+      identityConsistent?: boolean;
+      serverProcessOwned?: boolean;
     };
   };
   parse: {
@@ -121,7 +127,14 @@ export interface JarvisSource {
 }
 
 export interface JarvisUsage {
+  /** Provider responses that arrived. */
   requests: number;
+  /**
+   * Requests ATTEMPTED, including failures, timeouts and cancellations. The
+   * local-call ceiling is enforced against this number, so a resume loop cannot
+   * bypass it by failing repeatedly. Absent on older stored runs.
+   */
+  attempts?: number;
   inputTokens: number;
   outputTokens: number;
   estimatedCostUsd: number;
@@ -130,6 +143,58 @@ export interface JarvisUsage {
    * the split. Absent means the provider stated no split — never zero.
    */
   reasoningTokens?: number;
+  /**
+   * Pre-call prompt estimate for the local run. Recorded SEPARATELY from the
+   * provider's measured `inputTokens`, so an estimate is never presented as a
+   * measurement.
+   */
+  estimatedPromptTokens?: number;
+  /** Sum of the visible completion allowances requested for the local run. */
+  estimatedCompletionTokens?: number;
+}
+
+/**
+ * What the user asked for at creation. Persisted so a restart, resume or a
+ * restored backup cannot silently move an offline run onto the cloud.
+ *
+ * `userMessageDigest` is a deterministic consistency hash, NOT authentication:
+ * `app_state` is user-editable and there is no application key bound to a run.
+ * It detects a flipped/partially edited record; it cannot make one tamper-proof.
+ */
+export interface JarvisRuntimeIntent {
+  requested: JarvisWorkerRuntime;
+  /** True only when the AUTHORITATIVE user message carried an explicit offline marker. */
+  offlineRequested: boolean;
+  userMessageDigest: string;
+  createdAt: number;
+}
+
+/**
+ * How much of the potentially relevant record set actually reached a worker.
+ * A five-record worker over sixty-five tasks must never imply sixty-five were
+ * examined.
+ */
+export interface JarvisSourceCoverage {
+  /** Records known before the collector cap; null when it could not be established. */
+  potentiallyRelevant: number | null;
+  /** Records read from the sources after the collector cap. */
+  retrieved: number;
+  /** Distinct records actually supplied to at least one worker. */
+  supplied: number;
+  /** `potentiallyRelevant - supplied` when the total is known. */
+  omittedByCap: number;
+  /** The collector's own hard cap (40 today). */
+  collectorLimit: number;
+  /** Per-worker source cap (5 local, 40 cloud). */
+  perWorkerSourceLimit: number;
+  /** Characters one source excerpt was clipped to. */
+  truncationChars: number;
+  /** True whenever any relevant record or text was withheld. */
+  partial: boolean;
+  /** Set when `potentiallyRelevant` could not be established. */
+  unknownReason?: string;
+  /** Requested documents whose project membership was refused. */
+  refusedDocuments?: number;
 }
 
 export interface JarvisEvidenceRef {
@@ -276,6 +341,11 @@ export interface JarvisStep {
   error?: string;
   /** A completed analysis step's validated output. Reused after restart. */
   findings?: JarvisFinding[];
+  /**
+   * The worker's own uncertainties, persisted so they can be shown rather than
+   * discarded. A model-authored caveat must reach the user.
+   */
+  uncertainties?: string[];
   /** A completed synthesis step's answer. Reused after restart. */
   output?: string;
   usage?: JarvisUsage;
@@ -320,6 +390,13 @@ export interface JarvisRun {
   plan: JarvisPlan;
   /** Omitted on a Phase B run = cloud (the default). */
   workerRuntime?: JarvisWorkerRuntime;
+  /**
+   * The originating intent. A stored run is untrusted input: load/resume and
+   * every worker invocation revalidate this against the goal and the plan.
+   */
+  runtimeIntent?: JarvisRuntimeIntent;
+  /** What the source collector actually covered. Persisted and reported. */
+  coverage?: JarvisSourceCoverage;
   /** Bounded source set the parent collected for this run (durable, for resume). */
   sources: JarvisSource[];
   steps: Record<string, JarvisStep>;
@@ -347,6 +424,14 @@ export interface JarvisRunSummary {
 }
 
 export interface StartJarvisWorkflowInput {
+  /**
+   * The authoritative USER message. On the tool path this is
+   * `context.rawUserMessage`, never the model's `goal`; authority, offline
+   * selection and project resolution are derived from it. Defaults to `goal`
+   * for the direct chat path, where the two are the same text.
+   */
+  userMessage?: string;
+  /** A descriptive goal. It never authorises a scope the user did not ask for. */
   goal: string;
   conversationId: string;
   projectId?: string;
@@ -373,6 +458,10 @@ export interface JarvisStartResult {
 }
 
 export const JARVIS_RUN_VERSION = 1 as const;
+
+/** The PINNED production local model. Mirrors `jarvis_local.rs`; never a fallback. */
+export const LOCAL_EXPECTED_MODEL_ALIAS = 'qwen3.5:4b';
+export const LOCAL_EXPECTED_MODEL_FILE = 'Qwen3.5-4B-Q4_K_M.gguf';
 /** Plan-level ceilings. The planner cannot exceed these and a stored plan is re-validated.
  *  One deliberate exception sits inside the worker: a truncation retry may raise its
  *  VISIBLE budget up to `WORKER_VISIBLE_TOKEN_CEILING` (worker.ts). */
@@ -406,7 +495,26 @@ export const JARVIS_LIMITS = {
   localMaxTotalTokens: 16_000,
   /** One document/source excerpt is clipped to this before it reaches the 4B. */
   localMaxSourceChars: 2000,
+  /** Cloud workers share the same bounded source set. */
+  cloudMaxSourceChars: 7000,
   /** Never hand the local worker the whole source set. */
   localMaxSources: 5,
+  /** The collector's own hard cap, reported in coverage. */
+  maxCollectedSources: 40,
   localWorkerTimeoutMs: 180_000,
+  /** Pre-send request bound. The Rust transport enforces the same ceiling in bytes. */
+  localMaxRequestChars: 200_000,
+  /** Bounded model-authored structures. */
+  maxFindings: 40,
+  maxEvidencePerFinding: 8,
+  maxQuoteChars: 1000,
+  maxListItems: 20,
+  /** A quote must carry real content, not a single token. */
+  minQuoteChars: 12,
+  minQuoteWords: 3,
+  /**
+   * Conservative characters-per-token estimate for Icelandic prompt budgeting.
+   * Advisory: measured provider token counts are recorded separately.
+   */
+  localPromptCharsPerToken: 3,
 } as const;
