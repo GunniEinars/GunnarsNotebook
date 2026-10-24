@@ -24,8 +24,8 @@ document — see the AI configuration table in `CLAUDE.md`.
 | | |
 |---|---|
 | Model | `Qwen3.5-4B` (dense, 32 layers, hybrid Gated-DeltaNet + full attention) |
-| Quantization | **Q4_K_M** — measured 34.5 tok/s prefill / 10.0 gen, vs Q5_K_M 19.5 / 6.8 |
-| Prefill vs depth | pp512 35.4, pp2048 32.4, pp4096 28.3 — deep context is not the bottleneck |
+| Quantization | **Q4_K_M** — llama-bench 34.5 tok/s prefill / 10.0 gen; Q5_K_M 19.5 / 6.8. **The server path under ambient load measured 28.6→21.2 tok/s prefill and 4.94 tok/s decode on 2026-10-23** (see `OFFLINE_JARVIS_MODEL_BENCHMARK.md`). Trust the server measurement for user-facing latency. |
+| Prefill vs depth | llama-bench pp512 35.4, pp2048 32.4, pp4096 28.3. Server-path depth probe: 28.6 tok/s @868, 21.9 @3,018, 21.2 @5,934 prompt tokens. Deep context is not the prefill bottleneck; the absolute rate is. |
 | GGUF source | [`unsloth/Qwen3.5-4B-GGUF`](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) |
 | App model id | `qwen3.5:4b` (`MODELS.foreground`) |
 | Served by | `llama-server` on `127.0.0.1:8080` |
@@ -143,6 +143,35 @@ Three flags are easy to get wrong:
   13% prefill and 17% generation, and it leaves cores for the UI and Ollama. Re-run
   `llama-bench -t 4,6,8,10,12` before changing this on new hardware; override with
   `GNN_LLAMA_THREADS`.
+
+---
+
+## 1b. Next-generation local models — benchmark foundation (2026-10-23)
+
+The installed runtime and current model are unchanged. A deterministic harness now measures the
+baseline and any candidate with one corpus and one scorer:
+[`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](OFFLINE_JARVIS_MODEL_BENCHMARK.md),
+[`scripts/benchmarks/offline-jarvis/`](scripts/benchmarks/offline-jarvis/).
+
+**Measured baseline (Qwen3.5-4B Q4_K_M, build 10453, CPU-only):** 3.8 s process start; **15.7 s**
+first token cold and **16.3 s** warm on a 429-token prompt; **132.9 s** at 2,964 tokens and
+**396.7 s** at 8,651; **4.94 tok/s** decode; peak working set **9.15 GiB**; minimum system
+available **3.1 GiB** during the full case run; **29/35 (82.9%)** capability cases, with **2 unsafe
+writes** on read-only/ambiguous turns.
+
+**Candidates verified, not downloaded** (exact repos, revisions, hashes, licenses and compatibility
+in [`model-candidates.json`](scripts/benchmarks/offline-jarvis/model-candidates.json)):
+
+| Candidate | Weights | Runtime verdict |
+|---|---:|---|
+| **gpt-oss-20b MXFP4** (official `ggml-org/gpt-oss-20b-GGUF`, Apache-2.0, SHA-256 `27cd6c43…`) | 11.28 GiB | Architecture, Harmony template and MXFP4 CPU kernels are present in build 10453. **Loadable in principle; test first.** |
+| **Gemma 4 26B-A4B UD-IQ4_XS** (Unsloth third-party, Apache-2.0, SHA-256 `babd1e38…`) | 12.66 GiB | Architecture/template/IQ4_XS present, but build 10453 predates the Sep-2026 Gemma-4 tool-grammar and 26B-A4B performance fixes. **Not certified; do not test first.** |
+
+Neither candidate is a drop-in: at ~11.3–12.7 GiB of weights plus KV and compute buffers they are
+estimated at **15–19 GiB**, while the baseline already leaves only ~3 GiB available under load. The
+installed llama.cpp has **no Vulkan backend**; the Intel iGPU’s 17.9 GiB Vulkan heap is shared system
+memory, not extra capacity. Offline JARVIS still requires a local transport adapter and sequential
+worker policy (design in §7 of the benchmark report); no application change was made.
 
 ---
 

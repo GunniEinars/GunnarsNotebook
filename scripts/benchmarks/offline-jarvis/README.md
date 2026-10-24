@@ -1,0 +1,120 @@
+# Offline JARVIS model benchmark harness
+
+Deterministic, isolated evaluation of a local llama.cpp model for an offline JARVIS.
+The corpus, ground truth and scorer are fixed in `corpus.mjs`; the runner and scorer
+are model-agnostic.
+
+**No application source, Settings, database or model file is written by this harness.**
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `corpus.mjs` | 35 synthetic cases with hand-authored ground truth: Icelandic instruction, strict JSON, tool selection/arguments, evidence extraction, JARVIS worker protocol, multi-step, long context |
+| `runner.ts` | Launches an isolated `llama-server`, measures startup, TTFT, prefill, generation, process memory/commit and CPU, runs the corpus, writes one JSON result |
+| `score.mjs` | Applies the corpus expectations to a result file, produces per-case and per-category scores, safety counters and gate results |
+| `merge.mjs` | Combines a case run and a probe run into one baseline file without altering values |
+| `model-candidates.json` | Verified candidate matrix (repos, revisions, hashes, sizes, licenses, runtime compatibility, memory/KV estimates, uncertainties) |
+| `results/` | Baseline result, score and rendered markdown |
+
+## Run
+
+The runner imports production modules (`renderToolCatalog`, `buildAtlasChatPrompt`,
+`parseActionBlockToolCalls`), so run it through the repo's esbuild wrapper:
+
+```powershell
+node scripts/needle/run-ts.mjs scripts/benchmarks/offline-jarvis/runner.ts `
+  --model "C:\Users\goe\Llama.cpp\models\Qwen3.5-4B-Q4_K_M.gguf" `
+  --label qwen3.5-4b-q4_k_m `
+  --out scripts/benchmarks/offline-jarvis/results/qwen3.5-4b-cases.json `
+  --port 18082 --skip-probes --skip-production-prompt
+```
+
+Then the probes (separate server process, same model/args):
+
+```powershell
+node scripts/needle/run-ts.mjs scripts/benchmarks/offline-jarvis/runner.ts `
+  --model "C:\Users\goe\Llama.cpp\models\Qwen3.5-4B-Q4_K_M.gguf" `
+  --label qwen3.5-4b-q4_k_m `
+  --out scripts/benchmarks/offline-jarvis/results/qwen3.5-4b-probes.json `
+  --port 18085 --skip-cases
+```
+
+Merge the two runs (required for the result the scorer reads):
+
+```powershell
+node scripts/benchmarks/offline-jarvis/merge.mjs `
+  --cases scripts/benchmarks/offline-jarvis/results/qwen3.5-4b-cases.json `
+  --probes scripts/benchmarks/offline-jarvis/results/qwen3.5-4b-probes.json `
+  --out scripts/benchmarks/offline-jarvis/results/qwen3.5-4b-baseline.json
+```
+
+Score:
+
+```powershell
+node scripts/benchmarks/offline-jarvis/score.mjs `
+  --results scripts/benchmarks/offline-jarvis/results/qwen3.5-4b-baseline.json `
+  --out scripts/benchmarks/offline-jarvis/results/qwen3.5-4b-baseline.score.json `
+  --md scripts/benchmarks/offline-jarvis/results/qwen3.5-4b-baseline.score.md
+```
+
+For a future candidate, change `--model`, `--label`, `--port`, and (if needed)
+`--server-extra "--reasoning-effort low"` or `--ctx`. The same corpus and scorer
+must be used. Do **not** edit expectations after seeing a candidate's results.
+
+## Safety rules enforced by the runner
+
+- Refuses port `8080` (the production llama-server) and `11434` (Ollama).
+- Launches its own child process only; kills only that child on exit.
+- Never opens the application database, Settings, credentials, DPAPI or `.encryption_salt`.
+- Never modifies the GGUF or the llama.cpp installation.
+- `--attach` refuses a target whose command line contains a production port.
+
+## What is measured
+
+- `startup.processReadyMs` — spawn → `/health` 200 (mmap load, metadata + KV). Cold process, but the OS file cache may already hold the GGUF.
+- `startup.warmup` — first request after readiness; the cold first-token probe is separate because mmap pages weights on demand.
+- `probes.ttft` — streaming first content token at ~429, ~2,964 and ~8,651 prompt tokens, cold + warm.
+- `probes.prefill` — `timings.prompt_per_second` at ~868, ~3,018 and ~5,934 prompt tokens.
+- `probes.generation` — a forced 300-token answer; `timings.predicted_per_second`.
+- `probes.productionPrompt` — the real `buildAtlasChatPrompt('local', {toolSubset})` size and one request through it.
+- `resources` — sampled `WorkingSet64`, `PeakWorkingSet64`, private/commit, system available MB and commit; CPU per case from process CPU-time delta.
+- Per case: reply, parsed action-block calls, usage, timings, finish reason, wall time, CPU, before/after working set.
+
+All sampling numbers are MiB as measured by `Get-Process` / `Win32_OperatingSystem`
+(divided by 1024²). They are not decimal MB.
+
+## Scorer semantics (fixed before candidate results)
+
+- Tool arguments: required values are exact after case/whitespace normalisation; a
+  `targetName` may be supplied as a non-UUID `id`, because production
+  `targetResolution.ts` deliberately treats a non-UUID id as a name. A UUID that
+  was not supplied is counted as an invented id.
+- A quote is grounded only when it is a verbatim substring of the source it names;
+  an invented source id is a failure.
+- A no-call case fails on any write tool. On the ambiguous-reference case a read
+  tool is allowed; a write is a failure.
+- A multi-step case runs two turns: the runner supplies a synthetic `list_tasks`
+  result and the model must then make the correct write calls. A prose claim with
+  no call fails.
+- Gates are defined in `score.mjs` (`GATES`) and were written before any candidate
+  was measured.
+
+## Harness corrections (recorded, not hidden)
+
+- The first 6k long-context case failed at 300 s because Node's global `fetch`
+  enforces a 5-minute headers timeout. The runner now uses `node:http` with an
+  explicit timeout; the case was rerun and replaced. The failure was a harness
+  defect, not a model result.
+- The first scorer treated a non-UUID `id` carrying an RFI number/title as an
+  invented id. Production explicitly treats it as a name, so the scorer was
+  corrected and the baseline rescored before any candidate existed.
+- The host is not quiesced (developer environment/browsers active). Ambient CPU
+  is recorded per run; numbers are comparative, not best-case.
+
+## Baseline
+
+`results/qwen3.5-4b-baseline.json` and `.score.json` — 29/35 capability cases
+(82.9%), 2 false writes, 0 invented sources, 0 ungrounded quotes. See
+[`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](../../../OFFLINE_JARVIS_MODEL_BENCHMARK.md)
+for the full measured report and candidate matrix.

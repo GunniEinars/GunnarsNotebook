@@ -20,6 +20,26 @@ audit". The installed application was deliberately not launched and no inference
 statement depends on a live turn, this audit says so. The synthetic benchmark in §8 is the first
 step that may convert these source-level conclusions into measured claims.
 
+> **2026-10-23 post-audit update — baseline measured; candidate set revised.**
+> A follow-up benchmark ran the installed Qwen3.5-4B on an isolated llama-server (build **10453**,
+> commit `3cb7ffb1a`, now printed by `llama-server --version`) and measured the real path. It did
+> **not** change the app, Settings, database, model or runtime. Key corrections to this audit:
+>
+> - **Live inference now exists.** Warm first token: **16.3 s** at 429 prompt tokens, **132.9 s** at
+>   2,964 and **396.7 s** at 8,651; the local directive (13,002 chars / 3,269 tokens) took **154.5 s**;
+>   decode **4.94 tok/s**; peak working set **9.15 GiB**, minimum available **3.1 GiB** under load.
+> - **Capability:** 29/35 (82.9%) on a deterministic corpus, with **two unsafe writes** on
+>   read-only/ambiguous turns and one fabricated multi-step completion. Extraction and verbatim
+>   evidence are strong (4/4 and 4/4); tool aiming is weak (6/10).
+> - **The “Qwen3.5-9B first” hypothesis in §0/§7.2 is superseded.** The verified candidate set is
+>   **gpt-oss-20b MXFP4** first (official `ggml-org` GGUF, 11.28 GiB, architecture/Harmony/MXFP4
+>   CPU kernels present) and **Gemma 4 26B-A4B IQ4_XS** only after a newer llama.cpp build (the
+>   installed build predates the Sep-2026 Gemma-4 fixes; the IQ4_XS file is third-party).
+> - **RAM is one DDR5-5600 module as reported**, so the planning bandwidth is ~44.8 GB/s, not ~90.
+> - Full evidence: [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](OFFLINE_JARVIS_MODEL_BENCHMARK.md) and
+>   [`scripts/benchmarks/offline-jarvis/`](scripts/benchmarks/offline-jarvis/). No candidate model
+>   was downloaded or loaded.
+
 ---
 
 ## 0. Decision summary
@@ -937,10 +957,10 @@ beyond the measured budget; parallel workers on this CPU; auto-start from a proa
 
 ## 7. Controlled offline benchmark proposal
 
-**Do not run or download models yet.** This section defines the future experiment; it is not a
-result. The harness should live under `scripts/benchmarks/atlas-offline-jarvis/` (new, later) and
-follow the existing benchmark discipline (deterministic corpus, isolated DB, no live provider, no
-CI gate).
+**The baseline has now been run (2026-10-23); candidates are still not downloaded.** This section
+was the proposal; the implemented harness is under `scripts/benchmarks/offline-jarvis/`, the baseline
+is measured, and the candidate list below is superseded by the verified matrix in
+`OFFLINE_JARVIS_MODEL_BENCHMARK.md`. The earlier Qwen3.5-9B/E4B/12B list is retained only as history.
 
 ### 7.1 Objective
 

@@ -768,4 +768,43 @@ quarantine change.
 **Not certified:** this is a builder's architecture audit of source code, not an independent review.
 No runtime acceptance was performed for Phase C because no Phase C code exists.
 
-ATLAS JARVIS PHASE C — ARCHITECTURE AUDIT COMPLETE — FIRST IMPLEMENTATION MILESTONE DEFINED
+---
+
+## 10. 2026-10-23 update — offline model evidence for M1 / offline JARVIS
+
+This is a **post-audit, documentation-only update**. No Phase C code, M1, trigger, transport or
+Settings change was made. Full evidence:
+[`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](../OFFLINE_JARVIS_MODEL_BENCHMARK.md) and
+[`scripts/benchmarks/offline-jarvis/`](../scripts/benchmarks/offline-jarvis/).
+
+- **The baseline is measured now, not inferred.** The installed Qwen3.5-4B (build 10453, commit
+  `3cb7ffb1a`) served **16.3 s** warm first-token latency on a 429-token prompt, **132.9 s** at
+  2,964 tokens and **396.7 s** at 8,651; the real local directive (13,002 chars / 3,269 tokens)
+  took **154.5 s** to first token; decode is **4.94 tok/s**. A 15 s interactive budget is not met
+  even by a short prompt.
+- **Quality is not the only blocker.** On a 35-case deterministic corpus the 4B scored
+  **29/35 (82.9%)** but produced **two unsafe writes** on read-only/ambiguous turns (a fabricated
+  `create_task` on a knowledge question; an arbitrary RFI close when two projects held the same
+  reference) and one **fabricated completion** in a multi-step case. This does not change any M1
+  gate; it is evidence that the parent-only authority and claim checks remain necessary regardless
+  of model size.
+- **The candidate set is revised** from the earlier “Qwen3.5-9B first” hypothesis to sparse MoE:
+  **gpt-oss-20b MXFP4** (official ggml-org GGUF, Apache-2.0, 11.28 GiB, architecture/Harmony/MXFP4
+  CPU kernels present in build 10453) is the first feasibility candidate. **Gemma 4 26B-A4B IQ4_XS**
+  is **not certified** on this build: the installed runtime predates the Sep-2026 Gemma-4 tool-grammar
+  and 26B-A4B performance fixes, and the IQ4_XS file is a third-party Unsloth dynamic quant (the
+  official ggml-org repo has no IQ4_XS). No candidate was downloaded or loaded.
+- **M1's “local workers sequential” decision is confirmed by measurement, not just design.** One
+  llama-server slot plus 4.94 tok/s decode means three `Promise.all` workers are a queue with three
+  timeouts. A local JARVIS run needs `maxWorkers = 1`, local timeouts well above the 90 s cloud
+  timeout, and smaller visible JSON budgets. That remains a design for after a candidate passes the
+  gates; nothing was implemented.
+- **M0 remains the only shipped Phase C change.** Automatic Playbooks stay quarantined and proactive
+  monitoring stays OFF.
+
+**Post-update verdict:** Phase C M0 is complete and installed; the next implementation step (M1) is
+unchanged, but offline JARVIS routing must wait for a candidate that passes the capability, safety,
+memory and latency gates. The baseline and candidate matrix are recorded; no further model work is
+authorised by this update.
+
+ATLAS JARVIS PHASE C — ARCHITECTURE AUDIT COMPLETE — M0 DONE — OFFLINE MODEL EVIDENCE RECORDED
