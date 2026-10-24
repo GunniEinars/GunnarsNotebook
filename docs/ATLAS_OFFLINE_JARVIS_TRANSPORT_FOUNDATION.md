@@ -442,3 +442,19 @@ the remediation record is
 - Gates: tsc 0; renderer 7,447 passed / 22 skipped / 0 failed; Rust 571 passed /
   0 failed / 10 ignored; ESLint 0 errors; lint:ps1 19 clean. Native and live
   acceptance NOT RUN.
+
+### Update 2026-10-24 — final H2 write authority (development tree)
+
+A focused H1/H2/M1 review kept H2 at HIGH. Write-capable JARVIS workflows now
+require the explicit directive to be the **lead** of the authoritative
+instruction and to request a mutation; `jarvisWriteAuthority()` is the ONE
+decision shared by the controller, tool authority and engine. Icelandic/English
+headers (colon and colon-less), Markdown emphasis, Unicode/case/whitespace
+variants and analysis/greeting prefaces are recognised, and five reproduced
+bypasses start no workflow and write nothing. The boundary is a deterministic
+heuristic that fails closed for writes, not proof of operator intent. Offline
+JARVIS remains read-only. Record:
+[`ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md`](ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md).
+Gates: tsc 0; renderer 7,497 passed / 22 skipped / 0 failed; Rust 571 passed / 0
+failed / 10 ignored; focused H2 46/46, H1 3/3, M1 1/1. Native and live acceptance
+NOT RUN.

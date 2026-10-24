@@ -263,3 +263,23 @@ and no independent PASS is claimed.** Verdict:
 [`docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md`](docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md).
 Full record:
 [`docs/ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md).
+
+---
+
+**Offline JARVIS final H2 write-authority hardening (development tree, 2026-10-24).**
+The focused H1/H2/M1 review kept H2 at **HIGH** after reproducing five bypasses
+(`Sendandi:`, colon-less `Frá`, `**Frá:**`, a greeting and `Gerðu samantekt`).
+The working tree now requires an explicit JARVIS write directive at the LEAD of
+the operator's instruction, not a clause embedded in pasted mail, a greeting, an
+analysis request or a later sentence. The same `jarvisWriteAuthority()` decision
+is used by the controller, the tool authority and the engine. Real
+controller/executor regressions show **0 workflow starts, 0 action steps,
+0 create/task grants and 0 task rows** for all five cases, while legitimate
+Icelandic task requests, `JARVIS: greindu þessi skjöl`, Notebook Extract Tasks
+and ordinary summarisation still work. A typed `extract_tasks` operation now
+takes precedence over unrelated continuity proposals, and an unexpected restore
+exception withholds all unverified runs. The text boundary is a deterministic
+heuristic that fails closed for writes — **not a proof of operator intent.**
+**Installed production remains v3.79.36; this work is not installed, launched,
+native/live-accepted or pushed, and no independent PASS is claimed.** Record:
+[`docs/ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md`](docs/ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md).

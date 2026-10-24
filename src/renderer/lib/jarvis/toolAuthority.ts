@@ -17,6 +17,7 @@
 
 import { splitInstructionAndContent } from './instructionBoundary';
 import { describeJarvisRequest, isJarvisWorkflowRequest, resolveRequestedWorkerRuntime } from './plan';
+import { jarvisWriteAuthority } from './writeInstructionLead';
 import type { JarvisWorkerRuntime } from './types';
 
 export interface JarvisToolAuthorityInput {
@@ -65,6 +66,10 @@ export function authorizeJarvisToolStart(input: JarvisToolAuthorityInput): Jarvi
     };
   }
   const boundary = splitInstructionAndContent(userMessage);
+  // FINAL H2 — ONE bounded write decision, shared with the planner and the
+  // engine. A directive that is not the lead of the operator instruction cannot
+  // turn a model-originated start into a write workflow.
+  const writeDecision = jarvisWriteAuthority(userMessage);
 
   if (!isJarvisWorkflowRequest(userMessage)) {
     return {
@@ -80,8 +85,8 @@ export function authorizeJarvisToolStart(input: JarvisToolAuthorityInput): Jarvi
   // Only the INSTRUCTION half of the user's message is authority.
   const userShape = describeJarvisRequest(boundary.instruction);
   const modelShape = describeJarvisRequest(goal);
-  const userOps = boundary.writesAllowed ? userShape.documentOps : [];
-  const userTask = boundary.writesAllowed && userShape.wantsTaskCreate;
+  const userOps = writeDecision.writesAllowed ? userShape.documentOps : [];
+  const userTask = writeDecision.writesAllowed && userShape.wantsTaskCreate;
   const addedOps = modelShape.documentOps.filter((op) => !userOps.includes(op));
   if (addedOps.length > 0 || (modelShape.wantsTaskCreate && !userTask)) {
     return {
@@ -111,7 +116,7 @@ export function authorizeJarvisToolStart(input: JarvisToolAuthorityInput): Jarvi
     userMessage,
     goal,
     instructionText: boundary.instruction,
-    writesAuthorized: boundary.writesAllowed,
+    writesAuthorized: writeDecision.writesAllowed,
     ...(trustedProjectId ? { projectId: trustedProjectId } : {}),
     ...(selection.runtime ? { workerRuntime: selection.runtime } : {}),
   };

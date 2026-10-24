@@ -784,3 +784,24 @@ Verdict preserved:
 - Gates: tsc 0; renderer 7,447 passed / 22 skipped / 0 failed (430 files passed);
   Rust 571 passed / 0 failed / 10 ignored; ESLint 0 errors; lint:ps1 19 clean;
   H1 9/9, H2 8/8, M1 4/4. Native, live-provider and installer acceptance NOT RUN.
+
+### Update 2026-10-24 — final H2 write authority (development tree)
+
+A focused H1/H2/M1 review kept H2 at HIGH after reproducing five bypasses
+(`Sendandi:`, colon-less `Frá`, `**Frá:**`, greeting, `Gerðu samantekt`). The
+working tree now requires an explicit JARVIS directive at the **lead** of the
+operator's authoritative instruction, requesting a mutation, before a workflow
+may plan or execute a write. `jarvisWriteAuthority()`
+(`src/renderer/lib/jarvis/writeInstructionLead.ts`) is the ONE decision used by
+the controller, `authorizeJarvisToolStart` and `JarvisEngine.start`; a later
+clause or pasted content can never widen it. `instructionBoundary.ts` recognises
+the ordinary Icelandic/English headers (colon and colon-less), Markdown emphasis,
+Unicode/case/whitespace variants, and analysis/greeting prefaces. This is a
+deterministic heuristic that fails closed for writes, **not proof of operator
+intent**. A typed `extract_tasks` operation now takes precedence over unrelated
+continuity, and an unexpected restore exception withholds all unverified runs.
+Evidence and limitations:
+[`ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md`](ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md).
+Gates: tsc 0; renderer 7,497 passed / 22 skipped / 0 failed; Rust 571 passed / 0
+failed / 10 ignored; focused H2 46/46, H1 3/3, M1 1/1. Native and live acceptance
+NOT RUN.

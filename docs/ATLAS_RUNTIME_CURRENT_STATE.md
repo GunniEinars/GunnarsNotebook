@@ -1533,3 +1533,45 @@ Gates: tsc 0; renderer **7,447 passed / 22 skipped / 0 failed** (430 files
 passed, 15 skipped); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0
 errors; `lint:ps1` 19 clean; focused H1 9/9, H2 8/8, M1 4/4, fifth-gate
 authority 22/22, UI provenance 4/4. Native and live acceptance **NOT RUN**.
+
+---
+
+## Offline JARVIS final H2 write-authority hardening (development tree, 2026-10-24)
+
+**Installed release remains v3.79.36; nothing was installed, launched,
+native-accepted, live-provider accepted or pushed. No independent PASS is
+claimed.** The focused H1/H2/M1 review confirmed H1 and M1 as fixed and kept H2
+at HIGH. This pass closes the five reproduced bypasses and the two follow-ups.
+
+1. **Write authority is explicit-intent only.** `jarvisWriteAuthority()` in
+   `jarvis/writeInstructionLead.ts` is the ONE decision read by the controller,
+   the tool authority and `JarvisEngine.start`. A write-capable JARVIS run
+   requires the explicit directive to be the LEAD of the authoritative
+   instruction half and requires that instruction to request a task/document
+   mutation. A later clause, greeting, email header, analysis lead or pasted
+   block is content; the same rule is used for planning and execution.
+2. **The boundary sees the ordinary shapes.** `instructionBoundary.ts` accepts
+   `Frá`/`Sendandi`/`Móttakandi`/`Viðtakandi`/`Viðtakendur`/`Efni`/
+   `Viðfangsefni`/`Dagsetning`/`Dags.`/`Til`/`Svar`/`Afrit`/`Falið afrit` with
+   colon and colon-less forms, Markdown emphasis, Unicode/case/whitespace
+   variants, plus the ordinary Icelandic and English summarisation/analysis
+   leads. Greetings are used only to detect an embedded directive, never as a
+   general content marker.
+3. **H1 — typed operation precedence.** A typed `extract_tasks` operation skips
+   continuity, so an unrelated proposal set cannot turn it into `apply`; the
+   operation remains narrowed to `create_task` in the selected canonical project.
+4. **M1 — unexpected restoration exception.** The engine clears and withholds
+   every unverified restored run, records `getRestoreError()`, publishes an empty
+   settled snapshot and never retries a historical write.
+
+The boundary is a deterministic structural heuristic, not proof of operator
+intent; it fails closed for writes and leaves ordinary read-only chat available.
+The installed release, release archives and rollback backups are untouched.
+
+Evidence: [`ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md`](ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md)
+and [`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md).
+Gates: tsc 0; renderer **7,497 passed / 22 skipped / 0 failed** (433 files
+passed, 15 skipped); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0
+errors on changed files; focused H2 46/46, H1 3/3, M1 1/1, existing JARVIS gate
+suites 97/97, Phase B/offline/autonomy/Playbook batch 208/208. Native and live
+acceptance **NOT RUN**.

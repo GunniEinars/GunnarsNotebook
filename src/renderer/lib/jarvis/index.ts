@@ -22,6 +22,8 @@ export {
   planProgress,
 } from './plan';
 export { splitInstructionAndContent } from './instructionBoundary';
+export { jarvisWriteAuthority } from './writeInstructionLead';
+export type { JarvisWriteAuthorityDecision } from './writeInstructionLead';
 export { planIntegrityDigest, reconcilePlanAndSteps, revalidateStoredRun } from './runIntegrity';
 export { runAnalysisWorker, parseWorkerReply, validateWorkerFindings, buildWorkerPrompt } from './worker';
 export {

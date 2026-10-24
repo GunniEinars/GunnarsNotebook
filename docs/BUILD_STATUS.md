@@ -4291,3 +4291,38 @@ Gates: tsc 0; renderer **7,447 passed / 22 skipped / 0 failed** (430 files
 passed, 15 skipped); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0
 errors; `lint:ps1` 19 clean; H1 9/9, H2 8/8, M1 4/4. Native, live-provider and
 installer acceptance **NOT RUN**.
+
+---
+
+## 2026-10-24 — Offline JARVIS final H2 write-authority hardening (development tree)
+
+**Installed release remains v3.79.36. No installer, installation, launch,
+production DB/Settings write, cloud inference, model download or push was
+performed.**
+
+The focused H1/H2/M1 review kept H2 (HIGH) after reproducing five bypasses. This
+pass adds an explicit-intent write decision and closes both follow-ups.
+
+- `src/renderer/lib/jarvis/writeInstructionLead.ts` — `jarvisWriteAuthority()`:
+  the directive must be the LEAD of the instruction and request a mutation; one
+  decision used by the controller, `authorizeJarvisToolStart` and
+  `JarvisEngine.start`.
+- `src/renderer/lib/jarvis/instructionBoundary.ts` — Icelandic/English headers
+  (colon and colon-less), Markdown emphasis, Unicode normalization, analysis
+  leads and greeting/introduction prefaces; one directive-marker list.
+- `src/renderer/lib/agentController.ts` — passes the shared decision; a typed
+  `extract_tasks` operation skips continuity so an unrelated proposal set cannot
+  intercept it.
+- `src/renderer/lib/jarvis/engine.ts` — uses the shared decision; an unexpected
+  restore exception clears/withholds unverified runs, records
+  `getRestoreError()`, publishes an empty settled snapshot and retries nothing.
+
+Evidence: [`ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md`](ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md)
+and the preserved [`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md).
+Focused H2 **46/46**, H1 **3/3**, M1 **1/1**; existing JARVIS gate suites
+**97/97**; Phase B/offline/autonomy/Playbook batch **208/208**; renderer
+**7,497 passed / 22 skipped / 0 failed** (433 files passed, 15 skipped); Rust
+**571 passed / 0 failed / 10 ignored**; tsc 0; ESLint 0 errors on changed files.
+Native, live-provider and installer acceptance **NOT RUN**. The boundary is a
+deterministic heuristic that fails closed for writes, not proof of operator
+intent.

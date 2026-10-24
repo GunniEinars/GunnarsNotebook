@@ -1026,3 +1026,19 @@ and the verdict in
 - Gates: tsc 0; renderer 7,447 passed / 22 skipped / 0 failed; Rust 571 passed /
   0 failed / 10 ignored; ESLint 0 errors; lint:ps1 19 clean. Native and live
   acceptance NOT RUN.
+
+### Update 2026-10-24 — final H2 write authority (development tree)
+
+Phase C remains unimplemented. The focused H1/H2/M1 review kept H2 at HIGH; the
+working tree now requires an explicit JARVIS write directive at the **lead** of
+the operator's authoritative instruction, through the ONE
+`jarvisWriteAuthority()` decision shared by the controller, tool authority and
+engine. Five reproduced bypasses (Icelandic headers, Markdown emphasis, greeting,
+`Gerðu samantekt`) start no workflow, create no grant and write no row. The
+boundary is a deterministic heuristic that fails closed for writes, not proof of
+operator intent. A typed `extract_tasks` operation takes precedence over
+unrelated continuity; an unexpected restore exception withholds unverified runs.
+Record: [`ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md`](ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md).
+Gates: tsc 0; renderer 7,497 passed / 22 skipped / 0 failed; Rust 571 passed / 0
+failed / 10 ignored; focused H2 46/46, H1 3/3, M1 1/1. Native and live acceptance
+NOT RUN.

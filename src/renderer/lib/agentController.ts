@@ -179,6 +179,7 @@ import { lifecycleOf } from './projectLifecycle';
 // only; ordinary chat never becomes a workflow.
 import { isExplicitOfflineRequest, isJarvisWorkflowRequest, startJarvisFromChat } from './jarvis';
 import { splitInstructionAndContent } from './jarvis/instructionBoundary';
+import { jarvisWriteAuthority } from './jarvis/writeInstructionLead';
 import {
   bindNotebookOperationToolCall,
   filterNotebookOperationGrants,
@@ -1620,7 +1621,10 @@ export class AgentController {
           userMessage: authorityMessage,
           goal: jarvisInstruction.instruction,
           instructionText: jarvisInstruction.instruction,
-          writesAuthorized: jarvisInstruction.writesAllowed,
+          // FINAL H2 — a workflow may only write when the operator's JARVIS
+          // directive is the LEAD of the instruction, not a clause embedded in
+          // pasted mail, a greeting, an analysis request or a later sentence.
+          writesAuthorized: jarvisWriteAuthority(trustedUserText).writesAllowed,
           userMessageTrusted: true,
           conversationId: jarvisConversationId,
           projectId: effectiveProjectId,
@@ -1684,7 +1688,16 @@ export class AgentController {
     const workflowState: WorkflowContinuityState | null = await loadWorkflowState(continuityConversationId);
     // Continuity "apply" is a WRITE. A legacy concatenated prompt cannot
     // establish that the operator said "apply", so it gets no continuity route.
-    const continuityDecision = hasTrustedUserMessage
+    //
+    // FINAL H2/H1 — a TYPED app-owned operation (Notebook "Extract Tasks") is a
+    // complete instruction in its own right. An unrelated proposal set from an
+    // earlier turn must never intercept it: "Búðu til verkþætti úr greiningunni"
+    // reads as an apply verb to a proposal-set classifier, which refused the
+    // operation instead of creating the selected project's tasks. The operation
+    // remains narrowed by `filterNotebookOperationGrants` and
+    // `restrictEnvelopeToNotebookOperation`, so this only removes a competing
+    // route; it cannot widen what the operation may write.
+    const continuityDecision = hasTrustedUserMessage && !turnOperation
       ? decideContinuityTurn({
           message: authorityMessage,
           intent: turnIntent,

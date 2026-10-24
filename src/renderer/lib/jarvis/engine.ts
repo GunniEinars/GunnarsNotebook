@@ -53,6 +53,7 @@ import {
   validateJarvisPlan,
 } from './plan';
 import { splitInstructionAndContent } from './instructionBoundary';
+import { jarvisWriteAuthority } from './writeInstructionLead';
 import { planIntegrityDigest, restoredRunScopeIssues, withholdStoredSynthesis } from './runIntegrity';
 import { loadJarvisRuns, persistJarvisRuns, recoverJarvisRunsOnBoot } from './store';
 import { runAnalysisWorker, workerModeForStep } from './worker';
@@ -257,6 +258,12 @@ export class JarvisEngine {
    * expose a run.
    */
   private restorePhase: JarvisRestorePhase = 'unloaded';
+  /**
+   * FINAL H2/M1 — if restoration fails unexpectedly AFTER runs were loaded, the
+   * partially validated set must never be published. It is cleared, this records
+   * why, and `ready` then means "restoration settled", not "every run verified".
+   */
+  private restoreError: string | null = null;
   private writeChain: Promise<boolean> = Promise.resolve(true);
   private supervisorBound = false;
   private now: () => number;
@@ -372,8 +379,17 @@ export class JarvisEngine {
         await this.finalizeRestoredAuthority();
         this.loaded = true;
       } catch (e) {
+        // FINAL H2/M1 — an unexpected exception between loading and validation
+        // used to publish whatever happened to be in `this.runs` (a stored
+        // `completed`/`applied` claim whose attribution check never ran). Clear
+        // the unverified set so `ready` cannot expose it, keep a truthful error,
+        // and do NOT retry anything: a historical write is never re-executed.
+        this.runs.clear();
+        this.restoreError = e instanceof Error ? e.message : String(e);
         this.loaded = true;
-        appError('[Jarvis]', 'Workflow store could not be loaded', { error: String(e) });
+        appError('[Jarvis]', 'Workflow store could not be loaded; restored runs were withheld', {
+          error: this.restoreError,
+        });
       } finally {
         // Only NOW is the restored state publishable. One emit carries the
         // fully validated snapshot; everything above ran with `emit()` inert.
@@ -748,6 +764,11 @@ export class JarvisEngine {
     return this.restorePhase !== 'ready';
   }
 
+  /** FINAL H2/M1 — a truthful reason when restored runs were withheld. */
+  getRestoreError(): string | null {
+    return this.restoreError;
+  }
+
   /**
    * The internal snapshot. Used by persistence/reconciliation, which must run
    * while `restorePhase` is still `restoring`. NEVER exposed to a surface; the
@@ -987,8 +1008,12 @@ export class JarvisEngine {
     // search over the composed prompt.
     const boundary = splitInstructionAndContent(userMessage);
     const goal = String(input.instructionText ?? boundary.instruction).trim() || boundary.instruction.trim();
+    // FINAL H2 — the SAME bounded write decision the controller and the tool
+    // authority use. Plan generation and execution cannot disagree: a directive
+    // embedded in pasted content, a greeting or a later clause is never a write.
+    const writeDecision = jarvisWriteAuthority(userMessage);
     const writesAuthorized =
-      input.writesAuthorized !== false && boundary.writesAllowed;
+      input.writesAuthorized !== false && writeDecision.writesAllowed;
     if (!goal) throw new Error('A JARVIS workflow needs a goal.');
     if (goal.length > 4000) throw new Error('The JARVIS goal is too long (4000 characters maximum).');
     const userAskedOffline = isExplicitOfflineRequest(goal);

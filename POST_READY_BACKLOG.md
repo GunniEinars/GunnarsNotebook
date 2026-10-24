@@ -267,3 +267,25 @@ Remaining / explicitly deferred:
   execution does). Pre-existing; Stage 4.
 - **Offline JARVIS remains read-only**: zero actions, no local synthesis, no local
   tool calling.
+
+## JARVIS write authority — final H2 (development tree, 2026-10-24)
+
+- **A JARVIS workflow writes only from an explicit directive at the LEAD of the
+  operator's instruction.** `jarvisWriteAuthority()` is the ONE decision shared by
+  the controller, tool authority and engine. A later clause, greeting, email
+  header, analysis lead or pasted block is content. This closes the five bypasses
+  the focused review reproduced (`Sendandi:`, colon-less `Frá`, `**Frá:**`,
+  greeting, `Gerðu samantekt`).
+- **The boundary is a deterministic heuristic that fails closed for writes.** It
+  is not proof of operator intent. Unusual layouts may be treated as read-only;
+  ordinary chat writes are unaffected. Do not describe it as a complete solution
+  to prompt injection.
+- **A typed `extract_tasks` operation skips continuity**, so an unrelated proposal
+  set cannot intercept it; it remains narrowed to `create_task` in the selected
+  project.
+- **An unexpected restore exception withholds all unverified runs**, records a
+  truthful error, publishes an empty settled snapshot and never retries a
+  historical write.
+- Record: [`docs/ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md`](docs/ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md).
+  Native, live-provider and installer acceptance are **NOT RUN**; installed
+  production remains v3.79.36.

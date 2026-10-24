@@ -4,6 +4,12 @@
 launched, native-accepted, live-provider accepted or pushed. Installed production
 remains v3.79.36. No independent PASS is claimed.**
 
+> **Update 2026-10-24 — H2 superseded.** A focused H1/H2/M1 review kept H2 at
+> HIGH after reproducing five embedded-directive bypasses. The final policy
+> requires an explicit write directive at the LEAD of the instruction; see
+> [`ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md`](ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md).
+> The H2 description below records the sixth-gate state, not the final one.
+
 Review preserved: [`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md).
 
 ## H1 — Notebook Extract Tasks: selected canonical project

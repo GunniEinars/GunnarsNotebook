@@ -1264,3 +1264,35 @@ Gates: `npx tsc --noEmit` 0 errors; renderer **7,447 passed / 22 skipped / 0
 failed** (430 files passed, 15 skipped); Rust **571 passed / 0 failed / 10
 ignored**; ESLint 0 errors; `lint:ps1` 19 clean; H1 9/9, H2 8/8, M1 4/4.
 Native, live-provider and installer acceptance **NOT RUN**.
+
+---
+
+## Offline JARVIS final H2 write-authority hardening (development tree, 2026-10-24)
+
+**Installed release remains v3.79.36. Not installed, launched, native-accepted,
+live-provider accepted or pushed. No independent PASS is claimed.**
+
+- **H2 (HIGH, remaining)** — a JARVIS write directive must now be the LEAD of the
+  operator's authoritative instruction and must request a mutation.
+  `jarvisWriteAuthority()` is the ONE decision shared by the controller, the tool
+  authority and `JarvisEngine.start`. The five reproduced bypasses (`Sendandi:`,
+  colon-less `Frá`, `**Frá:**`, greeting, `Gerðu samantekt`) produce zero workflow
+  starts, zero action steps, zero create/task grants and zero task rows through
+  the real controller and executor.
+- **Boundary** — `instructionBoundary.ts` now recognizes the ordinary Icelandic
+  headers in colon and colon-less forms, Markdown emphasis, Unicode/case/
+  whitespace variants, and Icelandic/English analysis and greeting prefaces. It
+  is a deterministic heuristic that fails closed for writes, not proof of intent.
+- **H1 follow-up** — a typed `extract_tasks` operation takes precedence over an
+  unrelated continuity proposal set and still creates tasks only in the selected
+  canonical project.
+- **M1 follow-up** — an unexpected restore exception clears and withholds every
+  unverified run, records `getRestoreError()`, publishes an empty settled
+  snapshot and retries no historical write.
+
+Record: [`ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md`](ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md).
+Gates: tsc 0; renderer **7,497 passed / 22 skipped / 0 failed** (433 files
+passed, 15 skipped); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0
+errors on changed files; focused H2 46/46, H1 3/3, M1 1/1, existing JARVIS gate
+suites 97/97, Phase B/offline/autonomy/Playbook batch 208/208. Native,
+live-provider and installer acceptance **NOT RUN**.

@@ -13,7 +13,7 @@
  */
 
 import type { RegisterId, TurnIntent } from '../atlasRuntime/intent';
-import { splitInstructionAndContent } from './instructionBoundary';
+import { hasJarvisDirective, splitInstructionAndContent } from './instructionBoundary';
 import {
   JARVIS_LIMITS,
   type JarvisActionTool,
@@ -42,24 +42,6 @@ const ANALYSIS_VERB = L('(?<![\\p{L}])(?:grein[ðd]u|greina|analyz|analys|samanb
 const SEQUENTIAL_MARKER = L('(?<![\\p{L}])(?:fyrst|s[íi][ðd]an|eftir\\s+a[ðd]|[áa]\\s+eftir|then|after\\s+that|first|sequentially|[íi]\\s+r[öo][ðd])(?![\\p{L}])');
 const PARALLEL_MARKER = L('(?<![\\p{L}])(?:samhli[ðd]a|samhli[ðd]ua|parallel|concurrently|at\\s+the\\s+same\\s+time)(?![\\p{L}])');
 
-/** Explicit operator markers. Ordinary chat is never hijacked into a workflow. */
-const EXPLICIT_MARKERS: RegExp[] = [
-  L('(?<![\\p{L}])jarvis(?![\\p{L}])'),
-  L('(?<![\\p{L}])keyr[ðd]u\\b[^.!?\\n]{0,40}\\bverkfl[æa][ðd]i'),
-  L('(?<![\\p{L}])verkfl[æa][ðd]i\\b[^.!?\\n]{0,40}\\b(?:keyrt|keyra|starta)'),
-  L('(?<![\\p{L}])run\\s+(?:a\\s+)?workflow(?![\\p{L}])'),
-  L('(?<![\\p{L}])multi[-\\s]?worker(?![\\p{L}])'),
-  // `samhliða greiningu` is the natural Icelandic dative; the previous pattern
-  // required the bare nominative and silently missed the advertised phrase.
-  L('(?<![\\p{L}])(?:samhli[ðd]a|parallel)\\s+(?:greining(?:u|ar)?|analys(?:is|e)|vinnslu|work)(?![\\p{L}])'),
-  // "analyze these documents in parallel" / "… separately" / "… individually".
-  // The analysis verb must be in the SAME instruction sentence; pasted content
-  // is excluded before this runs (see `instructionBoundary.ts`).
-  L('(?<![\\p{L}])(?:analyz|analys|grein[ðd]u|greina|review|read|compare)[^.!?\\n]{0,100}(?:separately|individually|in\\s+parallel|s[eé]rstaklega)(?![\\p{L}])'),
-  L('(?<![\\p{L}])vinna\\s+[íi]\\s+bakgrunni(?![\\p{L}])'),
-  L('(?<![\\p{L}])background\\s+workflow(?![\\p{L}])'),
-];
-
 export interface JarvisRequestShape {
   explicit: boolean;
   complex: boolean;
@@ -74,7 +56,7 @@ export interface JarvisRequestShape {
 
 export function describeJarvisRequest(message: string): JarvisRequestShape {
   const text = String(message ?? '');
-  const explicit = EXPLICIT_MARKERS.some((re) => re.test(text));
+  const explicit = hasJarvisDirective(text);
   const wantsParallel = PARALLEL_MARKER.test(text);
   const wantsSequential = SEQUENTIAL_MARKER.test(text);
   const analysisRequested = ANALYSIS_VERB.test(text);
