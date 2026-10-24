@@ -1490,3 +1490,46 @@ Gates: tsc 0; renderer **7,426 passed / 22 skipped / 0 failed** (442 files);
 Rust **571 passed / 0 failed / 10 ignored**; ESLint 0 errors; `lint:ps1` 19
 clean; fifth-gate authority 22/22 and UI provenance 4/4. Native and live
 acceptance **NOT RUN**.
+
+---
+
+## Offline JARVIS sixth-gate H1/H2/M1 fixes (development tree, 2026-10-24)
+
+**Installed release remains v3.79.36; nothing was installed, launched,
+native-accepted, live-provider accepted or pushed. No independent PASS is
+claimed.**
+
+The fifth independent review returned FAIL with two HIGH findings and one MEDIUM
+finding. The working tree now enforces:
+
+1. **Notebook Extract Tasks binds the SELECTED canonical project.** The typed
+   operation carries the selected id; the prompt carries no project name or
+   `projectId`; a model-supplied missing id is bound to the selected id; another
+   id or a display name is refused before the executor. The controller threads
+   the same binding through `projectId`, trusted `projectScope`,
+   `namedProjectId`, mutation authority, grants, envelope and both dispatch
+   loops. The operation can only create tasks.
+2. **Icelandic pasted content is content.** `instructionBoundary.ts` normalises
+   Unicode, recognizes Icelandic email/directive labels, and treats an explicit
+   workflow directive after an analysis/summarization lead as pasted material.
+   Real controller turns for `Frá:`, `Efni:`-after-command and unlabelled
+   injected emails start no workflow and write nothing; legitimate explicit
+   Icelandic task and JARVIS analysis requests still work.
+3. **Restored runs are not published before validation.** `JarvisEngine` exposes
+   `unloaded`/`restoring`/`ready`; `get`/`list` expose nothing and `emit` is inert
+   while restoring. Matching durable attestation restores the verified run;
+   missing attestation, rejected IPC or restart fails the run/step with synthesis
+   withheld and never retries a historical write. The UI shows an explicit
+   restoring notice.
+
+The ledger remains ordinary SQLite: not cryptographically authenticated, forgeable
+by a compromised renderer/database editor, clearable by `agent_log_clear`, and a
+lost attestation causes conservative restoration failure. No migration, DPAPI,
+key store or schema change was introduced.
+
+Evidence: [`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md)
+and [`ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md).
+Gates: tsc 0; renderer **7,447 passed / 22 skipped / 0 failed** (430 files
+passed, 15 skipped); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0
+errors; `lint:ps1` 19 clean; focused H1 9/9, H2 8/8, M1 4/4, fifth-gate
+authority 22/22, UI provenance 4/4. Native and live acceptance **NOT RUN**.

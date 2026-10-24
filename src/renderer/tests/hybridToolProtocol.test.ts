@@ -426,7 +426,7 @@ describe('native calls share the ONE authorization/execution path', () => {
   });
 
   it('routes native results into the provider continuation, keyed by tool-call id', () => {
-    expect(src).toContain("toolCall.source === 'native'");
+    expect(src).toContain("effectiveToolCall.source === 'native'");
     expect(src).toContain('buildNativeContinuationMessages(');
     expect(src).toContain('providerToolResults.push(');
   });

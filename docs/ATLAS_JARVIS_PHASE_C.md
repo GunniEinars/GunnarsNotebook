@@ -1002,3 +1002,27 @@ Verdict preserved verbatim:
   / 10 ignored; ESLint 0 errors; lint:ps1 19 clean; fourth-gate suite 18/18.
   Native, live-provider and installer acceptance NOT RUN. No production
   DB/Settings/credential/DPAPI/model/cloud operation and no push.
+
+---
+
+## Sixth-gate H1/H2/M1 fixes (development tree, 2026-10-24)
+
+**Installed production remains v3.79.36. This work is NOT installed, launched,
+native-accepted, live-provider accepted or pushed. No independent review PASS is
+claimed.** The fifth review returned FAIL with two HIGH and one MEDIUM finding;
+the fixed state is recorded in
+[`ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md)
+and the verdict in
+[`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md).
+
+- Extract Tasks is bound to the selected canonical project at the execution
+  boundary; missing id resolves to it, conflicting id/name is refused.
+- Icelandic pasted email/directive content cannot start JARVIS or authorise a
+  write.
+- Restored JARVIS state is not published until attribution/integrity validation
+  finishes; missing attestation fails closed with synthesis withheld.
+- Phase C remains unimplemented. No proactive trigger, worker pool or automatic
+  execution was added by this remediation.
+- Gates: tsc 0; renderer 7,447 passed / 22 skipped / 0 failed; Rust 571 passed /
+  0 failed / 10 ignored; ESLint 0 errors; lint:ps1 19 clean. Native and live
+  acceptance NOT RUN.

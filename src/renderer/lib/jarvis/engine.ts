@@ -109,6 +109,13 @@ export interface JarvisEngineDeps {
 
 type Listener = (runs: JarvisRun[]) => void;
 
+/**
+ * Sixth-gate M1. `unloaded` is the pre-boot state and is treated exactly like
+ * `restoring`: a surface sees an explicit non-ready state, never a run whose
+ * restored attribution has not been verified.
+ */
+export type JarvisRestorePhase = 'unloaded' | 'restoring' | 'ready';
+
 function emptyUsage(): JarvisUsage {
   return { requests: 0, inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 };
 }
@@ -242,6 +249,14 @@ export class JarvisEngine {
   private drivePromises = new Map<string, Promise<void>>();
   private loading: Promise<void> | null = null;
   private loaded = false;
+  /**
+   * Sixth-gate M1 — restored state may not be published until every integrity
+   * and attribution check has finished. `restoring` is the explicit state a
+   * surface renders while `ensureLoaded` validates; `unloaded` behaves the same
+   * way (nothing to show yet), and `ready` is the only state where `get`/`list`
+   * expose a run.
+   */
+  private restorePhase: JarvisRestorePhase = 'unloaded';
   private writeChain: Promise<boolean> = Promise.resolve(true);
   private supervisorBound = false;
   private now: () => number;
@@ -277,6 +292,9 @@ export class JarvisEngine {
   async ensureLoaded(): Promise<void> {
     if (this.loaded) return;
     if (this.loading) return this.loading;
+    // Sixth-gate M1 — the WHOLE asynchronous restore runs in this phase. No
+    // listener, `get()` or `list()` may observe a restored run until it ends.
+    this.restorePhase = 'restoring';
     this.loading = (async () => {
       try {
         const stored = await this.deps.load();
@@ -307,12 +325,8 @@ export class JarvisEngine {
             }
           }
         }
-        this.loaded = true;
-        // A surface may have subscribed before hydration finished; publish the
-        // restored state so a paused run does not look absent.
-        this.emit();
         // M2 — a stored `applied` action is a CLAIM, not proof. Verify it
-        // against the application's durable execution ledger before any surface
+        // against the application's durable execution ledger before ANY surface
         // can render it as done. This runs before approval reconciliation.
         await this.revalidateRestoredWriteAttribution();
         if (scopeInvalidated) await this.checkpoint();
@@ -345,17 +359,26 @@ export class JarvisEngine {
         // was waiting on one is reconciled ONLY against its durable execution
         // attestation: an existing publication is not proof that THIS approval
         // applied, and the editable card fields are not evidence.
+        //
+        // INTERNAL, already-loaded reconciliation: calling the public method
+        // here would await `this.loading` (the promise currently executing) and
+        // deadlock. This is why `ensureLoaded` never self-awaits.
         if (runs.some((run) => run.status === 'awaiting_approval')) {
-          await this.reconcileAwaitingApprovals();
+          await this.reconcileAwaitingApprovalsLoaded();
         }
         // If a restored approval was GENUINELY still pending after that
         // reconciliation, the stored record is not authority for it. Invalidate
         // the run and withdraw the card before any surface can act on it.
         await this.finalizeRestoredAuthority();
+        this.loaded = true;
       } catch (e) {
         this.loaded = true;
         appError('[Jarvis]', 'Workflow store could not be loaded', { error: String(e) });
       } finally {
+        // Only NOW is the restored state publishable. One emit carries the
+        // fully validated snapshot; everything above ran with `emit()` inert.
+        this.restorePhase = 'ready';
+        this.emit();
         this.loading = null;
       }
     })();
@@ -712,11 +735,36 @@ export class JarvisEngine {
     }
   }
 
-  list(): JarvisRun[] {
+  /**
+   * Sixth-gate M1 — the explicit restore state. A surface renders
+   * "restoring" rather than an empty list, so absence and validation are
+   * distinguishable.
+   */
+  getRestorePhase(): JarvisRestorePhase {
+    return this.restorePhase;
+  }
+
+  isRestoring(): boolean {
+    return this.restorePhase !== 'ready';
+  }
+
+  /**
+   * The internal snapshot. Used by persistence/reconciliation, which must run
+   * while `restorePhase` is still `restoring`. NEVER exposed to a surface; the
+   * public `list()` is the visibility boundary.
+   */
+  private allRuns(): JarvisRun[] {
     return Array.from(this.runs.values()).sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
+  list(): JarvisRun[] {
+    // No restored run is visible until attribution/integrity validation ends.
+    if (this.restorePhase !== 'ready') return [];
+    return this.allRuns();
+  }
+
   get(runId: string): JarvisRun | undefined {
+    if (this.restorePhase !== 'ready') return undefined;
     const run = this.runs.get(runId);
     return run ? (JSON.parse(JSON.stringify(run)) as JarvisRun) : undefined;
   }
@@ -744,11 +792,17 @@ export class JarvisEngine {
 
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
+    // Before validation finishes, the only truthful snapshot is EMPTY. The
+    // listener never receives a restored `completed`/`applied` state that a
+    // later attribution check may turn into `failed`.
     listener(this.list());
     return () => this.listeners.delete(listener);
   }
 
   private emit(): void {
+    // Sixth-gate M1 — inert until the restore has finished. `ensureLoaded` emits
+    // exactly once, after every integrity/attribution check.
+    if (this.restorePhase !== 'ready') return;
     const snapshot = this.list();
     for (const listener of this.listeners) {
       try {
@@ -765,7 +819,7 @@ export class JarvisEngine {
   }
 
   private checkpoint(): Promise<boolean> {
-    const snapshot = this.list()
+    const snapshot = this.allRuns()
       .filter((run) => run.status !== 'cancelled' || run.completedAt)
       .slice(0, JARVIS_LIMITS.maxRunsKept);
     this.writeChain = this.writeChain
@@ -1485,7 +1539,17 @@ export class JarvisEngine {
    */
   async reconcileAwaitingApprovals(): Promise<void> {
     await this.ensureLoaded();
-    const awaitingRuns = this.list().filter((run) => run.status === 'awaiting_approval');
+    await this.reconcileAwaitingApprovalsLoaded();
+  }
+
+  /**
+   * The reconciliation itself, runnable from INSIDE `ensureLoaded`'s loading
+   * promise. It must never call `ensureLoaded` (that would await the promise
+   * currently executing), and it reads `allRuns()` because `list()` is
+   * intentionally empty while restoring.
+   */
+  private async reconcileAwaitingApprovalsLoaded(): Promise<void> {
+    const awaitingRuns = this.allRuns().filter((run) => run.status === 'awaiting_approval');
     if (awaitingRuns.length === 0) return;
 
     let rows: unknown;

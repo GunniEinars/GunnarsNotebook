@@ -379,12 +379,28 @@ function RunSurface({ run }: { run: JarvisRun }) {
 export function JarvisWorkflowPanel({ className = '' }: { className?: string }) {
   const runs = useJarvisStore((s) => s.runs);
   const activeRunId = useJarvisStore((s) => s.activeRunId);
+  const restoring = useJarvisStore((s) => s.restoring);
   const bind = useJarvisStore((s) => s.bind);
 
   useEffect(() => bind(), [bind]);
 
   const run = selectVisibleRun({ runs, activeRunId });
-  if (!run) return null;
+  if (!run) {
+    // Sixth-gate M1 — a restored run is not shown until its attribution and
+    // integrity checks finish. Say that explicitly rather than rendering
+    // nothing (which reads as "no workflow") or a stale success.
+    if (!restoring) return null;
+    return (
+      <div className={className} aria-live="polite">
+        <Card data-jarvis-restoring="true">
+          <CardContent className="py-3 flex items-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            Restoring saved workflow state — verifying durable execution records before showing any result.
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
   return (
     <div className={className} aria-live="polite">
       <RunSurface run={run} />

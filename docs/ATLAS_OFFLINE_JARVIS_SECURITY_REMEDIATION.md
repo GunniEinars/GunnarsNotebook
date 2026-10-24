@@ -262,3 +262,24 @@ the verdict is preserved in
 [`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md).
 Installed production remains v3.79.36; nothing was installed, launched,
 native/live accepted or pushed, and no independent PASS is claimed.
+
+---
+
+## Sixth-gate H1/H2/M1 continuation (2026-10-24)
+
+The fifth independent review returned **FAIL — REMEDIATION REQUIRED** with two
+HIGH findings and one MEDIUM finding. The fixes are recorded in
+[`ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md);
+the verdict is preserved in
+[`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md).
+
+- Extract Tasks binds the selected canonical project; a conflicting id or display
+  name is refused before the executor.
+- Icelandic pasted email labels and embedded workflow directives fail closed.
+- Restored runs are not published before attribution/integrity validation.
+- Ledger limitations are unchanged: ordinary SQLite, not cryptographically
+  authenticated, forgeable/deletable by a compromised renderer or DB editor,
+  removable by `agent_log_clear`, conservative failure on lost attestation.
+- Gates: tsc 0; renderer 7,447 passed / 22 skipped / 0 failed; Rust 571 passed /
+  0 failed / 10 ignored; ESLint 0 errors; lint:ps1 19 clean. Native and live
+  acceptance NOT RUN.

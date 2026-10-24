@@ -11,6 +11,12 @@ interface JarvisStoreState {
   runs: JarvisRun[];
   activeRunId: string | null;
   bound: boolean;
+  /**
+   * Sixth-gate M1 — true while the engine is validating restored state. The
+   * surface shows this instead of an empty list, and no restored run is
+   * exposed until validation finishes.
+   */
+  restoring: boolean;
   setActiveRun: (id: string | null) => void;
   bind: () => () => void;
 }
@@ -21,6 +27,7 @@ export const useJarvisStore = create<JarvisStoreState>((set, get) => ({
   runs: [],
   activeRunId: null,
   bound: false,
+  restoring: true,
   setActiveRun: (id) => set({ activeRunId: id }),
   bind: () => {
     if (unsubscribe) return unsubscribe;
@@ -39,7 +46,12 @@ export const useJarvisStore = create<JarvisStoreState>((set, get) => ({
         sorted.find((r) => !['completed', 'failed', 'cancelled'].includes(r.status))?.id ??
         sorted[0]?.id ??
         null;
-      set({ runs: sorted, activeRunId: nextActive, bound: true });
+      set({
+        runs: sorted,
+        activeRunId: nextActive,
+        bound: true,
+        restoring: jarvisEngine.isRestoring(),
+      });
     });
     return unsubscribe;
   },

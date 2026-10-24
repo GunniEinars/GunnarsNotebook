@@ -266,9 +266,9 @@ describe('the turn chain rules', () => {
 
   it('BOTH dispatch loops consult the gate — a rule only one exit uses is half a rule', () => {
     const src = readFileSync(join(process.cwd(), 'src', 'renderer', 'lib', 'agentController.ts'), 'utf8');
-    const gateCalls = src.match(/applyArtifactChainGate\(toolCall\)/g) ?? [];
+    const gateCalls = src.match(/applyArtifactChainGate\((?:effective)?ToolCall\)/g) ?? [];
     expect(gateCalls.length).toBeGreaterThanOrEqual(2);
-    expect(src).toContain('recordArtifactChain(toolCall');
+    expect(src).toMatch(/recordArtifactChain\((?:effective)?ToolCall/);
     expect(src).toContain('newArtifactTurnChainState()');
   });
 });

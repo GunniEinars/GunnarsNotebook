@@ -420,3 +420,25 @@ Verdict preserved verbatim:
   / 10 ignored; ESLint 0 errors; lint:ps1 19 clean; fourth-gate suite 18/18.
   Native, live-provider and installer acceptance NOT RUN. No production
   DB/Settings/credential/DPAPI/model/cloud operation and no push.
+
+---
+
+## Sixth-gate H1/H2/M1 fixes (development tree, 2026-10-24)
+
+**Installed production remains v3.79.36. NOT installed, launched, native-accepted,
+live-provider accepted or pushed. No independent PASS is claimed.** The fifth
+independent review verdict is preserved in
+[`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md);
+the remediation record is
+[`ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md).
+
+- Notebook Extract Tasks binds the selected canonical project and refuses another
+  id or display name before execution.
+- Icelandic pasted content and embedded workflow directives are content, not
+  authority.
+- Restored run state is withheld until durable attribution validation finishes.
+- Offline JARVIS remains read-only: zero actions, no local synthesis, no local
+  tool calling, and no live provider/server acceptance in this pass.
+- Gates: tsc 0; renderer 7,447 passed / 22 skipped / 0 failed; Rust 571 passed /
+  0 failed / 10 ignored; ESLint 0 errors; lint:ps1 19 clean. Native and live
+  acceptance NOT RUN.

@@ -180,6 +180,7 @@ import { lifecycleOf } from './projectLifecycle';
 import { isExplicitOfflineRequest, isJarvisWorkflowRequest, startJarvisFromChat } from './jarvis';
 import { splitInstructionAndContent } from './jarvis/instructionBoundary';
 import {
+  bindNotebookOperationToolCall,
   filterNotebookOperationGrants,
   notebookOperationInstruction,
   readNotebookTurnOperation,
@@ -1261,6 +1262,10 @@ export class AgentController {
       yield response;
       return response;
     }
+    // Sixth-gate H1 — the canonical selected-project row, read once. The
+    // selected id must be the id the application can read back, and the same
+    // binding is threaded into every executor context this turn builds.
+    let turnOperationProject: any = null;
     if (turnOperation) {
       // Fail closed BEFORE any model call: the selected project must exist and
       // must be manageable (not frozen/closed/unknown). The executor re-checks
@@ -1274,7 +1279,7 @@ export class AgentController {
           error: String(e),
         });
       }
-      if (!projectRow?.id) {
+      if (!projectRow?.id || String(projectRow.id) !== turnOperation.projectId) {
         const response: AgentResponse = {
           content:
             'The selected project for that Notebook action could not be read, so no task was created. Nothing was changed.',
@@ -1286,6 +1291,7 @@ export class AgentController {
         yield response;
         return response;
       }
+      turnOperationProject = projectRow;
       const lifecycleRefusal = await blockMutationForProjectId(turnOperation.projectId);
       if (lifecycleRefusal) {
         const response: AgentResponse = {
@@ -1306,6 +1312,19 @@ export class AgentController {
         return response;
       }
     }
+    // The one canonical project binding for this typed operation. A display
+    // name is used ONLY as human-readable context in the executor scope; it is
+    // never inserted into a `projectId`.
+    const turnOperationProjectName = turnOperation
+      ? String(turnOperationProject?.name ?? 'the selected project')
+      : undefined;
+    const turnOperationScope = turnOperation && turnOperationProjectName
+      ? {
+          kind: 'trusted' as const,
+          projectId: turnOperation.projectId,
+          projectName: turnOperationProjectName,
+        }
+      : undefined;
 
     // ── 4th-gate P0: the authoritative user message has ONE provenance ───────
     //
@@ -1833,7 +1852,7 @@ export class AgentController {
     // write the proposal CONTENT. The regex CRUD fast path only ever creates a
     // canonical row, which is exactly what a proposal must not do.
     const directCRUD =
-      capabilityNeedsModel || capability.target === 'propose_canonical_records'
+      turnOperation || capabilityNeedsModel || capability.target === 'propose_canonical_records'
         ? null
         : checkDirectCRUD(authorityMessage);
     if (directCRUD) {
@@ -3798,6 +3817,24 @@ export class AgentController {
           continue;
         }
 
+        // Sixth-gate H1 — a typed Notebook operation may authorise ONLY
+        // create_task, bound to the canonical project selected in the Results
+        // panel. A model-named id/name is not authority here: another project's
+        // id or a display name refuses the call before the executor runs.
+        let effectiveToolCall = toolCall;
+        if (turnOperation) {
+          const binding = bindNotebookOperationToolCall(
+            turnOperation,
+            toolCall.name,
+            toolCall.args
+          );
+          if (!binding.ok) {
+            confirmParts.push(binding.content);
+            continue;
+          }
+          effectiveToolCall = { ...toolCall, args: binding.args };
+        }
+
         // 3.79.30 (Phase 0) — destructive operations are no longer intercepted
         // here with a text-only "say yes" proposal. They reach the ONE executor,
         // whose human-approval gate resolves the target, refuses an unresolvable
@@ -3814,22 +3851,22 @@ export class AgentController {
         // way this list and executionLayer.ts's had: that copy covered only
         // create_/update_/delete_/send_, so folder_delete from the autonomous
         // loop was never actually blocked by sandbox mode.
-        if (aiTrustLevel === 'sandbox' && isWriteOperationName(toolCall.name)) {
+        if (aiTrustLevel === 'sandbox' && isWriteOperationName(effectiveToolCall.name)) {
           confirmParts.push(
-            `🔒 Sandbox mode: "${toolCall.name}" is a write operation and is blocked. Switch to Supervised or Autonomous mode in Settings to allow AI modifications.`
+            `🔒 Sandbox mode: "${effectiveToolCall.name}" is a write operation and is blocked. Switch to Supervised or Autonomous mode in Settings to allow AI modifications.`
           );
-          console.log(`[AgentController] SANDBOX: Blocked write operation "${toolCall.name}"`);
+          console.log(`[AgentController] SANDBOX: Blocked write operation "${effectiveToolCall.name}"`);
           continue;
         }
 
         // A document action that depends on a create earlier in THIS turn:
         // bind to the applied create's canonical id, or skip (3.79.2).
-        if (applyArtifactChainGate(toolCall) === 'skip') continue;
+        if (applyArtifactChainGate(effectiveToolCall) === 'skip') continue;
 
         const toolCallObj = {
           id: `chat-tool-${Date.now()}`,
-          name: toolCall.name,
-          args: toolCall.args,
+          name: effectiveToolCall.name,
+          args: effectiveToolCall.args,
         };
         try {
           // This was the one call site of five that omitted projectId. Proven
@@ -3844,10 +3881,18 @@ export class AgentController {
             sessionId: convId,
             turnId,
             activeUserMessageId: context.activeUserMessageId,
-            projectId: context.projectId,
-            namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
-            namedProjectName: namedProject.kind === 'trusted' ? namedProject.projectName : undefined,
-            projectScope: namedProject,
+            projectId: turnOperation?.projectId ?? context.projectId,
+            namedProjectId: turnOperation
+              ? turnOperation.projectId
+              : namedProject.kind === 'trusted'
+                ? namedProject.projectId
+                : undefined,
+            namedProjectName: turnOperation
+              ? turnOperationProjectName
+              : namedProject.kind === 'trusted'
+                ? namedProject.projectName
+                : undefined,
+            projectScope: turnOperationScope ?? namedProject,
             mutationPolicy: turnMutationPolicy,
             writeEnvelope,
             mutationAuthority: modelMutationAuthority,
@@ -3864,26 +3909,26 @@ export class AgentController {
             artifactContext: artifactGrounding,
           });
           executedToolCalls.push({
-            name: toolCall.name,
-            args: toolCall.args,
+            name: effectiveToolCall.name,
+            args: effectiveToolCall.args,
             resultMetadata: toolResult.metadata,
             // A READ-ONLY result is shown collapsed in the chat (full text still
             // in the summary). A write's receipt stays in the body untouched.
-            ...(isWriteOperationName(toolCall.name) ? {} : { resultContent: toolResult.content }),
+            ...(isWriteOperationName(effectiveToolCall.name) ? {} : { resultContent: toolResult.content }),
           });
-          recordArtifactChain(toolCall, toolResult.content || '', toolResult.metadata);
+          recordArtifactChain(effectiveToolCall, toolResult.content || '', toolResult.metadata);
           // Native tool-result continuation: keep the provider's own result text
           // keyed by its tool-call id, so the follow-up can be sent as the
           // provider's assistant-tool_calls → tool-result contract.
-          if (toolCall.source === 'native') {
+          if (effectiveToolCall.source === 'native') {
             providerToolResults.push({
-              id: toolCall.id,
-              name: toolCall.name,
-              args: toolCall.args,
+              id: effectiveToolCall.id,
+              name: effectiveToolCall.name,
+              args: effectiveToolCall.args,
               content: toolResult.content || '',
             });
           }
-          this.recordAppliedOutcome(toolCall.name, toolCall.args, toolResult.content || '', toolResult.metadata, {
+          this.recordAppliedOutcome(effectiveToolCall.name, effectiveToolCall.args, toolResult.content || '', toolResult.metadata, {
             appliedTools,
             appliedWrites,
             verifiedConfirmations,
@@ -3891,23 +3936,23 @@ export class AgentController {
           // Log the operation for undo tracking (Phase 1)
           this.logToolOperation(
             convId,
-            toolCall.name,
-            toolCall.args,
+            effectiveToolCall.name,
+            effectiveToolCall.args,
             toolResult.content,
             toolResult.previousState
           );
           confirmParts.push(
             this.buildNaturalConfirmation(
-              toolCall.name.toUpperCase().replace(/-/g, '_'),
-              toolCall.args,
+              effectiveToolCall.name.toUpperCase().replace(/-/g, '_'),
+              effectiveToolCall.args,
               toolResult.content || '',
                 toolResult.metadata
             )
           );
         } catch (toolError) {
-          console.error(`[AgentController] Tool ${toolCall.name} failed:`, toolError);
+          console.error(`[AgentController] Tool ${effectiveToolCall.name} failed:`, toolError);
           confirmParts.push(
-            `(Couldn't complete ${toolCall.name} — ${toolError instanceof Error ? toolError.message : String(toolError)})`
+            `(Couldn't complete ${effectiveToolCall.name} — ${toolError instanceof Error ? toolError.message : String(toolError)})`
           );
         }
       }
@@ -4202,6 +4247,23 @@ User's original request: "${message}"`;
           const followUpConfirmParts: string[] = [];
           for (const toolCall of followUpToolCalls) {
             if (!toolCall.name) continue;
+
+            // Sixth-gate H1 — the follow-up loop is a write path too. Apply the
+            // SAME typed-operation binding as the main dispatch, so a follow-up
+            // cannot re-target a different project or another register.
+            let effectiveToolCall = toolCall;
+            if (turnOperation) {
+              const binding = bindNotebookOperationToolCall(
+                turnOperation,
+                toolCall.name,
+                toolCall.args
+              );
+              if (!binding.ok) {
+                followUpConfirmParts.push(binding.content);
+                continue;
+              }
+              effectiveToolCall = { ...toolCall, args: binding.args };
+            }
     
             // 3.79.30 — deletes reach the executor's human-approval gate, the
             // same one the main dispatch loop uses. Nothing destructive runs
@@ -4209,12 +4271,12 @@ User's original request: "${message}"`;
 
             // The same dependent-document gate the main dispatch loop uses —
             // ONE rule, both exits (3.79.2).
-            if (applyArtifactChainGate(toolCall) === 'skip') continue;
+            if (applyArtifactChainGate(effectiveToolCall) === 'skip') continue;
 
             const toolCallObj = {
               id: `loop-${Date.now()}-${iteration}`,
-              name: toolCall.name,
-              args: toolCall.args,
+              name: effectiveToolCall.name,
+              args: effectiveToolCall.args,
             };
             try {
               const toolResult = await toolExecutor.execute(toolCallObj, {
@@ -4224,10 +4286,18 @@ User's original request: "${message}"`;
                 sessionId: convId,
                 turnId,
                 activeUserMessageId: context.activeUserMessageId,
-                projectId: context.projectId,
-                namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
-                namedProjectName: namedProject.kind === 'trusted' ? namedProject.projectName : undefined,
-                projectScope: namedProject,
+                projectId: turnOperation?.projectId ?? context.projectId,
+                namedProjectId: turnOperation
+                  ? turnOperation.projectId
+                  : namedProject.kind === 'trusted'
+                    ? namedProject.projectId
+                    : undefined,
+                namedProjectName: turnOperation
+                  ? turnOperationProjectName
+                  : namedProject.kind === 'trusted'
+                    ? namedProject.projectName
+                    : undefined,
+                projectScope: turnOperationScope ?? namedProject,
                 mutationPolicy: turnMutationPolicy,
                 writeEnvelope,
                 mutationAuthority: modelMutationAuthority,
@@ -4244,42 +4314,42 @@ User's original request: "${message}"`;
                 artifactContext: artifactGrounding,
               });
               executedToolCalls.push({
-                name: toolCall.name,
-                args: toolCall.args,
+                name: effectiveToolCall.name,
+                args: effectiveToolCall.args,
                 resultMetadata: toolResult.metadata,
                 // Same read-only display rule as the main dispatch.
-                ...(isWriteOperationName(toolCall.name) ? {} : { resultContent: toolResult.content }),
+                ...(isWriteOperationName(effectiveToolCall.name) ? {} : { resultContent: toolResult.content }),
               });
-              recordArtifactChain(toolCall, toolResult.content || '', toolResult.metadata);
+              recordArtifactChain(effectiveToolCall, toolResult.content || '', toolResult.metadata);
               // The main path records `appliedTools` from `wasApplied()`; this
               // loop did not, so a write that genuinely applied while answering
               // a follow-up was invisible to `checkTurnClaim` — which could then
               // report a REAL change as fabricated/unapplied. The loop runs after
               // every evidence read now, so that path is common, not exotic.
-              this.recordAppliedOutcome(toolCall.name, toolCall.args, toolResult.content || '', toolResult.metadata, {
+              this.recordAppliedOutcome(effectiveToolCall.name, effectiveToolCall.args, toolResult.content || '', toolResult.metadata, {
                 appliedTools,
                 appliedWrites,
                 verifiedConfirmations,
               });
               this.logToolOperation(
                 convId,
-                toolCall.name,
-                toolCall.args,
+                effectiveToolCall.name,
+                effectiveToolCall.args,
                 toolResult.content,
                 toolResult.previousState
               );
               followUpConfirmParts.push(
                 this.buildNaturalConfirmation(
-                  toolCall.name.toUpperCase().replace(/-/g, '_'),
-                  toolCall.args,
+                  effectiveToolCall.name.toUpperCase().replace(/-/g, '_'),
+                  effectiveToolCall.args,
                   toolResult.content || '',
                 toolResult.metadata
                 )
               );
             } catch (toolError) {
-              console.error(`[AgentController] Follow-up tool ${toolCall.name} failed:`, toolError);
+              console.error(`[AgentController] Follow-up tool ${effectiveToolCall.name} failed:`, toolError);
               followUpConfirmParts.push(
-                `(Couldn't complete ${toolCall.name} — ${toolError instanceof Error ? toolError.message : String(toolError)})`
+                `(Couldn't complete ${effectiveToolCall.name} — ${toolError instanceof Error ? toolError.message : String(toolError)})`
               );
             }
           }

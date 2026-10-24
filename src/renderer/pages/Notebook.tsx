@@ -955,14 +955,17 @@ export function Notebook() {
       );
       return;
     }
-    const projectName = project.name || 'the project';
     // Fifth-gate P0 — the button click is a TYPED, app-owned operation; the
     // prior model analysis is DATA in the model prompt and can never be the
     // authoritative instruction. `projectId` is the project the user explicitly
     // selected, not the project linked to the notebook.
+    //
+    // Sixth-gate H1 — the prompt no longer carries a project name or id. The
+    // controller binds this operation to `project.id` (the selected canonical
+    // id) and refuses any other project the model might name.
     const operation = notebookOperationFromAnalysis(resultContent, project.id);
     setAutoSendOperation(operation);
-    setAutoSendQuery(buildNotebookOperationPrompt(operation, projectName));
+    setAutoSendQuery(buildNotebookOperationPrompt(operation));
     setAutoSendNonce((n) => n + 1); // increment so the effect fires even for identical prompt text
     setShowChat(true);
     setActiveTab('guide'); // switch back so the chat sidebar is visible

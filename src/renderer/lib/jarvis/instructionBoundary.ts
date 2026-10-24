@@ -55,8 +55,67 @@ const CONTENT_MARKERS: RegExp[] = [
   // Pasted email headers. An operator's own instruction rarely starts a line
   // with an email header; a pasted message almost always does. Treating the
   // header as the start of CONTENT prevents the body from becoming authority.
-  /^[ \t]*(?:FROM|SENT|DATE|TO|CC|BCC|SUBJECT)[ \t]*:/im,
+  /^[ \t]*(?:FROM|SENT|DATE|TO|CC|BCC|SUBJECT|RECIPIENT|RECIPIENTS|REPLY|INSTRUCTIONS)[ \t]*:/im,
+  // Sixth-gate H2 — Icelandic email/directive headers. The real report used a
+  // pasted message opening with `Frá:`; before this, the whole message was a
+  // short "instruction" and a `JARVIS:` line inside it started a write-capable
+  // plan. Accents, case, whitespace before the colon and the common
+  // ð/d + æ/ae spellings are all accepted. `Viðhengi`/`Heimild` are included
+  // because they introduce a pasted block just as `Efni` does.
+  /^[ \t]*(?:FR[ÁA]|TIL|DAGSETNING|VI[ÐD]TAKANDI|VI[ÐD]TAKENDUR|EFNI|SVAR|SENT|AFRIT|FALI[ÐD][ \t]+AFRIT|FYRIRM(?:[ÆA]|AE)LI|KERFI|A[ÐD]STO[ÐD]ARMA[ÐD]UR|NOTANDI|VI[ÐD]HENGI|HEIMILD(?:IR)?)[ \t]*:/imu,
 ];
+
+/**
+ * A leading request that asks only for reading/summarising/analysis.
+ *
+ * When such a request is followed by an explicit workflow directive
+ * (`JARVIS: …`), the directive is embedded in the material being summarised,
+ * not an operator instruction. This is the unlabelled-email shape the sixth
+ * gate reproduced: a short Icelandic message with no header that asked for a
+ * summary and then contained `JARVIS: búðu til verkþátt …`.
+ */
+const ANALYSIS_ONLY_LEAD: RegExp =
+  /^[\s]*(?:(?:vinsamlegast|please|kindly|getur(?:ð)?|getur\s+þú)\s+)?(?:(?:drag(?:ðu)?|taktu?|tekur?)\s+saman|samantekt|grein(?:ðu|a|ir)?|analyz|analys|summari[sz]e|summary|read|les(?:a|ið)?|far(?:ðu|ið)?\s+yfir|review|yfirfer(?:ð|d)?)(?![\p{L}])/iu;
+
+/**
+ * Explicit workflow directives. Kept deliberately narrow: this is used ONLY to
+ * decide whether a directive inside a summarisation request is pasted content.
+ * Ordinary prose that merely names JARVIS ("the JARVIS system") is not a
+ * workflow request either way.
+ */
+const EMBEDDED_WORKFLOW_DIRECTIVES: RegExp[] = [
+  /(?<![\p{L}])jarvis(?![\p{L}])/iu,
+  /(?<![\p{L}])keyr(?:ðu|du)\b[^.!?\n]{0,40}\bverkfl(?:æ|a)(?:ð|d)i/iu,
+  /(?<![\p{L}])run\s+(?:a\s+)?workflow(?![\p{L}])/iu,
+  /(?<![\p{L}])(?:samhli(?:ð|d)a|parallel)\s+(?:greining(?:u|ar)?|analys(?:is|e)|vinnslu|work)(?![\p{L}])/iu,
+  /(?<![\p{L}])vinna\s+[íi]\s+bakgrunni(?![\p{L}])/iu,
+];
+
+function normalizeBoundaryText(input: unknown): string {
+  return String(input ?? '')
+    .replace(/^\uFEFF/, '')
+    .replace(/[\u200B-\u200D\u2060]/g, '')
+    .normalize('NFKC')
+    .replace(/\r\n?/g, '\n');
+}
+
+/**
+ * Where does an explicit workflow directive begin after a summarise/analyse
+ * request? Returns `Infinity` when the message is an ordinary instruction (the
+ * directive is at the start, or there is no leading analysis request).
+ */
+function embeddedDirectiveIndex(text: string): number {
+  const lead = ANALYSIS_ONLY_LEAD.exec(text);
+  if (!lead) return Number.POSITIVE_INFINITY;
+  const leadEnd = lead[0].length;
+  if (leadEnd >= text.length) return Number.POSITIVE_INFINITY;
+  let first = Number.POSITIVE_INFINITY;
+  for (const marker of EMBEDDED_WORKFLOW_DIRECTIVES) {
+    const match = marker.exec(text);
+    if (match && match.index >= leadEnd && match.index < first) first = match.index;
+  }
+  return first;
+}
 
 function earliestMarker(text: string): number {
   let first = Number.POSITIVE_INFINITY;
@@ -98,7 +157,7 @@ function looksLikeRepeatedContent(text: string): boolean {
  * write-denied boundary.
  */
 export function splitInstructionAndContent(message: string): JarvisInstructionBoundary {
-  const text = String(message ?? '').replace(/\r\n/g, '\n');
+  const text = normalizeBoundaryText(message);
   if (!text.trim()) {
     return {
       instruction: '',
@@ -110,7 +169,11 @@ export function splitInstructionAndContent(message: string): JarvisInstructionBo
     };
   }
 
-  const markerIndex = earliestMarker(text);
+  // The EARLIEST boundary wins. A structural marker (an Icelandic `Frá:` or a
+  // fenced block) and an embedded workflow directive after a summarisation
+  // request are both content boundaries; taking the later one would put the
+  // injected command back into the instruction half.
+  const markerIndex = Math.min(earliestMarker(text), embeddedDirectiveIndex(text));
   if (Number.isFinite(markerIndex)) {
     const instruction = text.slice(0, markerIndex).trim();
     const content = text.slice(markerIndex).trim();

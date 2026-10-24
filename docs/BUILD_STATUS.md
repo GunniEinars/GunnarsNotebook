@@ -4260,3 +4260,34 @@ failed** (442 files); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0
 errors; `lint:ps1` 19 clean; fifth-gate authority 22/22; fifth-gate UI provenance
 4/4. Native, live-provider and installer acceptance **NOT RUN**. No production
 DB/Settings/credential/DPAPI/model/cloud operation and no push.
+
+---
+
+## Offline JARVIS — sixth-gate H1/H2/M1 fixes (development tree, 2026-10-24)
+
+**Status: implemented and unit/Rust-tested in the development working tree.
+Installed production remains v3.79.36. NOT installed, launched, native-accepted,
+live-provider accepted or pushed. No independent review PASS is claimed.**
+
+Fifth review verdict preserved:
+[`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md).
+Full record:
+[`ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md).
+
+- **H1** — Notebook Extract Tasks binds the SELECTED canonical project. The prompt
+  no longer emits a display name in a JSON `projectId`; a missing id is bound to
+  the selected id and another id/name is refused. Authority, scope, envelope,
+  grants and both executor loops agree; only `create_task` is possible.
+- **H2** — Icelandic email labels plus a fail-closed embedded-directive rule stop
+  pasted `JARVIS:` content from starting a workflow or authorising a write.
+- **M1** — `JarvisEngine` restores behind an explicit `restoring` phase; `get`,
+  `list` and subscribers expose nothing until attribution/integrity checks end.
+  Verified runs survive; missing/rejected attestations fail with synthesis
+  withheld and no retry.
+- **Ledger** — unchanged SQLite limitations; no tamper-proof claim, migration,
+  DPAPI or credential operation.
+
+Gates: tsc 0; renderer **7,447 passed / 22 skipped / 0 failed** (430 files
+passed, 15 skipped); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0
+errors; `lint:ps1` 19 clean; H1 9/9, H2 8/8, M1 4/4. Native, live-provider and
+installer acceptance **NOT RUN**.

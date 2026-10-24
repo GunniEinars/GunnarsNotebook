@@ -1226,3 +1226,41 @@ failed** (442 files); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0
 errors; `lint:ps1` 19 clean; fifth-gate authority 22/22; fifth-gate UI provenance
 4/4. Native, live-provider and installer acceptance **NOT RUN**. No production
 DB/Settings/credential/DPAPI/model/cloud operation and no push.
+
+---
+
+## Offline JARVIS sixth-gate H1/H2/M1 fixes (development tree, 2026-10-24)
+
+**Status: implemented and unit/Rust-tested in the development working tree.
+Installed production remains v3.79.36. NOT installed, launched, native-accepted,
+live-provider accepted or pushed. No independent review PASS is claimed.**
+
+Fifth review verdict preserved:
+[`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md).
+Full record:
+[`ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md).
+
+- **H1** — Notebook Extract Tasks now carries the SELECTED canonical project in
+  the typed operation. The prompt no longer inserts a display name into a JSON
+  `projectId`; a missing model id is bound to the selected id; another id or a
+  display name is refused before execution. Controller context, trusted project
+  scope, mutation authority, grants, envelope and both executor loops agree.
+  Only `create_task` is possible.
+- **H2** — Icelandic pasted content cannot authorise writes. `Frá:`, `Efni:`
+  and the other listed labels are recognised after Unicode normalisation, and a
+  workflow directive embedded after an analysis/summarization request is content.
+  Real-controller regressions started no JARVIS run and wrote nothing.
+- **M1** — restored runs are not visible until validation finishes. `JarvisEngine`
+  has an explicit `unloaded`/`restoring`/`ready` phase; `get`/`list`/subscribers
+  see nothing while restoring, and the UI shows a restoring notice. A verified
+  attestation preserves a genuine completed run; a missing/rejected attestation
+  fails it with synthesis withheld and no retry.
+- **Ledger** — unchanged limitations: no cryptographic authentication, forgeable
+  by a compromised renderer/database editor, `agent_log_clear` can remove
+  attestations, and lost attestations fail conservatively. No tamper-proof claim,
+  migration, DPAPI or credential operation.
+
+Gates: `npx tsc --noEmit` 0 errors; renderer **7,447 passed / 22 skipped / 0
+failed** (430 files passed, 15 skipped); Rust **571 passed / 0 failed / 10
+ignored**; ESLint 0 errors; `lint:ps1` 19 clean; H1 9/9, H2 8/8, M1 4/4.
+Native, live-provider and installer acceptance **NOT RUN**.

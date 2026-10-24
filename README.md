@@ -247,3 +247,19 @@ Verdict:
 [`docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md`](docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md).
 Full record:
 [`docs/ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md).
+
+---
+
+**Offline JARVIS sixth-gate H1/H2/M1 fixes (development tree, 2026-10-24).**
+The fifth independent review returned **FAIL — REMEDIATION REQUIRED** with two
+HIGH findings and one MEDIUM finding. The working tree now binds Notebook
+"Extract Tasks" to the SELECTED canonical project (a display name and any other
+project id are refused), recognises Icelandic pasted-email/directive labels and
+treats a workflow command embedded in a summarization request as content, and
+withholds restored JARVIS run state from `get`/`list`/subscribers until every
+durable attribution and integrity check finishes. **Installed production remains
+v3.79.36; this work is not installed, launched, native/live-accepted or pushed,
+and no independent PASS is claimed.** Verdict:
+[`docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md`](docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md).
+Full record:
+[`docs/ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md).

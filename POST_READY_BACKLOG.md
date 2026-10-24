@@ -235,3 +235,35 @@ Remaining / explicitly deferred:
   execution does). Pre-existing; Stage 4.
 - **Offline JARVIS remains read-only**: zero actions, no local synthesis, no local
   tool calling.
+
+---
+
+**Offline JARVIS sixth-gate H1/H2/M1 fixes (development tree, 2026-10-24).** The
+fifth independent review returned **FAIL** with two HIGH findings (Notebook
+Extract Tasks selected-project authority; Icelandic pasted-content authority) and
+one MEDIUM finding (restored state published before attribution validation). The
+working tree now binds Extract Tasks to the selected canonical project, refuses
+another id or display name, recognises Icelandic email/directive labels and
+embedded directives in summarization requests, and withholds restored JARVIS
+state until all durable checks finish. **Installed production remains v3.79.36;
+not installed, launched, native/live accepted or pushed; no independent PASS is
+claimed.** Verdict:
+[`docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md`](docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md).
+Full record:
+[`docs/ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md).
+
+Remaining / explicitly deferred:
+
+- **Native WebView2 and live-provider acceptance** of this sixth-gate pass. No
+  installer build, launch, provider call, production DB/Settings/credential or
+  DPAPI operation was performed.
+- **The ledger is not authenticated.** `agent_action_log` remains ordinary SQLite.
+  JARVIS attestations are exempt from the generic newest-1000 trim, but
+  `agent_log_clear` can still remove them; a compromised DB editor can forge or
+  delete them. Tamper-evidence needs a separate migration gate; none was added.
+- **A restored run with lost attestations fails closed** rather than being
+  credited; this is intentional and preserves history.
+- **Telegram's chat turn** still does not run the renderer claim check (its tool
+  execution does). Pre-existing; Stage 4.
+- **Offline JARVIS remains read-only**: zero actions, no local synthesis, no local
+  tool calling.

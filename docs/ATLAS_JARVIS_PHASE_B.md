@@ -763,3 +763,24 @@ Verdict preserved:
   clean; fifth-gate authority 22/22 and UI provenance 4/4. Native, live-provider
   and installer acceptance NOT RUN. No production DB/Settings/credential/DPAPI/
   model/cloud operation and no push.
+
+---
+
+## Sixth-gate H1/H2/M1 fixes (development tree, 2026-10-24)
+
+The fifth independent review returned **FAIL — REMEDIATION REQUIRED** (two HIGH,
+one MEDIUM). Full record:
+[`ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_SIXTH_GATE_REMEDIATION.md).
+Verdict preserved:
+[`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_5.md).
+
+- Notebook Extract Tasks binds the SELECTED canonical project in the typed
+  operation; another id or a display name is refused before the executor, and
+  only `create_task` is possible.
+- Icelandic email labels plus a fail-closed embedded-directive rule stop pasted
+  `JARVIS:` content from starting a workflow or authorising a write.
+- Restored runs are invisible until all attribution/integrity checks finish;
+  `get`/`list`/subscribers never see a temporary `completed/applied` state.
+- Gates: tsc 0; renderer 7,447 passed / 22 skipped / 0 failed (430 files passed);
+  Rust 571 passed / 0 failed / 10 ignored; ESLint 0 errors; lint:ps1 19 clean;
+  H1 9/9, H2 8/8, M1 4/4. Native, live-provider and installer acceptance NOT RUN.
