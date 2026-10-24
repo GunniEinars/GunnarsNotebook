@@ -114,8 +114,24 @@ export function describeJarvisRequest(message: string): JarvisRequestShape {
 }
 
 /** Does this turn ask for a supervised workflow? Explicit markers only. */
+/**
+ * The marker must be in the user's INSTRUCTION LEAD, not buried in a pasted
+ * document. A pasted page that happens to contain "JARVIS: create a task" is
+ * content the user did not ask Atlas to obey; a 240-character lead is generous
+ * for a real instruction and short enough that a long paste cannot smuggle the
+ * marker in. The exact first-marker position is used, not a substring test.
+ */
+const INSTRUCTION_LEAD_CHARS = 240;
+
 export function isJarvisWorkflowRequest(message: string): boolean {
-  return describeJarvisRequest(message).explicit;
+  const text = String(message ?? '');
+  if (!describeJarvisRequest(text).explicit) return false;
+  let firstIndex = Number.POSITIVE_INFINITY;
+  for (const marker of EXPLICIT_MARKERS) {
+    const match = marker.exec(text);
+    if (match && match.index < firstIndex) firstIndex = match.index;
+  }
+  return firstIndex <= INSTRUCTION_LEAD_CHARS;
 }
 
 /**
