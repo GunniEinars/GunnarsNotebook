@@ -84,6 +84,10 @@ function normalizeStep(raw: unknown): JarvisStep | null {
     ...(s.usage && typeof s.usage === 'object' ? { usage: s.usage } : {}),
     ...(s.provider ? { provider: asString(s.provider) } : {}),
     ...(s.model ? { model: asString(s.model) } : {}),
+    ...(s.runtime === 'cloud' || s.runtime === 'local' ? { runtime: s.runtime } : {}),
+    ...(s.stages && typeof s.stages === 'object'
+      ? { stages: s.stages as JarvisStep['stages'] }
+      : {}),
     // Reliability record. `null` is a real value here (the route exposes no
     // reasoning control), so it is preserved rather than dropped as absent.
     ...(s.reasoningMode === null || typeof s.reasoningMode === 'string'
@@ -114,7 +118,15 @@ function normalizeRun(raw: unknown): JarvisRun | null {
     if (normalized) steps[id] = normalized;
   }
   // A plan is executable only if it passes the same validation as a new one.
-  const planCheck = validateJarvisPlan(r.plan as JarvisRun['plan']);
+  // The runtime is read from the RUN first, then the plan; an old stored run has
+  // neither and is therefore cloud (the Phase B default).
+  const workerRuntime: JarvisRun['workerRuntime'] =
+    r.workerRuntime === 'local' || r.plan?.workerRuntime === 'local'
+      ? 'local'
+      : r.workerRuntime === 'cloud' || r.plan?.workerRuntime === 'cloud'
+        ? 'cloud'
+        : undefined;
+  const planCheck = validateJarvisPlan(r.plan as JarvisRun['plan'], workerRuntime);
   const run: JarvisRun = {
     id: asString(r.id),
     version: JARVIS_RUN_VERSION,
@@ -135,6 +147,7 @@ function normalizeRun(raw: unknown): JarvisRun | null {
     ...(r.cancelReason ? { cancelReason: asString(r.cancelReason) } : {}),
     ...(r.restartRecovered ? { restartRecovered: true } : {}),
     plan: r.plan as JarvisRun['plan'],
+    ...(workerRuntime ? { workerRuntime } : {}),
     sources: Array.isArray(r.sources) ? (r.sources as JarvisRun['sources']) : [],
     steps,
     findings: Array.isArray(r.findings) ? r.findings : [],

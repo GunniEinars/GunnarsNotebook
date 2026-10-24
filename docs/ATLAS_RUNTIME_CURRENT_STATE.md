@@ -1143,9 +1143,12 @@ Items 3–5 remain open after v3.79.35; Phase C remains unimplemented (§26).
   JARVIS run. Proactive code may only **propose** a paused run via `proposeJarvisWorkflow()`.
 - `start_jarvis_workflow` is a planning read; every action it later proposes is an ordinary
   write at the same gates.
-- Local-only installs refuse JARVIS rather than spending cloud credit silently.
+- Local-only installs refuse the CLOUD JARVIS fleet rather than spending cloud credit silently.
+  A development-only explicit offline read-only transport exists in the working tree (2026-10-24);
+  it is not installed in v3.79.36.
 
-**Known limitations.** No proactive trigger is wired; workers are cloud-only; create-then-edit
+**Known limitations.** No proactive trigger is wired; the installed/default worker fleet is
+cloud-only (the development-only local read-only transport is not installed); create-then-edit
 in one run is unsupported (revise as a second run); a failed later action does not roll back an
 earlier one; a resumed run re-runs an interrupted synthesis; the run list is bounded at 20.
 Approval resolution depends on the persisted publication record: if it cannot be read (for
@@ -1269,13 +1272,17 @@ cloud credentials) through `agentController` → `textAiService` → `ai_stream_
 local. The non-streaming `processMessage` path does retry local; the two paths disagree. This is
 recorded as a P1 offline-foundation item, not fixed here.
 
-**Offline JARVIS.** Not possible today. `engine.start` requires a configured cloud,
-`defaultCloudAllowed` refuses explicit Local, and `worker.ts`/`synthesis.ts` call `CloudService.chat`.
-The deterministic planner, strict evidence verification, durable `app_state` runs, restart recovery,
-pause/resume/cancel and the parent-only executor are provider-agnostic and reusable behind one
-transport seam. A local mode must be sequential (`maxWorkers: 1`) because llama-server runs one
-parallel slot; the cloud 90 s/120 s timeouts are too short for CPU 9B-class work (the measured 9B
-took 58.8–202.6 s per worker case).
+**Offline JARVIS (development working tree, 2026-10-24).** Read-only local analysis is now
+implemented behind one transport seam, but **not installed** in v3.79.36. `engine.start` still
+requires a configured cloud for the default path; an explicit `workerRuntime: 'local'` skips cloud
+policy entirely, verifies the production llama.cpp build 10453 / Qwen3.5-4B identity over the
+configured loopback endpoint, and runs sequential read-only workers with no fallback to cloud or
+Ollama. The deterministic planner, strict evidence verification, durable `app_state` runs, restart
+recovery, pause/resume/cancel and the parent-only executor are reused unchanged. Local runs plan
+ZERO actions; synthesis is app-composed from validated findings, not a second model call. One
+attempt per worker, 3 calls / 16,000 tokens per run, 5 sources at 2,000 chars, 180 s per-request
+ceiling. No live production-server acceptance was run in this pass. Contract:
+[`ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md`](ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md).
 
 **Offline benchmark update (2026-10-24).** The Qwen3.5-4B baseline is **29/35 (82.9%)**. The official
 gpt-oss-20b MXFP4 candidate downloaded, hash-verified and loaded on the installed runtime at ctx
@@ -1338,7 +1345,8 @@ is a later experiment, not a configuration change.
 **Not verified.** The audit executed no local chat turn, OCR run or Vulkan build. Later benchmark
 work measured the 4B baseline and the 9B candidate on an isolated server; the 9B was rejected and
 removed. Gemma 4 12B (including its capability, safety and model-level runtime compatibility), the full 16k
-prompt, an offline JARVIS transport and a real synthesis call remain unmeasured. The b11059 runtime
+prompt and a real synthesis call remain unmeasured; a development-only offline transport now
+exists but its live production-server identity/performance is also unmeasured. The b11059 runtime
 itself is prepared and dependency-verified, but it has not loaded a model. The deterministic
 proposal/completion audit and the separately versioned strict scorer are additional evidence, not a
 replacement for the frozen v1 score; report both. Do not adopt a model without the fixed corpus, the

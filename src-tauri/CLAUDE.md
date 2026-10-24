@@ -7,7 +7,7 @@
 
 ## Command modules
 
-`src-tauri/src/commands/` is split into 8 domain modules (v3.12.6). Add new commands to the
+`src-tauri/src/commands/` is split into domain modules (v3.12.6 onward). Add new commands to the
 matching one; `mod.rs` holds shared types + flat `pub use` re-exports.
 
 | Module | Owns | Lines |
@@ -17,6 +17,7 @@ matching one; `mod.rs` holds shared types + flat `pub use` re-exports.
 | `knowledge.rs` | KB / embedding / RAG / scaffold | 3379 |
 | `finance.rs` | disciplines, monthly plan/actuals, EVM | 2184 |
 | `ai.rs` | inference, backend router | 1647 |
+| `jarvis_local.rs` | offline JARVIS read-only local-worker transport; loopback/model/build identity, no cloud or Ollama fallback | — |
 | `system.rs` | file / fs / backup / export | 1500 |
 | `settings.rs` | preferences | 1843 |
 | `telegram.rs` | bot IPC surface | — |
@@ -44,6 +45,26 @@ Other large files: `database.rs` (2608), `telegram_bot.rs` (2420), `api_server.r
 
 ---
 
+## Offline JARVIS local transport (development, 2026-10-24)
+
+`commands/jarvis_local.rs` is the ONLY bridge from the offline JARVIS worker to
+the production llama.cpp server. `jarvis_local_worker_status` and
+`jarvis_local_worker_chat`:
+
+- accept only the configured loopback endpoint (`llama_client::base_url()`),
+- verify `/props.model_path` or `/v1/models` against the production Qwen3.5-4B
+  GGUF/alias before sending content,
+- refuse a reported build other than **10453**,
+- never call `ai_text_chat_blocking` (it silently falls back to Ollama), the
+  cloud adapters, or any other backend,
+- never start/stop/replace the server.
+
+Do not "simplify" this by routing through `BackendRouter` or the general chat
+command: both would break the offline identity/fallback guarantee. The renderer
+side is `src/renderer/lib/jarvis/transport.ts`.
+
+---
+
 ## Rust patterns (mandatory)
 
 ```rust
@@ -65,7 +86,8 @@ start_date: if data.get("startDate").is_some() {
 
 ## Schema migrations — `database.rs`
 
-**PRAGMA user_version = 30.**
+**PRAGMA user_version = 42.** (The history table below stops at v30 and is not exhaustive
+after it; `database.rs` is the source of truth.)
 
 Rules:
 - All migrations use `CREATE TABLE IF NOT EXISTS`.

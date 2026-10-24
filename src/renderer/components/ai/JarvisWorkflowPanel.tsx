@@ -103,6 +103,15 @@ function RunSurface({ run }: { run: JarvisRun }) {
               {run.plan.mode !== 'direct' && (
                 <span className="text-[10px] text-muted-foreground">{run.plan.mode}</span>
               )}
+              {run.workerRuntime === 'local' && (
+                <span
+                  className="text-[9px] uppercase tracking-wider text-emerald-700 dark:text-emerald-300"
+                  data-jarvis-runtime="local"
+                  title="Read-only analysis on the local Qwen3.5-4B. No cloud request and no action."
+                >
+                  offline · read-only
+                </span>
+              )}
               <span className="ml-auto text-[10px] text-muted-foreground" data-jarvis-last-activity>
                 {formatTime(run.lastActivityAt)}
               </span>
@@ -169,7 +178,8 @@ function RunSurface({ run }: { run: JarvisRun }) {
         <div className="flex items-center gap-2 text-[10px] text-muted-foreground flex-wrap">
           <span className="inline-flex items-center gap-1" data-jarvis-requests>
             <Coins className="h-3 w-3" />
-            {run.usage.requests} request{run.usage.requests === 1 ? '' : 's'} · ${run.usage.estimatedCostUsd.toFixed(4)}
+            {run.usage.requests} request{run.usage.requests === 1 ? '' : 's'} ·{' '}
+            {run.workerRuntime === 'local' ? 'local · $0.0000' : `$${run.usage.estimatedCostUsd.toFixed(4)}`}
           </span>
           {run.restartRecovered && (
             <span className="text-amber-600 dark:text-amber-400">paused after an application restart</span>

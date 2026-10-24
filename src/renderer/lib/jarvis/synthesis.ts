@@ -8,7 +8,7 @@
  * A key outside that set is dropped, not merged.
  */
 
-import type { JarvisFinding, JarvisPlanStep, JarvisSource } from './types';
+import type { JarvisFinding, JarvisPlanStep, JarvisSource, JarvisSynthesis } from './types';
 import { extractJsonObject } from './worker';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
 
@@ -320,4 +320,64 @@ export function verifyAnswerReferences(answer: string, allowed: ReadonlySet<stri
     return '';
   });
   return { answer: next.replace(/[ \t]+\n/g, '\n').trim(), removed };
+}
+
+/**
+ * The deterministic summary of an OFFLINE run.
+ *
+ * This is NOT a model call and NOT a synthesis: it is the application rendering
+ * the findings it already validated. That is deliberate. A second 4B pass over
+ * every finding would double the slowest part of a CPU job and give the model a
+ * second chance to invent a claim. The answer can therefore say only what the
+ * validated evidence says, and it says plainly that nothing was executed.
+ */
+export function composeLocalEvidenceSummary(input: {
+  findings: readonly JarvisFinding[];
+  sources: readonly JarvisSource[];
+  language?: string;
+}): JarvisSynthesis {
+  const is = (input.language || 'is').toLowerCase().startsWith('is');
+  const bySource = new Map(input.sources.map((source) => [source.id, source]));
+  const findings = input.findings;
+  const evidenceCount = new Set(
+    findings.flatMap((finding) => finding.evidence.map((ev) => `${ev.sourceId}|${ev.quote ?? ''}`))
+  ).size;
+
+  const lines = findings.map((finding, index) => {
+    const refs = finding.evidence
+      .map((ev) => {
+        const label = ev.label || bySource.get(ev.sourceId)?.label || ev.sourceId;
+        return ev.quote ? `${label} ("${ev.quote}")` : label;
+      })
+      .join('; ');
+    return `${index + 1}. ${finding.summary}${refs ? ` — ${refs}` : ''}`;
+  });
+
+  const header = is
+    ? 'Staðbundin greining á Qwen3.5-4B (án nettengingar). Engin aðgerð var framkvæmd og ekkert var skrifað.'
+    : 'Offline analysis on the local Qwen3.5-4B. No action was executed and nothing was written.';
+  const evidenceLabel = is ? 'Staðfestar heimildir' : 'Verified references';
+  const answer = [header, '', `${evidenceLabel}: ${evidenceCount}`, '', ...(lines.length > 0 ? lines : [is ? '(engin staðfest niðurstaða)' : '(no verified finding)'])].join('\n');
+
+  const contradictions = Array.from(
+    new Set(findings.flatMap((finding) => finding.contradictions ?? []).filter(Boolean))
+  );
+  const uncertainties = [
+    is
+      ? 'Niðurstaðan er unnin af staðbundnu 4B módeli og hefur ekki verið yfirfarin af öðru módeli.'
+      : 'These findings were produced by the local 4B model and were not reviewed by a second model.',
+    is
+      ? 'Ekkert verkfæri, aðgerð eða skrif var keyrð í þessari keyrslu.'
+      : 'No tool, action or write ran in this run.',
+  ];
+
+  return {
+    summary: answer.slice(0, 500),
+    answer,
+    contradictions,
+    uncertainties,
+    verifiedEvidence: evidenceCount,
+    provider: 'local',
+    model: 'app-composed evidence summary',
+  };
 }

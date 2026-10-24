@@ -588,11 +588,13 @@ and the 9B. If results are inconclusive, retain the candidate and report the unc
    parser-counted false calls are a parser safety net, not a model property. Historical v1 scores are
    preserved; v2 is a separate measurement.
 5. **No promotion without separate approval.** This closeout changes documentation and benchmark
-   tooling only. Offline JARVIS workers remain unimplemented and installed v3.79.36 is unchanged.
+   tooling only. At the time of this closeout, offline JARVIS workers were
+   unimplemented; a development-only read-only transport foundation now exists
+   in the working tree (not installed), and v3.79.36 is unchanged.
 
 **OFFLINE JARVIS — QWEN3.5-9B CLOSED OUT AND REJECTED — HISTORICAL V1 SCORES PRESERVED — STRICT V2
 AUDIT ADDED — 5 FALSE COMPLETIONS AND 2 UNSAFE RAW PROPOSALS — PRODUCTION 4B UNCHANGED — GEMMA 4 12B
 WEIGHTS NOT DOWNLOADED — b11059 RUNTIME PREPARED AND VERIFIED IN ISOLATION, NO MODEL LOADED —
 PRODUCTION BUILD 10453 STILL LACKS THE GEMMA 4 REQUIRED TOOL-GRAMMAR FIX — COMPLETE ARCHIVE +
 LOADED-MODULE VALIDATION PASSED — 19.5 GiB PRE-LOAD GATE NOT MET — SMOKE NOT PERFORMED — NO
-PRODUCTION RUNTIME CHANGE — OFFLINE JARVIS WORKERS UNIMPLEMENTED — v3.79.36 UNCHANGED**
+PRODUCTION RUNTIME CHANGE — OFFLINE JARVIS READ-ONLY TRANSPORT FOUNDATION LATER IMPLEMENTED IN DEVELOPMENT (NOT INSTALLED) — v3.79.36 UNCHANGED**

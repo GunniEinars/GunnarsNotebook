@@ -1031,6 +1031,11 @@ fn main() {
             commands::project_health_history_record,
             commands::project_health_history_get,
             commands::ai_text_chat_blocking,
+            // Offline JARVIS read-only local-worker transport. These commands
+            // verify the configured loopback runtime and the expected model
+            // identity, never call cloud/Ollama, and never write anything.
+            commands::jarvis_local_worker_status,
+            commands::jarvis_local_worker_chat,
         ])
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Focused(focused) => {

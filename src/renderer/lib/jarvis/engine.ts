@@ -47,9 +47,14 @@ import { runAnalysisWorker, workerModeForStep } from './worker';
 import {
   allowedSynthesisIds,
   buildSynthesisPrompt,
+  composeLocalEvidenceSummary,
   parseSynthesisReply,
   verifyAnswerReferences,
 } from './synthesis';
+import {
+  createLocalWorkerTransport,
+  type JarvisWorkerTransport,
+} from './transport';
 import {
   JARVIS_LIMITS,
   type JarvisActionRecord,
@@ -60,6 +65,7 @@ import {
   type JarvisSource,
   type JarvisStep,
   type JarvisUsage,
+  type JarvisWorkerRuntime,
   type StartJarvisWorkflowInput,
   type JarvisStartResult,
 } from './types';
@@ -69,6 +75,11 @@ export interface JarvisEngineDeps {
   cloud?: () => CloudService;
   /** Whether a cloud provider is allowed for this install (explicit Local says no). */
   cloudAllowed?: () => { ok: boolean; reason?: string };
+  /**
+   * The OFFLINE read-only transport. Cloud never uses it; a local run never
+   * falls back to cloud if it is missing or fails.
+   */
+  localTransport?: () => JarvisWorkerTransport;
   executeTool?: (toolCall: { id: string; name: string; args: Record<string, unknown> }, context: ExecutionContext) => Promise<ToolResult>;
   persist?: (runs: JarvisRun[]) => Promise<boolean>;
   load?: () => Promise<JarvisRun[]>;
@@ -146,6 +157,16 @@ function textOf(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
+/**
+ * A cheap, deliberately conservative prompt-size estimate for the LOCAL budget.
+ * It is computed before prefill so a run cannot exceed its persisted token
+ * ceiling by discovering the answer. Four characters per token is the usual
+ * English/Icelandic rough ratio; the extra 16 covers message framing.
+ */
+function estimatePromptTokens(system: string, user: string): number {
+  return Math.ceil((String(system ?? '').length + String(user ?? '').length) / 4) + 16;
+}
+
 function rowExcerpt(row: Record<string, any>, keys: string[]): string {
   const parts: string[] = [];
   for (const key of keys) {
@@ -181,6 +202,12 @@ export class JarvisEngine {
       invoke: deps.invoke ?? ((command, args) => tauriAdapter.invoke(command, args)),
       cloud: deps.cloud ?? defaultCloud,
       cloudAllowed: deps.cloudAllowed ?? defaultCloudAllowed,
+      localTransport:
+        deps.localTransport ??
+        (() =>
+          createLocalWorkerTransport({
+            invoke: deps.invoke ?? ((command, args) => tauriAdapter.invoke(command, args)),
+          })),
       executeTool:
         deps.executeTool ??
         ((toolCall, context) => toolExecutor.execute(toolCall as any, context)),
@@ -248,6 +275,7 @@ export class JarvisEngine {
         status: run.status,
         ...(run.projectId ? { projectId: run.projectId } : {}),
         ...(run.projectName ? { projectName: run.projectName } : {}),
+        ...(run.workerRuntime ? { workerRuntime: run.workerRuntime } : {}),
         createdAt: run.createdAt,
         updatedAt: run.updatedAt,
         progress,
@@ -301,6 +329,20 @@ export class JarvisEngine {
     this.emit();
   }
 
+  /**
+   * The one offline transport. It is created lazily and has no cloud fallback:
+   * if it is missing, the local path fails instead of silently going online.
+   */
+  private localTransport(): JarvisWorkerTransport {
+    const transport = this.deps.localTransport?.();
+    if (!transport || transport.kind !== 'local') {
+      throw new Error(
+        'No local JARVIS worker transport is configured. Nothing was sent and nothing was changed.'
+      );
+    }
+    return transport;
+  }
+
   // ── Start ─────────────────────────────────────────────────────────────────
 
   /**
@@ -313,14 +355,29 @@ export class JarvisEngine {
     options: { startPaused?: boolean } = {}
   ): Promise<JarvisStartResult> {
     await this.ensureLoaded();
-    const allowed = this.deps.cloudAllowed?.() ?? { ok: true };
-    if (!allowed.ok) throw new Error(allowed.reason || 'Cloud access is not available.');
+    const runtime: JarvisWorkerRuntime = input.workerRuntime === 'local' ? 'local' : 'cloud';
 
-    const cloud = this.deps.cloud?.();
-    if (!cloud || !cloud.isConfigured()) {
-      throw new Error(
-        'JARVIS needs a configured cloud provider for its read-only workers. Configure one in Settings → AI, or use ordinary Atlas chat with the local model.'
-      );
+    if (runtime === 'local') {
+      // OFFLINE: no cloud policy, key or provider is consulted. The only thing
+      // that can authorise this run is the verified local runtime itself.
+      const local = this.localTransport();
+      const preflight = await local.preflight?.();
+      if (!preflight?.ok) {
+        throw new Error(
+          `${preflight?.error || 'The local JARVIS runtime is unavailable.'} ` +
+            'Nothing was sent to any cloud provider and no workflow was started.'
+        );
+      }
+    } else {
+      const allowed = this.deps.cloudAllowed?.() ?? { ok: true };
+      if (!allowed.ok) throw new Error(allowed.reason || 'Cloud access is not available.');
+
+      const cloud = this.deps.cloud?.();
+      if (!cloud || !cloud.isConfigured()) {
+        throw new Error(
+          'JARVIS needs a configured cloud provider for its read-only workers. Configure one in Settings → AI, or use ordinary Atlas chat with the local model.'
+        );
+      }
     }
 
     const goal = String(input.goal ?? '').trim();
@@ -359,7 +416,13 @@ export class JarvisEngine {
     }
     const sources = await this.collectSources(input, projectId);
     const plan = buildJarvisPlan({
-      input: { ...input, goal, projectId, ...(projectName ? { projectName } : {}) },
+      input: {
+        ...input,
+        goal,
+        projectId,
+        ...(runtime === 'local' ? { workerRuntime: 'local' as const } : {}),
+        ...(projectName ? { projectName } : {}),
+      },
       intent,
       // Only the DOCUMENTS are handed to workers as analysis steps; register
       // rows are supplied to every worker as evidence (below).
@@ -383,6 +446,7 @@ export class JarvisEngine {
       lastActivityAt: now,
       status: 'planning',
       plan,
+      ...(runtime === 'local' ? { workerRuntime: 'local' as const } : {}),
       sources,
       steps: instantiateSteps(plan),
       findings: [],
@@ -409,15 +473,21 @@ export class JarvisEngine {
       steps: plan.steps.length,
       workers: plan.steps.filter((s) => s.kind === 'analysis').length,
     });
+    const analysisCount = plan.steps.filter((s) => s.kind === 'analysis').length;
+    const actionCount = plan.steps.filter((s) => s.kind === 'action').length;
     const counts =
-      `${plan.steps.filter((s) => s.kind === 'analysis').length} read-only worker(s), one synthesis, ` +
-      `${plan.steps.filter((s) => s.kind === 'action').length} authorised action(s).`;
+      runtime === 'local'
+        ? `${analysisCount} read-only local worker(s) on the production Qwen3.5-4B, one deterministic evidence summary, ` +
+          'no cloud request and no action.'
+        : `${analysisCount} read-only worker(s), one synthesis, ${actionCount} authorised action(s).`;
     const result: JarvisStartResult = {
       runId: run.id,
       plan,
       message: options.startPaused
         ? `JARVIS workflow proposed — ${plan.title}. ${counts} Nothing has run and nothing will run until you press Resume.`
-        : `JARVIS workflow started — ${plan.title}. ${counts} Workers cannot change records. Follow progress, pause, resume or cancel it in the workflow panel.`,
+        : runtime === 'local'
+          ? `Offline JARVIS analysis started — ${plan.title}. ${counts} Nothing will be sent to a cloud provider and no action will run.`
+          : `JARVIS workflow started — ${plan.title}. ${counts} Workers cannot change records. Follow progress, pause, resume or cancel it in the workflow panel.`,
     };
     if (!options.startPaused) void this.drive(run.id);
     return result;
@@ -934,7 +1004,20 @@ export class JarvisEngine {
           (s) => s.kind === 'analysis' && s.status === 'pending' && s.dependsOn.every((d) => run.steps[d]?.status === 'completed')
         );
         if (readyAnalyses.length > 0) {
-          await Promise.all(readyAnalyses.map((step) => this.executeAnalysis(run, step, token)));
+          if (run.workerRuntime === 'local') {
+            // The production llama.cpp server has ONE slot. Broad concurrency
+            // against it would queue the requests and make every worker look
+            // stalled, so local analysis is deliberately sequential.
+            for (const step of readyAnalyses) {
+              if (token.isCancelled() || this.pauseRequested.has(run.id)) break;
+              await this.executeAnalysis(run, step, token);
+              this.touch(run);
+              this.emit();
+              await this.checkpoint();
+            }
+          } else {
+            await Promise.all(readyAnalyses.map((step) => this.executeAnalysis(run, step, token)));
+          }
           this.touch(run);
           this.emit();
           await this.checkpoint();
@@ -1023,12 +1106,18 @@ export class JarvisEngine {
     const registerSources = run.sources.filter(
       (s) => s.kind === 'task' || s.kind === 'rfi' || s.kind === 'risk' || s.kind === 'artifact'
     );
-    if (focused) return [focused, ...registerSources];
     const topic = String(step.topic ?? '');
-    if (topic === 'task' || topic === 'rfi' || topic === 'risk') {
-      return run.sources.filter((s) => s.kind === topic);
+    let selected: JarvisSource[];
+    if (focused) {
+      selected = [focused, ...registerSources];
+    } else if (topic === 'task' || topic === 'rfi' || topic === 'risk') {
+      selected = run.sources.filter((s) => s.kind === topic);
+    } else {
+      selected = run.sources.filter((s) => s.kind !== 'document' || !step.sourceId);
     }
-    return run.sources.filter((s) => s.kind !== 'document' || !step.sourceId).slice(0, 40);
+    // Local prefill is the bottleneck. The 4B gets a bounded slice, not the
+    // whole source set; the worker is told when its source text was clipped.
+    return selected.slice(0, run.workerRuntime === 'local' ? JARVIS_LIMITS.localMaxSources : 40);
   }
 
   private async executeAnalysis(run: JarvisRun, step: JarvisStep, token: CancellationToken): Promise<void> {
@@ -1042,30 +1131,80 @@ export class JarvisEngine {
 
     const controller = new AbortController();
     const release = this.registerAbort(run.id, controller);
-    const cloud = this.deps.cloud?.() ?? defaultCloud();
+    const local = run.workerRuntime === 'local';
+    const cloud = local ? undefined : (this.deps.cloud?.() ?? defaultCloud());
     const sources = this.sourcesForStep(run, step);
     try {
-      if (run.usage.estimatedCostUsd >= run.plan.budget.maxCostUsd) {
+      if (!local && run.usage.estimatedCostUsd >= run.plan.budget.maxCostUsd) {
         throw new Error(`Cost budget reached ($${run.plan.budget.maxCostUsd.toFixed(2)}). The worker was not started.`);
       }
-      const outcome = await runAnalysisWorker({
+      const common = {
         stepId: step.id,
         goal: run.goal,
         projectName: run.projectName,
         instruction: step.instruction,
         focus: step.title,
         sources,
-        cloud,
         signal: controller.signal,
         maxAttempts: step.maxAttempts,
         timeoutMs: step.timeoutMs,
         maxTokens: step.maxTokens,
         mode: workerModeForStep(step),
-      });
+        ...(run.projectId ? { projectId: run.projectId } : {}),
+      };
+      const outcome = local
+        ? await runAnalysisWorker({
+            ...common,
+            transport: this.localTransport(),
+            runtime: 'local',
+            maxSourceChars: JARVIS_LIMITS.localMaxSourceChars,
+            beforeRequest: (system, user) => {
+              // Cancellation and the persisted total-run budget are checked
+              // BEFORE the slow prefill starts, not after it has been paid for.
+              token.throwIfCancelled();
+              const calls = run.usage.requests;
+              if (calls >= run.plan.budget.maxModelCalls) {
+                throw new Error(
+                  `The local workflow reached its ${run.plan.budget.maxModelCalls}-call ceiling. No further local request was made.`
+                );
+              }
+              const ceiling = run.plan.budget.maxLocalTotalTokens ?? JARVIS_LIMITS.localMaxTotalTokens;
+              const used = run.usage.inputTokens + run.usage.outputTokens;
+              const projected = estimatePromptTokens(system, user) + step.maxTokens;
+              if (used + projected > ceiling) {
+                throw new Error(
+                  `The local workflow would exceed its ${ceiling}-token ceiling ` +
+                    `(${used} used + ${projected} projected). The request was not sent.`
+                );
+              }
+            },
+          })
+        : await runAnalysisWorker({
+            ...common,
+            ...(cloud ? { cloud } : {}),
+            runtime: 'cloud',
+          });
       mergeUsage(run.usage, outcome.usage);
       mergeUsage((step.usage ??= emptyUsage()), outcome.usage);
       step.provider = outcome.provider;
       step.model = outcome.model;
+      step.runtime = outcome.runtime;
+      step.stages = outcome.stages;
+      if (local) {
+        const ceiling = run.plan.budget.maxLocalTotalTokens ?? JARVIS_LIMITS.localMaxTotalTokens;
+        const used = run.usage.inputTokens + run.usage.outputTokens;
+        if (used > ceiling) {
+          // The pre-call estimate is deliberately conservative, but the provider
+          // reports the truth. If the truth exceeds the persisted ceiling, the
+          // result is NOT used and the run fails with the measured number.
+          step.status = 'failed';
+          step.completedAt = this.now();
+          step.error =
+            `The local workflow exceeded its ${ceiling}-token ceiling (${used} measured). ` +
+            'The result was not used and nothing was changed.';
+          return;
+        }
+      }
       // Record what actually happened, so a truncated reply is attributable
       // from the run itself rather than only from a provider log.
       step.reasoningMode = outcome.reasoningMode;
@@ -1114,8 +1253,59 @@ export class JarvisEngine {
 
   // ── Synthesis ─────────────────────────────────────────────────────────────
 
+  /**
+   * Offline synthesis is APP-COMPOSED, not model-composed.
+   *
+   * The local 4B already produced the findings; asking it again to summarise
+   * them would double the slowest part of a CPU job and give it a second chance
+   * to assert a change it cannot make. The application renders only the evidence
+   * its own validator accepted, and says plainly that nothing was executed.
+   */
+  private executeLocalSynthesis(run: JarvisRun, step: JarvisStep): void {
+    const startedAt = this.now();
+    step.status = 'running';
+    step.attempts += 1;
+    step.startedAt = startedAt;
+    step.lastActivityAt = startedAt;
+    step.runtime = 'local';
+    if (run.findings.length === 0) {
+      step.status = 'failed';
+      step.completedAt = this.now();
+      step.error = 'No validated local finding was available to summarise. Nothing was written.';
+      return;
+    }
+    const language = classifyTurn(run.goal).language;
+    run.synthesis = composeLocalEvidenceSummary({
+      findings: run.findings,
+      sources: run.sources,
+      language,
+    });
+    step.status = 'completed';
+    step.completedAt = this.now();
+    step.output = run.synthesis.answer;
+    step.provider = 'local';
+    step.model = 'app-composed evidence summary';
+    step.stages = {
+      transport: { ok: true, attempts: 0, latencyMs: 0, runtime: 'local' },
+      parse: { ok: true, attempts: 0 },
+      evidence: {
+        ok: true,
+        acceptedFindings: run.findings.length,
+        rejectedReferences: 0,
+        rejectedCompletionClaims: 0,
+      },
+    };
+    delete step.error;
+  }
+
   private async executeSynthesis(run: JarvisRun, step: JarvisStep, token: CancellationToken): Promise<void> {
     if (token.isCancelled()) return;
+    if (run.workerRuntime === 'local') {
+      this.executeLocalSynthesis(run, step);
+      this.touch(run);
+      this.emit();
+      return;
+    }
     step.status = 'running';
     step.attempts += 1;
     step.startedAt = this.now();
@@ -1287,6 +1477,15 @@ export class JarvisEngine {
     if (!tool) {
       step.status = 'failed';
       step.error = 'The action step has no app-authorised tool.';
+      return;
+    }
+    if (run.workerRuntime === 'local') {
+      // A local/offline run is read-only by construction. Even a tampered
+      // stored plan cannot turn it into a writer.
+      step.status = 'failed';
+      step.completedAt = this.now();
+      step.error =
+        'This is an offline read-only run. No action may execute and nothing was changed.';
       return;
     }
     if (token.isCancelled()) {

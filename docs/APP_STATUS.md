@@ -46,11 +46,23 @@
 > scores, the corpus and the merged result are unchanged. Gemma's runtime plan requires the
 > **complete** b11059 Windows CPU archive with loaded-module isolation and a **19.5 GiB** pre-load
 > gate at 16k; the isolated runtime IS prepared and dependency-verified, but the Gemma weights are
-> NOT downloaded and no model was loaded. Offline JARVIS workers remain unimplemented; v3.79.36 is
-> unchanged.
+> NOT downloaded and no model was loaded. At the time of this benchmark, offline JARVIS workers
+> were unimplemented; v3.79.36 is unchanged.
 > Closeout: `docs/ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md`; runtime preparation:
 > `docs/ATLAS_B11059_RUNTIME_PREPARATION.md`; benchmark: `OFFLINE_JARVIS_MODEL_BENCHMARK.md`;
 > audit/v2 files: `scripts/benchmarks/offline-jarvis/results/`.
+>
+> **DEVELOPMENT WORKING TREE (2026-10-24) — Offline JARVIS read-only transport foundation.**
+> Implemented and tested; **not installed, not pushed, not production-certified.** A bounded
+> `cloud | local` worker transport runs the existing read-only analysis on the production
+> llama.cpp build 10453 and Qwen3.5-4B. Offline is explicitly selected by the user, verifies the
+> loopback endpoint and model identity in Rust, never falls back to cloud, plans zero actions and
+> records transport/parse/evidence separately. One attempt per local worker; 3 calls / 16,000
+> tokens per run; 5 sources at 2,000 chars; sequential only. Offline synthesis is app-composed,
+> not a second model call. No schema migration, installer, model download or credential
+> operation. The installed release remains v3.79.36 and all rollback archives are preserved.
+> No live production-server acceptance was run in this pass (the server was not running).
+> Contract: [`ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md`](ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md).
 >
 > **PREVIOUS INSTALLED RELEASE: v3.79.35 — JARVIS worker structured-output reliability — installed and
 > first-launched, FIRST LAUNCH PASS (2026-10-23).**

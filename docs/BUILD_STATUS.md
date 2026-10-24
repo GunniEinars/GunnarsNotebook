@@ -33,8 +33,20 @@
 > Gemma 4's isolated runtime plan requires the complete b11059 Windows CPU archive, loaded-module
 > validation and a 19.5 GiB pre-load gate at 16k. The isolated b11059 runtime IS prepared and
 > dependency-verified (build 11059, commit `9a9f939b8`; no model loaded); the Gemma weights are NOT
-> downloaded, the memory gate fails, and offline JARVIS workers remain unimplemented; v3.79.36 is
-> unchanged. Evidence: `ATLAS_B11059_RUNTIME_PREPARATION.md`.
+> downloaded, the memory gate fails, and offline JARVIS workers were unimplemented at the time of
+> that benchmark; v3.79.36 is unchanged. Evidence: `ATLAS_B11059_RUNTIME_PREPARATION.md`.
+>
+> **DEVELOPMENT WORKING TREE (2026-10-24) — Offline JARVIS read-only transport foundation —
+> IMPLEMENTED AND TESTED, NOT INSTALLED, NOT PUSHED.** New `src/renderer/lib/jarvis/transport.ts`
+> (bounded `cloud | local` seam, no fallback), `src-tauri/src/commands/jarvis_local.rs`
+> (`jarvis_local_worker_status` / `jarvis_local_worker_chat`; loopback-only, model/build identity
+> verified, no cloud/Ollama fallback, bounded timeout), and
+> `src/renderer/tests/jarvisLocalTransport.test.ts` (17 cases). Offline runs are explicit,
+> sequential, plan zero actions, and use 3 calls / 16,000 tokens / 5×2,000-char sources. Cloud is
+> the default and unchanged. No schema migration, installer, model download, credential operation
+> or push. Installed v3.79.36 and rollback archives preserved. No live production-server
+> acceptance in this pass. Contract:
+> [`ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md`](ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md).
 >
 > **PREVIOUS INSTALLED RELEASE: v3.79.35 — JARVIS worker structured-output reliability — installed and
 > first-launched, FIRST LAUNCH PASS (2026-10-23).**

@@ -177,7 +177,7 @@ import { isParkedProject, parkedProjectIds, partitionByProjectVisibility } from 
 import { lifecycleOf } from './projectLifecycle';
 // Phase B — the ONE supervised-workflow entry point. Explicit operator markers
 // only; ordinary chat never becomes a workflow.
-import { isJarvisWorkflowRequest, startJarvisFromChat } from './jarvis';
+import { isExplicitOfflineRequest, isJarvisWorkflowRequest, startJarvisFromChat } from './jarvis';
 import { MODELS, calcTtfFromPolicy, getModePolicy, type ModePolicy } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -1421,6 +1421,9 @@ export class AgentController {
           conversationId: jarvisConversationId,
           projectId: effectiveProjectId,
           projectNameHint: undefined,
+          // Offline is selected from the USER's own words, never inferred from
+          // a provider setting or a stored credential.
+          ...(isExplicitOfflineRequest(cleanMessage) ? { workerRuntime: 'local' as const } : {}),
           sources: Array.isArray(sourceDocuments) ? sourceDocuments : [],
           surfaceArtifactId,
           surfaceArtifactTitle,

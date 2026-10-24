@@ -20,6 +20,10 @@ export interface JarvisToolStartArgs {
   sources?: unknown;
   artifactId?: unknown;
   artifactTitle?: unknown;
+  /** `local` only when the USER explicitly asked for offline processing. */
+  workerRuntime?: unknown;
+  /** Legacy/alias of `workerRuntime: 'local'`. */
+  offline?: unknown;
 }
 
 export type JarvisStartHandler = (

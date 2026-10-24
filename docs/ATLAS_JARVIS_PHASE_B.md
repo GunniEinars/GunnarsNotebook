@@ -332,11 +332,18 @@ token and state.
 
 - DeepSeek Direct is the preferred provider when it is configured
   (`createCloudServiceFor('deepseek')`); otherwise the existing configured cloud
-  service with its normal fallback chain is used.
-- An explicit **Local** install refuses JARVIS with a reason, rather than spending
-  cloud credit behind the operator's back. Hybrid/cloud works.
-- Concurrency is capped at three. Local inference is never used for the worker
-  fleet.
+  service with its normal fallback chain is used. **Cloud is the default.**
+- An explicit **Local** install refuses the CLOUD worker fleet with a reason,
+  rather than spending cloud credit behind the operator's back. Hybrid/cloud
+  works.
+- **Development-only offline exception (2026-10-24):** when the USER explicitly
+  asks for offline/local-only processing, a separate read-only local transport
+  can run the same analysis on the production llama.cpp build 10453 and
+  Qwen3.5-4B. It never plans an action, never falls back to cloud and never
+  executes a tool. It is not autonomous and is not installed in v3.79.36. See
+  `ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md`.
+- Cloud concurrency is capped at three. Local inference is sequential (one slot)
+  and is never mixed into a cloud worker batch.
 - Every model call updates `run.usage` (requests, input/output tokens, estimated
   cost from the existing `pricingConfig`).
 - The cost cap is checked before each worker and synthesis call; reaching it
@@ -474,8 +481,11 @@ builder's live acceptance from stored evidence, not an independent certification
 1. **No automatic proactive trigger is wired.** The integration point exists
    (`proposeJarvisWorkflow` / `proposeWorkflow`), but no watcher calls it in this
    release. A future trigger can only propose a paused run.
-2. **Workers are cloud-only.** Explicit Local refuses; there is no local worker
-   fleet.
+2. **Cloud workers remain the installed/default fleet.** Explicit Local refuses
+   the cloud fleet. A development-only read-only local transport exists in the
+   working tree (2026-10-24); it is explicit, plans no actions, and is not part
+   of installed v3.79.36. It has not been accepted against a live production
+   llama-server in this pass.
 3. **Concurrent publication is adjacent, not general.** The only action prepared
    to depend on another action is a publication following a creation in the same
    run. Create-then-edit in one run is not supported; revise as a second run.
@@ -585,3 +595,11 @@ builder's live acceptance from stored evidence, not an independent certification
   **P0 M0 safety hotfix that must ship before M1**. The read-only offline/local-AI
   audit, model/runtime assessment and benchmark contract are in
   [ATLAS_OFFLINE_CAPABILITY_AUDIT.md](ATLAS_OFFLINE_CAPABILITY_AUDIT.md).
+- **2026-10-24 (development working tree, not installed) — offline read-only
+  transport foundation.** A bounded `cloud | local` worker transport, a dedicated
+  loopback llama.cpp command pair, explicit user-selected offline mode, zero
+  planned actions, persisted per-run call/token budgets, sequential local
+  execution, transport/parse/evidence stage accounting, and a deterministic
+  app-composed summary. The Phase B cloud path is the default and unchanged.
+  Full contract and limitations:
+  [ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md](ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md).

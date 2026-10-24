@@ -149,7 +149,7 @@ step that may convert these source-level conclusions into measured claims.
 | Should a safety hotfix ship before Phase C M1? | **Yes.** It is independent of M1, removes an existing automatic writer, and is small enough to review as a patch release. M1 is behaviour-neutral and can follow immediately; it must not be used to postpone the safety fix. |
 | Does offline chat work today? | **Yes, under an explicit local route** (`aiProvider = 'ollama'`, or Hybrid with no cloud credentials): Global and Notebook Atlas chat → `agentController` → `textAiService` → Rust `ai_stream_chat` → llama-server. It is release-verified historically, **not re-run here**. |
 | Does offline chat work in Hybrid/Cloud with stored keys but no internet? | **Not reliably.** `routeTurn` treats "a cloud key is configured" as "cloud is available"; the streaming cloud path catches the failure and reports it, but **does not retry locally**. The non-streaming `processMessage` path does retry locally, so the two paths disagree. |
-| Can JARVIS run offline today? | **No.** `engine.start()` requires a configured cloud provider, `defaultCloudAllowed()` refuses explicit Local, and `worker.ts` / `synthesis.ts` call `CloudService.chat` directly. The JARVIS core is structurally reusable, but an offline transport and sequential local mode do not exist. |
+| Can JARVIS run offline today? | **Not in installed v3.79.36.** At audit time (2026-10-23) `engine.start()` required a configured cloud provider, `defaultCloudAllowed()` refused explicit Local, and `worker.ts` / `synthesis.ts` called `CloudService.chat` directly. **Update 2026-10-24:** a development-only read-only transport foundation now exists in the working tree (explicit `workerRuntime: 'local'`, loopback/model/build identity verification, no cloud fallback, zero actions, sequential local workers, deterministic summary). It is not installed and has not been accepted against a live production server. See `ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md`. |
 | What is the current primary local model? | **Qwen3.5-4B, Q4_K_M**, `Q4_K_M`/file type 15, 2.55 GiB, GGUF architecture `qwen35`, 32 layers, native context 262,144, **runtime context 16,384**, GGUF-native Jinja template, `--jinja`, `--reasoning off`, `--reasoning-budget 512`, 8 threads, one parallel slot. |
 | Is the installed llama.cpp using the GPU? | **No. CPU-only.** `--list-devices` reports no devices; the installation contains CPU ggml backends only (no Vulkan, SYCL or CUDA DLL); the Intel iGPU exposes Vulkan 1.4 but this build cannot use it. |
 | What is the best realistic local upgrade? | **None is measured and accepted.** Qwen3.5-9B UD-Q5_K_XL was measured on 2026-10-24 and **rejected** (29/35 v1, 28/35 strict v2, 8/10 v1 / 7/10 v2 tool selection, 0/2 multi-step, 40.5 s warm TTFT, 3.42 GiB minimum available, two unsafe cross-project proposals and five false-completion responses in the audit). The 4B remains the production/interactive baseline. **Gemma 4 12B QAT Q4_0** is the remaining shortlist entry; its weights were NOT downloaded and are not authorized. The isolated **b11059** runtime is now prepared and dependency-verified at `C:\Users\goe\Llama.cpp\runtimes\b11059\` (build 11059, commit `9a9f939b8`), but it has not loaded a model and the production app still uses 10453. No compatibility smoke was run because the 19.5 GiB pre-load gate is not met (12.86-12.87 GiB available). The 20B-class MoE is rejected on this machine. |
@@ -968,6 +968,14 @@ No change is made in this audit. The next offline-capability change should:
 ---
 
 ## 6. Offline JARVIS architecture recommendation
+
+> **Implementation update (2026-10-24, development working tree).** The transport
+> seam described here now exists for a READ-ONLY local worker:
+> `src/renderer/lib/jarvis/transport.ts` and
+> `src-tauri/src/commands/jarvis_local.rs`. It is explicit, loopback/model/build
+> verified, never falls back to cloud, plans zero actions, and is not installed
+> in v3.79.36. See `ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md`. The sections
+> below remain the design reasoning and the wider (not implemented) roadmap.
 
 ### 6.1 Shape
 

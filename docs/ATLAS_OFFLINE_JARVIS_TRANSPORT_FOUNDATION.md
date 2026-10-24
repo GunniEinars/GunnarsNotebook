@@ -1,0 +1,293 @@
+# Atlas Offline JARVIS Transport Foundation
+
+**Status:** implemented and tested in the development working tree on 2026-10-24.
+**Not installed. Not pushed. Not production-certified. Not an autonomous offline
+agent.** The installed release remains **v3.79.36**, unchanged.
+
+This release adds a narrowly scoped, read-only local-worker transport over the
+existing production llama.cpp build **10453** and the production **Qwen3.5-4B**
+GGUF. It preserves the Phase B JARVIS engine and every Phase A control.
+
+---
+
+## 1. What was built
+
+A local worker can now perform the same bounded read-only analysis a cloud worker
+performs:
+
+- extract facts from supplied context;
+- summarise supplied evidence;
+- identify possible discrepancies between supplied sources;
+- return structured findings with source references.
+
+The application, not the model, decides the plan, the sources, the budgets, the
+validity of a reference, and whether a run completes. A local response is
+untrusted model output and is never authorisation.
+
+A local run **cannot**:
+
+- execute a tool;
+- create or update a task, document, RFI, risk or any other record;
+- send a communication;
+- claim a write occurred (such a finding is rejected);
+- generate an executable action envelope;
+- bypass the parent executor.
+
+An offline run plans **zero action steps**. Even a stored plan that has been
+tampered to include one is refused by validation, and the executor contains a
+second runtime refusal.
+
+---
+
+## 2. The transport seam
+
+`src/renderer/lib/jarvis/transport.ts` is the bounded provider abstraction:
+
+| Implementation | Runtime | Behaviour |
+|---|---|---|
+| `createCloudWorkerTransport` | `cloud` (default) | Wraps the existing `CloudService.chat` call. Same prompt, reasoning signals, token budget and timeout as Phase B. |
+| `createLocalWorkerTransport` | `local` (explicit) | Calls the dedicated read-only Rust command `jarvis_local_worker_chat`. No cloud, no Ollama, no fallback. |
+
+`resolveWorkerTransport` selects one implementation and **never falls back**:
+
+- `local` → the local transport or a clear failure. Cloud is not consulted.
+- `cloud` → the cloud transport or a clear failure. Local is not silently used.
+
+A configured API key is not consulted in offline mode and is not evidence that
+cloud access is available.
+
+### Stage accounting
+
+Every worker outcome records three independent gates:
+
+```ts
+stages: {
+  transport: { ok, attempts, latencyMs, runtime, error?, errorCode?, identity? },
+  parse:     { ok, attempts, error? },
+  evidence:  { ok, acceptedFindings, rejectedReferences, rejectedCompletionClaims, error? }
+}
+```
+
+A 200 response is therefore not a parsed reply, and a parsed reply is not a
+verified finding. The stages are persisted on the step and survive a checkpoint.
+
+---
+
+## 3. Local runtime integration
+
+Rust command surface (`src-tauri/src/commands/jarvis_local.rs`):
+
+| Command | Purpose |
+|---|---|
+| `jarvis_local_worker_status` | Read-only identity preflight. Returns the endpoint, reachability, reported model(s), reported build, expected model and expected build. |
+| `jarvis_local_worker_chat` | One bounded chat completion. Re-verifies identity, then posts to `/v1/chat/completions`. Returns content, model, finish reason, usage and the verified identity. |
+
+Properties enforced in Rust, not in the renderer:
+
+- **Configured loopback endpoint only.** `http://127.0.0.1[:port]`,
+  `http://localhost[:port]` and `http://[::1][:port]` are accepted. Any other
+  host is refused before content is sent.
+- **Expected model identity.** `/props.model_path` must name the production
+  GGUF file, or `/v1/models` must report the production alias/stem. A different
+  model is refused **before** `/v1/chat/completions` is called.
+- **Production build.** A reported build that does not contain `10453` is
+  refused. A server that reports no build string is allowed only with
+  `buildVerified: null`, which is recorded honestly; the identity check is still
+  mandatory.
+- **No cloud, no Ollama, no fallback.** The command does not call
+  `ai_text_chat_blocking`, `BackendRouter`, any cloud adapter or any other
+  runtime.
+- **No lifecycle side effects.** The command never starts, stops, replaces or
+  kills the production server. It uses the existing configured endpoint only.
+- **Bounded request.** Completion tokens are clamped to 1–4,096; wall clock is
+  clamped to 1–180 s. The server itself is not reconfigured.
+
+### Why not reuse `ai_text_chat_blocking`
+
+That command silently falls back to Ollama when the primary backend fails. In
+offline mode that fallback would violate the guarantee that the selected runtime
+is the one that answered, and model identity would not be verified. A dedicated
+command keeps the offline contract enforceable in one place.
+
+---
+
+## 4. Offline selection
+
+Offline is **explicit**, never inferred from:
+
+- a configured cloud provider;
+- a stored API key;
+- a failed cloud call;
+- a global AI setting;
+- a saved model preference.
+
+The user's own message must contain an offline marker (`offline`,
+`local only`, `no cloud`, `without the cloud/network/internet`,
+`án nettengingar`, `án nets`, `ekki nota ský/cloud/net`,
+`staðbundin greining/vinnsla/keyrsla`).
+
+Two entry points respect the same rule:
+
+- **Chat trigger:** `agentController` sets `workerRuntime: 'local'` only when the
+  user's message qualifies.
+- **Tool trigger:** `start_jarvis_workflow` accepts `workerRuntime` but
+  `resolveRequestedWorkerRuntime` refuses a model-requested local run when the
+  user did not ask for it. If the user *did* ask for offline and the model says
+  cloud, the user's words win.
+
+The global AI Settings and the default routing are unchanged. There is no
+"offline" switch in Settings; this is a per-run selection.
+
+---
+
+## 5. Budgets, concurrency and cancellation
+
+| Control | Local behaviour |
+|---|---|
+| Attempts per worker | **1** (a slow CPU prefill is not repeated with the same request) |
+| Worker calls per run | `JARVIS_LIMITS.localMaxWorkerCalls` = **3**, persisted in the plan |
+| Total tokens per run | `JARVIS_LIMITS.localMaxTotalTokens` = **16,000**, checked before each prefill against persisted usage |
+| Per-request timeout | step timeout, default **180 s**, clamped in Rust to 1–180 s |
+| Source count | `localMaxSources` = **5** |
+| Source excerpt | `localMaxSourceChars` = **2,000** per source |
+| Concurrency | **sequential**; the production llama.cpp server has one slot |
+| Cancellation | the existing `AbortController`/`CancellationToken` is checked immediately before each request; the worker stops and records `cancelled`. The Rust request is bounded by its own timeout. |
+| Budget exhaustion | a failed step with the ceiling named; no further request is made |
+
+No latency improvement is claimed. The local 4B on CPU is slow; this foundation
+is designed to be **safe and bounded**, not fast.
+
+### Deterministic summary, not a second model pass
+
+`executeLocalSynthesis` does **not** call a model. It renders the findings the
+application already validated, with their source labels and quotes, and states
+plainly that no action was executed. This avoids a second slow prefill and gives
+the model no second chance to assert a change.
+
+---
+
+## 6. Evidence and claim checks
+
+`validateWorkerFindings` now enforces:
+
+- **nonexistent reference** → rejected;
+- **cross-project reference** → rejected when the run has a project and the
+  source belongs to another;
+- **quote absent from the supplied source text** → rejected;
+- **completion claim** → rejected. The shared `detectChangeClaims` taxonomy is
+  used first, then a copula-state sentence without a first-person agent is
+  exempted, so "the RFI is closed according to the register" remains a valid
+  extraction while "Task created", "I closed it" and "successfully updated"
+  are refused.
+- **no verifiable finding** → the worker fails; it never produces a finding with
+  no evidence.
+
+Counts for each refusal are recorded in `stages.evidence`.
+
+---
+
+## 7. Tests
+
+New file: `src/renderer/tests/jarvisLocalTransport.test.ts` (17 cases) drives
+the real engine, planner, worker and validator with fake transports at the HTTP
+boundary. It covers:
+
+1. cloud transport backward compatibility (local transport untouched);
+2. explicit local selection (cloud never consulted, zero actions);
+3. no cloud fallback when local fails;
+4. local runtime unavailable before a run is created;
+5. wrong model identity;
+6. timeout;
+7. cancellation;
+8. malformed structured output (transport ok / parse failed);
+9. nonexistent evidence reference;
+10. unsupported completion claim;
+11. cross-project evidence;
+12. checkpoint/restart honesty (`workerRuntime`, `stages`, pending retry);
+13. tampered offline plan with an action step;
+14. Phase A/B safety defaults (proactive OFF, Playbook quarantine);
+15. deterministic summary;
+16. copula state description is not a completion claim;
+17. explicit offline selection from the user's own words.
+
+Rust unit tests in `commands::jarvis_local` (10 cases) cover loopback validation,
+model identity, build identity, a real in-process fake llama-server (health,
+props, models, chat), wrong model, isolated build, unavailable runtime, HTTP
+error, timeout and an oversized request refused before content is sent.
+
+Existing suites re-run and passing: `jarvisPhaseB` (25), `jarvisWorkerReliability`
+(16), `autonomySafety`, `atlasAutoPause`, `playbookQuarantine`,
+`playbookApproval`, `playbookResume`, `sandboxEnforcement`, `toolInvariant`,
+`atlasRuntime`, `sourceEncoding`, `noSelfRecursiveHelpers`, `i18nDiscipline`.
+
+---
+
+## 8. What is NOT implemented
+
+- **Autonomous offline execution.** The proactive loop and Playbooks are
+  unchanged; no watcher starts an offline run. A proactive proposal can only be a
+  paused run, as before.
+- **Local writes.** A local run never plans or executes an action.
+- **Local model synthesis.** The summary is app-composed, not model-composed.
+- **Local tool calling.** No tool schema is sent to the local worker and it has
+  no executor.
+- **A live llama-server acceptance run in this environment.** The production
+  server was not running and the installed application was not launched for this
+  development pass, so the live `/props` identity and build of the production
+  server were not observed here. The Rust transport is tested against an
+  in-process fake server that implements the same contract; the real identity
+  check is `NOT VERIFIED LIVE`.
+- **Cancellation of the underlying HTTP request from the renderer.** The JS
+  worker aborts and stops using the result; the Rust request has its own bounded
+  timeout. A future transport can add a request-id cancel command.
+- **A migration or schema change.** `app_state` is used as before; no new table,
+  no migration, no startup change.
+- **Documentation of live model quality.** The 4B's measured quality remains the
+  benchmark record in `OFFLINE_JARVIS_MODEL_BENCHMARK.md`; this transport does
+  not change the model.
+
+---
+
+## 9. Changed files
+
+**New**
+
+- `src-tauri/src/commands/jarvis_local.rs`
+- `src/renderer/lib/jarvis/transport.ts`
+- `src/renderer/tests/jarvisLocalTransport.test.ts`
+- `docs/ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md`
+
+**Modified**
+
+- `src-tauri/src/commands/mod.rs`
+- `src-tauri/src/main.rs`
+- `src/renderer/lib/jarvis/types.ts`
+- `src/renderer/lib/jarvis/plan.ts`
+- `src/renderer/lib/jarvis/worker.ts`
+- `src/renderer/lib/jarvis/engine.ts`
+- `src/renderer/lib/jarvis/synthesis.ts`
+- `src/renderer/lib/jarvis/store.ts`
+- `src/renderer/lib/jarvis/startBridge.ts`
+- `src/renderer/lib/jarvis/index.ts`
+- `src/renderer/lib/agentController.ts`
+- `src/renderer/lib/toolSchemas.ts`
+- `src/renderer/components/ai/JarvisWorkflowPanel.tsx`
+- `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `README.md`
+- `docs/APP_STATUS.md`, `docs/BUILD_STATUS.md`, `docs/ATLAS_JARVIS_PHASE_B.md`
+- `OFFLINE_JARVIS_MODEL_BENCHMARK.md`
+
+---
+
+## 10. Release boundary
+
+This is an **implementation and development-testing** change.
+
+- No installer build.
+- No installation or production first launch.
+- No Git push.
+- No model download, provider change or production model change.
+- No DPAPI, encryption-salt or credential operation.
+- The installed v3.79.36 release and every rollback archive are preserved.
+
+The next step is an **independent security review**, not production
+certification.

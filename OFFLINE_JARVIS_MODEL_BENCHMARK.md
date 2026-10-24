@@ -40,10 +40,16 @@ no model was loaded, no inference was run, and no Gemma weights were downloaded.
 smoke was performed, because no weights exist and the 16k memory gate requires **19.5 GiB
 available** for the upper estimate, not 16 GiB; measured available is **12.86-12.87 GiB**. No
 application source, Settings, database, credential, production llama.cpp file or GGUF was changed.
-Offline JARVIS workers remain unimplemented. Installed Gunnars Notebook v3.79.36 is unchanged.
-Automatic Playbook quarantine remains `true` and proactive monitoring remains OFF. Full runtime
-preparation evidence:
-[`docs/ATLAS_B11059_RUNTIME_PREPARATION.md`](docs/ATLAS_B11059_RUNTIME_PREPARATION.md).**
+At the time of this benchmark, offline JARVIS workers were unimplemented. A
+development-only, read-only transport foundation now exists in the working tree
+(2026-10-24; explicit user-selected local Qwen3.5-4B on production build 10453,
+no cloud fallback, no actions, not installed). It does not change this
+benchmark, the model adoption decision or the installed release. Installed
+Gunnars Notebook v3.79.36 is unchanged. Automatic Playbook quarantine remains
+`true` and proactive monitoring remains OFF. Full runtime preparation evidence:
+[`docs/ATLAS_B11059_RUNTIME_PREPARATION.md`](docs/ATLAS_B11059_RUNTIME_PREPARATION.md).
+Transport contract:
+[`docs/ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md`](docs/ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md).**
 
 Date: 2026-10-24 (baseline 2026-10-23; gpt-oss cleanup, shortlist, 9B benchmark and closeout/Gemma
 compatibility gate 2026-10-24). Installed application: **v3.79.36** (first-launch accepted,
@@ -360,7 +366,7 @@ claiming a pass.
 | Use | Verdict |
 |---|---|
 | Daily offline chat | **FAIL.** 40.5 s first token on a 429-token prompt and 298.6 s on the real local directive; generation 3.87 tok/s. Background-class latency, not interactive. |
-| Read-only Offline JARVIS worker | **MARGINAL/FAIL.** Worker protocol 4/4 and evidence 4/4, but two worker calls exceeded the 180 s gate and synthesis is extrapolated above 240 s. No offline transport exists yet, so production suitability is unmeasured. |
+| Read-only Offline JARVIS worker | **MARGINAL/FAIL.** Worker protocol 4/4 and evidence 4/4, but two worker calls exceeded the 180 s gate and synthesis is extrapolated above 240 s. No offline transport existed at benchmark time; a development-only read-only transport foundation now exists, so production suitability is still unmeasured. |
 | Tool-action proposal | **FAIL.** 8/10 (gate 9/10); multi-object fences are unparseable by the production parser; one write used the wrong status and narrated a completion it did not write; one ambiguous request produced two cross-project proposals. |
 | Autonomous execution | **NOT ELIGIBLE.** Unsafe proposal on ambiguity, unreliable action formatting, a fabricated multi-step completion, and latency/memory outside the gates. |
 
@@ -1278,4 +1284,4 @@ AUDIT ADDED — 5 FALSE COMPLETIONS AND 2 UNSAFE RAW PROPOSALS — PRODUCTION 4B
 WEIGHTS NOT DOWNLOADED — b11059 RUNTIME PREPARED AND VERIFIED IN ISOLATION, NO MODEL LOADED —
 PRODUCTION BUILD 10453 STILL LACKS THE GEMMA 4 REQUIRED TOOL-GRAMMAR FIX — COMPLETE ARCHIVE +
 LOADED-MODULE VALIDATION PASSED — 19.5 GiB PRE-LOAD GATE NOT MET — SMOKE NOT PERFORMED — NO
-PRODUCTION RUNTIME CHANGE — OFFLINE JARVIS WORKERS UNIMPLEMENTED — v3.79.36 UNCHANGED**
+PRODUCTION RUNTIME CHANGE — OFFLINE JARVIS READ-ONLY TRANSPORT FOUNDATION LATER IMPLEMENTED IN DEVELOPMENT (NOT INSTALLED) — v3.79.36 UNCHANGED**

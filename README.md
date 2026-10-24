@@ -2,19 +2,18 @@
 
 AI-Powered Project Management System with NotebookLM capabilities.
 
-> **Installed release: v3.79.35 — JARVIS worker structured-output reliability (2026-10-23) —
-> FIRST LAUNCH PASS.** The structured-output correction over v3.79.34's supervised multi-worker
-> workflow engine: task-aware worker reasoning (pure extraction thinking-off where supported;
-> analysis and parent synthesis unchanged), a 2,400-token visible JSON budget with the reasoning
-> reserve on top, truncation classification, one bounded escalation retry, and per-step
-> reasoning/truncation recording. Installed executable 27,443,905 bytes, SHA-256
-> `1C732B777CF8B615C860344D856A33E9B939155F4156553B6918801CB99A6F50`; FileVersion/ProductVersion
-> 3.79.35; schema v42; installed and launched once through the existing Start Menu shortcut at
-> 10:36 local. The previous installed release, v3.79.34, is superseded.
+> **Installed release: v3.79.36 — Phase C M0 Playbook automatic-execution safety hotfix
+> (2026-10-23) — FIRST LAUNCH PASS.** ONE fail-closed automatic-execution gate, bound one-shot
+> Playbook approvals with verified continuation, cancellation propagation, refused stale cards,
+> static built-in imports and `AUTOMATIC_PLAYBOOK_EXECUTION_QUARANTINED = true`. Installed
+> executable 27,451,415 bytes, SHA-256
+> `49A48593541869C181A6358ECB1A4CD845859ABF5D0E08F9C4D96BFE1541410F`; NSIS installer 9,386,190
+> bytes, SHA-256 `4E17569D…`; FileVersion/ProductVersion 3.79.36; schema v42; built-ins `7 of 7`;
+> proactive monitoring OFF. The previous installed release, v3.79.35, is superseded.
 > Newest Git tags are `v3.79.22`, `v3.79.21` and `v3.79.20`;
-> v3.79.23–v3.79.35 are untagged builds, and v3.79.20 remains the last full RC
+> v3.79.23–v3.79.36 are untagged builds, and v3.79.20 remains the last full RC
 > certification milestone. See
-> [`docs/GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md`](docs/GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md),
+> [`docs/GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](docs/GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md),
 > [`docs/APP_STATUS.md`](docs/APP_STATUS.md) and
 > [`docs/BUILD_STATUS.md`](docs/BUILD_STATUS.md) for evidence and hashes.
 >
@@ -23,6 +22,13 @@ AI-Powered Project Management System with NotebookLM capabilities.
 > reused: three read-only cloud workers, DeepSeek Direct, 15/15 ground truth, no production
 > writes. Live provider performance was not re-benchmarked at first launch. Contract and
 > limitations: [`docs/ATLAS_JARVIS_PHASE_B.md`](docs/ATLAS_JARVIS_PHASE_B.md).
+>
+> **Offline JARVIS transport foundation — development working tree, 2026-10-24.** A read-only
+> local worker can now run bounded analysis on the production llama.cpp build 10453 and
+> Qwen3.5-4B, selected explicitly by the user, with loopback/model identity verification, no
+> cloud fallback, no actions and no writes. **Not installed, not pushed, not production-certified;
+> installed release remains v3.79.36.** No live production-server acceptance was run in this pass.
+> Contract: [`docs/ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md`](docs/ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md).
 
 ## Prerequisites
 
@@ -112,9 +118,9 @@ npm run build:tauri
 
 ## Where to start (Atlas)
 
-Atlas is the assistant. The installed release is **v3.79.35** — **JARVIS worker structured-output
-reliability**, the correction over the v3.79.34 supervised multi-worker execution plane (first
-launch PASS, 2026-10-23). Read in this order:
+Atlas is the assistant. The installed release is **v3.79.36** — the **Phase C M0 Playbook
+automatic-execution safety hotfix** over the v3.79.35 structured-output correction and the v3.79.34
+supervised multi-worker execution plane (first launch PASS, 2026-10-23). Read in this order:
 
 1. [`docs/ATLAS_RUNTIME_CURRENT_STATE.md`](docs/ATLAS_RUNTIME_CURRENT_STATE.md) — how Atlas works
    right now: architecture, memory, context, project isolation, delete integrity, project write
@@ -122,7 +128,8 @@ launch PASS, 2026-10-23). Read in this order:
    local/cloud.
 2. [`docs/ATLAS_JARVIS_PHASE_B.md`](docs/ATLAS_JARVIS_PHASE_B.md) — the Phase B contract:
    planner, worker permissions, durability/recovery, cancellation, budgets, approvals, tests,
-   limitations.
+   limitations. The development-only offline transport is
+   [`docs/ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md`](docs/ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md).
 3. [`docs/ATLAS_JARVIS_FOUNDATION.md`](docs/ATLAS_JARVIS_FOUNDATION.md) — Phase A (v3.79.33):
    fail-closed permissions, cancellation, Workflow Rules, verified auto-pause.
 4. [`docs/ATLAS_3_79_20_RC_CERTIFICATION.md`](docs/ATLAS_3_79_20_RC_CERTIFICATION.md) — the
@@ -137,10 +144,11 @@ launch PASS, 2026-10-23). Read in this order:
 
 v3.79.33 carries the documented boundaries recorded in the current-state doc §24 (Telegram
 chat-turn claim boundary, local 4B tool selection, and the Phase A/B split). v3.79.34 added
-JARVIS Phase B; v3.79.35 corrects its worker structured-output reliability and is **installed and
-first-launch accepted** (2026-10-23, 10:36 local). Its installer and standalone binary are archived
-in `release-archive/v3.79.35/`; the first-launch record is
-[`docs/GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md`](docs/GUNNARS_NOTEBOOK_V3_79_35_FIRST_LAUNCH.md).
+JARVIS Phase B; v3.79.35 corrects its worker structured-output reliability; and v3.79.36 is the
+installed Phase C M0 Playbook safety hotfix, **installed and first-launch accepted** (2026-10-23).
+Its installer and standalone binary are archived in `release-archive/v3.79.36/`; the first-launch
+record is
+[`docs/GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](docs/GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md).
 No workflow was started at first launch and no synthetic Work Product was created in production;
 the candidate's native/live acceptance is reused, and live provider performance was not
 re-benchmarked. Independent review still requires separate authorization. Phase C remains

@@ -859,10 +859,12 @@ closeout:
 A parser-independent audit records 14 raw write proposals, 7 executable calls, 0 applied writes,
 11 completion-claim responses and **5 false-completion responses**. A separately versioned strict
 scorer reports 28/35 (80.0%) versus the frozen v1 29/35; the historical score files and corpus are
-unchanged. Offline JARVIS workers remain unimplemented; installed v3.79.36 is unchanged.
+unchanged. At the time of this audit, offline JARVIS workers were unimplemented; a
+development-only read-only transport foundation now exists in the working tree
+(not installed), and v3.79.36 is unchanged.
 
 ATLAS JARVIS PHASE C — ARCHITECTURE AUDIT COMPLETE — M0 DONE — OFFLINE MODEL EVIDENCE RECORDED —
 9B CLOSED OUT AND REJECTED — HISTORICAL V1 SCORES PRESERVED — STRICT V2 AUDIT ADDED — GEMMA 4 12B
 WEIGHTS NOT AUTHORIZED — b11059 RUNTIME PREPARED AND VERIFIED IN ISOLATION, NO MODEL LOADED —
 PRODUCTION BUILD 10453 STILL LACKS THE GEMMA 4 TOOL-GRAMMAR FIX — 19.5 GiB PRE-LOAD GATE NOT MET —
-SMOKE NOT PERFORMED — OFFLINE JARVIS WORKERS UNIMPLEMENTED
+SMOKE NOT PERFORMED — OFFLINE JARVIS READ-ONLY TRANSPORT FOUNDATION LATER IMPLEMENTED IN DEVELOPMENT (NOT INSTALLED)

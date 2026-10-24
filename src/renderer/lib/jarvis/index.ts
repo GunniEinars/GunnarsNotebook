@@ -6,19 +6,35 @@
 import type { ExecutionContext, ToolResult } from '../toolExecutor';
 import { jarvisEngine } from './engine';
 import { setJarvisStartHandler, type JarvisToolStartArgs } from './startBridge';
-import type { JarvisStartResult, StartJarvisWorkflowInput } from './types';
+import { resolveRequestedWorkerRuntime } from './plan';
+import type { JarvisStartResult, JarvisWorkerRuntime, StartJarvisWorkflowInput } from './types';
 
 export { JarvisEngine, jarvisEngine } from './engine';
 export type { JarvisEngineDeps } from './engine';
 export * from './types';
 export {
   isJarvisWorkflowRequest,
+  isExplicitOfflineRequest,
+  resolveRequestedWorkerRuntime,
   describeJarvisRequest,
   buildJarvisPlan,
   validateJarvisPlan,
   planProgress,
 } from './plan';
 export { runAnalysisWorker, parseWorkerReply, validateWorkerFindings, buildWorkerPrompt } from './worker';
+export {
+  createCloudWorkerTransport,
+  createLocalWorkerTransport,
+  resolveWorkerTransport,
+  JarvisTransportError,
+} from './transport';
+export type {
+  JarvisWorkerTransport,
+  JarvisTransportPreflight,
+  JarvisTransportRequest,
+  JarvisTransportResponse,
+  JarvisLocalIdentity,
+} from './transport';
 export { parseSynthesisReply, buildSynthesisPrompt, sanitizeSynthesisArgs, verifyAnswerReferences } from './synthesis';
 export { recoverJarvisRunsOnBoot, serializeJarvisRuns, parseJarvisRuns } from './store';
 
@@ -35,10 +51,23 @@ function registerToolBridge(): void {
         };
       }
       const sources = readToolSources(args.sources);
+      const selection = resolveRequestedWorkerRuntime(
+        String(context?.rawUserMessage ?? ''),
+        args.workerRuntime,
+        args.offline
+      );
+      if (selection.error) {
+        return {
+          content: selection.error,
+          metadata: { notApplied: true },
+        };
+      }
+      const workerRuntime: JarvisWorkerRuntime | undefined = selection.runtime;
       const result = await jarvisEngine.start({
         goal,
         conversationId: String(context?.sessionId || 'default-main-chat'),
         projectId: String(args.projectId ?? context?.projectId ?? '') || undefined,
+        ...(workerRuntime ? { workerRuntime } : {}),
         sources,
         surfaceArtifactId: String(args.artifactId ?? '') || undefined,
         surfaceArtifactTitle: String(args.artifactTitle ?? '') || undefined,

@@ -34,6 +34,59 @@ export type JarvisStepStatus =
 
 export type JarvisStepKind = 'analysis' | 'synthesis' | 'action';
 
+/**
+ * Where a read-only worker runs. `cloud` is the default and is unchanged from
+ * Phase B. `local` is an EXPLICIT offline selection: it never falls back to
+ * cloud, never sends content to an external provider, and never plans an
+ * action. See `transport.ts`.
+ */
+export type JarvisWorkerRuntime = 'cloud' | 'local';
+
+/**
+ * The three independent success gates of a worker call. They are recorded
+ * separately because a transport 200 is not a parsed reply, and a parsed reply
+ * is not a verified finding.
+ */
+export interface JarvisWorkerStages {
+  transport: {
+    ok: boolean;
+    attempts: number;
+    latencyMs: number;
+    error?: string;
+    errorCode?: string;
+    runtime: JarvisWorkerRuntime;
+    /**
+     * Local only: the runtime identity the transport actually verified. It is
+     * bounded here (not the raw model list) so a persisted run records WHAT was
+     * checked without becoming a copy of the runtime's catalogue.
+     */
+    identity?: {
+      endpoint: string;
+      modelIdentityVerified: boolean;
+      buildVerified: boolean | null;
+      buildInfo: string | null;
+    };
+  };
+  parse: {
+    ok: boolean;
+    attempts: number;
+    error?: string;
+  };
+  evidence: {
+    ok: boolean;
+    acceptedFindings: number;
+    rejectedReferences: number;
+    rejectedCompletionClaims: number;
+    error?: string;
+  };
+}
+
+/** The bounded local-run budget. Local inference is free but slow. */
+export interface JarvisLocalBudget {
+  maxWorkerCalls: number;
+  maxTotalTokens: number;
+}
+
 export type JarvisActionTool =
   | 'create_artifact'
   | 'edit_artifact'
@@ -131,6 +184,12 @@ export interface JarvisPlanBudget {
   maxCostUsd: number;
   maxSteps: number;
   perWorkerTimeoutMs: number;
+  /**
+   * Local-only total-run ceilings. Cloud plans omit them. Both are enforced
+   * against persisted `run.usage`, so a restart cannot reset the budget.
+   */
+  maxLocalWorkerCalls?: number;
+  maxLocalTotalTokens?: number;
 }
 
 export interface JarvisPlan {
@@ -139,6 +198,8 @@ export interface JarvisPlan {
   summary: string;
   projectId?: string;
   projectName?: string;
+  /** Omitted on a Phase B plan = cloud (the default). */
+  workerRuntime?: JarvisWorkerRuntime;
   steps: JarvisPlanStep[];
   budget: JarvisPlanBudget;
   evidenceRequirements: string[];
@@ -220,6 +281,10 @@ export interface JarvisStep {
   usage?: JarvisUsage;
   provider?: string;
   model?: string;
+  /** Where this step actually ran. Omitted on pre-3.80 stored steps = cloud. */
+  runtime?: JarvisWorkerRuntime;
+  /** Transport / parse / evidence outcomes, recorded independently. */
+  stages?: JarvisWorkerStages;
   /**
    * The reasoning mode the provider ACTUALLY carried on the last worker attempt
    * (`none`, `low`, …), or `null` when the route exposes no such control.
@@ -253,6 +318,8 @@ export interface JarvisRun {
   /** True when a restart found this run mid-flight. */
   restartRecovered?: boolean;
   plan: JarvisPlan;
+  /** Omitted on a Phase B run = cloud (the default). */
+  workerRuntime?: JarvisWorkerRuntime;
   /** Bounded source set the parent collected for this run (durable, for resume). */
   sources: JarvisSource[];
   steps: Record<string, JarvisStep>;
@@ -269,6 +336,7 @@ export interface JarvisRunSummary {
   status: JarvisRunStatus;
   projectId?: string;
   projectName?: string;
+  workerRuntime?: JarvisWorkerRuntime;
   createdAt: number;
   updatedAt: number;
   progress: { completed: number; total: number; percent: number };
@@ -283,6 +351,12 @@ export interface StartJarvisWorkflowInput {
   conversationId: string;
   projectId?: string;
   projectName?: string;
+  /**
+   * `local` is an explicit offline selection. It is never inferred from a
+   * configured provider or a stored key; the caller must have established that
+   * the user asked for offline/local processing.
+   */
+  workerRuntime?: JarvisWorkerRuntime;
   sources?: Array<{ id: string; label?: string; name?: string; type?: string }>;
   surfaceArtifactId?: string;
   surfaceArtifactTitle?: string;
@@ -321,4 +395,18 @@ export const JARVIS_LIMITS = {
   workerTimeoutMs: 90_000,
   synthesisTimeoutMs: 120_000,
   maxRunsKept: 20,
+  /**
+   * Local read-only foundation ceilings. The 4B on CPU is slow and the
+   * production llama.cpp server has ONE slot, so a local run is capped at three
+   * sequential worker calls whose combined context + output stays under 16,000
+   * tokens. The engine enforces both against persisted usage, so a restart
+   * cannot reset them.
+   */
+  localMaxWorkerCalls: 3,
+  localMaxTotalTokens: 16_000,
+  /** One document/source excerpt is clipped to this before it reaches the 4B. */
+  localMaxSourceChars: 2000,
+  /** Never hand the local worker the whole source set. */
+  localMaxSources: 5,
+  localWorkerTimeoutMs: 180_000,
 } as const;

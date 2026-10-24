@@ -118,6 +118,59 @@ export function isJarvisWorkflowRequest(message: string): boolean {
   return describeJarvisRequest(message).explicit;
 }
 
+/**
+ * Did the USER explicitly ask for offline/local-only processing?
+ *
+ * This is deliberately narrow. It is not inferred from a configured provider,
+ * a stored API key, a failed cloud call or a setting. The marker must be in the
+ * user's own message, because the offline guarantee is about where their
+ * project content is allowed to go. ASCII `\b` is avoided for the Icelandic
+ * forms: it does not treat `á`/`í`/`ó` as word characters.
+ */
+const OFFLINE_MARKERS: RegExp[] = [
+  /\boffline\b/i,
+  /\blocal[- ]only\b/i,
+  /\bno\s+cloud\b/i,
+  /\bwithout\s+(?:the\s+)?(?:cloud|network|internet)\b/i,
+  /án\s+nettengingar/i,
+  /án\s+nets/i,
+  /ekki\s+nota\s+(?:ský|cloud|net)/i,
+  /staðbundin\s+(?:greining|vinnsla|keyrsla)/i,
+  /staðbundið\s+og\s+án/i,
+];
+
+export function isExplicitOfflineRequest(message: string): boolean {
+  const text = String(message ?? '');
+  return OFFLINE_MARKERS.some((re) => re.test(text));
+}
+
+/**
+ * The ONE selection rule for a tool-originated start request.
+ *
+ * The user's own words decide offline. A model that asks for `local` when the
+ * user did not is refused rather than silently honoured; a model that asks for
+ * `cloud` when the user DID ask for offline is overridden, because the offline
+ * guarantee is about where the user's content is allowed to go.
+ */
+export function resolveRequestedWorkerRuntime(
+  userMessage: string,
+  requested: unknown,
+  offline?: unknown
+): { runtime?: 'cloud' | 'local'; error?: string } {
+  const userAskedOffline = isExplicitOfflineRequest(userMessage);
+  const modelRequestedLocal = requested === 'local' || offline === true;
+  if (modelRequestedLocal && !userAskedOffline) {
+    return {
+      error:
+        'Offline/local-only processing was not requested by the user, so it was not selected. ' +
+        'Nothing was started and nothing was changed.',
+    };
+  }
+  if (userAskedOffline) return { runtime: 'local' };
+  if (requested === 'cloud') return { runtime: 'cloud' };
+  return {};
+}
+
 /** The plan mode from the request shape. Kept exported so the UI can explain it. */
 export function jarvisModeFor(shape: JarvisRequestShape, analysisCount: number): JarvisPlan['mode'] {
   if (analysisCount <= 1 && !shape.wantsParallel) return 'sequential';
@@ -247,6 +300,7 @@ export function buildJarvisPlan(params: BuildJarvisPlanInput): JarvisPlan {
   const shape = describeJarvisRequest(goal);
   const projectId = input.projectId;
   const projectName = input.projectName;
+  const local = input.workerRuntime === 'local';
   const sourceList = (params.sources ?? []).slice(0, JARVIS_LIMITS.maxWorkers);
 
   const analysis: JarvisPlanStep[] = [];
@@ -255,8 +309,10 @@ export function buildJarvisPlan(params: BuildJarvisPlanInput): JarvisPlan {
       kind: 'analysis',
       dependsOn: [],
       permittedTools: [],
-      maxAttempts: 2,
-      timeoutMs: JARVIS_LIMITS.workerTimeoutMs,
+      // One local attempt: a CPU prefill that failed must not be repeated with
+      // the same request. Cloud keeps its bounded two-attempt reliability path.
+      maxAttempts: local ? 1 : 2,
+      timeoutMs: local ? JARVIS_LIMITS.localWorkerTimeoutMs : JARVIS_LIMITS.workerTimeoutMs,
       maxTokens: JARVIS_LIMITS.maxWorkerTokens,
       evidenceRequirement:
         'Every finding must name a source id the parent supplied and quote text that is actually present in that source.',
@@ -311,16 +367,19 @@ export function buildJarvisPlan(params: BuildJarvisPlanInput): JarvisPlan {
   const synthesis: JarvisPlanStep = {
     id: synthesisId,
     kind: 'synthesis',
-    title: 'Combine verified findings',
-    instruction:
-      'Combine the completed workers. Verify each cited source id and quote against the supplied evidence, name contradictions, ' +
-      'state uncertainty, and produce an actionable answer for the user. Never claim a change that has not been executed.',
+    title: local ? 'Compose verified findings' : 'Combine verified findings',
+    instruction: local
+      ? 'The application composes a deterministic summary from the validated findings. No model call, no action and no write is made in offline mode.'
+      : 'Combine the completed workers. Verify each cited source id and quote against the supplied evidence, name contradictions, ' +
+        'state uncertainty, and produce an actionable answer for the user. Never claim a change that has not been executed.',
     dependsOn: analysis.map((s) => s.id),
     permittedTools: [],
-    maxAttempts: 2,
-    timeoutMs: JARVIS_LIMITS.synthesisTimeoutMs,
-    maxTokens: JARVIS_LIMITS.maxSynthesisTokens,
-    evidenceRequirement: 'The synthesis may cite only source ids and quotes that at least one validated worker finding established.',
+    maxAttempts: local ? 1 : 2,
+    timeoutMs: local ? 30_000 : JARVIS_LIMITS.synthesisTimeoutMs,
+    maxTokens: local ? 0 : JARVIS_LIMITS.maxSynthesisTokens,
+    evidenceRequirement: local
+      ? 'The application may render only evidence that at least one validated local worker finding established.'
+      : 'The synthesis may cite only source ids and quotes that at least one validated worker finding established.',
   };
 
   const actions: JarvisPlanStep[] = [];
@@ -392,28 +451,53 @@ export function buildJarvisPlan(params: BuildJarvisPlanInput): JarvisPlan {
     );
   }
 
+  // Offline mode is READ-ONLY by construction. Even if the request's words
+  // looked like a document task, a local run plans no action at all: the local
+  // model's output is untrusted data and can never lead to a write in the
+  // foundation release. Actions remain a cloud/JARVIS Phase B capability.
+  if (local) actions.length = 0;
+
   const steps = [...analysis, synthesis, ...actions].slice(0, JARVIS_LIMITS.maxSteps);
   const mode = jarvisModeFor(shape, analysis.length);
   const plan: JarvisPlan = {
     title: title.slice(0, 120),
     mode,
-    summary:
-      `${analysis.length} read-only worker(s), one synthesis, ${actions.length} authorised action(s). ` +
-      'Workers cannot write; the parent executes writes through the existing executor.',
+    summary: local
+      ? `${analysis.length} read-only local worker(s) on the production Qwen3.5-4B, one deterministic evidence summary, ` +
+        'no cloud request and no action. This is an offline analysis run.'
+      : `${analysis.length} read-only worker(s), one synthesis, ${actions.length} authorised action(s). ` +
+        'Workers cannot write; the parent executes writes through the existing executor.',
     projectId,
     projectName,
+    ...(local ? { workerRuntime: 'local' as const } : {}),
     steps,
     budget: {
-      maxModelCalls: Math.min(JARVIS_LIMITS.maxModelCalls, analysis.length + 1),
-      maxCostUsd: JARVIS_LIMITS.maxCostUsd,
+      maxModelCalls: local
+        ? Math.min(JARVIS_LIMITS.localMaxWorkerCalls, analysis.length)
+        : Math.min(JARVIS_LIMITS.maxModelCalls, analysis.length + 1),
+      maxCostUsd: local ? 0 : JARVIS_LIMITS.maxCostUsd,
       maxSteps: JARVIS_LIMITS.maxSteps,
-      perWorkerTimeoutMs: JARVIS_LIMITS.workerTimeoutMs,
+      perWorkerTimeoutMs: local ? JARVIS_LIMITS.localWorkerTimeoutMs : JARVIS_LIMITS.workerTimeoutMs,
+      ...(local
+        ? {
+            maxLocalWorkerCalls: Math.min(JARVIS_LIMITS.localMaxWorkerCalls, analysis.length),
+            maxLocalTotalTokens: JARVIS_LIMITS.localMaxTotalTokens,
+          }
+        : {}),
     },
-    evidenceRequirements: [
-      'Every analysis finding carries at least one source id supplied by the parent.',
-      'A quote must be present in the source text the parent supplied to the worker.',
-      'The synthesis may only cite sources a validated worker finding established.',
-    ],
+    evidenceRequirements: local
+      ? [
+          'Every local finding carries at least one source id supplied by the parent.',
+          'A quote must be present in the source text the parent supplied to the worker.',
+          'A source belonging to another project is refused.',
+          'A finding that asserts a completed change is refused: a local worker has no tools.',
+          'The application composes the summary from validated findings; no second model call is made.',
+        ]
+      : [
+          'Every analysis finding carries at least one source id supplied by the parent.',
+          'A quote must be present in the source text the parent supplied to the worker.',
+          'The synthesis may only cite sources a validated worker finding established.',
+        ],
   };
   return plan;
 }
@@ -436,10 +520,35 @@ const ALLOWED_ACTION_TOOLS: ReadonlySet<string> = new Set([
  * from disk: `app_state` is user-editable JSON, so a stored plan is untrusted
  * input exactly like a model response.
  */
-export function validateJarvisPlan(plan: JarvisPlan | undefined | null): PlanValidation {
+export function validateJarvisPlan(
+  plan: JarvisPlan | undefined | null,
+  runtime?: 'cloud' | 'local'
+): PlanValidation {
   const errors: string[] = [];
   if (!plan || typeof plan !== 'object') return { ok: false, errors: ['plan is missing'] };
+  const effectiveRuntime = runtime ?? plan.workerRuntime ?? 'cloud';
   const steps = Array.isArray(plan.steps) ? plan.steps : [];
+  if (effectiveRuntime === 'local') {
+    if (plan.workerRuntime !== 'local') errors.push('offline plan does not declare the local runtime');
+    if (steps.some((step) => step?.kind === 'action')) {
+      errors.push('offline plan may not carry an action step');
+    }
+    if (Number(plan.budget?.maxCostUsd ?? 0) !== 0) {
+      errors.push('offline plan may not carry a cloud cost budget');
+    }
+    const calls = Number(plan.budget?.maxLocalWorkerCalls ?? 0);
+    if (calls < 1 || calls > JARVIS_LIMITS.localMaxWorkerCalls) {
+      errors.push('offline plan exceeds the local worker-call budget');
+    }
+    const analysisCalls = steps.filter((step) => step?.kind === 'analysis').length;
+    if (analysisCalls > calls) {
+      errors.push('offline plan has more analysis steps than its worker-call budget');
+    }
+    const tokens = Number(plan.budget?.maxLocalTotalTokens ?? 0);
+    if (tokens < 1 || tokens > JARVIS_LIMITS.localMaxTotalTokens) {
+      errors.push('offline plan exceeds the local token budget');
+    }
+  }
   if (steps.length === 0) errors.push('plan has no steps');
   if (steps.length > JARVIS_LIMITS.maxSteps) errors.push(`plan has more than ${JARVIS_LIMITS.maxSteps} steps`);
   const ids = new Set<string>();

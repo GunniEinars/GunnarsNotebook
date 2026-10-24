@@ -5555,3 +5555,52 @@ cancellation checks (a second automatic writer beside the loop), and Playbook to
 autonomy-safety 26/26 · JARVIS Phase B all checks · Playbook approval 17/17. The threshold route
 has no native UI and is unit/source-proven only. Not installed, not launched, not pushed. Do not
 begin Phase C M1 or activate proactive monitoring without separate authorization.
+
+---
+
+## Offline JARVIS transport foundation (development working tree, 2026-10-24)
+
+**Status: implemented and tested in development. Not installed, not pushed, not
+production-certified. The installed release remains v3.79.36.** Full contract:
+[`docs/ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md`](docs/ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md).
+
+A read-only local worker can now run the same bounded analysis a cloud JARVIS
+worker runs, on the production **llama.cpp build 10453** and **Qwen3.5-4B**.
+Preserved unchanged: durable run state/checkpoints, cloud-worker behaviour,
+parent-only executor, mutation authority and write envelopes, human approval,
+evidence verification, pause/cancel/restart/failure semantics, the Phase A
+proactive master switch and the automatic Playbook quarantine.
+
+- **One transport seam** — `src/renderer/lib/jarvis/transport.ts`. `cloud` is
+  the default and is byte-for-byte the Phase B request. `local` is explicit and
+  never falls back to cloud; cloud is never consulted in offline mode.
+- **One local Rust command pair** — `jarvis_local_worker_status` and
+  `jarvis_local_worker_chat` in `commands/jarvis_local.rs`. They accept ONLY the
+  configured loopback endpoint, verify the production model/binary identity
+  before sending content, and never call a cloud adapter, Ollama or
+  `ai_text_chat_blocking` (which silently falls back to Ollama).
+- **Offline is user-explicit.** A marker in the user's own message selects it;
+  a model-requested local run without that marker is refused. No global AI
+  setting or default route changed.
+- **Local runs plan ZERO actions.** The plan validator refuses an offline action
+  step and the executor refuses at runtime as well. The local model has no
+  tools, no executor, no approval path and no write credential.
+- **Budgets.** One attempt per local worker; max 3 calls and 16,000 total tokens
+  per run (persisted); 180 s per-request ceiling; 5 sources at 2,000 chars each;
+  sequential only (the server has one slot).
+- **Three independent gates** are recorded per step: transport, parse and
+  evidence. A 200 is not a parsed reply and a parsed reply is not a verified
+  finding.
+- **Deterministic local summary.** Offline synthesis is app-composed from
+  validated findings; it is not a second model call.
+- **Evidence refusals:** nonexistent reference, cross-project source, quote not
+  present in the source, and a completion claim the worker cannot have made.
+  Copula state descriptions remain valid extractions.
+- **Not implemented:** autonomous offline execution, local writes, local model
+  synthesis, local tool calling, a Settings toggle, or a live production-server
+  acceptance run in this pass (the server was not running; the Rust contract was
+  tested against an in-process fake server). No schema migration, installer,
+  model download, credential operation or push.
+- Guard: `src/renderer/tests/jarvisLocalTransport.test.ts` (17 cases) plus
+  `commands::jarvis_local` Rust tests (10). Existing Phase A/B, autonomy-safety,
+  Playbook-quarantine and Atlas-runtime suites must stay green.

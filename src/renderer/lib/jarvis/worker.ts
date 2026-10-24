@@ -15,12 +15,21 @@
 import type { CloudService } from '../cloudProviderFactory';
 import { costForUsage } from '../aiPerformanceTracker';
 import type { ReasoningRequestSignals } from '../atlasReasoning/bands';
-import type {
-  JarvisEvidenceRef,
-  JarvisFinding,
-  JarvisSource,
-  JarvisUsage,
-  JarvisWorkerMode,
+import { detectChangeClaims } from '../atlasRuntime/claims';
+import {
+  resolveWorkerTransport,
+  type JarvisTransportResponse,
+  type JarvisWorkerTransport,
+} from './transport';
+import {
+  JARVIS_LIMITS,
+  type JarvisEvidenceRef,
+  type JarvisFinding,
+  type JarvisSource,
+  type JarvisUsage,
+  type JarvisWorkerMode,
+  type JarvisWorkerRuntime,
+  type JarvisWorkerStages,
 } from './types';
 
 export interface WorkerPromptInput {
@@ -52,6 +61,9 @@ export interface WorkerOutcome {
   usage: JarvisUsage;
   provider: string;
   model: string;
+  runtime: JarvisWorkerRuntime;
+  /** Transport success, parse success and evidence success are separate facts. */
+  stages: JarvisWorkerStages;
   attempts: number;
   /** The reasoning mode the route actually carried on the last attempt, or null. */
   reasoningMode: string | null;
@@ -300,39 +312,94 @@ export function parseWorkerReply(
   };
 }
 
+/**
+ * A worker-specific completion-claim check.
+ *
+ * `detectChangeClaims` is written for Atlas's ANSWER, where "RFI is closed" can
+ * be a fabricated completion. A worker finding is different: its job is often to
+ * report the register's STATE ("the RFI is closed according to the register"),
+ * which is a fact about a source, not a claim that this worker changed it.
+ *
+ * So the shared taxonomy is the first pass, and a copula-state sentence without
+ * a first-person agent is exempted. That keeps the dangerous shapes
+ * ("Task created", "I closed it", "successfully updated") rejected while not
+ * throwing away the most common legitimate extraction.
+ */
+const COPULA_STATE =
+  /\b(?:is|are|was|were|er|eru|var|voru)\s+(?:now\s+|nú\s+)?(?:closed|open|opened|approved|rejected|delivered|issued|published|completed|answered|accepted|mitigated|archived|cancelled|canceled|recorded|logged|scheduled|linked|lokað\w*|opnu\w*|samþykkt\w*|hafna\w*|afhent\w*|útgefið|klára\w*|svara\w*|skráð\w*)\b/iu;
+const FIRST_PERSON_AGENT = /\b(?:I|we|me|us|ég|við|mig|okkur)\b/iu;
+
+function isUnsupportedCompletionClaim(text: string): boolean {
+  if (detectChangeClaims(text).length === 0) return false;
+  if (COPULA_STATE.test(text) && !FIRST_PERSON_AGENT.test(text)) return false;
+  return true;
+}
+
 export interface ValidateWorkerOptions {
   stepId: string;
   sources: readonly JarvisSource[];
   provider?: string;
   model?: string;
+  /** When set, a source belonging to a DIFFERENT project is refused. */
+  projectId?: string;
+}
+
+export interface ValidateWorkerResult {
+  ok: boolean;
+  findings: JarvisFinding[];
+  rejectedReferences: number;
+  rejectedCompletionClaims: number;
+  error?: string;
 }
 
 /**
  * Verify every reference against the exact source set. A finding with no
  * verifiable reference is DROPPED — an unsourced claim is exactly what this
  * pipeline exists to keep out of the final answer.
+ *
+ * Three refusals are deliberate and independent:
+ *
+ *   1. a source id the parent did not supply;
+ *   2. a source that belongs to a different project (cross-project evidence);
+ *   3. a finding that ASSERTS a completed change. A read-only worker has no
+ *      tools and cannot have applied anything, so such a finding is a
+ *      fabricated completion claim and is dropped rather than forwarded.
+ *
+ * The quote check is unchanged: the quote must actually be present in the
+ * supplied source text.
  */
 export function validateWorkerFindings(
   reply: WorkerReply,
   options: ValidateWorkerOptions
-): { ok: true; findings: JarvisFinding[] } | { ok: false; error: string } {
+): ValidateWorkerResult {
   const byId = new Map(options.sources.map((source) => [source.id, source]));
   const accepted: JarvisFinding[] = [];
-  let rejectedRefs = 0;
+  let rejectedReferences = 0;
+  let rejectedCompletionClaims = 0;
 
   for (const raw of reply.findings) {
+    // A completion claim is rejected before its evidence is even considered:
+    // a true quote cannot make a write claim true in a worker with no tools.
+    if (isUnsupportedCompletionClaim(raw.claim)) {
+      rejectedCompletionClaims += 1;
+      continue;
+    }
     const evidence: JarvisEvidenceRef[] = [];
     for (const ref of raw.evidence) {
       const source = byId.get(ref.sourceId);
       if (!source) {
-        rejectedRefs += 1;
+        rejectedReferences += 1;
+        continue;
+      }
+      if (options.projectId && source.projectId && source.projectId !== options.projectId) {
+        rejectedReferences += 1;
         continue;
       }
       const sourceText = normalizeForQuote(source.text ?? '');
       if (ref.quote && sourceText) {
         const quote = normalizeForQuote(ref.quote);
         if (!quote || !sourceText.includes(quote)) {
-          rejectedRefs += 1;
+          rejectedReferences += 1;
           continue;
         }
       }
@@ -358,18 +425,29 @@ export function validateWorkerFindings(
   if (accepted.length === 0) {
     return {
       ok: false,
+      findings: [],
+      rejectedReferences,
+      rejectedCompletionClaims,
       error:
-        rejectedRefs > 0
-          ? 'no finding carried a reference to a supplied source'
-          : 'the worker produced no findings with evidence',
+        rejectedCompletionClaims > 0
+          ? 'the worker asserted a completed change it cannot have made; no finding was accepted'
+          : rejectedReferences > 0
+            ? 'no finding carried a reference to a supplied source'
+            : 'the worker produced no findings with evidence',
     };
   }
-  return { ok: true, findings: accepted };
+  return { ok: true, findings: accepted, rejectedReferences, rejectedCompletionClaims };
 }
 
 export interface RunWorkerInput extends WorkerPromptInput {
   stepId: string;
-  cloud: CloudService;
+  /** The Phase B cloud path. Ignored when an explicit transport is supplied. */
+  cloud?: CloudService;
+  /** Explicit transport selection. Never falls back to another runtime. */
+  transport?: JarvisWorkerTransport;
+  runtime?: JarvisWorkerRuntime;
+  /** The run's project, used to refuse cross-project evidence. */
+  projectId?: string;
   signal?: AbortSignal;
   maxAttempts?: number;
   provider?: string;
@@ -377,6 +455,13 @@ export interface RunWorkerInput extends WorkerPromptInput {
   maxTokens?: number;
   /** How much reasoning this step needs. Defaults to pure extraction. */
   mode?: JarvisWorkerMode;
+  /**
+   * Called before each provider request with the exact prompt. It exists so the
+   * ENGINE can enforce a durable total-run budget (projected tokens) and
+   * cancellation before a slow local prefill starts. Throwing stops the worker
+   * without inventing a finding.
+   */
+  beforeRequest?: (system: string, user: string, attempt: number) => void;
 }
 
 async function withTimeout<T>(
@@ -401,16 +486,22 @@ function emptyUsage(): JarvisUsage {
   return { requests: 0, inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 };
 }
 
-function usageFrom(response: Awaited<ReturnType<CloudService['chat']>>, provider: string, model: string): JarvisUsage {
-  const input = Number(response?.usage?.prompt_tokens) || 0;
-  const output = Number(response?.usage?.completion_tokens) || 0;
-  const reasoningRaw = response?.usage?.reasoning_tokens;
-  const reasoning =
-    reasoningRaw !== undefined && reasoningRaw !== null && Number.isFinite(Number(reasoningRaw))
-      ? Number(reasoningRaw)
-      : null;
+function emptyStages(runtime: JarvisWorkerRuntime): JarvisWorkerStages {
+  return {
+    transport: { ok: false, attempts: 0, latencyMs: 0, runtime },
+    parse: { ok: false, attempts: 0 },
+    evidence: { ok: false, acceptedFindings: 0, rejectedReferences: 0, rejectedCompletionClaims: 0 },
+  };
+}
+
+function usageFrom(response: JarvisTransportResponse, provider: string, model: string): JarvisUsage {
+  const input = response.usage.inputTokens;
+  const output = response.usage.outputTokens;
+  const reasoning = response.usage.reasoningTokens ?? null;
+  // Local inference is free. A local call must NEVER be priced against a cloud
+  // rate card, which is why cost is charged only on the cloud runtime.
   const cost =
-    input + output > 0
+    response.provider !== 'local' && response.identity === undefined && input + output > 0
       ? costForUsage(provider, model, { inputTokens: input, outputTokens: output, reported: true })
       : 0;
   return {
@@ -422,38 +513,45 @@ function usageFrom(response: Awaited<ReturnType<CloudService['chat']>>, provider
   };
 }
 
+function errorCodeOf(error: unknown): string | undefined {
+  const code = (error as { code?: unknown })?.code;
+  return typeof code === 'string' ? code : undefined;
+}
+
 /**
- * Run one analysis worker with a bounded retry. A timeout or provider failure
- * is reported; it is never converted into a finding.
+ * Run one read-only analysis worker with a bounded retry.
  *
- * ── THE RELIABILITY FIX THIS ENCODES ─────────────────────────────────────────
+ * Cloud behaviour is unchanged: no `transport` means the Phase B
+ * `CloudService.chat` call, with the same reasoning signals, the same visible
+ * token budget, the same truncation retry and the same evidence validation.
  *
- * Live DeepSeek Direct acceptance (2026-10-23): a pure-extraction worker spent
- * 1,533 of its 2,624 completion tokens on reasoning and was cut off mid-JSON;
- * only the bounded second attempt parsed. Two separate causes were addressed:
- *
- *  1. the reasoning task was WRONG for extraction — it asked for the structured
- *     work band, so the route enabled thinking on a task that only copies facts
- *     out of one source. `workerReasoningSignals('extraction')` now resolves to
- *     thinking disabled where the route supports it, and `analysis` keeps the
- *     band it had.
- *  2. the VISIBLE budget was small and truncation was indistinguishable from
- *     other parse failures. It is now 2,400 visible tokens (reasoning reserve is
- *     added on top), a cut-off reply is recognised by `finish_reason: length`
- *     OR an unclosed JSON object, and the one retry gets a larger visible
- *     allowance plus a compact-output instruction. At the ceiling the failure is
- *     named and returned — a bigger number is not assumed to fix JSON.
- *
- * Evidence validation, project isolation, the two-attempt cap and the timeout
- * are unchanged: a retry can only produce findings the parent still verifies.
+ * Local behaviour is deliberately narrower: exactly ONE attempt (a slow CPU
+ * prefill must not be repeated with the same request), no reasoning control
+ * (the production server runs with reasoning off), no cost, and the same
+ * strict JSON + evidence checks. A local failure is never retried against the
+ * cloud and never converted into a finding.
  */
 export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOutcome> {
   const mode = input.mode ?? 'extraction';
-  const maxAttempts = Math.max(1, Math.min(2, input.maxAttempts ?? 2));
-  const timeoutMs = Math.max(5000, input.timeoutMs ?? 90_000);
-  const provider = input.provider || input.cloud.getProviderName();
-  const model = input.cloud.getModel();
+  const runtime: JarvisWorkerRuntime =
+    input.transport?.kind ?? input.runtime ?? (input.cloud ? 'cloud' : 'local');
+  const transport =
+    input.transport ??
+    resolveWorkerTransport({
+      runtime,
+      ...(input.cloud ? { cloud: input.cloud } : {}),
+    });
+  const described = transport.describe();
+  const provider = input.provider || described.provider;
+  const model = described.model;
+  const maxAttempts =
+    transport.kind === 'local' ? 1 : Math.max(1, Math.min(2, input.maxAttempts ?? 2));
+  const timeoutMs = Math.max(
+    5000,
+    input.timeoutMs ?? (transport.kind === 'local' ? JARVIS_LIMITS.localWorkerTimeoutMs : 90_000)
+  );
   const total = emptyUsage();
+  const stages = emptyStages(transport.kind);
   let lastError = '';
   let attempts = 0;
   let visibleBudget = workerVisibleBudget(input.maxTokens);
@@ -464,6 +562,8 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     attempts = attempt;
+    stages.transport.attempts = attempt;
+    stages.parse.attempts = attempt;
     const prompt = buildWorkerPrompt(input);
     // A retry after a cut-off reply asks for BOTH a larger visible allowance and
     // a compact reply. The larger number alone is not treated as a fix.
@@ -477,20 +577,33 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
             : '');
     const user = `${prompt.user}${retryNote}`;
     try {
+      input.beforeRequest?.(prompt.system, user, attempt);
       const response = await withTimeout(
         (signal) =>
-          input.cloud.chat(user, prompt.system, {
+          transport.chat({
+            system: prompt.system,
+            user,
             maxTokens: visibleBudget,
             temperature: 0.1,
-            taskProfile: 'tool_use',
-            // The ONE reasoning policy maps this to provider fields. The worker
-            // never chooses an effort and never names a model.
-            reasoning: workerReasoningSignals(mode),
+            timeoutMs,
             signal,
+            mode,
+            reasoning: workerReasoningSignals(mode),
           }),
         timeoutMs,
         input.signal
       );
+      stages.transport.ok = true;
+      stages.transport.latencyMs += response.latencyMs;
+      if (response.identity) {
+        stages.transport.identity = {
+          endpoint: response.identity.endpoint,
+          modelIdentityVerified: response.identity.modelIdentityVerified,
+          buildVerified: response.identity.buildVerified,
+          buildInfo: response.identity.buildInfo,
+        };
+      }
+
       const usage = usageFrom(response, provider, model);
       total.requests += usage.requests;
       total.inputTokens += usage.inputTokens;
@@ -503,11 +616,13 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
       // The effort the provider ACTUALLY carried, reported by the transport.
       // `null` is a route with no such control; `undefined` (a test double that
       // does not model it) leaves the previous value rather than inventing one.
-      if (response?.reasoningEffort !== undefined) reasoningMode = response.reasoningEffort;
+      if (response.reasoningEffort !== undefined) reasoningMode = response.reasoningEffort;
 
-      const replyText = String(response.response ?? '');
+      const replyText = String(response.content ?? '');
       const parsed = parseWorkerReply(replyText);
       if (!parsed.ok) {
+        stages.parse.ok = false;
+        stages.parse.error = parsed.error;
         // A provider that stopped at its output limit and a JSON object that
         // never closed are the same fact seen from two sides. Either proves the
         // reply was truncated; a closed-but-malformed object does not. An EMPTY
@@ -531,16 +646,27 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
         }
         continue;
       }
+      stages.parse.ok = true;
+      delete stages.parse.error;
+
+      const reportedModel = response.reportedModel || response.model || model;
       const validated = validateWorkerFindings(parsed.reply, {
         stepId: input.stepId,
         sources: input.sources,
         provider,
-        model: response.reportedModel || response.model || model,
+        model: reportedModel,
+        ...(input.projectId ? { projectId: input.projectId } : {}),
       });
+      stages.evidence.acceptedFindings = validated.findings.length;
+      stages.evidence.rejectedReferences = validated.rejectedReferences;
+      stages.evidence.rejectedCompletionClaims = validated.rejectedCompletionClaims;
       if (!validated.ok) {
-        lastError = validated.error;
+        stages.evidence.ok = false;
+        stages.evidence.error = validated.error;
+        lastError = validated.error || 'no verified finding';
         continue;
       }
+      stages.evidence.ok = true;
       return {
         ok: true,
         findings: validated.findings,
@@ -549,7 +675,9 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
         contradictions: parsed.reply.contradictions,
         usage: total,
         provider,
-        model: response.reportedModel || response.model || model,
+        model: reportedModel,
+        runtime: transport.kind,
+        stages,
         attempts,
         reasoningMode,
         reasoningTokens,
@@ -559,7 +687,20 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
       };
     } catch (error) {
       const aborted = input.signal?.aborted;
-      if (aborted) {
+      const code = errorCodeOf(error);
+      stages.transport.ok = false;
+      stages.transport.error = error instanceof Error ? error.message : String(error);
+      if (code) stages.transport.errorCode = code;
+      const identity = (error as { identity?: JarvisTransportResponse['identity'] })?.identity;
+      if (identity) {
+        stages.transport.identity = {
+          endpoint: identity.endpoint,
+          modelIdentityVerified: identity.modelIdentityVerified,
+          buildVerified: identity.buildVerified,
+          buildInfo: identity.buildInfo,
+        };
+      }
+      if (aborted || code === 'cancelled') {
         return {
           ok: false,
           findings: [],
@@ -569,6 +710,8 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
           usage: total,
           provider,
           model,
+          runtime: transport.kind,
+          stages,
           attempts,
           reasoningMode,
           reasoningTokens,
@@ -591,6 +734,8 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
     usage: total,
     provider,
     model,
+    runtime: transport.kind,
+    stages,
     attempts,
     reasoningMode,
     reasoningTokens,

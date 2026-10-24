@@ -3163,6 +3163,12 @@ const CHAT_TOOLS: ToolSchema[] = [
           },
           artifactId: { type: 'string', description: 'An existing Work Product id when the request edits or publishes that document.' },
           artifactTitle: { type: 'string', description: 'The existing Work Product title when the id is not known.' },
+          workerRuntime: {
+            type: 'string',
+            enum: ['cloud', 'local'],
+            description:
+              'Where the READ-ONLY workers run. Default cloud. Use local ONLY when the user explicitly asked for offline/local-only processing ("offline", "án nettengingar", "local only", "no cloud"). A local run never contacts a cloud provider, never falls back to cloud, and plans no action; if the user did not ask for it, the request is refused rather than silently switched.',
+          },
         },
         required: ['goal'],
       },
