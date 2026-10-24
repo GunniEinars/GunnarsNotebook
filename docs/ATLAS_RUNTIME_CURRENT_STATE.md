@@ -1272,6 +1272,12 @@ pause/resume/cancel and the parent-only executor are provider-agnostic and reusa
 transport seam. A local mode must be sequential (`maxWorkers: 1`) because llama-server runs one
 parallel slot; the cloud 90 s/120 s timeouts are too short for CPU 9B work.
 
+**Offline benchmark update (2026-10-24).** The Qwen3.5-4B baseline is **29/35 (82.9%)**. The official
+gpt-oss-20b MXFP4 candidate downloaded, hash-verified and loaded on the installed runtime at ctx
+4096, but was aborted on the resource gate: peak working set **19.97 GiB**, available memory below
+**2 GiB**, and `--reasoning off` did not suppress its reasoning channel (64 reasoning tokens, empty
+content). The 35-case candidate suite was not run. The installed model and runtime are unchanged.
+
 **Ollama / OCR / vision, observed.** Ollama 0.40.9 is healthy; `qwen3-vl:4b-instruct` (Q4_K_M, 4.4B,
 vision+tools), `maternion/LightOnOCR-2:1b` (Q8_0, 596M), `qwen3:4b-instruct-2507` and
 `nomic-embed-text` are installed; no model loaded while idle. The document OCR path uses
@@ -1283,12 +1289,16 @@ tier; `performOCR` calls `completion` without image data. The "Ollama fannst ekk
 Ollama service is unreachable and affects OCR, vision and embeddings; Atlas text chat and ordinary
 text extraction keep working because they use llama-server.
 
-**Model direction (proposed, not installed).** Keep Qwen3.5-4B as the interactive baseline. Benchmark
-Qwen3.5-9B Q4_K_M as the first **offline background JARVIS** candidate; it is ~2.2× the weights and
-estimated at ~3.5–4.5 tok/s decode on this CPU, so it is not an interactive default. 12B only if 9B
-leaves measured headroom; 20B-class models are experimental on 32 GB CPU-only. The installed iGPU
-supports Vulkan 1.4, but the current llama.cpp build has no Vulkan backend; a separate Vulkan build is
-a later experiment, not a configuration change.
+**Model direction (proposed, not installed).** Keep Qwen3.5-4B as the interactive baseline. The
+first offline-JARVIS candidate tested was gpt-oss-20b MXFP4 (2026-10-24): it loaded but was blocked
+by host capacity and reasoning control, so it is not installed. Qwen3.5-9B Q4_K_M was the audit's
+earlier proposal and remains unbenchmarked; it is ~2.2× the weights and estimated at ~3.5–4.5 tok/s
+decode on this CPU. 12B only if a viable candidate leaves measured headroom; 20B-class models are
+experimental on 32 GB CPU-only. The installed iGPU supports Vulkan 1.4, but the current llama.cpp
+build has no Vulkan backend; a separate Vulkan build is a later experiment, not a configuration
+change.
 
-**Not verified.** No local chat turn, OCR run, candidate model load or Vulkan build was executed. The
-synthetic benchmark in the companion audit is the required next evidence.
+**Not verified.** The audit executed no local chat turn, OCR run or Vulkan build. A candidate model
+load was attempted later (gpt-oss-20b MXFP4, 2026-10-24) and aborted on the resource gate; the
+synthetic benchmark in the companion audit remains the required next evidence for candidate quality
+and safety.

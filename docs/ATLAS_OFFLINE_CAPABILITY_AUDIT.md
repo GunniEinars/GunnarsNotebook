@@ -957,10 +957,14 @@ beyond the measured budget; parallel workers on this CPU; auto-start from a proa
 
 ## 7. Controlled offline benchmark proposal
 
-**The baseline has now been run (2026-10-23); candidates are still not downloaded.** This section
-was the proposal; the implemented harness is under `scripts/benchmarks/offline-jarvis/`, the baseline
-is measured, and the candidate list below is superseded by the verified matrix in
-`OFFLINE_JARVIS_MODEL_BENCHMARK.md`. The earlier Qwen3.5-9B/E4B/12B list is retained only as history.
+**The baseline has now been run (2026-10-23). The first candidate — gpt-oss-20b MXFP4 — was
+downloaded, hash-verified and loaded on 2026-10-24, but the resource gate stopped it: peak working
+set 19.97 GiB, available memory below 2 GiB, and `--reasoning off` did not suppress its reasoning
+channel. The 35-case candidate suite was not run; there is no candidate quality or safety result.**
+This section was the proposal; the implemented harness is under
+`scripts/benchmarks/offline-jarvis/`, the baseline is measured, and the candidate list below is
+superseded by the verified matrix in `OFFLINE_JARVIS_MODEL_BENCHMARK.md`. The earlier
+Qwen3.5-9B/E4B/12B list is retained only as history.
 
 ### 7.1 Objective
 
