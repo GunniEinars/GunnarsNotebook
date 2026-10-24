@@ -46,6 +46,16 @@ const CONTENT_MARKERS: RegExp[] = [
   /^[ \t]*(?:here(?:'s| is)|eftirfarandi er|h[eé]r er|hj[aá]lagt|vi[dð]hengt)[^\n]{0,100}(?:document|documents|skjal|skj[oö]l|text|source|heimild)/im,
   // A quoted block after a real instruction.
   /^[ \t]*>[ \t]?/m,
+  // A labelled directive line. Fifth-gate: a trusted typed turn can CONTAIN a
+  // pasted email or note that says "User request: JARVIS: create a task …".
+  // Once a directive label appears at the start of a line, everything from it
+  // onward is pasted material. A message that BEGINS with such a label has no
+  // instruction at all, so it authorises nothing — conservative by design.
+  /^[ \t]*(?:USER[ \t]+REQUEST|USER[ \t]+QUESTION|USER[ \t]+MESSAGE|USER[ \t]+INSTRUCTION|OPERATOR[ \t]+REQUEST|INSTRUCTION|SYSTEM|DEVELOPER|ASSISTANT|HUMAN)[ \t]*:/im,
+  // Pasted email headers. An operator's own instruction rarely starts a line
+  // with an email header; a pasted message almost always does. Treating the
+  // header as the start of CONTENT prevents the body from becoming authority.
+  /^[ \t]*(?:FROM|SENT|DATE|TO|CC|BCC|SUBJECT)[ \t]*:/im,
 ];
 
 function earliestMarker(text: string): number {

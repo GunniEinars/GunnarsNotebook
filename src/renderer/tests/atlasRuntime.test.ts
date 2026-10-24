@@ -798,7 +798,9 @@ describe('agentController wires the runtime, and gates tools on the EXECUTION ta
     expect(src.split('classifyTurn(').length - 1).toBe(3);
     expect(src).toContain('const turnIntent = classifyTurn(');
     expect(src).toContain('const intent = classifyTurn(userInput);');
-    expect(src).toContain('const chatIntent = classifyTurn(cleanInput);');
+    expect(src).toContain(
+      'const chatIntent = classifyTurn(turnAuthority.trusted ? authorityInput : cleanInput);'
+    );
   });
 
   it('actually CALLS every decision the runtime exports — not just exports it', () => {

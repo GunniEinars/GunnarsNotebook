@@ -559,6 +559,7 @@ describe('offline JARVIS — artifact project scope', () => {
     });
     await expect(
       engine.start({
+        userMessageTrusted: true,
         userMessage: 'JARVIS offline: revise the plan.',
         goal: 'JARVIS offline: revise the plan.',
         conversationId: 'security',
@@ -604,6 +605,7 @@ describe('offline JARVIS — project-scoped sources and coverage', () => {
       invoke: invokeFor([], 'some-other-document'),
     });
     const started = await engine.start({
+      userMessageTrusted: true,
       userMessage: 'JARVIS offline: analyse the document.',
       goal: 'JARVIS offline: analyse the document.',
       conversationId: 'security',
@@ -625,6 +627,7 @@ describe('offline JARVIS — project-scoped sources and coverage', () => {
     const { engine } = makeEngine({ local });
     await expect(
       engine.start({
+        userMessageTrusted: true,
         userMessage: 'JARVIS offline: analyse the document.',
         goal: 'JARVIS offline: analyse the document.',
         conversationId: 'security',
@@ -639,6 +642,7 @@ describe('offline JARVIS — project-scoped sources and coverage', () => {
     const local = new FakeLocalTransport();
     const { engine } = makeEngine({ local, invoke: invokeFor(tasks(65)) });
     const started = await engine.start({
+      userMessageTrusted: true,
       userMessage: 'JARVIS offline: analyse the document and the tasks.',
       goal: 'JARVIS offline: analyse the document and the tasks.',
       conversationId: 'security',
@@ -838,6 +842,7 @@ describe('offline JARVIS — cancellation, attempts and late responses', () => {
     const { engine } = makeEngine({ local });
     const goal = 'JARVIS offline: analyse the document.';
     const started = await engine.start({
+      userMessageTrusted: true,
       userMessage: goal,
       goal,
       conversationId: 'security',
@@ -865,6 +870,7 @@ describe('offline JARVIS — cancellation, attempts and late responses', () => {
     const goal = 'JARVIS offline: analyse the tasks, RFIs and risks.';
     const { engine } = makeEngine({ local });
     const started = await engine.start({
+      userMessageTrusted: true,
       userMessage: goal,
       goal,
       conversationId: 'security',

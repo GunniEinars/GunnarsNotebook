@@ -4220,3 +4220,43 @@ Rust **570 passed / 10 ignored**; ESLint 0 errors; `lint:ps1` 19 clean; the
 fourth-gate suite 18/18. Native, live-provider and installer acceptance
 **NOT RUN**. No production DB/Settings/credential/DPAPI/model/cloud operation
 and no push.
+
+---
+
+## Offline JARVIS — fifth-gate targeted authority and restore fixes (development tree, 2026-10-24)
+
+**Status: implemented and unit/Rust-tested in the development working tree.
+Installed production remains v3.79.36. NOT installed, launched, native-accepted,
+live-provider accepted or pushed. No independent review PASS is claimed.**
+
+Fourth review verdict preserved:
+[`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md).
+Full record:
+[`ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md).
+
+- **P0** — a trusted typed turn is never run through `extractCleanMessage`. The
+  complete typed message remains provenance; only a conservative instruction
+  half (`User request:`, email headers and quoted blocks are content) classifies,
+  starts JARVIS, resolves rows or authorises a write. The real controller turn
+  with a pasted `User request: JARVIS: …` starts no workflow and executes
+  nothing.
+- **P0** — Global Atlas puts the vision description in the model prompt only;
+  `userMessage` is the typed operator instruction.
+- **P0** — Notebook Extract Tasks uses a typed app-owned operation bound to the
+  trusted selected project; the prior model analysis is untrusted prompt data.
+  Grants and the write envelope are narrowed to `create`/`task`.
+- **HIGH** — every restored completed action step requires exactly one applied
+  action record with a matching durable attestation. `actions: []` fails the
+  step and run and withholds synthesis; nothing is retried.
+- **MEDIUM** — project identity must agree in both directions; a
+  project-labelled source with no run project fails before any provider request.
+- **MEDIUM** — `JarvisEngine.start` requires `userMessageTrusted === true`.
+- **Ledger** — `agent_action_log` is not cryptographically authenticated; JARVIS
+  attestations are exempt from the generic newest-1000 trim by id prefix. No
+  migration or DPAPI operation was added; `agent_log_clear` remains a limitation.
+
+Gates: `npx tsc --noEmit` 0 errors; renderer **7,426 passed / 22 skipped / 0
+failed** (442 files); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0
+errors; `lint:ps1` 19 clean; fifth-gate authority 22/22; fifth-gate UI provenance
+4/4. Native, live-provider and installer acceptance **NOT RUN**. No production
+DB/Settings/credential/DPAPI/model/cloud operation and no push.

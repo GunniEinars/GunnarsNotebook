@@ -727,3 +727,39 @@ Verdict preserved verbatim:
   / 10 ignored; ESLint 0 errors; lint:ps1 19 clean; fourth-gate suite 18/18.
   Native, live-provider and installer acceptance NOT RUN. No production
   DB/Settings/credential/DPAPI/model/cloud operation and no push.
+
+---
+
+## Fifth-gate targeted authority and restore fixes (development tree, 2026-10-24)
+
+**Installed production remains v3.79.36. This work is NOT installed, launched,
+native-accepted, live-provider accepted or pushed. No independent review PASS is
+claimed.**
+
+The fourth review's three authority-provenance BLOCKERS and one HIGH restored
+action-attribution defect are addressed in
+[`ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md).
+Verdict preserved:
+[`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md).
+
+- A trusted typed turn is never reparsed; only a conservative instruction half
+  classifies, starts JARVIS, resolves rows or authorises a write.
+- Global Atlas keeps the vision description in the prompt; `userMessage` is the
+  typed operator instruction.
+- Notebook Extract Tasks is a typed `extract_tasks` operation bound to the
+  trusted selected project; the analysis is untrusted prompt data and grants /
+  envelope are narrowed to `create`/`task`.
+- Every restored completed action step requires exactly one applied record with a
+  matching durable attestation; `actions: []` fails the run and withholds
+  synthesis.
+- Plan/run project identity must agree in both directions; project-labelled
+  sources with no run project fail before a provider call.
+- `JarvisEngine.start` requires `userMessageTrusted === true`.
+- `agent_action_log` is not authenticated; JARVIS attestations are exempt from
+  the generic newest-1000 trim by id prefix. No migration or DPAPI operation was
+  added.
+- Gates for this pass: tsc 0; renderer 7,426 passed / 22 skipped / 0 failed (442
+  files); Rust 571 passed / 0 failed / 10 ignored; ESLint 0 errors; lint:ps1 19
+  clean; fifth-gate authority 22/22 and UI provenance 4/4. Native, live-provider
+  and installer acceptance NOT RUN. No production DB/Settings/credential/DPAPI/
+  model/cloud operation and no push.

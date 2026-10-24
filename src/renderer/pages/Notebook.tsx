@@ -90,6 +90,11 @@ import {
   type LibraryScopeType,
   type SelectedFile,
 } from '../lib/library/projectLibrary';
+import {
+  buildNotebookOperationPrompt,
+  notebookOperationFromAnalysis,
+  type NotebookTurnOperation,
+} from '../lib/notebookTurnOperation';
 
 export function Notebook() {
   const { t } = useTranslation(['notebook', 'common']);
@@ -124,6 +129,7 @@ export function Notebook() {
   const [templateQuery, setTemplateQuery] = useState<string>('');
   const [autoSendQuery, setAutoSendQuery] = useState<string>('');
   const [autoSendNonce, setAutoSendNonce] = useState<number>(0);
+  const [autoSendOperation, setAutoSendOperation] = useState<NotebookTurnOperation | null>(null);
   const [activeTab, setActiveTab] = useState<'guide' | 'studio' | 'artifacts' | 'results'>('guide');
   // The open work product, so the notebook chat knows WHICH document the user is in.
   const [openArtifactId, setOpenArtifactId] = useState<string | undefined>(undefined);
@@ -942,30 +948,21 @@ export function Notebook() {
 
   const handleExtractTasks = (resultContent: string, projectId: string) => {
     const project = projects.find((p) => p.id === projectId);
-    const projectName = project?.name || 'the project';
-    // Truncate content if too long for the model
-    const maxContentLength = 4000;
-    const truncatedContent =
-      resultContent.length > maxContentLength
-        ? resultContent.substring(0, maxContentLength) +
-          '\n\n[Content truncated for task extraction]'
-        : resultContent;
-
-    const prompt =
-      `Extract action items from this meeting analysis and create tasks.\n\n` +
-      `For each action item found, use this EXACT format:\n` +
-      '```action\n' +
-      '{"tool": "create_task", "args": {"title": "TASK TITLE", "description": "TASK DESCRIPTION", "priority": "medium", "projectId": "' +
-      projectName +
-      '"}}\n' +
-      '```\n\n' +
-      `Rules:\n` +
-      `- Find 2-5 most important action items\n` +
-      `- Write titles in the same language as the analysis\n` +
-      `- Set priority to "high", "medium", or "low"\n` +
-      `- Include responsible person and deadline in description if mentioned\n\n` +
-      `Analysis content:\n${truncatedContent}`;
-    setAutoSendQuery(prompt);
+    if (!project?.id) {
+      toast.error(
+        t('notebook:nbExtractSelectProjectTitle'),
+        t('notebook:nbExtractSelectProjectDescription')
+      );
+      return;
+    }
+    const projectName = project.name || 'the project';
+    // Fifth-gate P0 — the button click is a TYPED, app-owned operation; the
+    // prior model analysis is DATA in the model prompt and can never be the
+    // authoritative instruction. `projectId` is the project the user explicitly
+    // selected, not the project linked to the notebook.
+    const operation = notebookOperationFromAnalysis(resultContent, project.id);
+    setAutoSendOperation(operation);
+    setAutoSendQuery(buildNotebookOperationPrompt(operation, projectName));
     setAutoSendNonce((n) => n + 1); // increment so the effect fires even for identical prompt text
     setShowChat(true);
     setActiveTab('guide'); // switch back so the chat sidebar is visible
@@ -1758,6 +1755,7 @@ export function Notebook() {
                   initialQuery={templateQuery}
                   autoSendQuery={autoSendQuery}
                   autoSendNonce={autoSendNonce}
+                  autoSendOperation={autoSendOperation}
                   // The project the user is looking at, not the folder's project
                   // link: switching the Project Library selector must align Atlas
                   // immediately, without opening a folder in the new project.

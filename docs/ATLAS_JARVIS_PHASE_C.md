@@ -9,6 +9,16 @@ was called and no live workflow was run for this plan. A later offline-model ben
 measured Qwen3.5-9B and **rejected** it; Gemma 4 12B was not downloaded or authorized. That work is
 documentation/benchmark-only and does not change Phase C M1 (§11).
 
+> **Fifth-gate note (2026-10-24, development tree — not installed).** The fourth
+> independent review's three authority-provenance BLOCKERS and one HIGH restored
+> action-attribution defect are addressed in the working tree. They strengthen
+> the same boundaries Phase C M1 will rely on: a trusted typed turn is never
+> reparsed, vision descriptions and model analysis are prompt data only, Notebook
+> Extract Tasks is a typed operation bound to the selected project, and a
+> restored completed action step requires a durable attestation. Installed
+> production remains v3.79.36; Phase C M1 is still NOT IMPLEMENTED. Record:
+> [`ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md).
+
 | | |
 |---|---|
 | Base build | **v3.79.35** (first launch PASS 2026-10-23; superseded by the installed **v3.79.36**) |

@@ -53,7 +53,7 @@ import {
   validateJarvisPlan,
 } from './plan';
 import { splitInstructionAndContent } from './instructionBoundary';
-import { planIntegrityDigest } from './runIntegrity';
+import { planIntegrityDigest, restoredRunScopeIssues, withholdStoredSynthesis } from './runIntegrity';
 import { loadJarvisRuns, persistJarvisRuns, recoverJarvisRunsOnBoot } from './store';
 import { runAnalysisWorker, workerModeForStep } from './worker';
 import {
@@ -282,6 +282,31 @@ export class JarvisEngine {
         const stored = await this.deps.load();
         const { runs, recovered } = recoverJarvisRunsOnBoot(stored);
         for (const run of runs) this.runs.set(run.id, run);
+        // FIFTH GATE — `deps.load` is an injection point, so a caller can supply
+        // runs that did not pass through `parseJarvisRuns`. Project/source
+        // consistency is enforced here too, BEFORE any worker or approval
+        // reconciliation, so a project-scoped plan without a run project (or a
+        // project-labelled source without one) can never reach a provider.
+        let scopeInvalidated = false;
+        for (const run of runs) {
+          const scopeIssues = restoredRunScopeIssues(run);
+          if (scopeIssues.length === 0) continue;
+          scopeInvalidated = true;
+          run.status = 'failed';
+          run.completedAt = this.now();
+          run.integrityIssues = [...(run.integrityIssues ?? []), ...scopeIssues].slice(0, 20);
+          run.error =
+            `Stored workflow rejected on load: ${run.integrityIssues.slice(0, 3).join('; ')}. ` +
+            'Nothing was sent to a provider and nothing was executed.';
+          withholdStoredSynthesis(run);
+          for (const step of Object.values(run.steps)) {
+            if (['pending', 'running', 'awaiting_approval'].includes(step.status)) {
+              step.status = 'failed';
+              step.completedAt = this.now();
+              step.error = 'Not executed: stored project/source scope is inconsistent.';
+            }
+          }
+        }
         this.loaded = true;
         // A surface may have subscribed before hydration finished; publish the
         // restored state so a paused run does not look absent.
@@ -290,6 +315,7 @@ export class JarvisEngine {
         // against the application's durable execution ledger before any surface
         // can render it as done. This runs before approval reconciliation.
         await this.revalidateRestoredWriteAttribution();
+        if (scopeInvalidated) await this.checkpoint();
         if (recovered.length > 0) {
           appLog('[Jarvis]', `${recovered.length} workflow(s) paused after an application restart`, {
             recovered,
@@ -352,9 +378,12 @@ export class JarvisEngine {
   private async revalidateRestoredWriteAttribution(): Promise<void> {
     let changed = false;
     for (const run of this.runs.values()) {
-      const applied = run.actions.filter((action) => action.status === 'applied');
-      if (applied.length === 0) continue;
       let unverified = false;
+      const verifiedStepIds = new Set<string>();
+      const applied = run.actions.filter((action) => action.status === 'applied');
+
+      // (1) Every stored `applied` record is a CLAIM. Verify it against the
+      // durable execution attestation and the persisted effect.
       for (const record of applied) {
         const step = run.steps[record.stepId];
         const verified = step
@@ -365,6 +394,7 @@ export class JarvisEngine {
           // the stored read-back text is not authority.
           record.resultId = verified.resultId ?? verified.id ?? record.resultId;
           record.readBack = verified.detail;
+          verifiedStepIds.add(record.stepId);
           continue;
         }
         unverified = true;
@@ -378,6 +408,41 @@ export class JarvisEngine {
           step.error = record.summary;
         }
       }
+
+      // (2) FIFTH GATE — the mirror image. A step recorded as a COMPLETED write
+      // must have exactly one attributed `applied` record. Before this check a
+      // record list could be emptied (`actions: []`) while the step still said
+      // `completed`, and the restored run presented a write as done that no
+      // durable evidence established. A completed action step with no record is
+      // deterministically a failed restoration; the historical write is NEITHER
+      // retried NOR executed.
+      for (const step of Object.values(run.steps)) {
+        if (step.kind !== 'action' || step.status !== 'completed') continue;
+        const records = run.actions.filter(
+          (record) => record.stepId === step.id && record.status === 'applied'
+        );
+        if (records.length !== 1) {
+          unverified = true;
+          step.status = 'failed';
+          step.completedAt = this.now();
+          step.error =
+            `This restored action step is marked completed but ` +
+            (records.length === 0
+              ? 'has no applied action record. '
+              : `has ${records.length} applied action records. `) +
+            'It is not presented as done and is NOT retried automatically. Nothing was executed by this recovery.';
+          continue;
+        }
+        if (!verifiedStepIds.has(step.id)) {
+          unverified = true;
+          step.status = 'failed';
+          step.completedAt = this.now();
+          step.error =
+            'This restored action step is marked completed but its durable execution attestation could not be verified. ' +
+            'It is not presented as done and is NOT retried automatically. Nothing was executed by this recovery.';
+        }
+      }
+
       if (!unverified) continue;
       run.status = 'failed';
       run.completedAt = this.now();
@@ -386,7 +451,7 @@ export class JarvisEngine {
         'Nothing was executed by this recovery; inspect the target before retrying.';
       run.integrityIssues = [
         ...(run.integrityIssues ?? []),
-        'a restored applied action has no matching durable execution attestation',
+        'a restored action step or applied action could not be attributed to a durable execution attestation',
       ].slice(0, 20);
       // A synthesis written before execution must not keep claiming a result
       // the application cannot verify.
@@ -846,13 +911,13 @@ export class JarvisEngine {
   ): Promise<JarvisStartResult> {
     await this.ensureLoaded();
     const requestedRuntime: JarvisWorkerRuntime = input.workerRuntime === 'local' ? 'local' : 'cloud';
-    // LEGACY FAIL-CLOSED: a caller that cannot prove it holds the operator's own
-    // message (only a concatenated prompt) may not start a workflow at all. A
-    // document body can contain any marker we might search for; the answer is
-    // not a better regex, it is refusing the authority.
-    if (input.userMessageTrusted === false) {
+    // FIFTH GATE — authority is EVIDENCE, not a default. `=== true` is
+    // deliberate: an omitted flag is not consent. Every production caller
+    // (`startJarvisFromChat`, `proposeJarvisWorkflow`, the tool bridge) sets it
+    // explicitly; a direct engine call must do the same.
+    if (input.userMessageTrusted !== true) {
       throw new Error(
-        'This workflow request came from a composed prompt without the operator’s own message, so it could not be authorised. ' +
+        'This workflow request could not be tied to the operator’s own message, so it could not be authorised. ' +
           'Nothing was started and nothing was changed.'
       );
     }

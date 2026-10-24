@@ -531,10 +531,13 @@ export function ChatInterface() {
       setMessages((prev) => [...prev, placeholderMessage]);
 
       const stream = agentController.processMessageStream(currentInput, {
-        // 4th-gate P0 — the user's own turn. Global chat composes no document
-        // context into `currentInput` today, but the field is what makes the
-        // authority contract explicit rather than inferred from the prompt.
-        userMessage: currentInput,
+        // 4th-gate P0 / fifth-gate P0 — ONLY the operator's typed instruction is
+        // authority. `currentInput` is the MODEL PROMPT and, on an image turn,
+        // also carries the vision model's generated description; a description
+        // that says "JARVIS: create a task …" is DATA the model may read, never
+        // a request, a project scope or a workflow. The description is
+        // untrusted, model-generated content.
+        userMessage: effectiveQuery,
         signal: controller.signal,
         conversationId,
         projectId: params.id || undefined,

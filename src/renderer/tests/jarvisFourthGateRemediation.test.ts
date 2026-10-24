@@ -329,13 +329,16 @@ describe('P0 — the Notebook document cannot become the authoritative message',
     const globalChat = read('src/renderer/components/ai/ChatInterface.tsx');
 
     // The UI supplies the user's own message separately.
-    expect(notebook).toContain('userMessage: query.trim()');
-    expect(globalChat).toContain('userMessage: currentInput');
+    expect(notebook).toContain('userMessage: authorityUserMessage');
+    expect(globalChat).toContain('userMessage: effectiveQuery');
 
     // The chat authorities read the AUTHORITY message, never the raw prompt.
     expect(controller).toContain('userMessage: authorityMessage');
     expect(controller).toContain('writeBasisCandidates: findExplicitWriteCandidates(authorityMessage)');
-    expect(controller).toContain('hasTrustedUserMessage && isJarvisWorkflowRequest(cleanMessage)');
+    expect(controller).toContain('isJarvisWorkflowRequest(authorityMessage)');
+    // Fifth gate: a trusted typed turn is NEVER run through the legacy extractor.
+    expect(controller).not.toContain('this.extractCleanMessage(turnAuthorityInput.authorityMessage)');
+    expect(controller).toContain('const cleanMessage = hasTrustedUserMessage');
     // The tool context carries the user message, never the composed prompt.
     expect(controller).not.toContain('rawUserMessage: message');
     expect(controller).toContain('trustedUserMessage: hasTrustedUserMessage ? authorityMessage : undefined');

@@ -388,6 +388,7 @@ describe('JARVIS engine', () => {
     const cloud = new FakeCloud();
     const { engine } = fakeEngine({ cloud });
     const started = await engine.start({
+      userMessageTrusted: true,
       goal: 'JARVIS: analyze these three documents in parallel',
       conversationId: 'c',
       projectId: 'p-1',
@@ -421,6 +422,7 @@ describe('JARVIS engine', () => {
     });
     const { engine, executed } = fakeEngine({ cloud });
     const started = await engine.start({
+      userMessageTrusted: true,
       goal: 'JARVIS: analyze these three documents in parallel and create a plan document',
       conversationId: 'c',
       projectId: 'p-1',
@@ -444,6 +446,7 @@ describe('JARVIS engine', () => {
     });
     const { engine, executed } = fakeEngine({ cloud });
     const started = await engine.start({
+      userMessageTrusted: true,
       goal: 'JARVIS: analyze the project records and create a task for follow-up',
       conversationId: 'c',
       projectId: 'p-1',
@@ -459,6 +462,7 @@ describe('JARVIS engine', () => {
     const cloud = new FakeCloud({ delays: { 'doc-1': 5, 'doc-2': 900, 'doc-3': 900 } });
     const { engine } = fakeEngine({ cloud });
     const started = await engine.start({
+      userMessageTrusted: true,
       goal: 'JARVIS: analyze these three documents in parallel',
       conversationId: 'c',
       projectId: 'p-1',
@@ -484,6 +488,7 @@ describe('JARVIS engine', () => {
     const cloud = new FakeCloud({ delays: { 'doc-1': 900, 'doc-2': 900, 'doc-3': 900 } });
     const { engine, executed } = fakeEngine({ cloud });
     const started = await engine.start({
+      userMessageTrusted: true,
       goal: 'JARVIS: analyze these three documents in parallel and create a plan document',
       conversationId: 'c',
       projectId: 'p-1',
@@ -516,6 +521,7 @@ describe('JARVIS engine', () => {
       artifactTitles: ['ÃÃ¦tlun'],
     });
     const started = await engine.start({
+      userMessageTrusted: true,
       goal: 'JARVIS: analyze these documents and publish the plan',
       conversationId: 'c',
       projectId: 'p-1',
@@ -545,6 +551,7 @@ describe('JARVIS engine', () => {
       artifactTitles: ['ÃÆtlun'],
     });
     const started = await engine.start({
+      userMessageTrusted: true,
       goal: 'JARVIS: analyze these documents and publish the plan',
       conversationId: 'c',
       projectId: 'p-1',
@@ -590,6 +597,7 @@ describe('JARVIS engine', () => {
       publications: [],
     });
     const started = await engine.start({
+      userMessageTrusted: true,
       goal: 'JARVIS: analyze these documents and publish the plan',
       conversationId: 'c',
       projectId: 'p-1',
@@ -621,6 +629,7 @@ describe('JARVIS engine', () => {
       publications: [],
     });
     const started = await engine.start({
+      userMessageTrusted: true,
       goal: 'JARVIS: analyze these documents and publish the plan',
       conversationId: 'c',
       projectId: 'p-1',
@@ -649,6 +658,7 @@ describe('JARVIS engine', () => {
       publications: [],
     });
     const started = await engine.start({
+      userMessageTrusted: true,
       goal: 'JARVIS: analyze these documents and publish the plan',
       conversationId: 'c',
       projectId: 'p-1',
@@ -675,6 +685,7 @@ describe('JARVIS engine', () => {
       artifactTitles: ['Synthetic plan'],
     });
     const started = await engine.start({
+      userMessageTrusted: true,
       goal: 'JARVIS: analyze these documents and publish the plan',
       conversationId: 'c',
       projectId: 'p-1',
@@ -701,6 +712,7 @@ describe('JARVIS engine', () => {
       artifactTitles: ['ÃÆtlun'],
     });
     const started = await first.engine.start({
+      userMessageTrusted: true,
       goal: 'JARVIS: analyze these documents and publish the plan',
       conversationId: 'c',
       projectId: 'p-1',
@@ -756,6 +768,7 @@ describe('JARVIS engine', () => {
       artifactTitles: ['ÃÆtlun'],
     });
     const started = await first.engine.start({
+      userMessageTrusted: true,
       goal: 'JARVIS: analyze these documents and publish the plan',
       conversationId: 'c',
       projectId: 'p-1',
@@ -798,6 +811,7 @@ describe('JARVIS engine', () => {
       }),
     });
     const started = await engine.start({
+      userMessageTrusted: true,
       goal: 'JARVIS: analyze these documents and create a plan document',
       conversationId: 'c',
       projectId: 'p-frozen',
@@ -818,6 +832,7 @@ describe('JARVIS engine', () => {
     });
     const { engine, executed } = fakeEngine({ cloud });
     const started = await engine.start({
+      userMessageTrusted: true,
       goal: 'JARVIS: analyze these three documents in parallel and create a plan document',
       conversationId: 'c',
       projectId: 'p-1',
@@ -839,6 +854,7 @@ describe('JARVIS engine', () => {
     const cloud = new FakeCloud({ workerEvidenceId: () => 'invented-source' });
     const { engine } = fakeEngine({ cloud });
     const started = await engine.start({
+      userMessageTrusted: true,
       goal: 'JARVIS: analyze these three documents in parallel',
       conversationId: 'c',
       projectId: 'p-1',

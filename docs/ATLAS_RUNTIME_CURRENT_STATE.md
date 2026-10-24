@@ -1447,3 +1447,46 @@ unit suite **7,382 passed / 22 skipped / 0 failed** (424 files); full Rust suite
 provider 'props' acceptance **NOT RUN**. No installer, application launch,
 Settings mutation, credential/DPAPI operation, model download, cloud AI call or
 Git push was performed.
+
+---
+
+## Offline JARVIS fifth-gate authority and restore fixes (development tree, 2026-10-24)
+
+**Installed release remains v3.79.36; nothing was installed, launched, native-accepted,
+live-provider accepted or pushed. No independent PASS is claimed.**
+
+The fourth independent review returned FAIL with three authority-provenance
+BLOCKERS and one HIGH restored-action attribution defect. The working tree now
+enforces:
+
+1. **Typed turn, not reparsed text.** `agentController` uses the surface-supplied
+   `userMessage` directly. `splitInstructionAndContent` is the ONLY
+   instruction/content boundary; `User request:` labels and pasted email headers
+   begin CONTENT. Classification, JARVIS detection, row/project preflight,
+   grants and the write envelope read the instruction half. The full typed text
+   remains the model prompt.
+2. **Vision provenance.** `ChatInterface` sends the typed operator instruction as
+   `userMessage`; the vision description appears only in the model prompt.
+3. **Notebook Extract Tasks.** A typed `extract_tasks` operation bound to the
+   trusted selected project is authority. The model analysis is untrusted prompt
+   data. Grants/envelope are narrowed to `create`/`task`; malformed or
+   projectless operations refuse.
+4. **Restored action attribution.** A restored `completed` action step requires
+   exactly one applied action record verified against its durable attestation
+   (`jarvis-exec:` / `jarvis-action:`). `actions: []` fails the step and run,
+   withholds synthesis and never retries the write.
+5. **Project identity.** Plan and run project must agree in both directions; a
+   project-labelled source with no run project fails before any provider call.
+6. **Engine entry.** `JarvisEngine.start` requires `userMessageTrusted === true`.
+
+The ledger is ordinary SQLite, not cryptographically authenticated. JARVIS
+attestations are exempt from the generic newest-1000 trim by id prefix; no
+migration, DPAPI or secret store was added. `agent_log_clear` remains a
+whole-table limitation.
+
+Evidence: [`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md)
+and [`ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md).
+Gates: tsc 0; renderer **7,426 passed / 22 skipped / 0 failed** (442 files);
+Rust **571 passed / 0 failed / 10 ignored**; ESLint 0 errors; `lint:ps1` 19
+clean; fifth-gate authority 22/22 and UI provenance 4/4. Native and live
+acceptance **NOT RUN**.

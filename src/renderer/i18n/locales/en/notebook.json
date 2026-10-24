@@ -336,6 +336,8 @@
   "nbUploadDocsBeforeScaffolding": "Upload documents to this Knowledge Base before scaffolding.",
   "nbStartingComprehensiveScaffold": "Starting comprehensive scaffold…",
   "nbScaffoldFailed": "Scaffold failed",
+  "nbExtractSelectProjectTitle": "Select a project",
+  "nbExtractSelectProjectDescription": "Choose the project these tasks belong to before extracting them.",
   "nbNoItemsExtracted": "No items extracted",
   "nbNoItemsExtractedHint": "The AI found no tasks or milestones. Try: (1) add more detailed documents, (2) ensure Cloud AI is configured and online, (3) paste meeting notes or specs using \"Paste Text\".",
   "nbExtractionComplete": "Extraction complete",

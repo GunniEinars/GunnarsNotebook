@@ -234,3 +234,24 @@ shape above and asserts:
 | M3 usage | max(stored, summed steps), clamping, no reset, stop on untrusted consumption | repeated load, negative value, missing-usage tests |
 | M4 project scope | run/plan/source agreement before provider request | mismatch and cross-project-source tests |
 | Docs / counts / mojibake | corrected record below; restored-run error strings repaired | this report + FAIL_3 + linked docs |
+
+---
+
+## 11. Fifth-gate continuation (2026-10-24)
+
+The fourth independent review found that this pass had closed the
+`/notebook/chat` composed-prompt hole but left three provenance paths live:
+
+- a trusted typed `userMessage` was still passed through `extractCleanMessage`
+  (so a pasted `User request:` line became the instruction);
+- Global Atlas passed the vision model's description as `userMessage`;
+- Notebook "Extract Tasks" passed the prior model analysis as `userMessage`.
+
+It also found a restored completed action step with `actions: []` that the M2
+check did not catch, and missing project identity in one direction.
+
+Those four are fixed in
+[`ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md).
+The M2 attestation model is unchanged; the fifth gate adds the mirror check
+(steps → records) and the conservative typed-operation boundary. This fourth-gate
+document remains the record of the M1–M4 work, not of the later fixes.

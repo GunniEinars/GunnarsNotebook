@@ -5214,3 +5214,19 @@ Rust **570 passed / 10 ignored**; ESLint 0 errors; `lint:ps1` 19 clean; the new
 fourth-gate suite 18/18. Native and live acceptance **NOT RUN**. No installer,
 launch, production DB/Settings/credential operation, DPAPI, model download,
 cloud inference or push.
+
+---
+
+## Offline JARVIS fifth-gate targeted authority and restore fixes (development working tree, 2026-10-24)
+
+**Installed production remains v3.79.36. This work is not installed, launched, native-accepted, live-provider accepted or pushed. No independent review PASS is claimed.** The fourth independent review verdict is preserved in [`docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md`](docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md); the full record is [`docs/ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md).
+
+- **P0 — a trusted typed turn is never reparsed.** `agentController` uses the surface-supplied message directly and derives a conservative instruction/content boundary. Direction labels (`User request:` etc.) and pasted email headers begin CONTENT. Only the instruction half classifies the turn, starts JARVIS, resolves rows, or authorises a write; the full typed text remains the model prompt and read-only context. A real controller turn with a pasted `User request: JARVIS: …` starts no workflow, resolves no grant and executes no tool.
+- **P0 — Global Atlas vision provenance.** `ChatInterface` puts the vision description in the model prompt only. `userMessage` is the typed operator instruction. An image description containing a fake JARVIS command cannot extend authority, project scope or workflow intent; ordinary image questions still work.
+- **P0 — Notebook Extract Tasks provenance.** The Results-panel click is a typed app-owned operation (`extract_tasks` + trusted selected project). The prior model analysis is UNTRUSTED prompt data. The controller refuses a malformed/missing project, binds the authority to that project, filters grants to one `create`/`task` grant and narrows the envelope to the task register. Malicious analysis cannot add project, calendar, artifact or publication writes.
+- **HIGH — restored action attribution.** Every restored `kind: 'action' && status: 'completed'` step now requires exactly one applied action record with a matching durable attestation, result ids and project binding. `actions: []` deterministically fails the step and run; the synthesis is withheld and nothing is retried.
+- **MEDIUM — project restoration.** Plan/run project identity must agree in both directions; a project-labelled source with no run project fails; cross-project sources fail; all before any provider request.
+- **MEDIUM — exported engine.** `JarvisEngine.start` requires `userMessageTrusted === true`; omission refuses. No production bypass exists.
+- **Ledger decision.** `agent_action_log` is not cryptographically authenticated. JARVIS attestations are exempt from the ordinary newest-1000 trim by id prefix (`jarvis-exec:`, `jarvis-action:`); no migration, DPAPI or secret store was added. `agent_log_clear` remains a whole-table limitation.
+
+Gates for this fifth-gate pass: `npx tsc --noEmit` 0 errors; renderer unit suite **7,426 passed / 22 skipped / 0 failed** (442 files); Rust suite **571 passed / 0 failed / 10 ignored**; ESLint **0 errors** (4,271 standing warnings); `lint:ps1` **19 clean**; fifth-gate authority **22/22**; fifth-gate UI provenance **4/4**. Native WebView2 and live-provider acceptance are **NOT RUN**. No installer build, installation, application launch, production DB/Settings/credential operation, DPAPI/encryption operation, model download or cloud inference was performed.

@@ -1449,3 +1449,20 @@ unit suite **7,382 passed / 22 skipped / 0 failed** (424 files); full Rust suite
 provider 'props' acceptance **NOT RUN**. No installer, application launch,
 Settings mutation, credential/DPAPI operation, model download, cloud AI call or
 Git push was performed.
+
+---
+
+## Fifth-gate authority and restore fixes (development tree, 2026-10-24)
+
+The fourth independent review returned **FAIL** (three authority-provenance
+BLOCKERS and one HIGH restored-action attribution defect). The fixes are recorded
+in
+[`ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md);
+the verdict is preserved in
+[`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md).
+They strengthen the audit's §3.10 authority boundary: a trusted typed turn is
+never reparsed, model-generated vision descriptions and Notebook analysis are
+prompt data only, Notebook Extract Tasks is a typed operation bound to the
+selected project, and a restored completed action step needs a durable
+attestation. Installed production remains v3.79.36; nothing was installed,
+launched, native/live accepted or pushed. No independent PASS is claimed.

@@ -340,6 +340,7 @@ describe('N2 — instruction/content boundary', () => {
     const local = new FakeLocal();
     const { engine } = makeEngine({ local });
     const started = await engine.start({
+      userMessageTrusted: true,
       userMessage: message,
       goal: message,
       conversationId: 'n2-direct',
@@ -362,6 +363,7 @@ describe('N2 — instruction/content boundary', () => {
     const local = new FakeLocal();
     const { engine } = makeEngine({ local });
     const started = await engine.start({
+      userMessageTrusted: true,
       userMessage: pasted,
       goal: pasted,
       conversationId: 'n2',
@@ -704,6 +706,7 @@ describe('N7 — unread document coverage', () => {
     };
     const { engine } = makeEngine({ local, invoke });
     const started = await engine.start({
+      userMessageTrusted: true,
       userMessage: 'JARVIS offline: greindu skjölin.',
       goal: 'JARVIS offline: greindu skjölin.',
       conversationId: 'n7',

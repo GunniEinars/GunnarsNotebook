@@ -249,3 +249,16 @@ Verdict preserved verbatim:
   / 10 ignored; ESLint 0 errors; lint:ps1 19 clean; fourth-gate suite 18/18.
   Native, live-provider and installer acceptance NOT RUN. No production
   DB/Settings/credential/DPAPI/model/cloud operation and no push.
+
+---
+
+## Fifth-gate continuation (2026-10-24)
+
+The fourth independent review returned **FAIL** with three authority-provenance
+BLOCKERS and one HIGH restored action-attribution defect. The fixes are recorded
+in
+[`ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md);
+the verdict is preserved in
+[`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md).
+Installed production remains v3.79.36; nothing was installed, launched,
+native/live accepted or pushed, and no independent PASS is claimed.

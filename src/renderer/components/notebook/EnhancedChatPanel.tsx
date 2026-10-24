@@ -61,6 +61,10 @@ import { MODELS } from '../../lib/models';
 import { ragService } from '../../lib/ragService';
 import { formatTime } from '../../lib/dateFormat';
 import { notifyOperatorAtlasInteraction } from '../../lib/atlasInteractionSignal';
+import {
+  notebookOperationInstruction,
+  type NotebookTurnOperation,
+} from '../../lib/notebookTurnOperation';
 import { documentSizeLabel } from '../../lib/documentSize';
 import { hasVisualSource, VISUAL_EVIDENCE_DISCIPLINE } from '../../lib/vision/evidenceDiscipline';
 import { appWarn } from '../../store/useLogStore';
@@ -104,6 +108,12 @@ interface EnhancedChatPanelProps {
   autoSendQuery?: string;
   /** Increment this to re-trigger autoSendQuery even when the query text is identical. */
   autoSendNonce?: number;
+  /**
+   * The typed, app-owned operation behind a programmatic send (currently the
+   * Results-panel "Extract Tasks" button). The operation — not `autoSendQuery`,
+   * which contains the prior model analysis — is the authority for the turn.
+   */
+  autoSendOperation?: NotebookTurnOperation | null;
   onDocumentsChange?: (docs: KnowledgeBaseDocument[]) => void;
   /** Called when a scaffold session is created from chat — parent should open ScaffoldReviewModal */
   onScaffoldSessionCreated?: (sessionId: string, projectId: string) => void;
@@ -125,6 +135,7 @@ export function EnhancedChatPanel({
   initialQuery,
   autoSendQuery,
   autoSendNonce,
+  autoSendOperation,
   onDocumentsChange,
   onScaffoldSessionCreated,
   projectId,
@@ -510,7 +521,7 @@ export function EnhancedChatPanel({
   // Depends on autoSendNonce so it fires even when query text is identical on repeat clicks.
   useEffect(() => {
     if (autoSendNonce && autoSendQuery && autoSendQuery.trim() !== '' && !loading) {
-      sendMessage(autoSendQuery);
+      sendMessage(autoSendQuery, undefined, autoSendOperation ?? undefined);
     }
   }, [autoSendNonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -724,9 +735,20 @@ export function EnhancedChatPanel({
     return parts.join('\n\n---\n\n');
   };
 
-  const sendMessage = async (overrideQuery?: string, forceCloudOverride?: boolean) => {
+  const sendMessage = async (
+    overrideQuery?: string,
+    forceCloudOverride?: boolean,
+    operation?: NotebookTurnOperation
+  ) => {
     const query = overrideQuery || input;
     if (!query.trim() || !knowledgeBaseId) return;
+
+    // Fifth-gate P0 — the typed operation is authority; `query` is the MODEL
+    // PROMPT and may contain the prior model analysis. They are never the same
+    // string. Without an operation this is the ordinary typed turn.
+    const authorityUserMessage = operation
+      ? notebookOperationInstruction(operation)
+      : query.trim();
 
     // Notebook Atlas is the second operator surface. Signal at the very start,
     // before document loading or any model call, so proactive work stands down
@@ -776,7 +798,7 @@ export function EnhancedChatPanel({
 
     const userMessage: Message = {
       role: 'user',
-      content: query.trim(),
+      content: authorityUserMessage,
       timestamp: new Date(),
       documentReferences: selectedDocuments.map((d) => d.name),
     };
@@ -788,7 +810,7 @@ export function EnhancedChatPanel({
     try {
       useAiConversationStore.getState().addMessage(conversationId, {
         role: 'user',
-        content: query.trim(),
+        content: authorityUserMessage,
         timestamp: Date.now(),
       });
     } catch {
@@ -1484,11 +1506,11 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
       }
 
       const stream = agentController.processMessageStream(enhancedPrompt, {
-        // 4th-gate P0 — the operator's ACTUAL message, separate from the
-        // composed prompt above. `enhancedPrompt` carries document bodies,
-        // retrieved passages and visual instructions; none of that is
-        // authority, and an embedded "User request:" is just document text.
-        userMessage: query.trim(),
+        // 4th-gate P0 / fifth-gate P0 — the operator's ACTUAL message, separate
+        // from the composed prompt above. For a typed Notebook operation the
+        // authority is the app-owned instruction, never the analysis text.
+        userMessage: authorityUserMessage,
+        turnOperation: operation,
         conversationId: agentConversationId,
         projectId,
         knowledgeBaseId,

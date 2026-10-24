@@ -651,20 +651,47 @@ export function withholdStoredSynthesis(run: JarvisRun): void {
   };
 }
 
-/** M4 — run, validated plan and source scope must agree before content leaves. */
+/** M4 / fifth gate — run, validated plan and source scope must agree before content leaves. */
 function projectConsistencyIssues(run: JarvisRun): string[] {
   const issues: string[] = [];
-  if (run.projectId && run.plan.projectId && run.projectId !== run.plan.projectId) {
+  const runProject = String(run.projectId ?? '').trim();
+  const planProject = String(run.plan.projectId ?? '').trim();
+
+  // FIFTH GATE — both directions. A project-scoped plan with no run project is
+  // not "an analysis without a project": it is a restored record whose source
+  // scope cannot be established. A run project with no plan project is the same
+  // mismatch from the other side.
+  if (planProject && !runProject) {
+    issues.push(
+      'the validated plan is project-scoped but the restored run has no project identity'
+    );
+  }
+  if (runProject && !planProject) {
+    issues.push(
+      'the restored run has a project identity but its validated plan is not project-scoped'
+    );
+  }
+  if (runProject && planProject && runProject !== planProject) {
     issues.push(
       'the stored run project differs from the validated plan project, so its source scope cannot be trusted'
     );
   }
-  if (run.projectId) {
+
+  if (runProject) {
     for (const source of run.sources) {
       if (!source.projectId) continue;
-      if (source.projectId !== run.projectId) {
+      if (source.projectId !== runProject) {
         issues.push(`source ${source.id} belongs to another project`);
       }
+    }
+  } else {
+    // No run project: a project-labelled source would carry project content into
+    // a worker that has no project to scope it to. Refuse before retrieval.
+    for (const source of run.sources) {
+      if (!source.projectId) continue;
+      issues.push(
+        `source ${source.id} is project-labelled but the restored run has no project identity`
+      );
     }
   }
   return issues;
@@ -672,6 +699,15 @@ function projectConsistencyIssues(run: JarvisRun): string[] {
 
 export interface StoredRunRevalidation {
   issues: string[];
+}
+
+/**
+ * The project/source half of stored-run integrity, exported so the engine can
+ * apply it to runs supplied directly by a caller (the default loader parses and
+ * revalidates them, but `JarvisEngineDeps.load` is an injection point).
+ */
+export function restoredRunScopeIssues(run: JarvisRun): string[] {
+  return projectConsistencyIssues(run);
 }
 
 /**

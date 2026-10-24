@@ -180,6 +180,13 @@ import { lifecycleOf } from './projectLifecycle';
 import { isExplicitOfflineRequest, isJarvisWorkflowRequest, startJarvisFromChat } from './jarvis';
 import { splitInstructionAndContent } from './jarvis/instructionBoundary';
 import {
+  filterNotebookOperationGrants,
+  notebookOperationInstruction,
+  readNotebookTurnOperation,
+  restrictEnvelopeToNotebookOperation,
+} from './notebookTurnOperation';
+import { blockMutationForProjectId } from './projectAuthority';
+import {
   applyProvenanceToWriteEnvelope,
   resolveTurnAuthorityInput,
   untrustedTurnMutationPolicy,
@@ -1229,7 +1236,76 @@ export class AgentController {
       // natively. Attached to the answering request as real multimodal parts;
       // the document TEXT stays in the prompt as additive context.
       images,
+      // Fifth-gate P0 — a typed, app-owned Notebook operation. It replaces the
+      // old "compose a prompt containing the prior analysis" path: the click is
+      // authority, the analysis is DATA.
+      turnOperation: rawTurnOperation,
     } = options;
+
+    // ── Fifth-gate P0: a typed Notebook operation is the ONLY authority ─────
+    //
+    // `readNotebookTurnOperation` refuses an unknown kind or a missing project.
+    // A malformed operation must not fall back to the caller's `userMessage`,
+    // because that string still contains model-generated analysis.
+    const turnOperation = readNotebookTurnOperation(rawTurnOperation);
+    if (rawTurnOperation != null && !turnOperation) {
+      const response: AgentResponse = {
+        content:
+          'That Notebook action could not be bound to a trusted operation and selected project, so nothing was started. ' +
+          'Nothing was changed.',
+        agentName: 'System',
+        toolCalls: [],
+        metadata: { model: 'System', tier: 'ultraFast', notApplied: true },
+      };
+      yield response.content;
+      yield response;
+      return response;
+    }
+    if (turnOperation) {
+      // Fail closed BEFORE any model call: the selected project must exist and
+      // must be manageable (not frozen/closed/unknown). The executor re-checks
+      // at write time; this is the early, truthful refusal.
+      let projectRow: any = null;
+      try {
+        projectRow = await tauriAdapter.invoke('project:get', turnOperation.projectId);
+      } catch (e) {
+        appWarn('[Atlas]', 'Notebook operation project could not be read', {
+          projectId: turnOperation.projectId,
+          error: String(e),
+        });
+      }
+      if (!projectRow?.id) {
+        const response: AgentResponse = {
+          content:
+            'The selected project for that Notebook action could not be read, so no task was created. Nothing was changed.',
+          agentName: 'System',
+          toolCalls: [],
+          metadata: { model: 'System', tier: 'ultraFast', notApplied: true },
+        };
+        yield response.content;
+        yield response;
+        return response;
+      }
+      const lifecycleRefusal = await blockMutationForProjectId(turnOperation.projectId);
+      if (lifecycleRefusal) {
+        const response: AgentResponse = {
+          content: lifecycleRefusal.content,
+          agentName: 'Agent',
+          toolCalls: [],
+          metadata: {
+            model: 'System',
+            tier: 'ultraFast',
+            notApplied: true,
+            ...(lifecycleRefusal.metadata.outcomeCode
+              ? { outcomeCode: lifecycleRefusal.metadata.outcomeCode }
+              : {}),
+          },
+        };
+        yield response.content;
+        yield response;
+        return response;
+      }
+    }
 
     // ── 4th-gate P0: the authoritative user message has ONE provenance ───────
     //
@@ -1244,19 +1320,44 @@ export class AgentController {
     // There is no delimiter search here. A `User request:` string inside a
     // document is just text, and no first/last-marker rule can make it
     // authority.
-    const turnAuthorityInput = resolveTurnAuthorityInput(message, options);
+    const turnAuthorityInput = resolveTurnAuthorityInput(message, {
+      ...options,
+      // The typed operation is the authority. The caller's `userMessage` (if
+      // any) still contains the prior model analysis in the old code path, so
+      // it is deliberately NOT used when an operation is present.
+      userMessage: turnOperation ? notebookOperationInstruction(turnOperation) : options.userMessage,
+    });
     const hasTrustedUserMessage = turnAuthorityInput.trusted;
-    // The user's own words. For a trusted caller this is the supplied message;
-    // for a legacy caller it is still the best READ-ONLY classification input,
-    // but it is never used as authority (see `authorityMessage`).
+    // The operator's own typed turn, EXACTLY as the surface supplied it. NO
+    // delimiter parser runs on this string: a `User request:` line inside a
+    // pasted email is CONTENT, not authority. (Fifth-gate P0.)
+    const trustedUserText = turnAuthorityInput.authorityMessage;
+    // The conservative instruction/content boundary. Only `instruction` may
+    // classify the turn, start a workflow, resolve a row or authorise a write;
+    // pasted/quoted material stays content even though the MODEL still sees it
+    // in `message`.
+    const instructionBoundary = hasTrustedUserMessage
+      ? splitInstructionAndContent(trustedUserText)
+      : {
+          instruction: '',
+          content: '',
+          separated: false,
+          reliable: false,
+          writesAllowed: false,
+          reason: 'no trusted user message',
+        };
+    // READ-ONLY context (model prompt, history, RAG, evidence shaping). For a
+    // trusted caller this is the full typed turn, never parsed; for a legacy
+    // concatenated prompt it is the old extractor's best-effort text, used only
+    // for read routing because `authorityMessage` is empty.
     const cleanMessage = hasTrustedUserMessage
-      ? this.extractCleanMessage(turnAuthorityInput.authorityMessage)
+      ? trustedUserText
       : this.extractCleanMessage(message);
-    // The ONLY string write authority / workflow intent / project preflight
-    // may read. Empty for a legacy concatenated prompt.
-    const authorityMessage = hasTrustedUserMessage ? cleanMessage : '';
+    // The ONLY string write authority / workflow intent / project preflight may
+    // read. Empty for a legacy concatenated prompt.
+    const authorityMessage = hasTrustedUserMessage ? instructionBoundary.instruction : '';
     const jarvisInstruction = hasTrustedUserMessage
-      ? splitInstructionAndContent(authorityMessage)
+      ? instructionBoundary
       : { instruction: '', content: '', separated: false, reliable: false, writesAllowed: false, reason: 'no trusted user message' };
 
     // Stage 2G — a per-turn correlation id. `conversationId`/`sessionId` is a
@@ -1293,7 +1394,7 @@ export class AgentController {
     // 1. Check fast path first (greetings, simple patterns - no LLM needed)
     // A fast-path UI action (open a create dialog, navigate) must come from the
     // operator's own message. A legacy composed prompt gets the model path.
-    const fastResponse = hasTrustedUserMessage ? checkFastPath(cleanMessage) : null;
+    const fastResponse = hasTrustedUserMessage ? checkFastPath(authorityMessage) : null;
     if (fastResponse) {
       console.log('[AgentController] Fast path matched, returning instant response');
 
@@ -1334,12 +1435,11 @@ export class AgentController {
 
     // The turn's classification, computed ONCE at the top of the path and
     // reused by the fast-path gate below, routing, tool selection, the row
-    // preflight and the claim check. A second call on the same text would risk
-    // two consumers disagreeing about the same turn (`atlasRuntime.test.ts`
-    // pins the call count, and the deterministic paths classify separately
-    // because they run before this variable exists and return before it is
-    // used — two consumers over an identical pure input).
-    const turnIntent = classifyTurn(cleanMessage);
+    // preflight and the claim check. It reads only the AUTHORITY instruction:
+    // a command quoted inside pasted content must never classify the turn as a
+    // write or a workflow. A legacy concatenated prompt still uses its
+    // read-only extracted text for routing, but has no authority message.
+    const turnIntent = classifyTurn(hasTrustedUserMessage ? authorityMessage : cleanMessage);
 
     // Stage 2 — assemble the turn's current-object context ONCE, from
     // application state (open/selected rows the pages published, the open Work
@@ -1354,7 +1454,11 @@ export class AgentController {
     // register page with no such route — the project of the row the surface has
     // open (`surfaceProjectId`). If neither is known, grounding FAILS CLOSED.
     const surfaceProjectId = useAtlasContextStore.getState().surfaceProjectId ?? undefined;
-    const effectiveProjectId = projectId ?? surfaceProjectId ?? undefined;
+    // A typed Notebook operation carries the project the user explicitly
+    // selected. It is authoritative for this turn, even when the Notebook's
+    // linked project differs.
+    const effectiveProjectId =
+      turnOperation?.projectId ?? projectId ?? surfaceProjectId ?? undefined;
     const turnContext: TurnContext = buildTurnContext({
       activeProjectId: effectiveProjectId,
       raw: rawAtlasContext,
@@ -1433,25 +1537,35 @@ export class AgentController {
       }
     }
 
-    // The project the authority is bound to: the one the user NAMED (trusted),
-    // else the active project the surface has open, else none. A call naming a
-    // different project is refused by the runtime gate.
-    const authorityProjectBinding =
-      namedProject.kind === 'trusted' ? namedProject.projectId : effectiveProjectId;
+    // The project the authority is bound to: a typed Notebook operation's
+    // explicitly selected project, else the one the user NAMED (trusted), else
+    // the active project the surface has open, else none.
+    const authorityProjectBinding = turnOperation
+      ? turnOperation.projectId
+      : namedProject.kind === 'trusted'
+        ? namedProject.projectId
+        : effectiveProjectId;
+
+    const resolvedChatGrants = resolveChatMutationAuthority({
+      // Empty for a legacy concatenated prompt: an empty message grants
+      // nothing, which is the fail-closed answer the fourth-gate review asks
+      // for.
+      userMessage: authorityMessage,
+      writeBasisCandidates: findExplicitWriteCandidates(authorityMessage),
+      establishedProjectContext: { projectId: authorityProjectBinding },
+      entityResolution: resolvedTargets,
+      turnIdentity: turnId,
+    });
+    // A typed operation is a SECOND, independent narrowing: only create_task
+    // survives, whatever a classifier change might infer from the instruction.
+    const chatGrants = turnOperation
+      ? filterNotebookOperationGrants(turnOperation, resolvedChatGrants)
+      : resolvedChatGrants;
 
     const chatMutationAuthority = createChatMutationAuthority({
       turnId,
       projectBinding: authorityProjectBinding,
-      grants: resolveChatMutationAuthority({
-        // Empty for a legacy concatenated prompt: an empty message grants
-        // nothing, which is the fail-closed answer the fourth-gate review asks
-        // for.
-        userMessage: authorityMessage,
-        writeBasisCandidates: findExplicitWriteCandidates(authorityMessage),
-        establishedProjectContext: { projectId: authorityProjectBinding },
-        entityResolution: resolvedTargets,
-        turnIdentity: turnId,
-      }),
+      grants: chatGrants,
     });
     if (chatMutationAuthority.grants.length > 0) {
       appLog(
@@ -1477,7 +1591,7 @@ export class AgentController {
     //
     // This path is independent of `autonomousAgentEnabled`, so an on-demand
     // workflow works with proactive monitoring OFF.
-    if (hasTrustedUserMessage && isJarvisWorkflowRequest(cleanMessage)) {
+    if (!turnOperation && hasTrustedUserMessage && isJarvisWorkflowRequest(authorityMessage)) {
       const jarvisConversationId = String(conversationId ?? MAIN_CHAT_CONVERSATION_ID);
       // Offline authority comes from the INSTRUCTION half only, never from an
       // "offline" word inside a pasted document.
@@ -1746,11 +1860,10 @@ export class AgentController {
 
     // 2. Check for confirmation/rejection of a pending proposal
     const convId = conversationId || 'default';
-    // A "yes" must be the operator's own answer. A document body containing
-    // "yes" cannot confirm a pending write from a legacy concatenated prompt.
-    const cleanForCheck = hasTrustedUserMessage
-      ? this.extractCleanMessage(authorityMessage)
-      : '';
+    // A "yes" must be the operator's own answer. It reads the authority
+    // instruction only, so a pasted email containing "yes" cannot confirm a
+    // pending write from a trusted-but-composed turn.
+    const cleanForCheck = hasTrustedUserMessage ? authorityMessage : '';
 
     if (cleanForCheck && checkConfirmation(cleanForCheck)) {
       const proposal = this.pendingProposal.get(convId);
@@ -1914,6 +2027,12 @@ export class AgentController {
       appLog('[Atlas]', 'A bare confirmation carries the previous request’s write scope', {
         registers: [...writeEnvelope.registers],
       });
+    }
+    // A typed Notebook operation is narrower than any sentence: task create on
+    // the selected project, and nothing else. Applied LAST so inheritance or an
+    // `unrestricted` classifier result cannot widen it.
+    if (turnOperation) {
+      writeEnvelope = restrictEnvelopeToNotebookOperation(turnOperation, writeEnvelope);
     }
     if (hasTrustedUserMessage) {
       lastTurnEnvelopes.set(envelopeKey, { envelope: writeEnvelope, at: Date.now() });
@@ -2568,7 +2687,7 @@ export class AgentController {
     // The deterministic sub-paths (direct CRUD, a confirmed proposal) also use
     // the original authority and never reach here.
     let modelMutationAuthority: TurnMutationAuthority = chatMutationAuthority;
-    if ((capability.documentOps?.length ?? 0) > 0) {
+    if (!turnOperation && (capability.documentOps?.length ?? 0) > 0) {
       const documentGrants = resolveDocumentTurnAuthority({
         userMessage: authorityMessage,
         writeBasisCandidates: findExplicitWriteCandidates(authorityMessage),
@@ -5059,19 +5178,33 @@ User's original request: "${message}"`;
     const turnAuthority = resolveTurnAuthorityInput(userInput, {
       userMessage: trustedUserMessage,
     });
-    const cleanInput = (turnAuthority.trusted ? turnAuthority.authorityMessage : userInput).replace(
+    // The operator's exact typed turn. No delimiter parser runs on a trusted
+    // message (fifth-gate P0). The instruction half is the only authority; the
+    // full typed turn remains the READ-ONLY context the model sees.
+    const trustedUserText = turnAuthority.trusted ? turnAuthority.authorityMessage : '';
+    const instructionBoundary = turnAuthority.trusted
+      ? splitInstructionAndContent(trustedUserText)
+      : {
+          instruction: '',
+          content: '',
+          separated: false,
+          reliable: false,
+          writesAllowed: false,
+          reason: 'no trusted user message',
+        };
+    const cleanInput = (turnAuthority.trusted ? trustedUserText : userInput).replace(
       /^\[.*?\]\s*/,
       ''
     );
     // Empty for a legacy caller: no grants, no write policy, no direct write.
-    const authorityInput = turnAuthority.trusted ? cleanInput : '';
+    const authorityInput = turnAuthority.trusted ? instructionBoundary.instruction : '';
     const sessionId = conversationId; // For operation logging
 
     // v3.79.23 checkpoint 2b-2 — resolve this request's trusted write grants
     // from the user's own words and the rows the app can resolve, and thread the
     // ONE authority into every deterministic sub-path (`executeAction`,
     // proactive and direct matches) so none of them executes a write without it.
-    const chatIntent = classifyTurn(cleanInput);
+    const chatIntent = classifyTurn(turnAuthority.trusted ? authorityInput : cleanInput);
     let chatEntities: ResolvedEntity[] = [];
     if (
       turnAuthority.trusted &&
@@ -5099,7 +5232,7 @@ User's original request: "${message}"`;
     // =========================================================================
     // FAST-PATH: Identity, greetings - bypass AI entirely (instant)
     // =========================================================================
-    const fastPathResponse = turnAuthority.trusted ? checkFastPath(cleanInput) : null;
+    const fastPathResponse = turnAuthority.trusted ? checkFastPath(authorityInput) : null;
     if (fastPathResponse) {
       console.log('[AgentController] Fast-path match');
       const response: AgentResponse = {
@@ -5114,7 +5247,7 @@ User's original request: "${message}"`;
     // =========================================================================
     // NAVIGATION INTENT: "go to tasks", "show calendar", etc.
     // =========================================================================
-    const navigationIntent = turnAuthority.trusted ? checkNavigationIntent(cleanInput) : null;
+    const navigationIntent = turnAuthority.trusted ? checkNavigationIntent(authorityInput) : null;
     if (navigationIntent) {
       console.log('[AgentController] Navigation intent:', navigationIntent.path);
       // Dispatch a navigation event — App.tsx listens for this
@@ -5294,7 +5427,7 @@ User's original request: "${message}"`;
     // =========================================================================
     // SPECIALIZED TASKS: Check before LLM classification
     // =========================================================================
-    const specialized = turnAuthority.trusted ? checkSpecializedTask(cleanInput) : null;
+    const specialized = turnAuthority.trusted ? checkSpecializedTask(authorityInput) : null;
     if (specialized) {
       console.log('[AgentController] Specialized task detected:', specialized.tier);
 

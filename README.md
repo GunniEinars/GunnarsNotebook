@@ -231,3 +231,19 @@ pushed, and no independent PASS is claimed.** Verdict:
 [`docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_3.md`](docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_3.md).
 Full record:
 [`docs/ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md).
+
+---
+
+**Offline JARVIS fifth-gate targeted authority and restore fixes (development
+tree, 2026-10-24).** The fourth independent review returned **FAIL** with three
+authority-provenance BLOCKERS and one HIGH restored-action attribution defect.
+The working tree now uses a trusted typed turn directly (no delimiter reparsing),
+keeps the vision description and Notebook model analysis as prompt data only,
+gives Extract Tasks a typed app-owned operation bound to the selected project,
+and fails a restored completed action step that lacks a matching durable
+attestation. **Installed production remains v3.79.36; this work is not installed,
+launched, native/live-accepted or pushed, and no independent PASS is claimed.**
+Verdict:
+[`docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md`](docs/ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md).
+Full record:
+[`docs/ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md).

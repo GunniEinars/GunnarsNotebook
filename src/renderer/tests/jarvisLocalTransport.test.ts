@@ -243,6 +243,7 @@ async function startLocal(
     (overrides.goal as string | undefined) ??
     'JARVIS offline: greindu skjalið og segðu mér hvað það segir.';
   return engine.start({
+    userMessageTrusted: true,
     conversationId: 'synthetic-local-conversation',
     workerRuntime: 'local',
     sources: [{ id: DOC_ID }],
@@ -260,6 +261,7 @@ describe('offline JARVIS transport foundation', () => {
     const { engine, executed } = makeEngine({ local, cloud });
 
     const started = await engine.start({
+      userMessageTrusted: true,
       userMessage: 'JARVIS: greindu skjalið í þremur hlutum.',
       goal: 'JARVIS: greindu skjalið í þremur hlutum.',
       conversationId: 'cloud-conversation',

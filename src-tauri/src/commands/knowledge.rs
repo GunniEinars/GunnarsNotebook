@@ -3021,6 +3021,69 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// Fifth gate — the generic newest-1000 retention policy must not evict a
+    /// JARVIS execution attestation. An evicted attestation turns a real,
+    /// verified write into "unverifiable" on the next restart, and the run then
+    /// (correctly) fails closed for the wrong reason.
+    #[test]
+    fn retention_keeps_jarvis_attestations() {
+        let path = std::env::temp_dir().join(format!(
+            "gn_agent_log_{}_{}.db",
+            "retention",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        crate::database::init_database(path.to_str().unwrap()).expect("init db");
+        {
+            let guard = crate::database::get_connection();
+            let conn = guard.as_ref().expect("connection");
+            for i in 0..1000_i64 {
+                conn.execute(
+                    "INSERT INTO agent_action_log
+                       (id, timestamp, project_id, project_name, goal_id, tool_name,
+                        args_summary, result, result_summary, related_task_id, reasoning)
+                     VALUES (?1, ?2, 'p-1', 'Project', 'goal', 'create_task', '{}', 'success', 'ok', NULL, '')",
+                    rusqlite::params![format!("ordinary-{i}"), i + 1],
+                )
+                .expect("insert ordinary");
+            }
+            // The attestation is the OLDEST row, exactly the one the generic
+            // trim would remove first.
+            conn.execute(
+                "INSERT INTO agent_action_log
+                   (id, timestamp, project_id, project_name, goal_id, tool_name,
+                    args_summary, result, result_summary, related_task_id, reasoning)
+                 VALUES ('jarvis-action:run-1:step-1', 0, 'p-1', 'Project', 'jarvis:run-1',
+                         'create_task', '{\"runId\":\"run-1\"}', 'applied', 'ok', NULL, '')",
+                [],
+            )
+            .expect("insert attestation");
+        }
+        agent_log_add(AgentLogEntryInput {
+            id: "ordinary-new".into(),
+            timestamp: 2000,
+            project_id: "p-1".into(),
+            project_name: "Project".into(),
+            goal_id: "goal".into(),
+            tool_name: "create_task".into(),
+            args_summary: "{}".into(),
+            result: "success".into(),
+            result_summary: "ok".into(),
+            related_task_id: None,
+            reasoning: String::new(),
+        })
+        .expect("add ordinary row");
+        let kept = agent_log_list(
+            None,
+            Some(10),
+            Some("jarvis-action:run-1:step-1".into()),
+        )
+        .expect("lookup attestation");
+        assert_eq!(kept.len(), 1, "the JARVIS attestation must survive retention");
+        assert_eq!(kept[0]["result"], "applied");
+        let _ = std::fs::remove_file(&path);
+    }
+
     /// The relevance sort in `knowledgebase_query`, pinned.
     ///
     /// It read `as_i64()` on a field holding a cosine similarity, which returns
@@ -3870,12 +3933,29 @@ pub fn agent_log_add(entry: AgentLogEntryInput) -> Result<(), String> {
     )
     .map_err(|e| format!("Failed to insert agent log: {}", e))?;
 
-    // Trim to the newest 1000 entries so the table never grows unbounded.
-    // Atlas runs daily — 1000 entries covers ~6 months at 5 actions/day.
+    // Trim to the newest 1000 ORDINARY entries so the table never grows
+    // unbounded. Atlas runs daily — 1000 entries covers ~6 months at 5
+    // actions/day.
+    //
+    // FIFTH GATE — JARVIS execution attestations are EXEMPT. They are the
+    // durable evidence a restored action is checked against, and they are keyed
+    // by deterministic ids (`jarvis-exec:<approvalId>`,
+    // `jarvis-action:<runId>:<stepId>`). The generic newest-1000 policy would
+    // evict an older attestation and turn a real, verified write into
+    // "unverifiable" on the next restart. Exempting them keeps the evidence
+    // while still bounding the ordinary log.
+    //
+    // This ledger is ordinary SQLite: it is NOT cryptographically
+    // authenticated, and a person who can write the database can alter it. It
+    // is durable application evidence, not a tamper-proof seal. Do not describe
+    // it otherwise, and do not treat an editable field (an approval timestamp, a
+    // result id in app_state) as equivalent to it.
     let _ = conn.execute(
         "DELETE FROM agent_action_log WHERE id NOT IN (
             SELECT id FROM agent_action_log ORDER BY timestamp DESC LIMIT 1000
-         )",
+         )
+         AND id NOT LIKE 'jarvis-exec:%'
+         AND id NOT LIKE 'jarvis-action:%'",
         [],
     );
 

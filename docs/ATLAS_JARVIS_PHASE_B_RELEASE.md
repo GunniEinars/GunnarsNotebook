@@ -389,3 +389,16 @@ addressed in
 [`ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_FOURTH_GATE_REMEDIATION.md).
 Installed production remains v3.79.36; this work is not installed, launched,
 native/live accepted or pushed. No independent PASS is claimed.
+
+---
+
+**Fifth-gate note (2026-10-24, development tree).** The fourth independent review
+returned FAIL with three authority-provenance BLOCKERS (trusted typed turn
+reparsing, Global Atlas vision provenance, Notebook Extract Tasks provenance) and
+a HIGH restored completed-action attribution defect. The fixes and evidence are
+in
+[`ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md`](ATLAS_OFFLINE_JARVIS_FIFTH_GATE_REMEDIATION.md);
+the review verdict is preserved in
+[`ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md`](ATLAS_OFFLINE_JARVIS_SECURITY_REVIEW_FAIL_4.md).
+Installed production remains v3.79.36; this work is not installed, launched,
+native/live accepted or pushed. No independent PASS is claimed.

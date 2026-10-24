@@ -336,6 +336,8 @@
   "nbUploadDocsBeforeScaffolding": "Hladdu upp skjölum í þennan þekkingargrunn áður en sett er upp.",
   "nbStartingComprehensiveScaffold": "Hef heildaruppsetningu…",
   "nbScaffoldFailed": "Uppsetning mistókst",
+  "nbExtractSelectProjectTitle": "Veldu verkefni",
+  "nbExtractSelectProjectDescription": "Veldu verkefnið sem þessir verkþættir tilheyra áður en þeir eru dregnir út.",
   "nbNoItemsExtracted": "Engin atriði dregin út",
   "nbNoItemsExtractedHint": "AI fann engin verkefni eða áfanga. Prófaðu: (1) bæta við ítarlegri skjölum, (2) ganga úr skugga um að ský-AI sé uppsett og tengt, (3) líma inn fundargögn eða forskriftir með „Líma texta“.",
   "nbExtractionComplete": "Útdrætti lokið",
