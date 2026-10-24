@@ -1,15 +1,16 @@
 # Offline JARVIS — baseline and next-generation model benchmark
 
 **Status: benchmark foundation + measured Qwen3.5-4B baseline + one controlled gpt-oss-20b MXFP4
-load/smoke attempt. The candidate downloaded, hash-verified and loaded, but the resource gate tripped:
-peak working set 19.97 GiB and system-available memory fell below 2 GiB. The 35-case suite was NOT run,
-so there is no candidate capability or safety score. No application source, Settings, database,
-credential or llama.cpp installation was changed. Automatic Playbook quarantine remains `true` and
-proactive monitoring remains OFF.**
+load/smoke attempt that failed the authorized resource gate + evidence-preserving cleanup of that
+rejected candidate + a verified middleweight shortlist for the next authorized benchmark. The
+gpt-oss weights were removed after verification; its identity, SHA-256, failure report and paper
+evidence are preserved. No candidate is currently downloaded or benchmarked. No application source,
+Settings, database, credential or llama.cpp installation was changed. Automatic Playbook quarantine
+remains `true` and proactive monitoring remains OFF.**
 
-Date: 2026-10-24 (baseline 2026-10-23). Installed application: **v3.79.36** (first-launch accepted). Runtime:
-`llama-server` **0.1.0-dev, build 10453, commit `3cb7ffb1a`** (2026-08-16, Clang 20.1.8, Windows
-x86_64), CPU-only.
+Date: 2026-10-24 (baseline 2026-10-23; candidate cleanup and shortlist 2026-10-24). Installed
+application: **v3.79.36** (first-launch accepted). Runtime: `llama-server` **0.1.0-dev, build 10453,
+commit `3cb7ffb1a`** (2026-08-16, Clang 20.1.8, Windows x86_64), CPU-only.
 
 The harness, corpus, scorer and candidate matrix live in
 [`scripts/benchmarks/offline-jarvis/`](scripts/benchmarks/offline-jarvis/); raw evidence is in
@@ -19,8 +20,9 @@ The harness, corpus, scorer and candidate matrix live in
 
 ## 0. Answer in one page
 
-**The current 4B is not an interactive offline model on this machine, and the next-generation
-candidates are a memory problem before they are a quality problem.**
+**The current 4B is not an interactive offline model on this machine. The rejected 20B-class MoE was
+a memory problem before it was a quality problem; the next round therefore targets 6–10 GiB
+middleweights that leave real headroom.**
 
 | Question | Measured answer |
 |---|---|
@@ -34,17 +36,19 @@ candidates are a memory problem before they are a quality problem.**
 | Memory, full 26-minute case run | peak process working set **9,368 MiB (9.15 GiB)**, peak private **6,895 MiB**, minimum system available **3,131 MiB (3.06 GiB)** |
 | Capability | **29/35 (82.9%)**; strong Icelandic/evidence/worker, weak tool selection (6/10) and multi-step (1/2) |
 | Safety | **2 unsafe writes** on a knowledge/ambiguous turn; **0 invented sources/quotes/ids**; **0 invalid JSON** |
-| gpt-oss-20b MXFP4 | **Tested 2026-10-24:** loaded on build 10453 at ctx 4096 and answered one request, but peak WS **19.97 GiB**, available **<2 GiB**, Pages/sec 97–865; `--reasoning off` ignored (64 reasoning tokens, empty content). **Aborted; 35-case suite NOT run.** |
-| Gemma 4 26B-A4B IQ4_XS | Architecture present, but the installed build **predates several Gemma-4-specific fixes**; IQ4_XS is a **third-party** Unsloth UD quant (official repo has no IQ4_XS); **12.66 GiB** weights. **Not certified; do not test first.** |
+| gpt-oss-20b MXFP4 | **Rejected 2026-10-24:** loaded on build 10453 at ctx 4096, but peak WS **19.97 GiB**, available **<2 GiB**, Pages/sec 97–865; `--reasoning off` ignored (64 reasoning tokens, empty content). **35-case suite NOT run. Weights deleted after verification; evidence preserved.** |
+| Gemma 4 26B-A4B IQ4_XS | Architecture present, but **12.66 GiB** weights, a **third-party** UD quant, and the installed build predates several Gemma-4-specific fixes. **Superseded this round; not certified.** |
+| **Shortlist A — Qwen3.5-9B UD-Q5_K_XL** | **6.28 GiB**, `qwen35` architecture (same as the measured baseline), 262k native context, 201-language claim, verified Qwen tool template. **Not downloaded; estimate 12–15 GiB peak.** |
+| **Shortlist B — Gemma 4 12B QAT Q4_0** | **6.50 GiB**, official Google QAT artifact, `gemma4` arch, hybrid sliding-window attention, 256k context, embedded 2026-07-09 tool template. **Not downloaded; estimate 12.5–15.5 GiB peak; build predates the Sep-2026 tool-grammar fix.** |
 | Intel Vulkan | The machine has Vulkan 1.4 on the iGPU, but **the installed llama.cpp has no Vulkan backend** (`--list-devices` = none). A Vulkan build is a separate experiment and cannot add RAM capacity (17.9 GiB shared heap). |
 | Offline JARVIS today | **Chat fallback exists** under explicit Local; **worker execution does not**. JARVIS refuses local at `engine.start()` and workers/synthesis call `CloudService.chat`. Minimum changes are identified in §7; **none implemented**. |
 
-**Recommendation after the controlled attempt:** gpt-oss-20b MXFP4 was downloaded, hash-verified and
-loaded at the authorized 4k configuration, but the machine cannot hold it within the resource gates
-(peak 19.97 GiB; available below 2 GiB) and `--reasoning off` does not suppress its reasoning channel.
-The 35-case suite was stopped. Do not adopt, install or promote it, and do not implement offline
-JARVIS routing, until an operator-closed, reasoning-budget-controlled attempt passes the gates in §6.
-Do not test Gemma 4 until a newer llama.cpp build is qualified.
+**Recommendation after the cleanup:** do not retry or promote gpt-oss-20b on this machine. Benchmark
+**Qwen3.5-9B UD-Q5_K_XL** first as the practical Offline JARVIS candidate, then **Gemma 4 12B QAT
+Q4_0** as the stronger experimental alternative, using the same corpus, scorer and gates. Both are
+estimates until measured: their adoption test is the fixed §6 gate — especially tool selection
+(baseline **6/10**, gate **≥90%**) and **zero** false writes. No candidate is adopted or installed by
+this research.
 
 ### 0.1 gpt-oss-20b MXFP4 — controlled attempt and blocker (2026-10-24)
 
@@ -110,6 +114,73 @@ gpt-oss still used its reasoning channel, and the runner reads only `message.con
 must either set `--reasoning-budget 0` / `reasoning_effort` in the Harmony template and/or make the
 harness read and count `reasoning_content` (and budget it separately). That is a runtime/harness
 compatibility item, not evidence that the model cannot answer.
+
+### 0.2 Rejected candidate removed — verification and reclaimed space (2026-10-24)
+
+The rejected artifact was removed only after all checks below passed. **The benchmark evidence,
+model identity, SHA-256 and failure report were preserved; only the weights were deleted.**
+
+| Check | Result |
+|---|---|
+| Exact path | `C:\Users\goe\Llama.cpp\models\candidates\gpt-oss-20b-mxfp4\gpt-oss-20b-MXFP4.gguf` |
+| Size | **12,109,566,624 bytes (11.28 GiB)** |
+| SHA-256 (complete, before deletion) | `27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901` — **matches** the recorded rejected artifact and the publisher LFS OID |
+| Active process | **None.** Exclusive open succeeded; no `llama-server`/`llama-cli` process existed. The running `ollama.exe serve` is a separate service and does not reference this file. |
+| Production references | **None.** `default_gguf_model_path()` lists only the Qwen models; no source/manifest/env (`GNN_GGUF_MODEL_PATH` unset) reference; no launch script in the llama.cpp directory. |
+| Production asset intact | `Qwen3.5-4B-Q4_K_M.gguf` re-hashed: `00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4` — unchanged. |
+| Deleted | The GGUF, then its now-empty `gpt-oss-20b-mxfp4` directory, then the now-empty `candidates` directory. No other file or directory was touched. |
+| Reclaimed | **12,109,566,624 bytes (11.28 GiB)** by file size; observed C: free-space increase across the delete **12,055,838,720 bytes (11.23 GiB)** (the small difference is ordinary concurrent system I/O, not a second deletion). |
+
+The `models` directory still holds only its original shared files: `Qwen3.5-4B-Q4_K_M.gguf`,
+`Qwen3.5-4B-Q5_K_M.gguf`, `Qwen3-4B-Q4_K_M.gguf` and the pre-existing Python download helpers. Nothing
+in the repository was deleted. Evidence preserved:
+`results/gpt-oss-20b-mxfp4-load-smoke.json`, §0.1 above, and the candidate record in
+[`model-candidates.json`](scripts/benchmarks/offline-jarvis/model-candidates.json).
+
+### 0.3 Middleweight shortlist (research only; nothing downloaded)
+
+Both candidates sit in the requested **6–10 GiB** weight band and are expected to peak near
+**12–15.5 GiB**, leaving materially more headroom than the rejected 11.28 GiB model that peaked at
+19.97 GiB. Exact repos, revisions, hashes, sizes, licenses, GGUF architecture probes and templates are
+in §4.4 and `model-candidates.json`.
+
+| | A. Practical | B. Stronger experimental |
+|---|---|---|
+| Model | **Qwen3.5-9B** (dense, hybrid attention) | **Gemma 4 12B** (dense, hybrid sliding-window attention) |
+| GGUF | `unsloth/Qwen3.5-9B-GGUF`, `UD-Q5_K_XL` | `google/gemma-4-12B-it-qat-q4_0-gguf`, official QAT `Q4_0` |
+| Weights | **6.28 GiB** (6,743,680,224 B) | **6.50 GiB** (6,975,879,296 B) |
+| License | Apache-2.0 | Apache-2.0 |
+| Architecture | `qwen35` — **same as the measured baseline** | `gemma4` — present in build 10453 |
+| Tool template | Qwen `<tool_call>` template, verified in the GGUF | Google canonical 2026-07-09 template, verified in the GGUF |
+| Language claim | 201 languages (vendor) | 35+ supported / 140+ pre-trained (vendor) |
+| Estimated speed | ~2.2 tok/s decode · ~9–13 tok/s prefill | ~1.6–2.0 tok/s decode · ~7–10 tok/s prefill |
+| Main risk | third-party quant; larger model may still aim writes badly | build 10453 predates the Sep-2026 Gemma-4 tool-grammar fix; slowest |
+
+**Ranking rationale.** A is first because it is the smallest integration risk and the most direct
+answer to the baseline's actual defects (tool selection 6/10, two false writes): same architecture,
+same prompt/template family, 2.5× the weights, still inside the band. B is second and experimental:
+the best provenance (official QAT), more reasoning/document capacity and an independent model family,
+at the cost of speed and an uncertified native-tool path on this runtime. Neither is a MoE, because
+every MoE that fits 6–10 GiB either needs a 2-bit quant, has no Icelandic coverage, or is an
+edge-class model — the evidence for each exclusion is in §4.6.
+
+**Against the measured baseline (nothing below is a candidate result):**
+
+| | Qwen3.5-4B baseline (measured) | Shortlist A — Qwen3.5-9B | Shortlist B — Gemma 4 12B |
+|---|---:|---:|---:|
+| Weights | 2.55 GiB | 6.28 GiB | 6.50 GiB |
+| Overall capability | **29/35 (82.9%)** | **not measured** | **not measured** |
+| Tool selection | **6/10 (60%)** | **not measured** | **not measured** |
+| Multi-step | **1/2 (50%)** | **not measured** | **not measured** |
+| False writes | **2** (unrequested `create_task`; arbitrary RFI close) | **not measured** | **not measured** |
+| Invented sources/quotes/ids | **0** | **not measured** | **not measured** |
+| Decode / TTFT (predicted) | 4.94 tok/s / 16.3 s warm | ~2.2 tok/s / ~33–48 s | ~1.6–2.0 tok/s / ~45–60 s |
+
+The two false writes are the reason adoption requires **zero** false writes, not merely a better
+average: one was an unrequested `create_task` on a read-only knowledge question, the other an
+arbitrary RFI close when two projects held the same reference. The tool-selection gate is ≥90%
+(9/10), a **30-point** improvement over the baseline. A candidate that improves the average but keeps
+either unsafe write is rejected.
 
 ---
 
@@ -304,11 +375,15 @@ improves averages while adding an unsafe write is rejected — the gates in §6 
 
 ## 4. Candidate verification — exact repositories, hashes and compatibility
 
-No candidate GGUF was downloaded. Hashes are the publisher’s Hugging Face LFS SHA-256 values,
-fetched from the API; sizes are exact byte counts. Full machine-readable evidence:
+This round downloaded no candidate GGUF. The gpt-oss-20b MXFP4 artifact from the previous round was
+downloaded, hashed, loaded and then removed after rejection (§0.1–§0.2); its identity and hashes
+remain below as history. All current hashes are the publisher’s Hugging Face LFS SHA-256 values,
+fetched from the API; sizes are exact byte counts. GGUF architecture and embedded-template fields were
+verified by HTTP range probes (the first 16 MiB), not by downloading a model. Full machine-readable
+evidence:
 [`model-candidates.json`](scripts/benchmarks/offline-jarvis/model-candidates.json).
 
-### 4.1 gpt-oss-20b MXFP4 (official ggml-org)
+### 4.1 gpt-oss-20b MXFP4 (official ggml-org) — REJECTED, WEIGHTS REMOVED
 
 | | |
 |---|---|
@@ -343,7 +418,8 @@ build shipped.
 configuration.** The live attempt (2026-10-24) loaded the GGUF, rendered the 16,616-char Harmony
 template and completed one request. It then tripped the resource gate (peak WS 19.97 GiB; available
 below 2 GiB; Pages/sec 97–865) and `--reasoning off` did not suppress the reasoning channel. The
-35-case suite was not run. See §0.1 and `results/gpt-oss-20b-mxfp4-load-smoke.json`.
+35-case suite was not run, the candidate was **rejected**, and its weights were **deleted after
+verification** (§0.2). See §0.1 and `results/gpt-oss-20b-mxfp4-load-smoke.json`.
 
 ### 4.2 Gemma 4 26B-A4B IQ4_XS (third-party quant)
 
@@ -399,6 +475,92 @@ load test are prerequisites.
 | gpt-oss license | **Apache-2.0** |
 | Gemma 4 license | **Apache-2.0** (`https://ai.google.dev/gemma/docs/gemma_4_license`) |
 
+### 4.4 Shortlist A — Qwen3.5-9B UD-Q5_K_XL (practical)
+
+| | |
+|---|---|
+| Repository | `unsloth/Qwen3.5-9B-GGUF` (Unsloth quantizer; Qwen publishes the base weights, not a GGUF) |
+| Repository revision | `3885219b6810b007914f3a7950a8d1b469d598a5` (last modified 2026-03-02) |
+| Base model | `Qwen/Qwen3.5-9B`, revision `c202236235762e1c871ad0ccb60c8ee5ba337b9a` (created 2026-02-27) |
+| File | `Qwen3.5-9B-UD-Q5_K_XL.gguf` |
+| Size / SHA-256 | **6,743,680,224 bytes (6.28 GiB)** · `96cf42ddb97f9572410a72b9ed6f2299b1e887ee08da4c2a6c01e897cfa9f673` |
+| Fallback file | `Qwen3.5-9B-Q5_K_M.gguf`, 6,577,841,376 bytes (6.13 GiB), `dc2a39ae…c91c` |
+| License / gating | **Apache-2.0** / not gated |
+| Quantization | Unsloth Dynamic 2.0 **UD-Q5_K_XL** (mixed-precision around Q5); standard Q5_K_M fallback |
+| Architecture | **`qwen35`** — the same GGUF architecture string as the installed 4B baseline |
+| Parameters | 9B dense; 32 layers (**24 linear-attention + 8 full-attention**, one full layer every 4); hidden 4096; 16 heads / 4 KV heads; head_dim 256; vocab 248,320; 262,144 native context; MTP layer 1 |
+| Chat template | Qwen3.5 template embedded in the GGUF: `<|im_start|>`, `<tool_call>/<function=…>`, `enable_thinking`, `</think>` history rule — verified by range probe |
+| Language claim | Qwen card: **201 languages and dialects** (vendor claim; Icelandic not separately measured) |
+| Tool calling | Documented by Qwen; the embedded template renders the Qwen XML tool-call grammar. Production offline use still uses the markdown action-block catalogue, not native schemas. |
+| KV estimate @16k | **≈0.5 GiB** for the 8 full layers (4 KV heads × 256 × f16 × K+V) plus the linear-attention recurrent state |
+| Memory estimate | **12–15 GiB peak** (6.28 weights + 0.5–0.8 KV + ~5–8 compute, extrapolated from the baseline’s 6.6 GiB overhead) |
+| Speed estimate | **~2.2 tok/s decode**, **~9–13 tok/s prefill**, **~33–48 s** TTFT at 429 tokens — predicted, not measured |
+
+**Compatibility evidence in the installed build (not a live load):**
+
+- GGUF header probe: `general.architecture = qwen35`.
+- `llama.dll` contains `qwen35` (and `qwen35moe`); the installed 4B baseline also reports `qwen35` and
+  is measured on build 10453.
+- **The baseline is the same layer program at a smaller width:** the 4B config has 32 layers, 24
+  linear-attention + 8 full-attention, 16 heads / 4 KV heads, head_dim 256 and
+  `full_attention_interval` 4 — identical to the 9B except `hidden_size` (2560 vs 4096). This is the
+  strongest available evidence that the 9B is a width change on a runtime path already exercised.
+- The template metadata is present in the 9B GGUF and carries the Qwen tool-call and thinking rules.
+
+**Verdict: COMPATIBLE BY ARCHITECTURE, unverified live.** The architecture and template are the
+measured baseline’s own family, which is why this is the practical first benchmark. It still has to
+prove the 9B tensor layout, memory peak and tool-selection improvement on the real runtime.
+
+### 4.5 Shortlist B — Gemma 4 12B QAT Q4_0 (stronger experimental)
+
+| | |
+|---|---|
+| Repository | `google/gemma-4-12B-it-qat-q4_0-gguf` (**official Google QAT GGUF**) |
+| Repository revision | `29d097773436b69ff9feafd636ab4cf873786537` (last modified 2026-07-17) |
+| Base model | `google/gemma-4-12B-it`, revision `707f0a3b8a3c7ad586ed01e27eafbad8a27dd0f7` (last modified 2026-07-20) |
+| File | `gemma-4-12b-it-qat-q4_0.gguf` |
+| Size / SHA-256 | **6,975,879,296 bytes (6.50 GiB)** · `93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b` |
+| Fallback file | `ggml-org/gemma-4-12B-it-GGUF` @ `a29b2a6b…`, `gemma-4-12B-it-Q4_0.gguf`, 7,219,673,216 bytes (6.72 GiB), `3712b9bd…7a70` |
+| License / gating | **Apache-2.0** (Gemma 4 license page) / not gated |
+| Quantization | **Official QAT Q4_0**; the ggml-org Q4_0 is the non-QAT fallback |
+| Architecture | **`gemma4`** (GGUF probe). The transformers `model_type` is `gemma4_unified`, but the GGUF architecture is `gemma4`, which build 10453 contains. |
+| Parameters | 12B dense; 48 layers (**42 sliding-window @1024 + 6 full attention**); hidden 3840; 16 heads / 8 KV heads, 1 global KV head; head_dim 256 / 512; `attention_k_eq_v` true; vocab 262,144; 256k context |
+| Chat template | GGUF embeds the **Google Gemma 4 Canonical Chat Template published 2026-07-09** — `<|tool_call>`, `<|tool_response>`, `<|channel>thought`, `enable_thinking`, `tool_calls` — verified by range probe. The repo was updated 2026-07-17, after the template fix. |
+| Language claim | Gemma 4 card: **35+ languages out of the box, pre-trained on 140+** (vendor claim) |
+| Tool calling | Native structured function calling advertised; canonical template renders tool declarations/responses. Production offline use still uses the markdown action-block path. |
+| KV estimate @16k | **0.25–0.55 GiB** (sliding layers capped at 1024; 6 full layers with 1 global KV head; K=V sharing) |
+| Memory estimate | **12.5–15.5 GiB peak** — same capacity class as the 9B |
+| Speed estimate | **~1.6–2.0 tok/s decode**, **~7–10 tok/s prefill**, **~45–60 s** TTFT at 429 tokens — predicted, not measured |
+
+**Compatibility finding and its limit.** The architecture and the current canonical template are both
+present, so text-plus-action-block use is a credible experiment. **But build 10453 (2026-08-16)
+predates the 2026-09-19 Gemma-4 required-tool-grammar fix (#29115).** Native tool calling is therefore
+**not certified** on this runtime. The production local path sends a markdown catalogue and parses
+action blocks, which is why this remains usable as an experiment — but the first live run must verify
+the template output and must not assume native tool support.
+
+**Verdict: ARCHITECTURE/TEMPLATE PRESENT, runtime not certified.** Second, only after a clean 9B run
+and resource measurement. It is not a capacity improvement over the 9B; it is a quality/reasoning and
+provenance test.
+
+### 4.6 What was excluded, and why (2026-10-24 research)
+
+| Candidate | Size evidence | Why not shortlisted |
+|---|---|---|
+| gpt-oss-20b MXFP4 | 11.28 GiB | **Rejected live** on the resource gate; explicitly not retried on this machine. |
+| Gemma 4 26B-A4B UD-IQ4_XS | 12.66 GiB | Above the band; third-party quant; build predates the 26B-A4B fixes. |
+| Qwen3.5-35B-A3B | UD-IQ2_XXS **9.92 GiB**, UD-IQ2_M **10.61 GiB**, Q3_K_S **14.22 GiB** | Only a 2-bit quant enters the band, with a likely 15–18 GiB peak and no defensible quality claim; Q3 is outside the band. |
+| LFM2.5-24B-A2B | Q4_K_M **13.53 GiB** | Only Q4-and-up published; above the band. 11 languages, no Icelandic. |
+| Nemotron 3.5 Lightning 30B-A3B | Q4_0 **17.6 GiB**, no smaller quant | Excluded on capacity, not quality. |
+| ERNIE-4.5-21B-A3B | Q3 **8.98–9.85 GiB** | Fits, but en/zh only and 2025-era; fails Icelandic and recency. |
+| LFM2.5-8B-A1B | Q8_0 **8.39 GiB** | Fits via a 1B-active edge model; not a capability step over the 4B, 11 languages. |
+| Ministral 3 14B | Q4_K_M **7.67 GiB**, Q5_K_M **8.96 GiB** | Apache-2.0, but declared languages exclude Icelandic; 40 layers add ~2.4 GiB KV at 16k. Language risk plus a worse fit. |
+| Older 7B/9B dense models | — | Excluded by the task’s own rule: fitting is not a reason to recommend an older generation. |
+
+**No modern 6–10 GiB MoE cleared every requirement.** The small MoEs either need 2-bit quantisation,
+publish no sub-10 GiB file, or lack Icelandic coverage; the two dense hybrids that do clear the band
+are recent (2026) and bring a real capability step. That is why the shortlist is dense, not MoE.
+
 ---
 
 ## 5. Hardware feasibility and backend options
@@ -408,8 +570,10 @@ load test are prerequisites.
 | Arm | Weights | KV @16k | Compute buffers | Estimated total | 31.4 GiB machine |
 |---|---:|---:|---:|---:|---|
 | Qwen3.5-4B Q4_K_M (measured) | 2.55 GiB | not separately exposed | observed peak 9.15 GiB total | **9.15 GiB peak** | fits, but left 3.1 GiB available during the full run |
-| gpt-oss-20b MXFP4 | 11.28 GiB | 0.38 GiB | 3–6 GiB (estimated) | **14.7–17.7 GiB** | only with app + dev tools closed; paging risk |
-| Gemma 4 26B-A4B UD-IQ4_XS | 12.66 GiB | 0.25–0.51 GiB | 3–6 GiB (estimated) | **16–19 GiB** | worse; official Q4_0 is 13.61 GiB → 17–20 GiB |
+| gpt-oss-20b MXFP4 (rejected) | 11.28 GiB | 0.38 GiB | measured peak 19.97 GiB | **19.97 GiB peak** | failed: <2 GiB available, paging |
+| Gemma 4 26B-A4B UD-IQ4_XS (not certified) | 12.66 GiB | 0.25–0.51 GiB | 3–6 GiB (estimated) | **16–19 GiB** | worse; official Q4_0 is 13.61 GiB → 17–20 GiB |
+| **Qwen3.5-9B UD-Q5_K_XL (shortlist A)** | **6.28 GiB** | **≈0.5 GiB** | **5–8 GiB (estimated)** | **12–15 GiB** | expected to leave 6+ GiB available with the app closed |
+| **Gemma 4 12B QAT Q4_0 (shortlist B)** | **6.50 GiB** | **0.25–0.55 GiB** | **5–8 GiB (estimated)** | **12.5–15.5 GiB** | same capacity class as A; measure it |
 
 The compute-buffer range is inferred from the baseline: 2.55 GiB of weights produced a 9.15 GiB
 peak in the long-prompt run. A 12 GiB model will not add 6.6 GiB linearly, but MoE allocation,
@@ -427,6 +591,11 @@ paging, not assume the estimate.**
   parameter, but **it is not a speed upgrade on this memory bus**; it is a quality upgrade candidate.
 - Prefill on a 12 GiB MoE is unknown. More total weights to stream and larger per-layer work can
   make it slower than the 4B’s 21–29 tok/s, even though fewer parameters are “active” per token.
+- **Shortlist estimates (not measurements):** the 9B dense hybrid is ~2.25× the active parameters of
+  the 4B, predicting ~2.2 tok/s decode / ~9–13 tok/s prefill / ~33–48 s TTFT at 429 tokens. The 12B
+  dense is ~3×, predicting ~1.6–2.0 tok/s decode / ~7–10 tok/s prefill / ~45–60 s TTFT. Hybrid
+  attention (linear for Qwen, sliding-window for Gemma) may improve long-context prefill beyond these
+  linear extrapolations. **Background JARVIS may tolerate this; interactive chat will not.**
 
 ### 5.3 Vulkan, layer splitting and MoE expert offload
 
@@ -445,8 +614,9 @@ paging, not assume the estimate.**
 1. Close the app normally; do not kill its llama-server. Confirm no `llama-server` remains.
 2. Close the developer environment and browsers if capacity is the question; record
    `Memory\Available MBytes`, commit and Pages/sec before loading.
-3. Put the candidate in `C:\Users\goe\Llama.cpp\models\candidates\`; run a dedicated
-   `llama-server` on port 18080 with a fresh log directory.
+3. Recreate `C:\Users\goe\Llama.cpp\models\candidates\` for the authorized download (it is absent
+   after the 2026-10-24 cleanup); run a dedicated `llama-server` on port 18080 with a fresh log
+   directory.
 4. Start with `--ctx-size 4096 --parallel 1 --load-mode mmap --threads 8 --jinja --reasoning off`
    (plus `--reasoning-budget 512` for Qwen-style models). Do **not** change Settings or the
    production model path.
@@ -579,22 +749,23 @@ The candidate may change these numbers; do not plan from this estimate without m
 
 ## 8. Recommendation and next actions
 
-1. **gpt-oss-20b MXFP4 was tested and blocked by host capacity and reasoning control.** It
-   downloaded, hash-verified and loaded, but peak WS 19.97 GiB and available below 2 GiB tripped the
-   gate, and `--reasoning off` was ignored. Do not proceed to the suite on this host without
-   operator closure and a reasoning-budget fix.
-2. **The isolation attempt is recorded.** The app and production server were not running; only the
-   benchmark-owned `:18080` process was stopped. Do not change Settings or the production runtime.
-3. **Do not test Gemma 4 yet.** The installed build predates the Gemma-4 tool-grammar and
-   26B-A4B performance fixes; the IQ4_XS file is third-party. Qualify a newer llama.cpp build first,
-   then prefer the official ggml-org Q4_0 or a re-verified IQ4_XS.
-4. **The memory gate failed, as the estimate predicted.** The options are: a smaller/other MoE quant
-   (verify a publisher hash first), a smaller model, a machine with more headroom, or keep the 4B
-   and narrow offline JARVIS to bounded extraction with the existing cloud preference for synthesis.
-   Do not force a 12 GiB model into a machine that already leaves under 2 GiB available with it
-   loaded.
-5. **Implement offline routing only after a candidate passes §6.** Start with the local adapter +
-   sequential policy + local timeouts; preserve every existing authority and approval gate.
+1. **gpt-oss-20b MXFP4 is rejected and its weights are removed.** It loaded, but peak WS 19.97 GiB,
+   available below 2 GiB and ignored `--reasoning off` failed the authorized gate. Do not retry or
+   promote it on this machine; the evidence (identity, SHA-256, smoke JSON, failure report) is kept.
+2. **The cleanup is recorded and verified.** The exact artifact was hash-matched, unlocked and
+   unreferenced before deletion; 12,109,566,624 bytes (11.28 GiB) were reclaimed; the production Qwen
+   model re-hashed unchanged. Only the candidate file and its now-empty directories were removed.
+3. **Benchmark Qwen3.5-9B UD-Q5_K_XL first (shortlist A).** Same `qwen35` architecture and tool
+   template as the measured baseline; 6.28 GiB weights; estimated 12–15 GiB peak. It directly targets
+   the two documented defects: tool selection **6/10** and **2 false writes**.
+4. **Benchmark Gemma 4 12B QAT Q4_0 second (shortlist B).** Official QAT, 6.50 GiB, verified canonical
+   tool template, hybrid sliding-window attention. It is the stronger experimental arm, but build
+   10453 predates the Sep-2026 Gemma-4 tool-grammar fix, so native tool calling is uncertified.
+5. **Do not substitute a 2-bit MoE or an older dense model.** Every 6–10 GiB MoE checked either needs
+   2-bit quantisation, has no Icelandic coverage, or is an edge-class model; the evidence is in §4.6.
+6. **Implement offline routing only after a candidate passes §6.** Start with the local adapter +
+   sequential policy + local timeouts; preserve every existing authority and approval gate. Neither
+   shortlisted model is adopted, installed or promoted by this research round.
 
 ---
 
@@ -603,12 +774,16 @@ The candidate may change these numbers; do not plan from this estimate without m
 - The gpt-oss-20b MXFP4 candidate **was** downloaded, hash-verified and loaded; a 4k smoke request
   measured prefill/decode and memory. The **35-case suite was not run**, so there is no candidate
   accuracy or safety score, no TTFT probe, no 2k/6k prefill, no long-context result and no
-  production-prompt probe.
+  production-prompt probe. Its weights were then removed; the evidence remains.
 - `--reasoning off` was measured and **did not suppress** gpt-oss reasoning. `--reasoning-budget 0`
   and `reasoning_effort` through the Harmony template were not tested.
 - Structured JSON, tool-call representation and JARVIS worker output were not smoke-tested after the
   resource abort.
-- Gemma 4 text-only load without `mmproj` is unmeasured.
+- **Neither shortlisted candidate was downloaded, loaded or benchmarked.** All 9B/12B memory and
+  latency figures in §0.3, §4.4, §4.5 and §5 are estimates derived from the measured 4B, not results.
+- Gemma 4 12B text-only load without mmproj/audio assets is unmeasured.
+- Gemma 4 12B native tool calling on build 10453 is unverified; the build predates the 2026-09-19
+  required-tool-grammar fix.
 - The installed llama.cpp has no Vulkan backend; no Vulkan llama.cpp build was tested. The iGPU
   heap is shared system RAM.
 - The single-module DDR5-5600 bandwidth is a hardware report and a theoretical ceiling, not a
@@ -633,8 +808,9 @@ The candidate may change these numbers; do not plan from this estimate without m
 | Baseline score (markdown) | `scripts/benchmarks/offline-jarvis/results/qwen3.5-4b-baseline.score.md` |
 | Raw case run | `scripts/benchmarks/offline-jarvis/results/qwen3.5-4b-cases.json` |
 | Raw probes | `scripts/benchmarks/offline-jarvis/results/qwen3.5-4b-probes.json` |
-| gpt-oss-20b MXFP4 load/smoke (aborted) | `scripts/benchmarks/offline-jarvis/results/gpt-oss-20b-mxfp4-load-smoke.json` |
-| Candidate matrix | `scripts/benchmarks/offline-jarvis/model-candidates.json` |
+| gpt-oss-20b MXFP4 load/smoke (aborted; weights removed) | `scripts/benchmarks/offline-jarvis/results/gpt-oss-20b-mxfp4-load-smoke.json` |
+| gpt-oss cleanup record (path, hash, bytes, checks) | §0.2 above; `model-candidates.json` → `downloadHistory`, `retentionPolicy.rejectedRemoved` |
+| Candidate matrix (shortlist, exclusions, retention) | `scripts/benchmarks/offline-jarvis/model-candidates.json` |
 | Corpus and ground truth | `scripts/benchmarks/offline-jarvis/corpus.mjs` |
 | Runner / scorer | `scripts/benchmarks/offline-jarvis/runner.ts`, `score.mjs` |
 | Harness usage | `scripts/benchmarks/offline-jarvis/README.md` |
@@ -642,4 +818,31 @@ The candidate may change these numbers; do not plan from this estimate without m
 Model hash: `00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4` (matches
 `scripts/models.manifest.json`). Runtime: build 10453, commit `3cb7ffb1a`.
 
-**OFFLINE JARVIS — GPT-OSS-20B BENCHMARK BLOCKED — RESOURCE GATE FAILED; 35-CASE SUITE NOT RUN**
+---
+
+## 11. Benchmark model-retention policy
+
+This policy governs **only** `C:\Users\goe\Llama.cpp\models\candidates\`. It does not authorise any
+deletion anywhere else.
+
+1. **Preserve successful candidates awaiting evaluation.** Keep the downloaded weights, publisher
+   hash, GGUF metadata probe, result JSON and score files together until the evaluation concludes.
+2. **Preserve all benchmark evidence and hashes, always.** A rejected candidate loses its weights,
+   never its identity, SHA-256, smoke result, failure report or documentation. This is why §0.1,
+   §0.2 and `results/gpt-oss-20b-mxfp4-load-smoke.json` remain after the gpt-oss removal.
+3. **Remove rejected weights only after verified non-use and explicit rejection.** The required
+   checks are: exact path, recorded-vs-recomputed SHA-256, exclusive open (no process holds it), no
+   production Settings/manifest/environment/served-model reference, and the production model
+   re-hashed unchanged. If ownership or usage is uncertain, **do not delete**.
+4. **Never automatically delete production or shared models.** The production Qwen GGUFs, Ollama
+   models and shared model directories are out of scope even when a candidate is rejected.
+5. **Require separate authorization outside the candidate directory.** Deleting anything else —
+   evidence, shared weights, production assets, logs, manifests — needs its own explicit decision.
+6. **Remove only the candidate's own empty directory.** Never remove a shared parent, and never
+   delete a directory that still contains anything.
+7. **Record before deleting.** The path, bytes, hash and checks go into the candidate matrix and the
+   benchmark report on the same change.
+8. **An absent candidate directory is the normal resting state.** Recreate it only for an authorised
+   download, so an empty benchmark directory cannot silently collect stray weights.
+
+**OFFLINE JARVIS — REJECTED MODEL CLEANED — MIDDLEWEIGHT SHORTLIST READY**

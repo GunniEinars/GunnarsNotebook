@@ -119,7 +119,7 @@ All sampling numbers are MiB as measured by `Get-Process` / `Win32_OperatingSyst
 [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](../../../OFFLINE_JARVIS_MODEL_BENCHMARK.md)
 for the full measured report and candidate matrix.
 
-## Candidate attempt — gpt-oss-20b MXFP4 (2026-10-24)
+## Candidate attempt — gpt-oss-20b MXFP4 (2026-10-24) — REJECTED, WEIGHTS REMOVED
 
 The official artifact was downloaded to
 `C:\Users\goe\Llama.cpp\models\candidates\gpt-oss-20b-mxfp4\` and its complete
@@ -145,3 +145,43 @@ template, and must count `reasoning_content` if reasoning is allowed.
 Evidence: [`results/gpt-oss-20b-mxfp4-load-smoke.json`](results/gpt-oss-20b-mxfp4-load-smoke.json).
 No score file exists for this candidate, and the absence is intentional: a 0/35
 score would falsely imply that the suite ran and the model failed every case.
+
+**Cleanup (2026-10-24).** The rejected GGUF was deleted only after the exact path,
+complete SHA-256, exclusive-open check, process scan and production-reference scan
+passed; the now-empty `gpt-oss-20b-mxfp4` and `candidates` directories were then
+removed. **12,109,566,624 bytes (11.28 GiB)** were reclaimed by file size. The
+production `Qwen3.5-4B-Q4_K_M.gguf` re-hashed unchanged
+(`00fe7986…ef11a4`). Only the weights were removed; this README, the smoke JSON,
+§0.1/§0.2 of the report and `model-candidates.json` preserve the identity,
+SHA-256 and failure.
+
+## Next candidates — shortlist (research only, not downloaded)
+
+| | A. Practical | B. Stronger experimental |
+|---|---|---|
+| Model | **Qwen3.5-9B** | **Gemma 4 12B** (official QAT) |
+| GGUF | `unsloth/Qwen3.5-9B-GGUF` · `Qwen3.5-9B-UD-Q5_K_XL.gguf` | `google/gemma-4-12B-it-qat-q4_0-gguf` · `gemma-4-12b-it-qat-q4_0.gguf` |
+| Size / SHA-256 | 6,743,680,224 B (6.28 GiB) · `96cf42dd…9f673` | 6,975,879,296 B (6.50 GiB) · `93567e57…538b` |
+| Architecture | `qwen35` (same as the measured 4B baseline) | `gemma4` (present in build 10453) |
+| Template | Qwen tool-call + thinking template, verified in the GGUF | Google canonical 2026-07-09 template, verified in the GGUF |
+| Estimate | 12–15 GiB peak · ~2.2 tok/s decode | 12.5–15.5 GiB peak · ~1.6–2.0 tok/s decode |
+| Risk | larger model may still aim writes badly | build predates the Sep-2026 Gemma-4 tool-grammar fix |
+
+Full hashes, revisions, licenses, parameters, KV estimates and the evidence for
+every excluded MoE are in `model-candidates.json` and §4.4–§4.6 of
+[`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](../../../OFFLINE_JARVIS_MODEL_BENCHMARK.md).
+No candidate is currently downloaded, and none is benchmarked.
+
+## Benchmark model retention
+
+- Keep successful candidates and their evidence while awaiting evaluation.
+- Keep **all** evidence and hashes for rejected candidates; remove only their weights.
+- Remove rejected weights only after an explicit rejection and the verified-non-use checklist
+  (path, hash, lock, production references, production-model hash unchanged).
+- Never automatically delete production or shared models, and never delete outside
+  `C:\Users\goe\Llama.cpp\models\candidates\` without separate authorization.
+- Remove only the candidate's own empty directory; record path, bytes and hash before deleting.
+- The candidate directory is absent between authorised benchmarks; recreate it per download.
+
+Policy and the recorded gpt-oss removal are in `model-candidates.json` →
+`retentionPolicy` and `downloadHistory`.

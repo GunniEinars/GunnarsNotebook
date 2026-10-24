@@ -20,6 +20,26 @@ audit". The installed application was deliberately not launched and no inference
 statement depends on a live turn, this audit says so. The synthetic benchmark in §8 is the first
 step that may convert these source-level conclusions into measured claims.
 
+> **2026-10-24 update — gpt-oss rejected and removed; middleweight shortlist verified.**
+> The first candidate was not viable: gpt-oss-20b MXFP4 loaded on build 10453 at ctx 4096 but peaked
+> at **19.97 GiB** working set with **<2 GiB** available and ignored `--reasoning off`, so the
+> 35-case suite was not run. It is **rejected and must not be retried or promoted on this machine**.
+> Its weights were deleted after the exact path, SHA-256, lock, process and production-reference
+> checks passed (**12,109,566,624 bytes / 11.28 GiB** reclaimed); the production Qwen hash was
+> re-verified unchanged. Identity, hash, smoke JSON and failure report are preserved.
+>
+> **The shortlist is now two recent 6–10 GiB dense models with hybrid attention:**
+> **A. Qwen3.5-9B UD-Q5_K_XL** (6.28 GiB, `qwen35` — the measured baseline’s architecture, 201-language
+> claim, verified Qwen tool template; estimated 12–15 GiB peak) and **B. Gemma 4 12B QAT Q4_0**
+> (6.50 GiB, official Google QAT, `gemma4`, canonical 2026-07-09 tool template, hybrid sliding-window
+> attention; estimated 12.5–15.5 GiB peak; build predates the Sep-2026 tool-grammar fix). Neither is
+> downloaded or benchmarked. No modern MoE cleared the band with Icelandic coverage: the small MoEs
+> need 2-bit quantisation, publish no sub-10 GiB file, or are edge-class.
+>
+> Full evidence and the retention policy:
+> [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](OFFLINE_JARVIS_MODEL_BENCHMARK.md) §0.2–§0.3, §4.4–§4.6,
+> §11 and [`scripts/benchmarks/offline-jarvis/`](scripts/benchmarks/offline-jarvis/).
+
 > **2026-10-23 post-audit update — baseline measured; candidate set revised.**
 > A follow-up benchmark ran the installed Qwen3.5-4B on an isolated llama-server (build **10453**,
 > commit `3cb7ffb1a`, now printed by `llama-server --version`) and measured the real path. It did
@@ -31,14 +51,12 @@ step that may convert these source-level conclusions into measured claims.
 > - **Capability:** 29/35 (82.9%) on a deterministic corpus, with **two unsafe writes** on
 >   read-only/ambiguous turns and one fabricated multi-step completion. Extraction and verbatim
 >   evidence are strong (4/4 and 4/4); tool aiming is weak (6/10).
-> - **The “Qwen3.5-9B first” hypothesis in §0/§7.2 is superseded.** The verified candidate set is
->   **gpt-oss-20b MXFP4** first (official `ggml-org` GGUF, 11.28 GiB, architecture/Harmony/MXFP4
->   CPU kernels present) and **Gemma 4 26B-A4B IQ4_XS** only after a newer llama.cpp build (the
->   installed build predates the Sep-2026 Gemma-4 fixes; the IQ4_XS file is third-party).
+> - **The “Qwen3.5-9B first” hypothesis was set aside for a 20B-class MoE attempt on 2026-10-23; that
+>   attempt failed on 2026-10-24** (see the update above). Qwen3.5-9B returns as **shortlist A**, now
+>   with exact file, hash and template verification.
 > - **RAM is one DDR5-5600 module as reported**, so the planning bandwidth is ~44.8 GB/s, not ~90.
 > - Full evidence: [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](OFFLINE_JARVIS_MODEL_BENCHMARK.md) and
->   [`scripts/benchmarks/offline-jarvis/`](scripts/benchmarks/offline-jarvis/). No candidate model
->   was downloaded or loaded.
+>   [`scripts/benchmarks/offline-jarvis/`](scripts/benchmarks/offline-jarvis/).
 
 ---
 
@@ -54,7 +72,7 @@ step that may convert these source-level conclusions into measured claims.
 | Can JARVIS run offline today? | **No.** `engine.start()` requires a configured cloud provider, `defaultCloudAllowed()` refuses explicit Local, and `worker.ts` / `synthesis.ts` call `CloudService.chat` directly. The JARVIS core is structurally reusable, but an offline transport and sequential local mode do not exist. |
 | What is the current primary local model? | **Qwen3.5-4B, Q4_K_M**, `Q4_K_M`/file type 15, 2.55 GiB, GGUF architecture `qwen35`, 32 layers, native context 262,144, **runtime context 16,384**, GGUF-native Jinja template, `--jinja`, `--reasoning off`, `--reasoning-budget 512`, 8 threads, one parallel slot. |
 | Is the installed llama.cpp using the GPU? | **No. CPU-only.** `--list-devices` reports no devices; the installation contains CPU ggml backends only (no Vulkan, SYCL or CUDA DLL); the Intel iGPU exposes Vulkan 1.4 but this build cannot use it. |
-| What is the best realistic local upgrade? | **Qwen3.5-9B Q4_K_M** is the first candidate to benchmark as an **offline background JARVIS** model, not as the default interactive chat model. It is roughly 2.2× the weights and therefore roughly half the decode speed on this CPU. 12B–14B only after measurement; 20B-class models are experimental on this machine. |
+| What is the best realistic local upgrade? | **Qwen3.5-9B UD-Q5_K_XL** (6.28 GiB) is shortlist A for an **offline background JARVIS** model, not the default interactive chat model; **Gemma 4 12B QAT Q4_0** (6.50 GiB) is the stronger experimental shortlist B. Both are estimates until measured; the 20B-class MoE is rejected on this machine. |
 | Is Ollama healthy? | **Yes, observed now:** Ollama 0.40.9 on `127.0.0.1:11434`, four models present, no model loaded. |
 | Which OCR model does the app actually use? | **`qwen3-vl:4b-instruct`**, not `maternion/LightOnOCR-2:1b`. LightOnOCR is installed and advertised in model constants/health, but the ingest OCR path hardcodes the vision model. |
 | What is the OCR limit? | Scanned-PDF OCR extracts **JPEG (`DCTDecode`) images only**, uses at most **20 images**, resizes each to **1024 px max dimension**, and sends the page image to a 4B vision model. Non-JPEG scans, vector-only pages, small annotations and dense drawing text are not reliably captured. |
@@ -703,10 +721,10 @@ explicitly unevaluated. **No Icelandic claim for the candidates is verified.**
 | Candidate | Size / quant | Context | Strengths | Risks on this machine | Verdict |
 |---|---|---|---|---|---|
 | **Qwen3.5-4B** (installed) | 2.55 GiB Q4_K_M | 262k native / 16k runtime | Current baseline; 7.6–9.8 tok/s gen; fits with ample headroom; Qwen3.5 family has strong multilingual/tool claims | Multi-step/tool JSON reliability on CPU is the documented weak point; no published Icelandic leaderboard entry | **Keep as interactive baseline** |
-| **Qwen3.5-9B** | ~5.68 GiB Q4_K_M | 262k native | Vendor: BFCL 66.1 vs 50.3 for 4B; MMMLU 81.2 vs 76.1; WMT24++ 72.6 vs 66.6; better instruction/tool potential; same `qwen35` architecture | ~2.2× weights → estimated **~3.5–4.5 tok/s decode**, ~19–21 tok/s prefill; a 1.5k prompt ~75–90 s; 500-token answer ~2 min; ~7–8 GiB RAM | **Primary candidate for offline background JARVIS**, not default chat |
-| **Gemma 4 E4B** | ~5–6 GiB Q4/QAT | 128k | 140+ languages, native tools, efficient effective-4B; possible Icelandic fine-tune | Published tool-use scores are lower than Qwen3.5's and not directly comparable; no Icelandic leaderboard result for E4B; tool/JSON reliability unproven here | **Benchmark as an alternative**, not first choice |
-| 12B–14B Q4 (e.g. Qwen3.5-12B/14B class) | ~7–9 GiB | 128k–262k | More reasoning capacity | Estimated ~2.5–3.5 tok/s decode; latency likely unacceptable for interactive; memory tight with app + Ollama | **Only if a measured 9B run leaves clear headroom** |
-| **gpt-oss 20B** (MXFP4) | ~12.1 GiB | 131k | Strong agentic/tool model; MoE ~3.6B active; could fit 32 GB | 20B+ class; cold prefill minutes; leaves little headroom with the app/Ollama; CPU-only; not a safe default | **Experimental only; not recommended** |
+| **Qwen3.5-9B UD-Q5_K_XL** | **6.28 GiB** (SHA-256 `96cf42dd…`) | 262k native | Vendor: BFCL 66.1 vs 50.3 for 4B; MMMLU 81.2 vs 76.1; WMT24++ 72.6 vs 66.6; 201-language claim; same `qwen35` architecture and verified Qwen tool template | Estimated **12–15 GiB peak**, ~2.2 tok/s decode, ~9–13 tok/s prefill; a 1.5k prompt ~2–2.5 min; 500-token answer ~4 min | **Shortlist A — primary offline background JARVIS candidate**, not default chat |
+| **Gemma 4 12B QAT Q4_0** | **6.50 GiB** (SHA-256 `93567e57…`) | 256k | Official Google QAT; 35+/140+ language claims; native tools; canonical 2026-07-09 template verified in the GGUF; hybrid sliding-window attention | Estimated **12.5–15.5 GiB peak**, ~1.6–2.0 tok/s decode; build 10453 predates the Sep-2026 Gemma-4 tool-grammar fix, so native tools are uncertified | **Shortlist B — stronger experimental**, benchmark after A |
+| **Gemma 4 E4B** | ~5–6 GiB Q4/QAT | 128k | 140+ languages, native tools, efficient effective-4B; possible Icelandic fine-tune | Smaller than the shortlist A/B step; published tool-use scores lower than Qwen3.5's; tool/JSON reliability unproven here | **Watch, not selected** |
+| **gpt-oss 20B** (MXFP4) | ~11.28 GiB | 131k | Strong agentic/tool model; MoE ~3.6B active | **Rejected live 2026-10-24:** peak 19.97 GiB, available <2 GiB, `--reasoning off` ignored; suite not run; weights removed | **Do not retry or promote on this machine** |
 | Norn v3 Icelandic 9B | 8.9 GiB Q8_0 (HF card) | — | Icelandic morphology focus | Unevaluated; Q8 is 9.5 GB and slower; no GGUF quality evidence on this build | **Research only, after evaluation** |
 | Gemma 4 E4B Icelandic fine-tune (Adetayo-IS) | ~5–6 GiB Q4 | 128k | Icelandic-tuned | Leaderboard request pending; no measured result; tool calling unknown | **Watch; benchmark when published** |
 
@@ -714,12 +732,13 @@ explicitly unevaluated. **No Icelandic claim for the candidates is verified.**
 
 1. **Keep Qwen3.5-4B as the interactive offline chat model.** It is the only model with measured
    local latency on this machine and fits comfortably.
-2. **Evaluate Qwen3.5-9B first for offline JARVIS background work.** It is the best realistic
-   quality step within 32 GB and the same architecture family. Use it sequentially, with long
-   timeouts, and only for bounded extraction/analysis; do not make it the default interactive
-   model unless its measured first-token latency is acceptable.
-3. **Do not install 12B–14B or 20B-class models by default.** Treat them as post-benchmark
-   experiments. The hardware constraint is memory bandwidth, not parameter count.
+2. **Benchmark Qwen3.5-9B UD-Q5_K_XL first for offline JARVIS background work.** It is the best
+   realistic quality step within 32 GB and the same architecture/template family as the measured
+   baseline. Use it sequentially, with long timeouts, and only for bounded extraction/analysis; do
+   not make it the default interactive model unless its measured first-token latency is acceptable.
+3. **Benchmark Gemma 4 12B QAT Q4_0 second, not by default.** Same weight class, official QAT
+   provenance and more reasoning capacity, but slower and its native tool grammar is uncertified on
+   build 10453. 20B-class models are rejected on measured capacity, not merely deferred.
 4. **Do not use GPU acceleration in this audit.** The installed build has no GPU backend. A
    Vulkan build is a later, isolated experiment; measure prefill and decode separately.
 5. **Do not adopt an Icelandic fine-tune without the leaderboard or a local benchmark.** The
@@ -933,9 +952,9 @@ No change is made in this audit. The next offline-capability change should:
 
 **Model / configuration changes (not sufficient alone):**
 
-- Install Qwen3.5-9B Q4_K_M and point `GNN_GGUF_MODEL_PATH` at it, **or** keep 4B and accept the
-  narrower offline capability. A model swap without the transport seam does not make JARVIS
-  offline; JARVIS still refuses Local.
+- Benchmark Qwen3.5-9B UD-Q5_K_XL and point `GNN_GGUF_MODEL_PATH` at it only after it passes the
+  gates, **or** keep 4B and accept the narrower offline capability. A model swap without the
+  transport seam does not make JARVIS offline; JARVIS still refuses Local.
 - Keep the known-good llama.cpp build. A Vulkan build is a separate experiment, not a config
   change.
 - Keep Ollama 0.40.9 and `qwen3-vl` for vision/OCR; no model replacement is justified by this
@@ -960,11 +979,13 @@ beyond the measured budget; parallel workers on this CPU; auto-start from a proa
 **The baseline has now been run (2026-10-23). The first candidate — gpt-oss-20b MXFP4 — was
 downloaded, hash-verified and loaded on 2026-10-24, but the resource gate stopped it: peak working
 set 19.97 GiB, available memory below 2 GiB, and `--reasoning off` did not suppress its reasoning
-channel. The 35-case candidate suite was not run; there is no candidate quality or safety result.**
-This section was the proposal; the implemented harness is under
+channel. The 35-case candidate suite was not run, and the candidate was **rejected and its weights
+removed** after a verified non-use check; there is no candidate quality or safety result.** This
+section was the proposal; the implemented harness is under
 `scripts/benchmarks/offline-jarvis/`, the baseline is measured, and the candidate list below is
-superseded by the verified matrix in `OFFLINE_JARVIS_MODEL_BENCHMARK.md`. The earlier
-Qwen3.5-9B/E4B/12B list is retained only as history.
+superseded by the verified shortlist in `OFFLINE_JARVIS_MODEL_BENCHMARK.md` §4.4–§4.6
+(Qwen3.5-9B UD-Q5_K_XL first, Gemma 4 12B QAT Q4_0 second). The earlier Qwen3.5-9B/E4B/12B list is
+retained only as history.
 
 ### 7.1 Objective
 
@@ -979,8 +1000,8 @@ parameter count.
 - Isolated database via `GUNNARS_DB_PATH`; no production data. Synthetic projects only.
 - Network disabled for the local arms; no cloud keys/side effects. `neutraliseOutbound` if a real
   copy is used.
-- Models: baseline Qwen3.5-4B Q4_K_M; candidate Qwen3.5-9B Q4_K_M; optional Gemma 4 E4B Q4;
-  optional 12B only if 9B leaves headroom; 20B-class only as a separate experimental arm.
+- Models: baseline Qwen3.5-4B Q4_K_M; shortlist A Qwen3.5-9B UD-Q5_K_XL; shortlist B Gemma 4 12B
+  QAT Q4_0; 20B-class only as a rejected historical arm (do not retry gpt-oss on this machine).
 - Each arm: same prompt templates, same local tool catalogue, same context cap, `--jinja`,
   reasoning off, 8 threads, `--parallel 1`. Record the exact gguf hash and launch args.
 
@@ -1153,8 +1174,9 @@ The M0 hotfix does not have to block the offline model benchmark; they touch dif
 ## 9. What remains NOT VERIFIED
 
 - No live local chat turn was executed in this audit; A is release/source-verified, not re-run.
-- No candidate model was downloaded, loaded or benchmarked; all 9B/Gemma/20B performance figures
-  are estimates or vendor claims, not measurements on this machine.
+- No candidate model is currently downloaded, loaded or benchmarked. gpt-oss-20b MXFP4 was loaded
+  once on 2026-10-24 and rejected on the resource gate, then removed; the shortlisted 9B/12B models
+  and their performance figures are estimates or vendor claims, not measurements on this machine.
 - No Vulkan/SYCL build was tested; the installed build is CPU-only. No driver or binary change was
   attempted.
 - No OCR was run on an Icelandic scan or drawing; the 1024 px/JPEG-only limits are source facts,

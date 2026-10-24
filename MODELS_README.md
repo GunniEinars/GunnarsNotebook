@@ -159,21 +159,26 @@ first token cold and **16.3 s** warm on a 429-token prompt; **132.9 s** at 2,964
 available **3.1 GiB** during the full case run; **29/35 (82.9%)** capability cases, with **2 unsafe
 writes** on read-only/ambiguous turns.
 
-**Candidate status** (exact repos, revisions, hashes, licenses and the live attempt in
+**Candidate status** (exact repos, revisions, hashes, licenses, exclusions and the recorded cleanup in
 [`model-candidates.json`](scripts/benchmarks/offline-jarvis/model-candidates.json)):
 
 | Candidate | Weights | Runtime verdict |
 |---|---:|---|
-| **gpt-oss-20b MXFP4** (official `ggml-org/gpt-oss-20b-GGUF`, Apache-2.0, SHA-256 `27cd6c43…`) | 11.28 GiB | **Tested 2026-10-24:** downloaded, SHA-256 verified, loaded on build 10453 at ctx 4096 and answered one request. **Blocked:** peak WS **19.97 GiB**, available **<2 GiB**, Pages/sec 97–865; `--reasoning off` ignored (64 reasoning tokens, empty content). **35-case suite not run.** |
-| **Gemma 4 26B-A4B UD-IQ4_XS** (Unsloth third-party, Apache-2.0, SHA-256 `babd1e38…`) | 12.66 GiB | Architecture/template/IQ4_XS present, but build 10453 predates the Sep-2026 Gemma-4 tool-grammar and 26B-A4B performance fixes. **Not certified; do not test first.** |
+| **gpt-oss-20b MXFP4** (official `ggml-org/gpt-oss-20b-GGUF`, Apache-2.0, SHA-256 `27cd6c43…`) | 11.28 GiB | **Tested 2026-10-24 and REJECTED:** downloaded, SHA-256 verified, loaded on build 10453 at ctx 4096 and answered one request. **Blocked:** peak WS **19.97 GiB**, available **<2 GiB**, Pages/sec 97–865; `--reasoning off` ignored (64 reasoning tokens, empty content). **35-case suite not run. Weights deleted after verification; identity, hash and failure evidence preserved.** Do not retry on this machine. |
+| **Gemma 4 26B-A4B UD-IQ4_XS** (Unsloth third-party, Apache-2.0, SHA-256 `babd1e38…`) | 12.66 GiB | Architecture/template/IQ4_XS present, but build 10453 predates the Sep-2026 Gemma-4 tool-grammar and 26B-A4B performance fixes. **Not certified; superseded this round.** |
+| **Qwen3.5-9B UD-Q5_K_XL** — **shortlist A** (`unsloth/Qwen3.5-9B-GGUF`, Apache-2.0, SHA-256 `96cf42dd…`) | 6.28 GiB | **Not downloaded.** `qwen35` architecture — same as the measured 4B — 201-language claim, verified Qwen tool template. Estimate **12–15 GiB peak**, ~2.2 tok/s decode. **Benchmark first.** |
+| **Gemma 4 12B QAT Q4_0** — **shortlist B** (`google/gemma-4-12B-it-qat-q4_0-gguf`, Apache-2.0, SHA-256 `93567e57…`) | 6.50 GiB | **Not downloaded.** Official Google QAT, `gemma4` arch, embedded 2026-07-09 canonical tool template, hybrid sliding-window attention. Estimate **12.5–15.5 GiB peak**, ~1.6–2.0 tok/s. Build predates the Sep-2026 Gemma-4 tool-grammar fix. **Benchmark second.** |
 
 The candidate attempt confirmed the capacity concern: the baseline leaves ~3 GiB available under load,
 while gpt-oss-20b at 4k left **under 2 GiB** and peaked at **19.97 GiB**. `--reasoning off` is not
-enough for gpt-oss on this build; a future attempt needs `--reasoning-budget 0` / `reasoning_effort`
-and a harness that counts `reasoning_content`. The installed llama.cpp still has **no Vulkan
-backend**; the Intel iGPU’s 17.9 GiB Vulkan heap is shared system memory, not extra capacity. Offline
-JARVIS still requires a local transport adapter and sequential worker policy (design in §7 of the
-benchmark report); no application change was made.
+enough for gpt-oss on this build. The rejected weights were removed after hash, lock and
+production-reference checks; **12,109,566,624 bytes (11.28 GiB)** were reclaimed and the production
+Qwen hash was re-verified unchanged. The middleweight shortlist is 6.28–6.50 GiB, estimated at
+12–15.5 GiB peak; no modern MoE cleared the 6–10 GiB band with Icelandic coverage (see §4.6 of the
+benchmark report). The installed llama.cpp still has **no Vulkan backend**; the Intel iGPU’s 17.9 GiB
+Vulkan heap is shared system memory, not extra capacity. Offline JARVIS still requires a local
+transport adapter and sequential worker policy (design in §7 of the benchmark report); no application
+change was made.
 
 ---
 

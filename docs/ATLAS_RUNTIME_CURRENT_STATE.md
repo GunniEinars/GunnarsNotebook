@@ -1274,9 +1274,12 @@ parallel slot; the cloud 90 s/120 s timeouts are too short for CPU 9B work.
 
 **Offline benchmark update (2026-10-24).** The Qwen3.5-4B baseline is **29/35 (82.9%)**. The official
 gpt-oss-20b MXFP4 candidate downloaded, hash-verified and loaded on the installed runtime at ctx
-4096, but was aborted on the resource gate: peak working set **19.97 GiB**, available memory below
-**2 GiB**, and `--reasoning off` did not suppress its reasoning channel (64 reasoning tokens, empty
-content). The 35-case candidate suite was not run. The installed model and runtime are unchanged.
+4096, but was **rejected** on the resource gate: peak working set **19.97 GiB**, available memory
+below **2 GiB**, and `--reasoning off` did not suppress its reasoning channel (64 reasoning tokens,
+empty content). The 35-case candidate suite was not run. Its weights were deleted after a verified
+non-use check (**12,109,566,624 bytes / 11.28 GiB**); the identity, SHA-256, smoke JSON and failure
+report are preserved, and the production Qwen hash was re-verified unchanged. Do not retry or promote
+gpt-oss on this machine.
 
 **Ollama / OCR / vision, observed.** Ollama 0.40.9 is healthy; `qwen3-vl:4b-instruct` (Q4_K_M, 4.4B,
 vision+tools), `maternion/LightOnOCR-2:1b` (Q8_0, 596M), `qwen3:4b-instruct-2507` and
@@ -1290,15 +1293,18 @@ Ollama service is unreachable and affects OCR, vision and embeddings; Atlas text
 text extraction keep working because they use llama-server.
 
 **Model direction (proposed, not installed).** Keep Qwen3.5-4B as the interactive baseline. The
-first offline-JARVIS candidate tested was gpt-oss-20b MXFP4 (2026-10-24): it loaded but was blocked
-by host capacity and reasoning control, so it is not installed. Qwen3.5-9B Q4_K_M was the audit's
-earlier proposal and remains unbenchmarked; it is ~2.2× the weights and estimated at ~3.5–4.5 tok/s
-decode on this CPU. 12B only if a viable candidate leaves measured headroom; 20B-class models are
-experimental on 32 GB CPU-only. The installed iGPU supports Vulkan 1.4, but the current llama.cpp
-build has no Vulkan backend; a separate Vulkan build is a later experiment, not a configuration
-change.
+first offline-JARVIS candidate tested was gpt-oss-20b MXFP4 (2026-10-24); it was rejected on host
+capacity and reasoning control and is not installed. The verified shortlist for the next authorised
+benchmark is **A. Qwen3.5-9B UD-Q5_K_XL** (6.28 GiB, `qwen35`, same family and tool template as the
+baseline; estimated 12–15 GiB peak, ~2.2 tok/s decode) first, then **B. Gemma 4 12B QAT Q4_0**
+(6.50 GiB, official Google QAT, verified canonical tool template; estimated 12.5–15.5 GiB peak,
+~1.6–2.0 tok/s; build 10453 predates the Sep-2026 Gemma-4 tool-grammar fix). Neither is downloaded
+or benchmarked. No modern 6–10 GiB MoE cleared the band with Icelandic coverage. The installed iGPU
+supports Vulkan 1.4, but the current llama.cpp build has no Vulkan backend; a separate Vulkan build
+is a later experiment, not a configuration change.
 
 **Not verified.** The audit executed no local chat turn, OCR run or Vulkan build. A candidate model
-load was attempted later (gpt-oss-20b MXFP4, 2026-10-24) and aborted on the resource gate; the
-synthetic benchmark in the companion audit remains the required next evidence for candidate quality
-and safety.
+load was attempted later (gpt-oss-20b MXFP4, 2026-10-24), rejected on the resource gate and removed;
+the 35-case candidate suite, both shortlisted models and the production-prompt probe remain
+unmeasured. The synthetic benchmark in the companion audit is the required next evidence for
+candidate quality and safety.

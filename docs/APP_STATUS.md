@@ -19,9 +19,12 @@
 > Records: [`GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md),
 > [`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md). Phase C M1
 > and later remain planned. Offline JARVIS benchmarking began: the Qwen3.5-4B baseline is measured
-> (29/35); the official gpt-oss-20b MXFP4 candidate loaded on the installed runtime but was aborted
+> (29/35); the official gpt-oss-20b MXFP4 candidate loaded on the installed runtime but was **rejected**
 > on the resource gate (peak WS 19.97 GiB, available <2 GiB) and `--reasoning off` did not suppress
-> its reasoning channel, so the 35-case candidate suite was not run.
+> its reasoning channel, so the 35-case candidate suite was not run. Its weights were deleted after a
+> verified non-use check (11.28 GiB reclaimed); evidence and hashes are preserved. The next benchmark
+> shortlist is Qwen3.5-9B UD-Q5_K_XL (6.28 GiB) and Gemma 4 12B QAT Q4_0 (6.50 GiB); neither is
+> downloaded or benchmarked.
 >
 > **PREVIOUS INSTALLED RELEASE: v3.79.35 — JARVIS worker structured-output reliability — installed and
 > first-launched, FIRST LAUNCH PASS (2026-10-23).**

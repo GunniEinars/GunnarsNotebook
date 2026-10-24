@@ -788,12 +788,19 @@ Settings change was made. Full evidence:
   reference) and one **fabricated completion** in a multi-step case. This does not change any M1
   gate; it is evidence that the parent-only authority and claim checks remain necessary regardless
   of model size.
-- **The candidate set is revised** from the earlier “Qwen3.5-9B first” hypothesis to sparse MoE:
-  **gpt-oss-20b MXFP4** (official ggml-org GGUF, Apache-2.0, 11.28 GiB, architecture/Harmony/MXFP4
-  CPU kernels present in build 10453) is the first feasibility candidate. **Gemma 4 26B-A4B IQ4_XS**
-  is **not certified** on this build: the installed runtime predates the Sep-2026 Gemma-4 tool-grammar
-  and 26B-A4B performance fixes, and the IQ4_XS file is a third-party Unsloth dynamic quant (the
-  official ggml-org repo has no IQ4_XS). No candidate was downloaded or loaded.
+- **The candidate set was revised** from the earlier “Qwen3.5-9B first” hypothesis to a 20B-class MoE
+  on 2026-10-23. That attempt **failed on 2026-10-24**: gpt-oss-20b MXFP4 loaded on build 10453 at
+  ctx 4096 but peaked at **19.97 GiB** with **<2 GiB** available and ignored `--reasoning off`; the
+  35-case suite was not run. It is **rejected and must not be retried or promoted on this machine**.
+  Its weights were deleted after verification (**12,109,566,624 bytes / 11.28 GiB** reclaimed), while
+  its identity, SHA-256, smoke JSON and failure report are preserved. **Gemma 4 26B-A4B IQ4_XS** stays
+  not certified (12.66 GiB, third-party quant, build predates the Sep-2026 fixes).
+- **The 2026-10-24 shortlist is two recent 6–10 GiB dense hybrids, both unbenchmarked:**
+  **A. Qwen3.5-9B UD-Q5_K_XL** (6.28 GiB, `qwen35` — same as the measured baseline, verified Qwen
+  tool template, estimated 12–15 GiB peak) benchmarked first; **B. Gemma 4 12B QAT Q4_0** (6.50 GiB,
+  official Google QAT, `gemma4`, verified canonical 2026-07-09 tool template, estimated 12.5–15.5 GiB
+  peak) second. Every 6–10 GiB MoE checked needs 2-bit quantisation, has no Icelandic coverage, or is
+  edge-class (§4.6 of the benchmark report).
 - **M1's “local workers sequential” decision is confirmed by measurement, not just design.** One
   llama-server slot plus 4.94 tok/s decode means three `Promise.all` workers are a queue with three
   timeouts. A local JARVIS run needs `maxWorkers = 1`, local timeouts well above the 90 s cloud
@@ -804,7 +811,8 @@ Settings change was made. Full evidence:
 
 **Post-update verdict:** Phase C M0 is complete and installed; the next implementation step (M1) is
 unchanged, but offline JARVIS routing must wait for a candidate that passes the capability, safety,
-memory and latency gates. The baseline and candidate matrix are recorded; no further model work is
-authorised by this update.
+memory and latency gates. The baseline, rejected candidate and middleweight shortlist are recorded;
+no further model work or download is authorised by this update.
 
-ATLAS JARVIS PHASE C — ARCHITECTURE AUDIT COMPLETE — M0 DONE — OFFLINE MODEL EVIDENCE RECORDED
+ATLAS JARVIS PHASE C — ARCHITECTURE AUDIT COMPLETE — M0 DONE — OFFLINE MODEL EVIDENCE RECORDED —
+REJECTED MODEL CLEANED — MIDDLEWEIGHT SHORTLIST READY
