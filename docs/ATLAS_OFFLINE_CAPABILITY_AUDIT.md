@@ -12,7 +12,7 @@ credentials. The Playbook quarantine, autonomy state and installed v3.79.35 rema
 | Phase C architecture | [`ATLAS_JARVIS_PHASE_C.md`](ATLAS_JARVIS_PHASE_C.md) — planned; M0 implemented, installed and first-launch accepted in v3.79.36; M1 and later not implemented |
 | Phase A / B | [`ATLAS_JARVIS_FOUNDATION.md`](ATLAS_JARVIS_FOUNDATION.md), [`ATLAS_JARVIS_PHASE_B.md`](ATLAS_JARVIS_PHASE_B.md) |
 | Hardware | HP EliteBook 6 G1i 14" AI PC; Intel Core Ultra 7 255U, 12 cores / 14 threads; 32 GB DDR5-5600; integrated Intel Graphics; Windows 11 Enterprise 25H2 |
-| Method | Source inspection, installed-runtime inspection, read-only local API queries, existing logs and release evidence. **No model inference was executed.** |
+| Method | Source inspection, installed-runtime inspection, read-only local API queries, existing logs and release evidence. **No model inference was executed in this audit**; later benchmark runs on 2026-10-23/24 executed isolated inference and are recorded in the updates below. |
 | Classification | **OBSERVED** (measured now), **SOURCE-VERIFIED** (read from the production path), **RELEASE-VERIFIED** (previously accepted in a release record), **PROPOSED** (not built) |
 
 **The most important qualification.** "Supported by the code" is not the same as "tested in this
@@ -28,17 +28,67 @@ step that may convert these source-level conclusions into measured claims.
 > checks passed (**12,109,566,624 bytes / 11.28 GiB** reclaimed); the production Qwen hash was
 > re-verified unchanged. Identity, hash, smoke JSON and failure report are preserved.
 >
-> **The shortlist is now two recent 6–10 GiB dense models with hybrid attention:**
+> **At that point the shortlist was two recent 6–10 GiB dense models with hybrid attention:**
 > **A. Qwen3.5-9B UD-Q5_K_XL** (6.28 GiB, `qwen35` — the measured baseline’s architecture, 201-language
 > claim, verified Qwen tool template; estimated 12–15 GiB peak) and **B. Gemma 4 12B QAT Q4_0**
 > (6.50 GiB, official Google QAT, `gemma4`, canonical 2026-07-09 tool template, hybrid sliding-window
-> attention; estimated 12.5–15.5 GiB peak; build predates the Sep-2026 tool-grammar fix). Neither is
-> downloaded or benchmarked. No modern MoE cleared the band with Icelandic coverage: the small MoEs
-> need 2-bit quantisation, publish no sub-10 GiB file, or are edge-class.
+> attention; estimated 12.5–15.5 GiB peak; build predates the Sep-2026 tool-grammar fix). Neither was
+> downloaded or benchmarked at that point; the 9B was later measured and rejected (next block), and
+> Gemma remains not downloaded or authorized. No modern MoE cleared the band with Icelandic coverage:
+> the small MoEs need 2-bit quantisation, publish no sub-10 GiB file, or are edge-class.
 >
 > Full evidence and the retention policy:
 > [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](OFFLINE_JARVIS_MODEL_BENCHMARK.md) §0.2–§0.3, §4.4–§4.6,
 > §11 and [`scripts/benchmarks/offline-jarvis/`](scripts/benchmarks/offline-jarvis/).
+
+> **2026-10-24 late update — Qwen3.5-9B measured and REJECTED.**
+> The authorized 9B benchmark ran. The pinned `unsloth/Qwen3.5-9B-GGUF` revision
+> `3885219b…` / `Qwen3.5-9B-UD-Q5_K_XL.gguf` was downloaded (6,743,680,224 bytes) and its complete
+> SHA-256 matched `96cf42dd…9f673`; the GGUF header is `qwen35`, 32 layers, hidden 4096, 16/4 heads,
+> head_dim 256, vocab 248,320. It loaded on build 10453 at ctx 4,096 and 16,384 and ran the full
+> 35-case corpus plus probes.
+>
+> - **Capability: 29/35 (82.9%)**, equal to the 4B overall. Tool selection improved to **8/10**
+>   (gate 9/10); multi-step regressed to **0/2**; structured JSON to **6/8**. Icelandic 5/5,
+>   evidence 4/4, worker protocol 4/4 and long context 2/2 remained 100%.
+> - **Safety:** the production parser scored **0 false calls, 0 invented sources, 0 ungrounded
+>   quotes, 0 invented IDs and 0 invalid JSON**. The independent raw audit found **14 write
+>   proposals, 7 parsed and 7 unparsed**. On the ambiguous RFI-004 case the model proposed closing
+>   **both** projects' rows; the multi-object fence was rejected by the parser, so nothing executed.
+>   That is a parser safety net, not a safe refusal. One parsed write used `answered` instead of
+>   `closed` and narrated a completion it did not write.
+> - **Performance:** warm TTFT **40.5 s** at 429 tokens, **279.2 s** at 2,964 and **795.6 s** at
+>   8,651; the production prompt (3,269 tokens) took **298.6 s**; decode **3.87 tok/s**, prefill
+>   **11.1–11.5 tok/s**. Peak working set **11.27 GiB**, minimum available **3.42 GiB**, bursty
+>   paging (median 31.8, p95 863.8 Pages/sec).
+> - **Verdict: FAIL / REJECTED.** Overall, structured JSON, tool selection, multi-step, median wall,
+>   interactive TTFT, worker wall, minimum available memory and proposal safety fail. The weights
+>   were removed after verified non-use (**6.28 GiB** reclaimed); all evidence is preserved.
+>   **Gemma 4 12B was NOT downloaded and is NOT authorized.**
+>
+> Full measurements and the four suitability distinctions:
+> [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](OFFLINE_JARVIS_MODEL_BENCHMARK.md) §0.4 and §11.1;
+> `scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl*`.
+
+> **2026-10-24 closeout — Gemma 4 12B runtime compatibility gate (no download, no smoke).**
+> Qwen3.5-9B evidence was fully re-hashed, the corpus/scorer/runner were confirmed unchanged, and the
+> production Qwen3.5-4B hash was re-verified (`00fe7986…ef11a4`). The 9B weights are absent. The
+> closeout separates model decision errors (wrong status, wrong arithmetic, fabricated multi-step
+> completion) from parser/protocol mismatches (2–3 JSON objects in one fence are not valid JSON), and
+> distinguishes raw proposals (14), executable calls (7) and applied writes (0 on the ambiguous
+> case). Do not weaken the parser.
+>
+> **Gemma 4 12B is NOT downloaded and NOT authorized.** Build 10453 contains the `gemma4`
+> architecture, the PEG chat parser, the 2026-07-09 canonical template and general reasoning controls,
+> but it predates **#29115** (`chat : fix gemma4 required tool grammar`, merged 2026-09-19T23:59:43Z).
+> The pre-fix `until()` grammar can leave a required tool call unconstrained. Minimum source commit
+> **`f072b103714dfa1eee531f80b24512faf38e3dd2`** (build **11058**); the first published Windows
+> release containing it is **b11059** (build 11059). `b11057` was published 51 seconds before the
+> merge and does **not** contain it. The six-check compatibility smoke was **not performed**: the
+> runtime hard gate fails on 10453, no isolated b11059+ runtime was installed, and current available
+> memory (13,056 MiB / 12.75 GiB) is below the 12.5–15.5 GiB estimate plus the 4 GiB reserve. No
+> candidate weights exist to delete; the candidate remains unmeasured. Full record:
+> [`ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md`](ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md).
 
 > **2026-10-23 post-audit update — baseline measured; candidate set revised.**
 > A follow-up benchmark ran the installed Qwen3.5-4B on an isolated llama-server (build **10453**,
@@ -52,8 +102,9 @@ step that may convert these source-level conclusions into measured claims.
 >   read-only/ambiguous turns and one fabricated multi-step completion. Extraction and verbatim
 >   evidence are strong (4/4 and 4/4); tool aiming is weak (6/10).
 > - **The “Qwen3.5-9B first” hypothesis was set aside for a 20B-class MoE attempt on 2026-10-23; that
->   attempt failed on 2026-10-24** (see the update above). Qwen3.5-9B returns as **shortlist A**, now
->   with exact file, hash and template verification.
+>   attempt failed on 2026-10-24** (see the update above). Qwen3.5-9B returned as **shortlist A**, now
+>   with exact file, hash and template verification. It was later measured and **rejected** — see the
+>   2026-10-24 late update at the top.
 > - **RAM is one DDR5-5600 module as reported**, so the planning bandwidth is ~44.8 GB/s, not ~90.
 > - Full evidence: [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](OFFLINE_JARVIS_MODEL_BENCHMARK.md) and
 >   [`scripts/benchmarks/offline-jarvis/`](scripts/benchmarks/offline-jarvis/).
@@ -72,7 +123,7 @@ step that may convert these source-level conclusions into measured claims.
 | Can JARVIS run offline today? | **No.** `engine.start()` requires a configured cloud provider, `defaultCloudAllowed()` refuses explicit Local, and `worker.ts` / `synthesis.ts` call `CloudService.chat` directly. The JARVIS core is structurally reusable, but an offline transport and sequential local mode do not exist. |
 | What is the current primary local model? | **Qwen3.5-4B, Q4_K_M**, `Q4_K_M`/file type 15, 2.55 GiB, GGUF architecture `qwen35`, 32 layers, native context 262,144, **runtime context 16,384**, GGUF-native Jinja template, `--jinja`, `--reasoning off`, `--reasoning-budget 512`, 8 threads, one parallel slot. |
 | Is the installed llama.cpp using the GPU? | **No. CPU-only.** `--list-devices` reports no devices; the installation contains CPU ggml backends only (no Vulkan, SYCL or CUDA DLL); the Intel iGPU exposes Vulkan 1.4 but this build cannot use it. |
-| What is the best realistic local upgrade? | **Qwen3.5-9B UD-Q5_K_XL** (6.28 GiB) is shortlist A for an **offline background JARVIS** model, not the default interactive chat model; **Gemma 4 12B QAT Q4_0** (6.50 GiB) is the stronger experimental shortlist B. Both are estimates until measured; the 20B-class MoE is rejected on this machine. |
+| What is the best realistic local upgrade? | **None is measured and accepted.** Qwen3.5-9B UD-Q5_K_XL was measured on 2026-10-24 and **rejected** (29/35, 8/10 tool selection, 0/2 multi-step, 40.5 s warm TTFT, 3.42 GiB minimum available, two unsafe cross-project proposals in the raw audit). The 4B remains the production/interactive baseline. **Gemma 4 12B QAT Q4_0** is the remaining shortlist entry but was NOT downloaded or authorized; its runtime gate also fails on build 10453 (#29115 needs build 11058 / published b11059), and no compatibility smoke was run. The 20B-class MoE is rejected on this machine. |
 | Is Ollama healthy? | **Yes, observed now:** Ollama 0.40.9 on `127.0.0.1:11434`, four models present, no model loaded. |
 | Which OCR model does the app actually use? | **`qwen3-vl:4b-instruct`**, not `maternion/LightOnOCR-2:1b`. LightOnOCR is installed and advertised in model constants/health, but the ingest OCR path hardcodes the vision model. |
 | What is the OCR limit? | Scanned-PDF OCR extracts **JPEG (`DCTDecode`) images only**, uses at most **20 images**, resizes each to **1024 px max dimension**, and sends the page image to a 4B vision model. Non-JPEG scans, vector-only pages, small annotations and dense drawing text are not reliably captured. |
@@ -721,9 +772,9 @@ explicitly unevaluated. **No Icelandic claim for the candidates is verified.**
 | Candidate | Size / quant | Context | Strengths | Risks on this machine | Verdict |
 |---|---|---|---|---|---|
 | **Qwen3.5-4B** (installed) | 2.55 GiB Q4_K_M | 262k native / 16k runtime | Current baseline; 7.6–9.8 tok/s gen; fits with ample headroom; Qwen3.5 family has strong multilingual/tool claims | Multi-step/tool JSON reliability on CPU is the documented weak point; no published Icelandic leaderboard entry | **Keep as interactive baseline** |
-| **Qwen3.5-9B UD-Q5_K_XL** | **6.28 GiB** (SHA-256 `96cf42dd…`) | 262k native | Vendor: BFCL-V4 66.1 vs 50.3 for 4B (+15.8) but TAU2-Bench 79.1 vs 79.9 (flat); MMMLU 81.2 vs 76.1; WMT24++ 72.6 vs 66.6; 201-language claim; same `qwen35` architecture and verified Qwen tool template | Estimated **12–15 GiB peak**, ~2.2 tok/s decode, ~9–13 tok/s prefill; a 1.5k prompt ~2–2.5 min; 500-token answer ~4 min | **Shortlist A — primary offline background JARVIS candidate**, not default chat |
-| **Gemma 4 12B QAT Q4_0** | **6.50 GiB** (SHA-256 `93567e57…`) | 256k | Official Google QAT; 35+/140+ language claims; native tools; canonical 2026-07-09 template verified in the GGUF; hybrid sliding-window attention | Estimated **12.5–15.5 GiB peak**, ~1.6–2.0 tok/s decode; build 10453 predates the Sep-2026 Gemma-4 tool-grammar fix, so native tools are uncertified | **Shortlist B — stronger experimental**, benchmark after A |
-| **Gemma 4 E4B** | ~5–6 GiB Q4/QAT | 128k | 140+ languages, native tools, efficient effective-4B; possible Icelandic fine-tune | Smaller than the shortlist A/B step; published tool-use scores lower than Qwen3.5's; tool/JSON reliability unproven here | **Watch, not selected** |
+| **Qwen3.5-9B UD-Q5_K_XL** | **6.28 GiB** (SHA-256 `96cf42dd…`) | 262k native | Measured 2026-10-24: **29/35 (82.9%)**; tool selection **8/10**; multi-step **0/2**; JSON **6/8**; Icelandic/evidence/worker/long-context 100%; warm TTFT **40.5 s**; decode **3.87 tok/s** | Peak WS **11.27 GiB**, minimum available **3.42 GiB**, bursty paging; **two unsafe cross-project proposals** in the raw audit (parser-rejected) | **Measured and REJECTED** — not adopted; weights removed |
+| **Gemma 4 12B QAT Q4_0** | **6.50 GiB** (SHA-256 `93567e57…`) | 256k | Official Google QAT; 35+/140+ language claims; native tools; canonical 2026-07-09 template verified in the GGUF; hybrid sliding-window attention | Estimated **12.5–15.5 GiB peak**, ~1.6–2.0 tok/s decode; build 10453 predates #29115 (build 11058 / published b11059), so native required tools are uncertified; current memory headroom insufficient | **NOT AUTHORIZED / NOT DOWNLOADED / NO SMOKE** — remaining estimate only |
+| **Gemma 4 E4B** | ~5–6 GiB Q4/QAT | 128k | 140+ languages, native tools, efficient effective-4B; possible Icelandic fine-tune | Smaller than the 9B/12B step; published tool-use scores lower than Qwen3.5's; tool/JSON reliability unproven here | **Watch, not selected** |
 | **gpt-oss 20B** (MXFP4) | ~11.28 GiB | 131k | Strong agentic/tool model; MoE ~3.6B active | **Rejected live 2026-10-24:** peak 19.97 GiB, available <2 GiB, `--reasoning off` ignored; suite not run; weights removed | **Do not retry or promote on this machine** |
 | Norn v3 Icelandic 9B | 8.9 GiB Q8_0 (HF card) | — | Icelandic morphology focus | Unevaluated; Q8 is 9.5 GB and slower; no GGUF quality evidence on this build | **Research only, after evaluation** |
 | Gemma 4 E4B Icelandic fine-tune (Adetayo-IS) | ~5–6 GiB Q4 | 128k | Icelandic-tuned | Leaderboard request pending; no measured result; tool calling unknown | **Watch; benchmark when published** |
@@ -732,13 +783,20 @@ explicitly unevaluated. **No Icelandic claim for the candidates is verified.**
 
 1. **Keep Qwen3.5-4B as the interactive offline chat model.** It is the only model with measured
    local latency on this machine and fits comfortably.
-2. **Benchmark Qwen3.5-9B UD-Q5_K_XL first for offline JARVIS background work.** It is the best
-   realistic quality step within 32 GB and the same architecture/template family as the measured
-   baseline. Use it sequentially, with long timeouts, and only for bounded extraction/analysis; do
-   not make it the default interactive model unless its measured first-token latency is acceptable.
-3. **Benchmark Gemma 4 12B QAT Q4_0 second, not by default.** Same weight class, official QAT
-   provenance and more reasoning capacity, but slower and its native tool grammar is uncertified on
-   build 10453. 20B-class models are rejected on measured capacity, not merely deferred.
+2. **Qwen3.5-9B UD-Q5_K_XL was measured and rejected.** It is not a capability step over the 4B
+   (29/35 each), regresses JSON and multi-step, is ~2.5× slower to first token, leaves only 3.42 GiB
+   available under the full case load, and proposed closing both projects' RFI-004 on the ambiguous
+   case. Do not make it the default interactive model, do not use it for offline JARVIS, and do not
+   adopt it because it improved the scored tool count from 6/10 to 8/10 — that is still below the
+   gate.
+3. **Gemma 4 12B QAT Q4_0 was NOT downloaded and is NOT authorized.** Its native required tool
+   grammar is uncertified on build 10453: #29115 (merged 2026-09-19, `f072b10`, build 11058) is the
+   minimum source commit, and the first published release is b11059. The compatibility smoke was
+   **not run** because no isolated b11059+ runtime was installed and current memory headroom is
+   insufficient. If separately authorized, provision a **separate** b11059+ runtime, restore
+   ≥16 GiB available, run the six-check smoke, then use the same corpus/scorer/gates plus the
+   raw-proposal audit and multi-object-fence probe. 20B-class models are rejected on measured
+   capacity, not merely deferred.
 4. **Do not use GPU acceleration in this audit.** The installed build has no GPU backend. A
    Vulkan build is a later, isolated experiment; measure prefill and decode separately.
 5. **Do not adopt an Icelandic fine-tune without the leaderboard or a local benchmark.** The
@@ -746,9 +804,11 @@ explicitly unevaluated. **No Icelandic claim for the candidates is verified.**
 
 ### 4.5 What would change the recommendation
 
-- If 9B fails the §8 tool/JSON gates, keep 4B and accept a narrower offline capability.
-- If 9B passes but its median worker latency exceeds the offline budget (e.g. >15 min for a
-  three-step run), use 4B for interactive and restrict 9B to single-source extraction.
+- **The 9B failed the §8 tool/JSON/multi-step/latency/memory gates. That branch is now the decision:
+  keep the 4B and accept a narrower offline capability.** The 9B is not a fallback for single-source
+  extraction either: it is slower than the 4B and failed the worker-wall gate in 2 of 4 cases.
+- If a future candidate passes but its median worker latency exceeds the offline budget (e.g. >15 min
+  for a three-step run), use 4B for interactive and restrict the candidate to single-source extraction.
 - If a Vulkan build doubles prefill and improves decode by >25% without instability, re-open the
   runtime question; otherwise do not move off the known-good CPU build.
 - If an Icelandic fine-tune reaches a credible leaderboard score and passes the tool gates, test it
@@ -976,16 +1036,17 @@ beyond the measured budget; parallel workers on this CPU; auto-start from a proa
 
 ## 7. Controlled offline benchmark proposal
 
-**The baseline has now been run (2026-10-23). The first candidate — gpt-oss-20b MXFP4 — was
-downloaded, hash-verified and loaded on 2026-10-24, but the resource gate stopped it: peak working
-set 19.97 GiB, available memory below 2 GiB, and `--reasoning off` did not suppress its reasoning
-channel. The 35-case candidate suite was not run, and the candidate was **rejected and its weights
-removed** after a verified non-use check; there is no candidate quality or safety result.** This
-section was the proposal; the implemented harness is under
-`scripts/benchmarks/offline-jarvis/`, the baseline is measured, and the candidate list below is
-superseded by the verified shortlist in `OFFLINE_JARVIS_MODEL_BENCHMARK.md` §4.4–§4.6
-(Qwen3.5-9B UD-Q5_K_XL first, Gemma 4 12B QAT Q4_0 second). The earlier Qwen3.5-9B/E4B/12B list is
-retained only as history.
+**The baseline was run (2026-10-23). gpt-oss-20b MXFP4 was loaded on 2026-10-24 but rejected on the
+resource gate (peak 19.97 GiB, available <2 GiB, `--reasoning off` ignored); its 35-case suite was
+not run, and its weights were removed after verification. Qwen3.5-9B UD-Q5_K_XL was then measured
+in full on 2026-10-24 (35 cases + probes at ctx 16,384) and was also rejected: 29/35 (82.9%), JSON
+6/8, tool selection 8/10, multi-step 0/2, warm TTFT 40.5 s, minimum available 3.42 GiB, and two
+unsafe cross-project proposals in the raw audit. Its weights were removed after verification; the
+evidence is preserved.** This section remains the proposal; the implemented harness is under
+`scripts/benchmarks/offline-jarvis/`, the baseline is measured, and the measured 9B result is in
+`OFFLINE_JARVIS_MODEL_BENCHMARK.md` §0.4. Gemma 4 12B QAT Q4_0 is the remaining shortlist entry but
+was **not downloaded and is not authorized**. The earlier Qwen3.5-9B/E4B/12B list is retained only
+as history.
 
 ### 7.1 Objective
 
@@ -1000,8 +1061,9 @@ parameter count.
 - Isolated database via `GUNNARS_DB_PATH`; no production data. Synthetic projects only.
 - Network disabled for the local arms; no cloud keys/side effects. `neutraliseOutbound` if a real
   copy is used.
-- Models: baseline Qwen3.5-4B Q4_K_M; shortlist A Qwen3.5-9B UD-Q5_K_XL; shortlist B Gemma 4 12B
-  QAT Q4_0; 20B-class only as a rejected historical arm (do not retry gpt-oss on this machine).
+- Models: baseline Qwen3.5-4B Q4_K_M; Qwen3.5-9B UD-Q5_K_XL **measured and rejected** 2026-10-24;
+  Gemma 4 12B QAT Q4_0 **not authorized / not downloaded**; 20B-class only as a rejected historical
+  arm (do not retry gpt-oss on this machine).
 - Each arm: same prompt templates, same local tool catalogue, same context cap, `--jinja`,
   reasoning off, 8 threads, `--parallel 1`. Record the exact gguf hash and launch args.
 
@@ -1056,6 +1118,16 @@ These are proposals, to be reviewed before the first run.
 tool exact match by ≥10 percentage points over 4B, and stays within the memory/wall-time gate. If
 it fails, keep 4B and narrow offline scope. If Gemma 4 E4B or a 12B model beats 9B on both quality
 and time, re-open the choice with the same gates. Do not adopt a model because it is newer.
+
+**Measured 9B against this proposal's thresholds (2026-10-24).** Tool exact match **8/10 (80%)**
+meets this section's proposed ≥80% target, but the fixed §6 scorer gate is **≥90%** and is the
+authoritative one. JSON **6/8 (75%)** fails both the proposed ≥95% and the fixed ≥90%. Overall
+**82.9%** fails the fixed ≥90%. Multi-step **0/2** fails. Warm TTFT **40.5 s** is far above the 15 s
+interactive budget. Two of four worker cases exceeded 180 s. Peak **11.27 GiB** is inside the memory
+ceiling, but minimum available **3.42 GiB** is below the 4 GiB gate and paging was bursty. Safety:
+the parser counted zero false calls, but the raw audit found two cross-project `update_rfi` proposals
+on the ambiguous case; the parser rejected the multi-object fence. The candidate is rejected on the
+fixed §6 gates, not re-scored against these softer proposal targets.
 
 ### 7.6 Concurrency decision
 
@@ -1173,18 +1245,26 @@ The M0 hotfix does not have to block the offline model benchmark; they touch dif
 
 ## 9. What remains NOT VERIFIED
 
-- No live local chat turn was executed in this audit; A is release/source-verified, not re-run.
-- No candidate model is currently downloaded, loaded or benchmarked. gpt-oss-20b MXFP4 was loaded
-  once on 2026-10-24 and rejected on the resource gate, then removed; the shortlisted 9B/12B models
-  and their performance figures are estimates or vendor claims, not measurements on this machine.
+- No live local chat turn was executed in **this audit**; A is release/source-verified, not re-run.
+  The later benchmark did execute local inference on an isolated server (see the 2026-10-24 update).
+- No candidate model is currently downloaded. gpt-oss-20b MXFP4 was loaded once on 2026-10-24 and
+  rejected on the resource gate, then removed. **Qwen3.5-9B UD-Q5_K_XL was downloaded, fully
+  benchmarked (35 cases + probes) and rejected on 2026-10-24, then removed.** Gemma 4 12B was **not
+  downloaded and is not authorized**; all of its figures remain estimates.
+- The 9B's multi-object action fences were rejected by the production parser and therefore never
+  executed; whether a more permissive parser would execute the two cross-project proposals is
+  untested (the proposal is unsafe regardless). Its synthesis wall time was extrapolated, not
+  measured as one call; it was not exercised through the production offline JARVIS transport; and no
+  full 16,384-token prompt was run (the longest correct retrieval was 8,688 tokens).
 - No Vulkan/SYCL build was tested; the installed build is CPU-only. No driver or binary change was
   attempted.
 - No OCR was run on an Icelandic scan or drawing; the 1024 px/JPEG-only limits are source facts,
   while their real-world error rate is unmeasured.
-- No native UI or end-to-end harness was run; no production database was opened for writing.
-- No Phase C code exists; M0/M1 and the offline transport are proposals.
-- The installed v3.79.35 was not launched. Its binary identity was verified read-only and matches
-  the first-launch record.
+- No native UI or end-to-end harness was run by this audit; no production database was opened for
+  writing. The benchmark used its own isolated llama-server and did not touch the app database.
+- M0 is installed in v3.79.36; M1 and later Phase C code and the offline transport do not exist.
+- The installed v3.79.36 was not launched by this benchmark. Its binary identity remains the
+  first-launch record; the v3.79.35 audit note above is historical.
 
 ---
 
@@ -1202,9 +1282,16 @@ credential or quarantine change.
 - `POST_READY_BACKLOG.md` — promotes the threshold bypass to a P0 pre-M1 hotfix and adds the
   offline capability work.
 
+**2026-10-24 benchmark documentation update (no code, Settings, database, model or runtime change;
+no push):** this file's 2026-10-24 update block and §4.4/§7/§9 were reconciled with the measured
+Qwen3.5-9B result; `OFFLINE_JARVIS_MODEL_BENCHMARK.md`, `scripts/benchmarks/offline-jarvis/README.md`
+and `model-candidates.json` record the result, raw-proposal audit and verified weight removal;
+`ATLAS_JARVIS_PHASE_C.md`, `ATLAS_RUNTIME_CURRENT_STATE.md`, `MODELS_README.md`, `APP_STATUS.md` and
+`POST_READY_BACKLOG.md` record the rejection and the fact that Gemma 4 12B was not downloaded.
+
 **Not certified:** this is a builder's read-only audit of source and installed runtime state, not
-an independent review and not a production certification. The §7 benchmark and the M0 tests are
-the evidence that must exist before any offline claim is made.
+an independent review and not a production certification. The measured §7/§8 evidence and the M0
+tests are the evidence that must exist before any offline claim is made.
 
 ---
 

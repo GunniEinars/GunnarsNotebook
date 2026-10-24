@@ -9,12 +9,16 @@
 > [`ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md`](ATLAS_RUNTIME_STAGE6_RELEASED_ARCHITECTURE.md).
 >
 > Do not reconstruct current state from the phase documents; this file is the entry point.
-> **Current-state pointer:** §0a (v3.79.35 installed release) is authoritative for "what is current".
+> **Current-state pointer:** the installed release is **v3.79.36** (Phase C M0 Playbook safety
+> hotfix; 27,451,415 bytes, SHA-256 `49A48593541869C181A6358ECB1A4CD845859ABF5D0E08F9C4D96BFE1541410F`;
+> schema 42 unchanged; proactive monitoring OFF; Playbooks quarantined). See
+> [`GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md) and
+> [`APP_STATUS.md`](APP_STATUS.md). §0a below is the **v3.79.35** pointer retained as history.
 > §0 and §§18–23 are chronological certification records, preserved as history.
 
 ---
 
-## 0a. v3.79.35 installed release — current state (2026-10-23)
+## 0a. v3.79.35 installed release — historical current-state pointer (2026-10-23; superseded by v3.79.36)
 
 > **Installed 2026-10-23 under the separately authorized controlled installation, and launched
 > once through the existing Start Menu shortcut: FIRST LAUNCH PASS.** This block is the
@@ -1270,7 +1274,8 @@ recorded as a P1 offline-foundation item, not fixed here.
 The deterministic planner, strict evidence verification, durable `app_state` runs, restart recovery,
 pause/resume/cancel and the parent-only executor are provider-agnostic and reusable behind one
 transport seam. A local mode must be sequential (`maxWorkers: 1`) because llama-server runs one
-parallel slot; the cloud 90 s/120 s timeouts are too short for CPU 9B work.
+parallel slot; the cloud 90 s/120 s timeouts are too short for CPU 9B-class work (the measured 9B
+took 58.8–202.6 s per worker case).
 
 **Offline benchmark update (2026-10-24).** The Qwen3.5-4B baseline is **29/35 (82.9%)**. The official
 gpt-oss-20b MXFP4 candidate downloaded, hash-verified and loaded on the installed runtime at ctx
@@ -1280,6 +1285,19 @@ empty content). The 35-case candidate suite was not run. Its weights were delete
 non-use check (**12,109,566,624 bytes / 11.28 GiB**); the identity, SHA-256, smoke JSON and failure
 report are preserved, and the production Qwen hash was re-verified unchanged. Do not retry or promote
 gpt-oss on this machine.
+
+**Qwen3.5-9B measured and rejected (2026-10-24).** The pinned `unsloth/Qwen3.5-9B-GGUF` artifact
+(`Qwen3.5-9B-UD-Q5_K_XL.gguf`, 6,743,680,224 bytes, SHA-256 `96cf42dd…9f673`, `qwen35`) was
+downloaded, hash-verified, loaded at ctx 4,096 and 16,384, and run through the full 35-case corpus
+plus probes. It scored **29/35 (82.9%)**, equal to the 4B: tool selection improved to **8/10** but
+multi-step fell to **0/2** and JSON to **6/8**. Warm TTFT was **40.5 s** at 429 tokens; the
+production local prompt took **298.6 s**; decode was **3.87 tok/s**. Peak working set was
+**11.27 GiB** but minimum available fell to **3.42 GiB**, below the 4 GiB gate, with bursty paging.
+The parser counted zero false calls, but the raw audit found **14 write proposals (7 unparsed)** and,
+on the ambiguous RFI-004 case, proposals to close **both** projects' rows; the parser rejected the
+multi-object fence so nothing executed. **Rejected on the fixed adoption gates; weights removed
+after verification (6.28 GiB reclaimed); all evidence preserved.** Do not adopt, install or promote
+it. Full record: [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](../OFFLINE_JARVIS_MODEL_BENCHMARK.md) §0.4.
 
 **Ollama / OCR / vision, observed.** Ollama 0.40.9 is healthy; `qwen3-vl:4b-instruct` (Q4_K_M, 4.4B,
 vision+tools), `maternion/LightOnOCR-2:1b` (Q8_0, 596M), `qwen3:4b-instruct-2507` and
@@ -1292,19 +1310,23 @@ tier; `performOCR` calls `completion` without image data. The "Ollama fannst ekk
 Ollama service is unreachable and affects OCR, vision and embeddings; Atlas text chat and ordinary
 text extraction keep working because they use llama-server.
 
-**Model direction (proposed, not installed).** Keep Qwen3.5-4B as the interactive baseline. The
-first offline-JARVIS candidate tested was gpt-oss-20b MXFP4 (2026-10-24); it was rejected on host
-capacity and reasoning control and is not installed. The verified shortlist for the next authorised
-benchmark is **A. Qwen3.5-9B UD-Q5_K_XL** (6.28 GiB, `qwen35`, same family and tool template as the
-baseline; estimated 12–15 GiB peak, ~2.2 tok/s decode) first, then **B. Gemma 4 12B QAT Q4_0**
-(6.50 GiB, official Google QAT, verified canonical tool template; estimated 12.5–15.5 GiB peak,
-~1.6–2.0 tok/s; build 10453 predates the Sep-2026 Gemma-4 tool-grammar fix). Neither is downloaded
-or benchmarked. No modern 6–10 GiB MoE cleared the band with Icelandic coverage. The installed iGPU
+**Model direction (proposed, not installed).** Keep Qwen3.5-4B as the interactive and measured
+baseline. Two candidates have been tested and rejected: gpt-oss-20b MXFP4 on host capacity and
+reasoning control, and Qwen3.5-9B UD-Q5_K_XL on capability, latency, memory and proposal safety.
+Neither is installed. The only remaining shortlist entry is **Gemma 4 12B QAT Q4_0** (6.50 GiB,
+official Google QAT, verified canonical tool template; estimated 12.5–15.5 GiB peak, ~1.6–2.0 tok/s).
+It is **NOT downloaded and NOT authorized**, and its runtime gate fails on the installed build:
+10453 predates #29115 (merged 2026-09-19, `f072b10`, build **11058**; first published release
+**b11059**), so native required tool calls are uncertified. The six-check compatibility smoke was
+**not performed** because no isolated b11059+ runtime was installed and current memory headroom is
+insufficient. No modern 6–10 GiB MoE cleared the band with Icelandic coverage. The installed iGPU
 supports Vulkan 1.4, but the current llama.cpp build has no Vulkan backend; a separate Vulkan build
 is a later experiment, not a configuration change.
 
-**Not verified.** The audit executed no local chat turn, OCR run or Vulkan build. A candidate model
-load was attempted later (gpt-oss-20b MXFP4, 2026-10-24), rejected on the resource gate and removed;
-the 35-case candidate suite, both shortlisted models and the production-prompt probe remain
-unmeasured. The synthetic benchmark in the companion audit is the required next evidence for
-candidate quality and safety.
+**Not verified.** The audit executed no local chat turn, OCR run or Vulkan build. Later benchmark
+work measured the 4B baseline and the 9B candidate on an isolated server; the 9B was rejected and
+removed. Gemma 4 12B (including its runtime compatibility), the full 16k prompt, an offline JARVIS
+transport and a real synthesis call remain unmeasured. The fixed corpus/scorer evidence in the
+companion benchmark is the required evidence for candidate quality and safety; do not adopt a model
+without it. Full closeout:
+[`ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md`](ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md).

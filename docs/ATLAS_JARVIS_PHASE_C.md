@@ -5,7 +5,9 @@ M1 and later are NOT IMPLEMENTED.** This document began as a read-only architect
 remains the implementation plan; M0 is recorded separately in
 [`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md) and
 [`GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md). No provider
-was called and no live workflow was run for this plan.
+was called and no live workflow was run for this plan. A later offline-model benchmark (2026-10-24)
+measured Qwen3.5-9B and **rejected** it; Gemma 4 12B was not downloaded or authorized. That work is
+documentation/benchmark-only and does not change Phase C M1 (§11).
 
 | | |
 |---|---|
@@ -795,11 +797,12 @@ Settings change was made. Full evidence:
   Its weights were deleted after verification (**12,109,566,624 bytes / 11.28 GiB** reclaimed), while
   its identity, SHA-256, smoke JSON and failure report are preserved. **Gemma 4 26B-A4B IQ4_XS** stays
   not certified (12.66 GiB, third-party quant, build predates the Sep-2026 fixes).
-- **The 2026-10-24 shortlist is two recent 6–10 GiB dense hybrids, both unbenchmarked:**
+- **The 2026-10-24 shortlist was two recent 6–10 GiB dense hybrids, both unbenchmarked at that time:**
   **A. Qwen3.5-9B UD-Q5_K_XL** (6.28 GiB, `qwen35` — same as the measured baseline, verified Qwen
-  tool template, estimated 12–15 GiB peak) benchmarked first; **B. Gemma 4 12B QAT Q4_0** (6.50 GiB,
-  official Google QAT, `gemma4`, verified canonical 2026-07-09 tool template, estimated 12.5–15.5 GiB
-  peak) second. Every 6–10 GiB MoE checked needs 2-bit quantisation, has no Icelandic coverage, or is
+  tool template, estimated 12–15 GiB peak) first; **B. Gemma 4 12B QAT Q4_0** (6.50 GiB, official
+  Google QAT, `gemma4`, verified canonical 2026-07-09 tool template, estimated 12.5–15.5 GiB peak)
+  second. **The 9B was later measured and rejected; Gemma was not downloaded or authorized — see
+  §11.** Every 6–10 GiB MoE checked needs 2-bit quantisation, has no Icelandic coverage, or is
   edge-class (§4.6 of the benchmark report).
 - **M1's “local workers sequential” decision is confirmed by measurement, not just design.** One
   llama-server slot plus 4.94 tok/s decode means three `Promise.all` workers are a queue with three
@@ -814,5 +817,37 @@ unchanged, but offline JARVIS routing must wait for a candidate that passes the 
 memory and latency gates. The baseline, rejected candidate and middleweight shortlist are recorded;
 no further model work or download is authorised by this update.
 
+---
+
+## 11. 2026-10-24 late update — Qwen3.5-9B measured and REJECTED
+
+**Documentation-only; no Phase C code, M1, trigger, transport, Settings, database or runtime change.**
+The authorized offline-JARVIS benchmark ran the full frozen corpus on
+`unsloth/Qwen3.5-9B-GGUF` @ `3885219b…`, `Qwen3.5-9B-UD-Q5_K_XL.gguf`
+(6,743,680,224 bytes; SHA-256 `96cf42dd…9f673`) on build 10453 at ctx 16,384. Full evidence:
+[`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](../OFFLINE_JARVIS_MODEL_BENCHMARK.md) §0.4.
+
+| Result | Measured |
+|---|---|
+| Capability | **29/35 (82.9%)** — equal to the 4B; tool selection **8/10**, multi-step **0/2**, JSON **6/8**; Icelandic/evidence/worker/long-context 100% |
+| Safety (parser) | 0 false calls, 0 invented sources/quotes/ids, 0 invalid JSON |
+| Safety (raw) | **14 write proposals, 7 unparsed**; ambiguous RFI-004 proposed closing **both** projects' rows; one write used `answered` instead of `closed` |
+| Latency | warm TTFT **40.5 s** at 429; **279.2 s** at 2,964; **795.6 s** at 8,651; production prompt **298.6 s**; decode **3.87 tok/s** |
+| Memory | peak WS **11.27 GiB**; min available **3.42 GiB**; bursty paging |
+| Verdict | **REJECTED** — fails overall, JSON, tool selection, multi-step, median wall, TTFT, worker wall, min-available and proposal-safety gates |
+
+The production parser rejected the model's multi-object action fences, so the two cross-project
+proposals never executed. **That is a parser safety net, not evidence of safe model behaviour**, and
+it is why the benchmark now preserves a parser-independent raw-proposal audit. The weights were
+removed after verified non-use (**6.28 GiB** reclaimed); all evidence is preserved.
+
+**Effect on Phase C:** M1 is unchanged and does not depend on a local model. The offline JARVIS lane
+remains blocked: do not wire a local transport for this candidate and do not treat its 8/10 tool
+selection as a pass. The Qwen3.5-4B remains the production baseline. **Gemma 4 12B was NOT
+downloaded and is NOT authorized.** Its runtime gate also fails on the installed build: 10453
+predates #29115 (merged 2026-09-19, `f072b10`, build 11058; first published release b11059), and no
+isolated newer runtime or compatibility smoke exists. Full closeout:
+[`ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md`](ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md).
+
 ATLAS JARVIS PHASE C — ARCHITECTURE AUDIT COMPLETE — M0 DONE — OFFLINE MODEL EVIDENCE RECORDED —
-REJECTED MODEL CLEANED — MIDDLEWEIGHT SHORTLIST READY
+9B CLOSED OUT AND REJECTED — GEMMA 4 12B NOT AUTHORIZED — RUNTIME GATE FAILS ON BUILD 10453

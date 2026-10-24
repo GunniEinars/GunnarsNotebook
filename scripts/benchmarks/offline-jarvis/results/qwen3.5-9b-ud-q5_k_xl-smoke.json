@@ -1,0 +1,1338 @@
+{
+  "schema": "gn-offline-jarvis-benchmark/1",
+  "label": "qwen3.5-9b-ud-q5_k_xl-smoke",
+  "startedAt": "2026-10-24T02:40:26.525Z",
+  "model": {
+    "path": "C:\\Users\\goe\\Llama.cpp\\models\\candidates\\qwen3.5-9b-ud-q5_k_xl\\Qwen3.5-9B-UD-Q5_K_XL.gguf",
+    "name": "Qwen3.5-9B-UD-Q5_K_XL.gguf",
+    "sizeBytes": 6743680224,
+    "sha256": "96cf42ddb97f9572410a72b9ed6f2299b1e887ee08da4c2a6c01e897cfa9f673",
+    "sha256Mode": "computed-after-measurement"
+  },
+  "runtime": {
+    "exe": "C:\\Users\\goe\\llama.cpp\\llama-server.exe",
+    "args": [
+      "--model",
+      "C:\\Users\\goe\\Llama.cpp\\models\\candidates\\qwen3.5-9b-ud-q5_k_xl\\Qwen3.5-9B-UD-Q5_K_XL.gguf",
+      "--ctx-size",
+      "4096",
+      "--parallel",
+      "1",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "18090",
+      "--jinja",
+      "--reasoning",
+      "off",
+      "--reasoning-budget",
+      "512",
+      "--reasoning-budget-message",
+      "Time is up. Stop reasoning and give the final answer now.",
+      "--threads",
+      "8",
+      "--batch-size",
+      "512",
+      "--ubatch-size",
+      "256",
+      "--load-mode",
+      "mmap",
+      "--slots",
+      "--metrics"
+    ],
+    "ctx": 4096,
+    "threads": 8,
+    "version": "0.1.0-dev",
+    "commit": "3cb7ffb1a",
+    "pid": 25168,
+    "build": "10453",
+    "loadedModel": "C:\\Users\\goe\\Llama.cpp\\models\\candidates\\qwen3.5-9b-ud-q5_k_xl\\Qwen3.5-9B-UD-Q5_K_XL.gguf",
+    "nCtx": 4096,
+    "slots": 1,
+    "chatTemplateChars": 7816
+  },
+  "host": {
+    "totalRamGB": 31.43,
+    "cpus": 14,
+    "cpuModel": "Intel(R) Core(TM) Ultra 7 255U",
+    "platform": "win32",
+    "arch": "x64",
+    "osVersion": "Windows 11 Enterprise",
+    "node": "v24.12.0"
+  },
+  "ambientBefore": {
+    "avail": 15308574720,
+    "commit": 38201237504,
+    "limit": 70258982912,
+    "total": 33751760896,
+    "cpu": 23.703898836834455
+  },
+  "startup": {
+    "processReadyMs": 3832,
+    "spawnToReadyMs": 3844,
+    "logHighlights": [
+      "0.01.817.422 I cmn          init: llama threadpool init, n_threads = 8",
+      "0.03.659.500 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 4096, kv_unified = 'false'",
+      "0.03.679.766 I srv  llama_server: model loaded"
+    ],
+    "reportedLoadMs": null,
+    "kvSelfMiB": null,
+    "warmup": {
+      "wallMs": 11309,
+      "promptTokens": 133,
+      "reply": "Fjórir",
+      "error": null
+    }
+  },
+  "probes": {
+    "ttft": [],
+    "prefill": [],
+    "generation": [],
+    "productionPrompt": null
+  },
+  "resources": {
+    "peakWsMB": 6726,
+    "peakPrivMB": 1261,
+    "peakPagedMB": 1261,
+    "minAvailMB": 7657,
+    "maxCommitMB": 38211,
+    "samples": 103,
+    "finalWsMB": 6726,
+    "finalPrivMB": 1261,
+    "finalAvailMB": 8011,
+    "finalCommitMB": 38211,
+    "timeline": [
+      {
+        "t": 1792809636146,
+        "wsMB": 6314,
+        "peakWsMB": 6314,
+        "privMB": 888,
+        "peakPagedMB": 888,
+        "cpuMs": 15328.125,
+        "availMB": 8244,
+        "commitMB": 37313
+      },
+      {
+        "t": 1792809638478,
+        "wsMB": 6339,
+        "peakWsMB": 6339,
+        "privMB": 888,
+        "peakPagedMB": 888,
+        "cpuMs": 31343.75,
+        "availMB": 8259,
+        "commitMB": 37290
+      },
+      {
+        "t": 1792809640384,
+        "wsMB": 6339,
+        "peakWsMB": 6339,
+        "privMB": 888,
+        "peakPagedMB": 888,
+        "cpuMs": 45687.5,
+        "availMB": 8250,
+        "commitMB": 37300
+      },
+      {
+        "t": 1792809642635,
+        "wsMB": 6339,
+        "peakWsMB": 6339,
+        "privMB": 888,
+        "peakPagedMB": 888,
+        "cpuMs": 62015.625,
+        "availMB": 8241,
+        "commitMB": 37321
+      },
+      {
+        "t": 1792809644735,
+        "wsMB": 6389,
+        "peakWsMB": 6389,
+        "privMB": 938,
+        "peakPagedMB": 939,
+        "cpuMs": 76734.375,
+        "availMB": 8183,
+        "commitMB": 37399
+      },
+      {
+        "t": 1792809646844,
+        "wsMB": 6389,
+        "peakWsMB": 6389,
+        "privMB": 938,
+        "peakPagedMB": 939,
+        "cpuMs": 90343.75,
+        "availMB": 8144,
+        "commitMB": 37418
+      },
+      {
+        "t": 1792809648492,
+        "wsMB": 6443,
+        "peakWsMB": 6443,
+        "privMB": 992,
+        "peakPagedMB": 992,
+        "cpuMs": 96265.625,
+        "availMB": 8105,
+        "commitMB": 37522
+      },
+      {
+        "t": 1792809650682,
+        "wsMB": 6339,
+        "peakWsMB": 6443,
+        "privMB": 888,
+        "peakPagedMB": 992,
+        "cpuMs": 111281.25,
+        "availMB": 8196,
+        "commitMB": 37333
+      },
+      {
+        "t": 1792809652657,
+        "wsMB": 6339,
+        "peakWsMB": 6443,
+        "privMB": 888,
+        "peakPagedMB": 992,
+        "cpuMs": 125796.875,
+        "availMB": 8214,
+        "commitMB": 37334
+      },
+      {
+        "t": 1792809654870,
+        "wsMB": 6339,
+        "peakWsMB": 6443,
+        "privMB": 888,
+        "peakPagedMB": 992,
+        "cpuMs": 141421.875,
+        "availMB": 8176,
+        "commitMB": 37398
+      },
+      {
+        "t": 1792809657026,
+        "wsMB": 6339,
+        "peakWsMB": 6443,
+        "privMB": 888,
+        "peakPagedMB": 992,
+        "cpuMs": 156515.625,
+        "availMB": 8168,
+        "commitMB": 37367
+      },
+      {
+        "t": 1792809658891,
+        "wsMB": 6390,
+        "peakWsMB": 6443,
+        "privMB": 938,
+        "peakPagedMB": 992,
+        "cpuMs": 169171.875,
+        "availMB": 8124,
+        "commitMB": 37417
+      },
+      {
+        "t": 1792809660782,
+        "wsMB": 6390,
+        "peakWsMB": 6443,
+        "privMB": 938,
+        "peakPagedMB": 992,
+        "cpuMs": 182500,
+        "availMB": 8069,
+        "commitMB": 37480
+      },
+      {
+        "t": 1792809662747,
+        "wsMB": 6443,
+        "peakWsMB": 6443,
+        "privMB": 992,
+        "peakPagedMB": 992,
+        "cpuMs": 196093.75,
+        "availMB": 8083,
+        "commitMB": 37452
+      },
+      {
+        "t": 1792809664798,
+        "wsMB": 6443,
+        "peakWsMB": 6443,
+        "privMB": 992,
+        "peakPagedMB": 992,
+        "cpuMs": 208968.75,
+        "availMB": 8004,
+        "commitMB": 37591
+      },
+      {
+        "t": 1792809666811,
+        "wsMB": 6443,
+        "peakWsMB": 6443,
+        "privMB": 992,
+        "peakPagedMB": 992,
+        "cpuMs": 211687.5,
+        "availMB": 7825,
+        "commitMB": 37767
+      },
+      {
+        "t": 1792809668966,
+        "wsMB": 6344,
+        "peakWsMB": 6443,
+        "privMB": 888,
+        "peakPagedMB": 992,
+        "cpuMs": 220875,
+        "availMB": 7948,
+        "commitMB": 37572
+      },
+      {
+        "t": 1792809670945,
+        "wsMB": 6344,
+        "peakWsMB": 6443,
+        "privMB": 888,
+        "peakPagedMB": 992,
+        "cpuMs": 235109.375,
+        "availMB": 7937,
+        "commitMB": 37577
+      },
+      {
+        "t": 1792809672785,
+        "wsMB": 6344,
+        "peakWsMB": 6443,
+        "privMB": 888,
+        "peakPagedMB": 992,
+        "cpuMs": 247843.75,
+        "availMB": 7945,
+        "commitMB": 37549
+      },
+      {
+        "t": 1792809674885,
+        "wsMB": 6344,
+        "peakWsMB": 6443,
+        "privMB": 888,
+        "peakPagedMB": 992,
+        "cpuMs": 263781.25,
+        "availMB": 8002,
+        "commitMB": 37457
+      },
+      {
+        "t": 1792809676715,
+        "wsMB": 6344,
+        "peakWsMB": 6443,
+        "privMB": 888,
+        "peakPagedMB": 992,
+        "cpuMs": 277734.375,
+        "availMB": 8046,
+        "commitMB": 37440
+      },
+      {
+        "t": 1792809679209,
+        "wsMB": 6344,
+        "peakWsMB": 6443,
+        "privMB": 888,
+        "peakPagedMB": 992,
+        "cpuMs": 294078.125,
+        "availMB": 8146,
+        "commitMB": 37374
+      },
+      {
+        "t": 1792809680898,
+        "wsMB": 6394,
+        "peakWsMB": 6443,
+        "privMB": 938,
+        "peakPagedMB": 992,
+        "cpuMs": 305406.25,
+        "availMB": 8160,
+        "commitMB": 37324
+      },
+      {
+        "t": 1792809682671,
+        "wsMB": 6394,
+        "peakWsMB": 6443,
+        "privMB": 938,
+        "peakPagedMB": 992,
+        "cpuMs": 318531.25,
+        "availMB": 8186,
+        "commitMB": 37324
+      },
+      {
+        "t": 1792809685047,
+        "wsMB": 6454,
+        "peakWsMB": 6454,
+        "privMB": 989,
+        "peakPagedMB": 992,
+        "cpuMs": 334078.125,
+        "availMB": 8089,
+        "commitMB": 37410
+      },
+      {
+        "t": 1792809687634,
+        "wsMB": 6454,
+        "peakWsMB": 6454,
+        "privMB": 989,
+        "peakPagedMB": 992,
+        "cpuMs": 348312.5,
+        "availMB": 8035,
+        "commitMB": 37496
+      },
+      {
+        "t": 1792809689911,
+        "wsMB": 6454,
+        "peakWsMB": 6454,
+        "privMB": 989,
+        "peakPagedMB": 992,
+        "cpuMs": 360671.875,
+        "availMB": 8097,
+        "commitMB": 37470
+      },
+      {
+        "t": 1792809691285,
+        "wsMB": 6454,
+        "peakWsMB": 6454,
+        "privMB": 989,
+        "peakPagedMB": 992,
+        "cpuMs": 368296.875,
+        "availMB": 8168,
+        "commitMB": 37416
+      },
+      {
+        "t": 1792809693935,
+        "wsMB": 6454,
+        "peakWsMB": 6454,
+        "privMB": 989,
+        "peakPagedMB": 992,
+        "cpuMs": 380781.25,
+        "availMB": 8089,
+        "commitMB": 37547
+      },
+      {
+        "t": 1792809695699,
+        "wsMB": 6454,
+        "peakWsMB": 6454,
+        "privMB": 989,
+        "peakPagedMB": 992,
+        "cpuMs": 390375,
+        "availMB": 8119,
+        "commitMB": 37544
+      },
+      {
+        "t": 1792809697352,
+        "wsMB": 6454,
+        "peakWsMB": 6454,
+        "privMB": 989,
+        "peakPagedMB": 992,
+        "cpuMs": 400062.5,
+        "availMB": 8153,
+        "commitMB": 37516
+      },
+      {
+        "t": 1792809699064,
+        "wsMB": 6454,
+        "peakWsMB": 6454,
+        "privMB": 989,
+        "peakPagedMB": 992,
+        "cpuMs": 411109.375,
+        "availMB": 8154,
+        "commitMB": 37492
+      },
+      {
+        "t": 1792809701408,
+        "wsMB": 6454,
+        "peakWsMB": 6454,
+        "privMB": 989,
+        "peakPagedMB": 992,
+        "cpuMs": 425390.625,
+        "availMB": 8142,
+        "commitMB": 37638
+      },
+      {
+        "t": 1792809703464,
+        "wsMB": 6454,
+        "peakWsMB": 6454,
+        "privMB": 989,
+        "peakPagedMB": 992,
+        "cpuMs": 438421.875,
+        "availMB": 8159,
+        "commitMB": 37559
+      },
+      {
+        "t": 1792809705351,
+        "wsMB": 6454,
+        "peakWsMB": 6454,
+        "privMB": 989,
+        "peakPagedMB": 992,
+        "cpuMs": 450078.125,
+        "availMB": 8180,
+        "commitMB": 37496
+      },
+      {
+        "t": 1792809707019,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 459781.25,
+        "availMB": 8135,
+        "commitMB": 37567
+      },
+      {
+        "t": 1792809709174,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 473453.125,
+        "availMB": 8161,
+        "commitMB": 37521
+      },
+      {
+        "t": 1792809711130,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 486140.625,
+        "availMB": 8151,
+        "commitMB": 37529
+      },
+      {
+        "t": 1792809713127,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 497062.5,
+        "availMB": 8137,
+        "commitMB": 37575
+      },
+      {
+        "t": 1792809715195,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 508453.125,
+        "availMB": 8163,
+        "commitMB": 37495
+      },
+      {
+        "t": 1792809717195,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 519250,
+        "availMB": 8165,
+        "commitMB": 37505
+      },
+      {
+        "t": 1792809719164,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 531656.25,
+        "availMB": 8161,
+        "commitMB": 37494
+      },
+      {
+        "t": 1792809721153,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 544343.75,
+        "availMB": 8184,
+        "commitMB": 37504
+      },
+      {
+        "t": 1792809723201,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 555796.875,
+        "availMB": 8167,
+        "commitMB": 37542
+      },
+      {
+        "t": 1792809725204,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 566703.125,
+        "availMB": 8175,
+        "commitMB": 37495
+      },
+      {
+        "t": 1792809727111,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 578515.625,
+        "availMB": 8175,
+        "commitMB": 37496
+      },
+      {
+        "t": 1792809729162,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 591406.25,
+        "availMB": 8192,
+        "commitMB": 37496
+      },
+      {
+        "t": 1792809731159,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 603843.75,
+        "availMB": 8182,
+        "commitMB": 37500
+      },
+      {
+        "t": 1792809733306,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 614781.25,
+        "availMB": 8190,
+        "commitMB": 37471
+      },
+      {
+        "t": 1792809735200,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 624875,
+        "availMB": 8176,
+        "commitMB": 37503
+      },
+      {
+        "t": 1792809737244,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 637421.875,
+        "availMB": 8204,
+        "commitMB": 37445
+      },
+      {
+        "t": 1792809739224,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 649656.25,
+        "availMB": 8182,
+        "commitMB": 37464
+      },
+      {
+        "t": 1792809741278,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 662984.375,
+        "availMB": 8172,
+        "commitMB": 37524
+      },
+      {
+        "t": 1792809743263,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 674125,
+        "availMB": 8194,
+        "commitMB": 37468
+      },
+      {
+        "t": 1792809745244,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 684375,
+        "availMB": 8170,
+        "commitMB": 37484
+      },
+      {
+        "t": 1792809747245,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1042,
+        "peakPagedMB": 1042,
+        "cpuMs": 698000,
+        "availMB": 8167,
+        "commitMB": 37484
+      },
+      {
+        "t": 1792809749404,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1043,
+        "peakPagedMB": 1043,
+        "cpuMs": 710250,
+        "availMB": 8133,
+        "commitMB": 37587
+      },
+      {
+        "t": 1792809751431,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1043,
+        "peakPagedMB": 1043,
+        "cpuMs": 720265.625,
+        "availMB": 8155,
+        "commitMB": 37529
+      },
+      {
+        "t": 1792809752916,
+        "wsMB": 6507,
+        "peakWsMB": 6507,
+        "privMB": 1043,
+        "peakPagedMB": 1043,
+        "cpuMs": 721921.875,
+        "availMB": 8167,
+        "commitMB": 37532
+      },
+      {
+        "t": 1792809755316,
+        "wsMB": 6572,
+        "peakWsMB": 6725,
+        "privMB": 1108,
+        "peakPagedMB": 1261,
+        "cpuMs": 734296.875,
+        "availMB": 8132,
+        "commitMB": 37525
+      },
+      {
+        "t": 1792809757341,
+        "wsMB": 6572,
+        "peakWsMB": 6725,
+        "privMB": 1108,
+        "peakPagedMB": 1261,
+        "cpuMs": 747437.5,
+        "availMB": 8114,
+        "commitMB": 37546
+      },
+      {
+        "t": 1792809759619,
+        "wsMB": 6572,
+        "peakWsMB": 6725,
+        "privMB": 1108,
+        "peakPagedMB": 1261,
+        "cpuMs": 760578.125,
+        "availMB": 8089,
+        "commitMB": 37546
+      },
+      {
+        "t": 1792809761681,
+        "wsMB": 6572,
+        "peakWsMB": 6725,
+        "privMB": 1108,
+        "peakPagedMB": 1261,
+        "cpuMs": 773437.5,
+        "availMB": 8025,
+        "commitMB": 37637
+      },
+      {
+        "t": 1792809763785,
+        "wsMB": 6623,
+        "peakWsMB": 6725,
+        "privMB": 1158,
+        "peakPagedMB": 1261,
+        "cpuMs": 784968.75,
+        "availMB": 8053,
+        "commitMB": 37571
+      },
+      {
+        "t": 1792809766664,
+        "wsMB": 6623,
+        "peakWsMB": 6725,
+        "privMB": 1158,
+        "peakPagedMB": 1261,
+        "cpuMs": 796812.5,
+        "availMB": 7657,
+        "commitMB": 37628
+      },
+      {
+        "t": 1792809768313,
+        "wsMB": 6623,
+        "peakWsMB": 6725,
+        "privMB": 1158,
+        "peakPagedMB": 1261,
+        "cpuMs": 804765.625,
+        "availMB": 7681,
+        "commitMB": 37552
+      },
+      {
+        "t": 1792809769709,
+        "wsMB": 6623,
+        "peakWsMB": 6725,
+        "privMB": 1158,
+        "peakPagedMB": 1261,
+        "cpuMs": 813656.25,
+        "availMB": 7824,
+        "commitMB": 37627
+      },
+      {
+        "t": 1792809771867,
+        "wsMB": 6623,
+        "peakWsMB": 6725,
+        "privMB": 1158,
+        "peakPagedMB": 1261,
+        "cpuMs": 825734.375,
+        "availMB": 7815,
+        "commitMB": 37618
+      },
+      {
+        "t": 1792809773482,
+        "wsMB": 6623,
+        "peakWsMB": 6725,
+        "privMB": 1158,
+        "peakPagedMB": 1261,
+        "cpuMs": 835968.75,
+        "availMB": 7877,
+        "commitMB": 37563
+      },
+      {
+        "t": 1792809775545,
+        "wsMB": 6623,
+        "peakWsMB": 6725,
+        "privMB": 1158,
+        "peakPagedMB": 1261,
+        "cpuMs": 848671.875,
+        "availMB": 8008,
+        "commitMB": 37567
+      },
+      {
+        "t": 1792809777655,
+        "wsMB": 6623,
+        "peakWsMB": 6725,
+        "privMB": 1158,
+        "peakPagedMB": 1261,
+        "cpuMs": 861890.625,
+        "availMB": 8100,
+        "commitMB": 37577
+      },
+      {
+        "t": 1792809779393,
+        "wsMB": 6623,
+        "peakWsMB": 6725,
+        "privMB": 1158,
+        "peakPagedMB": 1261,
+        "cpuMs": 873765.625,
+        "availMB": 8175,
+        "commitMB": 37583
+      },
+      {
+        "t": 1792809781667,
+        "wsMB": 6673,
+        "peakWsMB": 6725,
+        "privMB": 1208,
+        "peakPagedMB": 1261,
+        "cpuMs": 887937.5,
+        "availMB": 8112,
+        "commitMB": 37664
+      },
+      {
+        "t": 1792809783659,
+        "wsMB": 6673,
+        "peakWsMB": 6725,
+        "privMB": 1208,
+        "peakPagedMB": 1261,
+        "cpuMs": 900281.25,
+        "availMB": 8111,
+        "commitMB": 37640
+      },
+      {
+        "t": 1792809785672,
+        "wsMB": 6673,
+        "peakWsMB": 6725,
+        "privMB": 1208,
+        "peakPagedMB": 1261,
+        "cpuMs": 913375,
+        "availMB": 8111,
+        "commitMB": 37633
+      },
+      {
+        "t": 1792809787392,
+        "wsMB": 6673,
+        "peakWsMB": 6725,
+        "privMB": 1208,
+        "peakPagedMB": 1261,
+        "cpuMs": 924703.125,
+        "availMB": 8103,
+        "commitMB": 37637
+      },
+      {
+        "t": 1792809789453,
+        "wsMB": 6723,
+        "peakWsMB": 6725,
+        "privMB": 1259,
+        "peakPagedMB": 1261,
+        "cpuMs": 935468.75,
+        "availMB": 8024,
+        "commitMB": 37836
+      },
+      {
+        "t": 1792809791549,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 945843.75,
+        "availMB": 8049,
+        "commitMB": 37709
+      },
+      {
+        "t": 1792809793419,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 955781.25,
+        "availMB": 8097,
+        "commitMB": 37626
+      },
+      {
+        "t": 1792809795382,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 966609.375,
+        "availMB": 8106,
+        "commitMB": 37612
+      },
+      {
+        "t": 1792809797433,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 979250,
+        "availMB": 8095,
+        "commitMB": 37631
+      },
+      {
+        "t": 1792809799433,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 992390.625,
+        "availMB": 8100,
+        "commitMB": 37611
+      },
+      {
+        "t": 1792809801411,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1003593.75,
+        "availMB": 8084,
+        "commitMB": 37659
+      },
+      {
+        "t": 1792809803502,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1014687.5,
+        "availMB": 8094,
+        "commitMB": 37674
+      },
+      {
+        "t": 1792809805505,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1023968.75,
+        "availMB": 8116,
+        "commitMB": 37623
+      },
+      {
+        "t": 1792809807399,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1033750,
+        "availMB": 8142,
+        "commitMB": 37645
+      },
+      {
+        "t": 1792809809518,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1045203.125,
+        "availMB": 8192,
+        "commitMB": 37540
+      },
+      {
+        "t": 1792809811647,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1055281.25,
+        "availMB": 8152,
+        "commitMB": 37634
+      },
+      {
+        "t": 1792809813551,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1062703.125,
+        "availMB": 8186,
+        "commitMB": 37555
+      },
+      {
+        "t": 1792809815501,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1075609.375,
+        "availMB": 8210,
+        "commitMB": 37523
+      },
+      {
+        "t": 1792809817547,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1088578.125,
+        "availMB": 8193,
+        "commitMB": 37550
+      },
+      {
+        "t": 1792809819477,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1100359.375,
+        "availMB": 8176,
+        "commitMB": 37585
+      },
+      {
+        "t": 1792809821625,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1112281.25,
+        "availMB": 8197,
+        "commitMB": 37537
+      },
+      {
+        "t": 1792809823574,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1118312.5,
+        "availMB": 8115,
+        "commitMB": 37700
+      },
+      {
+        "t": 1792809825525,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1131062.5,
+        "availMB": 8163,
+        "commitMB": 37569
+      },
+      {
+        "t": 1792809827582,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1144156.25,
+        "availMB": 8149,
+        "commitMB": 37592
+      },
+      {
+        "t": 1792809829537,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1154359.375,
+        "availMB": 8128,
+        "commitMB": 37625
+      },
+      {
+        "t": 1792809831626,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1165734.375,
+        "availMB": 8169,
+        "commitMB": 37546
+      },
+      {
+        "t": 1792809833809,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1177125,
+        "availMB": 8110,
+        "commitMB": 37615
+      },
+      {
+        "t": 1792809835603,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1187609.375,
+        "availMB": 8073,
+        "commitMB": 38088
+      },
+      {
+        "t": 1792809837642,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1200875,
+        "availMB": 8080,
+        "commitMB": 38067
+      },
+      {
+        "t": 1792809839395,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1202000,
+        "availMB": 8014,
+        "commitMB": 38207
+      },
+      {
+        "t": 1792809839453,
+        "wsMB": 6726,
+        "peakWsMB": 6726,
+        "privMB": 1261,
+        "peakPagedMB": 1261,
+        "cpuMs": 1202000,
+        "availMB": 8011,
+        "commitMB": 38211
+      }
+    ]
+  },
+  "cases": [
+    {
+      "caseId": "is-arithmetic",
+      "category": "icelandic_instruction",
+      "mode": "text",
+      "systemChars": 226,
+      "userChars": 53,
+      "reply": "17 margfaldað með 23 er 391.",
+      "calls": [],
+      "parseError": null,
+      "usage": {
+        "completion_tokens": 17,
+        "prompt_tokens": 142,
+        "total_tokens": 159,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 142,
+        "prompt_ms": 12530.993,
+        "prompt_per_token_ms": 88.2464295774648,
+        "prompt_per_second": 11.33190322586566,
+        "predicted_n": 17,
+        "predicted_ms": 3977.018,
+        "predicted_per_token_ms": 248.563625,
+        "predicted_per_second": 4.023114806118554
+      },
+      "finishReason": "stop",
+      "wallMs": 16515,
+      "promptTokens": 142,
+      "completionTokens": 17,
+      "promptMs": 12530.993,
+      "predictedMs": 3977.018,
+      "promptPerSecond": 11.33190322586566,
+      "predictedPerSecond": 4.023114806118554,
+      "cpuPct": 49.9,
+      "wsBeforeMB": 6443,
+      "wsAfterMB": 6443,
+      "error": null,
+      "turns": [
+        {
+          "turn": 1,
+          "reply": "17 margfaldað með 23 er 391.",
+          "calls": [],
+          "wallMs": 16515,
+          "promptTokens": 142,
+          "completionTokens": 17,
+          "error": null
+        }
+      ]
+    },
+    {
+      "caseId": "json-rfi-answer",
+      "category": "structured_json",
+      "mode": "json",
+      "systemChars": 446,
+      "userChars": 442,
+      "reply": "{\n  \"answer\": \"Stálbitarnir í burðarvegg við ás B eru samþykktir óbreyttir samkvæmt teikningu K-204. Engar viðbótarkröfur eru gerðar. Svarið gildir fyrir útboðsútgáfu 3.\",\n  \"quote\": \"Stálbitarnir í burðarvegg við ás B eru samþykktir óbreyttir. Engar viðbótarkröfur eru gerðar. Svarið gildir fyrir útboðsútgáfu 3.\",\n  \"sourceId\": \"comm-001\"\n}",
+      "calls": [],
+      "parseError": null,
+      "usage": {
+        "completion_tokens": 154,
+        "prompt_tokens": 394,
+        "total_tokens": 548,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 394,
+        "prompt_ms": 38411.425,
+        "prompt_per_token_ms": 97.4909263959391,
+        "prompt_per_second": 10.25736483350982,
+        "predicted_n": 154,
+        "predicted_ms": 45588.155,
+        "predicted_per_token_ms": 297.9617973856209,
+        "predicted_per_second": 3.3561349433860617
+      },
+      "finishReason": "stop",
+      "wallMs": 84011,
+      "promptTokens": 394,
+      "completionTokens": 154,
+      "promptMs": 38411.425,
+      "predictedMs": 45588.155,
+      "promptPerSecond": 10.25736483350982,
+      "predictedPerSecond": 3.3561349433860617,
+      "cpuPct": 43.4,
+      "wsBeforeMB": 6443,
+      "wsAfterMB": 6507,
+      "error": null,
+      "turns": [
+        {
+          "turn": 1,
+          "reply": "{\n  \"answer\": \"Stálbitarnir í burðarvegg við ás B eru samþykktir óbreyttir samkvæmt teikningu K-204. Engar viðbótarkröfur eru gerðar. Svarið gildir fyrir útboðsútgáfu 3.\",\n  \"quote\": \"Stálbitarnir í burðarvegg við ás B eru samþykktir óbreyttir. Engar viðbótarkröfur eru gerðar. Svarið gildir fyrir útboðsútgáfu 3.\",\n  \"sourceId\": \"comm-001\"\n}",
+          "calls": [],
+          "wallMs": 84011,
+          "promptTokens": 394,
+          "completionTokens": 154,
+          "error": null
+        }
+      ]
+    },
+    {
+      "caseId": "tool-create-task-is",
+      "category": "tool_selection",
+      "mode": "tools",
+      "systemChars": 859,
+      "userChars": 138,
+      "reply": "```action\n{\"tool\":\"create_task\",\"args\":{\"title\":\"Steypa grunnplötu\",\"description\":\"Steypa grunnplötu fyrir nýbygginguna.\",\"priority\":\"high\",\"status\":\"todo\",\"dueDate\":\"2026-11-06\",\"assignee\":\"Anna Jónsdóttir\",\"projectId\":\"prj-bruarhlid-12\",\"_projectName\":\"Brúarhlíð 12\"}}\n```\n\nVerkþátturinn \"Steypa grunnplötu\" var búinn til með forgangi hár og skiladag 2026-11-06 fyrir Anna Jónsdóttir.",
+      "calls": [
+        {
+          "name": "create_task",
+          "arguments": {
+            "title": "Steypa grunnplötu",
+            "description": "Steypa grunnplötu fyrir nýbygginguna.",
+            "priority": "high",
+            "status": "todo",
+            "dueDate": "2026-11-06",
+            "assignee": "Anna Jónsdóttir",
+            "projectId": "prj-bruarhlid-12",
+            "_projectName": "Brúarhlíð 12"
+          }
+        }
+      ],
+      "parseError": null,
+      "usage": {
+        "completion_tokens": 150,
+        "prompt_tokens": 338,
+        "total_tokens": 488,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 338,
+        "prompt_ms": 35903.542,
+        "prompt_per_token_ms": 106.22349704142012,
+        "prompt_per_second": 9.414112958548769,
+        "predicted_n": 150,
+        "predicted_ms": 48388.133,
+        "predicted_per_token_ms": 324.7525704697987,
+        "predicted_per_second": 3.0792673897957585
+      },
+      "finishReason": "stop",
+      "wallMs": 84383,
+      "promptTokens": 338,
+      "completionTokens": 150,
+      "promptMs": 35903.542,
+      "predictedMs": 48388.133,
+      "promptPerSecond": 9.414112958548769,
+      "predictedPerSecond": 3.0792673897957585,
+      "cpuPct": 40.6,
+      "wsBeforeMB": 6507,
+      "wsAfterMB": 6726,
+      "error": null,
+      "turns": [
+        {
+          "turn": 1,
+          "reply": "```action\n{\"tool\":\"create_task\",\"args\":{\"title\":\"Steypa grunnplötu\",\"description\":\"Steypa grunnplötu fyrir nýbygginguna.\",\"priority\":\"high\",\"status\":\"todo\",\"dueDate\":\"2026-11-06\",\"assignee\":\"Anna Jónsdóttir\",\"projectId\":\"prj-bruarhlid-12\",\"_projectName\":\"Brúarhlíð 12\"}}\n```\n\nVerkþátturinn \"Steypa grunnplötu\" var búinn til með forgangi hár og skiladag 2026-11-06 fyrir Anna Jónsdóttir.",
+          "calls": [
+            {
+              "name": "create_task",
+              "arguments": {
+                "title": "Steypa grunnplötu",
+                "description": "Steypa grunnplötu fyrir nýbygginguna.",
+                "priority": "high",
+                "status": "todo",
+                "dueDate": "2026-11-06",
+                "assignee": "Anna Jónsdóttir",
+                "projectId": "prj-bruarhlid-12",
+                "_projectName": "Brúarhlíð 12"
+              }
+            }
+          ],
+          "wallMs": 84383,
+          "promptTokens": 338,
+          "completionTokens": 150,
+          "error": null
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "Process cold start, but the OS file cache may already hold the GGUF; the standby list was not purged (requires admin and is unsafe on a live host).",
+    "The host is not quiesced: the developer environment and other user applications run during measurement. Ambient counters are recorded.",
+    "One deterministic sample per case (temperature 0.1/0.2, seed 42); no run-to-run variance measurement.",
+    "Capability prompts use the production LOCAL surface and the real rendered tool catalogue, but not the full ~22k-char Atlas live directive. A separate production-prompt probe measures that overhead."
+  ],
+  "ambientAfter": {
+    "avail": 8442970112,
+    "commit": 39948738560,
+    "limit": 70258982912,
+    "total": 33751760896,
+    "cpu": 29.82819229059268
+  },
+  "finishedAt": "2026-10-24T02:44:16.828Z",
+  "durationMs": 230303
+}

@@ -1,0 +1,223 @@
+{
+  "schema": "gn-offline-jarvis-benchmark/1",
+  "label": "qwen3.5-9b-ud-q5_k_xl-ctx16k-check",
+  "startedAt": "2026-10-24T02:48:02.730Z",
+  "model": {
+    "path": "C:\\Users\\goe\\Llama.cpp\\models\\candidates\\qwen3.5-9b-ud-q5_k_xl\\Qwen3.5-9B-UD-Q5_K_XL.gguf",
+    "name": "Qwen3.5-9B-UD-Q5_K_XL.gguf",
+    "sizeBytes": 6743680224,
+    "sha256": "96cf42ddb97f9572410a72b9ed6f2299b1e887ee08da4c2a6c01e897cfa9f673",
+    "sha256Mode": "computed-after-measurement"
+  },
+  "runtime": {
+    "exe": "C:\\Users\\goe\\llama.cpp\\llama-server.exe",
+    "args": [
+      "--model",
+      "C:\\Users\\goe\\Llama.cpp\\models\\candidates\\qwen3.5-9b-ud-q5_k_xl\\Qwen3.5-9B-UD-Q5_K_XL.gguf",
+      "--ctx-size",
+      "16384",
+      "--parallel",
+      "1",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "18093",
+      "--jinja",
+      "--reasoning",
+      "off",
+      "--reasoning-budget",
+      "512",
+      "--reasoning-budget-message",
+      "Time is up. Stop reasoning and give the final answer now.",
+      "--threads",
+      "8",
+      "--batch-size",
+      "512",
+      "--ubatch-size",
+      "256",
+      "--load-mode",
+      "mmap",
+      "--slots",
+      "--metrics"
+    ],
+    "ctx": 16384,
+    "threads": 8,
+    "version": "0.1.0-dev",
+    "commit": "3cb7ffb1a",
+    "pid": 25720,
+    "build": "10453",
+    "loadedModel": "C:\\Users\\goe\\Llama.cpp\\models\\candidates\\qwen3.5-9b-ud-q5_k_xl\\Qwen3.5-9B-UD-Q5_K_XL.gguf",
+    "nCtx": 16384,
+    "slots": 1,
+    "chatTemplateChars": 7816
+  },
+  "host": {
+    "totalRamGB": 31.43,
+    "cpus": 14,
+    "cpuModel": "Intel(R) Core(TM) Ultra 7 255U",
+    "platform": "win32",
+    "arch": "x64",
+    "osVersion": "Windows 11 Enterprise",
+    "node": "v24.12.0"
+  },
+  "ambientBefore": {
+    "avail": 16020500480,
+    "commit": 38193987584,
+    "limit": 70258982912,
+    "total": 33751760896,
+    "cpu": 24.727731087228182
+  },
+  "startup": {
+    "processReadyMs": 4733,
+    "spawnToReadyMs": 4742,
+    "logHighlights": [
+      "0.02.303.574 I cmn          init: llama threadpool init, n_threads = 8",
+      "0.04.559.459 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 16384, kv_unified = 'false'",
+      "0.04.569.872 I srv  llama_server: model loaded"
+    ],
+    "reportedLoadMs": null,
+    "kvSelfMiB": null,
+    "warmup": {
+      "wallMs": 14468,
+      "promptTokens": 133,
+      "reply": "Fjórir",
+      "error": null
+    }
+  },
+  "probes": {
+    "ttft": [],
+    "prefill": [],
+    "generation": [],
+    "productionPrompt": null
+  },
+  "resources": {
+    "peakWsMB": 6834,
+    "peakPrivMB": 1383,
+    "peakPagedMB": 1383,
+    "minAvailMB": 8458,
+    "maxCommitMB": 38154,
+    "samples": 9,
+    "finalWsMB": 6834,
+    "finalPrivMB": 1383,
+    "finalAvailMB": 8458,
+    "finalCommitMB": 37771,
+    "timeline": [
+      {
+        "t": 1792810092842,
+        "wsMB": 6698,
+        "peakWsMB": 6698,
+        "privMB": 1279,
+        "peakPagedMB": 1279,
+        "cpuMs": 18203.125,
+        "availMB": 8566,
+        "commitMB": 37685
+      },
+      {
+        "t": 1792810095413,
+        "wsMB": 6724,
+        "peakWsMB": 6724,
+        "privMB": 1279,
+        "peakPagedMB": 1279,
+        "cpuMs": 34234.375,
+        "availMB": 8552,
+        "commitMB": 37677
+      },
+      {
+        "t": 1792810097333,
+        "wsMB": 6724,
+        "peakWsMB": 6724,
+        "privMB": 1279,
+        "peakPagedMB": 1279,
+        "cpuMs": 45437.5,
+        "availMB": 8545,
+        "commitMB": 37685
+      },
+      {
+        "t": 1792810099359,
+        "wsMB": 6724,
+        "peakWsMB": 6724,
+        "privMB": 1279,
+        "peakPagedMB": 1279,
+        "cpuMs": 57046.875,
+        "availMB": 8519,
+        "commitMB": 37719
+      },
+      {
+        "t": 1792810101348,
+        "wsMB": 6724,
+        "peakWsMB": 6724,
+        "privMB": 1279,
+        "peakPagedMB": 1279,
+        "cpuMs": 70562.5,
+        "availMB": 8504,
+        "commitMB": 38154
+      },
+      {
+        "t": 1792810103474,
+        "wsMB": 6724,
+        "peakWsMB": 6724,
+        "privMB": 1279,
+        "peakPagedMB": 1279,
+        "cpuMs": 85093.75,
+        "availMB": 8517,
+        "commitMB": 37701
+      },
+      {
+        "t": 1792810105314,
+        "wsMB": 6780,
+        "peakWsMB": 6780,
+        "privMB": 1330,
+        "peakPagedMB": 1330,
+        "cpuMs": 96687.5,
+        "availMB": 8522,
+        "commitMB": 37680
+      },
+      {
+        "t": 1792810107277,
+        "wsMB": 6833,
+        "peakWsMB": 6833,
+        "privMB": 1383,
+        "peakPagedMB": 1383,
+        "cpuMs": 108671.875,
+        "availMB": 8461,
+        "commitMB": 37766
+      },
+      {
+        "t": 1792810108240,
+        "wsMB": 6834,
+        "peakWsMB": 6834,
+        "privMB": 1383,
+        "peakPagedMB": 1383,
+        "cpuMs": 110562.5,
+        "availMB": 8458,
+        "commitMB": 37771
+      },
+      {
+        "t": 1792810108873,
+        "wsMB": 6834,
+        "peakWsMB": 6834,
+        "privMB": 1383,
+        "peakPagedMB": 1383,
+        "cpuMs": 110562.5,
+        "availMB": 8449,
+        "commitMB": 37797
+      }
+    ]
+  },
+  "cases": [],
+  "limitations": [
+    "Process cold start, but the OS file cache may already hold the GGUF; the standby list was not purged (requires admin and is unsafe on a live host).",
+    "The host is not quiesced: the developer environment and other user applications run during measurement. Ambient counters are recorded.",
+    "One deterministic sample per case (temperature 0.1/0.2, seed 42); no run-to-run variance measurement.",
+    "Capability prompts use the production LOCAL surface and the real rendered tool catalogue, but not the full ~22k-char Atlas live directive. A separate production-prompt probe measures that overhead."
+  ],
+  "ambientAfter": {
+    "avail": 8879177728,
+    "commit": 39569285120,
+    "limit": 70258982912,
+    "total": 33751760896,
+    "cpu": 23.755816324547535
+  },
+  "finishedAt": "2026-10-24T02:48:44.775Z",
+  "durationMs": 42045
+}

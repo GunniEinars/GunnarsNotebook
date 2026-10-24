@@ -1,0 +1,43 @@
+{
+  "schema": "gn-offline-jarvis-resource-summary/1",
+  "cases": {
+    "samples": 598,
+    "minAvailMiB": 3546,
+    "maxCommitMiB": 42537,
+    "maxWsMiB": 11384,
+    "ppsMedian": 31.8,
+    "ppsP95": 863.8,
+    "ppsMax": 45876.6,
+    "samplesPpsGt500": 54,
+    "samplesAvailLt4096": 127
+  },
+  "probes": {
+    "samples": 405,
+    "minAvailMiB": 6980,
+    "maxCommitMiB": 39094,
+    "maxWsMiB": 7935,
+    "ppsMedian": 1,
+    "ppsP95": 566.3,
+    "ppsMax": 32133.7,
+    "samplesPpsGt500": 23,
+    "samplesAvailLt4096": 0
+  },
+  "source": "External 5-second sampler. The runner’s own resource block is authoritative for process peak/minimum values and is included as runnerValues.",
+  "runnerValues": {
+    "cases": {
+      "peakWsMB": 11542,
+      "peakPrivMB": 5919,
+      "peakPagedMB": 6077,
+      "minAvailMB": 3502,
+      "maxCommitMB": 42575,
+      "durationMs": 3786928
+    },
+    "probes": {
+      "peakWsMB": 7935,
+      "peakPrivMB": 2462,
+      "minAvailMB": 6721,
+      "maxCommitMB": 39104,
+      "durationMs": 2555436
+    }
+  }
+}

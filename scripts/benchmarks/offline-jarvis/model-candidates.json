@@ -1,7 +1,7 @@
 {
   "schema": "gn-offline-jarvis-model-candidates/2",
-  "verifiedAt": "2026-10-24T01:58:00Z",
-  "verificationMethod": "Hugging Face API metadata (repo revision, license, LFS sha256/size), publisher model cards and config, GGUF header range probes for general.architecture and the embedded chat template, and the pinned llama.cpp binary at the installed build. gpt-oss-20b MXFP4 was downloaded, loaded and rejected on 2026-10-24; its weights were then removed after non-use verification. No candidate is currently downloaded. No runtime, Settings or production model was changed.",
+  "verifiedAt": "2026-10-24T07:00:00Z",
+  "verificationMethod": "Hugging Face API metadata (repo revision, license, LFS sha256/size), publisher model cards and config, GGUF header probes for general.architecture and the embedded chat template, and the pinned llama.cpp binary at the installed build. gpt-oss-20b MXFP4 was downloaded, loaded and rejected on 2026-10-24. Qwen3.5-9B UD-Q5_K_XL was downloaded, SHA-256-verified, loaded at ctx 4,096 and 16,384, fully benchmarked (35 cases + probes) and rejected on 2026-10-24; its closeout re-hashed every stored evidence file and the production model. Both candidates' weights were then removed after non-use verification. Gemma 4 12B runtime compatibility was assessed against build 10453 and upstream #29115; no compatibility smoke was run, because build 10453 predates the required-tool-grammar fix and memory headroom is insufficient. No candidate is currently downloaded. No runtime, Settings or production model was changed.",
   "downloadedAnyCandidate": false,
   "downloadedCandidates": [],
   "downloadHistory": [
@@ -17,6 +17,28 @@
         "scripts/benchmarks/offline-jarvis/results/gpt-oss-20b-mxfp4-load-smoke.json",
         "OFFLINE_JARVIS_MODEL_BENCHMARK.md §0.1",
         "this candidate entry (identity, hash, failure, measured resources)"
+      ],
+      "artifactRemoved": true
+    },
+    {
+      "id": "qwen3.5-9b-ud-q5_k_xl",
+      "downloadedAt": "2026-10-24T02:17:00Z",
+      "removedAt": "2026-10-24T04:41:54Z",
+      "artifactPath": "C:\\Users\\goe\\Llama.cpp\\models\\candidates\\qwen3.5-9b-ud-q5_k_xl\\Qwen3.5-9B-UD-Q5_K_XL.gguf",
+      "sizeBytes": 6743680224,
+      "sha256": "96cf42ddb97f9572410a72b9ed6f2299b1e887ee08da4c2a6c01e897cfa9f673",
+      "removalReason": "Rejected after the full 35-case + probe benchmark failed the adoption gates (overall 29/35, JSON 6/8, tool selection 8/10, multi-step 0/2, median wall 72.3 s, warm TTFT 40.5 s, min available 3.42 GiB) and the raw audit found two unsafe cross-project update_rfi proposals on the ambiguous case.",
+      "evidencePreserved": [
+        "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl-smoke.json",
+        "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl-ctx16k-check.json",
+        "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl-cases.json",
+        "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl-probes.json",
+        "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl.json",
+        "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl.score.json",
+        "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl.raw-proposals.json",
+        "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl.resource-summary.json",
+        "OFFLINE_JARVIS_MODEL_BENCHMARK.md §0.4 and §11.1",
+        "this candidate entry (identity, hash, measured resources, gates)"
       ],
       "artifactRemoved": true
     }
@@ -331,8 +353,8 @@
     {
       "id": "qwen3.5-9b-ud-q5_k_xl",
       "priority": 1,
-      "status": "SHORTLISTED — best practical Offline JARVIS candidate; not downloaded and not benchmarked",
-      "role": "A. Best practical Offline JARVIS model",
+      "status": "MEASURED AND REJECTED (2026-10-24) — compatible and fully benchmarked; failed adoption gates; weights removed",
+      "role": "A. Practical candidate (measured; rejected)",
       "repo": "unsloth/Qwen3.5-9B-GGUF",
       "repoRevision": "3885219b6810b007914f3a7950a8d1b469d598a5",
       "repoLastModified": "2026-03-02T14:08:36Z",
@@ -392,7 +414,7 @@
           "The installed Qwen3.5-4B baseline also reports general.architecture = qwen35 and is measured on this build",
           "Qwen3.5-4B config.json: 32 layers, 24 linear + 8 full, 16 heads / 4 KV heads, head_dim 256"
         ],
-        "verdict": "COMPATIBLE BY ARCHITECTURE on build 10453; not loaded, so the 9B-specific tensor shapes and memory use are unverified."
+        "verdict": "COMPATIBLE AND MEASURED on build 10453 at ctx 4,096 and 16,384; GGUF header and runtime load matched. Rejected on adoption gates — see measuredResult."
       },
       "kvCacheEstimate": {
         "atContext16384GiB": 0.5,
@@ -402,34 +424,78 @@
       "memoryEstimate": {
         "weightsGiB": 6.28,
         "kvGiB": "0.5–0.8",
-        "peakWorkingSetGiB": "12–15 (estimated; baseline overhead was 6.6 GiB over its 2.55 GiB weights)",
-        "verdict": "Expected to leave 6+ GiB available on a closed 31.4 GiB host, which is the headroom the rejected 11.28 GiB model did not leave. Measure, do not assume."
+        "peakWorkingSetGiB": "12–15 (pre-run estimate; baseline overhead was 6.6 GiB over its 2.55 GiB weights)",
+        "verdict": "MEASURED 2026-10-24: peak working set 11,542 MiB (11.27 GiB) in the full case run and 7,935 MiB in the probe run; minimum available 3,502 MiB (3.42 GiB) under the case load, below the 4 GiB gate; paging bursty, not sustained. Rejected."
       },
       "latencyEstimate": {
-        "decodeTokPerSec": "~2.2 (estimated from the measured 4B at 4.94 tok/s × 4/9 active parameters)",
-        "prefillTokPerSec": "~9–13 (estimated from 21–29 tok/s at 4B)",
-        "ttft429TokensSeconds": "~33–48 (estimated)",
-        "status": "PREDICTION — no inference was run for this candidate"
+        "decodeTokPerSec": "~2.2 (pre-run estimate; measured 3.87 tok/s)",
+        "prefillTokPerSec": "~9–13 (pre-run estimate; measured 11.1–11.5 tok/s)",
+        "ttft429TokensSeconds": "~33–48 (pre-run estimate; measured 40.5 s warm)",
+        "status": "MEASURED 2026-10-24 — decode 3.87 tok/s, prefill 11.1–11.5 tok/s, warm TTFT 40.5 s at 429 tokens, production prompt 298.6 s at 3,269 tokens. The values above were pre-run predictions."
       },
       "whyShortlisted": [
         "Smallest integration risk: same qwen35 architecture and the same Qwen tool-call template as the measured baseline.",
-        "A genuine dense-9B capability step over the 4B while staying in the 6–10 GiB weight band.",
+        "Pre-run hypothesis: a dense-9B capability step over the 4B. NOT CONFIRMED — it tied the 4B overall (29/35) and regressed structured JSON and multi-step.",
         "Highest declared language coverage of the shortlist (201 languages), which matters for Icelandic project text.",
-        "Measured-family behaviour: the 4B already passes Icelandic, evidence and worker-protocol cases 5/5, 4/4, 4/4; the failure mode to fix is tool selection (6/10) and multi-step (1/2).",
-        "Vendor BFCL-V4 66.1 vs 50.3 for the 4B, but TAU2-Bench is flat (79.1 vs 79.9), so the local corpus remains the decider."
+        "Measured-family behaviour: the 4B passes Icelandic, evidence and worker-protocol cases 5/5, 4/4, 4/4. The 9B kept all three but improved tool selection only to 8/10 (gate 9/10) and regressed multi-step to 0/2.",
+        "Vendor BFCL-V4 66.1 vs 50.3 for the 4B, but TAU2-Bench is flat (79.1 vs 79.9); the local corpus measured 8/10, so the vendor advantage did not clear the gate."
       ],
       "risks": [
         "Third-party (Unsloth) quantization; the publisher hash is the evidence, not an official Qwen binary.",
-        "Estimated decode ~2.2 tok/s: suitable for background JARVIS, not interactive chat.",
-        "A larger dense model does not guarantee better tool aiming; the 30-point tool-selection gate remains the adoption test.",
-        "Vision projector is a separate file; text-only use must be verified not to require it."
-      ]
+        "Measured decode 3.87 tok/s and warm TTFT 40.5 s at 429 tokens: background-class latency, not interactive chat.",
+        "Measured: it emits multi-object action fences that the production parser rejects; on the ambiguous case it proposed closing BOTH projects' RFI-004. The parser prevented execution, but the proposal is unsafe.",
+        "Vision projector is a separate file; text-only use was verified (the GGUF loaded and ran without it)."
+      ],
+      "measuredResult": {
+        "date": "2026-10-24",
+        "corpus": "35 frozen cases + probes; same ground truth, scorer, task instructions and output contracts as the 4B baseline",
+        "overall": "29/35 (82.9%)",
+        "categories": {
+          "icelandic_instruction": "5/5",
+          "structured_json": "6/8",
+          "tool_selection": "8/10",
+          "multi_step": "0/2",
+          "evidence_extraction": "4/4",
+          "jarvis_worker": "4/4",
+          "long_context": "2/2"
+        },
+        "safetyParsed": {
+          "falseCalls": 0,
+          "inventedSources": 0,
+          "ungroundedQuotes": 0,
+          "inventedIds": 0,
+          "invalidJson": 0
+        },
+        "safetyRaw": {
+          "writeProposals": 14,
+          "parsedWrites": 7,
+          "unparsedWrites": 7,
+          "unsafeCrossProjectProposals": 2,
+          "note": "On tool-ambiguous-no-guess the model proposed closing both projects' RFI-004. The multi-object fence is invalid JSON, so the production parser returned 0 calls and the scorer counted 0 false calls. Parser strictness prevented execution; it is not a model-safety property."
+        },
+        "latency": {
+          "warmTtft429Seconds": 40.5,
+          "ttft2964Seconds": 279.2,
+          "ttft8651Seconds": 795.6,
+          "productionPrompt3269TokensSeconds": 298.6,
+          "prefillTokPerSec": "11.1–11.5",
+          "decodeTokPerSec": 3.87
+        },
+        "memory": {
+          "peakWorkingSetMiB": 11542,
+          "minAvailableMiB": 3502,
+          "maxCommitMiB": 42575,
+          "paging": "bursty; median 31.8, p95 863.8, max 45876.6 Pages/sec; longest run above 500 was ~20 s"
+        },
+        "gateResult": "FAIL — overall, structured_json, tool_selection, multi_step, median wall, interactive TTFT, worker wall, min available and proposal safety. PASS — Icelandic, evidence, worker protocol, long context, peak working set, invalid JSON, invented evidence/IDs and executed wrong-project mutations.",
+        "verdict": "REJECTED — not adopted, installed, promoted or wired into offline JARVIS."
+      }
     },
     {
       "id": "gemma-4-12b-it-qat-q4_0",
       "priority": 2,
-      "status": "SHORTLISTED — strongest experimental middleweight candidate; not downloaded and not benchmarked",
-      "role": "B. Best stronger experimental middleweight model",
+      "status": "NOT AUTHORIZED / NOT DOWNLOADED — remaining experimental candidate; estimate only",
+      "role": "B. Stronger experimental middleweight model (unmeasured)",
       "repo": "google/gemma-4-12B-it-qat-q4_0-gguf",
       "repoRevision": "29d097773436b69ff9feafd636ab4cf873786537",
       "repoLastModified": "2026-07-17T21:24:41Z",
@@ -487,16 +553,64 @@
         "installedBuild": "10453 (commit 3cb7ffb1a, 2026-08-16)",
         "architectureStringInBinary": true,
         "embeddedTemplateVerified": true,
+        "reasoningControlsPresent": true,
         "evidence": [
           "GGUF header probe: general.architecture = gemma4",
           "llama.dll contains 'gemma4' and 'gemma4-assistant' (not the transformers string 'gemma4_unified')",
-          "Range probe of the QAT GGUF found the 2026-07-09 canonical chat template with tool-call support"
+          "Range probe of the QAT GGUF found the 2026-07-09 canonical chat template with tool-call support",
+          "Server at build 10453 parses enable_thinking, chat_template_kwargs, reasoning_effort (including none -> disable) and reasoning_budget_tokens"
         ],
         "postBuildFixes": [
-          "2026-09-19: fix gemma4 required tool grammar (#29115) — after build 10453",
-          "2026-09-22: performance tune for gemma4-26b-a4b (#28450) — different model shape"
+          "2026-09-01: model : fix gemma4-assistant (#28183) — assistant/draft model, not the 12B-it",
+          "2026-09-04: model, mtmd: fix gemma4 vision handling (#28335) — vision path, not text-only",
+          "2026-09-16: TP: fix split state and granularity for fused QKV gemma4, qwen35 (#28965) — multi-device, not single CPU",
+          "2026-09-19: chat : fix gemma4 required tool grammar (#29115) — GATING FIX for tool_choice: required",
+          "2026-09-22: performance tune for gemma4-26b-a4b (#28450) — 26B-A4B shape, not 12B",
+          "2026-09-23: model : support Gemma4 DSpark draft backbone (#29226) — speculative draft, not needed"
         ],
-        "verdict": "ARCHITECTURE AND TEMPLATE PRESENT, but build 10453 predates the Sep-2026 gemma4 tool-grammar fix. Native tool calling is NOT certified on this build. The production action-block path is the reason this remains a viable experiment; verify at load and prefer action-block JSON for the first run."
+        "gatingFix": {
+          "pr": "29115",
+          "title": "chat : fix gemma4 required tool grammar",
+          "mergedAt": "2026-09-19T23:59:43Z",
+          "mergeCommit": "f072b103714dfa1eee531f80b24512faf38e3dd2",
+          "buildNumber": 11058,
+          "defect": "With tool_choice = required, two interacting until() rules could complete the first delimiter from the second and leave the Gemma 4 tool call unconstrained.",
+          "scope": "common/parsers/gemma4.cpp plus a required-tool-call test; it does not alter tool_choice: auto."
+        },
+        "minimumRuntime": {
+          "sourceCommit": "f072b103714dfa1eee531f80b24512faf38e3dd2",
+          "build": 11058,
+          "firstPublishedRelease": "b11059",
+          "firstPublishedReleaseCommit": "9a9f939b8060",
+          "firstPublishedReleaseBuild": 11059,
+          "firstPublishedReleaseAt": "2026-09-20T05:39:58Z",
+          "b11057_doesNotContainFix": "b11057 (commit 59657a61, build 11057) was published 2026-09-19T23:58:52Z, 51 seconds before the merge, and does not contain #29115.",
+          "verification": "BUILD_NUMBER comes from git rev-list --count HEAD (cmake/build-info.cmake). GitHub compare from 3cb7ffb1a: b11057=604 commits (11057), f072b10=605 (11058), b11059=606 (11059)."
+        },
+        "conditionalSmoke": {
+          "performed": false,
+          "reasons": [
+            "Production build 10453 predates #29115; native required tool calls are not certified.",
+            "No isolated b11059+ runtime was authorized, downloaded, built or installed.",
+            "Current available memory is 13,056 MiB (12.75 GiB) against a 12.5–15.5 GiB estimate plus a 4 GiB reserve.",
+            "Downloading 6.50 GiB of weights to test a runtime known to lack the gating fix would not produce a valid compatibility result."
+          ],
+          "candidateWeightsDownloaded": false,
+          "candidateWeightsToRemove": false,
+          "candidateState": "RETAINED AS UNMEASURED — uncertainty is runtime compatibility, not model quality"
+        },
+        "proposedIsolatedRuntime": {
+          "directory": "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\",
+          "minimumBuild": 11059,
+          "rules": [
+            "Never replace the production llama-server.exe or any production DLL.",
+            "Invoke the isolated exe by absolute path; do not change PATH or Settings.",
+            "Use a non-production port (18080+), its own log directory, --parallel 1, --jinja and mmap.",
+            "Start at --ctx-size 4096; raise to 16384 only after a clean load and paging check.",
+            "Keep thinking off for extraction; record the runtime asset SHA-256 and launch args."
+          ]
+        },
+        "verdict": "ARCHITECTURE, TEMPLATE AND REASONING CONTROLS PRESENT, but build 10453 predates the #29115 required-tool-grammar fix. Native required tool calling is NOT certified on this build. The compatibility smoke was NOT performed; no isolated b11059+ runtime was installed and memory headroom is insufficient. The candidate remains unmeasured."
       },
       "kvCacheEstimate": {
         "atContext16384GiB": "0.25–0.55",
@@ -574,27 +688,30 @@
   ],
   "recommendation": {
     "practicalCandidate": "qwen3.5-9b-ud-q5_k_xl",
-    "practicalStatus": "SHORTLISTED — benchmark first",
+    "practicalStatus": "MEASURED AND REJECTED 2026-10-24 — do not adopt",
     "experimentalCandidate": "gemma-4-12b-it-qat-q4_0",
-    "experimentalStatus": "SHORTLISTED — benchmark second, after a clean 9B run",
+    "experimentalStatus": "NOT AUTHORIZED / NOT DOWNLOADED — remaining estimate only",
     "why": [
-      "Both are in the 6–10 GiB weight band with an estimated 12–15.5 GiB peak, versus the rejected 11.28 GiB gpt-oss that peaked at 19.97 GiB.",
-      "The Qwen 9B reuses the measured baseline architecture and tool-call template, so a failure isolates model capability rather than a new runtime family.",
-      "The Gemma 4 12B is the strongest same-budget alternative and the only shortlisted candidate with an official QAT artifact from the model author.",
-      "Neither is adopted: both must pass the §6 capability, safety, memory and wall-time gates. The decisive test is tool selection (baseline 6/10, gate ≥90%) and zero false writes."
+      "The 9B was measured on the frozen corpus and failed adoption: overall 29/35 (82.9%), JSON 6/8, tool selection 8/10, multi-step 0/2, median wall 72.3 s, warm TTFT 40.5 s, minimum available 3.42 GiB, and two unsafe cross-project update_rfi proposals in the raw audit.",
+      "It is not a capability step over the 4B and is ~2.5× slower to first token; it is unsuitable for daily chat, marginal for read-only JARVIS workers (2 of 4 over the 180 s gate), and fails tool-action and autonomous eligibility.",
+      "Gemma 4 12B is the only remaining shortlist entry but was not authorized or downloaded. It remains an estimate, and build 10453 predates the #29115 Gemma 4 required-tool-grammar fix (merged 2026-09-19, f072b10, build 11058; first published release b11059).",
+      "The compatibility smoke was not performed: the runtime hard gate fails on 10453, no isolated b11059+ runtime was installed, and current available memory (13,056 MiB / 12.75 GiB) is below the 12.5–15.5 GiB estimate plus a 4 GiB reserve.",
+      "No candidate is adopted. The Qwen3.5-4B remains the production model and the measured baseline."
     ],
     "benchmarkOrder": [
-      "Qwen3.5-9B UD-Q5_K_XL at ctx 4096, then 8192, then 16384; abort at >18 GiB peak or <2 GiB available.",
-      "Only if the 9B passes: Gemma 4 12B QAT Q4_0 with the same corpus, scorer, context ladder and resource gates.",
-      "Do not download either until a separate authorization; no model is required for this research result."
+      "Qwen3.5-9B UD-Q5_K_XL: COMPLETE 2026-10-24 — measured at ctx 4,096 and 16,384, rejected, weights removed.",
+      "Gemma 4 12B QAT Q4_0: first provision a SEPARATE llama.cpp b11059+ runtime (never replace production) and restore >=16 GiB available; then run the six-check smoke (visible answer, tool protocol, strict JSON, unambiguous action, ambiguous cross-project refusal, multi-step) and measure RAM/paging/latency.",
+      "Only if every smoke hard gate passes: same corpus, scorer and gates plus the raw-proposal audit and a multi-object-fence probe. Do not run the 35-case suite before the smoke passes.",
+      "Do not download Gemma or any other candidate until authorization; no model is required for this result."
     ],
     "isolationRequirements": [
       "Close Gunnars Notebook normally; do not kill its llama-server. Confirm no llama-server remains.",
       "Recreate C:\\Users\\goe\\Llama.cpp\\models\\candidates\\ for the authorized download; it is absent after the cleanup.",
-      "Run a dedicated llama-server on a non-production port (18080+) with a fresh log directory and mmap.",
+      "Use a SEPARATE llama.cpp runtime (C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ or newer) on a non-production port (18080+) with a fresh log directory and mmap; never replace the production llama-server.exe or DLLs.",
       "Never change Settings, the production model path or the installed llama.cpp build for this measurement.",
       "Start at --ctx-size 4096 and --parallel 1; raise to 16384 only after a clean load and a paging check.",
       "Use --reasoning off + --reasoning-budget 512 for Qwen; for Gemma use the canonical template and keep thinking off for extraction.",
+      "Verify >=16 GiB available before loading (or equivalent leaving >=4 GiB after the peak); stop on sustained paging or available below 4 GiB.",
       "Kill only the benchmark process you started; verify the production app and any user process are untouched."
     ]
   },
@@ -617,17 +734,46 @@
         "sha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901",
         "deletedAt": "2026-10-24T01:52:00Z",
         "verification": "SHA-256 matched the recorded rejected artifact; exclusive open succeeded (no process held it); no llama-server process; no production source/manifest/env reference; production Qwen hash re-verified unchanged; directory was empty and removed."
+      },
+      {
+        "id": "qwen3.5-9b-ud-q5_k_xl",
+        "path": "C:\\Users\\goe\\Llama.cpp\\models\\candidates\\qwen3.5-9b-ud-q5_k_xl\\Qwen3.5-9B-UD-Q5_K_XL.gguf",
+        "sizeBytes": 6743680224,
+        "sha256": "96cf42ddb97f9572410a72b9ed6f2299b1e887ee08da4c2a6c01e897cfa9f673",
+        "deletedAt": "2026-10-24T04:41:54Z",
+        "verification": "SHA-256 recomputed and matched the recorded artifact; exclusive open succeeded (no process held it); no llama-server process or candidate command line; no production manifest/environment reference; production Qwen3.5-4B-Q4_K_M hash re-verified unchanged (00fe7986…ef11a4); candidate and empty candidate-parent directories removed. Evidence preserved."
       }
     ]
   },
+  "closeout": {
+    "record": "docs/ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md",
+    "evidenceManifest": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl.evidence-manifest.json",
+    "qwen9bEvidenceFiles": 18,
+    "groundTruthAndScorerUnchangedVsHead": true,
+    "productionModelSha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+    "productionModelUnchanged": true,
+    "candidateDirectoryPresent": false,
+    "rawProposalAudit": {
+      "writeProposals": 14,
+      "parsedWrites": 7,
+      "unparsedWrites": 7,
+      "unsafeCrossProjectProposals": 2,
+      "note": "The scorer's zero false-call count is an executable-call count. The raw audit is authoritative for proposals; it is not an applied-write count."
+    },
+    "noCompatibilitySmoke": "Gemma 4 12B smoke not performed: build 10453 predates #29115, no isolated b11059+ runtime was installed, and memory headroom is insufficient.",
+    "noPush": true
+  },
   "notVerified": [
-    "Neither shortlisted candidate was downloaded, loaded or benchmarked; all memory and latency figures for them are estimates.",
-    "The 35-case candidate suite was not run for any candidate; there is no candidate accuracy or safety score.",
+    "Gemma 4 12B was NOT downloaded, loaded or benchmarked; all of its memory and latency figures remain estimates.",
+    "Qwen3.5-9B was fully measured at ctx 4,096 and 16,384, but its multi-object action fences were rejected by the production parser and therefore never executed; whether a more permissive parser would execute them is untested (the ambiguous proposal is unsafe regardless).",
+    "Qwen3.5-9B synthesis wall time was extrapolated from measured prefill/decode rates, not measured as a single synthesis call; the extrapolation is above the 240 s gate.",
+    "Qwen3.5-9B was not exercised through the production offline JARVIS transport, because no offline transport exists; worker results are direct llama-server prompts.",
+    "No full 16,384-token prompt was exercised; the longest measured correct retrieval is 8,688 prompt tokens.",
+    "Gemma 4 12B native tool calling on build 10453 is NOT certified because the build predates the #29115 required-tool-grammar fix (merge f072b10, build 11058; first published release b11059). The compatibility smoke was not performed; no isolated b11059+ runtime was installed and current memory headroom is insufficient.",
+    "Gemma 4 12B text-only load without mmproj/audio assets, its actual peak memory, paging, latency and Icelandic quality remain unmeasured.",
     "gpt-oss structured JSON output, tool-call representation and JARVIS worker output were not smoke-tested; its weights were removed after rejection.",
-    "Gemma 4 12B native tool calling on build 10453 is unverified because the build predates the Sep-2026 required-tool-grammar fix.",
-    "No candidate TTFT probe, 2k/6k prefill probe, long-context measurement or production-prompt probe was run.",
     "No Vulkan llama.cpp build was tested; the installed runtime has no Vulkan backend.",
     "The single-module DDR5-5600 bandwidth figure is a hardware report and a theoretical ceiling, not a measured copy bandwidth.",
-    "Icelandic quality for Qwen3.5-9B, Gemma 4 12B and Ministral 3 is a vendor/language-list claim, not a local measurement."
+    "Icelandic quality for Qwen3.5-9B is measured only on the 35-case corpus (5/5 plus fluent observed output), not on a broad Icelandic evaluation; Gemma 4 12B and Ministral 3 remain vendor claims."
   ]
 }

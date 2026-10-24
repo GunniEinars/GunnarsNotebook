@@ -18,13 +18,21 @@
 > answered by DeepSeek Direct (`OK`). No push was made.
 > Records: [`GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md),
 > [`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md). Phase C M1
-> and later remain planned. Offline JARVIS benchmarking began: the Qwen3.5-4B baseline is measured
-> (29/35); the official gpt-oss-20b MXFP4 candidate loaded on the installed runtime but was **rejected**
-> on the resource gate (peak WS 19.97 GiB, available <2 GiB) and `--reasoning off` did not suppress
-> its reasoning channel, so the 35-case candidate suite was not run. Its weights were deleted after a
-> verified non-use check (11.28 GiB reclaimed); evidence and hashes are preserved. The next benchmark
-> shortlist is Qwen3.5-9B UD-Q5_K_XL (6.28 GiB) and Gemma 4 12B QAT Q4_0 (6.50 GiB); neither is
-> downloaded or benchmarked.
+> and later remain planned. Offline JARVIS benchmarking: the Qwen3.5-4B baseline is measured (29/35).
+> The official gpt-oss-20b MXFP4 candidate loaded on the installed runtime but was **rejected** on the
+> resource gate (peak WS 19.97 GiB, available <2 GiB) and `--reasoning off` did not suppress its
+> reasoning channel, so its 35-case suite was not run; its weights were deleted after verification
+> (11.28 GiB reclaimed). **Qwen3.5-9B UD-Q5_K_XL was then fully measured (35 cases + probes) and
+> REJECTED:** 29/35 (82.9%, equal to the 4B), tool selection 8/10, multi-step 0/2, JSON 6/8, warm
+> TTFT 40.5 s, peak 11.27 GiB, min available 3.42 GiB, and a raw audit found two unsafe cross-project
+> proposals that the parser rejected. Its weights were deleted after verification (6.28 GiB
+> reclaimed); evidence and hashes are preserved. The closeout committed the evidence manifest and
+> documented the model-decision versus parser-failure analysis. **Gemma 4 12B QAT Q4_0 was NOT
+> downloaded and is NOT authorized.** Build 10453 predates the #29115 Gemma 4 required-tool-grammar
+> fix (minimum build 11058; first published release b11059), so native required tool calls are not
+> certified; the six-check compatibility smoke was not performed and current memory headroom is
+> insufficient. No candidate is adopted or installed; the 4B remains the production model.
+> Closeout: `docs/ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md`.
 >
 > **PREVIOUS INSTALLED RELEASE: v3.79.35 — JARVIS worker structured-output reliability — installed and
 > first-launched, FIRST LAUNCH PASS (2026-10-23).**

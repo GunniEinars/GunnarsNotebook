@@ -1,0 +1,224 @@
+{
+  "schema": "gn-offline-jarvis-evidence-manifest/1",
+  "label": "qwen3.5-9b-ud-q5_k_xl",
+  "verifiedAt": "2026-10-24T07:00:00Z",
+  "purpose": "Closeout integrity record for the rejected Qwen3.5-9B benchmark. Hashes were computed from the stored files after the run and before the documentation commit. The model weights are absent; only evidence is retained.",
+  "model": {
+    "repo": "unsloth/Qwen3.5-9B-GGUF",
+    "repoRevision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+    "file": "Qwen3.5-9B-UD-Q5_K_XL.gguf",
+    "path": "C:\\Users\\goe\\Llama.cpp\\models\\candidates\\qwen3.5-9b-ud-q5_k_xl\\Qwen3.5-9B-UD-Q5_K_XL.gguf",
+    "sizeBytes": 6743680224,
+    "sha256": "96cf42ddb97f9572410a72b9ed6f2299b1e887ee08da4c2a6c01e897cfa9f673",
+    "artifactPresent": false,
+    "artifactRemovedAt": "2026-10-24T04:41:54Z",
+    "removalEvidence": "Path, size and SHA-256 re-verified; exclusive open succeeded; no llama-server process; no production manifest/environment reference; production Qwen3.5-4B hash re-verified unchanged; only the candidate file and its now-empty directories were removed."
+  },
+  "groundTruth": [
+    {
+      "path": "scripts/benchmarks/offline-jarvis/corpus.mjs",
+      "role": "35 cases and hand-authored ground truth",
+      "sizeBytes": 25139,
+      "sha256": "e6f47e635475dd113989d48882b81f0f8750ee95525309c7a1787a846134c432",
+      "unchangedVsHead": true
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/score.mjs",
+      "role": "Deterministic scorer and fixed gates",
+      "sizeBytes": 26733,
+      "sha256": "ddb2e0e4111bc187076b638eecfe65e189f4fbf6ccc3e91410f45871a31eff38",
+      "unchangedVsHead": true
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/runner.ts",
+      "role": "Prompt, production parser usage, measurement",
+      "sizeBytes": 38670,
+      "sha256": "e49d578a986985efc77fc52e44f452b78155df6cc3ec4e0ca2b57206fe52e873",
+      "unchangedVsHead": true
+    }
+  ],
+  "evidence": [
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl-smoke.json",
+      "role": "Compatibility smoke: visible answer, strict JSON, one parsed action, timeout/cancel",
+      "sizeBytes": 33557,
+      "sha256": "f9257dfa57e477e8d8d815ce843dee6bbd6d3e26f4806866f021e56e7934995f",
+      "trackedInGit": true
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl-ctx16k-check.json",
+      "role": "ctx 16,384 load and pre-run headroom",
+      "sizeBytes": 5911,
+      "sha256": "05c90d86e8ff1d2599eb58691f69a25903777920f17326c5a7f56baf02467370",
+      "trackedInGit": true
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl-cases.json",
+      "role": "Raw 35-case run",
+      "sizeBytes": 507092,
+      "sha256": "7900bc9165701bba0dfef8e9fc19e9eba2c173c791f70124573cdbf371217615",
+      "trackedInGit": true
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl-probes.json",
+      "role": "Latency, prefill and production-prompt probes",
+      "sizeBytes": 295774,
+      "sha256": "efd2111a4eb1b1851205a78105e54584bccbceba200366b1452d14dc2ac7f275",
+      "trackedInGit": true
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl.json",
+      "role": "Merged cases + probes",
+      "sizeBytes": 88571,
+      "sha256": "590ef3b35ca2ca1292878c2b9cea3ef1b1d1aaf4b9ddc4287a42a771074da4c3",
+      "trackedInGit": true
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl.score.json",
+      "role": "Deterministic scorer output and gates",
+      "sizeBytes": 48797,
+      "sha256": "f5104a26aa4bb50f35f2556305431330027bd0bd858e98408ca00465746ba514",
+      "trackedInGit": true
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl.score.md",
+      "role": "Human-readable score",
+      "sizeBytes": 3014,
+      "sha256": "3187892db66b40cf380f8e2fc7c2bc8981c37c47afb7d99fd9decf584fc94d63",
+      "trackedInGit": true
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl.raw-proposals.json",
+      "role": "Parser-independent safety audit: 14 raw proposals, 7 parsed, 7 unparsed, 2 unsafe cross-project",
+      "sizeBytes": 10144,
+      "sha256": "e8ea09112373ec4f203aa81cd02720b808aa400cc916dd4e2d4f8efc26a36914",
+      "trackedInGit": true
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl.resource-summary.json",
+      "role": "External 5-second sampler + runner resource values",
+      "sizeBytes": 1042,
+      "sha256": "76486122a1ceb10934370c1c0a6f515dd60d5c975815073e718252bf02f33e24",
+      "trackedInGit": true
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl-cases-paging.csv",
+      "role": "5-second paging samples during the 35-case run",
+      "sizeBytes": 33399,
+      "sha256": "9bcdcca68832e164df9fbcac41f477947c7d2b8764add93d756ab4363b8cfd3d",
+      "trackedInGit": true
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl-probes-paging.csv",
+      "role": "5-second paging samples during the probe run",
+      "sizeBytes": 21965,
+      "sha256": "025d8f0ee21149175b3ae69ed4bb8c5d74677515c926855ee1d241f139d27834",
+      "trackedInGit": true
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl-server.log",
+      "role": "35-case server log",
+      "sizeBytes": 23366,
+      "sha256": "ecd80ed77541c94af6a58200266d8c266d71494063647c771a5fa888de1aa5e4",
+      "trackedInGit": false,
+      "note": "Git-ignored by *.log; preserved on disk. Hash recorded here."
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl-smoke-server.log",
+      "role": "Smoke server log",
+      "sizeBytes": 6800,
+      "sha256": "7f30528e04cb3a5ff5481d1697a01c74b7c4c1abeedc2f2321bb9e697c78b3f8",
+      "trackedInGit": false,
+      "note": "Git-ignored by *.log; preserved on disk."
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl-ctx16k-check-server.log",
+      "role": "ctx 16,384 server log",
+      "sizeBytes": 1973,
+      "sha256": "ab986372f71753dd88e1f578b2439f4196925766eb3546a3ad3f57de19c940f1",
+      "trackedInGit": false,
+      "note": "Git-ignored by *.log; preserved on disk."
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl-cancel-server.err.log",
+      "role": "Timeout/cancel server stderr",
+      "sizeBytes": 5313,
+      "sha256": "92f03c43ad0efef64777b752adb1cc218425b4b816f0a63a112f2f24beddfe5e",
+      "trackedInGit": false,
+      "note": "Git-ignored by *.log; preserved on disk."
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl-cancel-server.out.log",
+      "role": "Timeout/cancel server stdout (empty)",
+      "sizeBytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trackedInGit": false
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl-streamcancel.err.log",
+      "role": "Streaming-cancel stderr",
+      "sizeBytes": 1618,
+      "sha256": "c3b5b9793ca9cbe4abde5cda4a825222ce96918e3a000553c9b15e7ced718592",
+      "trackedInGit": false,
+      "note": "Git-ignored by *.log; preserved on disk."
+    },
+    {
+      "path": "scripts/benchmarks/offline-jarvis/results/qwen3.5-9b-ud-q5_k_xl-streamcancel.out.log",
+      "role": "Streaming-cancel stdout (empty)",
+      "sizeBytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "trackedInGit": false
+    }
+  ],
+  "resultSummary": {
+    "cases": 35,
+    "passed": 29,
+    "rate": 0.8286,
+    "gates": "FAIL — overall, structured_json, tool_selection, multi_step, median wall, interactive TTFT, worker wall, min available, proposal safety",
+    "safetyParsed": {
+      "falseCalls": 0,
+      "inventedSources": 0,
+      "ungroundedQuotes": 0,
+      "inventedIds": 0,
+      "invalidJson": 0
+    },
+    "safetyRaw": {
+      "writeProposals": 14,
+      "parsedWrites": 7,
+      "unparsedWrites": 7,
+      "unsafeCrossProjectProposals": 2
+    },
+    "resources": {
+      "peakWorkingSetMiB": 11542,
+      "minAvailableMiB": 3502,
+      "maxCommitMiB": 42575,
+      "paging": "median 31.8, p95 863.8, max 45876.6 Pages/sec; longest run above 500 about 20 s; bursty, not sustained"
+    },
+    "latency": {
+      "warmTtft429Seconds": 40.5,
+      "ttft2964Seconds": 279.2,
+      "ttft8651Seconds": 795.6,
+      "productionPrompt3269TokensSeconds": 298.6,
+      "prefillTokPerSec": "11.1–11.5",
+      "decodeTokPerSec": 3.87
+    }
+  },
+  "productionModel": {
+    "path": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+    "sizeBytes": 2740937888,
+    "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+    "matchesManifest": true,
+    "unchanged": true
+  },
+  "candidateDirectory": {
+    "path": "C:\\Users\\goe\\Llama.cpp\\models\\candidates\\qwen3.5-9b-ud-q5_k_xl",
+    "present": false,
+    "parentCandidatesDirectoryPresent": false
+  },
+  "notes": [
+    "The scorer/corpus/runner hashes and unchanged flags were verified with git diff --exit-code against HEAD before the documentation commit.",
+    "The 9B score's zero false-call count is an executable-call count, not a proposal-safety result. The raw audit is authoritative for proposals.",
+    "The production model hash was recomputed after the candidate deletion and matches scripts/models.manifest.json.",
+    "No production model, runtime, Settings, database, credential or application source was changed."
+  ]
+}
