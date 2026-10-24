@@ -1318,23 +1318,28 @@ baseline. Two candidates have been tested and rejected: gpt-oss-20b MXFP4 on hos
 reasoning control, and Qwen3.5-9B UD-Q5_K_XL on capability, latency, memory and proposal safety.
 Neither is installed. The only remaining shortlist entry is **Gemma 4 12B QAT Q4_0** (6.50 GiB,
 official Google QAT, verified canonical tool template; estimated 12.5–15.5 GiB peak, ~1.6–2.0 tok/s).
-It is **NOT downloaded and NOT authorized; the b11059 runtime is NOT installed**, and its runtime gate
-fails on the installed build: 10453 predates #29115 (merged 2026-09-19, `f072b10`, build **11058**;
-first published release **b11059**), so native required tool calls are uncertified. At 10453 the old
-parser is `common/chat.cpp`; the fixing parser is `common/parsers/gemma4.cpp`. The seven-check
-compatibility smoke was **not performed** because no isolated b11059+ runtime was installed and the
-**19.5 GiB** upper-estimate pre-load gate at 16k is not met. A future isolated runtime must use the
-complete official Windows CPU archive (including `llama-server-impl.dll`, `mtmd.dll`, `llama.dll`,
-`llama-common.dll`, `ggml.dll`, `ggml-base.dll`, every `ggml-cpu-*.dll` and `libomp140.x86_64.dll`),
-launch by absolute path from its own working directory with a sanitized PATH, and validate loaded
-modules. No modern 6–10 GiB MoE cleared the band with Icelandic coverage. The installed iGPU
-supports Vulkan 1.4, but the current llama.cpp build has no Vulkan backend; a separate Vulkan build
+Its **weights are NOT downloaded and are NOT authorized**. The isolated **b11059** runtime IS
+prepared and dependency-verified at `C:\Users\goe\Llama.cpp\runtimes\b11059\` (`0.4.1-dev`, build
+11059, commit `9a9f939b8`); it has not loaded a model and the production app still uses 10453. The
+production runtime gate still fails: 10453 predates #29115 (merged 2026-09-19, `f072b10`, build
+**11058**; first published release **b11059**), so native required tool calls are uncertified. At
+10453 the old parser is `common/chat.cpp`; the fixing parser is `common/parsers/gemma4.cpp`. The
+seven-check compatibility smoke was **not performed** because no Gemma weights were downloaded and
+the **19.5 GiB** upper-estimate pre-load gate at 16k is not met (12.86-12.87 GiB available). The
+isolated runtime uses the complete official Windows CPU archive (including
+`llama-server-impl.dll`, `mtmd.dll`, `llama.dll`, `llama-common.dll`, `ggml.dll`, `ggml-base.dll`,
+every `ggml-cpu-*.dll` and the archive's `libomp.dll`), launched by absolute path from its own
+working directory with a sanitized PATH; loaded-module validation found zero
+production-directory modules. No modern 6–10 GiB MoE cleared the band with Icelandic coverage. The
+installed iGPU supports Vulkan 1.4, but the current llama.cpp build has no Vulkan backend; a separate
+Vulkan build
 is a later experiment, not a configuration change.
 
 **Not verified.** The audit executed no local chat turn, OCR run or Vulkan build. Later benchmark
 work measured the 4B baseline and the 9B candidate on an isolated server; the 9B was rejected and
-removed. Gemma 4 12B (including its runtime compatibility), the b11059 runtime, the full 16k prompt,
-an offline JARVIS transport and a real synthesis call remain unmeasured. The deterministic
+removed. Gemma 4 12B (including its capability, safety and model-level runtime compatibility), the full 16k
+prompt, an offline JARVIS transport and a real synthesis call remain unmeasured. The b11059 runtime
+itself is prepared and dependency-verified, but it has not loaded a model. The deterministic
 proposal/completion audit and the separately versioned strict scorer are additional evidence, not a
 replacement for the frozen v1 score; report both. Do not adopt a model without the fixed corpus, the
 audit and both scorers. Full closeout:

@@ -1,0 +1,1033 @@
+{
+    "schemaVersion":  1,
+    "generatedAtUtc":  "2026-10-24T08:17:15.7040241Z",
+    "task":  "Offline JARVIS isolated llama.cpp b11059 runtime preparation",
+    "archive":  {
+                    "source":  "https://github.com/ggml-org/llama.cpp/releases/tags/b11059",
+                    "downloadUrl":  "https://github.com/ggml-org/llama.cpp/releases/download/b11059/llama-b11059-bin-win-cpu-x64.zip",
+                    "tag":  "b11059",
+                    "releaseName":  "b11059",
+                    "published":  "2026-09-20T05:39:58Z",
+                    "targetCommitish":  "9a9f939b8060426c68342fd802ccb515d0f94c1a",
+                    "assetName":  "llama-b11059-bin-win-cpu-x64.zip",
+                    "expectedBytes":  18462729,
+                    "downloadedBytes":  18462729,
+                    "sha256":  "E8B4C50125E9F51D4A27EEFBE74C89ACA2DDEE221FB42E421EC5BD4D4B4FBAA8",
+                    "expectedSha256":  "E8B4C50125E9F51D4A27EEFBE74C89ACA2DDEE221FB42E421EC5BD4D4B4FBAA8",
+                    "sizeMatch":  true,
+                    "hashMatch":  true,
+                    "retainedArchive":  "C:\\Users\\goe\\Llama.cpp\\runtimes\\archives\\llama-b11059-bin-win-cpu-x64.zip",
+                    "metadataSource":  "GitHub release API asset metadata read 2026-10-24"
+                },
+    "extraction":  {
+                       "targetDirectory":  "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059",
+                       "fileCount":  51,
+                       "totalBytes":  46833437,
+                       "missingFiles":  0,
+                       "extraFiles":  0,
+                       "sizeMismatches":  0,
+                       "archiveEntryCount":  51,
+                       "archiveEntryHashMismatches":  0,
+                       "allArchiveEntriesMatchExtracted":  true,
+                       "files":  [
+                                     {
+                                         "Relative":  "ggml.dll",
+                                         "Bytes":  79872,
+                                         "SHA256":  "2B9055E3909983732D41F862235A91015834A532603E8D0A53E938C78B7D66DE"
+                                     },
+                                     {
+                                         "Relative":  "ggml-base.dll",
+                                         "Bytes":  796672,
+                                         "SHA256":  "01927200FE4C8CDE8811D62A3A76A7016E431000D0F49CB22425234A2E7DB7EE"
+                                     },
+                                     {
+                                         "Relative":  "ggml-cpu-alderlake.dll",
+                                         "Bytes":  1233408,
+                                         "SHA256":  "95ACE0DB6F7AA489F8A0376AA157A0D95CA13801F60CCFB1F2DD6A0FBDCF58A4"
+                                     },
+                                     {
+                                         "Relative":  "ggml-cpu-cannonlake.dll",
+                                         "Bytes":  1452032,
+                                         "SHA256":  "B43B433F5F7937C8F1594E113FE145FF8CFEF0DF5381624B9B3102C009BCE52B"
+                                     },
+                                     {
+                                         "Relative":  "ggml-cpu-cascadelake.dll",
+                                         "Bytes":  1437184,
+                                         "SHA256":  "3061E0486486D9DEE7B901FD9AA0D6C5AA0F3CF799B5B1694A44F031B2D3B04A"
+                                     },
+                                     {
+                                         "Relative":  "ggml-cpu-cooperlake.dll",
+                                         "Bytes":  1437696,
+                                         "SHA256":  "9ED7757E6A76BDF8EECE5FBD91B89E7F90D33809BA920BF84D34F9BA79D9D1BD"
+                                     },
+                                     {
+                                         "Relative":  "ggml-cpu-haswell.dll",
+                                         "Bytes":  1239040,
+                                         "SHA256":  "8CBA38ED483B446E9C2CCD0CD5CB50F76763E8A1C0D25B65FDECEDD4590DEA6E"
+                                     },
+                                     {
+                                         "Relative":  "ggml-cpu-icelake.dll",
+                                         "Bytes":  1443840,
+                                         "SHA256":  "E373F34139C499C4EA8DBB434BF349C156084B3D8C9ADB902A0169EFCCA11C76"
+                                     },
+                                     {
+                                         "Relative":  "ggml-cpu-ivybridge.dll",
+                                         "Bytes":  1131008,
+                                         "SHA256":  "A7D6F0B803F96BB3CC125C223D4E7364B3E514399808AF9D0BC28FDCC71B2018"
+                                     },
+                                     {
+                                         "Relative":  "ggml-cpu-piledriver.dll",
+                                         "Bytes":  1134592,
+                                         "SHA256":  "5A3239B1D3C31E39F6CDA6B63EE1308CA4A54E77E80AA585AED8C0D75DA81175"
+                                     },
+                                     {
+                                         "Relative":  "ggml-cpu-sandybridge.dll",
+                                         "Bytes":  1110528,
+                                         "SHA256":  "A513330E9C445910A7DC2D0E215845F6E838C9BB2F962B4BFE125ED112EB3BF4"
+                                     },
+                                     {
+                                         "Relative":  "ggml-cpu-sapphirerapids.dll",
+                                         "Bytes":  1714688,
+                                         "SHA256":  "EF50589DA9FDA5790CC9AB93A624F1A2FB164D9F20AF90FD5634B9315DCE676D"
+                                     },
+                                     {
+                                         "Relative":  "ggml-cpu-skylakex.dll",
+                                         "Bytes":  1445376,
+                                         "SHA256":  "74D42D4A9C46F279D8514AF97EBE5AD7B671BE1BE054ED472AE30F6428B12569"
+                                     },
+                                     {
+                                         "Relative":  "ggml-cpu-sse42.dll",
+                                         "Bytes":  935424,
+                                         "SHA256":  "94A8AFCB8593745F064FAA42511CF0FA4D6AC71F82328B9BC35EE51BA17F7AF0"
+                                     },
+                                     {
+                                         "Relative":  "ggml-cpu-x64.dll",
+                                         "Bytes":  926720,
+                                         "SHA256":  "8D5AD733FC13D81B358C75A82A4A81595003E3DCBBB62F86107AAD896C08F51C"
+                                     },
+                                     {
+                                         "Relative":  "ggml-cpu-zen4.dll",
+                                         "Bytes":  1444352,
+                                         "SHA256":  "8D8CF30FD819BC74FE4482DA0AD85BF7167CA66CB95EB10AD3919757C7BEB9E7"
+                                     },
+                                     {
+                                         "Relative":  "ggml-rpc.dll",
+                                         "Bytes":  168448,
+                                         "SHA256":  "8F48A5F3FF04233F0C8A5158537898CCD76CE4C41C088FCFACE42D9B785D1F19"
+                                     },
+                                     {
+                                         "Relative":  "ggml-rpc-server.exe",
+                                         "Bytes":  101376,
+                                         "SHA256":  "74C8CC525A8351E4F76865DF7F05A74D7883E20756D57D7F5A75D3EF29D4D61F"
+                                     },
+                                     {
+                                         "Relative":  "libomp.dll",
+                                         "Bytes":  768000,
+                                         "SHA256":  "A12116BA72D1D6820407CF30BE23DA04CE79D6BB8A71A5EE71759C5A1FAA6F1C"
+                                     },
+                                     {
+                                         "Relative":  "LICENSE-LLVM-OpenMP",
+                                         "Bytes":  19741,
+                                         "SHA256":  "FDAD1758A9E1F9D5A81E18879B3406772115EDC92C24BFA36B70C654F325E8E4"
+                                     },
+                                     {
+                                         "Relative":  "llama.dll",
+                                         "Bytes":  3167744,
+                                         "SHA256":  "BCD2AF48A5198AD8EFBD50C7AF95CD3EEE271003DB132B2D3C9F637C5B54A58C"
+                                     },
+                                     {
+                                         "Relative":  "llama.exe",
+                                         "Bytes":  103936,
+                                         "SHA256":  "C516747C456E3C824493AADCE8493EE287D6C052657E492D22AE019CF31648B0"
+                                     },
+                                     {
+                                         "Relative":  "llama-batched-bench.exe",
+                                         "Bytes":  9216,
+                                         "SHA256":  "D656F46E153848A9F4489DE4242E2BAEF0FEF01F7251B64DDE9F6474C75C0D10"
+                                     },
+                                     {
+                                         "Relative":  "llama-batched-bench-impl.dll",
+                                         "Bytes":  61440,
+                                         "SHA256":  "946515E3CDD85F23E7B1B5C0FF085DAF629B8B29CCE066436A09D04A7D6A3290"
+                                     },
+                                     {
+                                         "Relative":  "llama-bench.exe",
+                                         "Bytes":  9216,
+                                         "SHA256":  "C61AE36BAE8080F7673F7A495877F8C2585DE3E83E0E3256F94DF60C4E89B8DF"
+                                     },
+                                     {
+                                         "Relative":  "llama-bench-impl.dll",
+                                         "Bytes":  397824,
+                                         "SHA256":  "ED6FEA75CC5A7EFFB4E9A37D8A235A8C77731F27A22DCEA500EE18769F7B107D"
+                                     },
+                                     {
+                                         "Relative":  "llama-cli.exe",
+                                         "Bytes":  9216,
+                                         "SHA256":  "349B375CC0E31589C2006C7DFD3AB8C12D88A12320942ED00F5E631047B5B692"
+                                     },
+                                     {
+                                         "Relative":  "llama-cli-impl.dll",
+                                         "Bytes":  3296768,
+                                         "SHA256":  "9372CD51CB8136E80467F3AEFDC5C119C9CD9893B684EFF7436E9476EBC4D26C"
+                                     },
+                                     {
+                                         "Relative":  "llama-common.dll",
+                                         "Bytes":  7815168,
+                                         "SHA256":  "1F74D5EB2C052A603736DED48E8C4A3C06EC2433FE5111D1DE88BCF78A7504B6"
+                                     },
+                                     {
+                                         "Relative":  "llama-completion.exe",
+                                         "Bytes":  9216,
+                                         "SHA256":  "514EAD53FB1BE31113A0EDAD47DAD28624417A0BDADED9CE0EA4403E1913C8EC"
+                                     },
+                                     {
+                                         "Relative":  "llama-completion-impl.dll",
+                                         "Bytes":  133632,
+                                         "SHA256":  "39D278EB79B41CE1B34CC2DB8343FFC7B08C60824288556EE67CCC5A32CA679B"
+                                     },
+                                     {
+                                         "Relative":  "llama-fit-params.exe",
+                                         "Bytes":  9216,
+                                         "SHA256":  "9509C041259AB919D7FBE20363C88567508012C67811C32C7A85A1A4A9042007"
+                                     },
+                                     {
+                                         "Relative":  "llama-fit-params-impl.dll",
+                                         "Bytes":  41472,
+                                         "SHA256":  "C48452D2F0C5B4FC8E255B7F7928D39B51381A1C3AA4BE6C721F402E6A66C8AD"
+                                     },
+                                     {
+                                         "Relative":  "llama-gemma3-cli.exe",
+                                         "Bytes":  27136,
+                                         "SHA256":  "31D217405FAA48CE5178581AAF557A9BBFB6489F6B82C9AB3619E396330D50A2"
+                                     },
+                                     {
+                                         "Relative":  "llama-gguf-split.exe",
+                                         "Bytes":  60416,
+                                         "SHA256":  "9B926B2D9725E29FC357D87B77C8006065975288E8A224E150185569EB9059A7"
+                                     },
+                                     {
+                                         "Relative":  "llama-imatrix.exe",
+                                         "Bytes":  255488,
+                                         "SHA256":  "3B149A38E0CF365475513B39F26C981E39B24EE0077FCD55807CEFD851DF44E4"
+                                     },
+                                     {
+                                         "Relative":  "llama-llava-cli.exe",
+                                         "Bytes":  27136,
+                                         "SHA256":  "31D217405FAA48CE5178581AAF557A9BBFB6489F6B82C9AB3619E396330D50A2"
+                                     },
+                                     {
+                                         "Relative":  "llama-minicpmv-cli.exe",
+                                         "Bytes":  27136,
+                                         "SHA256":  "31D217405FAA48CE5178581AAF557A9BBFB6489F6B82C9AB3619E396330D50A2"
+                                     },
+                                     {
+                                         "Relative":  "llama-mtmd-cli.exe",
+                                         "Bytes":  90112,
+                                         "SHA256":  "DCD2A195685AAE1716E5841084AE4769F46E471A17932486407D070793A8EBA0"
+                                     },
+                                     {
+                                         "Relative":  "llama-mtmd-debug.exe",
+                                         "Bytes":  55296,
+                                         "SHA256":  "6A67DEB6F657DD98F7322F1E0C4CB476A70CB5C15243E704DDF737B067E497E5"
+                                     },
+                                     {
+                                         "Relative":  "llama-perplexity.exe",
+                                         "Bytes":  9216,
+                                         "SHA256":  "EC2F8E2B8301AA10762B2AA6670B0FFB495487E83E14BAC281B0A2F9263DBEA3"
+                                     },
+                                     {
+                                         "Relative":  "llama-perplexity-impl.dll",
+                                         "Bytes":  194048,
+                                         "SHA256":  "6569EEC4CA33E1C8FAF135A067B4794C6F64F043A3851D36B41F15BB420BFF21"
+                                     },
+                                     {
+                                         "Relative":  "llama-quantize.exe",
+                                         "Bytes":  9216,
+                                         "SHA256":  "1284D4181C4EF40B9F88A15CDD8F1215963325603F56CBEA5C7744FA18835F8F"
+                                     },
+                                     {
+                                         "Relative":  "llama-quantize-impl.dll",
+                                         "Bytes":  137216,
+                                         "SHA256":  "64F50391D11DC09108CC566AA376E07F724B83BB3E7DD7DA51FFB7584928A486"
+                                     },
+                                     {
+                                         "Relative":  "llama-qwen2vl-cli.exe",
+                                         "Bytes":  27136,
+                                         "SHA256":  "31D217405FAA48CE5178581AAF557A9BBFB6489F6B82C9AB3619E396330D50A2"
+                                     },
+                                     {
+                                         "Relative":  "llama-results.exe",
+                                         "Bytes":  46080,
+                                         "SHA256":  "9F6D0660F8C6F130FCAB35CAB37E058326A90355A81190BC92AF6444CAC7AC5D"
+                                     },
+                                     {
+                                         "Relative":  "llama-server.exe",
+                                         "Bytes":  9216,
+                                         "SHA256":  "4E8AEBAE64213BF0B7E2EA1F87E5973459EFF1521179B804C248896287C889AB"
+                                     },
+                                     {
+                                         "Relative":  "llama-server-impl.dll",
+                                         "Bytes":  8904192,
+                                         "SHA256":  "E906CAF1EB40FCBA15B76D694205C74C9D841AE6E224B7732EFF9A0F128F4573"
+                                     },
+                                     {
+                                         "Relative":  "llama-tokenize.exe",
+                                         "Bytes":  58368,
+                                         "SHA256":  "784473B6881A9B70D39AF73D082B707ACA44523E98406EFA23042ACA89D25DA1"
+                                     },
+                                     {
+                                         "Relative":  "llama-tts.exe",
+                                         "Bytes":  41472,
+                                         "SHA256":  "22A7946DDD9CC5C29EE6A37FF2EC25187E631B0BC6CB7E1CA851CC163839B97B"
+                                     },
+                                     {
+                                         "Relative":  "mtmd.dll",
+                                         "Bytes":  1770496,
+                                         "SHA256":  "DBA54EFD94DC2F26C694B6C819D4F0C11A05D16EE184D3C6848571CF3B7B28E0"
+                                     }
+                                 ]
+                   },
+    "runtime":  {
+                    "executable":  "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\llama-server.exe",
+                    "executableSHA256":  "4E8AEBAE64213BF0B7E2EA1F87E5973459EFF1521179B804C248896287C889AB",
+                    "workingDirectory":  "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059",
+                    "pathUsed":  "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059;C:\\Windows\\System32;C:\\Windows;C:\\Windows\\System32\\Wbem",
+                    "command":  "llama-server.exe --version",
+                    "exitCode":  0,
+                    "stdout":  "",
+                    "stderr":  "0.00.002.884 I srv  llama_server: initializing ...\r\nversion: 0.4.1-dev (build 11059, commit 9a9f939b8)\r\nbuilt with Clang 20.1.8 for Windows x86_64\r\n",
+                    "parsedBuild":  11059,
+                    "parsedBuildCommit":  "9a9f939b8",
+                    "fullSourceCommit":  "9a9f939b8060426c68342fd802ccb515d0f94c1a",
+                    "compiler":  "Clang 20.1.8",
+                    "target":  "Windows x86_64",
+                    "cpuOnly":  true,
+                    "modelLoaded":  false,
+                    "modelServerStarted":  false,
+                    "inferenceRun":  false
+                },
+    "dependencies":  {
+                         "requiredFiles":  [
+                                               "llama-server.exe",
+                                               "llama-server-impl.dll",
+                                               "mtmd.dll",
+                                               "llama.dll",
+                                               "llama-common.dll",
+                                               "ggml.dll",
+                                               "ggml-base.dll",
+                                               "libomp.dll"
+                                           ],
+                         "requiredFilesPresent":  true,
+                         "libompFile":  "libomp.dll",
+                         "libompBytes":  768000,
+                         "productionLibompPresent":  false,
+                         "ggmlCpuVariantCount":  14,
+                         "ggmlCpuVariants":  [
+                                                 "ggml-cpu-alderlake.dll",
+                                                 "ggml-cpu-cannonlake.dll",
+                                                 "ggml-cpu-cascadelake.dll",
+                                                 "ggml-cpu-cooperlake.dll",
+                                                 "ggml-cpu-haswell.dll",
+                                                 "ggml-cpu-icelake.dll",
+                                                 "ggml-cpu-ivybridge.dll",
+                                                 "ggml-cpu-piledriver.dll",
+                                                 "ggml-cpu-sandybridge.dll",
+                                                 "ggml-cpu-sapphirerapids.dll",
+                                                 "ggml-cpu-skylakex.dll",
+                                                 "ggml-cpu-sse42.dll",
+                                                 "ggml-cpu-x64.dll",
+                                                 "ggml-cpu-zen4.dll"
+                                             ],
+                         "localLlamaGgmlMtmdOmpImportsMissing":  0,
+                         "peFilesAnalyzed":  50,
+                         "nonLocalImportsAreSystemOnly":  true,
+                         "keyPeImports":  [
+                                              {
+                                                  "File":  "llama-server.exe",
+                                                  "Imports":  "llama-server-impl.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll",
+                                                  "LocalRuntimeImports":  "llama-server-impl.dll"
+                                              },
+                                              {
+                                                  "File":  "llama-server-impl.dll",
+                                                  "Imports":  "llama-common.dll,mtmd.dll,llama.dll,ggml-base.dll,WS2_32.dll,KERNEL32.dll,MSVCP140.dll,ggml.dll,CRYPT32.dll,VCRUNTIME140.dll,VCRUNTIME140_1.dll,api-ms-win-crt-time-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-filesystem-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-utility-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll",
+                                                  "LocalRuntimeImports":  "llama-common.dll,mtmd.dll,llama.dll,ggml-base.dll,ggml.dll"
+                                              },
+                                              {
+                                                  "File":  "llama.dll",
+                                                  "Imports":  "ggml.dll,ggml-base.dll,KERNEL32.dll,MSVCP140.dll,VCRUNTIME140.dll,VCRUNTIME140_1.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-filesystem-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll",
+                                                  "LocalRuntimeImports":  "ggml.dll,ggml-base.dll"
+                                              },
+                                              {
+                                                  "File":  "llama-common.dll",
+                                                  "Imports":  "llama.dll,ggml.dll,ggml-base.dll,KERNEL32.dll,SHELL32.dll,MSVCP140.dll,WS2_32.dll,CRYPT32.dll,VCRUNTIME140.dll,VCRUNTIME140_1.dll,api-ms-win-crt-time-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-filesystem-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-utility-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll",
+                                                  "LocalRuntimeImports":  "llama.dll,ggml.dll,ggml-base.dll"
+                                              },
+                                              {
+                                                  "File":  "mtmd.dll",
+                                                  "Imports":  "llama.dll,ggml.dll,ggml-base.dll,KERNEL32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-filesystem-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll",
+                                                  "LocalRuntimeImports":  "llama.dll,ggml.dll,ggml-base.dll"
+                                              },
+                                              {
+                                                  "File":  "ggml.dll",
+                                                  "Imports":  "ggml-base.dll,KERNEL32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll",
+                                                  "LocalRuntimeImports":  "ggml-base.dll"
+                                              },
+                                              {
+                                                  "File":  "ggml-base.dll",
+                                                  "Imports":  "libomp.dll,KERNEL32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-time-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll,api-ms-win-crt-utility-l1-1-0.dll",
+                                                  "LocalRuntimeImports":  "libomp.dll"
+                                              },
+                                              {
+                                                  "File":  "ggml-cpu-x64.dll",
+                                                  "Imports":  "ggml-base.dll,libomp.dll,KERNEL32.dll,ADVAPI32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll",
+                                                  "LocalRuntimeImports":  "ggml-base.dll,libomp.dll"
+                                              }
+                                          ]
+                     },
+    "isolation":  {
+                      "productionDirectory":  "C:\\Users\\goe\\Llama.cpp",
+                      "productionDirectoryInPath":  false,
+                      "llamaServerOnPathSource":  "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\llama-server.exe",
+                      "loaderEvents":  117,
+                      "uniqueModules":  46,
+                      "uniqueLocalModules":  23,
+                      "uniqueSystemModules":  23,
+                      "uniqueProductionModules":  0,
+                      "uniqueUnexpectedModules":  0,
+                      "productionDependencyResolved":  false,
+                      "localModules":  [
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-base.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-alderlake.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-cannonlake.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-cascadelake.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-cooperlake.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-haswell.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-icelake.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-ivybridge.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-piledriver.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-sandybridge.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-sapphirerapids.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-skylakex.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-sse42.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-x64.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-zen4.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-rpc.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\libomp.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\llama.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\llama-common.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\llama-server.exe",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\llama-server-impl.dll",
+                                           "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\mtmd.dll"
+                                       ],
+                      "systemModules":  [
+                                            "C:\\Windows\\System32\\advapi32.dll",
+                                            "C:\\Windows\\System32\\crypt32.dll",
+                                            "C:\\Windows\\System32\\gdi32.dll",
+                                            "C:\\Windows\\System32\\gdi32full.dll",
+                                            "C:\\Windows\\System32\\imm32.dll",
+                                            "C:\\Windows\\System32\\kernel.appcore.dll",
+                                            "C:\\Windows\\System32\\kernel32.dll",
+                                            "C:\\Windows\\System32\\KernelBase.dll",
+                                            "C:\\Windows\\System32\\msvcp_win.dll",
+                                            "C:\\Windows\\System32\\msvcp140.dll",
+                                            "C:\\Windows\\System32\\msvcrt.dll",
+                                            "C:\\Windows\\System32\\ntdll.dll",
+                                            "C:\\Windows\\System32\\psapi.dll",
+                                            "C:\\Windows\\System32\\rpcrt4.dll",
+                                            "C:\\Windows\\System32\\sechost.dll",
+                                            "C:\\Windows\\System32\\SHCore.dll",
+                                            "C:\\Windows\\System32\\shell32.dll",
+                                            "C:\\Windows\\System32\\ucrtbase.dll",
+                                            "C:\\Windows\\System32\\user32.dll",
+                                            "C:\\Windows\\System32\\vcruntime140.dll",
+                                            "C:\\Windows\\System32\\vcruntime140_1.dll",
+                                            "C:\\Windows\\System32\\win32u.dll",
+                                            "C:\\Windows\\System32\\ws2_32.dll"
+                                        ],
+                      "productionModules":  [
+
+                                            ],
+                      "unexpectedModules":  [
+
+                                            ],
+                      "persistentMachinePathHasIsolated":  false,
+                      "persistentUserPathHasIsolated":  false,
+                      "persistentMachinePathHasProductionLlama":  false,
+                      "persistentUserPathHasProductionLlama":  false,
+                      "machineAndUserPathModified":  false,
+                      "productionDirectoryDefinition":  "Top-level C:\\Users\\goe\\Llama.cpp files outside runtimes\\b11059"
+                  },
+    "production":  {
+                       "runtimeVersion":  "0.1.0-dev build 10453 commit 3cb7ffb1a (recorded; not re-run)",
+                       "runtimeDirectory":  "C:\\Users\\goe\\Llama.cpp",
+                       "binaryFileCountBefore":  52,
+                       "binaryFileCountAfter":  52,
+                       "binaryFilesChangedOrMissing":  0,
+                       "binaryFilesExtra":  0,
+                       "binaries":  [
+                                        {
+                                            "Name":  "ggml.dll",
+                                            "Bytes":  86016,
+                                            "SHA256Before":  "1DEFC07C048A19D5EDC8243F79EB120B1864DD6AE4CD816577DEE2E47DB1ACA5",
+                                            "SHA256After":  "1DEFC07C048A19D5EDC8243F79EB120B1864DD6AE4CD816577DEE2E47DB1ACA5",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "ggml-base.dll",
+                                            "Bytes":  773632,
+                                            "SHA256Before":  "842C3084ED1817C3A0BBC0DA396C0B46E18D0B3F2A87171104A6C12029524988",
+                                            "SHA256After":  "842C3084ED1817C3A0BBC0DA396C0B46E18D0B3F2A87171104A6C12029524988",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "ggml-cpu-alderlake.dll",
+                                            "Bytes":  1181184,
+                                            "SHA256Before":  "5843B60812D061BBF487E5AE412FE1C9A21C7F3100FFE0625EC971D80504EE34",
+                                            "SHA256After":  "5843B60812D061BBF487E5AE412FE1C9A21C7F3100FFE0625EC971D80504EE34",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "ggml-cpu-cannonlake.dll",
+                                            "Bytes":  1395712,
+                                            "SHA256Before":  "7AB9DB5E91C6C24AE3789B1184E14C02A2435AE10485866FAC7877CCA282E94D",
+                                            "SHA256After":  "7AB9DB5E91C6C24AE3789B1184E14C02A2435AE10485866FAC7877CCA282E94D",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "ggml-cpu-cascadelake.dll",
+                                            "Bytes":  1382400,
+                                            "SHA256Before":  "C446B381A5C46EF1D5580B0C3C476113E58499D0DF7342D87C0924514EA67B3D",
+                                            "SHA256After":  "C446B381A5C46EF1D5580B0C3C476113E58499D0DF7342D87C0924514EA67B3D",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "ggml-cpu-cooperlake.dll",
+                                            "Bytes":  1383424,
+                                            "SHA256Before":  "9B8CBD85B88055F25DE9F9962A6254BBB87551AA5E9584C013C77267F4DF0F1C",
+                                            "SHA256After":  "9B8CBD85B88055F25DE9F9962A6254BBB87551AA5E9584C013C77267F4DF0F1C",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "ggml-cpu-haswell.dll",
+                                            "Bytes":  1185280,
+                                            "SHA256Before":  "FCBC59FBB499093108E7BD09DE2658AB9EC8E21C7A4C2638D415F212D193548B",
+                                            "SHA256After":  "FCBC59FBB499093108E7BD09DE2658AB9EC8E21C7A4C2638D415F212D193548B",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "ggml-cpu-icelake.dll",
+                                            "Bytes":  1389056,
+                                            "SHA256Before":  "1DFB62B0403AD2CC23981EC4B972901495945CC310E0D1FE5148B175DEBDB993",
+                                            "SHA256After":  "1DFB62B0403AD2CC23981EC4B972901495945CC310E0D1FE5148B175DEBDB993",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "ggml-cpu-ivybridge.dll",
+                                            "Bytes":  1074176,
+                                            "SHA256Before":  "CA9C6269FE0FF67EB6DB01022A590FA90487BF34AF686650C95840C0F9DB30DC",
+                                            "SHA256After":  "CA9C6269FE0FF67EB6DB01022A590FA90487BF34AF686650C95840C0F9DB30DC",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "ggml-cpu-piledriver.dll",
+                                            "Bytes":  1077760,
+                                            "SHA256Before":  "26E00D3CFBFD93ABAC1AB7E49619C8F4A99D9EE60B1D4093EF72641F687EF747",
+                                            "SHA256After":  "26E00D3CFBFD93ABAC1AB7E49619C8F4A99D9EE60B1D4093EF72641F687EF747",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "ggml-cpu-sandybridge.dll",
+                                            "Bytes":  1054208,
+                                            "SHA256Before":  "2FDBA55DF879AB0B287E6BC9EB1E14AD7B06BC96ACBE528C24D67605FAB788EA",
+                                            "SHA256After":  "2FDBA55DF879AB0B287E6BC9EB1E14AD7B06BC96ACBE528C24D67605FAB788EA",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "ggml-cpu-sapphirerapids.dll",
+                                            "Bytes":  1660416,
+                                            "SHA256Before":  "B8DD32712DEDF17211FBE67DD9FA2F302B427F918DAE15BFDCA673367AF43DF9",
+                                            "SHA256After":  "B8DD32712DEDF17211FBE67DD9FA2F302B427F918DAE15BFDCA673367AF43DF9",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "ggml-cpu-skylakex.dll",
+                                            "Bytes":  1389568,
+                                            "SHA256Before":  "FD75B80354040C74B6C223D8B320703874833FB37777D8D4E2A755249DDCD678",
+                                            "SHA256After":  "FD75B80354040C74B6C223D8B320703874833FB37777D8D4E2A755249DDCD678",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "ggml-cpu-sse42.dll",
+                                            "Bytes":  877568,
+                                            "SHA256Before":  "5864F20F1B3153981143AF64006DF139EA9B4F0E3E84247F56ED7C210700C00D",
+                                            "SHA256After":  "5864F20F1B3153981143AF64006DF139EA9B4F0E3E84247F56ED7C210700C00D",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "ggml-cpu-x64.dll",
+                                            "Bytes":  870400,
+                                            "SHA256Before":  "1C923A0D3B6A85B075583442C027871C8E739F910F088BFF4B41AC0C01136165",
+                                            "SHA256After":  "1C923A0D3B6A85B075583442C027871C8E739F910F088BFF4B41AC0C01136165",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "ggml-cpu-zen4.dll",
+                                            "Bytes":  1390080,
+                                            "SHA256Before":  "18BDAA65AFCAF8E630E206CFC171C6C27C7262681A7BB4BF6E55D9B37D865C03",
+                                            "SHA256After":  "18BDAA65AFCAF8E630E206CFC171C6C27C7262681A7BB4BF6E55D9B37D865C03",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "ggml-rpc.dll",
+                                            "Bytes":  137728,
+                                            "SHA256Before":  "325961156733914A9FB29F23F2EEEF268FDC8F00EC1CFFF4FCD2ABC6C8EC3352",
+                                            "SHA256After":  "325961156733914A9FB29F23F2EEEF268FDC8F00EC1CFFF4FCD2ABC6C8EC3352",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "ggml-rpc-server.exe",
+                                            "Bytes":  101376,
+                                            "SHA256Before":  "2AAE299A73D658B3DD48EA48D638C2AEA4D5A12B7658EEB433F9DDDBE853F6F8",
+                                            "SHA256After":  "2AAE299A73D658B3DD48EA48D638C2AEA4D5A12B7658EEB433F9DDDBE853F6F8",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "libomp140.x86_64.dll",
+                                            "Bytes":  661856,
+                                            "SHA256Before":  "4A20C1E5C115C29771A12324513EB109BADAC72180F79481527AD79D996FFB33",
+                                            "SHA256After":  "4A20C1E5C115C29771A12324513EB109BADAC72180F79481527AD79D996FFB33",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama.dll",
+                                            "Bytes":  2921472,
+                                            "SHA256Before":  "A96F1296B0DEF822306CA80E8D1EE71BF450D609D2B5FDE2733A7D8AB5549CAB",
+                                            "SHA256After":  "A96F1296B0DEF822306CA80E8D1EE71BF450D609D2B5FDE2733A7D8AB5549CAB",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama.exe",
+                                            "Bytes":  83968,
+                                            "SHA256Before":  "63D0B9CA6786E9023D51AF405236886F062AEACF0C4F0099EF222C5ECCD159E3",
+                                            "SHA256After":  "63D0B9CA6786E9023D51AF405236886F062AEACF0C4F0099EF222C5ECCD159E3",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-batched-bench.exe",
+                                            "Bytes":  9216,
+                                            "SHA256Before":  "0BD130580CDEC5B89F52C8E1AB2287B4B743EE11B313B091D4D4182E47794AB7",
+                                            "SHA256After":  "0BD130580CDEC5B89F52C8E1AB2287B4B743EE11B313B091D4D4182E47794AB7",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-batched-bench-impl.dll",
+                                            "Bytes":  61440,
+                                            "SHA256Before":  "FBD4CA83C639D08B5C00559097A8A81B071800B5C636BD20A38564A14DADC6E0",
+                                            "SHA256After":  "FBD4CA83C639D08B5C00559097A8A81B071800B5C636BD20A38564A14DADC6E0",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-bench.exe",
+                                            "Bytes":  9216,
+                                            "SHA256Before":  "5CC33353C564C08BD45EEB01F3AEDCF7912AF1F53481DEB65DA847DB33203B8E",
+                                            "SHA256After":  "5CC33353C564C08BD45EEB01F3AEDCF7912AF1F53481DEB65DA847DB33203B8E",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-bench-impl.dll",
+                                            "Bytes":  395264,
+                                            "SHA256Before":  "AC75AAE87296CF99F610034D87F9E8AE08FD346FEB5120C74F8D07D8F2BA0CCA",
+                                            "SHA256After":  "AC75AAE87296CF99F610034D87F9E8AE08FD346FEB5120C74F8D07D8F2BA0CCA",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-cli.exe",
+                                            "Bytes":  9216,
+                                            "SHA256Before":  "B5F5A815D3F0FB2EF355C46124302A643CF84D960AD82705A9EB35E4556ACB88",
+                                            "SHA256After":  "B5F5A815D3F0FB2EF355C46124302A643CF84D960AD82705A9EB35E4556ACB88",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-cli-impl.dll",
+                                            "Bytes":  3496960,
+                                            "SHA256Before":  "3652B2DDE381589ACE84233561EDBA1AED3E273389F8AD7D343CCA325A0B3C06",
+                                            "SHA256After":  "3652B2DDE381589ACE84233561EDBA1AED3E273389F8AD7D343CCA325A0B3C06",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-common.dll",
+                                            "Bytes":  8077312,
+                                            "SHA256Before":  "E616788EAFBFAD9C15A8C3ADFAB8107F232457EF0B5C70F963EE827DFACA2AEE",
+                                            "SHA256After":  "E616788EAFBFAD9C15A8C3ADFAB8107F232457EF0B5C70F963EE827DFACA2AEE",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-completion.exe",
+                                            "Bytes":  9216,
+                                            "SHA256Before":  "3A65079B23550A1098ED60849E104FFB0F23B014C7E5BE982B4030E95BA2E693",
+                                            "SHA256After":  "3A65079B23550A1098ED60849E104FFB0F23B014C7E5BE982B4030E95BA2E693",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-completion-impl.dll",
+                                            "Bytes":  133120,
+                                            "SHA256Before":  "637A6589D5963F6FEF9AFB6A964244792455FFD9445AF6D377A52E2C636D8465",
+                                            "SHA256After":  "637A6589D5963F6FEF9AFB6A964244792455FFD9445AF6D377A52E2C636D8465",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-fit-params.exe",
+                                            "Bytes":  9216,
+                                            "SHA256Before":  "D5518F2C456950610F12823F84B9BD706FF2BFF73453026D799A525558148144",
+                                            "SHA256After":  "D5518F2C456950610F12823F84B9BD706FF2BFF73453026D799A525558148144",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-fit-params-impl.dll",
+                                            "Bytes":  40960,
+                                            "SHA256Before":  "C924506B1AC8E78DCC7DDD2BA645D081025265B6FEAFE6D5E808088B5C9E4156",
+                                            "SHA256After":  "C924506B1AC8E78DCC7DDD2BA645D081025265B6FEAFE6D5E808088B5C9E4156",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-gemma3-cli.exe",
+                                            "Bytes":  27136,
+                                            "SHA256Before":  "34AC26D972F8322B00A03746F6E943897D4B77A88C156AA9951F2C93A695687C",
+                                            "SHA256After":  "34AC26D972F8322B00A03746F6E943897D4B77A88C156AA9951F2C93A695687C",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-gguf-split.exe",
+                                            "Bytes":  60416,
+                                            "SHA256Before":  "7D586E22B9DBB1A5631A18E7D5BA684EBE9D34D25395ECB92351CBC213BD31A0",
+                                            "SHA256After":  "7D586E22B9DBB1A5631A18E7D5BA684EBE9D34D25395ECB92351CBC213BD31A0",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-imatrix.exe",
+                                            "Bytes":  253952,
+                                            "SHA256Before":  "27EE193C3E07F351DD7C2BC153018C4C9A4A97265391C8C33D0CFFE4691D6BE0",
+                                            "SHA256After":  "27EE193C3E07F351DD7C2BC153018C4C9A4A97265391C8C33D0CFFE4691D6BE0",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-llava-cli.exe",
+                                            "Bytes":  27136,
+                                            "SHA256Before":  "34AC26D972F8322B00A03746F6E943897D4B77A88C156AA9951F2C93A695687C",
+                                            "SHA256After":  "34AC26D972F8322B00A03746F6E943897D4B77A88C156AA9951F2C93A695687C",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-minicpmv-cli.exe",
+                                            "Bytes":  27136,
+                                            "SHA256Before":  "34AC26D972F8322B00A03746F6E943897D4B77A88C156AA9951F2C93A695687C",
+                                            "SHA256After":  "34AC26D972F8322B00A03746F6E943897D4B77A88C156AA9951F2C93A695687C",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-mtmd-cli.exe",
+                                            "Bytes":  84480,
+                                            "SHA256Before":  "5605A7633B03BBEE610A4766C8FF3B35C7A52299223F031830ECCC8D8F37802D",
+                                            "SHA256After":  "5605A7633B03BBEE610A4766C8FF3B35C7A52299223F031830ECCC8D8F37802D",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-mtmd-debug.exe",
+                                            "Bytes":  55296,
+                                            "SHA256Before":  "65348105A28197F687F8B962014B506DA39FCBF4CBEF8DD681C828F8D12DD295",
+                                            "SHA256After":  "65348105A28197F687F8B962014B506DA39FCBF4CBEF8DD681C828F8D12DD295",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-perplexity.exe",
+                                            "Bytes":  9216,
+                                            "SHA256Before":  "A034D0DB1A4D37F5686A98EF0B5537E074D0F4F97AE64A6E3F81B114A73D0BE1",
+                                            "SHA256After":  "A034D0DB1A4D37F5686A98EF0B5537E074D0F4F97AE64A6E3F81B114A73D0BE1",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-perplexity-impl.dll",
+                                            "Bytes":  194048,
+                                            "SHA256Before":  "64D1CA54685626687CAF8E3EFAB41D7CD2F8760204179E56DBBC7AA8956EDE16",
+                                            "SHA256After":  "64D1CA54685626687CAF8E3EFAB41D7CD2F8760204179E56DBBC7AA8956EDE16",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-quantize.exe",
+                                            "Bytes":  9216,
+                                            "SHA256Before":  "CDA92E76B95EB95CF46F9033CB2F480E95A0A01616CF42104CF2DD992061D802",
+                                            "SHA256After":  "CDA92E76B95EB95CF46F9033CB2F480E95A0A01616CF42104CF2DD992061D802",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-quantize-impl.dll",
+                                            "Bytes":  136704,
+                                            "SHA256Before":  "C14331BEF0CE56F3065BE5A9D6A9ED19F09B9EAC36A1D2FD19D6699B0B5EC8EF",
+                                            "SHA256After":  "C14331BEF0CE56F3065BE5A9D6A9ED19F09B9EAC36A1D2FD19D6699B0B5EC8EF",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-qwen2vl-cli.exe",
+                                            "Bytes":  27136,
+                                            "SHA256Before":  "34AC26D972F8322B00A03746F6E943897D4B77A88C156AA9951F2C93A695687C",
+                                            "SHA256After":  "34AC26D972F8322B00A03746F6E943897D4B77A88C156AA9951F2C93A695687C",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-results.exe",
+                                            "Bytes":  45568,
+                                            "SHA256Before":  "16B2EB9F9F07C9B40C79B2A00DD29F5676700707581C8D1D95869EA314540B25",
+                                            "SHA256After":  "16B2EB9F9F07C9B40C79B2A00DD29F5676700707581C8D1D95869EA314540B25",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-server.exe",
+                                            "Bytes":  9216,
+                                            "SHA256Before":  "C932A2AC50DBDC5768399723E2E6E6295F7ABCDF5243220729022C38AE2C415A",
+                                            "SHA256After":  "C932A2AC50DBDC5768399723E2E6E6295F7ABCDF5243220729022C38AE2C415A",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-server-impl.dll",
+                                            "Bytes":  9996288,
+                                            "SHA256Before":  "167A1A8890390FB47B5056123879C0C1116C39E62A92398C77DBAEB1D3BF806D",
+                                            "SHA256After":  "167A1A8890390FB47B5056123879C0C1116C39E62A92398C77DBAEB1D3BF806D",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-template-analysis.exe",
+                                            "Bytes":  270848,
+                                            "SHA256Before":  "818019CF74C58DEE8A9E2C9CA0DAADAEE8E11D9B224B8E04E829307981531A9B",
+                                            "SHA256After":  "818019CF74C58DEE8A9E2C9CA0DAADAEE8E11D9B224B8E04E829307981531A9B",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-tokenize.exe",
+                                            "Bytes":  57344,
+                                            "SHA256Before":  "2014FE3019BB13B48878B2316723AEEDB7BC291CCA142FD91615EE30257F7381",
+                                            "SHA256After":  "2014FE3019BB13B48878B2316723AEEDB7BC291CCA142FD91615EE30257F7381",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "llama-tts.exe",
+                                            "Bytes":  41472,
+                                            "SHA256Before":  "7B96669D16776982CA40BFFFD192950A2C40B18D84ADA93142331BE4ABF431D9",
+                                            "SHA256After":  "7B96669D16776982CA40BFFFD192950A2C40B18D84ADA93142331BE4ABF431D9",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "mtmd.dll",
+                                            "Bytes":  1606656,
+                                            "SHA256Before":  "958C1DF28E095D837231AFD0C53644761ACCEA484011E66DB0B60C780F95B0B6",
+                                            "SHA256After":  "958C1DF28E095D837231AFD0C53644761ACCEA484011E66DB0B60C780F95B0B6",
+                                            "Unchanged":  true
+                                        },
+                                        {
+                                            "Name":  "rpc-server.exe",
+                                            "Bytes":  111616,
+                                            "SHA256Before":  "363072541013EBAFC9833C08A82DF7896569EA7359CAD2DEBB406BA86D5F14B1",
+                                            "SHA256After":  "363072541013EBAFC9833C08A82DF7896569EA7359CAD2DEBB406BA86D5F14B1",
+                                            "Unchanged":  true
+                                        }
+                                    ],
+                       "productionModel":  {
+                                               "path":  "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+                                               "bytesBefore":  2740937888,
+                                               "bytesAfter":  2740937888,
+                                               "sha256Before":  "00FE7986FF5F6B463E62455821146049DB6F9313603938A70800D1FB69EF11A4",
+                                               "sha256After":  "00FE7986FF5F6B463E62455821146049DB6F9313603938A70800D1FB69EF11A4",
+                                               "unchanged":  true
+                                           },
+                       "installedApplication":  {
+                                                    "path":  "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+                                                    "fileVersion":  "3.79.36",
+                                                    "productVersion":  "3.79.36",
+                                                    "bytes":  27451415,
+                                                    "sha256Before":  "49A48593541869C181A6358ECB1A4CD845859ABF5D0E08F9C4D96BFE1541410F",
+                                                    "sha256After":  "49A48593541869C181A6358ECB1A4CD845859ABF5D0E08F9C4D96BFE1541410F",
+                                                    "unchanged":  true
+                                                },
+                       "llamaServerProcessesAfter":  0,
+                       "gunnarsNotebookProcessesAfter":  0
+                   },
+    "resources":  {
+                      "GeneratedAtUtc":  "2026-10-24T08:16:23.2976052Z",
+                      "Samples":  [
+                                      {
+                                          "Timestamp":  "2026-10-24T08:16:18.6881640+00:00",
+                                          "AvailableMB":  13166,
+                                          "CommittedBytes":  38475214848,
+                                          "CommitLimit":  70258982912,
+                                          "PagesPerSec":  56.701
+                                      },
+                                      {
+                                          "Timestamp":  "2026-10-24T08:16:19.7024920+00:00",
+                                          "AvailableMB":  13164,
+                                          "CommittedBytes":  38463410176,
+                                          "CommitLimit":  70258982912,
+                                          "PagesPerSec":  0
+                                      },
+                                      {
+                                          "Timestamp":  "2026-10-24T08:16:20.7145152+00:00",
+                                          "AvailableMB":  13165,
+                                          "CommittedBytes":  38456066048,
+                                          "CommitLimit":  70258982912,
+                                          "PagesPerSec":  0
+                                      },
+                                      {
+                                          "Timestamp":  "2026-10-24T08:16:21.7283763+00:00",
+                                          "AvailableMB":  13176,
+                                          "CommittedBytes":  38458183680,
+                                          "CommitLimit":  70258982912,
+                                          "PagesPerSec":  31.559
+                                      },
+                                      {
+                                          "Timestamp":  "2026-10-24T08:16:22.7303293+00:00",
+                                          "AvailableMB":  13176,
+                                          "CommittedBytes":  38459109376,
+                                          "CommitLimit":  70258982912,
+                                          "PagesPerSec":  0
+                                      }
+                                  ],
+                      "AvailableMB_Min":  13164,
+                      "AvailableMB_Max":  13176,
+                      "AvailableMB_Avg":  13169.4,
+                      "CommitHeadroomGB_Min":  29.6,
+                      "PagesPerSec_Max":  56.701,
+                      "TotalVisibleGB":  31.43,
+                      "FreePhysicalGB":  12.84,
+                      "ProcessCount":  364,
+                      "TotalWorkingSetGB":  14.62,
+                      "TotalPrivateGB":  27.52,
+                      "TopProcesses":  [
+                                           {
+                                               "Name":  "Trae",
+                                               "Id":  17020,
+                                               "WS_MB":  1450.5,
+                                               "Private_MB":  1590.3
+                                           },
+                                           {
+                                               "Name":  "Memory Compression",
+                                               "Id":  3404,
+                                               "WS_MB":  1261.3,
+                                               "Private_MB":  11.8
+                                           },
+                                           {
+                                               "Name":  "Trae",
+                                               "Id":  30284,
+                                               "WS_MB":  967,
+                                               "Private_MB":  1051.8
+                                           },
+                                           {
+                                               "Name":  "kilo",
+                                               "Id":  37156,
+                                               "WS_MB":  766.7,
+                                               "Private_MB":  2027.1
+                                           },
+                                           {
+                                               "Name":  "kilo",
+                                               "Id":  10388,
+                                               "WS_MB":  764.6,
+                                               "Private_MB":  1549.9
+                                           },
+                                           {
+                                               "Name":  "chrome",
+                                               "Id":  23392,
+                                               "WS_MB":  617,
+                                               "Private_MB":  693.4
+                                           },
+                                           {
+                                               "Name":  "Trae",
+                                               "Id":  34416,
+                                               "WS_MB":  571.3,
+                                               "Private_MB":  795.1
+                                           },
+                                           {
+                                               "Name":  "chrome",
+                                               "Id":  24520,
+                                               "WS_MB":  529.3,
+                                               "Private_MB":  617.8
+                                           },
+                                           {
+                                               "Name":  "MsMpEng",
+                                               "Id":  6820,
+                                               "WS_MB":  453.7,
+                                               "Private_MB":  485.2
+                                           },
+                                           {
+                                               "Name":  "Trae",
+                                               "Id":  36228,
+                                               "WS_MB":  408.6,
+                                               "Private_MB":  595.7
+                                           },
+                                           {
+                                               "Name":  "Trae",
+                                               "Id":  37556,
+                                               "WS_MB":  296.4,
+                                               "Private_MB":  453.4
+                                           },
+                                           {
+                                               "Name":  "explorer",
+                                               "Id":  5004,
+                                               "WS_MB":  288.8,
+                                               "Private_MB":  759.5
+                                           },
+                                           {
+                                               "Name":  "chrome",
+                                               "Id":  14120,
+                                               "WS_MB":  277.2,
+                                               "Private_MB":  638
+                                           },
+                                           {
+                                               "Name":  "Trae",
+                                               "Id":  5568,
+                                               "WS_MB":  244.3,
+                                               "Private_MB":  399.8
+                                           },
+                                           {
+                                               "Name":  "chrome",
+                                               "Id":  34980,
+                                               "WS_MB":  198.8,
+                                               "Private_MB":  162.4
+                                           }
+                                       ],
+                      "DiskFreeGB":  512.63,
+                      "DiskUsedGB":  439.76
+                  },
+    "blockers":  {
+                     "sixteenKPreloadGateMet":  false,
+                     "availableGB":  12.86,
+                     "requiredAvailableGB":  19.5,
+                     "memoryGateBasis":  "Upper Gemma 4 12B peak estimate 15.5 GiB + 4 GiB reserve",
+                     "gemmaWeightsDownloaded":  false,
+                     "gemmaWeightsPresent":  false,
+                     "gemmaCapabilityMeasured":  false,
+                     "gemmaSafetyMeasured":  false,
+                     "compatibilitySmokePerformed":  false,
+                     "nativeRequiredToolGrammarMeasured":  false,
+                     "productionActionBlockContractMeasured":  false,
+                     "offlineJarvisWorkersImplemented":  false,
+                     "installedApplicationVersion":  "3.79.36"
+                 },
+    "safety":  {
+                   "gemmaWeightsDownloaded":  false,
+                   "gemmaInferenceRun":  false,
+                   "modelLoaded":  false,
+                   "modelServerStarted":  false,
+                   "productionApplicationLaunched":  false,
+                   "productionRuntimeModified":  false,
+                   "productionModelModified":  false,
+                   "productionBinariesModified":  false,
+                   "settingsChanged":  false,
+                   "databaseChanged":  false,
+                   "credentialsOrDpapiTouched":  false,
+                   "encryptionSaltTouched":  false,
+                   "gpuDriverOrVulkanInstalled":  false,
+                   "gitPush":  false
+               },
+    "documentation":  {
+                          "primary":  "docs/ATLAS_B11059_RUNTIME_PREPARATION.md",
+                          "evidenceDirectory":  "scripts/benchmarks/offline-jarvis/results/runtime-b11059/"
+                      }
+}

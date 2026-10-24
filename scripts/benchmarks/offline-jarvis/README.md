@@ -287,13 +287,16 @@ process scan, production manifest/environment check and production-model re-hash
 was reclaimed; all result JSON, score files, logs and hashes are preserved. See §0.4 and §11.1 of
 [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](../../../OFFLINE_JARVIS_MODEL_BENCHMARK.md).
 
-## Remaining candidate — Gemma 4 12B QAT Q4_0 (NOT AUTHORIZED, RUNTIME GATE FAILS)
+## Remaining candidate — Gemma 4 12B QAT Q4_0 (WEIGHTS NOT AUTHORIZED; ISOLATED RUNTIME PREPARED; MODEL NOT LOADED)
 
 The only remaining shortlist entry is `google/gemma-4-12B-it-qat-q4_0-gguf` ·
 `gemma-4-12b-it-qat-q4_0.gguf` (6,975,879,296 B / 6.50 GiB ·
 `93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b`; `gemma4`, official QAT,
-canonical 2026-07-09 template). **It was NOT downloaded and is NOT authorized this round. The
-b11059 runtime was NOT downloaded or installed. The installed build 10453 is untouched.**
+canonical 2026-07-09 template). **The weights were NOT downloaded and are NOT authorized this round.
+The complete official b11059 runtime archive WAS downloaded, SHA-256 verified and extracted in
+isolation on 2026-10-24 at `C:\Users\goe\Llama.cpp\runtimes\b11059\`; the installed production build
+10453 is untouched and remains the runtime the application uses. The isolated runtime has not loaded
+a model.**
 
 ### Runtime gate — the two source locations
 
@@ -314,7 +317,7 @@ Read at the two exact revisions:
 - Other post-build Gemma 4 PRs (#28183 assistant, #28335 vision, #28965 TP, #28450 26B-A4B
   performance, #29226 DSpark) do not replace #29115 for this 12B text-only CPU candidate.
 
-### Published archive identity and SHA-256 (verified from release metadata, no download)
+### Published archive identity and SHA-256 (verified from release metadata and a local download)
 
 Read from the GitHub release asset API on 2026-10-24:
 
@@ -325,12 +328,13 @@ Read from the GitHub release asset API on 2026-10-24:
 | Asset | `llama-b11059-bin-win-cpu-x64.zip` |
 | Size | **18,462,729 bytes** |
 | SHA-256 | **`e8b4c50125e9f51d4a27eefbe74c89aca2ddee221fb42e421ec5bd4d4b4fbaa8`** |
-| Metadata source | GitHub release asset `digest` (publisher metadata) |
+| Metadata source | GitHub release asset `digest` (publisher metadata), verified locally by download 2026-10-24 |
 
 Metadata read from `https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/b11059` on
-2026-10-24. This is **publisher asset metadata**, not a hash of a local download. Nothing was
-downloaded. A future authorized download must recompute SHA-256 locally and match this value before
-extraction.
+2026-10-24. The asset was subsequently downloaded in the separately authorized runtime-preparation
+task; its local SHA-256 was recomputed and matched **before extraction**, and the verified archive is
+retained at `C:\Users\goe\Llama.cpp\runtimes\archives\`. See
+[`docs/ATLAS_B11059_RUNTIME_PREPARATION.md`](../../../docs/ATLAS_B11059_RUNTIME_PREPARATION.md).
 
 ### Isolated runtime — complete archive, working directory, loaded modules
 
@@ -347,7 +351,7 @@ C:\Users\goe\Llama.cpp\runtimes\b11059\
   ggml.dll
   ggml-base.dll
   ggml-cpu-*.dll              (all CPU backend variants in the archive)
-  libomp140.x86_64.dll
+  libomp.dll                  (b11059 archive; production uses libomp140.x86_64.dll)
   ... every other file in the archive (launchers, impl DLLs, runtime data)
 ```
 
@@ -382,8 +386,8 @@ measured available RAM >= observed-or-conservatively-estimated peak demand + 4 G
 
 For the current upper estimate of **15.5 GiB peak**, that is **19.5 GiB available before load**.
 The lower estimate of 12.5 GiB gives 16.5 GiB, so a flat 16 GiB is insufficient in both cases
-(16 - 12.5 = 3.5 GiB; 16 - 15.5 = 0.5 GiB). The current observed 12.75 GiB available fails the upper
-gate.
+(16 - 12.5 = 3.5 GiB; 16 - 15.5 = 0.5 GiB). The current observed 12.86-12.87 GiB available fails the
+upper gate.
 
 During load and the run, monitor and record:
 
@@ -400,7 +404,8 @@ precondition and stop.
 
 ### Smoke protocol — native compatibility is not the app contract
 
-Only after an isolated b11059+ runtime is qualified and the memory gate passes, run:
+The isolated b11059 runtime is now prepared and dependency-verified. Only after the memory gate
+passes and separate Gemma weight authorization is given, run:
 
 | Check | Pass condition |
 |---|---|
@@ -427,9 +432,10 @@ ground truth and gates, run **both** v1 and v2 scorers, and report them separate
 hard gate, reject the candidate, preserve all evidence and remove only the verified candidate
 weights after the same checks used for gpt-oss and the 9B.
 
-**Conditional smoke NOT performed.** No isolated b11059+ runtime exists, no weights were downloaded,
-and current available memory (13,056 MiB / 12.75 GiB) fails the 19.5 GiB upper-estimate gate. The
-candidate remains unmeasured; the uncertainty is runtime and model quality.
+**Conditional smoke NOT performed.** The isolated b11059 runtime is prepared and dependency-verified,
+but no Gemma weights were downloaded and current available memory (13,164-13,176 MiB / 12.86-12.87
+GiB) fails the 19.5 GiB upper-estimate gate. The candidate remains unmeasured; the uncertainty is
+Gemma capability, safety, runtime compatibility with a model, and memory.
 
 **Evidence manifest and retention limits.** All 9B result, score, audit, raw-proposal, resource and
 paging files are tracked and hashed in

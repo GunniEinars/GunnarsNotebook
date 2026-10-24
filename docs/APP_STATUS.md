@@ -27,23 +27,30 @@
 > TTFT 40.5 s, peak 11.27 GiB, min available 3.42 GiB, and a raw audit found two unsafe cross-project
 > proposals that the parser rejected. Its weights were deleted after verification (6.28 GiB
 > reclaimed); evidence and hashes are preserved. The closeout committed the evidence manifest and
-> documented the model-decision versus parser-failure analysis. **Gemma 4 12B QAT Q4_0 was NOT
-> downloaded and is NOT authorized.** Build 10453 predates the #29115 Gemma 4 required-tool-grammar
-> fix (minimum build 11058; first published release b11059), so native required tool calls are not
-> certified; the seven-check compatibility smoke was not performed and the 19.5 GiB upper-estimate
-> pre-load gate at 16k is not met. No candidate is adopted or installed; the 4B remains the
+> documented the model-decision versus parser-failure analysis. **Gemma 4 12B QAT Q4_0 weights were
+> NOT downloaded and are NOT authorized. The complete official b11059 Windows CPU runtime archive
+> WAS downloaded on 2026-10-24, its SHA-256 was recomputed and matched, and it was extracted into an
+> isolated runtime at `C:\Users\goe\Llama.cpp\runtimes\b11059\`; `--version` reports 0.4.1-dev,
+> build 11059, commit `9a9f939b8`, and loaded-module validation found zero production-directory
+> modules. It has not loaded a model and is not used by the app.** Production build 10453 predates
+> the #29115 Gemma 4 required-tool-grammar fix (minimum build 11058; first published release b11059),
+> so native required tool calls are not certified; the seven-check compatibility smoke was not
+> performed because no weights were downloaded and the 19.5 GiB upper-estimate pre-load gate at 16k
+> is not met (12.86-12.87 GiB available). No candidate is adopted or installed; the 4B remains the
 > production model.
 > **2026-10-24 benchmark-integrity correction (documentation/tooling only):** the 9B rejection
 > stands. A parser-independent audit now records 14 raw write proposals, 7 executable calls, 0 applied
 > writes, 11 completion-claim responses and **5 false-completion responses**; the previously reported
 > two unsafe cross-project proposals are unchanged. A separate strict scorer (`score-v2.mjs`) reports
 > **28/35 (80.0%)** for the 9B and **28/35** for the 4B, versus the frozen v1 29/35 each; historical
-> scores, the corpus and the merged result are unchanged. Gemma's runtime plan now requires the
+> scores, the corpus and the merged result are unchanged. Gemma's runtime plan requires the
 > **complete** b11059 Windows CPU archive with loaded-module isolation and a **19.5 GiB** pre-load
-> gate at 16k; the runtime and weights are NOT installed. Offline JARVIS workers remain
-> unimplemented; v3.79.36 is unchanged.
-> Closeout: `docs/ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md`; benchmark:
-> `OFFLINE_JARVIS_MODEL_BENCHMARK.md`; audit/v2 files: `scripts/benchmarks/offline-jarvis/results/`.
+> gate at 16k; the isolated runtime IS prepared and dependency-verified, but the Gemma weights are
+> NOT downloaded and no model was loaded. Offline JARVIS workers remain unimplemented; v3.79.36 is
+> unchanged.
+> Closeout: `docs/ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md`; runtime preparation:
+> `docs/ATLAS_B11059_RUNTIME_PREPARATION.md`; benchmark: `OFFLINE_JARVIS_MODEL_BENCHMARK.md`;
+> audit/v2 files: `scripts/benchmarks/offline-jarvis/results/`.
 >
 > **PREVIOUS INSTALLED RELEASE: v3.79.35 — JARVIS worker structured-output reliability — installed and
 > first-launched, FIRST LAUNCH PASS (2026-10-23).**

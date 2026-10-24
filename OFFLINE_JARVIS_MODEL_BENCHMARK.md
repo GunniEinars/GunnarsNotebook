@@ -24,24 +24,33 @@ historical v1 scores, the 35-case corpus and the merged result are **unchanged**
 performance and resource gates to the machine-readable report and marks unmeasured gates as
 `not_measured` rather than passing them.
 
-**Gemma 4 12B QAT Q4_0 was NOT downloaded and is NOT authorized. The b11059 runtime was NOT
-downloaded or installed; only its published release-asset identity and SHA-256 metadata were read.
-The installed llama.cpp build 10453 is untouched.** Build 10453 contains the Gemma 4 architecture,
-chat template and reasoning controls but predates the 2026-09-19 required-tool-grammar fix (#29115);
-the old parser is in `common/chat.cpp` at that tag, and the fixing parser is
-`common/parsers/gemma4.cpp` at `f072b10`. Native required tool calls are not certified. The minimum
-source commit is `f072b10` (build 11058); the first published release is b11059, asset
-`llama-b11059-bin-win-cpu-x64.zip` (18,462,729 bytes, SHA-256 `e8b4c501…4fbaa8`). No compatibility
-smoke was performed, because the runtime hard gate already fails and the 16k memory gate requires
-**19.5 GiB available** for the upper estimate, not 16 GiB. No candidate is currently downloaded. No
-application source, Settings, database, credential or llama.cpp installation was changed. Offline
-JARVIS workers remain unimplemented. Installed Gunnars Notebook v3.79.36 is unchanged. Automatic
-Playbook quarantine remains `true` and proactive monitoring remains OFF.**
+**Gemma 4 12B QAT Q4_0 was NOT downloaded and is NOT authorized. The official b11059 Windows CPU
+runtime archive was downloaded on 2026-10-24, its SHA-256 was recomputed and matched
+(`e8b4c501…4fbaa8`), and it was extracted complete into an isolated directory
+`C:\Users\goe\Llama.cpp\runtimes\b11059\`. Its isolated `--version` reports **0.4.1-dev, build
+11059, commit `9a9f939b8`**; loaded-module validation found all runtime dependencies under that
+directory and **zero** modules from the production top-level directory outside `runtimes\b11059`.
+The production llama.cpp build 10453 is untouched and remains the runtime the application uses.
+Build 10453 contains the
+Gemma 4 architecture, chat template and reasoning controls but predates the 2026-09-19
+required-tool-grammar fix (#29115); the old parser is in `common/chat.cpp` at that tag, and the
+fixing parser is `common/parsers/gemma4.cpp` at `f072b10`. Native required tool calls are not
+certified on 10453. The isolated runtime was qualified for identity and dependency closure only:
+no model was loaded, no inference was run, and no Gemma weights were downloaded. No compatibility
+smoke was performed, because no weights exist and the 16k memory gate requires **19.5 GiB
+available** for the upper estimate, not 16 GiB; measured available is **12.86-12.87 GiB**. No
+application source, Settings, database, credential, production llama.cpp file or GGUF was changed.
+Offline JARVIS workers remain unimplemented. Installed Gunnars Notebook v3.79.36 is unchanged.
+Automatic Playbook quarantine remains `true` and proactive monitoring remains OFF. Full runtime
+preparation evidence:
+[`docs/ATLAS_B11059_RUNTIME_PREPARATION.md`](docs/ATLAS_B11059_RUNTIME_PREPARATION.md).**
 
 Date: 2026-10-24 (baseline 2026-10-23; gpt-oss cleanup, shortlist, 9B benchmark and closeout/Gemma
 compatibility gate 2026-10-24). Installed application: **v3.79.36** (first-launch accepted,
-unchanged). Runtime: `llama-server` **0.1.0-dev, build 10453, commit `3cb7ffb1a`** (2026-08-16,
-Clang 20.1.8, Windows x86_64), CPU-only.
+unchanged). Production runtime: `llama-server` **0.1.0-dev, build 10453, commit `3cb7ffb1a`**
+(2026-08-16, Clang 20.1.8, Windows x86_64), CPU-only. Isolated benchmark runtime:
+`llama-server` **0.4.1-dev, build 11059, commit `9a9f939b8`** at
+`C:\Users\goe\Llama.cpp\runtimes\b11059\` (not used by the application; no model loaded).
 
 The harness, corpus, scorer and candidate matrix live in
 [`scripts/benchmarks/offline-jarvis/`](scripts/benchmarks/offline-jarvis/); raw evidence is in
@@ -70,7 +79,7 @@ middleweights that leave real headroom.**
 | gpt-oss-20b MXFP4 | **Rejected 2026-10-24:** loaded on build 10453 at ctx 4096, but peak WS **19.97 GiB**, available **<2 GiB**, Pages/sec 97–865; `--reasoning off` ignored (64 reasoning tokens, empty content). **35-case suite NOT run. Weights deleted after verification; evidence preserved.** |
 | Gemma 4 26B-A4B IQ4_XS | Architecture present, but **12.66 GiB** weights, a **third-party** UD quant, and the installed build predates several Gemma-4-specific fixes. **Superseded this round; not certified.** |
 | **Measured — Qwen3.5-9B UD-Q5_K_XL** | **6.28 GiB**, `qwen35`, 262k native context, 201-language claim, Qwen tool template. **Measured 2026-10-24: 29/35 (82.9%) v1 / 28/35 (80.0%) strict v2**, tool selection **8/10 v1 / 7/10 v2**, multi-step **0/2**, JSON **6/8**; **0 executed false calls but 2 unsafe cross-project proposals** (parser-rejected) and **5 false-completion responses**; warm TTFT **40.5 s**; peak **11.27 GiB**, min available **3.42 GiB**. **REJECTED; weights removed after verification.** |
-| **Shortlist B — Gemma 4 12B QAT Q4_0** | **6.50 GiB**, official Google QAT artifact, `gemma4` arch, hybrid sliding-window attention, 256k context, embedded 2026-07-09 tool template. **Not downloaded; NOT authorized this round; b11059 runtime NOT installed.** Estimate 12.5–15.5 GiB peak, so the 16k pre-load gate is **19.5 GiB** for the upper estimate. **Runtime gate: build 10453 predates #29115** (merged 2026-09-19, `f072b10`, build 11058); first published release **b11059**, asset `llama-b11059-bin-win-cpu-x64.zip` (18,462,729 bytes, SHA-256 `e8b4c501…4fbaa8`). Native required tool calls are not certified, so the compatibility smoke was **not performed**. |
+| **Shortlist B — Gemma 4 12B QAT Q4_0** | **6.50 GiB**, official Google QAT artifact, `gemma4` arch, hybrid sliding-window attention, 256k context, embedded 2026-07-09 tool template. **Weights not downloaded; NOT authorized this round. The isolated b11059 runtime is prepared and verified at `C:\Users\goe\Llama.cpp\runtimes\b11059\` (build 11059, commit `9a9f939b8`), but it has not loaded a model and the production app still uses build 10453.** Estimate 12.5–15.5 GiB peak, so the 16k pre-load gate is **19.5 GiB** for the upper estimate. **Runtime gate: production 10453 predates #29115** (merged 2026-09-19, `f072b10`, build 11058); the isolated b11059 runtime removes that source-level objection, but native required tool calls remain unmeasured. The compatibility smoke was **not performed**: no weights were downloaded and available memory (12.86–12.87 GiB) fails the gate. |
 | Intel Vulkan | The machine has Vulkan 1.4 on the iGPU, but **the installed llama.cpp has no Vulkan backend** (`--list-devices` = none). A Vulkan build is a separate experiment and cannot add RAM capacity (17.9 GiB shared heap). |
 | Offline JARVIS today | **Chat fallback exists** under explicit Local; **worker execution does not**. JARVIS refuses local at `engine.start()` and workers/synthesis call `CloudService.chat`. Minimum changes are identified in §7; **none implemented**. |
 
@@ -79,12 +88,13 @@ and **do not adopt the Qwen3.5-9B**. It is not a capability step over the 4B on 
 each), it regresses structured JSON and multi-step, it is ~2.5× slower to first token, it does not
 meet the minimum-available-memory gate, and its ambiguous-reference behaviour is unsafe even though
 the parser prevented execution. **Do not promote it to Offline JARVIS or to daily chat.** Gemma 4
-12B was not downloaded and needs a separate authorization. Before any download, its runtime gate
-must be resolved: build 10453 predates the **#29115** Gemma 4 required-tool-grammar fix (merged
-2026-09-19, `f072b10`, build **11058**; first published release **b11059**). If it is authorized,
-use a **separate** b11059+ runtime, the same corpus/scorer/gates, and the raw-proposal and
-multi-object-fence checks; no compatibility smoke was performed here because the runtime and memory
-gates fail. No candidate is adopted, installed or promoted by this research.
+12B weights were not downloaded and need a separate authorization. The source-level runtime gate is
+now addressed by the isolated b11059 runtime (build 11059, commit `9a9f939b8`), although production
+10453 still predates the **#29115** Gemma 4 required-tool-grammar fix (merged 2026-09-19, `f072b10`,
+build **11058**; first published release **b11059**). If Gemma weights are authorized, use the
+isolated b11059 runtime, the same corpus/scorer/gates, and the raw-proposal and multi-object-fence
+checks; no compatibility smoke was performed here because no weights were downloaded and the
+19.5 GiB memory gate fails. No candidate is adopted, installed or promoted by this research.
 
 ### 0.1 gpt-oss-20b MXFP4 — controlled attempt and blocker (2026-10-24)
 
@@ -404,10 +414,10 @@ deletion record, and adds the model-decision versus parser-failure analysis. Key
 | Gating defect | Build 10453 predates **#29115**, which fixes the Gemma 4 `tool_choice: required` tool grammar (two `until()` rules can leave the tool call unconstrained) |
 | Minimum runtime | Source commit **`f072b103714dfa1eee531f80b24512faf38e3dd2`** (build **11058**); first published release **b11059** (2026-09-20T05:39:58Z). `b11057` was published 51 s before the merge and does **not** contain the fix |
 | Other post-build Gemma 4 PRs | #28183 assistant, #28335 vision, #28965 TP, #28450 26B-A4B performance, #29226 DSpark — none replaces #29115 for 12B text-only CPU |
-| Conditional smoke | **NOT PERFORMED.** Runtime hard gate fails on 10453; no isolated b11059+ runtime was authorized or installed; current available memory is 13,056 MiB (12.75 GiB) against the **19.5 GiB** upper-estimate pre-load gate at 16k |
-| Candidate state | **Not downloaded; retained as unmeasured. Runtime and weights are NOT installed.** No weights exist to delete; the uncertainty is runtime compatibility and model quality |
-| Published archive | **b11059**, asset `llama-b11059-bin-win-cpu-x64.zip`, **18,462,729 bytes**, SHA-256 **`e8b4c50125e9f51d4a27eefbe74c89aca2ddee221fb42e421ec5bd4d4b4fbaa8`** (GitHub release asset metadata read 2026-10-24; no download made) |
-| Proposed next step | Separately authorize the **complete** official Windows CPU archive in `C:\Users\goe\Llama.cpp\runtimes\b11059\` (never replace production), verify its published SHA-256, satisfy the measured-memory gate, run the seven-check smoke including a native `tool_choice: required` call and the production action-block contract, then decide on the 35-case suite |
+| Conditional smoke | **NOT PERFORMED.** Production build 10453 does not certify the Gemma 4 required tool call. The isolated **b11059** runtime is now prepared and dependency-verified, but no Gemma weights were downloaded and measured available memory is **13,164-13,176 MiB (12.86-12.87 GiB)** against the **19.5 GiB** upper-estimate pre-load gate at 16k |
+| Candidate state | **Weights not downloaded; retained as unmeasured. The isolated b11059 runtime IS installed and verified; no model was loaded.** No weights exist to delete; the uncertainty is Gemma capability, safety, runtime compatibility with a model, and the memory gate |
+| Published archive | **b11059**, asset `llama-b11059-bin-win-cpu-x64.zip`, **18,462,729 bytes**, SHA-256 **`e8b4c50125e9f51d4a27eefbe74c89aca2ddee221fb42e421ec5bd4d4b4fbaa8`** - downloaded 2026-10-24, local SHA-256 recomputed and matched before extraction, extracted complete to `C:\Users\goe\Llama.cpp\runtimes\b11059\`; verified archive retained at `C:\Users\goe\Llama.cpp\runtimes\archives\` |
+| Proposed next step | Archive preparation is complete. The remaining gates are: satisfy the **19.5 GiB** measured-memory precondition; separately authorize the Gemma 4 12B weights; run the seven-check smoke including a native `tool_choice: required` call and the production action-block contract; then decide on the 35-case suite. Do not load Gemma while the memory gate fails |
 
 **No production runtime replacement, application source change, Settings change, database write,
 credential/DPAPI operation, driver installation, process termination or Git push was made.** Public
@@ -837,11 +847,13 @@ it is **b11059** (commit `9a9f939b`, build 11059, published 2026-09-20T05:39:58Z
 newer. Other post-build Gemma 4 PRs (#28183 assistant, #28335 vision, #28965 TP, #28450 26B-A4B
 performance, #29226 DSpark) do not replace #29115 for this 12B text-only CPU candidate.
 
-**Verdict: ARCHITECTURE/TEMPLATE PRESENT, runtime not certified.** The compatibility smoke was
-**not performed** because the runtime hard gate fails on 10453, no isolated b11059+ runtime was
-authorized or installed, and current memory (13,056 MiB / 12.75 GiB available) is below the **19.5
-GiB** upper-estimate pre-load gate at 16k (peak + 4 GiB). The old 16 GiB headline is insufficient.
-The candidate remains unmeasured and is not rejected on model quality. Full compatibility evidence:
+**Verdict: ARCHITECTURE/TEMPLATE PRESENT, runtime prepared but not model-certified.** The complete
+isolated **b11059** runtime is now downloaded, SHA-256 verified and dependency-verified at
+`C:\Users\goe\Llama.cpp\runtimes\b11059\` (`0.4.1-dev`, build 11059, commit `9a9f939b8`). The
+compatibility smoke was still **not performed**: no Gemma weights were downloaded, and current
+memory (13,164-13,176 MiB / 12.86-12.87 GiB available) is below the **19.5 GiB** upper-estimate
+pre-load gate at 16k (peak + 4 GiB). The old 16 GiB headline is insufficient. The candidate remains
+unmeasured and is not rejected on model quality. Full compatibility evidence:
 [`docs/ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md`](docs/ATLAS_OFFLINE_QWEN9B_CLOSEOUT_GEMMA4_GATE.md).
 
 ### 4.6 What was excluded, and why (2026-10-24 research)
@@ -1099,18 +1111,18 @@ background-only and is one of the rejection factors, not a tuning gap.
    checked for process/manifest/environment references, and the production Qwen model re-hashed
    unchanged before deletion; **6,743,680,224 bytes (6.28 GiB)** were reclaimed. Only the candidate
    file and its now-empty directories were removed; all evidence is preserved.
-5. **Gemma 4 12B QAT Q4_0 was NOT downloaded and is NOT authorized; the b11059 runtime was NOT
-   downloaded or installed.** Build 10453 predates **#29115** (merged 2026-09-19, `f072b10`, build
-   **11058**); at 10453 the old parser is `common/chat.cpp`, and at the fixing commit it is
-   `common/parsers/gemma4.cpp`. Native required tool calls are uncertified. The first published
-   release containing the fix is **b11059**; its Windows CPU asset is
-   `llama-b11059-bin-win-cpu-x64.zip` (18,462,729 bytes, SHA-256 `e8b4c501…4fbaa8`). If authorized
-   later, extract the **complete** archive into a separate runtime, invoke the executable by its
-   absolute path with a sanitized PATH, validate every loaded module, satisfy the **19.5 GiB**
-   upper-estimate pre-load gate, run the seven-check smoke including native `tool_choice: required`
-   and the production action-block contract, then use the same corpus and both scorers. The
-   compatibility smoke was **not performed** here because the runtime hard gate fails and current
-   memory headroom is insufficient.
+5. **Gemma 4 12B QAT Q4_0 was NOT downloaded and is NOT authorized. The complete official b11059
+   runtime archive WAS downloaded, SHA-256 verified and extracted in isolation on 2026-10-24.** Its
+   Windows CPU asset is `llama-b11059-bin-win-cpu-x64.zip` (18,462,729 bytes, SHA-256
+   `e8b4c501…4fbaa8`), now at `C:\Users\goe\Llama.cpp\runtimes\b11059\`; the verified archive is
+   retained at `C:\Users\goe\Llama.cpp\runtimes\archives\`. The isolated `--version` reports
+   **0.4.1-dev, build 11059, commit `9a9f939b8`**; all runtime modules loaded from the isolated
+   directory and none from production. Production build 10453 is untouched and still lacks
+   **#29115** (merged 2026-09-19, `f072b10`, build **11058**); at 10453 the old parser is
+   `common/chat.cpp`, and at the fixing commit it is `common/parsers/gemma4.cpp`. Native required
+   tool calls are uncertified on 10453. The compatibility smoke was **not performed**: no Gemma
+   weights were downloaded, and the **19.5 GiB** upper-estimate pre-load gate is not met
+   (12.86-12.87 GiB measured). The runtime is prepared; it has not loaded a model.
 6. **Do not implement offline routing on the strength of this result.** The 4B remains the measured
    baseline and the production model. Offline JARVIS still needs the local transport adapter +
    sequential policy + local timeouts, and no candidate has passed §6.
@@ -1150,14 +1162,16 @@ background-only and is one of the rejection factors, not a tuning gap.
 - **The 9B was not run through the production offline transport**, because no offline JARVIS
   transport exists. Its worker protocol was measured through the benchmark's direct llama-server
   prompts, not through `jarvis/worker.ts`/`synthesis.ts`.
-- **Gemma 4 12B was NOT downloaded, loaded or benchmarked; the b11059 runtime was NOT downloaded or
-  installed.** Every 12B figure in §0.3, §4.5 and §5 is a pre-run estimate, not a result. Gemma 4 12B
-  text-only load without mmproj/audio assets, its peak memory, paging, latency, Icelandic quality and
-  native required tool call remain unmeasured. Native required tool calling on build 10453 is **not
+- **Gemma 4 12B weights were NOT downloaded, loaded or benchmarked; the isolated b11059 runtime IS
+  now downloaded, SHA-256 verified, extracted and dependency-verified.** Every 12B figure in §0.3,
+  §4.5 and §5 is a pre-run estimate, not a result. Gemma 4 12B text-only load without
+  mmproj/audio assets, its peak memory, paging, latency, Icelandic quality and native required tool
+  call remain unmeasured. Native required tool calling on production build 10453 is **not
   certified**: the old parser is `common/chat.cpp` at that tag and the fixing parser is
   `common/parsers/gemma4.cpp` at `f072b10` (build 11058; first published release b11059). The
-  seven-check compatibility smoke was **not performed** because the runtime hard gate fails and the
-  19.5 GiB memory precondition is not met; no isolated newer runtime exists.
+  seven-check compatibility smoke was **not performed** because no weights were downloaded and the
+  19.5 GiB memory precondition is not met (12.86-12.87 GiB available). The isolated runtime was not
+  used to load a model.
 - **The v2 strict scorer is an additional measurement, not a replacement.** Its factual no-call rule
   and batch-tool requirement are deterministic and documented; the historical v1 case outcomes are
   preserved. The v2 performance/resource gate set includes `not_measured` entries for commit
@@ -1213,8 +1227,11 @@ background-only and is one of the rejection factors, not a tuning gap.
 | Harness usage | `scripts/benchmarks/offline-jarvis/README.md` |
 
 Model hash: `00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4` (matches
-`scripts/models.manifest.json`). Runtime: build 10453, commit `3cb7ffb1a`. Gemma 4 12B requires an
-isolated **b11059+** runtime; no such runtime was installed and no compatibility smoke was run.
+`scripts/models.manifest.json`). Production runtime: build 10453, commit `3cb7ffb1a`. The isolated
+**b11059** benchmark runtime is prepared at `C:\Users\goe\Llama.cpp\runtimes\b11059\` and verified
+for identity/dependency closure (build 11059, commit `9a9f939b8`); it has not loaded a model. Gemma 4
+12B weights were not downloaded and no compatibility smoke was run. Evidence:
+[`docs/ATLAS_B11059_RUNTIME_PREPARATION.md`](docs/ATLAS_B11059_RUNTIME_PREPARATION.md).
 
 ---
 
@@ -1258,6 +1275,7 @@ deletion anywhere else.
 
 **OFFLINE JARVIS — QWEN3.5-9B CLOSED OUT AND REJECTED — HISTORICAL V1 SCORES PRESERVED — STRICT V2
 AUDIT ADDED — 5 FALSE COMPLETIONS AND 2 UNSAFE RAW PROPOSALS — PRODUCTION 4B UNCHANGED — GEMMA 4 12B
-NOT DOWNLOADED — b11059 RUNTIME NOT INSTALLED — BUILD 10453 LACKS THE GEMMA 4 REQUIRED TOOL-GRAMMAR
-FIX — COMPLETE ARCHIVE + LOADED-MODULE VALIDATION REQUIRED — 19.5 GiB PRE-LOAD GATE — SMOKE NOT
-PERFORMED — NO PRODUCTION RUNTIME CHANGE — OFFLINE JARVIS WORKERS UNIMPLEMENTED — v3.79.36 UNCHANGED**
+WEIGHTS NOT DOWNLOADED — b11059 RUNTIME PREPARED AND VERIFIED IN ISOLATION, NO MODEL LOADED —
+PRODUCTION BUILD 10453 STILL LACKS THE GEMMA 4 REQUIRED TOOL-GRAMMAR FIX — COMPLETE ARCHIVE +
+LOADED-MODULE VALIDATION PASSED — 19.5 GiB PRE-LOAD GATE NOT MET — SMOKE NOT PERFORMED — NO
+PRODUCTION RUNTIME CHANGE — OFFLINE JARVIS WORKERS UNIMPLEMENTED — v3.79.36 UNCHANGED**

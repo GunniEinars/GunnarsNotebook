@@ -1,0 +1,118 @@
+{
+    "exe":  "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\llama-server.exe",
+    "args":  "--version",
+    "workingDirectory":  "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059",
+    "pathUsed":  "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059;C:\\Windows\\System32;C:\\Windows;C:\\Windows\\System32\\Wbem",
+    "productionDirectoryInPath":  false,
+    "llamaServerOnPathSource":  "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\llama-server.exe",
+    "exitCode":  0,
+    "processId":  38492,
+    "loaderEvents":  117,
+    "uniqueModules":  46,
+    "uniqueLocalModules":  23,
+    "uniqueSystemModules":  23,
+    "uniqueProductionModules":  0,
+    "uniqueUnexpectedModules":  0,
+    "localModules":  [
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-base.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-alderlake.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-cannonlake.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-cascadelake.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-cooperlake.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-haswell.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-icelake.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-ivybridge.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-piledriver.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-sandybridge.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-sapphirerapids.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-skylakex.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-sse42.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-x64.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-zen4.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-rpc.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\libomp.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\llama.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\llama-common.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\llama-server.exe",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\llama-server-impl.dll",
+                         "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\mtmd.dll"
+                     ],
+    "systemModules":  [
+                          "C:\\Windows\\System32\\advapi32.dll",
+                          "C:\\Windows\\System32\\crypt32.dll",
+                          "C:\\Windows\\System32\\gdi32.dll",
+                          "C:\\Windows\\System32\\gdi32full.dll",
+                          "C:\\Windows\\System32\\imm32.dll",
+                          "C:\\Windows\\System32\\kernel.appcore.dll",
+                          "C:\\Windows\\System32\\kernel32.dll",
+                          "C:\\Windows\\System32\\KernelBase.dll",
+                          "C:\\Windows\\System32\\msvcp_win.dll",
+                          "C:\\Windows\\System32\\msvcp140.dll",
+                          "C:\\Windows\\System32\\msvcrt.dll",
+                          "C:\\Windows\\System32\\ntdll.dll",
+                          "C:\\Windows\\System32\\psapi.dll",
+                          "C:\\Windows\\System32\\rpcrt4.dll",
+                          "C:\\Windows\\System32\\sechost.dll",
+                          "C:\\Windows\\System32\\SHCore.dll",
+                          "C:\\Windows\\System32\\shell32.dll",
+                          "C:\\Windows\\System32\\ucrtbase.dll",
+                          "C:\\Windows\\System32\\user32.dll",
+                          "C:\\Windows\\System32\\vcruntime140.dll",
+                          "C:\\Windows\\System32\\vcruntime140_1.dll",
+                          "C:\\Windows\\System32\\win32u.dll",
+                          "C:\\Windows\\System32\\ws2_32.dll"
+                      ],
+    "productionModules":  [
+
+                          ],
+    "unexpectedModules":  [
+
+                          ],
+    "requiredRuntimeModulesObserved":  [
+                                           {
+                                               "Name":  "llama-server-impl.dll",
+                                               "Observed":  true
+                                           },
+                                           {
+                                               "Name":  "llama-common.dll",
+                                               "Observed":  true
+                                           },
+                                           {
+                                               "Name":  "llama.dll",
+                                               "Observed":  true
+                                           },
+                                           {
+                                               "Name":  "mtmd.dll",
+                                               "Observed":  true
+                                           },
+                                           {
+                                               "Name":  "ggml.dll",
+                                               "Observed":  true
+                                           },
+                                           {
+                                               "Name":  "ggml-base.dll",
+                                               "Observed":  true
+                                           },
+                                           {
+                                               "Name":  "libomp.dll",
+                                               "Observed":  true
+                                           }
+                                       ],
+    "cpuBackendModulesObserved":  [
+                                      "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-alderlake.dll",
+                                      "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-cannonlake.dll",
+                                      "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-cascadelake.dll",
+                                      "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-cooperlake.dll",
+                                      "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-haswell.dll",
+                                      "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-icelake.dll",
+                                      "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-ivybridge.dll",
+                                      "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-piledriver.dll",
+                                      "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-sandybridge.dll",
+                                      "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-sapphirerapids.dll",
+                                      "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-skylakex.dll",
+                                      "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-sse42.dll",
+                                      "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-x64.dll",
+                                      "C:\\Users\\goe\\Llama.cpp\\runtimes\\b11059\\ggml-cpu-zen4.dll"
+                                  ]
+}

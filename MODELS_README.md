@@ -43,6 +43,11 @@ You do not start it by hand.
 2. Put the GGUF in `%USERPROFILE%\Llama.cpp\models\Qwen3.5-4B-Q4_K_M.gguf`
    (or set `GNN_GGUF_MODEL_PATH`). Download it from the publisher,
    [`unsloth/Qwen3.5-4B-GGUF`](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF).
+   **Runtime version note (2026-10-24):** the installed production runtime is build **10453** at
+   `%USERPROFILE%\Llama.cpp`. A separate benchmark-only runtime, build **11059**, is prepared at
+   `%USERPROFILE%\Llama.cpp\runtimes\b11059`; the app does not use it, it has not loaded a model, and
+   Gemma weights were not downloaded. Do not point `GNN_LLAMA_SERVER_EXE` at it without separate
+   authorization.
 3. **Verify the GGUF before first use.** Model weights are code as far as this app is
    concerned — llama-server loads them straight into the process:
 
@@ -167,7 +172,7 @@ writes** on read-only/ambiguous turns.
 | **gpt-oss-20b MXFP4** (official `ggml-org/gpt-oss-20b-GGUF`, Apache-2.0, SHA-256 `27cd6c43…`) | 11.28 GiB | **Tested 2026-10-24 and REJECTED:** downloaded, SHA-256 verified, loaded on build 10453 at ctx 4096 and answered one request. **Blocked:** peak WS **19.97 GiB**, available **<2 GiB**, Pages/sec 97–865; `--reasoning off` ignored (64 reasoning tokens, empty content). **35-case suite not run. Weights deleted after verification; identity, hash and failure evidence preserved.** Do not retry on this machine. |
 | **Gemma 4 26B-A4B UD-IQ4_XS** (Unsloth third-party, Apache-2.0, SHA-256 `babd1e38…`) | 12.66 GiB | Architecture/template/IQ4_XS present, but build 10453 predates the Sep-2026 Gemma-4 tool-grammar and 26B-A4B performance fixes. **Not certified; superseded this round.** |
 | **Qwen3.5-9B UD-Q5_K_XL** (`unsloth/Qwen3.5-9B-GGUF`, Apache-2.0, SHA-256 `96cf42dd…`) | 6.28 GiB | **Tested 2026-10-24 and REJECTED:** downloaded, SHA-256 verified, loaded at ctx 4,096 and 16,384, full 35-case + probe run. **29/35 (82.9%)**, tool selection **8/10**, multi-step **0/2**, JSON **6/8**; warm TTFT **40.5 s**; peak **11.27 GiB**, min available **3.42 GiB**. Parser counted 0 false calls, but the raw audit found **two unsafe cross-project proposals** that the parser rejected. Weights deleted after verification; evidence preserved. Do not adopt. |
-| **Gemma 4 12B QAT Q4_0** (`google/gemma-4-12B-it-qat-q4_0-gguf`, Apache-2.0, SHA-256 `93567e57…`) | 6.50 GiB | **NOT downloaded and NOT authorized.** Official Google QAT, `gemma4` arch, embedded 2026-07-09 canonical tool template, hybrid sliding-window attention. Estimate **12.5–15.5 GiB peak**, ~1.6–2.0 tok/s. **Runtime gate fails:** build 10453 predates #29115 (merged 2026-09-19, `f072b10`, build **11058**); first published release **b11059**. No compatibility smoke was run. If authorized, use a **separate** b11059+ runtime, then the same corpus/scorer/gates plus the raw-proposal audit. |
+| **Gemma 4 12B QAT Q4_0** (`google/gemma-4-12B-it-qat-q4_0-gguf`, Apache-2.0, SHA-256 `93567e57…`) | 6.50 GiB | **Weights NOT downloaded and NOT authorized. The isolated b11059 runtime IS prepared and dependency-verified at `%USERPROFILE%\Llama.cpp\runtimes\b11059` (build 11059, commit `9a9f939b8`); no model loaded; the production app still uses 10453.** Official Google QAT, `gemma4` arch, embedded 2026-07-09 canonical tool template, hybrid sliding-window attention. Estimate **12.5–15.5 GiB peak**, ~1.6–2.0 tok/s. **Runtime gate on production 10453 fails:** build 10453 predates #29115 (merged 2026-09-19, `f072b10`, build **11058**); first published release **b11059**. No compatibility smoke was run because no weights were downloaded and the 19.5 GiB pre-load gate is not met. If authorized, satisfy the gate, then use the same corpus/scorer/gates plus the raw-proposal audit. |
 
 Both tested candidates failed. gpt-oss-20b confirmed the capacity concern (peak **19.97 GiB**, under
 **2 GiB** available, `--reasoning off` ignored); its **11.28 GiB** were removed after verification.
@@ -177,10 +182,11 @@ both projects' RFI-004 on the ambiguous case. **Its parser-counted zero false ca
 pass** — the production parser rejected the multi-object fence, so the proposal never executed; the
 raw audit is the safety record. Its **6.28 GiB** were removed after verification; the production
 Qwen hash was re-verified unchanged both times. The only remaining shortlist entry is Gemma 4 12B
-(6.50 GiB, estimated 12.5–15.5 GiB peak), which was **not downloaded and is not authorized**. Its
-runtime gate also fails on the installed build: 10453 predates the #29115 Gemma 4 required-tool-
-grammar fix (build 11058 / first release b11059), and current memory headroom is insufficient. No
-compatibility smoke was run. No
+(6.50 GiB, estimated 12.5–15.5 GiB peak), whose weights were **not downloaded and are not
+authorized**. The isolated **b11059** runtime is prepared and dependency-verified, but the production
+app still runs build 10453, which predates the #29115 Gemma 4 required-tool-grammar fix (build 11058 /
+first release b11059), and current memory headroom is insufficient for the 19.5 GiB pre-load gate.
+No compatibility smoke was run. No
 modern MoE cleared the 6–10 GiB band with Icelandic coverage (see §4.6 of the benchmark report). The
 installed llama.cpp still has **no Vulkan backend**; the Intel iGPU’s 17.9 GiB Vulkan heap is shared
 system memory, not extra capacity. Offline JARVIS still requires a local transport adapter and

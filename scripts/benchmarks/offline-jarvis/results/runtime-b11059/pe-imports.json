@@ -1,0 +1,202 @@
+[
+    {
+        "File":  "ggml.dll",
+        "Imports":  "ggml-base.dll,KERNEL32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "ggml-base.dll",
+        "Imports":  "libomp.dll,KERNEL32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-time-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll,api-ms-win-crt-utility-l1-1-0.dll"
+    },
+    {
+        "File":  "ggml-cpu-alderlake.dll",
+        "Imports":  "ggml-base.dll,libomp.dll,KERNEL32.dll,ADVAPI32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "ggml-cpu-cannonlake.dll",
+        "Imports":  "ggml-base.dll,libomp.dll,KERNEL32.dll,ADVAPI32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "ggml-cpu-cascadelake.dll",
+        "Imports":  "ggml-base.dll,libomp.dll,KERNEL32.dll,ADVAPI32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "ggml-cpu-cooperlake.dll",
+        "Imports":  "ggml-base.dll,libomp.dll,KERNEL32.dll,ADVAPI32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "ggml-cpu-haswell.dll",
+        "Imports":  "ggml-base.dll,libomp.dll,KERNEL32.dll,ADVAPI32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "ggml-cpu-icelake.dll",
+        "Imports":  "ggml-base.dll,libomp.dll,KERNEL32.dll,ADVAPI32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "ggml-cpu-ivybridge.dll",
+        "Imports":  "ggml-base.dll,libomp.dll,KERNEL32.dll,ADVAPI32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "ggml-cpu-piledriver.dll",
+        "Imports":  "ggml-base.dll,libomp.dll,KERNEL32.dll,ADVAPI32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "ggml-cpu-sandybridge.dll",
+        "Imports":  "ggml-base.dll,libomp.dll,KERNEL32.dll,ADVAPI32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "ggml-cpu-sapphirerapids.dll",
+        "Imports":  "ggml-base.dll,libomp.dll,KERNEL32.dll,ADVAPI32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "ggml-cpu-skylakex.dll",
+        "Imports":  "ggml-base.dll,libomp.dll,KERNEL32.dll,ADVAPI32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "ggml-cpu-sse42.dll",
+        "Imports":  "ggml-base.dll,libomp.dll,KERNEL32.dll,ADVAPI32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "ggml-cpu-x64.dll",
+        "Imports":  "ggml-base.dll,libomp.dll,KERNEL32.dll,ADVAPI32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "ggml-cpu-zen4.dll",
+        "Imports":  "ggml-base.dll,libomp.dll,KERNEL32.dll,ADVAPI32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "ggml-rpc.dll",
+        "Imports":  "ggml-base.dll,WS2_32.dll,MSVCP140.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-filesystem-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "ggml-rpc-server.exe",
+        "Imports":  "ggml.dll,ggml-base.dll,KERNEL32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "libomp.dll",
+        "Imports":  "KERNEL32.dll,PSAPI.DLL"
+    },
+    {
+        "File":  "llama.dll",
+        "Imports":  "ggml.dll,ggml-base.dll,KERNEL32.dll,MSVCP140.dll,VCRUNTIME140.dll,VCRUNTIME140_1.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-filesystem-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "llama.exe",
+        "Imports":  "llama-cli-impl.dll,llama-completion-impl.dll,llama-bench-impl.dll,llama-batched-bench-impl.dll,llama-fit-params-impl.dll,llama-quantize-impl.dll,llama-perplexity-impl.dll,llama-server-impl.dll,llama-common.dll,llama.dll,MSVCP140.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-batched-bench.exe",
+        "Imports":  "llama-batched-bench-impl.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-batched-bench-impl.dll",
+        "Imports":  "llama-common.dll,llama.dll,ggml-base.dll,MSVCP140.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-utility-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-bench.exe",
+        "Imports":  "llama-bench-impl.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-bench-impl.dll",
+        "Imports":  "llama-common.dll,llama.dll,ggml.dll,ggml-base.dll,MSVCP140.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-time-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-utility-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-cli.exe",
+        "Imports":  "llama-cli-impl.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-cli-impl.dll",
+        "Imports":  "llama-server-impl.dll,llama-common.dll,llama.dll,WS2_32.dll,KERNEL32.dll,MSVCP140.dll,CRYPT32.dll,VCRUNTIME140.dll,api-ms-win-crt-time-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-filesystem-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll,api-ms-win-crt-utility-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-common.dll",
+        "Imports":  "llama.dll,ggml.dll,ggml-base.dll,KERNEL32.dll,SHELL32.dll,MSVCP140.dll,WS2_32.dll,CRYPT32.dll,VCRUNTIME140.dll,VCRUNTIME140_1.dll,api-ms-win-crt-time-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-filesystem-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-utility-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-completion.exe",
+        "Imports":  "llama-completion-impl.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-completion-impl.dll",
+        "Imports":  "llama-common.dll,llama.dll,ggml-base.dll,KERNEL32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-filesystem-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-fit-params.exe",
+        "Imports":  "llama-fit-params-impl.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-fit-params-impl.dll",
+        "Imports":  "llama-common.dll,llama.dll,ggml-base.dll,MSVCP140.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-gemma3-cli.exe",
+        "Imports":  "MSVCP140.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-gguf-split.exe",
+        "Imports":  "llama.dll,ggml-base.dll,MSVCP140.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-filesystem-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-imatrix.exe",
+        "Imports":  "llama-common.dll,llama.dll,ggml-base.dll,MSVCP140.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-filesystem-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-llava-cli.exe",
+        "Imports":  "MSVCP140.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-minicpmv-cli.exe",
+        "Imports":  "MSVCP140.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-mtmd-cli.exe",
+        "Imports":  "llama-common.dll,mtmd.dll,llama.dll,ggml.dll,ggml-base.dll,KERNEL32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-mtmd-debug.exe",
+        "Imports":  "llama-common.dll,mtmd.dll,llama.dll,ggml.dll,ggml-base.dll,MSVCP140.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-perplexity.exe",
+        "Imports":  "llama-perplexity-impl.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-perplexity-impl.dll",
+        "Imports":  "llama-common.dll,llama.dll,ggml-base.dll,MSVCP140.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-filesystem-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-quantize.exe",
+        "Imports":  "llama-quantize-impl.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-quantize-impl.dll",
+        "Imports":  "llama-common.dll,llama.dll,ggml-base.dll,MSVCP140.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-time-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-filesystem-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-qwen2vl-cli.exe",
+        "Imports":  "MSVCP140.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-results.exe",
+        "Imports":  "llama-common.dll,llama.dll,ggml-base.dll,MSVCP140.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-server.exe",
+        "Imports":  "llama-server-impl.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-server-impl.dll",
+        "Imports":  "llama-common.dll,mtmd.dll,llama.dll,ggml-base.dll,WS2_32.dll,KERNEL32.dll,MSVCP140.dll,ggml.dll,CRYPT32.dll,VCRUNTIME140.dll,VCRUNTIME140_1.dll,api-ms-win-crt-time-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-filesystem-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-utility-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-tokenize.exe",
+        "Imports":  "llama-common.dll,llama.dll,ggml-base.dll,KERNEL32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-filesystem-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll"
+    },
+    {
+        "File":  "llama-tts.exe",
+        "Imports":  "llama-common.dll,mtmd.dll,llama.dll,ggml-base.dll,MSVCP140.dll,KERNEL32.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-locale-l1-1-0.dll"
+    },
+    {
+        "File":  "mtmd.dll",
+        "Imports":  "llama.dll,ggml.dll,ggml-base.dll,KERNEL32.dll,MSVCP140.dll,VCRUNTIME140.dll,api-ms-win-crt-stdio-l1-1-0.dll,api-ms-win-crt-runtime-l1-1-0.dll,api-ms-win-crt-math-l1-1-0.dll,api-ms-win-crt-filesystem-l1-1-0.dll,api-ms-win-crt-string-l1-1-0.dll,api-ms-win-crt-convert-l1-1-0.dll,api-ms-win-crt-heap-l1-1-0.dll,api-ms-win-crt-environment-l1-1-0.dll"
+    }
+]

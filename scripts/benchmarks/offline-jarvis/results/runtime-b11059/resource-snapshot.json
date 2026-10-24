@@ -1,0 +1,144 @@
+{
+    "GeneratedAtUtc":  "2026-10-24T08:16:23.2976052Z",
+    "Samples":  [
+                    {
+                        "Timestamp":  "2026-10-24T08:16:18.6881640+00:00",
+                        "AvailableMB":  13166,
+                        "CommittedBytes":  38475214848,
+                        "CommitLimit":  70258982912,
+                        "PagesPerSec":  56.701
+                    },
+                    {
+                        "Timestamp":  "2026-10-24T08:16:19.7024920+00:00",
+                        "AvailableMB":  13164,
+                        "CommittedBytes":  38463410176,
+                        "CommitLimit":  70258982912,
+                        "PagesPerSec":  0
+                    },
+                    {
+                        "Timestamp":  "2026-10-24T08:16:20.7145152+00:00",
+                        "AvailableMB":  13165,
+                        "CommittedBytes":  38456066048,
+                        "CommitLimit":  70258982912,
+                        "PagesPerSec":  0
+                    },
+                    {
+                        "Timestamp":  "2026-10-24T08:16:21.7283763+00:00",
+                        "AvailableMB":  13176,
+                        "CommittedBytes":  38458183680,
+                        "CommitLimit":  70258982912,
+                        "PagesPerSec":  31.559
+                    },
+                    {
+                        "Timestamp":  "2026-10-24T08:16:22.7303293+00:00",
+                        "AvailableMB":  13176,
+                        "CommittedBytes":  38459109376,
+                        "CommitLimit":  70258982912,
+                        "PagesPerSec":  0
+                    }
+                ],
+    "AvailableMB_Min":  13164,
+    "AvailableMB_Max":  13176,
+    "AvailableMB_Avg":  13169.4,
+    "CommitHeadroomGB_Min":  29.6,
+    "PagesPerSec_Max":  56.701,
+    "TotalVisibleGB":  31.43,
+    "FreePhysicalGB":  12.84,
+    "ProcessCount":  364,
+    "TotalWorkingSetGB":  14.62,
+    "TotalPrivateGB":  27.52,
+    "TopProcesses":  [
+                         {
+                             "Name":  "Trae",
+                             "Id":  17020,
+                             "WS_MB":  1450.5,
+                             "Private_MB":  1590.3
+                         },
+                         {
+                             "Name":  "Memory Compression",
+                             "Id":  3404,
+                             "WS_MB":  1261.3,
+                             "Private_MB":  11.8
+                         },
+                         {
+                             "Name":  "Trae",
+                             "Id":  30284,
+                             "WS_MB":  967,
+                             "Private_MB":  1051.8
+                         },
+                         {
+                             "Name":  "kilo",
+                             "Id":  37156,
+                             "WS_MB":  766.7,
+                             "Private_MB":  2027.1
+                         },
+                         {
+                             "Name":  "kilo",
+                             "Id":  10388,
+                             "WS_MB":  764.6,
+                             "Private_MB":  1549.9
+                         },
+                         {
+                             "Name":  "chrome",
+                             "Id":  23392,
+                             "WS_MB":  617,
+                             "Private_MB":  693.4
+                         },
+                         {
+                             "Name":  "Trae",
+                             "Id":  34416,
+                             "WS_MB":  571.3,
+                             "Private_MB":  795.1
+                         },
+                         {
+                             "Name":  "chrome",
+                             "Id":  24520,
+                             "WS_MB":  529.3,
+                             "Private_MB":  617.8
+                         },
+                         {
+                             "Name":  "MsMpEng",
+                             "Id":  6820,
+                             "WS_MB":  453.7,
+                             "Private_MB":  485.2
+                         },
+                         {
+                             "Name":  "Trae",
+                             "Id":  36228,
+                             "WS_MB":  408.6,
+                             "Private_MB":  595.7
+                         },
+                         {
+                             "Name":  "Trae",
+                             "Id":  37556,
+                             "WS_MB":  296.4,
+                             "Private_MB":  453.4
+                         },
+                         {
+                             "Name":  "explorer",
+                             "Id":  5004,
+                             "WS_MB":  288.8,
+                             "Private_MB":  759.5
+                         },
+                         {
+                             "Name":  "chrome",
+                             "Id":  14120,
+                             "WS_MB":  277.2,
+                             "Private_MB":  638
+                         },
+                         {
+                             "Name":  "Trae",
+                             "Id":  5568,
+                             "WS_MB":  244.3,
+                             "Private_MB":  399.8
+                         },
+                         {
+                             "Name":  "chrome",
+                             "Id":  34980,
+                             "WS_MB":  198.8,
+                             "Private_MB":  162.4
+                         }
+                     ],
+    "DiskFreeGB":  512.63,
+    "DiskUsedGB":  439.76
+}

@@ -1,0 +1,8 @@
+command: llama-server.exe --version
+exit_code: 0
+stdout:
+
+stderr:
+0.00.002.884 I srv  llama_server: initializing ...
+version: 0.4.1-dev (build 11059, commit 9a9f939b8)
+built with Clang 20.1.8 for Windows x86_64

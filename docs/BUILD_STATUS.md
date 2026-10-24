@@ -30,9 +30,11 @@
 > 0 applied writes, 11 completion-claim responses and **5 false-completion responses** for the
 > rejected Qwen3.5-9B. A separate strict scorer (`score-v2.mjs`) reports 28/35 (80.0%) for the 9B and
 > 28/35 for the 4B, versus frozen v1 29/35 each; historical score files and the corpus are unchanged.
-> Gemma 4's isolated runtime plan now requires the complete b11059 Windows CPU archive, loaded-module
-> validation and a 19.5 GiB pre-load gate at 16k. The runtime and weights are NOT installed; offline
-> JARVIS workers remain unimplemented; v3.79.36 is unchanged.
+> Gemma 4's isolated runtime plan requires the complete b11059 Windows CPU archive, loaded-module
+> validation and a 19.5 GiB pre-load gate at 16k. The isolated b11059 runtime IS prepared and
+> dependency-verified (build 11059, commit `9a9f939b8`; no model loaded); the Gemma weights are NOT
+> downloaded, the memory gate fails, and offline JARVIS workers remain unimplemented; v3.79.36 is
+> unchanged. Evidence: `ATLAS_B11059_RUNTIME_PREPARATION.md`.
 >
 > **PREVIOUS INSTALLED RELEASE: v3.79.35 — JARVIS worker structured-output reliability — installed and
 > first-launched, FIRST LAUNCH PASS (2026-10-23).**
