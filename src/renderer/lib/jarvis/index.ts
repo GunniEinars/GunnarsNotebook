@@ -137,8 +137,23 @@ export function initializeJarvis(): Promise<void> {
   return initialized;
 }
 
+/**
+ * Every production entry point must state that its `userMessage` really is the
+ * operator's own turn. A composed prompt (documents + instruction) cannot be
+ * accepted merely because the caller did not pass `false`.
+ */
+function requireTrustedUserMessage(input: StartJarvisWorkflowInput): void {
+  if (input.userMessageTrusted !== true) {
+    throw new Error(
+      'This workflow request could not be tied to the operator’s own message, so none was started. ' +
+        'Nothing was changed.'
+    );
+  }
+}
+
 /** Start a workflow from the chat surface. */
 export async function startJarvisFromChat(input: StartJarvisWorkflowInput): Promise<JarvisStartResult> {
+  requireTrustedUserMessage(input);
   await initializeJarvis();
   return jarvisEngine.start(input);
 }
@@ -148,6 +163,7 @@ export async function startJarvisFromChat(input: StartJarvisWorkflowInput): Prom
  * It executes nothing until the operator resumes it.
  */
 export async function proposeJarvisWorkflow(input: StartJarvisWorkflowInput): Promise<JarvisStartResult> {
+  requireTrustedUserMessage(input);
   await initializeJarvis();
   return jarvisEngine.proposeWorkflow(input);
 }

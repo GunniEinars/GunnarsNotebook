@@ -1277,7 +1277,9 @@ export class AgentController {
     }
 
     // 1. Check fast path first (greetings, simple patterns - no LLM needed)
-    const fastResponse = checkFastPath(message);
+    // A fast-path UI action (open a create dialog, navigate) must come from the
+    // operator's own message. A legacy composed prompt gets the model path.
+    const fastResponse = hasTrustedUserMessage ? checkFastPath(cleanMessage) : null;
     if (fastResponse) {
       console.log('[AgentController] Fast path matched, returning instant response');
 
@@ -4525,6 +4527,22 @@ User's original request: "${message}"`;
     namedProjectName?: string;
   }> {
     const intent = classifyTurn(userInput);
+    // An EMPTY authority message is the legacy/no-provenance case. The ordinary
+    // classifier would call that an unrestricted envelope; force the one
+    // fail-closed shape here so a deterministic sub-path cannot inherit a
+    // permissive envelope from an absent operator message.
+    if (!userInput.trim()) {
+      return {
+        projectScope: { kind: 'none' } as ProjectScopeState,
+        mutationPolicy: untrustedTurnMutationPolicy(),
+        writeEnvelope: applyProvenanceToWriteEnvelope(deriveWriteEnvelope('', intent), false),
+        mutationAuthority:
+          mutationAuthority ??
+          createChatMutationAuthority({
+            projectBinding: undefined,
+          }),
+      };
+    }
     const projectScope = await preflightProject(userInput, intent).catch(
       () => ({ kind: 'none' }) as ProjectScopeState
     );
@@ -4822,6 +4840,8 @@ User's original request: "${message}"`;
     try {
       const toolResult = await toolExecutor.execute(toolCall, {
         rawUserMessage: userInput,
+        // Empty means the caller had no trusted operator message (legacy).
+        trustedUserMessage: userInput || undefined,
         sessionId: sessionId || 'system',
         turnId,
         projectId: context.projectId,
@@ -5080,7 +5100,7 @@ User's original request: "${message}"`;
     // =========================================================================
     // NAVIGATION INTENT: "go to tasks", "show calendar", etc.
     // =========================================================================
-    const navigationIntent = checkNavigationIntent(cleanInput);
+    const navigationIntent = turnAuthority.trusted ? checkNavigationIntent(cleanInput) : null;
     if (navigationIntent) {
       console.log('[AgentController] Navigation intent:', navigationIntent.path);
       // Dispatch a navigation event — App.tsx listens for this
@@ -5260,7 +5280,7 @@ User's original request: "${message}"`;
     // =========================================================================
     // SPECIALIZED TASKS: Check before LLM classification
     // =========================================================================
-    const specialized = checkSpecializedTask(cleanInput);
+    const specialized = turnAuthority.trusted ? checkSpecializedTask(cleanInput) : null;
     if (specialized) {
       console.log('[AgentController] Specialized task detected:', specialized.tier);
 
