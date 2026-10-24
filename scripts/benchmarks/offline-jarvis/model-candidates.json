@@ -369,6 +369,17 @@
       },
       "chatTemplate": "Qwen3.5 template embedded in the GGUF: <|im_start|>, <tool_call>/<function=…>, enable_thinking and a </think> history rule. Verified by GGUF range probe.",
       "multilingual": "Qwen model card claims 201 languages and dialects. Icelandic is not separately benchmarked; the family claim is research input, not a measured result.",
+      "vendorBenchmarks": {
+        "source": "Qwen/Qwen3.5-9B model card benchmark table (vendor-reported, 2026-02-27)",
+        "MMLU-Pro": 82.5,
+        "BFCL-V4": 66.1,
+        "TAU2-Bench": 79.1,
+        "MMMLU": 81.2,
+        "WMT24++": 72.6,
+        "baseline4B": { "MMLU-Pro": 79.1, "BFCL-V4": 50.3, "TAU2-Bench": 79.9, "MMMLU": 76.1, "WMT24++": 66.6 },
+        "note": "Vendor numbers, not local measurements. BFCL-V4 is +15.8 over the 4B while TAU2-Bench is essentially flat; the 35-case local gate decides tool selection.",
+        "icelandic": "No Icelandic-specific row; MMMLU/WMT24++ are multilingual aggregates."
+      },
       "toolCalling": "Qwen model card documents tool calling; the embedded template renders tools with the Qwen XML tool-call grammar. Production offline use still goes through the markdown action-block catalogue, not native schemas.",
       "runtimeCompatibility": {
         "installedBuild": "10453 (commit 3cb7ffb1a, 2026-08-16)",
@@ -404,7 +415,8 @@
         "Smallest integration risk: same qwen35 architecture and the same Qwen tool-call template as the measured baseline.",
         "A genuine dense-9B capability step over the 4B while staying in the 6–10 GiB weight band.",
         "Highest declared language coverage of the shortlist (201 languages), which matters for Icelandic project text.",
-        "Measured-family behaviour: the 4B already passes Icelandic, evidence and worker-protocol cases 5/5, 4/4, 4/4; the failure mode to fix is tool selection (6/10) and multi-step (1/2)."
+        "Measured-family behaviour: the 4B already passes Icelandic, evidence and worker-protocol cases 5/5, 4/4, 4/4; the failure mode to fix is tool selection (6/10) and multi-step (1/2).",
+        "Vendor BFCL-V4 66.1 vs 50.3 for the 4B, but TAU2-Bench is flat (79.1 vs 79.9), so the local corpus remains the decider."
       ],
       "risks": [
         "Third-party (Unsloth) quantization; the publisher hash is the evidence, not an official Qwen binary.",
@@ -459,6 +471,17 @@
       },
       "chatTemplate": "GGUF embeds the Google Gemma 4 Canonical Chat Template published 2026-07-09 (verified by range probe: <|tool_call>, <|tool_response>, <|channel>thought, enable_thinking, tool_calls). The repo was last modified 2026-07-17, after the template fix.",
       "multilingual": "Gemma 4 card: out-of-the-box support for 35+ languages, pre-trained on 140+. Icelandic is not separately benchmarked.",
+      "vendorBenchmarks": {
+        "source": "google/gemma-4-12B-it model card benchmark table (vendor-reported, 2026-05-23)",
+        "MMLU-Pro": 77.2,
+        "GPQA Diamond": 78.8,
+        "AIME 2026 no tools": 77.5,
+        "Tau2 average": 69.0,
+        "MMMLU": 83.4,
+        "FLEURS (lower is better)": 0.069,
+        "note": "Vendor numbers, not local measurements. Tau2 is a multi-turn agentic tool benchmark; it is below Qwen3.5-9B's vendor Tau2 and BFCL, which is why this arm is second.",
+        "icelandic": "No Icelandic-specific row; FLEURS/MMMLU are multilingual aggregates."
+      },
       "toolCalling": "Native structured function calling advertised by Google; the embedded canonical template renders tool declarations and responses. Production offline use still goes through the markdown action-block catalogue.",
       "runtimeCompatibility": {
         "installedBuild": "10453 (commit 3cb7ffb1a, 2026-08-16)",

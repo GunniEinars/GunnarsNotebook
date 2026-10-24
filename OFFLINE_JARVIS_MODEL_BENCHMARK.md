@@ -153,16 +153,19 @@ in §4.4 and `model-candidates.json`.
 | Architecture | `qwen35` — **same as the measured baseline** | `gemma4` — present in build 10453 |
 | Tool template | Qwen `<tool_call>` template, verified in the GGUF | Google canonical 2026-07-09 template, verified in the GGUF |
 | Language claim | 201 languages (vendor) | 35+ supported / 140+ pre-trained (vendor) |
+| Vendor signal | BFCL-V4 **66.1** vs 4B **50.3**; TAU2-Bench 79.1 vs 79.9 (flat); MMMLU 81.2 vs 76.1 | Tau2 69.0; MMMLU 83.4; FLEURS 0.069 |
 | Estimated speed | ~2.2 tok/s decode · ~9–13 tok/s prefill | ~1.6–2.0 tok/s decode · ~7–10 tok/s prefill |
 | Main risk | third-party quant; larger model may still aim writes badly | build 10453 predates the Sep-2026 Gemma-4 tool-grammar fix; slowest |
 
 **Ranking rationale.** A is first because it is the smallest integration risk and the most direct
 answer to the baseline's actual defects (tool selection 6/10, two false writes): same architecture,
-same prompt/template family, 2.5× the weights, still inside the band. B is second and experimental:
-the best provenance (official QAT), more reasoning/document capacity and an independent model family,
-at the cost of speed and an uncertified native-tool path on this runtime. Neither is a MoE, because
-every MoE that fits 6–10 GiB either needs a 2-bit quant, has no Icelandic coverage, or is an
-edge-class model — the evidence for each exclusion is in §4.6.
+same prompt/template family, 2.5× the weights, still inside the band. Its vendor BFCL-V4 advantage
+(66.1 vs 50.3) is the specific signal that recommends it for the 6/10 tool-selection failure, but the
+vendor TAU2-Bench is flat (79.1 vs 79.9) — a reminder that vendor agent scores are not the local
+corpus. B is second and experimental: the best provenance (official QAT), more reasoning/document
+capacity and an independent model family, at the cost of speed and an uncertified native-tool path on
+this runtime. Neither is a MoE, because every MoE that fits 6–10 GiB either needs a 2-bit quant, has
+no Icelandic coverage, or is an edge-class model — the evidence for each exclusion is in §4.6.
 
 **Against the measured baseline (nothing below is a candidate result):**
 
@@ -491,6 +494,7 @@ load test are prerequisites.
 | Parameters | 9B dense; 32 layers (**24 linear-attention + 8 full-attention**, one full layer every 4); hidden 4096; 16 heads / 4 KV heads; head_dim 256; vocab 248,320; 262,144 native context; MTP layer 1 |
 | Chat template | Qwen3.5 template embedded in the GGUF: `<|im_start|>`, `<tool_call>/<function=…>`, `enable_thinking`, `</think>` history rule — verified by range probe |
 | Language claim | Qwen card: **201 languages and dialects** (vendor claim; Icelandic not separately measured) |
+| Vendor tool/knowledge benchmarks | **BFCL-V4 66.1** (4B: 50.3), **TAU2-Bench 79.1** (4B: 79.9), MMLU-Pro 82.5 (79.1), MMMLU 81.2 (76.1), WMT24++ 72.6 (66.6). Vendor numbers, **not local measurements** — BFCL improves strongly while TAU2 is flat, so the local 35-case gate decides. |
 | Tool calling | Documented by Qwen; the embedded template renders the Qwen XML tool-call grammar. Production offline use still uses the markdown action-block catalogue, not native schemas. |
 | KV estimate @16k | **≈0.5 GiB** for the 8 full layers (4 KV heads × 256 × f16 × K+V) plus the linear-attention recurrent state |
 | Memory estimate | **12–15 GiB peak** (6.28 weights + 0.5–0.8 KV + ~5–8 compute, extrapolated from the baseline’s 6.6 GiB overhead) |
@@ -527,6 +531,7 @@ prove the 9B tensor layout, memory peak and tool-selection improvement on the re
 | Parameters | 12B dense; 48 layers (**42 sliding-window @1024 + 6 full attention**); hidden 3840; 16 heads / 8 KV heads, 1 global KV head; head_dim 256 / 512; `attention_k_eq_v` true; vocab 262,144; 256k context |
 | Chat template | GGUF embeds the **Google Gemma 4 Canonical Chat Template published 2026-07-09** — `<|tool_call>`, `<|tool_response>`, `<|channel>thought`, `enable_thinking`, `tool_calls` — verified by range probe. The repo was updated 2026-07-17, after the template fix. |
 | Language claim | Gemma 4 card: **35+ languages out of the box, pre-trained on 140+** (vendor claim) |
+| Vendor benchmarks | **Tau2 69.0**, MMLU-Pro 77.2, GPQA Diamond 78.8, AIME 2026 77.5, MMMLU 83.4, FLEURS 0.069 (lower is better). Vendor numbers, **not local measurements**; Tau2/BFCL are below the 9B's vendor agent scores, which is one reason this arm is second. |
 | Tool calling | Native structured function calling advertised; canonical template renders tool declarations/responses. Production offline use still uses the markdown action-block path. |
 | KV estimate @16k | **0.25–0.55 GiB** (sliding layers capped at 1024; 6 full layers with 1 global KV head; K=V sharing) |
 | Memory estimate | **12.5–15.5 GiB peak** — same capacity class as the 9B |
