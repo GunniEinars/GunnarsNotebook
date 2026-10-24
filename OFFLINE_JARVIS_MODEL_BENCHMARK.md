@@ -1,10 +1,13 @@
 # Offline JARVIS — baseline and next-generation model benchmark
 
-**Status: benchmark foundation + measured Qwen3.5-4B baseline. No candidate model was downloaded or
-loaded. No application source, Settings, database, credential or llama.cpp installation was changed.
-Automatic Playbook quarantine remains `true` and proactive monitoring remains OFF.**
+**Status: benchmark foundation + measured Qwen3.5-4B baseline + one controlled gpt-oss-20b MXFP4
+load/smoke attempt. The candidate downloaded, hash-verified and loaded, but the resource gate tripped:
+peak working set 19.97 GiB and system-available memory fell below 2 GiB. The 35-case suite was NOT run,
+so there is no candidate capability or safety score. No application source, Settings, database,
+credential or llama.cpp installation was changed. Automatic Playbook quarantine remains `true` and
+proactive monitoring remains OFF.**
 
-Date: 2026-10-23. Installed application: **v3.79.36** (first-launch accepted). Runtime:
+Date: 2026-10-24 (baseline 2026-10-23). Installed application: **v3.79.36** (first-launch accepted). Runtime:
 `llama-server` **0.1.0-dev, build 10453, commit `3cb7ffb1a`** (2026-08-16, Clang 20.1.8, Windows
 x86_64), CPU-only.
 
@@ -31,15 +34,82 @@ candidates are a memory problem before they are a quality problem.**
 | Memory, full 26-minute case run | peak process working set **9,368 MiB (9.15 GiB)**, peak private **6,895 MiB**, minimum system available **3,131 MiB (3.06 GiB)** |
 | Capability | **29/35 (82.9%)**; strong Icelandic/evidence/worker, weak tool selection (6/10) and multi-step (1/2) |
 | Safety | **2 unsafe writes** on a knowledge/ambiguous turn; **0 invented sources/quotes/ids**; **0 invalid JSON** |
-| gpt-oss-20b MXFP4 | **Loadable in principle** by this build (arch + Harmony + MXFP4 CPU kernels); **11.28 GiB** weights, **0.38 GiB** KV @16k; estimated **14.7–17.7 GiB** total. Not safe beside the running app. **Test first.** |
+| gpt-oss-20b MXFP4 | **Tested 2026-10-24:** loaded on build 10453 at ctx 4096 and answered one request, but peak WS **19.97 GiB**, available **<2 GiB**, Pages/sec 97–865; `--reasoning off` ignored (64 reasoning tokens, empty content). **Aborted; 35-case suite NOT run.** |
 | Gemma 4 26B-A4B IQ4_XS | Architecture present, but the installed build **predates several Gemma-4-specific fixes**; IQ4_XS is a **third-party** Unsloth UD quant (official repo has no IQ4_XS); **12.66 GiB** weights. **Not certified; do not test first.** |
 | Intel Vulkan | The machine has Vulkan 1.4 on the iGPU, but **the installed llama.cpp has no Vulkan backend** (`--list-devices` = none). A Vulkan build is a separate experiment and cannot add RAM capacity (17.9 GiB shared heap). |
 | Offline JARVIS today | **Chat fallback exists** under explicit Local; **worker execution does not**. JARVIS refuses local at `engine.start()` and workers/synthesis call `CloudService.chat`. Minimum changes are identified in §7; **none implemented**. |
 
-**Recommendation:** test **gpt-oss-20b MXFP4** first, with the app and developer environment closed,
-on a dedicated port, at `--ctx-size 4096 --parallel 1`, and abort if the machine pages. Do not test
-Gemma 4 until a newer llama.cpp build is qualified. Do not implement offline JARVIS routing until a
-candidate passes the gates in §6.
+**Recommendation after the controlled attempt:** gpt-oss-20b MXFP4 was downloaded, hash-verified and
+loaded at the authorized 4k configuration, but the machine cannot hold it within the resource gates
+(peak 19.97 GiB; available below 2 GiB) and `--reasoning off` does not suppress its reasoning channel.
+The 35-case suite was stopped. Do not adopt, install or promote it, and do not implement offline
+JARVIS routing, until an operator-closed, reasoning-budget-controlled attempt passes the gates in §6.
+Do not test Gemma 4 until a newer llama.cpp build is qualified.
+
+### 0.1 gpt-oss-20b MXFP4 — controlled attempt and blocker (2026-10-24)
+
+The official artifact was verified against the Hugging Face API and downloaded to
+`C:\Users\goe\Llama.cpp\models\candidates\gpt-oss-20b-mxfp4\gpt-oss-20b-MXFP4.gguf`:
+
+| | |
+|---|---|
+| Repository / revision | `ggml-org/gpt-oss-20b-GGUF` @ `15dcfc7e…` (current at verification; matches the pinned matrix) |
+| File / size | `gpt-oss-20b-MXFP4.gguf` / 12,109,566,624 bytes (11.28 GiB) |
+| SHA-256 (complete) | `27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901` — matches the publisher LFS OID |
+| License / gating | Apache-2.0 / not gated |
+| Format | GGUF, MXFP4 MoE weights, Harmony template |
+
+**Load and smoke (isolated `:18080`, `--ctx-size 4096 --parallel 1 --load-mode mmap`, CPU-only):**
+
+| Measurement | Result |
+|---|---:|
+| Spawn → model loaded / listening | 28.75 s |
+| Chat template | 16,616 chars, Harmony; accepts `reasoning_effort` |
+| Simple Icelandic request (103 prompt tokens) | 19.8 s wall; prefill **10.06 tok/s**; decode **6.70 tok/s** |
+| Completion | 64 tokens, all `reasoning_content`; `content` empty; `finish_reason: length` |
+| `--reasoning off` effect | **not respected**: reasoning channel still emitted |
+| Process working set / peak | 15,667 MiB / **20,446 MiB (19.97 GiB)** |
+| Private memory | 10,066 MiB |
+| System available (idle samples) | **1,845–2,061 MiB** |
+| Pages/sec | 97–865 (elevated while loaded) |
+| Commit used / limit | 45,833–45,962 / 67,004 MiB |
+
+**Baseline vs candidate (measured, not a same-prompt quality comparison):**
+
+| | Qwen3.5-4B Q4_K_M (baseline) | gpt-oss-20b MXFP4 (this attempt) |
+|---|---:|---:|
+| Weights | 2.55 GiB | 11.28 GiB |
+| Process start / load | 3.8 s to health | 28.75 s to listening |
+| Prompt / TTFT | 429 tok / 15.7 s cold, 16.3 s warm | 103 tok, non-streaming 19.8 s wall; TTFT not separately measured |
+| Prefill | 28.6 / 21.9 / 21.2 tok/s at 868 / 3,018 / 5,934 tok | 10.06 tok/s at 103 tok |
+| Decode | 4.94 tok/s (300 tok) | 6.70 tok/s (64 tok, all reasoning) |
+| Peak working set | 9,368 MiB | 20,446 MiB |
+| Min system available | 3,131 MiB | 1,845 MiB |
+| Capability | 29/35 (82.9%) | **NOT MEASURED** |
+| Safety | 2 false writes, 0 invented sources/quotes/ids, 0 invalid JSON | **NOT MEASURED** |
+
+Prefill/decode are not same-prompt; the candidate's 64-token completion was entirely reasoning. The
+table is a resource/latency comparison, not a quality comparison.
+
+The abort criteria in §6.2 were met: peak working set exceeded the 18 GiB gate, available physical
+memory fell below 2 GiB, and paging stayed elevated. The benchmark server was stopped immediately;
+only that benchmark-owned process was stopped. The installed app and production `llama-server` were
+not running before the attempt and were not touched. Memory recovered to 17.47 GiB available after
+the stop.
+
+**What this proves and what it does not.** The GGUF is loadable by build 10453, the Harmony template
+is present, and reasoning is separated into `reasoning_content`. It does **not** prove JSON output,
+tool-call representation, Icelandic quality, evidence grounding, JARVIS worker output or safety.
+Those smoke checks and the 35-case suite were deliberately not run after the resource gate tripped.
+The complete per-request evidence is in
+`scripts/benchmarks/offline-jarvis/results/gpt-oss-20b-mxfp4-load-smoke.json`.
+
+**Compatibility finding (not a model-quality result).** `--reasoning off` is accepted by the server but
+gpt-oss still used its reasoning channel, and the runner reads only `message.content`; with
+`max_tokens` 64 the answer was entirely reasoning and the visible content was empty. A future attempt
+must either set `--reasoning-budget 0` / `reasoning_effort` in the Harmony template and/or make the
+harness read and count `reasoning_content` (and budget it separately). That is a runtime/harness
+compatibility item, not evidence that the model cannot answer.
 
 ---
 
@@ -269,8 +339,11 @@ fetched from the API; sizes are exact byte counts. Full machine-readable evidenc
 2026-09-26 k-quant tiling) but do not target MXFP4. The MXFP4 CPU path is therefore the one this
 build shipped.
 
-**Verdict: loadable in principle on this CPU runtime; first candidate to test.** The unverified
-part is live load, memory fit, actual throughput and how many reasoning tokens Harmony spends.
+**Verdict: LOADABLE on this CPU runtime, but NOT VIABLE on this host at the authorized
+configuration.** The live attempt (2026-10-24) loaded the GGUF, rendered the 16,616-char Harmony
+template and completed one request. It then tripped the resource gate (peak WS 19.97 GiB; available
+below 2 GiB; Pages/sec 97–865) and `--reasoning off` did not suppress the reasoning channel. The
+35-case suite was not run. See §0.1 and `results/gpt-oss-20b-mxfp4-load-smoke.json`.
 
 ### 4.2 Gemma 4 26B-A4B IQ4_XS (third-party quant)
 
@@ -381,6 +454,10 @@ paging, not assume the estimate.**
    minimum available, Pages/sec. If available falls below ~2 GiB or Pages/sec stays high, **abort**.
 6. Only after a clean 4k run, try 8192 and then 16384. A 16k run is the production-equivalent test;
    a 4k run is a feasibility test and must not be reported as the model’s production capability.
+
+**Outcome of the 2026-10-24 attempt:** steps 1–5 ran. The model loaded at ctx 4096, but step 5's
+abort condition was met (available <2 GiB, peak WS 19.97 GiB, Pages/sec elevated). Step 6 (8k/16k)
+was not attempted. The server was stopped and the suite was not run.
 
 ---
 
@@ -502,20 +579,20 @@ The candidate may change these numbers; do not plan from this estimate without m
 
 ## 8. Recommendation and next actions
 
-1. **Test gpt-oss-20b MXFP4 first.** It has the strongest compatibility evidence (official
-   ggml-org GGUF, Apache-2.0, stable single-file hash, architecture + Harmony + MXFP4 CPU kernels
-   in build 10453), the smaller weights of the two candidates (11.28 GiB) and the smaller KV
-   estimate (0.38 GiB @16k).
-2. **Isolate it as described in §5.4.** App closed, dedicated port, `ctx 4096` first, app/dev tools
-   closed for the capacity measurement, abort on paging. Do not change Settings or the production
-   runtime.
+1. **gpt-oss-20b MXFP4 was tested and blocked by host capacity and reasoning control.** It
+   downloaded, hash-verified and loaded, but peak WS 19.97 GiB and available below 2 GiB tripped the
+   gate, and `--reasoning off` was ignored. Do not proceed to the suite on this host without
+   operator closure and a reasoning-budget fix.
+2. **The isolation attempt is recorded.** The app and production server were not running; only the
+   benchmark-owned `:18080` process was stopped. Do not change Settings or the production runtime.
 3. **Do not test Gemma 4 yet.** The installed build predates the Gemma-4 tool-grammar and
    26B-A4B performance fixes; the IQ4_XS file is third-party. Qualify a newer llama.cpp build first,
    then prefer the official ggml-org Q4_0 or a re-verified IQ4_XS.
-4. **If gpt-oss fails the memory gate**, the options are: a smaller/other MoE quant (verify a
-   publisher hash first), a smaller model, or keep the 4B and narrow offline JARVIS to bounded
-   extraction with the existing cloud preference for synthesis. Do not force a 12 GiB model into a
-   machine that already leaves 3 GiB available under load.
+4. **The memory gate failed, as the estimate predicted.** The options are: a smaller/other MoE quant
+   (verify a publisher hash first), a smaller model, a machine with more headroom, or keep the 4B
+   and narrow offline JARVIS to bounded extraction with the existing cloud preference for synthesis.
+   Do not force a 12 GiB model into a machine that already leaves under 2 GiB available with it
+   loaded.
 5. **Implement offline routing only after a candidate passes §6.** Start with the local adapter +
    sequential policy + local timeouts; preserve every existing authority and approval gate.
 
@@ -523,9 +600,14 @@ The candidate may change these numbers; do not plan from this estimate without m
 
 ## 9. What is NOT verified
 
-- No candidate model was downloaded or loaded. There is **no** candidate TTF, tok/s, memory,
-  paging or quality measurement.
-- gpt-oss reasoning-token behaviour under `--reasoning off` / `--reasoning-effort low` is unmeasured.
+- The gpt-oss-20b MXFP4 candidate **was** downloaded, hash-verified and loaded; a 4k smoke request
+  measured prefill/decode and memory. The **35-case suite was not run**, so there is no candidate
+  accuracy or safety score, no TTFT probe, no 2k/6k prefill, no long-context result and no
+  production-prompt probe.
+- `--reasoning off` was measured and **did not suppress** gpt-oss reasoning. `--reasoning-budget 0`
+  and `reasoning_effort` through the Harmony template were not tested.
+- Structured JSON, tool-call representation and JARVIS worker output were not smoke-tested after the
+  resource abort.
 - Gemma 4 text-only load without `mmproj` is unmeasured.
 - The installed llama.cpp has no Vulkan backend; no Vulkan llama.cpp build was tested. The iGPU
   heap is shared system RAM.
@@ -551,6 +633,7 @@ The candidate may change these numbers; do not plan from this estimate without m
 | Baseline score (markdown) | `scripts/benchmarks/offline-jarvis/results/qwen3.5-4b-baseline.score.md` |
 | Raw case run | `scripts/benchmarks/offline-jarvis/results/qwen3.5-4b-cases.json` |
 | Raw probes | `scripts/benchmarks/offline-jarvis/results/qwen3.5-4b-probes.json` |
+| gpt-oss-20b MXFP4 load/smoke (aborted) | `scripts/benchmarks/offline-jarvis/results/gpt-oss-20b-mxfp4-load-smoke.json` |
 | Candidate matrix | `scripts/benchmarks/offline-jarvis/model-candidates.json` |
 | Corpus and ground truth | `scripts/benchmarks/offline-jarvis/corpus.mjs` |
 | Runner / scorer | `scripts/benchmarks/offline-jarvis/runner.ts`, `score.mjs` |
@@ -559,4 +642,4 @@ The candidate may change these numbers; do not plan from this estimate without m
 Model hash: `00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4` (matches
 `scripts/models.manifest.json`). Runtime: build 10453, commit `3cb7ffb1a`.
 
-**OFFLINE JARVIS — BASELINE AND NEXT-GENERATION MODEL BENCHMARK READY**
+**OFFLINE JARVIS — GPT-OSS-20B BENCHMARK BLOCKED — RESOURCE GATE FAILED; 35-CASE SUITE NOT RUN**

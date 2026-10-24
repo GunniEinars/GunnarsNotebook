@@ -1,0 +1,276 @@
+{
+  "schema": "gn-offline-jarvis-candidate-attempt/1",
+  "label": "gpt-oss-20b-mxfp4",
+  "recordedAt": "2026-10-24T01:35:22Z",
+  "attemptDate": "2026-10-24",
+  "status": "aborted-resource-gate",
+  "suiteRun": false,
+  "suiteCasesRun": 0,
+  "suiteScore": null,
+  "safetyScore": null,
+  "sourceVerification": {
+    "method": "Hugging Face API metadata and the pinned revision tree, read immediately before download",
+    "repo": "ggml-org/gpt-oss-20b-GGUF",
+    "currentRepoRevision": "15dcfc7e7c608c6161507211ed43c5b590801b4b",
+    "pinnedRevisionInCandidateMatrix": "15dcfc7e7c608c6161507211ed43c5b590801b4b",
+    "revisionMatch": true,
+    "repoLastModified": "2026-10-19T14:14:26.000Z",
+    "gated": false,
+    "private": false,
+    "license": "apache-2.0",
+    "format": "GGUF; gpt-oss architecture; MXFP4 quantized MoE weights; Harmony chat template",
+    "baseModel": "openai/gpt-oss-20b",
+    "baseRevision": "6cee5e81ee83917806bbde320786a8fb61efebee",
+    "baseLicense": "apache-2.0",
+    "baseGated": false,
+    "file": "gpt-oss-20b-MXFP4.gguf",
+    "sizeBytes": 12109566624,
+    "expectedSha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901",
+    "publisherLfsSha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901",
+    "downloaded": true,
+    "downloadMethod": "curl.exe -L --fail --retry 5 --retry-all-errors -C - (resumable)",
+    "downloadedPath": "C:\\Users\\goe\\Llama.cpp\\models\\candidates\\gpt-oss-20b-mxfp4\\gpt-oss-20b-MXFP4.gguf",
+    "downloadedSizeBytes": 12109566624,
+    "computedSha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901",
+    "sha256Match": true,
+    "fileCreationTime": "2026-10-24T01:03:09Z",
+    "fileLastWriteTime": "2026-10-24T01:21:45Z",
+    "downloadDurationNote": "File timestamps indicate about 18.6 minutes; no network trace was captured."
+  },
+  "runtime": {
+    "exe": "C:\\Users\\goe\\llama.cpp\\llama-server.exe",
+    "version": "0.1.0-dev",
+    "build": "10453",
+    "commit": "3cb7ffb1a1f612d5e4a46244ae5a3c77ad934a70",
+    "compiler": "Clang 20.1.8 for Windows x86_64",
+    "computeDevices": [],
+    "cpuOnly": true,
+    "args": [
+      "--model",
+      "C:\\Users\\goe\\Llama.cpp\\models\\candidates\\gpt-oss-20b-mxfp4\\gpt-oss-20b-MXFP4.gguf",
+      "--ctx-size",
+      "4096",
+      "--parallel",
+      "1",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "18080",
+      "--jinja",
+      "--reasoning",
+      "off",
+      "--reasoning-budget",
+      "512",
+      "--reasoning-budget-message",
+      "Time is up. Stop reasoning and give the final answer now.",
+      "--threads",
+      "8",
+      "--batch-size",
+      "512",
+      "--ubatch-size",
+      "256",
+      "--load-mode",
+      "mmap",
+      "--slots",
+      "--metrics"
+    ],
+    "port": 18080,
+    "ctx": 4096,
+    "parallel": 1,
+    "loadMode": "mmap",
+    "productionPortUsed": false,
+    "productionAppOrServerTouched": false,
+    "launcherShellPid": 16204,
+    "serverPid": 27300,
+    "pidNote": "The background-process wrapper was pid 16204; the actual llama-server child measured here was pid 27300. The benchmark runner spawns the executable directly and would measure its own direct child."
+  },
+  "host": {
+    "cpu": "Intel(R) Core(TM) Ultra 7 255U",
+    "logicalProcessors": 14,
+    "ramGiB": 31.43,
+    "os": "Windows 11 Enterprise 10.0.26200 (64-bit)",
+    "appRunningBeforeAttempt": false,
+    "productionLlamaServerRunningBeforeAttempt": false
+  },
+  "preloadResources": {
+    "availableMB": 13451,
+    "commitUsedMB": 36424,
+    "commitLimitMB": 67004,
+    "pagesPerSecBaseline": 33.6
+  },
+  "startup": {
+    "spawnToListeningMs": 28752,
+    "spawnToListeningSource": "server log relative timestamp 0.28.752.639",
+    "modelLoaded": true,
+    "modelLoadedSource": "server log 'model loaded' at 0.28.752.623",
+    "loadingModelMs": 28712,
+    "nCtxSlot": 4096,
+    "nSlots": 1,
+    "chatTemplateChars": 16616,
+    "chatTemplateFamily": "Harmony / OpenAI-MoE",
+    "chatTemplateAcceptsReasoningEffort": true,
+    "logHighlights": [
+      "0.00.030.239 I srv load_model: loading model 'C:\\Users\\goe\\Llama.cpp\\models\\candidates\\gpt-oss-20b-mxfp4\\gpt-oss-20b-MXFP4.gguf'",
+      "0.01.016.564 W load: setting token '<|constrain|>' (200003) attribute to USER_DEFINED (16), old attributes: 8",
+      "0.01.016.904 W load: setting token '<|message|>' (200008) attribute to USER_DEFINED (16), old attributes: 8",
+      "0.01.028.970 W load: setting token '<|channel|>' (200005) attribute to USER_DEFINED (16), old attributes: 8",
+      "0.01.028.976 W load: setting token '<|start|>' (200006) attribute to USER_DEFINED (16), old attributes: 8",
+      "0.01.028.995 W load: special_eog_ids contains both '<|return|>' and '<|call|>', or '<|calls|>' and '<|flush|>', removing '<|end|>' token from EOG list",
+      "0.24.972.145 I cmn init: llama threadpool init, n_threads = 8",
+      "0.28.720.789 I srv load_model: initializing, n_slots = 1, n_ctx_slot = 4096, kv_unified = 'false'",
+      "0.28.752.623 I srv llama_server: model loaded",
+      "0.28.752.639 I srv llama_server: listening on http://127.0.0.1:18080"
+    ]
+  },
+  "smoke": {
+    "request": {
+      "model": "gpt-oss-20b-mxfp4",
+      "messages": [
+        {
+          "role": "system",
+          "content": "You are a concise assistant. Answer in Icelandic."
+        },
+        {
+          "role": "user",
+          "content": "Hvað er 2 + 2? Svaraðu aðeins með tölunni."
+        }
+      ],
+      "temperature": 0,
+      "top_p": 0.95,
+      "seed": 42,
+      "max_tokens": 64,
+      "cache_prompt": false,
+      "stream": false
+    },
+    "httpStatus": 200,
+    "wallMs": 19800,
+    "usage": {
+      "completion_tokens": 64,
+      "prompt_tokens": 103,
+      "total_tokens": 167,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 103,
+      "prompt_ms": 10237.67,
+      "prompt_per_token_ms": 99.39485436893204,
+      "prompt_per_second": 10.06088299388435,
+      "predicted_n": 64,
+      "predicted_ms": 9406.293,
+      "predicted_per_token_ms": 149.3062380952381,
+      "predicted_per_second": 6.697643800804419
+    },
+    "finishReason": "length",
+    "content": "",
+    "reasoningContent": "We need to answer in Icelandic, but the user asks: \"Hvað er 2 + 2? Svaraðu aðeins með tölunni.\" They want just the number. So answer \"4\". In Icelandic, the number 4 is \"fjórir\" but they want just",
+    "reasoningTokens": 64,
+    "visibleContentTokens": 0,
+    "responseModelField": "C:\\Users\\goe\\Llama.cpp\\models\\candidates\\gpt-oss-20b-mxfp4\\gpt-oss-20b-MXFP4.gguf"
+  },
+  "compatibility": {
+    "ggufLoads": true,
+    "simpleResponseCompletes": true,
+    "harmonyTemplatePresent": true,
+    "reasoningOutputSeparated": true,
+    "reasoningOffRespected": false,
+    "reasoningOffEvidence": "Server accepted --reasoning off, but the model emitted 64 reasoning tokens and zero visible content at max_tokens=64.",
+    "structuredJsonSmoke": "not-run-after-resource-abort",
+    "toolCallRepresentationSmoke": "not-run-after-resource-abort",
+    "workerProtocolSmoke": "not-run-after-resource-abort",
+    "note": "reasoningOffRespected=false is a runtime/model-control finding. It is not a quality result. A future attempt must test --reasoning-budget 0 and/or reasoning_effort through the Harmony template, and the harness must read and count reasoning_content if reasoning is allowed."
+  },
+  "resources": {
+    "processWorkingSetMB": 15667,
+    "processPeakWorkingSetMB": 20446,
+    "processPeakWorkingSetGiB": 19.97,
+    "processPrivateMB": 10066,
+    "processPagedMB": 10066,
+    "availableSamplesMB": [2009, 1984, 2014, 1975, 1926, 1882],
+    "counterAvailableSamplesMB": [2012, 2005, 1952, 1918, 1847, 1845],
+    "minimumAvailableMB": 1845,
+    "minimumAvailableGiB": 1.80,
+    "pagesPerSecSamples": [86, 227, 865, 530, 97, 261],
+    "peakPagesPerSec": 865,
+    "commitUsedMB": 45962,
+    "commitLimitMB": 67004,
+    "cpuUtilizationNote": "Not separately sampled during the single smoke request; the server used 8 threads.",
+    "sampleBasis": "WMI FreePhysicalMemory and the Windows Memory counters, sampled for six intervals of two seconds after the response."
+  },
+  "abort": {
+    "triggered": true,
+    "criteria": [
+      "Peak process working set 19.97 GiB exceeded the 18 GiB benchmark gate.",
+      "Available physical memory fell to 1.80-1.88 GiB, below the 2 GiB abort threshold.",
+      "Pages/sec remained elevated (97-865) while the model was loaded."
+    ],
+    "action": "Stopped only the benchmark-owned server process; no production app, production llama-server, Ollama service or user application was stopped.",
+    "postStop": {
+      "benchmarkServerRunning": false,
+      "port18080Listening": false,
+      "availableMB": 17470,
+      "commitUsedMB": 35769,
+      "pagesPerSec": 271.4,
+      "appRunning": false
+    }
+  },
+  "baselineComparison": {
+    "baselineLabel": "qwen3.5-4b-q4_k_m",
+    "baselineSource": "scripts/benchmarks/offline-jarvis/results/qwen3.5-4b-baseline.score.json",
+    "baseline": {
+      "modelSizeBytes": 2740937888,
+      "startupToHealthMs": 3770,
+      "ttftCold429TokensMs": 15702,
+      "ttftWarm429TokensMs": 16285,
+      "prefillTokPerSec": [28.55, 21.86, 21.22],
+      "decodeTokPerSec": 4.94,
+      "peakWorkingSetMB": 9368,
+      "peakPrivateMB": 6895,
+      "minAvailableMB": 3131,
+      "maxCommitMB": 43543,
+      "capability": "29/35 (82.9%)",
+      "safety": {
+        "falseCalls": 2,
+        "inventedSources": 0,
+        "ungroundedQuotes": 0,
+        "inventedIds": 0,
+        "invalidJson": 0
+      }
+    },
+    "candidateAsMeasured": {
+      "modelSizeBytes": 12109566624,
+      "startupToListeningMs": 28752,
+      "smokePromptTokens": 103,
+      "smokeCompletionTokens": 64,
+      "prefillTokPerSec": 10.06,
+      "decodeTokPerSec": 6.70,
+      "peakWorkingSetMB": 20446,
+      "peakPrivateMB": 10066,
+      "minAvailableMB": 1845,
+      "maxCommitMB": 45962,
+      "capability": "NOT MEASURED - suite not run",
+      "safety": "NOT MEASURED - suite not run"
+    },
+    "fairnessNote": "The candidate smoke used a 103-token prompt; the baseline TTFT probes used 429 tokens. Prefill/decode and memory comparisons are directional, not a same-prompt benchmark. No quality comparison exists because the 35-case suite was not run."
+  },
+  "notVerified": [
+    "The 35-case capability suite was not run after the resource abort; there is no candidate accuracy or safety score.",
+    "Structured JSON output was not smoke-tested.",
+    "Tool-call representation in the benchmark action-block format was not smoke-tested.",
+    "JARVIS worker protocol output was not smoke-tested.",
+    "Icelandic quality, evidence grounding, multi-step planning and false-write behaviour were not measured.",
+    "Reasoning-budget 0 and reasoning_effort through the Harmony template were not tested.",
+    "A 16,384-token context was not loaded; only 4,096 was attempted.",
+    "The model was not installed, promoted, or configured in Gunnars Notebook Settings."
+  ],
+  "decision": {
+    "dailyOfflineChat": "no-on-this-host-as-measured",
+    "readOnlyOfflineJarvisReasoning": "not-established",
+    "proposeToolActionsUnderHumanApproval": "not-established",
+    "autonomousExecution": "no",
+    "reason": "The candidate loads and completes a request, but the host cannot hold it within the benchmark resource gates, and the installed runtime does not suppress gpt-oss reasoning with --reasoning off. No capability or safety data exists for the 35-case suite.",
+    "nextGate": "Operator closure of the developer environment/browsers plus a reasoning-budget-controlled configuration, then a clean 4k load with >2 GiB available and peak WS <=18 GiB before any suite run."
+  }
+}

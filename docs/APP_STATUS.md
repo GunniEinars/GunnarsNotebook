@@ -18,7 +18,10 @@
 > answered by DeepSeek Direct (`OK`). No push was made.
 > Records: [`GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md),
 > [`ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md`](ATLAS_3_79_36_PLAYBOOK_SAFETY_HOTFIX.md). Phase C M1
-> and later remain planned; offline JARVIS and local-model benchmarking remain planned.
+> and later remain planned. Offline JARVIS benchmarking began: the Qwen3.5-4B baseline is measured
+> (29/35); the official gpt-oss-20b MXFP4 candidate loaded on the installed runtime but was aborted
+> on the resource gate (peak WS 19.97 GiB, available <2 GiB) and `--reasoning off` did not suppress
+> its reasoning channel, so the 35-case candidate suite was not run.
 >
 > **PREVIOUS INSTALLED RELEASE: v3.79.35 — JARVIS worker structured-output reliability — installed and
 > first-launched, FIRST LAUNCH PASS (2026-10-23).**

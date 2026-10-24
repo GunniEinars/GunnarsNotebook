@@ -118,3 +118,30 @@ All sampling numbers are MiB as measured by `Get-Process` / `Win32_OperatingSyst
 (82.9%), 2 false writes, 0 invented sources, 0 ungrounded quotes. See
 [`OFFLINE_JARVIS_MODEL_BENCHMARK.md`](../../../OFFLINE_JARVIS_MODEL_BENCHMARK.md)
 for the full measured report and candidate matrix.
+
+## Candidate attempt — gpt-oss-20b MXFP4 (2026-10-24)
+
+The official artifact was downloaded to
+`C:\Users\goe\Llama.cpp\models\candidates\gpt-oss-20b-mxfp4\` and its complete
+SHA-256 matched the publisher LFS OID
+`27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901`
+(12,109,566,624 bytes, Apache-2.0, `ggml-org/gpt-oss-20b-GGUF` revision
+`15dcfc7e…`). It loaded on an isolated `:18080` server at `--ctx-size 4096
+--parallel 1 --load-mode mmap`, CPU-only.
+
+**The resource gate tripped and the 35-case suite was NOT run.** A single 103-token
+Icelandic request completed in 19.8 s (prefill 10.06 tok/s, decode 6.70 tok/s),
+but the server peaked at **20,446 MiB (19.97 GiB)** working set, available
+physical memory fell to **1,845–1,882 MiB**, and Pages/sec stayed elevated
+(97–865). That is above the 18 GiB gate and below the 2 GiB abort threshold. Only
+the benchmark-owned server was stopped; memory recovered to 17.47 GiB available.
+
+`--reasoning off` was accepted but **not respected** by gpt-oss: the 64-token
+completion was entirely `reasoning_content`, `content` was empty, and
+`finish_reason` was `length`. The harness reads `content` only. A future attempt
+must set `--reasoning-budget 0` and/or `reasoning_effort` through the Harmony
+template, and must count `reasoning_content` if reasoning is allowed.
+
+Evidence: [`results/gpt-oss-20b-mxfp4-load-smoke.json`](results/gpt-oss-20b-mxfp4-load-smoke.json).
+No score file exists for this candidate, and the absence is intentional: a 0/35
+score would falsely imply that the suite ran and the model failed every case.

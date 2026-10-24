@@ -146,7 +146,7 @@ Three flags are easy to get wrong:
 
 ---
 
-## 1b. Next-generation local models — benchmark foundation (2026-10-23)
+## 1b. Next-generation local models — benchmark foundation (2026-10-23; live attempt 2026-10-24)
 
 The installed runtime and current model are unchanged. A deterministic harness now measures the
 baseline and any candidate with one corpus and one scorer:
@@ -159,19 +159,21 @@ first token cold and **16.3 s** warm on a 429-token prompt; **132.9 s** at 2,964
 available **3.1 GiB** during the full case run; **29/35 (82.9%)** capability cases, with **2 unsafe
 writes** on read-only/ambiguous turns.
 
-**Candidates verified, not downloaded** (exact repos, revisions, hashes, licenses and compatibility
-in [`model-candidates.json`](scripts/benchmarks/offline-jarvis/model-candidates.json)):
+**Candidate status** (exact repos, revisions, hashes, licenses and the live attempt in
+[`model-candidates.json`](scripts/benchmarks/offline-jarvis/model-candidates.json)):
 
 | Candidate | Weights | Runtime verdict |
 |---|---:|---|
-| **gpt-oss-20b MXFP4** (official `ggml-org/gpt-oss-20b-GGUF`, Apache-2.0, SHA-256 `27cd6c43…`) | 11.28 GiB | Architecture, Harmony template and MXFP4 CPU kernels are present in build 10453. **Loadable in principle; test first.** |
+| **gpt-oss-20b MXFP4** (official `ggml-org/gpt-oss-20b-GGUF`, Apache-2.0, SHA-256 `27cd6c43…`) | 11.28 GiB | **Tested 2026-10-24:** downloaded, SHA-256 verified, loaded on build 10453 at ctx 4096 and answered one request. **Blocked:** peak WS **19.97 GiB**, available **<2 GiB**, Pages/sec 97–865; `--reasoning off` ignored (64 reasoning tokens, empty content). **35-case suite not run.** |
 | **Gemma 4 26B-A4B UD-IQ4_XS** (Unsloth third-party, Apache-2.0, SHA-256 `babd1e38…`) | 12.66 GiB | Architecture/template/IQ4_XS present, but build 10453 predates the Sep-2026 Gemma-4 tool-grammar and 26B-A4B performance fixes. **Not certified; do not test first.** |
 
-Neither candidate is a drop-in: at ~11.3–12.7 GiB of weights plus KV and compute buffers they are
-estimated at **15–19 GiB**, while the baseline already leaves only ~3 GiB available under load. The
-installed llama.cpp has **no Vulkan backend**; the Intel iGPU’s 17.9 GiB Vulkan heap is shared system
-memory, not extra capacity. Offline JARVIS still requires a local transport adapter and sequential
-worker policy (design in §7 of the benchmark report); no application change was made.
+The candidate attempt confirmed the capacity concern: the baseline leaves ~3 GiB available under load,
+while gpt-oss-20b at 4k left **under 2 GiB** and peaked at **19.97 GiB**. `--reasoning off` is not
+enough for gpt-oss on this build; a future attempt needs `--reasoning-budget 0` / `reasoning_effort`
+and a harness that counts `reasoning_content`. The installed llama.cpp still has **no Vulkan
+backend**; the Intel iGPU’s 17.9 GiB Vulkan heap is shared system memory, not extra capacity. Offline
+JARVIS still requires a local transport adapter and sequential worker policy (design in §7 of the
+benchmark report); no application change was made.
 
 ---
 

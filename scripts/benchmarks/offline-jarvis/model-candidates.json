@@ -1,8 +1,9 @@
 {
   "schema": "gn-offline-jarvis-model-candidates/1",
   "verifiedAt": "2026-10-23T23:59:00Z",
-  "verificationMethod": "Hugging Face API metadata (repo revision, license, LFS sha256/size), publisher model cards and config, and the pinned llama.cpp source/binary at the installed build. No candidate GGUF was downloaded; no runtime or Settings were changed.",
-  "downloadedAnyCandidate": false,
+  "verificationMethod": "Hugging Face API metadata (repo revision, license, LFS sha256/size), publisher model cards and config, and the pinned llama.cpp source/binary at the installed build. The gpt-oss-20b MXFP4 candidate was later downloaded and loaded; see liveEvaluation. Gemma 4 was not downloaded; no runtime or Settings were changed.",
+  "downloadedAnyCandidate": true,
+  "downloadedCandidates": ["gpt-oss-20b-mxfp4"],
   "runtime": {
     "executable": "C:\\Users\\goe\\llama.cpp\\llama-server.exe",
     "version": "0.1.0-dev",
@@ -149,11 +150,66 @@
         "kvGiB": 0.378,
         "computeBufferGiB": "3-6 (estimated from the Qwen baseline's observed peak minus weights; MoE allocation may differ)",
         "totalGiB": "14.7-17.7",
-        "verdict": "Not safe alongside the running app and developer environment on 31.4 GiB. Plausible only with the app, dev tools and browsers closed; verify paging before any workflow."
+        "verdict": "Measured attempt exceeded the estimate: peak working set 19.97 GiB. Not viable on this 31.4 GiB host alongside the developer environment; available memory fell below 2 GiB."
+      },
+      "liveEvaluation": {
+        "attemptDate": "2026-10-24",
+        "status": "aborted-resource-gate",
+        "artifactPath": "C:\\Users\\goe\\Llama.cpp\\models\\candidates\\gpt-oss-20b-mxfp4\\gpt-oss-20b-MXFP4.gguf",
+        "downloadVerified": true,
+        "computedSha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901",
+        "sizeBytes": 12109566624,
+        "loaded": true,
+        "runtime": "llama-server 0.1.0-dev build 10453 commit 3cb7ffb1a, CPU-only",
+        "context": 4096,
+        "parallel": 1,
+        "loadMode": "mmap",
+        "startupToListeningMs": 28752,
+        "chatTemplateChars": 16616,
+        "chatTemplateFamily": "Harmony / OpenAI-MoE",
+        "smoke": {
+          "promptTokens": 103,
+          "completionTokens": 64,
+          "wallMs": 19800,
+          "prefillTokPerSec": 10.06,
+          "decodeTokPerSec": 6.7,
+          "finishReason": "length",
+          "content": "",
+          "reasoningContentCaptured": true,
+          "reasoningTokens": 64,
+          "visibleContentTokens": 0
+        },
+        "compatibility": {
+          "ggufLoads": true,
+          "simpleResponseCompletes": true,
+          "reasoningOutputSeparated": true,
+          "reasoningOffRespected": false,
+          "reasoningOffNote": "--reasoning off was accepted but gpt-oss still emitted reasoning; max_tokens=64 was consumed by reasoning_content and content was empty.",
+          "structuredJsonSmoke": "not-run",
+          "toolCallSmoke": "not-run",
+          "workerSmoke": "not-run"
+        },
+        "resources": {
+          "peakWorkingSetMiB": 20446,
+          "peakWorkingSetGiB": 19.97,
+          "workingSetMiB": 15667,
+          "privateMiB": 10066,
+          "minAvailableMiB": 1845,
+          "maxPagesPerSec": 865,
+          "commitUsedMiB": 45962,
+          "commitLimitMiB": 67004
+        },
+        "suiteRun": false,
+        "suiteCasesRun": 0,
+        "abortReason": "Peak working set 19.97 GiB exceeded the 18 GiB gate; available physical memory fell below 2 GiB; Pages/sec remained elevated.",
+        "serverStopped": true,
+        "productionUntouched": true,
+        "evidence": "scripts/benchmarks/offline-jarvis/results/gpt-oss-20b-mxfp4-load-smoke.json"
       },
       "risks": [
-        "Reasoning tokens may dominate latency on a CPU-only 5-10 tok/s decode.",
-        "No live load/performance measurement has been made (model not downloaded).",
+        "Reasoning tokens dominate the visible budget: a 64-token completion was entirely reasoning_content with empty content.",
+        "--reasoning off is accepted by build 10453 but did not suppress gpt-oss reasoning; the harness reads only content.",
+        "Measured peak working set was 19.97 GiB, above the 18 GiB gate, and available memory fell below 2 GiB.",
         "Single-channel DDR5-5600 bandwidth caps MoE decode regardless of active parameter count."
       ]
     },
@@ -250,6 +306,8 @@
   ],
   "recommendation": {
     "firstCandidate": "gpt-oss-20b-mxfp4",
+    "firstCandidateStatus": "TESTED — BLOCKED BY HOST CAPACITY AND REASONING CONTROL",
+    "liveAttemptVerdict": "The official MXFP4 artifact downloaded, hash-verified, loaded and answered one request on :18080 at ctx 4096. Peak working set 19.97 GiB and available memory below 2 GiB tripped the resource gate, so the 35-case suite was not run. --reasoning off was accepted but not respected: the 64-token completion was entirely reasoning_content with empty content. No capability or safety certification exists.",
     "why": [
       "Official ggml-org GGUF with a stable single-file SHA-256 and Apache-2.0 license.",
       "The installed runtime has the architecture, Harmony template mapping and MXFP4 CPU kernels; no post-build MXFP4 CPU fix was found.",
@@ -269,10 +327,11 @@
     "secondCandidateGate": "Only after a newer llama.cpp build that includes the Sep 2026 gemma4 fixes, and only with the official ggml-org Q4_0 OR a re-verified IQ4_XS file. Until then its compatibility is unproven."
   },
   "notVerified": [
-    "No candidate model was downloaded or loaded.",
-    "No candidate throughput, first-token latency, memory or paging measurement exists.",
-    "gpt-oss reasoning-token behaviour under --reasoning off / --reasoning-effort low is unmeasured.",
-    "Gemma 4 text-only load without mmproj is unmeasured.",
+    "The 35-case candidate suite was not run after the resource abort; there is no candidate accuracy or safety score.",
+    "No candidate TTFT probe, 2k/6k prefill probe, long-context measurement or production-prompt probe was run.",
+    "gpt-oss structured JSON output, tool-call representation and JARVIS worker output were not smoke-tested.",
+    "gpt-oss reasoning-budget 0 and reasoning_effort through the Harmony template were not tested; --reasoning off did not suppress reasoning.",
+    "Gemma 4 was not downloaded, loaded or tested.",
     "No Vulkan llama.cpp build was tested; the installed runtime has no Vulkan backend.",
     "The single-module DDR5-5600 bandwidth figure is a hardware report and a theoretical ceiling, not a measured copy bandwidth."
   ]
