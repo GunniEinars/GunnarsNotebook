@@ -21,7 +21,7 @@ installed, upgraded or launched, and nothing was pushed.** Installed production 
 | Build completed | 2026-10-25T16:03:23Z |
 | Installed production | **v3.79.36**, unchanged (see §10) |
 | Installer | **NONE built**; the only files in `target/.../bundle/nsis/` are the pre-existing v3.79.28–3.79.36 archives |
-| Git | One **local** commit, created with a process-scoped empty `core.hooksPath`; **no push** |
+| Git | **Local commits only**: source `dc01431` plus this documentation/evidence record, created with a process-scoped empty `core.hooksPath`; **no push** |
 
 ---
 
@@ -44,7 +44,8 @@ This repository has a machine-local auto-push `post-commit` hook. For this prepa
   preserved as `.git/hooks/post-commit.disabled-2026-10-22-preflight`.
 - `core.hooksPath` is **unset** locally and globally.
 - The commit was created with `git -c core.hooksPath=C:\Users\goe\AppData\Local\Temp\gn-empty-hooks-37937 commit`
-  where that directory is **empty** (0 hook files), so no hook could run.
+  where that directory is **empty** (0 hook files), so no hook could run. The same process-scoped
+  override was used for every local commit in this preparation.
 - The commit output contained no `[auto-push]` line; the branch has **no upstream** and **no push
   command was issued**. Global Git configuration was not changed.
 
