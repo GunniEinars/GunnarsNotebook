@@ -156,6 +156,25 @@ Tokens (B): **2,584 input / 2,620 output**; same estimate totals.
 Tokens (C): **0 measured** (all three responses discarded by pauses);
 **2,814 prompt / 7,200 completion** estimates preserved.
 
+### Native iteration history (not hidden)
+
+The evidence directory deliberately preserves the earlier reports:
+
+1. **Run 1** — A passed; B failed after restart because the restored paused run
+   had marked its synthesis step `failed` before the workers ran. Fixed in
+   `recomposeLocalSynthesis` (non-terminal local run with outstanding analysis
+   keeps synthesis pending). This is the second defect recorded in the
+   remediation report.
+2. **Run 2** — A and B passed; C failed because the restarted session had no
+   project context, so the new plan had no register sources and its steps were
+   legitimate no-findings results with zero provider calls. That was a harness
+   navigation defect, not a product regression. The harness now restores the
+   project context and asserts the C run carries the project and three workers.
+3. **Run 3 (final)** — **45/45 PASS**, `productionUnchanged: true`; this is the
+   `pause-delta-report-latest.json` evidence.
+
+The intermediate reports are retained rather than overwritten.
+
 ---
 
 ## 6. Synthetic versus production data isolation
