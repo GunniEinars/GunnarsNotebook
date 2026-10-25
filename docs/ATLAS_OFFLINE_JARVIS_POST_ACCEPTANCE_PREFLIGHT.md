@@ -1,15 +1,23 @@
 # Offline JARVIS — post-acceptance release-preflight preparation
 
-**Status: PREPARED, NOT APPROVED. Not installed, not pushed, not release-authorised.**
+**Status: PREPARED; independent release preflight PASS (preparation only). Not installed, not pushed, not release-authorised.**
 
 | Item | State |
 |---|---|
 | Baseline native synthetic acceptance | **PASS — preserved unchanged** |
 | Original CONDITIONAL report | **Preserved unchanged** under `docs/acceptance-evidence/2026-10-25-offline-jarvis-closeout/preserved-original/` |
 | Post-acceptance P0 fix | Implemented; full TS/Rust suites green; isolated native delta **45/45 PASS** |
-| Release preflight | **PENDING independent review** — this document prepares it |
+| Release preflight | **PASS — preparation only** |
+| v3.79.37 RC preparation | **IN PROGRESS** — isolated unbundled executable only; see [`V3_79_37_RELEASE_CANDIDATE_PREPARATION.md`](V3_79_37_RELEASE_CANDIDATE_PREPARATION.md) |
 | Production installation | **v3.79.36** remains installed; no installer was built or run |
 | Git state | Local commit only; **not pushed**; process-scoped hook bypass used for the commit |
+
+> **Current status (2026-10-25).** The native synthetic acceptance is **PASS** (the closeout
+> supersedes the CONDITIONAL result), the pause/recovery delta is **PASS (45/45)**, and the
+> independent release preflight is **PASS for preparation only**. v3.79.37 preparation is in
+> progress and authorises only an isolated unbundled executable; installer construction,
+> installation and first launch remain a separate authorisation. Installed production stays
+> **v3.79.36**.
 
 This report does not overwrite the earlier acceptance reports. It is a new,
 separate record.

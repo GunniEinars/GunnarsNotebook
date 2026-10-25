@@ -180,6 +180,7 @@ import { lifecycleOf } from './projectLifecycle';
 import { isExplicitOfflineRequest, isJarvisWorkflowRequest, startJarvisFromChat } from './jarvis';
 import { splitInstructionAndContent } from './jarvis/instructionBoundary';
 import { jarvisWriteAuthority } from './jarvis/writeInstructionLead';
+import { issueJarvisTurnAuthority } from './jarvis/turnAuthority';
 import {
   bindNotebookOperationToolCall,
   filterNotebookOperationGrants,
@@ -1359,6 +1360,13 @@ export class AgentController {
     // delimiter parser runs on this string: a `User request:` line inside a
     // pasted email is CONTENT, not authority. (Fifth-gate P0.)
     const trustedUserText = turnAuthorityInput.authorityMessage;
+    // v3.79.37 — ONE immutable authority decision for this turn, computed from
+    // the FULL operator message. Every `start_jarvis_workflow` call this turn
+    // makes receives it through the execution context, so the tool path can
+    // never re-derive a wider authority from the narrowed instruction.
+    const jarvisTurnAuthority = hasTrustedUserMessage
+      ? issueJarvisTurnAuthority(trustedUserText)
+      : undefined;
     // The conservative instruction/content boundary. Only `instruction` may
     // classify the turn, start a workflow, resolve a row or authorise a write;
     // pasted/quoted material stays content even though the MODEL still sees it
@@ -1656,8 +1664,10 @@ export class AgentController {
       // "offline" word inside a pasted document.
       try {
         const started = await startJarvisFromChat({
-          // The user's own message is the authoritative scope on both paths.
-          userMessage: authorityMessage,
+          // The operator's FULL message is the authoritative scope on both paths.
+          // v3.79.37 — never the narrowed instruction: the engine recomputes the
+          // write decision from this same text and can only narrow it.
+          userMessage: trustedUserText,
           goal: jarvisInstruction.instruction,
           instructionText: jarvisInstruction.instruction,
           // FINAL H2 — a workflow may only write when the operator's JARVIS
@@ -1837,7 +1847,8 @@ export class AgentController {
           projectId: effectiveProjectId,
           turnId,
           rawUserMessage: cleanMessage,
-          trustedUserMessage: hasTrustedUserMessage ? authorityMessage : undefined,
+          trustedUserMessage: hasTrustedUserMessage ? trustedUserText : undefined,
+          jarvisTurnAuthority,
           writeEnvelope: gateWriteEnvelope(
             deriveWriteEnvelope(authorityMessage, turnIntent),
             turnWriteGate
@@ -3767,7 +3778,8 @@ export class AgentController {
           const toolResult = await toolExecutor.execute(toolCallObj, {
             // The user's own message, never the concatenated model prompt.
             rawUserMessage: cleanMessage,
-            trustedUserMessage: hasTrustedUserMessage ? authorityMessage : undefined,
+            trustedUserMessage: hasTrustedUserMessage ? trustedUserText : undefined,
+            jarvisTurnAuthority,
             sessionId: convId,
             turnId,
             activeUserMessageId: context.activeUserMessageId,
@@ -3953,7 +3965,8 @@ export class AgentController {
           const toolResult = await toolExecutor.execute(toolCallObj, {
             // The user's own message, never the concatenated model prompt.
             rawUserMessage: cleanMessage,
-            trustedUserMessage: hasTrustedUserMessage ? authorityMessage : undefined,
+            trustedUserMessage: hasTrustedUserMessage ? trustedUserText : undefined,
+            jarvisTurnAuthority,
             sessionId: convId,
             turnId,
             activeUserMessageId: context.activeUserMessageId,
@@ -4358,7 +4371,8 @@ User's original request: "${message}"`;
               const toolResult = await toolExecutor.execute(toolCallObj, {
                 // The user's own message, never the concatenated model prompt.
                 rawUserMessage: cleanMessage,
-                trustedUserMessage: hasTrustedUserMessage ? authorityMessage : undefined,
+                trustedUserMessage: hasTrustedUserMessage ? trustedUserText : undefined,
+                jarvisTurnAuthority,
                 sessionId: convId,
                 turnId,
                 activeUserMessageId: context.activeUserMessageId,
@@ -5337,6 +5351,11 @@ User's original request: "${message}"`;
     // message (fifth-gate P0). The instruction half is the only authority; the
     // full typed turn remains the READ-ONLY context the model sees.
     const trustedUserText = turnAuthority.trusted ? turnAuthority.authorityMessage : '';
+    // v3.79.37 — the same immutable full-message authority decision the streaming
+    // path mints, so every deterministic sub-path below is bounded by it too.
+    const jarvisTurnAuthority = turnAuthority.trusted
+      ? issueJarvisTurnAuthority(trustedUserText)
+      : undefined;
     const instructionBoundary = turnAuthority.trusted
       ? splitInstructionAndContent(trustedUserText)
       : {
@@ -5446,7 +5465,8 @@ User's original request: "${message}"`;
       try {
         const toolResult = await toolExecutor.execute(toolCall, {
           rawUserMessage: authorityInput,
-          trustedUserMessage: turnAuthority.trusted ? authorityInput : undefined,
+          trustedUserMessage: turnAuthority.trusted ? trustedUserText : undefined,
+          jarvisTurnAuthority,
           sessionId: sessionId || 'system',
           projectId: context.projectId,
           ...(proactiveAuthority
@@ -5510,7 +5530,8 @@ User's original request: "${message}"`;
       try {
         const toolResult = await toolExecutor.execute(toolCall, {
           rawUserMessage: authorityInput,
-          trustedUserMessage: turnAuthority.trusted ? authorityInput : undefined,
+          trustedUserMessage: turnAuthority.trusted ? trustedUserText : undefined,
+          jarvisTurnAuthority,
           sessionId: sessionId || 'system',
           projectId: context.projectId,
           ...(directAuthority

@@ -41,6 +41,7 @@ import {
   validateJarvisPlan,
 } from '../lib/jarvis/plan';
 import { authorizeJarvisToolStart } from '../lib/jarvis/toolAuthority';
+import { issueJarvisTurnAuthority } from '../lib/jarvis/turnAuthority';
 import { planIntegrityDigest } from '../lib/jarvis/runIntegrity';
 import { JarvisEngine } from '../lib/jarvis/engine';
 import { parseJarvisRuns, serializeJarvisRuns } from '../lib/jarvis/store';
@@ -289,6 +290,7 @@ describe('P0 — the Notebook document cannot become the authoritative message',
         authorizeJarvisToolStart({
           goal: 'Hvað segir skjálið?',
           userMessage: resolved.authorityMessage,
+          turnAuthority: issueJarvisTurnAuthority(resolved.authorityMessage),
           userMessageTrusted: true,
         }).ok
       ).toBe(false);
@@ -343,7 +345,13 @@ describe('P0 — the Notebook document cannot become the authoritative message',
     expect(controller).toContain('const cleanMessage = hasTrustedUserMessage');
     // The tool context carries the user message, never the composed prompt.
     expect(controller).not.toContain('rawUserMessage: message');
-    expect(controller).toContain('trustedUserMessage: hasTrustedUserMessage ? authorityMessage : undefined');
+    // v3.79.37 — the FULL operator message, not the narrowed instruction, plus
+    // the immutable full-message authority grant. A shortened instruction alone
+    // can no longer promote a denied write to an allowed one.
+    expect(controller).toContain('trustedUserMessage: hasTrustedUserMessage ? trustedUserText : undefined');
+    expect(controller).toContain('jarvisTurnAuthority');
+    expect(controller).toContain('issueJarvisTurnAuthority(trustedUserText)');
+    expect(controller).not.toContain('trustedUserMessage: hasTrustedUserMessage ? authorityMessage : undefined');
   });
 
   it('plans no action for a read-only trusted question and a create action for a trusted explicit request', () => {

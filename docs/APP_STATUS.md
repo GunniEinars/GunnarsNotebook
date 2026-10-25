@@ -1,5 +1,18 @@
 # App Status — Gunnars Notebook
 
+> **v3.79.37 RELEASE CANDIDATE PREPARATION — IN PROGRESS (2026-10-25). Installed production
+> remains v3.79.36.** An isolated, unbundled v3.79.37 executable is the only artifact prepared;
+> **no NSIS installer was built or run, no installation/upgrade occurred and installed production
+> was not launched.** Offline JARVIS native synthetic acceptance **PASS** (the closeout supersedes
+> the preserved CONDITIONAL report) and the post-acceptance pause/recovery delta **PASS** (45/45);
+> the independent release preflight is **PASS for preparation only**. The latent full-message
+> JARVIS tool-authority MEDIUM is fixed and pinned by
+> `jarvisFullMessageToolAuthority.test.ts` (full operator message + immutable grant; missing
+> provenance fails closed). Local prerequisites are advisory only (no RAM threshold, no forced
+> disable); the pinned GGUF path is a machine-specific deployment dependency. Installer
+> construction, installation and first launch remain a separate authorisation.
+> Record: [`V3_79_37_RELEASE_CANDIDATE_PREPARATION.md`](V3_79_37_RELEASE_CANDIDATE_PREPARATION.md).
+
 > **INSTALLED RELEASE: v3.79.36 — Phase C M0 Playbook automatic-execution safety hotfix —
 > installed and first-launched, FIRST LAUNCH PASS (2026-10-23).**
 > 27,451,415 bytes, SHA-256 `49A48593541869C181A6358ECB1A4CD845859ABF5D0E08F9C4D96BFE1541410F`,

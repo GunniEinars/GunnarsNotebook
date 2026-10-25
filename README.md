@@ -23,11 +23,16 @@ AI-Powered Project Management System with NotebookLM capabilities.
 > writes. Live provider performance was not re-benchmarked at first launch. Contract and
 > limitations: [`docs/ATLAS_JARVIS_PHASE_B.md`](docs/ATLAS_JARVIS_PHASE_B.md).
 >
-> **Offline JARVIS transport foundation — development working tree, 2026-10-24.** A read-only
-> local worker can now run bounded analysis on the production llama.cpp build 10453 and
+> **Offline JARVIS — native acceptance PASS; v3.79.37 release candidate preparation in progress.**
+> A read-only local worker runs bounded analysis on the production llama.cpp build 10453 and
 > Qwen3.5-4B, selected explicitly by the user, with loopback/model identity verification, no
-> cloud fallback, no actions and no writes. **Not installed, not pushed, not production-certified;
-> installed release remains v3.79.36.** No live production-server acceptance was run in this pass.
+> cloud fallback, no actions and no writes. Native synthetic acceptance **PASS** and the
+> post-acceptance pause/recovery delta **PASS** (45/45); the earlier CONDITIONAL report is
+> preserved unchanged and is superseded by the closeout. An independent release preflight is
+> **PASS** for preparation only. **Installed production remains v3.79.36; no installer was built
+> or run.** Records:
+> [`docs/ATLAS_OFFLINE_JARVIS_NATIVE_ACCEPTANCE_CLOSEOUT.md`](docs/ATLAS_OFFLINE_JARVIS_NATIVE_ACCEPTANCE_CLOSEOUT.md),
+> [`docs/ATLAS_OFFLINE_JARVIS_PAUSE_ACCOUNTING_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_PAUSE_ACCOUNTING_REMEDIATION.md).
 > Contract: [`docs/ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md`](docs/ATLAS_OFFLINE_JARVIS_TRANSPORT_FOUNDATION.md).
 
 ## Prerequisites

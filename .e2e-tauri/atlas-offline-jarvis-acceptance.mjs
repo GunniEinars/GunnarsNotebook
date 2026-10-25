@@ -537,10 +537,18 @@ async function scenarioB_threeDocuments(driver, project, selected) {
   const findings = analysis.flatMap((s) => s.findings || []);
   const synth = Object.values(run.steps || {}).find((s) => s.kind === 'synthesis')?.output || '';
   const allEvidence = findings.flatMap((f) => f.evidence || []);
+  // v3.79.37 — mirror the PRODUCTION validator's presence rule exactly
+  // (`normalizeForQuote` in worker.ts): whitespace is collapsed and case is
+  // ignored, because a faithful quote may wrap differently or copy a heading in
+  // a different case. A paraphrase still fails, and the production validator
+  // (which ran to accept these findings) rejects any quote absent from its
+  // source; this check independently re-derives the same fact from the stored
+  // run rather than trusting that result.
+  const normQuote = (v) => String(v ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
   const quotesVerified = allEvidence.every((e) => {
     const src = (run.sources || []).find((s) => s.id === e.sourceId);
     if (!src || !src.text || !e.quote) return false;
-    return src.text.includes(e.quote);
+    return normQuote(src.text).includes(normQuote(e.quote));
   });
   const contradictions = analysis
     .flatMap((s) => s.contradictions || [])

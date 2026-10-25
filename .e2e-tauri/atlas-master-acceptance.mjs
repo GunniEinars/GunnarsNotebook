@@ -340,8 +340,11 @@ async function main() {
       const editDisabled = editBtn.length === 1
         ? await driver.executeScript('return !!arguments[0].disabled;', editBtn[0])
         : false;
-      check(S, editBtn.length === 1 && editDisabled === true,
-        'a high-impact approval is NOT editable (an approval cannot be re-aimed)');
+      // v3.79.36 RETIRED edit-before-approve for a bound, one-shot request: the
+      // current card exposes NO edit control at all. An older build exposed one
+      // DISABLED control. Either is non-editable; an enabled one is a failure.
+      check(S, editBtn.length === 0 || (editBtn.length === 1 && editDisabled === true),
+        `a high-impact approval is NOT editable (edit controls=${editBtn.length}, disabled=${editDisabled})`);
 
       const turn = await lastAssistantTurnText(driver);
       check(S, /Nothing was changed/i.test(turn), 'the chat says nothing was changed before approval');

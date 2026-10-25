@@ -15,6 +15,17 @@
 > [`GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md`](GUNNARS_NOTEBOOK_V3_79_36_FIRST_LAUNCH.md) and
 > [`APP_STATUS.md`](APP_STATUS.md). §0a below is the **v3.79.35** pointer retained as history.
 > §0 and §§18–23 are chronological certification records, preserved as history.
+>
+> **v3.79.37 release candidate preparation (2026-10-25) — IN PROGRESS; production unchanged.**
+> Offline JARVIS native synthetic acceptance is **PASS** (closeout supersedes the preserved
+> CONDITIONAL report), the post-acceptance pause/recovery delta is **PASS** (45/45), and the
+> independent release preflight is **PASS for preparation only**. The latent full-message JARVIS
+> tool-authority MEDIUM is fixed (`turnAuthority.ts` + `toolAuthority.ts`, pinned by
+> `jarvisFullMessageToolAuthority.test.ts`). An isolated unbundled v3.79.37 executable is prepared;
+> **no installer, installation, production launch, schema migration or production data write is
+> authorised by this preparation.** Offline JARVIS remains read-only analysis, not full offline
+> Atlas tool autonomy. See
+> [`V3_79_37_RELEASE_CANDIDATE_PREPARATION.md`](V3_79_37_RELEASE_CANDIDATE_PREPARATION.md).
 
 ---
 

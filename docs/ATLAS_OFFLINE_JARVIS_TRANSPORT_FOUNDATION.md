@@ -1,8 +1,12 @@
 # Atlas Offline JARVIS Transport Foundation
 
-**Status:** implemented and tested in the development working tree on 2026-10-24.
-**Not installed. Not pushed. Not production-certified. Not an autonomous offline
-agent.** The installed release remains **v3.79.36**, unchanged.
+**Status:** implemented, tested and **native-synthetic-acceptance PASS** (2026-10-25 closeout;
+the earlier CONDITIONAL report is preserved unchanged and superseded). Its post-acceptance
+pause/recovery delta is **PASS** (45/45) and the independent release preflight is **PASS for
+preparation only**. **Not installed. Not pushed. Not production-certified. Not an autonomous
+offline agent.** The installed release remains **v3.79.36**, unchanged; v3.79.37 preparation
+authorises only an isolated unbundled executable — no installer, installation, production launch,
+schema migration or push.
 
 This release adds a narrowly scoped, read-only local-worker transport over the
 existing production llama.cpp build **10453** and the production **Qwen3.5-4B**

@@ -588,6 +588,43 @@ pub fn jarvis_local_worker_cancel(request_id: String) -> Result<Value, String> {
 
 // ── Identity inspection ─────────────────────────────────────────────────────
 
+/// Facts a user can act on before an offline run.
+///
+/// v3.79.37 — deliberately ADVISORY. Free physical memory is NOT probed and NOT
+/// turned into a threshold: the application has measured no RAM guarantee for
+/// this model, and a speculative gate could disable a runtime that works on a
+/// smaller machine. What is reported is what can be established: the pinned
+/// machine-specific model path, whether that file is present, the qualified
+/// build, the real per-request ceiling and honest troubleshooting guidance.
+fn prerequisites_payload() -> Value {
+    let (present, bytes) = match std::fs::metadata(EXPECTED_LOCAL_MODEL_PATH) {
+        Ok(meta) if meta.is_file() => (true, Some(meta.len())),
+        _ => (false, None),
+    };
+    json!({
+        "modelPath": EXPECTED_LOCAL_MODEL_PATH,
+        "modelFilePresent": present,
+        "modelFileBytes": bytes,
+        "expectedBuild": EXPECTED_LOCAL_BUILD,
+        "workerTimeoutMs": MAX_LOCAL_TIMEOUT_MS,
+        // Named explicitly so a reader can see this is a LIMIT of the probe,
+        // never a claim that enough memory is available.
+        "freeMemoryProbe": "unavailable",
+        "guidance": [
+            format!(
+                "Offline JARVIS requires the pinned Qwen3.5-4B Q4_K_M GGUF at the machine-specific path {}.",
+                EXPECTED_LOCAL_MODEL_PATH
+            ),
+            format!(
+                "It requires llama.cpp build {} serving that exact file on the configured loopback endpoint. Another build or another model file is refused.",
+                EXPECTED_LOCAL_BUILD
+            ),
+            "Free-memory telemetry is not used to decide whether a run may start, so no RAM guarantee is claimed. Close memory-heavy applications if the server cannot load the model.",
+            "One local worker request may take up to 300 seconds. A pause after the request was dispatched is a real attempt and is charged to the bounded attempt ledger.",
+        ],
+    })
+}
+
 fn identity_payload(identity: &LocalWorkerIdentity) -> Value {
     json!({
         "endpoint": identity.endpoint,
@@ -606,6 +643,7 @@ fn identity_payload(identity: &LocalWorkerIdentity) -> Value {
         "responseModel": identity.response_model,
         "responseModelVerified": identity.response_model_verified,
         "identityConsistent": identity.identity_consistent,
+        "prerequisites": prerequisites_payload(),
     })
 }
 
@@ -659,7 +697,10 @@ fn identity_failure(identity: &LocalWorkerIdentity, base_url: &str) -> Value {
     if !identity.reachable || !identity.model_loaded {
         return failure(
             "local_unavailable",
-            "The configured local llama.cpp runtime did not answer on the application's inference endpoint. It was not started or replaced by this request. Configure or start it through the application, then retry.",
+            &format!(
+                "The configured local llama.cpp runtime did not answer on the application's inference endpoint. It was not started or replaced by this request. Configure or start it through the application, then retry. Offline JARVIS requires llama.cpp build {} serving the machine-specific model file {}.",
+                EXPECTED_LOCAL_BUILD, EXPECTED_LOCAL_MODEL_PATH
+            ),
             identity,
         );
     }
@@ -675,8 +716,11 @@ fn identity_failure(identity: &LocalWorkerIdentity, base_url: &str) -> Value {
         return failure(
             "local_identity_mismatch",
             &format!(
-                "The server on the configured endpoint is not serving the expected model. Expected {} / {}; it reported {}.",
-                identity.expected_model, identity.expected_model_file, reported
+                "The server on the configured endpoint is not serving the expected model. Expected {} / {} at {}; it reported {}.",
+                identity.expected_model,
+                identity.expected_model_file,
+                EXPECTED_LOCAL_MODEL_PATH,
+                reported
             ),
             identity,
         );
@@ -1395,6 +1439,27 @@ mod tests {
         assert!(!identity.accepted(), "buildVerified: null must not count as verified");
         identity.build_verified = Some(false);
         assert!(!identity.accepted());
+    }
+
+    #[test]
+    fn local_prerequisites_are_advisory_and_name_the_machine_specific_dependency() {
+        let facts = prerequisites_payload();
+        assert_eq!(facts["modelPath"], EXPECTED_LOCAL_MODEL_PATH);
+        assert_eq!(facts["expectedBuild"], EXPECTED_LOCAL_BUILD);
+        // The probe LIMIT is stated; it is not a memory guarantee and must not
+        // become a gate.
+        assert_eq!(facts["freeMemoryProbe"], "unavailable");
+        assert_eq!(
+            facts["workerTimeoutMs"].as_u64(),
+            Some(MAX_LOCAL_TIMEOUT_MS)
+        );
+        // Presence is reported as a fact, never as a refusal on its own.
+        assert!(facts["modelFilePresent"].is_boolean());
+        let guidance = facts["guidance"].as_array().expect("guidance list");
+        assert!(guidance.len() >= 3);
+        assert!(guidance
+            .iter()
+            .any(|line| line.as_str().unwrap_or("").contains(EXPECTED_LOCAL_MODEL_PATH)));
     }
 
     fn fake_model() -> String {

@@ -1,5 +1,14 @@
 # Atlas JARVIS — Phase B: unified multi-worker engine and durable supervised workflows
 
+> **v3.79.37 status note (2026-10-25).** The Offline JARVIS companion is now
+> **native-acceptance PASS** (closeout supersedes the preserved CONDITIONAL report) and its
+> post-acceptance pause/recovery delta is **PASS** (45/45). The latent full-message JARVIS
+> tool-authority MEDIUM is fixed: `authorizeJarvisToolStart` now requires the immutable
+> full-message grant and can only narrow, never widen, write authority. **Installed production
+> remains v3.79.36**; v3.79.37 preparation builds only an isolated unbundled executable, and no
+> installer, installation, production launch, schema migration or push is authorised. See
+> [`V3_79_37_RELEASE_CANDIDATE_PREPARATION.md`](V3_79_37_RELEASE_CANDIDATE_PREPARATION.md).
+
 **Version:** 3.79.35 (**installed 2026-10-23; first launch PASS**). This document describes the
 Phase B multi-worker engine and the v3.79.35 worker structured-output correction over it.
 **Status:** installed through the accepted controlled current-user NSIS installation and launched

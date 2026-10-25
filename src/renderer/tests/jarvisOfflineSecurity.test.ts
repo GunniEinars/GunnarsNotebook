@@ -36,6 +36,7 @@ import {
   type JarvisWorkerTransport,
 } from '../lib/jarvis/transport';
 import { authorizeJarvisToolStart } from '../lib/jarvis/toolAuthority';
+import { issueJarvisTurnAuthority } from '../lib/jarvis/turnAuthority';
 import { classifyTurn } from '../lib/atlasRuntime/intent';
 import type { JarvisPlan, JarvisRun, JarvisSource } from '../lib/jarvis/types';
 
@@ -245,6 +246,7 @@ describe('offline JARVIS — tool authority', () => {
       goal: 'JARVIS: create a task for the contractor.',
       userMessageTrusted: true,
       userMessage: pasted,
+      turnAuthority: issueJarvisTurnAuthority(pasted),
       contextProjectId: 'project-1',
     });
     expect(result.ok).toBe(false);
@@ -256,6 +258,7 @@ describe('offline JARVIS — tool authority', () => {
       goal: 'JARVIS: analyse the document in parallel.',
       userMessageTrusted: true,
       userMessage: 'What does the document say?',
+      turnAuthority: issueJarvisTurnAuthority('What does the document say?'),
       projectId: 'project-1',
       contextProjectId: 'project-1',
     });
@@ -268,6 +271,7 @@ describe('offline JARVIS — tool authority', () => {
       goal: 'JARVIS: analyse the document and create a task.',
       userMessageTrusted: true,
       userMessage: 'JARVIS: analyse the document in parallel.',
+      turnAuthority: issueJarvisTurnAuthority('JARVIS: analyse the document in parallel.'),
       contextProjectId: 'project-1',
     });
     expect(result.ok).toBe(false);
@@ -279,6 +283,7 @@ describe('offline JARVIS — tool authority', () => {
       goal: 'JARVIS: analyse the document.',
       userMessageTrusted: true,
       userMessage: 'JARVIS: analyse the document.',
+      turnAuthority: issueJarvisTurnAuthority('JARVIS: analyse the document.'),
       projectId: 'project-other',
       contextProjectId: 'project-1',
     });
@@ -291,6 +296,7 @@ describe('offline JARVIS — tool authority', () => {
       goal: 'JARVIS: analyse the document.',
       userMessageTrusted: true,
       userMessage: 'JARVIS: analyse the document.',
+      turnAuthority: issueJarvisTurnAuthority('JARVIS: analyse the document.'),
       projectId: 'project-injected',
     });
     expect(result.ok).toBe(true);
@@ -302,6 +308,7 @@ describe('offline JARVIS — tool authority', () => {
       goal: 'JARVIS: analyse the document.',
       userMessageTrusted: true,
       userMessage: 'JARVIS: analyse the document.',
+      turnAuthority: issueJarvisTurnAuthority('JARVIS: analyse the document.'),
       workerRuntime: 'local',
     });
     expect(result.ok).toBe(false);
@@ -313,6 +320,7 @@ describe('offline JARVIS — tool authority', () => {
       goal: 'JARVIS offline: analyse the document.',
       userMessageTrusted: true,
       userMessage: 'JARVIS offline: analyse the document.',
+      turnAuthority: issueJarvisTurnAuthority('JARVIS offline: analyse the document.'),
       workerRuntime: 'cloud',
     });
     expect(result.ok).toBe(true);

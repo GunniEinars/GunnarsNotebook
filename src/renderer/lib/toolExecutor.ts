@@ -3251,13 +3251,25 @@ export interface ExecutionContext {
   knowledgeBaseId?: string;
   rawUserMessage?: string;
   /**
-   * The operator's ACTUAL message for this turn, when the surface could supply
-   * it separately from the composed model prompt. `start_jarvis_workflow`
-   * reads THIS and refuses when it is absent: a concatenated Notebook prompt
-   * (document bodies + instruction) is not user authority, and no delimiter
-   * inside it can become authority.
+   * The operator's FULL message for this turn, when the surface could supply it
+   * separately from the composed model prompt. `start_jarvis_workflow` reads it
+   * only as a cross-check against `jarvisTurnAuthority`: a concatenated Notebook
+   * prompt (document bodies + instruction) is not user authority, and no
+   * delimiter inside it can become authority.
+   *
+   * v3.79.37 — it must be the WHOLE operator message, never the narrowed
+   * instruction. The narrowed text is what the write-authority bug was built on.
    */
   trustedUserMessage?: string;
+  /**
+   * v3.79.37 — the immutable, app-minted turn-authority decision for
+   * `start_jarvis_workflow` (see `jarvis/turnAuthority.ts`). It is computed ONCE
+   * from the full operator message, branded in a module-private WeakSet, and can
+   * only narrow the decision (its `writesAuthorized` is ANDed with a
+   * recomputation from the same full text). Tool arguments can never supply one;
+   * its absence fails the workflow start closed.
+   */
+  jarvisTurnAuthority?: unknown;
   /**
    * Set only by the JARVIS engine for an action it executes. The human-approval
    * card records `goalId: jarvis:<runId>` so a later execution can refuse a

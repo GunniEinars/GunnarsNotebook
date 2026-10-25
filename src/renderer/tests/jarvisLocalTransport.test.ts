@@ -22,6 +22,7 @@ import { composeLocalEvidenceSummary } from '../lib/jarvis/synthesis';
 import { classifyTurn } from '../lib/atlasRuntime/intent';
 import {
   JarvisTransportError,
+  createLocalWorkerTransport,
   type JarvisLocalIdentity,
   type JarvisTransportPreflight,
   type JarvisTransportRequest,
@@ -657,5 +658,62 @@ describe('offline JARVIS transport foundation', () => {
     expect(summary.answer).toContain(EVIDENCE);
     expect(summary.answer).toContain('No action was executed');
     expect(summary.verifiedEvidence).toBe(1);
+  });
+});
+
+describe('local prerequisites mapping (v3.79.37)', () => {
+  const pinned = 'C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf';
+
+  it('carries the machine-specific path and states the free-memory probe limit', async () => {
+    const transport = createLocalWorkerTransport({
+      invoke: async () => ({
+        ok: true,
+        identity: {
+          ...identity(),
+          prerequisites: {
+            modelPath: pinned,
+            modelFilePresent: true,
+            modelFileBytes: 2_500_000_000,
+            expectedBuild: '10453',
+            workerTimeoutMs: 300_000,
+            freeMemoryProbe: 'unavailable',
+            guidance: ['pinned path', 'qualified build', 'no RAM guarantee'],
+          },
+        },
+      }),
+    });
+
+    const preflight = await transport.preflight!();
+    expect(preflight.ok).toBe(true);
+    expect(preflight.identity?.prerequisites?.modelPath).toBe(pinned);
+    expect(preflight.identity?.prerequisites?.modelFilePresent).toBe(true);
+    expect(preflight.identity?.prerequisites?.workerTimeoutMs).toBe(300_000);
+    expect(preflight.identity?.prerequisites?.freeMemoryProbe).toBe('unavailable');
+    expect(preflight.identity?.prerequisites?.guidance.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('never turns the advisory prerequisite block into a refusal', async () => {
+    const transport = createLocalWorkerTransport({
+      invoke: async () => ({
+        ok: true,
+        identity: {
+          ...identity(),
+          prerequisites: {
+            modelPath: pinned,
+            modelFilePresent: false,
+            modelFileBytes: null,
+            expectedBuild: '10453',
+            workerTimeoutMs: 300_000,
+            freeMemoryProbe: 'unavailable',
+            guidance: [],
+          },
+        },
+      }),
+    });
+
+    // Presence is a FACT, not a gate: the server identity still decides.
+    const preflight = await transport.preflight!();
+    expect(preflight.ok).toBe(true);
+    expect(preflight.identity?.prerequisites?.modelFilePresent).toBe(false);
   });
 });

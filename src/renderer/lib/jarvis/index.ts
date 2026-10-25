@@ -24,6 +24,8 @@ export {
 export { splitInstructionAndContent } from './instructionBoundary';
 export { jarvisWriteAuthority } from './writeInstructionLead';
 export type { JarvisWriteAuthorityDecision } from './writeInstructionLead';
+export { issueJarvisTurnAuthority, isJarvisTurnAuthority } from './turnAuthority';
+export type { JarvisTurnAuthority } from './turnAuthority';
 export { planIntegrityDigest, reconcilePlanAndSteps, revalidateStoredRun } from './runIntegrity';
 export { runAnalysisWorker, parseWorkerReply, validateWorkerFindings, buildWorkerPrompt } from './worker';
 export {
@@ -40,6 +42,7 @@ export type {
   JarvisTransportRequest,
   JarvisTransportResponse,
   JarvisLocalIdentity,
+  JarvisLocalPrerequisites,
 } from './transport';
 export { parseSynthesisReply, buildSynthesisPrompt, sanitizeSynthesisArgs, verifyAnswerReferences } from './synthesis';
 export { recoverJarvisRunsOnBoot, serializeJarvisRuns, parseJarvisRuns } from './store';
@@ -47,57 +50,74 @@ export { authorizeJarvisToolStart } from './toolAuthority';
 
 let initialized: Promise<void> | null = null;
 
-function registerToolBridge(): void {
-  setJarvisStartHandler(async (args: JarvisToolStartArgs, context?: ExecutionContext): Promise<ToolResult> => {
-    try {
-      const authority = authorizeJarvisToolStart({
-        goal: args.goal,
-        projectId: args.projectId,
-        workerRuntime: args.workerRuntime,
-        offline: args.offline,
-        // NEVER `rawUserMessage`: on the Notebook surface that is the composed
-        // model prompt (documents + instruction). Only the separately supplied
-        // operator message is authority.
-        userMessage: String(context?.trustedUserMessage ?? ''),
-        userMessageTrusted: Boolean(context?.trustedUserMessage?.trim()),
-        contextProjectId: context?.projectId,
-      });
-      if (!authority.ok) {
-        return {
-          content: authority.reason,
-          metadata: { notApplied: true },
-        };
-      }
-      const sources = readToolSources(args.sources);
-      const result = await jarvisEngine.start({
-        userMessage: authority.userMessage,
-        goal: authority.goal,
-        instructionText: authority.instructionText,
-        writesAuthorized: authority.writesAuthorized,
-        userMessageTrusted: true,
-        conversationId: String(context?.sessionId || 'default-main-chat'),
-        ...(authority.projectId ? { projectId: authority.projectId } : {}),
-        ...(authority.workerRuntime ? { workerRuntime: authority.workerRuntime } : {}),
-        sources,
-        surfaceArtifactId: String(args.artifactId ?? '') || undefined,
-        surfaceArtifactTitle: String(args.artifactTitle ?? '') || undefined,
-      });
+/**
+ * The ONE production handler for a MODEL-originated `start_jarvis_workflow`.
+ *
+ * Exported so the trust contract can be exercised directly in tests with the
+ * real controller context, in addition to being registered with the executor
+ * bridge. It reads authority ONLY from the app-minted turn grant: tool arguments,
+ * the model's goal, retrieved text and prior turns can never create it.
+ */
+export async function handleJarvisToolStart(
+  args: JarvisToolStartArgs,
+  context?: ExecutionContext
+): Promise<ToolResult> {
+  try {
+    const authority = authorizeJarvisToolStart({
+      goal: args.goal,
+      projectId: args.projectId,
+      workerRuntime: args.workerRuntime,
+      offline: args.offline,
+      // The immutable full-message decision minted by the interactive turn.
+      // Absent for every non-chat caller (Telegram/renderer bridge/loop), which
+      // therefore fails closed — exactly as before.
+      turnAuthority: context?.jarvisTurnAuthority,
+      // NEVER `rawUserMessage`: on the Notebook surface that is the composed
+      // model prompt (documents + instruction). This is a cross-check against
+      // the grant, not the authority itself.
+      userMessage: String(context?.trustedUserMessage ?? ''),
+      userMessageTrusted: Boolean(context?.trustedUserMessage?.trim()),
+      contextProjectId: context?.projectId,
+    });
+    if (!authority.ok) {
       return {
-        content: result.message,
-        metadata: {
-          jarvisRunId: result.runId,
-          jarvisStarted: true,
-          jarvisMode: result.plan.mode,
-          jarvisSteps: result.plan.steps.length,
-        },
-      };
-    } catch (e) {
-      return {
-        content: `${e instanceof Error ? e.message : String(e)} Nothing was changed.`,
+        content: authority.reason,
         metadata: { notApplied: true },
       };
     }
-  });
+    const sources = readToolSources(args.sources);
+    const result = await jarvisEngine.start({
+      userMessage: authority.userMessage,
+      goal: authority.goal,
+      instructionText: authority.instructionText,
+      writesAuthorized: authority.writesAuthorized,
+      userMessageTrusted: true,
+      conversationId: String(context?.sessionId || 'default-main-chat'),
+      ...(authority.projectId ? { projectId: authority.projectId } : {}),
+      ...(authority.workerRuntime ? { workerRuntime: authority.workerRuntime } : {}),
+      sources,
+      surfaceArtifactId: String(args.artifactId ?? '') || undefined,
+      surfaceArtifactTitle: String(args.artifactTitle ?? '') || undefined,
+    });
+    return {
+      content: result.message,
+      metadata: {
+        jarvisRunId: result.runId,
+        jarvisStarted: true,
+        jarvisMode: result.plan.mode,
+        jarvisSteps: result.plan.steps.length,
+      },
+    };
+  } catch (e) {
+    return {
+      content: `${e instanceof Error ? e.message : String(e)} Nothing was changed.`,
+      metadata: { notApplied: true },
+    };
+  }
+}
+
+function registerToolBridge(): void {
+  setJarvisStartHandler(handleJarvisToolStart);
 }
 
 function readToolSources(raw: unknown): Array<{ id: string; label?: string }> {

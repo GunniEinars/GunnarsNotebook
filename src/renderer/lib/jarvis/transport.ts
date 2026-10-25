@@ -76,6 +76,22 @@ export class JarvisTransportError extends Error {
   }
 }
 
+/**
+ * Facts a user can act on before an offline run. v3.79.37 — ADVISORY only:
+ * `freeMemoryProbe: 'unavailable'` is a stated limit, never a claim that enough
+ * memory exists, and nothing here force-disables a run.
+ */
+export interface JarvisLocalPrerequisites {
+  /** The machine-specific pinned GGUF path this deployment requires. */
+  modelPath: string;
+  modelFilePresent: boolean;
+  modelFileBytes: number | null;
+  expectedBuild: string;
+  workerTimeoutMs: number;
+  freeMemoryProbe: string;
+  guidance: string[];
+}
+
 export interface JarvisLocalIdentity {
   endpoint: string;
   loopback: boolean;
@@ -98,6 +114,8 @@ export interface JarvisLocalIdentity {
   responseModelVerified?: boolean;
   /** True when preflight and chat-response identities agreed. */
   identityConsistent?: boolean;
+  /** Read-only prerequisites and honest troubleshooting guidance. */
+  prerequisites?: JarvisLocalPrerequisites;
 }
 
 export interface JarvisTransportPreflight {
@@ -216,8 +234,23 @@ function createRequestId(): string {
   return `jarvis-local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function prerequisitesFrom(raw: any): JarvisLocalPrerequisites | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  return {
+    modelPath: String(raw.modelPath ?? ''),
+    modelFilePresent: raw.modelFilePresent === true,
+    modelFileBytes:
+      raw.modelFileBytes == null ? null : Number.isFinite(Number(raw.modelFileBytes)) ? Number(raw.modelFileBytes) : null,
+    expectedBuild: String(raw.expectedBuild ?? ''),
+    workerTimeoutMs: Number.isFinite(Number(raw.workerTimeoutMs)) ? Number(raw.workerTimeoutMs) : 0,
+    freeMemoryProbe: String(raw.freeMemoryProbe ?? 'unavailable'),
+    guidance: Array.isArray(raw.guidance) ? raw.guidance.map(String) : [],
+  };
+}
+
 function identityFrom(raw: any): JarvisLocalIdentity | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
+  const prerequisites = prerequisitesFrom(raw.prerequisites);
   return {
     endpoint: String(raw.endpoint ?? ''),
     loopback: raw.loopback === true,
@@ -236,6 +269,7 @@ function identityFrom(raw: any): JarvisLocalIdentity | undefined {
     responseModel: raw.responseModel == null ? null : String(raw.responseModel),
     responseModelVerified: raw.responseModelVerified === true,
     identityConsistent: raw.identityConsistent === true,
+    ...(prerequisites ? { prerequisites } : {}),
   };
 }
 

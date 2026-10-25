@@ -1,9 +1,9 @@
 # Shared write-authority boundary — ordinary Atlas chat
 
 **Status:** implemented and verified in the development working tree. **Installed production
-remains v3.79.36.** Not installed, launched, native-accepted, live-provider accepted or pushed.
-No independent PASS is claimed. Native WebView2 and live-provider runs were **NOT RUN** for this
-change.
+remains v3.79.36.** Offline JARVIS native synthetic acceptance **PASS** (2026-10-25 closeout) and
+the post-acceptance pause/recovery delta **PASS** (45/45); the independent release preflight is
+**PASS for preparation only**. Not installed, launched or pushed by this change.
 
 This record closes the single reachable HIGH left by the independent verification of commit
 `96aeb152cf1d354b4820ab070594abf64ec25fb7`:
@@ -245,3 +245,47 @@ launch, production DB/Settings access, DPAPI/credential operations and model dow
   made**: this repository's machine-local `post-commit` hook auto-pushes every commit, and this
   task explicitly forbids pushing.
 - Installed v3.79.36, all release archives and every rollback backup are untouched.
+
+---
+
+## 10. v3.79.37 — the full-message tool-authority grant (Gate 1)
+
+The independent preflight demonstrated one remaining latent MEDIUM: a trusted message whose FULL
+text fails the reliable write-authority boundary
+
+```
+JARVIS: create a task
+
+<a long pasted section>
+```
+
+still allowed `authorizeJarvisToolStart` to re-derive `writesAuthorized: true` from the NARROWED
+instruction (`JARVIS: create a task`). Current controller routing started the direct path (which
+ANDed the full-message decision) before the model could call the tool, so it was not exploitable —
+but the trust contract was unsafe under any routing change.
+
+The fix is structural:
+
+- `src/renderer/lib/jarvis/turnAuthority.ts` mints ONE frozen, WeakSet-branded
+  `JarvisTurnAuthority` per trusted turn from the **full operator message**. Its
+  `writesAuthorized` is `jarvisWriteAuthority(full).writesAllowed`.
+- Every interactive execution context carries the **full** `trustedUserMessage` and the grant.
+  `authorizeJarvisToolStart` now REQUIRES a valid grant; a supplied message must be byte-identical
+  to the grant's full message; its returned `writesAuthorized` is the grant ANDed with a
+  recomputation from the same full text, so it can only narrow.
+- Missing provenance (no grant), a forged object, a shortened instruction, or a mismatched message
+  all fail closed with `notApplied`. Telegram, the renderer bridge, the autonomous loop and any
+  other caller that supplies neither a grant nor the operator's full message are unchanged and
+  remain refused.
+- The engine re-derives from the same full message and ANDs with `input.writesAuthorized === true`.
+- No cryptography, DPAPI, credential or database migration was introduced; the grant is a
+  one-turn in-memory decision, like the existing human-approval grant.
+
+Permanent regression: `src/renderer/tests/jarvisFullMessageToolAuthority.test.ts` (12 cases) drives
+the real controller, executor, production bridge handler, planner and authority functions. The
+demonstrated turn produces **zero write-capable actions and zero synthetic database writes**, while
+legitimate read-only analysis and an explicit leading write request still work.
+
+**Status:** implemented and verified in the v3.79.37 release-candidate source. **Installed
+production remains v3.79.36.** No installer, installation, production launch or push is authorised
+by this change.

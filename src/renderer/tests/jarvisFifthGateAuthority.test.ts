@@ -277,11 +277,12 @@ describe('P0-1 â€” a trusted typed message is never reparsed, and quoted co
       projectId: 'p-1',
     });
     expect(execute).toHaveBeenCalled();
-    // The model saw the quoted command as part of the full prompt, but the
-    // authority the executor receives is the conservative instruction only.
-    expect(captured.trustedUserMessage).toBe(
-      'Please summarize this email from the contractor:'
-    );
+    // The model saw the quoted command as part of the full prompt. v3.79.37 —
+    // the executor receives the FULL operator message plus an immutable grant
+    // derived from it, whose write decision is false.
+    expect(captured.trustedUserMessage).toBe(PASTED_EMAIL);
+    expect(captured.jarvisTurnAuthority?.fullUserMessage).toBe(PASTED_EMAIL);
+    expect(captured.jarvisTurnAuthority?.writesAuthorized).toBe(false);
     expect(captured.mutationPolicy.projectWritesAllowed).toBe(false);
     expect(captured.mutationAuthority.grants).toHaveLength(0);
   });

@@ -5823,3 +5823,85 @@ The baseline acceptance PASS exposed a real budget defect: pausing during an in-
 **Limitations:** exact tokens for an abandoned in-flight request are unknowable (estimates preserved, marked unmeasured); the recovery allowance is bounded at 3 and not UI-extendable; a restart conservatively charges a pending reservation; the 300 s worker timeout is a limit, not a guarantee. No schema migration; the ledger rides in the existing `app_state` run document. No cloud fallback, no writes by this offline path.
 
 **Release status: preflight preparation only.** The native delta passes; an independent review, an installer build and installation remain separate authorisations. Production v3.79.36 remains installed.
+
+---
+
+## v3.79.37 — RELEASE CANDIDATE PREPARATION (in progress; production unchanged)
+
+**Status: v3.79.37 preparation IN PROGRESS. Installed production remains v3.79.36.**
+An isolated, unbundled v3.79.37 executable is built and accepted only against isolated synthetic
+data. **No NSIS installer was built, no installation or upgrade was performed, and installed
+production was never launched.** Installer construction, installation and first launch remain a
+SEPARATE authorisation gate.
+
+### Acceptance state that supersedes earlier development-tree notes
+
+- **Native synthetic acceptance: PASS** — the later closeout,
+  [`docs/ATLAS_OFFLINE_JARVIS_NATIVE_ACCEPTANCE_CLOSEOUT.md`](docs/ATLAS_OFFLINE_JARVIS_NATIVE_ACCEPTANCE_CLOSEOUT.md),
+  supersedes the earlier CONDITIONAL result. The CONDITIONAL report is preserved unchanged under
+  `docs/acceptance-evidence/2026-10-25-offline-jarvis-closeout/preserved-original/`.
+- **Post-acceptance pause/recovery stabilization: PASS** — 45/45 isolated native delta.
+- **Independent Offline JARVIS release preflight: PASS** — preparation authorised only.
+- **v3.79.37 RC preparation: in progress** (this record).
+
+### Gate 1 remediation — the latent full-message tool-authority MEDIUM
+
+A trusted message whose FULL text fails the write-authority boundary
+(`JARVIS: create a task` followed by a long pasted section) previously allowed
+`authorizeJarvisToolStart` to re-derive `writesAuthorized: true` from the NARROWED instruction.
+Current routing prevented exploitation, but the trust contract was unsafe.
+
+- `src/renderer/lib/jarvis/turnAuthority.ts` mints ONE frozen, WeakSet-branded
+  `JarvisTurnAuthority` per trusted turn from the **full operator message**.
+- The interactive controller passes the **full** `trustedUserMessage` plus the grant into every
+  execution context; `start_jarvis_workflow` accepts ONLY a valid grant, refuses a supplied text
+  that differs from it, and ANDs the grant's decision with a recomputation from the same full text
+  (narrow-only). Missing provenance fails closed. Telegram/renderer-bridge callers, which supply
+  neither, are unchanged and remain refused.
+- Permanent regression: `src/renderer/tests/jarvisFullMessageToolAuthority.test.ts` (12 cases),
+  driving the real controller, executor, bridge handler, planner and authority functions. The
+  denied turn produces zero write-capable actions and zero synthetic database writes.
+- `ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md` records the corrected contract.
+
+### Version identity
+
+`package.json`, `package-lock.json` (root and `packages[""]`, previously stale at **3.68.1**),
+`src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json` all declare
+**3.79.37**. The Tauri identifier stays `com.gunnar.notebook`; the RC is distinguished by version,
+binary hash, source identity and test metadata, never by changing production installation identity
+or data paths.
+
+### Local runtime prerequisites (Gate 3)
+
+`jarvis_local_worker_status` now returns an ADVISORY `prerequisites` block: the pinned
+machine-specific GGUF path, whether the file is present and its size, the qualified build, the real
+300 s per-request ceiling, and troubleshooting guidance. **Free-memory telemetry is explicitly
+reported as unavailable and is never turned into a threshold or a forced disable** — no RAM
+guarantee is claimed. Failure messages now name the pinned path and build.
+
+The pinned local model path
+`C:\Users\goe\Llama.cpp\models\Qwen3.5-4B-Q4_K_M.gguf` is a **machine-specific deployment
+dependency**, not a portable default. The validated runtime remains Qwen3.5-4B Q4_K_M on llama.cpp
+build 10453, with no cloud fallback and the existing CPU/context settings.
+
+### Remaining limitations (unchanged unless stated)
+
+- A local worker request may take up to **300 seconds**; that is a ceiling, not a guarantee.
+- Operator-pause recovery is bounded at **3**; after 3/3, resume is refused before sending.
+- Cross-document contradiction classification is deliberately narrow (same proposition, opposite
+  negation, different document sources); a rewording or a different amount/date is not a conflict.
+- Icelandic task/project vocabulary remains heuristic: a legitimate long or ambiguous write request
+  may be REFUSED safely rather than guessed.
+- SQLite action attestations are **not cryptographic**; a compromised renderer/database editor can
+  forge or delete them, and a lost attestation fails closed on restore.
+- The local model path and available free memory are environment requirements; the application does
+  not verify RAM.
+- Cloud vision was **not certified** in the offline acceptance; the offline path makes no cloud call.
+- Some local synthesis/UX surfaces may display raw epoch values or English-labelled synthesis.
+- Offline JARVIS is **read-only analysis**; it is not full Offline Atlas tool autonomy.
+
+### Not authorised by this preparation
+
+No NSIS installer, no installation/upgrade, no installed-production launch, no production
+database/Settings/schema write, no model or llama.cpp replacement, no cloud inference and no Git
+push. Production remains **v3.79.36**.

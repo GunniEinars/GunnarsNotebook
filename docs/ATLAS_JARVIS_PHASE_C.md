@@ -1,5 +1,14 @@
 # Atlas JARVIS — Phase C: unified proactive runtime
 
+> **v3.79.37 status note (2026-10-25).** Phase C **M1 and later remain NOT IMPLEMENTED**. The
+> Offline JARVIS read-only lane is **native-acceptance PASS** with a **PASS** post-acceptance
+> pause/recovery delta (45/45); the independent release preflight is **PASS for preparation only**.
+> The latent full-message JARVIS tool-authority MEDIUM is fixed in
+> `turnAuthority.ts` / `toolAuthority.ts` and pinned by
+> `jarvisFullMessageToolAuthority.test.ts`. **Installed production remains v3.79.36**; v3.79.37
+> preparation authorises no installer, installation, production launch, schema change or push.
+> See [`V3_79_37_RELEASE_CANDIDATE_PREPARATION.md`](V3_79_37_RELEASE_CANDIDATE_PREPARATION.md).
+
 **Status: PLANNED — Phase C M0 is IMPLEMENTED, INSTALLED AND FIRST-LAUNCH ACCEPTED in v3.79.36;
 M1 and later are NOT IMPLEMENTED.** This document began as a read-only architecture audit and
 remains the implementation plan; M0 is recorded separately in
