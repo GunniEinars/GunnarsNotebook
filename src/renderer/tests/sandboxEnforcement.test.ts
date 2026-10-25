@@ -201,6 +201,9 @@ describe('isWriteOperationName — the shared predicate both callers now use', (
       'generate_data_chart', 'generate_data_table', 'generate_executive_summary',
       'generate_infographic', 'generate_mind_map', 'generate_research_report', 'generate_slide_deck',
       'generate_template', 'get_dashboard_insights', 'get_knowledge_base',
+      // B2 — the canonical project roll-up reads existing registers and the
+      // delivery bookmark only; it has no write path or IPC write command.
+      'get_project_overview',
       'get_project_context', 'global_search', 'list_atlas_activity', 'list_change_orders', 'list_communications',
       'list_contacts', 'list_coordination', 'list_coordination_readiness', 'list_cost_estimates', 'list_deliverables', 'list_emails',
       'list_events', 'list_finance_rows', 'list_knowledge_bases', 'list_links', 'list_meeting_minutes',

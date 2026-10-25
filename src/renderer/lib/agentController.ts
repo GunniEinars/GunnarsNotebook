@@ -39,6 +39,7 @@ import { attachmentPreflightHint } from './attachments/read';
 // `context/liveGather.ts` through their exported structured loaders; the prompt
 // builder no longer renders their pre-joined text blocks.
 import { commitDeliveredBriefing, isBriefingRequest } from './assistantSituation';
+import { commitDeliveredProjectReview } from './projectIntelligence';
 import { appLog, appWarn } from '../store/useLogStore';
 // STAGE 6 PHASE 7 — the ONE production context path. Producers produce
 // candidates; the bundle owns scope/profile/dedupe/priority/budget/render.
@@ -4780,6 +4781,30 @@ User's original request: "${message}"`;
         appWarn('[Atlas]', 'Could not record the delivered briefing', { error: String(e) }),
       );
     }
+    // B2 — "what changed since the previous review" advances on DELIVERY too.
+    // Only an INTERACTIVE turn that actually produced the overview and reached
+    // the user moves the baseline; the autonomous loop has no delivery and must
+    // not swallow changes the user never saw. The mark is the furthest row the
+    // overview READ, carried on the tool result's metadata by the app, never by
+    // the model.
+    if (!signal?.aborted && fullContent.trim()) {
+      for (const call of executedToolCalls) {
+        if (call.name !== 'get_project_overview') continue;
+        const projectId =
+          typeof call.resultMetadata?.projectId === 'string'
+            ? call.resultMetadata.projectId
+            : '';
+        const mark = call.resultMetadata?.reviewMark;
+        if (!projectId || !mark || typeof mark.at !== 'number' || typeof mark.id !== 'string') {
+          continue;
+        }
+        void commitDeliveredProjectReview(projectId, { at: mark.at, id: mark.id }).catch((e) =>
+          appWarn('[Atlas]', 'Could not record the delivered project review', {
+            error: String(e),
+          }),
+        );
+      }
+    }
     // Both chat surfaces read the finished response from the STREAM (`for await`
     // sees yielded values only, never a generator's return value). Every fast
     // path yielded its response; this, the model path, only returned it — so a
@@ -6882,6 +6907,7 @@ User's original request: "${message}"`;
       'get_dashboard_insights',
       'summarize_project',
       'get_project_context',
+      'get_project_overview',
       'analyze_and_create_tasks',
       // Knowledge base (no create_knowledgebase/link_knowledgebase agent tool —
       // KB/notebook creation is UI-driven; the agent only links/queries existing ones)

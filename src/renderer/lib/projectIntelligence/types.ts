@@ -1,0 +1,461 @@
+/**
+ * B2 — PROJECT INTELLIGENCE FOUNDATION: the roll-up contract.
+ *
+ * This module is READ-ONLY by construction. Every value in a
+ * `ProjectOverview` is derived from persisted rows supplied by the gatherer;
+ * nothing here calls IPC, a model, or the clock. The single clock reading is
+ * passed in, so the same input always produces the same output.
+ *
+ * THE RULES THE TYPES ENCODE
+ *
+ *   • Unknown is a value, not a zero. A missing due date, an unrecognised
+ *     status and an unread source are represented explicitly, never collapsed
+ *     into "nothing is outstanding".
+ *   • No project completion percentage exists. There is no canonical measure
+ *     of project completion in the data model, so the roll-up reports COUNTS
+ *     and refuses to invent a percentage from incomplete registers.
+ *   • Every actionable item carries its canonical id and source table, so a
+ *     later answer can cite it and a later write can resolve it.
+ *   • Facts and computed priorities are separate blocks. `nextLook` is an
+ *     application rule, not a model judgement and not a change.
+ */
+
+/** The canonical tables the roll-up reads. */
+export const OVERVIEW_SOURCES = [
+  'project',
+  'tasks',
+  'deliverables',
+  'risks',
+  'rfis',
+  'change_orders',
+  'meeting_minutes',
+  'coordination_milestones',
+  'coordination_interfaces',
+  'entity_links',
+] as const;
+
+export type OverviewSource = (typeof OVERVIEW_SOURCES)[number];
+
+export interface EvidenceRef {
+  source: Exclude<OverviewSource, 'entity_links'>;
+  id: string;
+  label: string;
+}
+
+/** A durable position used to answer "what changed since the previous review". */
+export interface ReviewMark {
+  at: number;
+  id: string;
+}
+
+export type ReviewBaseline =
+  | { mode: 'none' }
+  | { mode: 'explicit'; at: number }
+  | { mode: 'recorded'; mark: ReviewMark };
+
+export interface SourceReadFailure {
+  source: OverviewSource;
+  error: string;
+}
+
+// ── Input rows (loose: IPC rows are `any` at the transport boundary) ──────────
+
+export interface OverviewProject {
+  id: string;
+  name: string;
+  status?: string | null;
+  lifecycle?: string | null;
+  startDate?: number | null;
+  endDate?: number | null;
+  budget?: number | null;
+  projectNr?: string | null;
+  metadata?: Record<string, unknown> | null;
+  createdAt?: number | null;
+  updatedAt?: number | null;
+}
+
+export interface OverviewTask {
+  id: string;
+  projectId?: string | null;
+  title?: string | null;
+  status?: string | null;
+  priority?: string | null;
+  assignee?: string | null;
+  dueDate?: number | null;
+  startDate?: number | null;
+  dependencies?: string[] | null;
+  tags?: string[] | null;
+  completedAt?: number | null;
+  createdAt?: number | null;
+  updatedAt?: number | null;
+}
+
+export interface OverviewDeliverable {
+  id: string;
+  projectId?: string | null;
+  code?: string | null;
+  title?: string | null;
+  type?: string | null;
+  division?: string | null;
+  phase?: string | null;
+  status?: string | null;
+  priority?: string | null;
+  plannedStart?: number | null;
+  plannedDue?: number | null;
+  actualCompletedAt?: number | null;
+  ownerUserId?: string | null;
+  createdAt?: number | null;
+  updatedAt?: number | null;
+}
+
+export interface OverviewRisk {
+  id: string;
+  projectId?: string | null;
+  title?: string | null;
+  status?: string | null;
+  likelihood?: number | null;
+  impact?: number | null;
+  riskScore?: number | null;
+  risk_score?: number | null;
+  owner?: string | null;
+  dueDate?: number | null;
+  createdAt?: number | null;
+  updatedAt?: number | null;
+}
+
+export interface OverviewRfi {
+  id: string;
+  projectId?: string | null;
+  rfiNo?: string | null;
+  subject?: string | null;
+  status?: string | null;
+  priority?: string | null;
+  assignedTo?: string | null;
+  dateRaised?: number | null;
+  responseDue?: number | null;
+  answeredAt?: number | null;
+  answer?: string | null;
+  response?: string | null;
+  createdAt?: number | null;
+  updatedAt?: number | null;
+}
+
+export interface OverviewChangeOrder {
+  id: string;
+  projectId?: string | null;
+  coNumber?: string | null;
+  title?: string | null;
+  status?: string | null;
+  dateRequired?: number | null;
+  dateApproved?: number | null;
+  costImpact?: number | null;
+  createdAt?: number | null;
+  updatedAt?: number | null;
+}
+
+export interface OverviewMeetingItem {
+  id?: string | null;
+  itemNo?: string | null;
+  topic?: string | null;
+  content?: string | null;
+  actionBy?: string | null;
+  dateRequired?: string | null;
+}
+
+export interface OverviewMeetingMinutes {
+  id: string;
+  projectId?: string | null;
+  title?: string | null;
+  meetingTitle?: string | null;
+  meetingNo?: string | null;
+  meetingDate?: string | null;
+  data?: {
+    date?: string | null;
+    items?: OverviewMeetingItem[] | null;
+  } | null;
+  createdAt?: number | null;
+  updatedAt?: number | null;
+}
+
+export interface OverviewCoordinationMilestone {
+  id: string;
+  projectId?: string | null;
+  name?: string | null;
+  sequence?: number | null;
+  targetDate?: number | null;
+  status?: string | null;
+  createdAt?: number | null;
+  updatedAt?: number | null;
+}
+
+export interface OverviewCoordinationInterface {
+  id: string;
+  projectId?: string | null;
+  milestoneId?: string | null;
+  providerLabel?: string | null;
+  consumerLabel?: string | null;
+  title?: string | null;
+  status?: string | null;
+  criticality?: number | null;
+  neededBy?: number | null;
+  owner?: string | null;
+  data?: {
+    linkedRfiId?: string | null;
+    linkedRiskId?: string | null;
+    linkedTaskId?: string | null;
+  } | null;
+  createdAt?: number | null;
+  updatedAt?: number | null;
+}
+
+export interface OverviewEntityLink {
+  id: string;
+  projectId?: string | null;
+  fromType?: string | null;
+  fromId?: string | null;
+  toType?: string | null;
+  toId?: string | null;
+  relation?: string | null;
+  note?: string | null;
+  createdAt?: number | null;
+}
+
+export interface ProjectOverviewInput {
+  project: OverviewProject;
+  tasks: OverviewTask[];
+  deliverables: OverviewDeliverable[];
+  risks: OverviewRisk[];
+  rfis: OverviewRfi[];
+  changeOrders: OverviewChangeOrder[];
+  meetingMinutes: OverviewMeetingMinutes[];
+  coordinationMilestones: OverviewCoordinationMilestone[];
+  coordinationInterfaces: OverviewCoordinationInterface[];
+  entityLinks?: OverviewEntityLink[];
+  /** Fixed clock reading (ms). Required so the roll-up is deterministic. */
+  now: number;
+  /** What "previous review" means for this call. */
+  baseline: ReviewBaseline;
+  /** Sources whose read failed. Their sections are unknown, never empty. */
+  sourceFailures?: SourceReadFailure[];
+}
+
+// ── Output ───────────────────────────────────────────────────────────────────
+
+export type PhaseState = 'complete' | 'in_progress' | 'not_started' | 'closed' | 'unknown';
+
+export interface PhaseRollup {
+  name: string;
+  taskCount: number;
+  completedTaskCount: number;
+  openTaskCount: number;
+  overdueTaskCount: number;
+  missingTaskDueCount: number;
+  deliverableCount: number;
+  deliveredCount: number;
+  openDeliverableCount: number;
+  overdueDeliverableCount: number;
+  missingDeliverableDueCount: number;
+  cancelledDeliverableCount: number;
+  unrecognisedStatusCount: number;
+  nextDueAt: number | null;
+  state: PhaseState;
+  evidence: EvidenceRef[];
+}
+
+export interface OverviewItem {
+  id: string;
+  source: EvidenceRef['source'];
+  label: string;
+  status: string | null;
+  dueAt: number | null;
+  overdue: boolean;
+  evidence: EvidenceRef;
+}
+
+export interface MilestoneItem extends OverviewItem {
+  source: 'coordination_milestones';
+  sequence: number | null;
+  unknownStatus: boolean;
+  missingDueDate: boolean;
+}
+
+export interface BlockedTaskItem extends OverviewItem {
+  source: 'tasks';
+  blockedBy: Array<{ id: string; label: string; kind: 'task' | 'rfi' | 'risk' | 'change_order' | 'coordination_interface'; overdue: boolean }>;
+  explicitBlockedStatus: boolean;
+  unknownReason: boolean;
+  /** Dependency ids that are not rows of this project. */
+  missingDependencyIds: string[];
+}
+
+export interface RiskItem extends OverviewItem {
+  source: 'risks';
+  level: 'critical' | 'high' | 'medium' | 'low';
+  score: number;
+  unknownStatus: boolean;
+}
+
+export interface DecisionItem extends OverviewItem {
+  /** What kind of decision the record represents. */
+  kind: 'rfi_awaiting' | 'rfi_close_out' | 'change_order' | 'coordination_interface' | 'meeting_action';
+  detail: string;
+}
+
+export interface ChangeItem {
+  source: EvidenceRef['source'];
+  id: string;
+  label: string;
+  at: number;
+  changeType: 'created' | 'updated';
+}
+
+export interface ChangeSummary {
+  mode: 'none' | 'explicit' | 'recorded';
+  baselineAt: number | null;
+  baselineId: string | null;
+  total: number;
+  bySource: Partial<Record<EvidenceRef['source'], number>>;
+  items: ChangeItem[];
+  /** Deletions cannot be proven from a current-row read. */
+  deletionsDetectable: false;
+}
+
+export interface DataWarning {
+  code: string;
+  severity: 'info' | 'warning' | 'conflict';
+  message: string;
+  evidence: EvidenceRef[];
+}
+
+export interface NextLookItem {
+  code: string;
+  label: string;
+  detail: string;
+  dueAt: number | null;
+  evidence: EvidenceRef[];
+}
+
+export interface SourceCoverage {
+  read: OverviewSource[];
+  failed: SourceReadFailure[];
+  foreignRowsDropped: Partial<Record<OverviewSource, number>>;
+}
+
+export interface ProjectOverview {
+  readOnly: true;
+  generatedAt: number;
+  project: {
+    id: string;
+    name: string;
+    projectNr: string | null;
+    status: string;
+    statusKnown: boolean;
+    lifecycle: string;
+    lifecycleKnown: boolean;
+    startDate: number | null;
+    endDate: number | null;
+    endDateKnown: boolean;
+    budget: number | null;
+    operatingProfile: {
+      contractType?: string;
+      clientDisposition?: string;
+      currentPhase?: string;
+      priorityNotes?: string;
+    } | null;
+  };
+  counts: {
+    tasks: {
+      total: number;
+      open: number;
+      completed: number;
+      archived: number;
+      overdue: number;
+      explicitBlocked: number;
+      dependencyBlocked: number;
+      blocked: number;
+      missingDueDate: number;
+      missingAssignee: number;
+      unrecognisedStatus: number;
+    };
+    deliverables: {
+      total: number;
+      open: number;
+      delivered: number;
+      approved: number;
+      cancelled: number;
+      overdue: number;
+      missingDueDate: number;
+      missingPhase: number;
+      unrecognisedStatus: number;
+    };
+    risks: {
+      total: number;
+      open: number;
+      closed: number;
+      criticalOpen: number;
+      highOpen: number;
+      mediumOpen: number;
+      lowOpen: number;
+      overdueDueDate: number;
+      missingOwner: number;
+      unrecognisedStatus: number;
+    };
+    rfis: {
+      total: number;
+      awaiting: number;
+      overdue: number;
+      answeredNotClosed: number;
+      terminal: number;
+      missingResponseDue: number;
+      unrecognisedStatus: number;
+    };
+    changeOrders: {
+      total: number;
+      pending: number;
+      overdueDecision: number;
+      pendingCostExposure: number;
+      missingDecisionDate: number;
+      unrecognisedStatus: number;
+    };
+    meetingMinutes: {
+      total: number;
+      latestAt: number | null;
+      itemsWithRequiredDate: number;
+      itemsPastRequiredDate: number;
+      unparsedRequiredDate: number;
+    };
+    coordination: {
+      milestonesTotal: number;
+      milestonesOutstanding: number;
+      milestonesOverdue: number;
+      milestonesMissingTarget: number;
+      interfacesTotal: number;
+      interfacesBlocked: number;
+      interfacesOverdue: number;
+      interfacesMissingNeededBy: number;
+    };
+  };
+  phases: PhaseRollup[];
+  milestones: MilestoneItem[];
+  outstandingDeliverables: OverviewItem[];
+  overdue: {
+    tasks: OverviewItem[];
+    deliverables: OverviewItem[];
+    risks: RiskItem[];
+    rfis: OverviewItem[];
+    changeOrders: OverviewItem[];
+    coordination: OverviewItem[];
+  };
+  blockedTasks: BlockedTaskItem[];
+  atRisk: RiskItem[];
+  decisions: DecisionItem[];
+  changesSince: ChangeSummary;
+  dataWarnings: DataWarning[];
+  /** True when the warning list hit its bound; the list is then incomplete. */
+  dataWarningsTruncated: boolean;
+  unknowns: string[];
+  nextLook: NextLookItem[];
+  coverage: SourceCoverage;
+  /** Furthest `(updatedAt|createdAt, id)` among all rows read. */
+  reviewMark: ReviewMark | null;
+}

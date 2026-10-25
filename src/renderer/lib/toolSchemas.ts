@@ -866,6 +866,29 @@ const CHAT_TOOLS: ToolSchema[] = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'get_project_overview',
+      description:
+        'Read the canonical, deterministic project roll-up. Use this to answer "what is the status of this project", "what milestones/deliverables are outstanding", "what is overdue or blocked", "what is at risk", "which RFIs/decisions need attention", "what changed since the previous review", and "what should I look at next". Every status is COMPUTED BY THE APPLICATION from persisted records — tasks, dependencies, deliverables, risks, RFIs, change orders, meeting minutes and coordination gates. Unknown stays unknown and no completion percentage is invented. READ-ONLY: it changes no row. Pass the project by id or exact name; omit it to use the project the user is on or has just named. `since` is only needed to measure changes from an explicit date instead of the recorded review baseline.',
+      parameters: {
+        type: 'object',
+        properties: {
+          projectId: {
+            type: 'string',
+            description:
+              'Project id or exact project name. Omit to use the project the user is on or has just named.',
+          },
+          since: {
+            type: 'string',
+            description:
+              'Optional ISO date/datetime (or epoch milliseconds) to report changes since. Omit to use the recorded project review baseline.',
+          },
+        },
+      },
+    },
+  },
 
   // ── Project Folder / System File Operations ────────────────────────────────
   {
@@ -3439,6 +3462,7 @@ const LOCAL_TOOL_NAMES = new Set([
   // return a COMPUTED summary the model only has to read out, which is exactly
   // the shape a 4B handles well.
   'get_project_context',
+  'get_project_overview',
   'summarize_project',
   'list_photos',
   'list_finance_rows',

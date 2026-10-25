@@ -97,6 +97,16 @@ import { normalizeTaskStatus, TASK_STATUSES, TASK_STATUS_ALIASES } from './taskS
 import { RFI_STATUSES, RFI_STATUS_ALIASES, isOverdueRfi } from './rfiStatus';
 import { RISK_STATUSES, isOpenRisk, riskScoreOf } from './riskStatus';
 import { mergeProjectProfile, getProjectProfile } from './projectProfile';
+// B2 — the deterministic, read-only project roll-up. The roll-up itself is
+// pure; this import adds only the gather (existing IPC reads) and the text
+// renderer. No new executor, write path or schema.
+import {
+  gatherProjectOverview,
+  ProjectOverviewReadError,
+  renderProjectOverview,
+  loadProjectReviewMark,
+  type ReviewBaseline,
+} from './projectIntelligence';
 import { parseStoredAnalysis } from './communications/types';
 import {
   resolveStatus,
@@ -2829,6 +2839,154 @@ async function resolveProjectReferenceStrict(
         : `Could not identify the project "${ref}". `) +
       `I did not read any ${purpose}, so this is NOT a zero result. Which project:\n${list}\nNothing was changed.`,
   };
+}
+
+/**
+ * B2 — the ONE project binding for `get_project_overview`.
+ *
+ * A read must never widen. The differences from a plain `resolveProjectRef`
+ * are deliberate:
+ *
+ *   • An AMBIGUOUS or EXPLICITLY UNRESOLVED project in the user's own message
+ *     refuses, even when the model also supplied an id. Choosing one of the
+ *     candidates would be the same guess the ambiguity exists to prevent.
+ *   • A model-supplied reference that disagrees with the project the user just
+ *     named refuses instead of reading the other project. This is the one place
+ *     the read side is stricter than `list_tasks`: an overview is project-wide,
+ *     so reading the wrong project is a cross-project leak, not a narrower list.
+ *   • With no reference in the message, the project the user is looking at is
+ *     used — and it is read back through the strict resolver, never trusted as
+ *     a bare id.
+ */
+type OverviewProjectBinding =
+  | { ok: true; id: string; name: string }
+  | {
+      ok: false;
+      content: string;
+      code: string;
+      candidates?: Array<{ id: string; name: string }>;
+    };
+
+async function resolveOverviewProjectBinding(
+  args: Record<string, unknown>,
+  context?: ExecutionContext
+): Promise<OverviewProjectBinding> {
+  const explicit =
+    [args?.projectId, args?.projectName, args?._projectName, args?.project]
+      .map((v) => (typeof v === 'string' ? v.trim() : ''))
+      .find((v) => v.length > 0) ?? '';
+
+  const scope = resolveProjectScope(context);
+  if (scope.kind === 'ambiguous') {
+    const list = scope.candidates.map((p) => `- "${p.name}" (id: ${p.id})`).join('\n');
+    return {
+      ok: false,
+      code: 'AMBIGUOUS_TARGET',
+      candidates: scope.candidates,
+      content:
+        'Could not identify which project the question is about, so I did not read any overview. ' +
+        `This is NOT a zero result. Which project:\n${list}\nNothing was changed.`,
+    };
+  }
+  if (scope.kind === 'explicit_unresolved') {
+    return {
+      ok: false,
+      code: 'TARGET_NOT_FOUND',
+      content:
+        `Could not identify the project "${scope.reference}", so I did not read any overview. ` +
+        'This is NOT a zero result. Nothing was changed.',
+    };
+  }
+
+  const named =
+    scope.kind === 'trusted'
+      ? { id: scope.projectId, name: scope.projectName }
+      : context?.namedProjectId
+        ? {
+            id: context.namedProjectId,
+            name: context.namedProjectName || context.namedProjectId,
+          }
+        : null;
+
+  const reference =
+    explicit ||
+    named?.id ||
+    (typeof context?.projectId === 'string' ? context.projectId.trim() : '');
+
+  if (!reference) {
+    let listed: Project[] = [];
+    try {
+      listed = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+    } catch {
+      // The refusal below is still the correct answer; the candidate list is a
+      // convenience, not a reason to change the outcome.
+    }
+    const list = listed
+      .slice(0, 20)
+      .map((p) => `- "${p.name}" (id: ${p.id})`)
+      .join('\n');
+    return {
+      ok: false,
+      code: 'TARGET_NOT_FOUND',
+      content:
+        'Which project should I summarise? I did not read anything, so this is NOT a zero result.' +
+        (list ? `\n${list}` : '') +
+        '\nNothing was changed.',
+    };
+  }
+
+  const resolved = await resolveProjectReferenceStrict(reference, 'a project overview');
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      content: resolved.content,
+      code: resolved.code,
+      ...(resolved.candidates ? { candidates: resolved.candidates } : {}),
+    };
+  }
+  if (named && named.id && resolved.id !== named.id) {
+    return {
+      ok: false,
+      code: 'CROSS_PROJECT_REFUSED',
+      content:
+        `The request names "${named.name}", but the tool asked for a different project ` +
+        `("${resolved.name}"). I did not read anything, so this is NOT a zero result and no ` +
+        'other project\'s records were exposed. Nothing was changed.',
+    };
+  }
+  return { ok: true, id: resolved.id, name: resolved.name };
+}
+
+/**
+ * Parse the optional `since` boundary for `get_project_overview`.
+ *
+ * A boundary that is quietly widened answers a different question, so an
+ * unparseable value is REFUSED by the handler rather than dropped. Epoch values
+ * are milliseconds (the app's own stored form); a value that looks like seconds
+ * is refused instead of being read as 1970. Date-only values go through the ONE
+ * strict ISO-day parser, so `2026-02-31` is not silently March.
+ */
+function parseOverviewSince(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw >= 100_000_000_000 ? Math.floor(raw) : null;
+  }
+  const text = String(raw ?? '').trim();
+  if (!text) return null;
+  if (/^\d+$/.test(text)) {
+    const n = Number(text);
+    return Number.isFinite(n) && n >= 100_000_000_000 ? Math.floor(n) : null;
+  }
+  const day = parseIsoDay(text);
+  if (day !== null) return day;
+
+  const datetime =
+    /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:?\d{2})?$/.exec(
+      text
+    );
+  if (!datetime) return null;
+  if (parseIsoDay(datetime[1]) === null) return null;
+  const ms = Date.parse(text.replace(' ', 'T'));
+  return Number.isFinite(ms) ? ms : null;
 }
 
 /**
@@ -7722,6 +7880,101 @@ export class ToolExecutor {
                   .join('\n') || 'None'
               }\n(Summary only — call list_tasks for every task with its id and dates.)`,
           };
+
+        case 'get_project_overview': {
+          // B2 — the deterministic, READ-ONLY project roll-up. This handler
+          // never calls a write command, never records a listing and never
+          // touches a row. The project is bound before the first read; the
+          // gather uses existing commands only.
+          const overviewArgs = (toolCall.args ?? {}) as Record<string, unknown>;
+          const binding = await resolveOverviewProjectBinding(overviewArgs, context);
+          if (!binding.ok) {
+            return {
+              content: binding.content,
+              metadata: {
+                notApplied: true,
+                outcomeCode: binding.code,
+                ...(binding.candidates ? { projectCandidates: binding.candidates } : {}),
+              },
+            };
+          }
+
+          let baseline: ReviewBaseline;
+          const sinceRaw = overviewArgs.since;
+          if (sinceRaw !== undefined && sinceRaw !== null && String(sinceRaw).trim() !== '') {
+            const at = parseOverviewSince(sinceRaw);
+            if (at === null) {
+              return {
+                content:
+                  'Error: "since" must be an ISO date/time (for example 2026-10-01) or epoch ' +
+                  'milliseconds. I did not read an overview, because a boundary I cannot parse ' +
+                  'would answer a different question. Nothing was changed.',
+                metadata: { notApplied: true, outcomeCode: 'INVALID_ARGUMENT' },
+              };
+            }
+            baseline = { mode: 'explicit', at };
+          } else {
+            const recorded = await loadProjectReviewMark(binding.id);
+            baseline = recorded ? { mode: 'recorded', mark: recorded } : { mode: 'none' };
+          }
+
+          try {
+            const overview = await gatherProjectOverview({
+              projectId: binding.id,
+              baseline,
+              now: Date.now(),
+            });
+            return {
+              content: renderProjectOverview(overview),
+              metadata: {
+                projectId: overview.project.id,
+                projectName: overview.project.name,
+                generatedAt: overview.generatedAt,
+                readOnly: true,
+                partial: overview.coverage.failed.length > 0,
+                // A partial read must NOT move the review baseline: rows in
+                // the failed source were never seen, and advancing past them
+                // would hide their changes from the next successful review.
+                ...(overview.reviewMark && overview.coverage.failed.length === 0
+                  ? { reviewMark: overview.reviewMark }
+                  : {}),
+                ...(overview.coverage.failed.length
+                  ? {
+                      sourceFailures: overview.coverage.failed.map((failure) => ({
+                        source: failure.source,
+                        error: failure.error,
+                      })),
+                    }
+                  : {}),
+                ...(overview.dataWarnings.length
+                  ? {
+                      dataWarningCount: overview.dataWarnings.length,
+                      dataConflictCount: overview.dataWarnings.filter(
+                        (warning) => warning.severity === 'conflict'
+                      ).length,
+                    }
+                  : {}),
+              },
+            };
+          } catch (error) {
+            if (error instanceof ProjectOverviewReadError) {
+              return {
+                content: `Error: ${error.message} Nothing was changed.`,
+                metadata: {
+                  notApplied: true,
+                  isError: true,
+                  outcomeCode: error.code,
+                },
+              };
+            }
+            return {
+              content:
+                `Error: the project overview could not be produced ` +
+                `(${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+              metadata: { notApplied: true, isError: true, outcomeCode: 'TOOL_EXECUTION_FAILED' },
+            };
+          }
+        }
 
         // Finance tools
         case 'get_finance_summary':

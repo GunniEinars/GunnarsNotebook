@@ -63,6 +63,17 @@ const COVERAGE: Array<{ surface: string; read: string; write: string[] }> = [
     read: 'search_knowledge_base',
     write: ['create_document', 'generate_document'],
   },
+  /**
+   * B2 — the project roll-up is the read that answers "what is the status of
+   * this project", across every register at once. It is read-only by design:
+   * the write column is empty on purpose, and the tool is a named read in
+   * `sandboxEnforcement.test.ts`.
+   */
+  {
+    surface: 'Project overview',
+    read: 'get_project_overview',
+    write: [],
+  },
 ];
 
 describe('Atlas can work every surface', () => {

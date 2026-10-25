@@ -594,6 +594,9 @@ describe('tool selection — coverage, so nothing goes silently unreachable', ()
     'get_dashboard_insights',
     'summarize_project',
     'get_project_context',
+    // B2 — a project-wide roll-up spans every register, so it belongs to no
+    // single one. Being unclaimed keeps it undroppable on a narrowed turn.
+    'get_project_overview',
     'generate_stakeholder_report',
     'export_project_document',
     // A Skill can touch whichever register it was built for (deadline_review:

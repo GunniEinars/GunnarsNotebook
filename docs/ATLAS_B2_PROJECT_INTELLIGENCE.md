@@ -1,0 +1,350 @@
+# ATLAS B2 — PROJECT INTELLIGENCE FOUNDATION
+
+**Status:** development branch, not installed, not released, not independently reviewed.
+**Branch:** `feat/atlas-b2-project-intelligence` (from frozen RC `0f01fe0`, v3.79.37).
+**Installed production:** v3.79.36 — untouched.
+**Frozen release candidate:** v3.79.37 — unchanged.
+**Authority:** this pass adds a READ-ONLY roll-up and one read tool. It adds no autonomous write
+authority, no schema, no migration, no model, and no second executor.
+
+---
+
+## 1. Phase 1 — the real project-domain model
+
+### 1.1 What the database actually stores
+
+All of this is **schema 42**, already present. No table was added, altered or migrated for B2.
+
+| Surface | Table | The fields the roll-up uses |
+|---|---|---|
+| Project | `projects` | `id`, `name`, `project_nr`, `status`, `lifecycle`, `start_date`, `end_date`, `budget`, `metadata.profile`, `created_at`, `updated_at` |
+| Tasks | `tasks` | `id`, `project_id`, `title`, `status`, `priority`, `assignee`, `due_date`, `start_date`, `dependencies`, `tags`, `completed_at` |
+| Deliverables (Afurðir) | `project_deliverables` | `id`, `project_id`, `code`, `title`, `type`, `division`, **`phase` (free text)**, `status`, `priority`, `planned_start`, `planned_due`, `actual_completed_at`, `owner_user_id` |
+| Risks | `project_risks` | `id`, `project_id`, `title`, `status`, `likelihood`, `impact`, `risk_score`, `owner`, `due_date` |
+| RFIs | `rfis` | `id`, `project_id`, `rfi_no`, `subject`, `status`, `priority`, `assigned_to`, `date_raised`, `response_due`, `answered_at`, `response` |
+| Change orders | `change_orders` | `id`, `project_id`, `co_number`, `title`, `status`, `date_required`, `date_approved`, `cost_impact` |
+| Meeting minutes | `meeting_minutes` | `id`, `project_id`, `meeting_no`, `meeting_date`, `data.items[]` (`id`, `itemNo`, `topic`, `content`, `actionBy`, `dateRequired`) |
+| Design coordination | `coordination_milestones`, `coordination_interfaces` | the design phase gates (`name`, `sequence`, `target_date`, `status`) and the cross-discipline handoffs (`provider_label`, `consumer_label`, `title`, `status`, `needed_by`, `data.linkedRfiId/linkedRiskId/linkedTaskId`) |
+| Generic edges | `entity_links` | `from_type/from_id → to_type/to_id`, `relation`, optional `project_id` |
+| Review bookmark | `app_state` | one JSON document under `project_overview_review_state` (B2 adds this key, not a table) |
+
+### 1.2 The modules that already own a rule
+
+The roll-up **imports** these owners rather than restating their vocabulary:
+
+- `taskStatus.ts` — `isOpenTask`, `isCompletedTask`, `isOverdueTask`, `isTerminalStatus`, `TASK_STATUSES`.
+- `riskStatus.ts` — `isOpenRisk`, `riskScoreOf`, `riskLevel`, `RISK_STATUSES`.
+- `rfiStatus.ts` — `isAwaitingResponse`, `isOpenRfi`, `isOverdueRfi`, `RFI_STATUSES`.
+- `registerStatus.ts` — `isOpenDeliverable`, `isOverdueDeliverable`, `isPendingChangeOrder`, `PROJECT_STATUSES`, `CHANGE_ORDER_STATUSES`.
+- `coordination/types.ts` — `MILESTONE_STATUSES`, `INTERFACE_STATUSES`.
+- `projectLifecycle.ts` — `lifecycleOf`, `hasUnknownLifecycle`, `isTerminalProjectStatus`.
+- `projectProfile.ts` — `getProjectProfile`.
+- `scheduling.ts` — `topologicalOrder` for dependency-cycle detection.
+- `calendarSense.ts` — the ONE strict `parseIsoDay` for meeting dates.
+- `dateFormat.ts` / `currencyFormat.ts` — the ONE date and money renderers.
+
+### 1.3 What existed, what was partial, what was missing
+
+**Existed and is canonical**
+- Every register, its lifecycle, and its status predicates.
+- Project resolution (`resolveProjectReferenceStrict`) and the controller's project preflight
+  (`preflightProject`).
+- Task dependency storage and a pure scheduler.
+- `get_project_context` (a summary of tasks/notes/events) and `summarize_project` (an LLM-generated
+  summary). Neither is a project-wide deterministic roll-up.
+
+**Partial**
+- **Phases** exist only as free-text on deliverables and as `phase:` task tags. There is no phase
+  table, no ordering, no start/end date per phase. `livingProjectBrief` derived task-only phase
+  progress in the renderer; it did not cover deliverables, overdue counts or blockers.
+- **Milestones** exist in two unrelated forms: coordination gates (`coordination_milestones`) and
+  deliverables with a planned due date. There is no project milestone register.
+- **Decisions** exist only as unstructured meeting-minutes item text; there is no decision record
+  with a status.
+- **"What changed"** had no per-project review baseline. The communications briefing watermark is
+  for mail, not for a project review.
+- **Blocked work**: task dependencies and the explicit `blocked` task status exist, and
+  `entity_links` can express a block, but nothing derived a project-wide blocked list or named the
+  blocker.
+
+**Missing (deliberately not invented in B2)**
+- A first-class phase/milestone table with sequence, dates and a canonical completion state.
+- A decision register.
+- A persisted project-completion measure. **No percentage is computed anywhere.**
+- Automatic "blocked by decision" linking. A link is only reported when `entity_links` already
+  records a blocking relation.
+
+**Conclusion:** a deterministic read over the existing rows is sufficient and no duplicate register
+or schema change is justified. The missing pieces are a future data-model decision (see §7), not a
+reason to add a parallel project-management schema.
+
+---
+
+## 2. Phase 2 — the deterministic roll-up
+
+### 2.1 Where it lives
+
+`src/renderer/lib/projectIntelligence/`
+
+| File | Responsibility |
+|---|---|
+| `types.ts` | the input/output contract, including every explicit unknown |
+| `overview.ts` | the PURE builder (`buildProjectOverview`) — no IPC, no model, no clock |
+| `gather.ts` | the ONE read-only gather over existing commands |
+| `render.ts` | the model-facing text, bounded lists, dates/money through the shared formatters |
+| `reviewWatermark.ts` | the durable per-project review mark in `app_state` |
+| `b3Proposals.ts` | the Phase-5 contract only (no extractor, no tool, no write) |
+| `index.ts` | the barrel |
+
+### 2.2 The rules the builder enforces
+
+- **Every status is derived from persisted rows.** The only inputs are the project and its
+  registers; `now` and the review baseline are supplied.
+- **The roll-up is deterministic.** Rows are sorted with explicit comparators; reversing every
+  input array produces a deep-equal overview (tested).
+- **Unknown is explicit.** Missing due dates, missing owners, failed reads, unparsed meeting dates
+  and unrecognised statuses are counted and named — never zeroed into "nothing outstanding".
+- **No completion percentage exists.** The result has no percentage key; the renderer states why.
+  Phase roll-ups are COUNTS (done/open/overdue/missing date) and a state
+  (`complete | in_progress | not_started | closed | unknown`).
+- **An unrecognised status is not silently coerced.** It is counted as open where its module does
+  that (tasks/risks/COs/deliverables), marked `unknown` at phase level, and surfaced as a conflict.
+- **Nothing is read across projects.** Every project-scoped row is checked against the resolved
+  project id. A foreign row is dropped and counted; its id and label never enter the output.
+- **Meeting minutes do not track completion.** A required date in the past is reported as
+  `meeting_action` with the explicit sentence that the minutes do not say whether it was done.
+- **Facts and priorities are separate.** `nextLook` is labelled "application rule — suggestions, not
+  facts and not changes".
+
+### 2.3 What it computes
+
+- **Current status:** project status, lifecycle, dates, budget, user-authored operating profile.
+- **Phases:** the union of `phase:` task tags and deliverable `phase`, with counts, overdue counts,
+  missing dates, next due date and state.
+- **Milestones:** coordination gates, outstanding and overdue; deliverables separately.
+- **Outstanding deliverables:** every open deliverable with due date, phase and status.
+- **Overdue:** tasks, deliverables, risks, RFIs, change orders, coordination gates/handoffs.
+- **Blocked:** open tasks with an unfinished dependency, an explicit `blocked` status, or a linked
+  open decision via a blocking `entity_links` relation. Missing dependencies are UNKNOWN blockers.
+  A dependency cycle is a conflict and refuses the schedule arithmetic.
+- **At risk:** open risks, banded by the shared score rules, critical/high first.
+- **Decisions/RFIs:** awaiting RFIs, answered-not-closed RFIs, pending change orders, blocked or
+  overdue coordination handoffs, and past-date meeting actions.
+- **What changed since the previous review:** the durable `(at, id)` review mark, or an explicit
+  `since`. A partial read does **not** advance the mark.
+- **What to look at next:** a deterministic, ranked list of computed priorities.
+- **Data conflicts:** completed-without-date, date-without-completion, start-after-due, duplicate
+  references/codes, unrecognised statuses, dependency cycles/missing dependencies, phase-name
+  variants, profile phase not present in records, updated-before-created, terminal project with open
+  work.
+- **Coverage:** sources read, sources failed, foreign rows ignored.
+
+### 2.4 Review semantics
+
+`project_overview_review_state` stores one monotonic `(at, id)` mark per project. It is advanced by
+`commitDeliveredProjectReview` **from the interactive controller only, after the answer reached the
+user** — the same rule as the communications briefing. A background read cannot swallow a change the
+user never saw. Ties break on the row id, so rows updated in the same millisecond are neither
+repeated nor lost. Deletions are not detectable from a current-row read and are stated as such.
+
+---
+
+## 3. Phase 3 — Atlas integration
+
+### 3.1 The tool
+
+`get_project_overview` is advertised in `toolSchemas.ts` on **both** chat surfaces (it is in
+`LOCAL_TOOL_NAMES`) and implemented in the ONE `toolExecutor`. It has no other executor.
+
+- Input: `projectId` (id or exact name, optional when the turn names/opens a project) and optional
+  `since` (ISO date/datetime or epoch milliseconds).
+- Output: the rendered roll-up; metadata carries `projectId`, `projectName`, `generatedAt`,
+  `readOnly`, `partial`, `reviewMark` (only on a complete read), source failures and conflict counts.
+- It returns no confirmation and calls no write command. `wasApplied()` is irrelevant because
+  nothing can be applied.
+
+### 3.2 Canonical project binding
+
+`resolveOverviewProjectBinding` in `toolExecutor.ts`:
+
+1. An ambiguous project in the user's own message **refuses**, even if the model also supplied an id.
+2. An explicitly unresolved project name **refuses**.
+3. An explicit model reference that resolves to a different project from the one the user named
+   **refuses before any register read** (`CROSS_PROJECT_REFUSED`).
+4. With no reference, the active project is used, but it is re-read through
+   `resolveProjectReferenceStrict` — never trusted as a bare id.
+5. With no reference and no active project, it asks which project and lists the candidates.
+
+The gather then reads `project:get`, `task:list`, `deliverable_list`, `risk:list`, `rfi:list`,
+`co:list`, `meetingMinutes:list`, `coordinationMilestone:list`, `coordinationInterface:list` and
+`entity_link_list`. **No new Rust command was needed.**
+
+### 3.3 Evidence and honesty
+
+Every actionable item carries its canonical id (rendered as `(ID: …)`) and its source table. The
+answer can cite a row without inventing one. The text distinguishes:
+
+- factual counts and record blocks (derived);
+- computed priorities (application rule, explicitly a suggestion);
+- data conflicts (records that disagree);
+- UNKNOWN / NOT COMPUTED (including a failed source).
+
+The model may explain, prioritise and interpret beyond the computed list; it may not claim a status
+the application did not derive. No tool here changes dates, owners or task states.
+
+### 3.4 Read-only proof
+
+The integration test records every IPC command and asserts that only the read allowlist is reached;
+`appState:set` is the only write, and it is app-internal delivery metadata, not a project record.
+`writePredicate`/`sandboxEnforcement` classify the tool as a named read.
+
+---
+
+## 4. Phase 4 — synthetic acceptance
+
+### 4.1 Fixture
+
+`src/renderer/tests/fixtures/projectOverviewFixture.ts` — a **schema-42 shape**, no real data:
+
+- Project **Alpha — Menningarhús**: 14 tasks (10 open, 3 done, 1 archived), 10 deliverables,
+  4 risks, 5 RFIs, 4 change orders, 3 meeting-minutes records, 4 coordination gates, 3 interfaces,
+  6 entity links.
+- Phases **Hönnun** and **Framkvæmdir**, with deliverables and tasks in both.
+- **Overdue**: 2 tasks, 1 deliverable, 1 risk, 1 RFI, 1 change order, 2 coordination items.
+- **Completed**: 3 tasks, 2 delivered + 1 approved deliverable.
+- **Missing dates**: 2 open tasks, 1 open deliverable, 1 open risk due date, 1 RFI response date,
+  1 change-order decision date, 1 gate target date, 1 interface needed-by date.
+- **Unresolved**: 3 open risks (1 critical, 2 high), 3 RFIs awaiting a response, 3 pending COs.
+- **Conflicting/outdated**: done task with no completion date; approved deliverable with no
+  completion date; start-after-due on a task and a deliverable; duplicate deliverable code, RFI
+  number and CO number; unrecognised task/deliverable/risk statuses; a dependency cycle; a missing
+  dependency; a meeting-minutes record with no date; a row updated before it was created.
+- **Unrelated project Beta**, whose rows (and a Beta-only title) are returned by the mocked reads,
+  proving the filter and that no Beta label is printed.
+
+### 4.2 Ground truth
+
+`src/renderer/tests/projectOverview.test.ts` states the expected counts, phase roll-ups, overdue
+sets, blocked-with-blocker mapping, decision kinds, risk ordering, warning codes, unknowns, review
+mark and deterministic priority head **by hand** from the fixture. It asserts:
+
+- the phase roll-up has counts and **no percentage key anywhere**;
+- cross-project rows are dropped (`tasks=1`, `entity_links=1`) and the other project's label never
+  appears in the rendered text;
+- reversing every input array produces a deep-equal overview;
+- an explicit and a recorded review baseline work, including the same-instant `(at, id)` tie;
+- a failed risk read renders `Risks: UNKNOWN` and never "No open risk is recorded".
+
+### 4.3 Actual Atlas binding and tool results
+
+`src/renderer/tests/projectOverviewTool.test.ts` drives the REAL `preflightProject` and the REAL
+`toolExecutor.execute` with the REAL handler, gather and builder; only IPC is mocked. It proves:
+
+- the project the user NAMED wins over the page the user is on;
+- every scoped read is issued for the named project, and the other project's rows/titles are absent;
+- an ambiguous project refuses (no `task:list` call);
+- a model id that disagrees with the named project refuses before any register read;
+- an unknown project name refuses instead of widening to the portfolio;
+- with no name and no active project it asks which project and lists candidates;
+- an unparseable/seconds `since` refuses before any register read;
+- a recorded review baseline is used and the delivery mark is returned;
+- a failed register is `partial` and its section is UNKNOWN, with **no review mark**;
+- a failed task read fails the whole overview — never "an empty project";
+- no IPC outside the read allowlist is reached in any test.
+
+`src/renderer/tests/projectIntelligenceB3.test.ts` covers the Phase-5 contract (below) and asserts
+the module is not imported by the executor and no proposal tool is advertised.
+
+---
+
+## 5. Phase 5 — the B3 interface (contract only)
+
+`src/renderer/lib/projectIntelligence/b3Proposals.ts` defines, and does not execute:
+
+`MeetingProposalKind` = `create_task | update_task | create_risk | create_rfi |
+record_decision | milestone_impact`.
+
+A proposal carries: the app-assigned id; canonical `projectId`; `source { meetingId, itemId,
+quote }`; an optional app-resolved `target`; canonical `payload`; per-field verbatim
+`fieldEvidence`; a certainty; `requiresApproval: true`; `applyPath` (`toolExecutor` or `none`);
+`mayAutoApply: false`; and `status: proposed`.
+
+Validation:
+- the quote must be PRESENT in the supplied meeting item;
+- the proposal must be bound to the same project the app resolved;
+- a due date, owner, status, priority or date field must carry its own verbatim quote;
+- a **hedged** statement may be information but cannot become an applicable proposal;
+- `record_decision` and `milestone_impact` are report-only (`applyPath: none`) — no decision store
+  and no automatic milestone-date change exists in B3;
+- creates need the canonical title/subject; updates need a resolved target and at least one field.
+
+Deduplication is structural (`kind|target|field|value`): the same value twice is one proposal; a
+different value for the same target/field supersedes the earlier pending proposal. The future path
+is fixed: **bounded extraction → durable proposal → explicit human approval → the ONE `toolExecutor`
+→ authority/envelope/lifecycle gates → `wasApplied()` → read-back.** No automatic extraction,
+publishing or application exists in B2.
+
+---
+
+## 6. Verification (exact observed results)
+
+| Gate | Command | Observed |
+|---|---|---|
+| TypeScript | `npx tsc --noEmit` | **0 errors** |
+| ESLint | `npm run lint` | **0 errors**, 4,356 warnings (standing `no-explicit-any`) |
+| PowerShell encoding | `npm run lint:ps1` | **19 scripts clean** |
+| Full renderer unit suite | `npm run test` | **445 files passed / 16 skipped** (461 total), **7,625 tests passed / 23 skipped / 0 failed** (7,648 total) |
+| Focused B2 suites | `npx vitest run projectOverview projectOverviewTool projectIntelligenceB3` | **45/45 passed** (20 pure + 13 tool/controller + 12 B3) |
+| Affected guards | `toolInvariant`, `assistantCoverage`, `atlasRuntime`, `sandboxEnforcement`, `aiStackAudit`, `sourceEncoding` | **180/180 passed** |
+| Rust regression | `cargo test --manifest-path src-tauri/Cargo.toml -- --skip export_bindings --test-threads=1` | **573 passed / 0 failed / 10 ignored** (583 collected, 59 filtered) |
+
+Deliberately **NOT RUN**, because they require a built native binary and/or live providers:
+- native WebView2 acceptance of the new tool in the built app;
+- a live cloud/local model turn that chooses `get_project_overview` from a real prompt;
+- installer build/installation (production v3.79.36 and frozen v3.79.37 untouched).
+
+No production database, Settings, credentials, model, llama.cpp runtime, installer or Git remote was
+modified.
+
+---
+
+## 7. Remaining data-model gaps
+
+1. **No phase entity.** Phase is free text on deliverables and a `phase:` tag on tasks; there is no
+   ordering, start/end date, owner or explicit state. Two spellings are detected, not merged.
+2. **No project milestone entity.** Coordination gates and due-dated deliverables are the closest
+   records; they are different things and are reported separately.
+3. **No decision register.** Meeting decisions are prose. A decision with an owner and a status
+   cannot be tracked, only surfaced.
+4. **No completion measure.** Project completion cannot be stated without inventing one. B2 reports
+   counts and refuses a percentage.
+5. **No milestone→task link** other than `phase:` tags and generic `entity_links`. A deliverable's
+   contributing tasks are not recorded.
+6. **No per-record owner on projects.** Ownership is `task.assignee` free text, contacts and
+   `owner` fields on some registers; it is not a project-level field.
+7. **No review snapshot.** The review mark is a bookmark, not a diff base: deletions and
+   field-level before/after values cannot be shown.
+8. **Meeting action items have no completion status.** The roll-up says "past its required date",
+   never "overdue task".
+
+## 8. Limitations of this pass
+
+- The roll-up is a renderer-side composition of existing commands. It is not a Rust query, so a
+  very large project costs several IPC reads. This is acceptable for a single-user desktop app and
+  is the reason no schema/command was added.
+- A failed optional register degrades to an explicit UNKNOWN section; a failed project or task read
+  fails the overview. Consumers must consult `coverage.failed` before trusting a zero count.
+- The review baseline advances on delivery from the **interactive** controller. Telegram's chat turn
+  (which resolves its own backend) and the autonomous loop do not deliver an interactive answer, so
+  they do not advance it.
+- `get_project_overview` is not in `AUTONOMOUS_TOOL_WHITELIST`: the unattended loop is unchanged by
+  this pass.
+- B3 is a contract, not an extractor. It has no UI, no tool and no write path.
+
+## 9. Verdict
+
+The deterministic roll-up, the read-only Atlas tool, the canonical binding and the synthetic ground
+truth are implemented and pass every gate listed above. Native WebView2 acceptance and a live model
+turn are **NOT VERIFIED** in this pass, and no independent review has been performed.
+
+`ATLAS B2 — PROJECT INTELLIGENCE FOUNDATION — CONDITIONAL`
