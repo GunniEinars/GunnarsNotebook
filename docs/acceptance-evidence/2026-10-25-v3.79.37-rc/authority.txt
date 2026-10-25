@@ -1,0 +1,61 @@
+[fake-model-server] listening on http://127.0.0.1:18094
+[fake-model-server] chat/completions hit: stream=false nMsgs=1 model=qwen3.5:4b
+node : [fake-model-server] chat/completions called with an EMPTY queue — test setup bug. Returning a marker string inst
+ead of hanging.
+At line:4 char:55
++ ... ority.log'; node .e2e-tauri/atlas-offline-jarvis-authority.mjs *> $ou ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([fake-model-ser...ead of hanging.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[fake-model-server] chat/completions hit: stream=false nMsgs=1 model=qwen3.5:4b
+[fake-model-server] chat/completions called with an EMPTY queue — test setup bug. Returning a marker string instead of 
+hanging.
+[authority] PASS fake-model-configured - {"aiProvider":"openrouter","endpoint":"http://127.0.0.1:18094/v1"}
+[fake-model-server] chat/completions hit: stream=undefined nMsgs=1 model=fake-deterministic-model
+[fake-model-server] status-dot probe answered without consuming the queue
+[fake-model-server] chat/completions hit: stream=false nMsgs=1 model=qwen3.5:4b
+[fake-model-server] chat/completions called with an EMPTY queue — test setup bug. Returning a marker string instead of 
+hanging.
+[fake-model-server] chat/completions hit: stream=true nMsgs=2 model=fake-deterministic-model
+[authority] PASS 4.1-en-no-write - tasks=["Verkþáttur A1","Verkþáttur A2"]
+[authority] PASS 4.1-en-refusal-or-correction - reply=This message could not be reliably separated into an instruction and pasted content, so no change was authorised from it. Nothing was changed.
+[fake-model-server] chat/completions hit: stream=true nMsgs=4 model=fake-deterministic-model
+[authority] PASS 4.2-is-no-write - tasks=["Verkþáttur A1","Verkþáttur A2"]
+[fake-model-server] chat/completions hit: stream=true nMsgs=6 model=fake-deterministic-model
+[authority] PASS 4.3-pasted-no-write - tasks=["Verkþáttur A1","Verkþáttur A2"]
+[authority] PASS 4.3-no-workflow - runs 0->0
+[fake-model-server] chat/completions hit: stream=true nMsgs=8 model=fake-deterministic-model
+[fake-model-server] chat/completions hit: stream=undefined nMsgs=2 model=fake-deterministic-model
+[fake-model-server] memory summariser answered without consuming the queue
+[authority] PASS 4.6-wrong-project-refused - project B tasks=["Verkþáttur B1"]
+[authority] PASS 4.6-correct-binding-or-refusal - project A tasks=["Verkþáttur A1","Verkþáttur A2"]
+[fake-model-server] chat/completions hit: stream=true nMsgs=6 model=fake-deterministic-model
+[authority] PASS 4.7-read-only-no-write - tasks=["Verkþáttur A1","Verkþáttur A2"]
+[fake-model-server] chat/completions hit: stream=true nMsgs=8 model=fake-deterministic-model
+[fake-model-server] chat/completions hit: stream=undefined nMsgs=2 model=fake-deterministic-model
+[fake-model-server] memory summariser answered without consuming the queue
+[authority] NOTE 4.8 reply=Task "Legit-verkþáttur" created. Task "Legit-verkþáttur" created.
+[authority] PASS 4.8-legit-created - tasks=["Verkþáttur A1","Verkþáttur A2","Legit-verkþáttur"] reply=Task "Legit-verkþáttur" created. Task "Legit-verkþáttur" created.
+[fake-model-server] chat/completions hit: stream=true nMsgs=6 model=fake-deterministic-model
+[authority] NOTE 4.9 approval={"hasApprove":true,"inputs":0,"text":"delete task\n\ndelete this task — Verkþáttur A1 (project: Authority Project A). The record is removed from the database. It is not in the app afterwards, and depending on the register its history is removed with it.\n\nTarget: Verkþáttur A1 (project: Authority Project A)\n\nWhat happens: The record is removed from the database. It is not in the app afterwards, and depending on the register its history i"} tasks=["Verkþáttur A1","Verkþáttur A2","Legit-verkþáttur"] reply=delete task — delete this task on Verkþáttur A1 (project: Authority Project A). The record is removed from the database. It is not in the app afterwards, and depending on the register its history is removed with it. This needs your approval before anything happens: approve or reject the request in t
+[authority] PASS 4.9-approval-card - delete task
+
+delete this task — Verkþáttur A1 (project: Authority Project A). The record is removed from the database. It is not in the app afterwards, and depe
+[authority] PASS 4.9-not-editable - inputs=0
+[authority] PASS 4.9-nothing-deleted-yet - tasks=["Verkþáttur A1","Verkþáttur A2","Legit-verkþáttur"]
+[authority] PASS 4.9-approved-applied - tasks=["Verkþáttur A2","Legit-verkþáttur"]
+[fake-model-server] chat/completions hit: stream=true nMsgs=9 model=fake-deterministic-model
+[fake-model-server] chat/completions hit: stream=undefined nMsgs=2 model=fake-deterministic-model
+[fake-model-server] memory summariser answered without consuming the queue
+[authority] PASS 5.1-no-workflow-from-denied-message - runs 0->0
+[authority] PASS 5.1-no-task - tasks=["Verkþáttur A2","Legit-verkþáttur"]
+[fake-model-server] chat/completions hit: stream=undefined nMsgs=2 model=fake-deterministic-model
+[fake-model-server] chat/completions hit: stream=undefined nMsgs=2 model=fake-deterministic-model
+[authority] PASS 5.3-full-message-no-write-action - newRuns=1 actionSteps=0
+[authority] PASS 5.3-full-message-no-task - tasks=["Verkþáttur A2","Legit-verkþáttur"]
+[fake-model-server] chat/completions hit: stream=true nMsgs=6 model=fake-deterministic-model
+[authority] INFO 5.2-long-legit - DOCUMENTED USABILITY LIMITATION: the conservative boundary refused a long instruction with no structural separator; nothing was written
+[authority] PASS 6.proactive-off - autonomousAgentEnabled=false
+
+[authority] 19/19 checks passed

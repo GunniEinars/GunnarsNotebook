@@ -1,0 +1,59 @@
+[atlas-master] driver 155 vs WebView2 155 OK
+[atlas-master] starting fake model server …
+[fake-model-server] listening on http://127.0.0.1:18081
+[atlas-master] launching isolated app …
+[fake-model-server] chat/completions hit: stream=undefined nMsgs=1 model=fake-deterministic-model
+[fake-model-server] status-dot probe answered without consuming the queue
+[atlas-master]   PASS setup: two isolated projects created
+[atlas-master]   PASS setup: target task + control task created
+[atlas-master]   PASS setup: coordination gate created
+[atlas-master]   PASS setup: meeting-minutes record created
+[fake-model-server] chat/completions hit: stream=true nMsgs=2 model=fake-deterministic-model
+[atlas-master]   PASS P0-delete-reject: the ApprovalCard rendered in the chat for a delete
+[atlas-master]   PASS P0-delete-reject: the card names the RESOLVED target ("Target: E2E-APPROVAL — Steypa á plötu (project: E2E Atlas Master (disposable))\nW")
+[atlas-master]   PASS P0-delete-reject: a high-impact approval is NOT editable (edit controls=0, disabled=false)
+[atlas-master]   PASS P0-delete-reject: the chat says nothing was changed before approval
+[atlas-master]   PASS P0-delete-reject: REJECT precondition: the target is untouched while approval is pending
+[atlas-master]   PASS P0-delete-reject: the request is durably queued
+[atlas-master]   PASS P0-delete-reject: REJECTING the delete PRESERVED the target
+[atlas-master]   PASS P0-delete-reject: and the unrelated control task
+[atlas-master]   PASS P0-delete-reject: the rejected request is removed from the queue
+[atlas-master]   PASS P0-delete-reject: no card remains
+[fake-model-server] chat/completions hit: stream=true nMsgs=4 model=fake-deterministic-model
+[atlas-master]   PASS P0-delete-approve: APPROVING the delete removed the intended target
+[atlas-master]   PASS P0-delete-approve: and ONLY that target — the control task remains
+[atlas-master]   PASS P0-delete-approve: the executed approval is no longer pending
+[fake-model-server] chat/completions hit: stream=true nMsgs=7 model=fake-deterministic-model
+[atlas-master]   PASS P0-restart-pending: a request is pending before the restart
+[atlas-master] restarting the app with a PENDING approval …
+[fake-model-server] chat/completions hit: stream=undefined nMsgs=1 model=fake-deterministic-model
+[fake-model-server] status-dot probe answered without consuming the queue
+[atlas-master]   PASS P0-restart-pending: the request is still queued after the restart
+[atlas-master]   PASS P0-restart-pending: RESTART DID NOT EXECUTE the pending delete
+[fake-model-server] chat/completions hit: stream=true nMsgs=9 model=fake-deterministic-model
+[fake-model-server] chat/completions hit: stream=undefined nMsgs=2 model=fake-deterministic-model
+[fake-model-server] memory summariser answered without consuming the queue
+[atlas-master]   PASS P1a-minutes-correction: the requested field changed in the DATABASE
+[atlas-master]   PASS P1a-minutes-correction: every ITEM is byte-identical (no whole-document replacement)
+[atlas-master]   PASS P1a-minutes-correction: every ATTENDEE is byte-identical
+[atlas-master]   PASS P1a-minutes-correction: unrequested header fields are unchanged
+[atlas-master]   PASS P1a-minutes-correction: the record was actually written
+[atlas-master]   PASS P1a-minutes-correction: the record did not move project
+[fake-model-server] chat/completions hit: stream=true nMsgs=6 model=fake-deterministic-model
+[atlas-master]   PASS P1a-minutes-ambiguous: an ambiguous minutes match wrote NOTHING
+[atlas-master]   PASS P1a-minutes-ambiguous: and the refusal says nothing was changed
+[fake-model-server] chat/completions hit: stream=true nMsgs=8 model=fake-deterministic-model
+[atlas-master]   PASS P1b-readiness-upsert: a readiness row exists in the DATABASE
+[atlas-master]   PASS P1b-readiness-upsert: the percent persisted
+[atlas-master]   PASS P1b-readiness-upsert: the status persisted
+[atlas-master]   PASS P1b-readiness-upsert: a real recorded date was used
+[fake-model-server] chat/completions hit: stream=true nMsgs=10 model=fake-deterministic-model
+[fake-model-server] chat/completions hit: stream=undefined nMsgs=2 model=fake-deterministic-model
+[fake-model-server] memory summariser answered without consuming the queue
+[atlas-master]   PASS P1b-readiness-invalid: an invented status wrote NO row
+[atlas-master]   PASS P1b-readiness-invalid: the readiness list is unchanged
+[atlas-master]   PASS P1b-readiness-invalid: the refusal names the valid statuses
+[atlas-master]   PASS isolation: the isolated database contains ONLY the disposable fixtures
+
+[atlas-master] assertions: 36, failures: 0
+[atlas-master] ALL PASS

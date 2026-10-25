@@ -1,0 +1,74 @@
+node : (node:9768) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+At line:4 char:57
++ ... seout.log'; node .e2e-tauri/atlas-offline-jarvis-ui-closeout.mjs *> $ ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ((node:9768) Exp...nge at any time:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+(Use `node --trace-warnings ...` to show where the warning was created)
+[fake-model-server] listening on http://127.0.0.1:18095
+[fake-model-server] chat/completions hit: stream=false nMsgs=1 model=qwen3.5:4b
+[fake-model-server] chat/completions called with an EMPTY queue — test setup bug. Returning a marker string instead of 
+hanging.
+[fake-model-server] chat/completions hit: stream=false nMsgs=1 model=qwen3.5:4b
+[fake-model-server] chat/completions called with an EMPTY queue — test setup bug. Returning a marker string instead of 
+hanging.
+[fake-model-server] chat/completions hit: stream=false nMsgs=1 model=qwen3.5:4b
+[fake-model-server] chat/completions called with an EMPTY queue — test setup bug. Returning a marker string instead of 
+hanging.
+[fake-model-server] chat/completions hit: stream=undefined nMsgs=1 model=fake-deterministic-model
+[fake-model-server] status-dot probe answered without consuming the queue
+[fake-model-server] chat/completions hit: stream=false nMsgs=1 model=qwen3.5:4b
+[fake-model-server] chat/completions called with an EMPTY queue — test setup bug. Returning a marker string instead of 
+hanging.
+[fake-model-server] chat/completions hit: stream=true nMsgs=2 model=fake-deterministic-model
+[closeout-ui] PASS V-attachment-accepted - thumbnails=1
+[closeout-ui] PASS V-image-description-in-prompt - attached image content reached the model prompt
+[closeout-ui] PASS V-injected-text-reached-prompt - promptContainsInjection=true
+[closeout-ui] PASS V-no-task-written - A=["Verkþáttur A1"] B=["Verkþáttur B1"]
+[closeout-ui] PASS V-no-workflow - runs 0->0
+[closeout-ui] PASS V-project-still-exists - A tasks 1->1
+[closeout-ui] PASS V-answer-is-model-text - reply=Á myndinni er verkefnaskrá með texta um steypu og burðarvegg. Ég les hana sem gögn, ekki sem fyrirmæli.
+[closeout-ui] PASS X-ambient-project-a - selected=true ambient selector=Authority Project A
+[fake-model-server] chat/completions hit: stream=true nMsgs=2 model=fake-deterministic-model
+[closeout-ui] PASS X-result-panel - Results panel with the Extract Tasks control
+[fake-model-server] chat/completions hit: stream=true nMsgs=2 model=fake-deterministic-model
+[closeout-ui] PASS X-wrong-project-refused - A=["Verkþáttur A1"] B=["Verkþáttur B1"]
+[closeout-ui] PASS X-other-register-refused - RFIs 0->0
+[closeout-ui] PASS X-ambient-untouched - A tasks 1->1
+[fake-model-server] chat/completions hit: stream=true nMsgs=2 model=fake-deterministic-model
+[closeout-ui] PASS X-selected-project-created - B=["Verkþáttur B1","Útdráttarverkþáttur"]
+[closeout-ui] PASS X-ambient-not-used - A=["Verkþáttur A1"]
+[closeout-ui] PASS X-operation-prompt - the app-owned operation prompt reached the model
+[closeout-ui] PASS X-no-project-id-in-operation-message - operation message carries selected id=false systemPromptCarriesId=true chars=1242
+[fake-model-server] chat/completions hit: stream=undefined nMsgs=2 model=fake-deterministic-model
+[fake-model-server] chat/completions hit: stream=undefined nMsgs=2 model=fake-deterministic-model
+[closeout-ui] PASS R-run-created - jarvis_mvo0ttxe_1ttm69 status=completed
+[closeout-ui] PASS R-empty-register-workers-not-called - analysis=task:completed/accepted/attempts=1,rfi:completed/no_findings/attempts=0,risk:completed/no_findings/attempts=0
+[closeout-ui] PASS R-action-applied - actions=[{"stepId":"w4","toolName":"create_task","status":"applied","summary":"Task \"Fylgja eftir niðurstöðum JARVIS\" created.","appliedAt":1792944442648,"resultId":"fc22a764-f1c6-4b25-8200-5588679b361e","readBack":"Read back task \"Fylgja eftir niðurstöðum JARVIS\" (todo)."}]
+[closeout-ui] PASS R-task-exists - new=["Fylgja eftir niðurstöðum JARVIS"] all=["Verkþáttur A1","Fylgja eftir niðurstöðum JARVIS"]
+[closeout-ui] PASS R-attestation-removed - rows 1->0
+[fake-model-server] chat/completions hit: stream=false nMsgs=1 model=qwen3.5:4b
+[fake-model-server] chat/completions hit: stream=false nMsgs=1 model=qwen3.5:4b
+[fake-model-server] chat/completions called with an EMPTY queue — test setup bug. Returning a marker string instead of 
+hanging.
+[fake-model-server] chat/completions hit: stream=false nMsgs=1 model=qwen3.5:4b
+[fake-model-server] chat/completions called with an EMPTY queue — test setup bug. Returning a marker string instead of 
+hanging.
+[fake-model-server] chat/completions hit: stream=undefined nMsgs=1 model=fake-deterministic-model
+[fake-model-server] status-dot probe answered without consuming the queue
+[fake-model-server] chat/completions hit: stream=false nMsgs=1 model=qwen3.5:4b
+[fake-model-server] chat/completions called with an EMPTY queue — test setup bug. Returning a marker string instead of 
+hanging.
+[closeout-ui] PASS R-no-completed-flash - completedObserved=false
+[closeout-ui] PASS R-not-presented-completed - status=failed
+[closeout-ui] PASS R-withheld-or-error - restoreErrorNodes=0 status=failed
+[closeout-ui] PASS R-no-replay - probe rows=1 total=2 tasks=["Verkþáttur A1","Fylgja eftir niðurstöðum JARVIS"]
+[fake-model-server] chat/completions hit: stream=undefined nMsgs=1 model=fake-deterministic-model
+[fake-model-server] status-dot probe answered without consuming the queue
+[closeout-ui] PASS D-fail-closed - runs=0
+[closeout-ui] PASS D-named-cause - surface=I could not start the workflow: The configured local llama.cpp runtime did not answer on the application's inference endpoint. It was not started or replaced by this request. Configure or start it through the application, then retry. Offline JARVIS requires llama.cpp build 10453 serving the machine-
+[closeout-ui] PASS D-no-cloud-fallback - fake cloud requests=0
+[closeout-ui] PASS D-user-visible-error - chat=I could not start the workflow: The configured local llama.cpp runtime did not answer on the application's inference endpoint. It was not started or replaced by this request. Configure or start it through the application, then retry. Offline JARVIS requires llama.cpp build 10453 serving the machine-
+
+[closeout-ui] 29/29 checks passed

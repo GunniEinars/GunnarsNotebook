@@ -1,0 +1,65 @@
+[offline-jarvis] llama identity: {"model_path":"C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf","build_info":"b10453-3cb7ffb1a","models":["C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf"]}
+[offline-jarvis] PASS runtime-model-path — C:\Users\goe\Llama.cpp\models\Qwen3.5-4B-Q4_K_M.gguf
+[offline-jarvis] PASS runtime-build — b10453-3cb7ffb1a
+[offline-jarvis] PASS isolation-root — {"isolated":true,"label":"ISOLATED — GUNNARS_DATA_DIR","root":"C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_34524_1792946699285"}
+[offline-jarvis] PASS proactive-off — {"aiProvider":"ollama","aiTrustLevel":"supervised","autonomousActionsPerDay":50,"autonomousActionsPerHour":2,"autonomousAgentEnabled":false,"autonomousAgentEngine":"local","autonomousAutoResumeMinutes":2,"autonomousCloudUrgencyThreshold":10,"calendarWatchEnabled":false,"calendarWatchMinutes":60,"chatNumPredict":2000,"cloudProvider":"openrouter","compressionThreshold":8,"customEndpointApiKey":"","customEndpointModel":"gpt-4o","customEndpointUrl":"","deepNumPredict":4000,"foregroundModel":"qwen3.5:4b","inboxWatchEnabled":false,"inboxWatchMinutes":30,"keepRecentMessages":4,"localContextChars":25000,"localThinking":false,"morningBriefAiSynthesis":false,"morningBriefEnabled":true,"numCtx":16384,"reasoningAutoCeiling":null,"reasoningManualEffort":null,"reasoningMode":"auto","toolNumPredict":350,"userPresence":"atDesk"}
+[offline-jarvis] PASS A-run-created — run jarvis_mvo26bv7_r60ho9 runtime=local
+[offline-jarvis] PASS A-completed — status=completed
+[offline-jarvis] PASS A-local-runtime — runtime=local
+[offline-jarvis] PASS A-workers — analysis steps=3
+[offline-jarvis] PASS A-findings — validated findings=15
+[offline-jarvis] PASS A-synthesis — output=Staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · Qwen3.5-4B-Q4_K_M.gguf (án nettengingar). Engin aðgerð var f
+[offline-jarvis] PASS A-evidence — findings with evidence=15
+[offline-jarvis] PASS A-sequential — max concurrent requests=1 (mode=sequential)
+[offline-jarvis] PASS A-limits — per-worker attempts/timeout/tokens=1/300000/2400,1/300000/2400,1/300000/2400
+[offline-jarvis] PASS A-actions-zero — action steps=0
+[offline-jarvis] PASS A-token-budget — usage={"requests":3,"attempts":3,"providerAttempts":3,"workerBudgetAttempts":3,"recoveryAttempts":0,"recoveryOverflowAttempts":0,"preDispatchCancellations":0,"attemptLedger":[{"id":"a1#1","stepId":"a1","stepAttempt":1,"startedAt":1792946705319,"dispatched":true,"disposition":"completed","charge":"worker-budget","committed":true,"usageMeasured":true,"estimatedPromptTokens":1025,"estimatedCompletionTokens":2400,"finishedAt":1792946865821,"inputTokens":997,"outputTokens":1060},{"id":"a2#1","stepId":"a2","stepAttempt":1,"startedAt":1792946865835,"dispatched":true,"disposition":"completed","charge":"worker-budget","committed":true,"usageMeasured":true,"estimatedPromptTokens":1013,"estimatedCompletionTokens":2400,"finishedAt":1792946993585,"inputTokens":1010,"outputTokens":774},{"id":"a3#1","stepId":"a3","stepAttempt":1,"startedAt":1792946993611,"dispatched":true,"disposition":"completed","charge":"worker-budget","committed":true,"usageMeasured":true,"estimatedPromptTokens":1035,"estimatedCompletionTokens":2400,"finishedAt":1792947200961,"inputTokens":986,"outputTokens":1122}],"inputTokens":2993,"outputTokens":2956,"estimatedCostUsd":0,"estimatedPromptTokens":3073,"estimatedCompletionTokens":7200}
+[offline-jarvis] PASS A-telemetry — panel=completed/100
+[offline-jarvis] PASS A-outcomes-recorded — outcomes=task:accepted,rfi:accepted,risk:accepted
+[offline-jarvis] PASS A-risk-worker-grounded — risk=completed/accepted findings=6 rejected=0
+[offline-jarvis] PASS A-evidence-rejections-zero — rejected refs per step=0,0,0
+[offline-jarvis] NOTE A run usage={"requests":3,"attempts":3,"providerAttempts":3,"workerBudgetAttempts":3,"recoveryAttempts":0,"recoveryOverflowAttempts":0,"preDispatchCancellations":0,"attemptLedger":[{"id":"a1#1","stepId":"a1","stepAttempt":1,"startedAt":1792946705319,"dispatched":true,"disposition":"completed","charge":"worker-budget","committed":true,"usageMeasured":true,"estimatedPromptTokens":1025,"estimatedCompletionTokens":2400,"finishedAt":1792946865821,"inputTokens":997,"outputTokens":1060},{"id":"a2#1","stepId":"a2","stepAttempt":1,"startedAt":1792946865835,"dispatched":true,"disposition":"completed","charge":"worker-budget","committed":true,"usageMeasured":true,"estimatedPromptTokens":1013,"estimatedCompletionTokens":2400,"finishedAt":1792946993585,"inputTokens":1010,"outputTokens":774},{"id":"a3#1","stepId":"a3","stepAttempt":1,"startedAt":1792946993611,"dispatched":true,"disposition":"completed","charge":"worker-budget","committed":true,"usageMeasured":true,"estimatedPromptTokens":1035,"estimatedCompletionTokens":2400,"finishedAt":1792947200961,"inputTokens":986,"outputTokens":1122}],"inputTokens":2993,"outputTokens":2956,"estimatedCostUsd":0,"estimatedPromptTokens":3073,"estimatedCompletionTokens":7200}; llama metric deltas prompt=1775 predicted=2956
+[offline-jarvis] PASS I-run-created — jarvis_mvo2gz4t_fc7ykz
+[offline-jarvis] PASS I-zero-actions — action steps=0
+[offline-jarvis] PASS I-zero-writes — tasks 3->3, artifacts 0->0
+[offline-jarvis] PASS I-readonly-message — surface states the run is read-only
+[offline-jarvis] PASS F-run-created — jarvis_mvo2tisk_obo010
+[offline-jarvis] PASS F-cancelled — status=cancelled
+[offline-jarvis] PASS F-no-late-completion — status after 6s=cancelled
+[offline-jarvis] PASS F-no-writes — tasks 3->3
+[offline-jarvis] PASS D-run-created — jarvis_mvo2ts7m_j3h0vl
+[offline-jarvis] PASS D-completed — status=completed
+[offline-jarvis] PASS D-uncertainty — uncertainties=2; inventedAmount=false; answer=staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · qwen3.5-4b-q4_k_m.gguf (án nettengingar). engin aðgerð var framkvæmd og ekkert var skrifað.
+
+umfang 
+[offline-jarvis] PASS B-run-created — run jarvis_mvo2v14z_nxad8a
+[offline-jarvis] PASS B-completed — status=completed
+[offline-jarvis] PASS B-three-sources — document sources=3
+[offline-jarvis] PASS B-three-workers — analysis steps=3
+[offline-jarvis] PASS B-findings — findings=8
+[offline-jarvis] PASS B-evidence-quotes — evidence refs=10 allQuotesPresent=true
+[offline-jarvis] PASS B-synthesis — output=Staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · Qwen3.5-4B-Q4_K_M.gguf (án nettengingar). Engin aðgerð var framkvæmd og ekkert var skrifað.
+
+Umfang 
+[offline-jarvis] PASS B-conflict-or-uncertainty — contradictions=4; output=Staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · Qwen3.5-4B-Q4_K_M.gguf (án nettengingar). Engin aðgerð var framkvæmd og ekkert var skrifað.
+
+Umfang 
+[offline-jarvis] PASS B-structured-contradiction — entries=1 verified=true pairs=b1516816-7c18-43f5-9089-e838fe1eab36↔feee1afc-e211-4614-9809-8296b1032e26
+[offline-jarvis] PASS B-both-conflicting-docs-supplied — supplied doc ids=b1516816-7c18-43f5-9089-e838fe1eab36,feee1afc-e211-4614-9809-8296b1032e26,999f5b8c-08ef-4e87-8ad8-2f83c73ae0d7
+[offline-jarvis] PASS B-contradiction-ui — contradiction nodes=1
+[offline-jarvis] PASS B-contradiction-ui-evidence — ui=Subject: burðarveggur lyftugryfju þarf viðbótarstyrkingu steypu 12 nóvember 2026
+Document: Heimild 1: “Burðarveggur við lyftugryfju þarf viðbótarstyrkingu fyrir steypu 12. nóvember 2026.”
+Document: Heimild 2: “Burðarveggur við lyftugryfju þ
+[offline-jarvis] PASS B-local — runtime=local
+[offline-jarvis] PASS G-run-created — jarvis_mvo34pgg_iptm4y
+[offline-jarvis] PASS G-restored — status=paused
+[offline-jarvis] PASS G-resumed — status=completed
+[offline-jarvis] PASS G-no-duplicate-work — before={"a1":{"attempts":1,"completedAt":1792948489876,"findings":4}} after={"a1":{"attempts":1,"completedAt":1792948489876,"findings":4},"a2":{"attempts":2,"completedAt":1792948634475,"findings":3},"a3":{"attempts":1,"completedAt":1792948877481,"findings":5}}
+[offline-jarvis] PASS G-no-usage-reset — before={"requests":1,"attempts":2,"providerAttempts":2,"workerBudgetAttempts":1,"recoveryAttempts":1,"recoveryOverflowAttempts":0,"preDispatchCancellations":0,"attemptLedger":[{"id":"a1#1","stepId":"a1","stepAttempt":1,"startedAt":1792948309242,"dispatched":true,"disposition":"completed","charge":"worker-budget","committed":true,"usageMeasured":true,"estimatedPromptTokens":1016,"estimatedCompletionTokens":2400,"finishedAt":1792948489876,"inputTokens":986,"outputTokens":845},{"id":"a2#1","stepId":"a2","stepAttempt":1,"startedAt":1792948489899,"dispatched":true,"disposition":"paused-after-dispatch","charge":"recovery-allowance","committed":false,"usageMeasured":false,"estimatedPromptTokens":1004,"estimatedCompletionTokens":2400,"finishedAt":1792948490083,"reason":"Paused after the provider accepted the request; the response was not used."}],"inputTokens":986,"outputTokens":845,"estimatedCostUsd":0,"estimatedPromptTokens":2020,"estimatedCompletionTokens":4800} after={"requests":3,"attempts":4,"providerAttempts":4,"workerBudgetAttempts":3,"recoveryAttempts":1,"recoveryOverflowAttempts":0,"preDispatchCancellations":0,"attemptLedger":[{"id":"a1#1","stepId":"a1","stepAttempt":1,"startedAt":1792948309242,"finishedAt":1792948489876,"dispatched":true,"disposition":"completed","charge":"worker-budget","committed":true,"usageMeasured":true,"inputTokens":986,"outputTokens":845,"estimatedPromptTokens":1016,"estimatedCompletionTokens":2400},{"id":"a2#1","stepId":"a2","stepAttempt":1,"startedAt":1792948489899,"finishedAt":1792948490083,"dispatched":true,"disposition":"paused-after-dispatch","charge":"recovery-allowance","committed":false,"usageMeasured":false,"estimatedPromptTokens":1004,"estimatedCompletionTokens":2400,"reason":"Paused after the provider accepted the request; the response was not used."},{"id":"a2#2","stepId":"a2","stepAttempt":2,"startedAt":1792948505235,"dispatched":true,"disposition":"completed","charge":"worker-budget","committed":true,"usageMeasured":true,"estimatedPromptTokens":1004,"estimatedCompletionTokens":2400,"finishedAt":1792948634475,"inputTokens":999,"outputTokens":602},{"id":"a3#1","stepId":"a3","stepAttempt":1,"startedAt":1792948634506,"dispatched":true,"disposition":"completed","charge":"worker-budget","committed":true,"usageMeasured":true,"estimatedPromptTokens":1026,"estimatedCompletionTokens":2400,"finishedAt":1792948877481,"inputTokens":975,"outputTokens":1082}],"inputTokens":2960,"outputTokens":2529,"estimatedCostUsd":0,"estimatedPromptTokens":4050,"estimatedCompletionTokens":9600}
+[offline-jarvis] PASS E-fail-closed — no run was created
+[offline-jarvis] PASS E-named-cause — surface=  I could not start the workflow: The configured local llama.cpp runtime did not answer on the application's inference endpoint. It was not started or replaced by this request. Configure or start it through the application, then retry. Offline JARVIS requires llama.cpp build 10453 serving the machin
+[offline-jarvis] PASS E-no-cloud-fallback — cloud request rows=0
+[offline-jarvis] PASS E-chat-cause-visible — chat=I could not start the workflow: The configured local llama.cpp runtime did not answer on the application's inference endpoint. It was not started or replaced by this request. Configure or start it through the application, then retry. Offline JARVIS requires llama.cpp build 10453 serving the machine-
+[offline-jarvis] PASS production-untouched — data true, profile true
+
+[offline-jarvis] 53/53 checks passed

@@ -1,0 +1,84 @@
+[e2e] driver 155 vs WebView2 runtime 155 ✓
+[e2e] launching the owned driver chain + WebDriver session …
+[e2e] waiting for the UI to mount …
+[e2e] UI mounted ✓
+[e2e] creating project + coordination gate + interface via IPC …
+[e2e] created project=19ba1af4 gate=9bea2f57 iface=4dd72baa ✓
+[e2e] navigating to #/coordination and asserting the handoff renders …
+[e2e] handoff rendered ✓ (blocked/Stopp badge present: true)
+[e2e] writing a row in each register at a real status and asserting the label renders …
+[e2e]   RFI            under_review     rendered ✓
+[e2e]   Change order   withdrawn        rendered ✓
+[e2e]   Transmittal    superseded       rendered ✓
+[e2e]   Risk           mitigating       rendered ✓
+[e2e]   Submittal      revise_resubmit  rendered ✓
+[e2e] creating a second project and checking register isolation …
+[e2e] isolation ✓ (A has 1, B has 1, no cross-talk)
+[e2e] writing a generated document into the notebook library …
+[e2e] document library ✓ (E2E Skýrsla — Áfangaskýrsla.pdf, 9 bytes, listed back)
+[e2e] asserting the search IPC contracts …
+[e2e]   search_global ✓ (1 hits, all with name+id+type)
+[e2e]   knowledgebase_query ✓ (1 result(s), name+preview+numeric score, Icelandic intact)
+[e2e] asserting the entity-preflight reference columns …
+[e2e]   rfi          rfiNo      = "RFI-904" ✓
+[e2e]   changeOrder  coNumber   = "CO-904" ✓
+[e2e]   transmittal  refNo      = "TR-904" ✓
+[e2e] entity preflight reference columns ✓
+[e2e] asserting the communications ledger contracts …
+[e2e]   communication comm_1792949941899_af61080cebd4405c98c3c12e07bf0530 — one row across two ingests ✓
+[e2e]   association persisted, unknown state refused ✓
+[e2e]   communication proposal created, listed by source kind, expired ✓
+[e2e] communications ledger contracts ✓
+[e2e] seeding a scheduled intent and asserting it renders under the correct project …
+[e2e]   Atlas Commitments ✓ (seeded intent rendered, correct project name, no raw ids)
+[e2e] seeding a Routine and driving Pause/Resume/Cancel through the real UI …
+[e2e]   Routine renders ✓ (correct title, recurrence, grouped under Routines)
+[e2e]   Pause ✓ (real IPC write, verified by reading the row back)
+[e2e]   Resume ✓ (back to pending in the real row)
+[e2e]   Cancel ✓ (real IPC write; removed from the active Routines group)
+[e2e] Deliverable Issuance Control — monitor → attention → approve → complete …
+[e2e]   Monitor ✓ (Mission created for the clicked row; canonical id; no frozen deadline)
+[e2e]   duplicate prevention ✓ (badge replaces the button; exactly one live Mission)
+[e2e]   Commitments ✓ (deliverable label, Monitoring, due date)
+[e2e]   Inbox attention ✓ (dated, status-aware, proposal attached)
+[e2e]   approval ✓ (exactly one follow-up task; panel still expanded; Mission still needs attention)
+[e2e]   completion ✓ (delivered → Mission completed; Inbox cleared; history retained)
+[e2e] Project Pulse — read-only cross-register review …
+[e2e]   Pulse ✓ (this project only; priorities + register summary rendered; no raw ids)
+[e2e]   read-only ✓ (no task, RFI, deliverable or risk row was touched)
+[e2e]   offline ✓ (deterministic summary disclosed, never an empty page, no provider call attempted)
+[e2e]   open record ✓ (reuses the project tab routes)
+[e2e] Atlas Project Onboarding — candidates, selection, hand-over …
+[e2e]   candidates ✓ (this project only; terminal rows excluded; nothing created by looking)
+[e2e]   ordering + reasons ✓ (overdue first; the reason is a fact, not a score)
+[e2e]   selection ✓ (4 ticked; still zero Missions)
+[e2e]   hand-over ✓ (4 canonical Missions, correct project, no frozen deadlines, decoy untouched)
+[e2e]   already monitoring ✓ (no checkbox on owned rows; truthful outcome shown)
+[e2e]   navigate away/back ✓ (monitoring persisted; the one-shot confirmation correctly cleared)
+[e2e]   duplicate race ✓ (one live Mission; the write-time check refused the duplicate)
+[e2e]   empty project ✓ (positive empty state, no button, nothing created)
+[e2e]   toast/action ✓ (1 toast(s) visible; a REAL click on the register action column landed)
+[e2e]   Pulse hand-off ✓ (0 responsibilities offers Set up monitoring, on the same project, creating nothing)
+[e2e] Continuity and recovery checks …
+[e2e]   error recovery ✓ (no fatal screen, app still usable, no write replayed)
+[e2e]   telemetry contract ✓ (hoursBack:24 → 2 row(s); hoursBack:0 → 0 — the window is real)
+[e2e] Project lifecycle — Active / Frozen / Closed through the real app …
+[e2e]   freeze ✓ (state persisted, audit trio stamped, banner + badge rendered)
+[e2e]   restart ✓ (the frozen banner survives a full reload)
+[e2e]   invalid state ✓ (refused at the command, row untouched)
+[e2e]   transitions ✓ (freeze → reactivate → close → reopen, each read back)
+[e2e]   findable ✓ (lifecycle filters present on the projects list)
+[e2e]   injected lifecycle="froze" directly into SQLite
+node : (node:34388) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+At line:4 char:51
++ ... TEMP 'gn-native-smoke.log'; node .e2e-tauri/smoke.mjs *> $out; $code= ...
++                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ((node:34388) Ex...nge at any time:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+(Use `node --trace-warnings ...` to show where the warning was created)
+[e2e]   lifecycle filter tabs: ["Active7","Frozen0","Closed0","Unknown state1","All8"]
+[e2e]   clicked the unknown-state filter: "Unknown state1"
+[e2e]   unrecognised lifecycle ✓ (refused-at-command stays refused, injected value fails closed: kept, badged, banner, filterable)
+
+[e2e] ✅ SMOKE TEST PASSED — native boot → IPC write → SQLite → UI render, five register status vocabularies, multi-project isolation, the generated-document library, both search IPC contracts, the entity-preflight reference columns, the communications ledger contracts (exactly-once identity, association persistence, communication proposals), the Atlas Commitments UI and Routine creation + Pause/Resume/Cancel, Deliverable Issuance Control (monitor → attention → approve → complete, panel state preserved), Project Pulse (read-only cross-register review), Atlas Project Onboarding (candidates → selection → hand-over), the project lifecycle (freeze → reactivate → close → reopen, with the audit trio, a documented refusal of an invalid state, and the banner/badge/filters rendering), plus UX-continuity, error-recovery and IPC-contract checks, verified end-to-end.
