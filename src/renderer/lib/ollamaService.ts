@@ -911,8 +911,19 @@ export class OllamaService {
 
   /**
    * Chat with images (for vision models).
-   * Uses streaming to keep the TCP connection alive — non-streaming requests
-   * drop on Windows when Ollama sits silently processing an image for minutes.
+   *
+   * In the packaged app the request MUST go through `fetchFromOllama` (Tauri
+   * IPC). A direct `fetch` to `http://127.0.0.1:11434` is blocked by WebView2's
+   * CORS policy — measured on the built app: the preflight is refused with "No
+   * 'Access-Control-Allow-Origin' header", `analyzeImage` throws `TypeError:
+   * Failed to fetch`, and EVERY attached image reached the model as "[Note: 1
+   * image(s) were attached but could not be analyzed — vision model unavailable.]".
+   * Local vision therefore never worked in a packaged build.
+   *
+   * The browser dev path keeps the streaming fetch (no IPC bridge there). The
+   * IPC path is non-streaming: `ai:ollama_request` carries a 300 s timeout, which
+   * bounds a single CPU vision call. A longer inference now fails with a named
+   * timeout instead of silently producing no description.
    */
   private async chatWithImages(
     messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string; images?: string[] }>,
@@ -937,10 +948,13 @@ export class OllamaService {
       // reasons by default, and a think block on a CPU vision call is minutes
       // of latency for no more accuracy (measured on the target machine).
       const think = /^(qwen3|gemma4)/i.test(model) ? false : undefined;
+      const inTauri = this.isInTauriContext();
       const requestBody = {
         model,
         messages: ollamaMessages,
-        stream: true, // streaming keeps TCP alive during long CPU vision inference
+        // IPC returns the whole reply; the browser path streams NDJSON to keep
+        // the connection alive during long CPU vision inference.
+        stream: !inTauri,
         keep_alive: getModelKeepAlive(model),
         ...(think === undefined ? {} : { think }),
         options: {
@@ -952,6 +966,14 @@ export class OllamaService {
       };
 
       try {
+        if (inTauri) {
+          console.log(`[OllamaService] Chat (vision, IPC) via ${model}, turns=${messages.length}`);
+          const data = await this.fetchFromOllama('/api/chat', requestBody, undefined, 300000);
+          return {
+            content: this.stripThinkingContent(data?.message?.content || ''),
+          };
+        }
+
         console.log(`[OllamaService] Chat (vision-stream) via ${model}, turns=${messages.length}`);
 
         // Use streaming fetch directly — accumulate tokens into final response.

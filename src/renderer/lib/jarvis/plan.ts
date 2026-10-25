@@ -373,8 +373,10 @@ export function buildJarvisPlan(params: BuildJarvisPlanInput): JarvisPlan {
   const goal = String(input.instructionText ?? input.goal ?? '');
   const described = describeJarvisRequest(goal);
   // A write may only be planned from text the application established as the
-  // user's INSTRUCTION. A long, structurally ambiguous message is read-only.
-  const writesAuthorized = input.writesAuthorized !== false;
+  // user's INSTRUCTION. An OMITTED `writesAuthorized` is not consent: the engine
+  // passes the validated decision explicitly, so a direct plan-builder call that
+  // forgets it plans a read-only workflow rather than a write-capable one.
+  const writesAuthorized = input.writesAuthorized === true;
   const shape = {
     ...described,
     documentOps: writesAuthorized ? described.documentOps : [],
@@ -566,6 +568,7 @@ export function buildJarvisPlan(params: BuildJarvisPlanInput): JarvisPlan {
       ...(local
         ? {
             maxLocalWorkerCalls: Math.min(JARVIS_LIMITS.localMaxWorkerCalls, analysis.length),
+            maxLocalRecoveryAttempts: JARVIS_LIMITS.localRecoveryAttempts,
             maxLocalTotalTokens: JARVIS_LIMITS.localMaxTotalTokens,
           }
         : {}),
@@ -635,6 +638,13 @@ export function validateJarvisPlan(
     const tokens = Number(plan.budget?.maxLocalTotalTokens ?? 0);
     if (tokens < 1 || tokens > JARVIS_LIMITS.localMaxTotalTokens) {
       errors.push('offline plan exceeds the local token budget');
+    }
+    const recovery =
+      plan.budget?.maxLocalRecoveryAttempts === undefined
+        ? JARVIS_LIMITS.localRecoveryAttempts
+        : Number(plan.budget.maxLocalRecoveryAttempts);
+    if (!Number.isFinite(recovery) || recovery < 0 || recovery > JARVIS_LIMITS.localRecoveryAttempts) {
+      errors.push('offline plan exceeds the local recovery-attempt allowance');
     }
   }
   if (steps.length === 0) errors.push('plan has no steps');

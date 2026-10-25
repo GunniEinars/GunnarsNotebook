@@ -30,6 +30,7 @@ function planFor(goal: string, projectId = 'p-1'): JarvisPlan {
       userMessage: goal,
       goal,
       userMessageTrusted: true,
+      writesAuthorized: true,
       conversationId: 'final-m1',
       projectId,
     },

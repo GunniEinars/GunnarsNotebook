@@ -1,0 +1,128 @@
+{
+  "startedAt": "2026-10-25T07:57:03.752Z",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_20840_1792915023752",
+  "llamaBase": "http://127.0.0.1:8080",
+  "cases": {
+    "runtime-model-path": {
+      "ok": true,
+      "detail": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf"
+    },
+    "runtime-build": {
+      "ok": true,
+      "detail": "b10453-3cb7ffb1a"
+    },
+    "isolation-root": {
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_offline_jarvis_20840_1792915023752\"}"
+    },
+    "proactive-off": {
+      "ok": true,
+      "detail": "{\"aiProvider\":\"ollama\",\"aiTrustLevel\":\"supervised\",\"autonomousActionsPerDay\":50,\"autonomousActionsPerHour\":2,\"autonomousAgentEnabled\":false,\"autonomousAgentEngine\":\"local\",\"autonomousAutoResumeMinutes\":2,\"autonomousCloudUrgencyThreshold\":10,\"calendarWatchEnabled\":false,\"calendarWatchMinutes\":60,\"chatNumPredict\":2000,\"cloudProvider\":\"openrouter\",\"compressionThreshold\":8,\"customEndpointApiKey\":\"\",\"customEndpointModel\":\"gpt-4o\",\"customEndpointUrl\":\"\",\"deepNumPredict\":4000,\"foregroundModel\":\"qwen3.5:4b\",\"inboxWatchEnabled\":false,\"inboxWatchMinutes\":30,\"keepRecentMessages\":4,\"localContextChars\":25000,\"localThinking\":false,\"morningBriefAiSynthesis\":false,\"morningBriefEnabled\":true,\"numCtx\":16384,\"reasoningAutoCeiling\":null,\"reasoningManualEffort\":null,\"reasoningMode\":\"auto\",\"toolNumPredict\":350,\"userPresence\":\"atDesk\"}"
+    },
+    "B-run-created": {
+      "ok": true,
+      "detail": "run jarvis_mvnjbhen_vnhdzo"
+    },
+    "B-completed": {
+      "ok": false,
+      "detail": "status=failed"
+    },
+    "B-three-sources": {
+      "ok": true,
+      "detail": "document sources=3"
+    },
+    "B-three-workers": {
+      "ok": true,
+      "detail": "analysis steps=3"
+    },
+    "B-findings": {
+      "ok": true,
+      "detail": "findings=5"
+    },
+    "B-evidence-quotes": {
+      "ok": true,
+      "detail": "evidence refs=13 allQuotesPresent=true"
+    },
+    "B-synthesis": {
+      "ok": true,
+      "detail": "output=Staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · Qwen3.5-4B-Q4_K_M.gguf (án nettengingar). Engin aðgerð var framkvæmd og ekkert var skrifað.\n\nUmfang "
+    },
+    "B-conflict-or-uncertainty": {
+      "ok": true,
+      "detail": "contradictions=4; output=Staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · Qwen3.5-4B-Q4_K_M.gguf (án nettengingar). Engin aðgerð var framkvæmd og ekkert var skrifað.\n\nUmfang "
+    },
+    "B-structured-contradiction": {
+      "ok": true,
+      "detail": "entries=1 verified=true pairs=a0a04cd1-03de-4b24-ac44-729126238e8b↔3ef96814-20e6-4b81-968a-67efa3681117"
+    },
+    "B-both-conflicting-docs-supplied": {
+      "ok": true,
+      "detail": "supplied doc ids=a0a04cd1-03de-4b24-ac44-729126238e8b,3ef96814-20e6-4b81-968a-67efa3681117,c83ee302-de3f-4ffd-9e6a-00ce16464c34"
+    },
+    "B-contradiction-ui": {
+      "ok": true,
+      "detail": "contradiction nodes=1"
+    },
+    "B-contradiction-ui-evidence": {
+      "ok": true,
+      "detail": "ui=Subject: burðarveggur lyftugryfju þarf viðbótarstyrkingu steypu 12 nóvember 2026\nDocument: Heimild 1: “Burðarveggur við lyftugryfju þarf viðbótarstyrkingu fyrir steypu 12. nóvember 2026.”\nDocument: Heimild 2: “Burðarveggur við lyftugryfju þ"
+    },
+    "B-local": {
+      "ok": true,
+      "detail": "runtime=local"
+    },
+    "B-detail": {
+      "ok": true,
+      "detail": "{\"selected\":[\"Heimild 1\",\"Heimild 2\",\"Heimild 3\"],\"usage\":{\"requests\":2,\"inputTokens\":2542,\"outputTokens\":1662,\"estimatedCostUsd\":0,\"attempts\":3,\"estimatedPromptTokens\":3641,\"estimatedCompletionTokens\":7200},\"sources\":[{\"id\":\"a0a04cd1-03de-4b24-ac44-729126238e8b\",\"kind\":\"document\",\"label\":\"Document: Heimild 1\",\"chars\":108},{\"id\":\"3ef96814-20e6-4b81-968a-67efa3681117\",\"kind\":\"document\",\"label\":\"Document: Heimild 2\",\"chars\":120},{\"id\":\"c83ee302-de3f-4ffd-9e6a-00ce16464c34\",\"kind\":\"document\",\"label\":\"Document: Heimild 3\",\"chars\":93},{\"id\":\"14e18c2a-1f57-4224-952a-55c4c8dd2c69\",\"kind\":\"task\",\"label\":\"Task: Steypa í grunn [todo]\",\"chars\":244},{\"id\":\"ad85eb35-564b-4fb8-9ab0-d6ebb98cae07\",\"kind\":\"task\",\"label\":\"Task: Burðarvirkisúttekt [blocked]\",\"chars\":251},{\"id\":\"b643a560-fbde-46ea-b9d1-ec2c4922d251\",\"kind\":\"task\",\"label\":\"Task: Loka útboði [in-progress]\",\"chars\":220},{\"id\":\"238689de-cb08-49ea-9a7c-5f2f6cbbdb92\",\"kind\":\"rfi\",\"label\":\"RFI RFI-006: Frestur á svörum [submitted]\",\"chars\":180},{\"id\":\"bc6dee56-f6aa-4c82-a96c-ac900c648a5e\",\"kind\":\"rfi\",\"label\":\"RFI RFI-005: Vantar svör um brunahólfun [submitted]\",\"chars\":216},{\"id\":\"7059454a-284f-40d8-8090-71d7e848e026\",\"kind\":\"rfi\",\"label\":\"RFI RFI-004: Stangast á um styrkingu burðarveggjar [submitted]\",\"chars\":240},{\"id\":\"a6e67d35-c439-4a7a-a9cb-1e81e3e1850a\",\"kind\":\"risk\",\"label\":\"Risk: Óvissa um brunahólfun [open]\",\"chars\":225},{\"id\":\"5c5b85ef-32b6-4731-a210-db8420840fe9\",\"kind\":\"risk\",\"label\":\"Risk: Kostnaðaraukning vegna jarðvinnu [open]\",\"chars\":258},{\"id\":\"2d7363cb-9141-422b-b0f5-f2fa3ff90e57\",\"kind\":\"risk\",\"label\":\"Risk: Seinkun á steypu [open]\",\"chars\":257}],\"contradictions\":[\"Document: Heimild 3 states the contractor submitted a safety plan on November 3, 2026, while Task: Steypa í grunn [todo] explicitly states 'verktaki hefur ekki skilað öryggisáætlun' (the contractor has not submitted a safety plan).\",\"Document: Heimild 3 states the contractor submitted a safety plan on November 3, 2026, while Task: Steypa í grunn [todo] explicitly states 'verktaki hefur ekki skilað öryggisáætlun' (the contractor has not submitted a safety plan).\",\"“Burðarveggur við lyftugryfju þarf viðbótarstyrkingu fyrir steypu 12. nóvember 2026.” (Document: Heimild 1) conflicts with “Burðarveggur við lyftugryfju þarf ekki viðbótarstyrkingu fyrir steypu 12. nóvember 2026.” (Document: Heimild 2): the same statement is asserted and negated.\",\"Document: Heimild 3 states the contractor submitted a safety plan on November 3, 2026, while Task: Steypa í grunn [todo] explicitly states 'verktaki hefur ekki skilað öryggisáætlun' (the contractor has not submitted a safety plan).\"],\"evidence\":[{\"sourceId\":\"3ef96814-20e6-4b81-968a-67efa3681117\",\"quote\":\"Burðarveggur við lyftugryfju þarf ekki viðbótarstyrkingu fyrir steypu 12. nóvember 2026. Stefnt er að steypu í nóvember.\"},{\"sourceId\":\"14e18c2a-1f57-4224-952a-55c4c8dd2c69\",\"quote\":\"title: Steypa í grunn\"},{\"sourceId\":\"14e18c2a-1f57-4224-952a-55c4c8dd2c69\",\"quote\":\"status: todo\"},{\"sourceId\":\"14e18c2a-1f57-4224-952a-55c4c8dd2c69\",\"quote\":\"priority: high\"},{\"sourceId\":\"14e18c2a-1f57-4224-952a-55c4c8dd2c69\",\"quote\":\"dueDate: 1794729428053\"},{\"sourceId\":\"14e18c2a-1f57-4224-952a-55c4c8dd2c69\",\"quote\":\"assignee: Jón Jónsson\"},{\"sourceId\":\"ad85eb35-564b-4fb8-9ab0-d6ebb98cae07\",\"quote\":\"title: Burðarvirkisúttekt\"},{\"sourceId\":\"ad85eb35-564b-4fb8-9ab0-d6ebb98cae07\",\"quote\":\"status: blocked\"},{\"sourceId\":\"ad85eb35-564b-4fb8-9ab0-d6ebb98cae07\",\"quote\":\"priority: high\"},{\"sourceId\":\"ad85eb35-564b-4fb8-9ab0-d6ebb98cae07\",\"quote\":\"dueDate: 1794729428145\"},{\"sourceId\":\"ad85eb35-564b-4fb8-9ab0-d6ebb98cae07\",\"quote\":\"assignee: Sigríður Jónsdóttir\"},{\"sourceId\":\"c83ee302-de3f-4ffd-9e6a-00ce16464c34\",\"quote\":\"Fundargerð 3. nóvember 2026: Verktaki skilaði öryggisáætlun og framkvæmdaáætlun var samþykkt.\"},{\"sourceId\":\"14e18c2a-1f57-4224-952a-55c4c8dd2c69\",\"quote\":\"description: Steypa skal C30/37 í grunninn. Vinnuáætlun er 40 dagar og verktaki hefur ekki skilað öryggisáætlun. Lykiláhætta er seinkun vegna veðurs.\"}],\"synthesis\":\"Staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · Qwen3.5-4B-Q4_K_M.gguf (án nettengingar). Engin aðgerð var framkvæmd og ekkert var skrifað.\\n\\nUmfang heimilda: 7 af 12 hugsanlega viðeigandi færslum fóru til vinnslu; 5 féllu niður vegna þaka; texti var klipptur við 2000 stafi. Greiningin er að HLUTA og nær ekki til allra færslna.\\n\\n\\nStaðfestar tilvísanir (líkan skrifaði textann): 13\\n\\n1. The load-bearing wall at the lift shaft does not require additional steel reinforcement for concrete scheduled in November 2026. — Document: Heimild 2 (\\\"Burðarveggur við lyftugryfju þarf ekki viðbótarstyrkingu fyrir steypu 12. nóvember 2026. Stefnt er að steypu í nóvember.\\\")\\n2. A task to pour concrete in the foundation is assigned to Jón Jónsson with a high priority and a due date of 1794729428053. — Task: Steypa í grunn [todo] (\\\"title: Steypa í grunn\\\"); Task: Steypa í grunn [todo] (\\\"status: todo\\\"); Task: Steypa í grunn [todo] (\\\"priority: high\\\"); Task: Steypa í grunn [todo] (\\\"dueDate: 1794729428053\\\"); Task: Steypa í grunn [todo] (\\\"assignee: Jón Jónsson\\\")\\n3. The load-bearing equipment inspection is blocked and assigned to Sigríður Jónsdóttir with a due date of 1794729428145. — Task: Burðarvir\",\"tokens\":{\"prompt\":2598,\"predicted\":2737}}"
+    }
+  },
+  "notes": [],
+  "llamaIdentity": {
+    "model_path": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+    "build_info": "b10453-3cb7ffb1a",
+    "models": [
+      "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf"
+    ]
+  },
+  "isolation": {
+    "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_20840_1792915023752",
+    "rootStatus": {
+      "isolated": true,
+      "label": "ISOLATED — GUNNARS_DATA_DIR",
+      "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_20840_1792915023752"
+    },
+    "settings": {
+      "aiProvider": "ollama",
+      "autonomousAgentEnabled": false,
+      "inboxWatchEnabled": false,
+      "calendarWatchEnabled": false
+    }
+  },
+  "projectId": "2a98baeb-39c3-4aef-9f8c-4875b25e8d94",
+  "realRun": {
+    "id": "jarvis_mvnjbhen_vnhdzo",
+    "status": "failed",
+    "usage": {
+      "requests": 2,
+      "inputTokens": 2542,
+      "outputTokens": 1662,
+      "estimatedCostUsd": 0,
+      "attempts": 3,
+      "estimatedPromptTokens": 3641,
+      "estimatedCompletionTokens": 7200
+    },
+    "coverage": {
+      "potentiallyRelevant": 12,
+      "retrieved": 12,
+      "supplied": 7,
+      "omittedByCap": 5,
+      "collectorLimit": 40,
+      "perWorkerSourceLimit": 5,
+      "truncationChars": 2000,
+      "partial": true
+    }
+  },
+  "finishedAt": "2026-10-25T08:04:51.389Z",
+  "passed": 16,
+  "total": 17
+}

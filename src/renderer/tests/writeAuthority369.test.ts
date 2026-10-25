@@ -329,7 +329,7 @@ describe('a bare confirmation carries the scope of the request it confirms (foun
     const src = readFileSync(join(__dirname, '../lib/agentController.ts'), 'utf8');
     const at = src.indexOf('let writeEnvelope = applyProvenanceToWriteEnvelope(');
     expect(at).toBeGreaterThan(0);
-    const block = src.slice(at, at + 1400);
+    const block = src.slice(at, at + 2200);
     // Fourth-gate: a bare "yes" may only inherit the previous scope when the
     // turn has a trusted operator message; a legacy composed prompt is noWrite.
     expect(block).toContain('isBareConfirmation(authorityMessage, turnIntent)');

@@ -58,6 +58,15 @@ import { planIntegrityDigest, restoredRunScopeIssues, withholdStoredSynthesis } 
 import { loadJarvisRuns, persistJarvisRuns, recoverJarvisRunsOnBoot } from './store';
 import { runAnalysisWorker, workerModeForStep } from './worker';
 import {
+  dispatchedForAccounting,
+  finalizeLocalAttempt,
+  localAttemptLimits,
+  localDispatchRefusal,
+  localResumeRefusal,
+  reserveLocalAttempt,
+} from './attemptLedger';
+import { describeContradiction, detectSourceContradictions } from './contradictions';
+import {
   allowedSynthesisIds,
   buildSynthesisPrompt,
   composeLocalEvidenceSummary,
@@ -72,6 +81,8 @@ import {
   JARVIS_LIMITS,
   type JarvisActionRecord,
   type JarvisApprovalOutcome,
+  type JarvisAttemptRecord,
+  type JarvisDispatchState,
   type JarvisRun,
   type JarvisRunStatus,
   type JarvisRunSummary,
@@ -118,7 +129,19 @@ type Listener = (runs: JarvisRun[]) => void;
 export type JarvisRestorePhase = 'unloaded' | 'restoring' | 'ready';
 
 function emptyUsage(): JarvisUsage {
-  return { requests: 0, inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 };
+  return {
+    requests: 0,
+    attempts: 0,
+    providerAttempts: 0,
+    workerBudgetAttempts: 0,
+    recoveryAttempts: 0,
+    recoveryOverflowAttempts: 0,
+    preDispatchCancellations: 0,
+    attemptLedger: [],
+    inputTokens: 0,
+    outputTokens: 0,
+    estimatedCostUsd: 0,
+  };
 }
 
 /**
@@ -1012,8 +1035,11 @@ export class JarvisEngine {
     // authority use. Plan generation and execution cannot disagree: a directive
     // embedded in pasted content, a greeting or a later clause is never a write.
     const writeDecision = jarvisWriteAuthority(userMessage);
+    // `=== true` — an omitted flag is not consent. The plan builder applies the
+    // same rule; this is the execution-side half so a caller that skipped the
+    // plan builder cannot widen a run either.
     const writesAuthorized =
-      input.writesAuthorized !== false && writeDecision.writesAllowed;
+      input.writesAuthorized === true && writeDecision.writesAllowed;
     if (!goal) throw new Error('A JARVIS workflow needs a goal.');
     if (goal.length > 4000) throw new Error('The JARVIS goal is too long (4000 characters maximum).');
     const userAskedOffline = isExplicitOfflineRequest(goal);
@@ -1295,6 +1321,11 @@ export class JarvisEngine {
     try {
       this.assertRuntimeIntegrity(run);
       if (run.workerRuntime === 'local') {
+        // A pause that consumed the full recovery allowance must fail before
+        // another real provider request is made. This is the bounded stop that
+        // prevents repeated pauses from becoming an unlimited retry loop.
+        const refusal = localResumeRefusal(run);
+        if (refusal) throw new Error(refusal);
         // The offline guarantee is re-established BEFORE the run is resumed. A
         // server that went away or changed model fails the resume; it never
         // falls back to cloud.
@@ -1849,7 +1880,9 @@ export class JarvisEngine {
           for (const step of Object.values(run.steps)) {
             if (step.status === 'running' && step.kind !== 'action') {
               step.status = 'pending';
-              step.attempts = Math.max(0, step.attempts - 1);
+              // Attempt counts are NEVER decremented: an invocation happened and
+              // the durable ledger must keep saying so. The provider-attempt
+              // charge is decided by `executeAnalysis` when it observes dispatch.
               step.error = 'Paused — the read-only step will be retried on resume.';
             }
           }
@@ -1953,15 +1986,16 @@ export class JarvisEngine {
 
   /**
    * Synthesis may run once every analysis step is TERMINAL and at least one
-   * produced validated findings. A partial worker failure must not hide the
-   * evidence that DID arrive; the run still ends `failed` (see `finalize`).
+   * COMPLETED. A valid no-findings worker is a completed worker: the honest
+   * answer is then "no verified finding", not a failed run. A run in which every
+   * worker failed has no completed dependency and is never summarised.
    */
   private synthesisReady(run: JarvisRun, step: JarvisStep): boolean {
     const deps = step.dependsOn.map((id) => run.steps[id]).filter(Boolean) as JarvisStep[];
     const terminal = deps.every((s) =>
       ['completed', 'failed', 'skipped', 'cancelled'].includes(s.status)
     );
-    return terminal && deps.some((s) => s.status === 'completed') && run.findings.length > 0;
+    return terminal && deps.some((s) => s.status === 'completed');
   }
 
   // ── Analysis ──────────────────────────────────────────────────────────────
@@ -2000,8 +2034,29 @@ export class JarvisEngine {
     // worker. A stored run is untrusted input; this is the last point at which
     // a flip can be caught.
     this.assertRuntimeIntegrity(run);
+    const sources = this.sourcesForStep(run, step);
+    if (sources.length === 0) {
+      // NEVER ask a model to analyse nothing. A register-topic step exists
+      // because the register COULD hold evidence; when it holds none, the only
+      // truthful result is "nothing was supplied". Calling the provider here is
+      // how a worker comes to write an unsourced finding against an empty
+      // register, which then fails the whole run and hides the findings that
+      // DID arrive — measured on a project with tasks but no RFIs or risks.
+      // No model request is made, no provider budget is consumed, and the step
+      // is a valid no-findings result rather than a failure.
+      step.status = 'completed';
+      step.completedAt = this.now();
+      step.outcome = 'no_findings';
+      step.findings = [];
+      step.output =
+        'No records of this kind were supplied to this workflow, so there was nothing to analyse. ' +
+        'No model was called and nothing is claimed about this register.';
+      delete step.error;
+      this.touch(run);
+      this.emit();
+      return;
+    }
     step.status = 'running';
-    step.attempts += 1;
     step.startedAt = this.now();
     step.lastActivityAt = step.startedAt;
     this.touch(run);
@@ -2011,7 +2066,12 @@ export class JarvisEngine {
     const release = this.registerAbort(run.id, controller);
     const local = run.workerRuntime === 'local';
     const cloud = local ? undefined : (this.deps.cloud?.() ?? defaultCloud());
-    const sources = this.sourcesForStep(run, step);
+    let attempt: JarvisAttemptRecord | undefined;
+    const finalizeIfPending = (
+      patch: Parameters<typeof finalizeLocalAttempt>[2]
+    ): void => {
+      if (attempt) finalizeLocalAttempt(run, attempt, patch);
+    };
     try {
       if (!local && run.usage.estimatedCostUsd >= run.plan.budget.maxCostUsd) {
         throw new Error(`Cost budget reached ($${run.plan.budget.maxCostUsd.toFixed(2)}). The worker was not started.`);
@@ -2025,18 +2085,36 @@ export class JarvisEngine {
             `${preflight?.error || 'The local JARVIS runtime is unavailable.'} Nothing was sent.`
           );
         }
-        // Count the ATTEMPT before it is made, and checkpoint it. A failed or
-        // timed-out call still consumed a slot, so repeated resumes cannot
-        // bypass the ceiling.
-        run.usage.attempts = (run.usage.attempts ?? 0) + 1;
-        const attemptCeiling = run.plan.budget.maxLocalWorkerCalls ?? JARVIS_LIMITS.localMaxWorkerCalls;
-        if ((run.usage.attempts ?? 0) > attemptCeiling) {
-          run.usage.attempts = attemptCeiling;
-          throw new Error(
-            `The local workflow reached its ${attemptCeiling}-attempt ceiling. No further local request was made.`
-          );
+        if (token.isCancelled()) {
+          throw new Error('The workflow was cancelled before a local request was made. Nothing was sent.');
         }
+        if (this.pauseRequested.has(run.id)) {
+          step.status = 'pending';
+          step.error =
+            'Paused before a provider request was sent. No attempt was consumed; this read-only step will be retried on resume.';
+          this.touch(run);
+          this.emit();
+          return;
+        }
+        // Reserve BEFORE the request, then checkpoint it. A crash therefore
+        // cannot hide an invocation, and the pre-dispatch budget gate can see
+        // it. Dispatch is NOT charged yet; the transport must prove that.
+        attempt = reserveLocalAttempt(run, step, this.now());
+        const refusal = localDispatchRefusal(run, step);
+        if (refusal) {
+          finalizeIfPending({
+            dispatched: false,
+            disposition: 'budget-refused',
+            reason: refusal,
+          });
+          const error = new Error(refusal) as Error & { dispatchState?: JarvisDispatchState };
+          error.dispatchState = 'not-dispatched';
+          throw error;
+        }
+        this.touch(run);
         await this.checkpoint();
+      } else {
+        step.attempts += 1;
       }
       const common = {
         stepId: step.id,
@@ -2062,12 +2140,23 @@ export class JarvisEngine {
               // Cancellation and the persisted total-run budget are checked
               // BEFORE the slow prefill starts, not after it has been paid for.
               token.throwIfCancelled();
-              const attempts = run.usage.attempts ?? 0;
-              const attemptCeiling = run.plan.budget.maxLocalWorkerCalls ?? JARVIS_LIMITS.localMaxWorkerCalls;
-              if (attempts > attemptCeiling) {
-                throw new Error(
-                  `The local workflow reached its ${attemptCeiling}-attempt ceiling. No further local request was made.`
-                );
+              if (this.pauseRequested.has(run.id)) {
+                const error = new Error(
+                  'Paused before the provider request was sent. No provider attempt was made.'
+                ) as Error & { dispatchState?: JarvisDispatchState };
+                error.dispatchState = 'not-dispatched';
+                throw error;
+              }
+              const refusal = localDispatchRefusal(run, step);
+              if (refusal) {
+                finalizeIfPending({
+                  dispatched: false,
+                  disposition: 'budget-refused',
+                  reason: refusal,
+                });
+                const error = new Error(refusal) as Error & { dispatchState?: JarvisDispatchState };
+                error.dispatchState = 'not-dispatched';
+                throw error;
               }
               const ceiling = run.plan.budget.maxLocalTotalTokens ?? JARVIS_LIMITS.localMaxTotalTokens;
               const used = run.usage.inputTokens + run.usage.outputTokens;
@@ -2076,11 +2165,25 @@ export class JarvisEngine {
               run.usage.estimatedPromptTokens = (run.usage.estimatedPromptTokens ?? 0) + estimate;
               run.usage.estimatedCompletionTokens =
                 (run.usage.estimatedCompletionTokens ?? 0) + step.maxTokens;
+              if (attempt) {
+                // Estimates are recorded separately from measured tokens. An
+                // attempt abandoned in flight still preserves the estimate; its
+                // exact provider usage is unknown and says so.
+                attempt.estimatedPromptTokens = estimate;
+                attempt.estimatedCompletionTokens = step.maxTokens;
+              }
               if (used + projected > ceiling) {
-                throw new Error(
+                const message =
                   `The local workflow would exceed its ${ceiling}-token ceiling ` +
-                    `(${used} used + ${projected} projected). The request was not sent.`
-                );
+                  `(${used} used + ${projected} projected). The request was not sent.`;
+                finalizeIfPending({
+                  dispatched: false,
+                  disposition: 'budget-refused',
+                  reason: message,
+                });
+                const error = new Error(message) as Error & { dispatchState?: JarvisDispatchState };
+                error.dispatchState = 'not-dispatched';
+                throw error;
               }
             },
           })
@@ -2089,6 +2192,7 @@ export class JarvisEngine {
             ...(cloud ? { cloud } : {}),
             runtime: 'cloud',
           });
+      const dispatchState: JarvisDispatchState = outcome.dispatchState;
       // A response that arrives after a cancellation/pause is a LATE response:
       // it must not be committed, and it must not revive the run. Its usage is
       // still counted because the request really happened.
@@ -2104,16 +2208,52 @@ export class JarvisEngine {
       step.parseFailures = outcome.parseFailures;
       step.truncatedAttempts = outcome.truncatedAttempts;
       step.retries = outcome.retries;
+      const dispatched = local ? dispatchedForAccounting(dispatchState) : true;
+      const measured =
+        outcome.usage.requests > 0
+          ? {
+              usageMeasured: true,
+              inputTokens: outcome.usage.inputTokens,
+              outputTokens: outcome.usage.outputTokens,
+            }
+          : { usageMeasured: false };
+
       if (!shouldCommit) {
         if (token.isCancelled()) {
+          finalizeIfPending({
+            dispatched,
+            disposition: dispatched ? 'cancelled-after-dispatch' : 'cancelled-before-dispatch',
+            ...measured,
+            reason: 'Cancelled — the late worker response was not used.',
+          });
           step.status = 'cancelled';
           step.completedAt = this.now();
+          step.outcome = 'cancelled';
           step.error = 'Cancelled — the late worker response was not used.';
         } else {
+          finalizeIfPending({
+            dispatched,
+            disposition: dispatched ? 'paused-after-dispatch' : 'paused-before-dispatch',
+            ...measured,
+            reason: dispatched
+              ? 'Paused after the provider accepted the request; the response was not used.'
+              : 'Paused before a provider request was sent.',
+          });
           step.status = 'pending';
-          step.attempts = Math.max(0, step.attempts - 1);
-          step.error = 'Paused — the read-only step will be retried on resume.';
+          const limits = localAttemptLimits(run);
+          step.error = dispatched
+            ? `Paused after the provider accepted this request. It is recorded as an actual provider attempt and charged to the recovery allowance (${run.usage.recoveryAttempts ?? 0}/${limits.recoveryLimit}); this step will be retried on resume.`
+            : 'Paused before a provider request was sent. No attempt was consumed; this step will be retried on resume.';
+          if (attempt?.charge === 'recovery-overflow') {
+            step.error =
+              `Paused after the provider accepted this request, but the recovery allowance is already exhausted ` +
+              `(${limits.recoveryLimit}/${limits.recoveryLimit}). The attempt is recorded and cannot be refunded; ` +
+              'resuming would require another real inference attempt, so this workflow will fail rather than send one silently.';
+          }
         }
+        this.touch(run);
+        this.emit();
+        await this.checkpoint();
         return;
       }
       if (local) {
@@ -2123,6 +2263,12 @@ export class JarvisEngine {
           // The pre-call estimate is deliberately conservative, but the provider
           // reports the truth. If the truth exceeds the persisted ceiling, the
           // result is NOT used and the run fails with the measured number.
+          finalizeIfPending({
+            dispatched,
+            disposition: 'worker-failed',
+            ...measured,
+            reason: `The local workflow exceeded its ${ceiling}-token ceiling (${used} measured).`,
+          });
           step.status = 'failed';
           step.completedAt = this.now();
           step.error =
@@ -2134,39 +2280,99 @@ export class JarvisEngine {
       // Record what actually happened, so a truncated reply is attributable
       // from the run itself rather than only from a provider log.
       if (outcome.ok) {
+        finalizeIfPending({
+          dispatched,
+          disposition: outcome.outcome === 'no_findings' ? 'no-findings' : 'completed',
+          committed: true,
+          ...measured,
+        });
         step.status = 'completed';
         step.completedAt = this.now();
+        step.outcome = outcome.outcome;
         step.findings = outcome.findings;
         step.uncertainties = outcome.uncertainties.slice(0, JARVIS_LIMITS.maxListItems);
-        step.output = outcome.summary;
+        step.output =
+          outcome.outcome === 'no_findings'
+            ? 'The worker returned a parseable reply with no supported finding for this focus. That is a valid no-findings result, not a failed check.'
+            : outcome.summary;
         delete step.error;
         run.findings = run.findings.filter((f) => f.stepId !== step.id).concat(outcome.findings);
       } else if (this.pauseRequested.has(run.id)) {
+        finalizeIfPending({
+          dispatched,
+          disposition: dispatched ? 'paused-after-dispatch' : 'paused-before-dispatch',
+          ...measured,
+          reason: 'Paused — the response was not used.',
+        });
         step.status = 'pending';
-        step.attempts = Math.max(0, step.attempts - 1);
         step.error = 'Paused — the read-only step will be retried on resume.';
       } else if (token.isCancelled()) {
+        finalizeIfPending({
+          dispatched,
+          disposition: dispatched ? 'cancelled-after-dispatch' : 'cancelled-before-dispatch',
+          ...measured,
+          reason: 'Cancelled — nothing from this worker was used.',
+        });
         step.status = 'cancelled';
         step.completedAt = this.now();
+        step.outcome = 'cancelled';
         step.error = 'Cancelled — nothing from this worker was used.';
       } else {
+        const timedOut =
+          outcome.stages.transport.errorCode === 'local_timeout' ||
+          /(^|\s)local_timeout:/.test(outcome.error ?? '');
+        finalizeIfPending({
+          dispatched,
+          disposition: timedOut
+            ? 'timeout'
+            : outcome.outcome === 'transport_failed'
+              ? 'transport-failed'
+              : 'worker-failed',
+          ...measured,
+          reason: outcome.error || 'The worker produced no verified finding.',
+        });
         step.status = 'failed';
         step.completedAt = this.now();
+        step.outcome = outcome.outcome;
         step.error = outcome.error || 'The worker produced no verified finding.';
       }
     } catch (e) {
+      const state = (e as { dispatchState?: unknown })?.dispatchState as JarvisDispatchState | undefined;
+      const dispatched = attempt ? dispatchedForAccounting(state) : false;
+      const message = e instanceof Error ? e.message : String(e);
       if (this.pauseRequested.has(run.id)) {
+        finalizeIfPending({
+          dispatched,
+          disposition: dispatched ? 'paused-after-dispatch' : 'paused-before-dispatch',
+          reason: message,
+        });
         step.status = 'pending';
-        step.attempts = Math.max(0, step.attempts - 1);
-        step.error = 'Paused — the read-only step will be retried on resume.';
+        step.error = dispatched
+          ? 'Paused after the provider accepted the request. The attempt is recorded and this step will be retried on resume.'
+          : 'Paused before a provider request was sent. No attempt was consumed; this step will be retried on resume.';
       } else if (token.isCancelled()) {
+        finalizeIfPending({
+          dispatched,
+          disposition: dispatched ? 'cancelled-after-dispatch' : 'cancelled-before-dispatch',
+          reason: message,
+        });
         step.status = 'cancelled';
         step.completedAt = this.now();
+        step.outcome = 'cancelled';
         step.error = 'Cancelled — nothing from this worker was used.';
       } else {
+        // A reservation that is still pending at this point threw BEFORE the
+        // transport was called (preflight, budget or token ceiling). It is not
+        // a provider attempt.
+        finalizeIfPending({
+          dispatched,
+          disposition: dispatched ? 'transport-failed' : 'budget-refused',
+          reason: message,
+        });
         step.status = 'failed';
         step.completedAt = this.now();
-        step.error = e instanceof Error ? e.message : String(e);
+        step.outcome = 'transport_failed';
+        step.error = message;
       }
     } finally {
       release();
@@ -2186,16 +2392,11 @@ export class JarvisEngine {
   private executeLocalSynthesis(run: JarvisRun, step: JarvisStep): void {
     const startedAt = this.now();
     step.status = 'running';
-    step.attempts += 1;
+    // No provider attempt: offline synthesis is app-composed. Keeping this at
+    // zero is what lets `usage.attempts` mean worker invocations, not steps.
     step.startedAt = startedAt;
     step.lastActivityAt = startedAt;
     step.runtime = 'local';
-    if (run.findings.length === 0) {
-      step.status = 'failed';
-      step.completedAt = this.now();
-      step.error = 'No validated local finding was available to summarise. Nothing was written.';
-      return;
-    }
     const language = classifyTurn(run.goal).language;
     const workerUncertainties = Object.values(run.steps)
       .flatMap((s) => s.uncertainties ?? [])
@@ -2324,12 +2525,26 @@ export class JarvisEngine {
           return;
         }
         const droppedActions = parsed.dropped.length > 0 ? `Dropped ${parsed.dropped.length} unusable action(s).` : '';
+        // A cross-document conflict is a synthesis-stage fact. The deterministic
+        // detector is quote-grounded, so its entries are added even when the
+        // parent model missed the disagreement — and they are the only entries
+        // that carry two verbatim quotes from two named sources.
+        const detected = detectSourceContradictions(run.sources);
         run.synthesis = {
           summary: parsed.reply.answer.slice(0, 500),
           answer: verified.answer,
-          contradictions: parsed.reply.contradictions,
+          contradictions: [
+            ...detected.map(describeContradiction),
+            ...parsed.reply.contradictions,
+          ].slice(0, JARVIS_LIMITS.maxListItems),
+          ...(detected.length > 0 ? { contradictionEntries: detected } : {}),
           uncertainties: [
             ...parsed.reply.uncertainties,
+            ...(detected.length === 0
+              ? [
+                  'No direct cross-source contradiction was established by the deterministic check (same proposition asserted and negated in two sources).',
+                ]
+              : []),
             ...(verified.removed.length > 0
               ? [`${verified.removed.length} cited id(s) were not part of the verified evidence and were removed.`]
               : []),
@@ -2806,8 +3021,15 @@ export class JarvisEngine {
     if (failed.length > 0) {
       run.status = 'failed';
       run.completedAt = this.now();
+      const analysisSteps = steps.filter((s) => s.kind === 'analysis');
+      const completedAnalysis = analysisSteps.filter((s) => s.status === 'completed');
+      const partialNote =
+        completedAnalysis.length > 0
+          ? `${completedAnalysis.length} of ${analysisSteps.length} analysis step(s) completed. ` +
+            'The verified findings from those steps are shown, and the analysis is NOT complete. '
+          : '';
       run.error =
-        `${failed.length} step(s) failed. ` +
+        `${partialNote}${failed.length} step(s) failed. ` +
         failed.slice(0, 3).map((s) => `${s.title}: ${s.error ?? 'failed'}`).join(' | ');
       return;
     }

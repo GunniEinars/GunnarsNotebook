@@ -1,0 +1,827 @@
+{
+  "startedAt": "2026-10-25T13:42:41.218Z",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_pause_27232_1792935761218",
+  "llamaBase": "http://127.0.0.1:8080",
+  "cases": {
+    "binary-exists": {
+      "ok": true,
+      "detail": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe"
+    },
+    "runtime-model-path": {
+      "ok": true,
+      "detail": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf"
+    },
+    "runtime-build": {
+      "ok": true,
+      "detail": "b10453-3cb7ffb1a"
+    },
+    "isolation-root": {
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_offline_jarvis_pause_27232_1792935761218\"}"
+    },
+    "proactive-off": {
+      "ok": true,
+      "detail": "{\"aiProvider\":\"ollama\",\"aiTrustLevel\":\"supervised\",\"autonomousActionsPerDay\":50,\"autonomousActionsPerHour\":2,\"autonomousAgentEnabled\":false,\"autonomousAgentEngine\":\"local\",\"autonomousAutoResumeMinutes\":2,\"autonomousCloudUrgencyThreshold\":10,\"calendarWatchEnabled\":false,\"calendarWatchMinutes\":60,\"chatNumPredict\":2000,\"cloudProvider\":\"openrouter\",\"compressionThreshold\":8,\"customEndpointApiKey\":\"\",\"customEndpointModel\":\"gpt-4o\",\"customEndpointUrl\":\"\",\"deepNumPredict\":4000,\"foregroundModel\":\"qwen3.5:4b\",\"inboxWatchEnabled\":false,\"inboxWatchMinutes\":30,\"keepRecentMessages\":4,\"localContextChars\":25000,\"localThinking\":false,\"morningBriefAiSynthesis\":false,\"morningBriefEnabled\":true,\"numCtx\":16384,\"reasoningAutoCeiling\":null,\"reasoningManualEffort\":null,\"reasoningMode\":\"auto\",\"toolNumPredict\":350,\"userPresence\":\"atDesk\"}"
+    },
+    "A-run-created": {
+      "ok": true,
+      "detail": "jarvis_mvnvnxmc_rf4dnn"
+    },
+    "A-pause-recorded-provider-attempt": {
+      "ok": true,
+      "detail": "providerAttempts=1 recovery=1 worker=0"
+    },
+    "A-pause-did-not-consume-worker-budget": {
+      "ok": true,
+      "detail": "workerBudgetAttempts=0"
+    },
+    "A-pause-consumed-recovery": {
+      "ok": true,
+      "detail": "recoveryAttempts=1"
+    },
+    "A-ledger-records-paused-after-dispatch": {
+      "ok": true,
+      "detail": "{\"id\":\"a1#1\",\"stepId\":\"a1\",\"stepAttempt\":1,\"startedAt\":1792935769368,\"dispatched\":true,\"disposition\":\"paused-after-dispatch\",\"charge\":\"recovery-allowance\",\"committed\":false,\"usageMeasured\":false,\"estimatedPromptTokens\":938,\"estimatedCompletionTokens\":2400,\"finishedAt\":1792935770273,\"reason\":\"Paused after the provider accepted the request; the response was not used.\"}"
+    },
+    "A-ui-truthful": {
+      "ok": true,
+      "detail": "{\"answer\":\"\",\"error\":\"\",\"progress\":0,\"providerAttempts\":\"1\",\"recoveryAttempts\":\"1\",\"recoveryExhausted\":false,\"runId\":\"jarvis_mvnvnxmc_rf4dnn\",\"status\":\"paused\",\"synthesis\":\"pending\",\"workers\":[{\"id\":\"a1\",\"outcome\":\"\",\"status\":\"pending\"},{\"id\":\"a2\",\"outcome\":\"\",\"status\":\"pending\"},{\"id\":\"a3\",\"outcome\":\"\",\"status\":\"pending\"}]}"
+    },
+    "A-completed": {
+      "ok": true,
+      "detail": "status=completed error="
+    },
+    "A-all-workers-completed": {
+      "ok": true,
+      "detail": "a1:completed,a2:completed,a3:completed"
+    },
+    "A-provider-attempts": {
+      "ok": true,
+      "detail": "providerAttempts=4"
+    },
+    "A-worker-budget": {
+      "ok": true,
+      "detail": "workerBudgetAttempts=3"
+    },
+    "A-recovery-budget": {
+      "ok": true,
+      "detail": "recoveryAttempts=1"
+    },
+    "A-requests": {
+      "ok": true,
+      "detail": "requests=3"
+    },
+    "A-retried-worker-only": {
+      "ok": true,
+      "detail": "a1:2,a2:1,a3:1"
+    },
+    "A-actions-zero": {
+      "ok": true,
+      "detail": "no action steps"
+    },
+    "A-panel-completed": {
+      "ok": true,
+      "detail": "{\"answer\":\"Staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · Qwen3.5-4B-Q4_K_M.gguf (án nettengingar). Engin aðgerð var framkvæmd og ekkert var skrifað.\\n\\nUmfang heimilda: 9 af 9 hugsanlega viðeigandi færslum fóru til vinnslu; 0 féllu niður vegna þaka; texti var klipptur við 2000 stafi. \\n\\n\\nStaðfestar tilvísanir (líkan skrifaði textann): 27\\n\\n1. The task 'Steypa í grunn' is assigned to Jón Jónsson and has a high priority. — Task: Steypa í grunn [todo] (\\\"assignee: Jón Jónsson\\\"); Task: Steypa í grunn [todo] (\\\"priority: high\\\")\\n2. The task 'Burðarveggur' is assigned to Jón Jónsson and has a high priority. — Task: Burðarveggur [todo] (\\\"assignee: Jón Jónsson\\\"); Task: Burðarveggur [todo] (\\\"priority: high\\\")\\n3. The task 'Frágangur' is assigned to Jón Jónsson and has a high priority. — Task: Frágangur [todo] (\\\"assignee: Jón Jónsson\\\"); Task: Frágangur [todo] (\\\"priority: high\\\")\\n4. All three tasks are currently in 'todo' status. — Task: Steypa í grunn [todo] (\\\"status: todo\\\"); Task: Burðarveggur [todo] (\\\"status: todo\\\"); Task: Frágangur [todo] (\\\"status: todo\\\")\\n5. Three RFIs are currently in a submitted status. — RFI RFI-003: Þurrkun [submitted] (\\\"status: submitted\\\"); RFI RFI-002: Steypuflæði [submitted] (\\\"status: submitted\\\"); RFI RFI-001: Stálbindingu í grunn [submitted] (\\\"status: submitted\\\")\\n6. The response deadline for all three RFIs is 1793540565311. — RFI RFI-003: Þurrkun [submitted] (\\\"responseDue: 1793540565311\\\"); RFI RFI-002: Steypuflæði [submitted] (\\\"responseDue: 1793540565272\\\"); RFI RFI-001: Stálbindingu í grunn [submitted] (\\\"responseDue: 1793540565256\\\")\\n7. The risk 'Hönnunartöf' is open with a risk score of 12 and impact of 4. — Risk: Hönnunartöf [open] (\\\"status: open\\\"); Risk: Hönnunartöf [open] (\\\"riskScore: 12\\\"); Risk: Hönnunartöf [open] (\\\"impact: 4\\\")\\n8. The risk 'Birgðatöf' is open with a risk score of 12 and impact of 4. — Risk: Birgðatöf [open] (\\\"status: open\\\"); Risk: Birgðatöf [open] (\\\"riskScore: 12\\\"); Risk: Birgðatöf [open] (\\\"impact: 4\\\")\\n9. The risk 'Veðurtöf' is open with a risk score of 12 and impact of 4. — Risk: Veðurtöf [open] (\\\"status: open\\\"); Risk: Veðurtöf [open] (\\\"riskScore: 12\\\"); Risk: Veðurtöf [open] (\\\"impact: 4\\\")\\n10. The mitigation for 'Hönnunartöf' is 'Festa hönnun.' — Risk: Hönnunartöf [open] (\\\"mitigation: Festa hönnun.\\\")\\n11. The mitigation for 'Birgðatöf' is 'Panta tímanlega.' — Risk: Birgðatöf [open] (\\\"mitigation: Panta tímanlega.\\\")\\n12. The mitigation for 'Veðurtöf' is 'Fylgjast með spá.' — Risk: Veðurtöf [open] (\\\"mitigation: Fylgjast með spá.\\\")\",\"error\":\"\",\"progress\":100,\"providerAttempts\":\"4\",\"recoveryAttempts\":\"1\",\"recoveryExhausted\":false,\"runId\":\"jarvis_mvnvnxmc_rf4dnn\",\"status\":\"completed\",\"synthesis\":\"completed\",\"workers\":[{\"id\":\"a1\",\"outcome\":\"accepted\",\"status\":\"completed\"},{\"id\":\"a2\",\"outcome\":\"accepted\",\"status\":\"completed\"},{\"id\":\"a3\",\"outcome\":\"accepted\",\"status\":\"completed\"}]}"
+    },
+    "A-no-duplicate-findings": {
+      "ok": true,
+      "detail": "sum steps=12 run=12"
+    },
+    "B-paused-before-restart": {
+      "ok": true,
+      "detail": "status=paused provider=1"
+    },
+    "B-restored-same-run": {
+      "ok": true,
+      "detail": "run=jarvis_mvnvwk5m_a6ydi4"
+    },
+    "B-restored-paused": {
+      "ok": true,
+      "detail": "status=paused"
+    },
+    "B-provider-attempts-preserved": {
+      "ok": true,
+      "detail": "before=1 after=1"
+    },
+    "B-recovery-preserved": {
+      "ok": true,
+      "detail": "before=1 after=1"
+    },
+    "B-checkpoint-identical": {
+      "ok": true,
+      "detail": "{\"a1\":{\"status\":\"pending\",\"attempts\":1,\"completedAt\":null,\"findings\":0,\"outcome\":null},\"a2\":{\"status\":\"pending\",\"attempts\":0,\"completedAt\":null,\"findings\":0,\"outcome\":null},\"a3\":{\"status\":\"pending\",\"attempts\":0,\"completedAt\":null,\"findings\":0,\"outcome\":null}}"
+    },
+    "B-completed-after-restart": {
+      "ok": true,
+      "detail": "status=completed error="
+    },
+    "B-all-workers-completed": {
+      "ok": true,
+      "detail": "a1:completed,a2:completed,a3:completed"
+    },
+    "B-provider-attempts": {
+      "ok": true,
+      "detail": "providerAttempts=4"
+    },
+    "B-worker-budget": {
+      "ok": true,
+      "detail": "workerBudgetAttempts=3"
+    },
+    "B-recovery-budget": {
+      "ok": true,
+      "detail": "recoveryAttempts=1"
+    },
+    "C-run-context": {
+      "ok": true,
+      "detail": "project=50cdffc3-9bc6-4a1d-a391-5c37e3be2430 workers=3"
+    },
+    "C-pause-1-recorded": {
+      "ok": true,
+      "detail": "{\"requests\":0,\"attempts\":1,\"providerAttempts\":1,\"workerBudgetAttempts\":0,\"recoveryAttempts\":1,\"recoveryOverflowAttempts\":0,\"preDispatchCancellations\":0,\"attemptLedger\":[{\"id\":\"a1#1\",\"stepId\":\"a1\",\"stepAttempt\":1,\"startedAt\":1792936583114,\"dispatched\":true,\"disposition\":\"paused-after-dispatch\",\"charge\":\"recovery-allowance\",\"committed\":false,\"usageMeasured\":false,\"estimatedPromptTokens\":938,\"estimatedCompletionTokens\":2400,\"finishedAt\":1792936584031,\"reason\":\"Paused after the provider accepted the request; the response was not used.\"}],\"inputTokens\":0,\"outputTokens\":0,\"estimatedCostUsd\":0,\"estimatedPromptTokens\":938,\"estimatedCompletionTokens\":2400}"
+    },
+    "C-pause-2-recorded": {
+      "ok": true,
+      "detail": "{\"requests\":0,\"attempts\":2,\"providerAttempts\":2,\"workerBudgetAttempts\":0,\"recoveryAttempts\":2,\"recoveryOverflowAttempts\":0,\"preDispatchCancellations\":0,\"attemptLedger\":[{\"id\":\"a1#1\",\"stepId\":\"a1\",\"stepAttempt\":1,\"startedAt\":1792936583114,\"dispatched\":true,\"disposition\":\"paused-after-dispatch\",\"charge\":\"recovery-allowance\",\"committed\":false,\"usageMeasured\":false,\"estimatedPromptTokens\":938,\"estimatedCompletionTokens\":2400,\"finishedAt\":1792936584031,\"reason\":\"Paused after the provider accepted the request; the response was not used.\"},{\"id\":\"a1#2\",\"stepId\":\"a1\",\"stepAttempt\":2,\"startedAt\":1792936584119,\"dispatched\":true,\"disposition\":\"paused-after-dispatch\",\"charge\":\"recovery-allowance\",\"committed\":false,\"usageMeasured\":false,\"estimatedPromptTokens\":938,\"estimatedCompletionTokens\":2400,\"finishedAt\":1792936584182,\"reason\":\"Paused after the provider accepted the request; the response was not used.\"}],\"inputTokens\":0,\"outputTokens\":0,\"estimatedCostUsd\":0,\"estimatedPromptTokens\":1876,\"estimatedCompletionTokens\":4800}"
+    },
+    "C-pause-3-recorded": {
+      "ok": true,
+      "detail": "{\"requests\":0,\"attempts\":3,\"providerAttempts\":3,\"workerBudgetAttempts\":0,\"recoveryAttempts\":3,\"recoveryOverflowAttempts\":0,\"preDispatchCancellations\":0,\"attemptLedger\":[{\"id\":\"a1#1\",\"stepId\":\"a1\",\"stepAttempt\":1,\"startedAt\":1792936583114,\"dispatched\":true,\"disposition\":\"paused-after-dispatch\",\"charge\":\"recovery-allowance\",\"committed\":false,\"usageMeasured\":false,\"estimatedPromptTokens\":938,\"estimatedCompletionTokens\":2400,\"finishedAt\":1792936584031,\"reason\":\"Paused after the provider accepted the request; the response was not used.\"},{\"id\":\"a1#2\",\"stepId\":\"a1\",\"stepAttempt\":2,\"startedAt\":1792936584119,\"dispatched\":true,\"disposition\":\"paused-after-dispatch\",\"charge\":\"recovery-allowance\",\"committed\":false,\"usageMeasured\":false,\"estimatedPromptTokens\":938,\"estimatedCompletionTokens\":2400,\"finishedAt\":1792936584182,\"reason\":\"Paused after the provider accepted the request; the response was not used.\"},{\"id\":\"a1#3\",\"stepId\":\"a1\",\"stepAttempt\":3,\"startedAt\":1792936584297,\"dispatched\":true,\"disposition\":\"paused-after-dispatch\",\"charge\":\"recovery-allowance\",\"committed\":false,\"usageMeasured\":false,\"estimatedPromptTokens\":938,\"estimatedCompletionTokens\":2400,\"finishedAt\":1792936584362,\"reason\":\"Paused after the provider accepted the request; the response was not used.\"}],\"inputTokens\":0,\"outputTokens\":0,\"estimatedCostUsd\":0,\"estimatedPromptTokens\":2814,\"estimatedCompletionTokens\":7200}"
+    },
+    "C-run-failed": {
+      "ok": true,
+      "detail": "status=failed"
+    },
+    "C-recovery-exhausted-message": {
+      "ok": true,
+      "detail": "The local workflow used its full recovery allowance (3) for interrupted provider attempts. Resuming \"Tasks\" would require another real inference attempt, so it was not started. Actual provider attempts are still recorded; nothing was sent. The run was not resumed and nothing was sent to a cloud provider."
+    },
+    "C-provider-attempts-unchanged": {
+      "ok": true,
+      "detail": "providerAttempts=3"
+    },
+    "C-no-fourth-request": {
+      "ok": true,
+      "detail": "attempts=3"
+    },
+    "C-worker-budget-untouched": {
+      "ok": true,
+      "detail": "workerBudgetAttempts=0"
+    },
+    "C-ui-exhausted": {
+      "ok": true,
+      "detail": "{\"answer\":\"\",\"error\":\"The local workflow used its full recovery allowance (3) for interrupted provider attempts. Resuming \\\"Tasks\\\" would require another real inference attempt, so it was not started. Actual provider attempts are still recorded; nothing was sent. The run was not resumed and nothing was sent to a cloud provider.\",\"progress\":0,\"providerAttempts\":\"3\",\"recoveryAttempts\":\"3\",\"recoveryExhausted\":false,\"runId\":\"jarvis_mvnw5diz_5rkml4\",\"status\":\"failed\",\"synthesis\":\"pending\",\"workers\":[{\"id\":\"a1\",\"outcome\":\"\",\"status\":\"pending\"},{\"id\":\"a2\",\"outcome\":\"\",\"status\":\"pending\"},{\"id\":\"a3\",\"outcome\":\"\",\"status\":\"pending\"}]}"
+    },
+    "production-db-unchanged": {
+      "ok": true,
+      "detail": "{\"path\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\\\\database\\\\gunnars.db\",\"sha256\":\"17e03585cc26eac68334d91f7a7583057d1163e58011ed8dd0165ddc9aa5faf0\",\"size\":57724928,\"mtimeMs\":1792797573866.9019}"
+    },
+    "production-profile-unchanged": {
+      "ok": true,
+      "detail": "ec9f4385605db5d4e07e1e45856a3a42c1ec52b20a93043ad46656c37b3fd689 -> ec9f4385605db5d4e07e1e45856a3a42c1ec52b20a93043ad46656c37b3fd689"
+    },
+    "installed-app-unchanged": {
+      "ok": true,
+      "detail": "{\"path\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Gunnars Notebook\\\\gunnars-notebook.exe\",\"sha256\":\"49a48593541869c181a6358ecb1a4cd845859abf5d0e08f9c4d96bfe1541410f\",\"size\":27451415,\"mtimeMs\":1792791478000}"
+    }
+  },
+  "notes": [],
+  "evidence": {
+    "pauseA": {
+      "runId": "jarvis_mvnvnxmc_rf4dnn",
+      "createdAt": 1792935769332,
+      "updatedAt": 1792935770303,
+      "completedAt": null,
+      "steps": {
+        "a1": {
+          "status": "pending",
+          "attempts": 1,
+          "completedAt": null,
+          "findings": 0,
+          "outcome": null
+        },
+        "a2": {
+          "status": "pending",
+          "attempts": 0,
+          "completedAt": null,
+          "findings": 0,
+          "outcome": null
+        },
+        "a3": {
+          "status": "pending",
+          "attempts": 0,
+          "completedAt": null,
+          "findings": 0,
+          "outcome": null
+        }
+      },
+      "usage": {
+        "invocations": 1,
+        "providerAttempts": 1,
+        "workerBudgetAttempts": 0,
+        "recoveryAttempts": 1,
+        "recoveryOverflowAttempts": 0,
+        "preDispatchCancellations": 0,
+        "requests": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "estimatedPromptTokens": 938,
+        "estimatedCompletionTokens": 2400,
+        "ledger": [
+          {
+            "id": "a1#1",
+            "stepId": "a1",
+            "stepAttempt": 1,
+            "dispatched": true,
+            "disposition": "paused-after-dispatch",
+            "charge": "recovery-allowance",
+            "committed": false,
+            "usageMeasured": false,
+            "inputTokens": null,
+            "outputTokens": null,
+            "estimatedPromptTokens": 938,
+            "estimatedCompletionTokens": 2400
+          }
+        ]
+      },
+      "elapsedToPauseMs": 93,
+      "panel": {
+        "answer": "",
+        "error": "",
+        "progress": 0,
+        "providerAttempts": "1",
+        "recoveryAttempts": "1",
+        "recoveryExhausted": false,
+        "runId": "jarvis_mvnvnxmc_rf4dnn",
+        "status": "paused",
+        "synthesis": "pending",
+        "workers": [
+          {
+            "id": "a1",
+            "outcome": "",
+            "status": "pending"
+          },
+          {
+            "id": "a2",
+            "outcome": "",
+            "status": "pending"
+          },
+          {
+            "id": "a3",
+            "outcome": "",
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    "completedA": {
+      "runId": "jarvis_mvnvnxmc_rf4dnn",
+      "createdAt": 1792935769332,
+      "updatedAt": 1792936170428,
+      "completedAt": 1792936170428,
+      "steps": {
+        "a1": {
+          "status": "completed",
+          "attempts": 2,
+          "completedAt": 1792935899909,
+          "findings": 4,
+          "outcome": "accepted"
+        },
+        "a2": {
+          "status": "completed",
+          "attempts": 1,
+          "completedAt": 1792936005320,
+          "findings": 2,
+          "outcome": "accepted"
+        },
+        "a3": {
+          "status": "completed",
+          "attempts": 1,
+          "completedAt": 1792936170391,
+          "findings": 6,
+          "outcome": "accepted"
+        }
+      },
+      "usage": {
+        "invocations": 4,
+        "providerAttempts": 4,
+        "workerBudgetAttempts": 3,
+        "recoveryAttempts": 1,
+        "recoveryOverflowAttempts": 0,
+        "preDispatchCancellations": 0,
+        "requests": 3,
+        "inputTokens": 2584,
+        "outputTokens": 2552,
+        "estimatedPromptTokens": 3673,
+        "estimatedCompletionTokens": 9600,
+        "ledger": [
+          {
+            "id": "a1#1",
+            "stepId": "a1",
+            "stepAttempt": 1,
+            "dispatched": true,
+            "disposition": "paused-after-dispatch",
+            "charge": "recovery-allowance",
+            "committed": false,
+            "usageMeasured": false,
+            "inputTokens": null,
+            "outputTokens": null,
+            "estimatedPromptTokens": 938,
+            "estimatedCompletionTokens": 2400
+          },
+          {
+            "id": "a1#2",
+            "stepId": "a1",
+            "stepAttempt": 2,
+            "dispatched": true,
+            "disposition": "completed",
+            "charge": "worker-budget",
+            "committed": true,
+            "usageMeasured": true,
+            "inputTokens": 889,
+            "outputTokens": 841,
+            "estimatedPromptTokens": 938,
+            "estimatedCompletionTokens": 2400
+          },
+          {
+            "id": "a2#1",
+            "stepId": "a2",
+            "stepAttempt": 1,
+            "dispatched": true,
+            "disposition": "completed",
+            "charge": "worker-budget",
+            "committed": true,
+            "usageMeasured": true,
+            "inputTokens": 864,
+            "outputTokens": 624,
+            "estimatedPromptTokens": 905,
+            "estimatedCompletionTokens": 2400
+          },
+          {
+            "id": "a3#1",
+            "stepId": "a3",
+            "stepAttempt": 1,
+            "dispatched": true,
+            "disposition": "completed",
+            "charge": "worker-budget",
+            "committed": true,
+            "usageMeasured": true,
+            "inputTokens": 831,
+            "outputTokens": 1087,
+            "estimatedPromptTokens": 892,
+            "estimatedCompletionTokens": 2400
+          }
+        ]
+      },
+      "panel": {
+        "answer": "Staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · Qwen3.5-4B-Q4_K_M.gguf (án nettengingar). Engin aðgerð var framkvæmd og ekkert var skrifað.\n\nUmfang heimilda: 9 af 9 hugsanlega viðeigandi færslum fóru til vinnslu; 0 féllu niður vegna þaka; texti var klipptur við 2000 stafi. \n\n\nStaðfestar tilvísanir (líkan skrifaði textann): 27\n\n1. The task 'Steypa í grunn' is assigned to Jón Jónsson and has a high priority. — Task: Steypa í grunn [todo] (\"assignee: Jón Jónsson\"); Task: Steypa í grunn [todo] (\"priority: high\")\n2. The task 'Burðarveggur' is assigned to Jón Jónsson and has a high priority. — Task: Burðarveggur [todo] (\"assignee: Jón Jónsson\"); Task: Burðarveggur [todo] (\"priority: high\")\n3. The task 'Frágangur' is assigned to Jón Jónsson and has a high priority. — Task: Frágangur [todo] (\"assignee: Jón Jónsson\"); Task: Frágangur [todo] (\"priority: high\")\n4. All three tasks are currently in 'todo' status. — Task: Steypa í grunn [todo] (\"status: todo\"); Task: Burðarveggur [todo] (\"status: todo\"); Task: Frágangur [todo] (\"status: todo\")\n5. Three RFIs are currently in a submitted status. — RFI RFI-003: Þurrkun [submitted] (\"status: submitted\"); RFI RFI-002: Steypuflæði [submitted] (\"status: submitted\"); RFI RFI-001: Stálbindingu í grunn [submitted] (\"status: submitted\")\n6. The response deadline for all three RFIs is 1793540565311. — RFI RFI-003: Þurrkun [submitted] (\"responseDue: 1793540565311\"); RFI RFI-002: Steypuflæði [submitted] (\"responseDue: 1793540565272\"); RFI RFI-001: Stálbindingu í grunn [submitted] (\"responseDue: 1793540565256\")\n7. The risk 'Hönnunartöf' is open with a risk score of 12 and impact of 4. — Risk: Hönnunartöf [open] (\"status: open\"); Risk: Hönnunartöf [open] (\"riskScore: 12\"); Risk: Hönnunartöf [open] (\"impact: 4\")\n8. The risk 'Birgðatöf' is open with a risk score of 12 and impact of 4. — Risk: Birgðatöf [open] (\"status: open\"); Risk: Birgðatöf [open] (\"riskScore: 12\"); Risk: Birgðatöf [open] (\"impact: 4\")\n9. The risk 'Veðurtöf' is open with a risk score of 12 and impact of 4. — Risk: Veðurtöf [open] (\"status: open\"); Risk: Veðurtöf [open] (\"riskScore: 12\"); Risk: Veðurtöf [open] (\"impact: 4\")\n10. The mitigation for 'Hönnunartöf' is 'Festa hönnun.' — Risk: Hönnunartöf [open] (\"mitigation: Festa hönnun.\")\n11. The mitigation for 'Birgðatöf' is 'Panta tímanlega.' — Risk: Birgðatöf [open] (\"mitigation: Panta tímanlega.\")\n12. The mitigation for 'Veðurtöf' is 'Fylgjast með spá.' — Risk: Veðurtöf [open] (\"mitigation: Fylgjast með spá.\")",
+        "error": "",
+        "progress": 100,
+        "providerAttempts": "4",
+        "recoveryAttempts": "1",
+        "recoveryExhausted": false,
+        "runId": "jarvis_mvnvnxmc_rf4dnn",
+        "status": "completed",
+        "synthesis": "completed",
+        "workers": [
+          {
+            "id": "a1",
+            "outcome": "accepted",
+            "status": "completed"
+          },
+          {
+            "id": "a2",
+            "outcome": "accepted",
+            "status": "completed"
+          },
+          {
+            "id": "a3",
+            "outcome": "accepted",
+            "status": "completed"
+          }
+        ]
+      },
+      "elapsedMs": 400985,
+      "llamaMetricsDelta": {
+        "promptTokens": 1366,
+        "predictedTokens": 2552
+      }
+    },
+    "restartBefore": {
+      "runId": "jarvis_mvnvwk5m_a6ydi4",
+      "createdAt": 1792936171786,
+      "updatedAt": 1792936172701,
+      "completedAt": null,
+      "steps": {
+        "a1": {
+          "status": "pending",
+          "attempts": 1,
+          "completedAt": null,
+          "findings": 0,
+          "outcome": null
+        },
+        "a2": {
+          "status": "pending",
+          "attempts": 0,
+          "completedAt": null,
+          "findings": 0,
+          "outcome": null
+        },
+        "a3": {
+          "status": "pending",
+          "attempts": 0,
+          "completedAt": null,
+          "findings": 0,
+          "outcome": null
+        }
+      },
+      "usage": {
+        "invocations": 1,
+        "providerAttempts": 1,
+        "workerBudgetAttempts": 0,
+        "recoveryAttempts": 1,
+        "recoveryOverflowAttempts": 0,
+        "preDispatchCancellations": 0,
+        "requests": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "estimatedPromptTokens": 938,
+        "estimatedCompletionTokens": 2400,
+        "ledger": [
+          {
+            "id": "a1#1",
+            "stepId": "a1",
+            "stepAttempt": 1,
+            "dispatched": true,
+            "disposition": "paused-after-dispatch",
+            "charge": "recovery-allowance",
+            "committed": false,
+            "usageMeasured": false,
+            "inputTokens": null,
+            "outputTokens": null,
+            "estimatedPromptTokens": 938,
+            "estimatedCompletionTokens": 2400
+          }
+        ]
+      }
+    },
+    "restoredB": {
+      "runId": "jarvis_mvnvwk5m_a6ydi4",
+      "createdAt": 1792936171786,
+      "updatedAt": 1792936172709,
+      "completedAt": null,
+      "steps": {
+        "a1": {
+          "status": "pending",
+          "attempts": 1,
+          "completedAt": null,
+          "findings": 0,
+          "outcome": null
+        },
+        "a2": {
+          "status": "pending",
+          "attempts": 0,
+          "completedAt": null,
+          "findings": 0,
+          "outcome": null
+        },
+        "a3": {
+          "status": "pending",
+          "attempts": 0,
+          "completedAt": null,
+          "findings": 0,
+          "outcome": null
+        }
+      },
+      "usage": {
+        "invocations": 1,
+        "providerAttempts": 1,
+        "workerBudgetAttempts": 0,
+        "recoveryAttempts": 1,
+        "recoveryOverflowAttempts": 0,
+        "preDispatchCancellations": 0,
+        "requests": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "estimatedPromptTokens": 938,
+        "estimatedCompletionTokens": 2400,
+        "ledger": [
+          {
+            "id": "a1#1",
+            "stepId": "a1",
+            "stepAttempt": 1,
+            "dispatched": true,
+            "disposition": "paused-after-dispatch",
+            "charge": "recovery-allowance",
+            "committed": false,
+            "usageMeasured": false,
+            "inputTokens": null,
+            "outputTokens": null,
+            "estimatedPromptTokens": 938,
+            "estimatedCompletionTokens": 2400
+          }
+        ]
+      }
+    },
+    "completedB": {
+      "runId": "jarvis_mvnvwk5m_a6ydi4",
+      "createdAt": 1792936171786,
+      "updatedAt": 1792936580211,
+      "completedAt": 1792936580211,
+      "steps": {
+        "a1": {
+          "status": "completed",
+          "attempts": 2,
+          "completedAt": 1792936320304,
+          "findings": 3,
+          "outcome": "accepted"
+        },
+        "a2": {
+          "status": "completed",
+          "attempts": 1,
+          "completedAt": 1792936423679,
+          "findings": 3,
+          "outcome": "accepted"
+        },
+        "a3": {
+          "status": "completed",
+          "attempts": 1,
+          "completedAt": 1792936580167,
+          "findings": 6,
+          "outcome": "accepted"
+        }
+      },
+      "usage": {
+        "invocations": 4,
+        "providerAttempts": 4,
+        "workerBudgetAttempts": 3,
+        "recoveryAttempts": 1,
+        "recoveryOverflowAttempts": 0,
+        "preDispatchCancellations": 0,
+        "requests": 3,
+        "inputTokens": 2584,
+        "outputTokens": 2620,
+        "estimatedPromptTokens": 3673,
+        "estimatedCompletionTokens": 9600,
+        "ledger": [
+          {
+            "id": "a1#1",
+            "stepId": "a1",
+            "stepAttempt": 1,
+            "dispatched": true,
+            "disposition": "paused-after-dispatch",
+            "charge": "recovery-allowance",
+            "committed": false,
+            "usageMeasured": false,
+            "inputTokens": null,
+            "outputTokens": null,
+            "estimatedPromptTokens": 938,
+            "estimatedCompletionTokens": 2400
+          },
+          {
+            "id": "a1#2",
+            "stepId": "a1",
+            "stepAttempt": 2,
+            "dispatched": true,
+            "disposition": "completed",
+            "charge": "worker-budget",
+            "committed": true,
+            "usageMeasured": true,
+            "inputTokens": 889,
+            "outputTokens": 859,
+            "estimatedPromptTokens": 938,
+            "estimatedCompletionTokens": 2400
+          },
+          {
+            "id": "a2#1",
+            "stepId": "a2",
+            "stepAttempt": 1,
+            "dispatched": true,
+            "disposition": "completed",
+            "charge": "worker-budget",
+            "committed": true,
+            "usageMeasured": true,
+            "inputTokens": 864,
+            "outputTokens": 677,
+            "estimatedPromptTokens": 905,
+            "estimatedCompletionTokens": 2400
+          },
+          {
+            "id": "a3#1",
+            "stepId": "a3",
+            "stepAttempt": 1,
+            "dispatched": true,
+            "disposition": "completed",
+            "charge": "worker-budget",
+            "committed": true,
+            "usageMeasured": true,
+            "inputTokens": 831,
+            "outputTokens": 1084,
+            "estimatedPromptTokens": 892,
+            "estimatedCompletionTokens": 2400
+          }
+        ]
+      },
+      "elapsedMs": 398473
+    },
+    "repeatedPauses": [
+      {
+        "index": 1,
+        "providerAttempts": 1,
+        "recoveryAttempts": 1,
+        "workerBudgetAttempts": 0
+      },
+      {
+        "index": 2,
+        "providerAttempts": 2,
+        "recoveryAttempts": 2,
+        "workerBudgetAttempts": 0
+      },
+      {
+        "index": 3,
+        "providerAttempts": 3,
+        "recoveryAttempts": 3,
+        "workerBudgetAttempts": 0
+      }
+    ],
+    "recoveryExhausted": {
+      "runId": "jarvis_mvnw5diz_5rkml4",
+      "createdAt": 1792936583099,
+      "updatedAt": 1792936584430,
+      "completedAt": 1792936584430,
+      "steps": {
+        "a1": {
+          "status": "pending",
+          "attempts": 3,
+          "completedAt": null,
+          "findings": 0,
+          "outcome": null
+        },
+        "a2": {
+          "status": "pending",
+          "attempts": 0,
+          "completedAt": null,
+          "findings": 0,
+          "outcome": null
+        },
+        "a3": {
+          "status": "pending",
+          "attempts": 0,
+          "completedAt": null,
+          "findings": 0,
+          "outcome": null
+        }
+      },
+      "usage": {
+        "invocations": 3,
+        "providerAttempts": 3,
+        "workerBudgetAttempts": 0,
+        "recoveryAttempts": 3,
+        "recoveryOverflowAttempts": 0,
+        "preDispatchCancellations": 0,
+        "requests": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "estimatedPromptTokens": 2814,
+        "estimatedCompletionTokens": 7200,
+        "ledger": [
+          {
+            "id": "a1#1",
+            "stepId": "a1",
+            "stepAttempt": 1,
+            "dispatched": true,
+            "disposition": "paused-after-dispatch",
+            "charge": "recovery-allowance",
+            "committed": false,
+            "usageMeasured": false,
+            "inputTokens": null,
+            "outputTokens": null,
+            "estimatedPromptTokens": 938,
+            "estimatedCompletionTokens": 2400
+          },
+          {
+            "id": "a1#2",
+            "stepId": "a1",
+            "stepAttempt": 2,
+            "dispatched": true,
+            "disposition": "paused-after-dispatch",
+            "charge": "recovery-allowance",
+            "committed": false,
+            "usageMeasured": false,
+            "inputTokens": null,
+            "outputTokens": null,
+            "estimatedPromptTokens": 938,
+            "estimatedCompletionTokens": 2400
+          },
+          {
+            "id": "a1#3",
+            "stepId": "a1",
+            "stepAttempt": 3,
+            "dispatched": true,
+            "disposition": "paused-after-dispatch",
+            "charge": "recovery-allowance",
+            "committed": false,
+            "usageMeasured": false,
+            "inputTokens": null,
+            "outputTokens": null,
+            "estimatedPromptTokens": 938,
+            "estimatedCompletionTokens": 2400
+          }
+        ]
+      },
+      "error": "The local workflow used its full recovery allowance (3) for interrupted provider attempts. Resuming \"Tasks\" would require another real inference attempt, so it was not started. Actual provider attempts are still recorded; nothing was sent. The run was not resumed and nothing was sent to a cloud provider.",
+      "panel": {
+        "answer": "",
+        "error": "The local workflow used its full recovery allowance (3) for interrupted provider attempts. Resuming \"Tasks\" would require another real inference attempt, so it was not started. Actual provider attempts are still recorded; nothing was sent. The run was not resumed and nothing was sent to a cloud provider.",
+        "progress": 0,
+        "providerAttempts": "3",
+        "recoveryAttempts": "3",
+        "recoveryExhausted": false,
+        "runId": "jarvis_mvnw5diz_5rkml4",
+        "status": "failed",
+        "synthesis": "pending",
+        "workers": [
+          {
+            "id": "a1",
+            "outcome": "",
+            "status": "pending"
+          },
+          {
+            "id": "a2",
+            "outcome": "",
+            "status": "pending"
+          },
+          {
+            "id": "a3",
+            "outcome": "",
+            "status": "pending"
+          }
+        ]
+      }
+    }
+  },
+  "llamaIdentity": {
+    "model_path": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+    "build_info": "b10453-3cb7ffb1a",
+    "models": [
+      "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf"
+    ]
+  },
+  "binary": {
+    "path": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+    "sha256": "1234b65c6784b0500004e37b5fc1a250537b1bf62b5771a0a30a75638257efd9",
+    "size": 27603117,
+    "mtimeMs": 1792933924643.209
+  },
+  "productionBefore": {
+    "db": {
+      "path": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
+      "sha256": "17e03585cc26eac68334d91f7a7583057d1163e58011ed8dd0165ddc9aa5faf0",
+      "size": 57724928,
+      "mtimeMs": 1792797573866.9019
+    },
+    "profileDigest": "ec9f4385605db5d4e07e1e45856a3a42c1ec52b20a93043ad46656c37b3fd689",
+    "installedExe": {
+      "path": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+      "sha256": "49a48593541869c181a6358ecb1a4cd845859abf5d0e08f9c4d96bfe1541410f",
+      "size": 27451415,
+      "mtimeMs": 1792791478000
+    }
+  },
+  "isolation": {
+    "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_pause_27232_1792935761218",
+    "rootStatus": {
+      "isolated": true,
+      "label": "ISOLATED — GUNNARS_DATA_DIR",
+      "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_pause_27232_1792935761218"
+    },
+    "settings": {
+      "aiProvider": "ollama",
+      "autonomousAgentEnabled": false,
+      "inboxWatchEnabled": false,
+      "calendarWatchEnabled": false
+    }
+  },
+  "productionAfter": {
+    "db": {
+      "path": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook\\database\\gunnars.db",
+      "sha256": "17e03585cc26eac68334d91f7a7583057d1163e58011ed8dd0165ddc9aa5faf0",
+      "size": 57724928,
+      "mtimeMs": 1792797573866.9019
+    },
+    "profileDigest": "ec9f4385605db5d4e07e1e45856a3a42c1ec52b20a93043ad46656c37b3fd689",
+    "installedExe": {
+      "path": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+      "sha256": "49a48593541869c181a6358ecb1a4cd845859abf5d0e08f9c4d96bfe1541410f",
+      "size": 27451415,
+      "mtimeMs": 1792791478000
+    }
+  },
+  "productionUnchanged": true,
+  "resourcePeak": {
+    "gunnarsNotebook": 48861184,
+    "llamaServer": 5461602304
+  },
+  "finishedAt": "2026-10-25T13:56:26.890Z",
+  "passed": 45,
+  "total": 45
+}

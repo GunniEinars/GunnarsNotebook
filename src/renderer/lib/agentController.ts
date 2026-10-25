@@ -193,6 +193,13 @@ import {
   resolveTurnAuthorityInput,
   untrustedTurnMutationPolicy,
 } from './atlasRuntime/turnAuthorityInput';
+import {
+  gateTurnMutationPolicy,
+  gateWriteEnvelope,
+  gateWriteGrants,
+  instructionWriteGate,
+  type TurnWriteGate,
+} from './atlasRuntime/instructionWriteGate';
 import { MODELS, calcTtfFromPolicy, getModePolicy, type ModePolicy } from './models';
 import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -1380,6 +1387,29 @@ export class AgentController {
       ? instructionBoundary
       : { instruction: '', content: '', separated: false, reliable: false, writesAllowed: false, reason: 'no trusted user message' };
 
+    // ── The ONE shared write-authority boundary (this turn) ──────────────────
+    //
+    // `splitInstructionAndContent` has ALREADY decided whether this message's
+    // instruction can authorise a change. The ordinary chat path used to read
+    // `instructionBoundary.instruction` and then re-derive grants, the write
+    // envelope and the turn mutation policy from the same text, so a long,
+    // unseparated message whose boundary refused writes still authorised one
+    // (the last confirmed HIGH of the 96aeb152 verification).
+    //
+    // The gate is computed ONCE here and applied at every ordinary-chat
+    // mutation boundary below: grants, envelope, turn policy, direct CRUD,
+    // confirmations, autopilot, the document-turn authority and the follow-up
+    // contexts (which all reuse these objects). A denied gate means the turn is
+    // read-only — never that the model is merely asked not to write.
+    const turnWriteGate: TurnWriteGate = instructionWriteGate(instructionBoundary);
+    if (!turnWriteGate.writesAllowed && hasTrustedUserMessage) {
+      appLog(
+        '[Atlas]',
+        'Write authority denied by the instruction/content boundary — this turn is read-only',
+        { reason: turnWriteGate.reason }
+      );
+    }
+
     // Stage 2G — a per-turn correlation id. `conversationId`/`sessionId` is a
     // constant for the whole main chat panel (MAIN_CHAT_CONVERSATION_ID), so
     // it cannot tell two different turns apart — there was previously no way
@@ -1402,8 +1432,14 @@ export class AgentController {
     // 0. Check for autopilot commands first
     if (projectId && hasTrustedUserMessage) {
       // A command must come from the operator's own message, never from a
-      // document body that happens to say "enable autopilot".
-      const autopilotResponse = await this.processAutopilotCommand(authorityMessage, projectId);
+      // document body that happens to say "enable autopilot". A turn whose
+      // boundary refused writes may still READ autopilot status, but cannot
+      // enable or disable it.
+      const autopilotResponse = await this.processAutopilotCommand(
+        authorityMessage,
+        projectId,
+        { allowMutations: turnWriteGate.writesAllowed }
+      );
       if (autopilotResponse) {
         yield autopilotResponse.content;
         yield autopilotResponse;
@@ -1576,11 +1612,14 @@ export class AgentController {
       entityResolution: resolvedTargets,
       turnIdentity: turnId,
     });
+    // The boundary's own write refusal is binding on the resolver's output: a
+    // grant may only exist on a turn the boundary authorised for writes.
+    const boundaryChatGrants = gateWriteGrants(resolvedChatGrants, turnWriteGate);
     // A typed operation is a SECOND, independent narrowing: only create_task
     // survives, whatever a classifier change might infer from the instruction.
     const chatGrants = turnOperation
-      ? filterNotebookOperationGrants(turnOperation, resolvedChatGrants)
-      : resolvedChatGrants;
+      ? filterNotebookOperationGrants(turnOperation, boundaryChatGrants)
+      : boundaryChatGrants;
 
     const chatMutationAuthority = createChatMutationAuthority({
       turnId,
@@ -1783,6 +1822,7 @@ export class AgentController {
       return response;
     }
     if (
+      turnWriteGate.writesAllowed &&
       continuityDecision.mode === 'apply' &&
       continuityDecision.setId &&
       continuityDecision.itemIds
@@ -1798,10 +1838,16 @@ export class AgentController {
           turnId,
           rawUserMessage: cleanMessage,
           trustedUserMessage: hasTrustedUserMessage ? authorityMessage : undefined,
-          writeEnvelope: deriveWriteEnvelope(authorityMessage, turnIntent),
-          mutationPolicy: hasTrustedUserMessage
-            ? deriveTurnMutationPolicy(authorityMessage, turnIntent)
-            : untrustedTurnMutationPolicy(),
+          writeEnvelope: gateWriteEnvelope(
+            deriveWriteEnvelope(authorityMessage, turnIntent),
+            turnWriteGate
+          ),
+          mutationPolicy: gateTurnMutationPolicy(
+            hasTrustedUserMessage
+              ? deriveTurnMutationPolicy(authorityMessage, turnIntent)
+              : untrustedTurnMutationPolicy(),
+            turnWriteGate
+          ),
           mutationAuthority: chatMutationAuthority,
           workflowSelection: { setId: continuityDecision.setId, itemIds: continuityDecision.itemIds },
         } as any
@@ -1865,7 +1911,10 @@ export class AgentController {
     // write the proposal CONTENT. The regex CRUD fast path only ever creates a
     // canonical row, which is exactly what a proposal must not do.
     const directCRUD =
-      turnOperation || capabilityNeedsModel || capability.target === 'propose_canonical_records'
+      !turnWriteGate.writesAllowed ||
+      turnOperation ||
+      capabilityNeedsModel ||
+      capability.target === 'propose_canonical_records'
         ? null
         : checkDirectCRUD(authorityMessage);
     if (directCRUD) {
@@ -1897,7 +1946,7 @@ export class AgentController {
     // pending write from a trusted-but-composed turn.
     const cleanForCheck = hasTrustedUserMessage ? authorityMessage : '';
 
-    if (cleanForCheck && checkConfirmation(cleanForCheck)) {
+    if (cleanForCheck && turnWriteGate.writesAllowed && checkConfirmation(cleanForCheck)) {
       const proposal = this.pendingProposal.get(convId);
       if (proposal && Date.now() - proposal.proposedAt < this.PROPOSAL_TTL_MS) {
         console.log('[AgentController] Executing confirmed proposal:', proposal.action);
@@ -2015,9 +2064,12 @@ export class AgentController {
     // What this turn may change, derived from the user's own message — never
     // from the model. Threaded into every tool call the turn makes so a
     // review/analysis request cannot silently mutate the project.
-    const turnMutationPolicy = hasTrustedUserMessage
-      ? deriveTurnMutationPolicy(authorityMessage, turnIntent)
-      : untrustedTurnMutationPolicy();
+    const turnMutationPolicy = gateTurnMutationPolicy(
+      hasTrustedUserMessage
+        ? deriveTurnMutationPolicy(authorityMessage, turnIntent)
+        : untrustedTurnMutationPolicy(),
+      turnWriteGate
+    );
     if (!turnMutationPolicy.projectWritesAllowed) {
       appLog(
         '[Atlas]',
@@ -2066,7 +2118,15 @@ export class AgentController {
     if (turnOperation) {
       writeEnvelope = restrictEnvelopeToNotebookOperation(turnOperation, writeEnvelope);
     }
-    if (hasTrustedUserMessage) {
+    // The boundary's write refusal is applied LAST so no widening rule,
+    // inherited confirmation scope or notebook restriction can undo it. A
+    // denied gate makes the envelope an explicit no-write result; the executor
+    // checks `noWrite` before every other rule, including `unrestricted`.
+    writeEnvelope = gateWriteEnvelope(writeEnvelope, turnWriteGate);
+    // Only an envelope the boundary AUTHORISED may become the scope a later
+    // bare confirmation inherits: a write-denied turn never asked for anything,
+    // so it must not leave behind a scope a following "yes" could reuse.
+    if (hasTrustedUserMessage && turnWriteGate.writesAllowed) {
       lastTurnEnvelopes.set(envelopeKey, { envelope: writeEnvelope, at: Date.now() });
     }
 
@@ -2720,16 +2780,19 @@ export class AgentController {
     // the original authority and never reach here.
     let modelMutationAuthority: TurnMutationAuthority = chatMutationAuthority;
     if (!turnOperation && (capability.documentOps?.length ?? 0) > 0) {
-      const documentGrants = resolveDocumentTurnAuthority({
-        userMessage: authorityMessage,
-        writeBasisCandidates: findExplicitWriteCandidates(authorityMessage),
-        establishedProjectContext: { projectId: authorityProjectBinding },
-        entityResolution: resolvedTargets,
-        turnIdentity: turnId,
-        documentOps: capability.documentOps!,
-        canonicalAsks: capability.canonicalAsks,
-        resolvedArtifactTarget,
-      });
+      const documentGrants = gateWriteGrants(
+        resolveDocumentTurnAuthority({
+          userMessage: authorityMessage,
+          writeBasisCandidates: findExplicitWriteCandidates(authorityMessage),
+          establishedProjectContext: { projectId: authorityProjectBinding },
+          entityResolution: resolvedTargets,
+          turnIdentity: turnId,
+          documentOps: capability.documentOps!,
+          canonicalAsks: capability.canonicalAsks,
+          resolvedArtifactTarget,
+        }),
+        turnWriteGate
+      );
       modelMutationAuthority = createChatMutationAuthority({
         turnId,
         projectBinding: authorityProjectBinding,
@@ -4762,11 +4825,20 @@ User's original request: "${message}"`;
     const projectScope = await preflightProject(userInput, intent).catch(
       () => ({ kind: 'none' }) as ProjectScopeState
     );
+    // A deterministic sub-path re-derives its authority from the SAME text it
+    // was given. Re-run the shared boundary so this helper is fail-closed on its
+    // own: a caller cannot hand it an unseparated long message (whose first
+    // paragraph already carries an injected tail) and receive a permissive
+    // envelope or turn policy.
+    const boundaryGate = instructionWriteGate(splitInstructionAndContent(userInput));
     return {
       projectScope,
-      mutationPolicy: deriveTurnMutationPolicy(userInput, intent),
+      mutationPolicy: gateTurnMutationPolicy(deriveTurnMutationPolicy(userInput, intent), boundaryGate),
       // The same envelope rule the model path uses, capability included.
-      writeEnvelope: deriveWriteEnvelope(userInput, intent, envelopeHintFor(routeCapability(userInput, intent, {}))),
+      writeEnvelope: gateWriteEnvelope(
+        deriveWriteEnvelope(userInput, intent, envelopeHintFor(routeCapability(userInput, intent, {}))),
+        boundaryGate
+      ),
       // A deterministic sub-path of a CHAT turn still carries the chat origin —
       // application code choosing the tool does NOT convert the request into
       // privileged system authority (Part C). When the turn's own per-turn
@@ -5281,6 +5353,10 @@ User's original request: "${message}"`;
     );
     // Empty for a legacy caller: no grants, no write policy, no direct write.
     const authorityInput = turnAuthority.trusted ? instructionBoundary.instruction : '';
+    // The SAME shared boundary decision the streaming path uses. A legacy
+    // composed prompt yields the synthetic boundary (no instruction) and is
+    // already write-denied; a trusted-but-unseparated message is denied here.
+    const turnWriteGate = instructionWriteGate(instructionBoundary);
     const sessionId = conversationId; // For operation logging
 
     // v3.79.23 checkpoint 2b-2 — resolve this request's trusted write grants
@@ -5304,12 +5380,15 @@ User's original request: "${message}"`;
     const chatProjectBinding = chatProject.kind === 'trusted' ? chatProject.projectId : projectId;
     const chatMutationAuthority = createChatMutationAuthority({
       projectBinding: chatProjectBinding,
-      grants: resolveChatMutationAuthority({
-        userMessage: authorityInput,
-        writeBasisCandidates: findExplicitWriteCandidates(authorityInput),
-        establishedProjectContext: { projectId: chatProjectBinding },
-        entityResolution: chatEntities,
-      }),
+      grants: gateWriteGrants(
+        resolveChatMutationAuthority({
+          userMessage: authorityInput,
+          writeBasisCandidates: findExplicitWriteCandidates(authorityInput),
+          establishedProjectContext: { projectId: chatProjectBinding },
+          entityResolution: chatEntities,
+        }),
+        turnWriteGate
+      ),
     });
 
     // =========================================================================
@@ -5486,7 +5565,7 @@ User's original request: "${message}"`;
     // =========================================================================
     // DIRECT CRUD: Regex-matched create commands with explicit names (no LLM)
     // =========================================================================
-    const directCRUDMatch = checkDirectCRUD(authorityInput);
+    const directCRUDMatch = turnWriteGate.writesAllowed ? checkDirectCRUD(authorityInput) : null;
     if (directCRUDMatch) {
       console.log(
         '[AgentController] Direct CRUD match:',
@@ -7246,16 +7325,25 @@ DO NOT respond in English or any other language under any circumstances.`;
   }
 
   /** Handle autopilot commands */
-  async processAutopilotCommand(command: string, projectId: string): Promise<AgentResponse | null> {
+  async processAutopilotCommand(
+    command: string,
+    projectId: string,
+    options: { allowMutations?: boolean } = {}
+  ): Promise<AgentResponse | null> {
     const lower = command.toLowerCase();
+    const allowMutations = options.allowMutations !== false;
     if (
-      lower.includes('enable autopilot') ||
-      lower.includes('start autopilot') ||
-      lower.includes('run project')
+      allowMutations &&
+      (lower.includes('enable autopilot') ||
+        lower.includes('start autopilot') ||
+        lower.includes('run project'))
     ) {
       return this.enableAutopilot(projectId);
     }
-    if (lower.includes('disable autopilot') || lower.includes('stop autopilot')) {
+    if (
+      allowMutations &&
+      (lower.includes('disable autopilot') || lower.includes('stop autopilot'))
+    ) {
       return this.disableAutopilot(projectId);
     }
     if (!this.autopilotEnabled.get(projectId)) return null;

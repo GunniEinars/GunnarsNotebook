@@ -1,0 +1,4 @@
+﻿96aeb152cf1d354b4820ab070594abf64ec25fb7
+2026-10-24 22:16:36 +0000
+fix(jarvis): require explicit write intent at the instruction lead
+feat/v3.79.23-atlas-adaptive-reasoning

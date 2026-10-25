@@ -73,6 +73,8 @@ function localPlan(goal: string, projectId?: string, sources: JarvisSource[] = [
       goal,
       conversationId: 'third-gate',
       workerRuntime: 'local',
+      // Fixture models the validated caller: the decision is explicit.
+      writesAuthorized: true,
       ...(projectId ? { projectId } : {}),
     },
     intent: classifyTurn(goal),
@@ -84,7 +86,7 @@ function localPlan(goal: string, projectId?: string, sources: JarvisSource[] = [
 
 function cloudPlan(goal: string, projectId = 'p-1', sources: JarvisSource[] = [SOURCE]): JarvisPlan {
   const plan = buildJarvisPlan({
-    input: { userMessage: goal, goal, conversationId: 'third-gate', projectId },
+    input: { userMessage: goal, goal, conversationId: 'third-gate', projectId, writesAuthorized: true },
     intent: classifyTurn(goal),
     sources,
   });
@@ -422,18 +424,31 @@ describe('N3 — persisted step/plan reconciliation', () => {
     expect(validateJarvisPlan(missingSynthesis).errors.join(' ')).toMatch(/no synthesis/i);
   });
 
-  it('rejects altered action parameters and altered dependencies', () => {
+  it('rejects an altered app-settled action parameter and altered dependencies', () => {
     const goal = 'JARVIS: analyze the document and create a plan document.';
     const plan = cloudPlan(goal, 'p-1', [SOURCE]);
     const action = plan.steps.find((step) => step.kind === 'action')!;
     const altered = runFor(plan, { goal, projectId: 'p-1' });
     altered.steps[action.id] = {
       ...altered.steps[action.id],
-      actionArgs: { ...(altered.steps[action.id].actionArgs ?? {}), title: 'Rewritten target' },
+      actionArgs: { ...(altered.steps[action.id].actionArgs ?? {}), projectId: 'p-2' },
     };
     const alteredParsed = parsedRoundTrip(altered);
     expect(alteredParsed.status).toBe('failed');
-    expect((alteredParsed.integrityIssues ?? []).join(' ')).toMatch(/action argument "title" was altered/i);
+    expect((alteredParsed.integrityIssues ?? []).join(' ')).toMatch(/action argument "projectId" was altered/i);
+
+    // A CONTENT key is the model's to write (the plan seeds a placeholder), so a
+    // refined title is NOT tampering — otherwise every completed JARVIS write
+    // would fail its integrity check on the next restart.
+    const refined = runFor(plan, { goal, projectId: 'p-1' });
+    refined.steps[action.id] = {
+      ...refined.steps[action.id],
+      actionArgs: { ...(refined.steps[action.id].actionArgs ?? {}), title: 'Refined by the model' },
+    };
+    const refinedParsed = parsedRoundTrip(refined);
+    // The run still fails closed for a WRITE-CAPABLE restored run (N4
+    // reauthorisation), but the refined CONTENT must not be reported as tampering.
+    expect((refinedParsed.integrityIssues ?? []).join(' ')).not.toMatch(/action argument "title" was altered/i);
 
     const deps = runFor(plan, { goal, projectId: 'p-1' });
     deps.steps.s1 = { ...deps.steps.s1, dependsOn: [] };
@@ -796,7 +811,9 @@ describe('N9 — accounting, bounds and 16k ceiling', () => {
 
   it('enforces the persisted 16,000-token local ceiling before a request', async () => {
     const goal = 'JARVIS offline: greindu verkefnin.';
-    const plan = localPlan(goal, 'p-1');
+    // A source must be supplied, or the register-topic step is a valid
+    // no-findings skip and no request (and no token check) is ever made.
+    const plan = localPlan(goal, 'p-1', [SOURCE]);
     const run = runFor(plan, { goal, workerRuntime: 'local', projectId: 'p-1', status: 'paused' });
     run.usage.inputTokens = 15_990;
     const local = new FakeLocal();

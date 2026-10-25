@@ -1,0 +1,1 @@
+﻿5BEB71230321EF494DE76A4630605A8EEA0FDF3D5D7EBD876292CAD1677F0457  C:\Users\goe\Build\GunnarsNotebook\src-tauri\target\x86_64-pc-windows-gnu\release\gunnars-notebook.exe

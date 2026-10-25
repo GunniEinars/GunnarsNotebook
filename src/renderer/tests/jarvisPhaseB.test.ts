@@ -301,7 +301,7 @@ describe('JARVIS planner', () => {
   it('an explicit parallel request produces a valid dependency plan', () => {
     const goal = 'JARVIS: analyze these three documents in parallel and create a plan document';
     const plan = buildJarvisPlan({
-      input: { goal, conversationId: 'c', projectId: 'p-1' },
+      input: { goal, conversationId: 'c', projectId: 'p-1', writesAuthorized: true },
       intent: classifyTurn(goal),
       sources: [DOC('doc-1', 'a'), DOC('doc-2', 'b'), DOC('doc-3', 'c')],
     });
@@ -319,7 +319,7 @@ describe('JARVIS planner', () => {
   it('a cyclic or missing dependency is refused', () => {
     const goal = 'JARVIS: analyze three documents in parallel';
     const plan = buildJarvisPlan({
-      input: { goal, conversationId: 'c' },
+      input: { goal, conversationId: 'c', writesAuthorized: true },
       intent: classifyTurn(goal),
       sources: [DOC('doc-1', 'a'), DOC('doc-2', 'b')],
     });
@@ -389,6 +389,7 @@ describe('JARVIS engine', () => {
     const { engine } = fakeEngine({ cloud });
     const started = await engine.start({
       userMessageTrusted: true,
+      writesAuthorized: true,
       goal: 'JARVIS: analyze these three documents in parallel',
       conversationId: 'c',
       projectId: 'p-1',
@@ -423,6 +424,7 @@ describe('JARVIS engine', () => {
     const { engine, executed } = fakeEngine({ cloud });
     const started = await engine.start({
       userMessageTrusted: true,
+      writesAuthorized: true,
       goal: 'JARVIS: analyze these three documents in parallel and create a plan document',
       conversationId: 'c',
       projectId: 'p-1',
@@ -447,6 +449,7 @@ describe('JARVIS engine', () => {
     const { engine, executed } = fakeEngine({ cloud });
     const started = await engine.start({
       userMessageTrusted: true,
+      writesAuthorized: true,
       goal: 'JARVIS: analyze the project records and create a task for follow-up',
       conversationId: 'c',
       projectId: 'p-1',
@@ -463,6 +466,7 @@ describe('JARVIS engine', () => {
     const { engine } = fakeEngine({ cloud });
     const started = await engine.start({
       userMessageTrusted: true,
+      writesAuthorized: true,
       goal: 'JARVIS: analyze these three documents in parallel',
       conversationId: 'c',
       projectId: 'p-1',
@@ -489,6 +493,7 @@ describe('JARVIS engine', () => {
     const { engine, executed } = fakeEngine({ cloud });
     const started = await engine.start({
       userMessageTrusted: true,
+      writesAuthorized: true,
       goal: 'JARVIS: analyze these three documents in parallel and create a plan document',
       conversationId: 'c',
       projectId: 'p-1',
@@ -522,6 +527,7 @@ describe('JARVIS engine', () => {
     });
     const started = await engine.start({
       userMessageTrusted: true,
+      writesAuthorized: true,
       goal: 'JARVIS: analyze these documents and publish the plan',
       conversationId: 'c',
       projectId: 'p-1',
@@ -552,6 +558,7 @@ describe('JARVIS engine', () => {
     });
     const started = await engine.start({
       userMessageTrusted: true,
+      writesAuthorized: true,
       goal: 'JARVIS: analyze these documents and publish the plan',
       conversationId: 'c',
       projectId: 'p-1',
@@ -598,6 +605,7 @@ describe('JARVIS engine', () => {
     });
     const started = await engine.start({
       userMessageTrusted: true,
+      writesAuthorized: true,
       goal: 'JARVIS: analyze these documents and publish the plan',
       conversationId: 'c',
       projectId: 'p-1',
@@ -630,6 +638,7 @@ describe('JARVIS engine', () => {
     });
     const started = await engine.start({
       userMessageTrusted: true,
+      writesAuthorized: true,
       goal: 'JARVIS: analyze these documents and publish the plan',
       conversationId: 'c',
       projectId: 'p-1',
@@ -659,6 +668,7 @@ describe('JARVIS engine', () => {
     });
     const started = await engine.start({
       userMessageTrusted: true,
+      writesAuthorized: true,
       goal: 'JARVIS: analyze these documents and publish the plan',
       conversationId: 'c',
       projectId: 'p-1',
@@ -686,6 +696,7 @@ describe('JARVIS engine', () => {
     });
     const started = await engine.start({
       userMessageTrusted: true,
+      writesAuthorized: true,
       goal: 'JARVIS: analyze these documents and publish the plan',
       conversationId: 'c',
       projectId: 'p-1',
@@ -713,6 +724,7 @@ describe('JARVIS engine', () => {
     });
     const started = await first.engine.start({
       userMessageTrusted: true,
+      writesAuthorized: true,
       goal: 'JARVIS: analyze these documents and publish the plan',
       conversationId: 'c',
       projectId: 'p-1',
@@ -769,6 +781,7 @@ describe('JARVIS engine', () => {
     });
     const started = await first.engine.start({
       userMessageTrusted: true,
+      writesAuthorized: true,
       goal: 'JARVIS: analyze these documents and publish the plan',
       conversationId: 'c',
       projectId: 'p-1',
@@ -812,6 +825,7 @@ describe('JARVIS engine', () => {
     });
     const started = await engine.start({
       userMessageTrusted: true,
+      writesAuthorized: true,
       goal: 'JARVIS: analyze these documents and create a plan document',
       conversationId: 'c',
       projectId: 'p-frozen',
@@ -833,6 +847,7 @@ describe('JARVIS engine', () => {
     const { engine, executed } = fakeEngine({ cloud });
     const started = await engine.start({
       userMessageTrusted: true,
+      writesAuthorized: true,
       goal: 'JARVIS: analyze these three documents in parallel and create a plan document',
       conversationId: 'c',
       projectId: 'p-1',
@@ -855,6 +870,7 @@ describe('JARVIS engine', () => {
     const { engine } = fakeEngine({ cloud });
     const started = await engine.start({
       userMessageTrusted: true,
+      writesAuthorized: true,
       goal: 'JARVIS: analyze these three documents in parallel',
       conversationId: 'c',
       projectId: 'p-1',
@@ -885,7 +901,7 @@ describe('JARVIS restart recovery', () => {
   function run(): JarvisRun {
     const goal = 'JARVIS: analyze three documents in parallel and create a plan document';
     const plan = buildJarvisPlan({
-      input: { goal, conversationId: 'c', projectId: 'p-1' },
+      input: { goal, conversationId: 'c', projectId: 'p-1', writesAuthorized: true },
       intent: classifyTurn(goal),
       sources: [
         DOC('doc-1', 'the wall requires reinforcement'),
@@ -960,7 +976,7 @@ describe('JARVIS restart recovery', () => {
   it('a synthesis proposal can never name an unknown step or smuggle a project id', () => {
     const goal = 'JARVIS: analyze and create a plan document';
     const plan = buildJarvisPlan({
-      input: { goal, conversationId: 'c', projectId: 'p-1' },
+      input: { goal, conversationId: 'c', projectId: 'p-1', writesAuthorized: true },
       intent: classifyTurn(goal),
     });
     const actionSteps = plan.steps.filter((s) => s.kind === 'action');

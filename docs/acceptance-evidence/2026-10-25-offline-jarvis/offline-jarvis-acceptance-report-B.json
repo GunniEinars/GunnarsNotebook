@@ -1,0 +1,112 @@
+{
+  "startedAt": "2026-10-25T02:24:55.554Z",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_38056_1792895095554",
+  "llamaBase": "http://127.0.0.1:8080",
+  "cases": {
+    "runtime-model-path": {
+      "ok": true,
+      "detail": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf"
+    },
+    "runtime-build": {
+      "ok": true,
+      "detail": "b10453-3cb7ffb1a"
+    },
+    "isolation-root": {
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_offline_jarvis_38056_1792895095554\"}"
+    },
+    "proactive-off": {
+      "ok": true,
+      "detail": "{\"aiProvider\":\"ollama\",\"aiTrustLevel\":\"supervised\",\"autonomousActionsPerDay\":50,\"autonomousActionsPerHour\":2,\"autonomousAgentEnabled\":false,\"autonomousAgentEngine\":\"local\",\"autonomousAutoResumeMinutes\":2,\"autonomousCloudUrgencyThreshold\":10,\"calendarWatchEnabled\":false,\"calendarWatchMinutes\":60,\"chatNumPredict\":2000,\"cloudProvider\":\"openrouter\",\"compressionThreshold\":8,\"customEndpointApiKey\":\"\",\"customEndpointModel\":\"gpt-4o\",\"customEndpointUrl\":\"\",\"deepNumPredict\":4000,\"foregroundModel\":\"qwen3.5:4b\",\"inboxWatchEnabled\":false,\"inboxWatchMinutes\":30,\"keepRecentMessages\":4,\"localContextChars\":25000,\"localThinking\":false,\"morningBriefAiSynthesis\":false,\"morningBriefEnabled\":true,\"numCtx\":16384,\"reasoningAutoCeiling\":null,\"reasoningManualEffort\":null,\"reasoningMode\":\"auto\",\"toolNumPredict\":350,\"userPresence\":\"atDesk\"}"
+    },
+    "B-run-created": {
+      "ok": true,
+      "detail": "run jarvis_mvn7gc13_1og6ys"
+    },
+    "B-completed": {
+      "ok": true,
+      "detail": "status=completed"
+    },
+    "B-three-sources": {
+      "ok": true,
+      "detail": "document sources=3"
+    },
+    "B-three-workers": {
+      "ok": true,
+      "detail": "analysis steps=3"
+    },
+    "B-findings": {
+      "ok": true,
+      "detail": "findings=8"
+    },
+    "B-evidence-quotes": {
+      "ok": true,
+      "detail": "evidence refs=8 allQuotesPresent=true"
+    },
+    "B-synthesis": {
+      "ok": true,
+      "detail": "output=Staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · Qwen3.5-4B-Q4_K_M.gguf (án nettengingar). Engin aðgerð var framkvæmd og ekkert var skrifað.\n\nUmfang "
+    },
+    "B-conflict-or-uncertainty": {
+      "ok": false,
+      "detail": "contradictions=0; output=Staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · Qwen3.5-4B-Q4_K_M.gguf (án nettengingar). Engin aðgerð var framkvæmd og ekkert var skrifað.\n\nUmfang "
+    },
+    "B-local": {
+      "ok": true,
+      "detail": "runtime=local"
+    },
+    "B-detail": {
+      "ok": true,
+      "detail": "{\"selected\":[\"Heimild 1\",\"Heimild 2\",\"Heimild 3\"],\"usage\":{\"requests\":3,\"inputTokens\":3729,\"outputTokens\":1770,\"estimatedCostUsd\":0,\"attempts\":3,\"estimatedPromptTokens\":3517,\"estimatedCompletionTokens\":7200},\"sources\":[{\"id\":\"6db6e98c-0235-4f50-a29d-e65029c7e25f\",\"kind\":\"document\",\"label\":\"Document: Heimild 1\",\"chars\":89},{\"id\":\"e1043e4f-af13-4ea7-9d8e-751f55622dc4\",\"kind\":\"document\",\"label\":\"Document: Heimild 2\",\"chars\":90},{\"id\":\"6cb58dba-48ed-4734-8bd6-1717e6ffe2c7\",\"kind\":\"document\",\"label\":\"Document: Heimild 3\",\"chars\":82},{\"id\":\"88217666-38f7-42b4-88eb-726b0fcd7dac\",\"kind\":\"task\",\"label\":\"Task: Steypa í grunn [todo]\",\"chars\":244},{\"id\":\"b2e4f2d5-5abe-4c0d-a972-2a29569e4b06\",\"kind\":\"task\",\"label\":\"Task: Burðarvirkisúttekt [blocked]\",\"chars\":251},{\"id\":\"4c158195-6e62-4bd6-bdc9-51dd37c87371\",\"kind\":\"task\",\"label\":\"Task: Loka útboði [in-progress]\",\"chars\":220},{\"id\":\"452cc4e5-063d-40a3-bbb2-8f4e95b354de\",\"kind\":\"rfi\",\"label\":\"RFI RFI-006: Frestur á svörum [submitted]\",\"chars\":180},{\"id\":\"cd10ec9b-d49e-4aba-99be-2d6eb7168125\",\"kind\":\"rfi\",\"label\":\"RFI RFI-005: Vantar svör um brunahólfun [submitted]\",\"chars\":216},{\"id\":\"6161862d-f260-42ef-a091-be45e381b862\",\"kind\":\"rfi\",\"label\":\"RFI RFI-004: Stangast á um styrkingu burðarveggjar [submitted]\",\"chars\":240},{\"id\":\"037407fc-50a2-4a40-86c0-80104d9d75cd\",\"kind\":\"risk\",\"label\":\"Risk: Óvissa um brunahólfun [open]\",\"chars\":225},{\"id\":\"b7ed572c-7b2f-4895-b1ff-0743686e8167\",\"kind\":\"risk\",\"label\":\"Risk: Kostnaðaraukning vegna jarðvinnu [open]\",\"chars\":258},{\"id\":\"7205a0bf-263e-49d7-9ae6-ff46895cccf1\",\"kind\":\"risk\",\"label\":\"Risk: Seinkun á steypu [open]\",\"chars\":257}],\"contradictions\":[],\"evidence\":[{\"sourceId\":\"6db6e98c-0235-4f50-a29d-e65029c7e25f\",\"quote\":\"Burðarveggur við lyftugryfju þarf viðbótarstyrkingu.\"},{\"sourceId\":\"b2e4f2d5-5abe-4c0d-a972-2a29569e4b06\",\"quote\":\"Ábyrgur er Sigríður Jónsdóttir\"},{\"sourceId\":\"b2e4f2d5-5abe-4c0d-a972-2a29569e4b06\",\"quote\":\"frestur er 15. nóvember 2026.\"},{\"sourceId\":\"e1043e4f-af13-4ea7-9d8e-751f55622dc4\",\"quote\":\"Burðarveggur við lyftugryfju þarf ENGA viðbót á styrkingu.\"},{\"sourceId\":\"e1043e4f-af13-4ea7-9d8e-751f55622dc4\",\"quote\":\"Stefnt er að steypu í nóvember.\"},{\"sourceId\":\"b2e4f2d5-5abe-4c0d-a972-2a29569e4b06\",\"quote\":\"Burðarvirkisúttekt er í bið þar til steypa hefur verið tekin út.\"},{\"sourceId\":\"88217666-38f7-42b4-88eb-726b0fcd7dac\",\"quote\":\"verktaki hefur ekki skilað öryggisáætlun.\"},{\"sourceId\":\"6cb58dba-48ed-4734-8bd6-1717e6ffe2c7\",\"quote\":\"Stefnt er að steypu í október. Vinnuáætlun er 45 dagar og kostnaður 12.500.000 kr.\"}],\"synthesis\":\"Staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · Qwen3.5-4B-Q4_K_M.gguf (án nettengingar). Engin aðgerð var framkvæmd og ekkert var skrifað.\\n\\nUmfang heimilda: 7 af 12 hugsanlega viðeigandi færslum fóru til vinnslu; 5 féllu niður vegna þaka; texti var klipptur við 2000 stafi. Greiningin er að HLUTA og nær ekki til allra færslna.\\n\\n\\nStaðfestar tilvísanir (líkan skrifaði textann): 8\\n\\n1. The load-bearing wall at the lift shaft requires additional reinforcement. — Document: Heimild 1 (\\\"Burðarveggur við lyftugryfju þarf viðbótarstyrkingu.\\\")\\n2. The assignee for the load-bearing equipment inspection is Sigríður Jónsdóttir. — Task: Burðarvirkisúttekt [blocked] (\\\"Ábyrgur er Sigríður Jónsdóttir\\\")\\n3. The deadline for the load-bearing equipment inspection is November 15, 2026. — Task: Burðarvirkisúttekt [blocked] (\\\"frestur er 15. nóvember 2026.\\\")\\n4. No additional reinforcement is required for the load-bearing wall at the lift shaft. — Document: Heimild 2 (\\\"Burðarveggur við lyftugryfju þarf ENGA viðbót á styrkingu.\\\")\\n5. Concrete pouring is scheduled for November. — Document: Heimild 2 (\\\"Stefnt er að steypu í nóvember.\\\")\\n6. The concrete pouring task is currently blocked. — Task: Burðarv\",\"tokens\":{\"prompt\":2589,\"predicted\":1770}}"
+    }
+  },
+  "notes": [],
+  "llamaIdentity": {
+    "model_path": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+    "build_info": "b10453-3cb7ffb1a",
+    "models": [
+      "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf"
+    ]
+  },
+  "isolation": {
+    "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_38056_1792895095554",
+    "rootStatus": {
+      "isolated": true,
+      "label": "ISOLATED — GUNNARS_DATA_DIR",
+      "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_38056_1792895095554"
+    },
+    "settings": {
+      "aiProvider": "ollama",
+      "autonomousAgentEnabled": false,
+      "inboxWatchEnabled": false,
+      "calendarWatchEnabled": false
+    }
+  },
+  "projectId": "207607ab-0f76-4cfb-b1c8-8852ec469382",
+  "realRun": {
+    "id": "jarvis_mvn7gc13_1og6ys",
+    "status": "completed",
+    "usage": {
+      "requests": 3,
+      "inputTokens": 3729,
+      "outputTokens": 1770,
+      "estimatedCostUsd": 0,
+      "attempts": 3,
+      "estimatedPromptTokens": 3517,
+      "estimatedCompletionTokens": 7200
+    },
+    "coverage": {
+      "potentiallyRelevant": 12,
+      "retrieved": 12,
+      "supplied": 7,
+      "omittedByCap": 5,
+      "collectorLimit": 40,
+      "perWorkerSourceLimit": 5,
+      "truncationChars": 2000,
+      "partial": true
+    }
+  },
+  "finishedAt": "2026-10-25T02:30:01.583Z",
+  "passed": 12,
+  "total": 13
+}

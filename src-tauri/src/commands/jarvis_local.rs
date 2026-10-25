@@ -69,9 +69,16 @@ pub const EXPECTED_LOCAL_MODEL_PATH: &str =
 /// budget is lower; this is the transport's hard ceiling.
 pub const MAX_LOCAL_WORKER_TOKENS: i32 = 4096;
 
-/// Minimum and maximum wall-clock timeout for one local completion.
+/// Minimum wall-clock timeout for one local completion.
 pub const MIN_LOCAL_TIMEOUT_MS: u64 = 1_000;
-pub const MAX_LOCAL_TIMEOUT_MS: u64 = 180_000;
+
+/// Maximum wall-clock timeout for one local completion.
+///
+/// MEASURED: the pinned Qwen3.5-4B answered the production risk-worker prompt in
+/// 187 s on this machine (build 10453), so the former 180 s ceiling refused work
+/// the verified runtime completes. 300 s keeps the attempt and token ceilings
+/// unchanged; the server itself is never reconfigured.
+pub const MAX_LOCAL_TIMEOUT_MS: u64 = 300_000;
 
 /// Hard bounds on what a caller may hand the local server. The worker sends two
 /// messages and a few thousand characters; a caller above these bounds is not a
@@ -478,32 +485,52 @@ async fn get_json(client: &reqwest::Client, url: &str) -> Option<Value> {
 // client request. It does NOT kill or restart the shared llama-server: the
 // server may finish the slot it already accepted, but the client stops waiting
 // and nothing from that response is used.
+//
+// The registry also records WHETHER THE REQUEST WAS DISPATCHED and whether a
+// response arrived. That distinction is the truthful attempt ledger: a pause
+// before send costs nothing, while a pause after send is a real inference
+// attempt even though its response is discarded.
 
-fn request_registry() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
-    static REGISTRY: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+#[derive(Clone, Default)]
+struct RequestState {
+    cancel: Arc<AtomicBool>,
+    dispatched: Arc<AtomicBool>,
+    responded: Arc<AtomicBool>,
+}
+
+fn request_registry() -> &'static Mutex<HashMap<String, RequestState>> {
+    static REGISTRY: OnceLock<Mutex<HashMap<String, RequestState>>> = OnceLock::new();
     REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 struct ActiveRequest {
     id: Option<String>,
-    flag: Arc<AtomicBool>,
+    state: RequestState,
 }
 
 impl ActiveRequest {
     fn register(id: Option<String>) -> Self {
-        let flag = Arc::new(AtomicBool::new(false));
+        let state = RequestState::default();
         if let Some(ref key) = id {
             if !key.trim().is_empty() {
                 if let Ok(mut guard) = request_registry().lock() {
-                    guard.insert(key.clone(), flag.clone());
+                    guard.insert(key.clone(), state.clone());
                 }
             }
         }
-        Self { id, flag }
+        Self { id, state }
     }
 
     fn flag(&self) -> &Arc<AtomicBool> {
-        &self.flag
+        &self.state.cancel
+    }
+
+    fn dispatched(&self) -> &Arc<AtomicBool> {
+        &self.state.dispatched
+    }
+
+    fn responded(&self) -> &Arc<AtomicBool> {
+        &self.state.responded
     }
 }
 
@@ -518,24 +545,45 @@ impl Drop for ActiveRequest {
 }
 
 /// Cancel one in-flight local worker request. Idempotent; a request that has
-/// already finished is reported as not cancelled.
+/// already finished is reported as not cancelled. The response states whether
+/// the request had been dispatched and whether a provider response had arrived,
+/// so the renderer can account for a pause truthfully.
 #[tauri::command]
 pub fn jarvis_local_worker_cancel(request_id: String) -> Result<Value, String> {
     let key = request_id.trim().to_string();
     if key.is_empty() {
-        return Ok(json!({ "cancelled": false, "reason": "no request id" }));
+        return Ok(json!({
+            "cancelled": false,
+            "dispatched": false,
+            "responded": false,
+            "reason": "no request id",
+        }));
     }
-    let cancelled = if let Ok(guard) = request_registry().lock() {
-        if let Some(flag) = guard.get(&key) {
-            flag.store(true, Ordering::SeqCst);
-            true
-        } else {
-            false
-        }
+    let outcome = if let Ok(guard) = request_registry().lock() {
+        guard.get(&key).map(|state| {
+            state.cancel.store(true, Ordering::SeqCst);
+            (
+                true,
+                state.dispatched.load(Ordering::SeqCst),
+                state.responded.load(Ordering::SeqCst),
+            )
+        })
     } else {
-        false
+        None
     };
-    Ok(json!({ "cancelled": cancelled }))
+    match outcome {
+        Some((cancelled, dispatched, responded)) => Ok(json!({
+            "cancelled": cancelled,
+            "dispatched": dispatched,
+            "responded": responded,
+        })),
+        None => Ok(json!({
+            "cancelled": false,
+            "dispatched": false,
+            "responded": false,
+            "reason": "the request already finished",
+        })),
+    }
 }
 
 // ── Identity inspection ─────────────────────────────────────────────────────
@@ -566,8 +614,27 @@ fn failure(error_code: &str, error: &str, identity: &LocalWorkerIdentity) -> Val
         "ok": false,
         "errorCode": error_code,
         "error": error,
+        "dispatchState": "not-dispatched",
         "identity": identity_payload(identity),
     })
+}
+
+/// A failure AFTER the HTTP request was handed to the client. `responded`
+/// distinguishes "the request was sent and abandoned" from "the provider
+/// answered, but its response could not be used". Both are real attempts.
+fn failure_after_dispatch(
+    error_code: &str,
+    error: &str,
+    identity: &LocalWorkerIdentity,
+    responded: bool,
+) -> Value {
+    let mut payload = failure(error_code, error, identity);
+    payload["dispatchState"] = json!(if responded {
+        "response-received"
+    } else {
+        "dispatched"
+    });
+    payload
 }
 
 fn endpoint_failure(rejection: EndpointRejection, raw: &str) -> Value {
@@ -879,6 +946,8 @@ pub(crate) async fn local_worker_chat_at(
     };
     let active = ActiveRequest::register(request_id);
     let cancel = active.flag();
+    let dispatched = active.dispatched().clone();
+    let responded = active.responded().clone();
 
     let mut identity = inspect_validated(&endpoint, cancel).await;
     if cancel.load(Ordering::SeqCst) {
@@ -987,27 +1056,32 @@ pub(crate) async fn local_worker_chat_at(
         .body(serialized)
         .send();
     tokio::pin!(send);
+    // From this point the request is DISPATCHED: a cancellation or deadline is
+    // a real provider attempt, never a free one.
+    dispatched.store(true, Ordering::SeqCst);
     let response = loop {
         tokio::select! {
             result = &mut send => break result,
             _ = tokio::time::sleep(Duration::from_millis(100)) => {
                 if cancel.load(Ordering::SeqCst) {
-                    return Ok(failure(
+                    return Ok(failure_after_dispatch(
                         "cancelled",
                         &format!(
                             "The local worker was cancelled after {} ms. The client request was abandoned; nothing from it was used.",
                             started.elapsed().as_millis()
                         ),
                         &identity,
+                        false,
                     ));
                 }
                 if started.elapsed() >= Duration::from_millis(timeout_ms) {
-                    return Ok(failure(
+                    return Ok(failure_after_dispatch(
                         "local_timeout",
                         &format!(
                             "The local worker did not answer within {timeout_ms} ms. The request was abandoned; nothing from it was used."
                         ),
                         &identity,
+                        false,
                     ));
                 }
             }
@@ -1024,9 +1098,10 @@ pub(crate) async fn local_worker_chat_at(
             } else {
                 format!("The local inference request failed: {e}")
             };
-            return Ok(failure(code, &message, &identity));
+            return Ok(failure_after_dispatch(code, &message, &identity, false));
         }
     };
+    responded.store(true, Ordering::SeqCst);
 
     if !response.status().is_success() {
         let status = response.status();
@@ -1035,16 +1110,24 @@ pub(crate) async fn local_worker_chat_at(
             Err(e) => format!("(the error body could not be read: {e})"),
         };
         let bounded = text::truncate_ellipsis(&body_text, 500);
-        return Ok(failure(
+        return Ok(failure_after_dispatch(
             "local_http_error",
             &format!("llama-server returned HTTP {status}: {bounded}"),
             &identity,
+            true,
         ));
     }
 
     let body = match read_bounded_body(response).await {
         Ok(bytes) => bytes,
-        Err(e) => return Ok(failure("local_response_too_large", &e, &identity)),
+        Err(e) => {
+            return Ok(failure_after_dispatch(
+                "local_response_too_large",
+                &e,
+                &identity,
+                true,
+            ))
+        }
     };
     let data: Value = match serde_json::from_slice(&body) {
         Ok(value) => value,
@@ -1053,18 +1136,20 @@ pub(crate) async fn local_worker_chat_at(
             // and not a transport failure. Keeping the three distinct is what
             // lets the renderer retry the right thing (nothing) and report the
             // real cause.
-            return Ok(failure(
+            return Ok(failure_after_dispatch(
                 "local_malformed_response",
                 &format!("The local response body was not valid JSON: {e}"),
                 &identity,
+                true,
             ));
         }
     };
     if cancel.load(Ordering::SeqCst) {
-        return Ok(failure(
+        return Ok(failure_after_dispatch(
             "cancelled",
             "The local worker was cancelled before its response was used. Nothing from it was used.",
             &identity,
+            true,
         ));
     }
 
@@ -1085,7 +1170,7 @@ pub(crate) async fn local_worker_chat_at(
         && identity.build_verified == Some(true)
         && identity.response_model_verified;
     if !identity.response_model_verified {
-        return Ok(failure(
+        return Ok(failure_after_dispatch(
             "local_identity_mismatch",
             &format!(
                 "The chat response did not identify the verified model {}. It reported {:?}; the reply was refused.",
@@ -1097,6 +1182,7 @@ pub(crate) async fn local_worker_chat_at(
                 }
             ),
             &identity,
+            true,
         ));
     }
 
@@ -1132,6 +1218,7 @@ pub(crate) async fn local_worker_chat_at(
         "content": content,
         "model": reported_model,
         "finishReason": finish_reason,
+        "dispatchState": "response-received",
         "usage": {
             "promptTokens": prompt_tokens,
             "completionTokens": completion_tokens,
@@ -1456,6 +1543,7 @@ mod tests {
         .await;
         let result = chat(&server, None).await;
         assert_eq!(result["ok"], true);
+        assert_eq!(result["dispatchState"], "response-received");
         assert_eq!(result["identity"]["modelIdentityVerified"], true);
         assert_eq!(result["identity"]["buildVerified"], true);
         assert_eq!(result["identity"]["identityConsistent"], true);
@@ -1674,6 +1762,7 @@ mod tests {
         .unwrap();
         assert_eq!(result["ok"], false);
         assert_eq!(result["errorCode"], "local_unavailable");
+        assert_eq!(result["dispatchState"], "not-dispatched");
     }
 
     #[tokio::test]
@@ -1691,6 +1780,7 @@ mod tests {
         let result = chat(&server, None).await;
         assert_eq!(result["ok"], false);
         assert_eq!(result["errorCode"], "local_http_error");
+        assert_eq!(result["dispatchState"], "response-received");
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
@@ -1720,6 +1810,7 @@ mod tests {
         .unwrap();
         assert_eq!(result["ok"], false);
         assert_eq!(result["errorCode"], "local_timeout");
+        assert_eq!(result["dispatchState"], "dispatched");
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
@@ -1741,6 +1832,8 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(250)).await;
             let result = jarvis_local_worker_cancel(cancel_id).unwrap();
             assert_eq!(result["cancelled"], true);
+            assert_eq!(result["dispatched"], true);
+            assert_eq!(result["responded"], false);
         });
         let started = Instant::now();
         let result = local_worker_chat_at(
@@ -1757,7 +1850,16 @@ mod tests {
         .unwrap();
         assert_eq!(result["ok"], false);
         assert_eq!(result["errorCode"], "cancelled");
+        assert_eq!(result["dispatchState"], "dispatched");
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn cancellation_reports_an_unknown_request_as_not_dispatched() {
+        let result = jarvis_local_worker_cancel("never-registered-request".to_string()).unwrap();
+        assert_eq!(result["cancelled"], false);
+        assert_eq!(result["dispatched"], false);
+        assert_eq!(result["responded"], false);
     }
 
     #[tokio::test]

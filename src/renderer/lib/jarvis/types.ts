@@ -43,6 +43,86 @@ export type JarvisStepKind = 'analysis' | 'synthesis' | 'action';
 export type JarvisWorkerRuntime = 'cloud' | 'local';
 
 /**
+ * What the local transport can PROVE about one worker request.
+ *
+ *  - `not-dispatched`     — no HTTP request was sent (preflight, validation,
+ *                           cancellation before send, or a local budget refusal).
+ *  - `dispatched`         — the request was sent and the provider accepted it,
+ *                           but no usable response was received.
+ *  - `response-received`  — a provider response arrived (used or discarded).
+ *  - `unknown`            — a legacy/fake transport supplied no dispatch fact.
+ *                           Accounting treats `unknown` conservatively for a
+ *                           timeout or a local failure, never as a free attempt.
+ */
+export type JarvisDispatchState =
+  | 'not-dispatched'
+  | 'dispatched'
+  | 'response-received'
+  | 'unknown';
+
+/**
+ * Why one local attempt ended. These are FACTS, not a single success flag:
+ * an operator pause, a deadline, a provider failure and a validated completion
+ * have different accounting and different user-facing explanations.
+ */
+export type JarvisAttemptDisposition =
+  | 'pending'
+  | 'completed'
+  | 'no-findings'
+  | 'worker-failed'
+  | 'timeout'
+  | 'transport-failed'
+  | 'cancelled-before-dispatch'
+  | 'cancelled-after-dispatch'
+  | 'paused-before-dispatch'
+  | 'paused-after-dispatch'
+  | 'restart-after-dispatch'
+  | 'budget-refused';
+
+/**
+ * Which budget an actual provider request was charged to. A request that was
+ * never dispatched is charged to nothing; a dispatched request is NEVER hidden
+ * or refunded, even when its response is discarded.
+ */
+export type JarvisAttemptCharge =
+  | 'none'
+  | 'worker-budget'
+  | 'recovery-allowance'
+  | 'recovery-overflow';
+
+/**
+ * One durable local attempt record.
+ *
+ * The aggregate counters on `JarvisUsage` are the source of truth because the
+ * ledger is bounded for display. The record exists so a pause, timeout, restart
+ * or discarded late response can be attributed from the persisted run instead
+ * of inferred from a response count.
+ */
+export interface JarvisAttemptRecord {
+  id: string;
+  stepId: string;
+  /** 1-based invocation number for this step. Never decremented. */
+  stepAttempt: number;
+  startedAt: number;
+  finishedAt?: number;
+  /** True once the provider request was sent. Once true it never becomes false. */
+  dispatched: boolean;
+  disposition: JarvisAttemptDisposition;
+  charge: JarvisAttemptCharge;
+  /** True only when this attempt's validated findings were committed. */
+  committed: boolean;
+  /** True when the provider response supplied measured token usage. */
+  usageMeasured: boolean;
+  inputTokens?: number;
+  outputTokens?: number;
+  /** Pre-call estimates for a dispatched attempt whose exact usage is unknown. */
+  estimatedPromptTokens?: number;
+  estimatedCompletionTokens?: number;
+  /** Bounded, content-free explanation. */
+  reason?: string;
+}
+
+/**
  * The three independent success gates of a worker call. They are recorded
  * separately because a transport 200 is not a parsed reply, and a parsed reply
  * is not a verified finding.
@@ -55,6 +135,8 @@ export interface JarvisWorkerStages {
     error?: string;
     errorCode?: string;
     runtime: JarvisWorkerRuntime;
+    /** What the transport could prove about dispatch, not inferred later. */
+    dispatchState?: JarvisDispatchState;
     /**
      * Local only: the runtime identity the transport actually verified. It is
      * bounded here (not the raw model list) so a persisted run records WHAT was
@@ -84,7 +166,50 @@ export interface JarvisWorkerStages {
     rejectedReferences: number;
     rejectedCompletionClaims: number;
     error?: string;
+    /**
+     * WHICH outcome the deterministic validator reached. A zero finding count
+     * alone says nothing: an explicit empty reply is a valid no-findings result,
+     * while findings whose every reference was rejected is an evidence failure.
+     */
+    outcome?: JarvisEvidenceOutcome;
+    /** Bounded, content-free attribution for the references that were rejected. */
+    rejections?: JarvisEvidenceRejection[];
   };
+}
+
+/**
+ * The validator's outcome for ONE worker reply.
+ *
+ * `no_findings` is only ever set when the model returned a parseable reply with
+ * an EMPTY findings array. A worker that wrote findings and had every reference
+ * rejected is `evidence_rejected` — never a successful empty result.
+ */
+export type JarvisEvidenceOutcome =
+  | 'accepted'
+  | 'no_findings'
+  | 'evidence_rejected'
+  | 'parse_failed'
+  | 'transport_failed'
+  | 'cancelled';
+
+export type JarvisEvidenceRejectionReason =
+  | 'unknown-source'
+  | 'cross-project-source'
+  | 'missing-quote'
+  | 'quote-not-meaningful'
+  | 'quote-not-in-source';
+
+/**
+ * Why one reference was refused. The model's reference is kept (bounded) so a
+ * rejection count can be attributed without storing document content; the quote
+ * itself is never copied into the run record, only measured.
+ */
+export interface JarvisEvidenceRejection {
+  reference: string;
+  reason: JarvisEvidenceRejectionReason;
+  quotePresent: boolean | null;
+  quoteChars: number;
+  quoteWords: number;
 }
 
 /** The bounded local-run budget. Local inference is free but slow. */
@@ -136,11 +261,37 @@ export interface JarvisUsage {
   /** Provider responses that arrived. */
   requests: number;
   /**
-   * Requests ATTEMPTED, including failures, timeouts and cancellations. The
-   * local-call ceiling is enforced against this number, so a resume loop cannot
-   * bypass it by failing repeatedly. Absent on older stored runs.
+   * Worker invocations STARTED, including ones that were cancelled before a
+   * request was sent. This counter is monotonic and is never decremented; it is
+   * an audit count, NOT the provider-attempt ceiling. `providerAttempts` is the
+   * truthful number of requests that were actually dispatched.
    */
   attempts?: number;
+  /**
+   * Actual provider requests DISPATCHED. Monotonic, never refunded, and the
+   * authoritative count even when a response was discarded after a pause.
+   */
+  providerAttempts?: number;
+  /** Dispatched requests charged to the plan's three-worker budget. */
+  workerBudgetAttempts?: number;
+  /**
+   * Dispatched requests charged to the bounded operator-pause recovery
+   * allowance. They are real provider attempts, not refunds.
+   */
+  recoveryAttempts?: number;
+  /**
+   * A dispatched attempt that could not be charged to the recovery allowance
+   * because it was already exhausted. Recorded truthfully; the run fails rather
+   * than dispatching an unbounded retry.
+   */
+  recoveryOverflowAttempts?: number;
+  /** Invocations that provably never sent a provider request. */
+  preDispatchCancellations?: number;
+  /**
+   * Bounded attempt history. Aggregate counters above remain authoritative when
+   * old records are trimmed.
+   */
+  attemptLedger?: JarvisAttemptRecord[];
   inputTokens: number;
   outputTokens: number;
   estimatedCostUsd: number;
@@ -265,6 +416,14 @@ export interface JarvisPlanBudget {
    */
   maxLocalWorkerCalls?: number;
   maxLocalTotalTokens?: number;
+  /**
+   * A SEPARATE, bounded allowance for real provider requests whose response was
+   * discarded because the operator paused (or the application restarted) while
+   * they were in flight. It does not raise `maxLocalWorkerCalls`: the planned
+   * work still has three worker calls, and each interrupted attempt consumes
+   * one recovery slot only because the provider request really happened.
+   */
+  maxLocalRecoveryAttempts?: number;
 }
 
 export interface JarvisPlan {
@@ -284,10 +443,42 @@ export interface JarvisSynthesis {
   summary: string;
   answer: string;
   contradictions: string[];
+  /**
+   * Structured, source-grounded contradictions. Each entry names TWO different
+   * supplied sources and quotes BOTH statements verbatim from them, so the
+   * conflict can be shown with its evidence instead of asserted as prose.
+   *
+   * Optional: an older stored run has only `contradictions`.
+   */
+  contradictionEntries?: JarvisContradiction[];
   uncertainties: string[];
   verifiedEvidence: number;
   provider?: string;
   model?: string;
+}
+
+/**
+ * What established a contradiction. Today there is exactly one basis, and it is
+ * deliberately narrow: the two statements are the SAME proposition, from two
+ * different sources, one of which is negated. That is a direct logical
+ * disagreement, not a judgement about which source is better.
+ */
+export type JarvisContradictionBasis = 'negated-proposition';
+
+export interface JarvisContradictionStatement {
+  sourceId: string;
+  label: string;
+  /** The complete source sentence, verbatim. */
+  quote: string;
+}
+
+export interface JarvisContradiction {
+  id: string;
+  basis: JarvisContradictionBasis;
+  /** The shared proposition, for display. Never a model-generated summary. */
+  subject: string;
+  a: JarvisContradictionStatement;
+  b: JarvisContradictionStatement;
 }
 
 export interface JarvisActionRecord {
@@ -379,6 +570,12 @@ export interface JarvisStep {
   truncatedAttempts?: number;
   /** Provider requests beyond the first (bounded retries actually used). */
   retries?: number;
+  /**
+   * The deterministic outcome of this analysis step: what its reply contained and
+   * what evidence validation made of it. Recorded so a failed or empty step is
+   * attributable from the persisted run, not inferred from a finding count.
+   */
+  outcome?: JarvisEvidenceOutcome;
 }
 
 export interface JarvisRun {
@@ -542,6 +739,21 @@ export const JARVIS_LIMITS = {
    */
   localMaxWorkerCalls: 3,
   localMaxTotalTokens: 16_000,
+  /**
+   * Operator-pause recovery allowance, in ACTUAL provider requests.
+   *
+   * A pause during inference abandons a real request. That request must stay in
+   * the ledger, but it must not permanently consume the plan's three-worker
+   * budget. This allowance is separate from `localMaxWorkerCalls` (which is NOT
+   * raised) and is bounded, so repeated pauses end in a truthful failure rather
+   * than an unbounded retry loop. The hard provider-attempt ceiling is
+   * `localMaxWorkerCalls + localRecoveryAttempts = 6`.
+   *
+   * One pause per planned worker is recoverable; a fourth interruption cannot
+   * send another request without a new operator decision (not implemented as a
+   * silent extension in this build).
+   */
+  localRecoveryAttempts: 3,
   /** One document/source excerpt is clipped to this before it reaches the 4B. */
   localMaxSourceChars: 2000,
   /** Cloud workers share the same bounded source set. */
@@ -550,7 +762,20 @@ export const JARVIS_LIMITS = {
   localMaxSources: 5,
   /** The collector's own hard cap, reported in coverage. */
   maxCollectedSources: 40,
-  localWorkerTimeoutMs: 180_000,
+  /**
+   * One local worker's wall-clock ceiling.
+   *
+   * MEASURED, not chosen: the pinned Qwen3.5-4B on this machine answered the
+   * exact production risk-worker prompt in 187.0 s and 187.2 s (2,037 / 1,899
+   * tokens, build 10453), and the other register workers ran 100-200 s. The
+   * previous 180 s ceiling therefore sat BELOW the model's own measured latency:
+   * on the closeout acceptance two full runs lost exactly one worker at the cap
+   * ("local_timeout", 2 of 3 workers completed) and every run that stayed under
+   * it completed with 0 rejected references. 300 s leaves ~60% headroom above
+   * the measured worst case while the attempt cap (1 local attempt), the token
+   * ceiling and the run budgets are unchanged.
+   */
+  localWorkerTimeoutMs: 300_000,
   /** Pre-send request bound. The Rust transport enforces the same ceiling in bytes. */
   localMaxRequestChars: 200_000,
   /** Bounded model-authored structures. */

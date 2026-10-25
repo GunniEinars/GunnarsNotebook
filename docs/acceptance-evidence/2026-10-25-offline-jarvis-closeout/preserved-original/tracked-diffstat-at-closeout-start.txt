@@ -1,0 +1,24 @@
+﻿ AGENTS.md                                          |  54 +++++++
+ CLAUDE.md                                          |  54 +++++++
+ GEMINI.md                                          |  54 +++++++
+ POST_READY_BACKLOG.md                              |  31 ++++
+ README.md                                          |  31 ++++
+ docs/APP_STATUS.md                                 |  31 ++++
+ docs/ATLAS_JARVIS_PHASE_B.md                       |  31 ++++
+ ...TLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md |  31 ++++
+ docs/ATLAS_RUNTIME_CURRENT_STATE.md                |  31 ++++
+ docs/BUILD_STATUS.md                               |  31 ++++
+ src/renderer/components/ai/JarvisWorkflowPanel.tsx |  29 ++++
+ src/renderer/lib/agentController.ts                | 164 ++++++++++++++++-----
+ src/renderer/lib/atlasRuntime/turnPolicy.ts        |   7 +-
+ src/renderer/lib/jarvis/engine.ts                  |   5 +-
+ src/renderer/lib/jarvis/plan.ts                    |   6 +-
+ src/renderer/store/useJarvisStore.ts               |  10 ++
+ .../tests/jarvisFifthGateAuthority.test.ts         |   1 +
+ .../tests/jarvisFinalM1RestoreException.test.ts    |   1 +
+ .../tests/jarvisFourthGateRemediation.test.ts      |   4 +-
+ src/renderer/tests/jarvisPhaseB.test.ts            |  24 ++-
+ src/renderer/tests/jarvisSixthGateM1.test.ts       |   1 +
+ .../tests/jarvisThirdGateRemediation.test.ts       |   4 +-
+ src/renderer/tests/writeAuthority369.test.ts       |   2 +-
+ 23 files changed, 587 insertions(+), 50 deletions(-)

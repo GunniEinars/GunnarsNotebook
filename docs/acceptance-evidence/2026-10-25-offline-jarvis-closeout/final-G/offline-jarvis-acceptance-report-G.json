@@ -1,0 +1,92 @@
+{
+  "startedAt": "2026-10-25T08:59:23.921Z",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_11412_1792918763921",
+  "llamaBase": "http://127.0.0.1:8080",
+  "cases": {
+    "runtime-model-path": {
+      "ok": true,
+      "detail": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf"
+    },
+    "runtime-build": {
+      "ok": true,
+      "detail": "b10453-3cb7ffb1a"
+    },
+    "isolation-root": {
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_offline_jarvis_11412_1792918763921\"}"
+    },
+    "proactive-off": {
+      "ok": true,
+      "detail": "{\"aiProvider\":\"ollama\",\"aiTrustLevel\":\"supervised\",\"autonomousActionsPerDay\":50,\"autonomousActionsPerHour\":2,\"autonomousAgentEnabled\":false,\"autonomousAgentEngine\":\"local\",\"autonomousAutoResumeMinutes\":2,\"autonomousCloudUrgencyThreshold\":10,\"calendarWatchEnabled\":false,\"calendarWatchMinutes\":60,\"chatNumPredict\":2000,\"cloudProvider\":\"openrouter\",\"compressionThreshold\":8,\"customEndpointApiKey\":\"\",\"customEndpointModel\":\"gpt-4o\",\"customEndpointUrl\":\"\",\"deepNumPredict\":4000,\"foregroundModel\":\"qwen3.5:4b\",\"inboxWatchEnabled\":false,\"inboxWatchMinutes\":30,\"keepRecentMessages\":4,\"localContextChars\":25000,\"localThinking\":false,\"morningBriefAiSynthesis\":false,\"morningBriefEnabled\":true,\"numCtx\":16384,\"reasoningAutoCeiling\":null,\"reasoningManualEffort\":null,\"reasoningMode\":\"auto\",\"toolNumPredict\":350,\"userPresence\":\"atDesk\"}"
+    },
+    "G-run-created": {
+      "ok": true,
+      "detail": "jarvis_mvnljl7r_qdlk6w"
+    },
+    "G-restored": {
+      "ok": true,
+      "detail": "status=paused"
+    },
+    "G-resumed": {
+      "ok": true,
+      "detail": "status=failed"
+    },
+    "G-no-duplicate-work": {
+      "ok": true,
+      "detail": "before={\"a1\":{\"attempts\":1,\"completedAt\":1792919024661,\"findings\":4}} after={\"a1\":{\"attempts\":1,\"completedAt\":1792919024661,\"findings\":4},\"a2\":{\"attempts\":1,\"completedAt\":1792919194640,\"findings\":3}}"
+    },
+    "G-no-usage-reset": {
+      "ok": true,
+      "detail": "before={\"requests\":1,\"inputTokens\":996,\"outputTokens\":1161,\"estimatedCostUsd\":0,\"attempts\":2,\"estimatedPromptTokens\":2020,\"estimatedCompletionTokens\":4800} after={\"requests\":2,\"attempts\":3,\"inputTokens\":1991,\"outputTokens\":1938,\"estimatedCostUsd\":0,\"estimatedPromptTokens\":3024,\"estimatedCompletionTokens\":7200}"
+    }
+  },
+  "notes": [],
+  "llamaIdentity": {
+    "model_path": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+    "build_info": "b10453-3cb7ffb1a",
+    "models": [
+      "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf"
+    ]
+  },
+  "isolation": {
+    "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_11412_1792918763921",
+    "rootStatus": {
+      "isolated": true,
+      "label": "ISOLATED — GUNNARS_DATA_DIR",
+      "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_11412_1792918763921"
+    },
+    "settings": {
+      "aiProvider": "ollama",
+      "autonomousAgentEnabled": false,
+      "inboxWatchEnabled": false,
+      "calendarWatchEnabled": false
+    }
+  },
+  "projectId": "4d357f84-0971-428c-b92b-086557c2d55e",
+  "realRun": {
+    "id": "jarvis_mvnljl7r_qdlk6w",
+    "status": "failed",
+    "usage": {
+      "requests": 2,
+      "attempts": 3,
+      "inputTokens": 1991,
+      "outputTokens": 1938,
+      "estimatedCostUsd": 0,
+      "estimatedPromptTokens": 3024,
+      "estimatedCompletionTokens": 7200
+    },
+    "coverage": {
+      "potentiallyRelevant": 9,
+      "retrieved": 9,
+      "supplied": 9,
+      "omittedByCap": 0,
+      "collectorLimit": 40,
+      "perWorkerSourceLimit": 5,
+      "truncationChars": 2000,
+      "partial": true
+    }
+  },
+  "finishedAt": "2026-10-25T09:06:36.629Z",
+  "passed": 9,
+  "total": 9
+}

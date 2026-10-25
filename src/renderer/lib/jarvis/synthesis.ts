@@ -17,6 +17,7 @@ import {
   type JarvisSynthesis,
 } from './types';
 import { containsUnsupportedCompletionClaim, extractJsonObject } from './worker';
+import { describeContradiction, detectSourceContradictions } from './contradictions';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
 
 /**
@@ -438,6 +439,27 @@ export function composeLocalEvidenceSummary(input: {
   )
     .filter((value) => !containsUnsupportedCompletionClaim(value))
     .slice(0, JARVIS_LIMITS.maxListItems);
+  // CROSS-DOCUMENT CONTRADICTIONS belong to THIS stage. A worker only ever sees
+  // the sources it was given, so no worker can see two documents disagree; and
+  // offline synthesis has no second model call. The detector is deterministic
+  // and quote-grounded: same proposition, two different sources, one negated.
+  const contradictionEntries = detectSourceContradictions(input.sources);
+  const detectedLines = contradictionEntries.map(describeContradiction);
+  const documentSources = input.sources.filter(
+    (source) => source.kind === 'document' && source.unread !== true && String(source.text ?? '').trim()
+  );
+  const contradictionNote =
+    contradictionEntries.length > 0
+      ? []
+      : [
+          documentSources.length < 2
+            ? is
+              ? 'Aðeins ein heimild var greind, svo ekki er hægt að staðfesta mótsögn milli heimilda.'
+              : 'Only one source was analysed, so no contradiction between sources can be established.'
+            : is
+              ? 'Engin bein mótsögn var staðfest milli heimilda. Sjálfvirk flokkun greinir aðeins andhverfa fullyrðingu um sama efni í tveimur heimildum; aðrar ósamræmis bendingar eru ekki fullyrtar.'
+              : 'No direct contradiction was established between sources. Automatic classification recognises only the same proposition asserted and negated in two sources; other differences are not asserted as conflicts.',
+        ];
   const uncertainties = [
     is
       ? 'Niðurstaðan er unnin af staðbundnu módeli og hefur ekki verið yfirfarin af öðru módeli. Tilvísanir staðfesta að textinn sé til í heimildinni, ekki að hann feli í sér þá merkingu sem líkanið fullyrðir.'
@@ -445,6 +467,14 @@ export function composeLocalEvidenceSummary(input: {
     is
       ? 'Ekkert verkfæri, aðgerð eða skrif var keyrð í þessari keyrslu.'
       : 'No tool, action or write ran in this run.',
+    ...(findings.length === 0
+      ? [
+          is
+            ? 'Engin staðfest niðurstaða fékkst úr heimildunum sem voru lagðar fram. Þetta þýðir ekki að ekkert sé til í verkefninu — aðeins að þessar heimildir studdu enga fullyrðingu.'
+            : 'No validated finding was produced from the sources that were supplied. That does not mean nothing exists on the project — only that these sources did not support a claim.',
+        ]
+      : []),
+    ...contradictionNote,
     ...(input.uncertainties ?? [])
       .filter((value) => Boolean(value && value.trim()))
       .filter((value) => !containsUnsupportedCompletionClaim(value)),
@@ -453,7 +483,8 @@ export function composeLocalEvidenceSummary(input: {
   return {
     summary: answer.slice(0, 500),
     answer,
-    contradictions,
+    contradictions: [...detectedLines, ...contradictions].slice(0, JARVIS_LIMITS.maxListItems),
+    ...(contradictionEntries.length > 0 ? { contradictionEntries } : {}),
     uncertainties,
     verifiedEvidence: evidenceCount,
     provider: 'local',

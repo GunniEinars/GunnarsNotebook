@@ -148,9 +148,12 @@ export interface TurnMutationPolicy {
   /**
    * `review-turn`: the operator asked to review/analyse, not to change.
    * `untrusted-provenance`: the caller supplied only a concatenated prompt, so
-   * no operator message exists to authorise a change. Both fail closed.
+   * no operator message exists to authorise a change.
+   * `instruction-boundary`: the trusted message could not be reliably separated
+   * into an instruction and pasted content, so its own boundary refused writes.
+   * All three fail closed.
    */
-  reason?: 'review-turn' | 'untrusted-provenance';
+  reason?: 'review-turn' | 'untrusted-provenance' | 'instruction-boundary';
   /** One truthful sentence for the refusal, naming what to do instead. */
   detail?: string;
 }

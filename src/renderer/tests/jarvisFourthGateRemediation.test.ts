@@ -86,7 +86,9 @@ function cloudPlan(
       conversationId: 'fourth-gate',
       projectId,
       ...(options.surfaceArtifactId ? { surfaceArtifactId: options.surfaceArtifactId } : {}),
-      ...(options.writesAuthorized === false ? { writesAuthorized: false } : {}),
+      // The fixture models the engine's validated caller: it passes the decision
+      // explicitly. Omission inside this helper is not the production default.
+      writesAuthorized: options.writesAuthorized !== false,
     },
     intent: classifyTurn(goal),
     sources: options.sources ?? [SOURCE],

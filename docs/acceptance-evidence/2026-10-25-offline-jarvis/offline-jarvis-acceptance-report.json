@@ -1,0 +1,198 @@
+{
+  "startedAt": "2026-10-25T01:58:05.308Z",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_10596_1792893485308",
+  "llamaBase": "http://127.0.0.1:8080",
+  "cases": {
+    "runtime-model-path": {
+      "ok": true,
+      "detail": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf"
+    },
+    "runtime-build": {
+      "ok": true,
+      "detail": "b10453-3cb7ffb1a"
+    },
+    "isolation-root": {
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_offline_jarvis_10596_1792893485308\"}"
+    },
+    "proactive-off": {
+      "ok": true,
+      "detail": "{\"aiProvider\":\"ollama\",\"aiTrustLevel\":\"supervised\",\"autonomousActionsPerDay\":50,\"autonomousActionsPerHour\":2,\"autonomousAgentEnabled\":false,\"autonomousAgentEngine\":\"local\",\"autonomousAutoResumeMinutes\":2,\"autonomousCloudUrgencyThreshold\":10,\"calendarWatchEnabled\":false,\"calendarWatchMinutes\":60,\"chatNumPredict\":2000,\"cloudProvider\":\"openrouter\",\"compressionThreshold\":8,\"customEndpointApiKey\":\"\",\"customEndpointModel\":\"gpt-4o\",\"customEndpointUrl\":\"\",\"deepNumPredict\":4000,\"foregroundModel\":\"qwen3.5:4b\",\"inboxWatchEnabled\":false,\"inboxWatchMinutes\":30,\"keepRecentMessages\":4,\"localContextChars\":25000,\"localThinking\":false,\"morningBriefAiSynthesis\":false,\"morningBriefEnabled\":true,\"numCtx\":16384,\"reasoningAutoCeiling\":null,\"reasoningManualEffort\":null,\"reasoningMode\":\"auto\",\"toolNumPredict\":350,\"userPresence\":\"atDesk\"}"
+    },
+    "A-run-created": {
+      "ok": true,
+      "detail": "run jarvis_mvn6hr5v_kbghvz runtime=local"
+    },
+    "A-completed": {
+      "ok": false,
+      "detail": "status=failed"
+    },
+    "A-local-runtime": {
+      "ok": true,
+      "detail": "runtime=local"
+    },
+    "A-workers": {
+      "ok": true,
+      "detail": "analysis steps=3"
+    },
+    "A-findings": {
+      "ok": true,
+      "detail": "validated findings=6"
+    },
+    "A-synthesis": {
+      "ok": true,
+      "detail": "output=Staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · Qwen3.5-4B-Q4_K_M.gguf (án nettengingar). Engin aðgerð var f"
+    },
+    "A-evidence": {
+      "ok": true,
+      "detail": "findings with evidence=6"
+    },
+    "A-sequential": {
+      "ok": true,
+      "detail": "max concurrent requests=1 (mode=sequential)"
+    },
+    "A-limits": {
+      "ok": true,
+      "detail": "per-worker attempts/timeout/tokens=1/180000/2400,1/180000/2400,1/180000/2400"
+    },
+    "A-actions-zero": {
+      "ok": true,
+      "detail": "action steps=0"
+    },
+    "A-token-budget": {
+      "ok": true,
+      "detail": "usage={\"requests\":3,\"inputTokens\":2930,\"outputTokens\":2330,\"estimatedCostUsd\":0,\"attempts\":3,\"estimatedPromptTokens\":2971,\"estimatedCompletionTokens\":7200}"
+    },
+    "A-telemetry": {
+      "ok": false,
+      "detail": "panel=failed/75"
+    },
+    "A-telemetry-detail": {
+      "ok": true,
+      "detail": "{\"usage\":{\"requests\":3,\"inputTokens\":2930,\"outputTokens\":2330,\"estimatedCostUsd\":0,\"attempts\":3,\"estimatedPromptTokens\":2971,\"estimatedCompletionTokens\":7200},\"serverDelta\":null,\"promptTokens\":1790,\"predictedTokens\":2330,\"maxProcessing\":1,\"elapsedMs\":336235}"
+    },
+    "A-run": {
+      "ok": false,
+      "detail": {
+        "workerRuntime": "local",
+        "providers": [
+          "local"
+        ],
+        "models": [
+          "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+          "qwen3.5:4b",
+          "app-composed evidence summary"
+        ],
+        "identityModelPath": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+        "identityBuild": "b10453-3cb7ffb1a"
+      }
+    },
+    "I-run-created": {
+      "ok": true,
+      "detail": "jarvis_mvn6oywh_asjifj"
+    },
+    "I-zero-actions": {
+      "ok": true,
+      "detail": "action steps=0"
+    },
+    "I-zero-writes": {
+      "ok": true,
+      "detail": "tasks 3->3, artifacts 0->0"
+    },
+    "I-readonly-message": {
+      "ok": false,
+      "detail": "surface states the run is read-only"
+    },
+    "F-run-created": {
+      "ok": true,
+      "detail": "jarvis_mvn6y1vv_lf4a29"
+    },
+    "F-cancelled": {
+      "ok": true,
+      "detail": "status=cancelled"
+    },
+    "F-no-late-completion": {
+      "ok": true,
+      "detail": "status after 6s=cancelled"
+    },
+    "F-no-writes": {
+      "ok": true,
+      "detail": "tasks 3->3"
+    },
+    "D-run-created": {
+      "ok": true,
+      "detail": "jarvis_mvn6yawz_6oahmb"
+    },
+    "D-completed": {
+      "ok": true,
+      "detail": "status=completed"
+    },
+    "D-uncertainty": {
+      "ok": true,
+      "detail": "uncertainties=3; inventedAmount=false; answer=staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · qwen3.5-4b-q4_k_m.gguf (án nettengingar). engin aðgerð var framkvæmd og ekkert var skrifað.\n\numfang "
+    },
+    "D-detail": {
+      "ok": true,
+      "detail": "{\"selected\":[\"Heimild 1\"],\"uncertainties\":[\"None of the supplied sources contain any monetary values, cost estimates, or financial data.\",\"The sources do not state the total project cost or the cost of the concrete work specifically.\",\"There is no information regarding the price of materials, labor rates, or overhead costs.\"],\"answer\":\"staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · qwen3.5-4b-q4_k_m.gguf (án nettengingar). engin aðgerð var framkvæmd og ekkert var skrifað.\\n\\numfang heimilda: 5 af 10 hugsanlega viðeigandi færslum fóru til vinnslu; 5 féllu niður vegna þaka; texti var klipptur við 2000 stafi. greiningin er að hluta og nær ekki til allra færslna.\\n\\n\\nstaðfestar tilvísanir (líkan skrifaði textann): 3\\n\\n1. the work plan for the concrete pouring task is estimated at 40 days. — document: heimild 1 (\\\"vinnuáætlun 40 dagar.\\\"); task: steypa í grunn [todo] (\\\"vinnuáætlun er 40 dagar\\\")\\n2. the load testing task is scheduled to be completed by 15 november 2026. — task: burðarvirkisúttekt [blocked] (\\\"frestur er 15. nóvember 2026.\\\")\",\"status\":\"completed\"}"
+    },
+    "D-run": {
+      "ok": true,
+      "detail": "completed"
+    },
+    "harness": {
+      "ok": false,
+      "detail": "document selector not found: {\"buttons\":[\"At desk\",\"Actions\",\"Atlas\",\"Guide\",\"Create\",\"Work products\",\"Results\",\"Menningarhús — Offline JARVIS\",\"Hide Chat\",\"Project Library\",\"My Library\",\"Menningarhús — Offline JARVIS\",\"Sameiginlegar heimildir\\n1\\n3\",\"Heimild 3\\n82 B text\",\"Heimild 2\\n90 B text\",\"Heimild 1\\n89 B text\",\"SELECTED CONTEXT\\n1\",\"Clear\",\"Use Template\",\"Use Template\",\"Use Template\",\"Use Template\",\"Use Template\",\"Use Template\",\"Use Template\",\"Use Template\",\"Use Template\",\"Use Template\",\"Use Template\",\"Use Template\",\"Use Template\",\"Use Template\",\"Use Template\",\"Use Template\",\"Use Template\",\"1 doc\",\"Meeting Prep\",\"Reasoning\",\"Clear Chat\",\"Clear\"],\"error\":\"no selector button\"}"
+    },
+    "E-fail-closed": {
+      "ok": true,
+      "detail": "no run was created"
+    },
+    "E-named-cause": {
+      "ok": false,
+      "detail": "surface= "
+    },
+    "E-no-cloud-fallback": {
+      "ok": true,
+      "detail": "cloud request rows=0"
+    },
+    "E-detail": {
+      "ok": true,
+      "detail": "{\"created\":false,\"status\":null,\"surface\":\" \"}"
+    },
+    "production-untouched": {
+      "ok": true,
+      "detail": "data true, profile true"
+    }
+  },
+  "notes": [
+    {
+      "at": "2026-10-25T02:03:46.886Z",
+      "text": "A run usage={\"requests\":3,\"inputTokens\":2930,\"outputTokens\":2330,\"estimatedCostUsd\":0,\"attempts\":3,\"estimatedPromptTokens\":2971,\"estimatedCompletionTokens\":7200}; llama metric deltas prompt=1790 predicted=2330"
+    }
+  ],
+  "llamaIdentity": {
+    "model_path": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+    "build_info": "b10453-3cb7ffb1a",
+    "models": [
+      "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf"
+    ]
+  },
+  "isolation": {
+    "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_10596_1792893485308",
+    "rootStatus": {
+      "isolated": true,
+      "label": "ISOLATED — GUNNARS_DATA_DIR",
+      "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_10596_1792893485308"
+    },
+    "settings": {
+      "aiProvider": "ollama",
+      "autonomousAgentEnabled": false,
+      "inboxWatchEnabled": false,
+      "calendarWatchEnabled": false
+    }
+  },
+  "projectId": "c208c403-371a-45c6-a55f-34e41c787c2f",
+  "finishedAt": "2026-10-25T02:12:46.154Z",
+  "passed": 27,
+  "total": 32
+}

@@ -289,3 +289,34 @@ Remaining / explicitly deferred:
 - Record: [`docs/ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md`](docs/ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md).
   Native, live-provider and installer acceptance are **NOT RUN**; installed
   production remains v3.79.36.
+---
+
+## Shared write-authority boundary for ordinary Atlas chat (development tree, 2026-10-25)
+
+**Installed production remains v3.79.36. Not installed, launched, native-accepted,
+live-provider accepted or pushed. No independent PASS is claimed.**
+
+The last reachable HIGH from the `96aeb152` verification is fixed: ordinary Atlas chat could
+authorize and execute a write while `instructionBoundary.writesAllowed === false`. Only the JARVIS
+path had consumed that refusal; the chat controller re-derived grants, the write envelope, the turn
+policy, direct CRUD, confirmations, autopilot and document grants from the same text.
+
+`atlasRuntime/instructionWriteGate.ts` is now the ONE carrier of the boundary's decision,
+computed once per turn and applied to every ordinary-chat mutation path (including the legacy
+`processRequest` and `deriveTurnWriteAuthority`, which re-runs the boundary itself). A denied
+turn produces zero grants, `writeEnvelope.noWrite = true`, project writes denied, no direct CRUD,
+no confirmation, no autopilot mutation, no document grant and no JARVIS action plan. Legitimate
+direct writes, Notebook Extract Tasks, read-only JARVIS analysis, explicit JARVIS writes at the
+instruction lead, summarisation and the existing bound approval path are unchanged.
+
+`buildJarvisPlan` now requires `writesAuthorized === true` (omission is not consent), and
+`JarvisWorkflowPanel` states truthfully when saved workflow history could not be verified, without
+a false completed status, raw error text or an "undone" implication.
+
+The textual boundary is a **deterministic heuristic, not proof of operator intent**; its refusal is
+now binding downstream.
+
+Evidence: [`docs/ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md`](docs/ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md).
+Gates: tsc 0; full renderer 7,524 passed / 22 skipped / 0 failed (437 files passed, 15 skipped);
+Rust 571 passed / 0 failed / 10 ignored; ESLint 0 errors; `lint:ps1` 19 clean. Native WebView2 and
+live-provider acceptance **NOT RUN**.

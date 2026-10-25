@@ -105,7 +105,9 @@ Properties enforced in Rust, not in the renderer:
 - **No lifecycle side effects.** The command never starts, stops, replaces or
   kills the production server. It uses the existing configured endpoint only.
 - **Bounded request.** Completion tokens are clamped to 1–4,096; wall clock is
-  clamped to 1–180 s. The server itself is not reconfigured.
+  clamped to 1–300 s (raised from 180 s after the native closeout measured the
+  verified production model answering the risk worker in 187 s). The server
+  itself is not reconfigured.
 
 ### Why not reuse `ai_text_chat_blocking`
 
@@ -152,7 +154,7 @@ The global AI Settings and the default routing are unchanged. There is no
 | Attempts per worker | **1** (a slow CPU prefill is not repeated with the same request) |
 | Worker calls per run | `JARVIS_LIMITS.localMaxWorkerCalls` = **3**, persisted in the plan |
 | Total tokens per run | `JARVIS_LIMITS.localMaxTotalTokens` = **16,000**, checked before each prefill against persisted usage |
-| Per-request timeout | step timeout, default **180 s**, clamped in Rust to 1–180 s |
+| Per-request timeout | step timeout, default **300 s**, clamped in Rust to 1–300 s (measured: risk worker 187 s) |
 | Source count | `localMaxSources` = **5** |
 | Source excerpt | `localMaxSourceChars` = **2,000** per source |
 | Concurrency | **sequential**; the production llama.cpp server has one slot |

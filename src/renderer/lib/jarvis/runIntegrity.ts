@@ -21,6 +21,8 @@ import {
   verifyAnswerReferences,
 } from './synthesis';
 import { containsUnsupportedCompletionClaim, validateWorkerFindings, type WorkerReply } from './worker';
+import { detectSourceContradictions } from './contradictions';
+import { ensureAttemptAccounting, reconcileAttemptCounters } from './attemptLedger';
 import {
   JARVIS_LIMITS,
   type JarvisFinding,
@@ -174,12 +176,19 @@ export function reconcilePlanAndSteps(
     if (plannedStep.kind === 'action') {
       const planArgs = plannedStep.actionArgs ?? {};
       const runArgs = step.actionArgs ?? {};
+      const contentKeys = new Set(allowedActionContentKeys(plannedStep));
       for (const [key, value] of Object.entries(planArgs)) {
+        // A CONTENT key belongs to the model: the plan seeds a placeholder and
+        // the synthesis writes the real title/description/blocks. Treating that
+        // refinement as tampering made every legitimately completed JARVIS write
+        // fail its integrity check on the next restart ("action argument title
+        // was altered") even with its durable attestation intact. App-settled
+        // keys (project, target) still have to match exactly.
+        if (contentKeys.has(key)) continue;
         if (stable(runArgs[key]) !== stable(value)) {
           issues.push(`step ${id} action argument "${key}" was altered`);
         }
       }
-      const contentKeys = new Set(allowedActionContentKeys(plannedStep));
       for (const key of Object.keys(runArgs)) {
         if (!(key in planArgs) && !contentKeys.has(key)) {
           issues.push(`step ${id} carries an action argument "${key}" the plan did not authorise`);
@@ -241,13 +250,19 @@ function revalidateEvidence(run: JarvisRun): { issues: string[] } {
 
   for (const step of Object.values(run.steps)) {
     if (!step.findings || step.findings.length === 0) {
-      if (step.kind === 'analysis' && step.status === 'completed') {
+      // A COMPLETED worker that explicitly returned an empty findings array is a
+      // valid no-findings result, not missing evidence. A completed step with no
+      // recorded outcome predates that distinction and stays an integrity issue.
+      const validNoFindings =
+        step.kind === 'analysis' && step.status === 'completed' && step.outcome === 'no_findings';
+      if (step.kind === 'analysis' && step.status === 'completed' && !validNoFindings) {
         issues.push(`step ${step.id} is marked completed but carries no revalidatable finding`);
       }
       step.findings = [];
       if (step.stages) {
         step.stages.evidence.acceptedFindings = 0;
-        step.stages.evidence.ok = false;
+        step.stages.evidence.ok = validNoFindings;
+        if (validNoFindings) step.stages.evidence.outcome = 'no_findings';
       }
       continue;
     }
@@ -448,6 +463,12 @@ function recomputeUsage(run: JarvisRun): string[] {
   if (sumReasoning > 0 || (run.usage.reasoningTokens ?? 0) > 0) {
     run.usage.reasoningTokens = Math.max(0, run.usage.reasoningTokens ?? 0, sumReasoning);
   }
+  // Local attempt accounting is monotonic. The ledger is evidence; a stored
+  // total that is lower can never refund a real provider request.
+  if (run.workerRuntime === 'local') {
+    ensureAttemptAccounting(run);
+    reconcileAttemptCounters(run);
+  }
   // Estimated prompt/completion values are pre-call estimates, not measured
   // usage. They are never re-added here (which is what inflated on each load);
   // malformed values are clamped so they cannot go negative.
@@ -498,9 +519,34 @@ function recomposeLocalSynthesis(run: JarvisRun): void {
     synthesisStep.output = run.synthesis.answer;
     synthesisStep.provider = 'local';
     synthesisStep.model = 'app-composed evidence summary';
-    synthesisStep.status = run.findings.length > 0 ? 'completed' : 'failed';
-    if (run.findings.length === 0) {
-      synthesisStep.error = 'No validated local finding survived revalidation. Nothing is presented as verified.';
+    // A run whose workers all COMPLETED with a valid no-findings result has an
+    // honest summary too. Only a run with no completed analysis, or with
+    // findings that failed revalidation, is left without a synthesis.
+    const analysisSteps = Object.values(run.steps).filter((step) => step.kind === 'analysis');
+    const allAnalysisCompleted =
+      analysisSteps.length > 0 && analysisSteps.every((step) => step.status === 'completed');
+    const synthesizable = run.findings.length > 0 || allAnalysisCompleted;
+    if (synthesizable) {
+      synthesisStep.status = 'completed';
+      delete synthesisStep.error;
+    } else {
+      // A PAUSED local run has not finished its workers yet. Marking synthesis
+      // failed here made a resumed run permanently failed before it could
+      // synthesize the findings it was about to produce. Keep it pending while
+      // the run is non-terminal; only a terminal run with no completed analysis
+      // is truthfully left without a synthesis.
+      const terminal = ['completed', 'failed', 'cancelled'].includes(run.status);
+      const outstanding = analysisSteps.some(
+        (step) => step.status === 'pending' || step.status === 'running'
+      );
+      if (!terminal && outstanding) {
+        synthesisStep.status = 'pending';
+        delete synthesisStep.error;
+      } else {
+        synthesisStep.status = 'failed';
+        synthesisStep.error =
+          'No completed analysis and no validated local finding remained. Nothing is presented as verified.';
+      }
     }
   }
 }
@@ -542,6 +588,11 @@ function revalidateCloudSynthesis(run: JarvisRun): string[] {
   run.synthesis.answer = verified.answer;
   run.synthesis.summary = verified.answer.slice(0, 500);
   run.synthesis.contradictions = safeList(run.synthesis.contradictions);
+  // The structured entries are app-generated, but a restored record is editable
+  // input: recompute them from the stored sources rather than trusting the JSON.
+  const detected = detectSourceContradictions(run.sources);
+  if (detected.length > 0) run.synthesis.contradictionEntries = detected;
+  else delete run.synthesis.contradictionEntries;
   run.synthesis.uncertainties = safeList([
     ...(run.synthesis.uncertainties ?? []),
     ...(verified.removed.length > 0
@@ -649,6 +700,7 @@ export function withholdStoredSynthesis(run: JarvisRun): void {
     uncertainties: [],
     verifiedEvidence: 0,
   };
+  delete run.synthesis.contradictionEntries;
 }
 
 /** M4 / fifth gate — run, validated plan and source scope must agree before content leaves. */

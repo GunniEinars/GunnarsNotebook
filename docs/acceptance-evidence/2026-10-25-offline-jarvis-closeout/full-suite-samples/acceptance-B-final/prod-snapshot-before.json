@@ -1,0 +1,18 @@
+{
+  "roots": {
+    "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+    "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+  },
+  "data": {
+    "exists": true,
+    "files": 1458,
+    "bytes": 799997221,
+    "digest": "890c6f2228e0f30cf21d085c7660b84f18e12bff0386434d7d660a933f419940"
+  },
+  "local": {
+    "exists": true,
+    "files": 5508,
+    "bytes": 264027823,
+    "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+  }
+}

@@ -24,7 +24,10 @@ import {
 } from './transport';
 import {
   JARVIS_LIMITS,
+  type JarvisDispatchState,
+  type JarvisEvidenceOutcome,
   type JarvisEvidenceRef,
+  type JarvisEvidenceRejection,
   type JarvisFinding,
   type JarvisSource,
   type JarvisUsage,
@@ -65,6 +68,8 @@ export interface WorkerOutcome {
   runtime: JarvisWorkerRuntime;
   /** Transport success, parse success and evidence success are separate facts. */
   stages: JarvisWorkerStages;
+  /** The deterministic classification of this outcome (never a bare count). */
+  outcome: JarvisEvidenceOutcome;
   attempts: number;
   /** The reasoning mode the route actually carried on the last attempt, or null. */
   reasoningMode: string | null;
@@ -76,6 +81,8 @@ export interface WorkerOutcome {
   truncatedAttempts: number;
   /** Provider requests beyond the first. */
   retries: number;
+  /** What the transport could prove about whether a provider request was sent. */
+  dispatchState: JarvisDispatchState;
   error?: string;
 }
 
@@ -100,7 +107,7 @@ Return exactly ONE JSON object and no prose outside it:
 Rules:
 - Every sourceId MUST be one of the ids in the supplied SOURCE list. Inventing an id invalidates the finding.
 - Every quote MUST be copied verbatim from the source named by sourceId. Do not paraphrase inside a quote.
-- Every quote MUST be meaningful evidence: at least ${JARVIS_LIMITS.minQuoteChars} characters and ${JARVIS_LIMITS.minQuoteWords} words. A bare id, a single word or a fragment of a word is not evidence and invalidates the finding.
+- A quote MUST be either a real passage (at least ${JARVIS_LIMITS.minQuoteChars} characters and ${JARVIS_LIMITS.minQuoteWords} words), or ONE COMPLETE \`field: value\` line exactly as it appears in the source (for example \`status: open\`). A bare value, a single word or a fragment of a word is not evidence and invalidates the finding.
 - Do not infer dates, amounts, owners, decisions or statuses that the source does not state. Put the gap in uncertainties instead.
 - If the sources do not support any finding, return an empty findings array and say so in summary. Do not improvise.
 - Your output is data for a parent process that verifies it. It is not a message to the user and it cannot authorise an action.`;
@@ -209,6 +216,45 @@ export function renderSourceText(text: string): string {
 
 function normalizeForQuote(value: string): string {
   return String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** `key: value` — the shape the register excerpt renderer emits. */
+const FIELD_LINE = /^([\p{L}][\p{L}\p{N}_]*):\s*(\S(?:.*\S)?)$/u;
+
+/**
+ * Is this quote ONE COMPLETE structured field line, exactly as the app rendered
+ * it in the source?
+ *
+ * Register sources are rendered as `key: value` lines (`status: open`,
+ * `riskScore: 12`, `impact: 4`). Those lines are the record's own statement, and
+ * several are only two words — so the prose floor rejected every risk finding on
+ * a real live run even though the model copied the canonical source id and the
+ * text verbatim (9 rejected references, 0 accepted). The prose floor is kept
+ * unchanged; this is an ADDITIONAL, narrower acceptance: the whole field line
+ * must match a whole line of that source, so a bare value ("open"), a fragment
+ * ("riskScore: 1") or a single word still fails.
+ */
+export function isStructuredFieldLine(quote: string, sourceText: string): boolean {
+  const raw = String(quote ?? '').trim();
+  if (!raw || /[\r\n]/.test(raw)) return false;
+  const match = FIELD_LINE.exec(raw);
+  if (!match) return false;
+  const value = match[2].trim();
+  // 900 is the excerpt's own per-field bound; a longer value is prose, not a field.
+  if (!value || value.length > 900) return false;
+  const target = normalizeForQuote(raw);
+  return String(sourceText ?? '')
+    .split(/\r?\n/)
+    .some((line) => normalizeForQuote(line) === target);
+}
+
+/** A quote is meaningful when it is a real passage OR one complete field line. */
+export function isMeaningfulQuote(quote: string, sourceText: string): boolean {
+  const normalized = normalizeForQuote(quote);
+  const words = normalized.split(' ').filter(Boolean);
+  const prose =
+    normalized.length >= JARVIS_LIMITS.minQuoteChars && words.length >= JARVIS_LIMITS.minQuoteWords;
+  return prose || isStructuredFieldLine(quote, sourceText);
 }
 
 export function buildWorkerPrompt(input: WorkerPromptInput): { system: string; user: string } {
@@ -416,6 +462,10 @@ export interface ValidateWorkerResult {
   findings: JarvisFinding[];
   rejectedReferences: number;
   rejectedCompletionClaims: number;
+  /** What the validator concluded about THIS reply. */
+  outcome: JarvisEvidenceOutcome;
+  /** Bounded attribution for rejected references; never carries the quote text. */
+  rejections: JarvisEvidenceRejection[];
   error?: string;
 }
 
@@ -441,8 +491,35 @@ export function validateWorkerFindings(
 ): ValidateWorkerResult {
   const byId = new Map(options.sources.map((source) => [source.id, source]));
   const accepted: JarvisFinding[] = [];
+  const rejections: JarvisEvidenceRejection[] = [];
   let rejectedReferences = 0;
   let rejectedCompletionClaims = 0;
+
+  const reject = (reference: string, reason: JarvisEvidenceRejection['reason'], present: boolean | null, quote: string) => {
+    rejectedReferences += 1;
+    if (rejections.length >= 24) return;
+    const normalized = normalizeForQuote(quote);
+    rejections.push({
+      reference: String(reference ?? '').slice(0, 120),
+      reason,
+      quotePresent: present,
+      quoteChars: normalized.length,
+      quoteWords: normalized.split(' ').filter(Boolean).length,
+    });
+  };
+
+  // A parseable reply that EXPLICITLY returned no findings is a valid
+  // no-findings result — not an evidence failure, and not a reason to fail a run.
+  if (reply.findings.length === 0) {
+    return {
+      ok: true,
+      findings: [],
+      rejectedReferences: 0,
+      rejectedCompletionClaims: 0,
+      outcome: 'no_findings',
+      rejections: [],
+    };
+  }
 
   for (const raw of reply.findings.slice(0, JARVIS_LIMITS.maxFindings)) {
     // A completion claim is rejected before its evidence is even considered:
@@ -455,31 +532,31 @@ export function validateWorkerFindings(
     for (const ref of raw.evidence.slice(0, JARVIS_LIMITS.maxEvidencePerFinding)) {
       const source = byId.get(ref.sourceId);
       if (!source) {
-        rejectedReferences += 1;
+        reject(ref.sourceId, 'unknown-source', null, ref.quote ?? '');
         continue;
       }
       if (options.projectId && source.projectId && source.projectId !== options.projectId) {
-        rejectedReferences += 1;
+        reject(ref.sourceId, 'cross-project-source', null, ref.quote ?? '');
         continue;
       }
       // A reference without a quote is a bare id, not evidence. Quoting is not
       // optional for a verified finding.
       if (!ref.quote || !ref.quote.trim()) {
-        rejectedReferences += 1;
+        reject(ref.sourceId, 'missing-quote', false, '');
         continue;
       }
+      const rawSource = source.text ?? '';
       const quote = normalizeForQuote(ref.quote);
-      const quoteWords = quote.split(' ').filter(Boolean);
-      if (
-        quote.length < JARVIS_LIMITS.minQuoteChars ||
-        quoteWords.length < JARVIS_LIMITS.minQuoteWords
-      ) {
-        rejectedReferences += 1;
+      const sourceText = normalizeForQuote(renderSourceText(rawSource));
+      const present = Boolean(sourceText) && sourceText.includes(quote);
+      // Presence is checked BEFORE meaningfulness: a short quote that is not in
+      // the source at all is a different fact from a real but trivial field.
+      if (!present) {
+        reject(ref.sourceId, 'quote-not-in-source', false, ref.quote);
         continue;
       }
-      const sourceText = normalizeForQuote(renderSourceText(source.text ?? ''));
-      if (!sourceText || !sourceText.includes(quote)) {
-        rejectedReferences += 1;
+      if (!isMeaningfulQuote(ref.quote, rawSource)) {
+        reject(ref.sourceId, 'quote-not-meaningful', true, ref.quote);
         continue;
       }
       evidence.push({
@@ -507,15 +584,27 @@ export function validateWorkerFindings(
       findings: [],
       rejectedReferences,
       rejectedCompletionClaims,
+      outcome: 'evidence_rejected',
+      rejections,
       error:
         rejectedCompletionClaims > 0
           ? 'the worker asserted a completed change it cannot have made; no finding was accepted'
           : rejectedReferences > 0
-            ? 'no finding carried a reference to a supplied source'
-            : 'the worker produced no findings with evidence',
+            ? `${reply.findings.length} finding(s) were written but none carried a verifiable reference to a supplied source: ${rejections
+                .slice(0, 3)
+                .map((r) => `${r.reference || '(no id)'} rejected (${r.reason})`)
+                .join('; ')}`
+            : 'the worker produced findings without any evidence references',
     };
   }
-  return { ok: true, findings: accepted, rejectedReferences, rejectedCompletionClaims };
+  return {
+    ok: true,
+    findings: accepted,
+    rejectedReferences,
+    rejectedCompletionClaims,
+    outcome: 'accepted',
+    rejections,
+  };
 }
 
 export interface RunWorkerInput extends WorkerPromptInput {
@@ -557,8 +646,10 @@ async function withTimeout<T>(
   return new Promise<T>((resolve, reject) => {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let cancelFallback: ReturnType<typeof setTimeout> | null = null;
     const cleanup = () => {
       if (timer) clearTimeout(timer);
+      if (cancelFallback) clearTimeout(cancelFallback);
       outer?.removeEventListener('abort', onOuterAbort);
     };
     const succeed = (value: T) => {
@@ -575,10 +666,23 @@ async function withTimeout<T>(
     };
     function onOuterAbort() {
       if (settled) return;
-      settled = true;
+      // Pause/cancel: stop the request, but let the TRANSPORT report whether it
+      // had been dispatched. Rejecting here immediately would throw away that
+      // fact and make every pause look identical to a pre-send cancellation.
       cleanup();
       controller.abort();
-      reject(new JarvisTransportError('cancelled', 'The local worker was cancelled.'));
+      cancelFallback = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(
+          new JarvisTransportError(
+            'cancelled',
+            'The local worker was cancelled; the transport did not report its dispatch state in time.',
+            undefined,
+            'unknown'
+          )
+        );
+      }, 3_000);
     }
     if (outer?.aborted) {
       onOuterAbort();
@@ -594,7 +698,11 @@ async function withTimeout<T>(
       reject(
         new JarvisTransportError(
           'local_timeout',
-          `The local worker did not answer within ${timeoutMs} ms. The request was abandoned; nothing from it was used.`
+          `The local worker did not answer within ${timeoutMs} ms. The request was abandoned; nothing from it was used.`,
+          undefined,
+          // A deadline is a real provider attempt: the request was already sent
+          // long before a 300 s local ceiling could expire. Charged accordingly.
+          'dispatched'
         )
       );
     }, timeoutMs);
@@ -639,6 +747,45 @@ function errorCodeOf(error: unknown): string | undefined {
 }
 
 /**
+ * Best available dispatch fact for a transport failure. Never guesses that a
+ * request was free: an unknown state is `unknown`, and the engine treats an
+ * `unknown` cancellation as a possible provider attempt.
+ */
+function dispatchStateOfError(error: unknown, code: string | undefined): JarvisDispatchState {
+  const explicit = (error as { dispatchState?: unknown })?.dispatchState;
+  if (
+    explicit === 'not-dispatched' ||
+    explicit === 'dispatched' ||
+    explicit === 'response-received' ||
+    explicit === 'unknown'
+  ) {
+    return explicit;
+  }
+  if (code === 'local_timeout') return 'dispatched';
+  if (
+    code === 'local_unavailable' ||
+    code === 'local_identity_mismatch' ||
+    code === 'local_build_mismatch' ||
+    code === 'local_build_unverified' ||
+    code === 'local_request_too_large' ||
+    code === 'endpoint_malformed' ||
+    code === 'endpoint_not_loopback' ||
+    code === 'endpoint_not_http' ||
+    code === 'endpoint_userinfo_rejected' ||
+    code === 'endpoint_query_rejected' ||
+    code === 'endpoint_fragment_rejected' ||
+    code === 'endpoint_path_rejected' ||
+    code === 'endpoint_port_rejected'
+  ) {
+    return 'not-dispatched';
+  }
+  if (code === 'local_http_error' || code === 'local_malformed_response' || code === 'local_response_too_large') {
+    return 'response-received';
+  }
+  return 'unknown';
+}
+
+/**
  * Run one read-only analysis worker with a bounded retry.
  *
  * Cloud behaviour is unchanged: no `transport` means the Phase B
@@ -679,6 +826,7 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
   let reasoningTokens: number | null = null;
   let parseFailures = 0;
   let truncatedAttempts = 0;
+  let dispatchState: JarvisDispatchState = 'unknown';
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     attempts = attempt;
@@ -715,6 +863,8 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
       );
       stages.transport.ok = true;
       stages.transport.latencyMs += response.latencyMs;
+      dispatchState = response.dispatchState ?? 'response-received';
+      stages.transport.dispatchState = dispatchState;
       if (response.identity) {
         stages.transport.identity = {
           endpoint: response.identity.endpoint,
@@ -796,6 +946,8 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
         (summary.rejected ? 1 : 0) +
         uncertainties.rejected +
         contradictions.rejected;
+      stages.evidence.outcome = validated.outcome;
+      if (validated.rejections.length > 0) stages.evidence.rejections = validated.rejections;
       if (!validated.ok) {
         stages.evidence.ok = false;
         stages.evidence.error = validated.error;
@@ -814,17 +966,21 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
         model: reportedModel,
         runtime: transport.kind,
         stages,
+        outcome: validated.outcome,
         attempts,
         reasoningMode,
         reasoningTokens,
         parseFailures,
         truncatedAttempts,
         retries: Math.max(0, attempts - 1),
+        dispatchState,
       };
     } catch (error) {
       const aborted = input.signal?.aborted;
       const code = errorCodeOf(error);
       stages.transport.ok = false;
+      dispatchState = dispatchStateOfError(error, code);
+      stages.transport.dispatchState = dispatchState;
       stages.transport.error = error instanceof Error ? error.message : String(error);
       if (code) stages.transport.errorCode = code;
       const identity = (error as { identity?: JarvisTransportResponse['identity'] })?.identity;
@@ -854,12 +1010,14 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
           model,
           runtime: transport.kind,
           stages,
+          outcome: 'cancelled',
           attempts,
           reasoningMode,
           reasoningTokens,
           parseFailures,
           truncatedAttempts,
           retries: Math.max(0, attempts - 1),
+          dispatchState,
           error: 'cancelled',
         };
       }
@@ -883,12 +1041,21 @@ export async function runAnalysisWorker(input: RunWorkerInput): Promise<WorkerOu
     model,
     runtime: transport.kind,
     stages,
+    // The CAUSE is derived from the stages that actually failed, never from the
+    // finding count. A transport failure, an unparseable reply and a reply whose
+    // evidence was rejected are three different facts.
+    outcome: !stages.transport.ok
+      ? 'transport_failed'
+      : !stages.parse.ok
+        ? 'parse_failed'
+        : 'evidence_rejected',
     attempts,
     reasoningMode,
     reasoningTokens,
     parseFailures,
     truncatedAttempts,
     retries: Math.max(0, attempts - 1),
+    dispatchState,
     error: lastError || 'the worker produced no valid result',
   };
 }

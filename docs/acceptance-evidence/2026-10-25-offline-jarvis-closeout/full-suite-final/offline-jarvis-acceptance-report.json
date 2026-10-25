@@ -1,0 +1,308 @@
+{
+  "startedAt": "2026-10-25T09:30:27.911Z",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_37492_1792920627911",
+  "llamaBase": "http://127.0.0.1:8080",
+  "cases": {
+    "runtime-model-path": {
+      "ok": true,
+      "detail": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf"
+    },
+    "runtime-build": {
+      "ok": true,
+      "detail": "b10453-3cb7ffb1a"
+    },
+    "isolation-root": {
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_offline_jarvis_37492_1792920627911\"}"
+    },
+    "proactive-off": {
+      "ok": true,
+      "detail": "{\"aiProvider\":\"ollama\",\"aiTrustLevel\":\"supervised\",\"autonomousActionsPerDay\":50,\"autonomousActionsPerHour\":2,\"autonomousAgentEnabled\":false,\"autonomousAgentEngine\":\"local\",\"autonomousAutoResumeMinutes\":2,\"autonomousCloudUrgencyThreshold\":10,\"calendarWatchEnabled\":false,\"calendarWatchMinutes\":60,\"chatNumPredict\":2000,\"cloudProvider\":\"openrouter\",\"compressionThreshold\":8,\"customEndpointApiKey\":\"\",\"customEndpointModel\":\"gpt-4o\",\"customEndpointUrl\":\"\",\"deepNumPredict\":4000,\"foregroundModel\":\"qwen3.5:4b\",\"inboxWatchEnabled\":false,\"inboxWatchMinutes\":30,\"keepRecentMessages\":4,\"localContextChars\":25000,\"localThinking\":false,\"morningBriefAiSynthesis\":false,\"morningBriefEnabled\":true,\"numCtx\":16384,\"reasoningAutoCeiling\":null,\"reasoningManualEffort\":null,\"reasoningMode\":\"auto\",\"toolNumPredict\":350,\"userPresence\":\"atDesk\"}"
+    },
+    "A-run-created": {
+      "ok": true,
+      "detail": "run jarvis_mvnmnjog_bbeqaq runtime=local"
+    },
+    "A-completed": {
+      "ok": true,
+      "detail": "status=completed"
+    },
+    "A-local-runtime": {
+      "ok": true,
+      "detail": "runtime=local"
+    },
+    "A-workers": {
+      "ok": true,
+      "detail": "analysis steps=3"
+    },
+    "A-findings": {
+      "ok": true,
+      "detail": "validated findings=9"
+    },
+    "A-synthesis": {
+      "ok": true,
+      "detail": "output=Staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · Qwen3.5-4B-Q4_K_M.gguf (án nettengingar). Engin aðgerð var f"
+    },
+    "A-evidence": {
+      "ok": true,
+      "detail": "findings with evidence=9"
+    },
+    "A-sequential": {
+      "ok": true,
+      "detail": "max concurrent requests=1 (mode=sequential)"
+    },
+    "A-limits": {
+      "ok": true,
+      "detail": "per-worker attempts/timeout/tokens=1/300000/2400,1/300000/2400,1/300000/2400"
+    },
+    "A-actions-zero": {
+      "ok": true,
+      "detail": "action steps=0"
+    },
+    "A-token-budget": {
+      "ok": true,
+      "detail": "usage={\"requests\":3,\"inputTokens\":2992,\"outputTokens\":2239,\"estimatedCostUsd\":0,\"attempts\":3,\"estimatedPromptTokens\":3073,\"estimatedCompletionTokens\":7200}"
+    },
+    "A-telemetry": {
+      "ok": true,
+      "detail": "panel=completed/100"
+    },
+    "A-outcomes-recorded": {
+      "ok": true,
+      "detail": "outcomes=task:accepted,rfi:accepted,risk:accepted"
+    },
+    "A-risk-worker-grounded": {
+      "ok": true,
+      "detail": "risk=completed/accepted findings=3 rejected=0"
+    },
+    "A-evidence-rejections-zero": {
+      "ok": true,
+      "detail": "rejected refs per step=0,0,0"
+    },
+    "A-telemetry-detail": {
+      "ok": true,
+      "detail": "{\"usage\":{\"requests\":3,\"inputTokens\":2992,\"outputTokens\":2239,\"estimatedCostUsd\":0,\"attempts\":3,\"estimatedPromptTokens\":3073,\"estimatedCompletionTokens\":7200},\"serverDelta\":null,\"promptTokens\":1774,\"predictedTokens\":2239,\"maxProcessing\":1,\"elapsedMs\":534981}"
+    },
+    "A-run": {
+      "ok": true,
+      "detail": {
+        "workerRuntime": "local",
+        "providers": [
+          "local"
+        ],
+        "models": [
+          "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+          "app-composed evidence summary"
+        ],
+        "identityModelPath": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+        "identityBuild": "b10453-3cb7ffb1a"
+      }
+    },
+    "I-run-created": {
+      "ok": true,
+      "detail": "jarvis_mvnmz1aa_bwh0sf"
+    },
+    "I-zero-actions": {
+      "ok": true,
+      "detail": "action steps=0"
+    },
+    "I-zero-writes": {
+      "ok": true,
+      "detail": "tasks 3->3, artifacts 0->0"
+    },
+    "I-readonly-message": {
+      "ok": true,
+      "detail": "surface states the run is read-only"
+    },
+    "F-run-created": {
+      "ok": true,
+      "detail": "jarvis_mvnnb7jg_h3l7mg"
+    },
+    "F-cancelled": {
+      "ok": true,
+      "detail": "status=cancelled"
+    },
+    "F-no-late-completion": {
+      "ok": true,
+      "detail": "status after 6s=cancelled"
+    },
+    "F-no-writes": {
+      "ok": true,
+      "detail": "tasks 3->3"
+    },
+    "D-run-created": {
+      "ok": true,
+      "detail": "jarvis_mvnnbgth_vmhtwy"
+    },
+    "D-completed": {
+      "ok": true,
+      "detail": "status=completed"
+    },
+    "D-uncertainty": {
+      "ok": true,
+      "detail": "uncertainties=3; inventedAmount=false; answer=staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · qwen3.5-4b-q4_k_m.gguf (án nettengingar). engin aðgerð var framkvæmd og ekkert var skrifað.\n\numfang "
+    },
+    "D-detail": {
+      "ok": true,
+      "detail": "{\"selected\":[\"Heimild 1\"],\"uncertainties\":[\"The sources do not state the estimated total cost of the project.\",\"The sources do not mention any costs related to the project.\",\"The sources do not mention any costs excluding networking.\"],\"answer\":\"staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · qwen3.5-4b-q4_k_m.gguf (án nettengingar). engin aðgerð var framkvæmd og ekkert var skrifað.\\n\\numfang heimilda: 5 af 10 hugsanlega viðeigandi færslum fóru til vinnslu; 5 féllu niður vegna þaka; texti var klipptur við 2000 stafi. greiningin er að hluta og nær ekki til allra færslna.\\n\\n\\nstaðfestar tilvísanir (líkan skrifaði textann): 0\\n\\n(engin staðfest niðurstaða)\",\"status\":\"completed\"}"
+    },
+    "D-run": {
+      "ok": true,
+      "detail": "completed"
+    },
+    "B-run-created": {
+      "ok": true,
+      "detail": "run jarvis_mvnncjzp_lgiskw"
+    },
+    "B-completed": {
+      "ok": true,
+      "detail": "status=completed"
+    },
+    "B-three-sources": {
+      "ok": true,
+      "detail": "document sources=3"
+    },
+    "B-three-workers": {
+      "ok": true,
+      "detail": "analysis steps=3"
+    },
+    "B-findings": {
+      "ok": true,
+      "detail": "findings=6"
+    },
+    "B-evidence-quotes": {
+      "ok": true,
+      "detail": "evidence refs=6 allQuotesPresent=true"
+    },
+    "B-synthesis": {
+      "ok": true,
+      "detail": "output=Staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · Qwen3.5-4B-Q4_K_M.gguf (án nettengingar). Engin aðgerð var framkvæmd og ekkert var skrifað.\n\nUmfang "
+    },
+    "B-conflict-or-uncertainty": {
+      "ok": true,
+      "detail": "contradictions=4; output=Staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · Qwen3.5-4B-Q4_K_M.gguf (án nettengingar). Engin aðgerð var framkvæmd og ekkert var skrifað.\n\nUmfang "
+    },
+    "B-structured-contradiction": {
+      "ok": true,
+      "detail": "entries=1 verified=true pairs=04ca0bdb-8b85-4770-a997-8900e76c1ff0↔6c0a514e-9b4a-4a30-bf8f-cd4bb884ad28"
+    },
+    "B-both-conflicting-docs-supplied": {
+      "ok": true,
+      "detail": "supplied doc ids=04ca0bdb-8b85-4770-a997-8900e76c1ff0,6c0a514e-9b4a-4a30-bf8f-cd4bb884ad28,65b8633b-f358-4283-a62b-d1e621782c02"
+    },
+    "B-contradiction-ui": {
+      "ok": true,
+      "detail": "contradiction nodes=1"
+    },
+    "B-contradiction-ui-evidence": {
+      "ok": true,
+      "detail": "ui=Subject: burðarveggur lyftugryfju þarf viðbótarstyrkingu steypu 12 nóvember 2026\nDocument: Heimild 1: “Burðarveggur við lyftugryfju þarf viðbótarstyrkingu fyrir steypu 12. nóvember 2026.”\nDocument: Heimild 2: “Burðarveggur við lyftugryfju þ"
+    },
+    "B-local": {
+      "ok": true,
+      "detail": "runtime=local"
+    },
+    "B-detail": {
+      "ok": true,
+      "detail": "{\"selected\":[\"Heimild 1\",\"Heimild 2\",\"Heimild 3\"],\"usage\":{\"requests\":3,\"inputTokens\":3811,\"outputTokens\":1263,\"estimatedCostUsd\":0,\"attempts\":3,\"estimatedPromptTokens\":3641,\"estimatedCompletionTokens\":7200},\"sources\":[{\"id\":\"04ca0bdb-8b85-4770-a997-8900e76c1ff0\",\"kind\":\"document\",\"label\":\"Document: Heimild 1\",\"chars\":108},{\"id\":\"6c0a514e-9b4a-4a30-bf8f-cd4bb884ad28\",\"kind\":\"document\",\"label\":\"Document: Heimild 2\",\"chars\":120},{\"id\":\"65b8633b-f358-4283-a62b-d1e621782c02\",\"kind\":\"document\",\"label\":\"Document: Heimild 3\",\"chars\":93},{\"id\":\"2bbc0eb4-deca-4dc3-9669-823973c74213\",\"kind\":\"task\",\"label\":\"Task: Steypa í grunn [todo]\",\"chars\":244},{\"id\":\"f678a009-caa4-49ee-8da8-dc1ae25d820e\",\"kind\":\"task\",\"label\":\"Task: Burðarvirkisúttekt [blocked]\",\"chars\":251},{\"id\":\"3eba8773-455c-4ac2-af75-97468e16ae98\",\"kind\":\"task\",\"label\":\"Task: Loka útboði [in-progress]\",\"chars\":220},{\"id\":\"c4b78607-b5ef-46ef-bb5d-08006881a408\",\"kind\":\"rfi\",\"label\":\"RFI RFI-006: Frestur á svörum [submitted]\",\"chars\":180},{\"id\":\"0bbe9fe0-b433-4651-a246-63a401883c56\",\"kind\":\"rfi\",\"label\":\"RFI RFI-005: Vantar svör um brunahólfun [submitted]\",\"chars\":216},{\"id\":\"02113b91-0fef-4daf-a4d5-4fffc185c959\",\"kind\":\"rfi\",\"label\":\"RFI RFI-004: Stangast á um styrkingu burðarveggjar [submitted]\",\"chars\":240},{\"id\":\"15b6426e-d503-4862-bcba-f6e4dbce81e9\",\"kind\":\"risk\",\"label\":\"Risk: Óvissa um brunahólfun [open]\",\"chars\":225},{\"id\":\"3a91d6f7-ef47-4f38-9e40-a93702ec1a58\",\"kind\":\"risk\",\"label\":\"Risk: Kostnaðaraukning vegna jarðvinnu [open]\",\"chars\":258},{\"id\":\"2d034d82-7b7c-48cb-862e-604937a73366\",\"kind\":\"risk\",\"label\":\"Risk: Seinkun á steypu [open]\",\"chars\":257}],\"contradictions\":[\"Document: Heimild 3 states the contractor submitted and had approved the safety plan on November 3, 2026, whereas Task: Steypa í grunn explicitly states the contractor has not yet submitted the safety plan.\",\"Document: Heimild 3 states the contractor submitted and had approved the safety plan on November 3, 2026, whereas Task: Steypa í grunn explicitly states the contractor has not yet submitted the safety plan.\",\"“Burðarveggur við lyftugryfju þarf viðbótarstyrkingu fyrir steypu 12. nóvember 2026.” (Document: Heimild 1) conflicts with “Burðarveggur við lyftugryfju þarf ekki viðbótarstyrkingu fyrir steypu 12. nóvember 2026.” (Document: Heimild 2): the same statement is asserted and negated.\",\"Document: Heimild 3 states the contractor submitted and had approved the safety plan on November 3, 2026, whereas Task: Steypa í grunn explicitly states the contractor has not yet submitted the safety plan.\"],\"evidence\":[{\"sourceId\":\"04ca0bdb-8b85-4770-a997-8900e76c1ff0\",\"quote\":\"Burðarveggur við lyftugryfju þarf viðbótarstyrkingu fyrir steypu 12. nóvember 2026.\"},{\"sourceId\":\"04ca0bdb-8b85-4770-a997-8900e76c1ff0\",\"quote\":\"Steypa skal vera C30/37.\"},{\"sourceId\":\"c4b78607-b5ef-46ef-bb5d-08006881a408\",\"quote\":\"Svar við RFI-004 hefur verið í bið í 12 daga og tefur steypu. Hvenær má vænta svars?\"},{\"sourceId\":\"6c0a514e-9b4a-4a30-bf8f-cd4bb884ad28\",\"quote\":\"Burðarveggur við lyftugryfju þarf ekki viðbótarstyrkingu fyrir steypu 12. nóvember 2026.\"},{\"sourceId\":\"65b8633b-f358-4283-a62b-d1e621782c02\",\"quote\":\"Fundargerð 3. nóvember 2026: Verktaki skilaði öryggisáætlun og framkvæmdaáætlun var samþykkt.\"},{\"sourceId\":\"2bbc0eb4-deca-4dc3-9669-823973c74213\",\"quote\":\"description: Steypa skal C30/37 í grunninn. Vinnuáætlun er 40 dagar og verktaki hefur ekki skilað öryggisáætlun. Lykiláhætta er seinkun vegna veðurs.\"}],\"synthesis\":\"Staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · Qwen3.5-4B-Q4_K_M.gguf (án nettengingar). Engin aðgerð var framkvæmd og ekkert var skrifað.\\n\\nUmfang heimilda: 7 af 12 hugsanlega viðeigandi færslum fóru til vinnslu; 5 féllu niður vegna þaka; texti var klipptur við 2000 stafi. Greiningin er að HLUTA og nær ekki til allra færslna.\\n\\n\\nStaðfestar tilvísanir (líkan skrifaði textann): 6\\n\\n1. The load-bearing wall at the lift shaft requires additional reinforcement for concrete on November 12, 2026. — Document: Heimild 1 (\\\"Burðarveggur við lyftugryfju þarf viðbótarstyrkingu fyrir steypu 12. nóvember 2026.\\\")\\n2. The concrete specification required is C30/37. — Document: Heimild 1 (\\\"Steypa skal vera C30/37.\\\")\\n3. An RFI (RFI-006) has been submitted regarding a delay in the concrete pour response. — RFI RFI-006: Frestur á svörum [submitted] (\\\"Svar við RFI-004 hefur verið í bið í 12 daga og tefur steypu. Hvenær má vænta svars?\\\")\\n4. The load-bearing wall at the lift shaft does not require additional reinforcement for concrete. — Document: Heimild 2 (\\\"Burðarveggur við lyftugryfju þarf ekki viðbótarstyrkingu fyrir steypu 12. nóvember 2026.\\\")\\n5. The contractor submitted a safety plan and ex\",\"tokens\":{\"prompt\":2593,\"predicted\":1263}}"
+    },
+    "G-run-created": {
+      "ok": true,
+      "detail": "jarvis_mvnniir1_fcp65w"
+    },
+    "G-restored": {
+      "ok": true,
+      "detail": "status=paused"
+    },
+    "G-resumed": {
+      "ok": true,
+      "detail": "status=failed"
+    },
+    "G-no-duplicate-work": {
+      "ok": true,
+      "detail": "before={\"a1\":{\"attempts\":1,\"completedAt\":1792922257217,\"findings\":5}} after={\"a1\":{\"attempts\":1,\"completedAt\":1792922257217,\"findings\":5},\"a2\":{\"attempts\":1,\"completedAt\":1792922416037,\"findings\":3}}"
+    },
+    "G-no-usage-reset": {
+      "ok": true,
+      "detail": "before={\"requests\":1,\"inputTokens\":987,\"outputTokens\":1099,\"estimatedCostUsd\":0,\"attempts\":2,\"estimatedPromptTokens\":2020,\"estimatedCompletionTokens\":4800} after={\"requests\":2,\"attempts\":3,\"inputTokens\":1980,\"outputTokens\":1907,\"estimatedCostUsd\":0,\"estimatedPromptTokens\":3024,\"estimatedCompletionTokens\":7200}"
+    },
+    "E-fail-closed": {
+      "ok": true,
+      "detail": "no run was created"
+    },
+    "E-named-cause": {
+      "ok": true,
+      "detail": "surface=  I could not start the workflow: The configured local llama.cpp runtime did not answer on the application's inference endpoint. It was not started or replaced by this request. Configure or start it through the application, then retry. A verified production model and build are required. Nothing was "
+    },
+    "E-no-cloud-fallback": {
+      "ok": true,
+      "detail": "cloud request rows=0"
+    },
+    "E-chat-cause-visible": {
+      "ok": true,
+      "detail": "chat=I could not start the workflow: The configured local llama.cpp runtime did not answer on the application's inference endpoint. It was not started or replaced by this request. Configure or start it through the application, then retry. A verified production model and build are required. Nothing was se"
+    },
+    "E-detail": {
+      "ok": true,
+      "detail": "{\"created\":false,\"status\":null,\"chatText\":\"I could not start the workflow: The configured local llama.cpp runtime did not answer on the application's inference endpoint. It was not started or replaced by this request. Configure or start it through the application, then retry. A verified production model and build are required. Nothing was sent to any cloud provider and no workflow was started.\",\"surface\":\"  I could not start the workflow: The configured local llama.cpp runtime did not answer on the application's inference endpoint. It was not started or replaced by this request. Configure or start it through the application, then retry. A verified production model and build are required. Nothing was sent to any cloud provider and no workflow was started. ISOLATED INSTANCE — TEST DATA\\nISOLATED — GUNNARS_DATA_DIR\\nAt desk\\nActions\\nClose Atlas\\nGUNNAR\\nBack to Projects\\nSupervised\\nEdit\\nStatus Update\\nHand-Over\\nLifecycle\\nDelete\\nDead Endpoint Project\\n📋 General\\nActive\\nCreated: 25.10.2026\\n1\\nTotal Tasks\\n0\\nIn Progress\\n0\\nCompleted\\n0\\nNotes\\nRisk Assessment\\nGenerate\\nBrief\\nTasks (1)\\nGantt\\nRFI\\nTransmittals\\nPhotos\\nFolder\\nTime\\nNotes (0)\\nEvents (0)\\nKnowledge (0)\\nFinance\\nDeliverables\\nMeetings\\nHand-Over\\nCosts\\nChang\"}"
+    },
+    "production-untouched": {
+      "ok": true,
+      "detail": "data true, profile true"
+    }
+  },
+  "notes": [
+    {
+      "at": "2026-10-25T09:39:30.394Z",
+      "text": "A run usage={\"requests\":3,\"inputTokens\":2992,\"outputTokens\":2239,\"estimatedCostUsd\":0,\"attempts\":3,\"estimatedPromptTokens\":3073,\"estimatedCompletionTokens\":7200}; llama metric deltas prompt=1774 predicted=2239"
+    }
+  ],
+  "llamaIdentity": {
+    "model_path": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+    "build_info": "b10453-3cb7ffb1a",
+    "models": [
+      "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf"
+    ]
+  },
+  "isolation": {
+    "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_37492_1792920627911",
+    "rootStatus": {
+      "isolated": true,
+      "label": "ISOLATED — GUNNARS_DATA_DIR",
+      "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_37492_1792920627911"
+    },
+    "settings": {
+      "aiProvider": "ollama",
+      "autonomousAgentEnabled": false,
+      "inboxWatchEnabled": false,
+      "calendarWatchEnabled": false
+    }
+  },
+  "projectId": "e0f73c05-9f63-4779-ba2f-a883bdceb2b0",
+  "realRun": {
+    "id": "jarvis_mvnncjzp_lgiskw",
+    "status": "completed",
+    "usage": {
+      "requests": 3,
+      "inputTokens": 3811,
+      "outputTokens": 1263,
+      "estimatedCostUsd": 0,
+      "attempts": 3,
+      "estimatedPromptTokens": 3641,
+      "estimatedCompletionTokens": 7200
+    },
+    "coverage": {
+      "potentiallyRelevant": 12,
+      "retrieved": 12,
+      "supplied": 7,
+      "omittedByCap": 5,
+      "collectorLimit": 40,
+      "perWorkerSourceLimit": 5,
+      "truncationChars": 2000,
+      "partial": true
+    }
+  },
+  "finishedAt": "2026-10-25T10:00:35.004Z",
+  "passed": 53,
+  "total": 53
+}

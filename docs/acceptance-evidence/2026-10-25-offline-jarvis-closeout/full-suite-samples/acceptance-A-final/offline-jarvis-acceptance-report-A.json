@@ -1,0 +1,133 @@
+{
+  "startedAt": "2026-10-25T07:50:20.091Z",
+  "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_17836_1792914620091",
+  "llamaBase": "http://127.0.0.1:8080",
+  "cases": {
+    "runtime-model-path": {
+      "ok": true,
+      "detail": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf"
+    },
+    "runtime-build": {
+      "ok": true,
+      "detail": "b10453-3cb7ffb1a"
+    },
+    "isolation-root": {
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_offline_jarvis_17836_1792914620091\"}"
+    },
+    "proactive-off": {
+      "ok": true,
+      "detail": "{\"aiProvider\":\"ollama\",\"aiTrustLevel\":\"supervised\",\"autonomousActionsPerDay\":50,\"autonomousActionsPerHour\":2,\"autonomousAgentEnabled\":false,\"autonomousAgentEngine\":\"local\",\"autonomousAutoResumeMinutes\":2,\"autonomousCloudUrgencyThreshold\":10,\"calendarWatchEnabled\":false,\"calendarWatchMinutes\":60,\"chatNumPredict\":2000,\"cloudProvider\":\"openrouter\",\"compressionThreshold\":8,\"customEndpointApiKey\":\"\",\"customEndpointModel\":\"gpt-4o\",\"customEndpointUrl\":\"\",\"deepNumPredict\":4000,\"foregroundModel\":\"qwen3.5:4b\",\"inboxWatchEnabled\":false,\"inboxWatchMinutes\":30,\"keepRecentMessages\":4,\"localContextChars\":25000,\"localThinking\":false,\"morningBriefAiSynthesis\":false,\"morningBriefEnabled\":true,\"numCtx\":16384,\"reasoningAutoCeiling\":null,\"reasoningManualEffort\":null,\"reasoningMode\":\"auto\",\"toolNumPredict\":350,\"userPresence\":\"atDesk\"}"
+    },
+    "A-run-created": {
+      "ok": true,
+      "detail": "run jarvis_mvnj2rxz_e658wb runtime=local"
+    },
+    "A-completed": {
+      "ok": true,
+      "detail": "status=completed"
+    },
+    "A-local-runtime": {
+      "ok": true,
+      "detail": "runtime=local"
+    },
+    "A-workers": {
+      "ok": true,
+      "detail": "analysis steps=3"
+    },
+    "A-findings": {
+      "ok": true,
+      "detail": "validated findings=9"
+    },
+    "A-synthesis": {
+      "ok": true,
+      "detail": "output=Staðbundin greining á qwen3.5:4b · build b10453-3cb7ffb1a · Qwen3.5-4B-Q4_K_M.gguf (án nettengingar). Engin aðgerð var f"
+    },
+    "A-evidence": {
+      "ok": true,
+      "detail": "findings with evidence=9"
+    },
+    "A-sequential": {
+      "ok": true,
+      "detail": "max concurrent requests=1 (mode=sequential)"
+    },
+    "A-limits": {
+      "ok": true,
+      "detail": "per-worker attempts/timeout/tokens=1/180000/2400,1/180000/2400,1/180000/2400"
+    },
+    "A-actions-zero": {
+      "ok": true,
+      "detail": "action steps=0"
+    },
+    "A-token-budget": {
+      "ok": true,
+      "detail": "usage={\"requests\":3,\"inputTokens\":2998,\"outputTokens\":2057,\"estimatedCostUsd\":0,\"attempts\":3,\"estimatedPromptTokens\":3073,\"estimatedCompletionTokens\":7200}"
+    },
+    "A-telemetry": {
+      "ok": true,
+      "detail": "panel=completed/100"
+    },
+    "A-outcomes-recorded": {
+      "ok": true,
+      "detail": "outcomes=task:accepted,rfi:accepted,risk:accepted"
+    },
+    "A-risk-worker-grounded": {
+      "ok": true,
+      "detail": "risk=completed/accepted findings=3 rejected=0"
+    },
+    "A-evidence-rejections-zero": {
+      "ok": true,
+      "detail": "rejected refs per step=0,0,0"
+    },
+    "A-telemetry-detail": {
+      "ok": true,
+      "detail": "{\"usage\":{\"requests\":3,\"inputTokens\":2998,\"outputTokens\":2057,\"estimatedCostUsd\":0,\"attempts\":3,\"estimatedPromptTokens\":3073,\"estimatedCompletionTokens\":7200},\"serverDelta\":null,\"promptTokens\":1780,\"predictedTokens\":2057,\"maxProcessing\":1,\"elapsedMs\":390048}"
+    },
+    "A-run": {
+      "ok": true,
+      "detail": {
+        "workerRuntime": "local",
+        "providers": [
+          "local"
+        ],
+        "models": [
+          "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+          "app-composed evidence summary"
+        ],
+        "identityModelPath": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+        "identityBuild": "b10453-3cb7ffb1a"
+      }
+    }
+  },
+  "notes": [
+    {
+      "at": "2026-10-25T07:56:57.293Z",
+      "text": "A run usage={\"requests\":3,\"inputTokens\":2998,\"outputTokens\":2057,\"estimatedCostUsd\":0,\"attempts\":3,\"estimatedPromptTokens\":3073,\"estimatedCompletionTokens\":7200}; llama metric deltas prompt=1780 predicted=2057"
+    }
+  ],
+  "llamaIdentity": {
+    "model_path": "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf",
+    "build_info": "b10453-3cb7ffb1a",
+    "models": [
+      "C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf"
+    ]
+  },
+  "isolation": {
+    "dataRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_17836_1792914620091",
+    "rootStatus": {
+      "isolated": true,
+      "label": "ISOLATED — GUNNARS_DATA_DIR",
+      "root": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_offline_jarvis_17836_1792914620091"
+    },
+    "settings": {
+      "aiProvider": "ollama",
+      "autonomousAgentEnabled": false,
+      "inboxWatchEnabled": false,
+      "calendarWatchEnabled": false
+    }
+  },
+  "projectId": "f42b9bad-4fe9-4d16-af7b-7f159751e907",
+  "finishedAt": "2026-10-25T07:56:58.335Z",
+  "passed": 19,
+  "total": 19
+}

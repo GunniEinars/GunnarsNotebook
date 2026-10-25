@@ -1,0 +1,61 @@
+﻿ M AGENTS.md
+ M CLAUDE.md
+ M GEMINI.md
+ M POST_READY_BACKLOG.md
+ M README.md
+ M docs/APP_STATUS.md
+ M docs/ATLAS_JARVIS_PHASE_B.md
+ M docs/ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md
+ M docs/ATLAS_RUNTIME_CURRENT_STATE.md
+ M docs/BUILD_STATUS.md
+ M src/renderer/components/ai/JarvisWorkflowPanel.tsx
+ M src/renderer/lib/agentController.ts
+ M src/renderer/lib/atlasRuntime/turnPolicy.ts
+ M src/renderer/lib/jarvis/engine.ts
+ M src/renderer/lib/jarvis/plan.ts
+ M src/renderer/store/useJarvisStore.ts
+ M src/renderer/tests/jarvisFifthGateAuthority.test.ts
+ M src/renderer/tests/jarvisFinalM1RestoreException.test.ts
+ M src/renderer/tests/jarvisFourthGateRemediation.test.ts
+ M src/renderer/tests/jarvisPhaseB.test.ts
+ M src/renderer/tests/jarvisSixthGateM1.test.ts
+ M src/renderer/tests/jarvisThirdGateRemediation.test.ts
+ M src/renderer/tests/writeAuthority369.test.ts
+?? .e2e-tauri/atlas-jarvis-benchmark-report.json
+?? .e2e-tauri/atlas-jarvis-costs.mjs
+?? .e2e-tauri/atlas-offline-jarvis-acceptance.mjs
+?? .e2e-tauri/atlas-offline-jarvis-authority.mjs
+?? .e2e-tauri/claude-haiku-5.5-high-hybrid-exploratory-v8.json
+?? .e2e-tauri/claude-haiku-5.5-high-preflight-v8.json
+?? .e2e-tauri/claude-haiku-5.5-hybrid-exploratory-v8.json
+?? .e2e-tauri/claude-haiku-5.5-preflight-v8.json
+?? .e2e-tauri/deepseek-configured-live-report-37928.json
+?? .e2e-tauri/deepseek-configured-records.json
+?? .e2e-tauri/deepseek-direct-live-report.json
+?? .e2e-tauri/deepseek-narrow-live-report.json
+?? .e2e-tauri/deepseek-narrow-live.mjs
+?? .e2e-tauri/gemini-3.1-flash-lite-hybrid-exploratory-v8.json
+?? .e2e-tauri/glm-5.3-flash-preflight-v8.json
+?? .e2e-tauri/mimo-v2.6-flash-preflight-v8.json
+?? .e2e-tauri/qwen3.5-flash-preflight-v8.json
+?? docs/ATLAS_OFFLINE_JARVIS_NATIVE_SYNTHETIC_ACCEPTANCE.md
+?? docs/ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md
+?? docs/acceptance-evidence/
+?? release-archive/rollback-v3.79.27-before-v3.79.28-20261021-124012/
+?? release-archive/rollback-v3.79.28-before-v3.79.30-20261021-234302/
+?? release-archive/rollback-v3.79.30-before-v3.79.31-20261022-044911/
+?? release-archive/rollback-v3.79.31-before-v3.79.32-20261022-110916/
+?? release-archive/rollback-v3.79.32-before-v3.79.33-20261022-135848/
+?? release-archive/rollback-v3.79.33-before-v3.79.34-20261022-212626/
+?? release-archive/rollback-v3.79.34-before-v3.79.35-20261023-101240/
+?? release-archive/rollback-v3.79.35-before-v3.79.36-20261023-224450/
+?? release-archive/v3.79.27/
+?? release-archive/v3.79.30/
+?? release-archive/v3.79.31/
+?? release-archive/v3.79.32/
+?? release-archive/v3.79.33-preflight-failed-20261022/
+?? src/renderer/lib/atlasRuntime/instructionWriteGate.ts
+?? src/renderer/tests/jarvisPlanAuthorizationFailClosed.test.ts
+?? src/renderer/tests/jarvisRestoreErrorPanel.test.tsx
+?? src/renderer/tests/jarvisRestoreVisibility.test.ts
+?? src/renderer/tests/sharedWriteAuthorityBoundary.test.ts

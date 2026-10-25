@@ -1,0 +1,1145 @@
+﻿diff --git a/AGENTS.md b/AGENTS.md
+index f86cdff..b1e77ee 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -5717,3 +5717,57 @@ Gates for this sixth-gate pass: `npx tsc --noEmit` 0 errors; renderer unit suite
+ - **M1 follow-up.** An unexpected exception during restoration clears and withholds every unverified restored run, records `getRestoreError()`, publishes an empty settled snapshot and never retries a historical write.
+ 
+ Gates: tsc 0; renderer unit suite **7,497 passed / 22 skipped / 0 failed** (433 files passed, 15 skipped); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0 errors on changed files; focused H2 46/46, H1 3/3, M1 1/1, existing JARVIS gate suites 97/97, Phase B/offline/autonomy/Playbook batch 208/208. Native WebView2 and live-provider acceptance are **NOT RUN**.
++---
++
++## Shared write-authority boundary for ordinary Atlas chat (development working tree, 2026-10-25)
++
++**Installed production remains v3.79.36. This work is not installed, launched, native-accepted,
++live-provider accepted or pushed. No independent PASS is claimed.**
++
++The independent verification of `96aeb152` confirmed the five original H2 JARVIS injection
++bypasses, H1 and M1 fixed, and ONE reachable HIGH remained: ordinary Atlas chat could authorize and
++execute a write even though `instructionBoundary.writesAllowed === false`.
++
++- **Root cause.** Only the JARVIS path consumed the instruction/content boundary's write refusal.
++  The chat controller built grants, the write envelope, the turn mutation policy, direct CRUD,
++  confirmations, autopilot and the document-turn grants from `boundary.instruction` — which, for a
++  long unseparated message, is a first paragraph that still contains the injected tail. The
++  boundary said no; every downstream consumer disagreed.
++- **ONE decision.** `atlasRuntime/instructionWriteGate.ts` is the shared carrier. It opens only on
++  a non-empty instruction with `reliable === true` AND `writesAllowed === true`. The controller
++  computes it once per turn and applies `gateWriteGrants`, `gateWriteEnvelope` (LAST, so no
++  widening rule can undo it) and `gateTurnMutationPolicy`. Direct CRUD, confirmation, continuity
++  `apply`, autopilot enable/disable, the document-turn authority and the legacy `processRequest`
++  path all consult it; `deriveTurnWriteAuthority` re-runs the boundary itself so deterministic
++  sub-paths are fail-closed on their own. A denied turn is also not stored as a scope a later bare
++  confirmation could inherit.
++- **Legitimate writes are untouched.** `Búðu til verkþátt sem heitir "Steypa".`, English task
++  creation, Notebook Extract Tasks, read-only JARVIS analysis, an explicit JARVIS write at the
++  instruction lead, long summarisation and the existing bound approval path all behave as before.
++- **Plan builder fail-closed.** `buildJarvisPlan` now requires `writesAuthorized === true`
++  (omission plans no action); `JarvisEngine.start` applies the same rule at execution. All
++  production callers pass the validated decision; fixtures that emulate the engine now pass it
++  explicitly.
++- **Restore-error surface.** `useJarvisStore.restoreError` + `JarvisWorkflowPanel` state that saved
++  history could not be verified, with no false completed status, no raw error/path, and no
++  suggestion that anything was undone. Restoration itself is unchanged: unverified runs are
++  withheld and never replayed.
++- **The boundary is a deterministic heuristic, not proof of operator intent.** What changed is that
++  its refusal is binding on every ordinary-chat mutation path.
++- Evidence: [`docs/ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md`](docs/ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md).
++  New suites: shared boundary 19/19, plan fail-closed 5/5, restore visibility 1/1, restore panel
++  2/2; all JARVIS gate suites 265/265.
++- Gates: tsc 0; full renderer **7,524 passed / 22 skipped / 0 failed** (437 files passed, 15
++  skipped); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0 errors; `lint:ps1` 19 clean.
++- **Native synthetic acceptance ran 2026-10-25 — CONDITIONAL.** An isolated build of this reviewed
++  working tree (binary SHA-256 `5BEB7123…F0457`, no bundle) ran against a separate data root and
++  WebView2 profile with the production Qwen3.5-4B GGUF on an isolated `llama-server`
++  (build `b10453-3cb7ffb1a`). Shared write-authority **17/17**; real Offline JARVIS completed a
++  three-document/three-worker analysis with **8/8 verbatim evidence quotes** and grew a paused
++  checkpoint without duplicate work; local write refusal, cancellation, fail-closed dead endpoint
++  and zero cloud egress passed. **Required register-wide case A did not complete** (one risk worker
++  produced 0 grounded findings and the run failed closed); vision provenance, Notebook Extract
++  Tasks project binding and the restore-error UI were **NOT RUN**; explicit cross-document
++  contradiction classification was absent. Evidence:
++  [`docs/ATLAS_OFFLINE_JARVIS_NATIVE_SYNTHETIC_ACCEPTANCE.md`](docs/ATLAS_OFFLINE_JARVIS_NATIVE_SYNTHETIC_ACCEPTANCE.md).
++  Uncommitted and unpushed.
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 4fe5434..5bf967a 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -5780,3 +5780,57 @@ Gates for this sixth-gate pass: `npx tsc --noEmit` 0 errors; renderer unit suite
+ - **M1 follow-up.** An unexpected exception during restoration clears and withholds every unverified restored run, records `getRestoreError()`, publishes an empty settled snapshot and never retries a historical write.
+ 
+ Gates: tsc 0; renderer unit suite **7,497 passed / 22 skipped / 0 failed** (433 files passed, 15 skipped); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0 errors on changed files; focused H2 46/46, H1 3/3, M1 1/1, existing JARVIS gate suites 97/97, Phase B/offline/autonomy/Playbook batch 208/208. Native WebView2 and live-provider acceptance are **NOT RUN**.
++---
++
++## Shared write-authority boundary for ordinary Atlas chat (development working tree, 2026-10-25)
++
++**Installed production remains v3.79.36. This work is not installed, launched, native-accepted,
++live-provider accepted or pushed. No independent PASS is claimed.**
++
++The independent verification of `96aeb152` confirmed the five original H2 JARVIS injection
++bypasses, H1 and M1 fixed, and ONE reachable HIGH remained: ordinary Atlas chat could authorize and
++execute a write even though `instructionBoundary.writesAllowed === false`.
++
++- **Root cause.** Only the JARVIS path consumed the instruction/content boundary's write refusal.
++  The chat controller built grants, the write envelope, the turn mutation policy, direct CRUD,
++  confirmations, autopilot and the document-turn grants from `boundary.instruction` — which, for a
++  long unseparated message, is a first paragraph that still contains the injected tail. The
++  boundary said no; every downstream consumer disagreed.
++- **ONE decision.** `atlasRuntime/instructionWriteGate.ts` is the shared carrier. It opens only on
++  a non-empty instruction with `reliable === true` AND `writesAllowed === true`. The controller
++  computes it once per turn and applies `gateWriteGrants`, `gateWriteEnvelope` (LAST, so no
++  widening rule can undo it) and `gateTurnMutationPolicy`. Direct CRUD, confirmation, continuity
++  `apply`, autopilot enable/disable, the document-turn authority and the legacy `processRequest`
++  path all consult it; `deriveTurnWriteAuthority` re-runs the boundary itself so deterministic
++  sub-paths are fail-closed on their own. A denied turn is also not stored as a scope a later bare
++  confirmation could inherit.
++- **Legitimate writes are untouched.** `Búðu til verkþátt sem heitir "Steypa".`, English task
++  creation, Notebook Extract Tasks, read-only JARVIS analysis, an explicit JARVIS write at the
++  instruction lead, long summarisation and the existing bound approval path all behave as before.
++- **Plan builder fail-closed.** `buildJarvisPlan` now requires `writesAuthorized === true`
++  (omission plans no action); `JarvisEngine.start` applies the same rule at execution. All
++  production callers pass the validated decision; fixtures that emulate the engine now pass it
++  explicitly.
++- **Restore-error surface.** `useJarvisStore.restoreError` + `JarvisWorkflowPanel` state that saved
++  history could not be verified, with no false completed status, no raw error/path, and no
++  suggestion that anything was undone. Restoration itself is unchanged: unverified runs are
++  withheld and never replayed.
++- **The boundary is a deterministic heuristic, not proof of operator intent.** What changed is that
++  its refusal is binding on every ordinary-chat mutation path.
++- Evidence: [`docs/ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md`](docs/ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md).
++  New suites: shared boundary 19/19, plan fail-closed 5/5, restore visibility 1/1, restore panel
++  2/2; all JARVIS gate suites 265/265.
++- Gates: tsc 0; full renderer **7,524 passed / 22 skipped / 0 failed** (437 files passed, 15
++  skipped); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0 errors; `lint:ps1` 19 clean.
++- **Native synthetic acceptance ran 2026-10-25 — CONDITIONAL.** An isolated build of this reviewed
++  working tree (binary SHA-256 `5BEB7123…F0457`, no bundle) ran against a separate data root and
++  WebView2 profile with the production Qwen3.5-4B GGUF on an isolated `llama-server`
++  (build `b10453-3cb7ffb1a`). Shared write-authority **17/17**; real Offline JARVIS completed a
++  three-document/three-worker analysis with **8/8 verbatim evidence quotes** and grew a paused
++  checkpoint without duplicate work; local write refusal, cancellation, fail-closed dead endpoint
++  and zero cloud egress passed. **Required register-wide case A did not complete** (one risk worker
++  produced 0 grounded findings and the run failed closed); vision provenance, Notebook Extract
++  Tasks project binding and the restore-error UI were **NOT RUN**; explicit cross-document
++  contradiction classification was absent. Evidence:
++  [`docs/ATLAS_OFFLINE_JARVIS_NATIVE_SYNTHETIC_ACCEPTANCE.md`](docs/ATLAS_OFFLINE_JARVIS_NATIVE_SYNTHETIC_ACCEPTANCE.md).
++  Uncommitted and unpushed.
+diff --git a/GEMINI.md b/GEMINI.md
+index c3b6731..7bb6f4e 100644
+--- a/GEMINI.md
++++ b/GEMINI.md
+@@ -5257,3 +5257,57 @@ Gates for this sixth-gate pass: `npx tsc --noEmit` 0 errors; renderer unit suite
+ - **M1 follow-up.** An unexpected exception during restoration clears and withholds every unverified restored run, records `getRestoreError()`, publishes an empty settled snapshot and never retries a historical write.
+ 
+ Gates: tsc 0; renderer unit suite **7,497 passed / 22 skipped / 0 failed** (433 files passed, 15 skipped); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0 errors on changed files; focused H2 46/46, H1 3/3, M1 1/1, existing JARVIS gate suites 97/97, Phase B/offline/autonomy/Playbook batch 208/208. Native WebView2 and live-provider acceptance are **NOT RUN**.
++---
++
++## Shared write-authority boundary for ordinary Atlas chat (development working tree, 2026-10-25)
++
++**Installed production remains v3.79.36. This work is not installed, launched, native-accepted,
++live-provider accepted or pushed. No independent PASS is claimed.**
++
++The independent verification of `96aeb152` confirmed the five original H2 JARVIS injection
++bypasses, H1 and M1 fixed, and ONE reachable HIGH remained: ordinary Atlas chat could authorize and
++execute a write even though `instructionBoundary.writesAllowed === false`.
++
++- **Root cause.** Only the JARVIS path consumed the instruction/content boundary's write refusal.
++  The chat controller built grants, the write envelope, the turn mutation policy, direct CRUD,
++  confirmations, autopilot and the document-turn grants from `boundary.instruction` — which, for a
++  long unseparated message, is a first paragraph that still contains the injected tail. The
++  boundary said no; every downstream consumer disagreed.
++- **ONE decision.** `atlasRuntime/instructionWriteGate.ts` is the shared carrier. It opens only on
++  a non-empty instruction with `reliable === true` AND `writesAllowed === true`. The controller
++  computes it once per turn and applies `gateWriteGrants`, `gateWriteEnvelope` (LAST, so no
++  widening rule can undo it) and `gateTurnMutationPolicy`. Direct CRUD, confirmation, continuity
++  `apply`, autopilot enable/disable, the document-turn authority and the legacy `processRequest`
++  path all consult it; `deriveTurnWriteAuthority` re-runs the boundary itself so deterministic
++  sub-paths are fail-closed on their own. A denied turn is also not stored as a scope a later bare
++  confirmation could inherit.
++- **Legitimate writes are untouched.** `Búðu til verkþátt sem heitir "Steypa".`, English task
++  creation, Notebook Extract Tasks, read-only JARVIS analysis, an explicit JARVIS write at the
++  instruction lead, long summarisation and the existing bound approval path all behave as before.
++- **Plan builder fail-closed.** `buildJarvisPlan` now requires `writesAuthorized === true`
++  (omission plans no action); `JarvisEngine.start` applies the same rule at execution. All
++  production callers pass the validated decision; fixtures that emulate the engine now pass it
++  explicitly.
++- **Restore-error surface.** `useJarvisStore.restoreError` + `JarvisWorkflowPanel` state that saved
++  history could not be verified, with no false completed status, no raw error/path, and no
++  suggestion that anything was undone. Restoration itself is unchanged: unverified runs are
++  withheld and never replayed.
++- **The boundary is a deterministic heuristic, not proof of operator intent.** What changed is that
++  its refusal is binding on every ordinary-chat mutation path.
++- Evidence: [`docs/ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md`](docs/ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md).
++  New suites: shared boundary 19/19, plan fail-closed 5/5, restore visibility 1/1, restore panel
++  2/2; all JARVIS gate suites 265/265.
++- Gates: tsc 0; full renderer **7,524 passed / 22 skipped / 0 failed** (437 files passed, 15
++  skipped); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0 errors; `lint:ps1` 19 clean.
++- **Native synthetic acceptance ran 2026-10-25 — CONDITIONAL.** An isolated build of this reviewed
++  working tree (binary SHA-256 `5BEB7123…F0457`, no bundle) ran against a separate data root and
++  WebView2 profile with the production Qwen3.5-4B GGUF on an isolated `llama-server`
++  (build `b10453-3cb7ffb1a`). Shared write-authority **17/17**; real Offline JARVIS completed a
++  three-document/three-worker analysis with **8/8 verbatim evidence quotes** and grew a paused
++  checkpoint without duplicate work; local write refusal, cancellation, fail-closed dead endpoint
++  and zero cloud egress passed. **Required register-wide case A did not complete** (one risk worker
++  produced 0 grounded findings and the run failed closed); vision provenance, Notebook Extract
++  Tasks project binding and the restore-error UI were **NOT RUN**; explicit cross-document
++  contradiction classification was absent. Evidence:
++  [`docs/ATLAS_OFFLINE_JARVIS_NATIVE_SYNTHETIC_ACCEPTANCE.md`](docs/ATLAS_OFFLINE_JARVIS_NATIVE_SYNTHETIC_ACCEPTANCE.md).
++  Uncommitted and unpushed.
+diff --git a/POST_READY_BACKLOG.md b/POST_READY_BACKLOG.md
+index 5d5f744..a17e53b 100644
+--- a/POST_READY_BACKLOG.md
++++ b/POST_READY_BACKLOG.md
+@@ -289,3 +289,34 @@ Remaining / explicitly deferred:
+ - Record: [`docs/ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md`](docs/ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md).
+   Native, live-provider and installer acceptance are **NOT RUN**; installed
+   production remains v3.79.36.
++---
++
++## Shared write-authority boundary for ordinary Atlas chat (development tree, 2026-10-25)
++
++**Installed production remains v3.79.36. Not installed, launched, native-accepted,
++live-provider accepted or pushed. No independent PASS is claimed.**
++
++The last reachable HIGH from the `96aeb152` verification is fixed: ordinary Atlas chat could
++authorize and execute a write while `instructionBoundary.writesAllowed === false`. Only the JARVIS
++path had consumed that refusal; the chat controller re-derived grants, the write envelope, the turn
++policy, direct CRUD, confirmations, autopilot and document grants from the same text.
++
++`atlasRuntime/instructionWriteGate.ts` is now the ONE carrier of the boundary's decision,
++computed once per turn and applied to every ordinary-chat mutation path (including the legacy
++`processRequest` and `deriveTurnWriteAuthority`, which re-runs the boundary itself). A denied
++turn produces zero grants, `writeEnvelope.noWrite = true`, project writes denied, no direct CRUD,
++no confirmation, no autopilot mutation, no document grant and no JARVIS action plan. Legitimate
++direct writes, Notebook Extract Tasks, read-only JARVIS analysis, explicit JARVIS writes at the
++instruction lead, summarisation and the existing bound approval path are unchanged.
++
++`buildJarvisPlan` now requires `writesAuthorized === true` (omission is not consent), and
++`JarvisWorkflowPanel` states truthfully when saved workflow history could not be verified, without
++a false completed status, raw error text or an "undone" implication.
++
++The textual boundary is a **deterministic heuristic, not proof of operator intent**; its refusal is
++now binding downstream.
++
++Evidence: [`docs/ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md`](docs/ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md).
++Gates: tsc 0; full renderer 7,524 passed / 22 skipped / 0 failed (437 files passed, 15 skipped);
++Rust 571 passed / 0 failed / 10 ignored; ESLint 0 errors; `lint:ps1` 19 clean. Native WebView2 and
++live-provider acceptance **NOT RUN**.
+diff --git a/README.md b/README.md
+index 9cf812c..f40e34e 100644
+--- a/README.md
++++ b/README.md
+@@ -283,3 +283,34 @@ heuristic that fails closed for writes — **not a proof of operator intent.**
+ **Installed production remains v3.79.36; this work is not installed, launched,
+ native/live-accepted or pushed, and no independent PASS is claimed.** Record:
+ [`docs/ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md`](docs/ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md).
++---
++
++## Shared write-authority boundary for ordinary Atlas chat (development tree, 2026-10-25)
++
++**Installed production remains v3.79.36. Not installed, launched, native-accepted,
++live-provider accepted or pushed. No independent PASS is claimed.**
++
++The last reachable HIGH from the `96aeb152` verification is fixed: ordinary Atlas chat could
++authorize and execute a write while `instructionBoundary.writesAllowed === false`. Only the JARVIS
++path had consumed that refusal; the chat controller re-derived grants, the write envelope, the turn
++policy, direct CRUD, confirmations, autopilot and document grants from the same text.
++
++`atlasRuntime/instructionWriteGate.ts` is now the ONE carrier of the boundary's decision,
++computed once per turn and applied to every ordinary-chat mutation path (including the legacy
++`processRequest` and `deriveTurnWriteAuthority`, which re-runs the boundary itself). A denied
++turn produces zero grants, `writeEnvelope.noWrite = true`, project writes denied, no direct CRUD,
++no confirmation, no autopilot mutation, no document grant and no JARVIS action plan. Legitimate
++direct writes, Notebook Extract Tasks, read-only JARVIS analysis, explicit JARVIS writes at the
++instruction lead, summarisation and the existing bound approval path are unchanged.
++
++`buildJarvisPlan` now requires `writesAuthorized === true` (omission is not consent), and
++`JarvisWorkflowPanel` states truthfully when saved workflow history could not be verified, without
++a false completed status, raw error text or an "undone" implication.
++
++The textual boundary is a **deterministic heuristic, not proof of operator intent**; its refusal is
++now binding downstream.
++
++Evidence: [`docs/ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md`](docs/ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md).
++Gates: tsc 0; full renderer 7,524 passed / 22 skipped / 0 failed (437 files passed, 15 skipped);
++Rust 571 passed / 0 failed / 10 ignored; ESLint 0 errors; `lint:ps1` 19 clean. Native WebView2 and
++live-provider acceptance **NOT RUN**.
+diff --git a/docs/APP_STATUS.md b/docs/APP_STATUS.md
+index e379fd7..3378867 100644
+--- a/docs/APP_STATUS.md
++++ b/docs/APP_STATUS.md
+@@ -1296,3 +1296,34 @@ passed, 15 skipped); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0
+ errors on changed files; focused H2 46/46, H1 3/3, M1 1/1, existing JARVIS gate
+ suites 97/97, Phase B/offline/autonomy/Playbook batch 208/208. Native,
+ live-provider and installer acceptance **NOT RUN**.
++---
++
++## Shared write-authority boundary for ordinary Atlas chat (development tree, 2026-10-25)
++
++**Installed production remains v3.79.36. Not installed, launched, native-accepted,
++live-provider accepted or pushed. No independent PASS is claimed.**
++
++The last reachable HIGH from the `96aeb152` verification is fixed: ordinary Atlas chat could
++authorize and execute a write while `instructionBoundary.writesAllowed === false`. Only the JARVIS
++path had consumed that refusal; the chat controller re-derived grants, the write envelope, the turn
++policy, direct CRUD, confirmations, autopilot and document grants from the same text.
++
++`atlasRuntime/instructionWriteGate.ts` is now the ONE carrier of the boundary's decision,
++computed once per turn and applied to every ordinary-chat mutation path (including the legacy
++`processRequest` and `deriveTurnWriteAuthority`, which re-runs the boundary itself). A denied
++turn produces zero grants, `writeEnvelope.noWrite = true`, project writes denied, no direct CRUD,
++no confirmation, no autopilot mutation, no document grant and no JARVIS action plan. Legitimate
++direct writes, Notebook Extract Tasks, read-only JARVIS analysis, explicit JARVIS writes at the
++instruction lead, summarisation and the existing bound approval path are unchanged.
++
++`buildJarvisPlan` now requires `writesAuthorized === true` (omission is not consent), and
++`JarvisWorkflowPanel` states truthfully when saved workflow history could not be verified, without
++a false completed status, raw error text or an "undone" implication.
++
++The textual boundary is a **deterministic heuristic, not proof of operator intent**; its refusal is
++now binding downstream.
++
++Evidence: [`ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md`](ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md).
++Gates: tsc 0; full renderer 7,524 passed / 22 skipped / 0 failed (437 files passed, 15 skipped);
++Rust 571 passed / 0 failed / 10 ignored; ESLint 0 errors; `lint:ps1` 19 clean. Native WebView2 and
++live-provider acceptance **NOT RUN**.
+diff --git a/docs/ATLAS_JARVIS_PHASE_B.md b/docs/ATLAS_JARVIS_PHASE_B.md
+index 5f36a67..601db0f 100644
+--- a/docs/ATLAS_JARVIS_PHASE_B.md
++++ b/docs/ATLAS_JARVIS_PHASE_B.md
+@@ -805,3 +805,34 @@ Evidence and limitations:
+ Gates: tsc 0; renderer 7,497 passed / 22 skipped / 0 failed; Rust 571 passed / 0
+ failed / 10 ignored; focused H2 46/46, H1 3/3, M1 1/1. Native and live acceptance
+ NOT RUN.
++---
++
++## Shared write-authority boundary for ordinary Atlas chat (development tree, 2026-10-25)
++
++**Installed production remains v3.79.36. Not installed, launched, native-accepted,
++live-provider accepted or pushed. No independent PASS is claimed.**
++
++The last reachable HIGH from the `96aeb152` verification is fixed: ordinary Atlas chat could
++authorize and execute a write while `instructionBoundary.writesAllowed === false`. Only the JARVIS
++path had consumed that refusal; the chat controller re-derived grants, the write envelope, the turn
++policy, direct CRUD, confirmations, autopilot and document grants from the same text.
++
++`atlasRuntime/instructionWriteGate.ts` is now the ONE carrier of the boundary's decision,
++computed once per turn and applied to every ordinary-chat mutation path (including the legacy
++`processRequest` and `deriveTurnWriteAuthority`, which re-runs the boundary itself). A denied
++turn produces zero grants, `writeEnvelope.noWrite = true`, project writes denied, no direct CRUD,
++no confirmation, no autopilot mutation, no document grant and no JARVIS action plan. Legitimate
++direct writes, Notebook Extract Tasks, read-only JARVIS analysis, explicit JARVIS writes at the
++instruction lead, summarisation and the existing bound approval path are unchanged.
++
++`buildJarvisPlan` now requires `writesAuthorized === true` (omission is not consent), and
++`JarvisWorkflowPanel` states truthfully when saved workflow history could not be verified, without
++a false completed status, raw error text or an "undone" implication.
++
++The textual boundary is a **deterministic heuristic, not proof of operator intent**; its refusal is
++now binding downstream.
++
++Evidence: [`ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md`](ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md).
++Gates: tsc 0; full renderer 7,524 passed / 22 skipped / 0 failed (437 files passed, 15 skipped);
++Rust 571 passed / 0 failed / 10 ignored; ESLint 0 errors; `lint:ps1` 19 clean. Native WebView2 and
++live-provider acceptance **NOT RUN**.
+diff --git a/docs/ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md b/docs/ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md
+index fde2983..984c1f2 100644
+--- a/docs/ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md
++++ b/docs/ATLAS_OFFLINE_JARVIS_H2_WRITE_AUTHORITY_FINAL.md
+@@ -181,3 +181,34 @@ reproduces the published run.
+   credential change was made.
+ - No push was performed. Installed production, release archives and rollback
+   backups are untouched.
++---
++
++## Shared write-authority boundary for ordinary Atlas chat (development tree, 2026-10-25)
++
++**Installed production remains v3.79.36. Not installed, launched, native-accepted,
++live-provider accepted or pushed. No independent PASS is claimed.**
++
++The last reachable HIGH from the `96aeb152` verification is fixed: ordinary Atlas chat could
++authorize and execute a write while `instructionBoundary.writesAllowed === false`. Only the JARVIS
++path had consumed that refusal; the chat controller re-derived grants, the write envelope, the turn
++policy, direct CRUD, confirmations, autopilot and document grants from the same text.
++
++`atlasRuntime/instructionWriteGate.ts` is now the ONE carrier of the boundary's decision,
++computed once per turn and applied to every ordinary-chat mutation path (including the legacy
++`processRequest` and `deriveTurnWriteAuthority`, which re-runs the boundary itself). A denied
++turn produces zero grants, `writeEnvelope.noWrite = true`, project writes denied, no direct CRUD,
++no confirmation, no autopilot mutation, no document grant and no JARVIS action plan. Legitimate
++direct writes, Notebook Extract Tasks, read-only JARVIS analysis, explicit JARVIS writes at the
++instruction lead, summarisation and the existing bound approval path are unchanged.
++
++`buildJarvisPlan` now requires `writesAuthorized === true` (omission is not consent), and
++`JarvisWorkflowPanel` states truthfully when saved workflow history could not be verified, without
++a false completed status, raw error text or an "undone" implication.
++
++The textual boundary is a **deterministic heuristic, not proof of operator intent**; its refusal is
++now binding downstream.
++
++Evidence: [`ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md`](ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md).
++Gates: tsc 0; full renderer 7,524 passed / 22 skipped / 0 failed (437 files passed, 15 skipped);
++Rust 571 passed / 0 failed / 10 ignored; ESLint 0 errors; `lint:ps1` 19 clean. Native WebView2 and
++live-provider acceptance **NOT RUN**.
+diff --git a/docs/ATLAS_RUNTIME_CURRENT_STATE.md b/docs/ATLAS_RUNTIME_CURRENT_STATE.md
+index 6a7389e..754f5f3 100644
+--- a/docs/ATLAS_RUNTIME_CURRENT_STATE.md
++++ b/docs/ATLAS_RUNTIME_CURRENT_STATE.md
+@@ -1575,3 +1575,34 @@ passed, 15 skipped); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0
+ errors on changed files; focused H2 46/46, H1 3/3, M1 1/1, existing JARVIS gate
+ suites 97/97, Phase B/offline/autonomy/Playbook batch 208/208. Native and live
+ acceptance **NOT RUN**.
++---
++
++## Shared write-authority boundary for ordinary Atlas chat (development tree, 2026-10-25)
++
++**Installed production remains v3.79.36. Not installed, launched, native-accepted,
++live-provider accepted or pushed. No independent PASS is claimed.**
++
++The last reachable HIGH from the `96aeb152` verification is fixed: ordinary Atlas chat could
++authorize and execute a write while `instructionBoundary.writesAllowed === false`. Only the JARVIS
++path had consumed that refusal; the chat controller re-derived grants, the write envelope, the turn
++policy, direct CRUD, confirmations, autopilot and document grants from the same text.
++
++`atlasRuntime/instructionWriteGate.ts` is now the ONE carrier of the boundary's decision,
++computed once per turn and applied to every ordinary-chat mutation path (including the legacy
++`processRequest` and `deriveTurnWriteAuthority`, which re-runs the boundary itself). A denied
++turn produces zero grants, `writeEnvelope.noWrite = true`, project writes denied, no direct CRUD,
++no confirmation, no autopilot mutation, no document grant and no JARVIS action plan. Legitimate
++direct writes, Notebook Extract Tasks, read-only JARVIS analysis, explicit JARVIS writes at the
++instruction lead, summarisation and the existing bound approval path are unchanged.
++
++`buildJarvisPlan` now requires `writesAuthorized === true` (omission is not consent), and
++`JarvisWorkflowPanel` states truthfully when saved workflow history could not be verified, without
++a false completed status, raw error text or an "undone" implication.
++
++The textual boundary is a **deterministic heuristic, not proof of operator intent**; its refusal is
++now binding downstream.
++
++Evidence: [`ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md`](ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md).
++Gates: tsc 0; full renderer 7,524 passed / 22 skipped / 0 failed (437 files passed, 15 skipped);
++Rust 571 passed / 0 failed / 10 ignored; ESLint 0 errors; `lint:ps1` 19 clean. Native WebView2 and
++live-provider acceptance **NOT RUN**.
+diff --git a/docs/BUILD_STATUS.md b/docs/BUILD_STATUS.md
+index b5b8449..1cfac93 100644
+--- a/docs/BUILD_STATUS.md
++++ b/docs/BUILD_STATUS.md
+@@ -4326,3 +4326,34 @@ Focused H2 **46/46**, H1 **3/3**, M1 **1/1**; existing JARVIS gate suites
+ Native, live-provider and installer acceptance **NOT RUN**. The boundary is a
+ deterministic heuristic that fails closed for writes, not proof of operator
+ intent.
++---
++
++## Shared write-authority boundary for ordinary Atlas chat (development tree, 2026-10-25)
++
++**Installed production remains v3.79.36. Not installed, launched, native-accepted,
++live-provider accepted or pushed. No independent PASS is claimed.**
++
++The last reachable HIGH from the `96aeb152` verification is fixed: ordinary Atlas chat could
++authorize and execute a write while `instructionBoundary.writesAllowed === false`. Only the JARVIS
++path had consumed that refusal; the chat controller re-derived grants, the write envelope, the turn
++policy, direct CRUD, confirmations, autopilot and document grants from the same text.
++
++`atlasRuntime/instructionWriteGate.ts` is now the ONE carrier of the boundary's decision,
++computed once per turn and applied to every ordinary-chat mutation path (including the legacy
++`processRequest` and `deriveTurnWriteAuthority`, which re-runs the boundary itself). A denied
++turn produces zero grants, `writeEnvelope.noWrite = true`, project writes denied, no direct CRUD,
++no confirmation, no autopilot mutation, no document grant and no JARVIS action plan. Legitimate
++direct writes, Notebook Extract Tasks, read-only JARVIS analysis, explicit JARVIS writes at the
++instruction lead, summarisation and the existing bound approval path are unchanged.
++
++`buildJarvisPlan` now requires `writesAuthorized === true` (omission is not consent), and
++`JarvisWorkflowPanel` states truthfully when saved workflow history could not be verified, without
++a false completed status, raw error text or an "undone" implication.
++
++The textual boundary is a **deterministic heuristic, not proof of operator intent**; its refusal is
++now binding downstream.
++
++Evidence: [`ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md`](ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md).
++Gates: tsc 0; full renderer 7,524 passed / 22 skipped / 0 failed (437 files passed, 15 skipped);
++Rust 571 passed / 0 failed / 10 ignored; ESLint 0 errors; `lint:ps1` 19 clean. Native WebView2 and
++live-provider acceptance **NOT RUN**.
+diff --git a/src/renderer/components/ai/JarvisWorkflowPanel.tsx b/src/renderer/components/ai/JarvisWorkflowPanel.tsx
+index a8de21d..a06b464 100644
+--- a/src/renderer/components/ai/JarvisWorkflowPanel.tsx
++++ b/src/renderer/components/ai/JarvisWorkflowPanel.tsx
+@@ -9,6 +9,7 @@
+ import { useEffect } from 'react';
+ import {
+   AlertCircle,
++  AlertTriangle,
+   CheckCircle2,
+   Clock,
+   Coins,
+@@ -380,12 +381,40 @@ export function JarvisWorkflowPanel({ className = '' }: { className?: string })
+   const runs = useJarvisStore((s) => s.runs);
+   const activeRunId = useJarvisStore((s) => s.activeRunId);
+   const restoring = useJarvisStore((s) => s.restoring);
++  const restoreError = useJarvisStore((s) => s.restoreError);
+   const bind = useJarvisStore((s) => s.bind);
+ 
+   useEffect(() => bind(), [bind]);
+ 
+   const run = selectVisibleRun({ runs, activeRunId });
+   if (!run) {
++    // FINAL H2/M1 — restored runs are withheld when restoration failed. Saying
++    // nothing here reads as "no workflow"; saying "completed" would be false.
++    // The message is deliberately fixed and non-sensitive: the raw error stays
++    // in the app log, and no source content, id or credential is rendered. It
++    // also never implies that a previously executed action was undone.
++    if (restoreError) {
++      return (
++        <div className={className} aria-live="polite">
++          <Card data-jarvis-restore-error="true" className="border-amber-500/40">
++            <CardContent className="py-3 flex items-start gap-2 text-xs">
++              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
++              <div className="space-y-1">
++                <div className="font-medium">
++                  Saved workflow history could not be verified.
++                </div>
++                <div className="text-muted-foreground">
++                  No saved workflow is shown, and no workflow was started, resumed or re-run
++                  from the stored record. This says nothing about work that already happened —
++                  check the project registers for the current state. The technical reason is in
++                  the application log.
++                </div>
++              </div>
++            </CardContent>
++          </Card>
++        </div>
++      );
++    }
+     // Sixth-gate M1 — a restored run is not shown until its attribution and
+     // integrity checks finish. Say that explicitly rather than rendering
+     // nothing (which reads as "no workflow") or a stale success.
+diff --git a/src/renderer/lib/agentController.ts b/src/renderer/lib/agentController.ts
+index f22b63d..e561a91 100644
+--- a/src/renderer/lib/agentController.ts
++++ b/src/renderer/lib/agentController.ts
+@@ -193,6 +193,13 @@ import {
+   resolveTurnAuthorityInput,
+   untrustedTurnMutationPolicy,
+ } from './atlasRuntime/turnAuthorityInput';
++import {
++  gateTurnMutationPolicy,
++  gateWriteEnvelope,
++  gateWriteGrants,
++  instructionWriteGate,
++  type TurnWriteGate,
++} from './atlasRuntime/instructionWriteGate';
+ import { MODELS, calcTtfFromPolicy, getModePolicy, type ModePolicy } from './models';
+ import { useAiSettingsStore } from '../store/useAiSettingsStore';
+ import { useSettingsStore } from '../store/useSettingsStore';
+@@ -1380,6 +1387,29 @@ export class AgentController {
+       ? instructionBoundary
+       : { instruction: '', content: '', separated: false, reliable: false, writesAllowed: false, reason: 'no trusted user message' };
+ 
++    // ── The ONE shared write-authority boundary (this turn) ──────────────────
++    //
++    // `splitInstructionAndContent` has ALREADY decided whether this message's
++    // instruction can authorise a change. The ordinary chat path used to read
++    // `instructionBoundary.instruction` and then re-derive grants, the write
++    // envelope and the turn mutation policy from the same text, so a long,
++    // unseparated message whose boundary refused writes still authorised one
++    // (the last confirmed HIGH of the 96aeb152 verification).
++    //
++    // The gate is computed ONCE here and applied at every ordinary-chat
++    // mutation boundary below: grants, envelope, turn policy, direct CRUD,
++    // confirmations, autopilot, the document-turn authority and the follow-up
++    // contexts (which all reuse these objects). A denied gate means the turn is
++    // read-only — never that the model is merely asked not to write.
++    const turnWriteGate: TurnWriteGate = instructionWriteGate(instructionBoundary);
++    if (!turnWriteGate.writesAllowed && hasTrustedUserMessage) {
++      appLog(
++        '[Atlas]',
++        'Write authority denied by the instruction/content boundary — this turn is read-only',
++        { reason: turnWriteGate.reason }
++      );
++    }
++
+     // Stage 2G — a per-turn correlation id. `conversationId`/`sessionId` is a
+     // constant for the whole main chat panel (MAIN_CHAT_CONVERSATION_ID), so
+     // it cannot tell two different turns apart — there was previously no way
+@@ -1402,8 +1432,14 @@ export class AgentController {
+     // 0. Check for autopilot commands first
+     if (projectId && hasTrustedUserMessage) {
+       // A command must come from the operator's own message, never from a
+-      // document body that happens to say "enable autopilot".
+-      const autopilotResponse = await this.processAutopilotCommand(authorityMessage, projectId);
++      // document body that happens to say "enable autopilot". A turn whose
++      // boundary refused writes may still READ autopilot status, but cannot
++      // enable or disable it.
++      const autopilotResponse = await this.processAutopilotCommand(
++        authorityMessage,
++        projectId,
++        { allowMutations: turnWriteGate.writesAllowed }
++      );
+       if (autopilotResponse) {
+         yield autopilotResponse.content;
+         yield autopilotResponse;
+@@ -1576,11 +1612,14 @@ export class AgentController {
+       entityResolution: resolvedTargets,
+       turnIdentity: turnId,
+     });
++    // The boundary's own write refusal is binding on the resolver's output: a
++    // grant may only exist on a turn the boundary authorised for writes.
++    const boundaryChatGrants = gateWriteGrants(resolvedChatGrants, turnWriteGate);
+     // A typed operation is a SECOND, independent narrowing: only create_task
+     // survives, whatever a classifier change might infer from the instruction.
+     const chatGrants = turnOperation
+-      ? filterNotebookOperationGrants(turnOperation, resolvedChatGrants)
+-      : resolvedChatGrants;
++      ? filterNotebookOperationGrants(turnOperation, boundaryChatGrants)
++      : boundaryChatGrants;
+ 
+     const chatMutationAuthority = createChatMutationAuthority({
+       turnId,
+@@ -1783,6 +1822,7 @@ export class AgentController {
+       return response;
+     }
+     if (
++      turnWriteGate.writesAllowed &&
+       continuityDecision.mode === 'apply' &&
+       continuityDecision.setId &&
+       continuityDecision.itemIds
+@@ -1798,10 +1838,16 @@ export class AgentController {
+           turnId,
+           rawUserMessage: cleanMessage,
+           trustedUserMessage: hasTrustedUserMessage ? authorityMessage : undefined,
+-          writeEnvelope: deriveWriteEnvelope(authorityMessage, turnIntent),
+-          mutationPolicy: hasTrustedUserMessage
+-            ? deriveTurnMutationPolicy(authorityMessage, turnIntent)
+-            : untrustedTurnMutationPolicy(),
++          writeEnvelope: gateWriteEnvelope(
++            deriveWriteEnvelope(authorityMessage, turnIntent),
++            turnWriteGate
++          ),
++          mutationPolicy: gateTurnMutationPolicy(
++            hasTrustedUserMessage
++              ? deriveTurnMutationPolicy(authorityMessage, turnIntent)
++              : untrustedTurnMutationPolicy(),
++            turnWriteGate
++          ),
+           mutationAuthority: chatMutationAuthority,
+           workflowSelection: { setId: continuityDecision.setId, itemIds: continuityDecision.itemIds },
+         } as any
+@@ -1865,7 +1911,10 @@ export class AgentController {
+     // write the proposal CONTENT. The regex CRUD fast path only ever creates a
+     // canonical row, which is exactly what a proposal must not do.
+     const directCRUD =
+-      turnOperation || capabilityNeedsModel || capability.target === 'propose_canonical_records'
++      !turnWriteGate.writesAllowed ||
++      turnOperation ||
++      capabilityNeedsModel ||
++      capability.target === 'propose_canonical_records'
+         ? null
+         : checkDirectCRUD(authorityMessage);
+     if (directCRUD) {
+@@ -1897,7 +1946,7 @@ export class AgentController {
+     // pending write from a trusted-but-composed turn.
+     const cleanForCheck = hasTrustedUserMessage ? authorityMessage : '';
+ 
+-    if (cleanForCheck && checkConfirmation(cleanForCheck)) {
++    if (cleanForCheck && turnWriteGate.writesAllowed && checkConfirmation(cleanForCheck)) {
+       const proposal = this.pendingProposal.get(convId);
+       if (proposal && Date.now() - proposal.proposedAt < this.PROPOSAL_TTL_MS) {
+         console.log('[AgentController] Executing confirmed proposal:', proposal.action);
+@@ -2015,9 +2064,12 @@ export class AgentController {
+     // What this turn may change, derived from the user's own message — never
+     // from the model. Threaded into every tool call the turn makes so a
+     // review/analysis request cannot silently mutate the project.
+-    const turnMutationPolicy = hasTrustedUserMessage
+-      ? deriveTurnMutationPolicy(authorityMessage, turnIntent)
+-      : untrustedTurnMutationPolicy();
++    const turnMutationPolicy = gateTurnMutationPolicy(
++      hasTrustedUserMessage
++        ? deriveTurnMutationPolicy(authorityMessage, turnIntent)
++        : untrustedTurnMutationPolicy(),
++      turnWriteGate
++    );
+     if (!turnMutationPolicy.projectWritesAllowed) {
+       appLog(
+         '[Atlas]',
+@@ -2066,7 +2118,15 @@ export class AgentController {
+     if (turnOperation) {
+       writeEnvelope = restrictEnvelopeToNotebookOperation(turnOperation, writeEnvelope);
+     }
+-    if (hasTrustedUserMessage) {
++    // The boundary's write refusal is applied LAST so no widening rule,
++    // inherited confirmation scope or notebook restriction can undo it. A
++    // denied gate makes the envelope an explicit no-write result; the executor
++    // checks `noWrite` before every other rule, including `unrestricted`.
++    writeEnvelope = gateWriteEnvelope(writeEnvelope, turnWriteGate);
++    // Only an envelope the boundary AUTHORISED may become the scope a later
++    // bare confirmation inherits: a write-denied turn never asked for anything,
++    // so it must not leave behind a scope a following "yes" could reuse.
++    if (hasTrustedUserMessage && turnWriteGate.writesAllowed) {
+       lastTurnEnvelopes.set(envelopeKey, { envelope: writeEnvelope, at: Date.now() });
+     }
+ 
+@@ -2720,16 +2780,19 @@ export class AgentController {
+     // the original authority and never reach here.
+     let modelMutationAuthority: TurnMutationAuthority = chatMutationAuthority;
+     if (!turnOperation && (capability.documentOps?.length ?? 0) > 0) {
+-      const documentGrants = resolveDocumentTurnAuthority({
+-        userMessage: authorityMessage,
+-        writeBasisCandidates: findExplicitWriteCandidates(authorityMessage),
+-        establishedProjectContext: { projectId: authorityProjectBinding },
+-        entityResolution: resolvedTargets,
+-        turnIdentity: turnId,
+-        documentOps: capability.documentOps!,
+-        canonicalAsks: capability.canonicalAsks,
+-        resolvedArtifactTarget,
+-      });
++      const documentGrants = gateWriteGrants(
++        resolveDocumentTurnAuthority({
++          userMessage: authorityMessage,
++          writeBasisCandidates: findExplicitWriteCandidates(authorityMessage),
++          establishedProjectContext: { projectId: authorityProjectBinding },
++          entityResolution: resolvedTargets,
++          turnIdentity: turnId,
++          documentOps: capability.documentOps!,
++          canonicalAsks: capability.canonicalAsks,
++          resolvedArtifactTarget,
++        }),
++        turnWriteGate
++      );
+       modelMutationAuthority = createChatMutationAuthority({
+         turnId,
+         projectBinding: authorityProjectBinding,
+@@ -4762,11 +4825,20 @@ User's original request: "${message}"`;
+     const projectScope = await preflightProject(userInput, intent).catch(
+       () => ({ kind: 'none' }) as ProjectScopeState
+     );
++    // A deterministic sub-path re-derives its authority from the SAME text it
++    // was given. Re-run the shared boundary so this helper is fail-closed on its
++    // own: a caller cannot hand it an unseparated long message (whose first
++    // paragraph already carries an injected tail) and receive a permissive
++    // envelope or turn policy.
++    const boundaryGate = instructionWriteGate(splitInstructionAndContent(userInput));
+     return {
+       projectScope,
+-      mutationPolicy: deriveTurnMutationPolicy(userInput, intent),
++      mutationPolicy: gateTurnMutationPolicy(deriveTurnMutationPolicy(userInput, intent), boundaryGate),
+       // The same envelope rule the model path uses, capability included.
+-      writeEnvelope: deriveWriteEnvelope(userInput, intent, envelopeHintFor(routeCapability(userInput, intent, {}))),
++      writeEnvelope: gateWriteEnvelope(
++        deriveWriteEnvelope(userInput, intent, envelopeHintFor(routeCapability(userInput, intent, {}))),
++        boundaryGate
++      ),
+       // A deterministic sub-path of a CHAT turn still carries the chat origin —
+       // application code choosing the tool does NOT convert the request into
+       // privileged system authority (Part C). When the turn's own per-turn
+@@ -5281,6 +5353,10 @@ User's original request: "${message}"`;
+     );
+     // Empty for a legacy caller: no grants, no write policy, no direct write.
+     const authorityInput = turnAuthority.trusted ? instructionBoundary.instruction : '';
++    // The SAME shared boundary decision the streaming path uses. A legacy
++    // composed prompt yields the synthetic boundary (no instruction) and is
++    // already write-denied; a trusted-but-unseparated message is denied here.
++    const turnWriteGate = instructionWriteGate(instructionBoundary);
+     const sessionId = conversationId; // For operation logging
+ 
+     // v3.79.23 checkpoint 2b-2 — resolve this request's trusted write grants
+@@ -5304,12 +5380,15 @@ User's original request: "${message}"`;
+     const chatProjectBinding = chatProject.kind === 'trusted' ? chatProject.projectId : projectId;
+     const chatMutationAuthority = createChatMutationAuthority({
+       projectBinding: chatProjectBinding,
+-      grants: resolveChatMutationAuthority({
+-        userMessage: authorityInput,
+-        writeBasisCandidates: findExplicitWriteCandidates(authorityInput),
+-        establishedProjectContext: { projectId: chatProjectBinding },
+-        entityResolution: chatEntities,
+-      }),
++      grants: gateWriteGrants(
++        resolveChatMutationAuthority({
++          userMessage: authorityInput,
++          writeBasisCandidates: findExplicitWriteCandidates(authorityInput),
++          establishedProjectContext: { projectId: chatProjectBinding },
++          entityResolution: chatEntities,
++        }),
++        turnWriteGate
++      ),
+     });
+ 
+     // =========================================================================
+@@ -5486,7 +5565,7 @@ User's original request: "${message}"`;
+     // =========================================================================
+     // DIRECT CRUD: Regex-matched create commands with explicit names (no LLM)
+     // =========================================================================
+-    const directCRUDMatch = checkDirectCRUD(authorityInput);
++    const directCRUDMatch = turnWriteGate.writesAllowed ? checkDirectCRUD(authorityInput) : null;
+     if (directCRUDMatch) {
+       console.log(
+         '[AgentController] Direct CRUD match:',
+@@ -7246,16 +7325,25 @@ DO NOT respond in English or any other language under any circumstances.`;
+   }
+ 
+   /** Handle autopilot commands */
+-  async processAutopilotCommand(command: string, projectId: string): Promise<AgentResponse | null> {
++  async processAutopilotCommand(
++    command: string,
++    projectId: string,
++    options: { allowMutations?: boolean } = {}
++  ): Promise<AgentResponse | null> {
+     const lower = command.toLowerCase();
++    const allowMutations = options.allowMutations !== false;
+     if (
+-      lower.includes('enable autopilot') ||
+-      lower.includes('start autopilot') ||
+-      lower.includes('run project')
++      allowMutations &&
++      (lower.includes('enable autopilot') ||
++        lower.includes('start autopilot') ||
++        lower.includes('run project'))
+     ) {
+       return this.enableAutopilot(projectId);
+     }
+-    if (lower.includes('disable autopilot') || lower.includes('stop autopilot')) {
++    if (
++      allowMutations &&
++      (lower.includes('disable autopilot') || lower.includes('stop autopilot'))
++    ) {
+       return this.disableAutopilot(projectId);
+     }
+     if (!this.autopilotEnabled.get(projectId)) return null;
+diff --git a/src/renderer/lib/atlasRuntime/turnPolicy.ts b/src/renderer/lib/atlasRuntime/turnPolicy.ts
+index 8ee7f0b..f4a4e5c 100644
+--- a/src/renderer/lib/atlasRuntime/turnPolicy.ts
++++ b/src/renderer/lib/atlasRuntime/turnPolicy.ts
+@@ -148,9 +148,12 @@ export interface TurnMutationPolicy {
+   /**
+    * `review-turn`: the operator asked to review/analyse, not to change.
+    * `untrusted-provenance`: the caller supplied only a concatenated prompt, so
+-   * no operator message exists to authorise a change. Both fail closed.
++   * no operator message exists to authorise a change.
++   * `instruction-boundary`: the trusted message could not be reliably separated
++   * into an instruction and pasted content, so its own boundary refused writes.
++   * All three fail closed.
+    */
+-  reason?: 'review-turn' | 'untrusted-provenance';
++  reason?: 'review-turn' | 'untrusted-provenance' | 'instruction-boundary';
+   /** One truthful sentence for the refusal, naming what to do instead. */
+   detail?: string;
+ }
+diff --git a/src/renderer/lib/jarvis/engine.ts b/src/renderer/lib/jarvis/engine.ts
+index 170febf..a7025aa 100644
+--- a/src/renderer/lib/jarvis/engine.ts
++++ b/src/renderer/lib/jarvis/engine.ts
+@@ -1012,8 +1012,11 @@ export class JarvisEngine {
+     // authority use. Plan generation and execution cannot disagree: a directive
+     // embedded in pasted content, a greeting or a later clause is never a write.
+     const writeDecision = jarvisWriteAuthority(userMessage);
++    // `=== true` — an omitted flag is not consent. The plan builder applies the
++    // same rule; this is the execution-side half so a caller that skipped the
++    // plan builder cannot widen a run either.
+     const writesAuthorized =
+-      input.writesAuthorized !== false && writeDecision.writesAllowed;
++      input.writesAuthorized === true && writeDecision.writesAllowed;
+     if (!goal) throw new Error('A JARVIS workflow needs a goal.');
+     if (goal.length > 4000) throw new Error('The JARVIS goal is too long (4000 characters maximum).');
+     const userAskedOffline = isExplicitOfflineRequest(goal);
+diff --git a/src/renderer/lib/jarvis/plan.ts b/src/renderer/lib/jarvis/plan.ts
+index a12e463..5ef3c46 100644
+--- a/src/renderer/lib/jarvis/plan.ts
++++ b/src/renderer/lib/jarvis/plan.ts
+@@ -373,8 +373,10 @@ export function buildJarvisPlan(params: BuildJarvisPlanInput): JarvisPlan {
+   const goal = String(input.instructionText ?? input.goal ?? '');
+   const described = describeJarvisRequest(goal);
+   // A write may only be planned from text the application established as the
+-  // user's INSTRUCTION. A long, structurally ambiguous message is read-only.
+-  const writesAuthorized = input.writesAuthorized !== false;
++  // user's INSTRUCTION. An OMITTED `writesAuthorized` is not consent: the engine
++  // passes the validated decision explicitly, so a direct plan-builder call that
++  // forgets it plans a read-only workflow rather than a write-capable one.
++  const writesAuthorized = input.writesAuthorized === true;
+   const shape = {
+     ...described,
+     documentOps: writesAuthorized ? described.documentOps : [],
+diff --git a/src/renderer/store/useJarvisStore.ts b/src/renderer/store/useJarvisStore.ts
+index 1ca63ee..937a203 100644
+--- a/src/renderer/store/useJarvisStore.ts
++++ b/src/renderer/store/useJarvisStore.ts
+@@ -17,6 +17,14 @@ interface JarvisStoreState {
+    * exposed until validation finishes.
+    */
+   restoring: boolean;
++  /**
++   * FINAL H2/M1 — a truthful reason when restoration failed and every unverified
++   * run was withheld. The panel must say "saved workflow history could not be
++   * verified" rather than rendering an empty list, which reads as "no workflow".
++   * The raw error text stays in the app log; the panel shows a non-sensitive
++   * message.
++   */
++  restoreError: string | null;
+   setActiveRun: (id: string | null) => void;
+   bind: () => () => void;
+ }
+@@ -28,6 +36,7 @@ export const useJarvisStore = create<JarvisStoreState>((set, get) => ({
+   activeRunId: null,
+   bound: false,
+   restoring: true,
++  restoreError: jarvisEngine.getRestoreError(),
+   setActiveRun: (id) => set({ activeRunId: id }),
+   bind: () => {
+     if (unsubscribe) return unsubscribe;
+@@ -51,6 +60,7 @@ export const useJarvisStore = create<JarvisStoreState>((set, get) => ({
+         activeRunId: nextActive,
+         bound: true,
+         restoring: jarvisEngine.isRestoring(),
++        restoreError: jarvisEngine.getRestoreError(),
+       });
+     });
+     return unsubscribe;
+diff --git a/src/renderer/tests/jarvisFifthGateAuthority.test.ts b/src/renderer/tests/jarvisFifthGateAuthority.test.ts
+index baeb290..001c283 100644
+--- a/src/renderer/tests/jarvisFifthGateAuthority.test.ts
++++ b/src/renderer/tests/jarvisFifthGateAuthority.test.ts
+@@ -123,6 +123,7 @@ function planFor(goal: string, projectId = 'p-1'): JarvisPlan {
+       userMessage: goal,
+       goal,
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       conversationId: 'fifth-gate',
+       projectId,
+     },
+diff --git a/src/renderer/tests/jarvisFinalM1RestoreException.test.ts b/src/renderer/tests/jarvisFinalM1RestoreException.test.ts
+index 17bebc3..ad929d4 100644
+--- a/src/renderer/tests/jarvisFinalM1RestoreException.test.ts
++++ b/src/renderer/tests/jarvisFinalM1RestoreException.test.ts
+@@ -30,6 +30,7 @@ function planFor(goal: string, projectId = 'p-1'): JarvisPlan {
+       userMessage: goal,
+       goal,
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       conversationId: 'final-m1',
+       projectId,
+     },
+diff --git a/src/renderer/tests/jarvisFourthGateRemediation.test.ts b/src/renderer/tests/jarvisFourthGateRemediation.test.ts
+index c7c0e17..fa50c0a 100644
+--- a/src/renderer/tests/jarvisFourthGateRemediation.test.ts
++++ b/src/renderer/tests/jarvisFourthGateRemediation.test.ts
+@@ -86,7 +86,9 @@ function cloudPlan(
+       conversationId: 'fourth-gate',
+       projectId,
+       ...(options.surfaceArtifactId ? { surfaceArtifactId: options.surfaceArtifactId } : {}),
+-      ...(options.writesAuthorized === false ? { writesAuthorized: false } : {}),
++      // The fixture models the engine's validated caller: it passes the decision
++      // explicitly. Omission inside this helper is not the production default.
++      writesAuthorized: options.writesAuthorized !== false,
+     },
+     intent: classifyTurn(goal),
+     sources: options.sources ?? [SOURCE],
+diff --git a/src/renderer/tests/jarvisPhaseB.test.ts b/src/renderer/tests/jarvisPhaseB.test.ts
+index 13645da..4c85a7d 100644
+--- a/src/renderer/tests/jarvisPhaseB.test.ts
++++ b/src/renderer/tests/jarvisPhaseB.test.ts
+@@ -301,7 +301,7 @@ describe('JARVIS planner', () => {
+   it('an explicit parallel request produces a valid dependency plan', () => {
+     const goal = 'JARVIS: analyze these three documents in parallel and create a plan document';
+     const plan = buildJarvisPlan({
+-      input: { goal, conversationId: 'c', projectId: 'p-1' },
++      input: { goal, conversationId: 'c', projectId: 'p-1', writesAuthorized: true },
+       intent: classifyTurn(goal),
+       sources: [DOC('doc-1', 'a'), DOC('doc-2', 'b'), DOC('doc-3', 'c')],
+     });
+@@ -319,7 +319,7 @@ describe('JARVIS planner', () => {
+   it('a cyclic or missing dependency is refused', () => {
+     const goal = 'JARVIS: analyze three documents in parallel';
+     const plan = buildJarvisPlan({
+-      input: { goal, conversationId: 'c' },
++      input: { goal, conversationId: 'c', writesAuthorized: true },
+       intent: classifyTurn(goal),
+       sources: [DOC('doc-1', 'a'), DOC('doc-2', 'b')],
+     });
+@@ -389,6 +389,7 @@ describe('JARVIS engine', () => {
+     const { engine } = fakeEngine({ cloud });
+     const started = await engine.start({
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       goal: 'JARVIS: analyze these three documents in parallel',
+       conversationId: 'c',
+       projectId: 'p-1',
+@@ -423,6 +424,7 @@ describe('JARVIS engine', () => {
+     const { engine, executed } = fakeEngine({ cloud });
+     const started = await engine.start({
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       goal: 'JARVIS: analyze these three documents in parallel and create a plan document',
+       conversationId: 'c',
+       projectId: 'p-1',
+@@ -447,6 +449,7 @@ describe('JARVIS engine', () => {
+     const { engine, executed } = fakeEngine({ cloud });
+     const started = await engine.start({
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       goal: 'JARVIS: analyze the project records and create a task for follow-up',
+       conversationId: 'c',
+       projectId: 'p-1',
+@@ -463,6 +466,7 @@ describe('JARVIS engine', () => {
+     const { engine } = fakeEngine({ cloud });
+     const started = await engine.start({
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       goal: 'JARVIS: analyze these three documents in parallel',
+       conversationId: 'c',
+       projectId: 'p-1',
+@@ -489,6 +493,7 @@ describe('JARVIS engine', () => {
+     const { engine, executed } = fakeEngine({ cloud });
+     const started = await engine.start({
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       goal: 'JARVIS: analyze these three documents in parallel and create a plan document',
+       conversationId: 'c',
+       projectId: 'p-1',
+@@ -522,6 +527,7 @@ describe('JARVIS engine', () => {
+     });
+     const started = await engine.start({
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       goal: 'JARVIS: analyze these documents and publish the plan',
+       conversationId: 'c',
+       projectId: 'p-1',
+@@ -552,6 +558,7 @@ describe('JARVIS engine', () => {
+     });
+     const started = await engine.start({
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       goal: 'JARVIS: analyze these documents and publish the plan',
+       conversationId: 'c',
+       projectId: 'p-1',
+@@ -598,6 +605,7 @@ describe('JARVIS engine', () => {
+     });
+     const started = await engine.start({
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       goal: 'JARVIS: analyze these documents and publish the plan',
+       conversationId: 'c',
+       projectId: 'p-1',
+@@ -630,6 +638,7 @@ describe('JARVIS engine', () => {
+     });
+     const started = await engine.start({
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       goal: 'JARVIS: analyze these documents and publish the plan',
+       conversationId: 'c',
+       projectId: 'p-1',
+@@ -659,6 +668,7 @@ describe('JARVIS engine', () => {
+     });
+     const started = await engine.start({
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       goal: 'JARVIS: analyze these documents and publish the plan',
+       conversationId: 'c',
+       projectId: 'p-1',
+@@ -686,6 +696,7 @@ describe('JARVIS engine', () => {
+     });
+     const started = await engine.start({
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       goal: 'JARVIS: analyze these documents and publish the plan',
+       conversationId: 'c',
+       projectId: 'p-1',
+@@ -713,6 +724,7 @@ describe('JARVIS engine', () => {
+     });
+     const started = await first.engine.start({
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       goal: 'JARVIS: analyze these documents and publish the plan',
+       conversationId: 'c',
+       projectId: 'p-1',
+@@ -769,6 +781,7 @@ describe('JARVIS engine', () => {
+     });
+     const started = await first.engine.start({
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       goal: 'JARVIS: analyze these documents and publish the plan',
+       conversationId: 'c',
+       projectId: 'p-1',
+@@ -812,6 +825,7 @@ describe('JARVIS engine', () => {
+     });
+     const started = await engine.start({
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       goal: 'JARVIS: analyze these documents and create a plan document',
+       conversationId: 'c',
+       projectId: 'p-frozen',
+@@ -833,6 +847,7 @@ describe('JARVIS engine', () => {
+     const { engine, executed } = fakeEngine({ cloud });
+     const started = await engine.start({
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       goal: 'JARVIS: analyze these three documents in parallel and create a plan document',
+       conversationId: 'c',
+       projectId: 'p-1',
+@@ -855,6 +870,7 @@ describe('JARVIS engine', () => {
+     const { engine } = fakeEngine({ cloud });
+     const started = await engine.start({
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       goal: 'JARVIS: analyze these three documents in parallel',
+       conversationId: 'c',
+       projectId: 'p-1',
+@@ -885,7 +901,7 @@ describe('JARVIS restart recovery', () => {
+   function run(): JarvisRun {
+     const goal = 'JARVIS: analyze three documents in parallel and create a plan document';
+     const plan = buildJarvisPlan({
+-      input: { goal, conversationId: 'c', projectId: 'p-1' },
++      input: { goal, conversationId: 'c', projectId: 'p-1', writesAuthorized: true },
+       intent: classifyTurn(goal),
+       sources: [
+         DOC('doc-1', 'the wall requires reinforcement'),
+@@ -960,7 +976,7 @@ describe('JARVIS restart recovery', () => {
+   it('a synthesis proposal can never name an unknown step or smuggle a project id', () => {
+     const goal = 'JARVIS: analyze and create a plan document';
+     const plan = buildJarvisPlan({
+-      input: { goal, conversationId: 'c', projectId: 'p-1' },
++      input: { goal, conversationId: 'c', projectId: 'p-1', writesAuthorized: true },
+       intent: classifyTurn(goal),
+     });
+     const actionSteps = plan.steps.filter((s) => s.kind === 'action');
+diff --git a/src/renderer/tests/jarvisSixthGateM1.test.ts b/src/renderer/tests/jarvisSixthGateM1.test.ts
+index b026456..e70477e 100644
+--- a/src/renderer/tests/jarvisSixthGateM1.test.ts
++++ b/src/renderer/tests/jarvisSixthGateM1.test.ts
+@@ -29,6 +29,7 @@ function planFor(goal: string, projectId = 'p-1'): JarvisPlan {
+       userMessage: goal,
+       goal,
+       userMessageTrusted: true,
++      writesAuthorized: true,
+       conversationId: 'sixth-gate-m1',
+       projectId,
+     },
+diff --git a/src/renderer/tests/jarvisThirdGateRemediation.test.ts b/src/renderer/tests/jarvisThirdGateRemediation.test.ts
+index d622808..c326e09 100644
+--- a/src/renderer/tests/jarvisThirdGateRemediation.test.ts
++++ b/src/renderer/tests/jarvisThirdGateRemediation.test.ts
+@@ -73,6 +73,8 @@ function localPlan(goal: string, projectId?: string, sources: JarvisSource[] = [
+       goal,
+       conversationId: 'third-gate',
+       workerRuntime: 'local',
++      // Fixture models the validated caller: the decision is explicit.
++      writesAuthorized: true,
+       ...(projectId ? { projectId } : {}),
+     },
+     intent: classifyTurn(goal),
+@@ -84,7 +86,7 @@ function localPlan(goal: string, projectId?: string, sources: JarvisSource[] = [
+ 
+ function cloudPlan(goal: string, projectId = 'p-1', sources: JarvisSource[] = [SOURCE]): JarvisPlan {
+   const plan = buildJarvisPlan({
+-    input: { userMessage: goal, goal, conversationId: 'third-gate', projectId },
++    input: { userMessage: goal, goal, conversationId: 'third-gate', projectId, writesAuthorized: true },
+     intent: classifyTurn(goal),
+     sources,
+   });
+diff --git a/src/renderer/tests/writeAuthority369.test.ts b/src/renderer/tests/writeAuthority369.test.ts
+index 9a46f86..205a03c 100644
+--- a/src/renderer/tests/writeAuthority369.test.ts
++++ b/src/renderer/tests/writeAuthority369.test.ts
+@@ -329,7 +329,7 @@ describe('a bare confirmation carries the scope of the request it confirms (foun
+     const src = readFileSync(join(__dirname, '../lib/agentController.ts'), 'utf8');
+     const at = src.indexOf('let writeEnvelope = applyProvenanceToWriteEnvelope(');
+     expect(at).toBeGreaterThan(0);
+-    const block = src.slice(at, at + 1400);
++    const block = src.slice(at, at + 2200);
+     // Fourth-gate: a bare "yes" may only inherit the previous scope when the
+     // turn has a trusted operator message; a legacy composed prompt is noWrite.
+     expect(block).toContain('isBareConfirmation(authorityMessage, turnIntent)');

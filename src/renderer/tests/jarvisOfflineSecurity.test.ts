@@ -868,7 +868,27 @@ describe('offline JARVIS — cancellation, attempts and late responses', () => {
       { error: new JarvisTransportError('local_timeout', 'timeout 3') },
     ]);
     const goal = 'JARVIS offline: analyse the tasks, RFIs and risks.';
-    const { engine } = makeEngine({ local });
+    // A register-topic worker is only called when its register supplied at
+    // least one record; one row per register exercises all three attempts.
+    const row = (kind: string) => ({
+      id: `${kind}-1`,
+      title: `Synthetic ${kind}`,
+      status: 'open',
+      projectId: 'project-1',
+      riskScore: 5,
+      description: 'A synthetic record.',
+    });
+    const { engine } = makeEngine({
+      local,
+      invoke: async (command) => {
+        if (command === 'task:list') return [row('task')];
+        if (command === 'rfi:list') return [row('rfi')];
+        if (command === 'risk:list') return [row('risk')];
+        if (command === 'project:get') return { id: 'project-1', name: 'Synthetic project' };
+        if (command === 'agent_approval_list') return [];
+        return null;
+      },
+    });
     const started = await engine.start({
       userMessageTrusted: true,
       userMessage: goal,
@@ -886,6 +906,17 @@ describe('offline JARVIS — cancellation, attempts and late responses', () => {
   it('refuses to resume once the persisted attempt ceiling is spent', async () => {
     const local = new FakeLocalTransport();
     const run = localRun('JARVIS offline: analyse the tasks.');
+    // Give the register-topic step a supplied record, so the ceiling is reached
+    // by the ATTEMPT accounting rather than by the no-sources skip.
+    run.sources = [
+      {
+        id: 'task-1',
+        kind: 'task',
+        label: 'Task: Synthetic',
+        projectId: 'project-1',
+        text: 'status: open',
+      },
+    ];
     run.usage.attempts = 3;
     const { engine, cloud } = makeEngine({ local, load: async () => [run] });
     const resumed = await engine.resume(run.id);

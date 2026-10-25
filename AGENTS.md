@@ -5514,7 +5514,10 @@ proactive master switch and the automatic Playbook quarantine.
   step and the executor refuses at runtime as well. The local model has no
   tools, no executor, no approval path and no write credential.
 - **Budgets.** One attempt per local worker; max 3 calls and 16,000 total tokens
-  per run (persisted); 180 s per-request ceiling; 5 sources at 2,000 chars each;
+  per run (persisted); 300 s per-request ceiling (raised from 180 s when the
+  closeout measured this machine verified model answering the production risk
+  worker in 187 s — the old cap refused work the runtime actually completes); 5
+  sources at 2,000 chars each;
   sequential only (the server has one slot).
 - **Three independent gates** are recorded per step: transport, parse and
   evidence. A 200 is not a parsed reply and a parsed reply is not a verified
@@ -5717,3 +5720,106 @@ Gates for this sixth-gate pass: `npx tsc --noEmit` 0 errors; renderer unit suite
 - **M1 follow-up.** An unexpected exception during restoration clears and withholds every unverified restored run, records `getRestoreError()`, publishes an empty settled snapshot and never retries a historical write.
 
 Gates: tsc 0; renderer unit suite **7,497 passed / 22 skipped / 0 failed** (433 files passed, 15 skipped); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0 errors on changed files; focused H2 46/46, H1 3/3, M1 1/1, existing JARVIS gate suites 97/97, Phase B/offline/autonomy/Playbook batch 208/208. Native WebView2 and live-provider acceptance are **NOT RUN**.
+---
+
+## Shared write-authority boundary for ordinary Atlas chat (development working tree, 2026-10-25)
+
+**Installed production remains v3.79.36. This work is not installed, launched, native-accepted,
+live-provider accepted or pushed. No independent PASS is claimed.**
+
+The independent verification of `96aeb152` confirmed the five original H2 JARVIS injection
+bypasses, H1 and M1 fixed, and ONE reachable HIGH remained: ordinary Atlas chat could authorize and
+execute a write even though `instructionBoundary.writesAllowed === false`.
+
+- **Root cause.** Only the JARVIS path consumed the instruction/content boundary's write refusal.
+  The chat controller built grants, the write envelope, the turn mutation policy, direct CRUD,
+  confirmations, autopilot and the document-turn grants from `boundary.instruction` — which, for a
+  long unseparated message, is a first paragraph that still contains the injected tail. The
+  boundary said no; every downstream consumer disagreed.
+- **ONE decision.** `atlasRuntime/instructionWriteGate.ts` is the shared carrier. It opens only on
+  a non-empty instruction with `reliable === true` AND `writesAllowed === true`. The controller
+  computes it once per turn and applies `gateWriteGrants`, `gateWriteEnvelope` (LAST, so no
+  widening rule can undo it) and `gateTurnMutationPolicy`. Direct CRUD, confirmation, continuity
+  `apply`, autopilot enable/disable, the document-turn authority and the legacy `processRequest`
+  path all consult it; `deriveTurnWriteAuthority` re-runs the boundary itself so deterministic
+  sub-paths are fail-closed on their own. A denied turn is also not stored as a scope a later bare
+  confirmation could inherit.
+- **Legitimate writes are untouched.** `Búðu til verkþátt sem heitir "Steypa".`, English task
+  creation, Notebook Extract Tasks, read-only JARVIS analysis, an explicit JARVIS write at the
+  instruction lead, long summarisation and the existing bound approval path all behave as before.
+- **Plan builder fail-closed.** `buildJarvisPlan` now requires `writesAuthorized === true`
+  (omission plans no action); `JarvisEngine.start` applies the same rule at execution. All
+  production callers pass the validated decision; fixtures that emulate the engine now pass it
+  explicitly.
+- **Restore-error surface.** `useJarvisStore.restoreError` + `JarvisWorkflowPanel` state that saved
+  history could not be verified, with no false completed status, no raw error/path, and no
+  suggestion that anything was undone. Restoration itself is unchanged: unverified runs are
+  withheld and never replayed.
+- **The boundary is a deterministic heuristic, not proof of operator intent.** What changed is that
+  its refusal is binding on every ordinary-chat mutation path.
+- Evidence: [`docs/ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md`](docs/ATLAS_SHARED_WRITE_AUTHORITY_BOUNDARY.md).
+  New suites: shared boundary 19/19, plan fail-closed 5/5, restore visibility 1/1, restore panel
+  2/2; all JARVIS gate suites 265/265.
+- Gates: tsc 0; full renderer **7,524 passed / 22 skipped / 0 failed** (437 files passed, 15
+  skipped); Rust **571 passed / 0 failed / 10 ignored**; ESLint 0 errors; `lint:ps1` 19 clean.
+- **Native synthetic acceptance ran 2026-10-25 — CONDITIONAL.** An isolated build of this reviewed
+  working tree (binary SHA-256 `5BEB7123…F0457`, no bundle) ran against a separate data root and
+  WebView2 profile with the production Qwen3.5-4B GGUF on an isolated `llama-server`
+  (build `b10453-3cb7ffb1a`). Shared write-authority **17/17**; real Offline JARVIS completed a
+  three-document/three-worker analysis with **8/8 verbatim evidence quotes** and grew a paused
+  checkpoint without duplicate work; local write refusal, cancellation, fail-closed dead endpoint
+  and zero cloud egress passed. **Required register-wide case A did not complete** (one risk worker
+  produced 0 grounded findings and the run failed closed); vision provenance, Notebook Extract
+  Tasks project binding and the restore-error UI were **NOT RUN**; explicit cross-document
+  contradiction classification was absent. Evidence:
+  [`docs/ATLAS_OFFLINE_JARVIS_NATIVE_SYNTHETIC_ACCEPTANCE.md`](docs/ATLAS_OFFLINE_JARVIS_NATIVE_SYNTHETIC_ACCEPTANCE.md).
+  Uncommitted and unpushed.
+
+---
+
+## Offline JARVIS pause/resume attempt accounting — post-acceptance stabilization (development working tree, 2026-10-25)
+
+**Status: implemented and accepted in an isolated native build. Not installed, not pushed, not release-authorised. Production remains v3.79.36. The earlier native synthetic acceptance PASS and its CONDITIONAL report are preserved unchanged.**
+
+The baseline acceptance PASS exposed a real budget defect: pausing during an in-flight local worker consumed one of the plan's three worker attempts, so a resumed three-worker run could exhaust its ceiling before the final worker. The cause was `run.usage.attempts` being incremented before dispatch and decremented only at the step level on a pause; the run-level count kept the abandoned attempt.
+
+### ONE accounting ledger
+
+[`src/renderer/lib/jarvis/attemptLedger.ts`](src/renderer/lib/jarvis/attemptLedger.ts) now owns the rules. The facts are separated:
+
+- `attempts` — invocations started, monotonic, audit only. **Never decremented.**
+- `providerAttempts` — actual requests **dispatched**, monotonic, never refunded.
+- `workerBudgetAttempts` — dispatched attempts charged to the three-worker plan budget.
+- `recoveryAttempts` — dispatched attempts charged to a **separate, bounded** operator-pause recovery allowance (default 3).
+- `recoveryOverflowAttempts` — a real attempt that could not fit the allowance; the run fails rather than silently retrying.
+- `preDispatchCancellations` — invocations that provably never sent a request.
+- `attemptLedger` — bounded per-attempt records (id, step, dispatched, disposition, charge, committed, measured tokens, pre-call estimates).
+
+**The three-worker limit is NOT raised.** The hard provider ceiling is `3 planned + 3 recovery = 6` actual requests. An operator pause of a dispatched request is charged to recovery, not to the plan; the retry that completes is charged to the plan. With three recovery slots used, `resume` refuses **before sending** and fails with the measured counts. A completed worker is never repeated.
+
+### Dispatch is a fact, not an inference
+
+`jarvis_local_worker_cancel` now returns `{ cancelled, dispatched, responded }`, and every local chat failure/success carries a `dispatchState`. Rust sets `dispatched` immediately before the HTTP send future is polled and `responded` when a response arrives. A proven non-dispatch is the only free outcome; `unknown` is charged conservatively. The renderer transport waits (bounded) for the cancel fact, and the worker propagates it. A timeout is always a real provider attempt.
+
+### Resume and restart
+
+- A reservation is checkpointed **before** the request. Boot recovery finalises a still-pending reservation as a dispatched attempt (conservative), including on a paused local run.
+- `reconcileAttemptCounters` is monotonic: a stored/edited run can never lower a consumed provider budget.
+- `recomposeLocalSynthesis` now keeps the synthesis step **pending** on a non-terminal local run with outstanding analysis steps. Previously a restored paused run marked synthesis `failed` before its workers ran, so a restart/resume could complete all three workers and still fail with no synthesis.
+- A late response is never committed; its measured usage is still recorded.
+
+### Truthful UI
+
+`JarvisWorkflowPanel` shows provider attempts, `recovery N/3`, measured responses, and an explicit “recovery allowance exhausted — resume will be refused” warning. Pre-send pauses are shown as costing no provider attempt.
+
+### Evidence
+
+- Unit: **7,565 passed / 23 skipped** (441 files passed, 16 skipped); new `jarvisAttemptAccounting.test.ts` **11/11** covering the ten mandatory scenarios plus a reservation-before-send case.
+- Rust: **572 passed / 0 failed / 10 ignored**; `commands::jarvis_local` **22** tests, including dispatch/response/cancel facts.
+- `tsc 0`, ESLint **0 errors**, `lint:ps1` **19 clean**.
+- Native isolated WebView2 delta: **45/45 PASS** on the pinned `Qwen3.5-4B-Q4_K_M.gguf`, llama.cpp `b10453-3cb7ffb1a`. A: pause mid-inference → 4 provider attempts / 3 worker-budget / 1 recovery → completed, 12 findings, 0 actions. B: same pause → process restart → restore paused → resume completed, same counters, 12 findings. C: 3 repeated pauses → recovery 3/3 → resume refused before a fourth request. Production DB/profile/install binary unchanged.
+- Evidence: [`docs/ATLAS_OFFLINE_JARVIS_PAUSE_ACCOUNTING_REMEDIATION.md`](docs/ATLAS_OFFLINE_JARVIS_PAUSE_ACCOUNTING_REMEDIATION.md), [`docs/ATLAS_OFFLINE_JARVIS_POST_ACCEPTANCE_PREFLIGHT.md`](docs/ATLAS_OFFLINE_JARVIS_POST_ACCEPTANCE_PREFLIGHT.md), [`docs/acceptance-evidence/2026-10-25-offline-jarvis-pause-delta/`](docs/acceptance-evidence/2026-10-25-offline-jarvis-pause-delta/).
+
+**Limitations:** exact tokens for an abandoned in-flight request are unknowable (estimates preserved, marked unmeasured); the recovery allowance is bounded at 3 and not UI-extendable; a restart conservatively charges a pending reservation; the 300 s worker timeout is a limit, not a guarantee. No schema migration; the ledger rides in the existing `app_state` run document. No cloud fallback, no writes by this offline path.
+
+**Release status: preflight preparation only.** The native delta passes; an independent review, an installer build and installation remain separate authorisations. Production v3.79.36 remains installed.

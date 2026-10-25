@@ -17,6 +17,14 @@ interface JarvisStoreState {
    * exposed until validation finishes.
    */
   restoring: boolean;
+  /**
+   * FINAL H2/M1 — a truthful reason when restoration failed and every unverified
+   * run was withheld. The panel must say "saved workflow history could not be
+   * verified" rather than rendering an empty list, which reads as "no workflow".
+   * The raw error text stays in the app log; the panel shows a non-sensitive
+   * message.
+   */
+  restoreError: string | null;
   setActiveRun: (id: string | null) => void;
   bind: () => () => void;
 }
@@ -28,6 +36,7 @@ export const useJarvisStore = create<JarvisStoreState>((set, get) => ({
   activeRunId: null,
   bound: false,
   restoring: true,
+  restoreError: jarvisEngine.getRestoreError(),
   setActiveRun: (id) => set({ activeRunId: id }),
   bind: () => {
     if (unsubscribe) return unsubscribe;
@@ -51,6 +60,7 @@ export const useJarvisStore = create<JarvisStoreState>((set, get) => ({
         activeRunId: nextActive,
         bound: true,
         restoring: jarvisEngine.isRestoring(),
+        restoreError: jarvisEngine.getRestoreError(),
       });
     });
     return unsubscribe;

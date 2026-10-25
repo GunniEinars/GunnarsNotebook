@@ -1,0 +1,6 @@
+﻿final_binary=C:\Users\goe\Build\GunnarsNotebook\src-tauri\target\x86_64-pc-windows-gnu\release\gunnars-notebook.exe
+sha256=efe889a57d47b7239819af9227a101f3a412c268b13e9c92745c636f9a5c47ac
+size=27596322
+built=2026-10-25T08:21:08.1097152+00:00
+previous_binary_sha256=16de56904612537def0fc923b50d203c61cb488a540faf0baa2cfe3106e24f23
+intermediate_binary_sha256=625fe186989a3c1fb69228bdbd10a39fb226c4094648d1f637f0826f55faf0ca

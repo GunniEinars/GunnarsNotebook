@@ -24,6 +24,7 @@ import {
   LOCAL_EXPECTED_MODEL_ALIAS,
   LOCAL_EXPECTED_MODEL_FILE,
   LOCAL_EXPECTED_MODEL_PATH,
+  type JarvisDispatchState,
   type JarvisWorkerMode,
   type JarvisWorkerRuntime,
 } from './types';
@@ -55,12 +56,23 @@ export type JarvisTransportErrorCode =
 export class JarvisTransportError extends Error {
   readonly code: JarvisTransportErrorCode;
   readonly identity?: JarvisLocalIdentity;
+  /**
+   * What the transport could PROVE about dispatch. A pause of a request that
+   * was never sent is not a provider attempt; a pause of one that was sent is.
+   */
+  readonly dispatchState?: JarvisDispatchState;
 
-  constructor(code: JarvisTransportErrorCode, message: string, identity?: JarvisLocalIdentity) {
+  constructor(
+    code: JarvisTransportErrorCode,
+    message: string,
+    identity?: JarvisLocalIdentity,
+    dispatchState?: JarvisDispatchState
+  ) {
     super(message);
     this.name = 'JarvisTransportError';
     this.code = code;
     if (identity) this.identity = identity;
+    if (dispatchState) this.dispatchState = dispatchState;
   }
 }
 
@@ -128,6 +140,8 @@ export interface JarvisTransportResponse {
   latencyMs: number;
   /** Present only on the local runtime, so a failure is attributable. */
   identity?: JarvisLocalIdentity;
+  /** What the transport proved about dispatch (local only). */
+  dispatchState?: JarvisDispatchState;
 }
 
 export interface JarvisWorkerTransport {
@@ -334,33 +348,96 @@ export function localIdentityAccepted(identity: JarvisLocalIdentity | undefined)
 async function withAbort<T>(
   promise: Promise<T>,
   signal?: AbortSignal,
-  onCancel?: () => void
+  onCancel?: () => Promise<JarvisCancelOutcome | undefined>
 ): Promise<T> {
   if (!signal) return promise;
   if (signal.aborted) {
-    onCancel?.();
-    throw new JarvisTransportError('cancelled', 'The local worker was cancelled before it started.');
+    const outcome = await cancelWithinGrace(onCancel);
+    throw new JarvisTransportError(
+      'cancelled',
+      'The local worker was cancelled before it started.',
+      undefined,
+      dispatchStateFromCancel(outcome)
+    );
   }
   return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => signal.removeEventListener('abort', onAbort);
     const onAbort = () => {
-      // Ask Rust to stop the underlying HTTP request. The client is already
-      // racing the invoke promise; this is what actually aborts the request
-      // instead of only ignoring its eventual answer.
-      onCancel?.();
-      reject(new JarvisTransportError('cancelled', 'The local worker was cancelled.'));
+      if (settled) return;
+      settled = true;
+      cleanup();
+      void (async () => {
+        // Ask Rust which side of dispatch the request had reached. This is the
+        // only way to distinguish a free pre-send pause from a real provider
+        // attempt whose response was discarded.
+        const outcome = await cancelWithinGrace(onCancel);
+        reject(
+          new JarvisTransportError(
+            'cancelled',
+            'The local worker was cancelled.',
+            undefined,
+            dispatchStateFromCancel(outcome)
+          )
+        );
+      })();
     };
     signal.addEventListener('abort', onAbort, { once: true });
     promise.then(
       (value) => {
-        signal.removeEventListener('abort', onAbort);
+        if (settled) return;
+        settled = true;
+        cleanup();
         resolve(value);
       },
       (error) => {
-        signal.removeEventListener('abort', onAbort);
+        if (settled) return;
+        settled = true;
+        cleanup();
         reject(error);
       }
     );
   });
+}
+
+export interface JarvisCancelOutcome {
+  cancelled: boolean;
+  dispatched: boolean;
+  responded: boolean;
+}
+
+const CANCEL_STATE_GRACE_MS = 2_000;
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function cancelWithinGrace(
+  onCancel?: () => Promise<JarvisCancelOutcome | undefined>
+): Promise<JarvisCancelOutcome | undefined> {
+  if (!onCancel) return undefined;
+  try {
+    return await Promise.race([onCancel(), delay(CANCEL_STATE_GRACE_MS).then(() => undefined)]);
+  } catch {
+    return undefined;
+  }
+}
+
+function dispatchStateFromCancel(outcome: JarvisCancelOutcome | undefined): JarvisDispatchState {
+  if (!outcome) return 'unknown';
+  if (outcome.responded) return 'response-received';
+  if (outcome.dispatched) return 'dispatched';
+  return 'not-dispatched';
+}
+
+function dispatchStateFrom(raw: unknown): JarvisDispatchState | undefined {
+  const value = String(raw ?? '');
+  return value === 'not-dispatched' ||
+    value === 'dispatched' ||
+    value === 'response-received' ||
+    value === 'unknown'
+    ? value
+    : undefined;
 }
 
 /**
@@ -406,7 +483,12 @@ export function createLocalWorkerTransport(options: LocalWorkerTransportOptions)
     },
     async chat(request) {
       if (request.signal?.aborted) {
-        throw new JarvisTransportError('cancelled', 'The local worker was cancelled before it started.');
+        throw new JarvisTransportError(
+          'cancelled',
+          'The local worker was cancelled before it started.',
+          undefined,
+          'not-dispatched'
+        );
       }
       // Reject an oversized payload BEFORE it crosses IPC. Rust enforces the
       // same bound in bytes; this stops the slow path earlier.
@@ -421,12 +503,20 @@ export function createLocalWorkerTransport(options: LocalWorkerTransportOptions)
       }
       const startedAt = Date.now();
       const requestId = createRequestId();
-      const cancel = () => {
-        // Fire-and-forget: cancellation must not throw, and it must not turn a
-        // transport failure into a different failure.
-        void options
-          .invoke('jarvis_local_worker_cancel', { requestId })
-          .catch(() => undefined);
+      const cancel = async (): Promise<JarvisCancelOutcome | undefined> => {
+        try {
+          const result = await options.invoke('jarvis_local_worker_cancel', { requestId });
+          return {
+            cancelled: result?.cancelled === true,
+            dispatched: result?.dispatched === true,
+            responded: result?.responded === true,
+          };
+        } catch {
+          // Cancellation must not turn a transport failure into a different
+          // failure. An unknown dispatch state is treated conservatively by the
+          // engine (never as a free attempt).
+          return undefined;
+        }
       };
       const call = options.invoke('jarvis_local_worker_chat', {
         messages: [
@@ -445,7 +535,8 @@ export function createLocalWorkerTransport(options: LocalWorkerTransportOptions)
         throw new JarvisTransportError(
           codeFrom(raw?.errorCode),
           String(raw?.error ?? 'The local worker failed.'),
-          identity
+          identity,
+          dispatchStateFrom(raw?.dispatchState)
         );
       }
       const identity = identityFrom(raw?.identity);
@@ -455,7 +546,8 @@ export function createLocalWorkerTransport(options: LocalWorkerTransportOptions)
           identity?.buildVerified == null
             ? 'The local worker answered without a verified build identity. An unverified build is refused.'
             : 'The local worker answered without a verified production model identity.',
-          identity
+          identity,
+          'response-received'
         );
       }
       // The preflight identity and the chat-response identity must agree. Rust
@@ -470,7 +562,8 @@ export function createLocalWorkerTransport(options: LocalWorkerTransportOptions)
         throw new JarvisTransportError(
           'local_identity_mismatch',
           'The local chat response model did not agree with the verified runtime identity. Its content was refused.',
-          identity
+          identity,
+          'response-received'
         );
       }
       const reasoningRaw = raw?.usage?.reasoningTokens;
@@ -484,6 +577,7 @@ export function createLocalWorkerTransport(options: LocalWorkerTransportOptions)
         model: String(raw?.model ?? expectedModel),
         ...(raw?.model ? { reportedModel: String(raw.model) } : {}),
         ...(raw?.finishReason ? { finishReason: String(raw.finishReason) } : {}),
+        dispatchState: dispatchStateFrom(raw?.dispatchState) ?? 'response-received',
         usage: {
           inputTokens: numberOrZero(raw?.usage?.promptTokens),
           outputTokens: numberOrZero(raw?.usage?.completionTokens),

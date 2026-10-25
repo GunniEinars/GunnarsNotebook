@@ -77,8 +77,9 @@ function jarvisUserText(body) {
 
 function jarvisWorkerResponse(body) {
   const user = jarvisUserText(body);
-  const match = /<SOURCE id="([^"]+)"[^>]*>\n([\s\S]*?)\n<\/SOURCE>/.exec(user);
+  const match = /<SOURCE\s+id="([^"]+)"[^>]*>\s*([\s\S]*?)\s*<\/SOURCE>/.exec(user);
   const sourceId = match?.[1] || 'unknown-source';
+  if (!match) console.log('[fake-model-server] worker prompt had no SOURCE block; head=', user.slice(0, 400));
   const text = (match?.[2] || '').replace(/\s+/g, ' ').trim();
   const quote = text.slice(0, 80) || 'source';
   return JSON.stringify({
@@ -133,8 +134,11 @@ function jarvisSynthesisResponse(body) {
       return {
         stepId,
         args: {
-          title: 'Fylgja eftir JARVIS-niðurstöðum',
-          description: 'Byggt á staðfestum niðurstöðum JARVIS.',
+          // Deliberately identical to the plan's app-settled args so the
+          // RESTORE path tests the durable-ATTESTATION gate, not a plan/step
+          // argument mismatch.
+          title: 'Fylgja eftir niðurstöðum JARVIS',
+          description: 'Created from verified JARVIS findings.',
         },
       };
     }

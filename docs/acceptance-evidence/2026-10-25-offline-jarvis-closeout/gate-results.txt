@@ -1,0 +1,17 @@
+﻿command: npx tsc --noEmit
+result: exit 0, 0 errors
+
+command: npm run test
+result: 440 files passed | 16 skipped; 7554 tests passed | 23 skipped | 0 failed; wall 75.07 s
+
+command: cargo test --manifest-path src-tauri/Cargo.toml -- --skip export_bindings --test-threads=1
+result: 571 passed; 0 failed; 10 ignored (59 filtered out); 150.78 s
+
+command: npm run lint
+result: exit 0; 0 errors; 4326 warnings (standing no-explicit-any)
+
+command: npm run lint:ps1
+result: [OK] 19 PowerShell script(s) parse clean and are encoding-safe.
+
+command: npx vitest run src/renderer/tests/jarvisRiskGroundingLive.test.ts (GNN_JARVIS_LIVE=1)
+result: 2/2 live probes against the pinned server (before/after evidence in risk-grounding/)

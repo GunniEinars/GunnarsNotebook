@@ -9,6 +9,7 @@
 import { useEffect } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Clock,
   Coins,
@@ -24,6 +25,7 @@ import { Card, CardContent } from '../ui/card';
 import { Progress } from '../ui/progress';
 import { InlineApproval } from './InlineApproval';
 import { jarvisEngine } from '../../lib/jarvis/engine';
+import { localAttemptLimits } from '../../lib/jarvis/attemptLedger';
 import { planProgress } from '../../lib/jarvis/plan';
 import type { JarvisRun, JarvisStep } from '../../lib/jarvis/types';
 import { selectVisibleRun, useJarvisStore } from '../../store/useJarvisStore';
@@ -72,6 +74,15 @@ function currentTask(run: JarvisRun): string {
 
 function RunSurface({ run }: { run: JarvisRun }) {
   const progress = planProgress(run.steps);
+  const localAttempts =
+    run.workerRuntime === 'local'
+      ? {
+          providerAttempts: run.usage.providerAttempts ?? Math.min(run.usage.attempts ?? 0, 6),
+          recoveryAttempts: run.usage.recoveryAttempts ?? 0,
+          preDispatchCancellations: run.usage.preDispatchCancellations ?? 0,
+          limits: localAttemptLimits(run),
+        }
+      : null;
   const analysisSteps = Object.values(run.steps).filter((s) => s.kind === 'analysis');
   const actionSteps = Object.values(run.steps).filter((s) => s.kind === 'action');
   const synthesis = Object.values(run.steps).find((s) => s.kind === 'synthesis');
@@ -139,6 +150,7 @@ function RunSurface({ run }: { run: JarvisRun }) {
               className="flex items-center gap-1.5 text-[11px]"
               data-jarvis-worker={step.id}
               data-jarvis-worker-status={step.status}
+              data-jarvis-worker-outcome={step.outcome ?? ''}
             >
               <StepIcon status={step.status} />
               <span className="truncate flex-1">{step.title}</span>
@@ -146,7 +158,9 @@ function RunSurface({ run }: { run: JarvisRun }) {
                 {step.status === 'running'
                   ? 'running'
                   : step.status === 'completed'
-                    ? 'done'
+                    ? step.outcome === 'no_findings'
+                      ? 'no findings'
+                      : 'done'
                     : step.status === 'failed'
                       ? 'failed'
                       : 'waiting'}
@@ -178,13 +192,45 @@ function RunSurface({ run }: { run: JarvisRun }) {
         <div className="flex items-center gap-2 text-[10px] text-muted-foreground flex-wrap">
           <span className="inline-flex items-center gap-1" data-jarvis-requests>
             <Coins className="h-3 w-3" />
-            {run.usage.attempts ?? run.usage.requests} attempt
-            {(run.usage.attempts ?? run.usage.requests) === 1 ? '' : 's'} · {run.usage.requests} response
-            {run.usage.requests === 1 ? '' : 's'} ·{' '}
-            {run.workerRuntime === 'local'
-              ? `local · $0.0000${run.usage.estimatedPromptTokens != null ? ` · est. ${run.usage.estimatedPromptTokens}+${run.usage.estimatedCompletionTokens ?? 0} tok` : ''}`
-              : `$${run.usage.estimatedCostUsd.toFixed(4)}`}
+            {localAttempts ? (
+              <>
+                <span data-jarvis-provider-attempts={localAttempts.providerAttempts}>
+                  {localAttempts.providerAttempts} provider attempt
+                  {localAttempts.providerAttempts === 1 ? '' : 's'}
+                </span>
+                {' · '}
+                <span data-jarvis-recovery-attempts={localAttempts.recoveryAttempts}>
+                  recovery {localAttempts.recoveryAttempts}/{localAttempts.limits.recoveryLimit}
+                </span>
+                {' · '}
+                {run.usage.requests} response{run.usage.requests === 1 ? '' : 's'}
+                {' · '}
+                {`local · $0.0000${
+                  run.usage.estimatedPromptTokens != null
+                    ? ` · est. ${run.usage.estimatedPromptTokens}+${run.usage.estimatedCompletionTokens ?? 0} tok`
+                    : ''
+                }`}
+              </>
+            ) : (
+              <>
+                {run.usage.attempts ?? run.usage.requests} attempt
+                {(run.usage.attempts ?? run.usage.requests) === 1 ? '' : 's'} · {run.usage.requests} response
+                {run.usage.requests === 1 ? '' : 's'} · ${run.usage.estimatedCostUsd.toFixed(4)}
+              </>
+            )}
           </span>
+          {localAttempts && localAttempts.preDispatchCancellations > 0 && (
+            <span data-jarvis-predispatch-cancellations>
+              {localAttempts.preDispatchCancellations} pre-send pause(s) cost no provider attempt
+            </span>
+          )}
+          {localAttempts &&
+            run.status === 'paused' &&
+            localAttempts.recoveryAttempts >= localAttempts.limits.recoveryLimit && (
+              <span className="text-amber-600 dark:text-amber-400" data-jarvis-recovery-exhausted>
+                recovery allowance exhausted — resume would need another real request and will be refused
+              </span>
+            )}
           {run.restartRecovered && (
             <span className="text-amber-600 dark:text-amber-400">paused after an application restart</span>
           )}
@@ -351,8 +397,34 @@ function RunSurface({ run }: { run: JarvisRun }) {
                 })()}
               </div>
             )}
+            {(run.synthesis.contradictionEntries?.length ?? 0) > 0 && (
+              <div className="rounded border border-amber-500/40 bg-amber-500/5 p-1.5 space-y-1" data-jarvis-contradictions>
+                <div className="text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                  Contradiction established between sources
+                </div>
+                {(run.synthesis.contradictionEntries ?? []).map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="text-[10px] text-amber-800 dark:text-amber-200"
+                    data-jarvis-contradiction={entry.id}
+                    data-jarvis-contradiction-basis={entry.basis}
+                  >
+                    <div data-jarvis-contradiction-subject>
+                      <span className="font-semibold">Subject: </span>
+                      {entry.subject}
+                    </div>
+                    <div data-jarvis-contradiction-a={entry.a.sourceId}>
+                      <span className="font-semibold">{entry.a.label}: </span>“{entry.a.quote}”
+                    </div>
+                    <div data-jarvis-contradiction-b={entry.b.sourceId}>
+                      <span className="font-semibold">{entry.b.label}: </span>“{entry.b.quote}”
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
             {run.synthesis.contradictions.length > 0 && (
-              <div className="text-[10px] text-amber-700 dark:text-amber-300">
+              <div className="text-[10px] text-amber-700 dark:text-amber-300" data-jarvis-contradiction-lines>
                 <span className="font-semibold">Contradictions: </span>
                 {run.synthesis.contradictions.join(' · ')}
               </div>
@@ -380,12 +452,40 @@ export function JarvisWorkflowPanel({ className = '' }: { className?: string }) 
   const runs = useJarvisStore((s) => s.runs);
   const activeRunId = useJarvisStore((s) => s.activeRunId);
   const restoring = useJarvisStore((s) => s.restoring);
+  const restoreError = useJarvisStore((s) => s.restoreError);
   const bind = useJarvisStore((s) => s.bind);
 
   useEffect(() => bind(), [bind]);
 
   const run = selectVisibleRun({ runs, activeRunId });
   if (!run) {
+    // FINAL H2/M1 — restored runs are withheld when restoration failed. Saying
+    // nothing here reads as "no workflow"; saying "completed" would be false.
+    // The message is deliberately fixed and non-sensitive: the raw error stays
+    // in the app log, and no source content, id or credential is rendered. It
+    // also never implies that a previously executed action was undone.
+    if (restoreError) {
+      return (
+        <div className={className} aria-live="polite">
+          <Card data-jarvis-restore-error="true" className="border-amber-500/40">
+            <CardContent className="py-3 flex items-start gap-2 text-xs">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <div className="space-y-1">
+                <div className="font-medium">
+                  Saved workflow history could not be verified.
+                </div>
+                <div className="text-muted-foreground">
+                  No saved workflow is shown, and no workflow was started, resumed or re-run
+                  from the stored record. This says nothing about work that already happened —
+                  check the project registers for the current state. The technical reason is in
+                  the application log.
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      );
+    }
     // Sixth-gate M1 — a restored run is not shown until its attribution and
     // integrity checks finish. Say that explicitly rather than rendering
     // nothing (which reads as "no workflow") or a stale success.

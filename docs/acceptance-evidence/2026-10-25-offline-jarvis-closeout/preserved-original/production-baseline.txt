@@ -1,0 +1,9 @@
+﻿installed_exe=C:\Users\goe\AppData\Local\Gunnars Notebook\gunnars-notebook.exe
+installed_file_version=3.79.36
+installed_sha256=49a48593541869c181a6358ecb1a4cd845859abf5d0e08f9c4d96bfe1541410f
+installed_size=27451415
+production_db=C:\Users\goe\AppData\Roaming\com.gunnar.notebook\database\gunnars.db
+production_db_sha256=17e03585cc26eac68334d91f7a7583057d1163e58011ed8dd0165ddc9aa5faf0
+production_db_size=57724928
+production_db_mtime=2026-10-23T23:19:33.8669019+00:00
+encryption_salt=NOT READ (prohibited operation; metadata only)

@@ -15,6 +15,7 @@
 import { DURABLE_KEYS, hydrateDurable, readDurable, writeDurable } from '../durableState';
 import { appError } from '../../store/useLogStore';
 import { isExplicitOfflineRequest, runtimeIntegrityIssue, validateJarvisPlan } from './plan';
+import { ATTEMPT_LEDGER_CAP, ensureAttemptAccounting, recoverInterruptedAttempts } from './attemptLedger';
 import {
   applyRestoredAuthorityPolicy,
   revalidateStoredRun,
@@ -24,10 +25,16 @@ import {
   JARVIS_LIMITS,
   JARVIS_RUN_VERSION,
   type JarvisActionRecord,
+  type JarvisAttemptCharge,
+  type JarvisAttemptDisposition,
+  type JarvisAttemptRecord,
+  type JarvisContradiction,
   type JarvisRun,
   type JarvisRuntimeIntent,
+  type JarvisSource,
   type JarvisSourceCoverage,
   type JarvisStep,
+  type JarvisSynthesis,
   type JarvisWorkerStages,
 } from './types';
 
@@ -204,12 +211,50 @@ function normalizeStages(raw: unknown): JarvisWorkerStages | undefined {
         Math.min(10_000, asNumber(evidence.rejectedCompletionClaims, 0))
       ),
       ...(evidence.error ? { error: boundedString(evidence.error, 2000) } : {}),
+      ...(typeof evidence.outcome === 'string' && EVIDENCE_OUTCOMES.has(evidence.outcome)
+        ? { outcome: evidence.outcome as JarvisWorkerStages['evidence']['outcome'] }
+        : {}),
+      ...(Array.isArray(evidence.rejections)
+        ? {
+            rejections: evidence.rejections
+              .slice(0, 24)
+              .map((raw: any) => {
+                if (!raw || typeof raw !== 'object') return null;
+                const reason = String(raw.reason ?? '');
+                if (!REJECTION_REASONS.has(reason)) return null;
+                return {
+                  reference: boundedString(raw.reference, 120),
+                  reason: reason as NonNullable<JarvisWorkerStages['evidence']['rejections']>[number]['reason'],
+                  quotePresent:
+                    raw.quotePresent === true ? true : raw.quotePresent === false ? false : null,
+                  quoteChars: Math.max(0, Math.min(10_000, asNumber(raw.quoteChars, 0))),
+                  quoteWords: Math.max(0, Math.min(2_000, asNumber(raw.quoteWords, 0))),
+                };
+              })
+              .filter(Boolean),
+          }
+        : {}),
     },
   };
 }
 
 const ACTION_TOOLS = new Set(['create_artifact', 'edit_artifact', 'publish_artifact', 'create_task', 'update_task']);
 const ACTION_STATUSES = new Set(['pending', 'applied', 'refused', 'awaiting_approval', 'failed']);
+const EVIDENCE_OUTCOMES = new Set([
+  'accepted',
+  'no_findings',
+  'evidence_rejected',
+  'parse_failed',
+  'transport_failed',
+  'cancelled',
+]);
+const REJECTION_REASONS = new Set([
+  'unknown-source',
+  'cross-project-source',
+  'missing-quote',
+  'quote-not-meaningful',
+  'quote-not-in-source',
+]);
 
 function normalizeActions(raw: unknown): JarvisActionRecord[] {
   if (!Array.isArray(raw)) return [];
@@ -234,6 +279,114 @@ function normalizeActions(raw: unknown): JarvisActionRecord[] {
         : {}),
       ...(typeof action.appliedAt === 'number' ? { appliedAt: asNumber(action.appliedAt) } : {}),
       ...(typeof action.readBack === 'string' ? { readBack: action.readBack.slice(0, 2000) } : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * Structured contradiction entries are app-generated, but a restored record is
+ * editable input. Accept only entries whose two statements name two DIFFERENT
+ * sources that this run actually holds, with non-empty verbatim quotes.
+ */
+function normalizeContradictionEntries(
+  raw: unknown,
+  sources: readonly JarvisSource[]
+): JarvisContradiction[] {
+  if (!Array.isArray(raw)) return [];
+  const byId = new Map(sources.map((source) => [source.id, source]));
+  const out: JarvisContradiction[] = [];
+  for (const item of raw.slice(0, 5)) {
+    if (!item || typeof item !== 'object') continue;
+    const entry = item as Partial<JarvisContradiction>;
+    if (entry.basis !== 'negated-proposition') continue;
+    const a = entry.a;
+    const b = entry.b;
+    if (!a || !b || typeof a.sourceId !== 'string' || typeof b.sourceId !== 'string') continue;
+    if (a.sourceId === b.sourceId) continue;
+    const sourceA = byId.get(a.sourceId);
+    const sourceB = byId.get(b.sourceId);
+    if (!sourceA || !sourceB) continue;
+    if (typeof a.quote !== 'string' || !a.quote.trim() || typeof b.quote !== 'string' || !b.quote.trim()) continue;
+    out.push({
+      id: boundedString(entry.id, 100, `c-${out.length + 1}`) || `c-${out.length + 1}`,
+      basis: 'negated-proposition',
+      subject: boundedString(entry.subject, 160),
+      a: {
+        sourceId: a.sourceId,
+        label: boundedString(a.label, 500, sourceA.label),
+        quote: a.quote.trim().slice(0, JARVIS_LIMITS.maxQuoteChars),
+      },
+      b: {
+        sourceId: b.sourceId,
+        label: boundedString(b.label, 500, sourceB.label),
+        quote: b.quote.trim().slice(0, JARVIS_LIMITS.maxQuoteChars),
+      },
+    });
+  }
+  return out;
+}
+
+const ATTEMPT_DISPOSITIONS = new Set<JarvisAttemptDisposition>([
+  'pending',
+  'completed',
+  'no-findings',
+  'worker-failed',
+  'timeout',
+  'transport-failed',
+  'cancelled-before-dispatch',
+  'cancelled-after-dispatch',
+  'paused-before-dispatch',
+  'paused-after-dispatch',
+  'restart-after-dispatch',
+  'budget-refused',
+]);
+
+const ATTEMPT_CHARGES = new Set<JarvisAttemptCharge>([
+  'none',
+  'worker-budget',
+  'recovery-allowance',
+  'recovery-overflow',
+]);
+
+function normalizeAttemptLedger(raw: unknown): JarvisAttemptRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const out: JarvisAttemptRecord[] = [];
+  for (const item of raw.slice(-ATTEMPT_LEDGER_CAP)) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Partial<JarvisAttemptRecord>;
+    const stepId = boundedString(r.stepId, 200);
+    if (!stepId) continue;
+    const disposition = ATTEMPT_DISPOSITIONS.has(r.disposition as JarvisAttemptDisposition)
+      ? (r.disposition as JarvisAttemptDisposition)
+      : 'worker-failed';
+    const charge = ATTEMPT_CHARGES.has(r.charge as JarvisAttemptCharge)
+      ? (r.charge as JarvisAttemptCharge)
+      : 'none';
+    out.push({
+      id: boundedString(r.id, 300, `${stepId}#${Math.max(1, Math.floor(asNumber(r.stepAttempt, 1)))}`),
+      stepId,
+      stepAttempt: Math.max(1, Math.min(100, Math.floor(asNumber(r.stepAttempt, 1)))),
+      startedAt: Math.max(0, asNumber(r.startedAt, 0)),
+      ...(r.finishedAt ? { finishedAt: Math.max(0, asNumber(r.finishedAt, 0)) } : {}),
+      dispatched: r.dispatched === true,
+      disposition,
+      charge,
+      committed: r.committed === true,
+      usageMeasured: r.usageMeasured === true,
+      ...(typeof r.inputTokens === 'number' && Number.isFinite(r.inputTokens)
+        ? { inputTokens: Math.max(0, r.inputTokens) }
+        : {}),
+      ...(typeof r.outputTokens === 'number' && Number.isFinite(r.outputTokens)
+        ? { outputTokens: Math.max(0, r.outputTokens) }
+        : {}),
+      ...(typeof r.estimatedPromptTokens === 'number' && Number.isFinite(r.estimatedPromptTokens)
+        ? { estimatedPromptTokens: Math.max(0, r.estimatedPromptTokens) }
+        : {}),
+      ...(typeof r.estimatedCompletionTokens === 'number' && Number.isFinite(r.estimatedCompletionTokens)
+        ? { estimatedCompletionTokens: Math.max(0, r.estimatedCompletionTokens) }
+        : {}),
+      ...(typeof r.reason === 'string' && r.reason ? { reason: r.reason.slice(0, 2000) } : {}),
     });
   }
   return out;
@@ -305,6 +458,9 @@ function normalizeStep(raw: unknown): JarvisStep | null {
     ...(s.model ? { model: asString(s.model).slice(0, 200) } : {}),
     ...(s.runtime === 'cloud' || s.runtime === 'local' ? { runtime: s.runtime } : {}),
     ...(normalizeStages(s.stages) ? { stages: normalizeStages(s.stages) } : {}),
+    ...(typeof s.outcome === 'string' && EVIDENCE_OUTCOMES.has(s.outcome)
+      ? { outcome: s.outcome }
+      : {}),
     // Reliability record. `null` is a real value here (the route exposes no
     // reasoning control), so it is preserved rather than dropped as absent.
     ...(s.reasoningMode === null || typeof s.reasoningMode === 'string'
@@ -375,6 +531,16 @@ function normalizeRun(raw: unknown): JarvisRun | null {
   const storedEvidenceCount = new Set(
     storedFindings.flatMap((finding) => finding.evidence.map((ev) => `${ev.sourceId}|${ev.quote ?? ''}`))
   ).size;
+  const storedSources: JarvisSource[] = Array.isArray(r.sources)
+    ? r.sources
+        .slice(0, JARVIS_LIMITS.maxCollectedSources)
+        .map(normalizeSource)
+        .filter((s): s is JarvisSource => Boolean(s))
+    : [];
+  const contradictionEntries = normalizeContradictionEntries(
+    (r.synthesis as JarvisSynthesis | undefined)?.contradictionEntries,
+    storedSources
+  );
   const run: JarvisRun = {
     id: asString(r.id).slice(0, 200),
     version: JARVIS_RUN_VERSION,
@@ -414,12 +580,7 @@ function normalizeRun(raw: unknown): JarvisRun | null {
     ...(workerRuntime ? { workerRuntime } : {}),
     ...(runtimeIntent ? { runtimeIntent } : {}),
     ...(normalizeCoverage(r.coverage) ? { coverage: normalizeCoverage(r.coverage) } : {}),
-    sources: Array.isArray(r.sources)
-      ? r.sources
-          .slice(0, JARVIS_LIMITS.maxCollectedSources)
-          .map(normalizeSource)
-          .filter((s): s is JarvisRun['sources'][number] => Boolean(s))
-      : [],
+    sources: storedSources,
     steps,
     findings: storedFindings,
     ...(r.synthesis && typeof r.synthesis === 'object'
@@ -440,6 +601,7 @@ function normalizeRun(raw: unknown): JarvisRun | null {
                   .map((v) => v.slice(0, 1000))
               : [],
             verifiedEvidence: storedEvidenceCount,
+            ...(contradictionEntries.length > 0 ? { contradictionEntries } : {}),
             ...(typeof r.synthesis.provider === 'string'
               ? { provider: r.synthesis.provider.slice(0, 200) }
               : {}),
@@ -452,6 +614,27 @@ function normalizeRun(raw: unknown): JarvisRun | null {
       requests: Math.max(0, asNumber(r.usage?.requests, 0)),
       ...(typeof r.usage?.attempts === 'number' && Number.isFinite(r.usage.attempts)
         ? { attempts: Math.max(0, r.usage.attempts) }
+        : {}),
+      ...(typeof r.usage?.providerAttempts === 'number' && Number.isFinite(r.usage.providerAttempts)
+        ? { providerAttempts: Math.max(0, Math.floor(r.usage.providerAttempts)) }
+        : {}),
+      ...(typeof r.usage?.workerBudgetAttempts === 'number' &&
+      Number.isFinite(r.usage.workerBudgetAttempts)
+        ? { workerBudgetAttempts: Math.max(0, Math.floor(r.usage.workerBudgetAttempts)) }
+        : {}),
+      ...(typeof r.usage?.recoveryAttempts === 'number' && Number.isFinite(r.usage.recoveryAttempts)
+        ? { recoveryAttempts: Math.max(0, Math.floor(r.usage.recoveryAttempts)) }
+        : {}),
+      ...(typeof r.usage?.recoveryOverflowAttempts === 'number' &&
+      Number.isFinite(r.usage.recoveryOverflowAttempts)
+        ? { recoveryOverflowAttempts: Math.max(0, Math.floor(r.usage.recoveryOverflowAttempts)) }
+        : {}),
+      ...(typeof r.usage?.preDispatchCancellations === 'number' &&
+      Number.isFinite(r.usage.preDispatchCancellations)
+        ? { preDispatchCancellations: Math.max(0, Math.floor(r.usage.preDispatchCancellations)) }
+        : {}),
+      ...(Array.isArray(r.usage?.attemptLedger)
+        ? { attemptLedger: normalizeAttemptLedger(r.usage.attemptLedger) }
         : {}),
       inputTokens: Math.max(0, asNumber(r.usage?.inputTokens, 0)),
       outputTokens: Math.max(0, asNumber(r.usage?.outputTokens, 0)),
@@ -551,6 +734,14 @@ export function recoverJarvisRunsOnBoot(runs: readonly JarvisRun[]): {
       updatedAt: now,
       lastActivityAt: now,
       steps: { ...run.steps },
+      // Never mutate the caller's usage ledger: recovery records are new facts
+      // about this stored run and must be persisted by the caller's snapshot.
+      usage: {
+        ...run.usage,
+        ...(run.usage.attemptLedger
+          ? { attemptLedger: run.usage.attemptLedger.map((record) => ({ ...record })) }
+          : {}),
+      },
     };
     for (const [id, step] of Object.entries(next.steps)) {
       if (step.status !== 'running') continue;
@@ -567,12 +758,17 @@ export function recoverJarvisRunsOnBoot(runs: readonly JarvisRun[]): {
         next.steps[id] = {
           ...step,
           status: 'pending',
-          // The interrupted attempt produced no usable checkpoint. Allow one
-          // more attempt without widening the configured retry budget.
-          attempts: Math.max(0, step.attempts - 1),
+          // Attempt counts are never decremented. The provider attempt charge is
+          // recovered from the durable ledger: a reservation that was pending
+          // when the process died is conservatively recorded as dispatched and
+          // charged to the recovery allowance (or overflow).
           error: 'Interrupted by an application restart; this read-only step will be retried on resume.',
         };
       }
+    }
+    if (next.workerRuntime === 'local') {
+      recoverInterruptedAttempts(next, now);
+      ensureAttemptAccounting(next);
     }
     recovered.push(run.id);
     return next;
@@ -581,6 +777,25 @@ export function recoverJarvisRunsOnBoot(runs: readonly JarvisRun[]): {
   // its own authorization. Apply the same fail-closed policy even when a caller
   // supplies runs directly instead of through `parseJarvisRuns`.
   for (const run of out) applyRestoredAuthorityPolicy(run, now);
+  // A PAUSED local run may also carry a reservation that was never finalized
+  // (a crash between reserve and pause/commit). It is non-terminal, so it can be
+  // resumed; recover its pending attempt conservatively as a real provider try.
+  for (let i = 0; i < out.length; i += 1) {
+    const run = out[i];
+    if (run.workerRuntime !== 'local') continue;
+    if (['completed', 'failed', 'cancelled'].includes(run.status)) continue;
+    if (!(run.usage.attemptLedger ?? []).some((record) => record.disposition === 'pending')) continue;
+    const next: JarvisRun = {
+      ...run,
+      usage: {
+        ...run.usage,
+        attemptLedger: (run.usage.attemptLedger ?? []).map((record) => ({ ...record })),
+      },
+    };
+    recoverInterruptedAttempts(next, now);
+    ensureAttemptAccounting(next);
+    out[i] = next;
+  }
   return { runs: out, recovered };
 }
 
