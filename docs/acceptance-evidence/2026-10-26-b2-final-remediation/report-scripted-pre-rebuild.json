@@ -1,0 +1,333 @@
+{
+  "startedAt": "2026-10-26T09:43:55.621Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_b2_final_5524_1793007835621",
+  "mode": "native controller + localhost scripted provider (no external network)",
+  "checks": [
+    {
+      "name": "isolated data root is the throwaway root",
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_final_5524_1793007835621\"}"
+    },
+    {
+      "name": "project created",
+      "ok": true,
+      "detail": "e483a8eb-f646-41fb-b9cc-8ad715fceead"
+    },
+    {
+      "name": "decoy project created",
+      "ok": true,
+      "detail": "9bc3a463-1985-452b-a642-da56a383bee8"
+    },
+    {
+      "name": "synthetic registers seeded",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A: ordinary status question executes get_project_overview with no provider call",
+      "ok": true,
+      "detail": "provider calls=0 · tool=FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\""
+    },
+    {
+      "name": "B1: not hijacked by get_project_overview — What is overdue on the B2 — Steypuvinna probe task?",
+      "ok": true,
+      "detail": "provider calls=1 · answer=The project has two days left and the meeting action is unassigned. · tool=The project has two days left and the meeting action is unassigned.\n\n09:44\nAtlas"
+    },
+    {
+      "name": "B2: not hijacked by get_project_overview — Hvað er staðan á bílnum?",
+      "ok": true,
+      "detail": "provider calls=1 · answer=The project has two days left and the meeting action is unassigned. · tool=The project has two days left and the meeting action is unassigned.\n\n09:44\nAtlas"
+    },
+    {
+      "name": "B3: not hijacked by get_project_overview — Use list_tasks to tell me what is overdue.",
+      "ok": true,
+      "detail": "provider calls=1 · answer=The project has two days left and the meeting action is unassigned. · tool=The project has two days left and the meeting action is unassigned.\n\n09:44\nAtlas"
+    },
+    {
+      "name": "C: model-driven overview returns the canonical grounded answer",
+      "ok": true,
+      "detail": "provider calls=2 · answer=FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: e483a8eb-f646-41fb-b9cc-8ad715fcee"
+    },
+    {
+      "name": "C: no business register write occurred",
+      "ok": true,
+      "detail": "{\"before\":{\"tasks\":3,\"rfis\":1,\"risks\":0,\"meeting_minutes\":1},\"after\":{\"tasks\":3,\"rfis\":1,\"risks\":0,\"meeting_minutes\":1}}"
+    },
+    {
+      "name": "D pre-dispatch Stop: zero new llama.cpp tasks on a pre-dispatch attempt",
+      "ok": true,
+      "detail": "[{\"attempt\":1,\"created\":[]}]"
+    },
+    {
+      "name": "D pre-dispatch Stop: cancelled turn does not advance the bookmark",
+      "ok": true,
+      "detail": "{\"before\":{\"projects\":{\"e483a8eb-f646-41fb-b9cc-8ad715fceead\":{\"at\":1793007843837,\"id\":\"01e0096a-6b21-42bd-bad7-b1b5c353fdc4\"}}},\"after\":{\"projects\":{\"e483a8eb-f646-41fb-b9cc-8ad715fceead\":{\"at\":1793007843837,\"id\":\"01e0096a-6b21-42bd-bad7-b1b5c353fdc4\"}}}}"
+    },
+    {
+      "name": "E: dispatched local request is cancelled",
+      "ok": true,
+      "detail": "{\"cancelFact\":{\"armed\":false,\"cancelled\":true,\"dispatched\":true,\"pending\":false,\"responded\":true},\"payload\":{\"cancelled\":true,\"content\":\"\",\"model\":\"qwen3.5:4b\",\"streamId\":\"e2e-direct-1793007869114-24388d99ac7068\",\"toolCalls\":null}}"
+    },
+    {
+      "name": "F: immediate next local request succeeds without restart",
+      "ok": true,
+      "detail": "{\"text\":\"Já\",\"error\":null,\"payload\":{\"content\":\"Já\",\"model\":\"qwen3.5:4b\",\"streamId\":\"e2e-direct-1793007869532-cf65e773d872f\",\"toolCalls\":null}}"
+    },
+    {
+      "name": "G: bookmark advanced for the delivered model-driven overview",
+      "ok": true,
+      "detail": "{\"at\":1793007843837,\"id\":\"01e0096a-6b21-42bd-bad7-b1b5c353fdc4\"}"
+    },
+    {
+      "name": "H: the answer never names the decoy project",
+      "ok": true,
+      "detail": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: e483a8eb-f646-41fb-b9cc-8ad715fceead)\nStatus: active | Lifecycle: active |"
+    },
+    {
+      "name": "I: the only provider traffic is localhost",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "I: no external model endpoint is configured",
+      "ok": true,
+      "detail": "[\"/v1/chat/completions\",\"/v1/chat/completions\",\"/v1/chat/completions\",\"/v1/chat/completions\",\"/v1/chat/completions\",\"/v1/chat/completions\",\"/v1/chat/completions\",\"/v1/chat/completions\",\"/v1/chat/completions\",\"/v1/chat/completions\",\"/v1/chat/completions\",\"/v1/chat/completions\",\"/v1/chat/completions\",\"/v1/chat/completions\"]"
+    },
+    {
+      "name": "I: production data root untouched",
+      "ok": true,
+      "detail": "{\"dataChanged\":false,\"localChanged\":false,\"before\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1460,\"bytes\":800029989,\"digest\":\"9a6d04fe9bb688a12f35d96e2f80958261ccd769f60218eed718d7397d0f396e\"},\"local\":{\"exists\":true,\"files\":5508,\"bytes\":264027823,\"digest\":\"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6\"}},\"after\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1460,\"bytes\":800029989,\"digest\":\"9a6d04fe9bb688a12f35d96e2f80958261ccd769f60218eed718d7397d0f396e\"},\"local\":{\"exists\":true,\"files\":5508,\"bytes\":264027823,\"digest\":\"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6\"}}}"
+    }
+  ],
+  "turns": [
+    {
+      "id": "A",
+      "answer": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: e483a8eb-f646-41fb-b9cc-8ad715fceead)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 2 tasks — 2 open, 0 done, 0 archived; 1 overdue, 1 blocked; 1 open without a due date, 0 open without an assignee.\n- Deliverables: 0 deliverables — 0 open, 0 delivered, 0 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 1 RFI — 1 awaiting a response (1 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 1 record, latest 24.10.2026; 1 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- No phase information is recorded: no task carries a `phase:` tag and no deliverable has a phase.\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\nTasks (1):\n- [todo] — B2 — Steypuvinna (overdue) — due 23.10.2026 — assignee: Jón Jónsson — OVERDUE (ID: 3e2aaf09-ccf3-4808-8708-24ba23e33873)\nRFIs (1):\n- [submitted] — RFI-901 — B2 — Foundation detail — due 24.10.2026 — assigned to: UNKNOWN — OVERDUE (ID: 20603ac6-7400-472a-bd7c-925980b26155)\n\nB",
+      "tool": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: e483a8eb-f646-41fb-b9cc-8ad715fceead)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACT"
+    },
+    {
+      "id": "B1",
+      "text": "What is overdue on the B2 — Steypuvinna probe task?",
+      "providerCalls": 1,
+      "answer": "The project has two days left and the meeting action is unassigned.",
+      "tool": "The project has two days left and the meeting action is unassigned.\n\n09:44\nAtlas"
+    },
+    {
+      "id": "B2",
+      "text": "Hvað er staðan á bílnum?",
+      "providerCalls": 1,
+      "answer": "The project has two days left and the meeting action is unassigned.",
+      "tool": "The project has two days left and the meeting action is unassigned.\n\n09:44\nAtlas"
+    },
+    {
+      "id": "B3",
+      "text": "Use list_tasks to tell me what is overdue.",
+      "providerCalls": 1,
+      "answer": "The project has two days left and the meeting action is unassigned.",
+      "tool": "The project has two days left and the meeting action is unassigned.\n\n09:44\nAtlas"
+    },
+    {
+      "id": "C",
+      "answer": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: e483a8eb-f646-41fb-b9cc-8ad715fceead)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 2 tasks — 2 open, 0 done, 0 archived; 1 overdue, 1 blocked; 1 open without a due date, 0 open without an assignee.\n- Deliverables: 0 deliverables — 0 open, 0 delivered, 0 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 1 RFI — 1 awaiting a response (1 overdue), 0 answered but not closed, 0 closed/rejected/cancelled.\n- Change orders: 0 change orders — 0 pending a decision (0 past their required date); pending cost impact 0 kr.\n- Coordination: 0/0 gate(s) outstanding (0 overdue); 0 blocked handoff(s), 0 overdue.\n- Meeting minutes: 1 record, latest 24.10.2026; 1 recorded action item(s) past their required date.\n\nPHASES (counts only; a task tagged to two phases counts in both)\n- No phase information is recorded: no task carries a `phase:` tag and no deliverable has a phase.\n\nOUTSTANDING MILESTONES (design-coordination gates)\n- None recorded as outstanding.\n\nOUTSTANDING DELIVERABLES (Afurðir)\n- None recorded as open.\n\nOVERDUE\nTasks (1):\n- [todo] — B2 — Steypuvinna (overdue) — due 23.10.2026 — assignee: Jón Jónsson — OVERDUE (ID: 3e2aaf09-ccf3-4808-8708-24ba23e33873)\nRFIs (1):\n- [submitted] — RFI-901 — B2 — Foundation detail — due 24.10.2026 — assigned to: UNKNOWN — OVERDUE (ID: 20603ac6-7400-472a-bd7c-925980b26155)\n\nBLOCKED (unfinished dependency, explicit blocked status, or a linked open decision)\n- [blocked] — B2 — Frágangur (blocked) — no due date — assignee: Anna Anna — blocked by no blocker is recorded — UNKNOWN (ID: 59d91073-d5c5-41f0-98c7-73fa08df92cd)\n\nAT RISK (open risk register; application score bands)\n- No open risk is recorded. 0 risks recorded in total; this is the register, not a claim that the project has no risk.\n\nDECISIONS & RFIs REQUIRING ATTENTION\n- [recorded] — B2 — Design meeting — item 1 — due 24.10.2026 — action owner: Jón Jónsson — OVERDUE — meeting action (ID: 01e0096a-6b21-42bd-bad7-b1b5c353fdc4)\n- [submitted] — RFI-901 — B2 — Foundation detail — due 24.10.2026 — assigned to: UNKNOWN — OVERDUE — rfi awaiting (ID: 20603ac6-7400-472a-bd7c-925980b26155)\n\nCHANGES SINCE THE PREVIOUS REVIEW\nNo record read has changed since the recorded review at 26.10.2026 09:44. Deletions cannot be detected from a current-row read.\n\nPRIORITIES — deterministic calculation (application rule; suggestions, not facts and not changes)\n1. RFI-901 — B2 — Foundation detail — awaiting a response past its response date (24.10.2026) — (ID: 20603ac6-7400-472a-bd7c-925980b26155)\n2. B2 — Frágangur (block",
+      "tool": "FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).\nProject: \"B2 Native Project\" (ID: e483a8eb-f646-41fb-b9cc-8ad715fceead)\nStatus: active | Lifecycle: active | Start: not recorded | End: NOT RECORDED | Budget: NOT RECORDED\nNo project completion percentage is computed: the data model has no canonical completion measure and the registers are incomplete.\n\nFACTS — COUNTS FROM PROJECT RECORDS\n- Tasks: 2 tasks — 2 open, 0 done, 0 archived; 1 overdue, 1 blocked; 1 open without a due date, 0 open without an assignee.\n- Deliverables: 0 deliverables — 0 open, 0 delivered, 0 approved, 0 cancelled; 0 overdue, 0 open without a planned due date.\n- Risks: 0 risks — 0 open (0 critical, 0 high, 0 medium, 0 low), 0 closed; 0 past their due date.\n- RFIs: 1 RFI — 1 awa"
+    }
+  ],
+  "mockRequests": [
+    {
+      "method": "OPTIONS",
+      "url": "/v1/chat/completions",
+      "at": 1793007842392,
+      "stream": false,
+      "messages": 0
+    },
+    {
+      "method": "POST",
+      "url": "/v1/chat/completions",
+      "at": 1793007842397,
+      "stream": false,
+      "messages": 1
+    },
+    {
+      "method": "OPTIONS",
+      "url": "/v1/chat/completions",
+      "at": 1793007852461,
+      "stream": false,
+      "messages": 0
+    },
+    {
+      "method": "POST",
+      "url": "/v1/chat/completions",
+      "at": 1793007852465,
+      "stream": true,
+      "messages": 2
+    },
+    {
+      "method": "OPTIONS",
+      "url": "/v1/chat/completions",
+      "at": 1793007855273,
+      "stream": false,
+      "messages": 0
+    },
+    {
+      "method": "POST",
+      "url": "/v1/chat/completions",
+      "at": 1793007855276,
+      "stream": true,
+      "messages": 2
+    },
+    {
+      "method": "OPTIONS",
+      "url": "/v1/chat/completions",
+      "at": 1793007858261,
+      "stream": false,
+      "messages": 0
+    },
+    {
+      "method": "POST",
+      "url": "/v1/chat/completions",
+      "at": 1793007858264,
+      "stream": true,
+      "messages": 2
+    },
+    {
+      "method": "OPTIONS",
+      "url": "/v1/chat/completions",
+      "at": 1793007861213,
+      "stream": false,
+      "messages": 0
+    },
+    {
+      "method": "POST",
+      "url": "/v1/chat/completions",
+      "at": 1793007861215,
+      "stream": true,
+      "messages": 2
+    },
+    {
+      "method": "OPTIONS",
+      "url": "/v1/chat/completions",
+      "at": 1793007861246,
+      "stream": false,
+      "messages": 0
+    },
+    {
+      "method": "POST",
+      "url": "/v1/chat/completions",
+      "at": 1793007861248,
+      "stream": false,
+      "messages": 2
+    },
+    {
+      "method": "OPTIONS",
+      "url": "/v1/chat/completions",
+      "at": 1793007862850,
+      "stream": false,
+      "messages": 0
+    },
+    {
+      "method": "POST",
+      "url": "/v1/chat/completions",
+      "at": 1793007862853,
+      "stream": false,
+      "messages": 1
+    }
+  ],
+  "before": null,
+  "after": {
+    "projects": 2,
+    "tasks": 3,
+    "rfis": 1,
+    "meeting_minutes": 1,
+    "app_state": 2,
+    "ai_conversations": 1
+  },
+  "productionSnapshot": {
+    "before": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "9a6d04fe9bb688a12f35d96e2f80958261ccd769f60218eed718d7397d0f396e"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    },
+    "after": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "9a6d04fe9bb688a12f35d96e2f80958261ccd769f60218eed718d7397d0f396e"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    }
+  },
+  "limitations": [],
+  "preDispatch": {
+    "attempts": [
+      {
+        "attempt": 1,
+        "created": []
+      }
+    ],
+    "bookmark": {
+      "before": {
+        "projects": {
+          "e483a8eb-f646-41fb-b9cc-8ad715fceead": {
+            "at": 1793007843837,
+            "id": "01e0096a-6b21-42bd-bad7-b1b5c353fdc4"
+          }
+        }
+      },
+      "after": {
+        "projects": {
+          "e483a8eb-f646-41fb-b9cc-8ad715fceead": {
+            "at": 1793007843837,
+            "id": "01e0096a-6b21-42bd-bad7-b1b5c353fdc4"
+          }
+        }
+      }
+    }
+  },
+  "directLocal": {
+    "cancelFact": {
+      "armed": false,
+      "cancelled": true,
+      "dispatched": true,
+      "pending": false,
+      "responded": true
+    },
+    "longPayload": {
+      "cancelled": true,
+      "content": "",
+      "model": "qwen3.5:4b",
+      "streamId": "e2e-direct-1793007869114-24388d99ac7068",
+      "toolCalls": null
+    },
+    "nextText": "Já",
+    "nextError": null
+  },
+  "appLogTail": "[2026-10-26 09:43:57] === Gunnars Notebook Starting ===\n[2026-10-26 09:43:57] Version: 3.79.37\n[2026-10-26 09:43:57] App identifier: com.gunnar.notebook\n[2026-10-26 09:43:57] [Tauri] ISOLATED INSTANCE — ISOLATED — GUNNARS_DATA_DIR → \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_final_5524_1793007835621\"\n[2026-10-26 09:43:57] Data directory: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_final_5524_1793007835621\"\n[2026-10-26 09:43:59] [Tauri] ISOLATED INSTANCE — ISOLATED — GUNNARS_DATA_DIR → \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_final_5524_1793007835621\"\n[2026-10-26 09:43:59] [Tauri] Database initialized at: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_final_5524_1793007835621\\\\database\\\\gunnars.db\"\n[2026-10-26 09:43:59] [Tauri] Checking Ollama status...\n[2026-10-26 09:44:00] [Tauri] Ollama is running and ready\n[2026-10-26 09:44:00] [Tauri] AI backend is llama.cpp — starting llama-server\n[2026-10-26 09:44:00] [Tauri]   exe: \"C:\\\\Users\\\\goe\\\\llama.cpp\\\\llama-server.exe\"\n[2026-10-26 09:44:00] [Tauri]   model: \"C:\\\\Users\\\\goe\\\\Llama.cpp\\\\models\\\\Qwen3.5-4B-Q4_K_M.gguf\"\n[2026-10-26 09:44:00] [Tauri] App initialized. Data dir: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_final_5524_1793007835621\"\n[2026-10-26 09:44:00] [Tauri] API server starting on http://127.0.0.1:9001\n[2026-10-26 09:44:00] [Tauri] Orphaned ingest jobs reset to queued\n[2026-10-26 09:44:00] [Tauri] Ingest worker started for background processing\n[2026-10-26 09:44:00] [Tauri] Telegram bot checking for stored configuration...\n[2026-10-26 09:44:00] [Tauri] Window focused - checking model health after potential sleep/wake\n",
+  "finishedAt": "2026-10-26T09:44:36.839Z",
+  "fatal": null,
+  "failures": [],
+  "verdict": "PASS"
+}

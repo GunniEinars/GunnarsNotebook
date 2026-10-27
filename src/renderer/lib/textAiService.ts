@@ -58,6 +58,7 @@ export class TextAiService {
           signal
         );
         const totalDuration = Date.now() - startTime;
+        const content = stripThinkingContent(data.message?.content || '');
 
         // Log metrics
         logRequestMetrics({
@@ -73,10 +74,14 @@ export class TextAiService {
               : undefined,
           isJob: false,
           timestamp: new Date().toISOString(),
+          success: content.trim().length > 0,
+          ...(content.trim().length === 0
+            ? { errorMessage: 'Model returned an empty response.' }
+            : {}),
         });
 
         return {
-          content: stripThinkingContent(data.message?.content || ''),
+          content,
           agentName: 'Atlas',
           toolCalls: [],
           metadata: { model: selectedModel, duration: totalDuration, tier: 'chat' },
@@ -121,6 +126,7 @@ export class TextAiService {
           signal
         );
         const totalDuration = Date.now() - startTime;
+        const content = stripThinkingContent(data.message?.content || '');
 
         logRequestMetrics({
           model,
@@ -131,10 +137,14 @@ export class TextAiService {
           totalLatencyMs: totalDuration,
           isJob: false,
           timestamp: new Date().toISOString(),
+          success: content.trim().length > 0,
+          ...(content.trim().length === 0
+            ? { errorMessage: 'Model returned an empty response.' }
+            : {}),
         });
 
         return {
-          content: stripThinkingContent(data.message?.content || ''),
+          content,
           agentName: 'Atlas',
           toolCalls: [],
           metadata: { model, duration: totalDuration, tier: 'chat' },
@@ -179,6 +189,8 @@ export class TextAiService {
         const toolCalls = extractToolCalls(parsed);
 
         // Log metrics
+        const producedToolCall = toolCalls.length > 0;
+        const producedText = String(responseText ?? '').trim().length > 0;
         logRequestMetrics({
           model,
           numCtx: STANDARD_NUM_CTX,
@@ -188,6 +200,10 @@ export class TextAiService {
           totalLatencyMs: duration,
           isJob: false,
           timestamp: new Date().toISOString(),
+          success: producedText || producedToolCall,
+          ...(!producedText && !producedToolCall
+            ? { errorMessage: 'Model returned an empty response.' }
+            : {}),
         });
 
         return {
@@ -212,7 +228,7 @@ export class TextAiService {
   async *streamChatResponse(
     messages: Array<{ role: string; content: string }>,
     model: string = MODELS.default,
-    _signal?: AbortSignal,
+    signal?: AbortSignal,
     numPredict?: number,
     ttfDeadlineMs?: number, // if set, yields '__TTF_EXCEEDED__' when no first token within this many ms
     tools?: object[], // native tool schemas (OpenAI format) for structured tool calling
@@ -222,6 +238,8 @@ export class TextAiService {
     // passes true. See AiSettings.localThinking.
     allowThinking = false
   ): AsyncGenerator<string, void, unknown> {
+    // A cancelled turn must not start a provider request at all.
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     markUserRequest();
 
     const startTime = Date.now();
@@ -249,6 +267,56 @@ export class TextAiService {
       let tokenCount = 0; // Track token count for tok/s metric
       // Native tool_calls captured from the ai-stream-done event payload
       let pendingNativeToolCalls: any[] | null = null;
+      // B2 reliability closeout — terminal cancellation is a BACKEND fact, not
+      // just "the UI stopped reading". The Stop control aborts the signal; this
+      // asks Rust to terminate the HTTP stream so the single llama-server slot
+      // is released for the next legitimate turn. Sent once per stream.
+      let cancelRequested = false;
+      /**
+       * The in-flight backend command. Retained so a timeout can distinguish
+       * "the UI stopped waiting" from "the Rust stream has actually returned".
+       * Awaiting this after `ai_stream_cancel` is the settlement point the B2
+       * remediation requires before the timeout answer is delivered.
+       */
+      let dispatchPromise: Promise<unknown> | null = null;
+      /**
+       * TRUE once `ai_stream_chat` has been invoked. Before this point a Stop
+       * must prevent the request from ever being sent; sending a cancel for a
+       * stream that was never registered is what the previous implementation
+       * did (and Rust could only answer `cancelled:false`).
+       */
+      let dispatched = false;
+      let cancelPromise: Promise<any | null> | null = null;
+      const sendCancel = (): Promise<any | null> => {
+        if (cancelPromise) return cancelPromise;
+        // `armIfAbsent` is the ordering contract: if the cancel reaches Rust
+        // before `ai_stream_chat` has registered, Rust arms a pre-cancel that
+        // the command consumes at registration, BEFORE it dispatches. A
+        // one-shot cancel against a maybe-unregistered stream is therefore not
+        // the only mechanism (see `ai_stream_cancel` / `take_pre_cancel`).
+        cancelPromise = tauriAdapter
+          .invoke('ai_stream_cancel', { streamId, armIfAbsent: true })
+          .then((fact: any) => fact ?? null)
+          .catch((error: unknown) => {
+            // The local stream watchdog still ends the generator; this is the
+            // backend cleanup, and a failure here must not become a UI error.
+            console.warn('[OllamaService] Stream cancel failed', error);
+            return null;
+          });
+        return cancelPromise;
+      };
+      const onAbort = () => {
+        cancelRequested = true;
+        // Only a request that may have been sent needs a backend cancel. A
+        // pre-dispatch abort is handled by the explicit guard below, so the
+        // turn never reaches the provider at all.
+        if (dispatched) void sendCancel();
+        if (tokenCallback) {
+          tokenCallback('');
+          tokenCallback = null;
+        }
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
 
       const unlistenToken = await tauriAdapter.listen(
         'ai-stream-token',
@@ -325,6 +393,31 @@ export class TextAiService {
         }
       );
 
+      const disposeRegisteredListeners = () => {
+        unlistenToken();
+        unlistenDone();
+        unlistenReasoning();
+        unlistenError();
+        if (signal) signal.removeEventListener('abort', onAbort);
+      };
+      const abortedBeforeDispatch = () => {
+        const error = new Error('The model request was cancelled before dispatch.');
+        error.name = 'AbortError';
+        return error;
+      };
+
+      // PRE-DISPATCH GUARD. The four `listen()` calls above are asynchronous; a
+      // Stop that lands while they are still resolving used to fall through to
+      // `ai_stream_chat` anyway, so a provider request started AFTER the UI had
+      // already reported cancellation. Re-check the signal here — and again
+      // immediately before dispatch — and send NOTHING. Disposal is explicit
+      // because the `finally` below only runs once the request has been
+      // dispatched.
+      if (signal?.aborted || cancelRequested) {
+        disposeRegisteredListeners();
+        throw abortedBeforeDispatch();
+      }
+
       // Thinking is opt-in per request (Settings → localThinking). When it is ON we must
       // NOT also inject `/no_think` — the two instructions contradict each other and the
       // model would keep answering flat. Rust mirrors this gate before it sends
@@ -332,7 +425,18 @@ export class TextAiService {
       const thinking = allowThinking && LOCAL_THINKING();
       const messagesToSend = thinking ? messages : suppressThinking(messages, model);
 
-      tauriAdapter
+      // Dispatch is a fact from this line on. An abort that lands after the
+      // check below but before `invoke` is covered by the Rust pre-cancel
+      // contract (`armIfAbsent`), so it still cannot start a provider request
+      // that outlives the cancelled turn.
+      dispatched = true;
+      if (signal?.aborted || cancelRequested) {
+        sendCancel();
+        disposeRegisteredListeners();
+        throw abortedBeforeDispatch();
+      }
+
+      dispatchPromise = tauriAdapter
         .invoke('ai_stream_chat', {
           model,
           messages: messagesToSend,
@@ -357,7 +461,44 @@ export class TextAiService {
           rejectStream(err);
         });
 
+      const waitMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+      /**
+       * Timeout settlement, in two distinct facts:
+       *
+       *  - `signalled`: `ai_stream_cancel` accepted the cancel for THIS stream
+       *    (or armed a pre-cancel for it). It does not by itself prove the
+       *    provider task stopped.
+       *  - `settled`: the `ai_stream_chat` command itself returned, which is
+       *    when Rust has dropped the HTTP response stream. Only then may the
+       *    timeout answer be delivered as if the request is no longer active.
+       *
+       * Both waits are bounded. A backend that does not answer the cancel must
+       * not hang the UI, and the caller must be told which fact was observed
+       * rather than being shown a UI-only "settled" claim.
+       */
+      const cancelAndWaitForBackend = async (): Promise<{
+        signalled: boolean;
+        settled: boolean;
+      }> => {
+        const factPromise = sendCancel();
+        const dispatchDone: Promise<boolean> = dispatchPromise
+          ? dispatchPromise.then(
+              () => true,
+              () => true
+            )
+          : Promise.resolve(false);
+        const [fact, settled] = await Promise.all([
+          Promise.race([factPromise, waitMs(2000).then(() => null)]),
+          Promise.race([dispatchDone, waitMs(3000).then(() => false)]),
+        ]);
+        const signalled =
+          !!fact && (fact.cancelled === true || fact.armed === true);
+        return { signalled, settled };
+      };
+
       let timedOut = false;
+      let ttfExceeded = false;
+      let timeoutCancel: { signalled: boolean; settled: boolean } | null = null;
       try {
         const STREAM_TIMEOUT = 600000;
         // Single model — uniform timeouts.
@@ -373,23 +514,40 @@ export class TextAiService {
         let thinkBuffer = '';
 
         while (!isDone || tokenQueue.length > 0) {
+          // Terminal cancellation wins over every timeout branch: a stopped
+          // turn must not be reported as a slow model, and must not emit a
+          // synthetic "try again" answer.
+          if (signal?.aborted) {
+            cancelRequested = true;
+            void sendCancel();
+            break;
+          }
           const now = Date.now();
           if (now - startTime > STREAM_TIMEOUT) {
             timedOut = true;
+            timeoutCancel = await cancelAndWaitForBackend();
             break;
           }
           // TTF deadline — fires within ≤100ms of deadline (reliable polling-based check).
           // Eliminates the unreliable Promise.race(nextPromise, setTimeout) in agentController.
           if (ttfDeadlineMs && !firstTokenArrived && now - startTime > ttfDeadlineMs) {
+            ttfExceeded = true;
+            // A timeout is a decision to STOP WAITING, not a request to keep the
+            // single llama-server slot busy. Cancel through the existing
+            // mechanism and wait (bounded) for the backend command to return
+            // before announcing anything to the user.
+            timeoutCancel = await cancelAndWaitForBackend();
             yield '__TTF_EXCEEDED__';
             break;
           }
           if (!firstTokenArrived && now - lastTokenTime > effectiveLoadTimeout) {
             timedOut = true;
+            timeoutCancel = await cancelAndWaitForBackend();
             break;
           }
           if (firstTokenArrived && now - lastTokenTime > TOKEN_TIMEOUT) {
             timedOut = true;
+            timeoutCancel = await cancelAndWaitForBackend();
             break;
           }
 
@@ -431,13 +589,23 @@ export class TextAiService {
           if (cleaned) yield cleaned;
         }
 
-        if (timedOut) {
+        if (timedOut && !cancelRequested) {
           const elapsed = Math.round((Date.now() - startTime) / 1000);
+          // The UI must not claim a release it did not observe. `settled` is the
+          // backend command having returned (Rust has dropped the response
+          // stream); `signalled` alone means the cancel was accepted but the
+          // request may still be unwinding. Actual llama.cpp task release is a
+          // separate, measured fact reported by the native acceptance run.
+          const cancelLine = timeoutCancel?.settled
+            ? ' The local backend stopped streaming this request; the model may still be finishing its current task.'
+            : timeoutCancel?.signalled
+              ? ' I sent a cancellation, but the local backend did not confirm it stopped within 3 seconds — the next request may wait.'
+              : ' I could not confirm that the local backend cancelled the request.';
           const errorMsg = !firstTokenArrived
-            ? `I'm having trouble reaching the AI model — no response after ${elapsed}s. Check that Ollama is running and try again.`
-            : `My response was cut short after ${elapsed}s — the model may be under heavy load. Try a shorter message, or switch to cloud mode in Settings.`;
+            ? `I stopped waiting for the AI model after ${elapsed}s — it produced no first token.${cancelLine} Check that llama-server is running and try again, or send a shorter message.`
+            : `My response was cut short after ${elapsed}s — the model may be under heavy load.${cancelLine} Try a shorter message, or switch to cloud mode in Settings.`;
           console.error(
-            `[OllamaService] Stream timeout: firstToken=${firstTokenArrived}, elapsed=${elapsed}s`
+            `[OllamaService] Stream timeout: firstToken=${firstTokenArrived}, elapsed=${elapsed}s, signalled=${timeoutCancel?.signalled ?? false}, settled=${timeoutCancel?.settled ?? false}`
           );
           yield errorMsg;
         }
@@ -445,7 +613,9 @@ export class TextAiService {
         // Native tool calling: if Ollama returned tool_calls in the done event,
         // emit them as a sentinel token so agentController can dispatch them.
         // This fires AFTER all text tokens (if any) have been yielded.
-        if (!timedOut && pendingNativeToolCalls !== null) {
+        // A CANCELLED turn executes nothing, even if a tool call had already
+        // arrived: the user stopped it before the turn completed.
+        if (!timedOut && !cancelRequested && pendingNativeToolCalls !== null) {
           const nativeCalls: any[] = pendingNativeToolCalls;
           if (nativeCalls.length > 0) {
             const { encodeNativeToolCalls } = await import('./toolSchemas');
@@ -453,13 +623,37 @@ export class TextAiService {
           }
         }
       } finally {
-        unlistenToken();
-        unlistenDone();
-        unlistenError();
-        unlistenReasoning();
+        disposeRegisteredListeners();
+        // Idempotent: the listener normally sent this already. This covers an
+        // abort that landed between the loop's last check and listener removal.
+        if (dispatched && signal?.aborted) void sendCancel();
 
-        // Log final metrics
+        // Log final metrics — with the REAL outcome.
+        //
+        // This block used to record every stream as a completed request. A
+        // timed-out, cancelled or empty turn was therefore written to
+        // `ai_model_performance` as `success: true`, and the AI requests panel
+        // showed exactly the failures it exists to diagnose as successful.
         const totalDuration = Date.now() - startTime;
+        const cancelled = Boolean(signal?.aborted) || cancelRequested;
+        // The callbacks above can mutate these, which TS's control-flow
+        // analysis does not model across the closure boundary.
+        const nativeCallCount = ((pendingNativeToolCalls as any[] | null) ?? []).length;
+        const streamFailure = streamError as Error | null;
+        const hadToolCalls = nativeCallCount > 0;
+        const empty = tokenCount === 0 && !hadToolCalls;
+        const failed = cancelled || timedOut || ttfExceeded || !!streamFailure || empty;
+        const errorMessage = cancelled
+          ? 'Request cancelled by the user.'
+          : ttfExceeded
+            ? `Local model produced no first token within ${Math.round((ttfDeadlineMs ?? 0) / 1000)}s.`
+            : timedOut
+              ? `Local model request timed out after ${Math.round(totalDuration / 1000)}s.`
+              : streamFailure
+                ? streamFailure.message || 'Local model stream failed.'
+                : empty
+                  ? 'Model returned an empty response.'
+                  : undefined;
         logRequestMetrics({
           model,
           numCtx: STANDARD_NUM_CTX,
@@ -467,6 +661,8 @@ export class TextAiService {
           totalLatencyMs: totalDuration,
           isJob: false,
           timestamp: new Date().toISOString(),
+          success: !failed,
+          ...(errorMessage ? { errorMessage } : {}),
         });
 
         // Append telemetry record (fire-and-forget)
@@ -479,7 +675,7 @@ export class TextAiService {
               provider: 'ollama',
               ttf_ms: firstTokenTime ? firstTokenTime - startTime : null,
               total_ms: totalDuration,
-              timed_out: timedOut ? 1 : 0,
+              timed_out: timedOut || ttfExceeded ? 1 : 0,
               fallback_used: 0,
               token_count: tokenCount,
               tok_per_sec:
@@ -496,3 +692,4 @@ export class TextAiService {
 }
 
 export const textAiService = new TextAiService();
+

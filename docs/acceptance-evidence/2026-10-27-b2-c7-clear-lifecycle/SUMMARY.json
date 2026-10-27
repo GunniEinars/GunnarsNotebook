@@ -1,0 +1,170 @@
+{
+  "pass": "C7 - Notebook pending-Clear submission boundary and isolated Clear-after-unmount evidence",
+  "date": "2026-10-27",
+  "status": "implementation complete in the working tree; verified by focused, full and native gates; NOT installed, NOT pushed, NOT production-certified, NOT a declaration of final B2 acceptance",
+  "scope": [
+    "Prevent a new turn from being dispatched into a Notebook conversation while its durable Clear is pending",
+    "Keep unrelated conversations available",
+    "Prove the Clear-after-unmount completion defect independently of the C6 remount-history defect",
+    "Preserve every previously accepted B2 guarantee"
+  ],
+  "originalCause": [
+    "The confirmation dialog closed before the asynchronous durable clear finished, and sendMessage had no pending-Clear state: Send, Enter, the automatic autoSendQuery operation and a reopened panel could append and dispatch a turn into the conversation being cleared.",
+    "useNotebookChatStore.startStream wrote tokens and the final pending response unconditionally, so an in-flight response could write into the cleared identity (or a new turn's placeholder) and its finally could clear a newer stream's loading flag.",
+    "The C6 before/after ran against the pre-C6 shared store, so the Clear-completion defect was not isolated from the remount-history defect."
+  ],
+  "implementation": {
+    "store": "src/renderer/store/useNotebookChatStore.ts - per-identity clearing count and attempt ordinal; begin/endConversationClear, isConversationClearing, getClearAttempt; clear success drops the identity's loading flag; startStream is generation-gated per token, pending response, error and finally path",
+    "panel": "src/renderer/components/notebook/EnhancedChatPanel.tsx - shared clearing subscription and visible status; Send/input/Clear disabled; sendMessage is the ONE submission boundary and refuses with a toast; dispatch-time re-check withdraws an overtaken optimistic turn; completion gated by live instance + dialog identity + latest attempt; stale pendingResponse not applied",
+    "i18n": [
+      "src/renderer/i18n/locales/en/notebook.json",
+      "src/renderer/i18n/locales/is/notebook.json"
+    ],
+    "unchanged": "agentController.clearContext, conversationIdentity.conversationStorageId, the durable tombstone, local mirror and clear epoch",
+    "noNewSubsystem": "reuses the existing Notebook store, panel and controller; no second queue, store, resolver or clear controller"
+  },
+  "clearingLifecycle": [
+    "beginConversationClear runs synchronously before the first await, keyed by conversationStorageId(conversationId, projectId)",
+    "while the count is > 0, sendMessage refuses at entry and immediately before model dispatch; the input, Send button and Clear action are disabled; Enter is prevented; the footer shows Clearing conversation",
+    "only the cleared identity is blocked; project A, project B and the portfolio remain independent",
+    "success: recordConversationCleared drops the bucket/pending response and advances the generation, then endConversationClear releases the flag",
+    "failure: no message state is touched, the flag is released and a retry is allowed; the failure toast is raised only while the initiating instance is live, still displays the cleared identity and is the latest attempt",
+    "endConversationClear runs in a finally on every path, including after unmount",
+    "a later attempt gets a higher ordinal; an earlier completion cannot close a dialog or toast once a newer attempt exists, and the identity stays clearing until all attempts settle"
+  ],
+  "clearAfterUnmountIsolation": {
+    "method": "Kept C6's identity-keyed store. Temporarily restored ONLY the old clear completion (clearMessages(conversationId) on success, unconditional toast on failure), then restored the corrected source byte-for-byte and re-ran the suite against that exact source.",
+    "before": "2 failed / 0 passed",
+    "after": "2 passed / 0 failed",
+    "failedAssertionsBefore": [
+      "successful Clear of project A after unmount: expected the portfolio conversation still displayed; it had been replaced by the welcome/empty state",
+      "failed Clear of project A after unmount: expected toast.error not called; it was called once while B was displayed"
+    ],
+    "restoredPanelHash": "5B4983F7C152570415E571529EFB1D9CCC5F314CC5380F376AD5D9C922320069",
+    "restoredPanelBytes": 101420,
+    "isolationBoundary": "Under C6 identity keying the old wide key is the base/portfolio identity, so the success reproduction displays the portfolio conversation. A project-to-project wildcard wipe cannot recur once the store is identity-keyed; this suite does not claim the remount-history failure proves the Clear defect."
+  },
+  "newTurnDuringClear": {
+    "suite": "src/renderer/tests/b2NotebookClearLifecycle.test.tsx",
+    "result": "9/9 passed",
+    "covered": [
+      "Send, Enter and programmatic auto-send while Clear A is pending",
+      "successful Clear leaves A empty and re-enables sending",
+      "failed Clear preserves A, releases the flag and allows retry",
+      "Clear A pending leaves B fully available",
+      "A -> B -> A keeps A blocked while pending",
+      "two attempts for one identity cannot produce conflicting completions",
+      "delayed pre-clear history read cannot resurrect A",
+      "in-flight streaming model response cannot repopulate A after a successful Clear",
+      "delayed non-streaming reasoning response cannot repopulate A after a successful Clear"
+    ],
+    "dispatchAssertion": "processMessageStream dispatch count is 0 for every blocked send; no optimistic user bubble remains; a warning toast is raised; input is retained"
+  },
+  "gates": {
+    "tscErrors": 0,
+    "focusedB2Set": "123/123 passed (9 files)",
+    "fullRendererUnit": "7,923 passed / 23 skipped / 0 failed across the full set: 465 files / 7,901 tests in one run with the timing-sensitive consent file excluded, plus that file alone 22/22 (466 files total)",
+    "rustSuite": "581 passed / 0 failed / 10 ignored (--skip export_bindings --test-threads=1)",
+    "eslint": "0 errors (4,533 standing warnings)",
+    "powershellLint": "19 clean",
+    "timingRelatedFailures": "The default parallel npm run test on this loaded workstation (65-83% CPU, Teams/SearchHost active) failed 2 of 7,946 tests, both in the unrelated Global-Atlas consent-timing suite b2StandaloneConversation.test.tsx (waitForPendingConsent poll exhausted). The file passes 22/22 alone and 123/123 in the focused set. The full set was completed as the excluded run plus that file alone, both green. Failing log: full-renderer-unit-default-parallel.txt. Not a product failure and not on any Notebook Clear path. A single-worker full run is not valid here because several tests share module-level state."
+  },
+  "native": {
+    "binary": {
+      "path": "src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe",
+      "bytes": 27696285,
+      "sha256": "ECD411FA87AA31D20E78773D3858737029C02443706D8027F4746BF945119792",
+      "fileVersion": "3.79.37",
+      "bundle": "none (tauri build --no-bundle)",
+      "rebuild": "renderer 1m 34s; Rust release 13m 45s"
+    },
+    "standaloneHistory": "29/29 passed",
+    "consentClosure": "16/16 passed",
+    "scriptedIsolation": "26/26 passed",
+    "localWait": "13/13 passed",
+    "deterministicTimeout": "18/18 passed",
+    "productionRoots": "byte-identical before/after every harness run",
+    "reports": {
+      "standalone": { "path": "docs/acceptance-evidence/2026-10-26-b2-standalone-history/report.json", "bytes": 49156, "sha256": "42845B8D51CD8A5106D6E9089B3631A4DA58AE8F4237325DA8C386B2976E5849" },
+      "consent": { "path": "docs/acceptance-evidence/2026-10-26-b2-final-remediation/atlas-b2-consent-closure.json", "bytes": 7609, "sha256": "2CEF62F6F0846B4ED1EAA7919F2526840159ECCB41541496A93EA9078FF6A93A" },
+      "scripted": { "path": "docs/acceptance-evidence/2026-10-26-b2-final-remediation/report-scripted.json", "bytes": 327292, "sha256": "94FF56CE7814B5560F7732D0C0A6D575627B98F3AE1A99336078B6187E4FAE2B" },
+      "localWait": { "path": "docs/acceptance-evidence/2026-10-26-b2-final-remediation/report-local-wait-native.json", "bytes": 9217, "sha256": "98FD39714319CFCDBAC7DF5ABEA2C35278FC1B61A95DF5EEA6E70723CF1E9D93" },
+      "timeoutDeterministic": { "path": "docs/acceptance-evidence/2026-10-26-b2-final-remediation/report-timeout-deterministic.json", "bytes": 10897, "sha256": "D98E85AE6D1F71A91D48FFC49AE14BF97A2F6179241BB9C3B1CA08036D9A3282" }
+    }
+  },
+  "integrity": {
+    "installedProduction": {
+      "version": "3.79.36",
+      "path": "C:\\Users\\goe\\AppData\\Local\\Gunnars Notebook\\gunnars-notebook.exe",
+      "bytes": 27451415,
+      "sha256": "49A48593541869C181A6358ECB1A4CD845859ABF5D0E08F9C4D96BFE1541410F",
+      "changed": false
+    },
+    "frozenInstaller": {
+      "version": "3.79.37",
+      "path": "release-archive/v3.79.37/Gunnars Notebook_3.79.37_x64-setup.exe",
+      "bytes": 9446896,
+      "sha256": "7B86FDF51F655AC44EB44767DB6BC321C3D95AA9AA26DE635462CE8B4C0D6D6C",
+      "changed": false
+    },
+    "productionDataRoot": {
+      "files": 1460,
+      "bytes": 800029989,
+      "digest": "d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386",
+      "changed": false
+    },
+    "productionProfileRoot": {
+      "files": 5508,
+      "bytes": 264027823,
+      "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6",
+      "changed": false
+    }
+  },
+  "sourceHashes": {
+    "src/renderer/store/useNotebookChatStore.ts": "8F7509F2FFEEB476609D90B253F3FEFA5291645E758B25AC4391B4CF597F0F50",
+    "src/renderer/components/notebook/EnhancedChatPanel.tsx": "5B4983F7C152570415E571529EFB1D9CCC5F314CC5380F376AD5D9C922320069",
+    "src/renderer/i18n/locales/en/notebook.json": "C3EE7950B5AEE20AC9160DDA2F8A02F85B896AD0F864943A8B667746CCDF595A",
+    "src/renderer/i18n/locales/is/notebook.json": "AC80178948C2A804BB6BAA4A87E7960933A6CE1B67D45E550C988F1B422BC397",
+    "src/renderer/tests/b2NotebookClearLifecycle.test.tsx": "CD91633C85FDC4F1DAE2521D9588CCF3FF13A2E95BB8349BF2515CC3B0716679",
+    "src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx": "9B7740D7FE347C97D0C7E556BCA688630ECDF67E7D56296457B851D3EB119ED7",
+    "src/renderer/lib/conversationIdentity.ts": "48AFC935D4CBBA193A9275A3DE849B584199B721D0F022B4439D90B726A2BE42",
+    "src/renderer/lib/agentController.ts": "4D0DD06018857B5296951940D0F13312F9F003524AB5C6E1E681853AE64B3B86",
+    "src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe": "ECD411FA87AA31D20E78773D3858737029C02443706D8027F4746BF945119792"
+  },
+  "evidenceHashes": {
+    "b2StandaloneConversation-alone.txt": "214B764D9AAD58F1E162C6D06F57938FBDBEFB3D541FCB817CEA9F87CB91932C",
+    "build-unbundled.txt": "AAF56C1E0D410E91B5D000CC26523F81A076CD84CCF8B7551407D9B652CDDC9F",
+    "clear-after-unmount-after.txt": "46E2435CEF52BA8051ADBFC7F5987165838AF92DA575E406B449DC16E4867830",
+    "clear-after-unmount-before.txt": "3906969EA4D43622CB79448964B0CADAE7242BD5F3A74DBF3356BBFDB214C7BC",
+    "eslint.txt": "B5D76AAA0EC499EFC13450AA673930628AE9890A24E86EA1A1E562EDD80DA8AD",
+    "full-renderer-unit.txt": "E754480767277216B9DA8B30359EF9DA6607E0C4D25958ADB608BED9FE8FD0BB",
+    "full-renderer-unit-default-parallel.txt": "1DD26F9C6048376BDC3C808B597563D5A4C897BAE5BABD4326E6345C79343AD4",
+    "native-consent-closure.txt": "43F17F9966891D68A8639B271DC021B714D6BF453B3AB58BCA22728BFC29CAD2",
+    "native-local-wait.txt": "9A66AC8083AA8C87D686C6F214DA8C473C53303F7191E854338ED514ED369279",
+    "native-scripted-isolation.txt": "3EE9255CEAB83E40A16FAB27D26F57ECD1465B9B6FCC8328E3FC94E1315F29DA",
+    "native-standalone-history.txt": "49BF23903B0A3CAC6439F853D6B1E18D276C2904EFAF851BCAD626D8E8E74149",
+    "native-timeout-deterministic.txt": "00BE0E4D82FEEF9589594ABC601F0E6E94D0445B5046DEB899254AC677ECCE70",
+    "rust-suite.txt": "96E8FA3DE9054C1732E4D20AE345EC4C95020F4430D0F5A5EE0F454C782D0D5C"
+  },
+  "limitations": [
+    "The exact unmount/remount Clear race is not injected natively: release WebView2 exposes no CDP endpoint and a deferred durable Clear would require a production delay hook or a CSP/security change. The proof is the real-component/real-store/real-controller deferred-IPC suite.",
+    "A Clear that fails after its initiating panel unmounted is intentionally silent; the durable history is preserved and shown when reopened.",
+    "A hung durable write leaves that identity truthfully blocked until it settles or the app restarts; there is no clear timeout or force-cancel.",
+    "While a Clear is pending the single action control is the disabled clearing indicator; Stop is unavailable until the clear settles, and an in-flight model turn is generation-gated so it cannot repopulate the cleared thread.",
+    "The clearing state is in-memory by design; a process restart has no in-flight Clear to resume, so a stale flag cannot block a conversation for ever.",
+    "C7's submission boundary is the Notebook surface named in the mission. Global Atlas (ChatInterface) keeps its accepted C5 completion gating; its new-turn-during-Clear behaviour was not changed in this pass and is not claimed closed here."
+  ],
+  "notPerformed": [
+    "No NSIS installer build or installation",
+    "No application installation or production launch",
+    "No production database/Settings/credential change",
+    "No model or runtime replacement",
+    "No CSP relaxation, Windows security change or permanent test hook",
+    "No Git stage, commit or push",
+    "No final B2 acceptance declaration"
+  ],
+  "previousPasses": {
+    "C5": "docs/ATLAS_B2_FINAL_M1_M2_CLOSEOUT.md section 7; evidence under docs/acceptance-evidence/2026-10-27-b2-m1-m2-closeout/",
+    "C6": "docs/ATLAS_B2_FINAL_M1_M2_CLOSEOUT.md section 8; evidence under docs/acceptance-evidence/2026-10-27-b2-notebook-remount/ (preserved unchanged)"
+  }
+}

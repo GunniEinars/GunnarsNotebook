@@ -35,6 +35,8 @@
  * many. Ask this module, never the string.
  */
 
+import { isPastDeadline } from './dateOnly';
+
 /** The statuses that exist. Matches `RfiStatus` in `pages/RfiLog.tsx`. */
 export const RFI_STATUSES = [
   'draft',
@@ -120,7 +122,7 @@ export function isAnsweredRfi(rfi: RfiLike): boolean {
 export function isOverdueRfi(rfi: RfiLike, now: number = Date.now()): boolean {
   if (!isAwaitingResponse(rfi)) return false;
   const due = rfi?.responseDue;
-  return typeof due === 'number' && due > 0 && due < now;
+  return typeof due === 'number' && due > 0 && isPastDeadline(due, now);
 }
 
 /** Days past the response date; 0 when not overdue. */

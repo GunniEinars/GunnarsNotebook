@@ -102,6 +102,10 @@ async function flushMicrotasksAndTimers() {
 }
 
 describe('2b-3B0-N3B-2B1A-R2 — cold module evaluation issues no operational IPC', () => {
+  // This suite COLD-IMPORTS the real App.tsx graph. Its subject is "did the
+  // import fire operational IPC?", not "how fast can 471 files transform under
+  // a fully parallel unit run?" — measured at 30.2s in one run and 16s alone.
+  // The default 30s ceiling made the correctness gate fail for machine load.
   it('A. importing the real App.tsx graph performs ZERO non-status IPC', async () => {
     vi.resetModules();
     tauriInvoke.mockReset();
@@ -146,7 +150,7 @@ describe('2b-3B0-N3B-2B1A-R2 — cold module evaluation issues no operational IP
       expect(callsTo(cmd), `cold fixture import fired ${cmd}`).toHaveLength(0);
     }
   });
-});
+}, 120_000);
 
 describe('2b-3B0-N3B-2B1A-R2 — deferred initializers are inert on import and single-flight on demand', () => {
   it('C1. vectorStore construction is inert; ensureLoaded is single-flight', async () => {

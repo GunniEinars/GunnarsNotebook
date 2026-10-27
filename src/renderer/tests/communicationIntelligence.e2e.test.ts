@@ -576,6 +576,11 @@ vi.mock('../lib/aiRouting', async (importOriginal) => ({
 // ── Imports (after the mocks) ────────────────────────────────────────────────
 
 import { runCommunicationIntelligence, resolveCommunicationProject, clearKnownContactCache } from '../lib/communications/pipeline';
+import { useAiSettingsStore } from '../store/useAiSettingsStore';
+import {
+  getPendingCloudConsent,
+  resolvePendingCloudConsent,
+} from '../lib/cloudConsent';
 import { reviewCommunicationsNow, renderReviewNow } from '../lib/communications/reviewNow';
 import { approveAndApplyProposal, denyProposal } from '../lib/actionProposals';
 import { buildMorningBriefing } from '../lib/communications/briefing';
@@ -640,9 +645,20 @@ function inboxWith(message: Partial<InboxPollResult['messages'][number]> & { ent
   return { ok: true, scanned: 1, newMessages: 1, matches: [], messages: [full] };
 }
 
+const runPipeline = (
+  input: Parameters<typeof runCommunicationIntelligence>[0] = {}
+) =>
+  runCommunicationIntelligence({
+    // The watcher's own explicit opt-in is the background authorization.
+    // Analysis itself is content-gated in the pipeline; this suite exercises
+    // the logic above that gate.
+    analysisAuthorization: { source: 'background' },
+    ...input,
+  });
+
 /** Run one pipeline pass over a single message. */
 async function ingest(message: Parameters<typeof inboxWith>[0]) {
-  return runCommunicationIntelligence({ inbox: inboxWith(message) });
+  return runPipeline({ inbox: inboxWith(message) });
 }
 
 const findingJson = (findings: unknown[], summary = 'Atlas read it') =>
@@ -654,6 +670,9 @@ describe('Live Communications Intelligence — end to end', () => {
   beforeEach(() => {
     seedProjects();
     cloud.reset();
+    // Background analysis is authorized by the watcher's explicit opt-in;
+    // these scenarios exercise the pipeline above that permission gate.
+    useAiSettingsStore.setState({ inboxWatchEnabled: true, calendarWatchEnabled: true });
     // The known-contacts map is cached per TTL in the pipeline (it rarely
     // moves); a test that seeds contacts must not inherit another test's map.
     clearKnownContactCache();
@@ -690,7 +709,7 @@ describe('Live Communications Intelligence — end to end', () => {
     const proposalsAfterFirst = backend.state.proposals.length;
 
     // The RESTART: the same provider window is read again, byte for byte.
-    const second = await runCommunicationIntelligence({
+    const second = await runPipeline({
       inbox: inboxWith({
         entryId: 'ENTRY-A',
         conversationId: 'THREAD-A',
@@ -757,7 +776,7 @@ describe('Live Communications Intelligence — end to end', () => {
         },
       ]),
     );
-    const after = await runCommunicationIntelligence({});
+    const after = await runPipeline({});
     expect(after.analyzed).toBe(1);
     expect(after.proposalsCreated).toBe(1);
     expect(backend.state.proposals[0].projectId).toBe(PROJECT_A.id);
@@ -957,7 +976,7 @@ describe('Live Communications Intelligence — end to end', () => {
       meetings: [meeting],
     };
 
-    const result = await runCommunicationIntelligence({ calendar });
+    const result = await runPipeline({ calendar });
 
     expect(result.created).toBe(1);
     expect(result.analyzed).toBe(1);
@@ -1012,7 +1031,7 @@ describe('Live Communications Intelligence — end to end', () => {
       ],
     };
 
-    const result = await runCommunicationIntelligence({ calendar });
+    const result = await runPipeline({ calendar });
 
     expect(result.created).toBe(1);
     expect(result.deferred).toBe(1);
@@ -1258,7 +1277,13 @@ describe('Live Communications Intelligence — end to end', () => {
     const message = manualMessage('ENTRY-MANUAL');
     (backend.state as any).inbox = [message];
 
-    const review = await reviewCommunicationsNow({ intervalMinutes: 30 });
+    const review = await reviewCommunicationsNow({
+      intervalMinutes: 30,
+      // The watcher opt-in authorizes this review's own cloud batch. The
+      // interactive/headless gates are exercised by the dedicated consent
+      // suites; this scenario is the durability contract.
+      analysisAuthorization: { source: 'background', conversationId: 'e2e-review' },
+    });
 
     expect(review.readOk).toBe(true);
     expect(review.newCommunications).toBe(1);
@@ -1269,7 +1294,7 @@ describe('Live Communications Intelligence — end to end', () => {
     // The loop now runs over the same provider window (the catch-up always
     // re-reads an overlap). It must reuse the record — one row, one analysis,
     // one proposal — not start a second reality.
-    await runCommunicationIntelligence({
+    await runPipeline({
       inbox: { ok: true, scanned: 1, newMessages: 1, matches: [], messages: [message] } as any,
     });
 
@@ -1292,7 +1317,7 @@ describe('Live Communications Intelligence — end to end', () => {
       ]),
     );
     const message = manualMessage('ENTRY-LOOP-FIRST');
-    await runCommunicationIntelligence({
+    await runPipeline({
       inbox: { ok: true, scanned: 1, newMessages: 1, matches: [], messages: [message] } as any,
     });
     expect(backend.state.communications).toHaveLength(1);
@@ -1337,7 +1362,7 @@ describe('Live Communications Intelligence — end to end', () => {
     // `analysisAttempts` and marked it `failed` after three — correspondence the
     // install was only supposed to defer, permanently lost.
     for (let i = 0; i < 4; i++) {
-      const cycle = await runCommunicationIntelligence({});
+      const cycle = await runPipeline({});
       expect(cycle.analyzed).toBe(0);
       expect(cycle.analysisQueueBefore).toBe(1);
       expect(cycle.analysisQueueAfter).toBe(1);
@@ -1361,7 +1386,7 @@ describe('Live Communications Intelligence — end to end', () => {
         },
       ]),
     );
-    const after = await runCommunicationIntelligence({});
+    const after = await runPipeline({});
     expect(after.analyzed).toBe(1);
     expect(backend.state.communications[0].analysisState).toBe('analyzed');
   });
@@ -1411,13 +1436,13 @@ describe('Live Communications Intelligence — end to end', () => {
 
     // Reactivated: the backlog drains through the SAME path.
     backend.state.projects = [{ ...PROJECT_A, lifecycle: 'active' }];
-    const after = await runCommunicationIntelligence({});
+    const after = await runPipeline({});
     expect(after.analyzed).toBe(1);
     expect(backend.state.communications[0].analysisState).toBe('analyzed');
     expect(backend.state.proposals).toHaveLength(1);
 
     // Exactly once: another cycle changes nothing.
-    const again = await runCommunicationIntelligence({});
+    const again = await runPipeline({});
     expect(again.analyzed).toBe(0);
     expect(backend.state.proposals).toHaveLength(1);
   });
@@ -1532,7 +1557,7 @@ describe('Live Communications Intelligence — end to end', () => {
 
     // 5. A later ordinary reader read of the same message still sees ONE row.
     cloud.replies.push(findingJson([]));
-    const cycle = await runCommunicationIntelligence({
+    const cycle = await runPipeline({
       inbox: inboxWith({
         entryId: 'ENTRY-DRAIN-OLD',
         conversationId: 'THREAD-DRAIN',
@@ -1777,7 +1802,7 @@ describe('Live Communications Intelligence — end to end', () => {
       projectId: PROJECT_A.id,
     });
 
-    await runCommunicationIntelligence({
+    await runPipeline({
       inbox: inboxWith({
         entryId: 'thread-2',
         conversationId: 'conv-77',
@@ -1793,5 +1818,68 @@ describe('Live Communications Intelligence — end to end', () => {
     expect(second.findings[0].entityId).toBe('aaaaaaaa-0000-4000-8000-000000000031');
     // Still exactly one link: re-asserting the same edge is a no-op.
     expect(backend.state.entityLinks).toHaveLength(1);
+  });
+
+  it('E2E-23 — an interactive review sends NOTHING before the user answers, then analyses the authorized batch', async () => {
+    useAiSettingsStore.setState({ aiProvider: 'hybrid' });
+    backend.state.inbox = [manualMessage('ENTRY-INTERACTIVE')];
+    cloud.replies.push(findingJson([]));
+
+    const reviewPromise = reviewCommunicationsNow({
+      intervalMinutes: 30,
+      analysisAuthorization: { source: 'interactive', conversationId: 'e2e-interactive' },
+    });
+
+    let pending = getPendingCloudConsent('e2e-interactive');
+    for (let i = 0; i < 100 && !pending; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+      pending = getPendingCloudConsent('e2e-interactive');
+    }
+    expect(pending).not.toBeNull();
+    // The load-bearing assertion: the provider has NOT been called yet.
+    expect(cloud.chatCalls).toBe(0);
+    expect(pending!.request.trigger).toBe('communications_analysis');
+    // A mailbox batch is deliberately portfolio-scoped; a Project-A grant can
+    // never cover Project B's mail.
+    expect(pending!.request.projectId).toBeNull();
+    expect(pending!.request.messageCount).toBe(1);
+
+    resolvePendingCloudConsent('e2e-interactive', 'request');
+    const review = await reviewPromise;
+    expect(review.analyzed).toBe(1);
+    expect(review.analysisNotAuthorized).toBe(0);
+    expect(cloud.chatCalls).toBe(1);
+  });
+
+  it('E2E-24 — a headless review with no live grant fails closed and leaves the queue pending', async () => {
+    useAiSettingsStore.setState({ aiProvider: 'hybrid' });
+    backend.state.inbox = [manualMessage('ENTRY-HEADLESS')];
+
+    const review = await reviewCommunicationsNow({
+      intervalMinutes: 30,
+      analysisAuthorization: { source: 'headless', conversationId: 'e2e-headless' },
+    });
+
+    expect(review.analyzed).toBe(0);
+    expect(review.analysisNotAuthorized).toBe(1);
+    expect(cloud.chatCalls).toBe(0);
+    expect(backend.state.communications).toHaveLength(1);
+    expect(backend.state.communications[0].analysisState).toBe('pending');
+    expect(review.analysisAuthorizationOutcome).toBe('headless');
+  });
+
+  it('E2E-25 — turning the watcher OFF withdraws background analysis authorization at dispatch time', async () => {
+    useAiSettingsStore.setState({ aiProvider: 'hybrid', inboxWatchEnabled: false, calendarWatchEnabled: false });
+    backend.state.inbox = [manualMessage('ENTRY-BACKGROUND-OFF')];
+
+    const review = await reviewCommunicationsNow({
+      intervalMinutes: 30,
+      analysisAuthorization: { source: 'background', conversationId: 'e2e-background-off' },
+    });
+
+    expect(review.analyzed).toBe(0);
+    expect(review.analysisNotAuthorized).toBe(1);
+    expect(cloud.chatCalls).toBe(0);
+    expect(review.analysisAuthorizationOutcome).toBe('background-disabled');
   });
 });

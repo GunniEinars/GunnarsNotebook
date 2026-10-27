@@ -711,7 +711,15 @@ class AutonomousAgent {
 
     this.communicationPipelineRunning = true;
     try {
-      const result = await runCommunicationIntelligence({ inbox, calendar });
+      const result = await runCommunicationIntelligence({
+        inbox,
+        calendar,
+        // Background analysis has its OWN opt-in (the watcher settings), not a
+        // chat grant. The pipeline verifies that setting again at dispatch and
+        // mints a bounded, batch-scoped grant; it never prompts and never
+        // borrows an interactive conversation grant.
+        analysisAuthorization: { source: 'background' },
+      });
       for (const externalId of result.interpretedExternalIds) {
         this.interpretedCommunicationExternalIds.add(externalId);
       }

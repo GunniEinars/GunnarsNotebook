@@ -55,6 +55,7 @@ import {
   MILESTONE_STATUSES,
 } from '../coordination/types';
 import { hasUnknownLifecycle, isTerminalProjectStatus, lifecycleOf } from '../projectLifecycle';
+import { isPastDeadline } from '../dateOnly';
 import { getProjectProfile } from '../projectProfile';
 import { parseIsoDay } from '../calendarSense';
 import { topologicalOrder, type SchedulableTask } from '../scheduling';
@@ -486,6 +487,8 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       dueAt: num(task.dueDate),
       overdue: isOverdueTask(task, now),
       evidence: evidenceOf('tasks', id, label),
+      ownerField: 'assignee',
+      owner: text(task.assignee) || null,
     };
     taskEvidence.set(id, item.evidence);
     taskItems.push(item);
@@ -583,7 +586,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
         id: depId,
         label: depLabel,
         kind: 'task',
-        overdue: depDue !== null && depDue < now,
+        overdue: depDue !== null && isPastDeadline(depDue, now),
       });
     }
     if (reasons.length > 0) dependencyReasons.set(id, reasons);
@@ -656,7 +659,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
           id: otherId,
           label: riskLabel(row),
           kind: 'risk',
-          overdue: due !== null && due < now,
+          overdue: due !== null && isPastDeadline(due, now),
         };
       }
     } else if (otherType === 'change_order' || otherType === 'co') {
@@ -667,7 +670,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
           id: otherId,
           label: coLabel(row),
           kind: 'change_order',
-          overdue: due !== null && due < now,
+          overdue: due !== null && isPastDeadline(due, now),
         };
       }
     } else if (otherType === 'coordination_interface' || otherType === 'interface') {
@@ -678,7 +681,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
           id: otherId,
           label: interfaceLabel(row),
           kind: 'coordination_interface',
-          overdue: due !== null && due < now,
+          overdue: due !== null && isPastDeadline(due, now),
         };
       }
     }
@@ -868,6 +871,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
     let overdueTaskCount = 0;
     let missingTaskDueCount = 0;
     let deliveredCount = 0;
+    let approvedDeliverableCount = 0;
     let openDeliverableCount = 0;
     let overdueDeliverableCount = 0;
     let missingDeliverableDueCount = 0;
@@ -886,7 +890,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
         const due = num(task.dueDate);
         if (!due) missingTaskDueCount++;
         else {
-          if (due < now) overdueTaskCount++;
+          if (isPastDeadline(due, now)) overdueTaskCount++;
           if (nextDueAt === null || due < nextDueAt) nextDueAt = due;
         }
       }
@@ -897,13 +901,14 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       const status = statusOf(deliverable);
       if (status && !DELIVERABLE_STATUS_SET.has(status)) unrecognisedStatusCount++;
       if (isCompletedDeliverable(status)) deliveredCount++;
+      if (status === 'approved') approvedDeliverableCount++;
       else if (status === 'cancelled') cancelledDeliverableCount++;
       if (isOpenDeliverable(deliverable)) {
         openDeliverableCount++;
         const due = num(deliverable.plannedDue);
         if (!due) missingDeliverableDueCount++;
         else {
-          if (due < now) overdueDeliverableCount++;
+          if (isPastDeadline(due, now)) overdueDeliverableCount++;
           if (nextDueAt === null || due < nextDueAt) nextDueAt = due;
         }
       }
@@ -931,6 +936,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       missingTaskDueCount,
       deliverableCount: entry.deliverables.length,
       deliveredCount,
+      approvedDeliverableCount,
       openDeliverableCount,
       overdueDeliverableCount,
       missingDeliverableDueCount,
@@ -1000,8 +1006,10 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       label,
       status: status || null,
       dueAt,
-      overdue: open && dueAt !== null && dueAt < now,
+      overdue: open && dueAt !== null && isPastDeadline(dueAt, now),
       evidence: evidenceOf('risks', id, label),
+      ownerField: 'owner',
+      owner: text(risk.owner) || null,
       level,
       score,
       unknownStatus: Boolean(status) && !RISK_STATUS_SET.has(status),
@@ -1065,6 +1073,8 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       dueAt,
       overdue: isOverdueRfi(rfi, now),
       evidence: evidenceOf('rfis', id, label),
+      ownerField: 'assigned to',
+      owner: text(rfi.assignedTo) || null,
     };
     rfiItems.push(item);
     if (awaiting) {
@@ -1159,7 +1169,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       label,
       status: status || null,
       dueAt,
-      overdue: pending && dueAt !== null && dueAt < now,
+      overdue: pending && dueAt !== null && isPastDeadline(dueAt, now),
       evidence: evidenceOf('change_orders', id, label),
     };
     coItems.push(item);
@@ -1231,7 +1241,7 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       label,
       status: status || null,
       dueAt,
-      overdue: !terminal && dueAt !== null && dueAt < now,
+      overdue: !terminal && dueAt !== null && isPastDeadline(dueAt, now),
       evidence: evidenceOf('coordination_milestones', id, label),
       sequence: typeof milestone.sequence === 'number' ? milestone.sequence : null,
       unknownStatus,
@@ -1275,8 +1285,10 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
       label,
       status: status || null,
       dueAt,
-      overdue: !terminal && dueAt !== null && dueAt < now,
+      overdue: !terminal && dueAt !== null && isPastDeadline(dueAt, now),
       evidence: evidenceOf('coordination_interfaces', id, label),
+      ownerField: 'owner',
+      owner: text(iface.owner) || null,
     };
     if (status === 'blocked') coordination.interfacesBlocked++;
     if (!terminal) {
@@ -1354,6 +1366,8 @@ export function buildProjectOverview(input: ProjectOverviewInput): ProjectOvervi
           dueAt: required,
           overdue: true,
           evidence: evidenceOf('meeting_minutes', id, label),
+          ownerField: 'action owner',
+          owner: text(item.actionBy) || null,
           kind: 'meeting_action',
           detail:
             'a required date recorded in the minutes has passed; the minutes do not track whether the action was completed',

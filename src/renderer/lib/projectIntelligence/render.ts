@@ -78,8 +78,10 @@ function phaseLine(phase: PhaseRollup): string {
   }
   const deliverableBits: string[] = [];
   if (phase.deliverableCount > 0) {
+    const approved = Math.max(0, Math.min(phase.approvedDeliverableCount, phase.deliveredCount));
+    const deliveredOnly = phase.deliveredCount - approved;
     deliverableBits.push(
-      `${count(phase.deliverableCount, 'deliverable')} (${phase.deliveredCount} delivered/approved, ${
+      `${count(phase.deliverableCount, 'deliverable')} (${deliveredOnly} delivered, ${approved} approved, ${
         phase.openDeliverableCount
       } open${phase.overdueDeliverableCount ? `, ${phase.overdueDeliverableCount} overdue` : ''}${
         phase.missingDeliverableDueCount
@@ -91,7 +93,7 @@ function phaseLine(phase: PhaseRollup): string {
   const parts = [...taskBits, ...deliverableBits];
   if (parts.length === 0) parts.push('no records');
   return `- ${phase.name} [${phase.state}] — ${parts.join('; ')}${
-    phase.nextDueAt !== null ? `; next due ${formatDate(phase.nextDueAt)}` : '; no due date'
+    phase.nextDueAt !== null ? `; earliest open due ${formatDate(phase.nextDueAt)}` : '; no due date'
   }`;
 }
 
@@ -101,6 +103,12 @@ function itemLine(item: OverviewItem, extra?: string): string {
     item.label,
     item.dueAt !== null ? `due ${formatDate(item.dueAt)}` : 'no due date',
   ];
+  // A KNOWN owner is a fact from the row; a missing one is UNKNOWN. Only a
+  // register that actually carries the field is rendered — never an inferred
+  // responsibility, and never a deliverable's owner id presented as a name.
+  if (item.ownerField) {
+    bits.push(`${item.ownerField}: ${String(item.owner ?? '').trim() || 'UNKNOWN'}`);
+  }
   if (item.overdue) bits.push('OVERDUE');
   if (extra) bits.push(extra);
   return `- ${bits.join(' — ')} ${idSuffix(item.evidence)}`;
@@ -134,8 +142,13 @@ function blockedLine(task: BlockedTaskItem): string {
     }
   });
   if (task.missingDependencyIds.length > 0) {
+    // Identifier-only: the dependency ids belong to a row this app could not
+    // resolve inside THIS project, and printing them would disclose an
+    // unrelated identifier. The count is enough to act on.
     reasons.push(
-      `dependency ${task.missingDependencyIds.join(', ')} is not a task in this project`
+      `${count(task.missingDependencyIds.length, 'dependency reference')} ${
+        task.missingDependencyIds.length === 1 ? 'does' : 'do'
+      } not resolve to a task in this project — UNKNOWN`
     );
   }
   if (reasons.length === 0) reasons.push('no blocker is recorded — UNKNOWN');
@@ -204,7 +217,7 @@ export function renderProjectOverview(overview: ProjectOverview): string {
   const out: string[] = [];
 
   out.push(
-    'PROJECT OVERVIEW — computed by the application from persisted records. READ-ONLY: nothing was changed.'
+    'FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).'
   );
   out.push(
     `Project: "${p.name}"${p.projectNr ? ` (${p.projectNr})` : ''} (ID: ${p.id})`
@@ -229,7 +242,7 @@ export function renderProjectOverview(overview: ProjectOverview): string {
   );
 
   out.push('');
-  out.push('FACTUAL COUNTS');
+  out.push('FACTS — COUNTS FROM PROJECT RECORDS');
   if (sourceFailed(overview, 'tasks')) {
     out.push('- Tasks: UNKNOWN — the tasks register could not be read.');
   } else {
@@ -450,7 +463,7 @@ export function renderProjectOverview(overview: ProjectOverview): string {
   }
 
   out.push('');
-  out.push('COMPUTED PRIORITIES (application rule — suggestions, not facts and not changes)');
+  out.push('PRIORITIES — deterministic calculation (application rule; suggestions, not facts and not changes)');
   if (overview.nextLook.length === 0) {
     out.push('- No item reached the priority rule.');
   } else {
@@ -459,6 +472,13 @@ export function renderProjectOverview(overview: ProjectOverview): string {
       out.push(`… and ${overview.nextLook.length - MAX_NEXT} more computed priorit(ies).`);
     }
   }
+
+  out.push('');
+  out.push('RECOMMENDATIONS — AI suggestions (not computed from project records)');
+  out.push(
+    '- None on this answer. The deterministic overview is shown without unchecked model commentary; ' +
+      'the PRIORITIES above are the application\'s computed suggestions.'
+  );
 
   out.push('');
   out.push('DATA CONFLICTS AND WARNINGS');
@@ -483,7 +503,7 @@ export function renderProjectOverview(overview: ProjectOverview): string {
   }
 
   out.push('');
-  out.push('UNKNOWN / NOT COMPUTED');
+  out.push('UNKNOWN — missing or unverified information');
   if (overview.unknowns.length === 0) {
     out.push('- None recorded.');
   } else {

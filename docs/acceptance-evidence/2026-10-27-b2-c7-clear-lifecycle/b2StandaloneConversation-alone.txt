@@ -1,0 +1,257 @@
+﻿node.exe : [33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cj
+s-node-api-deprecated for more details.[39m
+At line:1 char:1
++ & "C:\Users\goe\nodejs/node.exe" "C:\Users\goe\nodejs/node_modules/np ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([33mThe CJS bu...e details.[39m:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+[1m[46m RUN [49m[22m [36mv4.0.18 [39m[90mC:/Users/goe/Build/GunnarsNotebook[39m
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx
+[22m[39mWarning: Please use the `legacy` build in Node.js environments.
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx
+[22m[39m[KBStore] Rehydrated from localStorage { selectedKbId: [1mnull[22m }
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx
+[22m[39m[EventBus] Subscribed to: agent:loop_state_changed
+[EventBus] Subscribed to: agent:goal_created
+[EventBus] Subscribed to: agent:goal_completed
+[EventBus] Subscribed to: agent:approval_required
+[EventBus] Subscribed to: agent:error
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — standalone pages load their own project history[2m > [22m[2m/tasks with a Project A row selected shows Project A history
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstderr[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — standalone pages
+ load their own project history[2m > [22m[2m/tasks with a Project A row selected shows Project A history
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition
+` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactroute
+r.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `
+v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/futur
+e#v7_relativesplatpath.
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — standalone pages load their own project history[2m > [22m[2m/rfis with a Project A row selected shows Project A history
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — standalone pages load their own project history[2m > [22m[2m/risks with a Project A row selected shows Project A history
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — standalone pages load their own project history[2m > [22m[2mswitching A → B → A never displays the other project's transcript
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — standalone pages load their own project history[2m > [22m[2mswitching A → B → A never displays the other project's transcript
+[22m[39m[ChatInterface] Loading history for: default-main-chat |bbbbbbbb-0000-4000-8000-00000000000b
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — standalone pages load their own project history[2m > [22m[2mswitching A → B → A never displays the other project's transcript
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — standalone pages load their own project history[2m > [22m[2ma remount/reload restores the project transcript when the selection is restored
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — standalone pages load their own project history[2m > [22m[2ma remount/reload restores the project transcript when the selection is restored
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — standalone pages load their own project history[2m > [22m[2mno project identity still uses the explicit portfolio conversation
+[22m[39m[ChatInterface] Loading history for: default-main-chat |
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — standalone pages load their own project history[2m > [22m[2man unreadable explicit project refuses instead of using the portfolio conversation
+[22m[39m[ChatInterface] Loading history for: default-main-chat |dddddddd-0000-4000-8000-00000000000d
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — clearing is scoped to the identified conversation[2m > [22m[2mclearing Project A leaves B and the portfolio intact
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — clearing is scoped to the identified conversation[2m > [22m[2mclearing Project A leaves B and the portfolio intact
+[22m[39m[AgentController] Clearing context for: default-main-chat
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — clearing is scoped to the identified conversation[2m > [22m[2mclearing Project A leaves B and the portfolio intact
+[22m[39m[AgentController] Context cleared
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — clearing is scoped to the identified conversation[2m > [22m[2mclearing Project A leaves B and the portfolio intact
+[22m[39m[ChatInterface] Loading history for: default-main-chat |bbbbbbbb-0000-4000-8000-00000000000b
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — clearing is scoped to the identified conversation[2m > [22m[2ma failed durable clear keeps the thread visible, reports the failure, and a retry clears (M1)
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — clearing is scoped to the identified conversation[2m > [22m[2ma failed durable clear keeps the thread visible, reports the failure, and a retry clears (M1)
+[22m[39m[AgentController] Clearing context for: default-main-chat
+
+[90mstderr[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — clearing is scop
+ed to the identified conversation[2m > [22m[2ma failed durable clear keeps the thread visible, reports the failure, 
+and a retry clears (M1)
+[22m[39m[AgentController] Conversation clear failed injected durable save failure
+
+[90mstderr[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — clearing is scop
+ed to the identified conversation[2m > [22m[2ma failed durable clear keeps the thread visible, reports the failure, 
+and a retry clears (M1)
+[22m[39m[ChatInterface] Clear chat failed The conversation could not be cleared, so it is still here. Check that the 
+app can write to its database, then try again.
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — clearing is scoped to the identified conversation[2m > [22m[2ma failed durable clear keeps the thread visible, reports the failure, and a retry clears (M1)
+[22m[39m[AgentController] Clearing context for: default-main-chat
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — clearing is scoped to the identified conversation[2m > [22m[2ma failed durable clear keeps the thread visible, reports the failure, and a retry clears (M1)
+[22m[39m[AgentController] Context cleared
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — clearing is scoped to the identified conversation[2m > [22m[2mclearing during a pending cloud-consent prompt cancels only that prompt and clears A
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — clearing is scoped to the identified conversation[2m > [22m[2mclearing during a pending cloud-consent prompt cancels only that prompt and clears A
+[22m[39m[AgentController] Clearing context for: default-main-chat
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — clearing is scoped to the identified conversation[2m > [22m[2mclearing during a pending cloud-consent prompt cancels only that prompt and clears A
+[22m[39m[AgentController] Context cleared
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — asynchronous and in-flight identity safety[2m > [22m[2man out-of-order history response cannot overwrite the newly selected project
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — asynchronous and in-flight identity safety[2m > [22m[2man out-of-order history response cannot overwrite the newly selected project
+[22m[39m[ChatInterface] Loading history for: default-main-chat |bbbbbbbb-0000-4000-8000-00000000000b
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — asynchronous and in-flight identity safety[2m > [22m[2mnavigating to Project B during a pending inference discards the old answer
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — asynchronous and in-flight identity safety[2m > [22m[2mnavigating to Project B during a pending inference discards the old answer
+[22m[39m[ChatInterface] Loading history for: default-main-chat |bbbbbbbb-0000-4000-8000-00000000000b
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — asynchronous and in-flight identity safety[2m > [22m[2mpins the displayed conversation identity for a project turn (M2)
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — asynchronous and in-flight identity safety[2m > [22m[2mpins the explicit portfolio conversation when no project is displayed (M2)
+[22m[39m[ChatInterface] Loading history for: default-main-chat |
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 RESIDUAL-01 — asynchronous and in-flight identity safety[2m > [22m[2mthe vision pre-pass asks for authorization on the resolved project, not the portfolio
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma successful Clear A that completes after switching to B leaves B displayed and clears only A
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma successful Clear A that completes after switching to B leaves B displayed and clears only A
+[22m[39m[AgentController] Clearing context for: default-main-chat
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma successful Clear A that completes after switching to B leaves B displayed and clears only A
+[22m[39m[ChatInterface] Loading history for: default-main-chat |bbbbbbbb-0000-4000-8000-00000000000b
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma successful Clear A that completes after switching to B leaves B displayed and clears only A
+[22m[39m[AgentController] Context cleared
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma successful Clear A that completes after switching to B leaves B displayed and clears only A
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma failed Clear A after switching to B neither replaces B nor reports B as failed
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma failed Clear A after switching to B neither replaces B nor reports B as failed
+[22m[39m[AgentController] Clearing context for: default-main-chat
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma failed Clear A after switching to B neither replaces B nor reports B as failed
+[22m[39m[ChatInterface] Loading history for: default-main-chat |bbbbbbbb-0000-4000-8000-00000000000b
+
+[90mstderr[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pendin
+g clear may only affect the conversation it targeted[2m > [22m[2ma failed Clear A after switching to B neither repla
+ces B nor reports B as failed
+[22m[39m[AgentController] Conversation clear failed injected durable save failure
+
+[90mstderr[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pendin
+g clear may only affect the conversation it targeted[2m > [22m[2ma failed Clear A after switching to B neither repla
+ces B nor reports B as failed
+[22m[39m[ChatInterface] Clear chat failed The conversation could not be cleared, so it is still here. Check that the 
+app can write to its database, then try again.
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma failed Clear A after switching to B neither replaces B nor reports B as failed
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2mA → B → A before Clear A settles shows the cleared conversation, not a stale pre-clear read
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2mA → B → A before Clear A settles shows the cleared conversation, not a stale pre-clear read
+[22m[39m[AgentController] Clearing context for: default-main-chat
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2mA → B → A before Clear A settles shows the cleared conversation, not a stale pre-clear read
+[22m[39m[ChatInterface] Loading history for: default-main-chat |bbbbbbbb-0000-4000-8000-00000000000b
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2mA → B → A before Clear A settles shows the cleared conversation, not a stale pre-clear read
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2mA → B → A before Clear A settles shows the cleared conversation, not a stale pre-clear read
+[22m[39m[AgentController] Context cleared
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma portfolio Clear that completes after moving to Project A leaves A displayed and clears only the base row
+[22m[39m[ChatInterface] Loading history for: default-main-chat |
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma portfolio Clear that completes after moving to Project A leaves A displayed and clears only the base row
+[22m[39m[AgentController] Clearing context for: default-main-chat
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma portfolio Clear that completes after moving to Project A leaves A displayed and clears only the base row
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma portfolio Clear that completes after moving to Project A leaves A displayed and clears only the base row
+[22m[39m[AgentController] Context cleared
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma portfolio Clear that completes after moving to Project A leaves A displayed and clears only the base row
+[22m[39m[ChatInterface] Loading history for: default-main-chat |
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2mtwo near-simultaneous clears each affect only their own identity
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2mtwo near-simultaneous clears each affect only their own identity
+[22m[39m[AgentController] Clearing context for: default-main-chat
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2mtwo near-simultaneous clears each affect only their own identity
+[22m[39m[ChatInterface] Loading history for: default-main-chat |bbbbbbbb-0000-4000-8000-00000000000b
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2mtwo near-simultaneous clears each affect only their own identity
+[22m[39m[AgentController] Clearing context for: default-main-chat
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2mtwo near-simultaneous clears each affect only their own identity
+[22m[39m[AgentController] Context cleared
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2mtwo near-simultaneous clears each affect only their own identity
+[22m[39m[AgentController] Context cleared
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma clear followed by a reload keeps the conversation cleared
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma clear followed by a reload keeps the conversation cleared
+[22m[39m[AgentController] Clearing context for: default-main-chat
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma clear followed by a reload keeps the conversation cleared
+[22m[39m[AgentController] Context cleared
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma clear followed by a reload keeps the conversation cleared
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma stale asynchronous completion after the identity changed cannot replace the new transcript
+[22m[39m[ChatInterface] Loading history for: default-main-chat |aaaaaaaa-0000-4000-8000-00000000000a
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma stale asynchronous completion after the identity changed cannot replace the new transcript
+[22m[39m[AgentController] Clearing context for: default-main-chat
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma stale asynchronous completion after the identity changed cannot replace the new transcript
+[22m[39m[ChatInterface] Loading history for: default-main-chat |bbbbbbbb-0000-4000-8000-00000000000b
+
+[90mstdout[2m | src/renderer/tests/b2StandaloneConversation.test.tsx[2m > [22m[2mB2 CLEAR-IDENTITY-RACE — a pending clear may only affect the conversation it targeted[2m > [22m[2ma stale asynchronous completion after the identity changed cannot replace the new transcript
+[22m[39m[AgentController] Context cleared
+
+ [32m✓[39m src/renderer/tests/b2StandaloneConversation.test.tsx [2m([22m[2m22 tests[22m[2m)[22m[33m 6888[2mms[22m[39m
+     [33m[2m✓[22m[39m clearing Project A leaves B and the portfolio intact [33m 578[2mms[22m[39m
+     [33m[2m✓[22m[39m a failed durable clear keeps the thread visible, reports the failure, and a retry clears (M1) [33m 482[2mms[22m[39m
+     [33m[2m✓[22m[39m clearing during a pending cloud-consent prompt cancels only that prompt and clears A [33m 418[2mms[22m[39m
+     [33m[2m✓[22m[39m an out-of-order history response cannot overwrite the newly selected project [33m 357[2mms[22m[39m
+     [33m[2m✓[22m[39m the vision pre-pass asks for authorization on the resolved project, not the portfolio [33m 309[2mms[22m[39m
+     [33m[2m✓[22m[39m a successful Clear A that completes after switching to B leaves B displayed and clears only A [33m 483[2mms[22m[39m
+     [33m[2m✓[22m[39m a failed Clear A after switching to B neither replaces B nor reports B as failed [33m 449[2mms[22m[39m
+     [33m[2m✓[22m[39m A → B → A before Clear A settles shows the cleared conversation, not a stale pre-clear read [33m 437[2mms[22m[39m
+     [33m[2m✓[22m[39m a portfolio Clear that completes after moving to Project A leaves A displayed and clears only the base row [33m 451[2mms[22m[39m
+     [33m[2m✓[22m[39m two near-simultaneous clears each affect only their own identity [33m 548[2mms[22m[39m
+     [33m[2m✓[22m[39m a stale asynchronous completion after the identity changed cannot replace the new transcript [33m 408[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m22 passed[39m[22m[90m (22)[39m
+[2m   Start at [22m 15:15:19
+[2m   Duration [22m 18.82s[2m (transform 5.01s, setup 62ms, import 6.73s, tests 6.89s, environment 3.26s)[22m
+
+

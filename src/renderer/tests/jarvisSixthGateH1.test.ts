@@ -109,6 +109,7 @@ import {
   notebookOperationFromAnalysis,
   notebookOperationInstruction,
 } from '../lib/notebookTurnOperation';
+import { seedConversationCloudConsent } from './cloudConsentTestUtils';
 
 async function runController(message: string, options: Record<string, unknown>) {
   const stream = agentController.processMessageStream(message, options);
@@ -136,7 +137,15 @@ async function runOperation(modelAction: string | null) {
   const chunks = await runController(buildNotebookOperationPrompt(operation), {
     userMessage: notebookOperationInstruction(operation),
     turnOperation: operation,
-    conversationId: `sixth-gate-h1-${Math.random()}`,
+    conversationId: (() => {
+      const cid = `sixth-gate-h1-${Math.random()}`;
+      // The ambient project is A; the bound Notebook operation SELECTS B, and
+      // `effectiveProjectId` is the selected project. Authorize both scopes so
+      // this suite observes the Task binding, not the consent gate.
+      seedConversationCloudConsent(cid, PROJECT_A);
+      seedConversationCloudConsent(cid, PROJECT_B);
+      return cid;
+    })(),
     // The ambient Notebook project. The SELECTED project is B.
     projectId: PROJECT_A,
   });
@@ -152,6 +161,12 @@ beforeEach(() => {
   state.taskCreates = [];
   state.projectReads = [];
   cloudReply.value = 'OK';
+  seedConversationCloudConsent('sixth-gate-h1-frozen', PROJECT_A);
+  seedConversationCloudConsent('sixth-gate-h1-frozen', PROJECT_B);
+  seedConversationCloudConsent('sixth-gate-h1-malformed', PROJECT_A);
+  seedConversationCloudConsent('sixth-gate-h1-malformed', PROJECT_B);
+  seedConversationCloudConsent('sixth-gate-h1-missing', PROJECT_A);
+  seedConversationCloudConsent('sixth-gate-h1-missing', PROJECT_B);
 });
 
 afterEach(() => {

@@ -56,6 +56,20 @@ export type { ToolSelection, SelectionOptions } from './toolSelection';
 
 export { preflightEntities, renderPreflight, preflightProject, renderProjectPreflight } from './entityPreflight';
 
+// B2 reliability closeout — the deterministic project-status route. The six
+// ordinary project-management question shapes are settled in software, so the
+// local 4B is never asked to choose `get_project_overview` for them. The route
+// executes nothing; the controller owns the executor call.
+export {
+  classifyProjectOverviewRequest,
+  claimsProjectPulseExecution,
+} from './projectOverviewRoute';
+export type {
+  ProjectOverviewRequestKind,
+  ProjectOverviewRoute,
+  ProjectOverviewRouteInput,
+} from './projectOverviewRoute';
+
 export {
   deriveTurnMutationPolicy,
   isProjectScopedTool,

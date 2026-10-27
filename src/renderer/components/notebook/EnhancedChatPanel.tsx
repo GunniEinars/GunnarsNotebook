@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNotebookChatStore } from '../../store/useNotebookChatStore';
 import type { StoredMessage } from '../../store/useNotebookChatStore';
+import { conversationStorageId } from '../../lib/conversationIdentity';
 import { Card, CardContent } from '../ui/card';
 import { Button } from '../ui/button';
 import { Textarea } from '../ui/textarea';
@@ -47,10 +48,14 @@ import { useNotebookResultStore } from '../../store/useNotebookResultStore';
 import { useDebugStore, RequestRoute, RequestMode } from '../../store/useDebugStore';
 import { KnowledgeBaseDocument } from '@/shared/types';
 import { ConfirmDialog } from '../ui/confirm-dialog';
+import { useToast } from '../ui/toast';
 import { AtlasSourceLinks } from '../ai/AtlasSourceLinks';
 import { InlineApproval } from '../ai/InlineApproval';
 import { VerifiedConfirmations, ClaimCorrection } from '../ai/VerifiedConfirmations';
 import { ArtifactEditPreview } from '../artifacts/ArtifactEditPreview';
+import { CloudConsentBar } from '../ai/CloudConsentBar';
+import { usePendingCloudConsent } from '../../lib/useCloudConsent';
+import { localModelWaitLabelKey } from '../../lib/localModelStatus';
 
 import { useAiConversationStore } from '../../store/useAiConversationStore';
 
@@ -142,8 +147,14 @@ export function EnhancedChatPanel({
   surfaceArtifactId,
   surfaceArtifactTitle,
 }: EnhancedChatPanelProps) {
-  const { t } = useTranslation(['notebook']);
+  const { t } = useTranslation(['notebook', 'ai']);
+  const toast = useToast();
   const conversationId = `nb_${knowledgeBaseId || 'default'}`;
+  // The ONE display identity for this conversation. Same value the controller
+  // uses for the durable row: portfolio = base id, project = id::projectId.
+  // Every store read/write below is scoped to this key, so another project's
+  // cached thread can never be shown, cleared or streamed into.
+  const conversationKey = conversationStorageId(conversationId, projectId);
   const welcomeMessage: StoredMessage = {
     role: 'assistant',
     content: t('notebook:chatWelcomeMessage'),
@@ -172,7 +183,7 @@ export function EnhancedChatPanel({
   // The streaming for-await loop writes directly to the store, so content
   // accumulates even when the component is unmounted between chunks.
   const messages = useNotebookChatStore(
-    (state) => state.messagesByConversation[conversationId] ?? [welcomeMessage]
+    (state) => state.messagesByConversation[conversationKey] ?? [welcomeMessage]
   );
   const {
     appendMessage,
@@ -185,9 +196,20 @@ export function EnhancedChatPanel({
   } = useNotebookChatStore();
 
   // isStreaming drives the loading indicator — it persists across navigation
-  const isStreaming = useNotebookChatStore((state) => state.isStreaming[conversationId] ?? false);
+  const isStreaming = useNotebookChatStore(
+    (state) => state.isStreaming[conversationKey] ?? false
+  );
   // pendingResponse holds the final AgentResponse from the background stream
-  const pendingResponse = useNotebookChatStore((state) => state.pendingResponse[conversationId]);
+  const pendingResponse = useNotebookChatStore(
+    (state) => state.pendingResponse[conversationKey]
+  );
+  // A durable Clear of THIS conversation is in flight. The flag lives in the
+  // shared store, so it survives the confirmation dialog closing and the panel
+  // unmounting: a reopened panel for the same conversation is still blocked,
+  // and a different conversation keeps sending.
+  const isClearing = useNotebookChatStore(
+    (state) => (state.clearingByConversation[conversationKey] ?? 0) > 0
+  );
 
   const [input, setInput] = useState('');
   const [thinkingStep, setThinkingStep] = useState<string | null>(null);
@@ -201,16 +223,45 @@ export function EnhancedChatPanel({
     modelName: '',
   });
   const [reasoningLoading, setReasoningLoading] = useState(false);
-  const [streamingStatus, setStreamingStatus] = useState<string>('');
+  const [cancelling, setCancelling] = useState(false);
   // Tracks whether ingest_worker is active — forces foreground (4b) model to avoid CPU contention
   const [hasActiveIngest, setHasActiveIngest] = useState(false);
-  // Cloud consent state — set when local model stalls in ollama-only mode
-  const [cloudConsentQuery, setCloudConsentQuery] = useState<string | null>(null);
+  // The SAME pending cloud-content authorization prompt as Global Atlas.
+  const pendingCloudConsent = usePendingCloudConsent(conversationId);
   // loading = true while streaming (store-driven) or reasoning mode (local) is active
   const loading = isStreaming || reasoningLoading;
 
-  const streamStartRef = useRef<number | null>(null);
   const tokenReceivedRef = useRef<boolean>(false);
+  // M2 - the conversation identity this panel last loaded/displayed. Notebook
+  // turns are persisted per project, so switching the active project must
+  // reload THAT transcript instead of leaving the previous project's messages
+  // on screen. The store is keyed by conversation id only, so this ref is what
+  // makes the switch explicit.
+  const historyIdentityRef = useRef<string | null>(null);
+  const historySequenceRef = useRef(0);
+  const historyLoadPromiseRef = useRef<Promise<void>>(Promise.resolve());
+  // The conversation identity currently displayed, updated every render. A
+  // pending clear must compare against what is on screen NOW, never a value
+  // captured when the confirmation opened.
+  const displayedIdentityRef = useRef<string>(conversationKey);
+  displayedIdentityRef.current = conversationKey;
+  // True only while THIS component instance is mounted. A clear completion may
+  // apply component-local effects (closing the dialog, a failure toast) only
+  // when the initiating instance is still live AND still displays the identity
+  // it cleared. A frozen ref alone cannot tell "still showing A" from
+  // "unmounted while showing A"; this is the lifecycle half of that authority.
+  const liveInstanceRef = useRef(false);
+  useEffect(() => {
+    liveInstanceRef.current = true;
+    return () => {
+      liveInstanceRef.current = false;
+    };
+  }, []);
+  // Identifies the clear attempt whose dialog is open. A slower, earlier clear
+  // must not close a dialog the user opened for a later clear, and a dialog
+  // opened for a different conversation identity is not this clear's dialog.
+  const clearAttemptRef = useRef(0);
+  const clearDialogIdentityRef = useRef<string | null>(null);
 
   // Cleanup local UI state on unmount.
   // IMPORTANT: We do NOT abort active streams here. The streaming loop
@@ -223,13 +274,14 @@ export function EnhancedChatPanel({
     return () => {
       console.log('[EnhancedChatPanel] Unmounting, clearing local UI state');
 
-      // Clear pending response to prevent stale data on remount
-      clearPendingResponse(conversationId);
+      // Clear pending response to prevent stale data on remount. Scoped to the
+      // identity this instance last displayed; another project's bucket is
+      // untouched.
+      clearPendingResponse(displayedIdentityRef.current);
 
       // Clear local UI state (component-local useState, not store)
       setThinkingStep(null);
       setReasoningLoading(false);
-      setStreamingStatus('');
 
       // NOTE: Do NOT abort the stream or AbortController here.
       // The store's for-await loop runs at module scope and should continue.
@@ -280,116 +332,72 @@ export function EnhancedChatPanel({
     }
   }, []); // Run once on mount only
 
-  // Progressive streaming status — rotates through thinking messages during long responses
-  const THINKING_MESSAGES = [
-    'Accomplishing',
-    'Actioning',
-    'Actualizing',
-    'Baking',
-    'Brewing',
-    'Calculating',
-    'Cerebrating',
-    'Churning',
-    'Coalescing',
-    'Cogitating',
-    'Computing',
-    'Conjuring',
-    'Considering',
-    'Cooking',
-    'Crafting',
-    'Creating',
-    'Crunching',
-    'Deliberating',
-    'Determining',
-    'Doing',
-    'Effecting',
-    'Forging',
-    'Forming',
-    'Generating',
-    'Hatching',
-    'Honking',
-    'Hustling',
-    'Ideating',
-    'Inferring',
-    'Manifesting',
-    'Marinating',
-    'Mulling',
-    'Musing',
-    'Noodling',
-    'Percolating',
-    'Pondering',
-    'Processing',
-    'Puttering',
-    'Ruminating',
-    'Schlepping',
-    'Simmering',
-    'Smooshing',
-    'Spinning',
-    'Stewing',
-    'Synthesizing',
-    'Thinking',
-    'Transmuting',
-    'Vibing',
-    'Working',
-  ];
-
-  // Progressive streaming status — informs user during model load / long responses
+  // The wait label is derived from real state (`localModelWaitLabelKey`, the
+  // open consent prompt and the first-token fact). No rotating invented
+  // activity and no fabricated percentage.
   useEffect(() => {
-    if (!loading) {
-      setStreamingStatus('');
-      streamStartRef.current = null;
-      tokenReceivedRef.current = false;
-      return;
-    }
-
-    streamStartRef.current = Date.now();
     tokenReceivedRef.current = false;
-    let messageIndex = 0;
-
-    const timer = setInterval(() => {
-      if (!streamStartRef.current || tokenReceivedRef.current) return;
-      const elapsed = Math.floor((Date.now() - streamStartRef.current) / 1000);
-
-      // Rotate through thinking messages every 3 seconds
-      if (elapsed >= 3) {
-        const msg = THINKING_MESSAGES[messageIndex % THINKING_MESSAGES.length];
-        setStreamingStatus(`${msg}...`);
-        messageIndex++;
-      }
-    }, 5000);
-
-    return () => clearInterval(timer);
   }, [loading]);
 
-  // Detect cloud consent marker from agentController when local model stalls (ollama-only mode)
+  // Stop settles the turn; reset the local "cancelling" label when it does.
   useEffect(() => {
-    const lastMsg = messages[messages.length - 1];
-    if (
-      lastMsg?.role === 'assistant' &&
-      typeof lastMsg.content === 'string' &&
-      lastMsg.content.includes('__CLOUD_CONSENT_REQUIRED__')
-    ) {
-      // Find the last user message to re-send if user approves
-      const lastUser = [...messages].reverse().find((m) => m.role === 'user');
-      setCloudConsentQuery(lastUser?.content ?? null);
-      // Clean the marker from the message display
-      updateLastMessage(conversationId, (msg) => ({
-        ...msg,
-        content: '*(Local model did not respond in time.)*',
-      }));
-    }
-  }, [messages]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!isStreaming && !reasoningLoading) setCancelling(false);
+  }, [isStreaming, reasoningLoading]);
 
-  // Load history on mount — only when the store has no messages yet for this KB.
-  // If the store already has messages (e.g. resumed after navigation), skip load.
+
+  // Load history on mount — only when the store has no messages yet for THIS
+  // conversation identity. If the bucket already has messages (a stream resumed
+  // after navigation), skip the durable read. Because the bucket is keyed by
+  // conversation+project, another project's cached thread is never mistaken for
+  // this identity's history.
   const storeHasMessages = useNotebookChatStore(
-    (state) => (state.messagesByConversation[conversationId]?.length ?? 0) > 0
+    (state) => (state.messagesByConversation[conversationKey]?.length ?? 0) > 0
   );
   useEffect(() => {
-    if (storeHasMessages) return; // Already loaded (or streaming resumed) — don't overwrite
+    const identity = conversationKey;
+    const previousIdentity = historyIdentityRef.current;
+    const identityChanged = previousIdentity !== null && previousIdentity !== identity;
+    // Already loaded (or a stream resumed after navigation) for THIS identity.
+    if (storeHasMessages && !identityChanged) {
+      historyIdentityRef.current = identity;
+      return;
+    }
+    if (identityChanged) {
+      // A stream still running for the previous identity must not render under
+      // the newly selected one, and its cached bucket belongs to that previous
+      // identity — never to the one now on screen.
+      abortControllerRef.current?.abort();
+      streamAbortRef.current?.();
+      streamAbortRef.current = null;
+      if (previousIdentity) {
+        clearMessages(previousIdentity);
+        clearPendingResponse(previousIdentity);
+      }
+    }
+    historyIdentityRef.current = identity;
+    const sequence = ++historySequenceRef.current;
+    // A durable clear of this identity advances the generation. A read that
+    // started before it carries the pre-clear row and must be discarded.
+    const generation = useNotebookChatStore.getState().getTranscriptGeneration(identity);
     const loadHistory = async () => {
       try {
-        const context = await agentController.getContext(conversationId);
+        // Notebook Atlas persists under the same project it sends the turn
+        // with. Loading the base row here would make a project-scoped
+        // transcript vanish on remount.
+        const context = await agentController.getContext(conversationId, projectId);
+        // A slow read for a project the user has left must not overwrite the
+        // transcript now on screen.
+        if (sequence !== historySequenceRef.current) return;
+        // Only the LIVE instance that still displays this identity may apply
+        // the result. An unmounted panel (or one that has moved to another
+        // project) holds no authority over this bucket.
+        if (!liveInstanceRef.current || displayedIdentityRef.current !== identity) return;
+        // The conversation was durably cleared while this read was in flight.
+        if (
+          useNotebookChatStore.getState().getTranscriptGeneration(identity) !== generation
+        ) {
+          return;
+        }
         if (context && context.history && context.history.length > 0) {
           const formattedMessages: StoredMessage[] = context.history
             // Strip stale cloud-consent markers — they must not persist across sessions
@@ -403,14 +411,16 @@ export function EnhancedChatPanel({
               sources: (m as any).sources || [],
               metadata: (m as any).metadata,
             }));
-          storeSetMessages(conversationId, formattedMessages);
+          storeSetMessages(identity, formattedMessages);
+        } else {
+          storeSetMessages(identity, [welcomeMessage]);
         }
       } catch (error) {
         console.error('Failed to load chat history:', error);
       }
     };
-    loadHistory();
-  }, [conversationId]); // eslint-disable-line react-hooks/exhaustive-deps
+    historyLoadPromiseRef.current = loadHistory();
+  }, [conversationKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const checkStatus = async () => {
@@ -442,7 +452,6 @@ export function EnhancedChatPanel({
     const lastMsg = messages[messages.length - 1];
     if (lastMsg?.role === 'assistant' && lastMsg.content && lastMsg.content.length > 0) {
       tokenReceivedRef.current = true;
-      setStreamingStatus('');
     }
   }, [messages, isStreaming]);
 
@@ -451,9 +460,16 @@ export function EnhancedChatPanel({
   useEffect(() => {
     if (!pendingResponse) return;
     const finalResponse = pendingResponse;
-    clearPendingResponse(conversationId);
+    // The response must still be the CURRENT pending one for this identity. A
+    // durable Clear removes it (and a newer turn replaces it); applying a stale
+    // snapshot would write an old answer into a cleared — or newly started —
+    // thread.
+    if (useNotebookChatStore.getState().pendingResponse[conversationKey] !== finalResponse) {
+      return;
+    }
+    clearPendingResponse(conversationKey);
 
-    updateLastMessage(conversationId, (msg) => ({
+    updateLastMessage(conversationKey, (msg) => ({
       ...msg,
       content: finalResponse.content || msg.content,
       agentName: finalResponse.agentName,
@@ -521,7 +537,17 @@ export function EnhancedChatPanel({
   // Depends on autoSendNonce so it fires even when query text is identical on repeat clicks.
   useEffect(() => {
     if (autoSendNonce && autoSendQuery && autoSendQuery.trim() !== '' && !loading) {
-      sendMessage(autoSendQuery, undefined, autoSendOperation ?? undefined);
+      // M2 - an operation that targets a different project makes the panel
+      // switch identity first. Wait for that identity's history to load before
+      // appending the operation turn, so the load cannot overwrite it.
+      const identityAtStart = conversationKey;
+      void (async () => {
+        await historyLoadPromiseRef.current;
+        // The panel moved to another project's conversation while this
+        // operation was waiting for its history; do not send into it.
+        if (historyIdentityRef.current !== identityAtStart) return;
+        sendMessage(autoSendQuery, undefined, autoSendOperation ?? undefined);
+      })();
     }
   }, [autoSendNonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -743,6 +769,44 @@ export function EnhancedChatPanel({
     const query = overrideQuery || input;
     if (!query.trim() || !knowledgeBaseId) return;
 
+    // SUBMISSION BOUNDARY - a durable Clear of this conversation is pending, so
+    // no new turn may be dispatched into it. This lives here, not only in the
+    // disabled Send button, because Enter, an auto-send operation and a
+    // reopened panel all reach this function. A blocked send is announced; it is
+    // never left looking submitted.
+    const conversationKeyAtSend = conversationKey;
+    if (useNotebookChatStore.getState().isConversationClearing(conversationKeyAtSend)) {
+      toast.warning(
+        t('notebook:chatClearInProgressTitle'),
+        t('notebook:chatClearInProgressMessage')
+      );
+      return;
+    }
+    // Everything this turn writes belongs to this generation. A Clear that
+    // succeeds while the turn is still being prepared advances it.
+    const generationAtSend =
+      useNotebookChatStore.getState().getTranscriptGeneration(conversationKeyAtSend);
+    const messagesBeforeSend =
+      useNotebookChatStore.getState().getMessages(conversationKeyAtSend);
+
+    // Every write this turn makes to the visible transcript belongs to the
+    // generation it started in. A durable Clear that succeeds advances that
+    // generation; from then on this turn is stale and must not write ANYTHING -
+    // not a placeholder, not a document-analysis progress line, not a final
+    // reasoning message. This covers the async paths that are not the streaming
+    // store's own for-await loop.
+    const turnGenerationIsCurrent = () =>
+      useNotebookChatStore.getState().getTranscriptGeneration(conversationKeyAtSend) ===
+      generationAtSend;
+    const appendForTurn = (message: StoredMessage) => {
+      if (!turnGenerationIsCurrent()) return;
+      appendMessage(conversationKeyAtSend, message);
+    };
+    const updateLastForTurn = (updater: (message: StoredMessage) => StoredMessage) => {
+      if (!turnGenerationIsCurrent()) return;
+      updateLastMessage(conversationKeyAtSend, updater);
+    };
+
     // Fifth-gate P0 — the typed operation is authority; `query` is the MODEL
     // PROMPT and may contain the prior model analysis. They are never the same
     // string. Without an operation this is the ordinary typed turn.
@@ -803,8 +867,32 @@ export function EnhancedChatPanel({
       documentReferences: selectedDocuments.map((d) => d.name),
     };
 
-    appendMessage(conversationId, userMessage);
+    appendForTurn(userMessage);
     if (!overrideQuery) setInput('');
+
+    // DISPATCH-TIME RE-CHECK. A Clear can begin while this turn is assembling
+    // its prompt (documents, history, RAG, vision). The turn was not submitted
+    // during the Clear, but it must not be DISPATCHED into it either. Nothing
+    // is sent and this turn's optimistic bubbles are withdrawn so the UI never
+    // shows a message that was never submitted.
+    const refuseIfTurnOvertaken = (): boolean => {
+      const store = useNotebookChatStore.getState();
+      const generationChanged =
+        store.getTranscriptGeneration(conversationKeyAtSend) !== generationAtSend;
+      const clearing = store.isConversationClearing(conversationKeyAtSend);
+      if (!clearing && !generationChanged) return false;
+      if (!generationChanged) {
+        // The Clear is still pending, so its bucket is the pre-clear thread.
+        // Restore exactly what was on screen before this turn was appended.
+        store.setMessages(conversationKeyAtSend, messagesBeforeSend);
+      }
+      // A succeeded Clear already removed the optimistically-appended bubble.
+      toast.warning(
+        t('notebook:chatClearInProgressTitle'),
+        t('notebook:chatClearInProgressMessage')
+      );
+      return true;
+    };
 
     // Sync user message to shared conversation store
     try {
@@ -974,7 +1062,7 @@ export function EnhancedChatPanel({
             // IMMEDIATE FEEDBACK: Create assistant placeholder right away
             // so the user sees the request was received. This eliminates the
             // 2.5-minute "dead time" where nothing appeared to happen.
-            appendMessage(conversationId, {
+            appendForTurn({
               role: 'assistant',
               content: '📋 Starting document analysis...',
               timestamp: new Date(),
@@ -997,7 +1085,7 @@ export function EnhancedChatPanel({
               const failMsg = docContext.includes('No documents found')
                 ? 'No documents found in the library. Please upload documents first.'
                 : 'Document content could not be loaded. The PDFs may still be processing — please wait a moment and try again, or check that Ollama is running (needed for document indexing).';
-              appendMessage(conversationId, {
+              appendForTurn({
                 role: 'assistant',
                 content: failMsg,
                 timestamp: new Date(),
@@ -1034,14 +1122,16 @@ export function EnhancedChatPanel({
               const outputLanguage = detectPromptLanguage(query.trim());
 
               for (let i = 0; i < selectedDocuments.length; i++) {
-                // Check if user aborted the request between docs
+                // Check if user aborted the request between docs, or if a
+                // durable Clear has overtaken this turn.
                 if (abortControllerRef.current?.signal?.aborted) break;
+                if (!turnGenerationIsCurrent()) break;
 
                 const doc = selectedDocuments[i];
                 const progressMsg = t('notebook:chatStepExtracting', { current: i + 1, total: numDocs, name: doc.name });
                 setThinkingStep(progressMsg);
                 // Update the assistant message in chat with visible progress
-                updateLastMessage(conversationId, (msg) => {
+                updateLastForTurn((msg) => {
                   if (msg.role === 'assistant') return { ...msg, content: progressMsg };
                   return msg;
                 });
@@ -1158,7 +1248,7 @@ LANGUAGE RULE: Write your output in the SAME LANGUAGE as the document content ab
               const synthMsg = t('notebook:chatStepSynthesizing', { n: numDocs + 1, docCount: summaries.length });
               setThinkingStep(synthMsg);
               // Update the assistant message in chat with visible progress
-              updateLastMessage(conversationId, (msg) => {
+              updateLastForTurn((msg) => {
                 if (msg.role === 'assistant') return { ...msg, content: synthMsg };
                 return msg;
               });
@@ -1335,6 +1425,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
       }
 
       // Handle reasoning mode vs normal mode
+      if (refuseIfTurnOvertaken()) return;
       if (reasoningMode) {
         setReasoningLoading(true);
         setThinkingStep(t('notebook:chatReasoningWithTools'));
@@ -1368,7 +1459,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
             hitMaxIterations: result.hitMaxIterations,
           },
         };
-        appendMessage(conversationId, reasoningMessage);
+        appendForTurn(reasoningMessage);
         setReasoningLoading(false);
         setThinkingStep(null);
         return;
@@ -1386,7 +1477,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
           agentName: 'Atlas',
           documentReferences: [],
         };
-        appendMessage(conversationId, placeholderMessage);
+        appendForTurn(placeholderMessage);
       }
 
       if (hasActiveIngest && !hasSelectedDocuments) {
@@ -1461,7 +1552,8 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
       // Failed retries save error messages to the notebook conversation history, and on the
       // next attempt the model sees that contaminated history and produces trivial responses.
       // The ephemeral ID is never reused, so no prior errors can pollute the request.
-      // The visual conversation (appendMessage/startStream) still uses the real conversationId.
+      // The visual conversation (appendMessage/startStream) still uses the real
+      // display identity (`conversationKey`), never the ephemeral model id.
       const agentConversationId =
         queryIntent === 'doc_analysis' ? `doc_analysis_${Date.now()}` : conversationId;
 
@@ -1470,7 +1562,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
       // provide its own content (either the analysis text for normal mode,
       // or "✓ Analysis complete" for doc_analysis heavy-tier mode).
       if (assistantPlaceholderCreated) {
-        updateLastMessage(conversationId, (msg) => {
+        updateLastForTurn((msg) => {
           if (msg.role === 'assistant') return { ...msg, content: '' };
           return msg;
         });
@@ -1505,6 +1597,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
         }
       }
 
+      if (refuseIfTurnOvertaken()) return;
       const stream = agentController.processMessageStream(enhancedPrompt, {
         // 4th-gate P0 / fifth-gate P0 — the operator's ACTUAL message, separate
         // from the composed prompt above. For a typed Notebook operation the
@@ -1513,6 +1606,10 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
         turnOperation: operation,
         conversationId: agentConversationId,
         projectId,
+        // M2 - the project this Notebook panel is displaying and persisting.
+        // A turn that resolves to a different project is refused by the
+        // controller rather than saved into a transcript the user cannot see.
+        conversationProjectId: projectId ?? null,
         knowledgeBaseId,
         // Surface context: the work product open in the workspace, if any.
         surfaceArtifactId,
@@ -1538,16 +1635,26 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
         forceForeground: hasActiveIngest && !hasSelectedDocuments,
         // FORCE cloud for doc_analysis in cloud/hybrid mode
         forceCloud: shouldForceCloud,
+        // Only a real chat surface may open the consent prompt; the controller
+        // defaults to headless and fails closed if this is omitted.
+        cloudConsentSurface: 'interactive',
+        // Doc analysis uses an ephemeral model conversation (`doc_analysis_*`),
+        // but the consent bar lives on the stable Notebook panel conversation.
+        cloudConsentConversationId: conversationId,
       });
 
       // Hand the stream to the store — the for-await loop runs at module scope,
       // completely independent of this component's lifecycle. Returns abort fn for Stop button.
-      streamAbortRef.current = startStream(conversationId, stream);
+      streamAbortRef.current = startStream(conversationKey, stream);
       // sendMessage returns immediately; the store drives all further updates.
     } catch (error: any) {
-      if (error.name !== 'AbortError') {
-        removeLastIfEmpty(conversationId);
-        appendMessage(conversationId, {
+      if (
+        error.name !== 'AbortError' &&
+        useNotebookChatStore.getState().getTranscriptGeneration(conversationKeyAtSend) ===
+          generationAtSend
+      ) {
+        removeLastIfEmpty(conversationKey);
+        appendMessage(conversationKey, {
           role: 'assistant',
           content: t('notebook:chatErrorEncountered', { error: error.message }),
           timestamp: new Date(),
@@ -1599,6 +1706,12 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
   };
 
   const handleKeyPress = (e: React.KeyboardEvent) => {
+    // Enter is a send path too: it must obey the same pending-Clear boundary as
+    // the Send button and a programmatic send.
+    if (isClearing) {
+      if (e.key === 'Enter' && !e.shiftKey) e.preventDefault();
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       sendMessage();
@@ -1606,13 +1719,84 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
   };
 
   const clearChat = async () => {
-    await agentController.clearContext(conversationId);
-    clearMessages(conversationId);
-    setShowClearConfirm(false);
+    // M1 - clear the SAME project-scoped conversation the panel loads and
+    // sends, and only clear the visible thread after the durable clear
+    // succeeds. A failed clear leaves the conversation on screen and says so.
+    //
+    // The identity is pinned HERE: `conversationKey` in this closure is the
+    // conversation that was displayed when Clear was clicked, so the durable
+    // write cannot be re-aimed by switching projects while it runs.
+    const identityAtClear = conversationKey;
+    // The clearing flag belongs to the SHARED store, not to this instance, so
+    // the submission boundary holds after the dialog closes and after this
+    // panel unmounts. The returned ordinal identifies this attempt: two clears
+    // of the same conversation cannot both apply their local completion.
+    const attempt = useNotebookChatStore.getState().beginConversationClear(identityAtClear);
+    clearAttemptRef.current = attempt;
+    let succeeded = false;
+    try {
+      await agentController.clearContext(conversationId, projectId);
+      succeeded = true;
+    } catch (error) {
+      appWarn(
+        '[Notebook]',
+        'Clear chat failed',
+        { error: error instanceof Error ? error.message : String(error) }
+      );
+    } finally {
+      // Every path releases this attempt. Success mirrors the durable clear into
+      // the SHARED store for its OWN identity (safe after unmount, and it
+      // advances the generation so stale saves/streams cannot resurrect the
+      // thread); failure deliberately touches no message state.
+      const store = useNotebookChatStore.getState();
+      if (succeeded) {
+        store.recordConversationCleared(identityAtClear);
+      }
+      store.endConversationClear(identityAtClear);
+    }
+
+    const isLatestAttempt =
+      useNotebookChatStore.getState().getClearAttempt(identityAtClear) === attempt;
+
+    if (!succeeded) {
+      // Component-local effects are authorised only while the instance that
+      // started this clear is LIVE, still displays the identity it targeted,
+      // and this is still the latest attempt for it. After unmount there is no
+      // conversation of ours on screen to correct — and a toast at that point
+      // would be attributed to whatever project the user is now looking at.
+      if (
+        isLatestAttempt &&
+        liveInstanceRef.current &&
+        clearDialogIdentityRef.current === identityAtClear
+      ) {
+        setShowClearConfirm(false);
+      }
+      if (
+        isLatestAttempt &&
+        liveInstanceRef.current &&
+        displayedIdentityRef.current === identityAtClear
+      ) {
+        toast.error(t('ai:clearChatFailedTitle'), t('ai:clearChatFailedMessage'));
+      }
+      return;
+    }
+
+    if (!liveInstanceRef.current) return;
+    if (isLatestAttempt && clearDialogIdentityRef.current === identityAtClear) {
+      setShowClearConfirm(false);
+    }
+    if (displayedIdentityRef.current !== identityAtClear) return;
+
+    // A history read that started before the clear succeeded may still be
+    // carrying the pre-clear transcript. Invalidate this instance's read before
+    // showing the cleared conversation (the generation covers other instances).
+    historySequenceRef.current += 1;
+    historyIdentityRef.current = identityAtClear;
   };
 
   const stopGeneration = () => {
     console.log(`[STOP] stopGeneration called, aborting request`);
+    setCancelling(true);
     abortControllerRef.current?.abort();
     abortControllerRef.current = null; // clear after aborting so next request gets a fresh controller
     streamAbortRef.current?.();
@@ -1620,13 +1804,25 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
     setReasoningLoading(false);
     setThinkingStep(null);
     // Mark the last assistant placeholder as stopped (if it has no content yet)
-    updateLastMessage(conversationId, (msg) => {
+    updateLastMessage(conversationKey, (msg) => {
       if (msg.role === 'assistant' && !msg.content) {
         return { ...msg, content: t('notebook:chatGenerationStoppedByUser'), timestamp: new Date() };
       }
       return msg;
     });
   };
+
+  // The same truthful wait decision as Global Atlas. Reasoning mode has its own
+  // real `thinkingStep`, so only a streaming turn uses the local/consent label.
+  const localWaitKey = isStreaming
+    ? localModelWaitLabelKey({
+        provider: aiProvider,
+        warmingUp: warmupStatus.isWarmingUp,
+        firstTokenReceived: tokenReceivedRef.current,
+        cancelling,
+        consentPending: !!pendingCloudConsent,
+      })
+    : null;
 
   return (
     <div className="h-full flex flex-col bg-background">
@@ -1964,7 +2160,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
               <CardContent className="p-3">
                 <div className="flex items-center gap-1 text-xs text-muted-foreground">
                   <Sparkles className="h-3 w-3 animate-pulse" />
-                  {streamingStatus || thinkingStep || t('notebook:chatAnalyzing')}
+                  {localWaitKey ? t(localWaitKey) : thinkingStep || t('ai:thinkingEllipsis')}
                 </div>
               </CardContent>
             </Card>
@@ -1989,37 +2185,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
         </div>
       )}
 
-      {/* Cloud consent — shown when local model stalls in ollama-only mode.
-          Show even while loading=true: the stream is stuck, so the user needs to act NOW. */}
-      {cloudConsentQuery && (
-        <div className="px-3 py-2 border-t bg-amber-50/80 border-amber-200 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs text-amber-800">
-            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            <span>{t('notebook:chatLocalModelTimedOut')}</span>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-6 text-[10px] px-2 border-amber-300 text-amber-700 hover:bg-amber-100"
-              onClick={() => setCloudConsentQuery(null)}
-            >
-              {t('notebook:chatDismiss')}
-            </Button>
-            <Button
-              size="sm"
-              className="h-6 text-[10px] px-2 bg-amber-600 hover:bg-amber-700 text-white"
-              onClick={() => {
-                const q = cloudConsentQuery;
-                setCloudConsentQuery(null);
-                if (q) sendMessage(q, true);
-              }}
-            >
-              {t('notebook:chatUseCloud')}
-            </Button>
-          </div>
-        </div>
-      )}
+      <CloudConsentBar conversationId={conversationId} />
 
       {/* Input */}
       <div className="p-3 border-t bg-muted/30">
@@ -2036,18 +2202,36 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
             onChange={(e) => setInput(e.target.value)}
             onKeyPress={handleKeyPress}
             className="min-h-[40px] max-h-[80px] resize-none text-xs"
-            disabled={loading}
+            disabled={loading || isClearing}
             aria-label={t('notebook:chatMessageInput')}
           />
           <Button
             onClick={() => (loading ? stopGeneration() : sendMessage())}
-            disabled={!loading && !input.trim()}
+            disabled={isClearing || (!loading && !input.trim())}
             className={`px-2 ${loading ? 'bg-red-500 hover:bg-red-600' : ''}`}
             size="icon"
-            title={loading ? t('notebook:chatStopGeneration') : t('notebook:chatSendMessage')}
-            aria-label={loading ? t('notebook:chatStopMessageGeneration') : t('notebook:chatSendMessage')}
+            title={
+              isClearing
+                ? t('notebook:chatClearingConversation')
+                : loading
+                  ? t('notebook:chatStopGeneration')
+                  : t('notebook:chatSendMessage')
+            }
+            aria-label={
+              isClearing
+                ? t('notebook:chatClearingConversation')
+                : loading
+                  ? t('notebook:chatStopMessageGeneration')
+                  : t('notebook:chatSendMessage')
+            }
           >
-            {loading ? <Square className="h-3 w-3" /> : <Send className="h-3 w-3" />}
+            {isClearing ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : loading ? (
+              <Square className="h-3 w-3" />
+            ) : (
+              <Send className="h-3 w-3" />
+            )}
           </Button>
         </div>
 
@@ -2071,12 +2255,31 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
             <span>{t('notebook:chatEnterToSend')}</span>
             <span>•</span>
             <button
-              onClick={() => setShowClearConfirm(true)}
-              className="hover:text-destructive transition-colors flex items-center gap-1"
+              onClick={() => {
+                // The dialog belongs to the identity displayed when it opened.
+                clearDialogIdentityRef.current = conversationKey;
+                setShowClearConfirm(true);
+              }}
+              disabled={isClearing}
+              className="hover:text-destructive transition-colors flex items-center gap-1 disabled:opacity-40 disabled:pointer-events-none"
             >
               <Trash2 className="h-2.5 w-2.5" />
               {t('notebook:chatClearChat')}
             </button>
+            {isClearing && (
+              <>
+                <span>•</span>
+                <span
+                  className="flex items-center gap-1 text-primary"
+                  role="status"
+                  aria-live="polite"
+                  data-notebook-clearing="true"
+                >
+                  <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                  {t('notebook:chatClearingConversation')}
+                </span>
+              </>
+            )}
           </div>
           <div className="flex items-center gap-2">
             {hasActiveIngest && (
@@ -2106,6 +2309,7 @@ Produce a thorough, source-grounded analysis, then call show_result with the com
         description={t('notebook:chatClearChatHistoryDescription')}
         confirmText={t('notebook:chatClear')}
         variant="destructive"
+        loading={isClearing}
         onConfirm={clearChat}
       />
     </div>

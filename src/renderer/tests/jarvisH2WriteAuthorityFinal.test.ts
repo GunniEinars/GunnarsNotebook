@@ -102,6 +102,7 @@ import {
 import { splitInstructionAndContent } from '../lib/jarvis/instructionBoundary';
 import { jarvisWriteAuthority } from '../lib/jarvis/writeInstructionLead';
 import { classifyTurn } from '../lib/atlasRuntime/intent';
+import { seedConversationCloudConsent } from './cloudConsentTestUtils';
 
 interface Executed {
   name: string;
@@ -116,9 +117,11 @@ async function run(message: string): Promise<{ chunks: any[]; executed: Executed
     return realExecute(call, context);
   });
   try {
+    const cid = `h2-final-${Math.random()}`;
+    seedConversationCloudConsent(cid, PROJECT.id);
     const stream = agentController.processMessageStream(message, {
       userMessage: message,
-      conversationId: `h2-final-${Math.random()}`,
+      conversationId: cid,
       projectId: PROJECT.id,
     });
     const chunks: any[] = [];
@@ -152,6 +155,9 @@ beforeEach(() => {
   state.tasks = [];
   state.taskCreates = [];
   cloudReply.value = createTaskAction();
+  // The subject is the write-authority boundary, not consent.
+  seedConversationCloudConsent('h2-final-jarvis', PROJECT.id);
+  seedConversationCloudConsent('h2-final-jarvis-write', PROJECT.id);
 });
 
 afterEach(() => {

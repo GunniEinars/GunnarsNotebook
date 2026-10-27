@@ -17,6 +17,8 @@
  * claiming it happened. Ask this module, never the string.
  */
 
+import { isPastDeadline } from './dateOnly';
+
 export const TASK_STATUSES = ['todo', 'in-progress', 'review', 'blocked', 'done', 'archived'] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
@@ -47,7 +49,15 @@ export function isCompletedTask(task: { status?: string | null } | null | undefi
   return (task?.status ?? '').trim().toLowerCase() === 'done';
 }
 
-/** Past its due date and still outstanding. */
+/**
+ * Past its due date and still outstanding.
+ *
+ * A DATE-ONLY due date means the chosen local day, so a task due today is not
+ * overdue at 00:01 today — it is due until the end of the day. A stored value
+ * carrying a time of day is compared exactly. See `dateOnly.ts` for the ONE
+ * rule; the independent B2 verification found the task and meeting-action
+ * registers disagreeing about exactly this.
+ */
 export function isOverdueTask(
   task: { status?: string | null; dueDate?: number | string | null } | null | undefined,
   now: number = Date.now()
@@ -56,7 +66,7 @@ export function isOverdueTask(
   const due = task.dueDate;
   if (due === null || due === undefined || due === '') return false;
   const ms = typeof due === 'number' ? due : new Date(due).getTime();
-  return Number.isFinite(ms) && ms < now;
+  return Number.isFinite(ms) && isPastDeadline(ms, now);
 }
 
 /**

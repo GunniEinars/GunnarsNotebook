@@ -22,6 +22,7 @@
 import { z } from 'zod';
 import { getCloudServiceWithFallback } from '../cloudProviderFactory';
 import { cloudAvailable } from '../aiRouting';
+import { isTurnCloudAuthorizationActive, type TurnCloudAuthorization } from '../cloudConsent';
 import { buildAtlasAgentPrompt } from '../atlasPrompt';
 import { buildLiveContextBundle } from '../context';
 import type { CanonicalStatePart, ContextProvenance, ProjectEvidencePart } from '../context';
@@ -385,12 +386,27 @@ export function selectAnalysisCandidates(input: AnalysisInput): AnalysisInput {
  * value, because "the provider is down" must leave the message queued rather than
  * produce a finding (§46).
  */
-export async function analyzeCommunication(input: AnalysisInput): Promise<AnalysisOutcome> {
+export async function analyzeCommunication(
+  input: AnalysisInput,
+  authorization: TurnCloudAuthorization
+): Promise<AnalysisOutcome> {
   if (!cloudAvailable()) {
     // Offline, or cloud not configured. The message stays pending: §47 forbids
     // inventing intelligence, and starting the 4B on a mailbox violates the
     // certified local model contract.
     return { ok: false, error: 'no cloud provider is configured', retryable: true };
+  }
+  // Email bodies and project rows are content. No provider request may be
+  // constructed without a live grant for THIS batch and THESE recipients.
+  if (
+    !authorization?.recipients?.length ||
+    !isTurnCloudAuthorizationActive(authorization)
+  ) {
+    return {
+      ok: false,
+      error: 'cloud authorization is not active for this communications batch',
+      retryable: true,
+    };
   }
 
   // STAGE 6 PHASE 7 — candidate admission through the `communication_analysis`
@@ -399,8 +415,14 @@ export async function analyzeCommunication(input: AnalysisInput): Promise<Analys
   const { system, user } = buildAnalysisPrompt(packet);
 
   const call = async (prompt: string): Promise<CommunicationAnalysis> => {
-    const cloud = getCloudServiceWithFallback();
-    const response = await cloud.chat(prompt, system, { temperature: 0.1, maxTokens: ANALYSIS_MAX_TOKENS });
+    const cloud = getCloudServiceWithFallback({
+      allowedRecipients: authorization.recipients,
+    });
+    const response = await cloud.chat(prompt, system, {
+      temperature: 0.1,
+      maxTokens: ANALYSIS_MAX_TOKENS,
+      allowedRecipients: authorization.recipients,
+    });
     const raw = String(response?.response ?? '');
     const parsed = parseModelJson(raw);
     const shaped = analysisSchema.safeParse(parsed);

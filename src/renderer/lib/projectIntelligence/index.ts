@@ -18,7 +18,8 @@ export {
   PROJECT_REVIEW_STATE_KEY,
   laterReviewMark,
   loadProjectReviewMark,
-  commitDeliveredProjectReview,
+  commitCompletedProjectReview,
+  __resetProjectReviewCacheForTests,
 } from './reviewWatermark';
 export {
   MEETING_PROPOSAL_KINDS,

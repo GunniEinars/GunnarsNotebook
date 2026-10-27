@@ -27,8 +27,12 @@ const invoke = vi.fn(async (command: string, _args?: unknown): Promise<unknown> 
         { id: 'kb-a', name: 'Verkefni A gögn' },
         { id: 'kb-b', name: 'Verkefni B gögn' },
       ];
-    case 'project:getLinkedKnowledgeBases':
+    case 'project:getLinkedKnowledgeBases': {
+      const projectId = (_args as { id?: string } | undefined)?.id;
+      if (projectId === 'project-a') return [{ id: 'kb-a-linked', name: 'Verkefni A tengd gögn' }];
+      if (projectId === 'project-b') return [{ id: 'kb-b-linked', name: 'Verkefni B tengd gögn' }];
       return [{ id: 'kb-linked', name: 'Tengd gögn' }];
+    }
     case 'knowledgebase:semanticSearch':
       return [];
     default:
@@ -77,5 +81,12 @@ describe('KB scope — explicitly allowed targets remain (frozen)', () => {
     await ragService.query({ query: 'steypa', projectId: 'project-1' });
 
     expect(searchedKbIds()).toEqual(['kb-linked']);
+  });
+
+  it('Project A retrieval never searches Project B linked KBs', async () => {
+    await ragService.query({ query: 'steypa', projectId: 'project-a' });
+
+    expect(searchedKbIds()).toEqual(['kb-a-linked']);
+    expect(searchedKbIds()).not.toContain('kb-b-linked');
   });
 });

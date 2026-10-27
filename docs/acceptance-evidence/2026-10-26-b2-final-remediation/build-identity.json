@@ -1,0 +1,45 @@
+{
+  "capturedAt": "2026-10-27T01:05:00.000Z",
+  "correction": "C3 - B2-RESIDUAL-01 standalone conversation identity",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "bytes": 27695261,
+  "sha256": "DB3ED7DD7A94C7A0A9FC4720B6D6B7374EF284FEADAD8566054D478F33664D32",
+  "fileVersion": "3.79.37",
+  "bundle": "none (unbundled acceptance build; no installer built or executed)",
+  "supersedes": [
+    {
+      "capturedAt": "2026-10-26T22:35:00.000Z",
+      "bytes": 27693725,
+      "sha256": "5393194811DC32E52F0BD7A196216F141D7F75F301B90AE07B9325435FAFC7CB",
+      "note": "C2 authorization/project-isolation build; superseded by C3"
+    },
+    {
+      "capturedAt": "2026-10-26T18:10:00.000Z",
+      "bytes": 27692189,
+      "sha256": "6D0B6A9A712DB20D5155A46BFFE1026A290D1E2953F8C98C8A7F2FAF593926EF",
+      "note": "pre-project-isolation correction binary"
+    },
+    {
+      "capturedAt": "2026-10-26T20:55:12.000Z",
+      "bytes": 27693725,
+      "sha256": "2B181707A2BFF698B6486A8F9AF6228C7B6515E09B8129FE986630B21238FEDC",
+      "note": "intermediate project-isolation build with a 600 s transport cap; superseded by the 660 s backstop"
+    }
+  ],
+  "gates": {
+    "tsc": "0 errors",
+    "unit": "7878 passed / 23 skipped / 0 failed (462 files passed, 16 skipped; 478 total)",
+    "rust": "581 passed / 0 failed / 10 ignored",
+    "eslint": "0 errors",
+    "ps1Lint": "19 clean",
+    "nativeConsent": "16/16",
+    "nativeLocalWait": "13/13",
+    "nativeScriptedB2": "26/26",
+    "nativeTimeoutDeterministic": "18/18",
+    "nativeStandaloneHistory": "29/29",
+    "nativeTimeoutRealQwenCharacterization": "15/15 (prior C2 evidence; not re-run in C3)"
+  },
+  "beforeAfter": "docs/acceptance-evidence/2026-10-26-b2-final-remediation/regression-before-after.md",
+  "production": "untouched (snapshot digest identical before/after each native run)",
+  "installer": "none; frozen v3.79.37 installer and RC untouched"
+}

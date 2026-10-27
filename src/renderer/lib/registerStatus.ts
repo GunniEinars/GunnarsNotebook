@@ -30,6 +30,8 @@
  */
 
 // ── Transmittals ─────────────────────────────────────────────────────────────
+import { isPastDeadline } from './dateOnly';
+
 export const TRANSMITTAL_STATUSES = [
   'draft',
   'sent',
@@ -82,7 +84,7 @@ export function isOverdueSubmittal(
 ): boolean {
   if (!isOpenSubmittal(s)) return false;
   const due = s?.dueDate;
-  return typeof due === 'number' && due > 0 && due < now;
+  return typeof due === 'number' && due > 0 && isPastDeadline(due, now);
 }
 
 /**
@@ -116,7 +118,7 @@ export function isOverdueDeliverable(
 ): boolean {
   if (!isOpenDeliverable(d)) return false;
   const due = d?.plannedDue;
-  return typeof due === 'number' && due > 0 && due < now;
+  return typeof due === 'number' && due > 0 && isPastDeadline(due, now);
 }
 
 // ── Change orders ────────────────────────────────────────────────────────────

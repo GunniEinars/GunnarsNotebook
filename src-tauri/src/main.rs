@@ -632,6 +632,9 @@ fn main() {
             commands::project_brief_load,
             // AI streaming command (HP-2)
             commands::ai_stream_chat,
+            // B2 reliability closeout — terminate the provider stream itself,
+            // not only the frontend listener.
+            commands::ai_stream_cancel,
             // Backup/Export commands
             commands::export_backup,
             // One-assistant bridge: Rust hands tool calls to the renderer

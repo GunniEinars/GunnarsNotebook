@@ -1,0 +1,142 @@
+{
+  "startedAt": "2026-10-27T08:45:10.253Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_b2_wait_41136_1793090710253",
+  "checks": [
+    {
+      "name": "project created",
+      "ok": true,
+      "detail": "bf3de6e8-ab9d-4619-90df-c54a61a75371"
+    },
+    {
+      "name": "a truthful local wait state was shown (loading / processing / consent / cancelling)",
+      "ok": true,
+      "detail": "Loading model... | Local model is processing this message — waiting for its first token. On CPU this can take several minutes."
+    },
+    {
+      "name": "the local wait reports no invented percentage",
+      "ok": true,
+      "detail": "Local model is processing this message — waiting for its first token. On CPU this can take several minutes."
+    },
+    {
+      "name": "the local wait is not a rotating invented activity",
+      "ok": true,
+      "detail": "Local model is processing this message — waiting for its first token. On CPU this can take several minutes."
+    },
+    {
+      "name": "Stop remains available while waiting",
+      "ok": true,
+      "detail": "Stop generation · enabled=true"
+    },
+    {
+      "name": "Stop still works from the local wait state",
+      "ok": true,
+      "detail": "composer re-enabled"
+    },
+    {
+      "name": "notebook KB created",
+      "ok": true,
+      "detail": "ccdb2cde-1b28-47f1-a4da-1a6396a8d7df"
+    },
+    {
+      "name": "Notebook Atlas shows a truthful local wait state (loading / processing / consent / cancelling)",
+      "ok": true,
+      "detail": "LOADING MODEL... | Local model is processing this message — waiting for its first token. On CPU this can take several minutes."
+    },
+    {
+      "name": "Notebook Atlas reports no invented percentage",
+      "ok": true,
+      "detail": "Local model is processing this message — waiting for its first token. On CPU this can take several minutes."
+    },
+    {
+      "name": "Notebook Atlas does not rotate invented activity",
+      "ok": true,
+      "detail": "Local model is processing this message — waiting for its first token. On CPU this can take several minutes."
+    },
+    {
+      "name": "Notebook Atlas keeps Stop available while waiting",
+      "ok": true,
+      "detail": "Stop generation · enabled=true"
+    },
+    {
+      "name": "Notebook Stop still works from the local wait state",
+      "ok": true,
+      "detail": "composer re-enabled"
+    },
+    {
+      "name": "production data root untouched",
+      "ok": true,
+      "detail": "{\"dataChanged\":false,\"localChanged\":false,\"before\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1460,\"bytes\":800029989,\"digest\":\"d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386\"},\"local\":{\"exists\":true,\"files\":5508,\"bytes\":264027823,\"digest\":\"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6\"}},\"after\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1460,\"bytes\":800029989,\"digest\":\"d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386\"},\"local\":{\"exists\":true,\"files\":5508,\"bytes\":264027823,\"digest\":\"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6\"}}}"
+    }
+  ],
+  "productionSnapshot": {
+    "before": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    },
+    "after": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    }
+  },
+  "waitStatus": {
+    "label": "Local model is processing this message — waiting for its first token. On CPU this can take several minutes.",
+    "observedStatuses": [
+      "Loading model...",
+      "Local model is processing this message — waiting for its first token. On CPU this can take several minutes."
+    ],
+    "waitSeen": true,
+    "stopTitle": "Stop generation",
+    "stopEnabled": true,
+    "whimsy": false,
+    "percent": false,
+    "elapsedMs": 1171,
+    "bodySnippet": "— this never expires and is read into every planning cycle.\n\nAtlas Reviews\n\nRun a reviewed project procedure directly. The app picks the procedure — no model has to choose a tool.\n\nDeadline Review\nRFI Impact Review\nProject Pulse\nRun Pulse\n\nReview the whole project — tasks, RFIs, deliverables, risks and Atlas responsibilities — in one place. This is a read-only review; it changes nothing.\n\nDay\nTuesday\nSchedule weekly (8:00)\nSet up Atlas — what should Atlas monitor?\n\nThere are no open RFIs or deliverables that need monitoring right now.\n\nAll Clear\nRefresh\n\nNo outstanding issues\n\nAll tasks on track · No overdue RFIs · No unmitigated critical risks\n\n0/0\n\n0 active\n\nTASKS\n\n0 open\n\nall on time\n\nRFIS\n\nNone open\n\nno critical risks\n\nRISKS\n\nNone pending\n\non schedule\n\nSUBMITTALS\n\nNone open\n\nno cost impact\n\nCHANGE ORDERS\n\n—\n\nno dates set\n\nTIMELINE\n\nAI Project Brief\nv1\nUpdated 27.10.2026\nAI Refresh\nAtlas\nAtlas\nLOCAL AI LIVE\nLOCAL OLLAMA\nClear\n\nLocal mode (CPU): Local mode (CPU): the assistant runs one task at a time and is slower than cloud. For best results, ask focused single-step requests, keep pastes short, and consider pausing Atlas during heavy work. See docs/LOCAL_MODE_GUIDE.md.\n\nHello! I'm Gunnar's assistant.\nHow can I help you manage your projects and knowledge today?\n\n08:45\n\nÚtskýrðu í nokkrum setningum hvernig steypa og járnbenting vinna saman á byggingarstað.\n\n08:45\n\n08:45\nLocal model is processing this message — waiting for its first token. On CPU this can take several minutes.\n\nPress Enter to send, Shift+Enter for new line · paste or attach images to analyze (not stored)\n\n0"
+  },
+  "notebookWaitStatus": {
+    "label": "Local model is processing this message — waiting for its first token. On CPU this can take several minutes.",
+    "observedStatuses": [
+      "LOADING MODEL...",
+      "Local model is processing this message — waiting for its first token. On CPU this can take several minutes."
+    ],
+    "waitSeen": true,
+    "stopTitle": "Stop generation",
+    "stopEnabled": true,
+    "whimsy": false,
+    "percent": false,
+    "elapsedMs": 15555
+  },
+  "appLogTail": "[2026-10-27 08:45:11] === Gunnars Notebook Starting ===\n[2026-10-27 08:45:11] Version: 3.79.37\n[2026-10-27 08:45:11] App identifier: com.gunnar.notebook\n[2026-10-27 08:45:11] [Tauri] ISOLATED INSTANCE — ISOLATED — GUNNARS_DATA_DIR → \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_wait_41136_1793090710253\"\n[2026-10-27 08:45:11] Data directory: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_wait_41136_1793090710253\"\n[2026-10-27 08:45:12] [Tauri] ISOLATED INSTANCE — ISOLATED — GUNNARS_DATA_DIR → \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_wait_41136_1793090710253\"\n[2026-10-27 08:45:13] [Tauri] Database initialized at: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_wait_41136_1793090710253\\\\database\\\\gunnars.db\"\n[2026-10-27 08:45:13] [Tauri] Checking Ollama status...\n[2026-10-27 08:45:13] [Tauri] Ollama is running and ready\n[2026-10-27 08:45:13] [Tauri] AI backend is llama.cpp — starting llama-server\n[2026-10-27 08:45:13] [Tauri]   exe: \"C:\\\\Users\\\\goe\\\\llama.cpp\\\\llama-server.exe\"\n[2026-10-27 08:45:13] [Tauri]   model: \"C:\\\\Users\\\\goe\\\\Llama.cpp\\\\models\\\\Qwen3.5-4B-Q4_K_M.gguf\"\n[2026-10-27 08:45:13] [Tauri] App initialized. Data dir: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_wait_41136_1793090710253\"\n[2026-10-27 08:45:13] [Tauri] API server starting on http://127.0.0.1:9001\n[2026-10-27 08:45:13] [Tauri] Orphaned ingest jobs reset to queued\n[2026-10-27 08:45:13] [Tauri] Ingest worker started for background processing\n[2026-10-27 08:45:13] [Tauri] Telegram bot checking for stored configuration...\n[2026-10-27 08:45:13] [Tauri] Window focused - checking model health after potential sleep/wake\n",
+  "finishedAt": "2026-10-27T08:45:48.474Z",
+  "fatal": null,
+  "failures": [],
+  "verdict": "PASS"
+}

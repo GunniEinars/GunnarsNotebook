@@ -1,0 +1,176 @@
+{
+  "startedAt": "2026-10-26T09:31:38.421Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_b2_timeout_20868_1793007098421",
+  "checks": [
+    {
+      "name": "isolated data root is the throwaway root",
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_20868_1793007098421\"}"
+    },
+    {
+      "name": "project created",
+      "ok": true,
+      "detail": "535b1e16-b25c-4e2a-95fb-5ee787ef70fb"
+    },
+    {
+      "name": "long local turn was accepted",
+      "ok": true,
+      "detail": "42745 chars"
+    },
+    {
+      "name": "the timeout turn settled with a visible answer",
+      "ok": true,
+      "detail": "277072ms · 480 chars"
+    },
+    {
+      "name": "the final answer is the actionable timeout notice",
+      "ok": true,
+      "detail": "⚠️ **The local AI model did not respond in time.** No first token arrived within 276s. I stopped waiting and asked the local backend to cancel the request; the server may take a moment to free the model. This usually means: 1. **The model is still loading** — wait 10–15 seconds and try again\n2. **ll"
+    },
+    {
+      "name": "the answer is not an empty timeout bubble",
+      "ok": true,
+      "detail": "480 chars"
+    },
+    {
+      "name": "llama.cpp received a task for the timeout turn",
+      "ok": true,
+      "detail": "task 2"
+    },
+    {
+      "name": "llama.cpp logged the actual cancel for that task",
+      "ok": true,
+      "detail": "4.47.645.606 W srv          stop: cancel task, id_task = 2"
+    },
+    {
+      "name": "llama.cpp released that task from the backend",
+      "ok": true,
+      "detail": "5.20.789.894 I slot      release: id  0 | task 2 | stop processing: n_tokens = 4096, truncated = 0"
+    },
+    {
+      "name": "UI settlement and backend release are recorded separately",
+      "ok": true,
+      "detail": "stop -470ms and release 32674ms after UI settlement (log timestamps)"
+    },
+    {
+      "name": "the timeout answer does not claim the model was already released",
+      "ok": true,
+      "detail": "⚠️ **The local AI model did not respond in time.** No first token arrived within 276s. I stopped waiting and asked the local backend to cancel the request; the server may take a moment to free the mod"
+    },
+    {
+      "name": "the timed-out request is recorded as a failure with a cause",
+      "ok": true,
+      "detail": "llamacpp: Local model produced no first token within 276s."
+    },
+    {
+      "name": "no cloud provider was used",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "the follow-up LARGE local request completed in the same process",
+      "ok": true,
+      "detail": "252142ms"
+    },
+    {
+      "name": "the follow-up local request produced a non-empty answer",
+      "ok": true,
+      "detail": "Steypa og járnbenting vinna saman sem tvær kraftar sem hafa mismunandi áhrif á steypuna. Steypa (sem kemur frá sólarfögnun) dregur úr hitanum í steypunni, en járnbenting (sem"
+    },
+    {
+      "name": "the follow-up request used a NEW llama task",
+      "ok": true,
+      "detail": "timeout task 2"
+    },
+    {
+      "name": "the timeout notice is persisted in conversation history",
+      "ok": true,
+      "detail": "⚠️ **The local AI model did not respond in time.** No first token arrived within 276s. I stopped waiting and asked the local backend to cancel the request; the server may take a moment to free the mod"
+    },
+    {
+      "name": "production data root untouched",
+      "ok": true,
+      "detail": "{\"dataChanged\":false,\"localChanged\":false,\"before\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1460,\"bytes\":800029989,\"digest\":\"9a6d04fe9bb688a12f35d96e2f80958261ccd769f60218eed718d7397d0f396e\"},\"local\":{\"exists\":true,\"files\":5508,\"bytes\":264027823,\"digest\":\"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6\"}},\"after\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1460,\"bytes\":800029989,\"digest\":\"9a6d04fe9bb688a12f35d96e2f80958261ccd769f60218eed718d7397d0f396e\"},\"local\":{\"exists\":true,\"files\":5508,\"bytes\":264027823,\"digest\":\"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6\"}}}"
+    }
+  ],
+  "timeoutTurn": {
+    "elapsedMs": 277072,
+    "taskId": 2,
+    "answer": "⚠️ **The local AI model did not respond in time.** No first token arrived within 276s. I stopped waiting and asked the local backend to cancel the request; the server may take a moment to free the model. This usually means: 1. **The model is still loading** — wait 10–15 seconds and try again\n2. **llama-server is stuck** — restart it from the terminal\n3. **The request is too large** — try a shorter message *To enable cloud fallback, add an OpenRouter API key in Settings → AI.*",
+    "observedLoading": true,
+    "cancelStop": "4.47.645.606 W srv          stop: cancel task, id_task = 2",
+    "release": "5.20.789.894 I slot      release: id  0 | task 2 | stop processing: n_tokens = 4096, truncated = 0",
+    "releaseDelayMs": 33144,
+    "stopAfterSettleMs": -470,
+    "releaseAfterSettleMs": 32674,
+    "settledAtEpoch": 1793007390867,
+    "releaseSeenAtEpoch": 1793007571124,
+    "performance": [
+      {
+        "provider": "llamacpp",
+        "model": "qwen3.5:4b",
+        "type": "chat",
+        "success": false,
+        "error": "Local model produced no first token within 276s.",
+        "at": 1793007390462
+      }
+    ]
+  },
+  "directRequest": {
+    "elapsedMs": 252142,
+    "done": true,
+    "error": null,
+    "content": "Steypa og járnbenting vinna saman sem tvær kraftar sem hafa mismunandi áhrif á steypuna. Steypa (sem kemur frá sólarfögnun) dregur úr hitanum í steypunni, en járnbenting (sem",
+    "cancelled": null,
+    "promptChars": 7766
+  },
+  "productionSnapshot": {
+    "before": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "9a6d04fe9bb688a12f35d96e2f80958261ccd769f60218eed718d7397d0f396e"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    },
+    "after": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "9a6d04fe9bb688a12f35d96e2f80958261ccd769f60218eed718d7397d0f396e"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    }
+  },
+  "limitations": [
+    "Backend release after cancel took 33144 ms; UI settlement is not proof of release.",
+    "UI settled 32674 ms before llama.cpp released task 2; the answer says the server may still be finishing, and the next request is not blocked in the UI."
+  ],
+  "llamaLogTail": "0.00.098.589 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)\r\n0.00.099.678 W srv  llama_server: -----------------\r\n0.00.099.687 W srv  llama_server: CORS is set to allow all origins ('*') and no API key is set\r\n0.00.099.691 W srv  llama_server: this can be a security risk (cross-origin attacks)\r\n0.00.099.692 W srv  llama_server: more info: https://github.com/ggml-org/llama.cpp/pull/25655\r\n0.00.099.692 W srv  llama_server: -----------------\r\n0.00.107.464 I srv    load_model: loading model 'C:\\Users\\goe\\Llama.cpp\\models\\Qwen3.5-4B-Q4_K_M.gguf'\r\n0.05.764.656 I cmn          init: llama threadpool init, n_threads = 8\r\n0.07.882.835 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 16384, kv_unified = 'false'\r\n0.07.902.941 I srv  llama_server: model loaded\r\n0.07.902.956 I srv  llama_server: listening on http://127.0.0.1:8080\r\n0.07.902.958 W srv  llama_server: NOTICE: server default port will be changed to :9931 in a future release\r\n0.07.902.959 W srv  llama_server:         ref: https://github.com/ggml-org/llama.cpp/pull/26508\r\n0.11.043.876 I slot get_availabl: id  0 | task -1 | selected slot by LRU, t_last = -1\r\n0.11.044.019 I slot launch_slot_: id  0 | task 2 | processing task, is_child = 0\r\n0.42.765.726 I slot print_timing: id  0 | task 2 | prompt processing, n_tokens =    512, progress = 0.07, t =  31.72 s / 16.14 tokens per second\r\n1.19.151.582 I slot print_timing: id  0 | task 2 | prompt processing, n_tokens =   1024, progress = 0.13, t =  68.11 s / 15.04 tokens per second\r\n1.52.847.544 I slot print_timing: id  0 | task 2 | prompt processing, n_tokens =   1536, progress = 0.20, t = 101.80 s / 15.09 tokens per second\r\n2.31.350.824 I slot print_timing: id  0 | task 2 | prompt processing, n_tokens =   2048, progress = 0.26, t = 140.30 s / 14.60 tokens per second\r\n3.11.207.613 I slot print_timing: id  0 | task 2 | prompt processing, n_tokens =   2560, progress = 0.33, t = 180.16 s / 14.21 tokens per second\r\n3.58.228.174 I slot print_timing: id  0 | task 2 | prompt processing, n_tokens =   3072, progress = 0.40, t = 227.18 s / 13.52 tokens per second\r\n4.38.472.612 I slot print_timing: id  0 | task 2 | prompt processing, n_tokens =   3584, progress = 0.46, t = 267.42 s / 13.40 tokens per second\r\n4.47.645.606 W srv          stop: cancel task, id_task = 2\r\n5.20.789.894 I slot      release: id  0 | task 2 | stop processing: n_tokens = 4096, truncated = 0\r\n7.49.016.232 I slot get_availabl: id  0 | task -1 | selected slot by LRU, t_last = 320696693\r\n7.49.130.921 I slot launch_slot_: id  0 | task 64 | processing task, is_child = 0\r\n8.25.126.470 I slot print_timing: id  0 | task 64 | prompt processing, n_tokens =    512, progress = 0.16, t =  35.99 s / 14.22 tokens per second\r\n9.00.548.453 I slot print_timing: id  0 | task 64 | prompt processing, n_tokens =   1024, progress = 0.33, t =  71.42 s / 14.34 tokens per second\r\n9.40.063.377 I slot print_timing: id  0 | task 64 | prompt processing, n_tokens =   1536, progress = 0.49, t = 110.93 s / 13.85 tokens per second\r\n10.17.121.657 I slot print_timing: id  0 | task 64 | prompt processing, n_tokens =   2048, progress = 0.66, t = 147.99 s / 13.84 tokens per second\r\n10.53.452.295 I slot print_timing: id  0 | task 64 | prompt processing, n_tokens =   2560, progress = 0.82, t = 184.32 s / 13.89 tokens per second\r\n11.19.290.024 I slot print_timing: id  0 | task 64 | prompt processing, n_tokens =   2857, progress = 0.92, t = 210.16 s / 13.59 tokens per second\r\n11.37.246.235 I slot print_timing: id  0 | task 64 | prompt processing, n_tokens =   3113, progress = 1.00, t = 228.11 s / 13.65 tokens per second\r\n12.00.768.179 I slot print_timing: id  0 | task 64 | prompt eval time =  228905.86 ms /  3117 tokens (   73.44 ms per token,    13.62 tokens per second)\r\n12.00.768.187 I slot print_timing: id  0 | task 64 |        eval time =   22727.06 ms /    64 tokens (  360.75 ms per token,     2.77 tokens per second)\r\n12.00.768.190 I slot print_timing: id  0 | task 64 |       total time =  251632.92 ms /  3181 tokens\r\n12.00.768.192 I slot print_timing: id  0 | task 64 |    graphs reused =         63\r\n12.00.768.605 I slot      release: id  0 | task 64 | stop processing: n_tokens = 3180, truncated = 0\r\n",
+  "appLogTail": "[2026-10-26 09:31:40] === Gunnars Notebook Starting ===\n[2026-10-26 09:31:40] Version: 3.79.37\n[2026-10-26 09:31:40] App identifier: com.gunnar.notebook\n[2026-10-26 09:31:40] [Tauri] ISOLATED INSTANCE — ISOLATED — GUNNARS_DATA_DIR → \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_20868_1793007098421\"\n[2026-10-26 09:31:40] Data directory: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_20868_1793007098421\"\n[2026-10-26 09:31:42] [Tauri] ISOLATED INSTANCE — ISOLATED — GUNNARS_DATA_DIR → \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_20868_1793007098421\"\n[2026-10-26 09:31:42] [Tauri] Database initialized at: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_20868_1793007098421\\\\database\\\\gunnars.db\"\n[2026-10-26 09:31:42] [Tauri] Checking Ollama status...\n[2026-10-26 09:31:42] [Tauri] Ollama is running and ready\n[2026-10-26 09:31:42] [Tauri] AI backend is llama.cpp — starting llama-server\n[2026-10-26 09:31:42] [Tauri]   exe: \"C:\\\\Users\\\\goe\\\\llama.cpp\\\\llama-server.exe\"\n[2026-10-26 09:31:42] [Tauri]   model: \"C:\\\\Users\\\\goe\\\\Llama.cpp\\\\models\\\\Qwen3.5-4B-Q4_K_M.gguf\"\n[2026-10-26 09:31:42] [Tauri] App initialized. Data dir: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_20868_1793007098421\"\n[2026-10-26 09:31:42] [Tauri] API server starting on http://127.0.0.1:9001\n[2026-10-26 09:31:42] [Tauri] Orphaned ingest jobs reset to queued\n[2026-10-26 09:31:42] [Tauri] Ingest worker started for background processing\n[2026-10-26 09:31:42] [Tauri] Telegram bot checking for stored configuration...\n[2026-10-26 09:31:42] [Tauri] Window focused - checking model health after potential sleep/wake\n",
+  "finishedAt": "2026-10-26T09:43:48.300Z",
+  "fatal": null,
+  "failures": [],
+  "verdict": "PASS"
+}

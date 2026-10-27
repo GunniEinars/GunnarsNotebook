@@ -61,7 +61,13 @@ vi.mock('../lib/ollamaService', () => ({
 }));
 
 const invoke = vi.hoisted(() => vi.fn(async (command: string, _args?: unknown) => {
-  if (command === 'project:list' || command === 'task:list' || command === 'event:list') return [];
+  // B2 project identity — the controller now validates the route/operation
+  // project against the live project list. This fixture's project must exist,
+  // exactly as a real selected project does.
+  if (command === 'project:list') {
+    return [{ id: 'p-1', name: 'Synthetic Project', lifecycle: 'active', status: 'active' }];
+  }
+  if (command === 'task:list' || command === 'event:list') return [];
   if (command === 'project:get') return { id: 'p-1', name: 'Synthetic Project', lifecycle: 'active', status: 'active' };
   if (command === 'agent_approval_list') return [];
   if (command === 'ai:getConversation') return null;
@@ -88,6 +94,7 @@ import { JarvisEngine } from '../lib/jarvis/engine';
 import { parseJarvisRuns, serializeJarvisRuns } from '../lib/jarvis/store';
 import type { JarvisPlan, JarvisRun, JarvisSource } from '../lib/jarvis/types';
 import { toolExecutor } from '../lib/toolExecutor';
+import { seedConversationCloudConsent } from './cloudConsentTestUtils';
 import {
   buildNotebookOperationPrompt,
   filterNotebookOperationGrants,
@@ -200,6 +207,20 @@ beforeEach(() => {
   startJarvisFromChat.mockClear();
   invoke.mockClear();
   cloudReply.value = 'OK';
+  // These cases are about the write-authority boundary, not cloud consent.
+  // Grant the conversation explicitly (the real policy API) so the cloud reply
+  // can be reached and the gate under test is the one that refuses.
+  for (const id of [
+    'fifth-gate',
+    'fifth-gate-controller',
+    'fifth-gate-controller-quoted-model',
+    'fifth-gate-notebook-doc',
+    'fifth-gate-legacy',
+    'fifth-gate-op-malicious',
+    'fifth-gate-op-legit',
+  ]) {
+    seedConversationCloudConsent(id, 'p-1');
+  }
 });
 
 afterEach(() => {

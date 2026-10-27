@@ -93,11 +93,14 @@ import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { splitInstructionAndContent } from '../lib/jarvis/instructionBoundary';
 import { buildJarvisPlan, describeJarvisRequest, isJarvisWorkflowRequest } from '../lib/jarvis/plan';
 import { classifyTurn } from '../lib/atlasRuntime/intent';
+import { seedConversationCloudConsent } from './cloudConsentTestUtils';
 
 async function run(message: string) {
+  const cid = `sixth-gate-h2-${Math.random()}`;
+  seedConversationCloudConsent(cid, PROJECT.id);
   const stream = agentController.processMessageStream(message, {
     userMessage: message,
-    conversationId: `sixth-gate-h2-${Math.random()}`,
+    conversationId: cid,
     projectId: PROJECT.id,
   });
   const chunks: any[] = [];
@@ -116,6 +119,7 @@ beforeEach(() => {
   state.tasks = [];
   state.taskCreates = [];
   cloudReply.value = createTaskAction();
+  seedConversationCloudConsent('sixth-gate-h2-jarvis', PROJECT.id);
 });
 
 afterEach(() => {

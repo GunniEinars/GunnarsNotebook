@@ -516,6 +516,9 @@ describe('canonical harness lifecycle contract (3.79.6 consolidation)', () => {
     'lifecycle-ui.mjs',
     // 3.79.33 corrective — drives the GLOBAL chat to prove turn-start auto-pause.
     'atlas-auto-pause.mjs',
+    // B2 reliability closeout — drives the GLOBAL chat for the deterministic
+    // project-overview route, Stop/recovery and the review bookmark.
+    'atlas-b2-reliability-closeout.mjs',
   ];
 
   it('every global-chat canonical harness uses the durable readiness wait', () => {
@@ -691,14 +694,17 @@ describe('live chat-image acceptance runs the whole turn CLOUD-configured (3.79.
     expect(image).toContain("=== 'stream_chat'");
   });
 
-  it('detects a local-timeout recovery dialog and FAILS — it never clicks one', () => {
-    // Both the DOM bar (EN + IS) and the controller sentinel are checked.
-    expect(image).toContain('__CLOUD_CONSENT_REQUIRED__');
+  it('resolves the cloud-content authorization bar through the REAL control', () => {
+    // B2 final closure: the bar is an EXPECTED step before cloud egress, not a
+    // local-timeout failure. Both live harnesses must drive the same shared
+    // control the user drives, and neither may depend on the retired marker.
+    for (const harness of [image, ordinary]) {
+      expect(harness).toContain('cloud-consent-bar');
+      expect(harness).toContain('cloud-consent-allow-conversation');
+      expect(harness).not.toContain('__CLOUD_CONSENT_REQUIRED__');
+      expect(harness).not.toMatch(/\bcloudConsentQuery\b/);
+    }
     expect(image).toMatch(/Local model timed out|Staðbundið líkan svaraði ekki í tæka tíð/);
-    // Never waits for, dismisses, or selects "Use Cloud": the harness carries no
-    // reference to the consent state or the recovery controls.
-    expect(image).not.toMatch(/\buseCloud\b|cloudConsentQuery|notaSky/);
-    expect(image).not.toContain('setCloudConsentQuery');
   });
 
   it('keeps the test provider key memory-only', () => {

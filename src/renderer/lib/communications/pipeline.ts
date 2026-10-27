@@ -30,7 +30,23 @@ import { recordAtlasActivity, resolveActivityForSource } from '../atlasActivity'
 import { associateCommunication, serializeCandidates } from './association';
 import { collectEntityCandidates, resolveReferencesToProjects } from './entityCandidates';
 import { validateFindings } from './findings';
-import { analyzeCommunication } from './analysis';
+import {
+  analyzeCommunication,
+  buildAnalysisPacket,
+  selectAnalysisCandidates,
+  type AnalysisInput,
+} from './analysis';
+import {
+  authorizeCloudDispatch,
+  authorizeCloudDispatchWithConsent,
+  authorizationFromRequest,
+  buildCloudDispatchRequest,
+  grantBackgroundCloudConsent,
+  CLOUD_CONSENT_HEADLESS_NOTICE,
+  type TurnCloudAuthorization,
+} from '../cloudConsent';
+import { cloudDispatchRecipients } from '../cloudDestination';
+import { useAiSettingsStore } from '../../store/useAiSettingsStore';
 import { raiseCommunicationProposal } from './proposals';
 import { ingestCalendarMeetings, ingestInboxMessages } from './sync';
 import { ANALYSIS_VERSION, parseStoredAnalysis } from './types';
@@ -72,6 +88,15 @@ export interface CommunicationIntelligenceResult {
   newlyAmbiguous: number;
   analyzed: number;
   analysisFailed: number;
+  /**
+   * Communications left `pending` because the cloud batch was not authorized.
+   * This is not a provider failure: the event that would make it in scope is a
+   * human answer, so the row is deliberately untouched.
+   */
+  analysisNotAuthorized: number;
+  /** The authorization result for this run's analysis batch, stated verbatim. */
+  analysisAuthorizationOutcome: string;
+  analysisAuthorizationNotice: string;
   /** Not-yet-started meetings, left pending by design (analysed after they begin). */
   deferred: number;
   /**
@@ -129,6 +154,25 @@ export interface CommunicationIntelligenceResult {
   interpretedExternalIds: string[];
 }
 
+export type CommunicationsAnalysisSource = 'interactive' | 'background' | 'headless';
+
+/**
+ * WHO is asking for this run, and therefore what can authorize a cloud call.
+ *
+ *  - `interactive` — a real chat surface. The ONE shared consent bar is used.
+ *  - `background` — the opt-in watcher. This must be supplied by the watcher
+ *    itself; the pipeline then verifies the watcher setting is still on and
+ *    mints a bounded, batch-scoped grant. It never prompts.
+ *  - `headless` — Telegram/operator and any future caller. No prompt is
+ *    possible, so only an ALREADY-LIVE grant for this conversation can
+ *    authorize; otherwise the queue is left untouched.
+ */
+export interface CommunicationsAnalysisAuthorization {
+  source: CommunicationsAnalysisSource;
+  conversationId?: string;
+  signal?: AbortSignal;
+}
+
 export interface RunCommunicationIntelligenceInput {
   inbox?: InboxPollResult | null;
   calendar?: CalendarPollResult | null;
@@ -142,6 +186,11 @@ export interface RunCommunicationIntelligenceInput {
   maxAnalyses?: number;
   /** True when the user explicitly asked for this run (affects reporting only). */
   manualTrigger?: boolean;
+  /**
+   * Required to analyse anything. Omitted means `headless` (fail closed): a
+   * caller that has not thought about authorization gets no cloud call.
+   */
+  analysisAuthorization?: CommunicationsAnalysisAuthorization;
 }
 
 export async function runCommunicationIntelligence(
@@ -155,6 +204,9 @@ export async function runCommunicationIntelligence(
     newlyAmbiguous: 0,
     analyzed: 0,
     analysisFailed: 0,
+    analysisNotAuthorized: 0,
+    analysisAuthorizationOutcome: 'not-requested',
+    analysisAuthorizationNotice: '',
     deferred: 0,
     deferredLifecycle: 0,
     deferredLifecycleProjectIds: [],
@@ -254,7 +306,11 @@ export async function runCommunicationIntelligence(
   const knownContacts = await loadKnownContacts(projects);
 
   await associatePending(result, projects, knownContacts);
-  await analyzePending(result, projects, { maxAnalyses: input.maxAnalyses, analysisEligible });
+  await analyzePending(result, projects, {
+    maxAnalyses: input.maxAnalyses,
+    analysisEligible,
+    authorization: input.analysisAuthorization ?? { source: 'headless' },
+  });
 
   // Open loops whose canonical row has finished. Two bounds, both deliberate:
   // only projects whose correspondence was ANALYSED this run (a project with no
@@ -554,6 +610,130 @@ async function rearmStaleAnalyses(result: CommunicationIntelligenceResult): Prom
 }
 
 /**
+ * Authorize ONE communications-analysis batch.
+ *
+ * The content is the exact packet for every message in this batch — bodies AND
+ * the project candidate rows the model will be offered. A per-message prompt
+ * would be both noisy and unsafe (twelve messages would supersede each other),
+ * so the batch is one decision. `projectId` is deliberately `null`: a mailbox
+ * review spans projects, and a Project-A chat grant must not silently cover
+ * Project B's mail.
+ */
+async function authorizeAnalysisBatch(
+  prepared: Array<{
+    communication: Communication;
+    projectId: string;
+    project?: ProjectRef;
+    input: AnalysisInput;
+  }>,
+  auth: CommunicationsAnalysisAuthorization
+): Promise<{
+  authorization: TurnCloudAuthorization | null;
+  outcome: string;
+  notice: string;
+}> {
+  const packets = prepared.map((item) =>
+    buildAnalysisPacket(selectAnalysisCandidates(item.input))
+  );
+  const content = JSON.stringify({ v: 1, messages: packets });
+  const projectNames = [
+    ...new Set(prepared.map((item) => item.project?.name).filter((n): n is string => !!n)),
+  ];
+  const primaryRecipient = cloudDispatchRecipients()[0];
+  if (!primaryRecipient) {
+    return {
+      authorization: null,
+      outcome: 'no-cloud-destination',
+      notice: 'No cloud destination is configured, so no message was sent. Nothing was changed.',
+    };
+  }
+  const req = buildCloudDispatchRequest({
+    provider: useAiSettingsStore.getState().aiProvider,
+    cloudProvider: primaryRecipient.provider,
+    cloudModel: primaryRecipient.model,
+    recipients: cloudDispatchRecipients(),
+    conversationId: auth.conversationId ?? 'communications-review',
+    projectId: null,
+    projectName:
+      projectNames.length > 0
+        ? `${prepared.length} message(s) across ${projectNames.slice(0, 4).join(', ')}${projectNames.length > 4 ? '…' : ''}`
+        : `${prepared.length} message(s)`,
+    trigger: 'communications_analysis',
+    surface:
+      auth.source === 'interactive'
+        ? 'interactive'
+        : auth.source === 'background'
+          ? 'background'
+          : 'headless',
+    content,
+    payload: [{ role: 'user', content }],
+    messageCount: prepared.length,
+  });
+
+  if (auth.source === 'background') {
+    // The watcher opt-in is the independent authorization for the watcher's
+    // OWN analysis — and it is PER SOURCE. A calendar-only opt-in must not
+    // authorize mailbox analysis, and vice versa. Checked again at dispatch, so
+    // turning the watcher off stops the next batch even if a cycle was already
+    // scheduled.
+    const settings = useAiSettingsStore.getState();
+    const hasEmail = prepared.some((item) => item.input.kind === 'email');
+    const hasMeeting = prepared.some((item) => item.input.kind === 'meeting');
+    const missingEmail = hasEmail && !settings.inboxWatchEnabled;
+    const missingCalendar = hasMeeting && !settings.calendarWatchEnabled;
+    if (missingEmail || missingCalendar) {
+      const which = [missingEmail ? 'mailbox' : '', missingCalendar ? 'calendar' : '']
+        .filter(Boolean)
+        .join(' and ');
+      return {
+        authorization: null,
+        outcome: 'background-disabled',
+        notice:
+          `Background ${which} analysis is switched off, so no message was sent to the cloud model. ` +
+          'Nothing was changed.',
+      };
+    }
+    const authorization = grantBackgroundCloudConsent(req);
+    return authorization
+      ? { authorization, outcome: 'background-grant', notice: '' }
+      : {
+          authorization: null,
+          outcome: 'background-unavailable',
+          notice:
+            'No cloud destination is configured for background analysis, so no message was sent. Nothing was changed.',
+        };
+  }
+
+  if (auth.source === 'headless') {
+    const decision = authorizeCloudDispatch(req);
+    if (decision.allowed) {
+      return {
+        authorization: authorizationFromRequest(req, decision),
+        outcome: decision.reason,
+        notice: '',
+      };
+    }
+    return {
+      authorization: null,
+      outcome: 'headless',
+      notice: CLOUD_CONSENT_HEADLESS_NOTICE,
+    };
+  }
+
+  const result = await authorizeCloudDispatchWithConsent(req, auth.signal);
+  if (result.allowed && result.authorization) {
+    return { authorization: result.authorization, outcome: result.outcome, notice: '' };
+  }
+  return {
+    authorization: null,
+    outcome: result.outcome,
+    notice:
+      result.notice ??
+      'No cloud authorization was granted, so no message was analysed. Nothing was changed.',
+  };
+}
+
+/**
  * Analyse everything trusted and awaiting analysis, bounded per cycle.
  *
  * A provider failure leaves the row `pending` (up to `MAX_ANALYSIS_ATTEMPTS`), so
@@ -563,7 +743,11 @@ async function rearmStaleAnalyses(result: CommunicationIntelligenceResult): Prom
 async function analyzePending(
   result: CommunicationIntelligenceResult,
   projects: ProjectRef[],
-  options: { maxAnalyses?: number; analysisEligible?: Set<string> } = {},
+  options: {
+    maxAnalyses?: number;
+    analysisEligible?: Set<string>;
+    authorization: CommunicationsAnalysisAuthorization;
+  },
 ): Promise<void> {
   const cap = Math.max(1, Math.min(options.maxAnalyses ?? MAX_ANALYSES_PER_CYCLE, 50));
   const QUEUE_LIST_LIMIT = 50;
@@ -602,6 +786,19 @@ async function analyzePending(
   const nameOf = new Map(projects.map((p) => [p.id, p]));
   const now = Date.now();
 
+  // ── Prepare the batch BEFORE authorizing it ──────────────────────────────
+  //
+  // The grant must bind the exact content that will leave: every message body
+  // AND the project rows the model is offered as candidates. That means the
+  // candidates have to be collected first. Preparing is side-effect free; the
+  // handlers below are where a row changes.
+  type Prepared = {
+    communication: Communication;
+    projectId: string;
+    project?: ProjectRef;
+    input: AnalysisInput;
+  };
+  const prepared: Prepared[] = [];
   for (const communication of queue.slice(0, cap)) {
     const projectId = communication.projectId;
     if (!projectId) continue;
@@ -634,7 +831,6 @@ async function analyzePending(
     }
 
     const project = nameOf.get(projectId);
-
     try {
       const text = `${communication.subject}\n${communication.bodyText}`;
       // ── The grounding chain, in order ─────────────────────────────────────
@@ -652,20 +848,63 @@ async function analyzePending(
         threadLinkedIds: threadEntityIds,
       });
       const thread = await loadThreadContext(communication);
-
-      const outcome = await analyzeCommunication({
-        kind: communication.kind === 'meeting' ? 'meeting' : 'email',
-        subject: communication.subject,
-        body: communication.bodyText,
-        senderName: communication.senderName,
-        senderEmail: communication.senderEmail,
-        timestamp: communication.timestamp,
+      prepared.push({
+        communication,
         projectId,
-        projectName: project?.name ?? '',
-        projectNr: String(project?.projectNr ?? ''),
-        candidates,
-        thread,
+        project,
+        input: {
+          kind: communication.kind === 'meeting' ? 'meeting' : 'email',
+          subject: communication.subject,
+          body: communication.bodyText,
+          senderName: communication.senderName,
+          senderEmail: communication.senderEmail,
+          timestamp: communication.timestamp,
+          projectId,
+          projectName: project?.name ?? '',
+          projectNr: String(project?.projectNr ?? ''),
+          candidates,
+          thread,
+        },
       });
+    } catch (e) {
+      appWarn('[Communications]', 'Could not prepare one communication for analysis', {
+        id: communication.id,
+        error: String(e),
+      });
+      result.analysisFailed += 1;
+    }
+  }
+
+  if (prepared.length === 0) {
+    result.analysisQueueAfter = Math.max(0, queue.length - result.analyzed);
+    return;
+  }
+
+  const gate = await authorizeAnalysisBatch(prepared, options.authorization);
+  result.analysisAuthorizationOutcome = gate.outcome;
+  result.analysisAuthorizationNotice = gate.notice;
+  if (!gate.authorization) {
+    // The rows are deliberately left `pending`: no provider request was made,
+    // no attempt was spent, and a later authorized review or cycle can read
+    // exactly the same queue.
+    result.analysisNotAuthorized = prepared.length;
+    result.analysisQueueAfter = queue.length;
+    appLog('[Communications]', 'Analysis deferred — cloud content is not authorized', {
+      source: options.authorization.source,
+      outcome: gate.outcome,
+      messages: prepared.length,
+    });
+    return;
+  }
+  const authorization = gate.authorization;
+
+  for (const preparedItem of prepared) {
+    const { communication, projectId, input } = preparedItem;
+    const candidates = input.candidates;
+    try {
+      const text = `${communication.subject}\n${communication.bodyText}`;
+
+      const outcome = await analyzeCommunication(input, authorization);
 
       if (!outcome.ok) {
         result.analysisFailed += 1;

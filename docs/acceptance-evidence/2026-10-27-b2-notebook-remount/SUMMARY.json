@@ -1,0 +1,92 @@
+{
+  "pass": "C6 - Notebook remount and asynchronous Clear lifecycle closure",
+  "date": "2026-10-27",
+  "scope": [
+    "Notebook transcript identity across a genuine unmount/remount for a different project",
+    "A pending Clear completion must not clear or report against another project's visible thread"
+  ],
+  "verifiedDefects": [
+    {
+      "id": "notebook-remount-identity",
+      "cause": "useNotebookChatStore was keyed by conversation id only, shared by every project in a notebook. A fresh mount found the shared bucket non-empty and skipped the durable read, so Project A's cached messages rendered as Project B's history.",
+      "preFix": "10 failed / 0 passed (b2NotebookRemountLifecycle.test.tsx)",
+      "postFix": "10 passed / 0 failed (b2NotebookRemountLifecycle.test.tsx)"
+    },
+    {
+      "id": "pending-clear-after-unmount",
+      "cause": "clearChat applied the awaited completion unconditionally. After unmount, the frozen displayed-identity ref still matched the cleared identity, so a successful Clear A deleted the shared bucket now displaying B, and a failed Clear A raised a toast on B.",
+      "preFix": "same 10-test suite reproduced both paths",
+      "postFix": "10 passed / 0 failed; B unchanged, no toast, A durable empty/preserved as appropriate"
+    }
+  ],
+  "correction": {
+    "displayIdentity": "conversationStorageId(conversationId, projectId) from src/renderer/lib/conversationIdentity.ts - the same value the durable transcript uses (portfolio = base id, project = id::projectId)",
+    "storeKeying": "useNotebookChatStore buckets, streams and pending responses are keyed by the canonical display identity",
+    "clearLifecycle": "component-local effects require the initiating instance to be live, still displaying the cleared identity, with the matching clear attempt and dialog identity; the durable-success store clear is keyed to the cleared identity and can safely run after unmount",
+    "historyGeneration": "a per-identity generation advances only on durable clear success; an in-flight pre-clear history read is discarded instead of resurrecting the thread",
+    "noNewSubsystem": "reused the existing Notebook store, controller and identity helper; no second store, resolver or persistence layer"
+  },
+  "gates": {
+    "tsc": "0 errors",
+    "focusedNotebookLifecycle": "10/10 passed",
+    "focusedB2Set": "97/97 passed (6 files)",
+    "fullRendererUnit": "7,912 passed / 23 skipped / 0 failed (464 files passed, 16 skipped)",
+    "rustSuite": "581 passed / 0 failed / 10 ignored (--skip export_bindings --test-threads=1)",
+    "eslint": "0 errors (4,501 standing warnings)",
+    "powershellLint": "19 clean"
+  },
+  "native": {
+    "binary": {
+      "path": "src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe",
+      "bytes": 27695773,
+      "sha256": "323BD1DEA86F2B620C1F4894002C6B23A6DF051B8503AD5133C8976809278991",
+      "fileVersion": "3.79.37",
+      "bundle": "none (tauri build --no-bundle)"
+    },
+    "standaloneHistory": "29/29 passed (report.json: standalone-history-report.json)",
+    "consentClosure": "16/16 passed (consent-closure-report.json)",
+    "scriptedIsolation": "26/26 passed (scripted-isolation-report.json)",
+    "localWait": "13/13 passed (local-wait-report.json)",
+    "deterministicTimeout": "18/18 passed (timeout-deterministic-report.json)",
+    "productionRoots": "byte-identical before/after every harness run"
+  },
+  "integrity": {
+    "installedProduction": {
+      "version": "3.79.36",
+      "bytes": 27451415,
+      "sha256": "49A48593541869C181A6358ECB1A4CD845859ABF5D0E08F9C4D96BFE1541410F",
+      "changed": false
+    },
+    "frozenInstaller": {
+      "version": "3.79.37",
+      "bytes": 9446896,
+      "sha256": "7B86FDF51F655AC44EB44767DB6BC321C3D95AA9AA26DE635462CE8B4C0D6D6C",
+      "changed": false
+    }
+  },
+  "sourceHashes": {
+    "src/renderer/lib/conversationIdentity.ts": "48AFC935D4CBBA193A9275A3DE849B584199B721D0F022B4439D90B726A2BE42",
+    "src/renderer/store/useNotebookChatStore.ts": "06B93FDB65096374FF5447D07D0803F17F67C0F9866DA9EAC8DB7A67A5D0D498",
+    "src/renderer/components/notebook/EnhancedChatPanel.tsx": "39E930583EB0D08969CD0A186577EBA75CE718FF0C9FA4421A987E216814A981",
+    "src/renderer/lib/agentController.ts": "4D0DD06018857B5296951940D0F13312F9F003524AB5C6E1E681853AE64B3B86",
+    "src/renderer/tests/b2NotebookRemountLifecycle.test.tsx": "48706F6EA0145EB25F4B37DE8403EBFF135F7C03489E715FB370A2A7BA7AB8AA"
+  },
+  "evidenceHashes": {
+    "consent-closure-report.json": "CA86C2D712DD97258C6A6CFB2E13A0A4E7A07729CA11E386144867D8F5C63959",
+    "eslint-summary.txt": "F90A5A26D16E0AEDA1DD181CFBB6CA78AA979A8E6CE360D37A7DB7705FE7DB22",
+    "full-renderer-unit-summary.txt": "23D47A5B7D9BF180DF97C14C7521C622086E7A0661207000B5D432FBCF005705",
+    "local-wait-report.json": "FF92EBA8793B21DEE58A6DE43B8FCDD7918E1381A1AB13F45C23A592B1F52D79",
+    "remount-lifecycle-after-fix.txt": "9D36F0853DF244DFFCED97923B298278B60735858BE860A54E1772E187737ECB",
+    "remount-lifecycle-before-fix.txt": "FE59E8CDCDE1C4D194BCD2FA0A5C577B314C260EDA7625658EA8E203D170DED2",
+    "scripted-isolation-report.json": "41EAF83C2136388C72582805F6A2889B156A8C16E201339A698736FD967DEDCC",
+    "standalone-history-report.json": "7CDC5021501D17D10E008E507249BF230F5B9136F99E4A148FE61A9F1F614F30",
+    "timeout-deterministic-report.json": "84F464E65D5CED1DAECEF2ADBB5C9CAC590C60A4CE73710FE202A16A115F969B"
+  },
+  "limitations": [
+    "The exact unmount/remount Clear race is proved through the real Notebook component, real store and real controller with deferred IPC persistence. Native WebView2/CDP/CSP instrumentation cannot inject a deferred durable Clear without a production delay hook or a CSP/security change; none was added.",
+    "A Clear that fails after its initiating panel has unmounted is intentionally not announced; the durable history is preserved and shown when the conversation is reopened.",
+    "Native failure injection for the Clear write remains not performed.",
+    "A same-identity turn started while a Clear is pending is outside this pass; the durable clear remains authoritative and the existing clear generation continues to refuse stale saves."
+  ],
+  "previousPass": "C5 pending-Clear identity race (docs/ATLAS_B2_FINAL_M1_M2_CLOSEOUT.md section 7); its evidence is preserved under preserved-c5/."
+}

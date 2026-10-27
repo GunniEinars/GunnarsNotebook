@@ -120,16 +120,20 @@ export function Notebook() {
   // before any folder is opened, since the panel browses a project's files
   // without a folder being "open". My Library keeps the existing canonical rule
   // (the open notebook's linked project). No project is ever invented.
-  const atlasProjectId = resolveAtlasProjectId({
-    browseScope,
-    libraryProjectId,
-    notebookProjectId: linkedProjectIds[0],
-  });
+  const [operationProjectId, setOperationProjectId] = useState<string | null>(null);
+  const atlasProjectId =
+    operationProjectId ??
+    resolveAtlasProjectId({
+      browseScope,
+      libraryProjectId,
+      notebookProjectId: linkedProjectIds[0],
+    });
   const [loading, setLoading] = useState(true);
   const [templateQuery, setTemplateQuery] = useState<string>('');
   const [autoSendQuery, setAutoSendQuery] = useState<string>('');
   const [autoSendNonce, setAutoSendNonce] = useState<number>(0);
   const [autoSendOperation, setAutoSendOperation] = useState<NotebookTurnOperation | null>(null);
+
   const [activeTab, setActiveTab] = useState<'guide' | 'studio' | 'artifacts' | 'results'>('guide');
   // The open work product, so the notebook chat knows WHICH document the user is in.
   const [openArtifactId, setOpenArtifactId] = useState<string | undefined>(undefined);
@@ -141,6 +145,9 @@ export function Notebook() {
   useEffect(() => {
     setOpenArtifactId(undefined);
     setOpenArtifactTitle(undefined);
+    // A different notebook or linked project is a different Atlas context; an
+    // operation override must not leak into it.
+    setOperationProjectId(null);
   }, [linkedProjectForArtifacts, selectedKbId]);
   const [showChat, setShowChat] = useState(true);
   const notebookResult = useNotebookResultStore((s) => s.result);
@@ -964,6 +971,8 @@ export function Notebook() {
     // controller binds this operation to `project.id` (the selected canonical
     // id) and refuses any other project the model might name.
     const operation = notebookOperationFromAnalysis(resultContent, project.id);
+    // The chat panel must display and persist the project this operation names.
+    setOperationProjectId(project.id);
     setAutoSendOperation(operation);
     setAutoSendQuery(buildNotebookOperationPrompt(operation));
     setAutoSendNonce((n) => n + 1); // increment so the effect fires even for identical prompt text
@@ -1251,7 +1260,10 @@ export function Notebook() {
                   folderNameById={kbNameById}
                   selectedFolderId={selectedKb?.id ?? null}
                   selectedDocuments={selectedDocuments}
-                  onProjectChange={setLibraryProjectId}
+                  onProjectChange={(id) => {
+                    setOperationProjectId(null);
+                    setLibraryProjectId(id);
+                  }}
                   onOpenFolder={openProjectFolder}
                   onToggleDocument={handleToggleDocument}
                 />

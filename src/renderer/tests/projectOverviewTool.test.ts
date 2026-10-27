@@ -228,6 +228,9 @@ describe('get_project_overview — real executor, real project binding', () => {
     expect(result.metadata?.notApplied).toBe(true);
     expect(result.content).toContain('Could not identify the project');
     expect(result.content).toContain('NOT a zero result');
+    // LOW 4: no doubled article ("any a project overview").
+    expect(result.content).toContain('I did not read any project overview');
+    expect(result.content).not.toContain('any a project overview');
     expect(calls.some((call) => call.command === 'task:list')).toBe(false);
   });
 
@@ -265,8 +268,8 @@ describe('get_project_overview — real executor, real project binding', () => {
   it('uses a recorded review baseline when no `since` is supplied', async () => {
     // Commit through the production path so the module's session cache and the
     // durable `app_state` value agree — exactly what delivery does.
-    const { commitDeliveredProjectReview } = await import('../lib/projectIntelligence');
-    await commitDeliveredProjectReview(ALPHA_ID, {
+    const { commitCompletedProjectReview } = await import('../lib/projectIntelligence');
+    await commitCompletedProjectReview(ALPHA_ID, {
       at: fixture.now - 2 * 86_400_000,
       id: 'task-a4',
     });
@@ -307,41 +310,64 @@ describe('get_project_overview — real executor, real project binding', () => {
   });
 });
 
-describe('project review baseline — durable, monotonic, delivery-committed', () => {
-  it('the interactive controller commits the mark only on a delivered answer', () => {
+describe('project review baseline — durable, monotonic, completed-and-persisted', () => {
+  it('the interactive controller commits the mark only after a persisted answer', () => {
     const controller = readFileSync(
       join(process.cwd(), 'src', 'renderer', 'lib', 'agentController.ts'),
       'utf8'
     );
-    // The mark must come from the tool result metadata (app evidence), and the
-    // commit must sit behind the delivered-answer guard, not on analysis.
+
+    // commit must sit behind the completed-and-persisted guard, not on analysis.
     expect(controller).toContain("if (call.name !== 'get_project_overview') continue;");
     expect(controller).toContain('call.resultMetadata?.reviewMark');
-    expect(controller).toContain('commitDeliveredProjectReview(projectId');
+    expect(controller).toContain('commitCompletedProjectReview(projectId');
     expect(controller).toContain('if (!signal?.aborted && fullContent.trim()) {');
+    // A `project_pulse` execution claim has no chat tool that could prove it.
+    expect(controller).toContain('claimsProjectPulseExecution(modelOwnedText)');
+
+    // The deterministic route persists first and commits second. This is the
+    // completed-and-persisted checkpoint; it is NOT a read receipt.
+    const persistIndex = controller.indexOf(
+      'await this.updateContext(context, cleanMessage, response);'
+    );
+    const markIndex = controller.indexOf('await commitCompletedProjectReview(completedProjectId');
+    expect(persistIndex).toBeGreaterThanOrEqual(0);
+    expect(markIndex).toBeGreaterThanOrEqual(0);
+    expect(persistIndex).toBeLessThan(markIndex);
   });
 
   it('advances only forward and persists through app_state', async () => {
     const {
       loadProjectReviewMark,
-      commitDeliveredProjectReview,
+      commitCompletedProjectReview,
     } = await import('../lib/projectIntelligence');
     const projectId = 'cccccccc-3333-4333-8333-333333333333';
 
     expect(await loadProjectReviewMark(projectId)).toBeNull();
 
-    await commitDeliveredProjectReview(projectId, { at: 2_000, id: 'row-b' });
+    await commitCompletedProjectReview(projectId, { at: 2_000, id: 'row-b' });
     expect(await loadProjectReviewMark(projectId)).toEqual({ at: 2_000, id: 'row-b' });
     expect(reviewState[projectId]).toEqual({ at: 2_000, id: 'row-b' });
 
     // Older delivery is ignored; equal mark with a lower id is ignored.
-    await commitDeliveredProjectReview(projectId, { at: 1_000, id: 'row-z' });
-    await commitDeliveredProjectReview(projectId, { at: 2_000, id: 'row-a' });
+    await commitCompletedProjectReview(projectId, { at: 1_000, id: 'row-z' });
+    await commitCompletedProjectReview(projectId, { at: 2_000, id: 'row-a' });
     expect(await loadProjectReviewMark(projectId)).toEqual({ at: 2_000, id: 'row-b' });
 
     // A later mark advances.
-    await commitDeliveredProjectReview(projectId, { at: 3_000, id: 'row-c' });
+    await commitCompletedProjectReview(projectId, { at: 3_000, id: 'row-c' });
     expect(await loadProjectReviewMark(projectId)).toEqual({ at: 3_000, id: 'row-c' });
     expect(reviewState[projectId]).toEqual({ at: 3_000, id: 'row-c' });
+  });
+
+  it('a mark for one project never advances another project', async () => {
+    const { loadProjectReviewMark, commitCompletedProjectReview } = await import(
+      '../lib/projectIntelligence'
+    );
+    const alpha = 'dddddddd-4444-4444-8444-444444444444';
+    const beta = 'eeeeeeee-5555-4555-8555-555555555555';
+    await commitCompletedProjectReview(alpha, { at: 9_000, id: 'alpha-row' });
+    expect(await loadProjectReviewMark(alpha)).toEqual({ at: 9_000, id: 'alpha-row' });
+    expect(await loadProjectReviewMark(beta)).toBeNull();
   });
 });

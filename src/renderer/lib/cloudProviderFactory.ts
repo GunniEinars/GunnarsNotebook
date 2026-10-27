@@ -45,6 +45,12 @@ import { openAiStyleChat, openAiStyleStream, type OpenAiStyleProfile } from './o
 import type { TaskProfile } from './atlasRuntime/taskProfile';
 import type { ReasoningRequestSignals } from './atlasReasoning/bands';
 import type { CloudChatMessage } from './cloudMessages';
+import type { CloudRecipient } from './cloudConsent';
+import { cloudEndpointIdentity } from './cloudEndpoint';
+
+// Kept as a factory export for callers that already import it here; the ONE
+// implementation lives in `cloudEndpoint.ts`.
+export { cloudEndpointIdentity };
 
 /** The four selectable cloud providers. One union, imported everywhere. */
 export type CloudProvider = 'openrouter' | 'gemini' | 'deepseek' | 'openai-compatible';
@@ -212,6 +218,13 @@ export interface CloudChatOptions {
    * than a silent partial answer. Omitted ⇒ unchanged behaviour.
    */
   signal?: AbortSignal;
+  /**
+   * The exact destinations an authorization covers. When present, a provider
+   * attempt whose live identity (provider + model + endpoint) is not in this
+   * list is refused, so a fallback or a changed custom endpoint can never
+   * inherit consent given for a different recipient.
+   */
+  allowedRecipients?: CloudRecipient[];
 }
 
 export interface CloudResponse {
@@ -391,6 +404,20 @@ export async function probeProviderToolCalling(
  * Reads from useAiSettingsStore to determine which provider to use.
  * Default is 'openrouter' for backward compatibility.
  */
+/** The live recipient identity of one configured service. */
+export function serviceRecipient(service: CloudService): CloudRecipient {
+  const provider = service.getProviderName();
+  return {
+    provider,
+    model: service.getModel(),
+    endpoint: cloudEndpointIdentity(provider),
+  };
+}
+
+function sameRecipient(a: CloudRecipient, b: CloudRecipient): boolean {
+  return a.provider === b.provider && a.model === b.model && a.endpoint === b.endpoint;
+}
+
 export function getCloudService(): CloudService {
   // Isolated test-provider override wins over the configured provider: a
   // supported test instance routes to the override's adapter without editing
@@ -440,8 +467,19 @@ export function getCloudServicesInOrder(): CloudService[] {
  * dots would be lying about which provider actually answered if this
  * silently substituted a different one on failure.
  */
-export function getCloudServiceWithFallback(): CloudService {
+export function getCloudServiceWithFallback(options?: {
+  allowedRecipients?: CloudRecipient[];
+}): CloudService {
   const services = getCloudServicesInOrder();
+  if (options?.allowedRecipients) {
+    // A constrained call must stay wrapped even when only one service is
+    // configured: the wrapper is what refuses a recipient the user did not
+    // authorize, and what re-checks a changed endpoint at dispatch time.
+    return new FallbackCloudService(
+      services.length > 0 ? services : [getCloudService()],
+      options.allowedRecipients
+    );
+  }
   if (services.length <= 1) return services[0] ?? getCloudService();
   return new FallbackCloudService(services);
 }
@@ -463,7 +501,33 @@ const CLOUD_RETRY_DELAY_MS = 500;
 const retryDelay = () => new Promise((r) => setTimeout(r, CLOUD_RETRY_DELAY_MS));
 
 class FallbackCloudService implements CloudService {
-  constructor(private readonly services: CloudService[]) {}
+  constructor(
+    private readonly services: CloudService[],
+    private readonly allowedRecipients?: CloudRecipient[]
+  ) {}
+
+  /**
+   * The attempts this authorization permits, with the CURRENT identity of each
+   * service. A service added, removed, re-modelled or re-pointed since the
+   * grant was created is not in the list, and if nothing remains the request
+   * fails closed instead of sending to an unapproved destination.
+   */
+  private authorizedServices(): CloudService[] {
+    if (!this.allowedRecipients) return this.services;
+    const allowed = this.allowedRecipients;
+    return this.services.filter((service) => {
+      const live = serviceRecipient(service);
+      return allowed.some((recipient) => sameRecipient(recipient, live));
+    });
+  }
+
+  private assertAuthorized(services: CloudService[]): void {
+    if (services.length === 0) {
+      throw new Error(
+        'Cloud authorization does not match the configured provider, model or endpoint; nothing was sent.'
+      );
+    }
+  }
 
   // Representative of the PRIMARY candidate — these are identity/config
   // getters and setters, not "make a request" calls, so there is nothing to
@@ -490,7 +554,9 @@ class FallbackCloudService implements CloudService {
   async chat(prompt: string, systemPrompt?: string, options?: CloudChatOptions): Promise<CloudResponse> {
     let lastError: unknown;
     for (let attempt = 1; attempt <= CLOUD_RETRY_ATTEMPTS; attempt++) {
-      for (const svc of this.services) {
+      const services = this.authorizedServices();
+      this.assertAuthorized(services);
+      for (const svc of services) {
         try {
           return await svc.chat(prompt, systemPrompt, options);
         } catch (e) {
@@ -516,7 +582,9 @@ class FallbackCloudService implements CloudService {
   ): AsyncGenerator<string, void, unknown> {
     let lastError: unknown;
     for (let attempt = 1; attempt <= CLOUD_RETRY_ATTEMPTS; attempt++) {
-      for (const svc of this.services) {
+      const services = this.authorizedServices();
+      this.assertAuthorized(services);
+      for (const svc of services) {
         let startedYielding = false;
         try {
           for await (const chunk of svc.streamChat(messages, options)) {
@@ -638,6 +706,8 @@ class OpenAICompatibleAdapter implements CloudService {
         responseText,
         usage: reported,
         error: failure,
+        // A consumer that stopped reading does not make the stream a success.
+        cancelled: options?.signal?.aborted === true,
       }).catch(console.warn); // never throw from a finally
     }
   }
@@ -822,6 +892,8 @@ class DeepSeekAdapter implements CloudService {
         responseText,
         usage: reported,
         error: failure,
+        // A consumer that stopped reading does not make the stream a success.
+        cancelled: options?.signal?.aborted === true,
       }).catch(console.warn); // never throw from a finally
     }
   }
@@ -914,6 +986,8 @@ class OpenRouterAdapter implements CloudService {
         responseText,
         usage: reported,
         error: failure,
+        // A consumer that stopped reading does not make the stream a success.
+        cancelled: options?.signal?.aborted === true,
       }).catch(console.warn); // never throw from a finally
     }
   }
@@ -1003,6 +1077,8 @@ class GeminiAdapter implements CloudService {
         responseText,
         usage: reported,
         error: failure,
+        // A consumer that stopped reading does not make the stream a success.
+        cancelled: options?.signal?.aborted === true,
       }).catch(console.warn); // never throw from a finally
     }
   }

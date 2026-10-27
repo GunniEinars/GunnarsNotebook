@@ -32,6 +32,7 @@ import {
   type WriteAuthorityEnvelope,
 } from './atlasRuntime/writeEnvelope';
 import { isWriteOperationName } from './writePredicate';
+import { toolScopeFor } from './atlasRuntime/toolScope';
 import { cancellationRefusal, type CancellationToken } from './autonomousAgent/cancellation';
 import { blockMutationForProjectId, blockMutationForRow, reportLifecycleDiagnostics } from './projectAuthority';
 import { rowsOnLiveProjects } from './projectVisibility';
@@ -44,6 +45,7 @@ import { emitDomainEventForMutation, isDomainEventType, domainEventEntry } from 
 import { isMissionKind, missionEntry } from './autonomousAgent/missions';
 import { findActiveMission } from './autonomousAgent/missionMonitoring';
 import { runSkill, getSkill, renderSkillResult } from './skills';
+import { getChatTools } from './toolSchemas';
 
 // Custom event to signal data changes for UI refresh
 import { DATA_CHANGED_EVENT } from './constants';
@@ -2935,7 +2937,7 @@ async function resolveOverviewProjectBinding(
     };
   }
 
-  const resolved = await resolveProjectReferenceStrict(reference, 'a project overview');
+  const resolved = await resolveProjectReferenceStrict(reference, 'project overview');
   if (!resolved.ok) {
     return {
       ok: false,
@@ -3461,6 +3463,36 @@ export interface ExecutionContext {
   /** Current project context — used by folder tools to resolve attachedFolder. */
   projectId?: string;
   /**
+   * B2 authorization closure — the project the CURRENT cloud authorization was
+   * given for. When set, a tool call that provably targets a different project
+   * is refused BEFORE it runs, so its rows can never reach the follow-up cloud
+   * request. Reads with no explicit scope are bound to this project; tools that
+   * inherently span the portfolio are refused. `undefined` means "not a
+   * project-scoped cloud turn" (local turns, portfolio grants) and changes
+   * nothing.
+   */
+  cloudEgressProjectId?: string;
+  /** The authorized project's validated name, for refusal messages. */
+  cloudEgressProjectName?: string;
+  /**
+   * Every OTHER project's identity markers (id, name, project number), from the
+   * same validated project read that produced `cloudEgressProjectId`. A tool
+   * result that mentions one of these is refused before it can enter cloud
+   * context. This is the result-level backstop for a handler whose scope drifts
+   * from its declared classification.
+   */
+  cloudEgressForeignProjects?: Array<{
+    id: string;
+    name?: string;
+    projectNr?: string;
+  }>;
+  /** The user-visible conversation a consent prompt belongs to. */
+  conversationId?: string;
+  /** `interactive` only on the two real chat surfaces; every other caller is headless. */
+  cloudConsentSurface?: 'interactive' | 'headless';
+  /** Cancellation for a consent prompt opened by a tool (communications review). */
+  signal?: AbortSignal;
+  /**
    * Stage 6 Phase 2 (B2) — the project this execution is AUTHORITATIVELY
    * operating for, supplied by a non-chat executor so the working-set stamp
    * comes from the execution itself rather than a stale ambient chat project.
@@ -3745,6 +3777,282 @@ function executionProjectFor(toolCall: ToolCall, context?: ExecutionContext): st
 }
 
 /**
+ * B2 authorization closure — project binding BEFORE a tool executes.
+ *
+ * A cloud grant was given for ONE project. The follow-up provider request
+ * carries whatever the tools read, so letting a read touch another project
+ * would launder Project B's rows into a Project A authorization. The rule is
+ * enforced here, at the execution boundary, not only when the result is about
+ * to be sent:
+ *
+ *  - an explicit project reference must resolve to the authorized project;
+ *  - a project-scoped read with no explicit reference is BOUND to it;
+ *  - a tool that inherently spans the portfolio is refused (its result cannot
+ *    be proven to be in scope), except a tool with its own consent gate
+ *    (`review_communications`) — that gate authorizes its own batch.
+ *
+ * `undefined` means the turn is not a project-scoped cloud turn: local turns,
+ * portfolio grants and every non-chat executor are unchanged.
+ */
+let projectIdToolCache: Map<string, boolean> | null = null;
+function toolAcceptsProjectId(name: string): boolean {
+  if (!projectIdToolCache) {
+    projectIdToolCache = new Map();
+    try {
+      for (const tool of getChatTools()) {
+        const properties = tool.function.parameters.properties;
+        projectIdToolCache.set(String(tool.function.name), !!properties?.projectId);
+      }
+    } catch {
+      /* an unreadable schema is treated as "no declared project arg" */
+    }
+  }
+  return projectIdToolCache.get(name) === true;
+}
+
+function egressRefusal(detail: string): ToolResult {
+  return {
+    content:
+      `This cloud request was authorized for one project only, and ${detail}. ` +
+      `Nothing from another project was sent to the cloud and nothing was changed.`,
+    metadata: { notApplied: true, outcomeCode: 'PROJECT_NOT_AUTHORIZED' },
+  };
+}
+
+/** A marker is only evidence when it is long enough to be distinctive. */
+function isDistinctiveMarker(value: string, minLength: number): boolean {
+  const v = String(value ?? '').trim();
+  return v.length >= minLength;
+}
+
+/**
+ * Does `text` contain `marker` as a whole token? Unicode-aware, because every
+ * Icelandic project name and title contains letters `\b` does not treat as
+ * word characters. A marker inside a longer word is not evidence of a leak.
+ */
+function containsIdentityMarker(text: string, marker: string): boolean {
+  if (!text || !marker) return false;
+  const haystack = text.toLowerCase();
+  const needle = marker.toLowerCase();
+  let from = 0;
+  while (from <= haystack.length - needle.length) {
+    const at = haystack.indexOf(needle, from);
+    if (at < 0) return false;
+    const before = at === 0 ? '' : haystack[at - 1];
+    const after = at + needle.length >= haystack.length ? '' : haystack[at + needle.length];
+    const wordChar = (c: string): boolean => !!c && /[\p{L}\p{N}_]/u.test(c);
+    if (!wordChar(before) && !wordChar(after)) return true;
+    from = at + 1;
+  }
+  return false;
+}
+
+/**
+ * B2 project boundary — checked BEFORE a handler runs.
+ *
+ * `toolScopeFor` is the audited classification (see `atlasRuntime/toolScope.ts`).
+ * A project-scoped cloud grant may run:
+ *   • a PROJECT tool, bound to the authorized project;
+ *   • a TARGET tool addressing one row by id, whose result is then verified;
+ *   • a GLOBAL tool that carries no project record.
+ * It may NOT run a PORTFOLIO tool or an UNCLASSIFIED tool. `undefined`
+ * `cloudEgressProjectId` means the turn is not project-scoped (local or an
+ * explicitly authorized portfolio grant) and changes nothing.
+ */
+export async function enforceCloudEgressScope(
+  toolCall: ToolCall,
+  context?: ExecutionContext
+): Promise<ToolResult | null> {
+  const egressProjectId = context?.cloudEgressProjectId;
+  if (!egressProjectId) return null;
+
+  const scope = toolScopeFor(toolCall.name);
+  if (scope.kind === 'portfolio') {
+    return egressRefusal(
+      'this tool reads or changes records across every project, so its result cannot be shown to belong to the authorized project'
+    );
+  }
+  if (scope.kind === 'unknown') {
+    return egressRefusal(
+      'this tool has no audited project scope, so it cannot be run under a project-scoped cloud authorization'
+    );
+  }
+
+  const args = (toolCall.args ?? {}) as Record<string, unknown>;
+  const rawId = typeof args.projectId === 'string' ? args.projectId.trim() : '';
+  const rawIdIsUuid = !!rawId && looksLikeUuid(rawId);
+
+  // The project CONTAINER writes address the project by `id`/`name`, not by a
+  // `projectId` argument. Resolve that reference here too: a Project A grant
+  // must not rename, re-profile or delete Project B.
+  const PROJECT_CONTAINER_WRITES = new Set([
+    'update_project',
+    'update_project_profile',
+    'delete_project',
+  ]);
+  if (PROJECT_CONTAINER_WRITES.has(String(toolCall.name))) {
+    const ref = [args.id, args.targetName, args._projectName].find(
+      (v) => typeof v === 'string' && v.trim()
+    ) as string | undefined;
+    if (ref) {
+      let rows: Project[] = [];
+      try {
+        rows = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+      } catch {
+        return egressRefusal('the project it names could not be read');
+      }
+      const identity = matchProjectIdentity(
+        rows,
+        looksLikeUuid(ref),
+        ref,
+        looksLikeUuid(ref) ? '' : ref,
+        { kind: 'none' }
+      );
+      if (identity.kind !== 'resolved' || identity.id !== egressProjectId) {
+        return egressRefusal('it targets a different project');
+      }
+      return null;
+    }
+  }
+
+  const nameArg =
+    (typeof args._projectName === 'string' && args._projectName.trim()) ||
+    (typeof args.projectName === 'string' && args.projectName.trim()) ||
+    (typeof args.project === 'string' && args.project.trim()) ||
+    (typeof args.project_name === 'string' && args.project_name.trim()) ||
+    (rawId && !rawIdIsUuid ? rawId : '') ||
+    '';
+
+  if (rawId || nameArg) {
+    let projects: Project[] = [];
+    try {
+      projects = (await tauriAdapter.invoke<Project[]>('project:list', undefined)) || [];
+    } catch {
+      return egressRefusal('the call names a project that could not be read');
+    }
+    const identity = matchProjectIdentity(
+      projects,
+      rawIdIsUuid,
+      rawId,
+      nameArg,
+      { kind: 'none' }
+    );
+    if (identity.kind !== 'resolved') {
+      return egressRefusal(
+        'the project it names could not be resolved to the authorized project'
+      );
+    }
+    if (identity.id !== egressProjectId) {
+      return egressRefusal(`it targets a different project (${identity.id})`);
+    }
+    // Normalise a name supplied where the handler expects an id.
+    if (!rawIdIsUuid) args.projectId = identity.id;
+    return null;
+  }
+
+  if (scope.kind === 'global' || scope.kind === 'target') return null;
+
+  // PROJECT scope, no explicit project argument. A trusted project context that
+  // proves a DIFFERENT project is a scope escape; refusing is the only safe
+  // answer, because binding would silently change what the call addresses.
+  const trustedProject = context?.namedProjectId || context?.projectId;
+  if (trustedProject && trustedProject !== egressProjectId) {
+    return egressRefusal('the turn is bound to a different project');
+  }
+
+  if (toolAcceptsProjectId(toolCall.name)) {
+    // A project-scoped read with no project argument would list the WHOLE
+    // portfolio. Bind it to the authorized project instead. Only a canonical
+    // (UUID) id may be injected: a handler treats a non-UUID `projectId` as a
+    // NAME, so injecting a legacy/test id would be misread as a project name.
+    if (looksLikeUuid(egressProjectId)) args.projectId = egressProjectId;
+    return null;
+  }
+
+  // No schema `projectId` and no trusted context: the handler resolves the
+  // project itself and the scope cannot be proved before it runs. Fail closed
+  // rather than let a project tool default to the whole portfolio.
+  if (!trustedProject) {
+    return egressRefusal(
+      'it addresses a project that could not be identified from this turn'
+    );
+  }
+  return null;
+}
+
+/**
+ * B2 project boundary — checked AFTER a handler runs.
+ *
+ * Two independent checks:
+ *  1. structured metadata (`projectId` / `projectIds`) must agree with the
+ *     authorized project — this is how a TARGET read proves which row it read;
+ *  2. the RESULT TEXT must not name another known project (id, name or project
+ *     number). Handler classification is audited, but a result is the last
+ *     thing before cloud context, so it carries its own backstop.
+ *
+ * An unsuccessful result (`notApplied` / `isError`) is not egress: it carries a
+ * refusal, not rows. A TARGET read that returns neither rows nor a project id
+ * is refused, because "I cannot tell whose row this is" must not become "send
+ * it anyway".
+ */
+export function cloudEgressResultMismatch(
+  result: ToolResult,
+  context?: ExecutionContext,
+  toolName?: string
+): ToolResult | null {
+  const egressProjectId = context?.cloudEgressProjectId;
+  if (!egressProjectId) return null;
+
+  const meta = result.metadata as Record<string, unknown> | undefined;
+  if (meta?.notApplied === true || meta?.isError === true) return null;
+
+  const rowProject = typeof meta?.projectId === 'string' ? meta.projectId : '';
+  if (rowProject && rowProject !== egressProjectId) {
+    return egressRefusal('the row it read belongs to a different project');
+  }
+  if (Array.isArray(meta?.projectIds)) {
+    const foreign = meta.projectIds.some(
+      (id) => typeof id === 'string' && id && id !== egressProjectId
+    );
+    if (foreign) {
+      return egressRefusal('the rows it read include another project');
+    }
+  }
+
+  const scope = toolName ? toolScopeFor(toolName) : null;
+  if (scope?.kind === 'target' && scope.effect === 'read' && !rowProject) {
+    return egressRefusal(
+      'the row it read did not state which project it belongs to'
+    );
+  }
+
+  // Result-level backstop. Every OTHER project's distinctive markers are known
+  // from the same validated project read that authorised this turn. A project
+  // whose name is too short to be distinctive contributes only its id/number.
+  const content = String(result.content ?? '');
+  if (content && content.length <= 200_000) {
+    for (const foreign of context?.cloudEgressForeignProjects ?? []) {
+      if (!foreign || foreign.id === egressProjectId) continue;
+      const markers: Array<{ value: string; min: number }> = [
+        { value: foreign.id, min: 36 },
+        { value: String(foreign.name ?? ''), min: 4 },
+        { value: String(foreign.projectNr ?? ''), min: 3 },
+      ];
+      for (const marker of markers) {
+        if (!isDistinctiveMarker(marker.value, marker.min)) continue;
+        if (containsIdentityMarker(content, marker.value)) {
+          return egressRefusal(
+            `its result names another project (${marker.value})`
+          );
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
  * 3.79.30 — recently raised human-approval requests, keyed by the canonical
  * tool+args binding. Purely a de-duplication window: a repeated identical call
  * within `HUMAN_APPROVAL_REUSE_MS` reuses the card that is already on screen
@@ -3935,6 +4243,8 @@ export class ToolExecutor {
       finalizeMutationAuthority(context, false, reservationDepth);
       throw error;
     }
+    const egressMismatch = cloudEgressResultMismatch(result, context, toolCall.name);
+    if (egressMismatch) result = egressMismatch;
     if (isReadCall) {
       afterReadCall(turnKey, toolCall.name, toolCall.args, result);
     } else if (wasApplied(result.content, result.metadata)) {
@@ -4159,6 +4469,17 @@ export class ToolExecutor {
       const refusal = cancellationRefusal('tool call');
       console.log(`[ToolExecutor] CANCELLED "${toolCall.name}" — the run was stopped before it started`);
       return refusal;
+    }
+
+    // B2 authorization closure — a project-scoped cloud grant may not read, and
+    // therefore may not transmit, another project's rows. Enforced BEFORE the
+    // handler runs so the cross-project data never enters the response at all.
+    const egressBlock = await enforceCloudEgressScope(toolCall, context);
+    if (egressBlock) {
+      console.log(
+        `[ToolExecutor] BLOCKED "${toolCall.name}": outside the authorized cloud project ${context?.cloudEgressProjectId}`
+      );
+      return egressBlock;
     }
 
     // Sandbox mode — the central boundary. Every path into this function
@@ -10732,6 +11053,17 @@ Analyze the current project state and suggest concrete, actionable tasks to move
             freshRead: rcArgs.freshRead !== false,
             intervalMinutes: inboxWatchMinutes,
             maxAnalyses: typeof rcArgs.maxAnalyses === 'number' ? rcArgs.maxAnalyses : undefined,
+            // A chat surface may ask through the shared consent bar. Everything
+            // else (Telegram/operator, autonomous, Playbooks) is headless: it
+            // must already hold a live grant or the batch stays pending.
+            analysisAuthorization: {
+              source:
+                context?.cloudConsentSurface === 'interactive'
+                  ? 'interactive'
+                  : 'headless',
+              conversationId: context?.conversationId ?? context?.sessionId,
+              signal: context?.signal,
+            },
           });
           if (!review.ok) {
             return {
@@ -12772,34 +13104,20 @@ Analyze the current project state and suggest concrete, actionable tasks to move
               : '',
           ].filter(Boolean).join('\n\n');
 
-          // Create or update the plan note in the first active project
-          if (activeProjects.length > 0) {
-            const noteTitle = `Today's Plan — ${todayISO}`;
-            // Check if a plan for today already exists
-            const existingNotes = (await tauriAdapter.invoke<any>('note:list', {})) || [];
-            const existing = existingNotes.find((n: any) => n.title === noteTitle);
-
-            if (existing) {
-              await tauriAdapter.invoke<any>('note:update', {
-                id: existing.id,
-                data: { content: planContent },
-              });
-              emitDataChanged({ type: 'note', action: 'update', id: existing.id });
-              return { content: `Updated today's plan note: "${noteTitle}"\n\n${planContent}` };
-            } else {
-              const note = await tauriAdapter.invoke<any>('note:create', {
-                title: noteTitle,
-                content: planContent,
-                projectId: activeProjects[0].id,
-              });
-              if (note) {
-                emitDataChanged({ type: 'note', action: 'create', id: note.id });
-                recordAiCreation('note', note.id, noteTitle, 'WhatsNext');
-              }
-              return { content: `Created today's plan: "${noteTitle}"\n\n${planContent}` };
-            }
-          }
-
+          // B2 project isolation — this handler used to CREATE OR UPDATE a
+          // "Today's Plan" note in `activeProjects[0]`, i.e. an arbitrary
+          // project chosen by list order, while the tool was classified as a
+          // pure read by `isWriteOperationName`. In a project-scoped cloud turn
+          // that is an undeclared cross-project mutation, and in a portfolio
+          // turn it is a write no one authorized.
+          //
+          // The plan is a READ: it computes and returns today's action list.
+          // Persisting it is a separate, explicit write (`create_note` /
+          // `update_note`) with its own mutation authority, lifecycle gate and
+          // envelope. Removing the implicit write makes the classification
+          // true and removes the cross-project mutation path entirely. The
+          // wider read/write classification issue is recorded for the
+          // architecture audit; this handler is no longer part of it.
           return { content: planContent };
         }
 

@@ -1,0 +1,247 @@
+{
+  "startedAt": "2026-10-27T17:58:02.167Z",
+  "appExe": "C:\\Users\\goe\\Build\\GunnarsNotebook\\src-tauri\\target\\x86_64-pc-windows-gnu\\release\\gunnars-notebook.exe",
+  "isolatedRoot": "C:\\Users\\goe\\AppData\\Local\\Temp\\gn_b2_timeout_det_40692_1793123882167",
+  "mode": "deterministic controlled local backend on 127.0.0.1:8080",
+  "checks": [
+    {
+      "name": "isolated data root is the throwaway root",
+      "ok": true,
+      "detail": "{\"isolated\":true,\"label\":\"ISOLATED — GUNNARS_DATA_DIR\",\"root\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_det_40692_1793123882167\"}"
+    },
+    {
+      "name": "project created",
+      "ok": true,
+      "detail": "c3f32a9a-9c04-436a-940f-078759f4fe65"
+    },
+    {
+      "name": "timeout produces a visible, non-empty final answer",
+      "ok": true,
+      "detail": "507 chars"
+    },
+    {
+      "name": "the final answer is the truthful timeout notice",
+      "ok": true,
+      "detail": "⚠️ **The local AI model did not respond in time.** No first token arrived within 246s. I stopped waiting and asked the local backend to cancel the request; it may still be finishing that task, so the next request can bri"
+    },
+    {
+      "name": "the measured TTF deadline is recorded as the cause",
+      "ok": true,
+      "detail": "246000ms / null tokens"
+    },
+    {
+      "name": "the timeout initiated backend cancellation",
+      "ok": true,
+      "detail": "task 1 cancel at 1793124137991"
+    },
+    {
+      "name": "the correct backend task was correlated with cancellation and release",
+      "ok": true,
+      "detail": "task 1 timeout cancel+release"
+    },
+    {
+      "name": "no other backend task was cancelled by the timeout turn",
+      "ok": true,
+      "detail": "[{\"id\":1,\"cancelled\":true}]"
+    },
+    {
+      "name": "metrics record the timeout as a failure with the correct cause",
+      "ok": true,
+      "detail": "llamacpp: Local model produced no first token within 246s."
+    },
+    {
+      "name": "the timeout notice survives persistence",
+      "ok": true,
+      "detail": "⚠️ **The local AI model did not respond in time.** No first token arrived within 246s. I stopped waiting and asked the local backend to cancel the request; it may still be finishing that task, so the "
+    },
+    {
+      "name": "a subsequent request succeeds in the same process",
+      "ok": true,
+      "detail": "Já. Staðbundna líkanið svarar."
+    },
+    {
+      "name": "the recovery request used a NEW released backend task",
+      "ok": true,
+      "detail": "task 2"
+    },
+    {
+      "name": "a normal long-running completion is not reported as timed out",
+      "ok": true,
+      "detail": "262549ms / TTF 246000ms"
+    },
+    {
+      "name": "the long stream outlasted the measured TTF deadline",
+      "ok": true,
+      "detail": "262549ms > 246000ms"
+    },
+    {
+      "name": "the long stream was not cancelled or released early",
+      "ok": true,
+      "detail": "task 3"
+    },
+    {
+      "name": "the backend recorded exactly one timeout/launch/cancel/release sequence",
+      "ok": true,
+      "detail": "[{\"at\":\"2026-10-27T17:58:11.950Z\",\"type\":\"launch\",\"taskId\":1,\"kind\":\"timeout\",\"stream\":true},{\"at\":\"2026-10-27T18:02:17.991Z\",\"type\":\"cancel\",\"taskId\":1,\"kind\":\"timeout\",\"dispatched\":true,\"cause\":\"client socket closed after first-token deadline\"},{\"at\":\"2026-10-27T18:02:17.992Z\",\"type\":\"release\",\"taskId\":1,\"kind\":\"timeout\"}]"
+    },
+    {
+      "name": "no cloud provider was used",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "production data root untouched",
+      "ok": true,
+      "detail": "{\"dataChanged\":false,\"localChanged\":false,\"before\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1460,\"bytes\":800029989,\"digest\":\"d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386\"},\"local\":{\"exists\":true,\"files\":5508,\"bytes\":264027823,\"digest\":\"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6\"}},\"after\":{\"roots\":{\"data\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Roaming\\\\com.gunnar.notebook\",\"local\":\"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\com.gunnar.notebook\"},\"data\":{\"exists\":true,\"files\":1460,\"bytes\":800029989,\"digest\":\"d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386\"},\"local\":{\"exists\":true,\"files\":5508,\"bytes\":264027823,\"digest\":\"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6\"}}}"
+    }
+  ],
+  "timeoutTurn": {
+    "answer": "⚠️ **The local AI model did not respond in time.** No first token arrived within 246s. I stopped waiting and asked the local backend to cancel the request; it may still be finishing that task, so the next request can briefly wait. This usually means: 1. **The model is still loading** — wait 10–15 seconds and try again\n2. **llama-server is stuck** — restart it from the terminal\n3. **The request is too large** — try a shorter message *To enable cloud fallback, add an OpenRouter API key in Settings → AI.*",
+    "settledAfterMs": 247524,
+    "ttf": {
+      "ttfMs": 246000,
+      "estimatedTokens": null
+    },
+    "task": {
+      "id": 1,
+      "launchedAt": 1793123891950,
+      "kind": "timeout",
+      "cancelled": true,
+      "released": true,
+      "cancelledAt": 1793124137991,
+      "releasedAt": 1793124137992
+    },
+    "performance": [
+      {
+        "provider": "llamacpp",
+        "model": "qwen3.5:4b",
+        "type": "chat",
+        "success": false,
+        "error": "Local model produced no first token within 246s.",
+        "at": 1793124138002
+      }
+    ]
+  },
+  "recoveryTurn": {
+    "answer": "Já. Staðbundna líkanið svarar.",
+    "task": {
+      "id": 2,
+      "launchedAt": 1793124140269,
+      "kind": "recovery",
+      "cancelled": false,
+      "released": true,
+      "releasedAt": 1793124140270
+    }
+  },
+  "longStreamTurn": {
+    "answer": "LANGT_SVAR_BYRTIR ................................................................................................................................. LANGT_SVAR_LOKID",
+    "streamMs": 261000,
+    "measuredTtfMs": 246000,
+    "task": {
+      "id": 3,
+      "launchedAt": 1793124142513,
+      "kind": "long-stream",
+      "cancelled": false,
+      "released": true,
+      "streamMs": 261000,
+      "releasedAt": 1793124403616
+    },
+    "settledAfterMs": 262549
+  },
+  "backendEvents": [
+    {
+      "at": "2026-10-27T17:58:11.950Z",
+      "type": "launch",
+      "taskId": 1,
+      "kind": "timeout",
+      "stream": true
+    },
+    {
+      "at": "2026-10-27T18:02:17.991Z",
+      "type": "cancel",
+      "taskId": 1,
+      "kind": "timeout",
+      "dispatched": true,
+      "cause": "client socket closed after first-token deadline"
+    },
+    {
+      "at": "2026-10-27T18:02:17.992Z",
+      "type": "release",
+      "taskId": 1,
+      "kind": "timeout"
+    },
+    {
+      "at": "2026-10-27T18:02:20.269Z",
+      "type": "launch",
+      "taskId": 2,
+      "kind": "recovery",
+      "stream": true
+    },
+    {
+      "at": "2026-10-27T18:02:20.270Z",
+      "type": "release",
+      "taskId": 2,
+      "kind": "recovery"
+    },
+    {
+      "at": "2026-10-27T18:02:22.513Z",
+      "type": "launch",
+      "taskId": 3,
+      "kind": "long-stream",
+      "stream": true
+    },
+    {
+      "at": "2026-10-27T18:06:43.616Z",
+      "type": "release",
+      "taskId": 3,
+      "kind": "long-stream",
+      "streamMs": 261000
+    }
+  ],
+  "productionSnapshot": {
+    "before": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    },
+    "after": {
+      "roots": {
+        "data": "C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook",
+        "local": "C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"
+      },
+      "data": {
+        "exists": true,
+        "files": 1460,
+        "bytes": 800029989,
+        "digest": "d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"
+      },
+      "local": {
+        "exists": true,
+        "files": 5508,
+        "bytes": 264027823,
+        "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"
+      }
+    }
+  },
+  "limitations": [
+    "The controlled backend proves the PRODUCT timeout/cancel/recover contract, not llama.cpp internals. The real-Qwen harness characterizes hardware task cancel/release separately."
+  ],
+  "appLogTail": "[2026-10-27 17:58:03] === Gunnars Notebook Starting ===\n[2026-10-27 17:58:03] Version: 3.79.37\n[2026-10-27 17:58:03] App identifier: com.gunnar.notebook\n[2026-10-27 17:58:03] [Tauri] ISOLATED INSTANCE — ISOLATED — GUNNARS_DATA_DIR → \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_det_40692_1793123882167\"\n[2026-10-27 17:58:03] Data directory: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_det_40692_1793123882167\"\n[2026-10-27 17:58:04] [Tauri] ISOLATED INSTANCE — ISOLATED — GUNNARS_DATA_DIR → \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_det_40692_1793123882167\"\n[2026-10-27 17:58:04] [Tauri] Database initialized at: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_det_40692_1793123882167\\\\database\\\\gunnars.db\"\n[2026-10-27 17:58:04] [Tauri] Checking Ollama status...\n[2026-10-27 17:58:05] [Tauri] Ollama is running and ready\n[2026-10-27 17:58:05] [Tauri] AI backend is llama.cpp — starting llama-server\n[2026-10-27 17:58:05] [Tauri]   exe: \"C:\\\\Users\\\\goe\\\\llama.cpp\\\\llama-server.exe\"\n[2026-10-27 17:58:05] [Tauri]   model: \"C:\\\\Users\\\\goe\\\\Llama.cpp\\\\models\\\\Qwen3.5-4B-Q4_K_M.gguf\"\n[2026-10-27 17:58:05] [Tauri] App initialized. Data dir: \"C:\\\\Users\\\\goe\\\\AppData\\\\Local\\\\Temp\\\\gn_b2_timeout_det_40692_1793123882167\"\n[2026-10-27 17:58:05] [Tauri] API server starting on http://127.0.0.1:9001\n[2026-10-27 17:58:05] [Tauri] Orphaned ingest jobs reset to queued\n[2026-10-27 17:58:05] [Tauri] Ingest worker started for background processing\n[2026-10-27 17:58:05] [Tauri] Telegram bot checking for stored configuration...\n[2026-10-27 17:58:05] [Tauri] Window focused - checking model health after potential sleep/wake\n",
+  "finishedAt": "2026-10-27T18:06:47.793Z",
+  "fatal": null,
+  "failures": [],
+  "verdict": "PASS"
+}

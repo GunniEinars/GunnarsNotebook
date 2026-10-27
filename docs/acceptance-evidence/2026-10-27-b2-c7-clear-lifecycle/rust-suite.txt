@@ -1,0 +1,659 @@
+﻿cargo : warning: value assigned to `still_failing` is never read
+At line:4 char:8
++ $raw = cargo test -- --skip export_bindings --test-threads=1 2>&1 | O ...
++        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (warning: value ...` is never read:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   --> src\backup.rs:539:56
+    |
+539 |         let mut still_failing: Vec<(String, String)> = Vec::new();
+    |                                                        ^^^^^^^^^^ this value is reassigned later and never used
+...
+573 |                 still_failing = errors;
+    |                 ------------- `still_failing` is overwritten here before the previous value is read
+    |
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: struct `ChatRequest` is never constructed
+   --> src\renderer_bridge.rs:152:8
+    |
+152 | struct ChatRequest {
+    |        ^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `CHAT_TIMEOUT` is never used
+   --> src\renderer_bridge.rs:165:7
+    |
+165 | const CHAT_TIMEOUT: Duration = Duration::from_secs(180);
+    |       ^^^^^^^^^^^^
+
+warning: function `chat_via_renderer` is never used
+   --> src\renderer_bridge.rs:168:14
+    |
+168 | pub async fn chat_via_renderer(
+    |              ^^^^^^^^^^^^^^^^^
+
+warning: function `is_ready` is never used
+   --> src\renderer_bridge.rs:532:8
+    |
+532 | pub fn is_ready() -> bool {
+    |        ^^^^^^^^
+
+warning: function `an_explicit_null_CLEARS_the_date` should have a snake case name
+    --> src\commands\entities.rs:1024:8
+     |
+1024 |     fn an_explicit_null_CLEARS_the_date() {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: convert the identifier to snake case: `an_explicit_null_clears_the
+_date`
+     |
+     = note: `#[warn(non_snake_case)]` (part of `#[warn(nonstandard_style)]`) on by default
+
+warning: function `an_unparseable_date_is_REFUSED_loudly_never_silently_kept` should have a snake case name
+    --> src\commands\entities.rs:1064:8
+     |
+1064 |     fn an_unparseable_date_is_REFUSED_loudly_never_silently_kept() {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: convert the identifier to snake case: `an
+_unparseable_date_is_refused_loudly_never_silently_kept`
+
+warning: `gunnars-notebook` (bin "gunnars-notebook" test) generated 7 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 51s
+     Running unittests src\main.rs (target\x86_64-pc-windows-gnu\debug\deps\gunnars_notebook-fa347f0bcdcc7caf.exe)
+
+running 591 tests
+test acceptance::tests::a_validated_acceptance_decision_follows_the_feature_gate ... ok
+test acceptance::tests::acceptance_confines_a_direct_child ... ok
+test acceptance::tests::acceptance_db_and_log_paths_are_derived_from_the_root_only ... ok
+test acceptance::tests::acceptance_mode_status_reads_the_trusted_decision ... ok
+test acceptance::tests::acceptance_policy_neither_enables_test_provider_nor_changes_authority ... ok
+test acceptance::tests::acceptance_policy_production_code_names_no_effectful_subsystem_strings ... ok
+test acceptance::tests::acceptance_policy_removes_host_wide_process_kill_reachability ... ok
+test acceptance::tests::acceptance_refuses_a_junction_escape ... ok
+test acceptance::tests::acceptance_rejects_outside_nested_and_the_root_itself ... ok
+test acceptance::tests::acceptance_rejects_traversal ... ok
+test acceptance::tests::acceptance_rejects_unc_device_and_verbatim_prefixes ... ok
+test acceptance::tests::acceptance_root_accessors_do_not_fall_back_to_production ... ok
+test acceptance::tests::acceptance_root_and_activity_read_only_the_validated_decision ... ok
+test acceptance::tests::acceptance_setup_uses_isolated_db_and_log_paths_from_the_validated_root ... ok
+test acceptance::tests::acceptance_startup_policy_suppresses_every_subsystem ... ok
+test acceptance::tests::acceptance_webview_profile_is_derived_from_the_validated_root ... ok
+test acceptance::tests::acceptance_write_creates_a_new_file_with_contents ... ok
+test acceptance::tests::acceptance_write_is_handle_relative_with_handle_based_cleanup ... ok
+test acceptance::tests::acceptance_write_outside_the_root_makes_no_file ... ok
+test acceptance::tests::acceptance_write_refuses_a_changed_handle_serial_without_writing ... ok
+test acceptance::tests::acceptance_write_refuses_a_changed_root_identity_without_writing ... ok
+test acceptance::tests::acceptance_write_refuses_an_existing_file_and_never_overwrites ... ok
+test acceptance::tests::acceptance_write_source_reads_no_environment ... ok
+test acceptance::tests::authoritative_decision_is_set_once_and_immutable ... ok
+test acceptance::tests::case_equivalent_production_root_is_refused ... ok
+test acceptance::tests::case_equivalent_valid_root_is_accepted ... ok
+test acceptance::tests::continuity_action_proceeds_only_when_the_root_is_unchanged ... ok
+test acceptance::tests::continuity_wiring_uses_the_validated_decision ... ok
+test acceptance::tests::current_startup_policy_is_normal_without_a_recorded_decision ... ok
+test acceptance::tests::db_path_conflict_is_refused ... ok
+test acceptance::tests::delete_open_file_by_handle_removes_only_the_owned_file ... ok
+test acceptance::tests::env_error_refuses_fail_closed ... ok
+test acceptance::tests::evaluation_references_no_credentials_or_subsystems ... ok
+test acceptance::tests::exact_marker_required ... ok
+test acceptance::tests::feature_probe_absent_cannot_report_capability ... ok
+test acceptance::tests::feature_probe_answer_depends_only_on_the_compile_time_feature ... ok
+test acceptance::tests::feature_probe_present_reports_capability ... ok
+test acceptance::tests::guard_precedes_the_single_instance_plugin_registration ... ok
+test acceptance::tests::guard_runs_before_any_startup_side_effect ... ok
+test acceptance::tests::handle_relative_create_binds_to_the_directory_object_not_a_pathname ... ok
+test acceptance::tests::handle_relative_create_refuses_a_leaf_with_separators ... ok
+test acceptance::tests::handle_relative_create_refuses_an_existing_leaf_without_overwriting ... ok
+test acceptance::tests::inherited_webview_profile_cannot_override_a_validated_acceptance_root ... ok
+test acceptance::tests::invalid_preflight_cannot_establish_acceptance_decision ... ok
+test acceptance::tests::junction_alias_outside_temp_is_refused ... ok
+test acceptance::tests::launcher_provenance_gate_is_sound ... ok
+test acceptance::tests::main_rs_gates_every_startup_site_by_the_policy ... ok
+test acceptance::tests::malformed_probe_token_is_distinct_from_both_answers ... ok
+test acceptance::tests::marker_only_cannot_establish_acceptance ... ok
+test acceptance::tests::matrix_feature_malformed_marker_refuses ... ok
+test acceptance::tests::matrix_feature_no_marker_refuses ... ok
+test acceptance::tests::matrix_feature_valid_marker_validates_root ... ok
+test acceptance::tests::matrix_no_feature_no_marker_is_normal ... ok
+test acceptance::tests::matrix_no_feature_with_marker_refuses ... ok
+test acceptance::tests::missing_isolated_root_is_refused ... ok
+test acceptance::tests::native_startup_mode_is_normal_in_this_build ... ok
+test acceptance::tests::native_startup_mode_reads_the_stored_decision_not_the_marker ... ok
+test acceptance::tests::no_feature_with_marker_refuses_via_preflight ... ok
+test acceptance::tests::normal_and_acceptance_policies_are_distinct ... ok
+test acceptance::tests::normal_production_status_is_inactive ... ok
+test acceptance::tests::normal_startup_is_unchanged ... ok
+test acceptance::tests::normal_startup_policy_starts_every_subsystem ... ok
+test acceptance::tests::preflight_accepts_root_on_fixed_volume ... ok
+test acceptance::tests::preflight_carries_the_stable_identity_in_the_validated_decision ... ok
+test acceptance::tests::preflight_refuses_a_different_root_volume_identity ... ok
+test acceptance::tests::preflight_refuses_api_failure_root_volume ... ok
+test acceptance::tests::preflight_refuses_non_fixed_root_volumes_by_injected_classification ... ok
+test acceptance::tests::preflight_refuses_remote_root_volume ... ok
+test acceptance::tests::preflight_refuses_remote_temp_volume ... ok
+test acceptance::tests::preflight_refuses_when_stable_probe_fails ... ok
+test acceptance::tests::probe_classification_accepts_only_the_exact_argument ... ok
+test acceptance::tests::probe_exit_codes_are_not_the_n1_guard_code ... ok
+test acceptance::tests::probe_run_returns_none_for_a_normal_launch ... ok
+test acceptance::tests::probe_runner_uses_no_subsystem_or_state_and_runs_before_the_guard ... ok
+test acceptance::tests::production_identifiers_match_config_and_main ... ok
+test acceptance::tests::ps1_lint_gate_includes_the_acceptance_launcher_by_filename ... ok
+test acceptance::tests::ps1_lint_gate_rejects_a_malformed_fixture_without_executing_it ... ok
+test acceptance::tests::real_windows_api_classifies_system_temp_volume ... ok
+test acceptance::tests::real_windows_api_empty_path_fails_closed ... ok
+test acceptance::tests::real_windows_api_fixed_temp_satisfies_the_pure_decision ... ok
+test acceptance::tests::real_windows_api_probes_temp_volume_identity ... ok
+test acceptance::tests::relative_path_is_refused ... ok
+test acceptance::tests::release_exclusion_guards_are_present ... ok
+test acceptance::tests::release_exclusion_remains_effective_for_n2b ... ok
+test acceptance::tests::root_containing_production_root_is_refused ... ok
+test acceptance::tests::root_equal_to_production_root_is_refused ... ok
+test acceptance::tests::root_equal_to_temp_is_refused ... ok
+test acceptance::tests::root_identity_continuity_is_enforced ... ok
+test acceptance::tests::root_nested_inside_production_root_is_refused ... ok
+test acceptance::tests::save_event_cancelled_or_refused_is_never_a_written_success ... ok
+test acceptance::tests::save_event_exposes_only_the_documented_correlation_keys ... ok
+test acceptance::tests::save_event_instrumentation_is_confined_to_the_acceptance_branch ... ok
+test acceptance::tests::save_event_reason_is_bounded_and_single_line ... ok
+test acceptance::tests::save_event_records_only_into_the_acceptance_log ... ok
+test acceptance::tests::save_event_saved_records_the_completed_write ... ok
+test acceptance::tests::single_instance_plugin_is_gated_by_the_validated_decision ... ok
+test acceptance::tests::stable_identity_changed_file_index_is_refused ... ok
+test acceptance::tests::stable_identity_changed_handle_serial_is_refused ... ok
+test acceptance::tests::stable_identity_changed_volume_is_refused ... ok
+test acceptance::tests::stable_identity_probe_failure_is_refused_not_defaulted_to_allow ... ok
+test acceptance::tests::stable_identity_same_value_is_accepted ... ok
+test acceptance::tests::stable_probe_declares_no_write_access_and_no_host_wide_kill ... ok
+test acceptance::tests::startup_action_for_reads_no_environment_and_uses_one_feature_gate ... ok
+test acceptance::tests::status_command_takes_no_argument_and_cannot_set_mode ... ok
+test acceptance::tests::synthetic_acceptance_decision_cannot_bypass_the_guard_without_the_feature ... ok
+test acceptance::tests::tauri_build_hook_is_intact ... ok
+test acceptance::tests::traversal_is_refused ... ok
+test acceptance::tests::unc_path_is_refused ... ok
+test acceptance::tests::valid_fresh_empty_dir_under_temp_is_accepted ... ok
+test acceptance::tests::valid_preflight_decision_follows_the_compile_time_feature_gate ... ok
+test acceptance::tests::validated_acceptance_has_exactly_one_production_constructor ... ok
+test acceptance::tests::validated_acceptance_startup_follows_the_feature_gate ... ok
+test acceptance::tests::validated_preflight_establishes_trusted_acceptance_decision ... ok
+test acceptance::tests::volume_api_failure_is_refused_not_defaulted_to_allow ... ok
+test acceptance::tests::volume_fixed_local_is_accepted_for_both_temp_and_root ... ok
+test acceptance::tests::volume_identity_api_failure_is_refused_not_defaulted_to_allow ... ok
+test acceptance::tests::volume_identity_mismatch_is_refused ... ok
+test acceptance::tests::volume_identity_mount_point_change_is_refused ... ok
+test acceptance::tests::volume_identity_remote_root_is_refused ... ok
+test acceptance::tests::volume_identity_same_fixed_volume_is_accepted ... ok
+test acceptance::tests::volume_remote_is_refused_on_root_and_on_temp ... ok
+test acceptance::tests::volume_removable_cdrom_ramdisk_unknown_and_no_root_are_refused ... ok
+test acceptance::tests::webview2_profile_isolated_before_builder_and_not_overridden_by_config ... ok
+test api_server::catchup_outcome_tests::a_batch_create_with_a_proven_count_counts_exactly ... ok
+test api_server::catchup_outcome_tests::a_batch_create_without_a_proven_count_invents_no_quantity ... ok
+test api_server::catchup_outcome_tests::a_bridge_timeout_counts_nothing_and_claims_no_success ... ok
+test api_server::catchup_outcome_tests::a_completed_read_creates_nothing_and_is_never_advertised_as_added ... ok
+test api_server::catchup_outcome_tests::a_malformed_bridge_result_counts_nothing ... ok
+test api_server::catchup_outcome_tests::a_missing_claim_evidence_is_never_counted_as_applied ... ok
+test api_server::catchup_outcome_tests::a_missing_outcome_metadata_is_never_counted_as_applied ... ok
+test api_server::catchup_outcome_tests::a_mixed_create_and_read_counts_only_the_create ... ok
+test api_server::catchup_outcome_tests::a_mixed_create_update_and_refusal_reports_each_and_keeps_the_refusal ... ok
+test api_server::catchup_outcome_tests::a_not_applied_flag_beats_a_claim_evidence_applied_true ... ok
+test api_server::catchup_outcome_tests::a_not_applied_flag_is_never_counted_as_applied ... ok
+test api_server::catchup_outcome_tests::a_refused_create_task_creates_nothing_and_keeps_the_refusal ... ok
+test api_server::catchup_outcome_tests::a_refused_update_task_creates_nothing_and_keeps_the_refusal ... ok
+test api_server::catchup_outcome_tests::a_verified_delete_task_creates_nothing_and_is_acknowledged_as_a_deletion ... ok
+test api_server::catchup_outcome_tests::a_verified_link_entities_creates_nothing_and_acknowledges_the_effect ... ok
+test api_server::catchup_outcome_tests::a_verified_update_task_creates_nothing_and_is_acknowledged_as_an_update ... ok
+test api_server::catchup_outcome_tests::all_writes_refused_never_claims_a_successful_creation ... ok
+test api_server::catchup_outcome_tests::model_supplied_arguments_cannot_fabricate_evidence ... ok
+test api_server::catchup_outcome_tests::the_catchup_path_still_routes_only_through_the_one_renderer_executor ... ok
+test api_server::catchup_outcome_tests::verified_create_rfi_is_exactly_one_created_rfi ... ok
+test api_server::catchup_outcome_tests::verified_create_task_counts_exactly_one_created ... ok
+test api_server::catchup_outcome_tests::zero_created_items_are_never_advertised_as_items_added ... ok
+test api_server::claim_verification_fallback_tests::a_partial_batch_reports_its_applied_count_and_failures ... ok
+test api_server::claim_verification_fallback_tests::a_refusal_keeps_its_app_authored_truth ... ok
+test api_server::claim_verification_fallback_tests::a_refused_or_unknown_outcome_counts_nothing_as_applied ... ok
+test api_server::claim_verification_fallback_tests::a_verified_write_counts_one_change_and_a_read_counts_none ... ok
+test api_server::claim_verification_fallback_tests::no_verified_change_reports_no_change_confirmed_and_no_model_prose ... ok
+test api_server::claim_verification_fallback_tests::reply_language_follows_the_setting_then_the_users_own_words ... ok
+test api_server::claim_verification_fallback_tests::the_fallback_is_written_in_the_users_language ... ok
+test api_server::claim_verification_fallback_tests::verified_changes_are_reported_and_never_denied ... ok
+test api_server::default_project_injection_tests::a_blank_or_whitespace_only_reference_does_not_count_as_one ... ok
+test api_server::default_project_injection_tests::a_block_with_no_project_reference_at_all_may_receive_the_injected_id ... ok
+test api_server::default_project_injection_tests::a_non_string_project_field_does_not_count_as_a_reference ... ok
+test api_server::default_project_injection_tests::an_explicit_project_id_must_never_be_overridden ... ok
+test api_server::default_project_injection_tests::an_explicit_project_name_must_never_be_overridden ... ok
+test api_server::default_project_injection_tests::the_legacy_project_name_field_is_also_respected ... ok
+test api_server::operator_security_tests::a_valid_token_reaches_the_turn_handler ... ok
+test api_server::operator_security_tests::health_stays_public ... ok
+test api_server::operator_security_tests::operator_is_disabled_by_default ... ok
+test api_server::operator_security_tests::operator_rejects_a_non_loopback_host ... ok
+test api_server::operator_security_tests::operator_requires_a_token ... ok
+test api_server::project_reference_tests::empty_project_id_is_refused_for_task_create ... ok
+test api_server::project_reference_tests::exact_name_reference_lands_in_the_named_project_only ... ok
+test api_server::project_reference_tests::exact_uuid_reference_lands_in_the_named_project_only ... ok
+test api_server::project_reference_tests::nonexistent_project_name_is_refused_not_orphaned ... ok
+test api_server::project_reference_tests::nonexistent_uuid_shaped_id_is_refused_not_orphaned ... ok
+test api_server::project_reference_tests::partial_project_name_no_longer_silently_resolves ... ok
+test api_server::security_tests::a_non_loopback_host_is_refused_and_writes_nothing ... ok
+test api_server::security_tests::cors_preflight_denies_a_foreign_origin_and_allows_a_local_one ... ok
+test api_server::security_tests::invalid_credential_is_rejected_and_writes_nothing ... ok
+test api_server::security_tests::missing_credential_is_rejected_and_writes_nothing ... ok
+test api_server::security_tests::no_api_key_configured_still_allows_a_genuine_json_write ... ok
+test api_server::security_tests::public_read_routes_still_need_no_auth_or_content_type ... ok
+test api_server::security_tests::text_plain_content_type_cannot_bypass_auth ... ok
+test api_server::security_tests::text_plain_content_type_cannot_bypass_on_a_different_route ... ok
+test api_server::security_tests::text_plain_content_type_cannot_bypass_when_auth_is_disabled ... ok
+test api_server::security_tests::the_retired_legacy_chat_route_is_gone_but_the_notebook_route_survives ... ok
+test api_server::security_tests::token_comparison_is_exact_and_length_independent ... ok
+test api_server::security_tests::valid_authenticated_json_request_succeeds ... ok
+test api_server::security_tests::wrong_http_method_on_a_write_route_is_not_dispatched ... ok
+test backup::restore_drill::a_real_database_survives_export_and_restore ... ignored, needs GNN_DRILL_DB pointing at a COPY of a real database
+test backup::restore_drill::a_restore_into_an_older_schema_migrates_first ... ignored, needs GNN_DRILL_DB pointing at a COPY of a real database
+test backup::restore_drill::an_exported_backup_file_restores_completely ... ignored, needs GNN_DRILL_JSON pointing at an exported backup file
+test backup::restore_drill::the_apps_own_export_writes_a_file_that_restores_completely ... ignored, needs GNN_DRILL_DB pointing at a COPY of a real database
+test backup::tests::a_child_row_restored_before_its_parent_still_lands ... ok
+test backup::tests::a_genuinely_orphaned_row_is_reported_not_swallowed ... ok
+test backup::tests::a_missing_companion_folder_is_reported ... ok
+test backup::tests::a_restore_brings_back_configuration_not_the_placeholder ... ok
+test backup::tests::a_symlink_in_the_companion_folder_is_not_followed ... ok
+test backup::tests::a_three_level_chain_restores_whole ... ok
+test backup::tests::an_app_state_document_is_restored_over_the_local_one ... ok
+test backup::tests::an_older_backup_without_task_attachments_still_restores ... ok
+test backup::tests::attachment_provenance_survives_backup_and_restore ... ok
+test backup::tests::blobs_survive_as_base64 ... ok
+test backup::tests::canonical_source_bytes_travel_with_the_backup ... ok
+test backup::tests::coverage_is_derived_from_the_schema ... ok
+test backup::tests::files_travel_with_the_backup_and_come_home ... ok
+test backup::tests::identifiers_are_quote_escaped ... ok
+test backup::tests::meeting_minute_attachments_travel_with_the_backup ... ok
+test backup::tests::nothing_to_carry_is_not_a_failure ... ok
+test backup::tests::only_config_singletons_are_replaced ... ok
+test backup::tests::restore_is_idempotent_and_non_destructive ... ok
+test backup::tests::restore_refuses_columns_the_schema_does_not_have ... ok
+test backup::tests::restore_reports_which_credentials_need_reentry ... ok
+test backup::tests::restored_meeting_minute_reference_resolves_to_its_bytes ... ok
+test backup::tests::round_trips_a_populated_database ... ok
+test backup::tests::the_registers_that_were_omitted_are_present ... ok
+test commands::ai::stream_cancel_tests::a_cancel_during_the_registration_window_is_armed_and_consumed_once ... ok
+test commands::ai::stream_cancel_tests::an_expired_pre_cancel_is_not_consumed ... ok
+test commands::ai::stream_cancel_tests::cancel_and_registration_are_atomic_for_one_id ... ok
+test commands::ai::stream_cancel_tests::cancel_signals_the_registered_stream_and_reports_dispatch_facts ... ok
+test commands::ai::stream_cancel_tests::cancelling_an_unknown_stream_reports_that_it_was_not_dispatched ... ok
+test commands::ai::stream_cancel_tests::the_active_guard_removes_the_entry_on_drop ... ok
+test commands::ai::stream_cancel_tests::the_stream_transport_ceiling_is_a_backstop_above_the_renderer_stream_budget ... ok
+test commands::ai::stream_cancel_tests::without_arm_an_absent_cancel_never_reaches_a_later_stream ... ok
+test commands::artifacts::tests::a_failure_at_any_stage_publishes_nothing_and_leaves_no_file ... ok
+test commands::artifacts::tests::a_long_icelandic_title_keeps_its_revision_label_and_extension ... ok
+test commands::artifacts::tests::a_published_revision_is_never_rewritten_by_autosave ... ok
+test commands::artifacts::tests::a_same_titled_artifact_never_overwrites_another_formal_document ... ok
+test commands::artifacts::tests::a_save_computed_against_an_older_revision_is_refused ... ok
+test commands::artifacts::tests::a_visual_source_manifest_entry_is_validated ... ok
+test commands::artifacts::tests::an_unchanged_version_is_never_issued_again_under_a_new_label ... ok
+test commands::artifacts::tests::an_unknown_project_creates_nothing ... ok
+test commands::artifacts::tests::an_unknown_status_is_refused_not_coerced ... ok
+test commands::artifacts::tests::artifact_migration_drill_real_database ... ignored
+test commands::artifacts::tests::canonicalize_within_library_accepts_a_file_actually_inside_the_root ... ok
+test commands::artifacts::tests::canonicalize_within_library_refuses_a_sibling_directory_sharing_the_prefix ... ok
+test commands::artifacts::tests::canonicalize_within_library_reports_a_missing_file_honestly ... ok
+test commands::artifacts::tests::create_reads_back_the_same_document ... ok
+test commands::artifacts::tests::deleting_a_work_product_removes_its_history_and_keeps_published_documents ... ok
+test commands::artifacts::tests::migration_v40_is_idempotent_and_creates_the_tables ... ok
+test commands::artifacts::tests::publication_labels_are_derived_and_every_document_is_kept ... ok
+test commands::artifacts::tests::published_is_a_fact_not_a_setting ... ok
+test commands::artifacts::tests::restore_appends_and_never_destroys_history ... ok
+test commands::artifacts::tests::revise_appends_a_revision_and_autosave_does_not ... ok
+test commands::artifacts::tests::stage5_manifest_fields_validate_and_old_revisions_stay_immutable ... ok
+test commands::artifacts::tests::structural_refusals_are_specific_and_change_nothing ... ok
+test commands::artifacts::tests::visual_evidence_names_one_source_and_refuses_paths ... ok
+test commands::assertions::tests::a_missing_or_untrusted_axis_becomes_unknown ... ok
+test commands::assertions::tests::correction_appends_and_supersedes_the_prior ... ok
+test commands::assertions::tests::correction_failure_between_supersede_and_insert_rolls_back ... ok
+test commands::assertions::tests::correction_that_resolves_to_a_stored_identity_leaves_the_prior_untouched ... ok
+test commands::assertions::tests::deleting_a_project_cascades_and_replaces_id_becomes_null ... ok
+test commands::assertions::tests::listing_never_leaks_across_projects_or_falls_back_to_all ... ok
+test commands::assertions::tests::manual_defaults_fail_closed ... ok
+test commands::assertions::tests::migration_drill_v41_real_database ... ignored
+test commands::assertions::tests::migration_v41_is_idempotent_and_creates_the_table ... ok
+test commands::assertions::tests::promotion_copies_axes_and_never_upgrades ... ok
+test commands::assertions::tests::promotion_requires_provenance ... ok
+test commands::assertions::tests::replacement_refuses_cross_project_cross_scope_and_cycles ... ok
+test commands::assertions::tests::retraction_keeps_the_row_and_listing_excludes_it_by_default ... ok
+test commands::assertions::tests::schema_accepts_a_valid_project_row_and_a_valid_global_row ... ok
+test commands::assertions::tests::schema_enforces_unique_dedupe_key ... ok
+test commands::assertions::tests::schema_refuses_invalid_origin_and_invalid_status ... ok
+test commands::assertions::tests::schema_refuses_project_without_project_id_and_global_with_project_id ... ok
+test commands::assertions::tests::schema_refuses_retracted_with_current_and_self_replacement ... ok
+test commands::assistant_memory::tests::a_user_set_state_survives_re_analysis ... ok
+test commands::assistant_memory::tests::alias_conflict_rules ... ok
+test commands::assistant_memory::tests::migration_drill_real_database ... ignored
+test commands::assistant_memory::tests::migration_v39_is_idempotent ... ok
+test commands::assistant_memory::tests::open_loop_refuses_an_unknown_kind_or_missing_evidence ... ok
+test commands::assistant_memory::tests::open_loop_upsert_is_idempotent_and_never_reopens_a_resolved_row ... ok
+test commands::attachment::tests::a_fully_readable_pdf_is_still_complete ... ok
+test commands::attachment::tests::a_malformed_jpeg_header_is_refused_and_never_panics ... ok
+test commands::attachment::tests::a_pdf_with_unreadable_pages_is_partial_and_names_the_gap ... ok
+test commands::attachment::tests::a_verified_image_requires_vision_instead_of_refusal ... ok
+test commands::attachment::tests::an_image_bomb_is_refused_from_its_header ... ok
+test commands::attachment::tests::an_image_whose_bytes_belie_its_extension_is_refused ... ok
+test commands::attachment::tests::command_accepts_an_attachment_exactly_at_the_limit ... ok
+test commands::attachment::tests::command_reads_a_fixture_attachment_end_to_end ... ok
+test commands::attachment::tests::command_refuses_a_different_project_before_any_acquisition ... ok
+test commands::attachment::tests::command_refuses_an_ineligible_extension_without_acquiring ... ok
+test commands::attachment::tests::command_refuses_an_oversized_attachment_above_the_limit ... ok
+test commands::attachment::tests::command_refuses_an_unresolved_communication_for_a_project_turn ... ok
+test commands::attachment::tests::command_refuses_when_the_live_attachment_name_changed ... ok
+test commands::attachment::tests::command_reports_an_image_and_returns_content_on_request ... ok
+test commands::attachment::tests::command_reports_an_index_outside_the_recorded_attachments ... ok
+test commands::attachment::tests::command_serializes_page_stats_for_a_pdf ... ok
+test commands::attachment::tests::corrupt_pdf_is_failed_not_a_crash ... ok
+test commands::attachment::tests::csv_extracts_as_bounded_text ... ok
+test commands::attachment::tests::docx_bomb_is_bounded_not_unbounded ... ok
+test commands::attachment::tests::docx_entities_are_decoded ... ok
+test commands::attachment::tests::docx_headings_tables_and_icelandic_survive ... ok
+test commands::attachment::tests::docx_hostile_strings_are_extracted_as_text_never_executed ... ok
+test commands::attachment::tests::docx_images_are_counted_not_read ... ok
+test commands::attachment::tests::empty_file_is_failed_not_success ... ok
+test commands::attachment::tests::encrypted_pdf_is_protected_never_guessed ... ok
+test commands::attachment::tests::exe_renamed_pdf_is_refused ... ok
+test commands::attachment::tests::page_stats_report_the_longest_unbroken_token ... ok
+test commands::attachment::tests::pdf_page_stats_classify_good_empty_failed_and_corrupt_pages ... ok
+test commands::attachment::tests::pdf_pages_extract_with_real_page_numbers ... ok
+test commands::attachment::tests::pdf_renamed_txt_is_refused ... ok
+test commands::attachment::tests::plain_zip_renamed_docx_is_refused ... ok
+test commands::attachment::tests::random_bytes_named_pdf_is_refused ... ok
+test commands::attachment::tests::scanned_pdf_is_text_unavailable_never_empty_success ... ok
+test commands::attachment::tests::text_over_the_character_cap_is_partial_not_silent ... ok
+test commands::attachment::tests::undecodable_text_fails_explicitly ... ok
+test commands::attachment::tests::utf16_text_with_bom_decodes ... ok
+test commands::attachment::tests::utf8_text_extracts_and_keeps_icelandic ... ok
+test commands::attachment::tests::vision_backend_info_probes_model_presence ... ok
+test commands::attachment::tests::vision_read_does_not_send_think_for_a_non_qwen_model ... ok
+test commands::attachment::tests::vision_read_names_its_failure_codes ... ok
+test commands::attachment::tests::vision_read_posts_the_measured_request_shape ... ok
+test commands::attachment::tests::visual_content_is_returned_only_when_asked_and_bounded ... ok
+test commands::attachment::tests::whitespace_only_text_is_text_unavailable ... ok
+test commands::communications::tests::a_user_classification_survives_re_ingestion ... ok
+test commands::communications::tests::an_unchanged_repoll_does_not_touch_the_row ... ok
+test commands::communications::tests::an_unknown_association_state_is_refused ... ok
+test commands::communications::tests::edited_content_rearms_the_analysis ... ok
+test commands::communications::tests::reassociating_a_message_rearms_its_analysis ... ok
+test commands::communications::tests::the_analysis_queue_excludes_ambiguous_associations ... ok
+test commands::communications::tests::the_same_message_ingested_repeatedly_is_one_record ... ok
+test commands::communications::tests::thread_context_returns_earlier_messages_only ... ok
+test commands::entities::project_delete_integrity_tests::deleting_a_populated_project_leaves_no_orphan_and_does_not_touch_project_b ... ok
+test commands::entities::project_delete_integrity_tests::deleting_an_unknown_project_reports_zero_not_success ... ok
+test commands::entities::project_delete_integrity_tests::repeated_delete_is_deterministic_and_honest ... ok
+test commands::entities::task_date_update_tests::a_number_sets_it_verbatim ... ok
+test commands::entities::task_date_update_tests::an_absent_key_keeps_the_current_value ... ok
+test commands::entities::task_date_update_tests::an_empty_string_clears_it_too ... ok
+test commands::entities::task_date_update_tests::an_explicit_null_CLEARS_the_date ... ok
+test commands::entities::task_date_update_tests::an_rfc3339_timestamp_is_accepted ... ok
+test commands::entities::task_date_update_tests::an_unparseable_date_is_REFUSED_loudly_never_silently_kept ... ok
+test commands::entities::task_date_update_tests::the_gantt_iso_date_is_accepted_and_means_end_of_day_for_a_due_date ... ok
+test commands::finance::finance_row_update_tests::update_affects_a_real_row_and_reads_it_back ... ok
+test commands::finance::finance_row_update_tests::update_of_a_fabricated_id_is_an_error_not_a_success ... ok
+test commands::jarvis_local::tests::build_identity_is_reported_honestly_and_null_is_refused ... ok
+test commands::jarvis_local::tests::cancellation_reports_an_unknown_request_as_not_dispatched ... ok
+test commands::jarvis_local::tests::cancellation_stops_the_client_request ... ok
+test commands::jarvis_local::tests::chat_response_model_mismatch_is_refused ... ok
+test commands::jarvis_local::tests::correct_identity_performs_one_bounded_chat ... ok
+test commands::jarvis_local::tests::endpoint_is_structurally_loopback_only ... ok
+test commands::jarvis_local::tests::expected_model_identity_is_exact_and_pinned ... ok
+test commands::jarvis_local::tests::http_error_is_a_transport_failure_not_a_finding ... ok
+test commands::jarvis_local::tests::isolated_build_is_refused_before_any_content_is_sent ... ok
+test commands::jarvis_local::tests::legacy_model_is_refused_before_any_content_is_sent ... ok
+test commands::jarvis_local::tests::local_prerequisites_are_advisory_and_name_the_machine_specific_dependency ... ok
+test commands::jarvis_local::tests::malformed_response_body_is_distinct_from_oversized ... ok
+test commands::jarvis_local::tests::missing_build_is_refused_before_any_content_is_sent ... ok
+test commands::jarvis_local::tests::oversized_request_is_refused_before_content_is_sent ... ok
+test commands::jarvis_local::tests::oversized_response_body_is_refused ... ok
+test commands::jarvis_local::tests::permanent_redirect_308_is_also_not_followed ... ok
+test commands::jarvis_local::tests::proxy_environment_does_not_route_loopback_content ... ok
+test commands::jarvis_local::tests::redirect_is_not_followed_and_the_body_is_not_forwarded ... ok
+test commands::jarvis_local::tests::timeout_is_bounded_and_reported ... ok
+test commands::jarvis_local::tests::unavailable_runtime_is_reported_clearly ... ok
+test commands::jarvis_local::tests::unsupported_message_fields_are_refused ... ok
+test commands::jarvis_local::tests::userinfo_endpoint_never_reaches_the_network ... ok
+test commands::jarvis_local::tests::wrong_model_is_refused_before_any_content_is_sent ... ok
+test commands::knowledge::tests::a_missing_score_does_not_panic_or_win ... ok
+test commands::knowledge::tests::an_execution_attestation_is_read_by_id_not_only_by_recency ... ok
+test commands::knowledge::tests::an_unreadable_file_is_an_error_not_silent_emptiness ... ok
+test commands::knowledge::tests::decodes_xml_entities ... ok
+test commands::knowledge::tests::joins_rich_text_runs_into_one_shared_string ... ok
+test commands::knowledge::tests::legacy_integer_keyword_scores_still_sort ... ok
+test commands::knowledge::tests::names_each_sheet_so_a_retrieved_chunk_says_where_it_came_from ... ok
+test commands::knowledge::tests::places_cells_at_their_real_column_even_when_some_are_empty ... ok
+test commands::knowledge::tests::reads_every_sheet_not_only_the_first ... ok
+test commands::knowledge::tests::resolves_shared_strings_including_icelandic ... ok
+test commands::knowledge::tests::retention_keeps_jarvis_attestations ... ok
+test commands::knowledge::tests::semantic_scores_sort_by_relevance_not_insertion_order ... ok
+test commands::knowledge::tests::test_blob_roundtrip_little_endian ... ok
+test commands::knowledge::tests::test_blob_to_embedding_truncates_partial_bytes ... ok
+test commands::knowledge::tests::test_cosine_similarity_empty_returns_zero ... ok
+test commands::knowledge::tests::test_cosine_similarity_identical_vectors ... ok
+test commands::knowledge::tests::test_cosine_similarity_mismatched_lengths ... ok
+test commands::knowledge::tests::test_cosine_similarity_normalized_close_vectors ... ok
+test commands::knowledge::tests::test_cosine_similarity_opposite_vectors ... ok
+test commands::knowledge::tests::test_cosine_similarity_orthogonal_vectors ... ok
+test commands::knowledge::tests::xlsx_drill ... ignored
+test commands::knowledge::vision_reanalysis_tests::candidates_flag_local_legacy_and_unanalysed_images ... ok
+test commands::knowledge::vision_reanalysis_tests::history_lists_every_revision_and_flags_the_current_one ... ok
+test commands::knowledge::vision_reanalysis_tests::reanalyze_refuses_a_cross_project_or_non_image_asset ... ok
+test commands::knowledge::vision_reanalysis_tests::reanalyze_refuses_when_the_source_file_is_missing ... ok
+test commands::knowledge::vision_reanalysis_tests::reanalyze_reuses_the_original_file_and_queues_exactly_one_job ... ok
+test commands::knowledge::visual_source_tests::a_bmp_source_decodes_into_a_png_presentation_derivative ... ok
+test commands::knowledge::visual_source_tests::a_foreign_or_unlinked_notebook_is_never_authorized ... ok
+test commands::knowledge::visual_source_tests::a_legacy_asset_that_moved_or_changed_is_never_substituted ... ok
+test commands::knowledge::visual_source_tests::a_legacy_external_asset_migrates_once_when_the_hash_matches ... ok
+test commands::knowledge::visual_source_tests::a_path_bearing_asset_id_can_never_escape_the_root ... ok
+test commands::knowledge::visual_source_tests::a_same_named_managed_file_with_other_bytes_is_refused ... ok
+test commands::knowledge::visual_source_tests::a_stale_asset_path_still_finds_the_managed_copy_under_the_current_root ... ok
+test commands::knowledge::visual_source_tests::an_exif_rotated_jpeg_is_presented_upright ... ok
+test commands::knowledge::visual_source_tests::document_scope_reports_the_projects_a_notebook_is_linked_to ... ok
+test commands::knowledge::visual_source_tests::magic_bytes_decide_the_format_not_the_extension ... ok
+test commands::knowledge::visual_source_tests::managed_bytes_resolve_with_a_bounded_presentation ... ok
+test commands::knowledge::visual_source_tests::non_image_malformed_and_oversized_sources_are_refused_honestly ... ok
+test commands::knowledge::visual_source_tests::real_gemini_vision_drill ... ignored
+test commands::knowledge::visual_source_tests::real_source_presentation_drill ... ignored
+test commands::knowledge::visual_source_tests::tampered_managed_bytes_refuse_and_serve_nothing ... ok
+test commands::knowledge::visual_source_tests::vision_attribution_is_reported_only_when_it_was_recorded ... ok
+test commands::operator::routine_tests::create_accepts_routine_kind_and_round_trips_the_recurrence_rule_as_json_text ... ok
+test commands::operator::routine_tests::create_defaults_commitment_kind_to_deferred_and_recurrence_rule_to_none ... ok
+test commands::operator::routine_tests::create_rejects_a_mission_without_a_target_or_status ... ok
+test commands::operator::routine_tests::create_rejects_an_unknown_commitment_kind_rather_than_storing_it ... ok
+test commands::operator::routine_tests::only_one_of_two_racing_reschedules_succeeds ... ok
+test commands::operator::routine_tests::pause_then_resume_round_trips_without_disturbing_fire_at ... ok
+test commands::operator::routine_tests::reschedule_fails_on_a_row_that_is_pending_but_never_claimed ... ok
+test commands::operator::routine_tests::reschedule_fails_on_a_row_that_was_already_cancelled ... ok
+test commands::operator::routine_tests::reschedule_on_a_genuinely_claimed_row_advances_fire_at_and_returns_to_pending ... ok
+test commands::operator::routine_tests::set_status_allows_only_the_three_user_initiated_states ... ok
+test commands::operator::routine_tests::update_mission_rearms_the_row_so_it_can_be_evaluated_again ... ok
+test commands::operator::scheduled_intent_claim_tests::claiming_a_nonexistent_or_non_pending_intent_fails ... ok
+test commands::operator::scheduled_intent_claim_tests::only_one_of_two_racing_claims_succeeds ... ok
+test commands::operator::scheduled_intent_claim_tests::release_reverts_a_claim_to_pending ... ok
+test commands::operator::scheduled_intent_claim_tests::stale_claim_sweep_recovers_old_claims_but_not_fresh_ones ... ok
+test commands::proposals::tests::a_communication_proposal_is_created_idempotently_and_carries_its_evidence ... ok
+test commands::proposals::tests::a_communication_proposal_requires_its_source ... ok
+test commands::proposals::tests::a_mission_proposal_still_requires_a_commitment ... ok
+test commands::proposals::tests::a_new_occurrence_after_an_applied_proposal_is_not_swallowed ... ok
+test commands::proposals::tests::a_superseded_pending_proposal_expires_and_the_new_value_lands ... ok
+test commands::proposals::tests::listings_can_be_separated_by_source_kind ... ok
+test commands::proposals::tests::proposal_identity_survives_a_repeated_communication_ingest ... ok
+test commands::proposals::tests::the_dedupe_prefix_lookup_really_matches ... ok
+test commands::registers::contact_extraction_tests::extraction_links_new_and_backfills_orphaned_contacts ... ok
+test commands::registers::coordination_command_e2e::coordination_full_round_trip ... ok
+test commands::registers::delete_rows_affected_tests::an_existing_row_deletes_one_and_a_missing_row_deletes_none ... ok
+test commands::registers::delete_rows_affected_tests::deleting_a_missing_change_order_reports_zero ... ok
+test commands::registers::delete_rows_affected_tests::every_ui_only_canonical_delete_reports_rows_affected ... ok
+test commands::registers::rfi_create_tests::a_response_given_at_creation_is_stored_and_timestamps_the_answer ... ok
+test commands::registers::rfi_create_tests::an_rfi_created_without_a_response_has_no_answer_timestamp ... ok
+test commands::registers::rfi_numbering_tests::a_supplied_number_is_preserved ... ok
+test commands::registers::rfi_numbering_tests::backfill_previews_then_applies_without_renumbering ... ok
+test commands::registers::rfi_numbering_tests::new_rfis_get_application_owned_sequential_numbers ... ok
+test commands::registers::rfi_numbering_tests::numbering_continues_from_the_highest_existing_and_never_renumbers ... ok
+test commands::registers::rfi_numbering_tests::projects_number_independently ... ok
+test commands::settings::action_fence_tests::a_spaced_action_fence_name_is_content ... ok
+test commands::settings::action_fence_tests::an_artifact_fenced_action_is_parsed ... ok
+test commands::settings::action_fence_tests::an_invalid_body_inside_an_artifact_fence_is_still_refused ... ok
+test commands::settings::action_fence_tests::every_recognised_fence_name_dispatches_the_same_action ... ok
+test commands::settings::action_fence_tests::non_action_named_fences_are_content ... ok
+test commands::settings::action_fence_tests::ordinary_and_unknown_code_fences_are_not_blocks ... ok
+test commands::settings::action_fence_tests::the_unfenced_and_bare_fence_tolerance_survives ... ok
+test commands::settings::job_executor_tests::a_batch_create_with_a_proven_count_counts_exactly ... ok
+test commands::settings::job_executor_tests::a_batch_create_without_a_proven_count_invents_no_quantity ... ok
+test commands::settings::job_executor_tests::a_bridge_error_creates_nothing_and_is_recorded ... ok
+test commands::settings::job_executor_tests::a_contradictory_not_applied_counts_nothing ... ok
+test commands::settings::job_executor_tests::a_malformed_reply_counts_nothing ... ok
+test commands::settings::job_executor_tests::a_malformed_reply_is_never_counted_as_applied ... ok
+test commands::settings::job_executor_tests::a_mixed_result_reports_each_kind_and_keeps_the_refusal ... ok
+test commands::settings::job_executor_tests::a_not_applied_flag_beats_a_claim_evidence_applied_true ... ok
+test commands::settings::job_executor_tests::a_read_completion_is_neither_created_nor_an_error ... ok
+test commands::settings::job_executor_tests::a_read_is_not_counted_as_an_applied_action ... ok
+test commands::settings::job_executor_tests::a_refused_create_counts_no_action_and_records_the_error ... ok
+test commands::settings::job_executor_tests::a_refused_create_is_forwarded_and_creates_nothing ... ok
+test commands::settings::job_executor_tests::a_renderer_timeout_counts_nothing_and_claims_no_success ... ok
+test commands::settings::job_executor_tests::no_direct_rust_crud_executor_remains_in_the_job_path ... ok
+test commands::settings::job_executor_tests::only_a_verified_write_counts_as_created ... ok
+test commands::settings::job_executor_tests::refused_create_rfi_and_update_create_nothing ... ok
+test commands::settings::job_executor_tests::verified_create_rfi_is_one_created_item ... ok
+test commands::settings::job_executor_tests::verified_create_task_counts_one_created_and_one_applied ... ok
+test commands::settings::job_executor_tests::verified_delete_task_creates_nothing ... ok
+test commands::settings::job_executor_tests::verified_link_entities_creates_nothing ... ok
+test commands::settings::job_executor_tests::verified_update_rfi_creates_nothing ... ok
+test commands::settings::job_executor_tests::verified_update_task_creates_nothing_and_is_never_named_created ... ok
+test commands::settings::secret_recovery_tests::a_decryption_failure_sentinel_resaved_by_the_frontend_does_not_destroy_the_original_secret ... ok
+test commands::settings::secret_recovery_tests::explicit_re_entry_under_the_new_context_genuinely_replaces_the_old_secret ... ok
+test commands::settings::secret_recovery_tests::no_secret_configured_restores_and_saves_normally ... ok
+test commands::settings::secret_recovery_tests::one_undecryptable_field_does_not_affect_other_encrypted_fields ... ok
+test commands::settings::secret_recovery_tests::same_context_round_trip_is_unaffected ... ok
+test commands::settings::secret_recovery_tests::saving_one_provider_never_touches_another_providers_ciphertext ... ok
+test database::atlas_memory_migration_tests::v20_backfills_atlas_memory_from_notes ... ok
+test database::concurrency_tests::concurrent_reads_succeed_while_a_write_transaction_is_open ... ok
+test database::concurrency_tests::with_busy_timeout_a_competing_writer_waits_then_succeeds ... ok
+test database::concurrency_tests::without_busy_timeout_a_competing_writer_fails_immediately ... ok
+test database::coordination_migration_tests::v23_creates_coordination_tables ... ok
+test database::coordination_readiness_migration_tests::v24_readiness_table_upserts_per_day ... ok
+test database::email_intel_migration_tests::v19_backfills_email_intel_from_notes ... ok
+test database::meeting_minutes_migration_tests::v21_backfills_meeting_minutes_from_notes ... ok
+test database::migration_versioning_tests::a_half_applied_migration_completes_on_the_next_run ... ok
+test database::migration_versioning_tests::a_real_failure_does_not_advance_the_version ... ok
+test database::migration_versioning_tests::an_already_applied_change_does_advance ... ok
+test database::migration_versioning_tests::running_every_migration_twice_is_a_no_op ... ok
+test database::migration_versioning_tests::v15_and_v30_use_the_same_proven_failure_shape_as_v29 ... ok
+test database::migration_versioning_tests::v29_a_real_alter_failure_does_not_advance_the_version ... ok
+test database::migration_versioning_tests::v38_creates_the_lifecycle_index ... ok
+test database::migration_versioning_tests::v38_gives_every_existing_project_the_active_lifecycle ... ok
+test database::migration_versioning_tests::v42_backfills_a_legacy_analysis_as_revision_one ... ok
+test database::procurement_migration_tests::v22_creates_procurement_tables ... ok
+test encryption::tests::acceptance_salt_establishment_failure_refuses_and_ordinary_does_not ... ok
+test encryption::tests::acceptance_salt_path_comes_from_the_validated_root_and_ignores_the_environment ... ok
+test encryption::tests::acceptance_salt_path_source_reads_the_validated_decision_not_the_environment ... ok
+test encryption::tests::acceptance_without_a_validated_root_refuses_rather_than_falling_back ... ok
+test encryption::tests::ciphertext_from_one_context_fails_to_decrypt_under_a_different_one ... ok
+test encryption::tests::different_username_alone_breaks_decryption ... ok
+test encryption::tests::encryption_tests_never_call_the_disk_backed_initializer ... ok
+test encryption::tests::identical_context_always_decrypts ... ok
+test encryption::tests::is_encryption_sentinel_matches_failure_markers_only ... ok
+test encryption::tests::normal_salt_path_is_byte_identical_to_production ... ok
+test encryption::tests::ordinary_isolated_salt_path_is_unchanged ... ok
+test encryption::tests::test_encrypt_decrypt_field ... ok
+test encryption::tests::test_encrypt_decrypt_roundtrip ... ok
+test encryption::tests::test_encrypt_field_never_returns_plaintext_on_failure ... ok
+test encryption::tests::test_looks_encrypted ... ok
+test ingest_worker::cloud_vision_selection_tests::a_decryption_marker_is_never_sent_as_a_key ... ok
+test ingest_worker::cloud_vision_selection_tests::a_gemini_provider_selects_gemini_direct ... ok
+test ingest_worker::cloud_vision_selection_tests::b_openrouter_provider_selects_openrouter ... ok
+test ingest_worker::cloud_vision_selection_tests::c_gemini_provider_without_a_gemini_key_does_not_borrow_openrouter ... ok
+test ingest_worker::cloud_vision_selection_tests::default_vision_models_are_used_when_none_is_saved ... ok
+test ingest_worker::cloud_vision_selection_tests::g_test_provider_override_selects_the_override_provider ... ok
+test ingest_worker::cloud_vision_selection_tests::local_only_ai_provider_never_selects_cloud ... ok
+test ingest_worker::cloud_vision_selection_tests::non_vision_capable_cloud_providers_stay_local ... ok
+test ingest_worker::cloud_vision_selection_tests::test_provider_override_without_a_vision_route_stays_local ... ok
+test ingest_worker::document_sync_tests::keeps_the_asset_link_intact ... ok
+test ingest_worker::document_sync_tests::replaces_the_upload_placeholder_with_extracted_text ... ok
+test ingest_worker::document_sync_tests::skips_documents_without_metadata ... ok
+test ingest_worker::document_sync_tests::stamps_the_modality_the_worker_produced ... ok
+test ingest_worker::document_sync_tests::touches_nothing_when_no_document_owns_the_asset ... ok
+test ingest_worker::tests::test_chunk_text_chunks_have_overlap ... ok
+test ingest_worker::tests::test_chunk_text_empty_returns_empty ... ok
+test ingest_worker::tests::test_chunk_text_icelandic_survives_every_reachable_path ... ok
+test ingest_worker::tests::test_chunk_text_long_text_splits_into_multiple_chunks ... ok
+test ingest_worker::tests::test_chunk_text_no_trivial_chunks ... ok
+test ingest_worker::tests::test_chunk_text_short_text_is_single_chunk ... ok
+test ingest_worker::tests::test_chunk_text_single_giant_paragraph ... ok
+test ingest_worker::tests::test_chunk_text_whitespace_only_returns_empty ... ok
+test ingest_worker::vision_attribution_tests::a_legacy_row_has_no_marker_because_it_cannot_have_one ... ok
+test ingest_worker::vision_attribution_tests::the_actual_model_that_ran_is_stored_and_marked ... ok
+test ingest_worker::vision_attribution_tests::the_local_path_stores_the_local_model_and_marks_it_too ... ok
+test ingest_worker::vision_revision_tests::a_single_analysis_is_revision_one_and_current ... ok
+test ingest_worker::vision_revision_tests::reanalysis_appends_and_preserves_the_previous_analysis ... ok
+test llama_server_manager::tests::free_port_starts_normally ... ok
+test llama_server_manager::tests::normal_startup_never_issues_a_global_image_name_kill ... ok
+test llama_server_manager::tests::owned_child_shutdown_targets_only_the_recorded_pid ... ok
+test llama_server_manager::tests::stale_state_fails_safe_without_broad_termination ... ok
+test llama_server_manager::tests::termination_requires_a_recorded_owned_child ... ok
+test llama_server_manager::tests::unowned_port_listener_is_not_terminated_and_startup_is_skipped ... ok
+test openrouter_client::attribution_tests::attribution_headers_are_the_documented_pair ... ok
+test paths::tests::acceptance_active_without_a_root_fails_closed - should panic ... ok
+test paths::tests::acceptance_root_ignores_a_malicious_environment_override ... ok
+test paths::tests::acceptance_root_is_preferred_over_the_ordinary_isolated_root ... ok
+test paths::tests::blank_values_are_ignored ... ok
+test paths::tests::data_dir_overrides_everything ... ok
+test paths::tests::db_path_parent_is_the_root_when_data_dir_is_absent ... ok
+test paths::tests::ordinary_path_is_unchanged_when_no_acceptance_root_exists ... ok
+test paths::tests::production_default_is_the_tauri_dir ... ok
+test paths::tests::resolver_consults_the_authoritative_decision_without_a_cycle ... ok
+test renderer_bridge::tests::a_claim_verify_reply_resolves_the_waiting_call ... ok
+test renderer_bridge::tests::a_claim_verify_request_serializes_the_caller_claim_scope_verbatim ... ok
+test renderer_bridge::tests::a_missing_or_unrecognised_verdict_fails_closed ... ok
+test renderer_bridge::tests::a_refused_action_keeps_its_target_scope ... ok
+test renderer_bridge::tests::a_reply_resolves_the_waiting_call ... ok
+test renderer_bridge::tests::a_reply_with_no_waiter_is_not_an_error ... ok
+test renderer_bridge::tests::a_transport_error_is_unavailable ... ok
+test renderer_bridge::tests::a_transport_failure_keeps_the_tool_name_and_no_outcome ... ok
+test renderer_bridge::tests::an_absent_claim_scope_serializes_as_null_not_omitted ... ok
+test renderer_bridge::tests::an_unknown_claim_verdict_is_unavailable_not_verified ... ok
+test renderer_bridge::tests::claim_evidence_preserves_refs_applied_effects_and_outcome ... ok
+test renderer_bridge::tests::every_completed_verdict_is_verified_and_carries_its_correction ... ok
+test renderer_bridge::tests::evidence_falls_back_to_the_outcome_when_no_claim_evidence_travels ... ok
+test renderer_bridge::tests::the_catalog_round_trips ... ok
+test scheduled_backup::tests::an_unknown_frequency_still_backs_up ... ok
+test scheduled_backup::tests::frequency_maps_to_a_real_interval ... ok
+test scheduled_backup::tests::gunnars_db_path_isolates_the_backup_directory_too ... ok
+test scheduled_backup::tests::pruning_keeps_the_newest_and_never_touches_a_manual_backup ... ok
+test scheduled_backup::tests::the_default_destination_is_not_somewhere_the_user_looks ... ok
+test telegram_bot::catchup_outcome_tests::a_multi_create_reports_the_exact_count ... ok
+test telegram_bot::catchup_outcome_tests::a_non_success_outcome_is_never_presented_with_a_success_symbol ... ok
+test telegram_bot::catchup_outcome_tests::classification_uses_success_and_count_together ... ok
+test telegram_bot::catchup_outcome_tests::genuine_no_action_keeps_the_truthful_summary ... ok
+test telegram_bot::catchup_outcome_tests::image_and_text_handlers_share_one_formatter ... ok
+test telegram_bot::catchup_outcome_tests::malformed_success_with_a_reported_count_is_not_full_success ... ok
+test telegram_bot::catchup_outcome_tests::missing_success_fails_conservatively_and_fabricates_nothing ... ok
+test telegram_bot::catchup_outcome_tests::mixed_read_and_refused_write_is_not_presented_as_success ... ok
+test telegram_bot::catchup_outcome_tests::partial_create_is_a_warning_with_the_exact_created_count ... ok
+test telegram_bot::catchup_outcome_tests::refused_create_is_a_warning_that_never_claims_nothing_was_actionable ... ok
+test telegram_bot::catchup_outcome_tests::refused_update_is_a_warning_and_keeps_the_refusal_visible ... ok
+test telegram_bot::catchup_outcome_tests::successful_create_reports_the_exact_created_count ... ok
+test telegram_bot::catchup_outcome_tests::successful_read_claims_no_creation_and_no_false_no_action ... ok
+test telegram_bot::catchup_outcome_tests::successful_update_preserves_the_update_summary ... ok
+test telegram_bot::catchup_outcome_tests::the_formatter_is_presentation_only ... ok
+test telegram_bot::catchup_outcome_tests::the_telegram_catchup_path_gains_no_write_authority ... ok
+test test_provider::tests::a_missing_key_leaves_the_override_inactive ... ok
+test test_provider::tests::active_on_an_isolated_root_and_suppresses_side_effects ... ok
+test test_provider::tests::inactive_without_env ... ok
+test test_provider::tests::refuses_on_the_production_root ... ok
+test test_provider::tests::unknown_provider_is_ignored_even_when_isolated ... ok
+test text::tests::capitalizes_a_multibyte_first_letter ... ok
+test text::tests::cuts_exactly_at_the_character_budget ... ok
+test text::tests::ellipsis_only_when_something_was_cut ... ok
+test text::tests::returns_whole_string_when_short_enough ... ok
+test text::tests::the_offsets_that_were_panicking ... ok
+test text::tests::the_old_byte_slice_really_did_panic ... ok
+test text::tests::truncates_without_splitting_a_character ... ok
+test vision_pipeline::tests::a_boundary_annotation_is_fully_contained_by_a_tile ... ok
+test vision_pipeline::tests::a_photograph_is_not_tiled_and_is_not_upscaled ... ok
+test vision_pipeline::tests::classification_distinguishes_processing_needs ... ok
+test vision_pipeline::tests::overview_blurs_the_detail_that_a_tile_retains ... ok
+test vision_pipeline::tests::tile_plan_is_bounded_overlapping_and_covers_the_source ... ok
+
+test result: ok. 581 passed; 0 failed; 10 ignored; 0 measured; 59 filtered out; finished in 208.67s
+
+

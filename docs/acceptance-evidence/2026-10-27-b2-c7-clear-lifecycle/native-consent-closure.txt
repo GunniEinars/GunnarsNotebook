@@ -1,0 +1,46 @@
+﻿[b2-consent] localhost provider on 127.0.0.1:51019
+  PASS  isolated projects created - 1dc26a75-acc3-4121-81c6-2ab92f132023 / bd760f59-3ab6-402e-88e9-4ed8c2638c12
+  PASS  A: the prompt appears and names the project before any provider request - project=1dc26a75-acc3-4121-81c6-2ab92f132023 provider=openai-compatible probeCalls=0
+  PASS  A: the prompt states the ACTUAL authorized scope (project + name) - scope=project name=B2 Consent Project A text=Use the cloud model for this request?
+Atlas has prepared this request locally. Nothing has been sent to the cloud yet.
+Cloud provider: Custom endpoint · Model: mock-atlas · Endpoint: http://127.0.0.1:
+  PASS  A: the prompt explains that nothing has been sent and offers both scopes - Use the cloud model for this request?
+Atlas has prepared this request locally. Nothing has been sent to the cloud yet.
+Cloud provider: Custom endpoint · Model: mock-atlas · Endpoint: http://127.0.0.1:51019/v1 · Project: B2 Consent Project A
+Keep local
+Allow fo
+  PASS  A: "Use cloud for this request" dispatches exactly one request and answers - probeCalls=1 answer=CONSENT-ANSWER: the cloud path ran only after authorization.
+  PASS  B: Clear withdraws the previous grant, so the next content asks again
+  PASS  B: the conversation scope dispatches the authorized content - probeCalls=1
+  PASS  C: an active conversation grant needs no second prompt
+  PASS  C: the next turn is dispatched under the conversation grant - probeCalls=1
+  PASS  D: the grant does not cross a project boundary - project=bd760f59-3ab6-402e-88e9-4ed8c2638c12
+  PASS  D: Keep local sends nothing and says so - probeCalls=0 answer=You chose to keep this request local. Nothing was sent to the cloud model and nothing was changed.
+  PASS  E: Stop while the prompt is open dispatches nothing and clears it - probeCalls=0 bar=false
+  PASS  G: global Atlas states the ACTUAL portfolio scope, not "no scope" - scope=portfolio project= text=Use the cloud model for this request?
+Atlas has prepared this request locally. Nothing has been sent to the cloud yet.
+Cloud provider: Custom endpoint · Model: mock-atlas · Endpoint: http://127.0.0.1:
+  PASS  G: global Keep local sends nothing and says so - probeCalls=0 answer=You chose to keep this request local. Nothing was sent to the cloud model and nothing was changed.
+  PASS  F: provider settings disclose permissioned cloud egress - ISOLATED INSTANCE — TEST DATA
+ISOLATED — GUNNARS_DATA_DIR
+Nearby
+Actions
+Close Atlas
+GUNNAR
+Settings
+
+Configure your application and AI preferences
+
+Save Changes
+AI & Models
+Infrastructure
+Display
+Integrations
+Data
+Performance
+Connection Status
+Refresh
+
+Local 
+  PASS  production data root untouched - {"dataChanged":false,"localChanged":false,"before":{"roots":{"data":"C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook","local":"C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"},"data":{"exists":true,"files":1460,"bytes":800029989,"digest":"d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"},"local":{"exists":true,"files":5508,"bytes":264027823,"digest":"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"}},"after":{"roots":{"data":"C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook","local":"C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"},"data":{"exists":true,"files":1460,"bytes":800029989,"digest":"d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"},"local":{"exists":true,"files":5508,"bytes":264027823,"digest":"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"}}}
+

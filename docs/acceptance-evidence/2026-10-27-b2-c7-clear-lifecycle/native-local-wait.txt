@@ -1,0 +1,17 @@
+﻿  PASS  project created — c82ab39d-863a-4010-8879-c9d68cf7673f
+  PASS  a truthful local wait state was shown (loading / processing / consent / cancelling) — Local model is processing this message — waiting for its first token. On CPU this can take several minutes.
+  PASS  the local wait reports no invented percentage — Local model is processing this message — waiting for its first token. On CPU this can take several minutes.
+  PASS  the local wait is not a rotating invented activity — Local model is processing this message — waiting for its first token. On CPU this can take several minutes.
+  PASS  Stop remains available while waiting — Stop generation · enabled=true
+  PASS  Stop still works from the local wait state — composer re-enabled
+  PASS  notebook KB created — dfb68b55-a921-4aac-9cf6-b6947ad56c27
+  PASS  Notebook Atlas shows a truthful local wait state (loading / processing / consent / cancelling) — Local model is processing this message — waiting for its first token. On CPU this can take several minutes.
+  PASS  Notebook Atlas reports no invented percentage — Local model is processing this message — waiting for its first token. On CPU this can take several minutes.
+  PASS  Notebook Atlas does not rotate invented activity — Local model is processing this message — waiting for its first token. On CPU this can take several minutes.
+  PASS  Notebook Atlas keeps Stop available while waiting — Stop generation · enabled=true
+  PASS  Notebook Stop still works from the local wait state — composer re-enabled
+  PASS  production data root untouched — {"dataChanged":false,"localChanged":false,"before":{"roots":{"data":"C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook","local":"C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"},"data":{"exists":true,"files":1460,"bytes":800029989,"digest":"d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"},"local":{"exists":true,"files":5508,"bytes":264027823,"digest":"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"}},"after":{"roots":{"data":"C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook","local":"C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"},"data":{"exists":true,"files":1460,"bytes":800029989,"digest":"d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"},"local":{"exists":true,"files":5508,"bytes":264027823,"digest":"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"}}}
+
+[b2-wait] PASS — 13/13 checks
+[b2-wait] evidence: C:\Users\goe\Build\GunnarsNotebook\docs\acceptance-evidence\2026-10-26-b2-final-remediation\report-local-wait-native.json
+

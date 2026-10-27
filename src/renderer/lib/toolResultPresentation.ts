@@ -83,3 +83,26 @@ export function splitToolResults(content: string, calls?: ToolCall[]): Presented
   if (!body && results.length > 0) body = firstLine(results[0].result);
   return { body, results };
 }
+
+/**
+ * The ONE presentation decision for an assistant message.
+ *
+ * A read-only tool result is normally collapsed behind the expandable summary —
+ * the model's synthesis is the answer. That rule is wrong for an APP-OWNED
+ * deterministic answer (the B2 project overview): there the tool result IS the
+ * answer, and collapsing it would leave the user with only a header while the
+ * exact counts, priorities and UNKNOWN disclosures sat behind a disclosure.
+ *
+ * The app marks that answer on the metadata channel a model cannot write to
+ * (`deterministic` / `deterministicOverviewAnswer`), so this decision cannot be
+ * forged by prose. Pure and unit-testable.
+ */
+export function presentAssistantContent(
+  content: string,
+  calls?: ToolCall[],
+  metadata?: Record<string, unknown> | null
+): PresentedTurn {
+  const appOwned =
+    metadata?.deterministic === true || metadata?.deterministicOverviewAnswer === true;
+  return appOwned ? { body: content ?? '', results: [] } : splitToolResults(content, calls);
+}

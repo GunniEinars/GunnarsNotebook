@@ -312,10 +312,13 @@ describe('active-project grounding in the assembled live context', () => {
       'utf8'
     );
     // The cloud path used to call getContextSnapshot() with no argument.
-    expect(src).toMatch(/this\.getContextSnapshot\(activeProjectId\)/);
+    expect(src).toMatch(/this\.getContextSnapshot\(activeProjectId(?:, [^)]*)?\)/);
     expect(src).not.toMatch(/:\s*await this\.getContextSnapshot\(\);/);
-    // Both builders must emit the line and tag the row.
-    const calls = src.match(/activeProjectLine\(projectList, (?:projectId|activeProjectId)\)/g) ?? [];
+    // Both builders must emit the line and tag the row. A project-scoped cloud
+    // snapshot renders the SCOPED list (`renderProjectList`) so another
+    // project's records cannot enter a Project-A authorization.
+    const calls =
+      src.match(/activeProjectLine\((?:projectList|renderProjectList), (?:projectId|activeProjectId)\)/g) ?? [];
     expect(calls.length).toBe(2);
     const tags = src.match(/\[ACTIVE\]/g) ?? [];
     expect(tags.length).toBe(2);

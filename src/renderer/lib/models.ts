@@ -618,6 +618,19 @@ export interface RequestMetrics {
   tokensPerSecond?: number;
   isJob: boolean;
   timestamp: string;
+  /**
+   * The request's real outcome. Omitted means SUCCESS — every caller that
+   * predates the field reported only completed requests, and keeping that
+   * default preserves their meaning.
+   *
+   * B2 reliability remediation: a timed-out, cancelled or empty stream used to
+   * be written to `ai_model_performance` as `success: true` because this
+   * function hardcoded it. The AI requests panel then reported exactly the
+   * failures it exists to diagnose as successful completions.
+   */
+  success?: boolean;
+  /** Why the request failed. Empty/omitted for a successful request. */
+  errorMessage?: string;
 }
 
 /**
@@ -682,7 +695,10 @@ export function logRequestMetrics(metrics: RequestMetrics): void {
         // it keeps the panel's cost column honest: local really is free, and a
         // blank would read as "unknown".
         cost_usd: 0,
-        success: true,
+        // B2 reliability remediation: the caller states the outcome. A timeout,
+        // cancellation or empty response must never be a successful completion.
+        success: metrics.success ?? true,
+        ...(metrics.errorMessage ? { error_message: metrics.errorMessage } : {}),
         request_type: metrics.isJob ? 'background' : 'chat',
       });
     } catch {

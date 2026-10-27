@@ -1,0 +1,42 @@
+﻿node : (node:1816) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+At line:4 char:8
++ $raw = node .e2e-tauri/atlas-b2-standalone-history.mjs 2>&1 | Out-Str ...
++        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ((node:1816) Exp...nge at any time:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+(Use `node --trace-warnings ...` to show where the warning was created)
+[b2-standalone] localhost provider on 127.0.0.1:53663
+  PASS  Project A and Project B created - 284777e7-bca6-4463-be4e-3c3f9c9df4bb / 395496e8-4313-4830-988b-d68e2fa30f61
+  PASS  synthetic task/RFI/risk rows created
+  PASS  per-project and portfolio conversations seeded
+  PASS  /tasks A row loads Project A history
+  PASS  /tasks A view excludes B history
+  PASS  /tasks A view excludes portfolio history
+  PASS  consent is project-scoped and names Project A - {"project":"284777e7-bca6-4463-be4e-3c3f9c9df4bb","projectName":"B2 Standalone Alpha","scope":"project","trigger":"cloud_route"}
+  PASS  the turn renders after authorization
+  PASS  provider request is the localhost mock - 127.0.0.1:53663
+  PASS  outgoing payload carries Project A history
+  PASS  outgoing payload carries no Project B history
+  PASS  outgoing payload carries no portfolio history
+  PASS  the turn is persisted under Project A with the answer - 4 messages
+  PASS  Project B transcript was not written by the A turn
+  PASS  portfolio transcript was not written by the A turn
+  PASS  reload + restored A selection restores the A turn
+  PASS  switching to Project B shows only B
+  PASS  returning to A restores A and its turn
+  PASS  /rfis A row loads Project A history
+  PASS  /risks A row loads Project A history
+  PASS  clear removes A from the UI
+  PASS  clear does not reveal B or portfolio in the UI
+  PASS  Project A transcript is durably EMPTY after clear - 0 messages
+  PASS  Project B transcript survives the A clear
+  PASS  portfolio transcript survives the A clear
+  PASS  Project B is still visible after clearing A
+  PASS  portfolio conversation is intact after clearing A
+  PASS  production data root unchanged
+  PASS  production profile root unchanged
+
+[b2-standalone] 29/29 passed
+[b2-standalone] report: C:\Users\goe\Build\GunnarsNotebook\docs\acceptance-evidence\2026-10-26-b2-standalone-history\report.json
+

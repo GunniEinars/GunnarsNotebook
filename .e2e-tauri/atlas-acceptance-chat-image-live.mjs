@@ -40,8 +40,9 @@
  *   9. the image pre-pass AND the final answer are both Gemini cloud operations,
  *      correlated to the submit window by request_type (`chat` = the vision
  *      pre-pass, `stream_chat` = the final streamed answer);
- *  10. no local-timeout recovery/consent dialog appeared (its presence is a
- *      routing/product failure, never a dialog to click);
+ *  10. the cloud-content authorization bar was resolved once through the REAL
+ *      control (an expected step, not a failure); a remaining local-timeout
+ *      recovery dialog is still a routing/product failure;
  *  11. a real, non-empty visual response was returned;
  *  12. no raw image bytes or key material appear in the captured logs.
  *
@@ -80,8 +81,10 @@ const CLOUD_TURN_TIMEOUT_MS = 120_000;
 
 // The product's local-timeout recovery bar (ChatInterface) and the sentinel the
 // controller yields on a strictly-local stall. Their presence means the turn did
-// NOT run cloud, so it is a FAILURE to report — never a dialog to click.
-const CONSENT_RE = /Local model timed out|Staðbundið líkan svaraði ekki í tæka tíð|__CLOUD_CONSENT_REQUIRED__/i;
+// NOT run cloud, so it is a FAILURE to report. The cloud-content authorization
+// bar is different: it must appear and be resolved through the real control
+// before any bytes leave, and it must be gone once the grant is active.
+const CONSENT_RE = /Local model timed out|Staðbundið líkan svaraði ekki í tæka tíð/i;
 
 const report = { startedAt: new Date().toISOString(), checks: [], logs: [], calls: [], answer: '' };
 const failures = [];
@@ -225,6 +228,23 @@ async function main() {
     await ta.sendKeys(Key.ENTER);
     await waitForChatStart(driver, ta, { timeoutMs: 15000, message: 'the turn did not start' });
 
+    // B2 final closure — cloud content is permissioned. The image pre-pass is
+    // the first cloud dispatch, so the ONE shared bar opens before any bytes
+    // leave. Click "Allow for this conversation" through the REAL control; the
+    // same grant then covers the text turn.
+    const consentBar = await driver.wait(
+      until.elementLocated(By.css('[data-testid="cloud-consent-bar"]')),
+      20000,
+      'the cloud-content authorization bar did not appear for the image turn'
+    );
+    const allowConversation = await consentBar.findElement(
+      By.css('[data-testid="cloud-consent-allow-conversation"]')
+    );
+    await driver.executeScript('arguments[0].scrollIntoView({block:"center"});', allowConversation);
+    await driver.executeScript('arguments[0].click()', allowConversation);
+    await sleep(400);
+    check('0-consent', true, 'the operator authorized cloud for this conversation through the real bar');
+
     // Read the VISIBLE answer only once the turn is terminal AND the assistant
     // body carries text — bounded, DOM re-queried every poll (the vision pre-pass
     // appends the answer placeholder). The whole turn is cloud now, so the bound
@@ -282,15 +302,16 @@ async function main() {
     check('9-cloud-answer-telemetry', answerCalls.length >= 1,
       `the Gemini final answer is present in telemetry (request_type=stream_chat rows: ${answerCalls.length})`);
 
-    // ── The local-timeout recovery bar must NOT appear. Its presence is evidence
-    // the turn did not stay cloud; the harness reports it and FAILS — it never
-    // waits for it, dismisses it, or selects "Use Cloud" by hand.
+    // ── The cloud-content authorization bar must be GONE after the click; a
+    // remaining bar means the grant did not resolve. A local-timeout recovery
+    // message is still evidence the turn did not stay cloud.
     const consentVisible = await driver.executeScript(`
       const body = document.body ? document.body.innerText : '';
-      return /Local model timed out|Staðbundið líkan svaraði ekki í tæka tíð/i.test(body);`);
+      return !!document.querySelector('[data-testid="cloud-consent-bar"]') ||
+        /Local model timed out|Staðbundið líkan svaraði ekki í tæka tíð/i.test(body);`);
     report.consentVisible = !!consentVisible;
-    check('10-no-consent', !consentVisible && !CONSENT_RE.test(all),
-      'no local-timeout recovery/consent dialog appeared (cloud routing held; no manual recovery needed)');
+    check('10-consent-resolved', !consentVisible && !CONSENT_RE.test(all),
+      'the authorization bar was resolved through the real control and the cloud turn proceeded');
 
     // `report.answer` was read by `waitForAssistantAnswer`, which returns only
     // once the assistant body is non-empty AND the turn is terminal — a REAL

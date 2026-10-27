@@ -127,6 +127,11 @@ import { useAiSettingsStore } from '../store/useAiSettingsStore';
 import { toolExecutor } from '../lib/toolExecutor';
 import { splitInstructionAndContent } from '../lib/jarvis/instructionBoundary';
 import { isJarvisWorkflowRequest } from '../lib/jarvis/plan';
+import {
+  buildCloudDispatchRequest,
+  openCloudConsent,
+  resolvePendingCloudConsent,
+} from '../lib/cloudConsent';
 
 interface Executed {
   name: string;
@@ -142,9 +147,26 @@ async function run(message: string): Promise<{ chunks: any[]; executed: Executed
     return realExecute(call, context);
   });
   try {
+    const cid = `shared-boundary-${Math.random()}`;
+    // This suite proves WRITE authority, not cloud consent. Give it the same
+    // explicit conversation grant the UI would produce, so the cloud reply can
+    // be reached and the write gate is what the assertions observe.
+    const seed = buildCloudDispatchRequest({
+      provider: 'openrouter',
+      cloudProvider: 'openrouter',
+      cloudModel: 'synthetic-cloud-model',
+      conversationId: cid,
+      projectId: PROJECT.id,
+      trigger: 'cloud_route',
+      surface: 'interactive',
+      content: message,
+      payload: [{ role: 'user', content: message }],
+    });
+    const { pending } = openCloudConsent(seed);
+    if (pending) resolvePendingCloudConsent(cid, 'conversation');
     const stream = agentController.processMessageStream(message, {
       userMessage: message,
-      conversationId: `shared-boundary-${Math.random()}`,
+      conversationId: cid,
       projectId: PROJECT.id,
     });
     const chunks: any[] = [];

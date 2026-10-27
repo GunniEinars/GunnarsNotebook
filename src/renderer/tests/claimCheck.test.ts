@@ -288,9 +288,10 @@ describe('the follow-up loop can actually act', () => {
   // 3.67.0 added the insufficiency branch and the time budget ahead of the
   // call, so the window grew with the code. 3.79.27 added the two typed read
   // triggers (`read_communication`, `read_meeting_minutes`) to the same set,
-  // and 3.79.32 adds the outstanding-document obligation beside them. It is a
+  // and 3.79.32 adds the outstanding-document obligation beside them. B2 final
+  // closure adds the follow-up authorization check and its explanation. It is a
   // window, not a position.
-  const LOOP_WINDOW = 10000;
+  const LOOP_WINDOW = 12000;
 
   it('gives the follow-up the turn\'s real tool catalogue', () => {
     // buildAtlasAgentPrompt is identity + a role string and carries no tools at
@@ -300,10 +301,15 @@ describe('the follow-up loop can actually act', () => {
     expect(loop.slice(0, LOOP_WINDOW)).not.toContain("buildAtlasAgentPrompt(");
   });
 
-  it('runs the follow-up on the model the turn was routed to', () => {
+  it('runs the follow-up on the model the turn was routed to, only while its authorization is live', () => {
     // Hardcoding ollamaService handed a cloud turn's write step to the 4B — the
     // slowest, weakest model in the system, for the part that performs the write.
-    expect(loop.slice(0, LOOP_WINDOW)).toContain("if (useCloud)");
+    // B2 final closure: the follow-up is a NEW provider request carrying NEW
+    // tool results. It runs the SAME gate against its exact payload; a
+    // one-request grant does not silently expand to it.
+    expect(loop.slice(0, LOOP_WINDOW)).toContain("authorizeTurnCloudDispatch('follow_up'");
+    expect(loop).toContain('followUpAuthorization');
+    expect(loop).toContain('allowedRecipients: followUpAuthorization.recipients');
   });
 
   it('continues when a retrieval tool reports INSUFFICIENT evidence (3.67.0)', () => {

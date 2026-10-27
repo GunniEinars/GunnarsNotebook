@@ -252,6 +252,13 @@ export interface PhaseRollup {
   missingTaskDueCount: number;
   deliverableCount: number;
   deliveredCount: number;
+  /**
+   * Of `deliveredCount`, how many are `approved` rather than only `delivered`.
+   * The two are separate product states; the phase roll-up reports both so it
+   * cannot describe an approved deliverable as merely delivered (or the other
+   * way round).
+   */
+  approvedDeliverableCount: number;
   openDeliverableCount: number;
   overdueDeliverableCount: number;
   missingDeliverableDueCount: number;
@@ -270,6 +277,15 @@ export interface OverviewItem {
   dueAt: number | null;
   overdue: boolean;
   evidence: EvidenceRef;
+  /**
+   * The source register's own owner field, when it HAS one. This is a label for
+   * presentation only ('assignee', 'owner', 'assigned to', 'action owner'); it
+   * is never inferred and never populated for a register that does not carry the
+   * field (deliverables, change orders, milestones).
+   */
+  ownerField?: 'assignee' | 'owner' | 'assigned to' | 'action owner';
+  /** The verbatim owner value from the row, or null when the field is empty. */
+  owner?: string | null;
 }
 
 export interface MilestoneItem extends OverviewItem {

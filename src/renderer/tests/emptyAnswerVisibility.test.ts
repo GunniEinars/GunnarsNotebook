@@ -244,6 +244,15 @@ describe('cloudProviderFactory — a streamed request reports its real duration'
     const errorField = src.match(/error: failure,/g) ?? [];
     expect(errorField.length).toBe(recordCalls.length);
   });
+
+  it('a consumer-cancelled stream is not recorded as a success', () => {
+    // A Stop (or a timeout that cancels) leaves the adapter's `finally`
+    // running with no error. Without this fact every abandoned stream was a
+    // successful completion in the AI requests panel.
+    const recordCalls = src.match(/recordStreamPerformance\(\{/g) ?? [];
+    const cancelledField = src.match(/cancelled: options\?\.signal\?\.aborted === true,/g) ?? [];
+    expect(cancelledField.length).toBe(recordCalls.length);
+  });
 });
 
 describe('aiPerformanceTracker — the stream entry point is honest about failure', () => {
@@ -261,5 +270,16 @@ describe('aiPerformanceTracker — the stream entry point is honest about failur
     const errorBranch = src.slice(src.indexOf('if (input.error) {'), src.indexOf('const usage ='));
     expect(errorBranch).not.toContain('tokens_used');
     expect(errorBranch).not.toContain('cost_usd');
+  });
+
+  it('cancellation is its own failure outcome and never a provider-health failure', () => {
+    const cancelBranch = src.slice(
+      src.indexOf('if (cancelled) {'),
+      src.indexOf('if (input.error) {')
+    );
+    expect(cancelBranch).toContain('success: false');
+    expect(cancelBranch).toContain('cancelled by the user');
+    // A Stop is not a credential/provider fault; the health chip must not go red.
+    expect(cancelBranch).not.toContain('recordProviderFailure');
   });
 });

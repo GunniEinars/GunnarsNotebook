@@ -58,7 +58,32 @@ export type MessageKind =
 
 export interface AgentContext {
   conversationId: string;
+  /**
+   * The EFFECTIVE project of the turn: what its tools, consent request and
+   * message tags use. This is not necessarily the conversation's own project.
+   */
   projectId?: string;
+  /**
+   * M2 (B2 closeout) - the conversation identity whose durable row this context
+   * reads and writes. `undefined` means "same as `projectId`" (every existing
+   * caller); `null` is an EXPLICIT portfolio conversation that may carry
+   * project-tagged turns. A portfolio conversation must never be used as an
+   * alias for a project conversation, and vice versa.
+   */
+  conversationProjectId?: string | null;
+  /**
+   * M1 (B2 closeout) - the clear generation this context was loaded under.
+   * `saveContext` refuses to write when a clear has advanced the generation
+   * since load, so a stopped in-flight turn cannot resurrect a cleared
+   * transcript.
+   */
+  clearEpoch?: number;
+  /**
+   * B2 project identity â€” the project the LOADED history/summary belonged to
+   * when it was read. Used to withhold a rolling summary written under another
+   * project; the entries themselves carry their own `projectId`.
+   */
+  historyProjectId?: string;
   documentIds?: string[];
   history: Array<{
     role: 'user' | 'assistant' | 'system';
@@ -68,6 +93,13 @@ export interface AgentContext {
      * and reload, and is what a durable promotion names — never an array index.
      */
     messageId?: string;
+    /**
+     * B2 project identity — the project this message was produced under.
+     * Absent on pre-B2 history. A project-scoped cloud payload replays only
+     * entries tagged with the SAME project; an untagged legacy entry is not
+     * assumed to belong to the project currently on screen.
+     */
+    projectId?: string;
     content: string;
     /**
      * What this entry IS. Absent on pre-3.69 history, where the role decides.

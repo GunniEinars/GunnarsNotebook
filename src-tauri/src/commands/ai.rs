@@ -6,6 +6,11 @@ use rusqlite::types::Null;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+use tokio::sync::watch;
 use tauri::{command, Manager};
 use uuid::Uuid;
 use std::collections::VecDeque;
@@ -630,6 +635,194 @@ pub fn ai_get_project_context(id: String) -> Result<serde_json::Value, String> {
 // AI STREAMING COMMAND (HP-2)
 // ============================================================================
 
+/// Per-stream cancellation state and dispatch facts.
+///
+/// The frontend's `AbortController` only stops READING tokens. It cannot stop
+/// the llama-server generation by itself, so a stopped turn kept the single
+/// server slot busy while the next turn waited — the independent B2 verification
+/// measured an empty next answer after 156 s with no chat request reaching
+/// llama.cpp. This registry lets `ai_stream_cancel` terminate the HTTP stream
+/// itself.
+///
+/// `dispatched` is set immediately before the HTTP request is sent and
+/// `responded` when a response arrives, so the caller can distinguish "never
+/// sent", "in flight" and "already answered" instead of guessing from UI state.
+pub(crate) struct StreamControl {
+    cancel: watch::Sender<bool>,
+    dispatched: AtomicBool,
+    responded: AtomicBool,
+}
+
+// ── ONE STREAM REGISTRY ──────────────────────────────────────────────────────
+//
+// The renderer registers four Tauri event listeners before it invokes
+// `ai_stream_chat`. A Stop that lands during that window may send
+// `ai_stream_cancel` BEFORE the command has inserted its `StreamControl`, in
+// which case the old command could only answer `cancelled:false` — and the
+// request then started after the UI had reported cancellation.
+//
+// A stream id is unique per request, so a cancel for an absent id is not
+// ambiguous: it belongs to a request that has not registered yet (or one that
+// will never). The cancel arms a short-lived pre-cancel; registration consumes
+// it BEFORE building the request and returns a cancelled done event with zero
+// provider dispatch. The pre-cancel expires, and is bounded, so a cancel for a
+// request that never starts cannot accumulate state.
+//
+// The two maps live under ONE mutex and BOTH the cancel lookup/arm and the
+// registration check/insert happen while it is held. With separate locks there
+// was a narrow window: cancel read `active` (absent), registration then inserted
+// and consumed nothing, and only after that did cancel arm the pre-cancel — so
+// the request dispatched despite the Stop. One lock makes "cancelled" and
+// "registered" mutually exclusive for a given id.
+const PRE_CANCEL_TTL: Duration = Duration::from_secs(120);
+const PRE_CANCEL_MAX: usize = 64;
+
+/// Transport ceiling for ONE streaming generation.
+///
+/// This is deliberately LATER than the renderer's `STREAM_TIMEOUT`
+/// (`textAiService.ts`, 600_000 ms), not equal to it. The renderer owns the
+/// user-visible total-stream deadline: when it expires it cancels the request
+/// and yields a truthful "response was cut short" notice. If the transport
+/// cap fires at the same instant (or earlier), reqwest closes the body first
+/// and the renderer sees `Stream read error: error decoding response body`
+/// instead — a partial answer with a transport failure and no timeout notice.
+/// That was observed live at 600,759 ms. The old 300 s cap preempted the
+/// renderer even more often. This 60 s margin makes the transport a BACKSTOP
+/// for a wedged socket, never the first of the two limits to fire.
+///
+/// This is a correctness alignment, not a silent increase: the user-visible
+/// limit remains the renderer's 600 s budget.
+pub(crate) const STREAM_TRANSPORT_TIMEOUT_SECS: u64 = 660;
+
+#[derive(Default)]
+struct StreamRegistry {
+    active: HashMap<String, Arc<StreamControl>>,
+    pre_cancelled: HashMap<String, Instant>,
+}
+
+static STREAM_REGISTRY: OnceLock<Mutex<StreamRegistry>> = OnceLock::new();
+
+fn stream_registry() -> &'static Mutex<StreamRegistry> {
+    STREAM_REGISTRY.get_or_init(|| Mutex::new(StreamRegistry::default()))
+}
+
+fn prune_pre_cancelled(map: &mut HashMap<String, Instant>, now: Instant) {
+    map.retain(|_, at| now.saturating_duration_since(*at) < PRE_CANCEL_TTL);
+}
+
+/// Look up an active stream, or arm a bounded pre-cancel for an id that has not
+/// registered. Both decisions are made under the SAME lock registration uses.
+enum CancelLookup {
+    Active(Arc<StreamControl>),
+    PreCancelled,
+    Absent,
+}
+
+fn lookup_or_arm_cancel(stream_id: &str, arm_if_absent: bool) -> CancelLookup {
+    let now = Instant::now();
+    let mut registry = match stream_registry().lock() {
+        Ok(guard) => guard,
+        Err(_) => return CancelLookup::Absent,
+    };
+    prune_pre_cancelled(&mut registry.pre_cancelled, now);
+    if let Some(control) = registry.active.get(stream_id).cloned() {
+        return CancelLookup::Active(control);
+    }
+    if !arm_if_absent {
+        return CancelLookup::Absent;
+    }
+    if registry.pre_cancelled.len() >= PRE_CANCEL_MAX {
+        if let Some(oldest) = registry
+            .pre_cancelled
+            .iter()
+            .min_by_key(|(_, at)| **at)
+            .map(|(id, _)| id.clone())
+        {
+            registry.pre_cancelled.remove(&oldest);
+        }
+    }
+    registry.pre_cancelled.insert(stream_id.to_string(), now);
+    CancelLookup::PreCancelled
+}
+
+/// Register a stream, consuming a pre-cancel in the same critical section.
+/// `None` means a Stop won the race: the caller must emit the cancelled terminal
+/// event and return WITHOUT building or sending a provider request.
+fn register_stream(
+    stream_id: &str,
+    control: Arc<StreamControl>,
+) -> Option<Arc<StreamControl>> {
+    let now = Instant::now();
+    let mut registry = stream_registry().lock().ok()?;
+    prune_pre_cancelled(&mut registry.pre_cancelled, now);
+    if registry.pre_cancelled.remove(stream_id).is_some() {
+        return None;
+    }
+    registry.active.insert(stream_id.to_string(), control.clone());
+    Some(control)
+}
+
+struct ActiveStreamGuard(String);
+
+impl Drop for ActiveStreamGuard {
+    fn drop(&mut self) {
+        if let Ok(mut registry) = stream_registry().lock() {
+            registry.active.remove(&self.0);
+        }
+    }
+}
+
+/// Cancel one in-flight streaming request by its stream id.
+///
+/// Read-only with respect to the database. Returns the dispatch facts so a
+/// caller can report what it actually stopped: `cancelled: false` means the
+/// stream had already finished and no cancellation was armed, never that a
+/// generation is still running.
+///
+/// `arm_if_absent` is the ordering contract for the renderer's registration
+/// window. The caller sets it when it has already dispatched `ai_stream_chat`
+/// but cannot know whether the command registered first. An armed cancel is
+/// consumed at registration (see `register_stream`) and prevents the provider
+/// request entirely; `cancelled:true, armed:true, pending:true` means exactly
+/// that. Without it, an absent id is reported as `cancelled:false` — a cancel
+/// for a stream that will never start cannot silently cancel a later one.
+#[command]
+pub async fn ai_stream_cancel(
+    stream_id: String,
+    arm_if_absent: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    match lookup_or_arm_cancel(&stream_id, arm_if_absent.unwrap_or(false)) {
+        CancelLookup::Active(control) => {
+            let dispatched = control.dispatched.load(Ordering::SeqCst);
+            let responded = control.responded.load(Ordering::SeqCst);
+            // A watch Sender keeps the value; a send failure means the receiver
+            // is already gone (the stream finished between lookup and send).
+            let _ = control.cancel.send(true);
+            Ok(serde_json::json!({
+                "cancelled": true,
+                "armed": false,
+                "pending": false,
+                "dispatched": dispatched,
+                "responded": responded,
+            }))
+        }
+        CancelLookup::PreCancelled => Ok(serde_json::json!({
+            "cancelled": true,
+            "armed": true,
+            "pending": true,
+            "dispatched": false,
+            "responded": false,
+        })),
+        CancelLookup::Absent => Ok(serde_json::json!({
+            "cancelled": false,
+            "armed": false,
+            "pending": false,
+            "dispatched": false,
+            "responded": false,
+        })),
+    }
+}
+
 /// Stream an AI chat response via Tauri events.
 /// Uses /api/chat with structured messages for proper multi-turn conversation.
 #[command]
@@ -687,6 +880,44 @@ async fn ai_stream_chat_via_backend(
         "[AI Stream] Starting stream via {} (model: {}, stream_id: {})",
         backend_name, model, stream_id
     );
+
+    // Register cancellation BEFORE the request is dispatched, so a Stop that
+    // lands during model load can still prevent a provider request.
+    let (cancel_tx, mut cancel_rx) = watch::channel(false);
+    let control = Arc::new(StreamControl {
+        cancel: cancel_tx,
+        dispatched: AtomicBool::new(false),
+        responded: AtomicBool::new(false),
+    });
+    // Registration and pre-cancel consumption are ONE critical section. A
+    // cancel either found this control (and its watch is set) or armed a
+    // pre-cancel that this call consumes — never both, and never neither.
+    let registered = register_stream(&stream_id, control.clone());
+    // A cancel that found the registered control sends on the watch. It may
+    // land before or after this check; the dispatch `select!` below covers the
+    // latter, so the provider request is still prevented.
+    let pre_cancelled = registered.is_none() || *cancel_rx.borrow_and_update();
+    if pre_cancelled {
+        let _ = app.emit(
+            "ai-stream-done",
+            serde_json::json!({
+                "streamId": stream_id,
+                "content": "",
+                "model": model,
+                "toolCalls": serde_json::Value::Null,
+                "cancelled": true,
+            }),
+        );
+        println!("[AI Stream] Pre-dispatch cancel consumed for {}", stream_id);
+        return Ok(serde_json::json!({
+            "content": "",
+            "model": model,
+            "done": true,
+            "cancelled": true,
+            "preCancelled": true,
+        }));
+    }
+    let _active_guard = ActiveStreamGuard(stream_id.clone());
 
     // Build the messages array
     let messages_arr = match messages.as_array() {
@@ -803,16 +1034,57 @@ async fn ai_stream_chat_via_backend(
 
     // Make streaming HTTP request
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(300))
+        .timeout(std::time::Duration::from_secs(STREAM_TRANSPORT_TIMEOUT_SECS))
         .build()
         .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
 
-    let response = client
-        .post(&url)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Stream request failed: {}", e))?;
+    // Dispatch and cancellation race on purpose. A Stop that lands BEFORE the
+    // request future is first polled must send nothing at all; `dispatched` is
+    // set INSIDE the future so the fact is true only when it was actually
+    // polled. A Stop while waiting for response headers drops the request.
+    let mut send_future = Box::pin(async {
+        control.dispatched.store(true, Ordering::SeqCst);
+        client.post(&url).json(&body).send().await
+    });
+    let send_result = loop {
+        tokio::select! {
+            biased;
+            changed = cancel_rx.changed() => {
+                if changed.is_ok() && *cancel_rx.borrow() {
+                    let _ = app.emit(
+                        "ai-stream-done",
+                        serde_json::json!({
+                            "streamId": stream_id,
+                            "content": "",
+                            "model": model,
+                            "toolCalls": serde_json::Value::Null,
+                            "cancelled": true,
+                        }),
+                    );
+                    return Ok(serde_json::json!({
+                        "content": "",
+                        "model": model,
+                        "done": true,
+                        "cancelled": true,
+                    }));
+                }
+                if changed.is_err() {
+                    // The sender is gone; no cancellation can arrive. Finish
+                    // the dispatch attempt normally.
+                    break send_future.await;
+                }
+            }
+            result = &mut send_future => break result,
+        }
+    };
+
+    let response = match send_result {
+        Ok(response) => {
+            control.responded.store(true, Ordering::SeqCst);
+            response
+        }
+        Err(e) => return Err(format!("Stream request failed: {}", e)),
+    };
 
     if !response.status().is_success() {
         let status = response.status();
@@ -836,8 +1108,27 @@ async fn ai_stream_chat_via_backend(
     // Accumulate tool_calls across chunks (OpenAI format sends them incrementally)
     let mut accumulated_tool_calls: Vec<serde_json::Value> = Vec::new();
 
-    while let Some(chunk_result) = stream.next().await {
-        match chunk_result {
+    let mut cancelled = false;
+    loop {
+        tokio::select! {
+            biased;
+            // A terminal Stop ends the provider request itself. Dropping the
+            // response stream closes the HTTP connection, which is what frees
+            // the single llama-server slot for the next legitimate turn.
+            changed = cancel_rx.changed() => {
+                match changed {
+                    Ok(()) if *cancel_rx.borrow() => {
+                        cancelled = true;
+                        break;
+                    }
+                    Ok(()) => {}
+                    Err(_) => {}
+                }
+            }
+            next = stream.next() => {
+                match next {
+                    Some(chunk_result) => {
+                        match chunk_result {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes);
                 for line in text.lines() {
@@ -933,7 +1224,35 @@ async fn ai_stream_chat_via_backend(
                 );
                 break;
             }
+                        }
+                    }
+                    None => break,
+                }
+            }
         }
+    }
+
+    if cancelled {
+        // The caller stopped this turn. Emit a terminal, explicitly-cancelled
+        // done event so a consumer that did not abort locally still settles;
+        // the aborting frontend has already unlistened and ignores it.
+        let _ = app.emit(
+            "ai-stream-done",
+            serde_json::json!({
+                "streamId": stream_id,
+                "content": full_response,
+                "model": model,
+                "toolCalls": serde_json::Value::Null,
+                "cancelled": true,
+            }),
+        );
+        println!("[AI Stream] Cancelled {}", stream_id);
+        return Ok(serde_json::json!({
+            "content": full_response,
+            "model": model,
+            "done": true,
+            "cancelled": true,
+        }));
     }
 
     // Emit completion event using frontend-expected contract:
@@ -1435,4 +1754,197 @@ pub fn ai_op_log_undo(operation_id: i64) -> Result<serde_json::Value, String> {
     .map_err(|e| format!("Failed to mark operation as undone: {}", e))?;
 
     Ok(op)
+}
+
+#[cfg(test)]
+mod stream_cancel_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cancel_signals_the_registered_stream_and_reports_dispatch_facts() {
+        let (tx, mut rx) = watch::channel(false);
+        let control = Arc::new(StreamControl {
+            cancel: tx,
+            dispatched: AtomicBool::new(true),
+            responded: AtomicBool::new(false),
+        });
+        assert!(register_stream("test-stream", control).is_some());
+
+        let result = ai_stream_cancel("test-stream".to_string(), None)
+            .await
+            .unwrap();
+        assert_eq!(result["cancelled"], serde_json::json!(true));
+        assert_eq!(result["dispatched"], serde_json::json!(true));
+        assert_eq!(result["responded"], serde_json::json!(false));
+        assert!(*rx.borrow_and_update(), "the stream must receive the cancel signal");
+
+        stream_registry()
+            .lock()
+            .unwrap()
+            .active
+            .remove("test-stream");
+    }
+
+    #[tokio::test]
+    async fn cancelling_an_unknown_stream_reports_that_it_was_not_dispatched() {
+        let result = ai_stream_cancel("never-registered".to_string(), None)
+            .await
+            .unwrap();
+        assert_eq!(result["cancelled"], serde_json::json!(false));
+        assert_eq!(result["armed"], serde_json::json!(false));
+        assert_eq!(result["dispatched"], serde_json::json!(false));
+        assert_eq!(result["responded"], serde_json::json!(false));
+    }
+
+    #[tokio::test]
+    async fn a_cancel_during_the_registration_window_is_armed_and_consumed_once() {
+        let id = format!("pre-cancel-{}", Uuid::new_v4());
+        let result = ai_stream_cancel(id.clone(), Some(true)).await.unwrap();
+        assert_eq!(result["cancelled"], serde_json::json!(true));
+        assert_eq!(result["armed"], serde_json::json!(true));
+        assert_eq!(result["pending"], serde_json::json!(true));
+        assert_eq!(result["dispatched"], serde_json::json!(false));
+
+        let make_control = || {
+            let (tx, _rx) = watch::channel(false);
+            Arc::new(StreamControl {
+                cancel: tx,
+                dispatched: AtomicBool::new(false),
+                responded: AtomicBool::new(false),
+            })
+        };
+
+        // Registration consumes it exactly once and refuses to dispatch.
+        assert!(register_stream(&id, make_control()).is_none());
+        // A later registration of the SAME id (which the renderer never reuses)
+        // is not cancelled by the consumed pre-cancel.
+        assert!(register_stream(&id, make_control()).is_some());
+        stream_registry().lock().unwrap().active.remove(&id);
+    }
+
+    #[test]
+    fn an_expired_pre_cancel_is_not_consumed() {
+        let id = format!("expired-{}", Uuid::new_v4());
+        {
+            let mut registry = stream_registry().lock().unwrap();
+            registry.pre_cancelled.insert(
+                id.clone(),
+                Instant::now() - PRE_CANCEL_TTL - Duration::from_secs(1),
+            );
+        }
+        let (tx, _rx) = watch::channel(false);
+        let control = Arc::new(StreamControl {
+            cancel: tx,
+            dispatched: AtomicBool::new(false),
+            responded: AtomicBool::new(false),
+        });
+        assert!(register_stream(&id, control).is_some());
+        let mut registry = stream_registry().lock().unwrap();
+        assert!(!registry.pre_cancelled.contains_key(&id));
+        registry.active.remove(&id);
+    }
+
+    #[tokio::test]
+    async fn without_arm_an_absent_cancel_never_reaches_a_later_stream() {
+        let id = format!("unarmed-{}", Uuid::new_v4());
+        let result = ai_stream_cancel(id.clone(), None).await.unwrap();
+        assert_eq!(result["cancelled"], serde_json::json!(false));
+        // No pre-cancel was armed, so a registration of this id is not cancelled.
+        let (tx, _rx) = watch::channel(false);
+        let control = Arc::new(StreamControl {
+            cancel: tx,
+            dispatched: AtomicBool::new(false),
+            responded: AtomicBool::new(false),
+        });
+        assert!(register_stream(&id, control).is_some());
+        stream_registry().lock().unwrap().active.remove(&id);
+    }
+
+    #[test]
+    fn cancel_and_registration_are_atomic_for_one_id() {
+        // The two operations race from a shared start line. With one registry
+        // lock every id must land in exactly one of two states:
+        //   cancel saw the registered control  ⇔  registration succeeded
+        //   cancel armed a pre-cancel          ⇔  registration was refused
+        // The old two-lock design could produce "armed but registered", which
+        // dispatched the request after the UI had cancelled it.
+        for i in 0..500 {
+            let id = format!("race-{}-{i}", Uuid::new_v4());
+            let (tx, rx) = watch::channel(false);
+            let control = Arc::new(StreamControl {
+                cancel: tx,
+                dispatched: AtomicBool::new(false),
+                responded: AtomicBool::new(false),
+            });
+            let barrier = Arc::new(std::sync::Barrier::new(2));
+
+            let cancel_barrier = barrier.clone();
+            let cancel_id = id.clone();
+            let cancel_handle = std::thread::spawn(move || {
+                cancel_barrier.wait();
+                match lookup_or_arm_cancel(&cancel_id, true) {
+                    CancelLookup::Active(control) => {
+                        let _ = control.cancel.send(true);
+                        "active"
+                    }
+                    CancelLookup::PreCancelled => "armed",
+                    CancelLookup::Absent => "absent",
+                }
+            });
+
+            let register_barrier = barrier.clone();
+            let register_id = id.clone();
+            let register_handle = std::thread::spawn(move || {
+                register_barrier.wait();
+                register_stream(&register_id, control).is_some()
+            });
+
+            let cancel_state = cancel_handle.join().unwrap();
+            let registered = register_handle.join().unwrap();
+            assert_ne!(cancel_state, "absent", "an armed lookup must never be absent");
+            if cancel_state == "active" {
+                assert!(registered, "a stream that received the cancel must be registered");
+                assert!(
+                    *rx.borrow(),
+                    "the registered control must observe the cancel for the same id"
+                );
+            } else {
+                assert!(!registered, "a pre-cancelled id must not register and dispatch");
+            }
+            stream_registry().lock().unwrap().active.remove(&id);
+        }
+    }
+
+    #[test]
+    fn the_stream_transport_ceiling_is_a_backstop_above_the_renderer_stream_budget() {
+        // `textAiService.ts` STREAM_TIMEOUT = 600_000 ms. The renderer must win
+        // the race so its truthful "cut short" notice is what the user sees;
+        // an equal or shorter transport cap turns the same deadline into a
+        // `Stream read error` and a partial answer. Keep a real margin.
+        assert!(STREAM_TRANSPORT_TIMEOUT_SECS > 600);
+        assert_eq!(STREAM_TRANSPORT_TIMEOUT_SECS, 660);
+    }
+
+    #[test]
+    fn the_active_guard_removes_the_entry_on_drop() {
+        let (tx, _rx) = watch::channel(false);
+        let control = Arc::new(StreamControl {
+            cancel: tx,
+            dispatched: AtomicBool::new(false),
+            responded: AtomicBool::new(false),
+        });
+        stream_registry()
+            .lock()
+            .unwrap()
+            .active
+            .insert("guarded-stream".to_string(), control);
+        {
+            let _guard = ActiveStreamGuard("guarded-stream".to_string());
+        }
+        assert!(!stream_registry()
+            .lock()
+            .unwrap()
+            .active
+            .contains_key("guarded-stream"));
+    }
 }

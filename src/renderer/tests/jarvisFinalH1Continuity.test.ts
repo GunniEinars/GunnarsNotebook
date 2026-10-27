@@ -145,6 +145,7 @@ import {
 import { decideContinuityTurn } from '../lib/atlasRuntime/continuityTurn';
 import { classifyTurn } from '../lib/atlasRuntime/intent';
 import { emptyWorkflowState, recordProposalSet } from '../lib/atlasRuntime/workflowContinuity';
+import { seedConversationCloudConsent } from './cloudConsentTestUtils';
 
 function action(tool: string, args: Record<string, unknown>): string {
   return '```action\n' + JSON.stringify({ tool, args }) + '\n```';
@@ -185,6 +186,10 @@ beforeEach(() => {
   state.tasks = [];
   state.taskCreates = [];
   cloudReply.value = 'OK';
+  // The suite's subject is the Extract-Tasks project binding, not consent.
+  // The ambient project is A and the bound operation selects B.
+  seedConversationCloudConsent(CONVERSATION_ID, PROJECT_A);
+  seedConversationCloudConsent(CONVERSATION_ID, PROJECT_B);
 });
 
 afterEach(() => {

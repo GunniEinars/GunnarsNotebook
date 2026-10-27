@@ -155,7 +155,9 @@ describe('durable retention is wired to the owner boundary (B1)', () => {
   it('saveContext bounds the ACTIVE conversation before writing it', async () => {
     await saveConversation('active', PROJECT_A, HISTORY_CAP + 15);
 
-    const row = store.rows.get('active');
+    // B2 project identity — the durable transcript is stored per project, so the
+    // owner boundary writes `active::<projectId>` (the retention cap is unchanged).
+    const row = store.rows.get(`active::${PROJECT_A}`);
     expect(row?.messages.length).toBeLessThanOrEqual(HISTORY_CAP);
   });
 

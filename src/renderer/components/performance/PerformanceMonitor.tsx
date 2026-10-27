@@ -418,7 +418,11 @@ export function PerformanceMonitor() {
                                                 {request.cost_usd ? `$${request.cost_usd.toFixed(4)}` : '-'}
                                             </td>
                                             <td className="p-2 text-center">
-                                                <Badge variant={request.success ? "default" : "destructive"} className="text-xs">
+                                                <Badge
+                                                    variant={request.success ? "default" : "destructive"}
+                                                    className="text-xs"
+                                                    title={request.error_message || undefined}
+                                                >
                                                     {request.success ? t('shell:successLabel') : t('shell:failedLabel')}
                                                 </Badge>
                                             </td>

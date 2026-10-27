@@ -178,6 +178,23 @@ async function main() {
     const t0 = Date.now();
     await ta.sendKeys(Key.ENTER);
     await waitForChatStart(driver, ta, { timeoutMs: 8000, message: 'the text turn did not start' });
+
+    // B2 final closure — a cloud turn asks before sending content. Authorize
+    // this conversation through the REAL control; the same grant covers the
+    // rest of the acceptance turn.
+    const consentBar = await driver.wait(
+      until.elementLocated(By.css('[data-testid="cloud-consent-bar"]')),
+      20000,
+      'the cloud-content authorization bar did not appear for the text turn'
+    );
+    const allowConversation = await consentBar.findElement(
+      By.css('[data-testid="cloud-consent-allow-conversation"]')
+    );
+    await driver.executeScript('arguments[0].scrollIntoView({block:"center"});', allowConversation);
+    await driver.executeScript('arguments[0].click()', allowConversation);
+    await sleep(400);
+    check('0-consent', true, 'the operator authorized cloud for this conversation through the real bar');
+
     await driver.wait(async () => (await ta.getAttribute('disabled')) === null, TURN_FINISH_MS, 'the text turn did not finish');
     await sleep(1500);
 

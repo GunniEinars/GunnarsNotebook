@@ -134,8 +134,13 @@ export async function trackAiPerformance<T>(
         });
 
         // A 401/403 (or any classified failure) on an ordinary turn must update
-        // the credential-scoped health immediately, not wait for a probe.
-        if (CLOUD_PROVIDERS.has(provider)) recordProviderFailure(provider, error, model);
+        // the credential-scoped health immediately, not wait for a probe. A
+        // user-initiated abort is not a provider failure and must not turn the
+        // health chip red.
+        const aborted = error instanceof Error && error.name === 'AbortError';
+        if (CLOUD_PROVIDERS.has(provider) && !aborted) {
+            recordProviderFailure(provider, error, model);
+        }
 
         throw error;
     }
@@ -165,7 +170,32 @@ export async function recordStreamPerformance(input: {
     /** Provider-reported usage when the transport supplied it; else undefined. */
     usage?: ProviderUsage;
     error?: unknown;
+    /**
+     * The consumer aborted the stream (a Stop, or a timeout that cancelled the
+     * request). An abandoned stream is not a completed request, even when it
+     * had already produced some text — recording it as a success is exactly the
+     * false outcome the AI requests panel exists to expose.
+     */
+    cancelled?: boolean;
 }): Promise<void> {
+    const cancelled =
+        input.cancelled === true ||
+        (input.error instanceof Error && input.error.name === 'AbortError');
+    if (cancelled) {
+        // Cancellation is a real outcome, not a provider failure: the
+        // credential health chip must not turn red because the user pressed
+        // Stop.
+        await recordPerformance({
+            model_name: input.model,
+            provider: input.provider,
+            response_time_ms: input.responseTimeMs,
+            success: false,
+            error_message: 'Request cancelled by the user.',
+            request_type: 'stream_chat',
+        });
+        return;
+    }
+
     if (input.error) {
         if (CLOUD_PROVIDERS.has(input.provider)) recordProviderFailure(input.provider, input.error, input.model);
         await recordPerformance({

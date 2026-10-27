@@ -1,0 +1,192 @@
+{
+  "pass": "C8 - Global Atlas pending-Clear submission boundary",
+  "date": "2026-10-27",
+  "status": "implementation complete in the working tree; verified by focused, full and native gates; NOT installed, NOT pushed, NOT production-certified, NOT a declaration of final B2 acceptance",
+  "scope": [
+    "Prevent a new Global Atlas turn from being accepted, displayed as submitted, or dispatched while a durable Clear of the same conversation is pending",
+    "Keep every other project and the portfolio conversation available",
+    "Preserve the accepted C7 Notebook Clear lifecycle, C6 remount behavior, C5 identity race behavior, M1/M2 history, project isolation and cloud consent",
+    "Correct the historical C7 binary identity references"
+  ],
+  "originalCause": [
+    "ChatInterface.handleSend appended an optimistic user bubble and called agentController.processMessageStream with no notion of a Clear in flight.",
+    "agentController.clearContext advances conversationClearEpoch before the durable await. A turn that starts AFTER that increment reads the new epoch in getContext, so its saveContext compares new-to-new and is accepted. The epoch protects a context loaded before the clear, not a turn started during it.",
+    "The streaming loop, final response and error catch wrote into the transcript unconditionally, so a late completion could repopulate a cleared conversation."
+  ],
+  "preFixReproduction": {
+    "method": "Ran the real ChatInterface, real agentController clear/history/save methods and the real canonical identity with only the C8 submission guards temporarily removed; the durable ai:saveConversation for Project A was held open by a deferred IPC promise. The clearing UI and disabled controls were left in place so the observation isolates the submission boundary.",
+    "observed": {
+      "dispatchCalls": 1,
+      "optimisticBubble": true,
+      "warningRaised": false,
+      "clearingVisible": true,
+      "inputDisabled": true,
+      "sendDisabled": true,
+      "clearDisabled": true
+    },
+    "beforeLog": "global-clear-before.txt (1 failed / 0 passed)",
+    "restoredSource": {
+      "file": "src/renderer/components/ai/ChatInterface.tsx",
+      "sha256": "329626EF12B63363DF18DEE060EB62A87F62AD5896E5170F48E68B33542D946B",
+      "bytes": 66799
+    }
+  },
+  "implementation": {
+    "store": "src/renderer/store/useGlobalChatClearStore.ts (new) - per-canonical-identity clearing count, clear-attempt ordinal and clear generation; in-memory Global-Atlas-owned bookkeeping only, not a transcript store",
+    "panel": "src/renderer/components/ai/ChatInterface.tsx (existing) - displayed identity derived with conversationStorageId; synchronous beginClear; visible clearing status; Send/Enter/attach/Clear blocked; handleSend guard at entry, after resolved-scope validation and immediately before dispatch; optimistic bubble appended only after the dispatch guard; generation + turn-token guards on tokens, final response, catch, finally and busy state; latest-attempt gating for local completion effects",
+    "i18n": [
+      "src/renderer/i18n/locales/en/ai.json",
+      "src/renderer/i18n/locales/is/ai.json"
+    ],
+    "unchanged": [
+      "agentController.clearContext",
+      "agentController.getContext/saveContext clear epoch",
+      "conversationIdentity.conversationStorageId",
+      "Notebook useNotebookChatStore and EnhancedChatPanel (C7)"
+    ],
+    "noNewSubsystem": "no second resolver, persistence path, transcript store or chat controller; no Rust, schema, migration, credential, Settings, provider or model change"
+  },
+  "clearingContract": [
+    "Key is conversationStorageId(MAIN_CHAT_CONVERSATION_ID, routeProjectId || surfaceProjectId || undefined); portfolio, Project A and Project B are independent.",
+    "Clear begins synchronously before the first await.",
+    "While the count is > 0, handleSend refuses at entry; after resolveSurfaceProjectScope it re-checks the RESOLVED identity; immediately before processMessageStream it re-checks clearing, generation, turn token and displayed identity.",
+    "A blocked turn appends no optimistic bubble, makes no model call, and raises a warning toast.",
+    "Success: recordCleared advances the generation, endClear releases the marker in finally, only the displayed targeted conversation is emptied, a pre-clear history read is invalidated.",
+    "Failure: no message state is touched, the marker is released, a retry is allowed, and the failure toast is attributed only to the conversation still on screen.",
+    "Every early return (identity changed, scope invalid, target identity changed, resolution failure) passes through the same finally.",
+    "A later attempt gets a higher ordinal; overlapping attempts keep the identity clearing until all settle and cannot apply conflicting local completion effects.",
+    "A successful Clear makes every older turn for that identity stale even if the user returns to it; a turn token prevents an old turn from releasing a newer turn's composer."
+  ],
+  "focusedSuite": {
+    "file": "src/renderer/tests/b2GlobalChatClearLifecycle.test.tsx",
+    "result": "8/8 passed",
+    "covers": [
+      "Send, Enter and re-enabled button while Clear A is durably pending: 0 dispatches, no bubble, warning, controls disabled",
+      "Successful Clear A: durable row empty, UI empty, marker released, composer re-enabled",
+      "Subsequent real-controller turn persists into the cleared conversation",
+      "Failed Clear preserves A, releases the marker, raises one truthful toast, retry succeeds",
+      "Clear A pending leaves Project B and the portfolio usable",
+      "A -> B -> A keeps A blocked",
+      "Portfolio Clear blocks only the portfolio",
+      "Delayed pre-clear history read is discarded",
+      "Clear while a turn is running invalidates stale partial/tail/final and releases the composer",
+      "Two overlapping Clear attempts do not produce conflicting completions"
+    ]
+  },
+  "gates": {
+    "tscErrors": 0,
+    "focusedB2C7C8Set": "131/131 passed (10 files)",
+    "fullRenderer": {
+      "greenForm": "7,909 passed / 23 skipped / 0 failed (466 files passed, 16 skipped) with b2StandaloneConversation.test.tsx excluded; that file alone 22/22; combined 7,931 passed / 23 skipped / 0 failed",
+      "untrimmedParallelRun": "7,929 passed / 2 failed / 23 skipped (483 files); both failures are the known timing-sensitive Global-Atlas consent tests in b2StandaloneConversation.test.tsx (waitForPendingConsent poll exhausted); the file passes 22/22 alone and in the focused set",
+      "failingLog": "full-renderer-unit.txt and full-renderer-unit-2.txt",
+      "greenLogs": [
+        "full-renderer-unit-excluding-consent.txt",
+        "b2StandaloneConversation-alone.txt"
+      ]
+    },
+    "rustSuite": "581 passed / 0 failed / 10 ignored (59 filtered; --skip export_bindings --test-threads=1)",
+    "eslint": "0 errors, 4,562 standing warnings",
+    "powershellLint": "19 clean"
+  },
+  "native": {
+    "binary": {
+      "path": "src-tauri/target/x86_64-pc-windows-gnu/release/gunnars-notebook.exe",
+      "bytes": 27697309,
+      "sha256": "C0C8036B008014EC11D819B812581C53DA5032CBB334D473741BE0BC920D0CCE",
+      "fileVersion": "3.79.37",
+      "bundle": "none (tauri build --no-bundle)",
+      "rendererBuild": "56.08s",
+      "rustRelease": "9m 28s"
+    },
+    "results": {
+      "standaloneHistory": "29/29 PASS",
+      "consentClosure": "16/16 PASS",
+      "scriptedIsolation": "26/26 PASS",
+      "localWait": "13/13 PASS",
+      "timeoutDeterministic": "18/18 PASS"
+    },
+    "productionRootsUnchanged": true,
+    "note": "The five established B2 native harnesses are regression evidence. They do not inject a deferred Clear; the race proof is the real-component, real-controller, deferred-IPC suite."
+  },
+  "c7Correction": {
+    "actualC7AcceptanceBinary": {
+      "sha256": "ECD411FA87AA31D20E78773D3858737029C02443706D8027F4746BF945119792",
+      "bytes": 27696285
+    },
+    "incorrectReference": "D8828B993D5CAD6A0100EF157058ABE52C851C437C2CAA666A7363A0358F34FA",
+    "note": "D8828B99...34FA is the C7 pre-guard build, not the C7 acceptance artifact. The authorization manifest section 5 and the C7 report section 10 are corrected; the C8 binary is not presented as C7."
+  },
+  "productionIntegrity": {
+    "installedProductionV37936": {
+      "bytes": 27451415,
+      "sha256": "49A48593541869C181A6358ECB1A4CD845859ABF5D0E08F9C4D96BFE1541410F",
+      "changed": false
+    },
+    "frozenInstallerV37937": {
+      "bytes": 9446896,
+      "sha256": "7B86FDF51F655AC44EB44767DB6BC321C3D95AA9AA26DE635462CE8B4C0D6D6C",
+      "changed": false
+    },
+    "productionDataRoot": {
+      "files": 1460,
+      "bytes": 800029989,
+      "digest": "d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386",
+      "changed": false
+    },
+    "productionProfileRoot": {
+      "files": 5508,
+      "bytes": 264027823,
+      "digest": "efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6",
+      "changed": false
+    }
+  },
+  "sourceHashes": {
+    "src/renderer/components/ai/ChatInterface.tsx": "329626EF12B63363DF18DEE060EB62A87F62AD5896E5170F48E68B33542D946B",
+    "src/renderer/store/useGlobalChatClearStore.ts": "5BE1C76AF312A42039FD0B86DACA87ED205AE9C263C613B2D8E49C79A7B1B558",
+    "src/renderer/i18n/locales/en/ai.json": "9800D1170CC1036ACE26298DA32B3626F592DDDE9DDA3A56C5E3EE2DA6971697",
+    "src/renderer/i18n/locales/is/ai.json": "6F40D8F6B3959BAED214BD5F119D0AD71ABD09941ED6C3E7CD75F03A617C45F4",
+    "src/renderer/tests/b2GlobalChatClearLifecycle.test.tsx": "A88DDBED179DFB57FA2B86C3B0FBD6C50140B41563D3B5F19957D170955DF828",
+    "src/renderer/lib/conversationIdentity.ts": "48AFC935D4CBBA193A9275A3DE849B584199B721D0F022B4439D90B726A2BE42",
+    "src/renderer/lib/agentController.ts": "4D0DD06018857B5296951940D0F13312F9F003524AB5C6E1E681853AE64B3B86"
+  },
+  "report": {
+    "path": "docs/ATLAS_B2_C8_GLOBAL_CLEAR_CLOSURE.md",
+    "bytes": 17412,
+    "sha256": "2DA9491EA8DFD1A373ACC24E8E50E7B39556BD69E7B664FDA98DFC4BB31C259F"
+  },
+  "evidenceHashes": {
+    "global-clear-before.txt": "D644D9843BF17A7E798C83F218173118855DD871C5D2AAAE9E4EA9F186F989DA",
+    "global-clear-after.txt": "80282B9FE98CDB1D155F3390738F92B782C2AEF4392328AFC142473DDC55E705",
+    "focused-b2-set.txt": "4F3DB4A1CD81BF691F92E4B6975BB6AFEFB0D1692948D92A5703993FDE6465CA",
+    "full-renderer-unit.txt": "BCE49E8DD005DE7DF0493D68B8D67910EF8E2B5483F220BB4C1F9498268BD5C5",
+    "full-renderer-unit-2.txt": "130AFA9518508E327EACFF72C15835A240EF064E4852C9D56CD5763AE8DED03B",
+    "full-renderer-unit-excluding-consent.txt": "B641A69C6BD77510B281C5388261FC23BD410261D3F6140AEA5D51D578F12058",
+    "b2StandaloneConversation-alone.txt": "F5CE5A27B75AE2D21C8FF55D144A7F13E3ADA54C4E432152726791B0D1ABBA23",
+    "rust-suite.txt": "6E4261DC188C6A1F087656DFDF326E48F9054F2B2CD642A8F9773D3C5F0D06D9",
+    "eslint-full.txt": "D4933B50424164BEA41F92DDFFFF16080F54C3FB310EF9B09100487E5D1C622E",
+    "ps1-lint.txt": "9B8E8496CADD0A97C675CC5B4E6ED43B87152AC6C9AEBB88FF95D2BD1A1776E4",
+    "native-standalone-history.txt": "F3380E5BCB8B1A3A8867FFC7566554E6A264B4B0532088CF75711C7020BEAA62",
+    "native-standalone-history.json": "52CFC4A4A63CFA3B4DB4DAD27F0916ACC06F16939C1FF586515739E46ED00443",
+    "native-consent-closure.txt": "F2E02DCAD5E57A77A37C9436FA587ACA7B67AE9963EAA65140F23C37414062A7",
+    "native-consent-closure.json": "C33CB70BAA9B15ABE188D5FF91183CBE0623A94ADDE2C4DD73FCBBB74ED389E2",
+    "native-scripted-isolation.txt": "6768695D4B6D43EACA075195B3BC650774FEF3DF35BA7F867A82320234A02547",
+    "native-scripted-isolation.json": "7E5F6EDF7EBE81B4CC44C0869D819E1881781184E0752156FDD0DE43B8826AC2",
+    "native-local-wait.txt": "A5E55F3C6D987DCB7B0FFC42A3313031CB7CA1D94964A22ABFCCDFFE0B63F900",
+    "native-local-wait.json": "4AC4CDA065FA88DCA7C4DB18398A1539537B7682EC793BD2C589492C403EB012",
+    "native-timeout-deterministic.txt": "E11B6359A42E2D3E96E770975C71DF8FB96F5F7739E96BEDDF6383847E21D20E",
+    "native-timeout-deterministic.json": "A2DC3B124454EDC29F9E33B94BFD3B2A17A96D9DA816D609773E38146A03F6D4",
+    "prod-snapshot-before.json": "A376302BA0305652647D1DC5F972604EE348D3FF3EFA8E76D7BC7DBE74638840",
+    "prod-snapshot-after.json": "A376302BA0305652647D1DC5F972604EE348D3FF3EFA8E76D7BC7DBE74638840",
+    "prod-snapshot-comparison.json": "C130C2C90C43CD3BBE28A7DA31FB1062399C277893A029725183B2E0F79F8C9B",
+    "build-unbundled.txt": "8C1CB26EB7D0F16A7CE46501EFEF20721325838E1FC0BDE00689F80BAC69C434"
+  },
+  "limitations": [
+    "The clearing marker is in-memory by design; a restart has no in-flight Clear to resume.",
+    "A hung durable write leaves that identity truthfully blocked until it settles or the app restarts; there is no timeout or force-cancel.",
+    "A Clear that fails after the initiating view switched away is silent; its durable history is preserved and shown when reopened.",
+    "The native harnesses do not inject a deferred Clear; release WebView2 exposes no CDP endpoint and a production delay hook was not added. The race proof is the real-component deferred-IPC suite.",
+    "Global Atlas owns its own clearing state; the Notebook C7 store/panel are not coupled to it.",
+    "No final B2 acceptance, installer or installation is claimed."
+  ]
+}

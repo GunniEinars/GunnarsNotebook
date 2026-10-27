@@ -138,6 +138,11 @@ async function handleRequest(req: ToolRequest): Promise<void> {
             ? String((req.args as any).projectId)
             : undefined,
         isolateWorkingSet: true,
+        // No operator UI is attached to this bridge. A tool that needs cloud
+        // content authorization (communications review) must therefore fail
+        // closed unless a grant for this conversation is ALREADY live.
+        cloudConsentSurface: 'headless',
+        conversationId: `bridge:${req.source || 'operator'}`,
         // v3.79.23 checkpoint 2b-1 — NO `mutationAuthority` is provided here, on
         // purpose. This bridge is MODEL-origin: Rust hands us a tool call the
         // model produced, without the originating Telegram user message, so no
@@ -337,6 +342,13 @@ async function handleTurnRequest(req: TurnRequest): Promise<void> {
       conversationId,
       projectId: req.projectId,
       source: req.source || 'operator',
+      // No operator UI is attached to this headless turn. The cloud-content
+      // gate therefore fails closed unless a live grant already exists for
+      // this conversation/project; it never sends content on a provider
+      // setting alone and never opens an unanswerable prompt.
+      cloudConsentSurface: 'headless',
+      // The bridge's operator conversation is the consent scope it can match.
+      cloudConsentConversationId: conversationId,
     });
     let step = await iterator.next();
     while (!step.done) step = await iterator.next();

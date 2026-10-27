@@ -27,6 +27,10 @@ vi.mock('../lib/aiRouting', async (importOriginal) => ({
 }));
 
 import { analyzeCommunication, ANALYSIS_MAX_TOKENS } from '../lib/communications/analysis';
+import { seedBatchCloudAuthorization } from './cloudConsentTestUtils';
+import { revokeCloudConsent } from '../lib/cloudConsent';
+
+const auth = seedBatchCloudAuthorization({ projectId: 'p1' });
 
 const input = {
   kind: 'email' as const,
@@ -50,7 +54,7 @@ beforeEach(() => {
 describe('analysis failures name their cause', () => {
   it('a reply cut off at the output limit says so and is NOT retried', async () => {
     cloud.replies.push({ response: '{"summary":"Svar', usage: { completion_tokens: ANALYSIS_MAX_TOKENS } });
-    const out = await analyzeCommunication(input);
+    const out = await analyzeCommunication(input, auth);
     expect(out.ok).toBe(false);
     if (!out.ok) {
       expect(out.error).toMatch(/cut off at the 900-token output limit/);
@@ -62,7 +66,7 @@ describe('analysis failures name their cause', () => {
   it('a wrong shape names the schema path, not the reply text', async () => {
     const bad = JSON.stringify({ summary: 'x', findings: [{ kind: 'decision', evidence: 'a', loop: null }] });
     cloud.replies.push({ response: bad, usage: { completion_tokens: 40 } }, { response: bad, usage: { completion_tokens: 40 } });
-    const out = await analyzeCommunication(input);
+    const out = await analyzeCommunication(input, auth);
     expect(out.ok).toBe(false);
     if (!out.ok) {
       expect(out.error).toMatch(/not the expected JSON shape \(findings\.0\.loop: /);
@@ -76,8 +80,16 @@ describe('analysis failures name their cause', () => {
       { response: 'Hér er greiningin mín.', usage: { completion_tokens: 12 } },
       { response: JSON.stringify({ summary: 'Engin breyting.', findings: [] }), usage: { completion_tokens: 20 } },
     );
-    const out = await analyzeCommunication(input);
+    const out = await analyzeCommunication(input, auth);
     expect(out.ok).toBe(true);
     expect(cloud.calls).toBe(2);
+  });
+
+  it('refuses to call the provider when the authorization is missing or revoked', async () => {
+    const stale = seedBatchCloudAuthorization({ conversationId: 'revoked-analysis' });
+    revokeCloudConsent({ conversationId: 'revoked-analysis' });
+    const out = await analyzeCommunication(input, stale);
+    expect(out.ok).toBe(false);
+    expect(cloud.calls).toBe(0);
   });
 });

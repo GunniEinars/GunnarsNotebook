@@ -1,0 +1,31 @@
+﻿node : (node:34168) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+At line:4 char:8
++ $raw = node .e2e-tauri/atlas-b2-timeout-deterministic.mjs 2>&1 | Out- ...
++        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ((node:34168) Ex...nge at any time:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+(Use `node --trace-warnings ...` to show where the warning was created)
+[b2-timeout-det] controlled backend listening on 127.0.0.1:8080
+  PASS  isolated data root is the throwaway root — {"isolated":true,"label":"ISOLATED — GUNNARS_DATA_DIR","root":"C:\\Users\\goe\\AppData\\Local\\Temp\\gn_b2_timeout_det_34168_1793115297900"}
+  PASS  project created — 52016900-8a43-409a-831f-34c2242a5b63
+  PASS  timeout produces a visible, non-empty final answer — 507 chars
+  PASS  the final answer is the truthful timeout notice — ⚠️ **The local AI model did not respond in time.** No first token arrived within 246s. I stopped waiting and asked the local backend to cancel the request; it may still be finishing that task, so the next request can bri
+  PASS  the measured TTF deadline is recorded as the cause — 246000ms / null tokens
+  PASS  the timeout initiated backend cancellation — task 1 cancel at 1793115555123
+  PASS  the correct backend task was correlated with cancellation and release — task 1 timeout cancel+release
+  PASS  no other backend task was cancelled by the timeout turn — [{"id":1,"cancelled":true}]
+  PASS  metrics record the timeout as a failure with the correct cause — llamacpp: Local model produced no first token within 246s.
+  PASS  the timeout notice survives persistence — ⚠️ **The local AI model did not respond in time.** No first token arrived within 246s. I stopped waiting and asked the local backend to cancel the request; it may still be finishing that task, so the 
+  PASS  a subsequent request succeeds in the same process — Já. Staðbundna líkanið svarar.
+  PASS  the recovery request used a NEW released backend task — task 2
+  PASS  a normal long-running completion is not reported as timed out — 262458ms / TTF 246000ms
+  PASS  the long stream outlasted the measured TTF deadline — 262458ms > 246000ms
+  PASS  the long stream was not cancelled or released early — task 3
+  PASS  the backend recorded exactly one timeout/launch/cancel/release sequence — [{"at":"2026-10-27T15:35:09.148Z","type":"launch","taskId":1,"kind":"timeout","stream":true},{"at":"2026-10-27T15:39:15.123Z","type":"cancel","taskId":1,"kind":"timeout","dispatched":true,"cause":"client socket closed after first-token deadline"},{"at":"2026-10-27T15:39:15.124Z","type":"release","taskId":1,"kind":"timeout"}]
+  PASS  no cloud provider was used — []
+  PASS  production data root untouched — {"dataChanged":false,"localChanged":false,"before":{"roots":{"data":"C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook","local":"C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"},"data":{"exists":true,"files":1460,"bytes":800029989,"digest":"d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"},"local":{"exists":true,"files":5508,"bytes":264027823,"digest":"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"}},"after":{"roots":{"data":"C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook","local":"C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"},"data":{"exists":true,"files":1460,"bytes":800029989,"digest":"d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"},"local":{"exists":true,"files":5508,"bytes":264027823,"digest":"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"}}}
+
+[b2-timeout-det] PASS — 18/18 checks
+[b2-timeout-det] evidence: C:\Users\goe\Build\GunnarsNotebook\docs\acceptance-evidence\2026-10-26-b2-final-remediation\report-timeout-deterministic.json
+

@@ -13,6 +13,12 @@
  * captured, so the assertion is on the text a model would actually receive.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  buildCloudDispatchRequest,
+  clearCloudConsent,
+  openCloudConsent,
+  resolvePendingCloudConsent,
+} from '../lib/cloudConsent';
 
 const summaryPrompts: string[] = [];
 
@@ -27,6 +33,7 @@ vi.mock('../lib/cloudProviderFactory', async (importOriginal) => {
     getCloudServiceWithFallback: () => ({
       isConfigured: () => true,
       getProviderName: () => 'test',
+      getModel: () => 'synthetic-cloud-model',
       chat: async (prompt: string) => {
         summaryPrompts.push(prompt);
         return { response: '- Working on: plan' };
@@ -43,6 +50,25 @@ const correction = (n: number) => ({
 
 beforeEach(() => {
   summaryPrompts.length = 0;
+  clearCloudConsent();
+  // Compression is a background cloud request; it requires the explicit
+  // conversation grant the UI produces. These cases are about what the summary
+  // prompt CONTAINS, so authorize the conversation rather than the content.
+  for (const conversationId of ['c1', 'c2']) {
+    const req = buildCloudDispatchRequest({
+      provider: 'openrouter',
+      cloudProvider: 'test',
+      cloudModel: 'synthetic-cloud-model',
+      conversationId,
+      projectId: null,
+      trigger: 'history_compression',
+      surface: 'headless',
+      content: 'seed',
+      payload: [{ role: 'user', content: 'seed' }],
+    });
+    const { pending } = openCloudConsent({ ...req, surface: 'interactive' });
+    if (pending) resolvePendingCloudConsent(conversationId, 'conversation');
+  }
 });
 
 describe('history compression', () => {

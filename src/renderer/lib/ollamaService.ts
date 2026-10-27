@@ -809,6 +809,7 @@ export class OllamaService {
         const duration = Date.now() - startTime;
 
         // Log metrics
+        const content = this.stripThinkingContent(data.message?.content || '');
         logRequestMetrics({
           model,
           numCtx: STANDARD_NUM_CTX,
@@ -818,10 +819,14 @@ export class OllamaService {
           totalLatencyMs: duration,
           isJob: false,
           timestamp: new Date().toISOString(),
+          success: content.trim().length > 0,
+          ...(content.trim().length === 0
+            ? { errorMessage: 'Model returned an empty response.' }
+            : {}),
         });
 
         return {
-          content: this.stripThinkingContent(data.message?.content || ''),
+          content,
           agentName: 'Atlas',
           toolCalls: [],
           metadata: { model, duration, tier: 'chat' },

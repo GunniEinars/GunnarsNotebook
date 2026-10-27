@@ -1441,6 +1441,16 @@ export function Settings() {
                     {t('settings:providerHybridHint')}
                   </p>
                 )}
+                {aiProvider === 'openrouter' && (
+                  <p className="text-[11px] text-muted-foreground leading-relaxed mt-1">
+                    {t('settings:providerCloudHint')}
+                  </p>
+                )}
+                {providerUsesCloud(aiProvider) && (
+                  <p className="text-[10px] text-muted-foreground leading-relaxed mt-1 border-l-2 border-primary/30 pl-2">
+                    {t('settings:cloudEgressDisclosure')}
+                  </p>
+                )}
               </div>
 
               {/* ── Cloud provider selector (shown for openrouter AND hybrid) ──── */}

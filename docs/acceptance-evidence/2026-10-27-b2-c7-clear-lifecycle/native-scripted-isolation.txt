@@ -1,0 +1,60 @@
+﻿node : (node:37692) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+At line:4 char:8
++ $raw = node .e2e-tauri/atlas-b2-final-remediation-scripted.mjs 2>&1 | ...
++        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ((node:37692) Ex...nge at any time:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+(Use `node --trace-warnings ...` to show where the warning was created)
+[b2-final] localhost scripted provider on 127.0.0.1:52482
+  PASS  isolated data root is the throwaway root — {"isolated":true,"label":"ISOLATED — GUNNARS_DATA_DIR","root":"C:\\Users\\goe\\AppData\\Local\\Temp\\gn_b2_final_37692_1793115201696"}
+  PASS  project created — b56762c9-4274-4f18-b524-ecf72e5ed14a
+  PASS  decoy project created — e19a3e82-3444-4290-889e-f3db3101c492
+  PASS  isolation markers seeded in both projects — 57b2946d-89c4-454e-afc9-b1fca0551e58 / b809fc6c-7689-4c48-ac97-bf40fd6fb652
+  PASS  synthetic registers seeded
+  PASS  A: ordinary status question executes get_project_overview with no provider call — provider calls=0 · tool=FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).
+Project: "B2 Native Project"
+  PASS  B1: not hijacked by get_project_overview — What is overdue on the B2 — Steypuvinna probe task? — provider calls=1 · answer=The project has two days left and the meeting action is unassigned. · tool=The project has two days left and the meeting action is unassigned.
+
+15:33
+Atlas
+  PASS  B2: not hijacked by get_project_overview — Hvað er staðan á bílnum? — provider calls=1 · answer=The project has two days left and the meeting action is unassigned. · tool=The project has two days left and the meeting action is unassigned.
+
+15:33
+Atlas
+  PASS  B3: not hijacked by get_project_overview — Use list_tasks to tell me what is overdue. — provider calls=1 · answer=The project has two days left and the meeting action is unassigned. · tool=The project has two days left and the meeting action is unassigned.
+
+15:33
+Atlas
+  PASS  C: model-driven overview returns the canonical grounded answer — provider calls=2 · answer=FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).
+Project: "B2 Native Project" (ID: b56762c9-4274-4f18-b524-ecf72e5ed1
+  PASS  C: no business register write occurred — {"before":{"tasks":3,"rfis":1,"risks":0,"meeting_minutes":1,"notes":0,"contacts":2},"after":{"tasks":3,"rfis":1,"risks":0,"meeting_minutes":1,"notes":0,"contacts":2}}
+  PASS  D pre-dispatch Stop: zero new llama.cpp tasks on a pre-dispatch attempt — [{"attempt":1,"created":[]}]
+  PASS  D pre-dispatch Stop: cancelled turn does not advance the bookmark — {"before":{"projects":{"b56762c9-4274-4f18-b524-ecf72e5ed14a":{"at":1793115209096,"id":"0da46053-ce68-4d2c-8260-ce6a2f6e3762"}}},"after":{"projects":{"b56762c9-4274-4f18-b524-ecf72e5ed14a":{"at":1793115209096,"id":"0da46053-ce68-4d2c-8260-ce6a2f6e3762"}}}}
+  PASS  E: dispatched local request is cancelled — {"cancelFact":{"armed":false,"cancelled":true,"dispatched":true,"pending":false,"responded":true},"payload":{"cancelled":true,"content":"","model":"qwen3.5:4b","streamId":"e2e-direct-1793115244784-91aea96e82ed","toolCalls":null}}
+  PASS  F: immediate next local request succeeds without restart — {"text":"Já","error":null,"payload":{"content":"Já","model":"qwen3.5:4b","streamId":"e2e-direct-1793115245272-b6a4b5953c4e8","toolCalls":null}}
+  PASS  G: bookmark advanced for the delivered model-driven overview — {"at":1793115209096,"id":"0da46053-ce68-4d2c-8260-ce6a2f6e3762"}
+  PASS  H: the answer never names the decoy project — FACTS — from project records (computed by the application; READ-ONLY: nothing was changed).
+Project: "B2 Native Project" (ID: b56762c9-4274-4f18-b524-ecf72e5ed14a)
+Status: active | Lifecycle: active |
+  PASS  I: the only provider traffic is localhost — []
+  PASS  I: no external model endpoint is configured — ["/v1/chat/completions","/v1/chat/completions","/v1/chat/completions","/v1/chat/completions","/v1/chat/completions","/v1/chat/completions","/v1/chat/completions","/v1/chat/completions","/v1/chat/completions","/v1/chat/completions","/v1/chat/completions","/v1/chat/completions","/v1/chat/completions","/v1/chat/completions"]
+  PASS  J1: list_contacts is refused as a portfolio tool under a Project A grant — The project has two days left and the meeting action is unassigned.
+
+Action: list_contacts
+15:34
+Atlas
+  PASS  J1: the outgoing provider payload contains no decoy contact/task/project — 81517 chars scanned
+  PASS  J2: whats_next is refused before it reads other projects or writes a note — This cloud request was authorized for one project only, and this tool reads or changes records across every project, so its result cannot be shown to belong to the authorized project. Nothing from another project was sent to the cloud and nothing was changed.
+
+Action: whats_next
+15:34
+Atlas
+  PASS  J2: the outgoing provider payload contains no decoy task/project — 40481 chars scanned
+  PASS  J2: the undeclared Today’s Plan note write did not happen — 0 → 0
+  PASS  J3: the isolation probes changed no register row — {"before":{"tasks":3,"rfis":1,"risks":0,"meeting_minutes":1,"notes":0,"contacts":2},"after":{"tasks":3,"rfis":1,"risks":0,"meeting_minutes":1,"notes":0,"contacts":2}}
+  PASS  I: production data root untouched — {"dataChanged":false,"localChanged":false,"before":{"roots":{"data":"C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook","local":"C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"},"data":{"exists":true,"files":1460,"bytes":800029989,"digest":"d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"},"local":{"exists":true,"files":5508,"bytes":264027823,"digest":"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"}},"after":{"roots":{"data":"C:\\Users\\goe\\AppData\\Roaming\\com.gunnar.notebook","local":"C:\\Users\\goe\\AppData\\Local\\com.gunnar.notebook"},"data":{"exists":true,"files":1460,"bytes":800029989,"digest":"d456db2d199ce148c5a02755beedb2edda76bc9c028b11a3e5c2f2bfcc3ff386"},"local":{"exists":true,"files":5508,"bytes":264027823,"digest":"efc06b60bb0c992bcfead4ada69c8b6598ace17963643076f5848354b9efdca6"}}}
+
+[b2-final] PASS — 26/26 checks
+[b2-final] evidence: C:\Users\goe\Build\GunnarsNotebook\docs\acceptance-evidence\2026-10-26-b2-final-remediation\report-scripted.json
+

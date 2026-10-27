@@ -8,6 +8,13 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+// This suite dynamically imports the real executor/scheduler per test. On a
+// loaded machine (a native acceptance build plus llama.cpp), that import can
+// exceed the 30 s default and the first timeout cascades into "undefined
+// execute" for the rest. A 60 s bound keeps the suite honest — a genuine hang
+// still fails — without turning machine load into a product failure.
+vi.setConfig({ testTimeout: 60_000 });
+
 const PROJECT = '64517cf7-c161-4300-b131-af1733ba92c4';
 const id = (n: number) => `${String(n).repeat(8)}-1111-4111-8111-111111111111`;
 

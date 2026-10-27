@@ -39,7 +39,7 @@ import { attachmentPreflightHint } from './attachments/read';
 // `context/liveGather.ts` through their exported structured loaders; the prompt
 // builder no longer renders their pre-joined text blocks.
 import { commitDeliveredBriefing, isBriefingRequest } from './assistantSituation';
-import { commitDeliveredProjectReview } from './projectIntelligence';
+import { commitCompletedProjectReview } from './projectIntelligence';
 import { appLog, appWarn } from '../store/useLogStore';
 // STAGE 6 PHASE 7 — the ONE production context path. Producers produce
 // candidates; the bundle owns scope/profile/dedupe/priority/budget/render.
@@ -86,6 +86,14 @@ import {
   renderPreflight,
   preflightProject,
   renderProjectPreflight,
+  // B2 reliability closeout — the six ordinary project-status shapes are routed
+  // in software, before inference. The route executes nothing; this controller
+  // owns the ONE executor call.
+  classifyProjectOverviewRequest,
+  // `project_pulse` is a project-page Skill, not a chat tool. This names the
+  // specific fabricated execution claim when the generic claim taxonomy would
+  // otherwise pass it.
+  claimsProjectPulseExecution,
   hasAttachmentMention,
   // Stage 4 remediation — the bounded structured claim evidence. `claimRefsFromArgs`
   // is the ONE reference extractor the in-app path and the Notebook API bridge
@@ -132,6 +140,7 @@ import { readAtlasContextState, useAtlasContextStore } from '../store/useAtlasCo
 import { useAiConversationStore } from '../store/useAiConversationStore';
 import {
   getCloudServiceWithFallback,
+  serviceRecipient,
   setCachedCloudProvider,
   initCloudServicesFromDB,
 } from './cloudProviderFactory';
@@ -191,6 +200,20 @@ import {
 } from './notebookTurnOperation';
 import { blockMutationForProjectId } from './projectAuthority';
 import {
+  foreignProjectIdentities,
+  historyEntriesForEgress,
+  historySummaryForEgress,
+  resolveTurnProjectScope,
+  conversationProjectMismatchNotice,
+  CONVERSATION_SCOPE_UNVERIFIED_NOTICE,
+  PROJECT_SCOPE_UNVERIFIED_NOTICE,
+  type ProjectIdentityRow,
+  type TurnProjectScope,
+} from './atlasRuntime/turnProjectScope';
+// B2 project identity — the ONE durable/display conversation identity. The
+// Notebook store keys its display buckets with the same function.
+import { conversationStorageId } from './conversationIdentity';
+import {
   applyProvenanceToWriteEnvelope,
   resolveTurnAuthorityInput,
   untrustedTurnMutationPolicy,
@@ -226,6 +249,21 @@ import {
 import { getHelpByKeyword } from './appHelp';
 import { ragService } from './ragService';
 import { eventBus } from './eventBus';
+// The ONE cloud-content authorization boundary (B2 final closure). Every cloud
+// dispatch path in this file asks it before constructing a provider request.
+import {
+  authorizeCloudDispatch,
+  authorizeCloudDispatchWithConsent,
+  buildCloudDispatchRequest,
+  clearCloudConsentForConversation,
+  mayCompressHistoryInCloud,
+  type CloudConsentAudit,
+  type CloudConsentSurface,
+  type CloudConsentTrigger,
+  type CloudDispatchRequest,
+  type TurnCloudAuthorization,
+} from './cloudConsent';
+import { cloudDispatchRecipients } from './cloudDestination';
 import {
   getChatTools,
   getLocalChatTools,
@@ -1138,6 +1176,57 @@ export class AgentController {
     };
   }
 
+  /**
+   * The live project rows used to validate a project identity. ONE read shape,
+   * shared by the turn path and the conversation surfaces, so the UI and the
+   * controller cannot disagree about what "the project on screen" is.
+   *
+   * A failed read yields an empty list: any explicit identity is then `invalid`
+   * and cloud content is withheld. It never falls back to the portfolio.
+   */
+  private async readProjectIdentityRows(): Promise<ProjectIdentityRow[]> {
+    try {
+      const rows = (await tauriAdapter.invoke<any[]>('project:list', undefined)) || [];
+      return Array.isArray(rows)
+        ? rows
+            .map((row: any) => ({
+              id: String(row?.id ?? ''),
+              name: typeof row?.name === 'string' ? row.name : undefined,
+              projectNr: typeof row?.projectNr === 'string' ? row.projectNr : undefined,
+            }))
+            .filter((row) => !!row.id)
+        : [];
+    } catch (err) {
+      appWarn('[Atlas]', 'Could not read the project list to establish this turn’s project scope', {
+        error: String(err),
+      });
+      return [];
+    }
+  }
+
+  /**
+   * B2 project identity — resolve the project identity of the CONVERSATION
+   * SURFACE currently on screen, using the SAME resolver and live rows as the
+   * turn path (`resolveTurnProjectScope`).
+   *
+   * This is what the chat panel must use for history load, display, clearing,
+   * grant revocation and the vision pre-pass. It used to read the raw route id,
+   * which is absent on a standalone `/tasks`, `/rfis` or `/risks` page even
+   * when the page has a project row open — so the panel loaded and cleared the
+   * portfolio transcript while the turn itself ran under the surface project.
+   *
+   * The surface project is read at CALL time from the atlas context store, so a
+   * page that has just published its open row is honoured. An explicit identity
+   * that cannot be read is `invalid`, never silently downgraded to `none`.
+   */
+  public async resolveSurfaceProjectScope(routeProjectId?: string): Promise<TurnProjectScope> {
+    return resolveTurnProjectScope({
+      routeProjectId,
+      surfaceProjectId: useAtlasContextStore.getState().surfaceProjectId ?? undefined,
+      projects: await this.readProjectIdentityRows(),
+    });
+  }
+
   // ============================================================================
   // MAIN ENTRY POINTS
   // ============================================================================
@@ -1247,11 +1336,41 @@ export class AgentController {
       // natively. Attached to the answering request as real multimodal parts;
       // the document TEXT stays in the prompt as additive context.
       images,
+      // B2 final closure — which kind of surface initiated this turn. Only the
+      // two real chat surfaces may open a visible cloud-consent prompt. The
+      // default is HEADLESS, so a future or legacy caller that forgets this
+      // option fails closed instead of sending content without an answerable
+      // authorization step.
+      cloudConsentSurface: rawCloudConsentSurface,
+      // The USER-VISIBLE conversation the consent prompt belongs to. Notebook
+      // doc analysis runs each turn on an ephemeral `doc_analysis_<ts>` model
+      // context; the bar must still attach to the stable `nb_<kb>` panel, or
+      // the prompt would open on a conversation no component is watching.
+      cloudConsentConversationId,
       // Fifth-gate P0 — a typed, app-owned Notebook operation. It replaces the
       // old "compose a prompt containing the prior analysis" path: the click is
       // authority, the analysis is DATA.
       turnOperation: rawTurnOperation,
     } = options;
+
+    // M2 (B2 closeout) - the conversation the surface is DISPLAYING. A chat
+    // surface supplies it explicitly (a project id, or null for the portfolio)
+    // so a project the USER NAMES in the turn can scope the turn's tools and
+    // consent without silently saving into that project's transcript. Legacy
+    // callers omit the property and keep the original single-identity path.
+    const hasExplicitConversationIdentity = Object.prototype.hasOwnProperty.call(
+      options,
+      'conversationProjectId'
+    );
+    const rawConversationProjectId = hasExplicitConversationIdentity
+      ? options.conversationProjectId
+      : undefined;
+
+    // Fail closed: an omitted surface is not "interactive". The two chat panels
+    // pass `interactive` explicitly; the Telegram/operator bridge passes
+    // `headless` and gets a truthful refusal instead of an unanswerable prompt.
+    const cloudConsentSurface: CloudConsentSurface =
+      rawCloudConsentSurface === 'interactive' ? 'interactive' : 'headless';
 
     // ── Fifth-gate P0: a typed Notebook operation is the ONLY authority ─────
     //
@@ -1515,22 +1634,152 @@ export class AgentController {
     // handed to the executor only as a fallback reference when a call names no
     // target, so a model-named id or title always wins.
     const rawAtlasContext = readAtlasContextState();
-    // The active project is the route's `/projects/:id`, or — on a standalone
-    // register page with no such route — the project of the row the surface has
-    // open (`surfaceProjectId`). If neither is known, grounding FAILS CLOSED.
+
+    // ── B2 project identity — ONE validated scope, before anything reads ─────
+    //
+    // The review found the authorization and the snapshot could come from
+    // different fields: on a standalone register page the route has no project,
+    // the surface publishes `surfaceProjectId`, and the cloud consent was bound
+    // to that project while `getContextSnapshot` was built with `undefined` —
+    // a project-scoped grant accompanying a portfolio-wide payload.
+    //
+    // Resolve the scope ONCE, from the live project rows, and use its id/name
+    // for the snapshot, the context bundle, the tool contexts and the consent
+    // request. A supplied-but-unreadable project is `invalid`, never a fallback
+    // to "no project" (which would mean the whole portfolio).
+    let namedProject: ProjectScopeState = { kind: 'none' };
+    if (hasTrustedUserMessage) {
+      try {
+        // A project named inside a document is not the operator choosing a
+        // project. Only the user's own message and the app-resolved surface
+        // scope may establish this binding.
+        namedProject = await preflightProject(authorityMessage, turnIntent);
+      } catch (err) {
+        console.warn('[AgentController] Project preflight failed (non-fatal):', err);
+      }
+    }
+
     const surfaceProjectId = useAtlasContextStore.getState().surfaceProjectId ?? undefined;
-    // A typed Notebook operation carries the project the user explicitly
-    // selected. It is authoritative for this turn, even when the Notebook's
-    // linked project differs.
+    const turnProjectRows = await this.readProjectIdentityRows();
+
+    const turnProjectScope = resolveTurnProjectScope({
+      // A typed Notebook operation carries the project the user explicitly
+      // selected. It is authoritative for this turn, even when the Notebook's
+      // linked project differs.
+      operationProjectId: turnOperation?.projectId,
+      // The project the USER's own message named, already resolved from live
+      // rows by the trusted preflight above.
+      namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
+      routeProjectId: projectId,
+      surfaceProjectId,
+      projects: turnProjectRows,
+    });
     const effectiveProjectId =
-      turnOperation?.projectId ?? projectId ?? surfaceProjectId ?? undefined;
+      turnProjectScope.kind === 'project' ? turnProjectScope.id : undefined;
+    const effectiveProjectName =
+      turnProjectScope.kind === 'project' ? turnProjectScope.name : undefined;
+    // An explicit project context that could not be validated must not become
+    // a portfolio-scoped cloud request. The cloud gate below refuses; a local
+    // turn still runs (it has no egress boundary).
+    const projectScopeUnverified = turnProjectScope.kind === 'invalid';
+    if (projectScopeUnverified) {
+      appWarn('[Atlas]', 'Project scope could not be verified — cloud dispatch will be withheld', {
+        source: turnProjectScope.source,
+        requested: turnProjectScope.requested,
+      });
+    }
+    // ── M2 (B2 closeout) - one CONVERSATION identity, decided before anything
+    // is read or written ─────────────────────────────────────────────────────
+    //
+    // `resolveTurnProjectScope` above answers "which project is this turn
+    // about". That is not necessarily the conversation the user is looking at:
+    // a portfolio chat can name Project B, and a Project A chat can name B too.
+    // Before this split, the controller used the effective project for BOTH,
+    // so a named-project turn was saved into `base::B` while the panel kept
+    // displaying `base` or `base::A`.
+    //
+    // The conversation identity is what the surface is displaying. A typed
+    // Notebook operation is the exception: its selected project is app-bound
+    // authority, so it is the identity of that operation's turn.
+    //
+    // A project conversation may only hold turns about ITS OWN project. A
+    // named turn about another project is refused rather than re-aimed, so
+    // Clear, reload and the visible thread always act on the same transcript.
+    // An explicit PORTFOLIO conversation is allowed to hold a named-project
+    // turn (that is what a portfolio conversation is), with each message
+    // tagged with the effective project so cloud egress stays project-scoped.
+    const requestedConversationProjectId =
+      turnOperation?.projectId ??
+      (hasExplicitConversationIdentity && typeof rawConversationProjectId === 'string'
+        ? rawConversationProjectId.trim() || undefined
+        : undefined);
+    if (
+      requestedConversationProjectId &&
+      !turnProjectRows.some((row) => row.id === requestedConversationProjectId)
+    ) {
+      const response: AgentResponse = {
+        content: CONVERSATION_SCOPE_UNVERIFIED_NOTICE,
+        agentName: 'System',
+        toolCalls: [],
+        metadata: {
+          model: 'System',
+          tier: 'ultraFast',
+          notApplied: true,
+          conversationScopeUnverified: true,
+        },
+      };
+      yield response.content;
+      yield response;
+      return response;
+    }
+    if (
+      requestedConversationProjectId &&
+      effectiveProjectId &&
+      requestedConversationProjectId !== effectiveProjectId
+    ) {
+      const conversationProjectName =
+        turnProjectRows.find((row) => row.id === requestedConversationProjectId)?.name ||
+        requestedConversationProjectId;
+      const response: AgentResponse = {
+        content: conversationProjectMismatchNotice(
+          conversationProjectName,
+          effectiveProjectName || effectiveProjectId
+        ),
+        agentName: 'System',
+        toolCalls: [],
+        metadata: {
+          model: 'System',
+          tier: 'ultraFast',
+          notApplied: true,
+          conversationScopeMismatch: true,
+        },
+      };
+      yield response.content;
+      yield response;
+      return response;
+    }
+    // `null` = explicit portfolio conversation; `undefined` = legacy caller
+    // that uses the effective project for both (unchanged behaviour).
+    const conversationProjectOverride: string | null | undefined = turnOperation
+      ? turnOperation.projectId
+      : hasExplicitConversationIdentity
+        ? requestedConversationProjectId ?? null
+        : undefined;
+    // Every message this turn writes is tagged with the EFFECTIVE project
+    // (what the answer is about), even when it lives in the portfolio row.
+    const turnMessageProjectId = effectiveProjectId ?? requestedConversationProjectId;
+
+    /** Foreign identity markers for the project a specific grant authorised. */
+    const foreignProjectsForGrant = (grantProjectId?: string | null) =>
+      grantProjectId ? foreignProjectIdentities(turnProjectRows, grantProjectId) : undefined;
+
     const turnContext: TurnContext = buildTurnContext({
       activeProjectId: effectiveProjectId,
       raw: rawAtlasContext,
       artifact: surfaceArtifactId
         ? {
             id: surfaceArtifactId,
-            projectId,
+            projectId: effectiveProjectId,
             title: surfaceArtifactTitle,
             type: surfaceArtifactType,
           }
@@ -1587,20 +1836,6 @@ export class AgentController {
       .filter(
         (t): t is { kind: TurnEntityKind; id: string; label: string } => t !== null
       );
-
-    // The turn's own deterministically-established project scope (never collapsed
-    // to a bare id/null — `ProjectScopeState` preserves ambiguous/unresolved).
-    let namedProject: ProjectScopeState = { kind: 'none' };
-    if (hasTrustedUserMessage) {
-      try {
-        // A project named inside a document is not the operator choosing a
-        // project. Only the user's own message and the app-resolved surface
-        // scope may establish this binding.
-        namedProject = await preflightProject(authorityMessage, turnIntent);
-      } catch (err) {
-        console.warn('[AgentController] Project preflight failed (non-fatal):', err);
-      }
-    }
 
     // The project the authority is bound to: a typed Notebook operation's
     // explicitly selected project, else the one the user NAMED (trusted), else
@@ -1931,11 +2166,15 @@ export class AgentController {
         : checkDirectCRUD(authorityMessage);
     if (directCRUD) {
       console.log(`[AgentController] Direct CRUD: ${directCRUD.action}`, directCRUD.parameters);
-      const crudContext = await this.getContext(conversationId, projectId);
+      const crudContext = await this.getContext(
+        conversationId,
+        turnMessageProjectId,
+        conversationProjectOverride
+      );
       const crudCleanMsg = authorityMessage;
       const crudMessageId = newConversationMessageId();
       crudContext.activeUserMessageId = crudMessageId;
-      crudContext.history.push({ role: 'user' as const, kind: 'user', content: crudCleanMsg, messageId: crudMessageId });
+      crudContext.history.push({ role: 'user' as const, kind: 'user', content: crudCleanMsg, messageId: crudMessageId, projectId: effectiveProjectId });
       await this.saveContext(crudContext);
       const crudResponse = await this.executeAction(
         directCRUD.action,
@@ -1963,7 +2202,11 @@ export class AgentController {
       if (proposal && Date.now() - proposal.proposedAt < this.PROPOSAL_TTL_MS) {
         console.log('[AgentController] Executing confirmed proposal:', proposal.action);
         this.pendingProposal.delete(convId);
-        const context = await this.getContext(conversationId, projectId);
+        const context = await this.getContext(
+          conversationId,
+          turnMessageProjectId,
+          conversationProjectOverride
+        );
         // The stored canonical target is authority to execute EXACTLY that
         // mutation. The model's original arguments, and anything the "yes" turn
         // carries, are ignored for target selection — see confirmationTarget.ts.
@@ -1999,7 +2242,11 @@ export class AgentController {
     }
 
     // 3. Get Context
-    const context = await this.getContext(conversationId, projectId);
+    const context = await this.getContext(
+      conversationId,
+      turnMessageProjectId,
+      conversationProjectOverride
+    );
 
     // 4. Push current user message to history (clean — strips doc context preambles)
     //    (`cleanMessage` was computed once at the top of this path.)
@@ -2010,10 +2257,131 @@ export class AgentController {
     //    never by its position in a mutable array.
     const currentUserMessageId = newConversationMessageId();
     context.activeUserMessageId = currentUserMessageId;
-    context.history.push({ role: 'user' as const, kind: 'user', content: cleanMessage, messageId: currentUserMessageId });
+    context.history.push({ role: 'user' as const, kind: 'user', content: cleanMessage, messageId: currentUserMessageId, projectId: effectiveProjectId });
     await this.saveContext(context);
 
-    const routingContext = await this.getRoutingContext(projectId);
+    // ── B2 reliability closeout — the deterministic project-overview route ───
+    //
+    // The independent B2 verification found that the local Qwen3.5-4B did not
+    // reliably pick `get_project_overview` for an ordinary project-status
+    // question; it claimed to have executed `project_pulse` while no tool ran.
+    // The six ordinary shapes are settled here, in software, BEFORE routing or
+    // inference. This decides WHICH tool, never what it says: the ONE read-only
+    // handler computes the answer from the project's own rows.
+    //
+    // It is deliberately a READ path only: a write turn, a document turn and a
+    // turn naming a specific row are not routed. It never calls a model, never
+    // falls back to cloud, and cannot mutate a project record. Project binding,
+    // ambiguity refusal, source failures, UNKNOWN sections and the review
+    // bookmark all ride the existing executor/handler contract.
+    const overviewRoute =
+      hasTrustedUserMessage && !turnOperation
+        ? classifyProjectOverviewRequest({
+            message: authorityMessage,
+            intent: turnIntent,
+            projectScope: namedProject,
+            activeProjectId: effectiveProjectId,
+            hasInlineDocument: hasInlineDocContext,
+          })
+        : ({ matched: false, reason: 'no trusted operator instruction' } as const);
+    if (overviewRoute.matched) {
+      appLog('[Atlas]', 'Deterministic project overview route', {
+        kind: overviewRoute.kind,
+        reason: overviewRoute.reason,
+        projectScope: namedProject.kind,
+        target: 'read-only',
+      });
+      const cancelledResponse = (): AgentResponse => ({
+        // No final answer is yielded: the surface's Stop already told the user
+        // the turn was cancelled, and an empty final response must not overwrite
+        // a partial answer or be persisted as if it were one.
+        content: '',
+        agentName: 'Atlas',
+        toolCalls: [],
+        metadata: { model: 'System', tier: 'ultraFast', cancelled: true, notApplied: true },
+      });
+      if (signal?.aborted) return cancelledResponse();
+
+      const overviewResult = await toolExecutor.execute(
+        { id: `overview-${Date.now()}`, name: 'get_project_overview', args: {} } as any,
+        {
+          sessionId: convId,
+          turnId,
+          // The operator's own message, never the concatenated model prompt.
+          rawUserMessage: cleanMessage,
+          trustedUserMessage: hasTrustedUserMessage ? trustedUserText : undefined,
+          projectId: effectiveProjectId,
+          // The app's strict preflight result. The handler refuses an ambiguous
+          // or explicitly unresolved project before any register read.
+          projectScope: namedProject,
+          namedProjectId: namedProject.kind === 'trusted' ? namedProject.projectId : undefined,
+          namedProjectName: namedProject.kind === 'trusted' ? namedProject.projectName : undefined,
+          mutationAuthority: chatMutationAuthority,
+        } as any
+      );
+
+      // A cancellation that landed while the read was in flight wins: no
+      // persistence, no bookmark, no final answer.
+      if (signal?.aborted) return cancelledResponse();
+
+      const overviewMetadata = (overviewResult.metadata ?? {}) as Record<string, unknown>;
+      const response: AgentResponse = {
+        content: overviewResult.content,
+        agentName: 'Atlas',
+        toolCalls: [
+          {
+            id: `tc-overview-${Date.now()}`,
+            name: 'get_project_overview',
+            args: {},
+            resultMetadata: overviewResult.metadata,
+            resultContent: overviewResult.content,
+          },
+        ],
+        metadata: {
+          // The application chose and executed the tool; no model was called.
+          model: 'System',
+          tier: 'ultraFast',
+          deterministic: true,
+          projectOverview: true,
+          overviewKind: overviewRoute.kind,
+          ...overviewMetadata,
+        },
+      };
+
+      // Persist FIRST, then advance the bookmark: this is the
+      // completed-and-persisted checkpoint, not a read receipt. A failed or
+      // refused overview carries no `reviewMark`, so the mark cannot advance.
+      await this.updateContext(context, cleanMessage, response);
+      const completedProjectId =
+        typeof overviewMetadata.projectId === 'string' ? overviewMetadata.projectId : '';
+      const completedMark = overviewMetadata.reviewMark as
+        | { at?: unknown; id?: unknown }
+        | undefined;
+      if (
+        !signal?.aborted &&
+        response.content.trim() &&
+        completedProjectId &&
+        completedMark &&
+        typeof completedMark.at === 'number' &&
+        typeof completedMark.id === 'string'
+      ) {
+        const commit = await commitCompletedProjectReview(completedProjectId, {
+          at: completedMark.at,
+          id: completedMark.id,
+        });
+        if (!commit.committed && commit.reason !== 'not-advanced') {
+          appWarn('[Atlas]', 'Could not record the completed project review', {
+            reason: commit.reason,
+            error: commit.error,
+          });
+        }
+      }
+
+      yield response;
+      return response;
+    }
+
+    const routingContext = await this.getRoutingContext(effectiveProjectId);
 
     // 5. Determine model tier from context signals — no LLM classification needed.
     //    DirectCRUD (above) handles all unambiguous create/task/note commands via regex.
@@ -2299,6 +2667,11 @@ export class AgentController {
 
     // Build the full assistant prompt with live data context
     const intelligentSystemPrompt = await this.buildAssistantPrompt(routingContext, policy, {
+      // The ONE validated project scope for this turn. The prompt's live
+      // snapshot and context bundle must use it, not the raw route id — those
+      // two disagreed on a standalone register page and produced a
+      // project-scoped grant with a portfolio-wide payload.
+      activeProjectId: effectiveProjectId,
       documentMode: hasInlineDocContext,
       userMessage: cleanMessage,
       intent: turnIntent,
@@ -2316,7 +2689,14 @@ export class AgentController {
       turnContext,
       // STAGE 6 PHASE 7 — the rolling summary enters as conversation_continuity
       // inside the ContextBundle, never as a post-hoc system-message append.
-      historySummary: context.historySummary,
+      // B2: a summary written while another project was open is withheld from a
+      // project-scoped cloud turn; it cannot be proved to belong to this one.
+      historySummary: historySummaryForEgress(
+        context.historySummary,
+        context.historyProjectId,
+        effectiveProjectId,
+        useCloud
+      ),
     });
 
     // Optionally add RAG context for document queries
@@ -2857,7 +3237,11 @@ export class AgentController {
           query: cleanMessage,
           maxResults: taskMaxResults,
           maxChars: taskMaxChars,
-          projectId, // Phase 6A: Auto-detect kbIds from project context
+          // Phase 6A: Auto-detect kbIds from project context. B2: use the ONE
+          // validated project identity, not the raw route id — on a standalone
+          // register page the route has no project even though the surface does,
+          // which made retrieval portfolio-wide on that surface.
+          projectId: effectiveProjectId,
         });
         if (ragResult.success && ragResult.context?.contextText) {
           // Build context - simpler for local mode, layered for cloud
@@ -2943,7 +3327,14 @@ export class AgentController {
     // pressures the next turn). Filter BEFORE slicing, so the window is filled
     // with turns the model may actually see.
     const historyLimit = policy.maxHistoryTurns;
-    const priorHistory = historyForModel(context.history).slice(-(historyLimit + 1), -1);
+    // B2 project identity — a project-scoped CLOUD payload replays only the
+    // turns produced under that project. The global chat panel uses one
+    // conversation id across project pages, so an unfiltered window would carry
+    // Project A's messages into a Project B request. Local turns keep the full
+    // history (no egress boundary applies); an explicitly portfolio-scoped
+    // cloud turn keeps it too, because that grant says "all projects".
+    const historyEntries = historyEntriesForEgress(context.history, effectiveProjectId, useCloud);
+    const priorHistory = historyForModel(historyEntries).slice(-(historyLimit + 1), -1);
     for (const h of priorHistory) {
       chatMessages.push({
         role: h.role === 'assistant' ? 'assistant' : 'user',
@@ -3018,7 +3409,42 @@ export class AgentController {
     // or status line), so the no-tool branch does not then treat that message
     // as the model's own words.
     let contentReplacedByApp = false;
+    // B2 reliability remediation — a local stall that offers the cloud model
+    // must survive the final-response handoff. The marker is a stream-only UI
+    // sentinel; carrying it in metadata keeps the persisted answer readable
+    // (no raw marker in history) while still raising the ONE consent bar.
+    let cloudConsentAudit: CloudConsentAudit | null = null;
+    // The grant that authorizes the primary cloud leg AND its follow-up model
+    // call. It is checked again immediately before any follow-up dispatch, so a
+    // revoked or expired authorization cannot be reused mid-turn.
+    let turnCloudAuthorization: TurnCloudAuthorization | null = null;
+    // A constrained wrapper re-reads the LIVE provider/model/endpoint at each
+    // attempt. The outer `cloudService` is fine for identity and request
+    // construction, but only this wrapper can refuse a destination the grant
+    // did not name — including a single configured provider whose endpoint
+    // changed after the prompt.
+    const dispatchCloudService = (authorization: TurnCloudAuthorization | null) =>
+      authorization?.recipients?.length
+        ? getCloudServiceWithFallback({ allowedRecipients: authorization.recipients })
+        : cloudService;
+    // B2 — the deterministic overview replaced the model's prose on a
+    // model-driven turn. Presentation must show it whole; unlike a listing,
+    // the tool result IS the answer.
+    let overviewAnswerReplacedByApp = false;
     const executedToolCalls: Array<{ name: string; args: any; resultMetadata?: any; resultContent?: string }> = [];
+    // B2 reliability closeout — a cancelled turn ends WITHOUT a final answer.
+    //
+    // `processMessageStream` is consumed with `for await`, which sees yielded
+    // values only and never a generator's `return`. Returning this object ends
+    // the stream promptly and leaves the surface's existing "cancelled" notice
+    // as the only new message: no stale empty answer overwrites a partial one,
+    // no history entry is written and no review bookmark can advance.
+    const cancelledTurnResponse = (): AgentResponse => ({
+      content: '',
+      agentName: 'Atlas',
+      toolCalls: [],
+      metadata: { model: chatModel, cancelled: true, notApplied: true },
+    });
     // Tools whose result passed `wasApplied()` — i.e. something really changed.
     // `executedToolCalls` includes refusals, so it cannot answer that question,
     // and the fabrication guard below needs the difference.
@@ -3136,6 +3562,138 @@ export class AgentController {
     );
 
     const canFallback = !useCloud && useCloudConfigured;
+
+    // ── B2 final closure — the ONE cloud-content authorization gate ──────────
+    //
+    // Every provider call below (the primary cloud leg, the local-timeout
+    // fallback, the local-error fallback and the follow-up continuation) asks
+    // this before it constructs a request. The gate is content-bound for a
+    // one-request grant and project/conversation-bound for an explicit broad
+    // grant; a missing, mismatched, expired or revoked authorization fails
+    // closed with a truthful answer. Nothing is yielded while a prompt is open:
+    // the bar renders from the pending store, so no stale "waiting" text can
+    // survive a Stop or a denial.
+    const consentUserContent = hasTrustedUserMessage ? trustedUserText : message;
+    const buildTurnCloudConsentRequest = (
+      trigger: CloudConsentTrigger,
+      overrides: {
+        payload?: Array<{ role: string; content: string }>;
+        content?: string;
+        messageCount?: number;
+        toolResultCount?: number;
+      } = {}
+    ): CloudDispatchRequest =>
+      buildCloudDispatchRequest({
+        provider: aiProvider,
+        cloudProvider: providerName,
+        cloudModel: cloudService.getModel(),
+        // Every actual destination, primary first. A grant covers exactly this
+        // set; a fallback provider or a changed endpoint is a different
+        // recipient and requires a new decision.
+        recipients: cloudDispatchRecipients(),
+        conversationId: cloudConsentConversationId ?? context.conversationId ?? conversationId ?? 'main',
+        projectId: effectiveProjectId ?? null,
+        // The VALIDATED project name from the same read that produced the id.
+        // It can no longer be missing while the grant is project-scoped, which
+        // is what made the consent bar say "No project scope" for a
+        // project-scoped grant.
+        projectName: effectiveProjectName ?? routingContext.projectInfo?.name,
+        trigger,
+        surface: cloudConsentSurface,
+        content: overrides.content ?? consentUserContent,
+        documentIds: sourceDocuments?.map((d: any) => String(d.id)) ?? [],
+        documentNames: sourceDocuments?.map((d: any) => String(d.name ?? '')) ?? [],
+        imageDataUrls: images,
+        knowledgeBaseId: _kbId,
+        artifactId: surfaceArtifactId,
+        payload: overrides.payload ?? preparedMessages,
+        heavy: isHeavyTier,
+        messageCount: overrides.messageCount,
+        toolResultCount: overrides.toolResultCount,
+      });
+
+    const authorizeTurnCloudDispatch = async (
+      trigger: CloudConsentTrigger,
+      gateOptions: {
+        allowLocalOnlyPrompt?: boolean;
+        requestOverrides?: {
+          payload?: Array<{ role: string; content: string }>;
+          content?: string;
+          messageCount?: number;
+          toolResultCount?: number;
+        };
+      } = {}
+    ) => {
+      // B2 project identity — an explicit project context that could not be
+      // validated must not become a portfolio-scoped cloud request. Withhold
+      // cloud content; the local paths still run.
+      if (projectScopeUnverified) {
+        const audit: CloudConsentAudit = {
+          trigger,
+          outcome: 'local-only',
+          provider: aiProvider,
+          cloudProvider: providerName,
+          projectId: null,
+        };
+        cloudConsentAudit = audit;
+        appWarn('[CloudConsent]', 'Cloud dispatch withheld: project scope could not be verified', {
+          trigger,
+          source: turnProjectScope.kind === 'invalid' ? turnProjectScope.source : 'unknown',
+        });
+        return {
+          allowed: false as const,
+          outcome: 'local-only' as const,
+          notice: PROJECT_SCOPE_UNVERIFIED_NOTICE,
+          audit,
+        };
+      }
+      const request = buildTurnCloudConsentRequest(trigger, gateOptions.requestOverrides ?? {});
+      const result = await authorizeCloudDispatchWithConsent(request, signal, {
+        allowLocalOnlyPrompt: gateOptions.allowLocalOnlyPrompt,
+        onPending: (pending) => {
+          appLog('[CloudConsent]', 'Cloud authorization requested — nothing has been sent', {
+            trigger,
+            provider: request.provider,
+            cloudProvider: request.cloudProvider,
+            projectId: request.projectId,
+            documents: request.documentCount,
+            images: request.imageCount,
+            surface: request.surface,
+            pendingId: pending.id,
+          });
+          eventBus.emit('ai:cloud_consent_required', {
+            message: 'Atlas needs your authorization before sending this request to the cloud model.',
+            estimatedTime: 'until you answer',
+            provider: request.cloudProvider,
+            requestId: pending.id,
+            trigger,
+          });
+        },
+      });
+      cloudConsentAudit = result.audit;
+      if (result.allowed) {
+        appLog('[CloudConsent]', 'Cloud dispatch authorized', {
+          trigger,
+          outcome: result.outcome,
+          scope: result.audit.grantScope,
+          provider: request.provider,
+          cloudProvider: request.cloudProvider,
+          projectId: request.projectId,
+          contentId: result.audit.contentId,
+        });
+      } else if (result.outcome !== 'cancelled') {
+        appLog('[CloudConsent]', 'Cloud dispatch refused — nothing was sent', {
+          trigger,
+          outcome: result.outcome,
+          provider: request.provider,
+          cloudProvider: request.cloudProvider,
+          projectId: request.projectId,
+          contentId: result.audit.contentId,
+        });
+      }
+      return result;
+    };
+
 
     const streamChunk = (chunk: string) => {
       // Native tool calls sentinel — capture and suppress from UI output.
@@ -3266,7 +3824,7 @@ export class AgentController {
         const orMessages = buildCloudMessages(preparedMessages, isHeavyTier);
         try {
           const _deepNumPredict1 = useAiSettingsStore.getState().deepNumPredict ?? 4000;
-          for await (const chunk of cloudService.streamChat(orMessages, {
+          for await (const chunk of dispatchCloudService(turnCloudAuthorization).streamChat(orMessages, {
             // Heavy (doc analysis): large budget for full markdown output.
             // Non-heavy: 4096 tokens to allow multiple tool calls (e.g., task extraction).
             maxTokens: isHeavyTier ? _deepNumPredict1 * 2 : 4096,
@@ -3286,6 +3844,10 @@ export class AgentController {
             // Native image parts (cloud native vision only). Undefined on every
             // text turn, where the adapters are byte-for-byte unchanged.
             images,
+            // Only the destinations the gate just authorized may answer this
+            // request. A fallback to a provider/model/endpoint outside the
+            // grant refuses before dispatch.
+            allowedRecipients: turnCloudAuthorization?.recipients,
             // Cancellation and provider thinking context. The reasoning text is
             // carried ONLY on the native continuation below; it is never shown,
             // stored as prose or logged.
@@ -3338,13 +3900,33 @@ export class AgentController {
         }
       };
 
-      if (forceCloud && useCloudConfigured) {
-        yield* _runCloudStream(`forceCloud (user-approved) [${providerName}]`);
-      } else if (!forceCloud && useCloud) {
-        const routeLabel = hybridHeavyToCloud ? 'hybrid-heavy→cloud' : providerName;
-        yield* _runCloudStream(
-          `${providerName.toUpperCase()} [${routeLabel}] model=${cloudService.getModel()}`
-        );
+      const cloudRoute = (forceCloud && useCloudConfigured) || (!forceCloud && useCloud);
+      if (cloudRoute) {
+        // The authorization decision is made BEFORE _runCloudStream builds or
+        // sends anything. A refusal ends the turn with an app-authored notice;
+        // it never falls through to the local path and never asks the provider.
+        const gate = await authorizeTurnCloudDispatch(forceCloud ? 'force_cloud' : 'cloud_route');
+        if (!gate.allowed) {
+          if (signal?.aborted) return cancelledTurnResponse();
+          const notice = gate.notice;
+          if (notice) {
+            fullContent = notice;
+            contentReplacedByApp = true;
+            noteAppOwned(notice);
+            heldTail = '';
+            yield notice;
+          }
+        } else {
+          turnCloudAuthorization = gate.authorization ?? null;
+          if (forceCloud && useCloudConfigured) {
+            yield* _runCloudStream(`forceCloud (authorized) [${providerName}]`);
+          } else {
+            const routeLabel = hybridHeavyToCloud ? 'hybrid-heavy→cloud' : providerName;
+            yield* _runCloudStream(
+              `${providerName.toUpperCase()} [${routeLabel}] model=${cloudService.getModel()}`
+            );
+          }
+        }
       } else {
         // Warn if user requested cloud but it's not configured
         if (forceCloud && !useCloudConfigured) {
@@ -3438,10 +4020,22 @@ export class AgentController {
           console.error(
             `[AgentController] TTF timeout: ${elapsed}ms > ${TTF_MS}ms deadline — aiProvider=${aiProvider} heavy=${isHeavyTier} mode=${policy.mode} tokens=${estimatedTokens} — model failed to produce first token`
           );
-          fullContent = '';
           heldTail = '';
           streamingToolBlock = false;
           _usedFallback = true;
+          const waitedSeconds = Math.max(1, Math.round(TTF_MS / 1000));
+          // A truthful, actionable, PERSISTED answer. The previous code reset
+          // `fullContent` to '' and only YIELDED the notice, so the final
+          // `AgentResponse.content` (and the history entry, and ChatInterface's
+          // final render) was empty: the timeout notification was silently
+          // removed the moment the stream ended.
+          const cancelSentence =
+            'I stopped waiting and asked the local backend to cancel the request; ' +
+            'it may still be finishing that task, so the next request can briefly wait.';
+          fullContent = '';
+          // Set only after the cloud-content authorization gate allows the
+          // fallback. A refusal leaves it false and runs no provider call.
+          let cloudFallbackAuthorized = false;
 
           if (aiProvider === 'ollama') {
             // Ollama-only mode: check if cloud is even configured before asking
@@ -3451,31 +4045,82 @@ export class AgentController {
               console.warn(
                 '[AgentController] TTF timeout but no cloud configured — giving actionable error'
               );
-              yield '\n\n⚠️ *The local AI model did not respond in time.* This usually means:\n\n' +
-                '1. **The model is still loading** — wait 10-15 seconds and try again\n' +
-                '2. **Ollama/llama-server is stuck** — restart it from the terminal\n' +
+              const notice =
+                `\n\n⚠️ **The local AI model did not respond in time.** No first token arrived within ${waitedSeconds}s. ${cancelSentence}\n\n` +
+                'This usually means:\n\n' +
+                '1. **The model is still loading** — wait 10–15 seconds and try again\n' +
+                '2. **llama-server is stuck** — restart it from the terminal\n' +
                 '3. **The request is too large** — try a shorter message\n\n' +
                 '*To enable cloud fallback, add an OpenRouter API key in Settings → AI.*\n';
+              fullContent = notice;
+              contentReplacedByApp = true;
+              noteAppOwned(notice);
+              yield notice;
             } else {
-              // Cloud is configured — ask for consent
-              eventBus.emit('ai:cloud_consent_required', {
-                message: 'Local AI model is unresponsive. Would you like to use cloud AI instead?',
-                estimatedTime: '~5 seconds',
-                provider: providerName,
+              // Cloud is configured — offer it, but only after the operator
+              // authorizes THIS prepared request. The old code set a marker and
+              // ended the turn; the surface then re-sent the query with
+              // `forceCloud`, which was treated as consent without a content
+              // check. The gate now holds the exact prepared payload.
+              const notice =
+                `\n\n⚠️ **The local AI model did not respond in time.** No first token arrived within ${waitedSeconds}s. ${cancelSentence}\n\n` +
+                'Choose whether to send this request to the cloud model below.\n\n';
+              fullContent = notice;
+              contentReplacedByApp = true;
+              noteAppOwned(notice);
+              yield notice;
+              const gate = await authorizeTurnCloudDispatch('local_timeout', {
+                allowLocalOnlyPrompt: true,
               });
-              yield '\n\n__CLOUD_CONSENT_REQUIRED__';
+              if (!gate.allowed) {
+                if (signal?.aborted) return cancelledTurnResponse();
+                if (gate.notice) {
+                  fullContent += `\n\n${gate.notice}`;
+                  noteAppOwned(gate.notice);
+                  yield `\n\n${gate.notice}`;
+                }
+              } else {
+                turnCloudAuthorization = gate.authorization ?? null;
+                cloudFallbackAuthorized = true;
+              }
             }
           } else {
-            // Hybrid / OpenRouter mode: auto-fallback seamlessly
-            yield '\n\n*(Local model stalled — switching to cloud...)*\n\n';
+            // Hybrid / OpenRouter mode: the timeout notice stays in the final
+            // answer. It must NOT claim a cloud switch before the authorization
+            // exists — the user may keep this local, and a sentence written
+            // first would be false the moment they do.
+            const notice = `\n\n*(The local model did not produce a first token within ${waitedSeconds}s.)*\n\n`;
+            fullContent = notice;
+            noteAppOwned(notice);
+            yield notice;
+            const gate = await authorizeTurnCloudDispatch('local_timeout');
+            if (!gate.allowed) {
+              if (signal?.aborted) return cancelledTurnResponse();
+              if (gate.notice) {
+                fullContent += `\n\n${gate.notice}`;
+                noteAppOwned(gate.notice);
+                yield `\n\n${gate.notice}`;
+              }
+            } else {
+              turnCloudAuthorization = gate.authorization ?? null;
+              cloudFallbackAuthorized = true;
+              const sending = '\n\n*(Sending this prepared request to the cloud destination you authorized.)*\n\n';
+              fullContent += sending;
+              noteAppOwned(sending);
+              yield sending;
+            }
+          }
+          if (cloudFallbackAuthorized) {
+            const beforeFallback = fullContent.length;
             try {
               const orMessages = buildCloudMessages(preparedMessages, isHeavyTier);
               const _deepNumPredict2 = useAiSettingsStore.getState().deepNumPredict ?? 4000;
-              for await (const chunk of cloudService.streamChat(orMessages, {
+              for await (const chunk of dispatchCloudService(turnCloudAuthorization).streamChat(orMessages, {
                 maxTokens: isHeavyTier ? _deepNumPredict2 * 2 : 4096,
                 taskProfile: primaryTaskProfile,
                 tools: cloudNativeTools, // capability-gated, same as the primary cloud path
                 images, // native image parts for a cloud vision turn
+                allowedRecipients: turnCloudAuthorization?.recipients,
                 signal,
                 onProviderReasoning: (text) => {
                   nativeReasoningContent += text;
@@ -3524,13 +4169,30 @@ export class AgentController {
                   if (out !== null) yield out;
                 }
               }
+              if (
+                fullContent.length === beforeFallback &&
+                !nativeToolCallsFromStream &&
+                !signal?.aborted
+              ) {
+                const noAnswer =
+                  '\n\n*The cloud model also returned no answer. Please try again.*';
+                fullContent += noAnswer;
+                contentReplacedByApp = true;
+                noteAppOwned(noAnswer);
+                yield noAnswer;
+              }
             } catch (fallbackErr: any) {
               console.error(
                 `[AgentController] ${providerName.toUpperCase()} fallback failed:`,
                 fallbackErr
               );
               const msg = fallbackErr?.message ?? String(fallbackErr);
-              yield `\n\n*Cloud fallback failed: ${msg}. Check your ${providerName === 'gemini' ? 'Google Gemini' : 'OpenRouter'} API key and model in Settings → AI.*`;
+              const failText = `\n\n*Cloud fallback failed: ${msg}. Check your ${providerName === 'gemini' ? 'Google Gemini' : 'OpenRouter'} API key and model in Settings → AI.*`;
+              const producedCloudText = fullContent.length > beforeFallback;
+              fullContent += failText;
+              if (!producedCloudText) contentReplacedByApp = true;
+              noteAppOwned(failText);
+              yield failText;
             }
           }
         }
@@ -3575,46 +4237,104 @@ export class AgentController {
     );
 
     // Detect error messages from Ollama (language-agnostic patterns)
-    // If detected and fallback is available, retry with cloud model
+    // If detected and fallback is available, retry with cloud model.
+    //
+    // Only MODEL-produced text is evidence of a provider error. When the app
+    // itself replaced the body (an empty-response notice, a timeout notice it
+    // composed), that text must not be re-read as an Ollama error and replaced
+    // with a second, less specific message.
     const isOllamaError =
-      /response timed out|model may be overloaded|error processing|timeout|connection refused|model is busy|failed to generate/i.test(
+      !contentReplacedByApp &&
+      (/response timed out|model may be overloaded|error processing|timeout|connection refused|model is busy|failed to generate/i.test(
         fullContent.toLowerCase()
       ) ||
-      /svarið tímamörk|líkan kann að vera yfirhálað|villa við vinnslu/i.test(
-        fullContent.toLowerCase()
-      ); // Icelandic patterns
+        /svarið tímamörk|líkan kann að vera yfirhálað|villa við vinnslu/i.test(
+          fullContent.toLowerCase()
+        )); // Icelandic patterns
     const shouldRetryWithCloud = isOllamaError && canFallback && !_usedFallback;
 
     if (shouldRetryWithCloud) {
       console.log(
         '[AgentController] Ollama returned error message — checking aiProvider for fallback behavior'
       );
-      fullContent = '';
       heldTail = '';
       streamingToolBlock = false;
       _usedFallback = true;
+      fullContent = '';
+      // Set only after the cloud-content authorization gate allows the retry.
+      let cloudErrorFallbackAuthorized = false;
 
       if (aiProvider === 'ollama') {
         // Strictly local mode: check if cloud is configured before asking consent
         if (!useCloudConfigured) {
-          yield '\n\n⚠️ *The local AI model returned an error.* Try:\n\n' +
-            '1. Restart Ollama/llama-server from the terminal\n' +
+          const notice =
+            '\n\n⚠️ **The local AI model returned an error.**\n\n' +
+            '1. Restart llama-server from the terminal\n' +
             '2. Use a shorter message\n' +
             '3. Add an OpenRouter API key in Settings → AI for cloud fallback\n';
+          fullContent = notice;
+          contentReplacedByApp = true;
+          noteAppOwned(notice);
+          yield notice;
         } else {
-          yield '\n\n__CLOUD_CONSENT_REQUIRED__';
+          const notice =
+            '\n\n⚠️ **The local AI model returned an error.** Choose whether to send this request to the cloud model below.';
+          fullContent = notice;
+          contentReplacedByApp = true;
+          noteAppOwned(notice);
+          yield notice;
+          const gate = await authorizeTurnCloudDispatch('local_error', {
+            allowLocalOnlyPrompt: true,
+          });
+          if (!gate.allowed) {
+            if (signal?.aborted) return cancelledTurnResponse();
+            if (gate.notice) {
+              fullContent += `\n\n${gate.notice}`;
+              noteAppOwned(gate.notice);
+              yield `\n\n${gate.notice}`;
+            }
+          } else {
+            turnCloudAuthorization = gate.authorization ?? null;
+            cloudErrorFallbackAuthorized = true;
+          }
         }
       } else {
-        // Hybrid / OpenRouter mode: auto-fallback seamlessly
-        yield '\n\n*(Local model timed out — switching to cloud...)*\n\n';
+        // Hybrid / OpenRouter mode: the local error notice stays in the final
+        // answer, but the retry is still a cloud dispatch and needs the SAME
+        // content-bound authorization as any other. No switch is announced
+        // before that decision is made.
+        const notice = '\n\n*(The local model returned an error.)*\n\n';
+        fullContent = notice;
+        noteAppOwned(notice);
+        yield notice;
+        const gate = await authorizeTurnCloudDispatch('local_error');
+        if (!gate.allowed) {
+          if (signal?.aborted) return cancelledTurnResponse();
+          if (gate.notice) {
+            fullContent += `\n\n${gate.notice}`;
+            noteAppOwned(gate.notice);
+            yield `\n\n${gate.notice}`;
+          }
+        } else {
+          turnCloudAuthorization = gate.authorization ?? null;
+          cloudErrorFallbackAuthorized = true;
+          const sending = '\n\n*(Sending this prepared request to the cloud destination you authorized.)*\n\n';
+          fullContent += sending;
+          noteAppOwned(sending);
+          yield sending;
+        }
+      }
+      if (cloudErrorFallbackAuthorized) {
+        const beforeFallback = fullContent.length;
         try {
           const orMessages = buildCloudMessages(preparedMessages, isHeavyTier);
           const _deepNumPredict3 = useAiSettingsStore.getState().deepNumPredict ?? 4000;
-          for await (const chunk of cloudService.streamChat(orMessages, {
+          for await (const chunk of dispatchCloudService(turnCloudAuthorization).streamChat(orMessages, {
                 maxTokens: isHeavyTier ? _deepNumPredict3 * 2 : 4096,
                 taskProfile: primaryTaskProfile,
                 tools: cloudNativeTools, // capability-gated, same as the primary cloud path
                 images, // native image parts for a cloud vision turn
+                allowedRecipients: turnCloudAuthorization?.recipients,
                 signal,
                 onProviderReasoning: (text) => {
                   nativeReasoningContent += text;
@@ -3629,13 +4349,29 @@ export class AgentController {
               if (out !== null) yield out;
             }
           }
+          if (
+            fullContent.length === beforeFallback &&
+            !nativeToolCallsFromStream &&
+            !signal?.aborted
+          ) {
+            const noAnswer = '\n\n*The cloud model also returned no answer. Please try again.*';
+            fullContent += noAnswer;
+            contentReplacedByApp = true;
+            noteAppOwned(noAnswer);
+            yield noAnswer;
+          }
         } catch (fallbackErr: any) {
           console.error(
             `[AgentController] ${providerName.toUpperCase()} fallback failed:`,
             fallbackErr
           );
           const msg = fallbackErr?.message ?? String(fallbackErr);
-          yield `\n\n*Cloud fallback failed: ${msg}. Check your ${providerName === 'gemini' ? 'Google Gemini' : 'OpenRouter'} API key and model in Settings → AI.*`;
+          const failText = `\n\n*Cloud fallback failed: ${msg}. Check your ${providerName === 'gemini' ? 'Google Gemini' : 'OpenRouter'} API key and model in Settings → AI.*`;
+          const producedCloudText = fullContent.length > beforeFallback;
+          fullContent += failText;
+          if (!producedCloudText) contentReplacedByApp = true;
+          noteAppOwned(failText);
+          yield failText;
         }
       }
 
@@ -3649,6 +4385,12 @@ export class AgentController {
     // The stream is over: a withheld tail that never became a fence is answer.
     const lastTail = flushHeldTail();
     if (lastTail) yield lastTail;
+
+    // A STOP that landed while the model was streaming ends the turn HERE.
+    // Parsing a partial answer for tool calls would give a cancelled turn a
+    // chance to execute one, and continuing to persist/tool-follow-up is what
+    // made the surface look idle long before the backend was finished.
+    if (signal?.aborted) return cancelledTurnResponse();
 
     // Tool call resolution — BOTH channels converge into ONE normalized
     // representation BEFORE any authorization or execution.
@@ -3971,7 +4713,7 @@ export class AgentController {
             sessionId: convId,
             turnId,
             activeUserMessageId: context.activeUserMessageId,
-            projectId: turnOperation?.projectId ?? context.projectId,
+            projectId: effectiveProjectId,
             namedProjectId: turnOperation
               ? turnOperation.projectId
               : namedProject.kind === 'trusted'
@@ -3983,6 +4725,27 @@ export class AgentController {
                 ? namedProject.projectName
                 : undefined,
             projectScope: turnOperationScope ?? namedProject,
+            // B2 authorization closure — the project this cloud turn was
+            // authorized for. A read that targets another project is refused
+            // before it runs, and a project-scoped read with no argument is
+            // bound to this project, so its rows can never be laundered into
+            // the follow-up cloud request.
+            cloudEgressProjectId:
+              turnCloudAuthorization?.projectId == null
+                ? undefined
+                : turnCloudAuthorization.projectId,
+            cloudEgressProjectName:
+              turnCloudAuthorization?.projectId != null &&
+              turnCloudAuthorization.projectId === effectiveProjectId
+                ? effectiveProjectName
+                : undefined,
+            cloudEgressForeignProjects: foreignProjectsForGrant(
+              turnCloudAuthorization?.projectId
+            ),
+            conversationId: cloudConsentConversationId ?? convId,
+            cloudConsentSurface:
+              cloudConsentSurface === 'interactive' ? 'interactive' : 'headless',
+            signal,
             mutationPolicy: turnMutationPolicy,
             writeEnvelope,
             mutationAuthority: modelMutationAuthority,
@@ -4218,7 +4981,73 @@ User's original request: "${message}"`;
           // A native sentinel captured from a STREAMED follow-up on a
           // native-capable route, if the model answered with a function call.
           let followUpNativeSentinel: string | null = null;
-          if (useCloud) {
+          // The follow-up is a SECOND provider request in the same turn, and it
+          // carries NEW content the operator never saw when the first leg was
+          // authorized: the tool results. A one-request grant authorized its own
+          // payload, not this expanded one, so the follow-up runs the SAME gate
+          // with the exact follow-up messages. An explicit conversation grant
+          // covers it without asking again; otherwise the bar asks (interactive)
+          // or the step stays local (headless).
+          const followUpContinuation: CloudChatMessage[] =
+            nativeToolsEnabled
+              ? providerToolResults.length > 0
+                ? buildNativeContinuationMessages(
+                    buildCloudMessages(preparedMessages, false) as CloudChatMessage[],
+                    providerToolResults,
+                    followUpPrompt,
+                    nativeReasoningContent,
+                  )
+                : ([
+                    { role: 'system', content: followUpSystemPrompt },
+                    { role: 'user', content: followUpPrompt },
+                  ] as CloudChatMessage[])
+              : ([
+                  { role: 'system', content: followUpSystemPrompt },
+                  { role: 'user', content: followUpPrompt },
+                ] as CloudChatMessage[]);
+          const followUpPayload = followUpContinuation.map((m) => ({
+            role: String(m.role),
+            content: typeof (m as any).content === 'string'
+              ? String((m as any).content)
+              : JSON.stringify((m as any).content ?? ''),
+          }));
+          const followUpGate = useCloud
+            ? await authorizeTurnCloudDispatch('follow_up', {
+                requestOverrides: {
+                  payload: followUpPayload,
+                  // The content binding covers the operator's request AND the
+                  // tool results being added. Identical arguments to the same
+                  // tool still produce the same digest, so a genuine retry is
+                  // not punished.
+                  content: `${consentUserContent}\n\n${toolResultsForLoop.join('\n')}`,
+                  toolResultCount: toolResultsForLoop.length,
+                },
+              })
+            : null;
+          const followUpAuthorization =
+            followUpGate?.allowed === true ? followUpGate.authorization ?? null : null;
+          if (useCloud && !followUpAuthorization) {
+            appWarn(
+              '[CloudConsent]',
+              'Follow-up cloud call refused — the tool results are not covered by a live authorization; using the local model',
+              {
+                trigger: 'follow_up',
+                outcome: followUpGate?.outcome ?? 'not-requested',
+                projectId: effectiveProjectId ?? null,
+                toolResults: toolResultsForLoop.length,
+              }
+            );
+            if (signal?.aborted) break;
+            if (followUpGate && !followUpGate.allowed && followUpGate.outcome !== 'cancelled') {
+              const note =
+                followUpGate.notice ??
+                'The tool results were not authorized for the cloud model, so this step ran on the local model.';
+              fullContent += `\n\n${note}`;
+              yield `\n\n${note}`;
+              noteAppOwned(note);
+            }
+          }
+          if (followUpAuthorization) {
             if (nativeToolsEnabled) {
               // The route speaks provider-native tools, so the follow-up goes
               // through the STREAM path (the only path that surfaces the native
@@ -4232,24 +5061,14 @@ User's original request: "${message}"`;
               // result become assistant tool_calls, so the contract can never
               // reference a call with no matching tool message (a proposed delete
               // or a sandbox-blocked write is excluded by construction).
-              const continuationMessages: CloudChatMessage[] =
-                providerToolResults.length > 0
-                  ? buildNativeContinuationMessages(
-                      buildCloudMessages(preparedMessages, false) as CloudChatMessage[],
-                      providerToolResults,
-                      followUpPrompt,
-                      nativeReasoningContent,
-                    )
-                  : ([
-                      { role: 'system', content: followUpSystemPrompt },
-                      { role: 'user', content: followUpPrompt },
-                    ] as CloudChatMessage[]);
+              const continuationMessages = followUpContinuation;
               let acc = '';
-              for await (const chunk of cloudService.streamChat(continuationMessages, {
+              for await (const chunk of dispatchCloudService(followUpAuthorization).streamChat(continuationMessages, {
                 temperature: 0.2,
                 maxTokens: 1200,
                 taskProfile: followUpTaskProfile,
                 tools: cloudNativeTools,
+                allowedRecipients: followUpAuthorization.recipients,
                 signal,
                 onProviderMetadata: captureProviderMetadata,
               })) {
@@ -4266,11 +5085,12 @@ User's original request: "${message}"`;
               // `cloudNativeTools` is provably `[]` here (this branch runs only
               // when `nativeToolsEnabled` is false), so this is byte-for-byte the
               // old `tools: []` while keeping ONE tools expression in the file.
-              const followUpCloud = await cloudService.chat(followUpPrompt, followUpSystemPrompt, {
+              const followUpCloud = await dispatchCloudService(followUpAuthorization).chat(followUpPrompt, followUpSystemPrompt, {
                 temperature: 0.2,
                 maxTokens: 1200,
                 taskProfile: followUpTaskProfile,
                 tools: cloudNativeTools,
+                allowedRecipients: followUpAuthorization.recipients,
               });
               followUpRaw = followUpCloud.response || '';
             }
@@ -4377,7 +5197,7 @@ User's original request: "${message}"`;
                 sessionId: convId,
                 turnId,
                 activeUserMessageId: context.activeUserMessageId,
-                projectId: turnOperation?.projectId ?? context.projectId,
+                projectId: effectiveProjectId,
                 namedProjectId: turnOperation
                   ? turnOperation.projectId
                   : namedProject.kind === 'trusted'
@@ -4388,7 +5208,28 @@ User's original request: "${message}"`;
                   : namedProject.kind === 'trusted'
                     ? namedProject.projectName
                     : undefined,
-                projectScope: turnOperationScope ?? namedProject,
+            projectScope: turnOperationScope ?? namedProject,
+            // B2 authorization closure — the project this cloud turn was
+            // authorized for. A read that targets another project is refused
+            // before it runs, and a project-scoped read with no argument is
+            // bound to this project, so its rows can never be laundered into
+            // the follow-up cloud request.
+            cloudEgressProjectId:
+              turnCloudAuthorization?.projectId == null
+                ? undefined
+                : turnCloudAuthorization.projectId,
+            cloudEgressProjectName:
+              turnCloudAuthorization?.projectId != null &&
+              turnCloudAuthorization.projectId === effectiveProjectId
+                ? effectiveProjectName
+                : undefined,
+            cloudEgressForeignProjects: foreignProjectsForGrant(
+              turnCloudAuthorization?.projectId
+            ),
+            conversationId: cloudConsentConversationId ?? convId,
+            cloudConsentSurface:
+              cloudConsentSurface === 'interactive' ? 'interactive' : 'headless',
+            signal,
                 mutationPolicy: turnMutationPolicy,
                 writeEnvelope,
                 mutationAuthority: modelMutationAuthority,
@@ -4479,6 +5320,11 @@ User's original request: "${message}"`;
       }
     }
 
+    // A STOP during the tool/follow-up phase also ends the turn without a
+    // final answer: an in-flight read may settle, but no further model call,
+    // tool call, history write or review bookmark follows it.
+    if (signal?.aborted) return cancelledTurnResponse();
+
     // HEAVY DOC FALLBACK: Extract content from <RESULT> tags.
     // Both cloud and local models now use <RESULT>...</RESULT> to avoid the
     // fragile show_result action block that local 4B models often fail to produce.
@@ -4518,6 +5364,62 @@ User's original request: "${message}"`;
         contentReplacedByApp = true;
         noteAppOwned(fullContent);
       }
+    }
+
+    // ── B2 reliability closeout — the deterministic overview IS the answer ───
+    //
+    // The independent B2 verification replayed a delivered guided turn whose
+    // deterministic block was exact while the model's prose added unsupported
+    // facts: an "unassigned" meeting item that had an owner, and "two days into
+    // the deadline" for work that was two days PAST it. There is no narrow,
+    // confident way to verify arbitrary prose against a roll-up, so the honest
+    // rule is the one the mission states: when commentary cannot be checked,
+    // show the deterministic answer without it.
+    //
+    // Only a READ-ONLY turn that ran the overview alone is replaced, so a turn
+    // that also changed a row (or read another register) keeps its composed
+    // answer and verified confirmations. The text is app-owned, not model-owned:
+    // the claim check must not read the model's discarded prose.
+    //
+    // FAILURE OF THE PREVIOUS IMPLEMENTATION: this gate tested
+    // `appliedTools.length === 0`, but `recordAppliedOutcome()` correctly records
+    // EVERY tool that passed `wasApplied()` — including a successful read. The
+    // successful `get_project_overview` therefore made the condition false and
+    // the replacement was unreachable. `wasApplied()` is the wrong question here
+    // (it asks "did the tool succeed?", not "did the turn change business data"),
+    // and its global semantics are load-bearing for the claim check, approvals
+    // and accounting. The execution classification is corrected locally: only a
+    // confirmed WRITE tool may veto the replacement.
+    const appliedWriteTools = appliedTools.filter((name) => isWriteOperationName(name));
+    const overviewOnlyCall = executedToolCalls.find(
+      (t) => t.name === 'get_project_overview' && typeof t.resultContent === 'string'
+    );
+    const overviewMeta = overviewOnlyCall?.resultMetadata as
+      | Record<string, unknown>
+      | undefined;
+    const overviewAnswerText = overviewOnlyCall?.resultContent?.trim() ?? '';
+    const overviewSucceeded =
+      !!overviewAnswerText &&
+      overviewMeta?.notApplied !== true &&
+      overviewMeta?.isError !== true &&
+      overviewMeta?.partial !== true;
+    if (
+      overviewSucceeded &&
+      executedToolCalls.length === 1 &&
+      appliedWriteTools.length === 0 &&
+      turnIntent.verb !== 'write' &&
+      !documentWriteTurn
+    ) {
+      fullContent = overviewAnswerText;
+      contentReplacedByApp = true;
+      overviewAnswerReplacedByApp = true;
+      modelOwnedParts.length = 0;
+      noteAppOwned(fullContent);
+      appLog(
+        '[Atlas]',
+        'Project overview: deterministic answer used; unverified model commentary withheld',
+        { turnId }
+      );
     }
 
     // ── Did Atlas CLAIM a change it never made? ──────────────────────────────
@@ -4699,6 +5601,19 @@ User's original request: "${message}"`;
       correctionNotes.push(note);
     }
 
+    // `project_pulse` is a project-page Skill with no chat binding. The generic
+    // claim taxonomy already corrects the "Done — …" shape the live turn used;
+    // this closes the residual shape it does not ("Executed project_pulse
+    // skill") without stacking a second notice on the same answer.
+    if (correctionNotes.length === 0 && claimsProjectPulseExecution(modelOwnedText)) {
+      const note =
+        '\n\n⚠️ Leiðrétting: `project_pulse` er verkfæri á verkefnasíðunni, ekki í spjallinu. ' +
+        'Ekkert Pulse var keyrt og engu var breytt. Nothing was changed.';
+      yield note;
+      fullContent += note;
+      correctionNotes.push(note);
+    }
+
     const response: AgentResponse = {
       content: fullContent,
       agentName: 'Atlas',
@@ -4715,6 +5630,14 @@ User's original request: "${message}"`;
       metadata: {
         model: chatModel,
         tier: isHeavyTier ? 'heavy' : 'foreground',
+        // B2 — the app replaced the model's prose with the deterministic
+        // project overview. The chat renders it whole rather than collapsing
+        // the tool result behind a disclosure.
+        ...(overviewAnswerReplacedByApp ? { deterministicOverviewAnswer: true } : {}),
+        // B2 final closure — the cloud-content authorization decision, with no
+        // content and no raw marker. The UI bar renders from the live pending
+        // store; this record is the traceable outcome (trigger, scope, reason).
+        ...(cloudConsentAudit ? { cloudConsent: cloudConsentAudit } : {}),
         // App-generated verified confirmations. These exist ONLY on this channel
         // — a model cannot write to response metadata — which is what makes the
         // styled "✓ Task created — X" line unforgeable.
@@ -4781,12 +5704,15 @@ User's original request: "${message}"`;
         appWarn('[Atlas]', 'Could not record the delivered briefing', { error: String(e) }),
       );
     }
-    // B2 — "what changed since the previous review" advances on DELIVERY too.
-    // Only an INTERACTIVE turn that actually produced the overview and reached
-    // the user moves the baseline; the autonomous loop has no delivery and must
-    // not swallow changes the user never saw. The mark is the furthest row the
-    // overview READ, carried on the tool result's metadata by the app, never by
-    // the model.
+    // B2 — "what changed since the previous review" advances on a COMPLETED,
+    // PERSISTED interactive turn, not on analysis and not as a read receipt.
+    // Only an INTERACTIVE turn that actually produced the overview and whose
+    // answer was persisted moves the baseline; the autonomous loop has no
+    // interactive completion and must not swallow changes the user never saw.
+    // The mark is the furthest row the overview READ, carried on the tool
+    // result's metadata by the app, never by the model. A cancelled turn, a
+    // partial/failed read (no `reviewMark`) and a turn with no persisted answer
+    // never advance it.
     if (!signal?.aborted && fullContent.trim()) {
       for (const call of executedToolCalls) {
         if (call.name !== 'get_project_overview') continue;
@@ -4798,11 +5724,20 @@ User's original request: "${message}"`;
         if (!projectId || !mark || typeof mark.at !== 'number' || typeof mark.id !== 'string') {
           continue;
         }
-        void commitDeliveredProjectReview(projectId, { at: mark.at, id: mark.id }).catch((e) =>
-          appWarn('[Atlas]', 'Could not record the delivered project review', {
-            error: String(e),
-          }),
-        );
+        // AWAITED, not fire-and-forget: the answer was persisted above, and the
+        // bookmark is only truthful once its own durable write has settled. A
+        // failed write must not leave the session cache claiming a committed
+        // baseline (see `reviewWatermark.ts`); the result is reported here.
+        const commit = await commitCompletedProjectReview(projectId, {
+          at: mark.at,
+          id: mark.id,
+        });
+        if (!commit.committed && commit.reason !== 'not-advanced') {
+          appWarn('[Atlas]', 'Could not record the completed project review', {
+            reason: commit.reason,
+            error: commit.error,
+          });
+        }
       }
     }
     // Both chat surfaces read the finished response from the STREAM (`for await`
@@ -5715,6 +6650,35 @@ User's original request: "${message}"`;
           });
         chatMessages.push({ role: 'user', content: cleanInput });
 
+        // The legacy non-streaming path has no UI to ask. It may use cloud only
+        // under a live grant for this conversation/project; otherwise it falls
+        // through to the local model below. A selected provider is not consent.
+        const legacyRequest = buildCloudDispatchRequest({
+          provider: aiProvider,
+          cloudProvider: cloudSvc.getProviderName(),
+          cloudModel: cloudSvc.getModel(),
+          recipients: cloudDispatchRecipients(),
+          conversationId,
+          projectId: projectId ?? null,
+          trigger: 'cloud_route',
+          surface: 'headless',
+          content: trustedUserMessage ?? cleanInput,
+          payload: chatMessages,
+        });
+        const legacyConsent = authorizeCloudDispatch(legacyRequest);
+        if (!legacyConsent.allowed) {
+          appLog(
+            '[CloudConsent]',
+            'Legacy cloud turn kept local — no matching cloud authorization',
+            {
+              provider: aiProvider,
+              cloudProvider: cloudSvc.getProviderName(),
+              projectId: projectId ?? null,
+            }
+          );
+          throw new Error('CLOUD_CONSENT_NOT_AUTHORIZED');
+        }
+
         // Convert messages array to prompt string for cloud service.
         // chatMessages[0] is the prompt this method just built; the fallback is
         // belt-and-braces and must still be Atlas, never a blank directive.
@@ -5724,7 +6688,12 @@ User's original request: "${message}"`;
           .filter((m) => m.role !== 'system')
           .map((m) => `${m.role}: ${m.content}`)
           .join('\n');
-        const response = await cloudSvc.chat(userMessages, systemPrompt);
+        const legacyService = getCloudServiceWithFallback({
+          allowedRecipients: legacyRequest.recipients,
+        });
+        const response = await legacyService.chat(userMessages, systemPrompt, {
+          allowedRecipients: legacyRequest.recipients,
+        });
         const agentResponse: AgentResponse = {
           content: response.response,
           agentName: 'Cloud',
@@ -5733,8 +6702,10 @@ User's original request: "${message}"`;
         await this.updateContext(context, userInput, agentResponse);
         return agentResponse;
       } catch (cloudError: any) {
-        console.error('[AgentController] Cloud execution failed:', cloudError.message);
-        // Fall back to Ollama if cloud fails
+        if (cloudError?.message !== 'CLOUD_CONSENT_NOT_AUTHORIZED') {
+          console.error('[AgentController] Cloud execution failed:', cloudError.message);
+        }
+        // Fall back to Ollama if cloud fails or cloud use is not authorized
         console.log('[AgentController] Falling back to Ollama after cloud failure');
       }
     }
@@ -5878,8 +6849,28 @@ User's original request: "${message}"`;
   private workingSetConversationId: string | null = null;
   /** Which project the working-set ids were recorded under. */
   private workingSetProjectId: string | undefined = undefined;
+  /**
+   * M1 - one clear generation per DURABLE conversation id. A context loaded
+   * before a successful clear carries the old generation and its late save is
+   * refused, so a stopped turn cannot write its transcript back over the
+   * empty/tombstoned row. The generation advances before the durable attempt:
+   * a failed clear must not be followed by a resurrection either.
+   */
+  private conversationClearEpoch = new Map<string, number>();
 
-  async getContext(conversationId: string, projectId?: string): Promise<AgentContext> {
+  async getContext(
+    conversationId: string,
+    projectId?: string,
+    conversationProjectIdOverride?: string | null
+  ): Promise<AgentContext> {
+    // M2 - `projectId` is the turn's EFFECTIVE project (tools/consent/message
+    // tags). `conversationProjectIdOverride` is the conversation whose durable
+    // row is read. Existing callers omit it and keep the original behaviour:
+    // one identity for both. `null` means the explicit portfolio conversation.
+    const storageProjectId =
+      conversationProjectIdOverride === undefined
+        ? projectId
+        : conversationProjectIdOverride ?? undefined;
     // Ids are recalled per conversation. Carrying one conversation's task ids
     // into another would offer Atlas a row from the wrong project as though it
     // had just looked it up.
@@ -5919,25 +6910,44 @@ User's original request: "${message}"`;
     const context: AgentContext = {
       conversationId,
       projectId,
+      ...(conversationProjectIdOverride !== undefined
+        ? { conversationProjectId: conversationProjectIdOverride }
+        : {}),
       history: [],
     };
 
-    // Try to load existing context
+    // Try to load existing context. A project-scoped conversation lives under
+    // its own storage id; if that row does not exist yet, fall back ONCE to the
+    // legacy base row and filter it by message projectId below.
+    let savedProjectId: string | undefined;
+    const storageId = conversationStorageId(conversationId, storageProjectId);
+    context.clearEpoch = this.conversationClearEpoch.get(storageId) ?? 0;
     try {
-      const saved = await tauriAdapter.invoke<any>('ai:getConversation', conversationId);
+      let saved = await tauriAdapter.invoke<any>('ai:getConversation', storageId);
+      if (!saved?.messages && storageProjectId) {
+        saved = await tauriAdapter.invoke<any>('ai:getConversation', conversationId);
+      }
       if (saved?.messages) {
         context.history = saved.messages;
+      }
+      if (typeof saved?.projectId === 'string' && saved.projectId) {
+        savedProjectId = saved.projectId;
       }
       if (saved?.historySummary) {
         context.historySummary = saved.historySummary;
       }
     } catch (e) {
       // No saved context, start fresh — try localStorage fallback
-      const saved = localStorage.getItem(`conversation_${conversationId}`);
+      const saved =
+        localStorage.getItem(`conversation_${storageId}`) ??
+        (storageProjectId ? localStorage.getItem(`conversation_${conversationId}`) : null);
       if (saved) {
         try {
           const parsed = JSON.parse(saved);
           context.history = parsed.history || [];
+          if (typeof parsed.projectId === 'string' && parsed.projectId) {
+            savedProjectId = parsed.projectId;
+          }
           if (parsed.historySummary) {
             context.historySummary = parsed.historySummary;
           }
@@ -5945,6 +6955,21 @@ User's original request: "${message}"`;
           // Invalid data
         }
       }
+    }
+    context.historyProjectId = savedProjectId;
+
+    // B2 project identity — when a project is on screen, only history produced
+    // under THAT project may be shown or replayed. The global chat panel uses
+    // one conversation id for every project page, so without this filter
+    // switching from Project A to Project B carried A's messages into B's
+    // request (and into the cloud payload). An untagged legacy message is not
+    // assumed to belong to the current project: the absent tag cannot prove it.
+    if (storageProjectId) {
+      context.history = context.history.filter(
+        (msg: any) =>
+          msg?.projectId === storageProjectId ||
+          (!msg?.projectId && savedProjectId === storageProjectId)
+      );
     }
 
     // Clean up messages that contain raw document context prompts
@@ -5982,7 +7007,7 @@ User's original request: "${message}"`;
           : strippedUserMsg;
       const userMessageId = newConversationMessageId();
       context.activeUserMessageId = userMessageId;
-      context.history.push({ role: 'user', kind: 'user', content: finalUserMsg, messageId: userMessageId });
+      context.history.push({ role: 'user', kind: 'user', content: finalUserMsg, messageId: userMessageId, projectId: context.projectId });
     }
 
     // Strip think blocks and tool-call action blocks before saving to history.
@@ -6057,6 +7082,7 @@ User's original request: "${message}"`;
         role: 'assistant',
         kind: 'assistant',
         content: historyContent,
+        projectId: context.projectId,
         messageId: newConversationMessageId(),
         agentName: response.agentName,
         sources: response.sources,
@@ -6086,6 +7112,7 @@ User's original request: "${message}"`;
         role: 'assistant',
         kind: 'claim_correction',
         content: correctionNotice,
+        projectId: context.projectId,
         messageId: newConversationMessageId(),
         agentName: 'System',
         metadata: { claimCorrection: true, at: Date.now() },
@@ -6192,14 +7219,56 @@ User's original request: "${message}"`;
     // Policy already checked above for local mode - this is cloud-only path
     const summaryWordLimit = Math.floor(comprPolicy.summaryBudgetChars / 4); // ~4 chars per word
 
+    // History compression sends the THREAD to a provider after the answer.
+    // A one-request grant authorized that turn's payload, not an unbounded
+    // summary of the whole conversation, so only an explicit CONVERSATION grant
+    // may use cloud here. Without one it compresses locally — never silently.
+    const compressionRequest = comprUseCloud
+      ? buildCloudDispatchRequest({
+          provider: _comprProvider,
+          cloudProvider: comprCloudSvc.getProviderName(),
+          cloudModel: comprCloudSvc.getModel(),
+          // Compression is bound to the service that will actually answer it.
+          // A fallback is deliberately NOT included: compressing the thread is
+          // not worth an extra recipient the user was not shown.
+          recipients: [serviceRecipient(comprCloudSvc)],
+          conversationId: context.conversationId ?? 'main',
+          projectId: context.projectId ?? null,
+          trigger: 'history_compression',
+          surface: 'headless',
+          content: historyText,
+          payload: [{ role: 'user', content: historyText }],
+        })
+      : null;
+    const compressionConsent = compressionRequest
+      ? authorizeCloudDispatch(compressionRequest)
+      : null;
+    const canCompressInCloud = comprUseCloud && mayCompressHistoryInCloud(compressionConsent);
+    if (comprUseCloud && !canCompressInCloud) {
+      appLog(
+        '[CloudConsent]',
+        'History compression kept local — no conversation-scoped cloud authorization',
+        { projectId: context.projectId ?? null }
+      );
+    }
+
     try {
       let summaryText = '';
 
       // Use cloud service if configured for cloud mode, otherwise use Ollama
-      if (comprUseCloud && comprCloudSvc.isConfigured()) {
+      if (
+        canCompressInCloud &&
+        compressionRequest &&
+        comprCloudSvc.isConfigured()
+      ) {
         const prompt = `${existingSummary}Conversation to summarize:\n${historyText}`;
         const systemPrompt = `Write a structured memory summary of this conversation in under ${summaryWordLimit} words. Format:\n- Working on: [project/task context]\n- Key facts: [names, IDs, dates mentioned]\n- Decisions made: [what was created, updated, or decided]\n- Open items: [anything unresolved or pending]\nBe factual and dense — omit filler words. This will be injected as context for the next request.`;
-        const cloudResult = await comprCloudSvc.chat(prompt, systemPrompt);
+        const compressionService = getCloudServiceWithFallback({
+          allowedRecipients: compressionRequest?.recipients,
+        });
+        const cloudResult = await compressionService.chat(prompt, systemPrompt, {
+          allowedRecipients: compressionRequest?.recipients,
+        });
         summaryText = cloudResult.response.trim();
       } else {
         // Fall back to Ollama for local/hybrid when cloud unavailable
@@ -6256,20 +7325,41 @@ User's original request: "${message}"`;
     // then a promotion naming it resolves to nothing and fails closed.
     stampMessageIds(context.history);
     const boundedHistory = trimConversationMessages(context.history).messages;
+    const storageProjectId =
+      context.conversationProjectId === undefined
+        ? context.projectId
+        : context.conversationProjectId ?? undefined;
+    const storageId = conversationStorageId(context.conversationId, storageProjectId);
+    // M1 - a clear that happened after this context was loaded wins. Writing
+    // the pre-clear transcript back is exactly how a stopped turn resurrects a
+    // conversation the user cleared.
+    const currentEpoch = this.conversationClearEpoch.get(storageId) ?? 0;
+    if (context.clearEpoch !== undefined && context.clearEpoch !== currentEpoch) {
+      appWarn(
+        '[AgentController]',
+        'Refused a stale conversation save after a clear',
+        { conversationId: context.conversationId }
+      );
+      return;
+    }
     try {
       await tauriAdapter.invoke('ai:saveConversation', {
-        id: context.conversationId,
-        projectId: context.projectId,
+        id: storageId,
+        // The ROW belongs to the conversation's identity, never to a project a
+        // named turn merely talked about. Message-level `projectId` tags carry
+        // the effective project; the row must stay portfolio/project scoped so
+        // retention and the legacy fallback keep treating it correctly.
+        projectId: storageProjectId,
         messages: boundedHistory,
         historySummary: context.historySummary,
       });
     } catch (e) {
       console.warn('[AgentController] Failed to save context:', e);
       localStorage.setItem(
-        `conversation_${context.conversationId}`,
+        `conversation_${storageId}`,
         JSON.stringify({
           history: boundedHistory,
-          projectId: context.projectId,
+          projectId: storageProjectId,
           historySummary: context.historySummary,
         })
       );
@@ -6283,7 +7373,7 @@ User's original request: "${message}"`;
     // A sweep failure never breaks the save that just succeeded.
     try {
       await sweepDurableConversations(this.conversationRetentionIo, {
-        protectConversationId: context.conversationId,
+        protectConversationId: storageId,
       });
     } catch (e) {
       // Best-effort: the save above already succeeded, so a failed sweep is
@@ -6535,9 +7625,17 @@ User's original request: "${message}"`;
   // cache that ignored the project would keep serving the previous project's
   // name after the user navigates — the exact sibling-project grounding bug
   // this line exists to stop, reintroduced by caching.
-  private _contextSnapshotCache: { text: string; ts: number; projectId?: string } | null = null;
+  private _contextSnapshotCache: {
+    text: string;
+    ts: number;
+    projectId?: string;
+    scopeToProject?: boolean;
+  } | null = null;
 
-  private async getContextSnapshot(activeProjectId?: string): Promise<string> {
+  private async getContextSnapshot(
+    activeProjectId?: string,
+    options: { scopeToProject?: boolean } = {}
+  ): Promise<string> {
     const now = Date.now();
 
     // Check if we should use minimal context (for local CPU model)
@@ -6552,7 +7650,8 @@ User's original request: "${message}"`;
     if (
       this._contextSnapshotCache &&
       now - this._contextSnapshotCache.ts < 30000 &&
-      this._contextSnapshotCache.projectId === activeProjectId
+      this._contextSnapshotCache.projectId === activeProjectId &&
+      this._contextSnapshotCache.scopeToProject === !!options.scopeToProject
     ) {
       return this._contextSnapshotCache.text;
     }
@@ -6593,6 +7692,22 @@ User's original request: "${message}"`;
         explicitProjectId: activeProjectId,
       }).visible;
 
+      // B2 authorization closure — a cloud request authorized for ONE project
+      // must not carry another project's records in its very first payload. The
+      // snapshot is the largest ambient source of them, so a project-scoped
+      // cloud turn sees only that project. Local turns keep the portfolio
+      // snapshot (no egress boundary applies) and global chat has no project.
+      const scopeToProject = !!options.scopeToProject && !!activeProjectId;
+      const renderProjectList = scopeToProject
+        ? projectList.filter((p: any) => p.id === activeProjectId)
+        : projectList;
+      const renderTaskList = scopeToProject
+        ? taskList.filter((t: any) => t.projectId === activeProjectId)
+        : taskList;
+      const renderEventList = scopeToProject
+        ? eventList.filter((e: any) => e.projectId === activeProjectId)
+        : eventList;
+
       const todayMidnight = new Date();
       todayMidnight.setHours(0, 0, 0, 0);
 
@@ -6601,11 +7716,11 @@ User's original request: "${message}"`;
       // The active project goes FIRST and by name. Without it the cloud path
       // had no way to answer "which project am I looking at" — see
       // `activeProjectLine`.
-      snapshot += activeProjectLine(projectList, activeProjectId);
+      snapshot += activeProjectLine(renderProjectList, activeProjectId);
 
       // Projects — show name + ID + status for up to 8 (ID required for create_task/create_event)
-      if (projectList.length > 0) {
-        const shown = projectList
+      if (renderProjectList.length > 0) {
+        const shown = renderProjectList
           .slice(0, 8)
           .map((p: any) => {
             let entry = `"${p.name}" (id:${p.id}) [${p.status}]`;
@@ -6619,13 +7734,13 @@ User's original request: "${message}"`;
             return entry;
           })
           .join(', ');
-        snapshot += `Projects (${projectList.length} total): ${shown}.\n`;
+        snapshot += `Projects (${renderProjectList.length} total): ${shown}.\n`;
       } else {
         snapshot += 'No projects yet.\n';
       }
 
       // Tasks — open only, with ALL titles so the AI can avoid creating duplicates
-      const openTasks = taskList.filter((t: any) => isOpenTask(t));
+      const openTasks = renderTaskList.filter((t: any) => isOpenTask(t));
       if (openTasks.length > 0) {
         const overdue = openTasks.filter(
           (t: any) => t.dueDate && new Date(t.dueDate) < todayMidnight
@@ -6653,7 +7768,7 @@ User's original request: "${message}"`;
           tasksByProject.get(projId)!.push(t);
         }
         for (const [projId, projTasks] of tasksByProject) {
-          const proj = projectList.find((p: any) => p.id === projId);
+          const proj = renderProjectList.find((p: any) => p.id === projId);
           const label = proj ? proj.name : 'No project';
           const titles = projTasks
             .slice(0, 20)
@@ -6680,20 +7795,25 @@ User's original request: "${message}"`;
       }
 
       // Today's calendar events
-      if (eventList.length > 0) {
-        const eventNames = eventList
+      if (renderEventList.length > 0) {
+        const eventNames = renderEventList
           .slice(0, 5)
           .map((e: any) => {
             const time = e.startTime ? ` at ${e.startTime}` : '';
             return `"${e.title}"${time}`;
           })
           .join(', ');
-        snapshot += `Today's events (${eventList.length}): ${eventNames}.\n`;
+        snapshot += `Today's events (${renderEventList.length}): ${eventNames}.\n`;
       } else {
         snapshot += 'No events today.\n';
       }
 
-      this._contextSnapshotCache = { text: snapshot.trim(), ts: now, projectId: activeProjectId };
+      this._contextSnapshotCache = {
+        text: snapshot.trim(),
+        ts: now,
+        projectId: activeProjectId,
+        scopeToProject,
+      };
       return snapshot.trim();
     } catch {
       return 'Context unavailable.';
@@ -7130,6 +8250,13 @@ DO NOT respond in English or any other language under any circumstances.`;
     routingContext: RoutingContext,
     policy?: ModePolicy,
     opts?: {
+      /**
+       * B2 project isolation — the ONE validated project scope for this turn
+       * (see `atlasRuntime/turnProjectScope.ts`). When absent, the route's
+       * project is used for legacy callers; the main chat path always supplies
+       * the validated value.
+       */
+      activeProjectId?: string;
       documentMode?: boolean;
       userMessage?: string;
       intent?: TurnIntent;
@@ -7173,13 +8300,14 @@ DO NOT respond in English or any other language under any circumstances.`;
 
     const isLocalMode = policy?.mode === 'local';
     const mode: AtlasMode = isLocalMode ? 'local' : 'cloud';
-    // Pass the current projectId to BOTH builders. The cloud path used to call
-    // `getContextSnapshot()` with no argument, so the active project was known,
-    // fetched, and then discarded before it reached the prompt.
-    const activeProjectId = routingContext.lastEntityId;
+    // The validated project scope for this turn. The cloud path used to call
+    // `getContextSnapshot()` with `routingContext.lastEntityId`, i.e. the raw
+    // route id, while the consent request used the surface project — the
+    // mismatch this parameter closes.
+    const activeProjectId = opts?.activeProjectId ?? routingContext.lastEntityId;
     const rawContext = isLocalMode
       ? await this._getMinimalContext(activeProjectId)
-      : await this.getContextSnapshot(activeProjectId);
+      : await this.getContextSnapshot(activeProjectId, { scopeToProject: true });
 
     // TokenJuice: compress context before sending to LLM
     const { compressed: liveData } = compressContext(rawContext, isLocalMode ? 80 : 120);
@@ -7309,19 +8437,87 @@ DO NOT respond in English or any other language under any circumstances.`;
   /**
    * Clear conversation context
    */
-  async clearContext(conversationId: string): Promise<void> {
+  async clearContext(conversationId: string, projectId?: string): Promise<void> {
     console.log(`[AgentController] Clearing context for: ${conversationId}`);
 
-    // Always clear localStorage (works in both browser and Tauri modes)
-    localStorage.removeItem(`conversation_${conversationId}`);
+    // The durable transcript is per project. Clear ONLY the identified
+    // conversation: a project clear must never delete the portfolio row or
+    // another project's transcript, and it must not migrate the legacy row.
+    const storageId = conversationStorageId(conversationId, projectId);
 
-    // Also try IPC
+    // M1 - advance the generation BEFORE the durable attempt. A late save from
+    // a turn that was stopped for this clear must not write the transcript back
+    // over the row, whether the clear succeeds or fails.
+    this.conversationClearEpoch.set(
+      storageId,
+      (this.conversationClearEpoch.get(storageId) ?? 0) + 1
+    );
+
     try {
-      await tauriAdapter.invoke('ai:clearConversation', conversationId);
-      console.log('[AgentController] Context cleared via IPC');
+      if (projectId) {
+        // Write an EMPTY project row rather than deleting the storage id. The
+        // empty row is the durable "cleared" boundary: `getContext` no longer
+        // falls back to the legacy base row for this project, while that base
+        // row keeps every other project's and the portfolio's messages intact.
+        await tauriAdapter.invoke('ai:saveConversation', {
+          id: storageId,
+          projectId,
+          messages: [],
+        });
+      } else {
+        // An explicit portfolio clear is the base conversation itself.
+        await tauriAdapter.invoke('ai:clearConversation', storageId);
+      }
     } catch (e) {
-      console.warn('[AgentController] IPC clear failed (non-critical):', e);
+      // M1 - a failed durable clear is a FAILED clear. The conversation is
+      // still there, the UI must keep showing it, and no local success marker
+      // may be written. Propagate the failure so the surface can say so.
+      appError(
+        '[AgentController] Conversation clear failed',
+        e instanceof Error ? e.message : String(e)
+      );
+      throw new Error(
+        'The conversation could not be cleared, so it is still here. ' +
+          'Check that the app can write to its database, then try again.'
+      );
     }
+
+    // Only a durable success may withdraw the conversation's authorizations or
+    // discard the ids/attachments that belong to it.
+    //
+    // Clearing withdraws every cloud authorization scoped to THIS conversation
+    // identity (project or explicit portfolio) and closes a prompt still
+    // waiting on it. The global panel shares one conversation id across project
+    // pages, so a project clear must not revoke another project's grant or
+    // close its pending prompt.
+    clearCloudConsentForConversation(conversationId, projectId ?? null);
+
+    // The working set and attachment materials belong to the conversation that
+    // was just erased. Leaving them would offer the next turn row ids from a
+    // thread the user cleared.
+    clearWorkingSet();
+    clearAttachmentMaterials();
+    this.workingSetConversationId = null;
+    this.workingSetProjectId = undefined;
+
+    try {
+      if (projectId) {
+        // The local mirror agrees with the durable tombstone written above.
+        localStorage.setItem(
+          `conversation_${storageId}`,
+          JSON.stringify({ history: [], projectId })
+        );
+      } else {
+        localStorage.removeItem(`conversation_${storageId}`);
+      }
+    } catch (e) {
+      // The durable clear already succeeded; a full/quota-blocked local mirror
+      // must not be reported as a failed clear or keep the thread on screen.
+      appWarn('[AgentController]', 'Local conversation mirror could not be updated after clear', {
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+    console.log('[AgentController] Context cleared');
   }
 
   // ============================================================================

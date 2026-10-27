@@ -44,8 +44,10 @@ import {
   type AnalysisInput,
 } from '../lib/communications/analysis';
 import { buildLiveContextBundle } from '../lib/context';
+import { seedBatchCloudAuthorization } from './cloudConsentTestUtils';
 
 const P = 'aaaaaaaa-1111-4111-8111-111111111111';
+const auth = seedBatchCloudAuthorization({ projectId: P });
 
 /** A UUID-ish id so it passes the bundle's structural id validation. */
 function uid(n: number): string {
@@ -118,7 +120,7 @@ describe('Stage-6 Phase 7 — Integration B: candidate admission through the rea
 
   it('the production chain analyzeCommunication renders exactly the selected candidate set', async () => {
     const selected = selectAnalysisCandidates(input([candidate({ id: uid(1), label: 'RFI-001' })]));
-    await analyzeCommunication(selected);
+    await analyzeCommunication(selected, auth);
     const packet = JSON.parse(cloud.prompts[0]);
     expect(packet.project.id).toBe(P);
     expect(packet.candidates.map((c: { id: string }) => c.id)).toEqual([uid(1)]);
@@ -138,7 +140,7 @@ describe('Stage-6 Phase 7 — Integration B: candidate admission through the rea
 
   it('the fail-open path is gone at the source seam', async () => {
     const forbidden = [candidate({ id: 'bad id with spaces' })];
-    await analyzeCommunication(input(forbidden));
+    await analyzeCommunication(input(forbidden), auth);
     const packet = JSON.parse(cloud.prompts[0]);
     expect(packet.candidates).toEqual([]);
   });
@@ -217,7 +219,7 @@ describe('Stage-6 Phase 7 — Integration B: the communication_analysis profile 
     const selected = selectAnalysisCandidates(input([canonical, misStamped]));
     expect(selected.candidates.map((c) => c.id)).toEqual([uid(1)]);
 
-    await analyzeCommunication(input([canonical, misStamped]));
+    await analyzeCommunication(input([canonical, misStamped]), auth);
     const packet = JSON.parse(cloud.prompts[0]);
     expect(packet.candidates.map((c: { id: string }) => c.id)).toEqual([uid(1)]);
     // No candidate id and no candidate content from the mis-stamped row.

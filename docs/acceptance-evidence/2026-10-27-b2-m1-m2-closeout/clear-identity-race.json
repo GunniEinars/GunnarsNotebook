@@ -1,0 +1,81 @@
+{
+  "scope": "B2 final M1 correction - pending Clear chat identity race",
+  "date": "2026-10-27",
+  "finding": "A pending Clear A could modify the currently displayed conversation after the user switched to Project B, and a failed Clear A produced a failure toast while B was displayed.",
+  "cause": {
+    "ChatInterface": "clearChat applied setMessages([welcome]) unconditionally after the awaited durable clear, and toasted a failure regardless of the displayed identity.",
+    "EnhancedChatPanel": "clearChat called clearMessages(conversationId) unconditionally; the Notebook message store is keyed by conversation id only and is shared by every project in the same notebook."
+  },
+  "correction": {
+    "pin": "Pin the displayed conversation identity when Clear begins (projectIdentityKey / conversationId::projectId).",
+    "successGate": "After the durable clear resolves, apply the cleared UI only while the displayed identity still matches the pinned identity.",
+    "failureGate": "Show the failure toast only while the targeted identity is still displayed; never blame the conversation now on screen.",
+    "staleRead": "On a matching completion, advance the existing monotonic history sequence before showing the cleared thread.",
+    "durable": "The durable clear is never cancelled or undone because the user navigated away; no local success marker is written on failure."
+  },
+  "surfaces": ["ChatInterface (Global Atlas)", "EnhancedChatPanel (Notebook Atlas)"],
+  "tests": {
+    "files": [
+      "src/renderer/tests/b2StandaloneConversation.test.tsx",
+      "src/renderer/tests/b2NotebookClearIdentityRace.test.tsx"
+    ],
+    "method": "REAL components + REAL agentController; deferred conversation_save / conversation_load IPC",
+    "scenarios": [
+      "A->B during successful Clear A",
+      "A->B during failed Clear A",
+      "A->B->A before Clear A settles",
+      "portfolio<->project switching",
+      "two near-simultaneous clears",
+      "Clear followed by reload",
+      "stale asynchronous completion after identity change"
+    ],
+    "assertions": ["displayed messages", "toast calls", "durable conversation rows", "localStorage mirror"],
+    "focusedFiles": { "passed": 29, "failed": 0 },
+    "focusedM1M2Set": { "passed": 84, "failed": 0 }
+  },
+  "beforeAfter": {
+    "controlledRevert": "Both clearChat implementations temporarily restored to pre-C5 behaviour; corrected files restored byte-for-byte.",
+    "preFix": { "failed": 8, "passedRaceCases": 6, "failures": [
+      "ChatInterface: successful A->B during Clear A",
+      "ChatInterface: failed A->B during Clear A",
+      "Notebook: successful A->B during Clear A",
+      "Notebook: failed A->B during Clear A"
+    ]},
+    "postFix": { "focusedFilesPassed": 29, "failed": 0 }
+  },
+  "gates": {
+    "tsc": "0 errors",
+    "fullRendererUnit": "7,902 passed / 23 skipped / 0 failed (463 files passed, 16 skipped)",
+    "eslint": "0 errors (4,482 standing warnings)",
+    "powershellLint": "19 clean",
+    "native": {
+      "standaloneHistory": "29/29",
+      "consentClosure": "16/16",
+      "scriptedB2Isolation": "26/26",
+      "localWait": "13/13",
+      "deterministicTimeout": "18/18"
+    },
+    "productionRoots": "byte-identical before/after every native run"
+  },
+  "nativeRaceProbe": {
+    "status": "BLOCKED",
+    "reason": "Release WebView2 exposes no CDP endpoint (sendDevToolsCommand unavailable; remote-debugging-port argument produced no target); page-script instrumentation runs in a separate world and patching window.__TAURI_INTERNALS__.invoke did not intercept the app's cached Tauri invoke (command list stayed empty after a real Clear); CSP forbids a main-world inline/eval hook.",
+    "decision": "No production delay hook and no CSP weakening were added. The exact race is proved by the real-renderer deferred-persistence suites; the five existing native gates were re-run to prove no regression."
+  },
+  "limitations": [
+    "Notebook panel unmount/reopen during a pending Clear: the completion is gated by the panel instance's displayed identity; a replaced instance for a different project of the same notebook is outside the covered scenario, while the durable clear still targets only A.",
+    "Native failure injection not performed; the failed-clear path uses the real controller and components with an injected IPC rejection."
+  ],
+  "identity": {
+    "installedProduction": { "version": "3.79.36", "bytes": 27451415, "sha256": "49A48593541869C181A6358ECB1A4CD845859ABF5D0E08F9C4D96BFE1541410F", "changed": false },
+    "frozenRc": { "bytes": 9446896, "sha256": "7B86FDF51F655AC44EB44767DB6BC321C3D95AA9AA26DE635462CE8B4C0D6D6C", "changed": false },
+    "acceptanceBinary": { "bytes": 27695261, "sha256": "70714E0A5145CDB927A083452929D9FEC262F4BB603011B951ECF20A63F15B9B", "fileVersion": "3.79.37", "bundle": "none" },
+    "sourceHashes": {
+      "src/renderer/components/ai/ChatInterface.tsx": "F90403F4ED3B046723C7E6087FE06D3B39AA08573752A30D05EBC0D82698740F",
+      "src/renderer/components/notebook/EnhancedChatPanel.tsx": "5886F59B923210092DE5010133739E555216FDB33EC4D94AD7F423151DA00C9E",
+      "src/renderer/tests/b2StandaloneConversation.test.tsx": "9CFDED29D75F8D74940FE67B0D3BDD994CF7E696B0F0852F71F8EB10011285C2",
+      "src/renderer/tests/b2NotebookClearIdentityRace.test.tsx": "5C6EEC622758003A14D5EB1E11D5F8C9230FF95B93C873BCD9C4ECDDD20D4A30",
+      ".e2e-tauri/atlas-b2-standalone-history.mjs": "CF73505E6FD99476394206F6F6CE1EAA5D6173FABD96546F892B008F67E6F069"
+    }
+  }
+}

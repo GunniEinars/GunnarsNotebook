@@ -768,7 +768,11 @@ describe('agentController wires the runtime, and gates tools on the EXECUTION ta
     // ONE tools expression for every cloud call — never a hardcoded `[]` that
     // ignores what the route can do, and never the full catalogue dumped at a
     // route that cannot use it.
-    const toolsUsages = [...src.matchAll(/cloudService\.(?:streamChat|chat)\([^)]*\{([^}]*)\}/gs)];
+    const toolsUsages = [
+      ...src.matchAll(
+        /(?:cloudService|dispatchCloudService\([^)]*\))\.(?:streamChat|chat)\([^)]*\{([^}]*)\}/gs
+      ),
+    ];
     expect(toolsUsages.length).toBeGreaterThan(0);
     for (const m of toolsUsages) {
       expect(

@@ -31,6 +31,7 @@ import { runInboxSync, type InboxSyncOutcome } from './sync';
 import {
   runCommunicationIntelligence,
   type CommunicationIntelligenceResult,
+  type CommunicationsAnalysisAuthorization,
 } from './pipeline';
 import { cloudAvailable } from '../aiRouting';
 
@@ -54,6 +55,13 @@ export interface ReviewNowOptions {
   intervalMinutes?: number;
   maxAnalyses?: number;
   now?: number;
+  /**
+   * WHO asked for this review. The tool executor supplies `interactive` from a
+   * chat surface (the shared consent bar), `headless` from the operator bridge,
+   * and omits it everywhere else (fail closed). A review never inherits the
+   * watcher's background permission.
+   */
+  analysisAuthorization?: CommunicationsAnalysisAuthorization;
   /** Test seams. */
   syncInbox?: (options: {
     firstSyncLookbackHours: number;
@@ -84,6 +92,10 @@ export interface ReviewNowResult {
   relevantPending: number;
   analyzed: number;
   analysisFailed: number;
+  /** Messages left pending because the cloud batch was not authorized. */
+  analysisNotAuthorized: number;
+  analysisAuthorizationOutcome: string;
+  analysisAuthorizationNotice: string;
   /** Not-yet-started meetings, deliberately left for after they begin. */
   deferred: number;
   /**
@@ -169,6 +181,7 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
       now,
       maxAnalyses: Math.max(1, Math.min(options.maxAnalyses ?? REVIEW_NOW_MAX_ANALYSES, 50)),
       manualTrigger: true,
+      analysisAuthorization: options.analysisAuthorization ?? { source: 'headless' },
     });
   } catch (e) {
     readReason = readReason || String(e);
@@ -192,6 +205,9 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
       relevantPending: 0,
       analyzed: 0,
       analysisFailed: 0,
+      analysisNotAuthorized: 0,
+      analysisAuthorizationOutcome: 'not-requested',
+      analysisAuthorizationNotice: '',
       deferred: 0,
       deferredLifecycle: 0,
       deferredLifecycleProjects: [],
@@ -251,6 +267,9 @@ export async function reviewCommunicationsNow(options: ReviewNowOptions = {}): P
     relevantPending: result.analysisQueueBefore,
     analyzed: result.analyzed,
     analysisFailed: result.analysisFailed,
+    analysisNotAuthorized: result.analysisNotAuthorized,
+    analysisAuthorizationOutcome: result.analysisAuthorizationOutcome,
+    analysisAuthorizationNotice: result.analysisAuthorizationNotice,
     deferred: result.deferred,
     deferredLifecycle: result.deferredLifecycle,
     deferredLifecycleProjects: result.deferredLifecycleProjectIds.map((id) => ({
@@ -316,6 +335,14 @@ export function renderReviewNow(r: ReviewNowResult): string {
       `• ${r.deferredLifecycle} message(s) were deliberately NOT analysed because their project is Frozen or Closed` +
         (names ? ` (${names})` : '') +
         ' — the evidence is stored and will be interpreted once the project is reactivated. This is not a failure and nothing is missing.',
+    );
+  }
+
+  if (r.analysisNotAuthorized > 0) {
+    lines.push(
+      `• ${r.analysisNotAuthorized} message(s) were NOT analysed because the cloud model was not authorized for this batch. ` +
+        (r.analysisAuthorizationNotice || 'Nothing was sent to the cloud model.') +
+        ' They remain queued — nothing was lost.',
     );
   }
 

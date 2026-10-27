@@ -26,18 +26,30 @@ import {
 // Note: AI Diagnostics and Debug features have been moved to Settings page
 import type { AIProvider } from '@/shared/types';
 import { agentController, MAIN_CHAT_CONVERSATION_ID } from '@/renderer/lib/agentController';
-import { initCloudServicesFromDB } from '@/renderer/lib/cloudProviderFactory';
+import { getCloudService, initCloudServicesFromDB } from '@/renderer/lib/cloudProviderFactory';
+import {
+  authorizeCloudDispatchWithConsent,
+  buildCloudDispatchRequest,
+} from '../../lib/cloudConsent';
+import { cloudDispatchRecipients } from '../../lib/cloudDestination';
+import { usePendingCloudConsent } from '../../lib/useCloudConsent';
+import { CloudConsentBar } from './CloudConsentBar';
 import { effectiveProviderLabel } from '../../lib/effectiveProvider';
 import { ToolCallSummary } from './ToolCallSummary';
-import { splitToolResults } from '../../lib/toolResultPresentation';
+import { presentAssistantContent } from '../../lib/toolResultPresentation';
+import { resolveFinalAssistantContent } from '../../lib/assistantFinalContent';
+import { localModelWaitLabelKey } from '../../lib/localModelStatus';
 import { tauriAdapter } from '@/renderer/lib/tauriAdapter';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { useToast } from '../ui/toast';
+import { appError } from '../../store/useLogStore';
 
 import type { ToolCall } from '@/shared/types';
 
 import { useAiConversationStore } from '../../store/useAiConversationStore';
 import { useAtlasProactiveStore } from '../../store/useAtlasProactiveStore';
+import { useAtlasContextStore } from '../../store/useAtlasContextStore';
+import type { TurnProjectScope } from '../../lib/atlasRuntime/turnProjectScope';
 import { InlineApproval } from './InlineApproval';
 import { AtlasSourceLinks } from './AtlasSourceLinks';
 import { VerifiedConfirmations, ClaimCorrection } from './VerifiedConfirmations';
@@ -46,6 +58,8 @@ import { ArtifactEditPreview } from '../artifacts/ArtifactEditPreview';
 import { MODELS } from '../../lib/models';
 import { formatTime } from '../../lib/dateFormat';
 import { notifyOperatorAtlasInteraction } from '../../lib/atlasInteractionSignal';
+import { conversationStorageId } from '../../lib/conversationIdentity';
+import { useGlobalChatClearStore } from '../../store/useGlobalChatClearStore';
 
 interface Message {
   role: 'user' | 'assistant' | 'system';
@@ -105,6 +119,32 @@ export function ChatInterface() {
   // reads the current location and works anywhere under <Router>.
   const location = useLocation();
   const params: { id?: string } = matchPath('/projects/:id', location.pathname)?.params ?? {};
+  const routeProjectId = params.id;
+  // B2 project identity — a standalone `/tasks`, `/rfis` or `/risks` page has
+  // no route project; it publishes the project of its open/selected row here.
+  // The chat panel must use the SAME identity the turn resolves, not the raw
+  // route id (which is undefined on those pages).
+  const surfaceProjectId = useAtlasContextStore((s) => s.surfaceProjectId);
+  const projectIdentityKey = `${routeProjectId ?? ''}|${surfaceProjectId ?? ''}`;
+  const identityKeyRef = useRef(projectIdentityKey);
+  identityKeyRef.current = projectIdentityKey;
+  const routeProjectIdRef = useRef<string | undefined>(routeProjectId);
+  routeProjectIdRef.current = routeProjectId;
+  /** The validated scope for the identity currently on screen. */
+  const resolvedScopeRef = useRef<{ identity: string; scope: TurnProjectScope } | null>(null);
+  /** Monotonic guard: a slow history read may never overwrite a newer identity. */
+  const historySeqRef = useRef(0);
+  const loadedIdentityKeyRef = useRef<string | null>(null);
+  /** The identity a turn was sent under, so navigation cannot re-scope it. */
+  const sendIdentityKeyRef = useRef<string | null>(null);
+  /**
+   * The ONE active interactive turn. A successful Clear invalidates the turn it
+   * belongs to; that turn may never clear a NEWER turn's busy state or write a
+   * stale completion into the cleared transcript.
+   */
+  const turnTokenRef = useRef(0);
+  /** Canonical conversation identity of the active turn (for Clear scoping). */
+  const activeTurnConversationIdentityRef = useRef<string | null>(null);
   const { t } = useTranslation(['ai', 'common']);
   const toast = useToast();
   const [messages, setMessages] = useState<Message[]>([
@@ -120,6 +160,11 @@ export function ChatInterface() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const MAX_IMAGES = 4;
   const [loading, setLoading] = useState(false);
+  // B2 reliability closeout — Stop is a REQUEST, not an instant. The surface
+  // stays busy until the controller generator has unwound and the backend
+  // stream has been cancelled, so the next send cannot race the stopped turn.
+  const [cancelling, setCancelling] = useState(false);
+  const stopRequestedRef = useRef(false);
   const [thinkingStep, setThinkingStep] = useState<string | null>(null);
   const [abortController, setAbortController] = useState<AbortController | null>(null);
   const [aiProvider, setAiProvider] = useState<AIProvider>('ollama');
@@ -130,6 +175,23 @@ export function ChatInterface() {
   const [serverStatus, setServerStatus] = useState<any[]>([]);
   const [conversationId] = useState(MAIN_CHAT_CONVERSATION_ID);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+
+  // B2-C8 — the conversation identity this panel is DISPLAYING, in the SAME
+  // canonical form the durable row, the controller's clear epoch and
+  // `agentController.clearContext` use. The route project wins over a standalone
+  // page's published surface project, exactly as `resolveTurnProjectScope`
+  // does; the portfolio has no project and uses the base id.
+  const displayedProjectId = routeProjectId || surfaceProjectId || undefined;
+  const displayedConversationIdentity = conversationStorageId(
+    conversationId,
+    displayedProjectId
+  );
+  // A durable Clear is pending for THIS identity. Only this conversation is
+  // blocked; another project or the portfolio remains fully available.
+  const isClearingDisplayed = useGlobalChatClearStore(
+    (state) =>
+      (state.clearingByIdentity[displayedConversationIdentity] ?? 0) > 0
+  );
 
   // Ensure shared conversation store has this conversation
   useEffect(() => {
@@ -167,12 +229,11 @@ export function ChatInterface() {
     isWarmingUp: false,
     modelName: '',
   });
-  const [streamingStatus, setStreamingStatus] = useState<string>('');
   const [ollamaOffline, setOllamaOffline] = useState(false);
-  // Cloud consent — shown when local model stalls and OpenRouter is available
-  const [cloudConsentQuery, setCloudConsentQuery] = useState<string | null>(null);
+  // The ONE pending cloud-content authorization prompt for this conversation.
+  // It drives the shared bar; nothing is sent until it is resolved.
+  const pendingCloudConsent = usePendingCloudConsent(conversationId);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const streamStartRef = useRef<number | null>(null);
   const tokenReceivedRef = useRef<boolean>(false);
 
   // Poll warmup status — shows "Loading AI model..." during startup warmup
@@ -185,148 +246,252 @@ export function ChatInterface() {
     return () => clearInterval(poll);
   }, []);
 
-  // Progressive streaming status — shows rotating "thinking" messages during long waits
-  const THINKING_MESSAGES = [
-    'Accomplishing',
-    'Actioning',
-    'Actualizing',
-    'Baking',
-    'Brewing',
-    'Calculating',
-    'Cerebrating',
-    'Churning',
-    'Coalescing',
-    'Cogitating',
-    'Computing',
-    'Conjuring',
-    'Considering',
-    'Cooking',
-    'Crafting',
-    'Creating',
-    'Crunching',
-    'Deliberating',
-    'Determining',
-    'Doing',
-    'Effecting',
-    'Forging',
-    'Forming',
-    'Generating',
-    'Hatching',
-    'Honking',
-    'Hustling',
-    'Ideating',
-    'Inferring',
-    'Manifesting',
-    'Marinating',
-    'Mulling',
-    'Musing',
-    'Noodling',
-    'Percolating',
-    'Pondering',
-    'Processing',
-    'Puttering',
-    'Ruminating',
-    'Schlepping',
-    'Simmering',
-    'Smooshing',
-    'Spinning',
-    'Stewing',
-    'Synthesizing',
-    'Thinking',
-    'Transmuting',
-    'Vibing',
-    'Working',
-  ];
-
-  // Progressive streaming status — tells the user what's happening during long waits
+  // The wait label is derived from real state (`localModelWaitLabelKey`, the
+  // open consent prompt and the first-token fact). There is deliberately no
+  // rotating invented activity and no fabricated percentage: on CPU the real
+  // state is prompt processing, which can take minutes.
   useEffect(() => {
-    if (!loading) {
-      setStreamingStatus('');
-      streamStartRef.current = null;
-      tokenReceivedRef.current = false;
-      return;
-    }
-
-    streamStartRef.current = Date.now();
     tokenReceivedRef.current = false;
-    let messageIndex = 0;
-
-    const timer = setInterval(() => {
-      if (!streamStartRef.current) return;
-      const elapsed = Math.floor((Date.now() - streamStartRef.current) / 1000);
-
-      if (tokenReceivedRef.current) {
-        // Tokens are flowing — show a gentle "writing" indicator
-        setStreamingStatus('');
-        return;
-      }
-
-      // Rotate through thinking messages every 3 seconds
-      if (elapsed >= 3) {
-        const msg = THINKING_MESSAGES[messageIndex % THINKING_MESSAGES.length];
-        setStreamingStatus(`${msg}...`);
-        messageIndex++;
-      }
-    }, 5000);
-
-    return () => clearInterval(timer);
   }, [loading]);
 
-  // Load history on mount — strip stale cloud-consent markers
+  const welcomeMessage = (): Message => ({
+    role: 'assistant',
+    content: t('ai:welcomeGreetingChat'),
+    timestamp: new Date(),
+  });
+
+  const messageFromHistory = (m: any): Message => ({
+    role: m.role as 'user' | 'assistant' | 'system',
+    kind: m.kind,
+    content: m.content,
+    timestamp: new Date(),
+    agentName: m.agentName,
+    model: m.model,
+    sources: m.sources || [],
+    // Read-only tool results persist with the entry so a collapsed listing
+    // survives a reload; the raw text is never lost.
+    toolCalls: m.toolCalls,
+    metadata: m.metadata,
+  });
+
+  /**
+   * The validated project identity of the conversation surface on screen.
+   * Reuses the ONE canonical resolver (`resolveSurfaceProjectScope`) so the
+   * panel and the turn cannot disagree about which project a conversation
+   * belongs to. Cached per identity key; a changed key re-resolves.
+   */
+  const resolveCurrentScope = async (): Promise<{
+    identity: string;
+    scope: TurnProjectScope;
+  }> => {
+    const identity = projectIdentityKey;
+    const cached = resolvedScopeRef.current;
+    if (cached?.identity === identity) return cached;
+    const scope = await agentController.resolveSurfaceProjectScope(routeProjectIdRef.current);
+    const resolved = { identity, scope };
+    resolvedScopeRef.current = resolved;
+    return resolved;
+  };
+
+  // Load history when the conversation IDENTITY changes — on mount, on a
+  // project-page navigation, and when a standalone page selects or clears its
+  // project row. Strip stale cloud-consent markers.
   useEffect(() => {
+    const seq = ++historySeqRef.current;
+    let cancelled = false;
+    const identity = projectIdentityKey;
+
+    // A different project is now on screen. Nothing from the previous identity
+    // may remain visible while the new transcript resolves, so clear first.
+    if (loadedIdentityKeyRef.current !== identity) {
+      loadedIdentityKeyRef.current = identity;
+      resolvedScopeRef.current = null;
+      setMessages([welcomeMessage()]);
+    }
+
     const loadHistory = async () => {
       try {
-        console.log('[ChatInterface] Loading history for:', conversationId);
-        const context = await agentController.getContext(conversationId);
-        if (context && context.history && context.history.length > 0) {
-          const formattedMessages: Message[] = context.history
-            .filter((m) => !m.content?.includes('__CLOUD_CONSENT_REQUIRED__'))
-            .map((m) => ({
-              role: m.role as 'user' | 'assistant' | 'system',
-              kind: (m as any).kind,
-              content: m.content,
-              timestamp: new Date(),
-              agentName: m.agentName,
-              model: (m as any).model,
-              sources: m.sources || [],
-              // Read-only tool results persist with the entry so a collapsed
-              // listing survives a reload; the raw text is never lost.
-              toolCalls: (m as any).toolCalls,
-              metadata: m.metadata,
-            }));
-          setMessages(formattedMessages);
+        console.log('[ChatInterface] Loading history for:', conversationId, identity);
+        const { scope } = await resolveCurrentScope();
+        if (cancelled || seq !== historySeqRef.current) return;
+
+        // An explicit identity that cannot be read is fail-closed: do not fall
+        // back to the portfolio transcript under a project's UI label.
+        if (scope.kind === 'invalid') {
+          setMessages([welcomeMessage()]);
+          return;
         }
+
+        const projectId = scope.kind === 'project' ? scope.id : undefined;
+        const context = await agentController.getContext(conversationId, projectId);
+        // A slow response for an identity the user has left must never
+        // overwrite the conversation now on screen.
+        if (cancelled || seq !== historySeqRef.current) return;
+
+        const formattedMessages: Message[] = (context?.history ?? [])
+          .filter((m) => !m.content?.includes('__CLOUD_CONSENT_REQUIRED__'))
+          .map(messageFromHistory);
+        setMessages(formattedMessages.length > 0 ? formattedMessages : [welcomeMessage()]);
       } catch (error) {
+        if (cancelled || seq !== historySeqRef.current) return;
         console.error('Failed to load chat history:', error);
+        setMessages([welcomeMessage()]);
       }
     };
     loadHistory();
-  }, [conversationId]);
+    return () => {
+      cancelled = true;
+    };
+    // `welcomeMessage`/`messageFromHistory`/`resolveCurrentScope` read the
+    // current render's values; the identity key and conversation are the real
+    // inputs. Re-running on every render would fight the sequence guard.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversationId, projectIdentityKey]);
 
-  // Detect cloud consent marker — show consent bar when local model stalls
-  useEffect(() => {
-    const lastMsg = messages[messages.length - 1];
-    if (
-      lastMsg?.role === 'assistant' &&
-      typeof lastMsg.content === 'string' &&
-      lastMsg.content.includes('__CLOUD_CONSENT_REQUIRED__')
-    ) {
-      const lastUser = [...messages].reverse().find((m) => m.role === 'user');
-      setCloudConsentQuery(lastUser?.content ?? null);
-    }
-  }, [messages]);
+  // The cloud-consent prompt is driven by the live pending store; the old
+  // marker effect is gone. Keep filtering the stale marker from OLD history
+  // rows above so a marker saved by an earlier build never renders.
 
   const clearChat = async () => {
-    await agentController.clearContext(conversationId);
-    setMessages([
-      {
-        role: 'assistant',
-        content: t('ai:welcomeGreetingChat'),
-        timestamp: new Date(),
-      },
-    ]);
+    const identity = projectIdentityKey;
+    // The canonical identity this panel is displaying, captured synchronously.
+    // It is the SAME key the durable row and the controller's clear epoch use.
+    const storageIdentity = displayedConversationIdentity;
+
+    // B2-C8 - the Clear begins BEFORE the first await. The confirmation dialog
+    // is gone, but the conversation is marked clearing now, so Enter, the Send
+    // button and every programmatic call to `handleSend` refuse for THIS
+    // identity until the durable write settles. The marker lives in the
+    // Global-Atlas-owned registry, not in this component, so switching away
+    // and back cannot bypass it.
+    const attempt = useGlobalChatClearStore.getState().beginClear(storageIdentity);
     setShowClearConfirm(false);
+
+    // A clear during an in-flight turn (including one waiting on cloud
+    // consent) must stop that turn before its transcript is erased.
+    if (abortController) {
+      stopRequestedRef.current = true;
+      setCancelling(true);
+      abortController.abort();
+    }
+
+    let scope: TurnProjectScope | null = null;
+    let succeeded = false;
+    try {
+      // Revalidate immediately before the destructive action: a project deleted
+      // since the history was loaded must not turn this click into a different
+      // clear, and an unreadable identity must never clear the portfolio. The
+      // resolver reads the route/surface identity synchronously before its
+      // first await, so this is the conversation displayed at the click.
+      try {
+        scope = await agentController.resolveSurfaceProjectScope(routeProjectIdRef.current);
+      } catch (error) {
+        appError(
+          '[ChatInterface] Clear chat scope could not be resolved',
+          error instanceof Error ? error.message : String(error)
+        );
+        toast.error(t('ai:clearChatScopeUnverified'));
+        return;
+      }
+      if (identityKeyRef.current !== identity) return;
+      if (scope.kind === 'invalid') {
+        toast.error(t('ai:clearChatScopeUnverified'));
+        return;
+      }
+      const targetProjectId = scope.kind === 'project' ? scope.id : undefined;
+      const targetIdentity = conversationStorageId(conversationId, targetProjectId);
+      if (targetIdentity !== storageIdentity) {
+        // The displayed conversation moved between the click and validation.
+        // Never clear a conversation the user did not confirm; the finally
+        // releases this attempt.
+        appError(
+          '[ChatInterface] Clear target identity changed before dispatch',
+          `confirmed ${storageIdentity}; resolved ${targetIdentity}`
+        );
+        return;
+      }
+      // M1 - only a DURABLE clear may clear the UI. A rejected IPC/DB write
+      // leaves the conversation exactly as it was and is reported as a failure.
+      await agentController.clearContext(conversationId, targetProjectId);
+      succeeded = true;
+    } catch (error) {
+      appError(
+        '[ChatInterface] Clear chat failed',
+        error instanceof Error ? error.message : String(error)
+      );
+    } finally {
+      // Every path releases its own attempt. Success advances the generation
+      // for this identity BEFORE the marker is released, so a turn already in
+      // flight is stale even if the user has returned to the same conversation.
+      const store = useGlobalChatClearStore.getState();
+      if (succeeded) store.recordCleared(storageIdentity);
+      store.endClear(storageIdentity);
+    }
+
+    // Every non-durable outcome returned above; reaching here means the
+    // durable attempt settled (success or failure).
+    const isLatestAttempt =
+      useGlobalChatClearStore.getState().getAttempt(storageIdentity) === attempt;
+
+    if (!succeeded) {
+      // The failure belongs to the conversation the user actually cleared. If
+      // they switched to another project while the write was pending, that
+      // project's conversation was never touched; reporting it as failed would
+      // be a false attribution. A's stored conversation is preserved, and it
+      // is visible again when the user returns to A.
+      if (isLatestAttempt && identityKeyRef.current === identity) {
+        toast.error(
+          t('ai:clearChatFailedTitle'),
+          t('ai:clearChatFailedMessage')
+        );
+      }
+      return;
+    }
+
+    // A turn for the identity that was just cleared is stale, even if the user
+    // has returned to it. Release its busy state so the cleared composer is
+    // usable; a newer turn for ANOTHER identity is never touched.
+    if (activeTurnConversationIdentityRef.current === storageIdentity) {
+      turnTokenRef.current += 1;
+      activeTurnConversationIdentityRef.current = null;
+      stopRequestedRef.current = false;
+      setLoading(false);
+      setCancelling(false);
+      setThinkingStep(null);
+      setAbortController(null);
+    }
+
+    // Only the conversation the clear targeted may change on screen: the user
+    // may have switched to another project while the write was pending. That
+    // project's history has already loaded and must not be replaced by this
+    // completion. A's durable clear still stands, and returning to A reloads
+    // the cleared row.
+    if (identityKeyRef.current !== identity) return;
+    if (!scope) return;
+
+    // A read that started before the clear succeeded may still be carrying
+    // the pre-clear transcript. Invalidate it so it cannot overwrite the
+    // cleared thread after this point.
+    historySeqRef.current += 1;
+    loadedIdentityKeyRef.current = identity;
+    resolvedScopeRef.current = { identity, scope };
+    sendIdentityKeyRef.current = null;
+    setMessages([welcomeMessage()]);
   };
+
+  // A pending answer belongs to the project it was sent under. If the user
+  // moves to another conversation identity before it settles, stop it: the
+  // old project's tokens must never be rendered (or confirmed) under the new
+  // project's UI identity.
+  useEffect(() => {
+    if (!loading) return;
+    const sentUnder = sendIdentityKeyRef.current;
+    if (!sentUnder || sentUnder === projectIdentityKey) return;
+    stopRequestedRef.current = true;
+    setCancelling(true);
+    setThinkingStep(null);
+    abortController?.abort();
+  }, [projectIdentityKey, loading, abortController]);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -432,11 +597,32 @@ export function ChatInterface() {
     setPendingImages((prev) => prev.filter((p) => p.id !== id));
 
   const handleStop = () => {
-    if (abortController) {
-      abortController.abort();
-      setAbortController(null);
-      setLoading(false);
+    if (abortController && !cancelling) {
+      // Do NOT declare the surface idle here. The abort stops the reader; the
+      // controller still has to unwind, and the transport still has to ask Rust
+      // to terminate the provider stream. `handleSend`'s `finally` is the ONE
+      // place that clears `loading`, so a second send cannot start before the
+      // stopped turn has settled.
+      stopRequestedRef.current = true;
+      setCancelling(true);
       setThinkingStep(null);
+      abortController.abort();
+
+      // Bounded settlement: the normal path is `handleSend`'s `finally` (the
+      // controller returns promptly once the signal is aborted and the Rust
+      // stream is cancelled). If that has not happened in 30 s, the surface is
+      // released with an explicit log rather than staying busy for ever. This
+      // is a failure guard, not the mechanism that makes cancellation work.
+      window.setTimeout(() => {
+        if (!stopRequestedRef.current) return;
+        console.warn(
+          '[ChatInterface] Cancellation did not settle within 30s; releasing the surface'
+        );
+        stopRequestedRef.current = false;
+        setLoading(false);
+        setCancelling(false);
+        setAbortController(null);
+      }, 30_000);
 
       const systemMessage: Message = {
         role: 'system',
@@ -452,7 +638,64 @@ export function ChatInterface() {
     const query = overrideQuery || input;
     // Images only apply to fresh user input (not cloud-retry / override sends)
     const imagesToSend = !overrideQuery ? pendingImages.map((p) => p.dataUrl) : [];
-    if ((!query.trim() && imagesToSend.length === 0) || loading) return;
+    if ((!query.trim() && imagesToSend.length === 0) || loading || cancelling) return;
+
+    // B2-C8 — the real submission boundary. A durable Clear is pending for the
+    // conversation on screen, so NOTHING may be appended or dispatched into it.
+    // Enter, the Send button and every programmatic caller reach this function;
+    // the disabled DOM control is only the visible half of the guard.
+    const identityAtStart = projectIdentityKey;
+    if (useGlobalChatClearStore.getState().isClearing(displayedConversationIdentity)) {
+      toast.warning(
+        t('ai:clearChatInProgressTitle'),
+        t('ai:clearChatInProgressMessage')
+      );
+      return;
+    }
+
+    // B2 project identity — resolve the ONE validated scope BEFORE displaying or
+    // sending anything, and PIN it for this turn. The controller is handed the
+    // effective id (not the raw route id), so a surface change that happens
+    // while the turn runs cannot re-scope its history, tools, consent or
+    // persistence. If the operator has already moved on, start nothing.
+    let turnScope: TurnProjectScope;
+    try {
+      ({ scope: turnScope } = await resolveCurrentScope());
+    } catch (error) {
+      toast.error(t('ai:chatErrorPrefix', { error: String(error) }));
+      return;
+    }
+    if (identityKeyRef.current !== identityAtStart) return;
+    // An explicit project the app cannot read is a REFUSAL, not an implicit
+    // portfolio turn: running it would persist the answer into the shared base
+    // conversation under a project's UI label.
+    if (turnScope.kind === 'invalid') {
+      toast.error(t('ai:chatProjectScopeUnverified'));
+      return;
+    }
+    const turnProjectId = turnScope.kind === 'project' ? turnScope.id : undefined;
+    // The identity this turn will actually persist into. Re-check the pending
+    // Clear against the RESOLVED identity: the surface may have changed while
+    // the scope was being validated.
+    const turnConversationIdentity = conversationStorageId(conversationId, turnProjectId);
+    const storeAfterScope = useGlobalChatClearStore.getState();
+    if (storeAfterScope.isClearing(turnConversationIdentity)) {
+      toast.warning(
+        t('ai:clearChatInProgressTitle'),
+        t('ai:clearChatInProgressMessage')
+      );
+      return;
+    }
+    // Everything this turn writes belongs to this clear generation. A Clear
+    // that succeeds during the vision pre-pass or the stream advances it and
+    // makes this turn stale, even if the user returns to the same identity.
+    const clearGenerationAtSend = storeAfterScope.getGeneration(turnConversationIdentity);
+    const turnToken = ++turnTokenRef.current;
+    activeTurnConversationIdentityRef.current = turnConversationIdentity;
+    sendIdentityKeyRef.current = identityAtStart;
+
+    stopRequestedRef.current = false;
+    setCancelling(false);
 
     // If only images were attached with no text, use a sensible default ask
     const effectiveQuery =
@@ -478,15 +721,25 @@ export function ChatInterface() {
       timestamp: new Date(),
     };
 
-    if (!overrideQuery) {
-      setMessages((prev) => [...prev, userMessage]);
-      setInput('');
-      setPendingImages([]); // clear attachments immediately on send
-    }
+    // The optimistic bubble is appended only AFTER the dispatch guard below.
+    // A turn overtaken by a Clear therefore leaves no apparent submission and
+    // the user's text stays in the composer.
     setLoading(true);
 
     const controller = new AbortController();
     setAbortController(controller);
+
+    // The conversation identity is PINNED for this turn. A chunk that arrives
+    // after the user has moved to another project must neither be rendered nor
+    // synced to the new project's UI conversation. The clear generation is the
+    // second half: a successful Clear of the SAME identity (including one that
+    // completes after the user returns to it) makes this turn stale, and the
+    // token makes a superseded turn unable to disturb a newer one.
+    const turnStillCurrent = () =>
+      turnTokenRef.current === turnToken &&
+      identityKeyRef.current === identityAtStart &&
+      useGlobalChatClearStore.getState().getGeneration(turnConversationIdentity) ===
+        clearGenerationAtSend;
 
     try {
       // Vision pre-pass: convert image(s) → text using the best vision for the current
@@ -495,19 +748,67 @@ export function ChatInterface() {
       if (imagesToSend.length > 0) {
         setThinkingStep(t('ai:analyzingImage'));
         try {
-          const { describeImagesForChat } = await import('../../lib/visionInput');
-          const description = await describeImagesForChat(imagesToSend, (notice) => {
-            // A configured cloud provider failed and the LOCAL model read the
-            // image. Say so — a silent downgrade the user cannot see is the
-            // defect this warns against. The reason is already secret-free.
-            toast.warning(
-              t('ai:visionFallbackTitle'),
-              t('ai:visionFallbackMessage', {
-                provider: notice.provider,
-                reason: notice.reason,
-              })
-            );
-          });
+          const { cloudNativeVisionAvailable, describeImagesForChat } = await import(
+            '../../lib/visionInput'
+          );
+          // Image bytes are protected content too. If cloud vision is
+          // available, the SAME authorization boundary runs before the
+          // pre-pass; a refusal reads the image with the local model instead
+          // of silently sending it. The bar is the shared one.
+          let allowCloudVision = false;
+          let cloudVisionRecipients: import('../../lib/cloudConsent').CloudRecipient[] | undefined;
+          // The image pre-pass is a cloud dispatch like any other: it must be
+          // authorized for the SAME project the turn resolved. A standalone
+          // page used to pass the missing route id here and ask for a
+          // portfolio-scope image grant. If the project identity cannot be
+          // verified, keep the image local rather than widening the request.
+          if (cloudNativeVisionAvailable()) {
+            try {
+              const svc = getCloudService();
+              const visionRequest = buildCloudDispatchRequest({
+                provider: aiProvider,
+                cloudProvider: svc.getProviderName(),
+                cloudModel: svc.getModel(),
+                recipients: cloudDispatchRecipients(),
+                conversationId,
+                projectId: turnScope.kind === 'project' ? turnScope.id : null,
+                projectName: turnScope.kind === 'project' ? turnScope.name : undefined,
+                trigger: 'vision',
+                surface: 'interactive',
+                content: '',
+                imageDataUrls: imagesToSend,
+                payload: [],
+              });
+              const gate = await authorizeCloudDispatchWithConsent(
+                visionRequest,
+                controller.signal
+              );
+              allowCloudVision = gate.allowed;
+              cloudVisionRecipients = gate.authorization?.recipients;
+              if (!gate.allowed && gate.outcome !== 'cancelled') {
+                toast.info(t('ai:cloudVisionLocalNotice'));
+              }
+            } catch {
+              allowCloudVision = false;
+            }
+          }
+          if (controller.signal.aborted) return;
+          const description = await describeImagesForChat(
+            imagesToSend,
+            (notice) => {
+              // A configured cloud provider failed and the LOCAL model read the
+              // image. Say so — a silent downgrade the user cannot see is the
+              // defect this warns against. The reason is already secret-free.
+              toast.warning(
+                t('ai:visionFallbackTitle'),
+                t('ai:visionFallbackMessage', {
+                  provider: notice.provider,
+                  reason: notice.reason,
+                })
+              );
+            },
+            { allowCloud: allowCloudVision, allowedRecipients: cloudVisionRecipients }
+          );
           if (description) {
             currentInput = `${effectiveQuery}\n\n[Attached image content — extracted by vision model:\n${description}\n]`;
           } else {
@@ -516,6 +817,34 @@ export function ChatInterface() {
         } catch {
           currentInput = `${effectiveQuery}\n\n[Note: image analysis failed — vision model unavailable.]`;
         }
+      }
+
+      // DISPATCH-TIME RE-CHECK. A Clear can begin while this turn is running
+      // the vision pre-pass. The turn was submitted before the Clear, but it
+      // must not be dispatched into it: withdraw nothing (the optimistic bubble
+      // has not been appended yet), send nothing, and say so. A successful
+      // Clear has also advanced the generation, so an older turn can never
+      // write into the emptied conversation.
+      if (
+        identityKeyRef.current !== identityAtStart ||
+        turnTokenRef.current !== turnToken ||
+        useGlobalChatClearStore.getState().isClearing(turnConversationIdentity) ||
+        useGlobalChatClearStore.getState().getGeneration(turnConversationIdentity) !==
+          clearGenerationAtSend
+      ) {
+        toast.warning(
+          t('ai:clearChatInProgressTitle'),
+          t('ai:clearChatInProgressMessage')
+        );
+        return;
+      }
+
+      // The turn is still current: it is now safe to display the user's message
+      // and hand it to the model.
+      if (!overrideQuery) {
+        setMessages((prev) => [...prev, userMessage]);
+        setInput('');
+        setPendingImages([]); // clear attachments only once the turn is dispatched
       }
 
       setThinkingStep(t('ai:processingWithAgents'));
@@ -540,21 +869,35 @@ export function ChatInterface() {
         userMessage: effectiveQuery,
         signal: controller.signal,
         conversationId,
-        projectId: params.id || undefined,
+        // The VALIDATED, pinned identity for this turn. A standalone register
+        // page has no route id; passing the route id here made its history and
+        // persistence portfolio-scoped while the prompt was project-scoped.
+        projectId: turnProjectId,
+        // M2 - the conversation the panel is DISPLAYING. The controller may
+        // resolve a different project from the user's words; it must refuse
+        // rather than save that turn into a different transcript. On the
+        // portfolio this is `null`, which is an explicit portfolio scope.
+        conversationProjectId: turnScope.kind === 'project' ? turnScope.id : null,
         forceCloud: !!useCloud,
+        // Only a real chat surface may open the consent prompt. The controller
+        // defaults to headless, which fails closed if this is ever omitted.
+        cloudConsentSurface: 'interactive',
+        cloudConsentConversationId: conversationId,
       });
 
       let fullContent = '';
       let finalResponse: any = null;
       let firstTokenTimestamp: Date | null = null;
       const streamStartTime = Date.now();
-
       for await (const chunk of stream) {
+        if (!turnStillCurrent()) {
+          controller.abort();
+          return;
+        }
         if (typeof chunk === 'string') {
           if (chunk && !tokenReceivedRef.current) {
             // First real token — clear the "still thinking" indicator
             tokenReceivedRef.current = true;
-            setStreamingStatus('');
             firstTokenTimestamp = new Date();
           }
           fullContent += chunk;
@@ -574,14 +917,23 @@ export function ChatInterface() {
         }
       }
 
+      if (finalResponse && !turnStillCurrent()) {
+        controller.abort();
+        return;
+      }
+
       if (finalResponse) {
         const responseDurationMs = Date.now() - streamStartTime;
+        // The final body must never silently erase what the stream already
+        // showed — a timeout notice is the answer when the model produced
+        // nothing, and the controller now persists the same text.
+        const finalContent = resolveFinalAssistantContent(finalResponse.content, fullContent);
         setMessages((prev) => {
           const newMessages = [...prev];
           const lastIdx = newMessages.length - 1;
           newMessages[lastIdx] = {
             ...newMessages[lastIdx],
-            content: finalResponse.content,
+            content: finalContent,
             agentName: finalResponse.agentName,
             model: finalResponse.agentName,
             fromCache: finalResponse.metadata?.fromCache || false,
@@ -596,6 +948,9 @@ export function ChatInterface() {
           return newMessages;
         });
 
+        // The consent marker is a stream-only sentinel. The durable flag on
+        // response metadata is what raises the consent bar after the final
+        // content replaces the streamed text (and keeps the marker out of
         // Sync to shared conversation store for cross-context continuity
         try {
           const store = useAiConversationStore.getState();
@@ -606,7 +961,7 @@ export function ChatInterface() {
           });
           store.addMessage(conversationId, {
             role: 'assistant',
-            content: finalResponse.content,
+            content: finalContent,
             timestamp: Date.now(),
             model: finalResponse.agentName,
             toolCalls: finalResponse.toolCalls?.map((tc: any) => ({
@@ -636,6 +991,15 @@ export function ChatInterface() {
         return;
       }
 
+      // A turn that a successful Clear (or a newer turn) overtook must not add
+      // an error bubble to the conversation now on screen. This is the
+      // non-streaming completion path that can settle after the transcript was
+      // emptied.
+      if (!turnStillCurrent()) {
+        controller.abort();
+        return;
+      }
+
       // Remove placeholder if empty
       setMessages((prev) => {
         const lastMsg = prev[prev.length - 1];
@@ -659,18 +1023,50 @@ export function ChatInterface() {
       };
       setMessages((prev) => [...prev, errorMessage]);
     } finally {
-      setLoading(false);
-      setThinkingStep(null);
-      setAbortController(null);
+      // Only the turn that still owns the surface may release its busy state.
+      // A Clear that invalidated this token has already released it; a newer
+      // turn must never be marked idle by an older turn's finally.
+      if (turnTokenRef.current === turnToken) {
+        // A stopped turn that produced nothing leaves a bare assistant
+        // placeholder. Remove it, but keep any partial text the user can still
+        // read — and never touch a conversation this turn no longer owns.
+        if (stopRequestedRef.current && turnStillCurrent()) {
+          setMessages((prev) => {
+            const last = prev[prev.length - 1];
+            if (last?.role === 'assistant' && !last.content) return prev.slice(0, -1);
+            return prev;
+          });
+        }
+        stopRequestedRef.current = false;
+        setLoading(false);
+        setCancelling(false);
+        setThinkingStep(null);
+        setAbortController(null);
+        activeTurnConversationIdentityRef.current = null;
+      }
     }
   };
 
   const handleKeyPress = (e: React.KeyboardEvent) => {
+    // Enter is a submission path too: it reaches the SAME `handleSend`
+    // boundary as the Send button, a programmatic call and an auto-send. The
+    // disabled control is the visible barrier; `handleSend` is the authority.
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSend();
     }
   };
+
+  // Accurate local-model preparation state while the first token is pending.
+  // `null` for cloud/hybrid/after the first token — those keep the existing
+  // indicator. No percentages and no invented progress.
+  const localWaitKey = localModelWaitLabelKey({
+    provider: aiProvider,
+    warmingUp: warmupStatus.isWarmingUp,
+    firstTokenReceived: tokenReceivedRef.current,
+    cancelling,
+    consentPending: !!pendingCloudConsent,
+  });
 
   return (
     <div className="flex flex-col h-full rounded-lg border bg-card overflow-hidden">
@@ -748,7 +1144,12 @@ export function ChatInterface() {
             size="sm"
             className="h-7 px-2 text-muted-foreground hover:text-destructive"
             onClick={() => setShowClearConfirm(true)}
-            title={t('ai:clearChatHistoryTooltip')}
+            disabled={isClearingDisplayed}
+            title={
+              isClearingDisplayed
+                ? t('ai:clearChatInProgress')
+                : t('ai:clearChatHistoryTooltip')
+            }
           >
             <Trash2 className="h-3 w-3 mr-1" />
             {t('ai:clear')}
@@ -784,8 +1185,20 @@ export function ChatInterface() {
           // A read-only tool's result is real data the model already received;
           // the bubble shows the synthesis and keeps the full result one click
           // away in ToolCallSummary. Presentation only — nothing is truncated.
-          const presented = splitToolResults(message.content, message.toolCalls);
-          return (
+          //
+          // EXCEPTION — an app-owned deterministic answer (B2 project overview).
+          // There the tool result IS the answer, not a listing the model
+          // summarised. `presentAssistantContent` owns that one rule, so the
+          // body cannot be collapsed while the exact counts, priorities and
+          // UNKNOWN disclosures sit behind a disclosure. The tool call still
+          // renders in ToolCallSummary; the body stays whole.
+          const presented = presentAssistantContent(
+            message.content,
+            message.toolCalls,
+            message.metadata as Record<string, unknown> | undefined
+          );
+
+  return (
           <div
             key={index}
             className={`flex gap-3 ${
@@ -956,7 +1369,9 @@ export function ChatInterface() {
               <CardContent className="p-3 flex items-center gap-2">
                 <Loader2 className="h-4 w-4 animate-spin flex-shrink-0" />
                 <span className="text-sm text-muted-foreground">
-                  {streamingStatus || thinkingStep || t('ai:thinkingEllipsis')}
+                  {localWaitKey
+                    ? t(localWaitKey)
+                    : thinkingStep || t('ai:thinkingEllipsis')}
                 </span>
               </CardContent>
             </Card>
@@ -966,36 +1381,7 @@ export function ChatInterface() {
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Cloud consent — shown when local model stalls and OpenRouter is configured */}
-      {cloudConsentQuery && (
-        <div className="px-4 py-2 border-t bg-amber-50/80 border-amber-200 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs text-amber-800">
-            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            <span>{t('ai:localModelTimedOut')}</span>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-6 text-[10px] px-2 border-amber-300 text-amber-700 hover:bg-amber-100"
-              onClick={() => setCloudConsentQuery(null)}
-            >
-              {t('ai:dismiss')}
-            </Button>
-            <Button
-              size="sm"
-              className="h-6 text-[10px] px-2 bg-amber-600 hover:bg-amber-700 text-white"
-              onClick={() => {
-                const q = cloudConsentQuery;
-                setCloudConsentQuery(null);
-                if (q) handleSend(q, true);
-              }}
-            >
-              {t('ai:useCloud')}
-            </Button>
-          </div>
-        </div>
-      )}
+      <CloudConsentBar conversationId={conversationId} />
 
       <div className="p-4 border-t bg-muted/50">
         {/* Pending image thumbnails (ephemeral — cleared on send, never persisted) */}
@@ -1034,7 +1420,7 @@ export function ChatInterface() {
           />
           <Button
             onClick={() => fileInputRef.current?.click()}
-            disabled={loading || pendingImages.length >= MAX_IMAGES}
+            disabled={loading || isClearingDisplayed || pendingImages.length >= MAX_IMAGES}
             size="icon"
             variant="outline"
             className="h-[60px] w-[44px] shrink-0"
@@ -1047,23 +1433,72 @@ export function ChatInterface() {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyPress}
             onPaste={handlePaste}
-            placeholder={t('ai:chatInputPlaceholder')}
+            placeholder={
+              isClearingDisplayed
+                ? t('ai:clearChatInProgress')
+                : t('ai:chatInputPlaceholder')
+            }
             className="min-h-[60px] max-h-[120px] resize-none"
-            disabled={loading}
+            disabled={loading || isClearingDisplayed}
           />
           <Button
-            onClick={loading ? handleStop : () => handleSend()}
-            disabled={!input.trim() && pendingImages.length === 0 && !loading}
+            onClick={() => {
+              // The disabled attribute is the visible barrier. This handler is
+              // the real submission path, so a Clear that races the click (or
+              // any caller that bypasses the attribute) still reaches the
+              // authoritative guard in `handleSend`.
+              if (loading && !isClearingDisplayed) handleStop();
+              else handleSend();
+            }}
+            disabled={
+              cancelling ||
+              isClearingDisplayed ||
+              (!input.trim() && pendingImages.length === 0 && !loading)
+            }
             size="icon"
-            className={`h-[60px] w-[60px] ${loading ? 'bg-destructive hover:bg-destructive/90' : ''}`}
-            title={loading ? t('ai:stopGeneration') : t('ai:sendMessage')}
+            aria-label={
+              isClearingDisplayed
+                ? t('ai:clearChatInProgress')
+                : cancelling
+                  ? t('ai:cancelling')
+                  : loading
+                    ? t('ai:stopGeneration')
+                    : t('ai:sendMessage')
+            }
+            className={`h-[60px] w-[60px] ${loading && !isClearingDisplayed ? 'bg-destructive hover:bg-destructive/90' : ''}`}
+            title={
+              isClearingDisplayed
+                ? t('ai:clearChatInProgress')
+                : cancelling
+                  ? t('ai:cancelling')
+                  : loading
+                    ? t('ai:stopGeneration')
+                    : t('ai:sendMessage')
+            }
           >
-            {loading ? <Square className="h-5 w-5 fill-current" /> : <Send className="h-5 w-5" />}
+            {isClearingDisplayed ? (
+              <Loader2 className="h-5 w-5 animate-spin" />
+            ) : loading ? (
+              <Square className="h-5 w-5 fill-current" />
+            ) : (
+              <Send className="h-5 w-5" />
+            )}
           </Button>
         </div>
-        <p className="text-xs text-muted-foreground mt-2">
-          {t('ai:chatInputHint')}
-        </p>
+        {isClearingDisplayed ? (
+          <p
+            className="text-xs text-primary mt-2 flex items-center gap-2"
+            data-global-chat-clearing="true"
+            aria-live="polite"
+          >
+            <Loader2 className="h-3 w-3 animate-spin" />
+            {t('ai:clearChatInProgress')}
+          </p>
+        ) : (
+          <p className="text-xs text-muted-foreground mt-2">
+            {t('ai:chatInputHint')}
+          </p>
+        )}
       </div>
 
       <ConfirmDialog
@@ -1073,6 +1508,7 @@ export function ChatInterface() {
         description={t('ai:clearChatHistoryDescription')}
         confirmText={t('ai:clear')}
         variant="destructive"
+        loading={isClearingDisplayed}
         onConfirm={clearChat}
       />
     </div>

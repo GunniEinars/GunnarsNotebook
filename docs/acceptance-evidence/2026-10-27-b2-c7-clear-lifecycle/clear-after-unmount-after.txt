@@ -1,0 +1,80 @@
+﻿node.exe : [33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cj
+s-node-api-deprecated for more details.[39m
+At line:1 char:1
++ & "C:\Users\goe\nodejs/node.exe" "C:\Users\goe\nodejs/node_modules/np ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([33mThe CJS bu...e details.[39m:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+[1m[46m RUN [49m[22m [36mv4.0.18 [39m[90mC:/Users/goe/Build/GunnarsNotebook[39m
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx
+[22m[39mWarning: Please use the `legacy` build in Node.js environments.
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx
+[22m[39m[KBStore] Rehydrated from localStorage { selectedKbId: [1mnull[22m }
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx
+[22m[39m[EventBus] Subscribed to: agent:loop_state_changed
+[EventBus] Subscribed to: agent:goal_created
+[EventBus] Subscribed to: agent:goal_completed
+[EventBus] Subscribed to: agent:approval_required
+[EventBus] Subscribed to: agent:error
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma successful Clear of project A after unmount does not clear the conversation now displayed
+[22m[39m[EnhancedChatPanel] Mounted
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma successful Clear of project A after unmount does not clear the conversation now displayed
+[22m[39m[AgentController] Clearing context for: nb_kb-clear-isolation
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma successful Clear of project A after unmount does not clear the conversation now displayed
+[22m[39m[EnhancedChatPanel] Unmounting, clearing local UI state
+[EnhancedChatPanel] Local UI state cleared, streams continue in background
+[EnhancedChatPanel] Mounted
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma successful Clear of project A after unmount does not clear the conversation now displayed
+[22m[39m[AgentController] Context cleared
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma successful Clear of project A after unmount does not clear the conversation now displayed
+[22m[39m[EnhancedChatPanel] Unmounting, clearing local UI state
+[EnhancedChatPanel] Local UI state cleared, streams continue in background
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma failed Clear of project A after unmount does not report failure against the conversation now displayed
+[22m[39m[EnhancedChatPanel] Mounted
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma failed Clear of project A after unmount does not report failure against the conversation now displayed
+[22m[39m[AgentController] Clearing context for: nb_kb-clear-isolation
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma failed Clear of project A after unmount does not report failure against the conversation now displayed
+[22m[39m[EnhancedChatPanel] Unmounting, clearing local UI state
+[EnhancedChatPanel] Local UI state cleared, streams continue in background
+[EnhancedChatPanel] Mounted
+
+[90mstderr[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUN
+T ISOLATION - only the Clear completion[2m > [22m[2ma failed Clear of project A after unmount does not report failur
+e against the conversation now displayed
+[22m[39m[AgentController] Conversation clear failed injected durable clear failure
+
+[90mstderr[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUN
+T ISOLATION - only the Clear completion[2m > [22m[2ma failed Clear of project A after unmount does not report failur
+e against the conversation now displayed
+[22m[39m[Notebook] Clear chat failed {
+  error: [32m'The conversation could not be cleared, so it is still here. Check that the app can write to its database
+, then try again.'[39m
+}
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma failed Clear of project A after unmount does not report failure against the conversation now displayed
+[22m[39m[EnhancedChatPanel] Unmounting, clearing local UI state
+[EnhancedChatPanel] Local UI state cleared, streams continue in background
+
+ [32m✓[39m src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[33m 1653[2mms[22m[39m
+     [33m[2m✓[22m[39m a successful Clear of project A after unmount does not clear the conversation now displayed [33m 1017[2mms[22m[39m
+     [33m[2m✓[22m[39m a failed Clear of project A after unmount does not report failure against the conversation now displayed [33m 633[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m2 passed[39m[22m[90m (2)[39m
+[2m   Start at [22m 15:47:20
+[2m   Duration [22m 12.86s[2m (transform 5.72s, setup 77ms, import 7.63s, tests 1.65s, environment 2.88s)[22m
+
+

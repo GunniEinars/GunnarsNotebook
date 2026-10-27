@@ -1,0 +1,140 @@
+﻿node.exe : [33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cj
+s-node-api-deprecated for more details.[39m
+At line:1 char:1
++ & "C:\Users\goe\nodejs/node.exe" "C:\Users\goe\nodejs/node_modules/np ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([33mThe CJS bu...e details.[39m:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+[1m[46m RUN [49m[22m [36mv4.0.18 [39m[90mC:/Users/goe/Build/GunnarsNotebook[39m
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx
+[22m[39mWarning: Please use the `legacy` build in Node.js environments.
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx
+[22m[39m[KBStore] Rehydrated from localStorage { selectedKbId: [1mnull[22m }
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx
+[22m[39m[EventBus] Subscribed to: agent:loop_state_changed
+[EventBus] Subscribed to: agent:goal_created
+[EventBus] Subscribed to: agent:goal_completed
+[EventBus] Subscribed to: agent:approval_required
+[EventBus] Subscribed to: agent:error
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma successful Clear of project A after unmount does not clear the conversation now displayed
+[22m[39m[EnhancedChatPanel] Mounted
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma successful Clear of project A after unmount does not clear the conversation now displayed
+[22m[39m[AgentController] Clearing context for: nb_kb-clear-isolation
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma successful Clear of project A after unmount does not clear the conversation now displayed
+[22m[39m[EnhancedChatPanel] Unmounting, clearing local UI state
+[EnhancedChatPanel] Local UI state cleared, streams continue in background
+[EnhancedChatPanel] Mounted
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma successful Clear of project A after unmount does not clear the conversation now displayed
+[22m[39m[AgentController] Context cleared
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma successful Clear of project A after unmount does not clear the conversation now displayed
+[22m[39m[EnhancedChatPanel] Unmounting, clearing local UI state
+[EnhancedChatPanel] Local UI state cleared, streams continue in background
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma failed Clear of project A after unmount does not report failure against the conversation now displayed
+[22m[39m[EnhancedChatPanel] Mounted
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma failed Clear of project A after unmount does not report failure against the conversation now displayed
+[22m[39m[AgentController] Clearing context for: nb_kb-clear-isolation
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma failed Clear of project A after unmount does not report failure against the conversation now displayed
+[22m[39m[EnhancedChatPanel] Unmounting, clearing local UI state
+[EnhancedChatPanel] Local UI state cleared, streams continue in background
+[EnhancedChatPanel] Mounted
+
+[90mstderr[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUN
+T ISOLATION - only the Clear completion[2m > [22m[2ma failed Clear of project A after unmount does not report failur
+e against the conversation now displayed
+[22m[39m[AgentController] Conversation clear failed injected durable clear failure
+
+[90mstderr[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUN
+T ISOLATION - only the Clear completion[2m > [22m[2ma failed Clear of project A after unmount does not report failur
+e against the conversation now displayed
+[22m[39m[Notebook] Clear chat failed {
+  error: [32m'The conversation could not be cleared, so it is still here. Check that the app can write to its database
+, then try again.'[39m
+}
+
+[90mstdout[2m | src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22m[2mB2 CLEAR-AFTER-UNMOUNT ISOLATION - only the Clear completion[2m > [22m[2ma failed Clear of project A after unmount does not report failure against the conversation now displayed
+[22m[39m[EnhancedChatPanel] Unmounting, clearing local UI state
+[EnhancedChatPanel] Local UI state cleared, streams continue in background
+
+ [31m❯[39m src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx [2m([22m[2m2 tests[22m[2m | [22m[31m2 failed[39m[2m)[22m[33m 1606[2mms[22m[39m
+[31m     [31m×[31m a successful Clear of project A after unmount does not clear the conversation now displayed[39m[33m 1066[2mms[22m[39m
+[31m     [31m×[31m a failed Clear of project A after unmount does not report failure against the conversation now displayed[39m[33m 537[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 2 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22mB2 CLEAR-AFTER-UN
+MOUNT ISOLATION - only the Clear completion[2m > [22ma successful Clear of project A after unmount does not clear the
+ conversation now displayed
+[31m[1mAssertionError[22m: expected 'Document ChatAI UnavailableAll docume…' to contain 'PORTFOLIO ISOLATION HISTORY
+'[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- PORTFOLIO ISOLATION HISTORY[39m
+[31m+ Document ChatAI UnavailableAll documentsAll docsHello! I'm Gunnar's Notebook AI.[39m
+[31m+ How can I help you manage your projects and knowledge today?15:47Reasoning•Enter to send•Clear Chat[39m
+
+[36m [2m❯[22m src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx:[2m330:24[22m[39m
+    [90m328| [39m
+    [90m329| [39m    // The Clear was of A. The conversation on screen must be untouche…
+    [90m330| [39m    [34mexpect[39m([34mbodyText[39m())[33m.[39m[34mtoContain[39m([32m'PORTFOLIO ISOLATION H
+ISTORY'[39m)[33m;[39m
+    [90m   | [39m                       [31m^[39m
+    [90m331| [39m    [34mexpect[39m([34mbodyText[39m())[33m.[39mnot[33m.[39m[34mtoContain[39m([32m'ALPHA I
+SOLATION HISTORY'[39m)[33m;[39m
+    [90m332| [39m    [34mexpect[39m(rows[33m.[39m[35mget[39m([33mKEY_A[39m)[33m?.[39mmessages)[33m.[39m[
+34mtoEqual[39m([])[33m;[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx[2m > [22mB2 CLEAR-AFTER-UN
+MOUNT ISOLATION - only the Clear completion[2m > [22ma failed Clear of project A after unmount does not report failur
+e against the conversation now displayed
+[31m[1mAssertionError[22m: expected "vi.fn()" to not be called at all, but actually been called 1 times[90m
+
+Received: 
+
+[1m  1st vi.fn() call:
+
+[22m    Array [
+      "The chat was not cleared",
+      "Your conversation is still here. The app could not save the clear. Check that the app can write to its database,
+ then try again.",
+    ]
+[31m[90m
+
+Number of calls: [1m1[22m
+[31m[39m
+[36m [2m❯[22m src/renderer/tests/b2NotebookClearAfterUnmountIsolation.test.tsx:[2m360:34[22m[39m
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[31m2 failed[39m[22m[90m (2)[39m
+[2m   Start at [22m 15:46:13
+[2m   Duration [22m 52.51s[2m (transform 5.81s, setup 105ms, import 11.62s, tests 1.61s, environment 37.54s)[22m
+
+    [90m358| [39m    [34mexpect[39m([34mbodyText[39m())[33m.[39m[34mtoContain[39m([32m'BRAVO ISOLATION HISTO
+RY'[39m)[33m;[39m
+    [90m359| [39m    [34mexpect[39m([34mbodyText[39m())[33m.[39mnot[33m.[39m[34mtoContain[39m([32m'ALPHA I
+SOLATION HISTORY'[39m)[33m;[39m
+    [90m360| [39m    [34mexpect[39m(toastCalls[33m.[39merror)[33m.[39mnot[33m.[39m[34mtoHaveBeenCalled[39m(
+)[33m;[39m
+    [90m   | [39m                                 [31m^[39m
+    [90m361| [39m    expect(rows.get(KEY_A)?.messages.map((m: any) => m.content)).toEqu…
+    [90m362| [39m      [32m'ALPHA ISOLATION HISTORY'[39m[33m,[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯[22m[39m
+
+

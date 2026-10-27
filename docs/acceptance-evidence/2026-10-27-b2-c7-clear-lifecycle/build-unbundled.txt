@@ -1,0 +1,525 @@
+﻿node.exe :         Info Looking up installed tauri packages to check mismatched versions...
+At line:1 char:1
++ & "C:\Users\goe\nodejs/node.exe" "C:\Users\goe\nodejs/node_modules/np ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (        Info Lo...hed versions...:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+     Running beforeBuildCommand `npm run build`
+
+> gunnars-notebook@3.79.37 build
+> vite build
+
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-
+deprecated for more details.[39m
+[36mvite v5.4.21 [32mbuilding for production...[36m[39m
+transforming...
+Browserslist: browsers data (caniuse-lite) is 8 months old. Please run:
+  npx update-browserslist-db@latest
+  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+[32m✓[39m 4875 modules transformed.
+rendering chunks...
+[1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+(!) C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/playbooks/PlaybookEngine.ts is dynamically imported by C:/Users
+/goe/Build/GunnarsNotebook/src/renderer/lib/playbooks/index.ts but also statically imported by C:/Users/goe/Build/Gunna
+rsNotebook/src/renderer/lib/playbooks/index.ts, dynamic import will not move module into another chunk.
+[39m
+[33mwarnings when minifying css:
+▲ [WARNING] "task" is not a known CSS property [unsupported-css-property]
+
+    <stdin>:4827:2:
+      4827 │   task: uuid;
+           │   ~~~~
+           ╵   mask
+
+  Did you mean "mask" instead?
+
+
+▲ [WARNING] "task" is not a known CSS property [unsupported-css-property]
+
+    <stdin>:4830:2:
+      4830 │   task: …;
+           │   ~~~~
+           ╵   mask
+
+  Did you mean "mask" instead?
+
+[39m
+[1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+(!) C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/tauriAdapter.ts is dynamically imported by C:/Users/goe/Build/G
+unnarsNotebook/src/renderer/App.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/agentController.ts, C:/Users/g
+oe/Build/GunnarsNotebook/src/renderer/lib/agentController.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/aiPer
+formanceTracker.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/models.ts, C:/Users/goe/Build/GunnarsNotebook/s
+rc/renderer/lib/projectTemplateEngine.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/textAiService.ts, C:/User
+s/goe/Build/GunnarsNotebook/src/renderer/main.tsx but also statically imported by C:/Users/goe/Build/GunnarsNotebook/sr
+c/renderer/App.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/CommandPalette.tsx, C:/Users/goe/Build/G
+unnarsNotebook/src/renderer/components/DashboardInsights.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/component
+s/JobTracker.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/ReminderManager.tsx, C:/Users/goe/Build/Gu
+nnarsNotebook/src/renderer/components/ThemeProvider.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/ai/
+AiActionsPanel.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/ai/AiStatusDots.tsx, C:/Users/goe/Build/
+GunnarsNotebook/src/renderer/components/ai/ChatInterface.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/component
+s/calendar/CalendarIntelPanel.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/calendar/CreateEventDialo
+g.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/calendar/EditEventDialog.tsx, C:/Users/goe/Build/Gunn
+arsNotebook/src/renderer/components/calendar/EventList.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/
+changeorder/ChangeNotificationDialog.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/cost-estimate/Cost
+EstimatePanel.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/cost-estimate/ExportPanel.tsx, C:/Users/g
+oe/Build/GunnarsNotebook/src/renderer/components/cost-estimate/VersionHistoryPanel.tsx, C:/Users/goe/Build/GunnarsNoteb
+ook/src/renderer/components/dashboard/AtlasCommitmentsSection.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/comp
+onents/dashboard/AutonomousAgentPanel.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/dashboard/Deliver
+ablesOverviewWidget.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/dashboard/FinanceOverviewWidget.tsx
+, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/dashboard/PmBriefingWidget.tsx, C:/Users/goe/Build/Gunnars
+Notebook/src/renderer/components/dashboard/RegisterSummaryRow.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/comp
+onents/email/EmailCard.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/email/EmailImportDialog.tsx, C:/
+Users/goe/Build/GunnarsNotebook/src/renderer/components/layout/IsolatedInstanceBanner.tsx, C:/Users/goe/Build/GunnarsNo
+tebook/src/renderer/components/meetings/MeetingMinutesDialog.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/compo
+nents/notebook/AssetStatusBadge.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/notebook/DebugPanel.tsx
+, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/notebook/DigestModal.tsx, C:/Users/goe/Build/GunnarsNotebo
+ok/src/renderer/components/notebook/EnhancedChatPanel.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/n
+otebook/JobProgressPanel.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/notebook/ResultPanel.tsx, C:/U
+sers/goe/Build/GunnarsNotebook/src/renderer/components/notebook/SourcesPanel.tsx, C:/Users/goe/Build/GunnarsNotebook/sr
+c/renderer/components/performance/PerformanceMonitor.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/pr
+oject/CreateProjectDialog.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/project/DeliverablesTracker.t
+sx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/project/EditProjectDialog.tsx, C:/Users/goe/Build/Gunnar
+sNotebook/src/renderer/components/project/FinanceTracker.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/component
+s/project/FolderBrowser.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/project/HandoverView.tsx, C:/Us
+ers/goe/Build/GunnarsNotebook/src/renderer/components/project/HealthTrendSparkline.tsx, C:/Users/goe/Build/GunnarsNoteb
+ook/src/renderer/components/project/MeetingIntelligence.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components
+/project/NewProjectWithAI.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/project/ProjectBrief.tsx, C:/
+Users/goe/Build/GunnarsNotebook/src/renderer/components/project/ProjectCard.tsx, C:/Users/goe/Build/GunnarsNotebook/src
+/renderer/components/project/ProjectProfileCard.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/project
+/RFITracker.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/registers/ChainSuggestionBanner.tsx, C:/Use
+rs/goe/Build/GunnarsNotebook/src/renderer/components/registers/RelatedItemsSection.tsx, C:/Users/goe/Build/GunnarsNoteb
+ook/src/renderer/components/task/CreateTaskDialog.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/task/
+EditTaskDialog.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/task/TaskIntelPanel.tsx, C:/Users/goe/Bu
+ild/GunnarsNotebook/src/renderer/components/task/TaskList.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/acce
+ptanceMode.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/actionProposals.ts, C:/Users/goe/Build/GunnarsNotebo
+ok/src/renderer/lib/agentController.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/aiAuditUndo.ts, C:/Users/go
+e/Build/GunnarsNotebook/src/renderer/lib/aiBackendChat.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/aiMonito
+r.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/artifacts/contextBuilder.ts, C:/Users/goe/Build/GunnarsNotebo
+ok/src/renderer/lib/artifacts/publish.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/artifacts/renderModel.ts,
+ C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/artifacts/service.ts, C:/Users/goe/Build/GunnarsNotebook/src/rende
+rer/lib/artifacts/visualEvidence.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/assertions/repository.ts, C:/U
+sers/goe/Build/GunnarsNotebook/src/renderer/lib/assistant/openLoops.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer
+/lib/assistant/workingMemory.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/assistantSituation.ts, C:/Users/go
+e/Build/GunnarsNotebook/src/renderer/lib/atlasRiskNarrativeService.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/
+lib/atlasRuntime/entityPreflight.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/AutonomousAgen
+t.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/agentFeedbackService.ts, C:/Users/goe/Build/G
+unnarsNotebook/src/renderer/lib/autonomousAgent/agentQuestionService.ts, C:/Users/goe/Build/GunnarsNotebook/src/rendere
+r/lib/autonomousAgent/atlasMessenger.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/executionL
+ayer.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/intentRunner.ts, C:/Users/goe/Build/Gunnar
+sNotebook/src/renderer/lib/autonomousAgent/observationLayer.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/aut
+onomousAgent/presenceTracking.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/reportingLayer.ts
+, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autopilotService.ts, C:/Users/goe/Build/GunnarsNotebook/src/rende
+rer/lib/calendarSense.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/calendarWatcher.ts, C:/Users/goe/Build/Gu
+nnarsNotebook/src/renderer/lib/cloudProviderFactory.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/communicati
+ons/briefing.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/communications/briefingWatermark.ts, C:/Users/goe/
+Build/GunnarsNotebook/src/renderer/lib/communications/entityCandidates.ts, C:/Users/goe/Build/GunnarsNotebook/src/rende
+rer/lib/communications/pipeline.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/communications/proposals.ts, C:
+/Users/goe/Build/GunnarsNotebook/src/renderer/lib/communications/sync.ts, C:/Users/goe/Build/GunnarsNotebook/src/render
+er/lib/conversationRetentionSweep.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/digestService.ts, C:/Users/go
+e/Build/GunnarsNotebook/src/renderer/lib/durableState.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/entityRes
+olver.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/evidence/collect.ts, C:/Users/goe/Build/GunnarsNotebook/s
+rc/renderer/lib/evidence/documentMetadata.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/handoverService.ts, C
+:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/inboxWatcher.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib
+/ipc.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/jarvis/engine.ts, C:/Users/goe/Build/GunnarsNotebook/src/r
+enderer/lib/kbScope.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/library/projectLibrary.ts, C:/Users/goe/Bui
+ld/GunnarsNotebook/src/renderer/lib/livingProjectBrief.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/meetingM
+inutesService.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/multiDocSynthesisService.ts, C:/Users/goe/Build/G
+unnarsNotebook/src/renderer/lib/ollamaService.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/onboarding/monito
+ringCandidates.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/photoDocumentationService.ts, C:/Users/goe/Build
+/GunnarsNotebook/src/renderer/lib/projectAuthority.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/projectIntel
+ligence/gather.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/projectIntelligence/reviewWatermark.ts, C:/Users
+/goe/Build/GunnarsNotebook/src/renderer/lib/projectTemplateEngine.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/l
+ib/pulseStore.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/ragService.ts, C:/Users/goe/Build/GunnarsNotebook
+/src/renderer/lib/refTreeService.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/registerChainService.ts, C:/Us
+ers/goe/Build/GunnarsNotebook/src/renderer/lib/rendererToolBridge.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/l
+ib/reportGeneratorService.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/scaffoldSessionService.ts, C:/Users/g
+oe/Build/GunnarsNotebook/src/renderer/lib/skills/deadlineReview.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib
+/skills/projectPulse.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/taskDependencyService.ts, C:/Users/goe/Bui
+ld/GunnarsNotebook/src/renderer/lib/testProviderOverride.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/textAi
+Service.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/timeTrackingService.ts, C:/Users/goe/Build/GunnarsNoteb
+ook/src/renderer/lib/toolExecutor.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/vectorStore.ts, C:/Users/goe/
+Build/GunnarsNotebook/src/renderer/lib/weeklyStatusService.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pages/Ca
+lendar.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pages/CapacityView.tsx, C:/Users/goe/Build/GunnarsNotebook/
+src/renderer/pages/CatchUp.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pages/ChangeOrderRegister.tsx, C:/Users
+/goe/Build/GunnarsNotebook/src/renderer/pages/ContactsRegister.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pag
+es/Dashboard.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pages/EmailRegister.tsx, C:/Users/goe/Build/GunnarsNo
+tebook/src/renderer/pages/MemoryVault.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pages/Notebook.tsx, C:/Users
+/goe/Build/GunnarsNotebook/src/renderer/pages/Notes.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pages/ProjectD
+etail.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pages/Projects.tsx, C:/Users/goe/Build/GunnarsNotebook/src/r
+enderer/pages/RfiLog.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pages/RiskRegister.tsx, C:/Users/goe/Build/Gu
+nnarsNotebook/src/renderer/pages/Settings.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pages/SubmittalRegister.
+tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pages/Tasks.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/p
+ages/Team.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pages/TransmittalRegister.tsx, C:/Users/goe/Build/Gunnar
+sNotebook/src/renderer/store/useAutonomousAgentStore.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/store/useProje
+ctStore.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/store/useProjectVisibilityStore.ts, dynamic import will not
+ move module into another chunk.
+[39m
+[1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+(!) C:/Users/goe/Build/GunnarsNotebook/src/renderer/store/useLogStore.ts is dynamically imported by C:/Users/goe/Build/
+GunnarsNotebook/src/renderer/lib/atlasReasoning/telemetry.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/atlas
+Reasoning/telemetry.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/ollamaService.ts but also statically import
+ed by C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/ai/AiActionsPanel.tsx, C:/Users/goe/Build/GunnarsNoteb
+ook/src/renderer/components/ai/ApprovalCard.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/ai/AtlasSou
+rceLinks.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/ai/ChatInterface.tsx, C:/Users/goe/Build/Gunna
+rsNotebook/src/renderer/components/artifacts/ArtifactEditPreview.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/c
+omponents/artifacts/ArtifactWorkspace.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/communications/Co
+mmunicationDetailDialog.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/communications/ProjectIntellige
+ncePanel.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/dashboard/AtlasActivitySection.tsx, C:/Users/g
+oe/Build/GunnarsNotebook/src/renderer/components/dashboard/AtlasCommitmentsSection.tsx, C:/Users/goe/Build/GunnarsNoteb
+ook/src/renderer/components/dashboard/AutonomousAgentPanel.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/compone
+nts/dashboard/MorningBriefingCard.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/notebook/EnhancedChat
+Panel.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/project/AtlasMonitoringSetup.tsx, C:/Users/goe/Bu
+ild/GunnarsNotebook/src/renderer/components/project/FinanceTracker.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer
+/components/project/MeetingIntelligence.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/registers/RfiNu
+mberBackfillDialog.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/actionProposals.ts, C:/Users/goe/Build/Gunn
+arsNotebook/src/renderer/lib/agentController.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/artifacts/compatTe
+lemetry.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/assistant/contextEngine.ts, C:/Users/goe/Build/GunnarsN
+otebook/src/renderer/lib/assistant/openLoops.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/assistant/progress
+iveSearch.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/assistant/projectAliases.ts, C:/Users/goe/Build/Gunna
+rsNotebook/src/renderer/lib/assistant/workingMemory.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/atlasActivi
+ty.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/atlasCapability/runner.ts, C:/Users/goe/Build/GunnarsNoteboo
+k/src/renderer/lib/attachments/read.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/AutonomousA
+gent.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/deliverableIssuance.ts, C:/Users/goe/Build
+/GunnarsNotebook/src/renderer/lib/autonomousAgent/eventTriggers.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib
+/autonomousAgent/executionLayer.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/intentRunner.ts
+, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/observationLayer.ts, C:/Users/goe/Build/GunnarsNo
+tebook/src/renderer/lib/autonomousAgent/planningLayer.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomou
+sAgent/reportingLayer.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/rfiResolution.ts, C:/User
+s/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/ruleEngine.ts, C:/Users/goe/Build/GunnarsNotebook/src/rend
+erer/lib/autonomyPermissions.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autopilotService.ts, C:/Users/goe/
+Build/GunnarsNotebook/src/renderer/lib/calendarSense.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/calendarWa
+tcher.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/catchup/CloudCatchUpHandler.ts, C:/Users/goe/Build/Gunnar
+sNotebook/src/renderer/lib/catchup/LocalCatchUpHandler.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/communic
+ations/analysis.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/communications/briefing.ts, C:/Users/goe/Build/
+GunnarsNotebook/src/renderer/lib/communications/briefingWatermark.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/l
+ib/communications/pipeline.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/communications/proposals.ts, C:/User
+s/goe/Build/GunnarsNotebook/src/renderer/lib/communications/reviewNow.ts, C:/Users/goe/Build/GunnarsNotebook/src/render
+er/lib/communications/sync.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/durableState.ts, C:/Users/goe/Build/
+GunnarsNotebook/src/renderer/lib/inboxWatcher.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/jarvis/approvalBr
+idge.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/jarvis/engine.ts, C:/Users/goe/Build/GunnarsNotebook/src/r
+enderer/lib/jarvis/store.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/models.ts, C:/Users/goe/Build/GunnarsN
+otebook/src/renderer/lib/multiDocSynthesisService.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/photoDocument
+ationService.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/projectAuthority.ts, C:/Users/goe/Build/GunnarsNot
+ebook/src/renderer/lib/projectIntelligence/reviewWatermark.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/proj
+ectTemplateEngine.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/pulseStore.ts, C:/Users/goe/Build/GunnarsNote
+book/src/renderer/lib/rendererToolBridge.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/routedChat.ts, C:/User
+s/goe/Build/GunnarsNotebook/src/renderer/lib/scaffoldSessionService.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer
+/lib/skills/executor.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/skills/projectPulse.ts, C:/Users/goe/Build
+/GunnarsNotebook/src/renderer/lib/skills/rfiImpactReview.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/toolEx
+ecutor.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/visionInput.ts, C:/Users/goe/Build/GunnarsNotebook/src/r
+enderer/pages/CatchUp.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pages/Notebook.tsx, C:/Users/goe/Build/Gunna
+rsNotebook/src/renderer/pages/Notes.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pages/Settings.tsx, C:/Users/g
+oe/Build/GunnarsNotebook/src/renderer/store/useAtlasCapabilityStore.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer
+/store/useProjectVisibilityStore.ts, dynamic import will not move module into another chunk.
+[39m
+[1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+(!) C:/Users/goe/Build/GunnarsNotebook/src/renderer/store/useAiSettingsStore.ts is dynamically imported by C:/Users/goe
+/Build/GunnarsNotebook/src/renderer/components/ai/ChatInterface.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/co
+mponents/ai/ChatInterface.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/index.ts but also st
+atically imported by C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/ai/AiStatusDots.tsx, C:/Users/goe/Build
+/GunnarsNotebook/src/renderer/components/ai/MorningBriefBanner.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/com
+ponents/ai/PresenceToggle.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/dashboard/AutonomousAgentPane
+l.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/email/EmailImportDialog.tsx, C:/Users/goe/Build/Gunna
+rsNotebook/src/renderer/components/notebook/EnhancedChatPanel.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/comp
+onents/settings/AtlasCompatibilityCard.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/agentController.ts, C:/
+Users/goe/Build/GunnarsNotebook/src/renderer/lib/aiLimits.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/aiMon
+itor.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/aiRouting.ts, C:/Users/goe/Build/GunnarsNotebook/src/rende
+rer/lib/artifacts/repair.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/atlasReasoning/policy.ts, C:/Users/goe
+/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/AutonomousAgent.ts, C:/Users/goe/Build/GunnarsNotebook/src/rend
+erer/lib/autonomousAgent/executionLayer.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/plannin
+gLayer.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/presenceTracking.ts, C:/Users/goe/Build/
+GunnarsNotebook/src/renderer/lib/autonomyPermissions.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/cloudDesti
+nation.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/cloudEndpoint.ts, C:/Users/goe/Build/GunnarsNotebook/src
+/renderer/lib/cloudProviderFactory.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/communications/pipeline.ts, 
+C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/digestService.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/l
+ib/jarvis/engine.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/kickoffWizardService.ts, C:/Users/goe/Build/Gu
+nnarsNotebook/src/renderer/lib/photoDocumentationService.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/playbo
+oks/PlaybookEngine.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/playbooks/modelRouter.ts, C:/Users/goe/Build
+/GunnarsNotebook/src/renderer/lib/toolExecutor.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/visionInput.ts, 
+C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/weeklyStatusService.ts, C:/Users/goe/Build/GunnarsNotebook/src/rend
+erer/pages/CatchUp.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pages/Settings.tsx, C:/Users/goe/Build/GunnarsN
+otebook/src/renderer/store/useAutonomousAgentStore.ts, dynamic import will not move module into another chunk.
+[39m
+[1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+(!) C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/cloudModelCatalog.ts is dynamically imported by C:/Users/goe/Bu
+ild/GunnarsNotebook/src/renderer/lib/cloudProviderFactory.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pages/Set
+tings.tsx but also statically imported by C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/performance/Perfor
+manceMonitor.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/settings/AtlasCompatibilityCard.tsx, C:/Us
+ers/goe/Build/GunnarsNotebook/src/renderer/components/settings/ModelPicker.tsx, C:/Users/goe/Build/GunnarsNotebook/src/
+renderer/lib/agentController.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/atlasCapability/runner.ts, C:/User
+s/goe/Build/GunnarsNotebook/src/renderer/lib/atlasReasoning/budget.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/
+lib/atlasReasoning/capability.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/atlasReasoning/policy.ts, C:/User
+s/goe/Build/GunnarsNotebook/src/renderer/lib/cloudProviderFactory.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/p
+ages/Settings.tsx, dynamic import will not move module into another chunk.
+[39m
+[1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+(!) C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/aiPerformanceTracker.ts is dynamically imported by C:/Users/goe
+/Build/GunnarsNotebook/src/renderer/lib/jarvis/engine.ts but also statically imported by C:/Users/goe/Build/GunnarsNote
+book/src/renderer/lib/cloudProviderFactory.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/jarvis/worker.ts, dy
+namic import will not move module into another chunk.
+[39m
+[1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+(!) C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/aiRouting.ts is dynamically imported by C:/Users/goe/Build/Gunn
+arsNotebook/src/renderer/lib/models.ts but also statically imported by C:/Users/goe/Build/GunnarsNotebook/src/renderer/
+components/ai/AiStatusDots.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/changeorder/ChangeNotificati
+onDialog.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/dashboard/AutonomousAgentPanel.tsx, C:/Users/g
+oe/Build/GunnarsNotebook/src/renderer/components/email/EmailImportDialog.tsx, C:/Users/goe/Build/GunnarsNotebook/src/re
+nderer/components/meetings/MeetingMinutesDialog.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/project
+/FinanceTracker.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/agentController.ts, C:/Users/goe/Build/Gunnars
+Notebook/src/renderer/lib/artifacts/repair.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/atlasGanttService.ts
+, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/atlasRiskNarrativeService.ts, C:/Users/goe/Build/GunnarsNotebook/
+src/renderer/lib/attachments/read.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/planningLayer
+.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/communications/analysis.ts, C:/Users/goe/Build/GunnarsNotebook
+/src/renderer/lib/communications/pipeline.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/communications/review
+Now.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/digestService.ts, C:/Users/goe/Build/GunnarsNotebook/src/re
+nderer/lib/kickoffWizardService.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/ollamaService.ts, C:/Users/goe/
+Build/GunnarsNotebook/src/renderer/lib/photoDocumentationService.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/li
+b/routedChat.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/skills/projectPulse.ts, C:/Users/goe/Build/Gunnars
+Notebook/src/renderer/lib/skills/rfiImpactReview.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/visionInput.ts
+, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/weeklyStatusService.ts, C:/Users/goe/Build/GunnarsNotebook/src/re
+nderer/pages/Settings.tsx, dynamic import will not move module into another chunk.
+[39m
+[1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+(!) C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/toolSchemas.ts is dynamically imported by C:/Users/goe/Build/Gu
+nnarsNotebook/src/renderer/lib/geminiService.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/geminiService.ts, 
+C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/openAiStyleCore.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer
+/lib/openRouterService.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/textAiService.ts but also statically imp
+orted by C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/agentController.ts, C:/Users/goe/Build/GunnarsNotebook/src
+/renderer/lib/atlasCapability/probes.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/atlasCapability/runner.ts,
+ C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/atlasRuntime/toolProtocol.ts, C:/Users/goe/Build/GunnarsNotebook/s
+rc/renderer/lib/toolCatalog.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/toolExecutor.ts, dynamic import wil
+l not move module into another chunk.
+[39m
+[1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+(!) C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/pdfExtractor.ts is dynamically imported by C:/Users/goe/Build/G
+unnarsNotebook/src/renderer/lib/documentIndexer.ts but also statically imported by C:/Users/goe/Build/GunnarsNotebook/s
+rc/renderer/lib/vision/render.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pages/Notebook.tsx, dynamic import wi
+ll not move module into another chunk.
+[39m
+[1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+(!) C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/atlasActivity.ts is dynamically imported by C:/Users/goe/Build/
+GunnarsNotebook/src/renderer/lib/toolExecutor.ts but also statically imported by C:/Users/goe/Build/GunnarsNotebook/src
+/renderer/components/dashboard/AtlasActivitySection.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/actionProp
+osals.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/assistantSituation.ts, C:/Users/goe/Build/GunnarsNotebook
+/src/renderer/lib/autonomousAgent/intentRunner.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/communications/p
+ipeline.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/communications/proposals.ts, dynamic import will not mo
+ve module into another chunk.
+[39m
+[1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+(!) C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/jarvis/engine.ts is dynamically imported by C:/Users/goe/Build/
+GunnarsNotebook/src/renderer/lib/jarvis/approvalBridge.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/jarvis/a
+pprovalBridge.ts but also statically imported by C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/ai/JarvisWo
+rkflowPanel.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/jarvis/index.ts, C:/Users/goe/Build/GunnarsNoteboo
+k/src/renderer/store/useJarvisStore.ts, dynamic import will not move module into another chunk.
+[39m
+[1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+(!) C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/jarvis/index.ts is dynamically imported by C:/Users/goe/Build/G
+unnarsNotebook/src/renderer/App.tsx but also statically imported by C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib
+/agentController.ts, dynamic import will not move module into another chunk.
+[39m
+[1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+(!) C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/atlasMessenger.ts is dynamically imported by C:
+/Users/goe/Build/GunnarsNotebook/src/renderer/lib/communications/pipeline.ts but also statically imported by C:/Users/g
+oe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/AutonomousAgent.ts, C:/Users/goe/Build/GunnarsNotebook/src/re
+nderer/lib/autonomousAgent/executionLayer.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/inten
+tRunner.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/reportingLayer.ts, C:/Users/goe/Build/G
+unnarsNotebook/src/renderer/lib/toolExecutor.ts, dynamic import will not move module into another chunk.
+[39m
+[1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+(!) C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/reportingLayer.ts is dynamically imported by C:
+/Users/goe/Build/GunnarsNotebook/src/renderer/App.tsx but also statically imported by C:/Users/goe/Build/GunnarsNoteboo
+k/src/renderer/components/ai/ApprovalCard.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/atlas/AtlasAc
+tivityStream.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/dashboard/AgentActionLog.tsx, C:/Users/goe
+/Build/GunnarsNotebook/src/renderer/components/dashboard/AtlasBriefingCard.tsx, C:/Users/goe/Build/GunnarsNotebook/src/
+renderer/components/dashboard/AutonomousAgentPanel.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousA
+gent/AutonomousAgent.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/index.ts, C:/Users/goe/Bui
+ld/GunnarsNotebook/src/renderer/lib/autonomousAgent/planningLayer.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/l
+ib/autonomousAgent/repeatGuard.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/pages/AtlasActivity.tsx, C:/Users/go
+e/Build/GunnarsNotebook/src/renderer/store/useAutonomousAgentStore.ts, dynamic import will not move module into another
+ chunk.
+[39m
+[1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+(!) C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/testProviderOverride.ts is dynamically imported by C:/Users/goe
+/Build/GunnarsNotebook/src/renderer/lib/agentController.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonom
+ousAgent/index.ts but also statically imported by C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/A
+utonomousAgent.ts, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/playbooks/PlaybookEngine.ts, dynamic import will
+ not move module into another chunk.
+[39m
+[1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+(!) C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/AutonomousAgent.ts is dynamically imported by C
+:/Users/goe/Build/GunnarsNotebook/src/renderer/App.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/dash
+board/AutonomousAgentPanel.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/toolExecutor.ts but also statically
+ imported by C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/index.ts, C:/Users/goe/Build/GunnarsNo
+tebook/src/renderer/store/useAutonomousAgentStore.ts, dynamic import will not move module into another chunk.
+[39m
+[1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+(!) C:/Users/goe/Build/GunnarsNotebook/src/renderer/store/useAutonomousAgentStore.ts is dynamically imported by C:/User
+s/goe/Build/GunnarsNotebook/src/renderer/App.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/jarvis/engine.ts 
+but also statically imported by C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/ai/ApprovalCard.tsx, C:/User
+s/goe/Build/GunnarsNotebook/src/renderer/components/ai/InlineApproval.tsx, C:/Users/goe/Build/GunnarsNotebook/src/rende
+rer/components/dashboard/AtlasBriefingCard.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/components/dashboard/Au
+tonomousAgentPanel.tsx, C:/Users/goe/Build/GunnarsNotebook/src/renderer/lib/autonomousAgent/AutonomousAgent.ts, C:/User
+s/goe/Build/GunnarsNotebook/src/renderer/lib/playbooks/PlaybookEngine.ts, dynamic import will not move module into anot
+her chunk.
+[39m
+computing gzip size...
+[2mdist/renderer/[22m[32mindex.html                                          [39m[1m[2m    2.32 kB[22m[1m[22m[2m │ gzip:   1.00 kB[22m
+[2mdist/renderer/[22m[32massets/verkis-logo-7OsjnB5e.png                     [39m[1m[2m   10.16 kB[22m[1m[22m
+[2mdist/renderer/[22m[32massets/pdf.worker-BgryrOlp.mjs                      [39m[1m[2m2,209.73 kB[22m[1m[22m
+[2mdist/renderer/[22m[35massets/Calendar-ComhdInD.css                        [39m[1m[2m    4.61 kB[22m[1m[22m[2m │ gzip:   1.24 kB[22m
+[2mdist/renderer/[22m[35massets/index-DKPWChEK.css                           [39m[1m[2m  128.05 kB[22m[1m[22m[2m │ gzip:  20.96 kB[22m
+[2mdist/renderer/[22m[36massets/index-DFm4U91e.js                            [39m[1m[2m    0.24 kB[22m[1m[22m[2m │ gzip:   0.18 kB[22m
+[2mdist/renderer/[22m[36massets/input-DInMMD19.js                            [39m[1m[2m    0.63 kB[22m[1m[22m[2m │ gzip:   0.39 kB[22m
+[2mdist/renderer/[22m[36massets/timeTrackingService-B3X-avNn.js              [39m[1m[2m    0.91 kB[22m[1m[22m[2m │ gzip:   0.46 kB[22m
+[2mdist/renderer/[22m[36massets/label-ChuFXAiP.js                            [39m[1m[2m    0.95 kB[22m[1m[22m[2m │ gzip:   0.58 kB[22m
+[2mdist/renderer/[22m[36massets/alert-CEttA9Pp.js                            [39m[1m[2m    0.96 kB[22m[1m[22m[2m │ gzip:   0.49 kB[22m
+[2mdist/renderer/[22m[36massets/TasksByStatusChart-BTvZBhIO.js               [39m[1m[2m    1.00 kB[22m[1m[22m[2m │ gzip:   0.59 kB[22m
+[2mdist/renderer/[22m[36massets/AtlasCurrentTargetChip-_kI9IULg.js           [39m[1m[2m    1.22 kB[22m[1m[22m[2m │ gzip:   0.72 kB[22m
+[2mdist/renderer/[22m[36massets/TasksByPriorityChart-DohkGN_A.js             [39m[1m[2m    1.26 kB[22m[1m[22m[2m │ gzip:   0.69 kB[22m
+[2mdist/renderer/[22m[36massets/exportUtils-DJxldPpr.js                      [39m[1m[2m    1.51 kB[22m[1m[22m[2m │ gzip:   0.83 kB[22m
+[2mdist/renderer/[22m[36massets/statusColors-BJQPqTAt.js                     [39m[1m[2m    1.76 kB[22m[1m[22m[2m │ gzip:   0.49 kB[22m
+[2mdist/renderer/[22m[36massets/trafficLight-DebSF6gT.js                     [39m[1m[2m    1.91 kB[22m[1m[22m[2m │ gzip:   0.87 kB[22m
+[2mdist/renderer/[22m[36massets/ParkedProjectsNotice-y-rNz2hH.js             [39m[1m[2m    2.05 kB[22m[1m[22m[2m │ gzip:   1.07 kB[22m
+[2mdist/renderer/[22m[36massets/taskDependencyService-DFpyWerv.js            [39m[1m[2m    2.11 kB[22m[1m[22m[2m │ gzip:   0.89 kB[22m
+[2mdist/renderer/[22m[36massets/ProjectProgressChart-D8kA7K34.js             [39m[1m[2m    2.16 kB[22m[1m[22m[2m │ gzip:   0.96 kB[22m
+[2mdist/renderer/[22m[36massets/index-CLSJ4cO9.js                            [39m[1m[2m    2.33 kB[22m[1m[22m[2m │ gzip:   0.87 kB[22m
+[2mdist/renderer/[22m[36massets/bulkRegisterUpdate-OsHxND20.js               [39m[1m[2m    2.35 kB[22m[1m[22m[2m │ gzip:   1.11 kB[22m
+[2mdist/renderer/[22m[36massets/core-DhEqZVGG.js                             [39m[1m[2m    2.44 kB[22m[1m[22m[2m │ gzip:   0.98 kB[22m
+[2mdist/renderer/[22m[36massets/rfiResolution-t0MDMVkD.js                    [39m[1m[2m    2.55 kB[22m[1m[22m[2m │ gzip:   1.21 kB[22m
+[2mdist/renderer/[22m[36massets/switch-C_nDC5M5.js                           [39m[1m[2m    2.60 kB[22m[1m[22m[2m │ gzip:   1.29 kB[22m
+[2mdist/renderer/[22m[36massets/autonomyPermissions-DoSewmgR.js              [39m[1m[2m    2.64 kB[22m[1m[22m[2m │ gzip:   1.05 kB[22m
+[2mdist/renderer/[22m[36massets/index-CmDidLhQ.js                            [39m[1m[2m    2.82 kB[22m[1m[22m[2m │ gzip:   1.25 kB[22m
+[2mdist/renderer/[22m[36massets/NativeDocumentAcceptanceFixture-C_H24lwK.js  [39m[1m[2m    3.00 kB[22m[1m[22m[2m │ gzip:   1.44 kB[22m
+[2mdist/renderer/[22m[36massets/tabs-BdJcg7Dk.js                             [39m[1m[2m    3.28 kB[22m[1m[22m[2m │ gzip:   1.39 kB[22m
+[2mdist/renderer/[22m[36massets/checkbox-CMDpHaJJ.js                         [39m[1m[2m    4.01 kB[22m[1m[22m[2m │ gzip:   1.77 kB[22m
+[2mdist/renderer/[22m[36massets/index-CqgwS_tS.js                            [39m[1m[2m    4.37 kB[22m[1m[22m[2m │ gzip:   1.90 kB[22m
+[2mdist/renderer/[22m[36massets/ChainSuggestionBanner-BSU8DTxm.js            [39m[1m[2m    4.54 kB[22m[1m[22m[2m │ gzip:   1.65 kB[22m
+[2mdist/renderer/[22m[36massets/autopilotService-CwclRoLg.js                 [39m[1m[2m    4.67 kB[22m[1m[22m[2m │ gzip:   1.82 kB[22m
+[2mdist/renderer/[22m[36massets/RelatedItemsSection-Rl72B-tS.js              [39m[1m[2m    4.75 kB[22m[1m[22m[2m │ gzip:   1.62 kB[22m
+[2mdist/renderer/[22m[36massets/ruleEngine-BjkmDls3.js                       [39m[1m[2m    4.97 kB[22m[1m[22m[2m │ gzip:   1.90 kB[22m
+[2mdist/renderer/[22m[36massets/index-pLwel8eA.js                            [39m[1m[2m    5.06 kB[22m[1m[22m[2m │ gzip:   1.90 kB[22m
+[2mdist/renderer/[22m[36massets/visionInput-DyNuOBkY.js                      [39m[1m[2m    5.07 kB[22m[1m[22m[2m │ gzip:   2.39 kB[22m
+[2mdist/renderer/[22m[36massets/browserDocGenerator-8AL8GcKt.js              [39m[1m[2m    5.98 kB[22m[1m[22m[2m │ gzip:   2.37 kB[22m
+[2mdist/renderer/[22m[36massets/popover-BjeeAI90.js                          [39m[1m[2m    6.64 kB[22m[1m[22m[2m │ gzip:   2.48 kB[22m
+[2mdist/renderer/[22m[36massets/CreateProjectDialog-CxN94wO2.js              [39m[1m[2m    7.49 kB[22m[1m[22m[2m │ gzip:   2.47 kB[22m
+[2mdist/renderer/[22m[36massets/CreateEventDialog-DbOL28c-.js                [39m[1m[2m    7.51 kB[22m[1m[22m[2m │ gzip:   2.52 kB[22m
+[2mdist/renderer/[22m[36massets/Team-BzB4WsHu.js                             [39m[1m[2m    7.97 kB[22m[1m[22m[2m │ gzip:   3.04 kB[22m
+[2mdist/renderer/[22m[36massets/CapacityView-CZxqBIgn.js                     [39m[1m[2m    9.01 kB[22m[1m[22m[2m │ gzip:   3.21 kB[22m
+[2mdist/renderer/[22m[36massets/ProjectLifecycleActions-EdFA4_qe.js          [39m[1m[2m    9.25 kB[22m[1m[22m[2m │ gzip:   3.00 kB[22m
+[2mdist/renderer/[22m[36massets/AtlasActivity-DpCP4UES.js                    [39m[1m[2m   10.04 kB[22m[1m[22m[2m │ gzip:   3.08 kB[22m
+[2mdist/renderer/[22m[36massets/MemoryVault-R_p831Eu.js                      [39m[1m[2m   10.57 kB[22m[1m[22m[2m │ gzip:   3.11 kB[22m
+[2mdist/renderer/[22m[36massets/ResultPanel-CIu7DF_z.js                      [39m[1m[2m   10.79 kB[22m[1m[22m[2m │ gzip:   3.25 kB[22m
+[2mdist/renderer/[22m[36massets/ContactsRegister-BhD3sleA.js                 [39m[1m[2m   12.01 kB[22m[1m[22m[2m │ gzip:   3.53 kB[22m
+[2mdist/renderer/[22m[36massets/EditTaskDialog-Cx-9L6tO.js                   [39m[1m[2m   12.17 kB[22m[1m[22m[2m │ gzip:   3.72 kB[22m
+[2mdist/renderer/[22m[36massets/index-CQGCUxQE.js                            [39m[1m[2m   13.41 kB[22m[1m[22m[2m │ gzip:   4.61 kB[22m
+[2mdist/renderer/[22m[36massets/useDrop-BpHF8Pht.js                          [39m[1m[2m   13.68 kB[22m[1m[22m[2m │ gzip:   3.46 kB[22m
+[2mdist/renderer/[22m[36massets/photoDocumentationService-CoIlsshY.js        [39m[1m[2m   14.66 kB[22m[1m[22m[2m │ gzip:   5.76 kB[22m
+[2mdist/renderer/[22m[36massets/ScaffoldReviewModal-KIeqWpWM.js              [39m[1m[2m   15.92 kB[22m[1m[22m[2m │ gzip:   4.83 kB[22m
+[2mdist/renderer/[22m[36massets/SubmittalRegister-BrMJAXNx.js                [39m[1m[2m   17.03 kB[22m[1m[22m[2m │ gzip:   4.97 kB[22m
+[2mdist/renderer/[22m[36massets/TaskList-D1UOt3DV.js                         [39m[1m[2m   18.31 kB[22m[1m[22m[2m │ gzip:   5.55 kB[22m
+[2mdist/renderer/[22m[36massets/multiDocSynthesisService-Bbsr_73-.js         [39m[1m[2m   19.45 kB[22m[1m[22m[2m │ gzip:   7.25 kB[22m
+[2mdist/renderer/[22m[36massets/RiskRegister-BERVFs5b.js                     [39m[1m[2m   20.69 kB[22m[1m[22m[2m │ gzip:   6.51 kB[22m
+[2mdist/renderer/[22m[36massets/select-CQOKg99V.js                           [39m[1m[2m   22.53 kB[22m[1m[22m[2m │ gzip:   7.92 kB[22m
+[2mdist/renderer/[22m[36massets/purify.es-BgtpMKW3.js                        [39m[1m[2m   22.77 kB[22m[1m[22m[2m │ gzip:   8.79 kB[22m
+[2mdist/renderer/[22m[36massets/Playbooks-BiMJ9wIT.js                        [39m[1m[2m   24.36 kB[22m[1m[22m[2m │ gzip:   6.17 kB[22m
+[2mdist/renderer/[22m[36massets/Projects-CitcwdBT.js                         [39m[1m[2m   26.15 kB[22m[1m[22m[2m │ gzip:   8.28 kB[22m
+[2mdist/renderer/[22m[36massets/CoordinationRegister-CjuM9o21.js             [39m[1m[2m   28.39 kB[22m[1m[22m[2m │ gzip:   8.32 kB[22m
+[2mdist/renderer/[22m[36massets/Calendar-JzGo0ti-.js                         [39m[1m[2m   32.35 kB[22m[1m[22m[2m │ gzip:   8.51 kB[22m
+[2mdist/renderer/[22m[36massets/date-picker-G80URodb.js                      [39m[1m[2m   32.98 kB[22m[1m[22m[2m │ gzip:  10.58 kB[22m
+[2mdist/renderer/[22m[36massets/reportGeneratorService-B-OxY8Q4.js           [39m[1m[2m   34.19 kB[22m[1m[22m[2m │ gzip:   9.91 kB[22m
+[2mdist/renderer/[22m[36massets/Notes-BHAGdZCU.js                            [39m[1m[2m   34.75 kB[22m[1m[22m[2m │ gzip:   9.30 kB[22m
+[2mdist/renderer/[22m[36massets/scaffoldSessionService-CCq1LOlj.js           [39m[1m[2m   35.76 kB[22m[1m[22m[2m │ gzip:  10.07 kB[22m
+[2mdist/renderer/[22m[36massets/ProcurementRegister-BQ0xdJpX.js              [39m[1m[2m   38.13 kB[22m[1m[22m[2m │ gzip:   9.35 kB[22m
+[2mdist/renderer/[22m[36massets/index-BYMJ-bDq.js                            [39m[1m[2m   39.22 kB[22m[1m[22m[2m │ gzip:  11.85 kB[22m
+[2mdist/renderer/[22m[36massets/TransmittalRegister-D1jIdnc9.js              [39m[1m[2m   39.50 kB[22m[1m[22m[2m │ gzip:  10.34 kB[22m
+[2mdist/renderer/[22m[36massets/EmailRegister-D5qCi2zN.js                    [39m[1m[2m   41.57 kB[22m[1m[22m[2m │ gzip:  12.41 kB[22m
+[2mdist/renderer/[22m[36massets/RfiLog-DKHC4CA9.js                           [39m[1m[2m   46.09 kB[22m[1m[22m[2m │ gzip:  13.01 kB[22m
+[2mdist/renderer/[22m[36massets/HandoverDialog-3-4bkpKJ.js                   [39m[1m[2m   46.79 kB[22m[1m[22m[2m │ gzip:  12.09 kB[22m
+[2mdist/renderer/[22m[36massets/Tasks-ZLWa-f3F.js                            [39m[1m[2m   47.45 kB[22m[1m[22m[2m │ gzip:  13.13 kB[22m
+[2mdist/renderer/[22m[36massets/CatchUp-Blg7yldy.js                          [39m[1m[2m   52.83 kB[22m[1m[22m[2m │ gzip:  14.62 kB[22m
+[2mdist/renderer/[22m[36massets/index-DIvhwTf-.js                            [39m[1m[2m   62.06 kB[22m[1m[22m[2m │ gzip:  17.17 kB[22m
+[2mdist/renderer/[22m[36massets/EventList-BCEHr_8e.js                        [39m[1m[2m   63.19 kB[22m[1m[22m[2m │ gzip:  17.92 kB[22m
+[2mdist/renderer/[22m[36massets/vendor-utils-3SNpA35T.js                     [39m[1m[2m   79.21 kB[22m[1m[22m[2m │ gzip:  19.78 kB[22m
+[2mdist/renderer/[22m[36massets/ChangeOrderRegister-CIWPlksF.js              [39m[1m[2m  108.23 kB[22m[1m[22m[2m │ gzip:  29.79 kB[22m
+[2mdist/renderer/[22m[36massets/vendor-markdown-BXgg_ce7.js                  [39m[1m[2m  118.46 kB[22m[1m[22m[2m │ gzip:  36.61 kB[22m
+[2mdist/renderer/[22m[36massets/Dashboard-CWSzUntg.js                        [39m[1m[2m  123.13 kB[22m[1m[22m[2m │ gzip:  29.15 kB[22m
+[2mdist/renderer/[22m[36massets/index.es-BgH1Uqik.js                         [39m[1m[2m  150.51 kB[22m[1m[22m[2m │ gzip:  51.48 kB[22m
+[2mdist/renderer/[22m[36massets/vendor-react-rtPLpZl3.js                     [39m[1m[2m  165.01 kB[22m[1m[22m[2m │ gzip:  53.88 kB[22m
+[2mdist/renderer/[22m[36massets/Settings-B-G2Lwjd.js                         [39m[1m[2m  174.53 kB[22m[1m[22m[2m │ gzip:  46.63 kB[22m
+[2mdist/renderer/[22m[36massets/vendor-ui-DDYkusIk.js                        [39m[1m[2m  179.12 kB[22m[1m[22m[2m │ gzip:  47.78 kB[22m
+[2mdist/renderer/[22m[36massets/Notebook--NvUU7F3.js                         [39m[1m[2m  194.12 kB[22m[1m[22m[2m │ gzip:  54.60 kB[22m
+[2mdist/renderer/[22m[36massets/html2canvas.esm-BfxBtG_O.js                  [39m[1m[2m  201.41 kB[22m[1m[22m[2m │ gzip:  48.03 kB[22m
+[2mdist/renderer/[22m[36massets/vendor-pdf-ksa_hnld.js                       [39m[1m[2m  334.08 kB[22m[1m[22m[2m │ gzip:  98.28 kB[22m
+[2mdist/renderer/[22m[36massets/ProjectDetail-DCWFqlZY.js                    [39m[1m[2m  411.10 kB[22m[1m[22m[2m │ gzip: 101.93 kB[22m
+[2mdist/renderer/[22m[36massets/vendor-charts-h1qlk825.js                    [39m[1m[2m  433.94 kB[22m[1m[22m[2m │ gzip: 115.01 kB[22m
+[2mdist/renderer/[22m[36massets/vendor-docs-CCyytl8Y.js                      [39m[1m[33m  916.61 kB[39m[22m[2m │ gzip: 300.67 kB[22m
+[2mdist/renderer/[22m[36massets/index-DYcp52dM.js                            [39m[1m[33m3,130.65 kB[39m[22m[2m │ gzip: 943.52 kB[22m
+[33m
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-m
+anualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[39m
+[32m✓ built in 1m 34s[39m
+   Compiling gunnars-notebook v3.79.37 (C:\Users\goe\Build\GunnarsNotebook\src-tauri)
+warning: value assigned to `still_failing` is never read
+   --> src\backup.rs:539:56
+    |
+539 |         let mut still_failing: Vec<(String, String)> = Vec::new();
+    |                                                        ^^^^^^^^^^ this value is reassigned later and never used
+...
+573 |                 still_failing = errors;
+    |                 ------------- `still_failing` is overwritten here before the previous value is read
+    |
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `startup_action` is never used
+   --> src\acceptance.rs:445:8
+    |
+445 | pub fn startup_action(outcome: &PreflightOutcome) -> StartupAction {
+    |        ^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `host_wide_process_kill_reachable` is never used
+    --> src\acceptance.rs:1437:8
+     |
+1437 | pub fn host_wide_process_kill_reachable(policy: &RustStartupPolicy) -> bool {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ChatRequest` is never constructed
+   --> src\renderer_bridge.rs:152:8
+    |
+152 | struct ChatRequest {
+    |        ^^^^^^^^^^^
+
+warning: constant `CHAT_TIMEOUT` is never used
+   --> src\renderer_bridge.rs:165:7
+    |
+165 | const CHAT_TIMEOUT: Duration = Duration::from_secs(180);
+    |       ^^^^^^^^^^^^
+
+warning: function `chat_via_renderer` is never used
+   --> src\renderer_bridge.rs:168:14
+    |
+168 | pub async fn chat_via_renderer(
+    |              ^^^^^^^^^^^^^^^^^
+
+warning: function `tool_catalog` is never used
+   --> src\renderer_bridge.rs:527:8
+    |
+527 | pub fn tool_catalog() -> String {
+    |        ^^^^^^^^^^^^
+
+warning: function `is_ready` is never used
+   --> src\renderer_bridge.rs:532:8
+    |
+532 | pub fn is_ready() -> bool {
+    |        ^^^^^^^^
+
+warning: `gunnars-notebook` (bin "gunnars-notebook") generated 8 warnings
+    Finished `release` profile [optimized] target(s) in 13m 45s
+       Built application at: C:\Users\goe\Build\GunnarsNotebook\src-tauri\target\x86_64-pc-windows-gnu\release\gunnars-
+notebook.exe
+
